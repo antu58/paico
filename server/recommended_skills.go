@@ -208,7 +208,7 @@ func (a *app) refreshBuiltinSkills(ctx context.Context) {
 	var users []struct {
 		ID string `json:"id"`
 	}
-	must(json.Unmarshal(many(ctx, a.db, "SELECT id FROM users"), &users))
+	must(json.Unmarshal(many(ctx, a.db, "SELECT id FROM users WHERE deleted_at IS NULL"), &users))
 	for _, user := range users {
 		tx(ctx, a.db, func(t *sql.Tx) { userLock(ctx, t, user.ID); a.initBuiltin(ctx, t, user.ID) })
 	}

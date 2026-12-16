@@ -302,7 +302,7 @@ func (a *app) foregroundDispatcher() *foregroundDispatcher {
 func (d *foregroundDispatcher) signal() { signalWebhook(d.wake) }
 
 const foregroundReady = ` FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
-	JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id) JOIN users u ON u.id=s.user_id
+	JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id) JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL
 	WHERE ` + foregroundRunnable + ` AND s.active_turn_id IS NULL AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL AND NOT EXISTS(SELECT 1` + runnableCollaborationTurns + ` AND q.session_id=m.session_id AND (q.created_at,q.id)<(m.created_at,m.id)) AND NOT EXISTS(` + pendingWorkerReceipt + ` AND (l.terminal_at,md5(l.user_id||':'||l.worker_id||':worker-wake'))<(m.created_at,m.id))`
 
 // Runtime serves ordinary foreground turns serially per account. Only one

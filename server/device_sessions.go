@@ -99,7 +99,7 @@ func (a *app) sessionAuth(op, kind string, handler http.HandlerFunc) http.Handle
 		a.nodesMu.Unlock()
 		require(ok && ticket.until.After(time.Now()), 401, "invalid or expired session ticket")
 		p := ticket.actor
-		require(exists(r.Context(), a.db, "SELECT 1 FROM users WHERE id=$1 AND subject=$2", p.UserID, p.Subject), 403, "user access denied")
+		require(exists(r.Context(), a.db, "SELECT 1 FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL", p.UserID, p.Subject), 403, "user access denied")
 		handler(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
 	}
 }

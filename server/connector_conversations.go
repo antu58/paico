@@ -58,7 +58,7 @@ func (a *app) SubmitIM(ctx context.Context, m connector.Inbound) (err error) {
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, m.UserID)
-		if !exists(ctx, t, `SELECT 1 FROM connectors c JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.bot_id)
+		if !activeUser(ctx, t, m.UserID) || !exists(ctx, t, `SELECT 1 FROM connectors c JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.bot_id)
 			WHERE c.user_id=$1 AND c.id=$2 AND c.kind=$3 AND c.bot_id=$4 AND c.app_id=$7 AND c.enabled AND b.deleting_at IS NULL AND b.deleted_at IS NULL
 			AND (COALESCE(c.config->'allowed_senders','[]')='[]'::jsonb OR c.config->'allowed_senders' ?| ARRAY[$5,$6])`, m.UserID, m.ConnectorID, m.Kind, m.BotID, m.SenderID, m.SenderOpenID, m.AppID) {
 			return

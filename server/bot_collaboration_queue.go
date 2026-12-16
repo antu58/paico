@@ -134,7 +134,7 @@ const runnableCollaborationTurns = ` FROM bot_collaboration_turns q
 	LEFT JOIN bot_collaborations c ON (c.user_id,c.id)=(q.user_id,q.collaboration_id)
 	JOIN bot_sessions s ON (s.user_id,s.id)=(q.user_id,q.session_id)
 	JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
-	JOIN users u ON u.id=s.user_id
+	JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL
 	LEFT JOIN bot_collaborations d ON (d.user_id,d.id)=(c.user_id,c.depends_on_id)
 	WHERE q.turn_id IS NULL AND q.available_at<=now() AND s.active_turn_id IS NULL AND s.deleting_at IS NULL
 	AND b.deleting_at IS NULL AND b.deleted_at IS NULL

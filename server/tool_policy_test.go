@@ -58,6 +58,15 @@ func TestLegacyToolChatReadOnly(t *testing.T) {
 		t.Fatal(w.Code, w.Body)
 	}
 	f.fact("SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND coalesce(alias,'')=''", f.p.UserID)
+	// A transport/parser error must not become the legacy HTTP message.
+	f.a.runtimeURL = "://invalid-runtime"
+	bad := httptest.NewRequest("POST", "/", strings.NewReader(`{"message":"read only"}`))
+	bad.SetPathValue("id", f.bots[0])
+	w = httptest.NewRecorder()
+	f.a.chat(w, bad.WithContext(context.WithValue(bad.Context(), contextKey{}, f.p)))
+	if w.Code != 503 || strings.Contains(w.Body.String(), "invalid-runtime") || !strings.Contains(w.Body.String(), `"code":"MODEL_REJECTED"`) {
+		t.Fatal("unsafe runtime error")
+	}
 }
 
 func TestToolGrantCeiling(t *testing.T) {

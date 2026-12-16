@@ -294,7 +294,7 @@ func TestReauditResumeModelAndSkillOrder(t *testing.T) {
 	p, bot := reauditOwner(t, a)
 	connect, closeSocket := reauditSocket(t, a, p, "claude")
 	ws := connect("device")
-	exec(ctx, a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,ready,model,thinking) VALUES($1,'device',$2,'claude','Claude',true,'fixture/withdrawn','high')", p.UserID, id())
+	changed(ctx, a.db, "UPDATE node_agents SET model='fixture/withdrawn',thinking='high' WHERE user_id=$1 AND node_id='device' AND engine='claude' AND ready", p.UserID)
 	skillIDs := []string{id(), id()}
 	slices.Sort(skillIDs)
 	// Deliberately insert and mount the skills in reverse ID order.

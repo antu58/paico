@@ -87,13 +87,13 @@ func TestMemberConnectorResources(t *testing.T) {
 		t.Fatal(f)
 	}
 	snapshot := platformObject(t, callPlatform(t, a, "GET", "/api/v1/workspace", "workspaceSnapshot", "", false, 200))
-	if len(snapshot["connectors"].([]any)) != 2 {
+	if _, duplicate := snapshot["connectors"]; duplicate {
 		t.Fatal("legacy workspace projection")
 	}
 	for _, r := range snapshot["bots"].([]any) {
 		m := r.(map[string]any)
 		list := m["connectors"].([]any)
-		if len(list) != 1 || list[0].(map[string]any)["bot_id"] != m["id"] || m["webhooks"] == nil {
+		if len(list) != 1 || list[0].(map[string]any)["bot_id"] != m["id"] || m["webhooks"] != nil || m["memory"] != nil {
 			t.Fatal("member projection does not match connector owner")
 		}
 	}

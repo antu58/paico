@@ -150,7 +150,7 @@ func TestDeviceBusinessEventSubscriptionLifecycle(t *testing.T) {
 		if !exists(ctx, a.db, "SELECT 1 FROM event_outbox WHERE resource_type='session' AND resource_id=$1", j.session) {
 			t.Fatal("missing session synchronization")
 		}
-		patch := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/sessions/"+j.session, "renameChatSession", `{"title":"主人手动标题"}`, false, 200))
+		patch := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/sessions/"+j.session+"/state", "updateChatSession", `{"title":"主人手动标题"}`, false, 200))
 		if patch["title_customized"] != true || patch["title"] != "主人手动标题" {
 			t.Fatal("manual PATCH did not protect title", patch)
 		}

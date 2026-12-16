@@ -24,7 +24,15 @@ func (a *app) syncItemSession(ctx context.Context, t *sql.Tx, p actor, key, call
 		require(requested == "", 409, "item decision no longer active")
 	}
 	if activity != "" && state != "needs-you" && state != "blocked" {
-		settleDecision(ctx, t, p.UserID, session, activity, "confirmed")
+		// Leaving the decision queue is not itself an affirmative answer.
+		outcome := "revoked"
+		switch state {
+		case "done":
+			outcome = "confirmed"
+		case "canceled":
+			outcome = "canceled"
+		}
+		settleDecision(ctx, t, p.UserID, session, activity, outcome)
 	}
 	if state != "needs-you" && state != "blocked" {
 		if session != "" {

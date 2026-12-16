@@ -242,7 +242,7 @@ func (a *app) claimMemoryUpkeep(ctx context.Context, c upkeepConfig, user, bot s
 		var p actor
 		err := t.QueryRowContext(ctx, `SELECT u.subject,b.name,b.persona,b.last_memory_upkeep_message_at,b.last_memory_upkeep_at,
         coalesce(st.pressure_hash,''),coalesce(st.task_seq,0)
-            FROM bots b JOIN users u ON u.id=b.user_id LEFT JOIN memory_upkeep_state st ON (st.user_id,st.bot_id)=(b.user_id,b.id) WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL AND b.deleting_at IS NULL
+            FROM bots b JOIN users u ON u.id=b.user_id AND u.deleted_at IS NULL LEFT JOIN memory_upkeep_state st ON (st.user_id,st.bot_id)=(b.user_id,b.id) WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL AND b.deleting_at IS NULL
 			AND u.memory_upkeep_enabled`, user, bot).Scan(&p.Subject, &name, &persona, &after, &last, &pressureHash, &attempt.taskSeq)
 		if err == sql.ErrNoRows || !c.enabled {
 			return
@@ -458,7 +458,7 @@ func (a *app) memoryUpkeepCycle(ctx context.Context, c upkeepConfig) {
 		UserID string `json:"user_id"`
 		ID     string
 	}
-	must(json.Unmarshal(many(ctx, a.db, `SELECT b.user_id,b.id FROM bots b JOIN users u ON u.id=b.user_id WHERE u.memory_upkeep_enabled
+	must(json.Unmarshal(many(ctx, a.db, `SELECT b.user_id,b.id FROM bots b JOIN users u ON u.id=b.user_id AND u.deleted_at IS NULL WHERE u.memory_upkeep_enabled
 		AND b.deleted_at IS NULL AND b.deleting_at IS NULL
 		ORDER BY b.last_memory_upkeep_at NULLS FIRST,b.id`), &members))
 	for _, b := range members {

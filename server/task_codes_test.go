@@ -74,7 +74,7 @@ func TestPlannedTaskOwnerAndSearch(t *testing.T) {
 		t.Fatal(hits)
 	}
 	request("POST", "/tasks/t-001/reopen", "reopenTask", "", 200)
-	request("POST", "/tasks/T-001/done", "doneTask", "", 200)
+	request("POST", "/tasks/T-001/complete", "completeTask", "", 200)
 	if !exists(ctx, a.db, `SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='task.updated' AND resource_id=$2 AND payload->>'code'='T-001'`, p.UserID, plan["id"]) {
 		t.Fatal("missing task event code")
 	}

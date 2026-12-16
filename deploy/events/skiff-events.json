@@ -9,6 +9,8 @@
     "replicas": 1, "duplicate_window_seconds": 120
   }],
   "services": [
+    {"name": "skiff-identity", "password_env": "EVENT_IDENTITY_PASSWORD",
+     "publish": ["skiff.events.identity.lifecycle"], "consume": []},
     {"name": "skiff-server", "password_env": "EVENT_SERVER_PASSWORD",
      "publish": ["skiff.events.device.>", "skiff.events.worker.>"], "consume": []},
     {"name": "skiff-event-router", "password_env": "EVENT_ROUTER_PASSWORD", "publish": [],

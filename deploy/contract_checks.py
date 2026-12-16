@@ -97,7 +97,6 @@ def verify_project_active_tasks_contract(contract):
         ("GET", "/api/v1/projects/{id}/tasks", "listProjectTasks"),
         ("POST", "/api/v1/projects/{id}/tasks", "createProjectTask"),
         ("POST", "/api/v1/tasks/{id}/start", "startTask"),
-        ("POST", "/api/v1/tasks/{id}/done", "doneTask"),
         ("PATCH", "/api/v1/tasks/{id}", "updateTask"),
         ("POST", "/api/v1/tasks/{id}/complete", "completeTask"),
         ("POST", "/api/v1/tasks/{id}/cancel", "cancelTask"),
@@ -130,7 +129,9 @@ def verify_session_engine_switch_contract(contract):
     _verify_skiff_operations(contract, {
         ("PATCH", "/api/v1/bots/{id}/chat-defaults", "updateBotChatDefaults"),
         ("GET", "/api/v1/chat-resources", "listChatResources"),
-        ("GET", "/api/v1/chat/resources", "listChatResourcesAlias")
+        ("PATCH", "/api/v1/sessions/{id}/state", "updateChatSession"),
+        ("GET", "/api/v1/cloud/agents", "listUserCloudAgents"),
+        ("PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences")
     }, "Chat resource reads and platform-managed preference rejection must require skiff.access in the Core runtime contract")
 
 

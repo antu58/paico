@@ -126,7 +126,7 @@ func resolvePush(ctx context.Context, db *sql.DB, c pushCandidate) (n pushNotice
 	// becomes eligible again with the same upstream idempotency key.
 	err = db.QueryRowContext(ctx, `UPDATE decisions d SET push_attempts=push_attempts+1,
        push_due_at=clock_timestamp()+interval '15 seconds' * least(20,push_attempts+1)
-       FROM bot_sessions s WHERE (d.user_id,d.id,d.revision,d.session_id)=($1,$2,$3,$4)
+       FROM bot_sessions s JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL WHERE (d.user_id,d.id,d.revision,d.session_id)=($1,$2,$3,$4)
        AND (s.user_id,s.id)=(d.user_id,d.session_id) AND s.deleting_at IS NULL
        AND d.status='pending' AND d.push_due_at<=clock_timestamp()
        AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp()) AND d.created_at>clock_timestamp()-interval '1 hour'
@@ -173,7 +173,7 @@ func NewPushDispatcher(ctx context.Context, db *sql.DB, sender pushSender) *Push
 	d := &PushDispatcher{db: db, queue: make(chan pushCandidate, 256), sender: sender,
 		subjects: &subjectCache{entries: make(map[string]subjectEntry), capacity: 4096, ttl: 5 * time.Minute,
 			lookup: func(ctx context.Context, id string) (subject string, err error) {
-				err = db.QueryRowContext(ctx, "SELECT subject FROM users WHERE id=$1", id).Scan(&subject)
+				err = db.QueryRowContext(ctx, "SELECT subject FROM users WHERE id=$1 AND deleted_at IS NULL", id).Scan(&subject)
 				return
 			}},
 		resolve: func(ctx context.Context, c pushCandidate) (pushNotice, error) { return resolvePush(ctx, db, c) }}

@@ -55,12 +55,14 @@ def check_sessions():
         owner.request(bot2_path + "/chat", "POST", {"session_id": a, "message": "wrong bot"}, 404)
         owner.request(sp(a) + "/state", "PATCH", {"needs_you": True, "has_unread": True})
         read = owner.request(sp(a) + "/read", "POST")
-        assert read["needs_you"] and not read["has_unread"] and read["unread_count"] == 0 and read["last_read_at"]
+        assert not read["needs_you"] and not read["has_unread"] and read["unread_count"] == 0 and read["last_read_at"]
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             task = pool.submit(chat, a, "普通聊天第一条")
             wait_running(a)
-            assert session(a)["needs_you"]
-            chat(a, "busy", 409)
+            assert not session(a)["needs_you"]
+            accepted = chat(a, "busy", 202)
+            assert accepted["queued"] and accepted["message"]["status"] == "queued"
+            owner.request(sp(a) + "/queue/" + accepted["message_id"], "DELETE", expected=204)
             reply = task.result()
         assert reply["session_id"] == a and "普通聊天第一条" in reply["text"]
         result = session(a)
@@ -70,11 +72,15 @@ def check_sessions():
         history = owner.request(sp(a) + "/messages")["items"]
         assert [x["role"] for x in history] == ["user", "assistant"] and history[0]["content"] == "普通聊天第一条"
         assert owner.request(sp(b) + "/messages")["items"] == []
-        # Reset fences a reply already in flight, without deleting the user message.
+        # Only stopping the observed turn fences an in-flight reply.
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             task = pool.submit(chat, b, "reset old reply", 409)
             wait_running(b)
-            owner.request(sp(b) + "/state", "PATCH", {"status": "idle", "needs_you": False, "has_unread": False})
+            turn = session(b)["active_turn_id"]
+            state = owner.request(sp(b) + "/state", "PATCH", {"status": "idle", "needs_you": False, "has_unread": False})
+            assert state["active_turn_id"] == turn and state["status"] == "running"
+            stopped = owner.request(sp(b) + "/stop", "POST", {"turn_id": turn})
+            assert stopped["stopped_turn_id"] == turn
             task.result()
         assert session(b)["status"] == "idle" and len(owner.request(sp(b) + "/messages")["items"]) == 1
         # Deletion is final even while an ordinary reply is being returned.
@@ -92,7 +98,7 @@ def check_sessions():
         assert len(owner.request(sp(failed) + "/messages")["items"]) == 1
         owner.request(sp(failed), "DELETE", expected=204)
         owner.request(sp(b), "DELETE", expected=204)
-        print("PASS: authenticated session CRUD, owner boundaries, ordinary text reply, unread/read/needs-you, running conflict, error/reset/delete fencing", flush=True)
+        print("PASS: authenticated session CRUD, owner boundaries, ordinary text reply, unread/read/needs-you, queue admission, error/stop/delete fencing", flush=True)
         # Exercise the runtime's admission too: the incoming prompt fits,
         # but materializing the model/Skill/system files for a new CLI session does not.
         fresh=owner.request(sessions,"POST",{},201)["id"]

@@ -6,13 +6,10 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
 
-	"github.com/antu58/paico/packages/protocol"
 	"github.com/lib/pq"
 )
 
@@ -83,30 +80,14 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 		must(t.QueryRowContext(ctx, "SELECT default_upload_node_id FROM users WHERE id=$1", p.UserID).Scan(&target))
 		snapshot["default_upload_node_id"] = target
 	}
-	var connectors []connectorView
-	if selection.domains["bots"] || selection.domains["connectors"] {
-		connectors = a.connectorsFor(ctx, t, p.UserID, "")
-	}
 	if selection.domains["bots"] {
+		connectors := a.connectorsFor(ctx, t, p.UserID, "")
 		var bots []map[string]any
 		raw := many(ctx, t, `SELECT x.*,COALESCE((SELECT json_agg(bs.skill_id ORDER BY bs.skill_id) FROM bot_skills bs JOIN skills s ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) WHERE bs.user_id=x.user_id AND bs.bot_id=x.id AND (NOT s.builtin OR s.builtin_mountable) AND s.deleted_at IS NULL),'[]') AS skill_ids,`+botProjectRelations+` AS project_relations FROM bots x WHERE x.user_id=$1 AND x.deleted_at IS NULL ORDER BY x.name,x.id`, p.UserID)
 		must(json.Unmarshal(a.chatPreferenceRows(raw), &bots))
-		func() {
-			defer a.fileLocks.lock(p.UserID)()
-			for _, bot := range bots {
-				key := bot["id"].(string)
-				content, err := os.ReadFile(filepath.Join(a.root, p.UserID, "bots", key, "MEMORY.md"))
-				must(err)
-				bot["memory"] = string(content)
-			}
-		}()
 		byMember := map[string][]connectorView{}
 		for _, c := range connectors {
 			byMember[c.BotID] = append(byMember[c.BotID], c)
-		}
-		byBot := map[string][]protocol.BotWebhook{}
-		for _, hook := range a.webhooksFor(ctx, t, p.UserID, "") {
-			byBot[hook.BotID] = append(byBot[hook.BotID], hook)
 		}
 		for _, bot := range bots {
 			member := bot["id"].(string)
@@ -115,11 +96,6 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 				rows = []connectorView{}
 			}
 			bot["connectors"] = rows
-			hooks := byBot[member]
-			if hooks == nil {
-				hooks = []protocol.BotWebhook{}
-			}
-			bot["webhooks"] = hooks
 		}
 		snapshot["bots"] = bots
 	}
@@ -138,7 +114,7 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 			LEFT JOIN (SELECT project_id, count(*) AS total FROM items
 				WHERE user_id=$1 AND project_id IS NOT NULL AND status IN ('done','canceled')
 				GROUP BY project_id) h ON h.project_id=p.id`
-		snapshot["projects"] = a.attachProjectTasks(ctx, t, p.UserID, many(ctx, t, overview, p.UserID), "", false)
+		snapshot["projects"] = a.projectCards(ctx, t, p.UserID, many(ctx, t, overview, p.UserID), "", false, false)
 	}
 	if selection.domains["groups"] {
 		snapshot["groups"] = many(ctx, t, groupSelect, p.UserID)
@@ -171,8 +147,5 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 			args = append(args, pq.Array(ids))
 		}
 		snapshot["sessions"] = a.chatPreferenceRows(many(ctx, t, query+chatSessionRecent, args...))
-	}
-	if selection.domains["connectors"] {
-		snapshot["connectors"] = connectors
 	}
 }

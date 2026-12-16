@@ -247,13 +247,31 @@ func (a *app) createOwnerTask(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	ctx, p, project := r.Context(), who(r), r.PathValue("id")
 	i := readInput(w, r)
-	scheduleFields(i, "title", "description", "status", "done_means")
+	scheduleFields(i, "title", "description", "status", "done_means", "client_request_id")
+	requestID := i.str("client_request_id")
+	if i["client_request_id"] != nil {
+		require(requestID != "" && requestID == i.raw("client_request_id") && localFileText(requestID, 128), 400, "invalid client request ID")
+	}
+	hash := digest(string(mustJSON([]any{project, i})))
 	var result json.RawMessage
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		require(project == "" || a.projectAccess(ctx, t, p, safeID(project), ""), 404, "project not found")
 		exec(ctx, t, "SELECT set_config('paico.task_actor',$1,true)", "owner:"+p.UserID)
+		if requestID != "" {
+			var previous, task string
+			err := t.QueryRowContext(ctx, "SELECT request_hash,task_id FROM task_create_receipts WHERE user_id=$1 AND request_id=$2", p.UserID, requestID).Scan(&previous, &task)
+			if err == nil {
+				require(previous == hash, 409, "INTENT_CONFLICT: request ID already used")
+				result = a.taskRow(ctx, t, p.UserID, task)
+				return
+			}
+			mustUnlessNoRows(err)
+		}
 		key := a.insertTask(ctx, t, p.UserID, project, "", "", "planned", i)
+		if requestID != "" {
+			exec(ctx, t, "INSERT INTO task_create_receipts(user_id,request_id,request_hash,task_id) VALUES($1,$2,$3,$4)", p.UserID, requestID, hash, key)
+		}
 		result = a.taskRow(ctx, t, p.UserID, key)
 	})
 	jsonOut(w, 201, result)
@@ -369,7 +387,8 @@ func (a *app) changeTask(ctx context.Context, t *sql.Tx, p actor, key, bot, stat
 	if status == "needs-you" && session != "" && (current != "needs-you" || i["question"] != nil) {
 		a.askTask(ctx, t, user, key, session, firstConfigured(i.str("question"), i.str("summary"), summary, title), i)
 	}
-	if session == "" && status != "" {
+	// Legacy item cards settle against the exact original activity below.
+	if session == "" && status != "" && !reopen {
 		a.syncItemSession(ctx, t, p, key, "", i.str("activity_id"))
 	}
 	return a.taskRow(ctx, t, user, key)

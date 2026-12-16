@@ -186,10 +186,8 @@ func TestPlatformChatDefaultsAdminContract(t *testing.T) {
 	if got := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/bots/"+bot+"/chat-defaults", "updateBotChatDefaults", `{"chat_engine":"claude"}`, false, 409)); got["code"] != "CHAT_DEFAULTS_PLATFORM_MANAGED" {
 		t.Fatal(got)
 	}
-	for _, route := range []struct{ path, op string }{{"/api/v1/chat-resources", "listChatResources"}, {"/api/v1/chat/resources", "listChatResourcesAlias"}} {
-		got := platformObject(t, callPlatform(t, a, "GET", route.path, route.op, "", false, 200))
-		if got["agents"] == nil || got["chat_defaults"].(map[string]any)["engine"] != "agy" {
-			t.Fatal(got)
-		}
+	resources := platformObject(t, callPlatform(t, a, "GET", "/api/v1/chat-resources", "listChatResources", "", false, 200))
+	if resources["agents"] == nil || resources["chat_defaults"].(map[string]any)["engine"] != "agy" {
+		t.Fatal(resources)
 	}
 }

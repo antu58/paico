@@ -77,9 +77,10 @@ func (a *app) listNotifications(w http.ResponseWriter, r *http.Request) {
 		status = "pending"
 	}
 	require(status == "pending" || status == "all", 400, "invalid notification status")
-	// A single statement keeps the count and list on the same snapshot.
+	// Pending is authoritative, just like the workspace. Only history is
+	// capped. A single statement keeps the count and list on the same snapshot.
 	jsonOut(w, 200, one(ctx, a.db, `SELECT
-		(SELECT COALESCE(json_agg(n),'[]') FROM (`+notificationsQuery+` LIMIT 100) n) AS notifications,
+		(SELECT COALESCE(json_agg(n),'[]') FROM (`+notificationsQuery+` LIMIT CASE WHEN $2='all' THEN 100 END) n) AS notifications,
 		(SELECT count(*) FROM user_notifications WHERE user_id=$1 AND status='pending') AS pending_count`, user, status))
 }
 

@@ -93,7 +93,7 @@ func (r DomainEventRouter) Route(ctx context.Context, t *sql.Tx, e DomainEvent, 
 	must(err)
 	n, err := res.RowsAffected()
 	must(err)
-	if n == 0 {
+	if n == 0 || !activeUser(ctx, t, e.UserID) {
 		return false
 	}
 	if slices.Contains(deviceEventTypes, e.Type) {

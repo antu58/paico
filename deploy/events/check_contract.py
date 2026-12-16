@@ -21,6 +21,10 @@ def check():
         assert init['command'] == ['apply', '--manifest', '/manifest.json']
         assert set(init['environment']) == {'NATS_ADMIN_URL'}
         assert core['depends_on']['event-init']['condition'] == 'service_completed_successfully'
+        identity = services['identity-provider']['environment']
+        assert identity['IDENTITY_USER_EVENTS_SUBJECT'] == 'skiff.events.identity.lifecycle'
+        assert identity['IDENTITY_EVENT_BUS_INBOX_PREFIX'] == '_INBOX.skiff-identity'
+        assert 'EVENT_IDENTITY_PASSWORD' in identity['IDENTITY_EVENT_BUS_URL']
         env = core['environment']
         assert env['EVENT_NATS_USER'] == 'skiff-server' and env['EVENT_ROUTER_NATS_USER'] == 'skiff-event-router'
         assert env['EVENT_NATS_PASSWORD'] != env['EVENT_ROUTER_NATS_PASSWORD']

@@ -77,7 +77,7 @@ func webhookByPublicID(ctx context.Context, q querier, publicID string) webhookC
 }
 
 func requireWebhookBot(ctx context.Context, q querier, user, bot string) {
-	require(exists(ctx, q, `SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, user, bot), 404, "Pai not found")
+	require(exists(ctx, q, `SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL AND EXISTS(SELECT FROM users WHERE id=$1 AND deleted_at IS NULL)`, user, bot), 404, "Pai not found")
 }
 func webhookFields(i input, allowed ...string) {
 	for k := range i {
@@ -336,6 +336,9 @@ func (a *app) webhookSession(ctx context.Context, t *sql.Tx, c webhookConfig, ev
 // atomic with concurrent deliveries, credential changes and member deletion.
 func (a *app) admitWebhook(ctx context.Context, t *sql.Tx, c webhookConfig, headers http.Header, body []byte, sample bool, now time.Time) webhookAdmission {
 	task := "task_" + id()[:24]
+	if !activeUser(ctx, t, c.UserID) {
+		return webhookAdmission{status: 403, message: "webhook disabled"}
+	}
 	if !c.Enabled {
 		updateWebhookCall(ctx, t, c.ID, "", "disabled", nil, nil, now)
 		return webhookAdmission{status: 403, message: "webhook disabled"}
@@ -357,10 +360,6 @@ func (a *app) admitWebhook(ctx context.Context, t *sql.Tx, c webhookConfig, head
 		recordRejected("rejected_signature", false, "Invalid webhook signature")
 		return webhookAdmission{status: 401, message: "invalid webhook signature"}
 	}
-	if retry := webhookRateLimit(ctx, t, c, now); retry > 0 {
-		recordRejected("rate_limited", true, "Webhook rate limit exceeded")
-		return webhookAdmission{status: 429, message: "webhook rate limit exceeded", retryAfter: retry}
-	}
 	obj := webhookdriver.DecodeObject(body)
 	delivery, event := webhookdriver.IDs(c.Adapter, headers, obj)
 	delivery, event = webhookSafeKey(delivery, secret), webhookSafeKey(event, secret)
@@ -373,6 +372,10 @@ func (a *app) admitWebhook(ctx context.Context, t *sql.Tx, c webhookConfig, head
 			return webhookAdmission{status: 202, result: protocol.BotWebhookAccepted{TaskID: existing, WebhookID: c.ID, SessionID: session.String, Status: "accepted", Deduplicated: true}}
 		}
 		mustUnlessNoRows(err)
+	}
+	if retry := webhookRateLimit(ctx, t, c, now); retry > 0 {
+		recordRejected("rate_limited", true, "Webhook rate limit exceeded")
+		return webhookAdmission{status: 429, message: "webhook rate limit exceeded", retryAfter: retry}
 	}
 	session := a.webhookSession(ctx, t, c, event)
 	permission := c.Permission

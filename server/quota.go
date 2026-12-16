@@ -199,7 +199,7 @@ func (a *app) requireRuntimeCredential(r *http.Request) {
 func (a *app) runtimeQuotaLease(w http.ResponseWriter, r *http.Request) {
 	a.requireRuntimeCredential(r)
 	user := safeID(readInput(w, r).str("user_id"))
-	require(exists(r.Context(), a.db, "SELECT 1 FROM users WHERE id=$1", user), 404, "user not found")
+	require(activeUser(r.Context(), a.db, user), 404, "user not found")
 	a.grantStorageLease(w, r, user)
 }
 func (a *app) runtimeQuotaRelease(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +236,7 @@ func (a *app) runtimeQuota(w http.ResponseWriter, r *http.Request) {
 	a.requireRuntimeCredential(r)
 	i := readInput(w, r)
 	user := safeID(i.str("user_id"))
+	require(activeUser(r.Context(), a.db, user), 404, "user not found")
 	incoming := i.integer("incoming_bytes")
 	require(incoming >= 0, 400, "invalid incoming bytes")
 	s := a.checkStorage(r.Context(), a.db, user, incoming, false)

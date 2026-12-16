@@ -354,6 +354,7 @@ func (a *app) runScheduleHTTP(w http.ResponseWriter, r *http.Request) {
 // A retry reserves an active slot at acceptance, not after execution, so the
 // quota cannot be exceeded by another creation during the retry.
 func (a *app) requestScheduleRun(ctx context.Context, t *sql.Tx, user, key string, retry bool) {
+	require(activeUser(ctx, t, user), 403, "user access revoked")
 	s := lockSchedule(ctx, t, user, key)
 	require(s.RunningAt == nil && !exists(ctx, t, `SELECT 1 FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, user, key), 409, "SCHEDULE_ALREADY_RUNNING: 定时任务正在执行或等待执行")
 	retry = retry || s.ConsecutiveFailures >= 3
@@ -469,7 +470,7 @@ func (d *scheduleDispatcher) run(ctx context.Context) {
 				}
 			}
 			var candidates []scheduleCandidate
-			must(json.Unmarshal(many(ctx, d.app.db, `SELECT s.user_id,s.id,s.running_at IS NOT NULL AS running FROM scheduled_tasks s LEFT JOIN schedule_run_requests q
+			must(json.Unmarshal(many(ctx, d.app.db, `SELECT s.user_id,s.id,s.running_at IS NOT NULL AS running FROM scheduled_tasks s JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL LEFT JOIN schedule_run_requests q
 				ON (q.user_id,q.schedule_id)=(s.user_id,s.id)
 				WHERE (s.enabled AND s.status='active' AND s.next_run_at<=$1 AND s.running_at IS NOT NULL)
 				OR ($2 AND s.running_at IS NULL AND NOT(s.user_id=ANY($3::text[]))
@@ -532,7 +533,7 @@ func (d *scheduleDispatcher) claim(ctx context.Context, c scheduleCandidate, cap
 	var job *scheduleJob
 	tx(ctx, d.app.db, func(t *sql.Tx) {
 		userLock(ctx, t, c.UserID)
-		if !exists(ctx, t, `SELECT 1 FROM scheduled_tasks WHERE user_id=$1 AND id=$2`, c.UserID, c.ID) {
+		if !activeUser(ctx, t, c.UserID) || !exists(ctx, t, `SELECT 1 FROM scheduled_tasks WHERE user_id=$1 AND id=$2`, c.UserID, c.ID) {
 			return
 		}
 		s := lockSchedule(ctx, t, c.UserID, c.ID)
@@ -640,7 +641,7 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 		// The account lock and stable message key fence both concurrent and late replays.
 		claimTurn := scheduleTurn(s)
 		messageID = digest("schedule:" + claimTurn)[:32]
-		if !exists(ctx, t, `SELECT 1 FROM scheduled_tasks WHERE user_id=$1 AND id=$2 AND running_at=$3`, s.UserID, s.ID, s.RunningAt) ||
+		if !activeUser(ctx, t, s.UserID) || !exists(ctx, t, `SELECT 1 FROM scheduled_tasks WHERE user_id=$1 AND id=$2 AND running_at=$3`, s.UserID, s.ID, s.RunningAt) ||
 			exists(ctx, t, "SELECT FROM session_messages WHERE id=$1", messageID) {
 			onTransactionCommit(t, func() { deferred = true })
 			return

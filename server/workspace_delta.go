@@ -23,7 +23,7 @@ const (
 	workspaceCheckpointInterval = 30 * time.Minute
 )
 
-var workspaceDomains = []string{"bots", "notifications", "schedules", "projects", "groups", "skills", "items", "workers", "collaborations", "sessions", "connectors", "nodes", "profile", "cloud_setup"}
+var workspaceDomains = []string{"bots", "notifications", "schedules", "projects", "groups", "skills", "items", "workers", "collaborations", "sessions", "nodes", "profile", "cloud_setup"}
 
 // A cursor records transaction visibility, not the maximum outbox ID. A
 // transaction may allocate its outbox ID before another transaction commits;
@@ -186,7 +186,7 @@ func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 	case "bot", "project", "project_group":
 		// Read-only connector bindings also derive validity from these
 		// member/project/group relationships.
-		s.add("bots", "projects", "groups", "connectors")
+		s.add("bots", "projects", "groups")
 	case "skill":
 		s.add("skills", "bots", "workers", "nodes")
 	case "collaboration":
@@ -200,7 +200,7 @@ func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 	case "task":
 		s.add("items", "projects")
 	case "connector":
-		s.add("connectors", "bots")
+		s.add("bots")
 	case "schedule":
 		s.add("schedules")
 	case "notification":
@@ -242,6 +242,11 @@ func (a *app) workspaceDelta(w http.ResponseWriter, r *http.Request) {
 	for _, domain := range strings.Split(query.Get("domains"), ",") {
 		if domain == "" {
 			continue
+		}
+		// Older clients may still force a connector refresh. The only
+		// connector projection now belongs to its Pai.
+		if domain == "connectors" {
+			domain = "bots"
 		}
 		known := false
 		for _, candidate := range workspaceDomains {

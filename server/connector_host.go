@@ -17,7 +17,7 @@ func (a *app) imManager() *connector.Manager {
 
 func (a *app) LoadIMConfigs(ctx context.Context) ([]connector.Config, error) {
 	rows, err := a.db.QueryContext(ctx, `SELECT c.user_id,c.id,c.bot_id,c.kind,c.app_id,c.secret_ciphertext,c.config FROM connectors c
- JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.bot_id) WHERE c.enabled AND c.kind IN ('feishu','wechat') AND b.deleted_at IS NULL AND b.deleting_at IS NULL`)
+ JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.bot_id) JOIN users u ON u.id=c.user_id AND u.deleted_at IS NULL WHERE c.enabled AND c.kind IN ('feishu','wechat') AND b.deleted_at IS NULL AND b.deleting_at IS NULL`)
 	if err != nil {
 		return nil, err
 	}

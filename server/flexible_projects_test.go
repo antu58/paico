@@ -163,7 +163,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	}
 	exec(ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents,allowed_repos,os_version) VALUES($1,'desktop',$2,'My computer','desktop',true,ARRAY['/fixture/Desktop'],'macOS 26.2'),($1,'phone',$2,'Phone','ios',true,'{}','iOS 26.2'),($3,'other-device','other','Other account','desktop',true,ARRAY['/private/other'],'Windows 10.0.22631')`, p.UserID, p.Subject, other)
 	route := a.resolveExecution(ctx, db, p, bot, "", "")
-	if route.Status != "select_node" || route.CanAssociate {
+	if route.Status != "agent_unavailable" || len(route.Options) != 0 || route.CanAssociate {
 		t.Fatal(route)
 	}
 	if raw := cb("lookup_nodes", `{}`, 200); !strings.Contains(raw, "My computer") || strings.Contains(raw, `"allowed_repos"`) || strings.Contains(raw, "/fixture/Desktop") || !strings.Contains(raw, `"os_version":"macOS 26.2"`) || strings.Contains(raw, "/private/other") || strings.Contains(raw, "Phone") || strings.Contains(raw, "Other account") || strings.Contains(raw, "iOS 26.2") || strings.Contains(raw, "Windows 10.0.22631") {

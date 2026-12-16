@@ -88,7 +88,7 @@ func (d *imDispatcher) run(ctx context.Context) {
 
 const imReady = ` FROM connector_inbox i JOIN bot_sessions s ON s.id=i.session_id
 	JOIN connectors c ON (c.user_id,c.id,c.bot_id)=(i.user_id,i.connector_id,i.bot_id)
-	JOIN bots b ON (b.user_id,b.id)=(i.user_id,i.bot_id) JOIN users u ON u.id=i.user_id
+	JOIN bots b ON (b.user_id,b.id)=(i.user_id,i.bot_id) JOIN users u ON u.id=i.user_id AND u.deleted_at IS NULL
 	WHERE i.state='queued' AND c.enabled AND c.app_id=i.source_app_id AND s.active_turn_id IS NULL AND s.deleting_at IS NULL
 	AND b.deleting_at IS NULL AND b.deleted_at IS NULL` + noForegroundQueue
 

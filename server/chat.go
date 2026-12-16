@@ -17,6 +17,21 @@ func (a *app) runtimeRequest(ctx context.Context, path string, payload any, stre
 	if a.runtimeURL == "" {
 		return nil, fmt.Errorf("runtime not configured")
 	}
+	if data, ok := payload.(map[string]any); ok && path != "/chat/abort" && a.db != nil {
+		if user, _ := data["user_id"].(string); user != "" {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithCancel(ctx)
+			handle := &runtimeRequestHandle{cancel}
+			a.runtimeRequests.Store(handle, user)
+			defer a.runtimeRequests.Delete(handle)
+			defer cancel()
+			// Register first so deletion either cancels us or is visible here.
+			var active bool
+			if err := a.db.QueryRowContext(ctx, "SELECT deleted_at IS NULL FROM users WHERE id=$1", user).Scan(&active); err != nil || !active {
+				return nil, sessionUnavailable
+			}
+		}
+	}
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -136,11 +151,12 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 			quotaErrorResponse(w, quota)
 			return
 		}
-		if category := failureClass(err); category.cliCode() != "" {
+		category := failureClass(err)
+		if category.cliCode() != "" {
 			jsonOut(w, http.StatusConflict, map[string]string{"code": category.cliCode(), "error": category.reason()})
 			return
 		}
-		jsonOut(w, 503, map[string]string{"error": err.Error()})
+		jsonOut(w, 503, map[string]string{"code": strings.ToUpper(string(category)), "error": category.reason()})
 		return
 	}
 	jsonOut(w, 200, result)
@@ -216,7 +232,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	a.callsMu.Unlock()
 	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
 	p, ctx, bot := call.Actor, r.Context(), call.Bot
-	require(a.botAccess(ctx, a.db, p, bot), 403, "Pai access revoked")
+	require(activeUser(ctx, a.db, p.UserID) && a.botAccess(ctx, a.db, p, bot), 403, "Pai access revoked")
 	if call.Permission == "plain_chat" && call.Session != "" && call.Turn != "" {
 		require(exists(ctx, a.db, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND deleting_at IS NULL`, p.UserID, call.Session, bot, call.Turn), 403, "conversation access expired")
 	}

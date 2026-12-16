@@ -264,6 +264,10 @@ func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 	resetGate := make(chan struct{})
 	var resetOnce sync.Once
 	resetRuntime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/chat/abort" {
+			jsonOut(w, 200, map[string]bool{"ok": true})
+			return
+		}
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		fmt.Fprintln(w, `{"type":"delta","delta":"interrupted"}`)
 		w.(http.Flusher).Flush()
@@ -285,6 +289,12 @@ func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 	if w := call("PATCH", "/api/v1/sessions/"+resetSession+"/state", "updateChatSession", "stream-owner", `{"status":"idle"}`); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	if !exists(ctx, a.db, "SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id=$2 AND status='running'", resetSession, start.TurnID) {
+		t.Fatal("state patch interrupted a live turn")
+	}
+	if w := call("POST", "/api/v1/sessions/"+resetSession+"/stop", "stopChatSession", "stream-owner", fmt.Sprintf(`{"turn_id":%q}`, start.TurnID)); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
 	end = waitChatStream(t, ch, "chat.stream.end")
 	if end.Status != "canceled" || end.TurnID != start.TurnID || len(readStreams("stream-owner")) != 0 {
 		t.Fatal("reset did not clear active stream", end)
@@ -298,7 +308,7 @@ func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("reset did not release late response")
 	}
-	if exists(ctx, a.db, `SELECT 1 FROM session_messages WHERE session_id=$1 AND role='assistant'`, resetSession) {
+	if !exists(ctx, a.db, `SELECT 1 FROM session_messages WHERE session_id=$1 AND role='assistant' AND interrupted AND content='interrupted'`, resetSession) || exists(ctx, a.db, `SELECT 1 FROM session_messages WHERE session_id=$1 AND role='assistant' AND NOT interrupted`, resetSession) {
 		t.Fatal("stale reply persisted after reset")
 	}
 	select {

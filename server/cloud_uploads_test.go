@@ -94,13 +94,16 @@ func TestCloudUploadsOwnerLeaseQuotaAndReceipt(t *testing.T) {
 	}))
 	defer node.Close()
 	f.a.cloudUploadURL = node.URL + "/internal/cloud-uploads"
+	uploadID, content := "", "test"
 	upload := func(name, session, bot string, want int) map[string]any {
 		t.Helper()
 		var b bytes.Buffer
 		m := multipart.NewWriter(&b)
 		part, err := m.CreateFormFile("file", name)
 		must(err)
-		_, err = part.Write([]byte("test"))
+		_, err = part.Write([]byte(content))
+		must(err)
+		must(m.WriteField("client_upload_id", uploadID))
 		must(err)
 		must(m.WriteField("session_id", session))
 		must(m.WriteField("bot_id", bot))
@@ -130,10 +133,21 @@ func TestCloudUploadsOwnerLeaseQuotaAndReceipt(t *testing.T) {
 		t.Fatal("quota or authorization bypassed")
 	}
 	exec(f.ctx, f.a.db, "UPDATE users SET cloud_storage_quota_bytes=NULL WHERE id=$1", f.p.UserID)
+	uploadID = id()
 	res := upload("表 +.pdf", f.origin, f.bots[0], 201)
 	if res["node_id"] != "cloud" || res["name"] != "表 + (1).pdf" || res["path"] != "/uploads/"+f.origin+"/表 + (1).pdf" || res["size_bytes"] != float64(4) || res["is_directory"] != false || storageSnapshot(f.ctx, f.a.db, f.p.UserID).WorkerUsedBytes < 4 {
 		t.Fatal(res)
 	}
+	if retry := upload("表 +.pdf", f.origin, f.bots[0], 201); retry["path"] != res["path"] {
+		t.Fatal("receipt mismatch")
+	}
+	content = "diff"
+	upload("表 +.pdf", f.origin, f.bots[0], 409)
+	if calls.Load() != 1 {
+		t.Fatal("retry wrote another file")
+	}
+	content = "test"
+	uploadID = ""
 	for _, code := range []int{413, 429, 503, 507} {
 		status.Store(int32(code))
 		upload("表 +.pdf", f.origin, "", code)

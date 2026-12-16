@@ -94,6 +94,9 @@ func (a *app) projectNodePreference(parent context.Context, p nodePreference) {
 	defer release()
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.user)
+		if !activeUser(ctx, t, p.user) {
+			return
+		}
 		// An older job may have left the queue first but acquired its lease last.
 		if p.worker != "" && !exists(ctx, t, `SELECT 1 FROM (SELECT id FROM workers WHERE user_id=$1 AND bot_id=$2 AND status='succeeded' ORDER BY updated_at DESC,id DESC LIMIT 1) latest WHERE id=$3`, p.user, p.bot, p.worker) {
 			return
@@ -122,6 +125,9 @@ func (a *app) repairProjectMemory(parent context.Context, user string) (ok bool)
 	defer release()
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
+		if !activeUser(ctx, t, user) {
+			return
+		}
 		a.syncProjectMemory(ctx, t, user, "")
 		a.removeNodePreferences(ctx, t, user, "")
 	})
@@ -163,7 +169,7 @@ func (a *app) refreshProjectMemories(ctx context.Context) {
 			after := ""
 			for ctx.Err() == nil {
 				var ids []string
-				rows, err := a.db.QueryContext(ctx, "SELECT id FROM users WHERE id>$1 ORDER BY id LIMIT 128", after)
+				rows, err := a.db.QueryContext(ctx, "SELECT id FROM users WHERE deleted_at IS NULL AND id>$1 ORDER BY id LIMIT 128", after)
 				if err == nil {
 					for rows.Next() {
 						var user string

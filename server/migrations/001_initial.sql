@@ -13,8 +13,32 @@ CREATE TABLE users (
     cloud_preferences jsonb NOT NULL DEFAULT '{}',
     cloud_storage_updated_at timestamptz DEFAULT now() NOT NULL,
     default_upload_node_id text DEFAULT 'cloud'::text NOT NULL,
+    deleted_at timestamptz,
     CONSTRAINT users_pkey PRIMARY KEY (id),
     CONSTRAINT users_subject_key UNIQUE (subject)
+);
+
+CREATE TABLE cloud_inventory (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    revision uuid NOT NULL DEFAULT gen_random_uuid()
+);
+INSERT INTO cloud_inventory DEFAULT VALUES;
+
+CREATE FUNCTION bump_cloud_inventory() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE cloud_inventory SET revision=gen_random_uuid();
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER users_inventory AFTER INSERT OR DELETE OR UPDATE OF id,deleted_at ON users
+    FOR EACH ROW EXECUTE FUNCTION bump_cloud_inventory();
+
+CREATE TABLE task_create_receipts (
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    request_id text NOT NULL,
+    request_hash text NOT NULL,
+    task_id text NOT NULL,
+    PRIMARY KEY (user_id,request_id)
 );
 
 CREATE TABLE agent_nodes (

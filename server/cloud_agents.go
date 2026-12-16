@@ -362,11 +362,36 @@ type adminCloudAgent struct {
 
 func (a *app) cloudAgentList(w http.ResponseWriter) { jsonOut(w, 200, a.agentCatalog(false)) }
 func (a *app) chatResources(w http.ResponseWriter, r *http.Request) {
+	a.requireOwner(r)
+	w.Header().Set("Cache-Control", "no-store")
+	a.cloudAgentSyncMu.RLock()
+	defer a.cloudAgentSyncMu.RUnlock()
 	if a.userManaged() {
-		a.userCloudAPI(w, r)
+		v := a.cloudView(r.Context(), a.db, who(r).UserID, nil)
+		agents := make([]adminCloudAgent, 0, len(v.Engines))
+		for _, e := range v.Engines {
+			if !e.LoggedIn {
+				continue
+			}
+			models := e.Models
+			if models == nil {
+				models = []protocol.AgentModelCapability{}
+			}
+			agents = append(agents, adminCloudAgent{Engine: e.Engine, Name: e.Name, Enabled: true, Found: e.Found, Runnable: e.Runnable, Available: e.Available,
+				Status: e.Status, Version: e.Version, DefaultModel: e.DefaultModel, DefaultThinking: e.DefaultThinking, ModelCount: len(models), Models: models})
+		}
+		var defaults *platformChatDefaultsView
+		if d := v.cliPreferences.Chat; d != nil {
+			defaults = &platformChatDefaultsView{platformChatDefaults: *d, Available: v.valid(d)}
+			if defaults.Available {
+				defaults.EffectiveEngine, defaults.EffectiveModel, defaults.EffectiveThinking = d.Engine, d.Model, d.Thinking
+			}
+		}
+		jsonOut(w, 200, map[string]any{"agents": agents, "chat_defaults": defaults, "user_managed_models": true})
 		return
 	}
-	jsonOut(w, 200, a.agentCatalog(true))
+	catalog := a.agentCatalog(true)
+	jsonOut(w, 200, map[string]any{"agents": catalog["agents"], "chat_defaults": catalog["chat_defaults"], "user_managed_models": false})
 }
 func (a *app) agentCatalog(availableOnly bool) map[string]any {
 	s, defaults := a.chatDefaultsSnapshot()

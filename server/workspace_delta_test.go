@@ -205,12 +205,19 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES
 		('worker.updated',$1,'worker',$2,'{}'),('schedule.updated',$1,'schedule',$2,'{}'),('connector.updated',$1,'connector',$2,'{}'),('notification.updated',$1,'notification',$2,'{}')`, p.UserID, id())
 	modules := delta(p, cursor(nodeChanged), "")
-	assertOnly(modules, "bots", "workers", "schedules", "schedule_limits", "connectors", "notifications")
+	assertOnly(modules, "bots", "workers", "schedules", "schedule_limits", "notifications")
 	// Projects, groups, member labels and connector binding validity share
 	// a projection dependency; a project rename must keep all four aligned.
 	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('project.updated',$1,'project',$2,'{}')`, p.UserID, id())
 	relations := delta(p, cursor(modules), "")
-	assertOnly(relations, "bots", "projects", "groups", "connectors", "tasks", "activities")
+	assertOnly(relations, "bots", "projects", "groups", "tasks", "activities")
+	var projected []map[string]json.RawMessage
+	must(json.Unmarshal(relations["projects"], &projected))
+	for _, project := range projected {
+		if _, duplicate := project["tasks"]; duplicate {
+			t.Fatal("workspace duplicated task projection")
+		}
+	}
 	// A toast is ephemeral feedback, not replayable workspace state.
 	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('toast',$1,'bot',$2,'{}')`, p.UserID, id())
 	toast := delta(p, cursor(relations), "")

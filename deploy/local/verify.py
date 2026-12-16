@@ -57,8 +57,9 @@ def main():
     assert len(bots) == 1 and bots[0]["kind"] == "secretary" and bots[0]["project_id"] is None
     secretary = bots[0]["id"]
     snapshot=request("/workspace")
-    assert set(snapshot)>={"bots","projects","groups","skills","nodes","items","workers","sessions","connectors"}
-    assert snapshot["bots"][0]["id"] == secretary and "memory" in snapshot["bots"][0] and snapshot["bots"][0]["skill_ids"]
+    assert set(snapshot)>={"bots","projects","groups","skills","nodes","items","workers","sessions","tasks"}
+    assert "connectors" not in snapshot and "connectors" in snapshot["bots"][0]
+    assert snapshot["bots"][0]["id"] == secretary and "memory" not in snapshot["bots"][0] and snapshot["bots"][0]["skill_ids"]
     assert other.request(BASE+"/workspace")["bots"][0]["id"] != secretary
     assert snapshot["projects"] == [] and snapshot["groups"] == []
     welcome, = snapshot["sessions"]

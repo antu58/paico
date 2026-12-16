@@ -91,6 +91,32 @@ func hostCall(ctx context.Context, method, url, token string, body, out any) err
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+// Only retain the validator after successfully decoding a complete inventory.
+// A transport or decoding failure forces a full reconciliation on recovery.
+func fetchSharedUsers(ctx context.Context, server, secret, tag string) (map[string]string, string, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", server+"/internal/cloud-node/users", nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+secret)
+	if tag != "" {
+		req.Header.Set("If-None-Match", tag)
+	}
+	resp, err := hostHTTP.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified && tag != "" {
+		return nil, tag, nil
+	}
+	var users map[string]string
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&users) != nil || users == nil {
+		return nil, "", errors.New("invalid inventory")
+	}
+	return users, resp.Header.Get("ETag"), nil
+}
+
 // Shared external adapters are explicitly configured against the existing
 // read-only operator-provisioned CLI mount, never the physical-device PATH
 // fallback. Preserve local operator overrides and the platform admission
@@ -160,11 +186,15 @@ func runSharedHost(ctx context.Context) error {
 		}
 		wg.Wait()
 	}()
+	tag := ""
 	for ctx.Err() == nil {
 		var users map[string]string
-		if err := hostCall(ctx, "GET", server+"/internal/cloud-node/users", secret, nil, &users); err != nil {
+		users, tag, err = fetchSharedUsers(ctx, server, secret, tag)
+		if err != nil {
 			health.markUnavailable()
 			log.Print("cloud host registration unavailable")
+		} else if users == nil {
+			health.markReady(time.Now())
 		} else {
 			for u, stop := range running {
 				if _, ok := users[u]; !ok {

@@ -51,11 +51,6 @@ func (a *app) listQuery(r *http.Request, t, onlyID string) (string, []any) {
 	return query, args
 }
 func (a *app) list(w http.ResponseWriter, r *http.Request, t string) {
-	if t == "connectors" {
-		a.requireOwner(r)
-		jsonOut(w, 200, a.connectorsFor(r.Context(), a.db, who(r).UserID, ""))
-		return
-	}
 	q, args := a.listQuery(r, t, "")
 	rows := many(r.Context(), a.db, q, args...)
 	if t == "projects" {
@@ -67,11 +62,6 @@ func (a *app) list(w http.ResponseWriter, r *http.Request, t string) {
 	jsonOut(w, 200, rows)
 }
 func (a *app) get(w http.ResponseWriter, r *http.Request, t string) {
-	if t == "connectors" {
-		a.requireOwner(r)
-		jsonOut(w, 200, a.connectorFor(r.Context(), a.db, who(r).UserID, safeID(r.PathValue("id"))))
-		return
-	}
 	if t == "bots" {
 		p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
 		tx(ctx, a.db, func(t *sql.Tx) {
@@ -210,10 +200,6 @@ func validateThinking(v string) {
 	require(v == "" || strings.Contains("|off|minimal|low|medium|high|xhigh|max|", "|"+v+"|") && !strings.Contains(v, "|"), 400, "invalid thinking level")
 }
 func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
-	if t == "connectors" {
-		a.saveConnector(w, r, false)
-		return
-	}
 	p, i, ctx, key := who(r), readInput(w, r), r.Context(), safeID(r.PathValue("id"))
 	if t == "bots" || t == "skills" || t == "projects" {
 		defer a.quotaWriteLock(ctx, p.UserID)()

@@ -154,7 +154,7 @@ func GatewayAuth(db *sql.DB, gatewayIP, issuer string) Authenticate {
 		}
 		var userID string
 		// /api/me initializes the personal workspace before stream subscription.
-		err = db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE subject=$1", subject).Scan(&userID)
+		err = db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE subject=$1 AND deleted_at IS NULL", subject).Scan(&userID)
 		return userID, expiry, err == nil
 	}
 }

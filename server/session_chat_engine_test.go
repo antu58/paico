@@ -475,8 +475,9 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 
 	// Aborting or deleting an external turn sends a bounded best-effort
 	// abort even when that engine is no longer enabled.
-	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", empty, id())
-	call("PATCH", "/sessions/"+empty+"/state", "updateChatSession", `{"status":"idle"}`, 200)
+	observed := id()
+	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", empty, observed)
+	call("POST", "/sessions/"+empty+"/stop", "stopChatSession", string(mustJSON(map[string]string{"turn_id": observed})), 200)
 	readCall("/chat/abort", map[string]any{"session_key": sessionKey, "user_id": user})
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", empty, id())
 	exec(ctx, a.db, "UPDATE items SET status='done' WHERE session_id=$1 AND status='doing'", empty)

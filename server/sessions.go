@@ -16,7 +16,7 @@ import (
 
 // Sessions belong exclusively to the authenticated human and retain confirmed
 // execution results through the messages that initiated each worker.
-const chatSessionOwner = `user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2)`
+const chatSessionOwner = `user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL)`
 const chatSessionRecent = ` ORDER BY last_message_at DESC,id ASC`
 const chatSessionColumns = `id,user_id,bot_id,title,title_customized,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
     CASE WHEN active_turn_id IS NOT NULL OR EXISTS (
@@ -144,41 +144,22 @@ func (a *app) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	a.chatSessionBot(ctx, a.db, p, key)
 	patch := parsePlainSessionPatch(readInput(w, r))
-	var endedTurn sql.NullString
-	var abortExternal bool
-	var turnGeneration int
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		if patch.Status != nil && *patch.Status == "idle" {
-			var status, engine string
-			must(t.QueryRowContext(ctx, `SELECT status,COALESCE(active_turn_engine,chat_engine,''),active_turn_id,coalesce(active_turn_generation,0) FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 FOR UPDATE`, p.UserID, p.Subject, key).Scan(&status, &engine, &endedTurn, &turnGeneration))
-			abortExternal = status == "running" && engine != ""
-			expireApprovals(ctx, t, key, endedTurn.String)
-			exec(ctx, t, `UPDATE session_messages SET status='failed',error='回复中断，请重试' WHERE session_id=$1 AND status='sending' AND EXISTS(SELECT 1 FROM bot_sessions WHERE id=$1 AND user_id=$2)`, key, p.UserID)
-		}
+		// State patches can repair stale display flags, never terminate or
+		// manufacture a live turn. Only /stop may interrupt an exact turn.
 		changed(ctx, t, `UPDATE bot_sessions SET
-		status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE COALESCE($4::text,status) END,
+		status=CASE WHEN $4::text IS NULL THEN status WHEN active_turn_id IS NOT NULL THEN 'running' ELSE `+sessionInactiveStatus+` END,
 		has_unread=COALESCE($5::boolean,has_unread),
 		unread_count=CASE WHEN $5::boolean IS NULL THEN unread_count WHEN $5 THEN GREATEST(1,unread_count) ELSE 0 END,
 		last_read_at=CASE WHEN $5::boolean=false THEN now() ELSE last_read_at END,
 		title=COALESCE($6::text,title),
 		title_customized=title_customized OR $6::text IS NOT NULL,
-		active_turn_id=CASE WHEN $4::text='idle' THEN NULL ELSE active_turn_id END,
 		updated_at=now() WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key, patch.Status, patch.HasUnread, patch.Title)
-		if patch.NeedsYou != nil {
-			refreshSessionNeedsYou(ctx, t, p.UserID, key)
-		}
-		if patch.Status != nil && *patch.Status == "idle" {
-			exec(ctx, t, "UPDATE bot_sessions SET close_after_turn_id=NULL WHERE user_id=$1 AND id=$2", p.UserID, key)
+		if patch.NeedsYou != nil || patch.Status != nil {
 			refreshSessionNeedsYou(ctx, t, p.UserID, key)
 		}
 	})
-	if endedTurn.Valid {
-		a.chatStreams.finish(p.UserID, key, endedTurn.String, "canceled", "")
-	}
-	if abortExternal {
-		a.abortChatTurn(p, key, endedTurn.String, turnGeneration)
-	}
 	jsonOut(w, 200, a.chatPreferenceRow(one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)))
 }
 

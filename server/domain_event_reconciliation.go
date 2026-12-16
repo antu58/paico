@@ -44,7 +44,7 @@ func (a *app) reconcileWorkerReceipts(ctx context.Context, age time.Duration, cu
 	// for transport retries and independent consumers.
 	rows, err := a.db.QueryContext(ctx, `SELECT l.terminal_at,l.user_id,l.worker_id,l.terminal_message_id,
 		i.message_id IS NOT NULL,coalesce(o.event_type,''),coalesce(o.subject,''),coalesce(o.created_at,l.terminal_at),coalesce(o.payload,'{}'::jsonb)
-		FROM worker_completion_listeners l
+		FROM worker_completion_listeners l JOIN users u ON u.id=l.user_id AND u.deleted_at IS NULL
 		LEFT JOIN domain_event_inbox i ON i.consumer=$1 AND i.message_id=l.terminal_message_id
 		LEFT JOIN domain_event_outbox o ON o.message_id=l.terminal_message_id AND o.user_id=l.user_id AND o.payload->>'worker_id'=l.worker_id
 		WHERE l.terminal_at<=statement_timestamp()-$2*interval '1 microsecond'

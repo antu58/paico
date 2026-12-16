@@ -350,21 +350,26 @@ func TestCloudAgentRefreshTargets(t *testing.T) {
 	}))
 	defer rt.Close()
 	a.runtimeURL = rt.URL
-	const path = "/api/v1/cloud-agents"
-	callPlatform(t, a, "GET", path+"?engine=unknown", "getCloudAgents", "", false, 400)
-	callPlatform(t, a, "GET", path+"?engine=codex", "getCloudAgents", "", false, 200)
+	const path = "/api/v1/cloud/agents"
+	callPlatform(t, a, "GET", path+"?engine=unknown", "listUserCloudAgents", "", false, 400)
+	callPlatform(t, a, "GET", path+"?engine=codex", "listUserCloudAgents", "", false, 200)
 	if b := <-calls; b["engine"] != "codex" || b["exec_engine"] != "" || b["validate"] != "" {
 		t.Fatal("wrong refresh")
 	}
 	for _, target := range []string{"codex", "claude"} {
 		body := string(mustJSON(map[string]any{"chat": platformChatDefaults{Engine: "codex", Model: "mini"}, "exec": platformChatDefaults{Engine: target, Model: "mini"}}))
-		callPlatform(t, a, "PATCH", path, "patchCloudAgents", body, false, 200)
+		callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", body, false, 200)
 		if target == "codex" {
 			target = ""
 		}
 		if b := <-calls; b["engine"] != "codex" || b["exec_engine"] != target || b["validate"] != "true" {
 			t.Fatal("wrong validation targets")
 		}
+	}
+	resources := platformObject(t, callPlatform(t, a, "GET", "/api/v1/chat-resources", "listChatResources", "", false, 200))
+	defaults := resources["chat_defaults"].(map[string]any)
+	if len(resources["agents"].([]any)) != 2 || resources["user_managed_models"] != true || defaults["effective_engine"] != "codex" || defaults["available"] != true {
+		t.Fatal("personal chat resources shape")
 	}
 }
 

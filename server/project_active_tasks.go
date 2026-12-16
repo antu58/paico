@@ -87,6 +87,12 @@ func (a *app) projectActiveTasks(ctx context.Context, q querier, user, project, 
 // Batch each projection across the project list. Groups have no directly
 // dispatched activities. The compatibility lookup uses compact worker cards.
 func (a *app) attachProjectTasks(ctx context.Context, q querier, user string, rows json.RawMessage, bot string, compact bool) json.RawMessage {
+	return a.projectCards(ctx, q, user, rows, bot, compact, true)
+}
+
+// Workspace carries canonical tasks at the top level. Standalone project
+// responses and tool results still need their self-contained projection.
+func (a *app) projectCards(ctx context.Context, q querier, user string, rows json.RawMessage, bot string, compact, includeTasks bool) json.RawMessage {
 	var projects []map[string]json.RawMessage
 	must(json.Unmarshal(rows, &projects))
 	ids := make([]string, len(projects))
@@ -104,12 +110,18 @@ func (a *app) attachProjectTasks(ctx context.Context, q querier, user string, ro
 			byProject[card.ProjectID] = append(byProject[card.ProjectID], card)
 		}
 	}
-	byTaskProject := taskProjectionByProject(a.projectTasks(ctx, q, user, "", bot, "", "active"))
+	var byTaskProject map[string][]json.RawMessage
+	if includeTasks {
+		byTaskProject = taskProjectionByProject(a.projectTasks(ctx, q, user, "", bot, "", "active"))
+	}
 	for i, project := range projects {
 		cards := byProject[ids[i]]
 		project["active_tasks"] = json.RawMessage("[]")
 		if len(cards) > 0 {
 			project["active_tasks"] = mustJSON(cards)
+		}
+		if !includeTasks {
+			continue
 		}
 		project["tasks"] = mustJSON(byTaskProject[ids[i]])
 		project["activities"] = json.RawMessage("[]")

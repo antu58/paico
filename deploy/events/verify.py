@@ -16,7 +16,7 @@ def verify(tmp, race):
     project = 'skiff-events-test-' + secrets.token_hex(6)
     env = {**os.environ, 'COMPOSE_PROJECT_NAME': project}
     for k in ['POSTGRES_PASSWORD', 'IDENTITY_DB_PASSWORD', 'SKIFF_DB_PASSWORD', 'REDIS_PASSWORD',
-              'EVENT_ADMIN_PASSWORD', 'EVENT_ROUTER_PASSWORD', 'EVENT_SERVER_PASSWORD']:
+              'EVENT_ADMIN_PASSWORD', 'EVENT_ROUTER_PASSWORD', 'EVENT_SERVER_PASSWORD', 'EVENT_IDENTITY_PASSWORD']:
         env[k] = secrets.token_hex(32)
     env.setdefault('NETWORK_BASE_DIR', str(ROOT / 'platform'))
     # Docker reassigns an ephemeral published port on stop/start. Reserve a

@@ -554,10 +554,13 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	if got := list(owner, ""); got.PendingCount != 0 || len(got.Notifications) != 0 {
 		t.Fatal(got)
 	}
-	// List count is not truncated by its 100-row page size.
+	// Pending rows are an authoritative snapshot; only history is paged.
 	exec(ctx, db, `INSERT INTO user_notifications(user_id,id,kind,title,message,updated_at) SELECT $1,md5(i::text),'fixture','title','message',now()+i*interval '1 second' FROM generate_series(1,101) i`, user)
 	got := list(owner, "")
-	if got.PendingCount != 101 || len(got.Notifications) != 100 || !got.Notifications[0].UpdatedAt.After(got.Notifications[99].UpdatedAt) {
+	if got.PendingCount != 101 || len(got.Notifications) != 101 || !got.Notifications[0].UpdatedAt.After(got.Notifications[100].UpdatedAt) {
 		t.Fatal("notification limit/order/count mismatch")
+	}
+	if history := list(owner, "?status=all"); len(history.Notifications) != 100 || history.PendingCount != 101 {
+		t.Fatal("history limit/order/count mismatch")
 	}
 }

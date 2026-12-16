@@ -388,6 +388,10 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	for _, delivery := range []string{"limit-1", "limit-2"} {
 		parseAccepted(inbound(limited, body, sign(limited, body, delivery)))
 	}
+	if !parseAccepted(inbound(limited, body, sign(limited, body, "limit-1"))).Deduplicated {
+		t.Fatal("verified retry consumed quota")
+	}
+	want(inbound(limited, body, nil), 401)
 	rejected := inbound(limited, body, sign(limited, body, "limit-3"))
 	want(rejected, 429)
 	if retry, _ := strconv.Atoi(rejected.Header().Get("Retry-After")); retry != 3600 && retry != 3599 {

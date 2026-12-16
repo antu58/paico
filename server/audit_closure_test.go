@@ -93,7 +93,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	// B01: do not start cloud execution until the original session/message
 	// reference has already committed, and refuse to discard an active job.
 	session := a.createChatSession(ctx, db, p, member, "任务闭环")
-	invoke(a.plainChat, "POST", member, `{"session_id":"`+session+`","message":"执行任务","execute":true,"node_id":"cloud"}`, 200)
+	invoke(a.plainChat, "POST", member, `{"session_id":"`+session+`","message":"执行任务","execute":true,"node_id":"choose-device"}`, 200)
 	confirm := invoke(a.confirmExecution, "POST", session, decisionInput(db, session, `{"confirm":true,"node_id":"cloud","engine":"codex","model":"discarded"}`), 202)
 	worker := confirm["worker_id"].(string)
 	var frame protocol.Message
@@ -131,7 +131,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	}
 	// B04: an ordinary reply is not an item decision, and project deletion
 	// closes the item card rather than leaving its decision session stuck.
-	item := create("items", `{"project_id":"`+project+`","title":"需要选择","status":"needs-you"}`)["id"].(string)
+	item := create("items", `{"project_id":"`+project+`","title":"需要选择","status":"needs-you","question_card":{"title":"选择","fields":[{"id":"choice","label":"选择","mode":"single"}]}}`)["id"].(string)
 	var itemSession, itemBot string
 	must(db.QueryRow("SELECT s.id,s.bot_id FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE m.item_id=$1", item).Scan(&itemSession, &itemBot))
 	invoke(a.plainChat, "POST", itemBot, `{"session_id":"`+itemSession+`","message":"请解释原因"}`, 200)
@@ -208,7 +208,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	// B08: deprecated write API is an explicit Gone, not a false success.
 	invoke(a.projectNodes, "POST", project, `{"node_id":"cloud"}`, 410)
 	// B09: cancel execution, preserve other real pending facts.
-	invoke(a.plainChat, "POST", itemBot, `{"session_id":"`+itemSession+`","message":"执行任务","execute":true,"node_id":"cloud"}`, 200)
+	invoke(a.plainChat, "POST", itemBot, `{"session_id":"`+itemSession+`","message":"执行任务","execute":true,"node_id":"choose-device"}`, 200)
 	invoke(a.confirmExecution, "POST", itemSession, decisionInput(db, itemSession, `{"confirm":false}`), 200)
 	if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload IS NOT NULL)", itemSession) {
 		t.Fatal("cancel erased real item or left route pending")

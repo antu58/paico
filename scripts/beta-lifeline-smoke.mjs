@@ -473,7 +473,9 @@ export class Smoke {
       if (done(row)) throw new Error('C5 worker finished without a decision');
       return row.status === 'waiting_user' && row;
     });
-    const card = (await this.messages(c.session)).find(m => m.question_card?.worker_decision?.worker_id === pending.id && !m.card_status)?.question_card.worker_decision;
+    const original = (await this.messages(c.session)).find(m => m.question_card?.worker_decision?.worker_id === pending.id && !m.card_status);
+    const card = original?.question_card?.worker_decision;
+    assert.ok(original?.question_card?.task_id === c.task.id && original.question_card.activity_id === original.id, 'C5 invalid original card');
     assert.ok(card && card.question_id === pending.pending_question_id, 'C5 decision not in original session');
     const action = async (op, status) => {
       const row = await this.api.post(API + '/tasks/' + c.task.id + '/' + op, {}, [200]);
@@ -488,7 +490,8 @@ export class Smoke {
     await action('reopen','doing');
     const choice = card.options.find(o => o.id !== 'cancel' && o.id !== 'reject' && o.style !== 'danger');
     assert.ok(choice, 'C5 card has no continue option');
-    const decision = { worker_id: pending.id, question_id: card.question_id, option_id: choice.id,
+    const decision = { task_id: original.question_card.task_id, activity_id: original.question_card.activity_id,
+      worker_id: pending.id, question_id: card.question_id, option_id: choice.id,
       ...(card.allow_custom_input ? { custom_input: this.prefix + ' C5 continue' } : {}) };
     const path = API + '/sessions/' + c.session + '/worker-decision';
     await this.api.post(path, decision, [200]);

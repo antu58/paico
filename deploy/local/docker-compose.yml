@@ -139,7 +139,13 @@ services:
     build:
       context: ${NETWORK_BASE_DIR:-../../platform}/Identity
     <<: *identity
+    environment:
+      <<: *identity-env
+      IDENTITY_EVENT_BUS_URL: nats://skiff-identity:${EVENT_IDENTITY_PASSWORD:?}@event-broker:4222
+      IDENTITY_EVENT_BUS_INBOX_PREFIX: _INBOX.skiff-identity
+      IDENTITY_USER_EVENTS_SUBJECT: skiff.events.identity.lifecycle
     depends_on:
+      event-init: {condition: service_completed_successfully}
       identity-bootstrap: {condition: service_completed_successfully}
       mailbox: {condition: service_healthy}
     healthcheck:

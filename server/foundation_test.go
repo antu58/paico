@@ -210,7 +210,7 @@ func TestFoundationTaskCASQuestionEpoch(t *testing.T) {
 		t.Fatal(v)
 	}
 	callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/worker-decision", "answerWorkerDecision", string(mustJSON(map[string]string{"worker_id": activity, "task_id": task, "activity_id": activity, "question_id": activity, "option_id": "choice-0"})), false, 200)
-	callPlatform(t, a, "POST", path+"/done", "doneTask", `{"completion_note":"已核对"}`, false, 200)
+	callPlatform(t, a, "POST", path+"/complete", "completeTask", `{"completion_note":"已核对"}`, false, 200)
 	callPlatform(t, a, "PATCH", path, "updateTask", `{"status":"doing"}`, false, 409)
 	callPlatform(t, a, "POST", path+"/reopen", "reopenTask", "", false, 200)
 	f.fact(`SELECT FROM items WHERE id=$1 AND epoch=2 AND code='T-001' AND done_means='检查通过' AND last_activity_at IS NOT NULL`, task)

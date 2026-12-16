@@ -25,7 +25,16 @@ func tenantNodeToken(secret, user string) string {
 func (a *app) sharedUsers(w http.ResponseWriter, r *http.Request) {
 	secret := os.Getenv("CLOUD_NODE_SECRET")
 	require(len(secret) >= 32 && hmac.Equal([]byte(singleHeader(r, "Authorization")), []byte("Bearer "+secret)), 401, "shared node credential required")
-	rows, err := a.db.QueryContext(r.Context(), "SELECT id FROM users ORDER BY id")
+	var revision string
+	must(a.db.QueryRowContext(r.Context(), "SELECT revision::text FROM cloud_inventory").Scan(&revision))
+	tag := `"` + revision + `"`
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("ETag", tag)
+	if r.Header.Get("If-None-Match") == tag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	rows, err := a.db.QueryContext(r.Context(), "SELECT id FROM users WHERE deleted_at IS NULL ORDER BY id")
 	must(err)
 	defer rows.Close()
 	users := map[string]string{}
@@ -35,7 +44,6 @@ func (a *app) sharedUsers(w http.ResponseWriter, r *http.Request) {
 		users[user] = tenantNodeToken(secret, user)
 	}
 	must(rows.Err())
-	w.Header().Set("Cache-Control", "no-store")
 	jsonOut(w, 200, users)
 }
 
@@ -50,7 +58,7 @@ func (a *app) nodeAuth(next http.HandlerFunc, fallback http.HandlerFunc) http.Ha
 		secret := os.Getenv("CLOUD_NODE_SECRET")
 		require(len(secret) >= 32 && len(pieces) == 3 && validID.MatchString(pieces[1]) && hmac.Equal([]byte(header), []byte("Bearer "+tenantNodeToken(secret, pieces[1]))), 401, "invalid node credential")
 		p := actor{UserID: pieces[1], Expires: time.Now().Add(24 * time.Hour)}
-		require(a.db.QueryRowContext(r.Context(), "SELECT subject FROM users WHERE id=$1", p.UserID).Scan(&p.Subject) == nil, 403, "unknown node owner")
+		require(a.db.QueryRowContext(r.Context(), "SELECT subject FROM users WHERE id=$1 AND deleted_at IS NULL", p.UserID).Scan(&p.Subject) == nil, 403, "unknown node owner")
 		ctx := context.WithValue(r.Context(), contextKey{}, p)
 		next(w, r.WithContext(context.WithValue(ctx, sharedNodeKey{}, true)))
 	}

@@ -34,6 +34,9 @@ func (a *app) startEventPlatform(ctx context.Context) (func(), error) {
 }
 
 func (r DomainEventRouter) consume(ctx context.Context, msg *nats.Msg) error {
+	if msg.Subject == identityEventSubject {
+		return r.app.consumeIdentityEvent(ctx, msg)
+	}
 	e, err := readWireEvent(msg)
 	if err != nil {
 		return eventrouter.ErrInvalid

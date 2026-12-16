@@ -98,22 +98,21 @@ def main():
     a.wait("node.updated", node)
     rejected=req("/nodes/"+node+"/agents","POST",{"engine":"codex","name":"Codex"},409)
     assert rejected["code"]=="AGENT_NOT_INSTALLED"
-    # Removing the only associated device leaves the project without nodes.
-    p = req("/projects/bootstrap", "POST", {"name":"Notify A","description":"开发文档管理系统","node_ids":[node]}, 201)["project_id"]
+    p = req("/projects/bootstrap", "POST", {"name":"Notify A","description":"开发文档管理系统"}, 201)["project_id"]
     a.wait("project.created", p)
     req("/nodes/" + node, "DELETE", expected=204)
     a.wait("node.deleted", node)
     assert all(n["node_id"] != node for n in req("/nodes"))
-    assert req("/projects/" + p)["node_ids"] == []
+    assert req("/projects/" + p)["id"] == p
     again = req("/nodes/register-device", "POST", register)
     a.wait("node.registered", node)
     assert again["created_at"] > first["created_at"]
-    assert req("/nodes/" + node + "/agents")[0]["auth_status"] == "unauthenticated"
+    assert not req("/nodes/" + node + "/agents")
     # The isolated PostgreSQL P2P integration test covers the real transfer status events.
     import hashlib
     rejected=req("/transfers","POST",{"target_node_id":node,"file_name":"event.txt","file_size":0,"sha256":hashlib.sha256(b"").hexdigest()},409)
     assert rejected["code"]=="NODE_OFFLINE"
-    print("PASS: hard deletion, last-node removal, same-device re-registration with fresh created_at and default Agent", flush=True)
+    print("PASS: hard deletion, same-device re-registration with fresh created_at and no unprobed engines", flush=True)
     req("/projects/" + p, "PATCH", {"name":"Notify A updated"})
     a.wait("project.updated", p)
     q = req("/projects/bootstrap", "POST", {"name":"Notify B","description":"建立反馈管理系统"}, 201)["project_id"]
@@ -130,8 +129,8 @@ def main():
     a.wait("bot.updated", bot)
     session = req("/bots/" + bot + "/sessions", "POST", {}, 201)["id"]
     a.wait("session.updated", session)
-    req("/sessions/" + session + "/state", "PATCH", {"needs_you":True,"has_unread":True})
-    a.wait("question.updated", session)
+    state = req("/sessions/" + session + "/state", "PATCH", {"needs_you":True,"has_unread":True})
+    assert not state["needs_you"] and state["has_unread"]
     a.wait("session.updated", session)
     req("/sessions/" + session + "/read", "POST")
     a.wait("session.updated", session)
@@ -139,11 +138,12 @@ def main():
     a.wait("bot.deleted", bot)
     req("/projects/" + p, "DELETE", expected=204)
     a.wait("project.deleted", p)
-    # A deterministic secretary bootstrap chat avoids any model credentials.
-    secretary = next(b for b in req("/bots") if b["kind"] == "secretary")
-    req("/bots/" + secretary["id"] + "/chat", "POST", {"message":"创建项目：为小型团队建立客户反馈归档工具"})
+    # An actual card, not an arbitrary state flag, triggers question.updated.
+    item = req("/items", "POST", {"title":"Review","status":"needs-you","question_card":{
+        "title":"Review","fields":[{"id":"choice","label":"Choose","mode":"single"}]}}, 201)
     a.wait("message.created")
     a.wait("question.updated")
+    req("/items/" + item["id"], "PATCH", {"status":"canceled"})
     # Positive delivery for C, plus no A events anywhere on C's own stream.
     mobile = "notify-other-" + suffix
     other.request(base + "/nodes/register-device", "POST", {"node_id":mobile,"name":"Other phone","device_type":"ios","supports_agents":False})

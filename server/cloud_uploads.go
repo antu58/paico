@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"mime"
@@ -61,7 +63,8 @@ func (a *app) uploadCloudFile(w http.ResponseWriter, r *http.Request) {
 	if bot != "" {
 		safeID(bot)
 	}
-	require(localFileText(r.PostForm.Get("client_upload_id"), 128), 400, "invalid client upload ID")
+	uploadID := r.PostForm.Get("client_upload_id")
+	require(localFileText(uploadID, 128), 400, "invalid client upload ID")
 	secret := os.Getenv("CLOUD_NODE_SECRET")
 	file, err := f.Open()
 	must(err)
@@ -69,6 +72,27 @@ func (a *app) uploadCloudFile(w http.ResponseWriter, r *http.Request) {
 	defer a.releaseWriter(a.storageLease(ctx, p.UserID))
 	ownerBot := a.chatSessionBot(ctx, a.db, p, session)
 	require(bot == "" || bot == ownerBot, 404, "session not found")
+	// The per-user writer lease serializes replay lookup, upload and receipt
+	// commit without holding a SQL transaction across the network.
+	receipt := intentReceipt{user: p.UserID, bot: ownerBot, session: session, scope: "cloud-upload", key: uploadID}
+	respond := func(name string) {
+		jsonOut(w, 201, localFileRef{NodeID: "cloud", DeviceName: "云电脑", Name: name, Path: "/uploads/" + session + "/" + name, SizeBytes: f.Size})
+	}
+	if uploadID != "" {
+		h := sha256.New()
+		h.Write([]byte(f.Filename + "\x00"))
+		_, err = io.Copy(h, file)
+		must(err)
+		receipt.fingerprint = hex.EncodeToString(h.Sum(nil))
+		_, err = file.Seek(0, io.SeekStart)
+		must(err)
+		var saved string
+		tx(ctx, a.db, func(t *sql.Tx) { userLock(ctx, t, p.UserID); saved = receipt.lookup(ctx, t) })
+		if saved != "" {
+			respond(saved)
+			return
+		}
+	}
 	a.checkQuota(ctx, a.db, p.UserID, f.Size)
 	require(len(secret) >= 32, 503, "cloud upload unavailable")
 
@@ -99,5 +123,13 @@ func (a *app) uploadCloudFile(w http.ResponseWriter, r *http.Request) {
 	var result protocol.CloudUpload
 	require(json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&result) == nil && result.SizeBytes == f.Size &&
 		protocol.ValidUploadName(result.Filename) && result.VirtualPath == "/uploads/"+session+"/"+result.Filename, 503, "invalid cloud upload receipt")
-	jsonOut(w, 201, localFileRef{NodeID: "cloud", DeviceName: "云电脑", Name: result.Filename, Path: result.VirtualPath, SizeBytes: result.SizeBytes})
+	if uploadID != "" {
+		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		tx(save, a.db, func(t *sql.Tx) {
+			userLock(save, t, p.UserID)
+			receipt.save(save, t, result.Filename)
+		})
+	}
+	respond(result.Filename)
 }

@@ -48,6 +48,7 @@ type app struct {
 	preferences                                        preferenceQueue
 	nodes                                              map[string]*nodeConn
 	calls                                              map[string]callContext
+	runtimeRequests                                    sync.Map // *runtimeRequestHandle -> user ID
 	approvals                                          sync.Map // activity ID -> live engine decision channel
 	imOnce                                             sync.Once
 	imQueue                                            *imDispatcher
@@ -410,13 +411,15 @@ func (a *app) initUser(ctx context.Context, sub string, firstRequest ...http.Hea
 	var user string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		exec(ctx, t, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", sub)
-		err := t.QueryRowContext(ctx, "SELECT id FROM users WHERE subject=$1", sub).Scan(&user)
+		var active bool
+		err := t.QueryRowContext(ctx, "SELECT id,deleted_at IS NULL FROM users WHERE subject=$1", sub).Scan(&user, &active)
 		if err == sql.ErrNoRows {
 			created = true
 			user = id()
 			exec(ctx, t, "INSERT INTO users(id,subject) VALUES($1,$2)", user, sub)
 		} else {
 			must(err)
+			require(active, 403, "user access revoked")
 			return
 		}
 		var headers http.Header
@@ -464,7 +467,7 @@ func (a *app) auth(op string, handler http.HandlerFunc) http.HandlerFunc {
 }
 func who(r *http.Request) actor { return r.Context().Value(contextKey{}).(actor) }
 func (a *app) owner(ctx context.Context, q querier, p actor) bool {
-	return exists(ctx, q, "SELECT 1 FROM users WHERE id=$1 AND subject=$2", p.UserID, p.Subject)
+	return exists(ctx, q, "SELECT 1 FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL", p.UserID, p.Subject)
 }
 func (a *app) requireOwner(r *http.Request) {
 	require(a.owner(r.Context(), a.db, who(r)), 403, "user access denied")
@@ -488,11 +491,9 @@ func (a *app) routes() []route {
 	add("PATCH", "/api/v1/me/memory-upkeep", "updateMemoryUpkeep", a.memoryUpkeepSettings)
 	add("GET", "/api/v1/search", "searchWorkspace", a.searchWorkspace)
 	add("GET", "/api/v1/chat-resources", "listChatResources", a.chatResources)
-	add("GET", "/api/v1/chat/resources", "listChatResourcesAlias", a.chatResources)
 	add("PATCH", "/api/v1/bots/{id}/chat-defaults", "updateBotChatDefaults", a.botChatDefaults)
 	add("GET", "/api/v1/collaborations", "listCollaborations", a.listCollaborations)
 	add("POST", "/api/v1/collaborations/{id}/cancel", "cancelCollaboration", a.cancelCollaborationHTTP)
-	add("PATCH", "/api/v1/sessions/{id}", "renameChatSession", a.updateChatSession)
 	add("GET", "/api/v1/bots/{id}/event-subscriptions", "listEventSubscriptions", a.eventSubscriptionsHTTP)
 	add("POST", "/api/v1/bots/{id}/event-subscriptions", "createEventSubscription", a.eventSubscriptionsHTTP)
 	add("PATCH", "/api/v1/bots/{id}/event-subscriptions/{subscriptionId}", "updateEventSubscription", a.eventSubscriptionsHTTP)
@@ -518,8 +519,6 @@ func (a *app) routes() []route {
 	add("DELETE", base+"/me/avatar", "deleteUserAvatar", a.deleteUserAvatar)
 	add("GET", base+"/users/{userId}/avatar/{sha256}", "readUserAvatar", a.userAvatarContent)
 	add("HEAD", base+"/users/{userId}/avatar/{sha256}", "headUserAvatar", a.userAvatarContent)
-	add("GET", base+"/cloud-agents", "getCloudAgents", a.userCloudAPI)
-	add("PATCH", base+"/cloud-agents", "patchCloudAgents", a.userCloudAPI)
 	add("GET", base+"/cloud/agents", "listUserCloudAgents", a.userCloudAPI)
 	add("POST", base+"/cloud/agents/{engine}/login/start", "startCloudLogin", a.userCloudAPI)
 	add("GET", base+"/cloud/agents/login/{session_id}", "getCloudLogin", a.userCloudAPI)
@@ -553,10 +552,14 @@ func (a *app) routes() []route {
 	for _, table := range []string{"projects", "bots", "skills", "items", "connectors"} {
 		t := table
 		path := base + "/" + strings.ReplaceAll(t, "_", "-")
-		add("GET", path, "list_"+t, func(w http.ResponseWriter, r *http.Request) { a.list(w, r, t) })
+		if t != "items" && t != "connectors" {
+			add("GET", path, "list_"+t, func(w http.ResponseWriter, r *http.Request) { a.list(w, r, t) })
+			add("GET", path+"/{id}", "get_"+t, func(w http.ResponseWriter, r *http.Request) { a.get(w, r, t) })
+		}
 		add("POST", path, "create_"+t, func(w http.ResponseWriter, r *http.Request) { a.create(w, r, t) })
-		add("GET", path+"/{id}", "get_"+t, func(w http.ResponseWriter, r *http.Request) { a.get(w, r, t) })
-		add("PATCH", path+"/{id}", "update_"+t, func(w http.ResponseWriter, r *http.Request) { a.update(w, r, t) })
+		if t != "connectors" {
+			add("PATCH", path+"/{id}", "update_"+t, func(w http.ResponseWriter, r *http.Request) { a.update(w, r, t) })
+		}
 		add("DELETE", path+"/{id}", "delete_"+t, func(w http.ResponseWriter, r *http.Request) { a.remove(w, r, t) })
 	}
 	add("POST", base+"/tasks", "createTask", a.createOwnerTask)
@@ -565,7 +568,6 @@ func (a *app) routes() []route {
 	add("GET", base+"/projects/{id}/tasks", "listProjectTasks", a.listTasks)
 	add("POST", base+"/projects/{id}/tasks", "createProjectTask", a.createOwnerTask)
 	add("POST", base+"/tasks/{id}/start", "startTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "start") })
-	add("POST", base+"/tasks/{id}/done", "doneTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "done") })
 	add("PATCH", base+"/tasks/{id}", "updateTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "") })
 	add("POST", base+"/tasks/{id}/complete", "completeTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "done") })
 	add("POST", base+"/tasks/{id}/cancel", "cancelTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "canceled") })
@@ -634,7 +636,6 @@ func (a *app) routes() []route {
 	add("POST", base+"/bots/{id}/connectors/{connectorId}/test", "testBotConnector", a.testConnector)
 	add("POST", base+"/bots/{id}/connectors/{connectorId}/rotate-secret", "rotateBotConnectorSecret", a.rotateWebhookConnector)
 	add("GET", base+"/connectors/{id}/status", "connectorStatus", a.connectorStatus)
-	add("POST", base+"/connectors/{id}/test", "testConnector", a.testConnector)
 	add("GET", "/ws/node", "nodeSocket", a.nodeSocket)
 	add("POST", "/api/v1/nodes/register-device", "registerDevice", a.registerDevice)
 	add("POST", "/api/v1/nodes/{nodeId}/renew-connection", "renewNodeConnection", a.renewNodeConnection)

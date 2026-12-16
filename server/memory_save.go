@@ -327,7 +327,8 @@ func (a *app) startMemorySaves(parent context.Context) func() {
 func (a *app) claimMemorySaves(ctx context.Context) (key memorySaveKey, points []memorySavePoint) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		err := t.QueryRowContext(ctx, `SELECT user_id,bot_id FROM bot_memory_save_requests r
-			WHERE r.status IN ('queued','processing') AND coalesce(r.lease_until,r.next_retry_at)<=now()
+			WHERE EXISTS (SELECT FROM users u WHERE u.id=r.user_id AND u.deleted_at IS NULL)
+            AND r.status IN ('queued','processing') AND coalesce(r.lease_until,r.next_retry_at)<=now()
 			AND NOT EXISTS (SELECT 1 FROM bot_memory_save_requests p WHERE (p.user_id,p.bot_id)=(r.user_id,r.bot_id)
 				AND p.status IN ('queued','processing') AND (p.created_at,p.id)<(r.created_at,r.id))
 			ORDER BY coalesce(r.lease_until,r.next_retry_at),r.created_at,r.id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&key.user, &key.bot)

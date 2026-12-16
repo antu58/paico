@@ -115,7 +115,7 @@ func webhookFinishDelivery(ctx context.Context, t *sql.Tx, j webhookJob, status,
 func (d *webhookDispatcher) claim(ctx context.Context) (job *webhookJob, worked bool) {
 	var candidates []webhookJob
 	must(json.Unmarshal(many(ctx, d.app.db, `SELECT `+webhookJobColumns+` FROM bot_webhook_deliveries d
-	 JOIN bot_webhooks w ON w.id=d.webhook_id
+	 JOIN bot_webhooks w ON w.id=d.webhook_id JOIN users u ON u.id=d.user_id AND u.deleted_at IS NULL
 	 LEFT JOIN bot_sessions s ON s.id=d.session_id AND s.user_id=d.user_id AND s.bot_id=d.bot_id
 	 WHERE d.status='accepted' AND (NOT w.enabled OR s.id IS NULL OR s.deleting_at IS NOT NULL OR
 	 (s.status='idle' AND s.active_turn_id IS NULL AND NOT skiff_session_pending(s.id)))
@@ -131,7 +131,7 @@ func (d *webhookDispatcher) claim(ctx context.Context) (job *webhookJob, worked 
 			err := t.QueryRowContext(ctx, `SELECT d.id,d.webhook_id,d.user_id,d.bot_id,d.event_key,d.session_id,d.adapter,d.permission,d.payload_preview,d.is_sample,w.name,b.name,b.persona,u.subject,w.enabled,w.permission
 			 FROM bot_webhook_deliveries d JOIN bot_webhooks w ON w.id=d.webhook_id
 			 JOIN bots b ON (b.user_id,b.id)=(d.user_id,d.bot_id)
-			 JOIN users u ON u.id=d.user_id WHERE d.id=$1 AND d.status='accepted' AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, candidate.ID).
+			 JOIN users u ON u.id=d.user_id AND u.deleted_at IS NULL WHERE d.id=$1 AND d.status='accepted' AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, candidate.ID).
 				Scan(&j.ID, &j.WebhookID, &j.UserID, &j.BotID, &j.EventKey, &j.SessionID, &j.Adapter, &j.Permission, &j.Preview, &j.IsSample, &j.Name, &botName, &j.Persona, &j.Actor.Subject, &enabled, &currentPermission)
 			if err == sql.ErrNoRows {
 				return
@@ -343,13 +343,16 @@ type callbackJob struct {
 
 func (d *webhookDispatcher) claimCallback(ctx context.Context) (job *callbackJob, worked bool) {
 	var candidate webhookJob
-	err := d.app.db.QueryRowContext(ctx, `SELECT d.id,d.user_id FROM bot_webhook_deliveries d JOIN bots b ON (b.user_id,b.id)=(d.user_id,d.bot_id) WHERE b.deleted_at IS NULL AND b.deleting_at IS NULL AND d.callback_status='pending' ORDER BY d.completed_at,d.id LIMIT 1`).Scan(&candidate.ID, &candidate.UserID)
+	err := d.app.db.QueryRowContext(ctx, `SELECT d.id,d.user_id FROM bot_webhook_deliveries d JOIN bots b ON (b.user_id,b.id)=(d.user_id,d.bot_id) JOIN users u ON u.id=d.user_id AND u.deleted_at IS NULL WHERE b.deleted_at IS NULL AND b.deleting_at IS NULL AND d.callback_status='pending' ORDER BY d.completed_at,d.id LIMIT 1`).Scan(&candidate.ID, &candidate.UserID)
 	if err == sql.ErrNoRows {
 		return
 	}
 	must(err)
 	tx(ctx, d.app.db, func(t *sql.Tx) {
 		userLock(ctx, t, candidate.UserID)
+		if !activeUser(ctx, t, candidate.UserID) {
+			return
+		}
 		j := callbackJob{UserID: candidate.UserID}
 		var url string
 		err := t.QueryRowContext(ctx, `SELECT d.id,d.webhook_id,d.event_key,COALESCE(d.session_id,''),d.status,d.summary,d.completed_at,w.callback_url,coalesce(reply.content,'')
