@@ -34,7 +34,7 @@ Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，�
 
 `up.sh` 从 `platform/event-platform/tools` 只读构建 eventctl，用同一 `event-init` 镜像先 render（私有 `event-config` 卷，0600），再对健康 Broker 幂等 apply [事件清单](../events/skiff-events.json)。`event-broker` 固定 `nats:2.12.12-alpine`，存储卷 `event-data`，不发布宿主端口。例行部署不自动修改不兼容的流/订阅；调整保留期或重放前须单独审核范围。
 
-`render.py` 首次生成、以后保留三份独立随机密码 `EVENT_ADMIN_PASSWORD`、`EVENT_SERVER_PASSWORD`、`EVENT_ROUTER_PASSWORD`；仅初始化工具使用管理身份。Core 持有两个不同的受限连接，业务路由在进程内完成，不增加常驻路由容器或回调密钥。SSE 仍由独立通知服务处理。升级/恢复时保留数据库、Broker 卷与私密环境文件的同一备份点。
+`render.py` 首次生成、以后保留四份独立随机密码 `EVENT_ADMIN_PASSWORD`、`EVENT_SERVER_PASSWORD`、`EVENT_ROUTER_PASSWORD`、`EVENT_IDENTITY_PASSWORD`；仅初始化工具使用管理身份。Identity 只发布账号生命周期事件。Core 持有两个不同的受限连接，业务路由在进程内完成，不增加常驻路由容器或回调密钥。SSE 仍由独立通知服务处理。升级/恢复时保留数据库、Broker 卷与私密环境文件的同一备份点。
 
 ## 消息推送配置
 

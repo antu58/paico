@@ -36,11 +36,11 @@ sources:
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
   - id: uploads
-    resource: "本仓库 node-runner/cloud_uploads.go、node-runner/shared_host.go、node-runner/cloud_uploads_test.go"
+    resource: "本仓库 server/shared_node.go、server/migrations/001_initial.sql、node-runner/cloud_uploads.go、node-runner/shared_host.go、node-runner/cloud_uploads_test.go"
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-16T17:24:00Z"
+  at: "2026-12-16T18:48:27Z"
 ---
 
 # 节点体系与生命周期
@@ -53,6 +53,8 @@ generated:
 - **移除设备**：非云端设备若无活动 Worker 或未完成传输，均可随时硬删除（同步清理节点 Agent）；若该设备后续重新登录，则按全新节点记录重新注册并生成新的 `created_at`，其他在线端实时可见。
 
 ## 云电脑独立容器
+
+共享宿主首次通过 `GET /internal/cloud-node/users` 获取可用账号和对应凭证，之后用 `If-None-Match` 校验。Core 按账号清单版本返回空体 304，无需枚举用户或重新签发。账号增删和停用在同一事务更新版本；宿主收到完整清单后停止已移除账号的连接与上传服务。失联后清除校验标识，恢复时全量核对。[^uploads]
 
 `skiff-cloud-node` 保持各账号的 `/ws/node` 连接，在编排器内处理任务队列、实时进度、取消和存储上报。只有通过 Core 准入的作业才拉起该用户的 `skiff-user-cloud-<hash>`。不同账号并发，同一账号顺序使用 `docker exec`，防止两个引擎同时接触私有登录态或覆盖工作区。每轮使用独立进程组；取消和结束时清理残留进程，回收失败时只停止本账号容器。空闲默认 900 秒后 `docker stop`，新作业复启。宿主退出回收受管容器，重启后按卷锁与管理标签处理遗留实例。[^container][^runner]
 

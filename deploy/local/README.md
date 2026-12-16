@@ -16,7 +16,7 @@ Core 通过 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，�
 
 ## 业务事实与 JetStream
 
-`up.sh` 从内置 `platform/event-platform/tools` 构建 eventctl。本机、dev 共用 [Manifest v1 清单](../events/skiff-events.json) 与相同的 eventctl 初始化流程。三个随机密码仅写入模式 0600 的本机 `.env`；保留 `event-data`。Core 内的 Relay 与路由消费者使用各自服务身份，无需额外常驻服务。检查配置无需启动全栈：
+`up.sh` 从内置 `platform/event-platform/tools` 构建 eventctl。本机、dev 共用 [Manifest v1 清单](../events/skiff-events.json) 与相同的 eventctl 初始化流程。四个独立随机密码仅写入模式 0600 的本机 `.env`；保留 `event-data`。Identity 发布者、Core 内的 Relay 与路由消费者使用各自服务身份，无需额外常驻服务。检查配置无需启动全栈：
 
 ```sh
 python3 deploy/local/verify.py --event-contract

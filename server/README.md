@@ -18,7 +18,9 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 设备连接、回调凭据和按账号的文件写入分别加锁。附件远端分块传输期间释放数据库事务。个人记忆写入在事务前核算一次目录用量，按文件增量校验并上报。Resource 暂不可用时，工作台与设备读取可复用最近用量，新增写入仍须通过额度检查。
 
-`GET /api/v1/workspace` 返回当前用户的完整工作台快照，含 `cursor`、`bots`、`projects`、`groups`、`skills`、`nodes`、`items`、`tasks`、`activities`、`workers`、`sessions`、`connectors`、`notifications`、`schedules` 与 `schedule_limits`。各资源列表为数组。`Bot` 对象同时附带 `memory`（MEMORY.md 文本）和 `skill_ids:string[]`；Skill 附带最新版本 `content`；Session 附带 `messages`（按时间排序）、`worker_ids`、`workers`、`draft_attachments`；Connector 附带 `bindings`（含有效状态）、`configured` 与 `status`，不返回凭据。节点结构与 GET /nodes 一致。首次加载、账号切换或游标失效时使用全量接口；平时按下文增量同步。单资源 CRUD 与消息历史接口保持独立。
+`GET /api/v1/workspace` 返回当前用户的完整工作台快照，含 `cursor`、`bots`、`projects`、`groups`、`skills`、`nodes`、`items`、`tasks`、`activities`、`workers`、`sessions`、`notifications`、`schedules` 与 `schedule_limits`。各资源列表为数组。`Bot` 附带 `connectors` 和 `skill_ids:string[]`，记忆正文按需读取 `GET /api/v1/bots/{id}/memory`。任务由顶层 `tasks` 按 `project_id` 关联，项目的 `active_tasks` 只投影活跃设备执行；Skill 附带最新版本 `content`；Session 附带 `messages`（按时间排序）、`worker_ids`、`workers`、`draft_attachments`；Connector 附带 `bindings`（含有效状态）、`configured` 与 `status`，不返回凭据。节点结构与 GET /nodes 一致。首次加载、账号切换或游标失效时使用全量接口；平时按下文增量同步。单资源 CRUD 与消息历史接口保持独立。
+
+Identity 发布的 `user.deleted` 由 [Core 账号生命周期消费者](../docs/okf/services/业务事实投递.md#账号注销) 按签发方和主体匹配。停用后拒绝新连接、外部入站和执行；共享宿主通过 `GET /internal/cloud-node/users` 的 `ETag` 感知清单变化，无变化时返回 304。
 
 <a id="跨成员--跨会话全局搜索"></a>
 
@@ -101,7 +103,7 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 
 ## 云端模型与受控登录
 
-开源默认 `user_managed_models=true`（`user_cli`）。工作台全量和增量的 `cloud_setup` 决定是否引导。主人通过 `GET /api/v1/cloud/agents` 读取服务器已安装的 CLI，受控登录后按个人目录一次提交 `PATCH /api/v1/cloud/preferences` 的 `chat`、`exec` 和 `complete_onboarding:true`。普通查询只读登录文件和缓存；`?engine=codex` 等参数只刷新目标引擎，保存只校验所选引擎。也可用 `GET` / `PATCH /api/v1/cloud-agents`。入库和执行不预扫 CLI；未完成引导或任一引擎缺失时聊天与云电脑派工返回 409 `CLOUD_AGENT_SETUP_REQUIRED`。删除最后一个登录须显式确认；个人登录不依赖平台开放策略，保留云空间计量与配额。完整路径、字段、状态、错误和跨端同步见[云端模型与受控登录](../docs/okf/services/云端模型与受控登录.md)。
+开源默认 `user_managed_models=true`（`user_cli`）。工作台全量和增量的 `cloud_setup` 决定是否引导。主人通过 `GET /api/v1/cloud/agents` 读取服务器已安装的 CLI，受控登录后按个人目录一次提交 `PATCH /api/v1/cloud/preferences` 的 `chat`、`exec` 和 `complete_onboarding:true`。普通查询只读登录文件和缓存；`?engine=codex` 等参数只刷新目标引擎，保存只校验所选引擎。入库和执行不预扫 CLI；未完成引导或任一引擎缺失时聊天与云电脑派工返回 409 `CLOUD_AGENT_SETUP_REQUIRED`。删除最后一个登录须显式确认；个人登录不依赖平台开放策略，保留云空间计量与配额。完整路径、字段、状态、错误和跨端同步见[云端模型与受控登录](../docs/okf/services/云端模型与受控登录.md)。
 
 `SKIFF_CLOUD_AUTH_MODE` 仅初始化未配置的部署，默认 `user_cli`。首次启动指定 `platform_managed` 但模型不可用时保持个人模式；之后以 `platform_settings` 的持久开关和双模型为准。关闭用户自管前须同时有可用的对话、执行目标。统一模式保护正在使用的模型与云端智能体，拒绝切空（409 `PLATFORM_MODEL_REQUIRED`），普通用户无需引导。
 
@@ -135,7 +137,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 | --- | --- |
 | `GET /api/v1/admin/cloud-agents`、`POST /api/v1/admin/cloud-agents/rescan`、`PATCH /api/v1/admin/cloud-agents/{engine}` | 顶层新增 `chat_defaults:{engine,model,thinking,effective_engine,effective_model,effective_thinking,available}`，展示当前配置值（Agy 变体按目录规范化）和实际生效值。 |
 | `PATCH /api/v1/admin/cloud-chat-defaults` | 管理员 `admin:write`；独立提交 `{"user_managed_models":true}`、`{"exec":{"engine":"codex","model":"","thinking":""}}` 或对话配置  `{"engine":"codex","model":"","thinking":""}`，engine 为 codex/claude/gemini/agy/zcode/copilot/cursor/kimi，省略或空模型/思考强度表示跟随默认。返回 200 与完整云端智能体目录；未认证 401、非管理员/缺写作用域 403、非法引擎/模型/思考 400、未就绪 409。 |
-| `GET /api/v1/chat-resources`（`/api/v1/chat/resources` 亦可） | 个人模式同 `/cloud/agents`；统一模式保留 agents、scanned_at、runtime_reachable 与模型能力和共享用量；新增只读 chat_defaults。 |
+| `GET /api/v1/chat-resources` | 两种模式都返回 `agents` 数组、`user_managed_models` 和只读 `chat_defaults`，个人未选时默认配置为 null。 |
 | `PATCH /api/v1/bots/{id}/chat-defaults` | 已认证用户固定返回 409 `CHAT_DEFAULTS_PLATFORM_MANAGED`（对话引擎与模型已由平台管理控制台统一配置）。 |
 | `GET /api/v1/workspace`、`GET /api/v1/bots/{id}` | 保留 `Bot` 和会话的 chat_* 快照字段；各轮按当前模式解析对话目标。物理节点仍使用 default_worker_engine 与 agents[].model、thinking 配置设备任务。 |
 
@@ -226,7 +228,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 `items` 是任务权威表，`project_id` 可空。闲聊和即时问答不建任务；派工、跨派派协作、主人决策或明确跟踪目标时创建或复用任务。一个会话可以并行推进多个任务。主人手建任务不发起对话或派工。关联、改挂、解除项目不改变任务编号。
 
-任务按 `done_means` 验收，完成或取消可写 `completion_note`、`cancel_reason`。`expected_version` 可选，冲突返回 409 和 `current_version`。显式重开增加 `epoch`；`GET /tasks?task_code=T-001&after=0` 返回追加式 `task_events`，按 `seq` 续读。
+任务按 `done_means` 验收，完成或取消可写 `completion_note`、`cancel_reason`。编辑、改挂和状态命令传入所见的 `expected_version`，版本冲突返回 409 和 `current_version`，客户端刷新后由主人核对。显式重开增加 `epoch`；`GET /tasks?task_code=T-001&after=0` 返回追加式 `task_events`，按 `seq` 续读。
 
 `items.code` 由数据库序列 `task_number` 全局分配，从 T-001 递增，允许跳号，超过三位不截断；删除、取消、重开均不复用或重编号。以下任务路径的 `{id}` 可用任务 ID 或完整编号（大小写不敏感）。查询及工具以 `task_id` 或 `task_code` 定位，两者同时传必须一致，否则 400。编号须符合 `^[Tt]-[0-9]+$`，保留前导零。
 
@@ -234,10 +236,10 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 | --- | --- |
 | GET /tasks | 可选 `project_id,bot_id,session_id,task_id,task_code,status`；默认 active（所有未完成），in_progress 仅查 doing、needs-you 和历史 blocked，all 含历史；可单查 planned/todo/doing/needs-you/done/canceled/blocked，返回 `{tasks:[],activities:[]}` |
 | GET /projects/{id}/tasks | 项目归属校验，同上（项目由路径指定） |
-| POST /tasks（未关联）或 /projects/{id}/tasks | 主人新建 `{title,description?,status?}`，默认 planned，也可 todo 或 doing；201 Task |
+| POST /tasks（未关联）或 /projects/{id}/tasks | 主人新建 `{title,description?,status?,client_request_id?}`，默认 planned，也可 todo 或 doing；同账号同键重放返回同一任务，改变项目或内容返回 409；201 Task |
 | PATCH /tasks/{id} | `{title?,description?,summary?,status?,project_id?}`；传项目 ID 关联或改挂，null 解除，省略不变；200 Task。标题必填时非空，标题、描述、摘要分别最多 120、8000、4000 个 Unicode 码点 |
 | POST /tasks/{id}/start | planned 或 todo 置 doing，已 doing 时幂等，其余状态 409；不派工 |
-| POST /tasks/{id}/complete 或 /done | 可选 `{summary}`；200 Task，置 done 和 closed_at |
+| POST /tasks/{id}/complete | 可选 `{summary}`；200 Task，置 done 和 closed_at |
 | POST /tasks/{id}/cancel | 可选 `{summary}`；200 Task，置 canceled 和 closed_at，响应 `has_active_workers` 标识尚在执行的设备动态；不停止设备进程 |
 | POST /tasks/{id}/reopen | 可选 `{summary}`；200 权威 Task（含 `has_active_workers`），将已关闭任务置 doing，已 doing 时幂等返回；保留原任务及动态 |
 
@@ -360,7 +362,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | POST /bots/{id}/sessions | `{title?,session_id?}`；可用 32 位小写十六进制会话 ID 单飞准备首个附件上传的会话；201 创建、200 同账户同派派纯空壳复用，其他 ID 占用返回 409 `SESSION_ID_CONFLICT` |
 | GET /sessions/{id}/messages | `{items:SessionMessage[],draft_attachments:Attachment[]}` |
 | POST /sessions/{id}/read | 200 BotSession（清未读，保留 needs_you） |
-| PATCH /sessions/{id}/state | `{title?,status?:"idle"|"running",has_unread?,needs_you?}`；200 BotSession |
+| PATCH /sessions/{id}/state | `{title?,status?:"idle"|"running",has_unread?,needs_you?}`；状态按运行中的工作和原卡重算，打断使用 `POST /sessions/{id}/stop`；200 BotSession |
 | DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
 | POST /sessions/{id}/retry | `{message_id}`；按失败的原用户消息重新请求模型（含纯文本），复用已绑定附件，成功响应为 ChatReply；已成功重试返回已有回复，并发 409 |
 | POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,engine?,model?,thinking?}`；个人模式默认入队返回 200 `{session_id,message_id,queued,session,message}`；平台模式带键、懒创建或忙碌入队返回 202 同结构，无键空闲保留同步 200 ChatReply。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
@@ -411,7 +413,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 | 方法/路径（均以 /api/v1 开头） | 请求和响应 |
 | --- | --- |
 | PATCH /account/upload-target | 主人提交 `{node_id}`；可选 `cloud` 或支持传输的本人桌面/服务器。200 返回 `{default_upload_node_id}`，工作台顶层及 profile 增量同名字段；删除所选设备事务内恢复 `cloud`，变更发 `profile.updated`。 |
-| POST /cloud/uploads | 主人提交 multipart `file`（非空，≤20 MiB）、`session_id`、可选 `bot_id` 和 `client_upload_id`（非幂等键）。持租约检查配额，云节点落盘、上报 Worker 用量后 201 返回 LocalFileRef。超限 413、繁忙 429、服务不可用 503、磁盘满 507。 |
+| POST /cloud/uploads | 主人提交 multipart `file`（非空，≤20 MiB）、`session_id`、可选 `bot_id` 和 `client_upload_id`（同账号、会话和标识复用成功回执，文件名或内容不同返回 409）。持租约检查配额，云节点落盘、上报 Worker 用量后 201 返回 LocalFileRef。超限 413、繁忙 429、服务不可用 503、磁盘满 507。 |
 | POST /attachments | multipart/form-data `file`（单文件 ≤20 MiB）、必填真实 `session_id`、可选匹配该会话的 `bot_id`、可选 `client_upload_id`（同会话幂等上传，同键不同文件 409）；201 Attachment；文件或云空间超限 413。 |
 | GET /attachments/{id}/content | 200 真实字节，跨用户 404；`X-Content-Type-Options: nosniff`、`Cache-Control: private, max-age=3600`、`Vary: Authorization`，非图片 `Content-Disposition: attachment`。 |
 | DELETE /attachments/{id} | 204 取消未发草稿并立即释放空间；已绑定消息 409。 |
@@ -433,7 +435,8 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/c
 | GET/POST /skills；GET/PATCH/DELETE /skills/{id} | Skill：`id,skill_id,user_id,name,description,scope,builtin,recommended_roles,tags,version,content_hash,source_type,source_ref,created_at`。POST name 必填，content 或 source_ref 二选一；scope bot/worker/both，PATCH 元信息或来源/正文；DELETE 已挂载时需 ?confirm=true，409 返回引用 bots |
 | GET /skills/{id}/versions；GET /skills/{id}/versions/{version} | 版本列表（不含正文）/版本记录含 content；source_type manual/external |
 | GET/POST /bots/{id}/skills；DELETE /bots/{id}/skills/{skill} | GET 当前挂载 Skill 列表；POST `{skill_id}`，DELETE 204 |
-| GET/POST /items；GET/PATCH/DELETE /items/{id} | 读写同一张 `items` 表，含 `id,code,project_id,title,description,status,decision,question_card,bot_id,session_id,summary,created_at,updated_at,closed_at`。POST 默认 `todo`；PATCH 提交 `decision` 时必须带匹配的 `task_id,activity_id`，失效返回 409。任务改挂或解绑使用 `PATCH /tasks/{id}`。DELETE 仅限独立旧事项，成功 204；已绑定派派、会话、来源轮次或设备/协作记录的任务返回 409，请使用任务操作 |
+| GET /notifications | 默认返回全部待处理通知与 `pending_count`；`status=all` 仅返回最近 100 条历史，计数仍指全部待处理通知 |
+| POST /items；PATCH/DELETE /items/{id} | 写入 `items` 表，含 `id,code,project_id,title,description,status,decision,question_card,bot_id,session_id,summary,created_at,updated_at,closed_at`。POST 默认 `todo`；PATCH 提交 `decision` 时必须带匹配的 `task_id,activity_id`，失效返回 409；旧事项取消将原卡标记为 canceled、决定标记为 revoked。任务改挂或解绑使用 `PATCH /tasks/{id}`。DELETE 仅限独立旧事项，成功 204；已绑定派派、会话、来源轮次、决定或设备/协作记录的任务返回 409，请使用任务操作 |
 | GET/POST /bots/{id}/connectors | 查询或创建派派名下的飞书、企业微信、Webhook 连接器 |
 | PATCH/DELETE /bots/{id}/connectors/{connectorId} | 修改设置或删除连接器 |
 | GET /bots/{id}/connectors/{connectorId}/status | 当前状态、最近测试时间与结果 |
