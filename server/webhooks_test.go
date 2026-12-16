@@ -486,7 +486,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 			if c := tool("route_to_active_task_session", mustJSON(map[string]string{"target_session_id": id(), "message": "转达"})); c.Code != 403 {
 				t.Errorf("analyze-only forward got %d", c.Code)
 			}
-			if c := tool("webhook_needs_attention", []byte("{}")); c.Code != 204 {
+			if c := tool("webhook_needs_attention", []byte("{}")); c.Code != 403 {
 				t.Errorf("attention tool got %d: %s", c.Code, c.Body.String())
 			}
 			select {

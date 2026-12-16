@@ -227,7 +227,9 @@ func TestMemoryUpkeepCapacityPressureAndCooldown(t *testing.T) {
 			now = last.Add(c.cooldown - time.Second)
 			check("still cooling, pressure cannot cause repeated inference", 1, last)
 			now = last.Add(c.cooldown)
-			check("cooldown elapsed and still pressured", 2, now)
+			check("unchanged pressure is not new input", 1, last)
+			must(os.WriteFile(path, []byte(tc.edge+"- 新素材\n"), 0600))
+			check("changed pressure after cooldown", 2, now)
 		})
 	}
 }

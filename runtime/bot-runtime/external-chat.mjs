@@ -1,3 +1,4 @@
+import { checkpointID, memoryProjection, nativeMemoryProof } from "./memory-projection.mjs";
 import { execAutoApproval } from "./skiff-mcp.mjs";
 import { approvalConfig, codexSession } from "./codex-approval.mjs";
 import { currentAgyAccount, localAgent } from "./user-cli.mjs";
@@ -480,10 +481,13 @@ export async function externalChat(body,control,ctx){
     if(model&&(!validModel(model)||withoutCapability(body,model)!==model||model===mcpToken))throw failure();
     let state=null;
     if(await stat(statePath)){
-      try{state=JSON.parse(await runtimeRead(statePath,4096))}catch{throw unrecoverable()}
-      if(state.engine!==engine||typeof state.ref!=="string"||state.ref&&!sessionID.test(state.ref))throw unrecoverable();
+      try{state=JSON.parse(await runtimeRead(statePath,64<<10))}catch{if(!body.memory_sync)throw unrecoverable()}
+      if(!state||state.engine!==engine||typeof state.ref!=="string"||state.ref&&!sessionID.test(state.ref)){
+        if(!body.memory_sync)throw unrecoverable();
+        state=null;
+      }
     }
-    if(body.external_session_id!=null&&body.external_session_id!==""&&body.external_session_id!==state?.ref)throw unrecoverable();
+    if(body.external_session_id&&body.external_session_id!==state?.ref&&!body.memory_sync)throw unrecoverable();
     if(resultFile&&await stat(resultFile)){
       const cached=JSON.parse(await runtimeRead(resultFile,maxOutput*4));
       if(state&&cached.turn_id===turnID&&typeof cached.reply?.text==="string"&&cached.reply.external_session_id===state.ref){
@@ -491,8 +495,15 @@ export async function externalChat(body,control,ctx){
       }
       throw unrecoverable();
     }
-    if(state&&!state.ref)throw unrecoverable();
-    if(state&&!(await stat(history))?.isDirectory())throw unrecoverable();
+    if(state&&(!state.ref||!(await stat(history))?.isDirectory())){
+      if(!body.memory_sync)throw unrecoverable();
+      state=null;
+    }
+    const proof=body.memory_sync&&state?.memory?await nativeMemoryProof(history,engine,state.ref):null;
+    // Recover a lost or replaced verified transcript in a fresh native thread.
+    if(body.memory_sync&&state&&(state.ref!==body.external_session_id||
+        state.memory&&(!proof||proof.hash!==state.memory.history)))state=null;
+    const projectionPlan=memoryProjection(body,state,proof);
     await checkQuota();checkAbort();
     await syncBotContext(body,{dir,ensureDescendant,checkedWrite});
     if(images.length){
@@ -552,7 +563,7 @@ export async function externalChat(body,control,ctx){
     };
     await refreshRedactor();
     const developer=engine==="codex"||engine==="claude"?botKernel(body):"";
-    const prefix=[botTurnRules(body,!!developer),...filesList.map((file,i)=>"Read-only skill "+body.skills[i].skill_id+"@"+body.skills[i].version+": "+file+
+    const prefix=[botTurnRules(body,!!developer,projectionPlan),...filesList.map((file,i)=>"Read-only skill "+body.skills[i].skill_id+"@"+body.skills[i].version+": "+file+
       (body.skills[i].references||[]).map(ref=>"\nReference: "+join(dirname(file),ref.path)).join(""))].join("\n");
     const prompt=externalPrompt(body,prefix+"\n\n",
       attached.map(path=>"\nImage attachment: attachments/"+path.split("/").at(-1)).join(""),!!interactive);
@@ -667,7 +678,14 @@ export async function externalChat(body,control,ctx){
     // reference; the isolated home and CLI credentials are never published.
     const nextState=statePath+".tmp",nextResult=resultFile&&resultFile+".tmp";
     try{
-      await checkedWrite(nextState,JSON.stringify({engine,ref}),{mode:0o600});
+      let memory;
+      if(projectionPlan.checkpoint&&prompt.startsWith(prefix)&&
+         (projectionPlan.mode==="none"||prefix.includes(projectionPlan.mode==="delta"?'"memory_delta":':'"memory":')||!body.memory?.trim()||body.memory.trim()==="# Memory")){
+        const evidence=await nativeMemoryProof(next,engine,ref,prompt,projectionPlan.mode==="full"?null:proof);
+        memory=projectionPlan.checkpoint(ref,evidence);
+        if(memory)reply.memory_checkpoint=checkpointID(memory);
+      }
+      await checkedWrite(nextState,JSON.stringify({engine,ref,memory}),{mode:0o600});
       if(nextResult)await checkedWrite(nextResult,JSON.stringify({turn_id:turnID,reply}),{mode:0o600});
       await checkQuota();checkAbort();
       await publishExternalHistory(dir,next,[[nextState,statePath],...(nextResult?[[nextResult,resultFile]]:[])],checkQuota);

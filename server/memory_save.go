@@ -16,7 +16,7 @@ import (
 )
 
 type memorySavePoint struct {
-	Entry, Section                                     string
+	Entry, Section, OldText                            string
 	Revision                                           int64
 	SaveID, SourceMessageID, Status, Previous, Summary string
 	Attempts                                           int
@@ -86,7 +86,7 @@ const memoryTurnInputs = `inputs AS (
 )`
 
 // Dispatch (including replay) and observation run under the same account
-// lock as memory.save. A receipt has no user message; its claimed queue row
+// lock as a direct memory save. A receipt has no user message; its claimed queue row
 // is the input. Never commit a dispatch or consume a wake without one binding.
 func bindTurnDevices(ctx context.Context, t *sql.Tx, session, turn string, ids []string) {
 	if len(ids) == 0 {
@@ -204,6 +204,9 @@ func persistMemorySave(ctx context.Context, t *sql.Tx, user, bot string, p *memo
 	}
 	if p.Entry != "" || p.Section != "" {
 		identity = append(identity, p.Entry, p.Section, fmt.Sprint(p.Revision))
+	}
+	if p.OldText != "" {
+		identity = append(identity, "patch", p.OldText)
 	}
 	if p.Previous != "" {
 		identity = append(identity, p.Previous)

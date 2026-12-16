@@ -88,7 +88,7 @@ func TestPersonalMemoryFactsAndTopics(t *testing.T) {
 	if !strings.HasPrefix(memoryContents(t, path), "# Memory\n"+want+"\n") {
 		t.Fatal(memoryContents(t, path))
 	}
-	if got := f.tool(token, "read_memory_topic", map[string]any{"topic": "memory/meet.md"}, 200); !strings.Contains(got["content"].(string), "列明结论") {
+	if got := f.tool(token, "read_memory_topic", map[string]any{"topic": "memory/meet.md", "query": "列明结论"}, 200); !strings.Contains(string(mustJSON(got["sections"])), "列明结论") {
 		t.Fatal(got)
 	}
 	remember("会议简短", map[string]any{"topic": "meet", "detail": "补充议程"}, 200)
@@ -437,14 +437,12 @@ func TestMemoryEventRetentionAndConcurrentCallback(t *testing.T) {
 	if count != 100 {
 		t.Fatal(count)
 	}
-	if notice, _ := a.memoryNotice(ctx, a.db, a.calls[f.sender], ""); !strings.Contains(notice, "共 92 条") || strings.Contains(notice, "并发偏好") {
-		t.Fatal("source must retain unseen changes from other sessions, not its own", notice)
-	}
 	call := a.calls[f.sender]
+	payload := map[string]any{}
+	seq := prepareMemorySync(ctx, a.db, call, 0, payload)
 	call.Session = other
-	notice, seq := a.memoryNotice(ctx, a.db, call, "")
-	if strings.Count(notice, "\n- ") != 10 || !strings.Contains(notice, "共 100 条") || seq == 0 {
-		t.Fatal(notice)
+	if seq == 0 || prepareMemorySync(ctx, a.db, call, 0, payload) != seq || payload["memory_sync"].(map[string]any)["gap"] != true {
+		t.Fatal("missing retained-event gap")
 	}
 	fresh := a.createChatSession(ctx, a.db, f.p, bot, "fresh")
 	if !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND memory_seen_seq=$2", fresh, seq) {
@@ -508,7 +506,7 @@ func TestEngineeringMemoryTextAndUpkeep(t *testing.T) {
 		if got := memoryContents(t, filepath.Join(dir, "MEMORY.md")); !strings.Contains(got, fact) {
 			t.Fatalf("core lost fact %q: %s", fact, got)
 		}
-		if got := f.tool(token, "read_memory_topic", map[string]any{"topic": "engineering"}, 200); !strings.Contains(got["content"].(string), fact) {
+		if got := f.tool(token, "read_memory_topic", map[string]any{"topic": "engineering", "query": fact}, 200); !strings.Contains(got["sections"].([]any)[0].(map[string]any)["body"].(string), fact) {
 			t.Fatal(got)
 		}
 	}

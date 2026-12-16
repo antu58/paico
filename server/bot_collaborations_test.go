@@ -483,7 +483,8 @@ func TestBotCollaborationBackgroundPoolAndScopedWake(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Error("background turns failed to overlap")
 			}
-			cb("update_collaboration_progress", map[string]any{"collaboration_id": c["id"], "progress_note": "正在整理"}, 200)
+			cb("update_collaboration_progress", map[string]any{"collaboration_id": c["id"], "progress_note": "正在整理"}, 403)
+			cb("list_collaborations", map[string]any{"direction": "received"}, 200)
 			jsonOut(w, 200, map[string]string{"text": "C 的最终回复"})
 		case f.bots[0]:
 			if body["session_key"] != digest("plain-chat|"+f.p.Subject+"|"+f.origin) {

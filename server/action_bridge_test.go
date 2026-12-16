@@ -44,7 +44,7 @@ func TestMemoryIndexBoundedPages(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for offset := 0; ; {
-		result := f.tool(f.sender, "use_action", map[string]any{"action": "memory.index", "input": map[string]int{"offset": offset}}, 200)
+		result := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find", "offset": offset}}, 200)
 		rows := result["topics"].([]any)
 		if len(rows) > 20 || len(mustJSON(result)) > 32768 {
 			t.Fatal("unbounded index")
@@ -64,7 +64,7 @@ func TestMemoryIndexBoundedPages(t *testing.T) {
 	if len(seen) != 43 {
 		t.Fatal("lost topics")
 	}
-	page := f.tool(f.sender, "use_action", map[string]any{"action": "memory.list_topics", "input": map[string]int{"offset": 20}}, 200)
+	page := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find", "offset": 20}}, 200)
 	if page["next_offset"] != float64(40) || len(page["topics"].([]any)) != 20 {
 		t.Fatal("missing directory continuation")
 	}
@@ -72,7 +72,7 @@ func TestMemoryIndexBoundedPages(t *testing.T) {
 	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte(managed), 0600))
 	var content strings.Builder
 	for offset := 0; ; {
-		result := f.tool(f.sender, "use_action", map[string]any{"action": "memory.index", "input": map[string]int{"content_offset": offset, "offset": 43}}, 200)
+		result := f.tool(f.sender, "read_memory_index", map[string]any{"content_offset": offset, "offset": 43}, 200)
 		body := result["content"].(string)
 		if len([]rune(body)) > 32768 || len(result["topics"].([]any)) != 0 {
 			t.Fatal("unbounded content or duplicate preview")
@@ -90,13 +90,14 @@ func TestMemoryIndexBoundedPages(t *testing.T) {
 
 func TestCodexApprovalBoundOnce(t *testing.T) {
 	f := newCollaborationFixture(t)
+	exec(f.ctx, f.a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, f.bots[0])
 	token := f.sender
 	c := f.a.calls[token]
 	c.ChatEngine = "codex"
 	f.a.calls[token] = c
-	const action = "devices.rename"
+	const action = "projects.update"
 	envelope := func(alias string) string {
-		return string(mustJSON(map[string]any{"action": action, "input": map[string]string{"device": "desk", "alias": alias}}))
+		return string(mustJSON(map[string]any{"action": action, "input": map[string]string{"code": f.code, "context_note": alias}}))
 	}
 	item := digest("item")
 	req := string(mustJSON(map[string]any{"operation": "tool", "target": "skiff", "action": action, "args_digest": digest(envelope("A & B")), "item_digest": item, "timeout_seconds": 5}))

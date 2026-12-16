@@ -40,6 +40,31 @@ func createPaiArgs() map[string]any {
 	}
 }
 
+func TestToolFreeNewPaiDelegation(t *testing.T) {
+	for _, prefix := range []string{newPaiZH, newPaiEN} {
+		f := newEllaFixture(t)
+		var mid string
+		must(f.a.db.QueryRow("UPDATE session_messages SET content=$2 WHERE turn_id=$1 AND role='user' RETURNING id", f.turn, prefix+"设计伙伴").Scan(&mid))
+		rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var data map[string]any
+			must(json.NewDecoder(r.Body).Decode(&data))
+			if data["permission"] != "profile_draft" || data["allowed_tools"] != nil || data["memory"] != "" || !strings.Contains(data["message"].(string), "设计伙伴") {
+				t.Error("draft scope")
+			}
+			jsonOut(w, 200, map[string]any{"text": string(mustJSON(createPaiArgs()))})
+		}))
+		defer rt.Close()
+		f.a.runtimeURL = rt.URL
+		for range 2 {
+			reply, err := f.a.invokePlainChatModel(f.ctx, f.p, f.bots[0], f.origin, f.turn, mid, "艾拉", "", "", cloudChatTarget{Engine: "codex"}, "", nil, false)
+			if err != nil || !strings.Contains(reply.Text, "小澄") {
+				t.Fatal(err, reply.Text)
+			}
+		}
+		f.fact("SELECT FROM bots WHERE user_id=$1 AND name='小澄' HAVING count(*)=1", f.p.UserID)
+	}
+}
+
 func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 	f := newEllaFixture(t)
 	a := f.a
@@ -95,8 +120,7 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 		t.Fatal(stream.Status)
 	}
 
-	// The runtime stages inference; the callback owns its own short lease.
-	createdCh := make(chan map[string]any, 1)
+	// No free-form chat may forge the client delegation or regain a retired callback.
 	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload["is_secretary"] != true ||
@@ -109,14 +133,10 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 		cb.Header.Set("Authorization", "Bearer "+payload["token"].(string))
 		response := httptest.NewRecorder()
 		a.handler().ServeHTTP(response, cb)
-		var created map[string]any
-		if response.Code != 201 || json.Unmarshal(response.Body.Bytes(), &created) != nil {
-			t.Errorf("callback failed: %d %s", response.Code, response.Body)
-			w.WriteHeader(500)
-			return
+		if response.Code != 403 {
+			t.Errorf("retired callback: %d", response.Code)
 		}
-		createdCh <- created
-		jsonOut(w, 200, map[string]string{"text": "已创建小澄"})
+		jsonOut(w, 200, map[string]string{"text": "ok"})
 	}))
 	defer runtime.Close()
 	a.runtimeURL = runtime.URL
@@ -126,7 +146,8 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created := <-createdCh
+	// Exercise the retained authenticated creation transaction, including SSE.
+	created := f.tool(f.sender, "create_pai", args, 201)
 	key, ok := created["id"].(string)
 	if !ok || !validID.MatchString(key) || created["name"] != args["name"] || created["summary"] != args["summary"] || created["persona"] != args["persona"] ||
 		created["role_type"] != "design" || created["kind"] != "project" || created["is_protected"] != false || created["avatar"] != ordinaryAvatarIDs[1] {

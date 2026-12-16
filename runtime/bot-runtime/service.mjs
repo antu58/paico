@@ -273,7 +273,12 @@ const historyScope=Symbol("historyScope");
 function scopeChat(body,endpoint){
   body.background=endpoint!=="/chat";
   const scope=conversationScope(body);
-  if(privateMemory(scope))return;
+  if(privateMemory(scope)){
+    if(/^[a-f0-9]{64}$/.test(body.audience_key)&&body.history_audience===body.audience_key)
+      body[historyScope]=sha("owner:"+body.audience_key);
+    return;
+  }
+  delete body.memory_sync;
   if(body.permission==="memory_upkeep")throw new Error("Invalid memory upkeep scope");
   body.memory="";
   const scoped=/^[a-f0-9]{64}$/.test(body.audience_key)&&body.history_audience===body.audience_key;

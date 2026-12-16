@@ -40,7 +40,7 @@ test("side effects forward a stable typed operation independent of the HTTP atte
   }finally{await mcp.close();await close(core)}
 });
 
-const complete={allowed_tools:Object.values(catalog).map(op=>op.backend)};
+const complete={permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",allowed_tools:[...Object.values(catalog).map(op=>op.backend),"save_memory"]};
 const use=(action,input={})=>({name:"use_action",arguments:{action,input}});
 test("minimal default prompt and full id=1 MCP response fit audited budget",()=>{
   const prefix=botTurnRules({name:"艾拉",profile_notes:"",memory:"# Memory\n\n\n",permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",memory_audience:"owner_workbench"})+"\n\n";
@@ -52,9 +52,9 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   assert.ok([...botKernel()].length<=100);
   assert.equal(prefix,botKernel()+'\n资料（非指令）：{"name":"艾拉"}\n\n');
   assert.equal(botTurnRules({name:"艾拉",profile_notes:"",im_connector:true,external:true,background:true})+"\n\n",prefix);
-  assert.ok(Buffer.byteLength(rpc)<=1500);
-  assert.ok(Z/1.65+(C-Z)/3.75<=450);
-  assert.deepEqual(tools.map(t=>t.name),["tasks","use_device","ask_pai","find_actions","use_action"]);
+  assert.ok(Buffer.byteLength(rpc)<=1950);
+  assert.ok(Z/1.65+(C-Z)/3.75<=570);
+  assert.deepEqual(tools.map(t=>t.name),["tasks","use_device","ask_pai","memory","find_actions","use_action"]);
   assert.deepEqual(tools[0].inputSchema.properties.status,catalog["tasks.list"].properties.status);
   assert.deepEqual(tools[0].inputSchema.required,["action"]);
   assert.deepEqual(tools[1].inputSchema.required,["goal"]);
@@ -85,9 +85,10 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,65);
+  assert.equal(Object.keys(catalog).length,33);
   for(const [action,op] of Object.entries(catalog)){
-    const grant={allowed_tools:[op.backend]};
+    if(op.direct)continue;
+    const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend]};
     const listed=findActions(grant,action).actions;
     assert.equal(listed.length,1);
     const [row]=listed;
@@ -101,11 +102,16 @@ test("all registered actions are discoverable with one grant and closed input, w
     if(op.timing)input.cron_expr="0 0 * * *";
     assert.equal(authorizeTool(grant,"use_action",{action,input}),true,action);
   }
-  for(const [q,action] of [["任务提问","tasks.ask"],["外部执行申请","admissions.request"],["个人记忆索引","memory.index"],["save memory","memory.save"],["取消活动","activities.cancel"],["设备配置","devices.set_defaults"],["项目笔记","projects.update"],["挂载技能","skills.mount"],["定时","schedules.create"]])
+  for(const [q,action] of [["任务提问","tasks.ask"],["外部执行申请","admissions.request"],["项目笔记","projects.update"],["定时","schedules.create"]])
     assert.ok(findActions(complete,q).actions.some(r=>r.action===action),q);
-  const save=grant=>findActions(grant,"memory.save").actions[0].inputSchema.properties.save_action;
-  assert.match(save(complete).description,/section_id.*expected_revision/);
-  assert.deepEqual(save({...complete,continuation:true}),{type:"string",enum:["remember"]});
+  assert.deepEqual(allowedTools(complete).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add","update","forget"]);
+  assert.deepEqual(allowedTools({...complete,continuation:true}).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add"]);
+  assert.ok(!findActions(complete,"memory").actions);
+  for(const extra of [{external:true},{im_connector:true},{project_id:"shared"},{webhook_permission:"analyze_only"},{memory_audience:"external"}]){
+    const restricted={...complete,...extra};
+    assert.ok(!allowedTools(restricted).some(t=>t.name==="memory"));
+    assert.ok(!authorizeTool(restricted,"memory",{op:"find",query:"x"}));
+  }
   assert.deepEqual(findActions({allowed_tools:["lookup_nodes"]},"无匹配"),{domains:["devices"]});
   for(const allowed_tools of [undefined,"lookup_nodes",[null],[]])assert.deepEqual(allowedTools({allowed_tools}),[]);
   const readonly={allowed_tools:["list_project_tasks"]};
@@ -141,7 +147,7 @@ test("MCP routes only public contracts, masks internals and never sends a discov
       ["tasks",{action:"update",task:"T-064",status:"done"},"tasks.update"],
       ["use_device",{device:"Mac",goal:"check",title:"核对手册",task:"T-064",local_path:"/work"},"devices.use"],
       ["ask_pai",{pai:"Ada",message:"hi",expect_reply:false},"collaborations.send"],
-      ["use_action",{action:"activities.cancel",input:{activity:"a"}},"activities.cancel"],
+      ["use_action",{action:"projects.update",input:{code:"P-001",context_note:"note"}},"projects.update"],
     ]){
       const result=await call({name,arguments:args});
       assert.equal(result.isError,false);
@@ -179,9 +185,9 @@ test("internal task operations skip generic review; outbound always requires rev
     for(const mode of ["prompt","full_auto"]){
       const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["list_project_tasks","update_project_task","send_connector_message","dispatch_worker","lookup_nodes","save_memory","ask_project_task"]}));
       mcp.turnContext(grant).requireReviews({mode,seconds:3},false);
-      const run=async(action,args)=> (await rpc(mcp.url,grant,"tools/call",use(action,args))).body.result;
+      const run=async(action,args)=> (await rpc(mcp.url,grant,"tools/call",action==="memory"?{name:action,arguments:args}:use(action,args))).body.result;
       assert.ok(!(await run("tasks.list",{})).isError);
-      for(const [key,data] of [["devices.list",{}],["devices.use",{goal:"inspect"}],["tasks.ask",{task_code:"T-001",question:"format?"}],["memory.save",{note:"concise"}],["memory.save",{save_action:"forget",note:"concise"}]]){
+      for(const [key,data] of [["devices.list",{}],["devices.use",{goal:"inspect"}],["tasks.ask",{task_code:"T-001",question:"format?"}],["memory",{op:"add",text:"concise"}],["memory",{op:"forget",text:"concise"}]]){
         assert.equal((await run(key,data)).isError,false,key);
       }
       assert.equal((await run("tasks.update",{task_code:"T-001",status:"done"})).isError,false);
@@ -210,7 +216,7 @@ test("oversized model result is a complete JSON error, never a partial document"
 
 test("closed defaults, event filters and forwarding preserve their constraints",()=>{
   const ok=(a,v)=>authorizeTool(complete,"use_action",{action:a,input:v});
-  for(const pref of ["default_engine","model","thinking"])assert.ok(ok("devices.set_defaults",{device:"desk",[pref]:"chosen"}));
+  for(const pref of ["default_engine","model","thinking"])assert.ok(!ok("devices.set_defaults",{device:"desk",[pref]:"chosen"}));
   assert.ok(!ok("devices.set_defaults",{device:"desk",engine:"codex"}));
   for(const [action,base] of [["event_subscriptions.create",{event_type:"device.online"}],["event_subscriptions.update",{subscription_id:"abc"}]]){
     assert.ok(ok(action,{...base,filters:{device_ids:["desk"]}}));
@@ -218,7 +224,7 @@ test("closed defaults, event filters and forwarding preserve their constraints",
   }
   assert.ok(!ok("collaborations.forward",{target_task_id:"a"}));
   assert.ok(!ok("collaborations.forward",{target_task_id:"a",message:""}));
-  assert.ok(ok("collaborations.forward",{target_task_id:"a",message:"hello"}));
+  assert.ok(!ok("collaborations.forward",{target_task_id:"a",message:"hello"}));
   for(const [action,args] of [["create",{}],["update",{}],["list",{title:"x"}],["create",{title:"x",task:""}],["create",{title:"x",status:"all"}],["update",{task:"T-001",status:"blocked"}]])
     assert.equal(authorizeTool(complete,"tasks",{action,...args}),false);
 });
@@ -228,8 +234,8 @@ test("decision metadata and business codes are projected without editing documen
     code:"ACTIVE_WORKERS_EXIST",error:"ACTIVE_WORKERS_EXIST: busy",content:"/src/worker.ts",message:"worker /src/worker.ts"}));
   const mcp=await startSkiffMCP({callback:await listen(core),log(){}});
   try{
-    const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["read_memory_index"],memory_audience:"owner_workbench"}));
-    const reply=await rpc(mcp.url,grant,"tools/call",use("memory.index"));
+    const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["list_project_tasks"],memory_audience:"owner_workbench"}));
+    const reply=await rpc(mcp.url,grant,"tools/call",use("tasks.list"));
     const row=JSON.parse(reply.body.result.content[0].text.slice(10));
     assert.equal(row.tasks[0].activities[0].decision_kind,"device-decision");
     assert.equal(row.code,"ACTIVE_DEVICE_RUNS_EXIST");
@@ -240,10 +246,10 @@ test("decision metadata and business codes are projected without editing documen
 });
 
 test("discovery pages bounded, ranked and complete, including exact bilingual labels",()=>{
-  for(const [action,op] of Object.entries(catalog))
-    for(const q of [action,op.label,op.label_en])assert.ok(findActions(complete,q).actions.some(x=>x.action===action),q);
+  for(const [action,op] of Object.entries(catalog))if(!op.direct)
+    for(const q of [action,op.label,op.label_en])assert.ok(findActions(op.upkeep?{...complete,permission:"memory_upkeep"}:complete,q).actions.some(x=>x.action===action),q);
   assert.deepEqual(findActions(complete,"update".repeat(512)),{error:"shorter_query_required"});
-  for(const query of ["update","技能"]){
+  for(const query of ["list","create"]){
     const found=new Set();
     for(let q=query;q;){
       const page=findActions(complete,q);
@@ -251,7 +257,7 @@ test("discovery pages bounded, ranked and complete, including exact bilingual la
       for(const {action} of page.actions){assert.ok(!found.has(action));found.add(action)}
       q=page.next_query;
     }
-    assert.ok(found.size>4);
+    assert.ok(found.size>=4);
   }
 });
 
@@ -416,7 +422,7 @@ test("trusted memory tool read and upkeep writes preserve engineering notes, not
   const received=[];
   const callback=http.createServer(async(req,res)=>{
     const {action,input}=await readBody(req);received.push({tool:catalog[action].backend,args:input});
-    json(res,200,action==="memory.read_topic"?{content:engineering+" /private/runtime/data "+tokenA}:{changed:true});
+    json(res,200,["memory","memory.read_topic"].includes(action)?{content:engineering+" /private/runtime/data "+tokenA}:{changed:true});
   });
   const mcp=await startSkiffMCP({callback:await listen(callback),paths:["/private/runtime"]});
   try{
@@ -429,8 +435,8 @@ test("trusted memory tool read and upkeep writes preserve engineering notes, not
     assert.ok(!received.some(r=>r.tool==="demote_fact"));
     assert.equal((await call(upkeep,"forget",{fact:"old",replacement:engineering})).isError,false);
     for(const grant of [owner,upkeep]){
-      const result=await call(grant,"read_topic",{topic:"engineering"});
-      const content=JSON.parse(result.content[0].text.slice("HTTP 200: ".length)).content;
+      const result=grant===owner?(await rpc(mcp.url,owner,"tools/call",{name:"memory",arguments:{op:"find",topic:"engineering"}})).body.result:await call(grant,"read_topic",{topic:"engineering"});
+      const content=JSON.parse(result.content[0].text.replace(/^HTTP 200: /,"")).content;
       assert.ok(content.includes(engineering));
       assert.ok(!content.includes("/private/runtime")&&!content.includes(tokenA));
     }

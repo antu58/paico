@@ -67,13 +67,13 @@ func TestToolGrantCeiling(t *testing.T) {
 		allow, deny []string
 	}{
 		{"direct", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: id(), Turn: id()},
-			[]string{"create_pai", "save_memory", "create_project_task", "search_workspace"}, []string{"remember_fact", "update_item"}},
+			[]string{"save_memory", "create_project_task", "search_workspace"}, []string{"remember_fact", "update_item", "create_pai", "forward_to_session", "list_workers", "update_collaboration_progress", "rename_device", "mount_skill"}},
 		{"stateless", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct"},
-			[]string{"list_recommended_skills"}, []string{"dispatch_worker", "rename_device", "mount_skill", "save_memory", "create_schedule"}},
+			nil, []string{"dispatch_worker", "rename_device", "mount_skill", "save_memory", "create_schedule"}},
 		{"forwarded", callContext{Permission: "plain_chat", RootOrigin: originIM, Collaboration: true, Session: id(), Turn: id()},
-			[]string{"list_recommended_skills"}, []string{"list_project_tasks", "lookup_projects", "lookup_bots", "create_pai", "save_memory", "update_project_task", "search_workspace", "mount_skill"}},
+			nil, []string{"list_project_tasks", "lookup_projects", "lookup_bots", "create_pai", "save_memory", "update_project_task", "search_workspace", "mount_skill"}},
 		{"webhook", callContext{Permission: "plain_chat", External: true, Webhook: webhookTurn{ID: id(), Permission: "analyze_only"}},
-			[]string{"webhook_needs_attention"}, []string{"dispatch_worker", "send_to_bot", "read_memory_topic", "update_project_task"}},
+			[]string{"request_external_admission"}, []string{"dispatch_worker", "send_to_bot", "read_memory_topic", "update_project_task"}},
 		{"upkeep", callContext{Permission: "memory_upkeep", Turn: id(), ReceiptSaveOnly: true},
 			[]string{"remember_fact"}, []string{"update_session_title", "forget_fact", "save_memory", "create_skill"}},
 	} {

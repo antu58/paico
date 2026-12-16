@@ -30,7 +30,7 @@ func TestFoundationMemoryRevisionCAS(t *testing.T) {
 	if got["saved"] != true {
 		t.Fatal("update failed")
 	}
-	if read()["content"] != head+"## 二\n"+update["note"].(string)+"\n"+last {
+	if memoryContents(t, path) != head+"## 二\n"+update["note"].(string)+"\n"+last {
 		t.Fatal("neighbour section changed")
 	}
 	update["note"] = "竞争写入"
@@ -38,7 +38,7 @@ func TestFoundationMemoryRevisionCAS(t *testing.T) {
 		t.Fatal("no CAS conflict")
 	}
 	f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "topic": topic, "note": "撤回", "entry_id": middle["entry_id"], "expected_revision": 2}, 200)
-	if read()["content"] != head+last || memoryContents(t, path) != head+last {
+	if len(read()["sections"].([]any)) != 2 || memoryContents(t, path) != head+last {
 		t.Fatal("withdrawal diverged")
 	}
 	f.fact(`SELECT FROM memory_revisions WHERE entry_id=$1 AND status='retracted' AND revision=2`, middle["entry_id"])
@@ -59,7 +59,7 @@ func TestFoundationMemoryBeyondHotView(t *testing.T) {
 	if !strings.Contains(hot, "主人核心约定") || strings.Contains(hot, "第151条可达") || len(hot) > 48<<10 {
 		t.Fatal("incorrect budget")
 	}
-	result := f.tool(f.sender, "use_action", map[string]any{"action": "memory.index", "input": map[string]any{"scope": "all_current", "query": "第151条"}}, 200)
+	result := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find", "query": "第151条"}}, 200)
 	if len(result["entries"].([]any)) != 1 {
 		t.Fatal("cold fact not accessible")
 	}

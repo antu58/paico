@@ -88,8 +88,8 @@ func TestModelTaskStatusesAndActionBoundary(t *testing.T) {
 		use("tasks.create", data, 400)
 	}
 	use("event_subscriptions.create", map[string]any{"event_type": "device.online", "filters": map[string]any{"url": "invalid"}}, 400)
-	use("skills.install_recommended", map[string]any{"slug": "x", "recommended_skill_id": id()}, 400)
-	use("activities.cancel", map[string]any{"worker_id": id()}, 400)
+	use("skills.install_recommended", map[string]any{"slug": "x", "recommended_skill_id": id()}, 403)
+	use("activities.cancel", map[string]any{"worker_id": id()}, 403)
 	use("tasks.update", map[string]any{"status": "done"}, 400)
 	f.tool(token, "use_action", map[string]any{"action": "tasks.list", "input": map[string]any{}, "url": "x"}, 400)
 	f.fact("SELECT FROM items WHERE user_id=$1 GROUP BY user_id HAVING count(*)=2", p.UserID)
@@ -130,7 +130,7 @@ func TestModelActionUntrustedAndIdempotent(t *testing.T) {
 		call.Tools = &toolFacts{private: true, save: true, secretary: true}
 		f.a.calls[f.sender] = call
 		for action, data := range map[string]map[string]any{
-			"memory.index": {}, "memory.save": {"note": "untrusted"}, "devices.use": {"goal": "no"},
+			"memory": {"op": "find"}, "memory.index": {}, "memory.save": {"note": "untrusted"}, "devices.use": {"goal": "no"},
 			"collaborations.send": {"kind": "ask", "pai": "B", "title": "no", "body": "no"}, "collaborations.forward": {"target_task_id": key, "message": "no"},
 			"tasks.create": {"title": "hidden"}, "skills.mount": {"skill_id": id()}, "devices.set_defaults": {"device": "desk", "default_engine": "codex"},
 		} {
@@ -147,16 +147,14 @@ func TestModelActionNamesAndConfirmation(t *testing.T) {
 		t.Helper()
 		return f.tool(f.sender, "use_action", map[string]any{"action": action, "input": data}, code)
 	}
-	use("devices.rename", map[string]any{"device": "Desk", "alias": "QA"}, 200)
-	f.fact("SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND alias='QA'", f.p.UserID)
+	use("devices.rename", map[string]any{"device": "Desk", "alias": "QA"}, 403)
+	f.fact("SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND coalesce(alias,'')=''", f.p.UserID)
 	use("collaborations.send", map[string]any{"pai": "B", "kind": "ask", "title": "Check", "body": "Verify this"}, 202)
 	f.fact("SELECT FROM bot_collaborations WHERE user_id=$1 AND to_bot_id=$2", f.p.UserID, f.bots[1])
 	exec(f.ctx, f.a.db, "UPDATE bots SET name='B' WHERE id=$1", f.bots[2])
 	use("collaborations.send", map[string]any{"pai": "B", "kind": "ask", "title": "Check", "body": "Verify this"}, 409)
-	key := use("skills.create", map[string]any{"name": "Custom", "content": "fixture", "scope": "pai"}, 201)["id"]
-	proposal := use("skills.delete", map[string]any{"skill_id": key}, 202)
-	f.fact("SELECT FROM skills WHERE id=$1 AND deleted_at IS NULL", key)
-	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND decision_payload->>'proposal_id'=$2 AND card_status IS NULL", f.origin, proposal["proposal_id"])
+	use("skills.create", map[string]any{"name": "Custom", "content": "fixture", "scope": "pai"}, 403)
+	use("skills.delete", map[string]any{"skill_id": id()}, 403)
 }
 
 func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
@@ -183,7 +181,7 @@ func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
 		f.tool(token, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": f.code, "context_note": "verified", "append_context_note": true}}, 200)
 		f.fact("SELECT FROM projects WHERE id=$1 AND context_note='verified'", f.project)
 		f.tool(token, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": f.code, "name": "forbidden"}}, 400)
-		f.tool(token, "use_action", map[string]any{"action": "memory.index", "input": map[string]any{}}, 200)
+		f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find"}}, 200)
 		r := httptest.NewRequest("POST", "/api/v1/tasks/"+c.TaskID+"/cancel", nil)
 		r.SetPathValue("id", c.TaskID)
 		r = r.WithContext(context.WithValue(r.Context(), contextKey{}, p))

@@ -34,7 +34,7 @@ func checkDeviceSave(f *collaborationFixture, states map[string]string, allowed 
 	dir := filepath.Join(f.a.root, f.p.UserID, "bots", c.Bot)
 	index, topic := filepath.Join(dir, "MEMORY.md"), filepath.Join(dir, "memory/releases.md")
 	before := memoryContents(f.t, index)
-	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory.save", "input": map[string]string{"note": note, "topic": "releases"}}, 200)
+	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": note, "topic": "releases"}}, 200)
 	want := "insufficient_evidence"
 	if allowed {
 		want = "saved"
@@ -79,7 +79,7 @@ func TestReceiptConsumesSiblingDevice(t *testing.T) {
 				}
 				states := map[string]string{a: "succeeded"}
 				if observe != "unobserved" {
-					out := f.tool(f.sender, "use_action", map[string]any{"action": "activities." + observe, "input": map[string]string{"activity": b}}, 200)
+					out := f.tool(f.sender, "inspect_worker_progress", map[string]any{"worker_id": b}, 200)
 					if !strings.Contains(string(mustJSON(out)), status) {
 						t.Fatal("did not see terminal state")
 					}

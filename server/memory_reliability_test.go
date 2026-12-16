@@ -79,7 +79,7 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	for _, cap := range []string{f.sender, token} {
 		f.tool(cap, "read_memory_topic", map[string]any{"topic": "archive-2026-12"}, 404)
 		for topic, want := range map[string]string{"notes": privateHome} {
-			if got := f.tool(cap, "read_memory_topic", map[string]any{"topic": topic}, 200); got["content"] != want {
+			if got := f.tool(cap, "read_memory_topic", map[string]any{"topic": topic}, 200); got["content"] != nil || got["sections"].([]any)[0].(map[string]any)["body"] != want {
 				t.Fatal("private view unavailable", got)
 			}
 		}
@@ -106,8 +106,8 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	if compat["memory"] != memory || !strings.Contains(memory, privateHome) || strings.Contains(memory, "超出热层") || strings.Count(memory, "保留在热层") > 149 || len(memory) > memoryHotIndexBytes {
 		t.Fatal("inconsistent hot view")
 	}
-	if reply.memorySeen == 0 || !strings.Contains(normal["message"].(string), "topic=notes") {
-		t.Fatal("missing same-session topic notification", normal["message"])
+	if reply.memorySeen == 0 || normal["memory_sync"] == nil || strings.Contains(normal["message"].(string), "topic=notes") {
+		t.Fatal("missing snapshot cursor or redundant notice", normal["message"])
 	}
 	check := func(want int64) {
 		t.Helper()
@@ -220,7 +220,7 @@ func TestDaylightPersonalBaseline(t *testing.T) {
 	if !strings.Contains(updated, "周六发布") || !strings.Contains(updated, "desk") {
 		t.Fatal(updated)
 	}
-	importTestIndex(f,path,updated+"\n- 2026-12-02 主人补充\n")
+	importTestIndex(f, path, updated+"\n- 2026-12-02 主人补充\n")
 	f.tool(token, "forget_fact", map[string]any{"fact": "周六发布"}, 409)
 	f.tool(token, "remember_fact", map[string]any{"fact": "新追加"}, 200)
 	f.tool(token, "demote_fact", map[string]any{"fact": "周六发布", "topic": "notes"}, 409)

@@ -100,6 +100,10 @@ func TestUpkeepTierGuardsAndVerbatimDemotion(t *testing.T) {
 	if got := memoryContents(t, path); strings.Contains(got, "细节") || strings.Count(got, "详见 memory/notes.md") != 1 || !strings.Contains(got, managed) {
 		t.Fatal(got)
 	}
+	before = memoryContents(t, archivePath)
+	if !strings.Contains(before, "首项  保留空格") {
+		t.Fatal("demotion not archived")
+	}
 	// A real owner mutation between callbacks takes the writer/user locks
 	// and changes the source. Only appends may rebase. A later destructive edit still needs a fresh baseline.
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}

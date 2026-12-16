@@ -110,14 +110,14 @@ func TestDirectDeviceMemory(t *testing.T) {
 			if tc.observe != "" {
 				drainDomainEvents(ctx, f.a)
 				f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", worker)
-				result := f.tool(f.sender, "use_action", map[string]any{"action": "activities." + tc.observe, "input": map[string]string{"activity": worker}}, 200)
+				result := f.tool(f.sender, "inspect_worker_progress", map[string]any{"worker_id": worker}, 200)
 				if !strings.Contains(string(mustJSON(result)), tc.status) {
 					t.Fatal("terminal status not returned")
 				}
 				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_collaboration_turns WHERE worker_id=$1)", worker)
 			}
 			f.fact(`SELECT FROM session_messages WHERE id=$1 AND queue_input->'memory_devices' ? $2`, mid, worker)
-			out := f.tool(f.sender, "use_action", map[string]any{"action": "memory.save", "input": map[string]string{"note": tc.note}}, 200)
+			out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": tc.note}}, 200)
 			if out["saved"] != tc.allow {
 				t.Fatal(out)
 			}
@@ -168,7 +168,7 @@ func TestDirectDeviceMemoryParallelTopic(t *testing.T) {
 	dispatch := memoryDeviceDispatcher(t, f, mid)
 	worker := dispatch("去云端写手册")
 	exec(f.ctx, f.a.db, "UPDATE workers SET status='running' WHERE id=$1", worker)
-	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory.save", "input": map[string]string{"note": note, "topic": "paico"}}, 200)
+	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": note, "topic": "paico"}}, 200)
 	if out["saved"] != true || out["status"] != "saved" || !strings.Contains(memoryContents(t, filepath.Join(dir, "memory", "paico.md")), note) {
 		t.Fatal(out)
 	}
@@ -189,7 +189,7 @@ func TestOrdinaryOwnerMemoryDoesNotRequirePreferenceGrammar(t *testing.T) {
 	f, dir, mid := personalFixture(t)
 	const note = "发布计划（含验收任务）尚未确定"
 	exec(f.ctx, f.a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, "请记住"+note)
-	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory.save", "input": map[string]string{"note": note}}, 200)
+	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": note}}, 200)
 	f.fact(`SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='saved' AND NOT evidence_json ? 'device_states'`, mid)
 	if out["saved"] != true || !strings.Contains(memoryContents(t, filepath.Join(dir, "MEMORY.md")), note) {
 		t.Fatal("ordinary save blocked", out)
@@ -253,7 +253,7 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 		other := dispatch("独立检查")
 		exec(ctx, a.db, "UPDATE workers SET status='failed' WHERE id=$1", other)
 		drainDomainEvents(ctx, a)
-		f.tool(f.sender, "use_action", map[string]any{"action": "activities.inspect", "input": map[string]string{"activity": other}}, 200)
+		f.tool(f.sender, "inspect_worker_progress", map[string]any{"worker_id": other}, 200)
 		f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_collaboration_turns WHERE worker_id=$1)", other)
 	}
 	if task == "事后补授权" {
@@ -307,13 +307,13 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 				// A retained device result is sufficient even if the optional RPC receipt was pruned.
 				exec(ctx, a.db, "DELETE FROM session_intent_receipts WHERE user_id=$1 AND result_id=$2", user, worker)
 			}
-			out := f.tool(token, "use_action", map[string]any{"action": "memory.save", "input": map[string]any{"note": fact, "topic": "releases"}}, 200)
+			out := f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "add", "text": fact, "topic": "releases"}}, 200)
 			if out["async"] != false || out["queued"] != false || out["saved"] == blocked || blocked && (out["status"] != "rejected" || out["reason"] != "insufficient_evidence") {
 				t.Errorf("unsatisfied condition admitted: %v", out)
 			}
 			if !blocked {
-				result := f.tool(token, "use_action", map[string]any{"action": "memory.index", "input": map[string]any{}}, 200)
-				if !strings.Contains(result["content"].(string), fact) {
+				result := f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find", "query": fact}}, 200)
+				if !strings.Contains(string(mustJSON(result["entries"])), fact) {
 					t.Error("missing fresh memory index")
 				}
 				var code string

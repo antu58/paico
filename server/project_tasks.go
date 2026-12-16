@@ -178,7 +178,7 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 		bot = call.Bot
 	}
 	result := a.taskList(ctx, call.Actor.UserID, project, bot, session, status, i)
-	// A targeted task read returns device output just like activities.inspect.
+	// A targeted task read returns device output and consumes that receipt.
 	// Browsing the task index must not acknowledge unrelated completions.
 	if call.Permission == "plain_chat" && call.Project == "" && (i["task_id"] != nil || i["task_code"] != nil) {
 		a.consumeTaskDeviceResults(ctx, call, mustJSON(result))

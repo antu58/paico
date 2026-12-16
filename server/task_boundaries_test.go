@@ -34,9 +34,8 @@ func seedPrivateTasks(t *testing.T, a *app, p actor, bot string) func(map[string
 		req.Header.Set("Authorization", "Bearer "+payload["token"].(string))
 		rec := httptest.NewRecorder()
 		a.handler().ServeHTTP(rec, req)
-		var public []map[string]any
-		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &public) != nil || len(public) != 1 || public[0]["slug"] != "public-projection" || strings.Contains(rec.Body.String(), `"installed`) {
-			t.Errorf("external recommendation projection missing or includes private state: %d", rec.Code)
+		if rec.Code != 403 {
+			t.Error("retired skill action available", rec.Code)
 		}
 		values := string(mustJSON(payload))
 		if strings.Contains(values, privateTaskMark) || strings.Contains(values, s) || strings.Contains(values, key) {
@@ -49,7 +48,7 @@ func seedPrivateTasks(t *testing.T, a *app, p actor, bot string) func(map[string
 			}
 		}
 		for _, body := range []string{
-			`{"action":"tasks.list","input":{}}`, `{"action":"tasks.list","input":{"status":"all"}}`, `{"action":"tasks.list","input":{"task_code":"` + code + `"}}`,
+			`{"action":"memory","input":{"op":"find"}}`, `{"action":"memory","input":{"op":"add","text":"no"}}`, `{"action":"tasks.list","input":{}}`, `{"action":"tasks.list","input":{"status":"all"}}`, `{"action":"tasks.list","input":{"task_code":"` + code + `"}}`,
 			`{"action":"tasks.list","input":{"task_id":"` + key + `"}}`, `{"action":"projects.list","input":{}}`, `{"action":"projects.linked","input":{}}`,
 			`{"action":"schedules.list","input":{}}`, `{"action":"activities.list","input":{}}`,
 		} {

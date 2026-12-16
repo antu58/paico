@@ -79,6 +79,7 @@ func (s revisionStore) current(topic, body string) []memoryEntry {
 		for _, p := range parts {
 			rows = append(rows, newEntry(topic, p, false))
 		}
+		s.checkWithdrawals(rows, "markdown_import", "")
 		s.insert(rows, "markdown_import", "")
 		return rows
 	}
@@ -136,15 +137,29 @@ func (s revisionStore) apply(c memoryChange, source, ref string, forget bool, ta
 	var marker string
 	for j, n := range retired {
 		r := old[n]
-		require(!r.Locked || source == "owner", 403, "主人约定不可由后台或设备改写")
+		original := r
+		// Old direct saves were accidentally locked solely because of their
+		// provenance. Only a verbatim tier move can bypass such a legacy lock.
+		legacyMove := source == "demote" && topic == "" && r.Locked && exists(s.ctx, s.t, `SELECT 1 FROM memory_revisions r
+        JOIN bot_memory_save_requests q ON (q.user_id,q.bot_id,q.source_message_id)=(r.user_id,r.bot_id,r.evidence_ref)
+        WHERE r.user_id=$1 AND r.bot_id=$2 AND r.entry_id=$3 AND r.status='current' AND r.source_kind='owner'`, s.user, s.bot, r.ID)
+		owner := source == "owner" || source == "owner_dialog" || source == "owner_pinned"
+		require(!r.Locked || owner || legacyMove, 403, "主人约定不可由后台或设备改写")
+		next := ""
 		state, reason := "retracted", "removed"
-		if !forget && (len(retired) == len(unmatched) || (j < len(unmatched) && strings.TrimRight(r.Body, "\n") == strings.TrimRight(parts[unmatched[j]], "\n"))) {
+		if source == "demote" && topic == "" {
+			state, reason = "superseded", "demoted"
+		} else if !forget && (len(retired) == len(unmatched) || (j < len(unmatched) && strings.TrimRight(r.Body, "\n") == strings.TrimRight(parts[unmatched[j]], "\n"))) {
 			state, reason = "superseded", "updated"
 			k := unmatched[j]
 			r.Body = parts[k]
 			r.Revision++
-			r.Locked = source == "owner"
+			next = r.Body
+			r.Locked = r.Locked || source == "owner_pinned"
 			added[k] = r
+		}
+		if reason != "demoted" {
+			s.withdraw(original, next)
 		}
 		changed(s.ctx, s.t, `UPDATE memory_revisions SET status=$4,retract_reason=$5 WHERE user_id=$1 AND bot_id=$2 AND entry_id=$3 AND status='current'`, s.user, s.bot, r.ID, state, reason)
 		if marker == "" {
@@ -153,11 +168,11 @@ func (s revisionStore) apply(c memoryChange, source, ref string, forget bool, ta
 	}
 	for _, n := range unmatched {
 		if added[n].ID == "" {
-			added[n] = newEntry(topic, parts[n], source == "owner")
+			added[n] = newEntry(topic, parts[n], source == "owner_pinned")
 		}
 	}
-	if source == "upkeep" && len(unmatched) > 0 {
-		require(!exists(s.ctx, s.t, `SELECT 1 FROM memory_revisions r JOIN jsonb_array_elements($3::jsonb) a ON a->>'body'=r.body WHERE user_id=$1 AND bot_id=$2 AND status='retracted'`, s.user, s.bot, string(mustJSON(added))), 409, "记忆已撤回")
+	if len(unmatched) > 0 {
+		s.checkWithdrawals(added, source, ref)
 	}
 	s.insert(added, source, ref)
 	return marker
@@ -185,6 +200,9 @@ func (s revisionStore) search(root, dir *os.Root, query string, offset int) map[
 		entries = entries[:20]
 		result["next_offset"] = offset + 20
 	}
+	for j := range entries {
+		entries[j].Body = memoryExcerpt(entries[j].Body, query)
+	}
 	result["entries"] = entries
 	return result
 }
@@ -199,11 +217,23 @@ func (s revisionStore) patch(m *memoryEdit, p memorySavePoint, i input) (string,
 		body = file.body
 	}
 	rows := s.current(p.Topic, body)
+	if p.OldText != "" && p.Entry == "" && p.Section == "" {
+		uniqueMemoryAnchor(body, p.OldText)
+		for _, row := range rows {
+			if strings.Contains(row.Body, p.OldText) {
+				p.Entry = row.ID
+				break
+			}
+		}
+		require(p.Entry != "", 409, "MEMORY_ANCHOR: 不能跨节修改")
+	}
 	for n, r := range rows {
 		if p.Entry != "" && p.Entry != r.ID || p.Section != "" && p.Section != r.Section {
 			continue
 		}
-		checkExpected(i, "expected_revision", r.Revision)
+		if i["expected_revision"] != nil {
+			checkExpected(i, "expected_revision", r.Revision)
+		}
 		m.target = r.ID
 		if p.Topic == "" {
 			// Address the selected occurrence even if imported lines repeat.
@@ -222,6 +252,10 @@ func (s revisionStore) patch(m *memoryEdit, p memorySavePoint, i input) (string,
 			var pointer string
 			if p.Action == "forget" {
 				parts = slices.Delete(parts, n, n+1)
+			} else if p.OldText != "" {
+				uniqueMemoryAnchor(parts[n], p.OldText)
+				parts[n] = strings.Replace(parts[n], p.OldText, p.Note, 1)
+				require(strings.TrimSpace(parts[n]) != "" && slices.Equal(parts, memoryParts(p.Topic, strings.Join(parts, ""))), 409, "MEMORY_ANCHOR: 不可删除小节或改动相邻节边界")
 			} else {
 				old := parts[n]
 				heading, _, _ := strings.Cut(old, "\n")
@@ -237,6 +271,7 @@ func (s revisionStore) patch(m *memoryEdit, p memorySavePoint, i input) (string,
 				parts[n] = prefix + text + old[len(strings.TrimRight(old, "\r\n")):]
 			}
 			next := strings.Join(parts, "")
+			require(slices.Equal(parts, memoryParts(p.Topic, next)), 409, "不可改变相邻节边界")
 			if next == body {
 				return "noop", "主题内容未变化"
 			}

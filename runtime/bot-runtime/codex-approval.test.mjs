@@ -14,7 +14,7 @@ import { PassThrough } from "node:stream";
 import { externalChat } from "./external-chat.mjs";
 
 test("Codex never preapproves an unknown or ungranted write, even in full_auto",async t=>{
-  const grant={allowed_tools:["delete_skill","list_project_tasks"]};
+  const grant={allowed_tools:["create_project","list_project_tasks"]};
   assert.equal(execAutoApproval(grant,"use_action"),false);
   assert.equal(execAutoApproval({allowed_tools:["unknown"]},"use_action"),false);
   assert.equal(execAutoApproval({allowed_tools:["read_memory_index"]},"use_action"),true);
@@ -39,7 +39,7 @@ test("Codex never preapproves an unknown or ungranted write, even in full_auto",
     for(const [action,input] of [["unknown",{}],["skills.delete",{skill_id:"id",extra:true}],["skills.mount",{skill_id:"id"}]]){
       start(action,input,action);request(40,action);assert.equal(messages.at(-1).error.code,-32602);
     }
-    start("skills.delete",{skill_id:"id"});request(41,"unbound");assert.ok(messages.at(-1).error);
+    start("projects.create",{name:"test"});request(41,"unbound");assert.ok(messages.at(-1).error);
     request(42);
     for(let i=0;i<100&&!messages.some(m=>m.id===42);i++)await delay(10);
     assert.equal(messages.at(-1).result.action,mode==="prompt"?"decline":"accept");
@@ -54,7 +54,7 @@ test("Codex never preapproves an unknown or ungranted write, even in full_auto",
   const [{item_digest,args_digest,...request}]=calls;
   assert.match(item_digest,/^[a-f0-9]{64}$/);
   assert.match(args_digest,/^[a-f0-9]{64}$/);
-  assert.deepEqual(request,{operation:"tool",target:"skiff",action:"skills.delete",timeout_seconds:2});
+  assert.deepEqual(request,{operation:"tool",target:"skiff",action:"projects.create",timeout_seconds:2});
 });
 
 test("app-server item, canonical arguments and one-shot MCP dispatch are inseparable",async t=>{
@@ -151,7 +151,7 @@ function bridgeFixture(auto,stream){return `#!/usr/bin/env node
 const args=process.argv.slice(2);
 const {url,headers}=JSON.parse(require("node:fs").readFileSync(args[args.indexOf("--mcp-config")+1],"utf8")).mcpServers.skiff;
 if(${stream})console.log(JSON.stringify({type:"assistant",message:{content:[{type:"text",text:"partial ".repeat(2000)}]}}));
-const call=${JSON.stringify(auto?{action:"connectors.send",input:{connector_id:"a".repeat(32),text:"test"}}:{action:"devices.rename",input:{device:"Mac",alias:"New"}})};
+const call=${JSON.stringify(auto?{action:"connectors.send",input:{connector_id:"a".repeat(32),text:"test"}}:{action:"projects.create",input:{name:"New"}})};
 fetch(url,{method:"POST",headers,body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"use_action",arguments:call}})})
   .then(()=>setTimeout(()=>process.exit(1),20000));
 `}
@@ -169,7 +169,7 @@ test(engine+" "+mode+" Core "+status+" approval timeout survives HTTP and an alr
     if(req.url==="/internal/v1/approvals"){
       requests++;
       assert.equal(req.headers.authorization,"Bearer "+token);
-      if(engine==="claude"||mode==="full_auto")assert.equal(JSON.parse(raw).action,mode==="prompt"?"devices.rename":"connectors.send");
+      if(engine==="claude"||mode==="full_auto")assert.equal(JSON.parse(raw).action,mode==="prompt"?"projects.create":"connectors.send");
       else assert.equal(JSON.parse(raw).operation,"command");
       await delay(250);
       res.statusCode=status;
@@ -195,7 +195,7 @@ test(engine+" "+mode+" Core "+status+" approval timeout survives HTTP and an alr
   }
   for(const scenario of ["timeout","stream"]){
     await writeFile(join(agents,"bin",engine),engine==="codex"?fixture(scenario,mode==="full_auto"):bridgeFixture(mode==="full_auto",scenario==="stream"),{mode:0o700});
-    const body={engine,allowed_tools:["rename_device","send_connector_message"],permission:"plain_chat",task_write_allowed:true,root_origin:"owner_workbench",workspace_write_mode:"direct",
+    const body={engine,allowed_tools:["create_project","send_connector_message"],permission:"plain_chat",task_write_allowed:true,root_origin:"owner_workbench",workspace_write_mode:"direct",
       user_id:"a".repeat(32),bot_id:"b".repeat(32),turn_id:"c".repeat(32),session_key:(scenario==="stream"?"1":"2").repeat(64),token,message:"test"};
     if(scenario==="timeout"&&engine==="claude"){
       const large=await fetch(url+"/chat",{method:"POST",headers:{Authorization:"Bearer "+secret},

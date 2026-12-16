@@ -97,7 +97,7 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 					t.Fatal(out.Code, out.Body)
 				}
 			}
-			body = string(mustJSON(map[string]any{"operation": "tool", "target": "skiff", "action": "skills.delete", "args_digest": digest("args"), "item_digest": digest("item"), "timeout_seconds": 1}))
+			body = string(mustJSON(map[string]any{"operation": "tool", "target": "skiff", "action": "projects.create", "args_digest": digest("args"), "item_digest": digest("item"), "timeout_seconds": 1}))
 		}
 		r := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(body)).WithContext(callback)
 		r.Header.Set("Authorization", "Bearer "+token)
@@ -119,7 +119,7 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 		}
 		f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", session)
 		if result == "denied" {
-			f.fact("SELECT FROM session_messages WHERE id=$1 AND question_card->>'action_key'='skills.delete' AND question_card->>'action_label'='删除技能'", activity)
+			f.fact("SELECT FROM session_messages WHERE id=$1 AND question_card->>'action_key'='projects.create' AND question_card->>'action_label'='创建项目'", activity)
 		} else {
 			f.fact("SELECT FROM session_messages WHERE id=$1 AND question_card->>'target'='workspace' AND question_card->>'description'='Claude Code 请求执行命令 · 当前工作区'", activity)
 		}

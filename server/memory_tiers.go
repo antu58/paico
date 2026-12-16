@@ -52,7 +52,7 @@ func (idx personalIndex) view(inline bool) string {
 		lines = append(lines, line)
 	}
 	if omitted := len(idx.personal) - count; omitted > 0 {
-		lines = append(lines, fmt.Sprintf("（MEMORY.md 中另有 %d 条较早记忆未加载，可用 memory.index 检索）", omitted))
+		lines = append(lines, fmt.Sprintf("（MEMORY.md 中另有 %d 条较早记忆未加载，可用 memory 检索）", omitted))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -236,6 +236,8 @@ func (m *memoryEdit) demote(facts []string, topic string, keepPointer bool) map[
 	}
 	body += strings.Join(moved, "\n") + "\n"
 	require(len(body) <= memoryTopicBytes, 400, "主题笔记已达 64 KiB，请选择其他主题或减少本批条数")
+	m.source = "demote"
+	m.archive(strings.Join(moved, "\n"))
 	m.change(topicPath(topic), old, body, true)
 	index := strings.Join(kept, "\n")
 	if !hasPointer || keepPointer && !hasShort {
@@ -248,13 +250,13 @@ func (m *memoryEdit) demote(facts []string, topic string, keepPointer bool) map[
 
 // Bound both previews and the topic directory section injected into upkeep.
 // Enumerating the directory does not open every topic body.
-func (a *app) upkeepTopicContext(dir *os.Root) string {
+func (a *app) upkeepTopicContext(dir *os.Root, store revisionStore) string {
 	notes := memoryTopicFiles(dir)
 	var b strings.Builder
 	b.WriteString("已有主题（最近更新）：\n")
 	shown, total := 0, 0
 	for _, note := range notes {
-		if _, volume := archiveOrder(note.Topic); volume != 0 {
+		if reservedMemoryTopic(note.Topic) {
 			continue
 		}
 		total++
@@ -262,6 +264,8 @@ func (a *app) upkeepTopicContext(dir *os.Root) string {
 			continue
 		}
 		file := loadMemoryFile(dir, note.Topic+".md", memoryTopicBytes)
+		// Validate imported sections before old disk bytes can enter upkeep.
+		store.current(note.Topic, file.body)
 		preview := textPreview(strings.Join(strings.Fields(a.upkeepText(file.body)), " "), 60)
 		fmt.Fprintf(&b, "%s：%s\n", a.upkeepText(note.Path), preview)
 		shown++

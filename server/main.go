@@ -104,6 +104,7 @@ type callContext struct {
 	RootOrigin, WorkspaceWriteMode string
 	ChatEngine                     string
 	AllowOwnerWorkerMemorySave     bool
+	AdmittedMemoryReceipt          bool
 	MemorySourceSession            string
 	MemoryTitleSessions            map[string]bool
 	MemorySaveResult               *memorySaveResult

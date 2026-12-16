@@ -103,6 +103,31 @@ func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
 	}
 	f.fact(`SELECT FROM workers w JOIN decisions d ON w.id=d.result_ref WHERE w.task_id=$1 AND w.node_id='local-agy' AND w.engine='agy' AND w.root_origin='external_im' AND d.status='accepted'`, task)
 	f.fact(`SELECT FROM decisions WHERE task_id=$1 HAVING count(*)=1`, task)
+	// A private admitted receipt may append evidence. It does not inherit a
+	// general owner workspace capability and the external sender never sees it.
+	exec(ctx, a.db, "UPDATE workers SET status='succeeded' WHERE task_id=$1", task)
+	receipt, token := f.claim()
+	if receipt.Session != session || receipt.Kind != "worker_receipt" {
+		t.Fatal("wrong receipt")
+	}
+	call := a.calls[token]
+	call.Scheduled, call.Collaboration, call.SourceMessageID = true, true, receipt.ID
+	tx(ctx, a.db, func(t *sql.Tx) {
+		admitWorkspaceOrigin(ctx, t, &call)
+		call.AdmittedMemoryReceipt = admittedMemoryReceipt(ctx, t, call)
+		if call.workspaceMode() != "none" || a.memoryAudience(ctx, t, call) != originOwner {
+			f.t.Fatal("missing private admitted receipt")
+		}
+	})
+	call.issueTools(map[string]any{"memory_audience": originOwner, "owner_worker_memory_save": true})
+	a.calls[token] = call
+	f.tool(token, "dispatch_worker", map[string]any{"task": "new"}, 403)
+	f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "add", "text": "已核对公开资料"}}, 200)
+	f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find", "query": "已核对"}}, 200)
+	f.tool(token, "save_memory", map[string]any{"action": "forget", "note": "已核对公开资料"}, 403)
+	exec(ctx, a.db, "UPDATE admissions SET revoked_at=clock_timestamp(),status='revoked' WHERE parent_admission_id=$1", approval)
+	f.tool(token, "read_memory_index", nil, 403)
+	f.tool(token, "save_memory", map[string]any{"note": "stale"}, 403)
 }
 
 func TestFoundationDirectForm(t *testing.T) {

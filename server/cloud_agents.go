@@ -112,6 +112,7 @@ func (target cloudChatTarget) apply(payload map[string]any, externalID string) {
 
 type chatModelReply struct {
 	memorySeen        int64
+	MemoryCheckpoint  string `json:"memory_checkpoint,omitempty"`
 	historyAudience   string
 	Text              string `json:"text"`
 	Thinking          string `json:"thinking"`

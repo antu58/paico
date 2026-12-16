@@ -32,6 +32,7 @@ type actionContract struct {
 	AnyOf, OneOf [][]string
 	Timing       bool
 	Internal     bool
+	Upkeep       bool
 }
 
 var actionCatalog = func() map[string]actionContract {
@@ -106,11 +107,13 @@ func actionInput(i input) (string, input) {
 		field := map[string]string{"once": "run_at", "cron": "cron_expr", "interval": "interval_seconds"}[data.str("schedule_kind")]
 		require(data[field] != nil, 400, "missing "+field)
 	}
+	if i.raw("action") == "memory" {
+		return memoryActionInput(data)
+	}
 	// Translate only enumerated keys. Preserve arbitrary user-authored strings.
 	for public, internal := range map[string]string{
-		"activity": "worker_id", "target_activity": "target_worker_id", "default_engine": "default_worker_engine",
+		"activity": "worker_id", "target_activity": "target_worker_id",
 		"device": "node_id", "goal": "task", "pai": "to_bot_id", "pai_id": "bot_id", "executor_pai_id": "executor_bot_id", "executor_pai_name": "executor_bot_name",
-		"save_action": "action", "relation_action": "action",
 	} {
 		if v, ok := data[public]; ok {
 			data[internal] = v
@@ -126,15 +129,51 @@ func actionInput(i input) (string, input) {
 		}
 		data["filters"] = mustJSON(filters)
 	}
-	if strings.HasPrefix(i.raw("action"), "skills.") {
-		switch data.str("scope") {
-		case "pai":
-			data["scope"] = mustJSON("bot")
-		case "device":
-			data["scope"] = mustJSON("worker")
+	return op.Backend, data
+}
+
+// Resolve the direct memory tool to an existing Core operation. Check the
+// selected operation's own grant, not just the find permission on the union.
+func memoryActionInput(in input) (string, input) {
+	op := in.str("op")
+	delete(in, "op")
+	if op == "find" {
+		scheduleFields(in, "topic", "query", "section_id", "offset")
+		if in["topic"] != nil {
+			return "read_memory_topic", in
+		}
+		require(in["section_id"] == nil, 400, "section_id requires topic")
+		if in["query"] == nil {
+			return "list_memory_topics", in
+		}
+		return "read_memory_index", in
+	}
+	scheduleFields(in, "text", "old_text", "topic", "id", "section_id", "rev")
+	target := in["id"] != nil || in["section_id"] != nil
+	require(target == (in["rev"] != nil) && (!target || op != "add"), 400, "target and rev required together")
+	data := input{"note": in["text"]}
+	if op == "forget" && target && in["text"] == nil {
+		data["note"] = mustJSON("撤回")
+	}
+	require(data["note"] != nil, 400, "missing text")
+	if op != "add" {
+		data["action"] = mustJSON(op)
+	}
+	if in["old_text"] != nil {
+		require(op == "update" && in.raw("old_text") != "", 400, "old_text requires update")
+		if target || in["topic"] != nil {
+			data["old_text"] = in["old_text"]
+		} else {
+			data["previous"] = in["old_text"]
 		}
 	}
-	return op.Backend, data
+	for k, v := range map[string]string{"topic": "topic", "id": "entry_id", "section_id": "section_id", "rev": "expected_revision"} {
+		if in[k] != nil {
+			require(in.raw(k) != "" || k == "rev", 400, "empty memory target")
+			data[v] = in[k]
+		}
+	}
+	return "save_memory", data
 }
 
 // Apply only to serialized event metadata, never rewrite authored documents.

@@ -229,6 +229,8 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	modelAction := tool == "use_action"
 	if modelAction {
 		envelope := i
+		action := i.raw("action")
+		require(actionCatalog[action].Upkeep == (call.Permission == "memory_upkeep"), 403, "action unavailable")
 		tool, i = actionInput(i)
 		// Authorize before any lookup, including error paths for ambiguous names.
 		ctx = a.authorizeTool(ctx, call, tool)

@@ -287,7 +287,7 @@ func TestLegacyMemorySaveBatchesLeaseAndStatus(t *testing.T) {
 	// may use the lease, but restores the still-valid backoff afterward.
 	backoff := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
 	exec(ctx, a.db, "INSERT INTO bot_memory_upkeep_leases(user_id,bot_id,turn_id,expires_at) VALUES($1,$2,'',$3)", user, bot, backoff)
-	// New trusted turns from just one session: verify cross-session notice,
+	// New trusted turns from just one session: verify cross-session watermark,
 	// no duplicate notice to the source, no-change and failure idle states.
 	next := func(note string, status string, count int) {
 		turn, msg := id(), id()
@@ -319,17 +319,16 @@ func TestLegacyMemorySaveBatchesLeaseAndStatus(t *testing.T) {
 	}
 	sourceCall := callContext{Actor: f.p, Bot: bot, Session: f.origin}
 	otherCall := callContext{Actor: f.p, Bot: bot, Session: second}
-	if notice, _ := a.memoryNotice(ctx, a.db, sourceCall, ""); notice != "" {
-		t.Fatal("source saw its own memory update", notice)
-	}
-	if notice, _ := a.memoryNotice(ctx, a.db, otherCall, ""); !strings.Contains(notice, "单一会话偏好") {
-		t.Fatal("other session did not receive memory notice", notice)
+	syncPayload := map[string]any{}
+	current := prepareMemorySync(ctx, a.db, sourceCall, 0, syncPayload)
+	if current <= seq || prepareMemorySync(ctx, a.db, otherCall, 0, syncPayload) != current || strings.Contains(string(mustJSON(syncPayload)), "单一会话偏好") {
+		t.Fatal("same and cross-session watermarks must match without sending summaries")
 	}
 	next("单一会话偏好", "idle", 0)
 	f.fact("SELECT 1 FROM bot_memory_save_requests WHERE bot_id=$1 AND note='单一会话偏好' AND status='noop'", bot)
 	next(engineering, "saved", 1)
-	if notice, _ := a.memoryNotice(ctx, a.db, otherCall, ""); !strings.Contains(notice, engineering) {
-		t.Fatal("engineering text lost in cross-session memory notice")
+	if prepareMemorySync(ctx, a.db, otherCall, 0, syncPayload) <= current {
+		t.Fatal("missing cross-session change")
 	}
 	next("提交后失败的事实", "saved", 1)
 	next("失败批次", "idle", 0)

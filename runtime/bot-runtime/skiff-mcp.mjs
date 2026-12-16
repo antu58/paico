@@ -19,6 +19,16 @@ const taskGuide={list:"no title",create:"title required,no task",update:"task re
 function grantedNames({allowed_tools}){
   return new Set(Array.isArray(allowed_tools)&&allowed_tools.every(name=>typeof name==="string")?allowed_tools:[]);
 }
+function memoryOps(grant,names){
+  const scope=grant.workspaceWriteMode===undefined?conversationScope(grant):grant;
+  if(scope.permission==="memory_upkeep"||!privateMemory(scope))return [];
+  const ops=memoryRead.some(name=>names.has(name))?["find"]:[];
+  if(names.has("save_memory"))ops.push("add",...(grant.continuation||scope.admittedReceipt||scope.workspaceWriteMode==="continuation"?[]:["update","forget"]));
+  return ops;
+}
+function availableAction(grant,names,op){
+  return !op.direct&&!!op.upkeep===(grant.permission==="memory_upkeep")&&names.has(op.backend);
+}
 export function allowedTools(grant){
   const names=grantedNames(grant),tools=[];
   const add=(name,description,properties,required)=>tools.push({name,...(description?{description}:{}),inputSchema:object(properties,required)});
@@ -38,7 +48,9 @@ export function allowedTools(grant){
   }
   if(names.has("dispatch_worker"))add("use_device","Run; result here",{device:S,goal:S,title:S,task:S,local_path:S},["goal"]);
   if(names.has("send_to_bot"))add("ask_pai","Delegate",{pai:S,message:S,task:S,expect_reply:B,kind:choice("ask","delegate")},["pai","message"]);
-  if(Object.values(catalog).some(op=>names.has(op.backend))){
+  const ops=memoryOps(grant,names);
+  if(ops.length)add("memory","",{...catalog.memory.properties,op:choice(...ops),rev:{type:"integer"},offset:{type:"integer"}},["op"]);
+  if(Object.values(catalog).some(op=>availableAction(grant,names,op))){
     add("find_actions","Schemas",{query:S},["query"]);
     add("use_action","Call",{action:S,input:{type:"object"}},["action","input"]);
   }
@@ -46,31 +58,20 @@ export function allowedTools(grant){
 }
 
 const domains={
-  admissions:"执行 请求 主人 approve",memory:"记忆 笔记 长期 偏好 memory facts notes",
-  activities:"活动 进度 执行 设备 activity progress run",
-  tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",devices:"设备 电脑 引擎 device agent engine",
-  projects:"项目 项目组 project group",pais:"派派 成员 资料 pai profile",
-  collaborations:"协作 委托 回复 转交 collaboration reply handoff",
-  schedules:"定时 日程 提醒 schedule timer reminder cron",
-  event_subscriptions:"订阅 事件 上线 下线 event subscription",
-  sessions:"会话 聊天 session chat",connectors:"连接器 渠道 飞书 企微 connector channel",
-  skills:"技能 skill",search:"搜索 检索 历史 search history",webhook:"回调 审核 主人 webhook review",items:"事项 item",
+  memory:"记忆 笔记 长期 偏好 memory facts notes",tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",
+  devices:"设备 电脑 引擎 device agent engine",projects:"项目 project",pais:"派派 成员 pai",
+  collaborations:"协作 委托 回复 collaboration reply",schedules:"定时 日程 提醒 schedule timer reminder cron",
+  event_subscriptions:"订阅 事件 上线 下线 event subscription",sessions:"会话 聊天 session chat",
+  connectors:"连接器 渠道 飞书 企微 connector channel",search:"搜索 检索 历史 search history",
 };
 const aliases={
-  ask:"提问 决策 选择",request:"申请 执行",index:"索引 热层 核实 全量 MEMORY.md",read_topic:"专题 读取 核实",list_topics:"专题 目录",save:"保存 记住 更正 遗忘 remember update forget",
-  list:"列表 查找 查看 查找 查询 find",update:"更新 修改 笔记 编辑 edit",create:"创建 新建 add",delete:"删除 移除 remove",
-  cancel:"取消 停止 stop",inspect:"查看 进度",use:"使用 执行",disable_agent:"关闭 停用 禁用",set_defaults:"默认 配置 设置 模型",
-  read:"读取 详情",list_library:"库 目录 查找",mount:"挂载 启用",unmount:"卸载",install_recommended:"安装 推荐",
-  list_recommended:"推荐",list_mounted:"已挂载",rename:"改名 重命名",send:"发送 委托 通知",reply:"答复 回复",forward:"转发 转达",
-  propose_relation:"关联 加入 退出",move_to_group:"移入 分组",close:"关闭",update_self:"改名 简介 人设",
+  ask:"提问 决策 选择",request:"申请 执行",index:"索引 热层 核实 全量 MEMORY.md",read_topic:"专题 读取 核实",list_topics:"专题 目录",
+  list:"列表 查找 查看 查询 find",update:"更新 修改 笔记 编辑 edit",create:"创建 新建 add",delete:"删除 移除 remove",
+  use:"使用 执行",send:"发送 委托 通知",reply:"答复 回复",
 };
 function schema(grant,op){
   const properties={...op.properties};
   if(grant.memoryAppendOnly)delete properties.replace_topic;
-  if(grant.continuation&&op.backend==="save_memory"){
-    properties.save_action=choice("remember");
-    for(const key of ["previous","expected_revision","entry_id","section_id"])delete properties[key];
-  }
   if(grant.continuation&&op.backend==="update_project"){
     delete properties.name;delete properties.description;
   }
@@ -88,7 +89,7 @@ export function findActions(grant,query){
   const hits=[],available=new Set();
   const match=words=>words.split(" ").some(word=>word&&q.includes(word.toLowerCase()));
   for(const [action,op] of Object.entries(catalog)){
-    if(!names.has(op.backend))continue;
+    if(!availableAction(grant,names,op))continue;
     const [domain,verb]=action.split(".");
     available.add(domain);
     const score=action===q?100:q===op.label||q===op.label_en.toLowerCase()?8:
@@ -135,6 +136,22 @@ function resolveCall(grant,name,args){
   const error=invalid(tool.inputSchema,args);
   if(error)return bad(error);
   if(name==="find_actions")return {discovery:findActions(grant,args.query)};
+  if(name==="memory"){
+    const {op,text,topic,id,rev,query,old_text,section_id,offset}=args;
+    const target=id!==undefined||section_id!==undefined;
+    const problem=invalid(schema(grant,catalog.memory),args);
+    if(problem)return bad(problem);
+    if(id===""||section_id===""||topic==="")return bad("Empty memory target");
+    if(op==="find"){
+      if([text,id,rev,old_text].some(v=>v!==undefined)||section_id&&!topic)return bad("Use topic + section_id or query");
+    }else if(query!==undefined||offset!==undefined||target!==(rev!==undefined)||op==="add"&&target||
+      old_text!==undefined&&(op!=="update"||!old_text)||op==="update"&&!target&&!old_text||
+      (!text?.trim()&&!(op==="forget"&&target)&&!(old_text&&text===""&&(topic||target)))){
+      return bad("Use text; update with unique old_text or id + rev");
+    }
+    const backend=op!=="find"?"save_memory":topic?"read_memory_topic":query!==undefined?"read_memory_index":"list_memory_topics";
+    return grantedNames(grant).has(backend)?{name:backend,action:"memory",args}:deny;
+  }
   let {action,input}=args;
   if(args.task!==undefined&&!args.task.trim())return bad("Invalid task");
   const task=args.task?{[/^T-/i.test(args.task)?"task_code":"task_id"]:args.task}:{};
@@ -155,7 +172,7 @@ function resolveCall(grant,name,args){
   }
   if(!Object.hasOwn(catalog,action))return deny;
   const op=catalog[action];
-  if(!grantedNames(grant).has(op.backend))return deny;
+  if(!availableAction(grant,grantedNames(grant),op))return deny;
   const problem=invalid(schema(grant,op),input);
   if(problem)return bad(problem);
   return {name:op.backend,action,args:input};
@@ -182,7 +199,7 @@ export function approvalDigest(action,input){
   return createHash("sha256").update(canonical).digest("hex");
 }
 export function approvalCall(body,tool,args){
-  const grant={allowed_tools:body.allowed_tools,continuation:body.workspace_write_mode==="continuation",memoryAppendOnly:body.memory_append_only===true};
+  const grant={...conversationScope(body),allowed_tools:body.allowed_tools,continuation:body.workspace_write_mode==="continuation",memoryAppendOnly:body.memory_append_only===true};
   const call=resolveCall(grant,tool,args);
   if(call.action)return {...approvalBinding(call),internal:internalAction(body.workspace_write_mode,call.action)};
 }
@@ -203,12 +220,13 @@ function approvalBinding({action,args}){
 
 // exec has no interactive approval bridge. A mixed write-capable grant must
 // not inherit a blanket approval for the generic action dispatcher.
-const execSafe=new Set(["lookup_bots","lookup_projects","list_skills","list_project_tasks","list_recommended_skills",
-  "lookup_nodes","list_projects","list_schedules","list_agents","read_memory_index","read_memory_topic","list_memory_topics","webhook_needs_attention","request_external_admission"]);
+const execSafe=new Set(["lookup_bots","lookup_projects","list_project_tasks",
+  "lookup_nodes","list_schedules","read_memory_index","read_memory_topic","list_memory_topics","request_external_admission"]);
 const maintenance=new Set(["remember_fact","forget_fact","demote_fact","update_session_title"]);
 export function execAutoApproval(body,tool){
   const names=grantedNames(body);
   if(tool==="find_actions")return true;
+  if(tool==="memory")return !names.has("save_memory");
   if(tool==="tasks")return names.has("list_project_tasks")&&!names.has("create_project_task")&&!names.has("update_project_task");
   return tool==="use_action"&&names.size>0&&[...names].every(n=>execSafe.has(n)||body.permission==="memory_upkeep"&&maintenance.has(n));
 }
@@ -422,7 +440,7 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
           headers["X-Skiff-Item"]=proof.item_digest;
         }
       }
-      if(["send_to_bot","forward_to_session","dispatch_worker","create_project_task"].includes(name)){
+      if(["send_to_bot","dispatch_worker","create_project_task"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
           return rejectTool(400,"HTTP 400: Missing tool operation ID");
@@ -434,12 +452,23 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
       });
       callbackStatus=response.status;
       const preserveProjectPaths=response.ok&&grant.permission==="plain_chat"&&!grant.external&&!grant.project&&!grant.webhookPermission&&
-        ["lookup_projects","create_project","update_project","propose_project_relation"].includes(name);
+        ["lookup_projects","create_project","update_project"].includes(name);
       const preserveMemory=response.ok&&memoryRead.includes(name)&&privateMemory(grant);
       const preserveTaskPaths=response.ok&&(name==="inspect_worker_progress"||
         grant.permission==="plain_chat"&&grant.rootOrigin==="owner_workbench"&&!grant.external&&!grant.im&&!grant.project&&!grant.webhookPermission&&
         ["list_project_tasks","list_workers","list_collaborations"].includes(name));
       const result=await responseText(response,redact,preserveProjectPaths,name==="search_workspace",preserveMemory,preserveTaskPaths);
+      if(action==="memory"){
+        try{
+          const data=JSON.parse(result.content[0].text.replace(/^HTTP \d+: /,""));
+          if(!response.ok)result.content[0].text=JSON.stringify({status:response.status===409?"conflict":"rejected",error:data.error,rev:data.current_revision});
+          else if(name==="save_memory")result.content[0].text=JSON.stringify({status:data.status,id:data.id,rev:data.rev,reason:data.status==="rejected"?data.summary:undefined});
+          else {
+            const rows=data.sections??data.entries;
+            result.content[0].text=JSON.stringify(rows?{entries:rows.map(r=>({id:r.entry_id,rev:r.revision,section_id:r.section_id||undefined,topic:r.topic||undefined,text:r.body,locked:r.owner_locked||undefined})),next_offset:data.next_offset}:data);
+          }
+        }catch{/* Preserve transport errors. */}
+      }
       if(!active(grant,turn)){json(res,401,{error:"invalid MCP capability"});return}
       category=!response.ok?"callback_http_error":result.isError?"result_too_large":"ok";
       toolStatus=response.status;

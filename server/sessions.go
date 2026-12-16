@@ -288,9 +288,6 @@ func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply ch
 				}
 				stored = finishPlainChatMessageTx(ctx, t, p, key, turn, replyID, reply, succeeded, failureReason...)
 				if stored {
-					if reply.memorySeen > 0 {
-						exec(ctx, t, "UPDATE bot_sessions SET memory_seen_seq=greatest(memory_seen_seq,$2) WHERE id=$1", key, reply.memorySeen)
-					}
 					a.finishCollaborationResponse(ctx, t, p.UserID, key, turnCollaboration(ctx, t, p.UserID, key, turn), reply.Text)
 				}
 			})
@@ -324,8 +321,8 @@ func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply ch
 // one transaction, while regular conversations use the same message updates.
 func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) bool {
 	content, thinking, externalID := reply.Text, reply.Thinking, reply.ExternalSessionID
-	var locked string
-	err := t.QueryRowContext(ctx, `SELECT id FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4 FOR UPDATE`, p.UserID, p.Subject, key, turn).Scan(&locked)
+	var sameGeneration bool
+	err := t.QueryRowContext(ctx, `SELECT coalesce(active_turn_engine=chat_engine AND active_turn_generation=engine_generation,false) FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4 FOR UPDATE`, p.UserID, p.Subject, key, turn).Scan(&sameGeneration)
 	if err == sql.ErrNoRows {
 		return false
 	}
@@ -364,6 +361,14 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 			ON CONFLICT (id) DO UPDATE SET content=excluded.content,thinking=excluded.thinking,question_card=excluded.question_card,history_audience=excluded.history_audience,turn_id=excluded.turn_id,created_at=excluded.created_at
 			WHERE session_messages.session_id=$2 AND session_messages.role='assistant' AND session_messages.turn_id IS NULL AND EXISTS (
 				SELECT 1 FROM bot_collaboration_turns q WHERE q.session_id=$2 AND q.turn_id=$6 AND q.kind='worker_receipt' AND md5(q.worker_id||'worker-final')=$1)`, replyID, key, content, thinking, nil, turn, reply.historyAudience)
+		if reply.memorySeen > 0 {
+			exec(ctx, t, "UPDATE bot_sessions SET memory_seen_seq=greatest(memory_seen_seq,$2) WHERE id=$1", key, reply.memorySeen)
+		}
+		if sameGeneration && externalID != "" && len(reply.MemoryCheckpoint) == 64 {
+			exec(ctx, t, `INSERT INTO memory_checkpoints(user_id,session_id,checkpoint)
+           SELECT user_id,id,$3 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND external_session_id=$4
+           ON CONFLICT(user_id,session_id) DO UPDATE SET checkpoint=excluded.checkpoint`, p.UserID, key, reply.MemoryCheckpoint, externalID)
+		}
 		finishWorkspaceClose(ctx, t, p.UserID, key, turn, true)
 		return true
 	}
@@ -471,10 +476,14 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	// The MCP runtime hides global search outside a real owner input.
 	// The callback independently rechecks the persisted turn provenance.
 	var seen, profileSeen int64
-	var notice, historyAudience string
+	var notice, historyAudience, profileRequest string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		admitWorkspaceOrigin(ctx, t, &call)
+		if call.workspaceMode() == "none" && admittedMemoryReceipt(ctx, t, call) {
+			call.AdmittedMemoryReceipt = true
+			payload["memory_admitted"], payload["memory_append_only"] = true, true
+		}
 		payload["root_origin"], payload["workspace_write_mode"] = call.origin(), call.workspaceMode()
 		payload["task_write_allowed"] = taskWriteAllowed(call)
 		payload["is_secretary"] = isSecretary(ctx, t, p.UserID, bot)
@@ -516,17 +525,20 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		evidence, canSave := ownerMemoryEvidence(ctx, t, call)
 		direct := audience == originOwner && canSave && !evidence.WorkerReceipt
 		payload["owner_memory_write"] = direct
+		if direct && evidence.directOwner && payload["is_secretary"] == true && evidence.SourceMessageID == messageID &&
+			(strings.HasPrefix(evidence.OwnerExcerpt, newPaiZH) || strings.HasPrefix(evidence.OwnerExcerpt, newPaiEN)) {
+			profileRequest = evidence.OwnerExcerpt
+		}
 		if canSave && evidence.WorkerReceipt {
 			payload["owner_worker_memory_save"] = true
 		}
-		if direct && call.workspaceMode() == "direct" {
-			memoryNotice, seq := a.memoryNotice(ctx, t, call, messageID)
-			// Keep cross-engine history a contiguous, trimmable prefix. The
-			// memory notice belongs to the current turn and must survive trimming.
-			notice += memoryNotice
-			seen = seq
+		if audience == originOwner {
+			seen = prepareMemorySync(ctx, t, call, target.Generation, payload)
 		}
 	})
+	if profileRequest != "" {
+		return a.createDelegatedPai(ctx, call, target, profileRequest)
+	}
 	call.issueTools(payload)
 	payload["message"] = notice + prompt
 	if target.HandoffPending {

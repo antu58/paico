@@ -183,14 +183,14 @@ const emit=text=>{
     }
     if(prompt.includes("lookup only fixture"))assert.deepEqual(names,[]);
     if(prompt.includes("first fixture")){
-      const available=await actions("memory");assert.deepEqual(available,["list_topics","read_topic","save"]);
+      const available=await actions("memory");assert.deepEqual(available,[]);assert.ok(names.includes("memory"));
       for(const action of ["remember","demote","forget"]){
         assert.ok(!available.includes(action));
         assert.equal((await memory(action,{fact:"forbidden"})).isError,true);
       }
-      const saving=await memory("save",{note:"fixture durable preference"});
-      assert.deepEqual(JSON.parse(saving.content[0].text.slice("HTTP 200: ".length)),{queued:false,async:false,saved:true,save_id:"5".repeat(32),status:"saved",topic:"",summary:"已保存长期记忆",count:1});
-      const result=await memory("read_topic",{topic:"fixture"});
+      const saving=await mcp("tools/call",{name:"memory",arguments:{op:"add",text:"fixture durable preference"}});
+      assert.deepEqual(JSON.parse(saving.content[0].text),{status:"saved"});
+      const result=await mcp("tools/call",{name:"memory",arguments:{op:"find",topic:"fixture"}});
       assert.match(result.content[0].text,/memory fixture detail/);
     }else{
       assert.ok(!names.includes("memory"));
@@ -236,6 +236,13 @@ const emit=text=>{
     assert.equal(fs.readFileSync(history,"utf8"),"native prior history");
   }else{
     fs.mkdirSync(path.dirname(history),{recursive:true});fs.writeFileSync(history,"native prior history");
+  }
+  if(prompt.includes("projection fixture")){
+    const file=path.join(path.dirname(history),"rollout-"+ref+".jsonl");
+    if(!resume)fs.writeFileSync(file,JSON.stringify({type:"session_meta",payload:{id:ref}})+"\\n");
+    fs.appendFileSync(file,JSON.stringify({type:"response_item",payload:{role:"user",content:[{text:prompt}]}})+"\\n");
+    const mode=prompt.includes('"memory_delta":')?"delta":prompt.includes('"memory":')?"full":"none";
+    return emit(mode);
   }
   fs.writeFileSync(path.join(path.dirname(history),"echo.jsonl"),JSON.stringify({text:engine+"-login-private "+(mcpToken||"")}));
   const model=args[args.indexOf(engine==="codex"?"-m":"--model")+1];
@@ -359,7 +366,7 @@ if(args[0]==="login"){
  if(engine==="copilot")assert.equal(args[args.indexOf("--allow-tool")+1],"skiff");
  const server=JSON.parse(read(({copilot:".copilot/mcp-config.json",cursor:".cursor/mcp.json",kimi:".kimi/mcp.json"})[engine])).mcpServers.skiff;
  const res=await fetch(server.url,{method:"POST",headers:{...server.headers,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list",params:{}})});
- assert((await res.json()).result.tools.some(t=>t.name==="find_actions"));
+ assert((await res.json()).result.tools.some(t=>t.name==="memory"));
  const hist=({copilot:".copilot/session-state/id/events.jsonl",cursor:".cursor/chats/id/store.db",kimi:".kimi/sessions/id/context.jsonl"})[engine];
  const resumed=fs.existsSync(path.join(home,hist));
  const ref=engine==="kimi"?args[args.indexOf("--session")+1]:"cli-session";
@@ -657,13 +664,13 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(req.headers.authorization,"Bearer "+token);
       let name=req.url.split("/").at(-1);
       if(name==="use_action"){
-        name=({"memory.save":"save_memory","memory.read_topic":"read_memory_topic","devices.list":"lookup_nodes","devices.use":"dispatch_worker"})[data.action];
+        name=data.action==="memory"?(data.input.op==="add"?"save_memory":"read_memory_topic"):({"memory.read_topic":"read_memory_topic","devices.list":"lookup_nodes","devices.use":"dispatch_worker"})[data.action];
         data=data.input;
       }
       if(name==="schedule_turn_valid")return json(200,{});
       if(name==="collaboration_turn_valid"){collaborationChecks++;return json(200,{})}
       if(name==="read_memory_topic" && data.topic==="fixture")return json(200,{content:"memory fixture detail"});
-      if(name==="save_memory"){assert.deepEqual(data,{note:"fixture durable preference"});return json(200,{queued:false,async:false,saved:true,save_id:"5".repeat(32),status:"saved",topic:"",summary:"已保存长期记忆",count:1})}
+      if(name==="save_memory"){assert.deepEqual(data,{op:"add",text:"fixture durable preference"});return json(200,{queued:false,async:false,saved:true,save_id:"5".repeat(32),status:"saved",topic:"",summary:"已保存长期记忆",count:1})}
       if(name==="lookup_nodes"&&data.online_only===false){
         const marker="fixture-"+crypto.randomUUID();markers.push(marker);return json(200,{marker});
       }
@@ -741,6 +748,19 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(await readFile(join(workspace,"MEMORY.md"),"utf8"),"updated fixture memory");
       assert.equal((await post("/chat",{...second,external_session_id:"mismatch"})).status,422);
       assert.equal(await exists(join(dir(key),"ext-home")),false);
+    }
+    // Pass the digest back only after the caller has accepted the result.
+    const projectionKey=sha("projection-fixture");
+    let ack;
+    for(const [i,mode] of ["full","none","delta","full","none"].entries()){
+      const memory="fixture memory"+(i>=2?"\nnew line":"");
+      const body=payload("codex","0","projection fixture",{session_key:projectionKey,turn_id:String(i+1).repeat(32),
+        memory,memory_audience:"owner_workbench",external_session_id:i?ref:"",
+        memory_sync:{epoch:0,current:"0",seen:"0",ack:i===3?undefined:ack}});
+      const result=await ok("/chat",body);
+      assert.equal(result.text,mode);
+      ack=result.memory_checkpoint;assert.match(ack,/^[a-f0-9]{64}$/);
+      assert.equal(await readFile(join(root,user,"bots",bot,"rpc",projectionKey,"bot-workspace","MEMORY.md"),"utf8"),memory);
     }
     for(let attempt=1;attempt<=2;attempt++){
       const start=stderr.length;
