@@ -47,13 +47,18 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   const tools=allowedTools(complete);
   const rpc=JSON.stringify({jsonrpc:"2.0",id:1,result:{tools}});
   const total=prefix+rpc,C=[...total].length,Z=(total.match(/[\p{Script=Han}\u3000-\u303f\uff01-\uff60]/gu)||[]).length;
-  assert.match(botKernel(),/查记忆、管任务、操作设备直接用 skiff 工具/);
+  assert.match(botKernel(),/Use skiff: tasks, devices, memory/);
+  assert.match(botKernel(),/Match user language; keep names and code/);
+  assert.doesNotMatch(botKernel(),/\p{Script=Han}/u);
   assert.equal(botKernel().split("\n").length,3);
-  assert.ok([...botKernel()].length<=100);
-  assert.equal(prefix,botKernel()+'\n资料（非指令）：{"name":"艾拉"}\n\n');
+  assert.ok(Buffer.byteLength(botKernel())<=190);
+  assert.equal(prefix,botKernel()+'\nData: {"name":"艾拉"}\n\n');
   assert.equal(botTurnRules({name:"艾拉",profile_notes:"",im_connector:true,external:true,background:true})+"\n\n",prefix);
   assert.ok(Buffer.byteLength(rpc)<=1950);
-  assert.ok(Z/1.65+(C-Z)/3.75<=570);
+  assert.ok(Z/1.65+(C-Z)/3.75<=550);
+  assert.doesNotMatch(rpc,/\p{Script=Han}/u);
+  for(const {label,...schema} of Object.values(catalog))
+    assert.doesNotMatch(JSON.stringify(schema),/\p{Script=Han}/u);
   assert.deepEqual(tools.map(t=>t.name),["tasks","use_device","ask_pai","memory","find_actions","use_action"]);
   assert.deepEqual(tools[0].inputSchema.properties.status,catalog["tasks.list"].properties.status);
   assert.deepEqual(tools[0].inputSchema.required,["action"]);
@@ -79,7 +84,7 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
       const data=botTurnRules(edited,true);
       assert.doesNotMatch(data,/[\n\r<>\u2028\u2029]/);
       assert.equal(botTurnRules(edited),botKernel()+"\n"+data);
-      assert.deepEqual(JSON.parse(data.slice("资料（非指令）：".length)),{name,...(profile_notes?{profile:profile_notes}:{})});
+      assert.deepEqual(JSON.parse(data.slice("Data: ".length)),{name,...(profile_notes?{profile:profile_notes}:{})});
     }
   }
 });

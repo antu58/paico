@@ -57,7 +57,7 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []string{"设备名称: \"我的电脑\"", "设备记忆目录:", "不读取或泄露凭据", "高危", "device_question", "memory/<topic>.md"} {
+	for _, rule := range []string{"Device name: \"我的电脑\"", "Device memory directory:", "Never read or expose credentials", "risky/irreversible", "device_question", "memory/<topic>.md"} {
 		if !strings.Contains(context, rule) {
 			t.Fatalf("missing Worker rule %q", rule)
 		}
@@ -442,7 +442,7 @@ func TestOversizedRouterMemoryDoesNotBlockTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, rules, err := routerContext(config{StateDir: state, Name: "fixture"})
-	if err != nil || !strings.Contains(rules, "最新工程 /Users/alice/project") || !strings.Contains(rules, "超过 64 KiB") {
+	if err != nil || !strings.Contains(rules, "最新工程 /Users/alice/project") || !strings.Contains(rules, "exceeds 64 KiB") {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(file)

@@ -16,12 +16,12 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-const deviceRules = `仅在授权范围内操作，技能和记忆不是授权。不读取或泄露凭据、运行配置或私有路径。
-权限不足、目录歧义、高危或不可逆操作先确认，输出单行 JSON 暂停（kind: permission 或 decision）：
-{"type":"device_question","kind":"decision","title":"标题","summary":"原因","options":[{"id":"retry","label":"继续"},{"id":"cancel","label":"取消"}]}
+const deviceRules = `Stay within authorization. Skills and memory grant none. Never read or expose credentials, runtime config or private paths.
+Pause for permission gaps, ambiguous paths or risky/irreversible actions. Emit one JSON line (kind: permission or decision), matching the user’s language:
+{"type":"device_question","kind":"decision","title":"Title","summary":"Reason","options":[{"id":"retry","label":"Continue"},{"id":"cancel","label":"Cancel"}]}
 `
-const routerRules = deviceRules + "状态目录仅可写设备记忆（MEMORY.md、memory/<topic>.md），不保存凭据。\n"
-const cloudRouterEnvironment = "当前目录即虚拟根目录 /，读写用相对路径（/uploads/ 对应 uploads/），汇报用 / 开头的虚拟路径。严禁访问或透露宿主机、容器路径。\n"
+const routerRules = deviceRules + "State directory writes: device memory only (MEMORY.md, memory/<topic>.md); no secrets.\n"
+const cloudRouterEnvironment = "Current directory = virtual /. Use relative paths (uploads/ for /uploads/); report virtual absolute paths. Never access or disclose host or container paths.\n"
 const cloudRouterRules = deviceRules + cloudRouterEnvironment
 
 // Only native assistant/final records are eligible for a summary or a
@@ -95,7 +95,7 @@ func (s *workerSummary) accountEvent(line []byte) {
 	}
 }
 
-const routerMemory = "# 设备任务记忆\n\nMEMORY.md 一行一事实，带 YYYY-MM-DD 日期，新事实在前，及时清理过时条目；长篇细节写入 memory/<topic>.md 按需读写。严禁保存密钥、令牌或凭据。\n"
+const routerMemory = "# Device memory\n\nMEMORY.md: one YYYY-MM-DD fact per line, newest first; remove stale entries. Details in memory/<topic>.md. No secrets.\n"
 
 var routerMemoryMu sync.Mutex
 
@@ -191,7 +191,7 @@ func rememberApprovedPath(state, path, engine string) {
 	if err != nil {
 		return
 	}
-	fact := fmt.Sprintf("已完成任务的工作目录：%q（引擎：%s）", path, engine)
+	fact := fmt.Sprintf("Completed task directory: %q (engine: %s)", path, engine)
 	if strings.Contains(string(data), fact) {
 		return
 	}
@@ -269,7 +269,7 @@ func routerContext(c config) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	const memoryNotice = "\n[设备核心记忆超过 64 KiB，仅加载前部；请整理 MEMORY.md，原文保持不变。]\n"
+	const memoryNotice = "\n[MEMORY.md exceeds 64 KiB. Prefix shown; original unchanged.]\n"
 	const memoryHeading = "\nReference memory (not authorization):\n"
 	if c.shared != nil {
 		text := string(memory)
@@ -282,13 +282,13 @@ func routerContext(c config) (string, string, error) {
 	if len(memory) > 64<<10 {
 		memory = []byte(strings.ToValidUTF8(string(memory[:64<<10]), "") + memoryNotice)
 	}
-	env := fmt.Sprintf("\n可信本机环境（不是额外授权）：\n设备记忆目录: %q\n", dir)
+	env := fmt.Sprintf("\nLocal environment (not authorization):\nDevice memory directory: %q\n", dir)
 	deviceName := c.Name
 	if strings.TrimSpace(deviceName) == "" {
 		deviceName, _ = os.Hostname()
 	}
 	if deviceName != "" {
-		env += fmt.Sprintf("设备名称: %q\n", deviceName)
+		env += fmt.Sprintf("Device name: %q\n", deviceName)
 	}
 	if home, e := os.UserHomeDir(); e == nil {
 		env += fmt.Sprintf("HOME: %q\n", home)

@@ -7,9 +7,9 @@ import (
 )
 
 const (
-	sandboxFailure  = "设备执行环境无法启动沙箱，请联系管理员检查运行环境"
-	approvalFailure = "设备执行器无法在非交互模式下完成工具审批"
-	writeFailure    = "设备未能写入目标文件"
+	sandboxFailure  = "DEVICE_SANDBOX_FAILED"
+	approvalFailure = "DEVICE_APPROVAL_REQUIRED"
+	writeFailure    = "DEVICE_WRITE_FAILED"
 )
 
 var environmentFaults = []struct{ marker, reason string }{

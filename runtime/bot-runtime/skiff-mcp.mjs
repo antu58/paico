@@ -38,7 +38,7 @@ export function allowedTools(grant){
     // and action hints; resolveCall always validates the exact branch too.
     const only=actions.length===1?actions[0]:null;
     const statuses=a=>catalog["tasks."+a].properties.status.enum;
-    const guide=only?only+"("+taskGuide[only]+"):"+statuses(only).join("|")+".":"list(filter); create(title); update(task).";
+    const guide=only?only+"("+taskGuide[only]+"):"+statuses(only).join("|")+".":"list; create(title); update(task)";
     const fields={action:choice(...actions)};
     if(only!=="create")fields.task=S;
     if(only!=="list")fields.title=S;
@@ -46,13 +46,13 @@ export function allowedTools(grant){
     fields.project=S;
     add("tasks",guide,fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
   }
-  if(names.has("dispatch_worker"))add("use_device","Run; result here",{device:S,goal:S,title:S,task:S,local_path:S},["goal"]);
+  if(names.has("dispatch_worker"))add("use_device","Run",{device:S,goal:S,title:S,task:S,local_path:S},["goal"]);
   if(names.has("send_to_bot"))add("ask_pai","Delegate",{pai:S,message:S,task:S,expect_reply:B,kind:choice("ask","delegate")},["pai","message"]);
   const ops=memoryOps(grant,names);
   if(ops.length)add("memory","",{...catalog.memory.properties,op:choice(...ops),rev:{type:"integer"},offset:{type:"integer"}},["op"]);
   if(Object.values(catalog).some(op=>availableAction(grant,names,op))){
-    add("find_actions","Schemas",{query:S},["query"]);
-    add("use_action","Call",{action:S,input:{type:"object"}},["action","input"]);
+    add("find_actions","Find tools",{query:S},["query"]);
+    add("use_action","Invoke",{action:S,input:{type:"object"}},["action","input"]);
   }
   return tools;
 }
@@ -65,9 +65,10 @@ const domains={
   connectors:"连接器 渠道 飞书 企微 connector channel",search:"搜索 检索 历史 search history",
 };
 const aliases={
-  ask:"提问 决策 选择",request:"申请 执行",index:"索引 热层 核实 全量 MEMORY.md",read_topic:"专题 读取 核实",list_topics:"专题 目录",
+  ask:"提问 决策 选择 decision approval",request:"申请 执行 admission",index:"索引 热层 核实 全量 MEMORY.md",read_topic:"专题 读取 核实",list_topics:"专题 目录",
   list:"列表 查找 查看 查询 find",update:"更新 修改 笔记 编辑 edit",create:"创建 新建 add",delete:"删除 移除 remove",
-  use:"使用 执行",send:"发送 委托 通知",reply:"答复 回复",
+  use:"使用 执行 run execute",send:"发送 委托 通知 delegate notify",reply:"答复 回复 respond",
+  demote:"降级 分层 archive",forget:"遗忘 更正 remove",remember:"记住 记录 save",retitle:"标题 改名 rename title",cancel:"取消 终止 stop",
 };
 function schema(grant,op){
   const properties={...op.properties};
@@ -402,7 +403,7 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
         .filter(([key])=>/(?:SECRET|PASSWORD|TOKEN|_KEY|DATABASE_URL|^FILE_)/i.test(key)).map(([,value])=>value)],paths);
       const redact=(value,options)=>clean(turn.clean?turn.clean(value,options):value,options);
       if(memoryMutations.includes(name)&&Object.values(args).flat().some(v=>typeof v==="string"&&(v.includes("<!-- skiff:")||redact(v,{preserveEngineeringText:true})!==v)))
-        return rejectTool(400,"HTTP 400: 请勿保存凭据或私密路径");
+        return rejectTool(400,"HTTP 400: Never save credentials or private paths.");
       const headers={Authorization:"Bearer "+turn.serverCallbackToken,"Content-Type":"application/json"};
       const review=turn.review;
       const internal=internalAction(grant.workspaceWriteMode,action);

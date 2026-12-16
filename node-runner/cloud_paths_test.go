@@ -44,12 +44,12 @@ func TestCloudRouterPathContext(t *testing.T) {
 		t.Fatal("duplicate cloud rules")
 	}
 	for _, value := range []string{rules} {
-		for _, hidden := range []string{c.shared.root, c.StateDir, home, "Desktop", "HOME:", "/Volumes", "/tmp/skiff-worker-turns", "设备记忆目录:"} {
+		for _, hidden := range []string{c.shared.root, c.StateDir, home, "Desktop", "HOME:", "/Volumes", "/tmp/skiff-worker-turns", "Device memory directory:"} {
 			if strings.Contains(value, hidden) {
 				t.Fatalf("cloud context exposes %q: %s", hidden, value)
 			}
 		}
-		if !strings.Contains(value, "根目录 /") || !strings.Contains(value, "严禁") || !strings.Contains(value, "宿主机") || !strings.Contains(value, "容器") {
+		if !strings.Contains(value, "virtual /") || !strings.Contains(value, "Never access") || !strings.Contains(value, "host") || !strings.Contains(value, "container") {
 			t.Fatalf("missing cloud boundary: %q", value)
 		}
 	}
@@ -68,15 +68,15 @@ func TestCloudRouterPathContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{fmt.Sprintf("HOME: %q", home), fmt.Sprintf("Desktop: %q", desktop), fmt.Sprintf("设备记忆目录: %q", dir)} {
+	for _, part := range []string{fmt.Sprintf("HOME: %q", home), fmt.Sprintf("Desktop: %q", desktop), fmt.Sprintf("Device memory directory: %q", dir)} {
 		if !strings.Contains(rules, part) || strings.Contains(rules, cloudRouterEnvironment) {
 			t.Fatalf("personal context lost %q: %s", part, rules)
 		}
 	}
-	if got := taskDirectoryContext(c, dir, desktop, desktop); got != "\n本次任务的用户目标工作目录为 "+desktop+"，直接在该目录完成任务。" {
+	if got := taskDirectoryContext(c, dir, desktop, desktop); got != "\nAuthorized task directory: "+desktop+"." {
 		t.Fatal(got)
 	}
-	if got := taskDirectoryContext(c, dir, desktop, home); got != "\n项目主目录为 "+home+"，本次重点操作子目录为 "+desktop+"。" {
+	if got := taskDirectoryContext(c, dir, desktop, home); got != "\nProject root: "+home+". Task directory: "+desktop+"." {
 		t.Fatal(got)
 	}
 }

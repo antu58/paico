@@ -710,9 +710,9 @@ func taskDirectoryContext(c config, routerDir, approved, projectDir string) stri
 		return ""
 	}
 	if projectDir != approved {
-		return fmt.Sprintf("\n项目主目录为 %s，本次重点操作子目录为 %s。", projectDir, approved)
+		return fmt.Sprintf("\nProject root: %s. Task directory: %s.", projectDir, approved)
 	}
-	return fmt.Sprintf("\n本次任务的用户目标工作目录为 %s，直接在该目录完成任务。", approved)
+	return fmt.Sprintf("\nAuthorized task directory: %s.", approved)
 }
 
 func workerFailureClass(ctx context.Context, reason string) string {

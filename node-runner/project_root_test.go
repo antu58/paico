@@ -309,7 +309,7 @@ esac`, next, first)
 					want = append(want, "--new-project")
 				}
 				if !slices.Equal(args[:len(args)-1], want) ||
-					!strings.Contains(args[len(args)-1], "项目主目录为 "+root+"，本次重点操作子目录为 "+j.Path) {
+					!strings.Contains(args[len(args)-1], "Project root: "+root+". Task directory: "+j.Path) {
 					t.Fatalf("wrong Agy launch args: %q", args)
 				}
 			}
@@ -356,7 +356,7 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"c
 		t.Fatalf("wrong launch directory: %q %v", cwd, err)
 	}
 	body, err := os.ReadFile(filepath.Join(root, "args.bin"))
-	if err != nil || !strings.Contains(string(body), "项目主目录为 "+root+"，本次重点操作子目录为 "+j.Path) {
+	if err != nil || !strings.Contains(string(body), "Project root: "+root+". Task directory: "+j.Path) {
 		t.Fatalf("Codex lost approved focus: %q %v", body, err)
 	}
 }
