@@ -835,6 +835,31 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun memberName(bot: Bot) = bot.displayName(display.english())
     fun memberName(id: String, fallback: String = "") = workspace.bots.firstOrNull { it.id == id }?.let(::memberName) ?: fallback
     fun changeLanguage(value: Language) {
+        if (!signedIn || preview) {
+            applyLanguage(value)
+            return
+        }
+        changeRegion("preferred_locale", when (value) {
+            Language.zh -> "zh-CN"
+            Language.en -> "en-US"
+            Language.system -> null
+        })
+    }
+    fun changeTimezone(value: String) = changeRegion("preferred_timezone", value.ifBlank { null })
+    private fun changeRegion(field: String, value: String?) {
+        val repo = repository ?: return
+        val account = workspace.account?.user_id ?: return
+        launchAction {
+            val updated = repo.updateRegion(field, value)
+            snapshotLock.withLock {
+                if (repository === repo && workspace.account?.user_id == account && updated.user_id == account) {
+                    workspace = workspace.copy(profile = updated)
+                    if (field == "preferred_locale") applyLanguage(updated.language)
+                }
+            }
+        }
+    }
+    private fun applyLanguage(value: Language) {
         display = display.copy(language = value)
         settings.edit().putString("language", value.name).apply()
     }
@@ -1376,6 +1401,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             userAvatarVersion++
         }
         val profileChanged = workspace.profile != next.profile
+        if (profileChanged && !preview && next.profile?.default_locale != null && next.profile.user_id == nextUserId) {
+            applyLanguage(next.profile.language)
+        }
         val removedSkills = workspace.userSkills.map { it.id }.toSet() - next.userSkills.map { it.id }.toSet()
         val projection = if (sameAccount) {
             val last = workspace.nodes.filter { it.showsDeviceTools && it.tools.isNotEmpty() }.associateBy { it.node_id }

@@ -11,7 +11,7 @@ export function formatScheduleDate(value: string | null, timezone: string, lang:
     const time = new Intl.DateTimeFormat(locale, {hour:"2-digit", minute:"2-digit", hourCycle:"h23", timeZone}).format(date);
     return lang === "zh" ? day + " " + time : day + ", " + time;
   };
-  try { return format(timezone || "UTC"); }
+  try { return format(timezone || Intl.DateTimeFormat().resolvedOptions().timeZone); }
   catch { return format("UTC") + " UTC"; }
 }
 

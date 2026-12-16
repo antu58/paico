@@ -267,6 +267,21 @@ extension AppState {
         let repo = repository
         return try? await avatarCache.data(filename: filename) { try await repo.avatarBytes(fileID: fileID, filename: filename) }
     }
+    func changeRegion(_ change: RegionChange) async {
+        guard !savingRegion, signedIn, let account = workspace.account?.user_id else { return }
+        savingRegion = true
+        defer { savingRegion = false }
+        do {
+            let profile = try await endpoint.updateRegion(self, change: change)
+            guard signedIn, workspace.account?.user_id == account, profile.user_id == account else { return }
+            workspace.profile = profile
+            if case .language = change { preferences.language = profile.regionLanguage }
+        } catch {
+            guard workspace.account?.user_id == account else { return }
+            reportActionError(error)
+        }
+    }
+
     func userAvatarData(for profile: UserProfile?) async -> Data? {
         guard let profile, profile.hasCustomAvatar,
               let sha = profile.avatar_sha256,

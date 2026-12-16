@@ -554,8 +554,9 @@ struct LoginView: View {
 
 struct LanguagePicker: View {
     @EnvironmentObject private var p: Preferences
+    var selection: Binding<Language>? = nil
     var body: some View {
-        Picker(p.text("语言", "Language"), selection: $p.language) {
+        Picker(p.text("语言", "Language"), selection: selection ?? $p.language) {
             Text(p.text("跟随系统", "System")).tag(Language.system)
             Text("简体中文").tag(Language.zh)
             Text("English").tag(Language.en)
@@ -1859,7 +1860,51 @@ private struct AppVersionRow: View {
     }
 }
 
+private struct RegionTimeZoneRow: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    private static let zones = Dictionary(grouping: TimeZone.knownTimeZoneIdentifiers) {
+        String($0.prefix { $0 != "/" })
+    }
+
+    var body: some View {
+        let zone = state.workspace.profile?.preferred_timezone
+        let fallback = p.text("默认", "Default")
+        Menu {
+            Button(fallback) { Task { await state.changeRegion(.timezone(nil)) } }
+            ForEach(["UTC", "America/Los_Angeles", "Asia/Shanghai"], id: \.self) { zoneButton($0) }
+            Divider()
+            ForEach(Self.zones.keys.sorted(), id: \.self) { region in
+                Menu(region) {
+                    ForEach(Self.zones[region] ?? [], id: \.self) { zoneButton($0) }
+                }
+            }
+        } label: {
+            SkiffSurfaceRow(title: p.text("时区", "Time zone"), leading: {
+                Image(systemName: "clock").font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(SkiffTheme.muted).frame(width: 22)
+            }, trailing: {
+                HStack(spacing: 4) {
+                    Text((zone ?? state.workspace.profile?.default_timezone ?? fallback).replacingOccurrences(of: "_", with: " "))
+                        .lineLimit(1).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(SkiffTheme.weak)
+                }
+            })
+        }
+        .buttonStyle(.plain)
+        .disabled(state.savingRegion)
+    }
+
+    private func zoneButton(_ zone: String) -> some View {
+        Button(zone.replacingOccurrences(of: "_", with: " ")) {
+            Task { await state.changeRegion(.timezone(zone)) }
+        }
+    }
+}
+
 private struct PreferenceRows: View {
+    @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
 
     private var languageLabel: String {
@@ -1880,7 +1925,11 @@ private struct PreferenceRows: View {
 
     var body: some View {
         ProfileGroup {
-            Menu { LanguagePicker() } label: {
+            Menu {
+                LanguagePicker(selection: Binding(get: { p.language }, set: { lang in
+                    Task { await state.changeRegion(.language(lang)) }
+                }))
+            } label: {
                 SkiffSurfaceRow(title: p.text("语言", "Language"), leading: {
                     Image(systemName: "globe")
                         .font(.system(size: 15, weight: .medium))
@@ -1899,6 +1948,9 @@ private struct PreferenceRows: View {
             }
             .buttonStyle(.plain)
 
+            .disabled(state.savingRegion)
+            ProfileSeparator(inset: 47)
+            RegionTimeZoneRow()
             ProfileSeparator(inset: 47)
             Menu { AppearancePicker() } label: {
                 SkiffSurfaceRow(title: p.text("外观", "Appearance"), leading: {

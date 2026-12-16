@@ -508,8 +508,9 @@ it("keeps cancelled legacy items canceled and distinguishes approval expiry from
   await api.mutate({type:"item.update",item:{...state.items[0],status:"cancelled"}});
   expect(writes).toEqual([["/api/v1/items/0","PATCH",{status:"canceled"}]]);
   for(chatStatus of [409,503]){
+    vi.stubGlobal("navigator", { language: chatStatus === 409 ? "zh-CN" : "en-US" });
     await expect(api.send({bot_id:"bot",session_id:"s",content:"test",agent_id:""},()=>{}))
-      .rejects.toMatchObject({code:"APPROVAL_EXPIRED",message:"审批已超时，请重新发起。",message_id:"turn"});
+      .rejects.toMatchObject({code:"APPROVAL_EXPIRED",message:chatStatus === 409 ? "审批已超时，请重新发起。" : "Approval timed out. Please request again.",message_id:"turn"});
   }
 });
 

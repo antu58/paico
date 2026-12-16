@@ -1024,6 +1024,17 @@ private fun ProfilePreferences(model: AppModel, title: String) {
             LanguageGlyph(size = 18.dp)
         }
         ProfileDivider(icon = true)
+        val profile = model.workspace.profile
+        val zone = profile?.preferred_timezone.orEmpty()
+        val fallback = model.t("默认", "Default") + (profile?.default_timezone?.let { " · $it" } ?: "")
+        val zones = remember(zone, fallback) {
+            val options = linkedSetOf("UTC", "America/Los_Angeles", "Asia/Shanghai")
+            if (zone.isNotBlank()) options.add(zone)
+            options.addAll(java.time.ZoneId.getAvailableZoneIds().sorted())
+            listOf("" to fallback) + options.map { it to it.replace('_', ' ') }
+        }
+        ProfileChoice(model.t("时区", "Time zone"), zone, zones, model::changeTimezone) { TimeZoneGlyph() }
+        ProfileDivider(icon = true)
         ProfileChoice(model.t("外观", "Appearance"), model.display.appearance, listOf(
             Appearance.system to model.t("跟随系统", "System"),
             Appearance.light to model.t("浅色", "Light"),

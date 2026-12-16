@@ -1286,6 +1286,13 @@ export function createPreviewApi(
       if(!blob)throw Error("无法读取附件");
       return blob;
     },
+    async updateRegion(patch) {
+      const s = load();
+      if (!s.account) throw new RemoteRequestError("Session expired", 401);
+      const profile = normalizeUserProfile({...s.profile,...patch}, s.account.user_id)!;
+      save({...s,profile});
+      return profile;
+    },
     async getProfile(signal) {
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
       const s = load();
@@ -1318,6 +1325,7 @@ export function createPreviewApi(
         await blobs.delete("user-avatar:" + userId + ":" + previousSha).catch(() => {});
       }
       const profile: UserProfile = {
+        ...s.profile,
         user_id: userId,
         avatar_url: "/api/v1/users/" + userId + "/avatar/" + hash,
         avatar_sha256: hash,
@@ -1346,6 +1354,7 @@ export function createPreviewApi(
         await blobs.delete("user-avatar:" + userId + ":" + previousSha).catch(() => {});
       }
       const profile: UserProfile = {
+        ...s.profile,
         user_id: userId,
         avatar_url: null,
         avatar_sha256: null,

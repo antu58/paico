@@ -81,8 +81,18 @@ data class UserProfile(
     val user_id: String,
     val avatar_url: String? = null,
     val avatar_sha256: String? = null,
-    val avatar_updated_at: String? = null
+    val avatar_updated_at: String? = null,
+    val preferred_locale: String? = null,
+    val preferred_timezone: String? = null,
+    val default_locale: String? = null,
+    val default_timezone: String? = null
 ) {
+    val language: Language get() = when (preferred_locale?.substringBefore('-')?.lowercase()) {
+        null -> Language.system
+        "zh" -> Language.zh
+        else -> Language.en
+    }
+    val scheduleZone get() = preferred_timezone ?: default_timezone ?: java.time.ZoneId.systemDefault().id
     val hasCustomAvatar: Boolean
         get() = isValidAvatarUserId(user_id) &&
             isValidAvatarSha256(avatar_sha256) &&
@@ -94,7 +104,11 @@ data class UserProfile(
             user_id = row.str("user_id"),
             avatar_url = row.str("avatar_url").ifBlank { null },
             avatar_sha256 = row.str("avatar_sha256").ifBlank { null },
-            avatar_updated_at = row.str("avatar_updated_at").ifBlank { null }
+            avatar_updated_at = row.str("avatar_updated_at").ifBlank { null },
+            preferred_locale = row.str("preferred_locale").ifBlank { null },
+            preferred_timezone = row.str("preferred_timezone").ifBlank { null },
+            default_locale = row.str("default_locale").ifBlank { null },
+            default_timezone = row.str("default_timezone").ifBlank { null }
         )
     }
 }

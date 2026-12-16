@@ -101,6 +101,10 @@ export function normalizeUserProfile(raw: unknown, fallbackUserId = ""): UserPro
     avatar_url: url,
     avatar_sha256: sha,
     avatar_updated_at: updated,
+    ...("preferred_locale" in row && {preferred_locale: typeof row.preferred_locale === "string" ? row.preferred_locale : null}),
+    ...("preferred_timezone" in row && {preferred_timezone: typeof row.preferred_timezone === "string" ? row.preferred_timezone : null}),
+    ...(typeof row.default_locale === "string" && {default_locale: row.default_locale}),
+    ...(typeof row.default_timezone === "string" && {default_timezone: row.default_timezone}),
   };
 }
 

@@ -17,6 +17,7 @@ final class AppState: ObservableObject {
     let transport: URLSession?
     let notificationTransport: URLSession?
     @Published var workspace = Workspace()
+    @Published var savingRegion = false
     @Published var cloudRefresh = 0
 
     @Published var recommendedSkills: [RecommendedSkill] = []

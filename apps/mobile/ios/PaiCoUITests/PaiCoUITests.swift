@@ -824,6 +824,7 @@ final class PaiCoUITests: XCTestCase {
                 format: "label == %@ OR label == %@ OR identifier BEGINSWITH %@",
                 "App Icon", "应用图标", "skiff-app-icon"
             )).allElementsBoundByIndex.isEmpty)
+            XCTAssertTrue(app.buttons.containing(.staticText, identifier: zh ? "时区" : "Time zone").firstMatch.exists)
             screenshot("Display settings " + language + " " + theme)
             app.terminate()
         }

@@ -12,6 +12,16 @@ struct UserProfile: Codable, Equatable {
     var avatar_url: String? = nil
     var avatar_sha256: String? = nil
     var avatar_updated_at: String? = nil
+    var preferred_locale: String? = nil
+    var preferred_timezone: String? = nil
+    var default_locale: String? = nil
+    var default_timezone: String? = nil
+
+    var regionLanguage: Language {
+        guard let tag = preferred_locale else { return .system }
+        return tag.lowercased().split(separator: "-").first == "zh" ? .zh : .en
+    }
+    var scheduleTimezone: String { preferred_timezone ?? default_timezone ?? TimeZone.current.identifier }
 
     var hasCustomAvatar: Bool {
         guard UserAvatarCache.validUserID(user_id),
@@ -1905,7 +1915,7 @@ struct ScheduledTask: Codable, Equatable, Identifiable {
     var schedule_kind: String
     var cron_expr = ""
     var interval_seconds: Int64 = 0
-    var timezone = "Asia/Shanghai"
+    var timezone = TimeZone.current.identifier
     var run_at: String?
     var content: String
     var enabled = true
@@ -1930,7 +1940,7 @@ struct ScheduledTask: Codable, Equatable, Identifiable {
         let iso = ISO8601DateFormatter()
         if schedule_kind == "cron" {
             var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = TimeZone(identifier: timezone) ?? .gmt
+            calendar.timeZone = TimeZone(identifier: timezone) ?? .current
             if let next = calendar.nextDate(after: now, matching: DateComponents(hour: 9, minute: 0, second: 0), matchingPolicy: .nextTime) {
                 return iso.string(from: next)
             }

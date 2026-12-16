@@ -835,6 +835,7 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
                 .sortedWith(compareByDescending<Conversation> { it.latest }.thenBy { it.id })
         }
     }
+    val profile = if (snapshot.has("profile")) snapshot.obj("profile")?.let(UserProfile::from) else if (full) null else previous.profile
     return previous.copy(cursor = snapshot.str("cursor").ifBlank { null },
         sessionChanges = if (full) null else if (!has("sessions")) emptySet() else if (has("session_ids"))
             snapshot.strings("session_ids").toSet() + snapshot.rows("sessions").map { it.str("id") } else null,
@@ -848,11 +849,14 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
         items = if (has("items")) snapshot.rows("items").map(WorkItem::from) else previous.items,
         workers = if (has("workers")) snapshot.rows("workers").map { it.decode<Worker>() } else previous.workers,
         notifications = if (has("notifications")) snapshot.rows("notifications").map(UserNotification::from) else previous.notifications,
-        schedules = if (has("schedules")) snapshot.rows("schedules").map(ScheduledTask::from) else previous.schedules,
+        schedules = if (has("schedules")) snapshot.rows("schedules").map { row ->
+            val task = ScheduledTask.from(row)
+            if (row.str("timezone").isBlank() && profile != null) task.copy(timezone = profile.scheduleZone) else task
+        } else previous.schedules,
         scheduleLimits = if (snapshot.has("schedule_limits")) ScheduleLimits.from(snapshot.obj("schedule_limits")) else previous.scheduleLimits,
         cloudSetup = if (snapshot.has("cloud_setup")) snapshot.obj("cloud_setup")?.let(CloudSetup::from)
             else if (full) null else previous.cloudSetup,
-        profile = if (snapshot.has("profile")) snapshot.obj("profile")?.let(UserProfile::from) else if (full) null else previous.profile,
+        profile = profile,
         defaultUploadNodeId = projectedUploadTarget(snapshot, previous.defaultUploadNodeId, full))
 }
 
@@ -1038,6 +1042,10 @@ class Repository(
         return objectAt("/nodes/${enc(node.node_id)}", "PATCH", json("alias" to alias.trim())).str("alias")
     }
     suspend fun avatars() = rows("/bot-avatars").map { it.decode<AvatarAsset>() }
+    suspend fun updateRegion(field: String, value: String?): UserProfile {
+        require(field == "preferred_locale" || field == "preferred_timezone")
+        return UserProfile.from(objectAt("/me/profile", "PATCH", json(field to value)))
+    }
     suspend fun userProfile(): UserProfile = UserProfile.from(objectAt("/me/profile"))
     suspend fun uploadUserAvatar(bytes: ByteArray, mimeType: String, filename: String = "avatar.png"): UserProfile =
         UserProfile.from(endpoint.uploadUserAvatar(bytes, mimeType, filename))

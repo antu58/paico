@@ -480,6 +480,10 @@ extension AppState {
             await userAvatarCache.clearAll()
         }
         if workspace.notifications != fresh.notifications { notificationRevision += 1 }
+        if !preview, profileChanged, let profile = fresh.profile, profile.user_id == nextAccountID,
+           profile.default_locale != nil, preferences.language != profile.regionLanguage {
+            preferences.language = profile.regionLanguage
+        }
         if workspace != fresh { workspace = fresh }
         deviceTools.reconcile()
         if accountSwitched || profileChanged {

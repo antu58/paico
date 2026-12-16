@@ -18,6 +18,15 @@ class UserAvatarTest {
     private fun fakePng(tag: String): ByteArray =
         pngMagic + tag.toByteArray(Charsets.UTF_8) + ByteArray(32) { (it + tag.length).toByte() }
 
+    @Test fun profileRegionOverridesAndClearing() {
+        val profile = UserProfile.from(json("user_id" to "sample", "preferred_locale" to "zh-Hans", "preferred_timezone" to "Asia/Shanghai",
+            "default_locale" to "en-US", "default_timezone" to "America/Los_Angeles"))
+        assertEquals(Language.zh, profile.language)
+        assertEquals("Asia/Shanghai", profile.scheduleZone)
+        assertEquals("America/Los_Angeles", profile.copy(preferred_timezone = null).scheduleZone)
+        assertEquals(Language.system, profile.copy(preferred_locale = null).language)
+    }
+
     @Test fun profileParsingAndWorkspaceDeltaMerge() {
         val hash = sha256(fakePng("v1").inputStream())
         val fullSnapshot = json(

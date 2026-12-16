@@ -22,6 +22,26 @@ class TransferSettingsUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun regionPreferences() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        assertEquals(EXPECTED_UI_TEST_APP_ID, InstrumentationRegistry.getInstrumentation().targetContext.packageName)
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.signedIn && model.preview && !model.busy }
+        val wide = compose.onAllNodesWithTag("tablet-user-menu-trigger").fetchSemanticsNodes().isNotEmpty()
+        compose.runOnIdle { model.changeLanguage(Language.en) }
+        if (wide) {
+            compose.onNodeWithTag("tablet-user-menu-trigger").performClick()
+            compose.onNodeWithTag("tablet-user-Settings").performClick()
+        } else compose.onNodeWithTag("nav-Me").performClick()
+        for ((theme, lang) in listOf(Appearance.light to Language.en, Appearance.dark to Language.zh)) {
+            compose.runOnIdle { model.changeAppearance(theme); model.changeLanguage(lang) }
+            val label = if (lang == Language.zh) "时区" else "Time zone"
+            compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+            captureUxScreenshot("region-$wide-$lang")
+        }
+    }
+
     @Test fun phoneAndTabletNodeCapabilitiesNotificationsAndSettings() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         assertEquals(EXPECTED_UI_TEST_APP_ID, InstrumentationRegistry.getInstrumentation().targetContext.packageName)

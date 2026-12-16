@@ -92,6 +92,10 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
 
     func discardFiles(_ state: AppState, sessionID: String) {}
 
+    func updateRegion(_ state: AppState, change: RegionChange) async throws -> UserProfile {
+        try await state.repository.updateRegion(change)
+    }
+
     func uploadTarget(_ state: AppState, id: String) async throws -> String {
         return try await state.repository.updateUploadTarget(id)
     }

@@ -352,7 +352,10 @@ export type Skill = {
   tags?:string[];
 };
 export type Account = { user_id: string; name: string; email: string };
-export type UserProfile = {
+export type RegionPatch = {preferred_locale?:string|null;preferred_timezone?:string|null};
+export type UserProfile = RegionPatch & {
+  default_locale?: string;
+  default_timezone?: string;
   user_id: string;
   avatar_url: string | null;
   avatar_sha256: string | null;
@@ -547,6 +550,7 @@ export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceTool
   deleteAttachment(id: string): Promise<void>;
   attachmentContent(id: string, signal?: AbortSignal): Promise<Blob>;
   getProfile?(signal?: AbortSignal): Promise<UserProfile>;
+  updateRegion?(patch: RegionPatch): Promise<UserProfile>;
   uploadUserAvatar?(file: Blob, contentType?: string): Promise<UserProfile>;
   deleteUserAvatar?(): Promise<UserProfile>;
   readUserAvatar?(userId: string, sha256: string, signal?: AbortSignal): Promise<Blob>;

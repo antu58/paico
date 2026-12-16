@@ -89,6 +89,15 @@ final class PreviewRepository: WorkspaceRepository {
         updatePreviewStorage(state)
     }
 
+    func updateRegion(_ state: AppState, change: RegionChange) async throws -> UserProfile {
+        var profile = state.workspace.profile ?? UserProfile(user_id: state.workspace.account?.user_id ?? "preview")
+        switch change {
+        case .language: profile.preferred_locale = change.value
+        case .timezone: profile.preferred_timezone = change.value
+        }
+        return profile
+    }
+
     func uploadTarget(_ state: AppState, id: String) async throws -> String {
         return id
     }

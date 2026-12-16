@@ -26,7 +26,23 @@ func transferFailureMessage(_ reason: String, chinese: Bool) -> String {
     }
 }
 
-enum Language: String, CaseIterable { case system, zh, en }
+enum Language: String, CaseIterable {
+    case system, zh, en
+    var preferredLocale: String? {
+        switch self { case .system: nil; case .zh: "zh-CN"; case .en: "en-US" }
+    }
+}
+
+enum RegionChange: Sendable {
+    case language(Language)
+    case timezone(String?)
+    var field: String {
+        switch self { case .language: "preferred_locale"; case .timezone: "preferred_timezone" }
+    }
+    var value: String? {
+        switch self { case .language(let lang): lang.preferredLocale; case .timezone(let zone): zone }
+    }
+}
 enum Appearance: String, CaseIterable { case system, light, dark
     var scheme: ColorScheme? { self == .system ? nil : (self == .light ? .light : .dark) }
 }

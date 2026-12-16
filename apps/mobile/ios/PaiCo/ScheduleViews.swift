@@ -75,7 +75,7 @@ extension ScheduledTask {
         guard date != .distantPast else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: chinese ? "zh_CN" : "en_US")
-        formatter.timeZone = TimeZone(identifier: timezone) ?? .gmt
+        formatter.timeZone = TimeZone(identifier: timezone) ?? .current
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         let localTime = formatter.string(from: date)

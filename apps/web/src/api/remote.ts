@@ -127,6 +127,7 @@ const wireStatus: Record<Exclude<Item["status"], "unknown">, string> = {
 const diff = <T>(a: T[], b: T[]) =>
   a.filter((x) => !b.some((y) => JSON.stringify(x) === JSON.stringify(y)));
 export function createRemoteApi(base: string): SkiffApi {
+  const copy = (zh: string, en: string) => currentLanguage() === "zh" ? zh : en;
   const auth = new RemoteAuth(base);
   let cache = blank(),
     userId = "",
@@ -156,7 +157,7 @@ export function createRemoteApi(base: string): SkiffApi {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (r.status === 401) {
-      throw new RemoteRequestError("登录已过期，请重新登录",401);
+      throw new RemoteRequestError(copy("登录已过期，请重新登录", "Your session expired. Sign in again."),401);
     }
     if (!r.ok) {
       const response = await r.json().catch(() => ({}));
@@ -164,10 +165,10 @@ export function createRemoteApi(base: string): SkiffApi {
       if (personalCloud)
         throw new RemoteRequestError("Cloud agent request failed",r.status,undefined,typeof response?.code === "string" ? response.code : undefined);
       if (response?.code === "APPROVAL_EXPIRED")
-        throw new RemoteRequestError("审批已超时，请重新发起。",r.status,response.message_id,response.code);
+        throw new RemoteRequestError(copy("审批已超时，请重新发起。", "Approval timed out. Please request again."),r.status,response.message_id,response.code);
       if (r.status === 503 && path.endsWith("/chat"))
-        throw new RemoteRequestError("云端模型未配置或暂不可用，请联系管理员检查模型配置。",r.status,response.message_id);
-      throw new RemoteRequestError(quotaErrorMessage(response.code) || attachmentErrorMessage(response.code) || response.error || "服务请求失败 (" + r.status + ")",r.status,response.message_id,response.code,response.status);
+        throw new RemoteRequestError(copy("云端模型未配置或暂不可用，请联系管理员检查模型配置。", "The cloud model is unavailable. Ask an administrator to check the configuration."),r.status,response.message_id);
+      throw new RemoteRequestError(quotaErrorMessage(response.code) || attachmentErrorMessage(response.code) || response.message || response.error || copy("服务请求失败 (", "Request failed (") + r.status + ")",r.status,response.message_id,response.code,response.status);
     }
     return r.status === 204 ? (undefined as T) : ((await r.json()) as T);
   }
@@ -452,7 +453,9 @@ export function createRemoteApi(base: string): SkiffApi {
       groups:groups?groups.map(g=>({group_id:g.id,name:g.name,description:g.description,manager_bot_id:g.manager_bot_id,code:g.code,context_note:g.context_note||"",members:g.members||[],bot_ids:g.bot_ids||[],direct_bot_ids:g.direct_bot_ids||[],project_ids:g.project_ids,created_at:g.created_at,updated_at:g.updated_at})):previous.groups,
       skills: mappedSkills,
       nodes: mappedNodes,
-      schedules: snapshot.schedules ?? previous.schedules,
+      schedules: snapshot.schedules?.map(task => task.timezone ? task : {
+        ...task, timezone: profile?.preferred_timezone || profile?.default_timezone || Intl.DateTimeFormat().resolvedOptions().timeZone
+      }) ?? previous.schedules,
       schedule_limits: snapshot.schedule_limits ?? previous.schedule_limits,
       notifications: snapshot.notifications?.filter(n => n.status === "pending") ?? previous.notifications,
       items: items ? items.map((i) => ({
@@ -617,7 +620,7 @@ export function createRemoteApi(base: string): SkiffApi {
       }
       case "project.save": {
         const p=a.project, old=cache.projects.find(x=>x.project_id===p.project_id);
-        if (!old) throw Error("项目不存在");
+        if (!old) throw Error(copy("项目不存在", "Project not found."));
         await write("/projects/"+p.project_id,"PATCH",{name:p.name,description:p.description,group_id:p.group_id||null,context_note:p.context_note,link_bot_ids:diff(p.bot_ids,old.bot_ids),unlink_bot_ids:diff(old.bot_ids,p.bot_ids),member_relations:p.members?.filter(m=>p.bot_ids.includes(m.bot_id)&&(old.members?.find(x=>x.bot_id===m.bot_id)?.relation_description!==m.relation_description)).map(({bot_id,relation_description})=>({bot_id,relation_description}))});
         break;
       }
@@ -649,7 +652,7 @@ export function createRemoteApi(base: string): SkiffApi {
       case "group.answer": {
         const result=await write("/sessions/"+a.session_id+"/group-question","POST",{...a.data,...decisionFields(a),confirm:a.confirm!==false});created_id=result.group_id;created_session_id=result.session_id;break;
       }
-      case "group.update":{const old=cache.groups.find(g=>g.group_id===a.group.group_id);if(!old)throw Error("项目组不存在");const nextIds=a.group.direct_bot_ids||[],oldIds=old.direct_bot_ids||[];await write("/project-groups/"+a.group.group_id,"PATCH",{name:a.group.name,description:a.group.description,context_note:a.group.context_note,link_bot_ids:diff(nextIds,oldIds),unlink_bot_ids:diff(oldIds,nextIds),member_relations:a.group.members?.filter(m=>nextIds.includes(m.bot_id)&&old.members?.find(x=>x.bot_id===m.bot_id)?.relation_description!==m.relation_description).map(({bot_id,relation_description})=>({bot_id,relation_description}))});break;}
+      case "group.update":{const old=cache.groups.find(g=>g.group_id===a.group.group_id);if(!old)throw Error(copy("项目组不存在", "Project group not found."));const nextIds=a.group.direct_bot_ids||[],oldIds=old.direct_bot_ids||[];await write("/project-groups/"+a.group.group_id,"PATCH",{name:a.group.name,description:a.group.description,context_note:a.group.context_note,link_bot_ids:diff(nextIds,oldIds),unlink_bot_ids:diff(oldIds,nextIds),member_relations:a.group.members?.filter(m=>nextIds.includes(m.bot_id)&&old.members?.find(x=>x.bot_id===m.bot_id)?.relation_description!==m.relation_description).map(({bot_id,relation_description})=>({bot_id,relation_description}))});break;}
       case "group.delete":await write("/project-groups/"+a.group_id,"DELETE");break;
       case "execution.confirm":
         await write("/sessions/"+a.session_id+"/execution","POST",{...decisionFields(a),confirm:a.confirm!==false,node_id:a.node_id,local_path:a.local_path});break;
@@ -688,7 +691,7 @@ export function createRemoteApi(base: string): SkiffApi {
         await write("/skills/" + a.skill_id + "?confirm=true", "DELETE");
         break;
       case "node.save": {
-        if (!desktop || !a.node.local) throw Error("只能在桌面端配置本机设备");
+        if (!desktop || !a.node.local) throw Error(copy("只能在桌面端配置本机设备", "Use the desktop app to configure this device."));
         await desktop.configureRunner({
           server: gateway,
           user_id: userId,
@@ -711,7 +714,7 @@ export function createRemoteApi(base: string): SkiffApi {
       }
       case "node.agent.save": {
         const agent=a.agent;
-        if (!agent.record_id) throw Error("Agent 不存在");
+        if (!agent.record_id) throw Error(copy("Agent 不存在", "Agent not found."));
         await write("/nodes/"+encodeURIComponent(a.node_id)+"/agents/"+encodeURIComponent(agent.record_id),"PATCH",{model:agent.model||"",thinking:agent.thinking||""});
         break;
       }
@@ -724,7 +727,7 @@ export function createRemoteApi(base: string): SkiffApi {
       case "node.delete":await write("/nodes/"+encodeURIComponent(a.node_id),"DELETE");break;
       case "node.agent.delete": {
         const agent=cache.nodes.find(n=>n.node_id===a.node_id)?.agents.find(x=>x.agent_id===a.agent_id);
-        if (!agent?.record_id) throw Error("Agent 不存在");
+        if (!agent?.record_id) throw Error(copy("Agent 不存在", "Agent not found."));
         await write("/nodes/"+encodeURIComponent(a.node_id)+"/agents/"+agent.record_id,"DELETE");await syncLocalAgents(a.node_id);break;
       }
       case "schedule.toggle":
@@ -881,14 +884,14 @@ export function createRemoteApi(base: string): SkiffApi {
     },
     async uploadAttachment(file: File, context: AttachmentContext = {}) {
       const form = new FormData();
-      if(!context.session_id)throw Error("请先创建会话");
+      if(!context.session_id)throw Error(copy("请先创建会话", "Start a chat first."));
       form.append("file", file, file.name);
       if(context.client_upload_id)form.append("client_upload_id",context.client_upload_id);
       if (context.bot_id) form.append("bot_id", context.bot_id);
       if (context.session_id) form.append("session_id", context.session_id);
       const response = await authorizedFetch(base.replace(/\/$/, "") + path("/attachments"), {method: "POST", body: form});
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw Error(quotaErrorMessage(data.code) || data.error || (response.status === 413 ? "文件太大，单个文件最多 20 MB。" : "附件上传失败"));
+      if (!response.ok) throw Error(quotaErrorMessage(data.code) || data.message || data.error || (response.status === 413 ? copy("文件太大，单个文件最多 20 MB。", "Files must be 20 MB or smaller.") : copy("附件上传失败", "Attachment upload failed.")));
       return data as Attachment;
     },
     async deleteAttachment(id) {
@@ -897,8 +900,20 @@ export function createRemoteApi(base: string): SkiffApi {
     async attachmentContent(id, signal) {
       // Only construct a first-party URL from the attachment ID. No token in a URL.
       const response = await authorizedFetch(base.replace(/\/$/, "") + path("/attachments/" + encodeURIComponent(id) + "/content"), {signal});
-      if (!response.ok) throw Error("无法读取附件");
+      if (!response.ok) throw Error(copy("无法读取附件", "Could not read the attachment."));
       return response.blob();
+    },
+    async updateRegion(patch) {
+      const identity = authIdentity();
+      const raw = await request<UserProfile>(path("/me/profile"), "PATCH", patch);
+      if (identity !== authIdentity()) throw new DOMException("Account changed", "AbortError");
+      const profile = normalizeUserProfile(raw);
+      if (!profile || profile.user_id !== userId) throw Error("Invalid profile");
+      if (cacheIdentity === identity && unfilteredCache.account) {
+        unfilteredCache = { ...unfilteredCache, profile };
+        cache = publicWorkspace(unfilteredCache);
+      }
+      return profile;
     },
     async getProfile(signal) {
       const identity = authIdentity();
@@ -926,11 +941,11 @@ export function createRemoteApi(base: string): SkiffApi {
       });
       if (identity !== authIdentity()) throw new DOMException("登录身份已切换", "AbortError");
       if (response.status === 401) {
-        throw new RemoteRequestError("登录已过期，请重新登录", 401);
+        throw new RemoteRequestError(copy("登录已过期，请重新登录", "Your session expired. Sign in again."), 401);
       }
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new RemoteRequestError(data.error || "头像上传失败 (" + response.status + ")", response.status, undefined, data.code);
+        throw new RemoteRequestError(data.message || data.error || copy("头像上传失败 (", "Avatar upload failed (") + response.status + ")", response.status, undefined, data.code);
       }
       const raw = await response.json() as UserProfile;
       const profile = normalizeUserProfile(raw, userId) || {
@@ -965,7 +980,7 @@ export function createRemoteApi(base: string): SkiffApi {
     },
     async readUserAvatar(targetUserId, sha256, signal) {
       if (!validUserAvatarId(targetUserId) || !validUserAvatarSha256(sha256)) {
-        throw new RemoteRequestError("头像不存在", 404);
+        throw new RemoteRequestError(copy("头像不存在", "Avatar not found."), 404);
       }
       const identity = authIdentity();
       const response = await authorizedFetch(
@@ -974,23 +989,23 @@ export function createRemoteApi(base: string): SkiffApi {
       );
       if (identity !== authIdentity()) throw new DOMException("登录身份已切换", "AbortError");
       if (!response.ok) {
-        throw new RemoteRequestError("无法加载头像", response.status);
+        throw new RemoteRequestError(copy("无法加载头像", "Could not load the avatar."), response.status);
       }
       const lengthHeader = Number(response.headers.get("content-length"));
       if (Number.isFinite(lengthHeader) && lengthHeader > USER_AVATAR_MAX_REMOTE_BYTES) {
-        throw new RemoteRequestError("头像体积异常", 413);
+        throw new RemoteRequestError(copy("头像体积异常", "Invalid avatar size."), 413);
       }
       const contentType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() || "";
       if (contentType && contentType !== "image/png") {
-        throw new RemoteRequestError("头像格式无效", 415);
+        throw new RemoteRequestError(copy("头像格式无效", "Invalid avatar format."), 415);
       }
       const blob = await response.blob();
       const bytes = await readBlobBytes(blob);
       if (bytes.byteLength === 0 || bytes.byteLength > USER_AVATAR_MAX_REMOTE_BYTES || !isPngBytes(bytes)) {
-        throw new RemoteRequestError("头像内容无效", 502);
+        throw new RemoteRequestError(copy("头像内容无效", "Invalid avatar content."), 502);
       }
       if (bytesToHex(hashSha256(bytes)) !== sha256) {
-        throw new RemoteRequestError("头像校验失败", 502);
+        throw new RemoteRequestError(copy("头像校验失败", "Avatar verification failed."), 502);
       }
       return new Blob([bytes], { type: "image/png" });
     },
@@ -1001,7 +1016,7 @@ export function createRemoteApi(base: string): SkiffApi {
     async send(req: SendMessage, onDelta) {
       const id=req.new_session_id??req.session_id;
       const botId=req.bot_id??cache.sessions.find(s=>s.session_id===id)?.bot_id;
-      if(!botId)throw Error("会话不存在");
+      if(!botId)throw Error(copy("会话不存在", "Chat not found."));
       const identity=authIdentity();
       const result=await request<{text?:string;queued?:boolean;session?:Row;message?:Row}>(path("/bots/"+encodeURIComponent(botId)+"/chat"),"POST",{
         message:req.content,

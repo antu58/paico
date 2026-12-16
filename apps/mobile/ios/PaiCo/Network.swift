@@ -731,7 +731,14 @@ struct Repository {
                 } else { w.sessions = sessions }
             }
             if let notifications { w.notifications = notifications }
-            if let schedules { w.schedules = schedules }
+            if let schedules {
+                w.schedules = schedules.map { item in
+                    guard item.timezone.isEmpty else { return item }
+                    var task = item
+                    task.timezone = (profile ?? w.profile)?.scheduleTimezone ?? TimeZone.current.identifier
+                    return task
+                }
+            }
             if let schedule_limits { w.scheduleLimits = schedule_limits }
             if let profile { w.profile = profile }
             if let target = default_upload_node_id, !target.isEmpty { w.defaultUploadNodeID = target }
@@ -904,6 +911,9 @@ struct Repository {
     }
     func dismissNotification(_ id: String) async throws -> UserNotification {
         try await write(Self.base + "/notifications/" + HTTPClient.segment(id) + "/dismiss", "POST", [:])
+    }
+    func updateRegion(_ change: RegionChange) async throws -> UserProfile {
+        try await write(Self.base + "/me/profile", "PATCH", [change.field: change.value as Any? ?? NSNull()])
     }
     func userProfile() async throws -> UserProfile {
         try await get(Self.base + "/me/profile")

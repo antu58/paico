@@ -257,6 +257,28 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }, [state?.account?.user_id]);
   const [settingsTab,setSettingsTab]=useState<SettingsTab>();
   const [accountProfile,setAccountProfile]=useState<{name:string;email?:string;phone?:string}>();
+  const [regionBusy,setRegionBusy] = useState(false);
+  const preferredLocale = state?.profile?.preferred_locale;
+  useEffect(() => {
+    if (preferredLocale !== undefined) {
+      setLanguage(preferredLocale == null ? "system" : /^zh(?:-|$)/i.test(preferredLocale) ? "zh" : "en");
+    }
+  }, [state?.account?.user_id, preferredLocale, setLanguage]);
+  async function saveRegion(patch: import("./api/models").RegionPatch) {
+    if (regionBusy || !state?.account || !api.updateRegion) return;
+    const epoch = authEpoch.current;
+    setRegionBusy(true);
+    try {
+      const profile = await api.updateRegion(patch);
+      if (epoch !== authEpoch.current) return;
+      revision.current++;
+      setState(prev => prev?.account?.user_id === profile.user_id ? {...prev,profile} : prev);
+    } catch {
+      if (epoch === authEpoch.current) noticeError(lang==="zh"?"偏好未保存，请重试。":"Could not save preferences. Try again.");
+    } finally {
+      setRegionBusy(false);
+    }
+  }
   const userAvatarUrl = useUserAvatar(state?.account?.user_id, state?.profile, api.readUserAvatar);
   const [documentVisible, setDocumentVisible] = useState(
     () => !document.hidden,
@@ -1807,7 +1829,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       </div>
     </>);
   const profileProps = {
-    lang, preview: api.mode === "preview", language, setLanguage, theme, setTheme,
+    lang, preview: api.mode === "preview", language, theme, setTheme, regionBusy,
+    setLanguage: (value: typeof language) => void saveRegion({preferred_locale:value==="system"?null:value==="zh"?"zh-CN":"en-US"}),
+    timezone: state.profile?.preferred_timezone || "",
+    defaultTimezone: state.profile?.default_timezone,
+    setTimezone: (value:string) => void saveRegion({preferred_timezone:value || null}),
     account: state.account, accountName: accountProfile?.name ?? state.account.name,
     accountEmail: accountProfile ? accountProfile.email || accountProfile.phone || "" : state.account.email,
     avatarUrl: userAvatarUrl, offline: state.offline, nodes: state.nodes,

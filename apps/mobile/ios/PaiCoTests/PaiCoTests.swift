@@ -2268,6 +2268,15 @@ final class PaiCoTests: XCTestCase {
         await app.signOut()
     }
 
+    func testRegionPreferences() throws {
+        let profile = try JSONDecoder().decode(UserProfile.self, from: Data(#"{"user_id":"sample","preferred_locale":"zh-Hans","preferred_timezone":"Asia/Shanghai","default_locale":"en-US","default_timezone":"America/Los_Angeles"}"#.utf8))
+        XCTAssertEqual(profile.regionLanguage, .zh)
+        XCTAssertEqual(profile.scheduleTimezone, "Asia/Shanghai")
+        XCTAssertEqual(RegionChange.language(.en).value, "en-US")
+        XCTAssertEqual(RegionChange.timezone(nil).field, "preferred_timezone")
+        XCTAssertNil(RegionChange.language(.system).value)
+    }
+
     func testScheduleFailureSummary() {
         let error = "模型服务暂时不可用 / Model service unavailable"
         XCTAssertEqual(scheduleFailure(error, chinese: true), "模型服务暂时不可用，请稍后重试。")

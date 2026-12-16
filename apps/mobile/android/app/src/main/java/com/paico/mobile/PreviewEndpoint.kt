@@ -1416,6 +1416,12 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             return json("path" to file, "content" to bodyText, "size" to bodyText.toByteArray().size, "binary" to false)
         }
         if (path == "/api/v1/nodes" && method == "GET") return array(agents)
+        if (path == "/api/v1/me/profile" && method == "PATCH") return synchronized(this) {
+            val fields = body ?: JsonObject()
+            if (fields.has("preferred_locale")) previewProfile = previewProfile.copy(preferred_locale = fields.str("preferred_locale").ifBlank { null })
+            if (fields.has("preferred_timezone")) previewProfile = previewProfile.copy(preferred_timezone = fields.str("preferred_timezone").ifBlank { null })
+            gson.toJsonTree(previewProfile)
+        }
         if (path == "/api/v1/me/profile" && method == "GET") return synchronized(this) { gson.toJsonTree(previewProfile) }
         if (path == "/api/v1/me/avatar" && method == "DELETE") return synchronized(this) {
             previewAvatars.clear()
