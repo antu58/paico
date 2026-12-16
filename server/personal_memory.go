@@ -638,6 +638,7 @@ func ownerMemoryEvidence(ctx context.Context, q querier, call callContext) (poin
 		point.DeviceStates = map[string]string{deviceID: point.WorkerStatus}
 		point.RequiresSuccess = !allowLesson || !point.receiptAllowed()
 	} else if call.workspaceMode() == "direct" && searchOwnerTurn(ctx, q, call) {
+		point.directOwner = true
 		err = q.QueryRowContext(ctx, `SELECT m.id,m.content,coalesce((SELECT reply.content FROM session_messages reply
 			WHERE reply.session_id=m.session_id AND reply.reply_to_message_id=m.id AND reply.turn_id=m.turn_id AND reply.role='assistant'
 			AND reply.status='sent' AND NOT reply.webhook_origin ORDER BY reply.created_at DESC,reply.id DESC LIMIT 1),'')
@@ -699,7 +700,7 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 			require(a.receiptSafeText(point.Note) == point.Note, 400, "设备资料含凭据，请仅提交事实")
 			point.DeviceExcerpt = clipMemoryBytes(a.memoryRuntimeText(a.receiptSafeText(point.DeviceExcerpt), token), 2048)
 		}
-		point.checkTurnDevices(ctx, t, user, bot, call.workspaceMode() == "direct")
+		point.checkTurnDevices(ctx, t, user, bot)
 		point.DispatchOwnerExcerpt = clipMemoryBytes(a.receiptSafeText(a.memoryRuntimeText(point.DispatchOwnerExcerpt, token)), 2048)
 		point.Note = a.receiptSafeText(point.Note)
 		require(utf8.RuneCountInString(point.Note) <= memoryFactChars && !memoryTopicPointer.MatchString(factText(point.Note)), 400, "请提交简短事实，主题另传 topic")

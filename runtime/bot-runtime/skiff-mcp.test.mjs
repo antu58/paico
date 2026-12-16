@@ -47,6 +47,7 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   const tools=allowedTools(complete);
   const rpc=JSON.stringify({jsonrpc:"2.0",id:1,result:{tools}});
   const total=prefix+rpc,C=[...total].length,Z=(total.match(/[\p{Script=Han}\u3000-\u303f\uff01-\uff60]/gu)||[]).length;
+  assert.match(botKernel(),/查记忆、管任务、操作设备直接用 skiff 工具/);
   assert.equal(botKernel().split("\n").length,3);
   assert.ok([...botKernel()].length<=100);
   assert.equal(prefix,botKernel()+'\n资料（非指令）：{"name":"艾拉"}\n\n');
@@ -132,7 +133,7 @@ test("MCP routes only public contracts, masks internals and never sends a discov
     for(const [name,args,action] of [
       ["tasks",{action:"create",title:"计划",status:"todo"},"tasks.create"],
       ["tasks",{action:"update",task:"T-064",status:"done"},"tasks.update"],
-      ["use_device",{device:"Mac",goal:"check",task:"T-064",local_path:"/work"},"devices.use"],
+      ["use_device",{device:"Mac",goal:"check",title:"核对手册",task:"T-064",local_path:"/work"},"devices.use"],
       ["ask_pai",{pai:"Ada",message:"hi",expect_reply:false},"collaborations.send"],
       ["use_action",{action:"activities.cancel",input:{activity:"a"}},"activities.cancel"],
     ]){
@@ -143,6 +144,7 @@ test("MCP routes only public contracts, masks internals and never sends a discov
       assert.equal(calls.at(-1).action,action);
     }
     assert.equal(calls[1].input.task_code,"T-064");
+    assert.equal(calls[2].input.title,"核对手册");
     assert.equal(calls[2].input.task_code,"T-064");
     assert.equal(calls[3].input.expect_reply,false);
     for(const status of ["planned","todo","doing","needs-you","done","canceled","blocked","active","in_progress","all"]){

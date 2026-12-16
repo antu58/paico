@@ -17,6 +17,68 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func TestWorkerCodexDeliveryEvidence(t *testing.T) {
+	const failedPatch = `{"type":"item.completed","item":{"type":"file_change","status":"failed","changes":[{"path":"guide.md","kind":"add"}]}}`
+	const repairedPatch = `{"type":"item.completed","item":{"type":"file_change","status":"completed","changes":[{"path":"/workspace/guide.md","kind":"add"}]}}`
+	const bwrap = `{"type":"item.completed","item":{"type":"command_execution","command":"check","status":"failed","exit_code":1,"aggregated_output":"bwrap: No permissions to create a new namespace"}}`
+	const retry = `{"type":"item.completed","item":{"type":"command_execution","command":"check","status":"completed","exit_code":0}}`
+	const denied = `{"type":"item.completed","item":{"type":"command_execution","command":"check","status":"failed","exit_code":1,"aggregated_output":"approval request failed"}}`
+	const final = `{"type":"item.completed","item":{"type":"agent_message","text":"已完成"}}`
+	const question = `{"type":"item.completed","item":{"type":"agent_message","text":"{\"type\":\"worker_question\",\"kind\":\"permission\",\"title\":\"授权\",\"summary\":\"请确认\",\"options\":[{\"id\":\"retry\",\"label\":\"继续\"}]}"}}`
+	for _, tc := range []struct {
+		name, events, stderr, want string
+	}{
+		{"no write", failedPatch, "", writeFailure},
+		{"patch approval", strings.Replace(failedPatch, `"changes"`, `"error":"approval request failed","changes"`, 1), "", approvalFailure},
+		{"unrelated read", failedPatch + "\n" + retry, "", writeFailure},
+		{"unrelated edit", failedPatch + "\n" + strings.Replace(repairedPatch, "guide.md", "other.md", 1), "", writeFailure},
+		{"patch recovery", failedPatch + "\n" + repairedPatch, "", ""},
+		{"later failure", repairedPatch + "\n" + failedPatch, "", writeFailure},
+		{"sandbox", bwrap, "", sandboxFailure},
+		{"repaired command", bwrap + "\n" + retry, "", ""},
+		{"approval", denied, "", approvalFailure},
+		{"denied tool", `{"type":"item.completed","item":{"type":"mcp_tool_call","status":"denied"}}`, "", approvalFailure},
+		{"no approval card", denied + "\n" + question, "", approvalFailure},
+		{"stderr only", "", "private fixture: not supported in exec", approvalFailure},
+		{"failed summary", strings.Replace(final, "已完成", "执行失败。沙箱仍无法启动，未创建任何文件。", 1), "", "执行器报告任务失败，未完成交付"},
+		{"failed creation", strings.Replace(final, "已完成", "创建失败，文件未写入。", 1), "", "执行器报告任务失败，未完成交付"},
+		{"failed task", strings.Replace(final, "已完成", "任务失败。工作区沙箱无法启动。", 1), "", "执行器报告任务失败，未完成交付"},
+		{"historical failure", strings.Replace(final, "已完成", "创建失败，重试成功，已核对文件。", 1), "", ""},
+		{"quote", strings.Replace(final, "已完成", "说明文档中的“任务失败”提示已更新。", 1), "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := tc.events
+			if !strings.Contains(events, "agent_message") {
+				events += "\n" + final
+			}
+			events += "\n" + `{"type":"turn.completed"}`
+			script := "printf '%s\\n' '" + events + "'\nprintf '%s' '" + tc.stderr + "' >&2"
+			c, j, _ := localFixture(t, "codex", script)
+			conn, frames := workerSocket(t)
+			if q := runJob(t.Context(), c, &cache{}, conn, j); q != nil {
+				t.Fatal("unexpected retry card")
+			}
+			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
+			result := requireFrame(t, frames, protocol.WorkerResult, j.ID)
+			if tc.want != "" && (result.Status != "failed" || result.Log != tc.want) || tc.want == "" && result.Status != "succeeded" {
+				t.Fatalf("got %s %q", result.Status, result.Log)
+			}
+		})
+	}
+}
+
+func TestWorkerPrivateStderrOnlyKeepsFixedDiagnostics(t *testing.T) {
+	for _, marker := range []string{"approval request failed", "not supported in exec", "bwrap:", "No permissions to create a new namespace"} {
+		var o workerOutcome
+		for _, b := range []byte("private fixture " + marker + " private tail") {
+			_, _ = o.Write([]byte{b})
+		}
+		if o.failure() == "" || strings.Contains(o.failure()+o.prefix, "private") {
+			t.Fatal("unclassified or leaked diagnostic")
+		}
+	}
+}
+
 func TestWorkerFinalSummary(t *testing.T) {
 	const final = "Final result [redacted] and [redacted]"
 	codexEvents := `{"type":"item.completed","item":{"type":"agent_message","text":"intermediate"}}

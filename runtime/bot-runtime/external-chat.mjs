@@ -16,6 +16,8 @@ const missing=error=>error.code==="ENOENT";
 const stat=path=>lstat(path).catch(error=>{if(missing(error))return null;throw error});
 const failure=()=>Object.assign(new Error("外部智能体未能完成对话，请检查引擎安装、登录与模型配置"),{publicCode:"chat_external_failed"});
 const cliReasons={
+  cli_action_denied:"智能体未获准执行本地操作，请检查工具权限和已提交的任务",
+  cli_incomplete:"智能体未返回完整结果，请先核对已提交的任务",
   cli_auth_required:"云端智能体登录已失效或未就绪，请重新登录后再试",
   cli_not_found:"云端智能体未安装或无法启动，请切换智能体或联系管理员",
   cli_model_unavailable:"当前模型不可用，请在云端模型设置中切换模型",
@@ -94,11 +96,12 @@ export function externalPrompt(body,prefix,suffix,stdio=false){
 export function cliDiagnostics(correlationID,log=record=>console.error(JSON.stringify(record))){
   const started=performance.now(),seen=new Set();
   let tail="";
-  function report(category,errno,child){
+  function report(category,errno,child,result){
     if(seen.has(category))return;
     seen.add(category);
     log({event:"external_cli",correlation_id:correlationID,class:category,
       ...(child?{exit_code:child.exitCode,signal:child.signalCode}:{}),
+      ...(result?{terminal:result.terminal,denied_actions:[...result.denied],visible_chars:[...result.text.trim()].length}:{}),
       os_errno:Number.isInteger(errno)&&Math.abs(errno)<=4095?Math.abs(errno):undefined,
       elapsed_ms:Math.round(performance.now()-started)});
   }
@@ -126,7 +129,7 @@ class ChatResult {
     this.diagnostics=diagnostics;
     this.engine=engine;this.ref=ref;this.text="";this.thinking="";this.plain="";
     this.line="";this.failed=false;this.terminal=false;
-    this.blocks=new Map();this.steps=new Map();this.stepIndex=undefined;
+    this.denied=new Set();this.blocks=new Map();this.steps=new Map();this.stepIndex=undefined;
   }
   reference(ref){
     if(ref==null||ref==="")return;
@@ -143,6 +146,16 @@ class ChatResult {
       return;
     }
     if(!e||typeof e!=="object")return;
+    if(this.engine==="agy"){
+      // Native action details can contain file paths, URLs and whole commands.
+      const denied=e.result?.denied_actions??e.denied_actions;
+      const actions=Array.isArray(denied)?denied:denied&&typeof denied==="object"?Object.keys(denied):[];
+      for(const action of actions){
+        const raw=typeof action==="string"?action:action?.type??action?.action_type??action?.action??action?.tool_name;
+        const kind=string(raw).split("(",1)[0].toLowerCase();
+        this.denied.add(["command","run_command","read_file","write_file","read_url","execute_url","download_url","mcp"].includes(kind)?kind:"other");
+      }
+    }
     if(e.type==="error"||e.type==="turn.failed"||e.type==="session.error"||e.is_error===true||
       e.type==="result"&&e.status==="error"||e.event==="result"&&e.result?.status==="ERROR"||
       this.rpc&&(e.error||e.params?.turn?.error||e.method==="error")){
@@ -213,7 +226,10 @@ class ChatResult {
         if(type&&index!=null)this.steps.set(index,type);
         const kind=type||this.steps.get(index);
         if(e.event==="step_update"&&["notify_user","assistant","assistant_message","agent_response","planner_response","response","text","answer"].includes(kind)&&typeof step.text_delta==="string"){
-          if(index!==this.stepIndex)this.answer("");
+          if(index!==this.stepIndex){
+            if(!step.text_delta.trim())return;
+            this.answer("");
+          }
           this.stepIndex=index;
           this.answer(this.text+step.text_delta);
         }
@@ -221,7 +237,8 @@ class ChatResult {
       if(e.event==="result"){
         this.reference(e.result?.conversation_id);
         this.failed||=e.result?.status!=="SUCCESS";
-        this.answer(e.result?.response);this.thought(e.result?.thinking);this.terminal=true;
+        if(string(e.result?.response).trim())this.answer(e.result.response);
+        this.thought(e.result?.thinking);this.terminal=true;
       }
     }else{
       // ZCode's print adapter may emit plain text or a structured result.
@@ -311,16 +328,21 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
     checkAbort();
     if(result.expiredApproval)throw Object.assign(new Error("审批已超时，请重新发起。"),{publicCode:"approval_expired"});
     result.finish();
+    // Kimi, Copilot and plain ZCode can legitimately finish at EOF.
+    const incomplete=!result.terminal&&(result.rpc||["agy","codex","claude","gemini","cursor"].includes(result.engine));
+    if(result.engine==="agy"||incomplete)result.diagnostics.report("cli_result",undefined,child,result);
     if(result.cliFailure){
       result.diagnostics.report(result.cliFailure,undefined,child);
       throw cliError(result.cliFailure);
     }
     if(expired)throw Object.assign(new Error("模型响应超时"),{publicCode:"model_timeout"});
-    if(spawnError||code!==0||result.failed||result.rpc&&!result.terminal){
+    if(result.denied.size&&!result.text.trim())throw cliError("cli_action_denied");
+    if(spawnError||code!==0||result.failed){
       if(!spawnError)result.diagnostics.report(code===125?"cli_launch_failed":"cli_failed");
       if(spawnError||code===126||code===127)throw cliError("cli_not_found");
       throw failure();
     }
+    if(incomplete)throw cliError("cli_incomplete");
   }finally{clearTimeout(timer);clearTimeout(killer);delete control.external}
 }
 
@@ -514,7 +536,8 @@ export async function externalChat(body,control,ctx){
     }
     if(state)await copyHistory(engine,history,home,options);
     const filesList=await skillFiles(dir,body.skills);
-    readOnly.push(...await mountNativeSkills(engine,home,body.skills,filesList));
+    const mounted=await mountNativeSkills(engine,home,body.skills,filesList);
+    readOnly.push(...mounted);
     const tmp=await ensureDescendant(home,"tmp");
     const env=agentEnv(engine,home,[dirname(bin),"/usr/local/bin","/usr/bin","/bin",...(process.platform==="darwin"?["/opt/homebrew/bin"]:[])].join(delimiter),sourceEnv);
     Object.assign(env,{TMPDIR:tmp,XDG_CONFIG_HOME:join(home,".config"),XDG_CACHE_HOME:join(home,".cache"),XDG_DATA_HOME:join(home,".local","share")});
@@ -537,7 +560,7 @@ export async function externalChat(body,control,ctx){
     // of continuing whichever session happens to have run last.
     let ref=state?.ref||(engine==="kimi"?randomUUID():"");
     await checkQuota(Buffer.byteLength(prompt));checkAbort();
-    const args=argumentsFor({engine,model,thinking},ref,interactive?"":prompt,workspace,engine==="agy"?account?.rawAgyFamilies??cachedAgyFamilies(executable.file,location,files,sourceEnv):undefined);
+    const args=argumentsFor({engine,model,thinking},ref,interactive?"":prompt,workspace,engine==="agy"?account?.rawAgyFamilies??cachedAgyFamilies(executable.file,location,files,sourceEnv):undefined,upkeep?[]:mounted);
     const beforePrompt=(...flags)=>args.splice(args.length-2,0,...flags);
     const writeConfig=async(path,value)=>{
       const content=JSON.stringify(value);await checkQuota(Buffer.byteLength(content));checkAbort();
@@ -625,6 +648,7 @@ export async function externalChat(body,control,ctx){
     ref=result.ref;
     if(ref&&clean(ref)!==ref||engine!=="zcode"&&!ref)throw unrecoverable();
     const text=cleanReply(result.text);
+    if(!text&&result.denied.size)throw cliError("cli_action_denied");
     if(!text.trim())throw Object.assign(new Error("模型未返回答复"),{publicCode:"empty_reply"});
     projection?.update(result.text,true);
     if(!streamed)onDelta?.(text);

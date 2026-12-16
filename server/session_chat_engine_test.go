@@ -23,6 +23,15 @@ func TestInputLimitModelFailure(t *testing.T) {
 	}
 }
 
+func TestActionBridgeNativeFailureDoesNotReplay(t *testing.T) {
+	for _, code := range []modelFailure{cliActionDenied, cliIncomplete} {
+		failure := runtimeFailure(422, mustJSON(map[string]any{"code": code, "error": "private fixture"}))
+		if failure != code || failure.retryable() || failure.cliCode() == "" || !strings.Contains(chatFailureReason(failure, ""), "已提交的任务") {
+			t.Fatal("native failure lost or retryable", code)
+		}
+	}
+}
+
 func TestAgyAuthModelFailure(t *testing.T) {
 	const payload = `{"code":"cli_auth_required","error":"https://example.invalid/private"}`
 	for _, stream := range []bool{false, true} {

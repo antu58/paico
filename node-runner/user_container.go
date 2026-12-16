@@ -44,6 +44,7 @@ func (r mountRoot) mount(sub, dest string, readOnly bool) string {
 
 type userContainers struct {
 	root, docker, image, cpus, memory, pids, scope string
+	network                                        string // full ID, created while holding the worker volume lock
 	workers, agents, tools                         mountRoot
 	idle                                           time.Duration
 	lock                                           *os.File
@@ -147,7 +148,30 @@ func (m *userContainers) recover(ctx context.Context) (err error) {
 			return err
 		}
 	}
-	return removeSandboxTree(filepath.Join(m.root, ".sandboxes"))
+	if err := removeSandboxTree(filepath.Join(m.root, ".sandboxes")); err != nil {
+		return err
+	}
+	// Never join Docker's shared default bridge or the supervisor's network.
+	// Use one dedicated bridge per locked volume, with peer traffic disabled.
+	// Provider HTTPS/proxy egress is still required for the CLI itself.
+	stale, err := m.control(ctx, "network", "ls", "-q", "--no-trunc", "--filter", "label="+containerLabel+m.scope)
+	if err != nil {
+		return err
+	}
+	for _, id := range strings.Fields(stale) {
+		if !validHash.MatchString(id) {
+			return errors.New("invalid managed network ID")
+		}
+		if _, err = m.control(ctx, "network", "rm", id); err != nil {
+			return err
+		}
+	}
+	id, err := m.control(context.WithoutCancel(ctx), "network", "create", "--driver=bridge", "--opt=com.docker.network.bridge.enable_icc=false", "--label", containerLabel+m.scope, "skiff-workers-"+m.scope)
+	if err != nil || !validHash.MatchString(id) {
+		return errors.New("cloud container network creation failed")
+	}
+	m.network = id
+	return nil
 }
 
 func (m *userContainers) forUser(user string) *userContainer {
@@ -179,6 +203,11 @@ func (m *userContainers) close() {
 		})
 	}
 	wg.Wait()
+	if m.network != "" {
+		if _, err := m.control(context.Background(), "network", "rm", m.network); err != nil {
+			log.Print(err)
+		}
+	}
 	if m.lock != nil {
 		m.lock.Close()
 	}
@@ -235,23 +264,29 @@ func (b *userContainer) name() string {
 func (b *userContainer) createArgs() []string {
 	m := b.manager
 	args := []string{"create", "--pull=never", "--name", b.name(),
-		"--label", containerLabel + m.scope, "--init", "--read-only", "--ipc=none", "--user=1000:1000",
+		"--label", containerLabel + m.scope, "--network=" + m.network, "--init", "--read-only", "--ipc=none", "--user=1000:1000",
 		"--cap-drop=ALL", "--security-opt=no-new-privileges:true", "--cpus=" + m.cpus, "--memory=" + m.memory, "--pids-limit=" + m.pids,
 		"--workdir=" + containerWork, "--env=HOME=" + containerHome, "--env=XDG_CONFIG_HOME=" + containerHome + "/.config", "--env=TMPDIR=/tmp", "--env=PATH=" + containerBin + ":/usr/local/bin:/usr/bin:/bin"}
-	for _, mount := range []struct {
-		dir, dest string
-		ro        bool
-	}{
-		{"workspace", containerWork, false}, {"runtime", "/run/skiff", false}, {"tmp", "/tmp", false}, {"skills", "/run/skills", true},
-	} {
-		args = append(args, "--mount", m.workers.mount(".sandboxes/"+b.user+"/"+mount.dir, mount.dest, mount.ro))
+	for _, spec := range b.mounts() {
+		args = append(args, "--mount", spec)
 	}
+	return append(args, "--entrypoint=/bin/sleep", m.image, "infinity")
+}
+
+func (b *userContainer) mounts() []string {
+	m := b.manager
+	sandbox := ".sandboxes/" + b.user + "/"
 	tools := m.workers.mount("user-tool-homes/"+b.user, "/data/user-tool-home", true)
 	if b.toolMount {
 		tools = m.tools.mount(b.user, "/data/user-tool-home", true)
 	}
-	return append(args, "--mount", tools,
-		"--mount", m.agents.mount("bin", containerBin, true), "--entrypoint=/bin/sleep", m.image, "infinity")
+	return []string{
+		m.workers.mount(sandbox+"workspace", containerWork, false),
+		m.workers.mount(sandbox+"runtime", "/run/skiff", false),
+		m.workers.mount(sandbox+"tmp", "/tmp", false),
+		m.workers.mount(sandbox+"skills", "/run/skills", true),
+		tools, m.agents.mount("bin", containerBin, true),
+	}
 }
 
 func (b *userContainer) start(ctx context.Context) error {

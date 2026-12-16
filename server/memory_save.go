@@ -20,6 +20,7 @@ type memorySavePoint struct {
 	SessionID, TurnID, Action, Note, Topic             string
 	OwnerExcerpt, AssistantExcerpt                     string
 	WorkerReceipt, RequiresSuccess, deviceDenied       bool
+	directOwner                                        bool // set only by ownerMemoryEvidence after revalidating the active owner message
 	WorkerStatus                                       string
 	DispatchOwnerExcerpt, DeviceExcerpt                string
 	DeviceStates                                       map[string]string
@@ -100,31 +101,38 @@ func bindTurnDevices(ctx context.Context, t *sql.Tx, session, turn string, ids [
 	require(turn != "" && bound == 1, 409, "无法确认本轮设备活动归属")
 }
 
-// This is a narrow exception for a verbatim, independent declaration, not
-// a classifier for arbitrary prose. No open text slot can carry conditions,
-// negations or device results. Other preferences can use an ordinary turn.
-var personalPreference = regexp.MustCompile(`^(?:` +
-	`(?:我喜欢|我偏好|我的偏好是)(?:喝?(?:茶|绿茶|红茶|咖啡)|[红黄蓝绿紫黑白]色|简体中文|繁体中文|中文|英文|简短回复|简洁回复|深色模式|浅色模式)|` +
-	`(?i:I (?:prefer|like) (?:tea|coffee|green tea|black tea|red|blue|green|Chinese|English|short replies|dark mode|light mode)))$`)
+// Evaluate the complete server-owned instruction before clipping evidence.
+// A rule need not be a verbatim preference or have an empty topic. Conditions
+// apply to the whole turn; the model cannot drop them by shortening its note.
+const (
+	memoryVerb = `(?:保存|记住|记下|记录|记入|写入记忆|存入记忆|记忆|归档|记(?:一下)?(?:[，。！？；\s]|$))`
+	completion = `(?:成功|完成|通过|核准|验收|回执|做成)`
+	nearby     = `[^。！？；;!?]{0,40}`
+	noSave     = `(?:不要|禁止|别|勿|不得|不能|不可|不准|无需|不必|不)(?:再|去|继续|进行)?` + memoryVerb
+	noSaveEN   = `\b(?:don['’]t|do not|never|not)\s+(?:save|record|remember)\b`
+)
 
-func (p memorySavePoint) independentPreference() bool {
-	if p.Action != "remember" || p.Topic != "" || !personalPreference.MatchString(p.Note) {
-		return false
-	}
-	owner := strings.TrimSpace(p.OwnerExcerpt)
-	for _, prefix := range []string{"请记住", "请记住：", "另请无条件记住：", "Remember: "} {
-		s := prefix + p.Note
-		if owner == s || owner == s+"。" || owner == s+"." {
-			return true
-		}
-	}
-	return false
+var (
+	memoryGate = regexp.MustCompile(`(?i)` + completion + `(?:之后|以后|后|时|了|方可|才|再|就|的情况下|为前提|[，, ])` + nearby + memoryVerb +
+		`|(?:仅在|只有|如果|若|须待|等到)` + nearby + completion + nearby + memoryVerb +
+		`|` + memoryVerb + nearby + `(?:前提是|须待|仅在|只有|如果|若)` + nearby + completion +
+		`|待验收|\b(?:if|after|once|when|until|unless|upon|only on)\b.{0,60}\b(?:success(?:ful(?:ly)?)?|succeeds?|succeeded|passes?|passed|verified|approved|completed?)\b`)
+	// "失败不要保存" is conditional, unlike an outright "禁止记录".
+	failureCondition = regexp.MustCompile(`(?i)(?:失败|未通过|不成功|没成功|未成功|未完成|取消)(?:时|后|了|的话|的情况下)?[，, ]*(?:也|则|就|都|绝对|千万|请|务必|一定)*` + noSave +
+		`|` + noSaveEN + `[^.!?;]{0,32}\b(?:if|on|when|in case of)\b[^.!?;]{0,32}\b(?:failed|fails?|failure|unsuccessful)\b`)
+	memoryProhibition = regexp.MustCompile(`(?i)` + noSave + `|不要执行下一句|` + noSaveEN)
+)
+
+func memoryRestrictions(owner string) (conditional, forbidden bool) {
+	owner = strings.Join(strings.Fields(owner), " ")
+	rest := failureCondition.ReplaceAllString(owner, "")
+	return rest != owner || memoryGate.MatchString(owner), memoryProhibition.MatchString(rest)
 }
 
 // The claimed receipt's own decision and this turn's additional devices are
 // conjunctive. Never replace the receipt's status or infer scope from a batch
 // message ID: only the live session and turn identify the actual input.
-func (p *memorySavePoint) checkTurnDevices(ctx context.Context, t *sql.Tx, user, bot string, direct bool) {
+func (p *memorySavePoint) checkTurnDevices(ctx context.Context, t *sql.Tx, user, bot string) {
 	rows, err := t.QueryContext(ctx, `WITH `+memoryTurnInputs+`
 	SELECT coalesce(ref.id,''),coalesce(w.status,'missing'),
 		coalesce(activity.queue_input @> '{"allow_failure_lesson":true}' AND activity.queue_input->>'activity_turn_id'=$2,false)
@@ -134,15 +142,30 @@ func (p *memorySavePoint) checkTurnDevices(ctx context.Context, t *sql.Tx, user,
 		p.SessionID, p.TurnID, user, bot)
 	must(err)
 	defer rows.Close()
-	independent := direct && p.independentPreference()
-	lesson := direct && p.Action == "remember" && explicitFailureLesson(p.OwnerExcerpt)
+	owner := p.OwnerExcerpt
+	if p.WorkerReceipt {
+		owner = p.DispatchOwnerExcerpt
+	}
+	direct := p.directOwner
+	conditional, forbidden := memoryRestrictions(owner)
+	lesson := direct && p.Action == "remember" && explicitFailureLesson(owner)
+	independent := direct && !conditional && !lesson && !forbidden
+	if forbidden {
+		p.deviceDenied = true
+	}
+	if direct && (conditional || lesson) {
+		p.RequiresSuccess = !lesson
+	}
 	var found bool
 	for rows.Next() {
 		var worker, status string
 		var optedIn bool
 		must(rows.Scan(&worker, &status, &optedIn))
 		found = true
-		if worker == "" { // Valid turn input, no additional devices.
+		if worker == "" { // A direct conditional save needs an actual dispatch.
+			if direct && (conditional || lesson) {
+				p.deviceDenied = true
+			}
 			continue
 		}
 		if p.DeviceStates == nil {
@@ -177,7 +200,7 @@ func persistMemorySave(ctx context.Context, t *sql.Tx, user, bot string, p *memo
 		identity = append(identity, p.Previous)
 	}
 	key := digest(string(mustJSON(identity)))
-	if status == "insufficient_evidence" && len(p.DeviceStates) > 0 {
+	if status == "insufficient_evidence" {
 		// An early attempt while a device is running must not consume the
 		// key for the same fact once success is actually verified.
 		key = digest("device-rejected:" + key + string(mustJSON(p.DeviceStates)))

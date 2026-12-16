@@ -645,7 +645,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	// Long task text is allowed within a bounded payload.
 	job.Task = i.raw("task")
 	require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= 32<<10, 400, "invalid task")
-	title, description := a.taskCardText(i.str("task_title"), i.str("task_description"), job.Task)
+	title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
 	var node *nodeConn
 	receipt := toolIntent(ctx)
 	replayed := false
@@ -874,8 +874,10 @@ func (a *app) downloadSkill(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(body))
 }
 func normalizeWorkerResult(status, summary string) (string, string) {
-	if status == "succeeded" && strings.TrimSpace(summary) == "" {
-		return "failed", "执行器未返回有效结果"
+	if status == "succeeded" {
+		if reason := protocol.WorkerSummaryFailure(summary); reason != "" {
+			return "failed", reason
+		}
 	}
 	return status, summary
 }

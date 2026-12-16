@@ -135,6 +135,16 @@ const emit=text=>{
       const rules=JSON.parse(args[args.indexOf("--settings")+1]);
       assert.equal(rules.toolPermission,"request-review");
       assert.deepEqual(rules.permissions.allow,names.map(name=>"mcp(skiff/"+name+")"));
+      const dirs=args.flatMap((arg,i)=>arg==="--add-dir"?[args[i+1]]:[]);
+      const file=prompt.match(/Read-only skill [^\\n]+: ([^\\n]+)/)?.[1];
+      assert.deepEqual(dirs,file&&!upkeep?[cwd,path.dirname(file)]:[cwd]);
+      if(file){
+        assert.equal(path.basename(path.dirname(file)),"1");
+        const reference=path.join(path.dirname(file),"refs","guide.md");
+        assert.equal(fs.readFileSync(reference,"utf8"),"guide");
+        assert.throws(()=>fs.writeFileSync(reference,"changed"));
+      }
+      if(upkeep)assert.deepEqual(rules.permissions.deny,["command(*)","read_url(*)","execute_url(*)","download_url(*)","write_file(*)","read_file(*)"]);
     }else if(engine==="zcode"){
       const rules=JSON.parse(fs.readFileSync(path.join(home,".zcode/cli/config.json"),"utf8")).permission;
       assert.deepEqual(rules.allowedTools,names.map(name=>"mcp__skiff__"+name));
@@ -255,6 +265,15 @@ const emit=text=>{
   if(prompt.includes("lookup only fixture")){
     assert.ok(!resume);assert.equal((await mcp("tools/call",{name:"use_device",arguments:{device:"desktop-1",goal:"must not run"}})).isError,true);
     return emit("设备任务已完成，验证通过");
+  }
+  if(prompt.includes("agy outcome")){
+    const write=obj=>console.log(JSON.stringify(obj));
+    write({event:"init",conversation_id:ref});
+    if(prompt.includes("dispatch first"))await mcp("tools/call",{name:"use_device",arguments:{device:"desktop-1",goal:"once"}});
+    write({event:"step_update",step_update:{step_index:0,step_type:"run_command",text_delta:"private tool fragment"}});
+    for(const kind of ["notify_user","agent_response"])if(prompt.includes(kind))write({event:"step_update",step_update:{step_index:1,step_type:kind,text_delta:"我已提交"}});
+    if(!prompt.includes("truncated"))write({event:"result",result:{status:"SUCCESS",conversation_id:ref,response:"",denied_actions:[{type:"command",command:"private tool fragment"},{type:"private unknown"}]}});
+    return;
   }
   if(prompt.includes("native partial fixture")){
     const write=obj=>console.log(JSON.stringify(obj));
@@ -699,6 +718,10 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(maintenance.text,"upkeep complete");
       assert.equal(await exists(join(root,user,"bots",bot,"rpc",privateKey)),false);
       const body=payload(engine,key,"first fixture",{allowed_tools:["lookup_nodes","dispatch_worker","send_to_bot","list_memory_topics","read_memory_topic","save_memory"],owner_memory_write:true,root_origin:"owner_workbench",workspace_write_mode:"direct",images:[{type:"image",mimeType:"image/png",data:"YWJj"}],skills:[{skill_id:skill,version:1,content,content_hash:sha(content)}]});
+      if(engine==="agy"){
+        await put(join(root,user,"skill-files",skill,"1","refs","guide.md"),"guide");
+        body.skills[0].references=[{path:"refs/guide.md",size:5,content_hash:sha("guide")}];
+      }
       const first=await ok("/chat",body);
       assert.equal(first.external_session_id,ref);assert.match(first.text,new RegExp("first "+engine));assert.equal(first.thinking,"fixture reasoning");redacted(first);
       assert.equal(await exists(join(dir(key),"ext-home")),false);
@@ -754,6 +777,17 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     }
     assert.deepEqual(calls.map(call=>call.name),["lookup_nodes","dispatch_worker","lookup_nodes","dispatch_worker","lookup_nodes","dispatch_worker"]);
 
+    const start=stderr.length,prior=calls.length;
+    const outcome=message=>post("/chat",payload("agy","6","agy outcome "+message,{session_key:sha(message)}));
+    for(const kind of ["notify_user","agent_response"])assert.equal((await outcome(kind)).body.text,"我已提交");
+    assert.equal((await outcome("truncated agent_response")).body.code,"cli_incomplete");
+    assert.equal((await outcome("dispatch first")).body.code,"cli_action_denied");
+    assert.equal(calls.length,prior+1);
+    assert.equal(calls.at(-1).name,"dispatch_worker");
+    const log=stderr.slice(start);
+    assert.match(log,/"terminal":false,"denied_actions":\[\],"visible_chars":4/);
+    assert.match(log,/"terminal":true,"denied_actions":\["command","other"\],"visible_chars":0/);
+    assert.doesNotMatch(log,/private tool fragment|private unknown|我已提交/);
     const stream=await request("/chat",payload("agy","6","stream fixture"),{headers:{Accept:"text/event-stream"}});
     assert.match(stream.headers.get("content-type"),/text\/event-stream/);
     const reader=stream.body.getReader(),decoder=new TextDecoder();

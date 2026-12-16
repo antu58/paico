@@ -43,6 +43,17 @@ func TestDirectDeviceMemory(t *testing.T) {
 		allow                              bool
 	}{
 		{"queued", "queued", "", gated, fact, false},
+		{"rule-not-condition", "running", "", "写手册；请记住：发版必须等测试通过。", "发版必须等测试通过", true},
+		{"success-only", "running", "", "如果成功就保存", fact, false},
+		{"only-after", "failed", "", "成功后才记", fact, false},
+		{"verified", "failed", "", "验证通过后再保存", fact, false},
+		{"no-on-failure", "failed", "", "失败不要保存", fact, false},
+		{"no-even-on-failure", "failed", "", "即使失败也不要保存", fact, false},
+		{"no-save", "succeeded", "", "禁止记录", fact, false},
+		{"negated-lesson", "succeeded", "", "即使失败也请记住禁止记录本次的故障教训", fact, false},
+		{"english", "canceled", "", "Only save if successful", fact, false},
+		{"english-negative", "failed", "", "Don't save if failed", fact, false},
+		{"english-positive", "succeeded", "", "Don't save if failed", fact, true},
 		{"running", "running", "", gated, fact, false},
 		{"missing", "missing", "", gated, fact, false},
 		{"failed-before-read", "failed", "", gated, fact, false},
@@ -139,6 +150,41 @@ func TestDirectDeviceMemory(t *testing.T) {
 	}
 }
 
+func TestActionBridgeDeviceTitle(t *testing.T) {
+	f, _, mid := personalFixture(t)
+	// Set up the normal online worker and owner provenance.
+	memoryDeviceDispatcher(t, f, mid)
+	const title = "创建 PaiCo 项目上手手册"
+	goal := strings.Repeat("在工作区创建并核对手册。", 12)
+	f.tool(f.sender, "use_action", map[string]any{"action": "devices.use", "input": map[string]string{"device": "My laptop", "title": title, "goal": goal}}, 202)
+	f.fact("SELECT FROM items i JOIN workers w ON w.task_id=i.id WHERE w.session_id=$1 AND i.title=$2 AND w.task_title=$2 AND w.task=$3", f.origin, title, goal)
+}
+
+func TestDirectDeviceMemoryParallelTopic(t *testing.T) {
+	f, dir, mid := personalFixture(t)
+	const owner = "1. 去云端写手册；2. 把我讲的 6 条红线记住：不提 PR、双仓隔离、零迁移、优先本机、独立复查、结论先行。"
+	const note = "项目规则：不提 PR、双仓隔离、零迁移、优先本机、独立复查、结论先行"
+	exec(f.ctx, f.a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, owner)
+	dispatch := memoryDeviceDispatcher(t, f, mid)
+	worker := dispatch("去云端写手册")
+	exec(f.ctx, f.a.db, "UPDATE workers SET status='running' WHERE id=$1", worker)
+	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory.save", "input": map[string]string{"note": note, "topic": "paico"}}, 200)
+	if out["saved"] != true || out["status"] != "saved" || !strings.Contains(memoryContents(t, filepath.Join(dir, "memory", "paico.md")), note) {
+		t.Fatal(out)
+	}
+	f.fact(`SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='saved' AND topic='paico' AND evidence_json->'device_states'->>$2='running'`, mid, worker)
+	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='insufficient_evidence')`, mid)
+}
+
+func TestDirectDeviceMemoryRequiresDispatch(t *testing.T) {
+	f, _, mid := personalFixture(t)
+	exec(f.ctx, f.a.db, "UPDATE session_messages SET content='成功后才保存' WHERE id=$1", mid)
+	out := f.tool(f.sender, "save_memory", map[string]any{"note": "项目完成"}, 200)
+	if out["reason"] != "insufficient_evidence" {
+		t.Fatal(out)
+	}
+}
+
 func TestOrdinaryOwnerMemoryDoesNotRequirePreferenceGrammar(t *testing.T) {
 	f, dir, mid := personalFixture(t)
 	const note = "发布计划（含验收任务）尚未确定"
@@ -169,6 +215,8 @@ func TestOwnerWorkerReceiptMemoryClosure(t *testing.T) {
 		{"failed", "即使失败也请记住不要保存这次的故障教训。", true},
 		{"failed", "即使失败也请记住禁止记录本次的故障教训", true},
 		{"failed", "Don't save failure lessons", true},
+		{"succeeded", "禁止记录", true},
+		{"succeeded", "如果成功就保存，失败绝对不要保存", false},
 		{"failed", "Never save failure lessons", true},
 		{"failed", "请记录失败教训。仅在成功时保存", true},
 		{"failed", "断链", true},

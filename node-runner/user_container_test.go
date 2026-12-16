@@ -116,7 +116,7 @@ func TestUserContainerCommandProxyEnv(t *testing.T) {
 	if !slices.Equal(localProcessEnv(env), append(slices.Clone(proxies), "PATH=/host")) {
 		t.Fatal("local CLI proxy allowlist mismatch")
 	}
-	cmd, err := box.command(t.Context(), c, "/usr/bin/agy", nil, nil, append(env, "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE=/host/selection.json"))
+	cmd, err := box.command(t.Context(), c, protocol.Job{Engine: "agy"}, "/usr/bin/agy", nil, nil, append(env, "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE=/host/selection.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,6 +127,117 @@ func TestUserContainerCommandProxyEnv(t *testing.T) {
 	want = append(want, "--env", "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE="+containerHome+"/.zcode/v2/selection.json", box.id, "/usr/bin/setsid", "--wait", "--", "/usr/bin/agy")
 	if !slices.Equal(cmd.Args, want) {
 		t.Fatal("unexpected docker exec arguments or environment")
+	}
+}
+
+func TestCodexOuterSandboxOnlyInVerifiedUserContainer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Docker CLI fixture uses /bin/sh")
+	}
+	root := t.TempDir()
+	m := &userContainers{root: root, workers: mountRoot{host: root}, agents: mountRoot{volume: "fixture_agents"},
+		scope: "fixture", network: strings.Repeat("9", 64), docker: filepath.Join(root, "docker"), users: map[string]*userContainer{}, idle: time.Hour}
+	var err error
+	m.lock, err = os.Create(filepath.Join(root, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.lock.Close()
+	box := m.forUser(strings.Repeat("a", 32))
+	box.id = strings.Repeat("b", 64)
+	c := config{NodeID: "cloud", UserID: box.user, shared: &sharedTenant{box: box, root: filepath.Join(root, box.user)}, workerID: strings.Repeat("c", 32)}
+	// Stub only Docker transport. Build the inspected identity and mount set
+	// separately from createArgs, including both supported mount types.
+	const script = `#!/bin/sh
+case "$1" in
+ ps) echo running ;;
+ inspect) cat "$0.state" ;;
+ *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(m.docker, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var mounts []map[string]any
+	for dir, target := range map[string]string{"workspace": containerWork, "runtime": "/run/skiff", "tmp": "/tmp", "skills": "/run/skills", "tools": "/data/user-tool-home"} {
+		src := filepath.Join(box.dir, dir)
+		if dir == "tools" {
+			src = filepath.Join(root, "user-tool-homes", box.user)
+		}
+		mounts = append(mounts, map[string]any{"Type": "bind", "Source": src, "Target": target, "ReadOnly": dir == "skills" || dir == "tools", "BindOptions": map[string]bool{"NonRecursive": true}})
+	}
+	mounts = append(mounts, map[string]any{"Type": "volume", "Source": "fixture_agents", "Target": containerBin, "ReadOnly": true, "VolumeOptions": map[string]any{"Subpath": "bin", "NoCopy": true}})
+	host := map[string]any{"Mounts": mounts, "ReadonlyRootfs": true, "IpcMode": "none", "SecurityOpt": []string{"no-new-privileges:true"}, "CapDrop": []string{"ALL"}, "Memory": 1 << 30, "NanoCpus": 1e9, "PidsLimit": 128}
+	save := func() {
+		data, err := json.Marshal(host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		header := box.id + " /" + box.name() + " true 1000:1000 /workspace 6 " + m.scope + " " + m.network + " "
+		if err = os.WriteFile(m.docker+".state", append([]byte(header), data...), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	if !slices.Contains(box.createArgs(), "--network="+m.network) {
+		t.Fatal("missing dedicated network")
+	}
+	j := protocol.Job{UserID: box.user, NodeID: "cloud", ID: c.workerID, Engine: "codex", Model: "fixture", Thinking: "medium", Task: "private goal"}
+	exe := containerBin + "/codex"
+	for _, ref := range []string{"", "fixture-session"} {
+		j.SessionRef = ref
+		args := executionArguments(j, engine{}, nil, newCloudPathBoundary(c, sharedWorkspace{}))
+		for _, safe := range [][]string{args, arguments(j, engine{}, nil)} {
+			flags := strings.Join(safe, " ")
+			if !strings.Contains(flags, "workspace-write") || strings.Contains(flags, "danger-full-access") || strings.Contains(flags, "approval_policy") {
+				t.Fatal("unsafe host policy")
+			}
+		}
+		if err := box.begin(c); err != nil {
+			t.Fatal(err)
+		}
+		c.turnDir = t.TempDir()
+		c.StateDir = filepath.Join(c.turnDir, "state")
+		for _, dir := range []string{"state/home", "router-bot/memory"} {
+			if err := os.MkdirAll(filepath.Join(c.turnDir, dir), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(c.turnDir, "router-bot/MEMORY.md"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd, err := box.command(t.Context(), c, j, exe, args, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		flags := strings.Join(cmd.Args, " ")
+		if cmd.Path != m.docker || !strings.Contains(flags, box.id+" /usr/bin/setsid --wait -- "+exe+" exec ") || strings.Contains(flags, "workspace-write") ||
+			!strings.Contains(flags, `-c sandbox_mode="danger-full-access" -c approval_policy="never"`) || strings.Contains(flags, "resume") != (ref != "") ||
+			!strings.HasSuffix(flags, j.Task) || strings.Contains(flags, "GH_CONFIG_DIR") {
+			t.Fatal("wrong Docker exec policy")
+		}
+		box.uncertain = false // no fixture process started
+		box.end()
+		box.disarm()
+	}
+	for _, bad := range []config{{}, {NodeID: "cloud", UserID: c.UserID}, {NodeID: "local", shared: c.shared, UserID: c.UserID}, {NodeID: "cloud", shared: c.shared, UserID: strings.Repeat("d", 32)}} {
+		if box.owns(bad) {
+			t.Fatal("foreign caller admitted")
+		}
+	}
+	for _, field := range []string{"ReadonlyRootfs", "CapDrop", "PidsLimit", "SecurityOpt", "Mounts"} {
+		before := host[field]
+		delete(host, field)
+		save()
+		if box.isolatedCodex(t.Context(), c, j, exe) {
+			t.Fatal("missing fence admitted: " + field)
+		}
+		host[field] = before
+	}
+	mounts[0]["Source"] = root
+	save()
+	if box.isolatedCodex(t.Context(), c, j, exe) {
+		t.Fatal("widened mount admitted")
 	}
 }
 

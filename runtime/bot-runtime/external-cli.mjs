@@ -147,7 +147,7 @@ export const argumentLimit=96<<10;
 export function checkArgumentBudget(args){
   if(args.some(arg=>Buffer.byteLength(arg)>argumentLimit))throw Object.assign(new Error("单次输入过长，请分段发送"),{publicCode:"cli_input_too_large"});
 }
-export function argumentsFor(job,ref,prompt,workspace,agyFamilies){
+export function argumentsFor(job,ref,prompt,workspace,agyFamilies,skillDirs=[]){
   checkArgumentBudget(["--prompt="+prompt]);
   const {engine}=job,model=job.model||"",thinking=job.thinking||"";
   if(model&&!validModel(model))throw new Error("Invalid external model");
@@ -175,6 +175,8 @@ export function argumentsFor(job,ref,prompt,workspace,agyFamilies){
       args=["--output-format","stream-json"];
       if(ref)args.push("--resume",ref);
       args.push("--add-dir",workspace);
+      // Only complete, immutable versions verified by mountNativeSkills.
+      for(const dir of skillDirs)args.push("--add-dir",dir);
       const [raw,effort]=agyModelArguments(model,thinking,agyFamilies);
       if(raw)args.push("--model",raw);
       if(effort)args.push("--effort",effort);

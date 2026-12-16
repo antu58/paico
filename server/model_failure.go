@@ -24,6 +24,8 @@ const (
 	sessionUnavailable  modelFailure = "session_unavailable"
 	modelEmpty          modelFailure = "empty_reply"
 	runtimeUnavailable  modelFailure = "runtime_unavailable"
+	cliActionDenied     modelFailure = "cli_action_denied"
+	cliIncomplete       modelFailure = "cli_incomplete"
 	cliAuthRequired     modelFailure = "cli_auth_required"
 	cliNotFound         modelFailure = "cli_not_found"
 	cliModelUnavailable modelFailure = "cli_model_unavailable"
@@ -39,7 +41,7 @@ func runtimeFailure(status int, body []byte) modelFailure {
 	switch e.Code {
 	case approvalExpiredCode, approvalExpired:
 		return approvalExpired
-	case cliAuthRequired, cliNotFound, cliModelUnavailable, cliQuotaExhausted, cliInputTooLarge, storageBusy, storageUnavailable, modelTimeout, modelEmpty:
+	case cliActionDenied, cliIncomplete, cliAuthRequired, cliNotFound, cliModelUnavailable, cliQuotaExhausted, cliInputTooLarge, storageBusy, storageUnavailable, modelTimeout, modelEmpty:
 		return e.Code
 	case "chat_canceled", "chat_engine_unavailable", "chat_session_unrecoverable", sessionUnavailable:
 		return sessionUnavailable
@@ -75,7 +77,7 @@ func failureClass(err error) modelFailure {
 }
 func (f modelFailure) cliCode() string {
 	switch f {
-	case cliAuthRequired, cliNotFound, cliModelUnavailable, cliQuotaExhausted, cliInputTooLarge:
+	case cliActionDenied, cliIncomplete, cliAuthRequired, cliNotFound, cliModelUnavailable, cliQuotaExhausted, cliInputTooLarge:
 		return strings.ToUpper(string(f))
 	}
 	return ""
@@ -90,6 +92,10 @@ func (f modelFailure) retryable() bool {
 }
 func (f modelFailure) reason() string {
 	switch f {
+	case cliActionDenied:
+		return "智能体未获准执行本地操作，请检查工具权限和已提交的任务"
+	case cliIncomplete:
+		return "智能体未返回完整结果，请先核对已提交的任务"
 	case cliAuthRequired:
 		return "云端智能体登录已失效或未就绪，请重新登录后再试"
 	case cliNotFound:

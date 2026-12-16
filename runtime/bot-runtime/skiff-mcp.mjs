@@ -13,7 +13,7 @@ const object=(properties,required=[])=>({type:"object",properties,required,addit
 const memoryRead=["list_memory_topics","read_memory_topic","read_memory_index"];
 const memoryMutations=["save_memory","remember_fact","forget_fact","demote_fact"];
 const taskActions=["list","create","update"];
-const taskGuide={list:"no title",create:"title required; no task",update:"task required"};
+const taskGuide={list:"no title",create:"title required,no task",update:"task required"};
 
 // Only Core issues grants. Neither user text nor discovery confers authority.
 function grantedNames({allowed_tools}){
@@ -37,10 +37,10 @@ export function allowedTools(grant){
     fields.project=S;
     add("tasks",guide,fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
   }
-  if(names.has("dispatch_worker"))add("use_device","Auto result",{device:S,goal:S,task:S,local_path:S},["device","goal"]);
+  if(names.has("dispatch_worker"))add("use_device","Auto result",{device:S,goal:S,title:S,task:S,local_path:S},["device","goal"]);
   if(names.has("send_to_bot"))add("ask_pai","",{pai:S,message:S,task:S,expect_reply:B,kind:choice("ask","delegate")},["pai","message"]);
   if(Object.values(catalog).some(op=>names.has(op.backend))){
-    add("find_actions","Action schemas",{query:S},["query"]);
+    add("find_actions","",{query:S},["query"]);
     add("use_action","",{action:S,input:{type:"object"}},["action","input"]);
   }
   return tools;
@@ -146,7 +146,7 @@ function resolveCall(grant,name,args){
       break;
     case "use_device":
       action="devices.use";input={...task,device:args.device,goal:args.goal};
-      if(args.local_path!==undefined)input.local_path=args.local_path;
+      for(const k of ["title","local_path"])if(k in args)input[k]=args[k];
       break;
     case "ask_pai":
       action="collaborations.send";input={...task,pai:args.pai,kind:args.kind??"ask",body:args.message,title:[...args.message].slice(0,120).join(""),expect_reply:args.expect_reply??true};

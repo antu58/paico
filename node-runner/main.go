@@ -503,6 +503,22 @@ func arguments(j protocol.Job, e engine, skills []string, discovery ...modelDisc
 
 func cloudSkillBinding(index int) string { return "SKIFF_TASK_SKILL_" + strconv.Itoa(index+1) }
 
+func codexArguments(j protocol.Job, prompt string, policy ...string) []string {
+	args := []string{"exec"}
+	if j.SessionRef != "" {
+		args = append(args, "resume", j.SessionRef)
+	}
+	args = append(args, "--skip-git-repo-check", "--json")
+	args = append(args, policy...)
+	if j.Model != "" {
+		args = append(args, "-m", j.Model)
+	}
+	if effort := codexThinking(j.Thinking); effort != "" {
+		args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(effort))
+	}
+	return append(args, "--", prompt)
+}
+
 func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudPathBoundary, discovery ...modelDiscovery) []string {
 	preamble := ""
 	for i, f := range skills {
@@ -519,18 +535,10 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 	var args []string
 	switch j.Engine {
 	case "codex":
-		args = []string{"exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "--json"}
 		if j.SessionRef != "" {
-			args = []string{"exec", "resume", j.SessionRef, "--skip-git-repo-check", "--json", "-c", `sandbox_mode="workspace-write"`}
+			return codexArguments(j, prompt, "-c", `sandbox_mode="workspace-write"`)
 		}
-		// Codex --add-dir is a *writable* sandbox allowance. Never grant it
-		// to the shared cache; the prompt uses the normal read-only access.
-		if j.Model != "" {
-			args = append(args, "-m", j.Model)
-		}
-		if effort := codexThinking(j.Thinking); effort != "" {
-			args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(effort))
-		}
+		return codexArguments(j, prompt, "--sandbox", "workspace-write")
 	case "claude":
 		args = []string{"--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "default"}
 		if j.SessionRef != "" {
@@ -952,7 +960,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	if box != nil {
 		executionRoot = containerWork
 	}
-	if j.Engine == "codex" && approved != routerDir && promptJob.SessionRef != "" {
+	if box == nil && j.Engine == "codex" && approved != routerDir && promptJob.SessionRef != "" {
 		extra := []string{"-c", "sandbox_workspace_write.writable_roots=[" + strconv.Quote(executionRoot) + "]"}
 		args = append(append(append([]string{}, args[:len(args)-2]...), extra...), args[len(args)-2:]...)
 	}
@@ -989,7 +997,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	var cmd *exec.Cmd
 	if box != nil {
-		cmd, err = box.command(ctx, c, e.Executable, args, files, agentEnv)
+		cmd, err = box.command(ctx, c, promptJob, e.Executable, args, files, agentEnv)
 		if err != nil {
 			fail("云电脑执行环境启动失败")
 			return
@@ -1013,9 +1021,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	stdoutDiagnostic := &workerDiagnostic{}
 	stderrProgress := &progressTextWriter{observer: &progressObserver{store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}}
 	cmd.Stdout = io.MultiWriter(result, stdoutDiagnostic)
-	cmd.Stderr = io.MultiWriter(diagnostic, stderrProgress)
+	cmd.Stderr = io.MultiWriter(&result.outcome, diagnostic, stderrProgress)
 	if isolatedCLI(j.Engine) || c.shared != nil && j.AuthKind == "cli_login" {
-		cmd.Stderr = io.Discard
+		cmd.Stderr = &result.outcome
 	}
 	if conn.progress {
 		_ = conn.send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "launch"})
@@ -1075,6 +1083,16 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return q
 	}
 	if ctx.Err() == nil {
+		if reason := result.outcome.failure(); reason != "" {
+			fail(reason)
+			return
+		}
+		if result.summary != "" && !result.failed {
+			if reason := protocol.WorkerSummaryFailure(result.summary); reason != "" {
+				fail(reason)
+				return
+			}
+		}
 		if result.blockedReason != "" {
 			fail(result.blockedReason)
 			return

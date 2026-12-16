@@ -17,6 +17,7 @@ import (
 const maxAgentEventBytes = 2 << 20
 
 type workerSummary struct {
+	outcome            workerOutcome
 	live               *progressObserver
 	paths              *cloudPathBoundary
 	agyStepIndex       int
@@ -114,7 +115,7 @@ func (s *workerSummary) set(text string) {
 	case questionMarker.MatchString(text):
 		s.blockedReason = "执行器需要确认，但未返回有效选项。"
 	case s.paths != nil && (incompleteWork.MatchString(text) || missingReport.MatchString(text)):
-		s.blockedReason = "执行受阻，未完成交付：" + s.redact(text)
+		s.blockedReason = "执行受阻，未完成交付"
 	default:
 		s.summary = s.paths.repairSummaryPaths(protocol.BoundWorkerSummary(s.redact(text)))
 	}
@@ -169,6 +170,7 @@ func hasPermissionError(text string) bool {
 }
 
 func (s *workerSummary) toolOutcome(key, diagnostic string, failed bool) {
+	s.outcome.tool(key, diagnostic, failed)
 	if !failed {
 		delete(s.permissionFailures, key)
 		return
@@ -321,6 +323,7 @@ func (s *workerSummary) event(line []byte) {
 			Changes                                   []struct{ Path, Kind string }
 			AggregatedOutput                          string `json:"aggregated_output"`
 			ExitCode                                  int    `json:"exit_code"`
+			Error                                     json.RawMessage
 		}
 	}
 	// A tool result is an object while Claude's terminal result is text.
@@ -380,9 +383,29 @@ func (s *workerSummary) event(line []byte) {
 		case "item.started":
 			s.summary = ""
 			s.question = nil
-		case "item.completed":
-			if event.Item.Type == "command_execution" {
-				s.toolOutcome(event.Item.Command, event.Item.AggregatedOutput, event.Item.ExitCode != 0 || event.Item.Status == "failed")
+		case "item.completed", "item.failed":
+			item := event.Item
+			if event.Type == "item.failed" {
+				item.Status = "failed"
+			}
+			denied := item.Status == "denied" || item.Status == "declined" || item.Status == "rejected"
+			diagnostic := item.AggregatedOutput + "\n" + string(item.Error)
+			if denied {
+				diagnostic += "\napproval denied"
+			}
+			switch item.Type {
+			case "command_execution":
+				s.toolOutcome(item.Command, diagnostic, item.ExitCode != 0 || item.Status == "failed" || denied)
+			case "file_change":
+				success := item.Status == "completed" || item.Status == "succeeded"
+				if len(item.Changes) == 0 {
+					s.outcome.file("", diagnostic, success)
+				}
+				for _, change := range item.Changes {
+					s.outcome.file(change.Path, diagnostic, success)
+				}
+			case "mcp_tool_call":
+				s.outcome.tool(item.Server+"/"+item.Tool, diagnostic, item.Status == "failed" || denied)
 			}
 			if event.Item.Type == "agent_message" {
 				s.set(event.Item.Text)
@@ -390,7 +413,11 @@ func (s *workerSummary) event(line []byte) {
 				s.summary = ""
 				s.question = nil
 			}
-		case "turn.failed":
+		case "error", "turn.failed":
+			s.outcome.tool("codex", string(line), true)
+			if event.Type == "error" {
+				break
+			}
 			s.failed = true
 			s.failureDiagnostic = string(line)
 			// Preserve an explicitly requested suspension from the final answer.
@@ -502,6 +529,7 @@ func (s *workerSummary) agyEvent(line []byte) {
 			Status         string
 			Response       string
 			Error          string
+			Denied         []json.RawMessage `json:"denied_actions"`
 		}
 	}
 	if json.Unmarshal(line, &event) != nil {
@@ -561,6 +589,9 @@ func (s *workerSummary) agyEvent(line []byte) {
 		s.summary = ""
 		s.question = nil
 		s.failed = event.Result.Status != "SUCCESS"
+		if len(event.Result.Denied) > 0 {
+			s.outcome.tool("agy", "approval denied", true)
+		}
 		if sessionIDPattern.MatchString(ref) {
 			if s.sessionRef != "" && s.sessionRef != ref {
 				s.failed = true
