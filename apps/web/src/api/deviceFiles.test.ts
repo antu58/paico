@@ -28,6 +28,21 @@ it("uses the selected computer's completed receipt, never falls back for failed,
   expect(uploadCloudFile).not.toHaveBeenCalled();expect(prepare).not.toHaveBeenCalled();
 });
 
+it("reuses a cloud intent after a lost response, but not after success",async()=>{
+  const state=previewSeed();
+  state.default_upload_node_id="cloud";
+  const uploadCloudFile=vi.fn().mockRejectedValueOnce(Error("lost response")).mockResolvedValue({
+    node_id:"cloud",name:file.name,path:"/uploads/chat/"+file.name,size_bytes:file.size,is_directory:false,
+  });
+  const send=()=>uploadDeviceFile(file,{state,lang:"en",bot_id:"bot",session_id:"chat",transfers:{send:vi.fn()},api:{uploadCloudFile}});
+  await expect(send()).rejects.toThrow();
+  await send(); await send();
+  const ids=uploadCloudFile.mock.calls.map(([,scope])=>scope.client_upload_id);
+  expect(ids[0]).toBeTruthy();
+  expect(ids[1]).toBe(ids[0]);
+  expect(ids[2]).not.toBe(ids[0]);
+});
+
 it("models worker storage and deletion fallback without creating attachment drafts",async()=>{
   const state=previewSeed();
   const cloud=state.nodes.find(n=>n.type==="cloud")!;

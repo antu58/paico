@@ -122,6 +122,15 @@ struct OperationToast: Codable, Hashable {
 struct NotificationPage: Decodable {
     var notifications: [UserNotification]
     var pending_count: Int
+
+    func mergingPending(with current: [UserNotification]) -> [UserNotification] {
+        let pending = notifications.filter(\.pending)
+        let ids = Set(pending.map(\.id))
+        // Earlier servers return at most 100 rows. Only a complete snapshot
+        // can prove an absent notification is no longer pending.
+        guard ids.count < pending_count else { return pending }
+        return pending + current.filter { $0.pending && !ids.contains($0.id) }
+    }
 }
 
 struct AcceptedOperation: Decodable {

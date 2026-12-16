@@ -337,7 +337,7 @@ final class PreviewRepository: WorkspaceRepository {
         return (open + state.workspace.projectTaskHistory.values.flatMap { $0 }).filter(filter.includes)
     }
 
-    func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String, status: String) async throws -> ProjectTask {
+    func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String, status: String, requestID: String) async throws -> ProjectTask {
         let project = state.workspace.projects.first { $0.id == projectID }
         if projectID != nil && project == nil {
             throw SkiffError.http(404, "project not found")
@@ -361,23 +361,23 @@ final class PreviewRepository: WorkspaceRepository {
         state.applyProjectTaskMutation(row)
     }
 
-    func startTask(_ state: AppState, taskID: String) async throws {
+    func startTask(_ state: AppState, taskID: String, version: Int?) async throws {
         try applyPreviewTaskMutation(state, taskID: taskID, newStatus: "doing", title: nil, summary: nil, starting: true)
     }
 
-    func completeTask(_ state: AppState, taskID: String) async throws {
+    func completeTask(_ state: AppState, taskID: String, version: Int?) async throws {
         try applyPreviewTaskMutation(state, taskID: taskID, newStatus: "done", title: nil, summary: nil)
     }
 
-    func cancelTask(_ state: AppState, taskID: String) async throws -> Bool {
+    func cancelTask(_ state: AppState, taskID: String, version: Int?) async throws -> Bool {
         return try applyPreviewTaskMutation(state, taskID: taskID, newStatus: "canceled", title: nil, summary: nil)
     }
 
-    func reopenTask(_ state: AppState, taskID: String, summary: String?) async throws {
+    func reopenTask(_ state: AppState, taskID: String, version: Int?, summary: String?) async throws {
         try applyPreviewTaskMutation(state, taskID: taskID, newStatus: "doing", title: nil, summary: summary)
     }
 
-    func editTask(_ state: AppState, taskID: String, cleanTitle: String, cleanSummary: String, description: String?, status: String?) async throws {
+    func editTask(_ state: AppState, taskID: String, version: Int?, cleanTitle: String, cleanSummary: String, description: String?, status: String?) async throws {
         try applyPreviewTaskMutation(state, taskID: taskID, newStatus: status, title: cleanTitle, summary: cleanSummary, description: description)
     }
 
@@ -598,9 +598,8 @@ final class PreviewRepository: WorkspaceRepository {
         state.workspace.botDetails[botID, default: .init()].skills = current.union(additions).subtracting(removals)
     }
 
-    func updateItem(_ state: AppState, item: Item, status: String, decision: String, cancel: Bool, fields: [String: Any]) async throws {
-        if cancel { state.workspace.items.removeAll { $0.id == item.id } }
-        else { var next = item; next.status = status; next.decision = decision; state.workspace.items.upsert(next) }
+    func updateItem(_ state: AppState, item: Item, status: String, decision: String, fields: [String: Any]) async throws {
+        var next = item; next.status = status; next.decision = decision; state.workspace.items.upsert(next)
         if let id = item.session_id { refreshAttention(state, id) }
     }
 

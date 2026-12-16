@@ -5,6 +5,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskCodesTest {
+    @Test fun taskCommandsPreserveObservedVersionAndCreationIntent() = runBlocking {
+        val writes = mutableListOf<com.google.gson.JsonObject>()
+        val endpoint = object : Endpoint by PreviewEndpoint(true) {
+            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                writes.add(requireNotNull(body))
+                return json("id" to "task", "title" to "Review", "version" to 7)
+            }
+        }
+        val repo = Repository(endpoint, "preview")
+        val task = repo.createProjectTask(null, "Review", requestId = "draft-one")
+        assertEquals("draft-one", writes.first().str("client_request_id"))
+        repo.patchTask(task.id, title = "Revised", version = task.version)
+        repo.linkTask(task.id, null, task.version)
+        repo.startTask(task.id, task.version)
+        repo.completeTask(task.id, task.version)
+        repo.reopenProjectTask(task.id, version = task.version)
+        repo.cancelTask(task.id, task.version)
+        assertEquals(7, writes.size)
+        writes.drop(1).forEach { assertEquals(7L, it["expected_version"].asLong) }
+    }
+
     @Test fun activityMessageAnchorsAreOptional() {
         val record = json("id" to "w", "activity_type" to "device_run", "session_id" to "s")
         assertNull(ProjectActivity.from(record).message_id)

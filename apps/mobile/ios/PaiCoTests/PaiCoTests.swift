@@ -4437,7 +4437,7 @@ final class PaiCoTests: XCTestCase {
         try await snapshot("Stage2 attachment draft") { BotChat(bot: bot, requestedSession: attachmentSession) }
         let attachmentSent = await app.send(bot: bot, conversation: attachmentSession, message: "", dispatch: false, agent: nil); XCTAssertTrue(attachmentSent)
         try await snapshot("Stage2 attachment message", style: .light) { BotChat(bot: bot, requestedSession: attachmentSession) }
-        try await snapshot("Linear - Item confirmation") { ItemDetail(item: item) }
+        try await snapshot("Linear - Item confirmation") { ItemDetail(item: item, messageID: "item-card") }
         try await snapshot("Linear - Node") { NodeDetail(node: desktop) }
         try await snapshot("Linear - Devices storage") { WorkspaceList(area: .nodes) }
         let cloud = try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" })
@@ -9535,6 +9535,18 @@ final class GlobalSearchTests: XCTestCase {
 }
 
 final class ApprovalContractTests: XCTestCase {
+    func testPartialPendingPagePreservesOlderNotifications() {
+        let notices = (0...100).map { id in
+            UserNotification(id: String(id), kind: "notice", title: "", title_en: "", message: "", message_en: "",
+                             error_code: "", resource_type: "", resource_id: "", resource_name: "", retry_action: "",
+                             retry_payload: [:], status: "pending", attempts: 1, created_at: "", updated_at: "")
+        }
+        var page = NotificationPage(notifications: Array(notices.prefix(100)), pending_count: 101)
+        XCTAssertEqual(page.mergingPending(with: notices), notices)
+        page.pending_count = 100
+        XCTAssertEqual(page.mergingPending(with: notices), page.notifications)
+    }
+
     @MainActor func testPersonalTaskCreationLinkMoveAndUnlinkRequests() async throws {
         let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
         let store = MemoryStore()
@@ -9544,7 +9556,7 @@ final class ApprovalContractTests: XCTestCase {
         MockProtocol.respond = { request in
             let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
             var row: [String: Any] = ["id": "t", "code": "T-009", "title": "Review", "status": "planned",
-                                      "project_id": NSNull(), "has_active_workers": true]
+                                      "project_id": NSNull(), "has_active_workers": true, "version": 9]
             switch request.url?.path {
             case "/api/v1/tasks":
                 XCTAssertEqual(request.httpMethod, "POST")
@@ -9553,9 +9565,11 @@ final class ApprovalContractTests: XCTestCase {
                 return (201, MockProtocol.json(row))
             case "/api/v1/tasks/T-009":
                 XCTAssertEqual(request.httpMethod, "PATCH")
-                XCTAssertEqual(Set(fields.keys), ["project_id"])
+                XCTAssertEqual(Set(fields.keys), ["project_id", "expected_version"])
+                XCTAssertEqual(fields["expected_version"] as? Int, 9)
                 row["project_id"] = fields["project_id"]
-            case "/api/v1/tasks/T-009/done":
+            case "/api/v1/tasks/T-009/complete":
+                XCTAssertEqual(fields["expected_version"] as? Int, 9)
                 XCTAssertEqual(request.httpMethod, "POST")
                 row["status"] = "done"
             default: throw URLError(.unsupportedURL)
@@ -9566,12 +9580,12 @@ final class ApprovalContractTests: XCTestCase {
         let created = try await repo.createProjectTask(nil, title: "Review")
         XCTAssertNil(created.project_id)
         for project in ["p1", "p2", nil] {
-            let result = try await repo.linkTask(created.code, projectID: project)
+            let result = try await repo.linkTask(created.code, projectID: project, version: created.version)
             XCTAssertEqual(result.task.project_id, project)
             XCTAssertEqual(result.task.code, created.code)
             XCTAssertTrue(result.has_active_workers)
         }
-        let done = try await repo.doneTask(created.code)
+        let done = try await repo.completeTask(created.code, version: created.version)
         XCTAssertFalse(done.task.isActive)
     }
 
@@ -9673,7 +9687,9 @@ final class ApprovalContractTests: XCTestCase {
             case "/api/v1/items/item":
                 XCTAssertEqual(request.httpMethod, "PATCH")
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
-                XCTAssertEqual(fields, ["task_id": "item", "activity_id": "item-card", "status": "done", "decision": "Yes"])
+                let status = try XCTUnwrap(fields["status"])
+                XCTAssertTrue(["done", "canceled"].contains(status))
+                XCTAssertEqual(fields, ["task_id": "item", "activity_id": "item-card", "status": status, "decision": status == "done" ? "Yes" : ""])
                 return (200, Data())
             case "/api/v1/sessions/s/approvals/a1", "/api/v1/sessions/s/approvals/a2", "/api/v1/sessions/s/approvals/a3":
                 writes += 1
@@ -9717,6 +9733,14 @@ final class ApprovalContractTests: XCTestCase {
         let canceled = await app.answerGroupQuestion(sessionID: "other", confirm: false, messageID: "group-card")
         XCTAssertTrue(canceled)
         let item = try XCTUnwrap(app.workspace.items.first)
+        let blocked = await app.updateItem(item, status: "blocked", messageID: "item-card")
+        XCTAssertFalse(blocked)
+        var settled = item
+        settled.status = "doing"
+        let stale = await app.updateItem(settled, status: "canceled", messageID: "item-card")
+        XCTAssertFalse(stale)
+        let itemCanceled = await app.updateItem(item, status: "canceled", messageID: "item-card")
+        XCTAssertTrue(itemCanceled)
         let answered = await app.updateItem(item, status: "done", decision: "Yes", messageID: "item-card")
         XCTAssertTrue(answered)
     }
@@ -9824,7 +9848,8 @@ final class ProjectTaskCodesTests: XCTestCase {
                 ], "activities": []]))
             case ("POST", "/api/v1/projects/p/tasks"):
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
-                XCTAssertEqual(fields, ["title": "New", "description": "Optional", "status": "planned"])
+                XCTAssertNotNil(fields["client_request_id"].flatMap(UUID.init(uuidString:)))
+                XCTAssertEqual(fields.filter { $0.key != "client_request_id" }, ["title": "New", "description": "Optional", "status": "planned"])
                 status = "planned"; code = "T-011"
             case ("POST", "/api/v1/tasks/t-007/start"), ("POST", "/api/v1/tasks/t-007/reopen"):
                 status = "doing"; code = "T-007"

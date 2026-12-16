@@ -37,7 +37,7 @@ class ApprovalContractTest {
         assertEquals(task.code, unlinked.code)
         assertEquals(task.id, unlinked.id)
         assertEquals("doing", repo.startTask(task.code).task.status)
-        assertEquals("done", repo.doneTask(task.code).task.status)
+        assertEquals("done", repo.completeTask(task.code).task.status)
         assertTrue(repo.load().personalTasks.isEmpty())
         assertEquals(task.code, repo.reopenProjectTask(task.id).task.code)
         assertEquals("canceled", repo.cancelTask(task.code).task.status)

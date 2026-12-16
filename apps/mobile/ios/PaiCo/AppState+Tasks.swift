@@ -70,14 +70,14 @@ extension AppState {
         return try await endpoint.taskList(self, filter: filter)
     }
 
-    func createProjectTask(_ projectID: String?, title: String, description: String, status: String = "planned") async -> String? {
+    func createProjectTask(_ projectID: String?, title: String, description: String, status: String = "planned", requestID: String = UUID().uuidString) async -> String? {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty, cleanTitle.unicodeScalars.count <= 120, cleanDescription.unicodeScalars.count <= 8000 else {
             return preferences.projectTaskError(SkiffError.invalidInput)
         }
         return await runProjectTaskAction("create:" + (projectID ?? "")) {
-            let task = try await endpoint.createTask(self, projectID: projectID, cleanTitle: cleanTitle, cleanDescription: cleanDescription, status: status)
+            let task = try await endpoint.createTask(self, projectID: projectID, cleanTitle: cleanTitle, cleanDescription: cleanDescription, status: status, requestID: requestID)
             showLocalToast(zh: "任务已新建", en: "Task created", resourceType: "task", resourceID: task.id)
         }
     }
@@ -88,23 +88,23 @@ extension AppState {
             showLocalToast(zh: "已更新", en: "Updated", resourceType: "task", resourceID: task.id)
         }
     }
-    func startProjectTask(_ taskID: String) async -> String? {
+    func startProjectTask(_ taskID: String, version: Int? = nil) async -> String? {
         await runProjectTaskAction(taskID) {
-            try await endpoint.startTask(self, taskID: taskID)
+            try await endpoint.startTask(self, taskID: taskID, version: version)
             showLocalToast(zh: "任务已开始", en: "Task started", resourceType: "task", resourceID: taskID)
         }
     }
 
-    func completeProjectTask(_ taskID: String) async -> String? {
+    func completeProjectTask(_ taskID: String, version: Int? = nil) async -> String? {
         await runProjectTaskAction(taskID) {
-            try await endpoint.completeTask(self, taskID: taskID)
+            try await endpoint.completeTask(self, taskID: taskID, version: version)
             showLocalToast(zh: "任务已完成", en: "Task completed", resourceType: "task", resourceID: taskID)
         }
     }
 
-    func cancelProjectTask(_ taskID: String) async -> String? {
+    func cancelProjectTask(_ taskID: String, version: Int? = nil) async -> String? {
         await runProjectTaskAction(taskID) {
-            let hasActiveWorkers = try await endpoint.cancelTask(self, taskID: taskID)
+            let hasActiveWorkers = try await endpoint.cancelTask(self, taskID: taskID, version: version)
             if hasActiveWorkers {
                 showLocalToast(
                     zh: "任务已取消；设备仍在执行，如需停止请前往会话或设备取消。",
@@ -117,24 +117,24 @@ extension AppState {
         }
     }
 
-    func reopenProjectTask(_ taskID: String, summary: String? = nil) async -> String? {
+    func reopenProjectTask(_ taskID: String, version: Int? = nil, summary: String? = nil) async -> String? {
         guard (summary?.unicodeScalars.count ?? 0) <= 4000 else {
             return preferences.projectTaskError(SkiffError.invalidInput)
         }
         return await runProjectTaskAction(taskID) {
-            try await endpoint.reopenTask(self, taskID: taskID, summary: summary)
+            try await endpoint.reopenTask(self, taskID: taskID, version: version, summary: summary)
             showLocalToast(zh: "任务已重新打开", en: "Task reopened", resourceType: "task", resourceID: taskID)
         }
     }
 
-    func editProjectTask(_ taskID: String, title: String, summary: String, description: String? = nil, status: String? = nil) async -> String? {
+    func editProjectTask(_ taskID: String, version: Int? = nil, title: String, summary: String, description: String? = nil, status: String? = nil) async -> String? {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty, cleanTitle.unicodeScalars.count <= 120, cleanSummary.unicodeScalars.count <= 4000 else {
             return preferences.projectTaskError(SkiffError.invalidInput)
         }
         return await runProjectTaskAction(taskID) {
-            try await endpoint.editTask(self, taskID: taskID, cleanTitle: cleanTitle, cleanSummary: cleanSummary, description: description, status: status)
+            try await endpoint.editTask(self, taskID: taskID, version: version, cleanTitle: cleanTitle, cleanSummary: cleanSummary, description: description, status: status)
             showLocalToast(zh: "已更新", en: "Updated", resourceType: "task", resourceID: taskID)
         }
     }
@@ -259,17 +259,22 @@ extension AppState {
         }
     }
 
-    func updateItem(_ item: Item, status: String, decision: String = "", cancel: Bool = false, messageID: String? = nil) async -> Bool {
+    func updateItem(_ item: Item, status: String, decision: String = "", messageID: String? = nil) async -> Bool {
         await perform {
-            var fields: [String: Any] = ["status": status, "decision": decision]
-            if !cancel, ["needs-you", "blocked"].contains(item.status) {
+            guard ["done", "doing", "canceled"].contains(status) else { throw SkiffError.invalidInput }
+            var fields: [String: Any] = ["status": status]
+            fields["expected_version"] = item.version
+            let pending = ["needs-you", "blocked"].contains(item.status)
+            guard messageID == nil || pending else { throw SkiffError.invalidInput }
+            if pending {
+                fields["decision"] = decision
                 let matches = conversations.flatMap(\.messages).filter {
                     $0.item_id == item.id && $0.settledCardStatus == nil && (messageID == nil || $0.id == messageID)
                 }
                 guard matches.count == 1, let card = matches.first else { throw SkiffError.invalidInput }
                 fields = try card.decisionFields(fields)
             }
-            try await endpoint.updateItem(self, item: item, status: status, decision: decision, cancel: cancel, fields: fields)
+            try await endpoint.updateItem(self, item: item, status: status, decision: decision, fields: fields)
             try await reload()
         }
     }

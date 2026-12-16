@@ -1,5 +1,4 @@
 import { useToast } from "./Toast";
-import type {PlatformChatDefaults} from "../api/models";
 import { avatarState } from "../api/avatarState";
 import type { LiveChat } from "../api/chatStreams";
 import { WorkspaceActionQuestion } from "./WorkspaceActionQuestion";
@@ -401,7 +400,7 @@ export function BotView({
   finishComposerFocus?: (request: {targetSessionID: string; requestSeq: number}) => void;
   newDrafts?: Session[];
   draftPreviews?: ReadonlyMap<string, string>;
-  composerDraft?: {text:string;setText:(text:string)=>void;takeText?:()=>((ok:boolean)=>void);temporary?:boolean;submitting?:boolean;defaults?:PlatformChatDefaults};
+  composerDraft?: {text:string;setText:(text:string)=>void;takeText?:()=>((ok:boolean)=>void);temporary?:boolean;submitting?:boolean};
   localFileDraft?: LocalFileDraft;
   sessions: Session[];
   selectSession: (id: string) => void;

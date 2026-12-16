@@ -308,50 +308,50 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         }
     }
 
-    func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String, status: String) async throws -> ProjectTask {
+    func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String, status: String, requestID: String) async throws -> ProjectTask {
         let expectedSession = state.session
-        let task = try await state.repository.createProjectTask(projectID, title: cleanTitle, description: cleanDescription, status: status)
+        let task = try await state.repository.createProjectTask(projectID, title: cleanTitle, description: cleanDescription, status: status, requestID: requestID)
         try state.applyRemoteTask(task, expectedSession: expectedSession, expectedProjectID: projectID)
         return task
     }
 
     func linkTask(_ state: AppState, task: ProjectTask, projectID: String?) async throws {
         let account = state.session
-        let result = try await state.repository.linkTask(task.id, projectID: projectID)
+        let result = try await state.repository.linkTask(task.id, projectID: projectID, version: task.version)
         guard result.task.project_id == projectID, result.task.code == task.code else { throw SkiffError.invalidResponse }
         try state.applyRemoteTask(result.task, expectedSession: account, expectedID: task.id)
     }
 
-    func startTask(_ state: AppState, taskID: String) async throws {
+    func startTask(_ state: AppState, taskID: String, version: Int?) async throws {
         let expectedSession = state.session
-        let result = try await state.repository.startTask(taskID)
+        let result = try await state.repository.startTask(taskID, version: version)
         try state.applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
     }
 
-    func completeTask(_ state: AppState, taskID: String) async throws {
+    func completeTask(_ state: AppState, taskID: String, version: Int?) async throws {
         let expectedSession = state.session
-        let result = try await state.repository.completeTask(taskID)
+        let result = try await state.repository.completeTask(taskID, version: version)
         try state.applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
     }
 
-    func cancelTask(_ state: AppState, taskID: String) async throws -> Bool {
+    func cancelTask(_ state: AppState, taskID: String, version: Int?) async throws -> Bool {
         let expectedSession = state.session
-        let result = try await state.repository.cancelTask(taskID)
+        let result = try await state.repository.cancelTask(taskID, version: version)
         let hasActiveWorkers = result.has_active_workers
         try state.applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
         return hasActiveWorkers
     }
 
-    func reopenTask(_ state: AppState, taskID: String, summary: String?) async throws {
+    func reopenTask(_ state: AppState, taskID: String, version: Int?, summary: String?) async throws {
         let expectedSession = state.session
-        let result = try await state.repository.reopenProjectTask(id: taskID, summary: summary)
+        let result = try await state.repository.reopenProjectTask(id: taskID, summary: summary, version: version)
         guard result.task.status == "doing", result.task.closed_at == nil else { throw SkiffError.invalidResponse }
         try state.applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
     }
 
-    func editTask(_ state: AppState, taskID: String, cleanTitle: String, cleanSummary: String, description: String?, status: String?) async throws {
+    func editTask(_ state: AppState, taskID: String, version: Int?, cleanTitle: String, cleanSummary: String, description: String?, status: String?) async throws {
         let expectedSession = state.session
-        let result = try await state.repository.updateTask(taskID, title: cleanTitle, summary: cleanSummary, description: description, status: status)
+        let result = try await state.repository.updateTask(taskID, title: cleanTitle, summary: cleanSummary, description: description, status: status, version: version)
         try state.applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
     }
 
@@ -432,8 +432,8 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         }
     }
 
-    func updateItem(_ state: AppState, item: Item, status: String, decision: String, cancel: Bool, fields: [String: Any]) async throws {
-        try await state.repository.change(state.path("items", item.id), cancel ? "DELETE" : "PATCH", cancel ? nil : fields)
+    func updateItem(_ state: AppState, item: Item, status: String, decision: String, fields: [String: Any]) async throws {
+        try await state.repository.change(state.path("items", item.id), "PATCH", fields)
     }
 
     func retryNotification(_ state: AppState, notice: UserNotification) async throws {

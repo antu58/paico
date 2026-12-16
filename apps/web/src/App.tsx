@@ -38,7 +38,6 @@ import {
   maxLocalFiles,
   type Skill,
   type Workspace,
-  type PlatformChatDefaults,
   type UserNotification,
   type NotificationToast,
   uid,
@@ -172,9 +171,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const composerFocusSeq = useRef(0);
   const [composerFocus, setComposerFocus] = useState<{targetSessionID: string; requestSeq: number}>();
   const drafts=useChatDrafts(state?.account?.user_id);
-  const [chatDefaults,setChatDefaults]=useState<PlatformChatDefaults>();
-  function clearDrafts() {setComposerFocus(undefined);drafts.clear();setChatDefaults(undefined);}
-  useEffect(()=>{setChatDefaults(undefined);},[state?.account?.user_id]);
+  function clearDrafts() {setComposerFocus(undefined);drafts.clear();}
   function promoteDraft(id:string) {
     const draft=drafts.byId(id);
     if(!draft)return;
@@ -817,7 +814,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         pushRef.current=undefined;binding.notices.dispose();
         await binding.presence.unregister().catch(()=>{});
       }
-      const next = await (action.type==="task.reopen"?api.reopenProjectTask(action.task_id,action.summary):api.mutate(action));
+      const next = await (action.type==="task.reopen"?api.reopenProjectTask(action.task_id,action.summary,action.expected_version):api.mutate(action));
       if(epoch!==authEpoch.current)return false;
       if (action.type === "session.delete") {
         localTurns.abort(action.session_id);
@@ -878,7 +875,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
       if (await handleCloudConflict(e)) return false;
-      if (action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "project.relation.answer" || action.type === "group.answer" || action.type === "session.retry") {
+      if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "project.relation.answer" || action.type === "group.answer" || action.type === "session.retry") {
         // A rejected route can persist a fresh choice card with actual ready alternatives.
         try { const refreshed=await (api.sync?.(action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined)??api.load());if(epoch===authEpoch.current)setState(refreshed); } catch { /* retain original failure */ }
         // An explicit expired response is authoritative even if a follow-up
@@ -903,7 +900,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           ? e.status===400?(lang==="zh"?"请输入不含凭据的一句话用途备注（最多 200 字）。":"Enter a one-line purpose without credentials, up to 200 characters.")
             : e.status===404?(lang==="zh"?"项目或设备已不存在。":"The project or device no longer exists."):undefined
           : action.type.startsWith("task.")&&e instanceof RemoteRequestError
-            ? e.status===409?(action.type==="task.reopen"||action.type==="task.start"?(lang==="zh"?"任务状态已变化，请刷新后重试。":"Task status changed. Refresh and try again."):(lang==="zh"?"任务已结项，请刷新查看。":"This task has already closed. Refresh to view it."))
+            ? e.status===409?(lang==="zh"?"任务已变化，请核对最新内容后重试。":"Task changed. Check the latest details and try again.")
               : e.status===404?(lang==="zh"?"任务已不存在。":"The task no longer exists.")
                 : e.status===400?(lang==="zh"?"请检查任务标题和摘要。":"Check the task title and summary."):undefined
             : undefined;
@@ -1077,14 +1074,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const draftSession=activeDraft&&activeDraft.botId===bot?.bot_id?(selectedSession??activeDraft.session):undefined;
   const visibleMemberSessions = sessionsByBot.get(bot?.bot_id ?? "") ?? [];
   const session = sessionId === null ? defaultSession(visibleMemberSessions) : selectedSession??draftSession;
-  useEffect(()=>{
-    if(!draftSession||state?.offline)return;
-    const controller=new AbortController();
-    void api.chatResources(controller.signal).then(resources=>{
-      if(!controller.signal.aborted)setChatDefaults(resources.chat_defaults);
-    }).catch(()=>{});
-    return ()=>controller.abort();
-  },[draftSession?.session_id,state?.account?.user_id,state?.offline]);
   useEffect(()=>{
     if(composerFocus && (page!=="bots" || draftSession?.session_id!==composerFocus.targetSessionID))
       setComposerFocus(undefined);
@@ -1861,7 +1850,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             temporary:true,text:activeDraft.text,submitting:activeDraft.submitting,
             setText: text => {
               drafts.update(activeDraft, {text});
-            }, defaults:chatDefaults,
+            },
           }:session?drafts.composer(session.session_id):undefined}
           localFileDraft={session?drafts.localFiles(session.session_id):undefined}
           newDrafts={memberDrafts}

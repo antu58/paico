@@ -50,13 +50,13 @@ protocol WorkspaceRepository: AnyObject {
     // MARK: - Project tasks
     func taskHistory(_ state: AppState, projectID: String) async throws -> [ProjectTask]
     func taskList(_ state: AppState, filter: ProjectTaskFilter) async throws -> [ProjectTask]
-    func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String, status: String) async throws -> ProjectTask
+    func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String, status: String, requestID: String) async throws -> ProjectTask
     func linkTask(_ state: AppState, task: ProjectTask, projectID: String?) async throws
-    func startTask(_ state: AppState, taskID: String) async throws
-    func completeTask(_ state: AppState, taskID: String) async throws
-    func cancelTask(_ state: AppState, taskID: String) async throws -> Bool
-    func reopenTask(_ state: AppState, taskID: String, summary: String?) async throws
-    func editTask(_ state: AppState, taskID: String, cleanTitle: String, cleanSummary: String, description: String?, status: String?) async throws
+    func startTask(_ state: AppState, taskID: String, version: Int?) async throws
+    func completeTask(_ state: AppState, taskID: String, version: Int?) async throws
+    func cancelTask(_ state: AppState, taskID: String, version: Int?) async throws -> Bool
+    func reopenTask(_ state: AppState, taskID: String, version: Int?, summary: String?) async throws
+    func editTask(_ state: AppState, taskID: String, version: Int?, cleanTitle: String, cleanSummary: String, description: String?, status: String?) async throws
     func saveNodeRelation(_ state: AppState, projectID: String, nodeID: String, trimmed: String) async throws
 
     // MARK: - Decisions
@@ -74,7 +74,7 @@ protocol WorkspaceRepository: AnyObject {
     // MARK: - Members and projects
     func saveProfile(_ state: AppState, bot: Bot, baseline: Bot, current: Bot) async throws
     func saveSkills(_ state: AppState, botID: String, current: Set<String>, additions: Set<String>, removals: Set<String>) async throws
-    func updateItem(_ state: AppState, item: Item, status: String, decision: String, cancel: Bool, fields: [String: Any]) async throws
+    func updateItem(_ state: AppState, item: Item, status: String, decision: String, fields: [String: Any]) async throws
     func retryNotification(_ state: AppState, notice: UserNotification) async throws
     func dismissNotification(_ state: AppState, notice: UserNotification) async throws
     func deleteBot(_ state: AppState, bot: Bot) async throws

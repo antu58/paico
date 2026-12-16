@@ -245,14 +245,16 @@ internal fun ProjectTaskCard(
 ) {
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
-    var dialog by remember { mutableStateOf<String?>(null) } // "edit" | "cancel"
-    var editStatus by remember(task.status) { mutableStateOf(task.status) }
-    var editTitle by remember(task.id, task.title) { mutableStateOf(task.title) }
-    var editSummary by remember(task.id, task.summary) { mutableStateOf(task.summary) }
+    var dialog by remember(task.id) { mutableStateOf<String?>(null) }
+    // Bind a dialog to the version the owner saw, even if SSE refreshes the row.
+    val observed = remember(task.id, dialog) { task }
+    var editStatus by remember(task.id) { mutableStateOf(task.status) }
+    var editTitle by remember(task.id) { mutableStateOf(task.title) }
+    var editSummary by remember(task.id) { mutableStateOf(task.summary) }
     var busy by remember(task.id) { mutableStateOf(false) }
     var error by remember(task.id) { mutableStateOf("") }
     val member = model.memberName(task.bot_id.orEmpty(), task.bot_name)
-    var editDescription by remember(task.description) { mutableStateOf(task.description) }
+    var editDescription by remember(task.id) { mutableStateOf(task.description) }
     val inFlight = busy || task.id in model.taskActionsInFlight
 
     fun run(block: suspend () -> String?) {
@@ -305,7 +307,7 @@ internal fun ProjectTaskCard(
                         Text(projectTaskStatusLabel(model, task.status), style = MaterialTheme.typography.bodyMedium)
                         if (task.active) Text("⌄", color = linear.secondary)
                     }
-                    if (task.planned) LinearTextButton(onClick = { run { model.startProjectTask(task.id) } },
+                    if (task.planned) LinearTextButton(onClick = { run { model.startProjectTask(task) } },
                         modifier = Modifier.testTag("task-start-${task.id}")) { Text(model.t("开始执行", "Start task")) }
                 } else {
                     Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag("structured-task-link-${task.id}")
@@ -351,7 +353,7 @@ internal fun ProjectTaskCard(
                         if (!detail && task.planned) {
                             LinearDropdownItem(model.t("开始执行", "Start task"), onClick = {
                                 menu = false
-                                run { model.startProjectTask(task.id) }
+                                run { model.startProjectTask(task) }
                             })
                         }
                         if (task.active) {
@@ -372,7 +374,7 @@ internal fun ProjectTaskCard(
                                 modifier = Modifier.testTag("task-action-complete-${task.id}"),
                                 onClick = {
                                     menu = false
-                                    run { model.completeProjectTask(task.id) }
+                                    run { model.completeProjectTask(task) }
                                 }
                             )
                             LinearDropdownItem(
@@ -406,7 +408,7 @@ internal fun ProjectTaskCard(
                                 enabled = !inFlight,
                                 onClick = {
                                     menu = false
-                                    run { model.reopenProjectTask(task.id) }
+                                    run { model.reopenProjectTask(task) }
                                 }
                             )
                         }
@@ -456,7 +458,7 @@ internal fun ProjectTaskCard(
                 items(model.workspace.projects.filter { it.id != task.project_id }, key = { it.id }) { project ->
                     LinearDropdownItem(text = project.name, enabled = !inFlight,
                         modifier = Modifier.testTag("task-target-${project.id}"),
-                        onClick = { dialog = null; run { model.linkTask(task, project.id) } })
+                        onClick = { dialog = null; run { model.linkTask(observed, project.id) } })
                 }
             }
         }
@@ -498,7 +500,7 @@ internal fun ProjectTaskCard(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { run { model.editProjectTask(task.id, editTitle, editSummary, editStatus.takeIf { it != task.status }, editDescription) } },
+                    onClick = { run { model.editProjectTask(observed, editTitle, editSummary, editStatus.takeIf { it != observed.status }, editDescription) } },
                     enabled = !inFlight && valid,
                     modifier = Modifier.testTag("task-edit-save")
                 ) { Text(if (inFlight) model.t("保存中…", "Saving…") else model.t("保存", "Save")) }
@@ -523,7 +525,7 @@ internal fun ProjectTaskCard(
             },
             confirmButton = {
                 LinearDangerButton(
-                    onClick = { run { model.cancelProjectTask(task.id) } },
+                    onClick = { run { model.cancelProjectTask(observed) } },
                     enabled = !inFlight,
                     modifier = Modifier.testTag("task-cancel-confirm-${task.id}")
                 ) { Text(model.t("取消任务", "Cancel task")) }
@@ -690,6 +692,7 @@ internal fun NewPlanDialog(model: AppModel, projectId: String?, close: () -> Uni
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    val requestId = remember(project, title, description, status) { java.util.UUID.randomUUID().toString() }
     var busy by remember { mutableStateOf(false) }
     LinearFormPage(
         model = model, dismissEnabled = !busy,
@@ -727,7 +730,7 @@ internal fun NewPlanDialog(model: AppModel, projectId: String?, close: () -> Uni
                 if (busy) return@TextButton
                 busy = true
                 scope.launch {
-                    error = model.createProjectTask(project, title, description, status)
+                    error = model.createProjectTask(project, title, description, status, requestId)
                     busy = false
                     if (error == null) close()
                 }

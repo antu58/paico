@@ -88,7 +88,7 @@ extension AppState {
         do {
             let page = try await repository.pendingNotifications()
             guard !Task.isCancelled, session == identity, workspace.account?.user_id == loadedAccount, notificationRevision == version else { return }
-            workspace.notifications = page.notifications
+            workspace.notifications = page.mergingPending(with: workspace.notifications)
         } catch SkiffError.expired {
             if let identity { await expireSession(identity) }
         } catch { /* Keep the snapshot during transient network failures. */ }

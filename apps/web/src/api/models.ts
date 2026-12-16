@@ -33,7 +33,7 @@ export type PlatformChatDefaults = {
   engine: string; model: string; thinking: string;
   effective_engine: string; effective_model: string; effective_thinking: string; available: boolean;
 };
-export type ChatResources = {agents: AgentCapability[]; chat_defaults?: PlatformChatDefaults};
+export type ChatResources = {agents: AgentCapability[]; chat_defaults?: PlatformChatDefaults|null; user_managed_models?:boolean};
 export type AgentCapability = {engine: AgentKind; interactive_approval?:boolean; found: boolean; runnable: boolean; available?: boolean; status?: "available"|"unavailable"|"not_installed"; version?: string; default_model?: string; default_thinking?: string; models?: AgentModel[]};
 export type Agent = { agent_id: string; record_id?: string; kind: AgentKind; enabled: boolean; name?: string; command?: string;auth_status?:"authenticated"|"unauthenticated"|"not_required";ready?:boolean;quota?:AgentQuota; model?: string | null; thinking?: string | null; runnable?:boolean; reason?:string };
 export type DeviceType = "cloud" | "desktop" | "server" | "ios" | "android" | "browser";
@@ -265,6 +265,7 @@ export type ItemStatus =
   | "cancelled"
   | "unknown";
 export type Item = {
+  version?:number;
   item_id: string;
   code: string;
   bot_id: string;
@@ -303,6 +304,7 @@ export type ProjectActivity = {
   target_bot_id?:string|null; target_bot_name?:string|null; updated_at:string;
 };
 export type ProjectTask = {
+  version?:number;
   id:string; code:string; project_id:string|null; project_code?:string|null; project_name?:string|null; bot_id?:string|null; bot_name?:string;
   session_id?:string|null; session_title?:string; title:string; description:string; summary:string;
   status:TaskStatus; created_at:string; updated_at:string; closed_at?:string|null; activities:ProjectActivity[];
@@ -458,10 +460,10 @@ export type Action =
   | { type:"approval.answer"; session_id:string; task_id:string; activity_id:string; approval_id:string; decision:"allow"|"deny" }
   | Required<DecisionRef> & { type:"workspace.action.answer"; session_id:string; proposal_id:string; choice:"confirm"|"cancel" }
   | { type:"project.node.relation"; project_id:string; node_id:string; relation_description:string }
-  | { type:"task.create"; project_id:string|null; status?:"todo"|"planned"; title:string; description:string }
-  | { type:"task.start"|"task.complete"|"task.cancel"; task_id:string }
-  | { type:"task.reopen"; task_id:string; summary?:string }
-  | { type:"task.edit"; task_id:string; patch:{title:string;description?:string;summary:string;status?:TaskStatus} | {project_id:string|null} }
+  | { type:"task.create"; client_request_id?:string; project_id:string|null; status?:"todo"|"planned"; title:string; description:string }
+  | { type:"task.start"|"task.complete"|"task.cancel"; expected_version?:number; task_id:string }
+  | { type:"task.reopen"; expected_version?:number; task_id:string; summary?:string }
+  | { type:"task.edit"; expected_version?:number; task_id:string; patch:{title:string;description?:string;summary:string;status?:TaskStatus} | {project_id:string|null} }
   | { type: "project.delete"; project_id: string }
   | {type:"group.bootstrap";data:GroupInput}
   | Required<DecisionRef> & {type:"worker.decision";session_id:string;worker_id:string;question_id:string;option_id:string;custom_input?:string}
@@ -518,7 +520,7 @@ export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceTool
   sync?(options?: WorkspaceSyncOptions): Promise<Workspace>;
   listWorkspaceTasks(signal?:AbortSignal):Promise<TaskProjection>;
   listProjectTasks(id:string, signal?:AbortSignal):Promise<TaskProjection>;
-  reopenProjectTask(taskId:string, summary?:string):Promise<Workspace>;
+  reopenProjectTask(taskId:string, summary?:string, version?:number):Promise<Workspace>;
   listProjectActiveTasks(id: string, signal?: AbortSignal): Promise<ProjectActiveTask[]>;
   activeStreams?(signal?: AbortSignal): Promise<ActiveChatStream[]>;
   retryLocalRunner?(): Promise<void>;

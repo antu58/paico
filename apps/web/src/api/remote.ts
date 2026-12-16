@@ -415,7 +415,7 @@ export function createRemoteApi(base: string): SkiffApi {
     const mappedBots:Bot[]=bots?bots.map(b=>({
       connectors: Array.isArray(b.connectors) ? b.connectors as MemberConnector[] : [],
       bot_id:b.id,chat_engine:b.chat_engine,chat_model:b.chat_model,chat_thinking:b.chat_thinking,kind:b.kind,project_id:b.project_id,project_relations:b.project_relations||[],last_node_id:b.last_node_id,last_engine:b.last_engine||null,group_id:b.group_id,role_kind:b.role_kind,role_type:b.role_type,is_protected:b.is_protected,deleting_at:b.deleting_at??null,
-      name:b.name,summary:b.summary||"",avatar:b.avatar,avatar_file_id:b.avatar_file_id,avatar_filename:b.avatar_filename,color:"teal",soul:b.persona,memory:b.memory,model:b.model,thinking:b.thinking||"off",default_agent_id:b.default_engine&&b.default_node_id?agentId(b.default_node_id,b.default_engine):"",default_node_id:b.default_node_id??null,default_engine:b.default_engine||null,worker_model:b.worker_model??null,worker_thinking:b.worker_thinking??null,skill_ids:b.skill_ids||[],
+      name:b.name,summary:b.summary||"",avatar:b.avatar,avatar_file_id:b.avatar_file_id,avatar_filename:b.avatar_filename,color:"teal",soul:b.persona,memory:b.memory??"",model:b.model,thinking:b.thinking||"off",default_agent_id:b.default_engine&&b.default_node_id?agentId(b.default_node_id,b.default_engine):"",default_node_id:b.default_node_id??null,default_engine:b.default_engine||null,worker_model:b.worker_model??null,worker_thinking:b.worker_thinking??null,skill_ids:b.skill_ids||[],
     })):previous.bots;
     const mappedProjects: Project[] = projects?await Promise.all(
       projects.map(async (p) => ({
@@ -456,7 +456,7 @@ export function createRemoteApi(base: string): SkiffApi {
       schedule_limits: snapshot.schedule_limits ?? previous.schedule_limits,
       notifications: snapshot.notifications?.filter(n => n.status === "pending") ?? previous.notifications,
       items: items ? items.map((i) => ({
-        item_id: i.id, code:i.code,
+        item_id: i.id, code:i.code, version:i.version,
         bot_id:
           sessions.find((s) =>
             s.messages.some((m) => m.item_ids?.includes(i.id)),
@@ -500,14 +500,14 @@ export function createRemoteApi(base: string): SkiffApi {
     if(!partial||recovering)void initializeRunner(identity,userId,localStatus??readRunnerStatus(),recovering);
     return cache;
   }
-  async function reopenProjectTask(taskId:string,summary?:string):Promise<Workspace> {
+  async function reopenProjectTask(taskId:string,summary?:string,version?:number):Promise<Workspace> {
     const identity=authIdentity();
     // Serialize the write with snapshot reads so an in-flight older snapshot
     // cannot overwrite the authoritative task response. Later deltas still win.
     const operation=loading.then(async()=>{
       if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
       const {has_active_workers,...task}=await request<ProjectTask & {has_active_workers:boolean}>(
-        path("/tasks/"+encodeURIComponent(taskId)+"/reopen"),"POST",summary===undefined?{}:{summary});
+        path("/tasks/"+encodeURIComponent(taskId)+"/reopen"),"POST",{summary,expected_version:version});
       if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
       if(cacheIdentity===identity&&(!task.project_id||unfilteredCache.projects.some(p=>p.project_id===task.project_id))){
         const insert=(rows:ProjectTask[])=>
@@ -605,11 +605,11 @@ export function createRemoteApi(base: string): SkiffApi {
         const i = a.item;
         if (i.status === "unknown") throw new RemoteRequestError("INVALID_ITEM_STATUS", 400);
         if (i.status === "cancelled" && !a.activity_id)
-          await write("/items/" + i.item_id, "PATCH", {status:wireStatus[i.status]});
+          await write("/items/" + i.item_id, "PATCH", {status:wireStatus[i.status],expected_version:i.version});
         else {
           await write("/items/" + i.item_id, "PATCH", {
             ...decisionFields({task_id:i.item_id,activity_id:a.activity_id}),
-            status: wireStatus[i.status],
+            status: wireStatus[i.status], expected_version:i.version,
             decision: i.resolution || "",
           });
         }
@@ -633,16 +633,16 @@ export function createRemoteApi(base: string): SkiffApi {
       case "project.node.relation":
         await write("/projects/"+encodeURIComponent(a.project_id)+"/nodes/"+encodeURIComponent(a.node_id),"PATCH",{relation_description:a.relation_description});break;
       case "task.create":
-        await write((a.project_id?"/projects/"+encodeURIComponent(a.project_id):"")+"/tasks","POST",{title:a.title,description:a.description,status:a.status??"planned"});break;
-      case "task.reopen": return reopenProjectTask(a.task_id,a.summary);
+        await write((a.project_id?"/projects/"+encodeURIComponent(a.project_id):"")+"/tasks","POST",{title:a.title,description:a.description,status:a.status??"planned",client_request_id:a.client_request_id??crypto.randomUUID()});break;
+      case "task.reopen": return reopenProjectTask(a.task_id,a.summary,a.expected_version);
       case "task.start":
       case "task.complete":
       case "task.cancel": {
-        const result=await write("/tasks/"+encodeURIComponent(a.task_id)+"/"+a.type.slice("task.".length),"POST",{});
+        const result=await write("/tasks/"+encodeURIComponent(a.task_id)+"/"+a.type.slice("task.".length),"POST",{expected_version:a.expected_version});
         has_active_workers=result.has_active_workers===true;break;
       }
       case "task.edit":
-        await write("/tasks/"+encodeURIComponent(a.task_id),"PATCH",a.patch);break;
+        await write("/tasks/"+encodeURIComponent(a.task_id),"PATCH",{...a.patch,expected_version:a.expected_version});break;
       case "worker.decision":
         await write("/sessions/"+a.session_id+"/worker-decision","POST",{...decisionFields(a),worker_id:a.worker_id,question_id:a.question_id,option_id:a.option_id,...(a.custom_input?{custom_input:a.custom_input}:{})});break;
       case "project.relation.answer": await write("/sessions/"+a.session_id+"/project-relation","POST",{...decisionFields(a),proposal_id:a.proposal_id,choice:a.choice});break;
@@ -868,8 +868,13 @@ export function createRemoteApi(base: string): SkiffApi {
       form.append("file",file,file.name);
       form.append("session_id",context.session_id);
       if(context.bot_id)form.append("bot_id",context.bot_id);
-      if(context.client_upload_id)form.append("client_upload_id",context.client_upload_id);
-      const response=await authorizedFetch(base.replace(/\/$/,"")+path("/cloud/uploads"),{method:"POST",body:form,redirect:"error"});
+      form.append("client_upload_id",context.client_upload_id??crypto.randomUUID());
+      const send=()=>authorizedFetch(base.replace(/\/$/,"")+path("/cloud/uploads"),{method:"POST",body:form,redirect:"error"});
+      const identity=authIdentity();
+      const response=await send().catch(error=>{
+        if(!(error instanceof TypeError)||identity!==authIdentity())throw error;
+        return send();
+      });
       const data=await response.json().catch(()=>({}));
       if(!response.ok)throw new RemoteRequestError("Cloud upload failed",response.status,undefined,data.code);
       return data;

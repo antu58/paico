@@ -234,7 +234,7 @@ data class ProjectTask(val id: String, val project_id: String?, val project_code
                        val session_title: String = "", val title: String, val description: String = "",
                        val summary: String = "", val status: String = "todo", val created_at: String = "",
                        val updated_at: String = "", val closed_at: String? = null,
-                       val activities: List<ProjectActivity> = emptyList(), val code: String = "") {
+                       val activities: List<ProjectActivity> = emptyList(), val code: String = "", val version: Long? = null) {
     val planned get() = status == "planned"
     val inProgress get() = status in setOf("doing", "needs-you", "blocked")
     fun matches(query: String) = code.contains(query.trim(), ignoreCase = true) ||
@@ -248,7 +248,8 @@ data class ProjectTask(val id: String, val project_id: String?, val project_code
             session_title = row.str("session_title"), title = row.str("title"), description = row.str("description"),
             summary = row.str("summary"), status = row.str("status", "todo"), created_at = row.str("created_at"),
             updated_at = row.str("updated_at"), closed_at = row.str("closed_at").ifBlank { null },
-            activities = row.rows("activities").map(ProjectActivity::from), code = row.str("code")
+            activities = row.rows("activities").map(ProjectActivity::from), code = row.str("code"),
+            version = row.str("version").toLongOrNull()
         )
     }
 }
@@ -364,11 +365,11 @@ data class Skill(val id: String, val name: String, val description: String = "",
 }
 data class WorkItem(val id: String, val title: String, val description: String = "", val status: String = "todo",
                     val decision: String = "", val project_id: String? = null,
-                    val options: List<String> = emptyList(), val question_card: QuestionCard? = null, val code: String = "") {
+                    val options: List<String> = emptyList(), val question_card: QuestionCard? = null, val code: String = "", val version: Long? = null) {
     companion object {
         fun from(row: JsonObject) = WorkItem(row.str("id"), row.str("title"), row.str("description"), row.str("status", "todo"),
             row.str("decision"), row.str("project_id").ifBlank { null }, row.strings("options"),
-            row.obj("question_card")?.let(QuestionCard::from), row.str("code"))
+            row.obj("question_card")?.let(QuestionCard::from), row.str("code"), row.str("version").toLongOrNull())
     }
 }
 data class Worker(val id: String, val bot_id: String, val task: String, val status: String, val node_id: String,
@@ -1124,30 +1125,32 @@ class Repository(
         return TaskProjection.from(objectAt(base + query.joinToString("&", "?") { (key, value) -> "$key=${enc(value)}" }))
     }
     suspend fun projectTasks(projectId: String, status: String = "all") = tasks(projectId, status)
-    suspend fun createProjectTask(projectId: String?, title: String, description: String = "", status: String = "planned"): ProjectTask {
-        val input = json("title" to title.trim(), "status" to status)
+    suspend fun createProjectTask(projectId: String?, title: String, description: String = "", status: String = "planned",
+                                  requestId: String = UUID.randomUUID().toString()): ProjectTask {
+        val input = json("title" to title.trim(), "status" to status, "client_request_id" to requestId)
         if (description.isNotBlank()) input.addProperty("description", description.trim())
         val prefix = projectId?.let { "/projects/${enc(it)}" }.orEmpty()
         return ProjectTask.from(objectAt("$prefix/tasks", "POST", input))
     }
-    suspend fun linkTask(taskId: String, projectId: String?): TaskMutationResult {
-        require(projectId == null || projectId.isNotBlank())
-        return TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}", "PATCH", json("project_id" to projectId)))
+    private fun JsonObject.withTaskVersion(version: Long?) = apply {
+        if (version != null) addProperty("expected_version", version)
     }
-    suspend fun startTask(taskId: String): TaskMutationResult =
-        TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/start", "POST", json()))
-    suspend fun doneTask(taskId: String): TaskMutationResult =
-        TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/done", "POST", json()))
-    suspend fun completeTask(taskId: String): TaskMutationResult =
-        TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/complete", "POST", json()))
-    suspend fun cancelTask(taskId: String): TaskMutationResult =
-        TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/cancel", "POST", json()))
-    suspend fun reopenProjectTask(taskId: String, summary: String? = null): TaskMutationResult =
+    suspend fun linkTask(taskId: String, projectId: String?, version: Long? = null): TaskMutationResult {
+        require(projectId == null || projectId.isNotBlank())
+        return TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}", "PATCH", json("project_id" to projectId).withTaskVersion(version)))
+    }
+    suspend fun startTask(taskId: String, version: Long? = null): TaskMutationResult =
+        TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/start", "POST", json().withTaskVersion(version)))
+    suspend fun completeTask(taskId: String, version: Long? = null): TaskMutationResult =
+        TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/complete", "POST", json().withTaskVersion(version)))
+    suspend fun cancelTask(taskId: String, version: Long? = null): TaskMutationResult =
+        TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/cancel", "POST", json().withTaskVersion(version)))
+    suspend fun reopenProjectTask(taskId: String, summary: String? = null, version: Long? = null): TaskMutationResult =
         TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/reopen", "POST",
-            if (summary == null) json() else json("summary" to summary)))
+            (if (summary == null) json() else json("summary" to summary)).withTaskVersion(version)))
     suspend fun patchTask(taskId: String, title: String? = null, summary: String? = null,
-                          description: String? = null, status: String? = null): TaskMutationResult {
-        val fields = JsonObject()
+                          description: String? = null, status: String? = null, version: Long? = null): TaskMutationResult {
+        val fields = JsonObject().withTaskVersion(version)
         mapOf("title" to title?.trim(), "summary" to summary?.trim(),
             "description" to description?.trim(), "status" to status).forEach { (key, value) ->
             if (value != null) fields.addProperty(key, value)
@@ -1230,8 +1233,8 @@ class Repository(
     }
     suspend fun updateItem(item: WorkItem, status: String, decision: String, message: Message) {
         require(message.item_id == item.id)
-        if (status == "cancelled") delete("items", item.id)
-        else save("items", item.id, message.decisionFields("item", json("status" to status, "decision" to decision)))
+        val fields = json("status" to status, "decision" to decision).withTaskVersion(item.version)
+        save("items", item.id, message.decisionFields("item", fields))
     }
     suspend fun createConversation(bot: String, sessionId: String = newDraftSessionId()): Conversation {
         require(sessionId.matches(Regex("[0-9a-f]{32}")))

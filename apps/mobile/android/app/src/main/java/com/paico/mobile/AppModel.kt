@@ -2131,32 +2131,33 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
 
-    internal suspend fun createProjectTask(projectId: String?, title: String, description: String, status: String = "planned"): String? =
+    internal suspend fun createProjectTask(projectId: String?, title: String, description: String, status: String = "planned",
+                                           requestId: String = UUID.randomUUID().toString()): String? =
         runTaskAction("create:$projectId", "已新建任务", "Task created") { repo ->
-            TaskMutationResult(repo.createProjectTask(projectId, title, description, status), false)
+            TaskMutationResult(repo.createProjectTask(projectId, title, description, status, requestId), false)
         }
 
     internal suspend fun linkTask(task: ProjectTask, projectId: String?): String? =
         runTaskAction(task.id, "已更新", "Updated") { repo ->
-            repo.linkTask(task.id, projectId).also {
+            repo.linkTask(task.id, projectId, task.version).also {
                 require(it.task.id == task.id && it.task.code == task.code && it.task.project_id == projectId)
             }
         }
 
-    internal suspend fun startProjectTask(taskId: String): String? =
-        runTaskAction(taskId, "任务已开始", "Task started") { it.startTask(taskId) }
+    internal suspend fun startProjectTask(task: ProjectTask): String? =
+        runTaskAction(task.id, "任务已开始", "Task started") { it.startTask(task.id, task.version) }
 
-    internal suspend fun completeProjectTask(taskId: String): String? =
-        runTaskAction(taskId, "任务已完成", "Task completed") { it.completeTask(taskId) }
+    internal suspend fun completeProjectTask(task: ProjectTask): String? =
+        runTaskAction(task.id, "任务已完成", "Task completed") { it.completeTask(task.id, task.version) }
 
-    internal suspend fun cancelProjectTask(taskId: String): String? =
-        runTaskAction(taskId, "任务已取消", "Task canceled", canceling = true) { it.cancelTask(taskId) }
+    internal suspend fun cancelProjectTask(task: ProjectTask): String? =
+        runTaskAction(task.id, "任务已取消", "Task canceled", canceling = true) { it.cancelTask(task.id, task.version) }
 
-    internal suspend fun reopenProjectTask(taskId: String, summary: String? = null): String? =
-        runTaskAction(taskId, "任务已重新打开", "Task reopened", reopening = true) { it.reopenProjectTask(taskId, summary) }
+    internal suspend fun reopenProjectTask(task: ProjectTask, summary: String? = null): String? =
+        runTaskAction(task.id, "任务已重新打开", "Task reopened", reopening = true) { it.reopenProjectTask(task.id, summary, task.version) }
 
-    internal suspend fun editProjectTask(taskId: String, title: String, summary: String, status: String? = null, description: String? = null): String? =
-        runTaskAction(taskId, "已更新", "Updated") { it.patchTask(taskId, title = title, summary = summary, status = status, description = description) }
+    internal suspend fun editProjectTask(task: ProjectTask, title: String, summary: String, status: String? = null, description: String? = null): String? =
+        runTaskAction(task.id, "已更新", "Updated") { it.patchTask(task.id, version = task.version, title = title, summary = summary, status = status, description = description) }
 
     private suspend fun runTaskAction(
         key: String, successZh: String, successEn: String, canceling: Boolean = false, reopening: Boolean = false,

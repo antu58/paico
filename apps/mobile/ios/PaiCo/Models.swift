@@ -892,6 +892,7 @@ struct ProjectActivity: Codable, Identifiable, Equatable {
 }
 
 struct ProjectTask: Codable, Identifiable, Equatable {
+    var version: Int? = nil
     var id: String
     var code: String = ""
     var project_id: String?
@@ -948,6 +949,7 @@ struct ProjectTask: Codable, Identifiable, Equatable {
         created_at = try c.decodeIfPresent(String.self, forKey: .created_at) ?? ""
         updated_at = try c.decodeIfPresent(String.self, forKey: .updated_at) ?? ""
         closed_at = try c.decodeIfPresent(String.self, forKey: .closed_at)
+        version = try c.decodeIfPresent(Int.self, forKey: .version)
         activities = try c.decodeIfPresent([ProjectActivity].self, forKey: .activities) ?? []
     }
 }
@@ -1187,6 +1189,7 @@ struct ExecutionRoute: Codable, Equatable {
     var alternatives: [Candidate] { (candidates ?? []).filter { !$0.engine.isEmpty && $0.engine != engine } }
 }
 struct Item: Codable, Identifiable, Equatable {
+    var version: Int? = nil
     var question_card: QuestionCard? = nil
     var options: [String]? = nil
     var id = UUID().uuidString

@@ -2394,7 +2394,7 @@ private struct PendingItemCard: View {
                       systemImage: pending ? "questionmark.circle" : done ? "checkmark.circle" : "minus.circle")
                     .foregroundStyle(done ? SkiffTheme.success : SkiffTheme.accentText)
                 Spacer()
-                NavigationLink { ItemDetail(item: item) } label: {
+                NavigationLink { ItemDetail(item: item, messageID: messageID) } label: {
                     Text(source).foregroundStyle(SkiffTheme.muted)
                 }.accessibilityIdentifier("skiff-pending-item-details-" + item.id)
             }.font(.caption)

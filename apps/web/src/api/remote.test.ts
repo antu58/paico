@@ -9,6 +9,7 @@ it("patches the upload preference, preserves it across unrelated deltas and send
   const file=new File(["hello"],"hello.txt");
   const ref={node_id:"cloud",device_name:"个人云空间",name:file.name,path:"/uploads/session/hello.txt",size_bytes:5,is_directory:false};
   let patched=false;
+  let uploadIntent:FormDataEntryValue|null=null;
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
@@ -23,6 +24,9 @@ it("patches the upload preference, preserves it across unrelated deltas and send
     const form=init.body as FormData;
     expect((form.get("file") as File).name).toBe(file.name);
     expect(form.get("session_id")).toBe("session");expect(form.get("bot_id")).toBe("bot");
+    expect(form.get("client_upload_id")).toBeTruthy();
+    if(!uploadIntent){uploadIntent=form.get("client_upload_id");throw new TypeError("lost reply");}
+    expect(form.get("client_upload_id")).toBe(uploadIntent);
     return Response.json(ref,{status:201});
   });
   const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
@@ -956,7 +960,8 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
     const state=await api.mutate({type:"project.node.relation",project_id:"project-web",node_id:"node-mac",relation_description:note});
     expect(state.projects[0].node_relations![0].relation_description).toBe(note);
   }
-  const updated=await api.mutate({type:"task.edit",task_id:task.id,patch:{title:"Edited",summary:"New summary"}});
+  const updated=await api.mutate({type:"task.edit",task_id:task.id,expected_version:7,patch:{title:"Edited",summary:"New summary"}});
+  expect(writes.at(-1)).toEqual(["PATCH","/api/v1/tasks/"+task.id,{title:"Edited",summary:"New summary",expected_version:7}]);
   expect(updated.projects[0].tasks![0]).toMatchObject({title:"Edited",summary:"New summary",status:"doing"});
   expect((await api.mutate({type:"task.cancel",task_id:task.id})).has_active_workers).toBe(true);
   expect((await api.mutate({type:"task.complete",task_id:"task-preview-docs"})).has_active_workers).toBe(false);
@@ -965,9 +970,9 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
   expect(started.tasks?.find(t=>t.code==="T-006")?.status).toBe("doing");
   expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks/task-preview-plan/start",{}]);
   await api.mutate({type:"task.create",project_id:"project-web",title:"Later",description:"Details"});
-  expect(writes.at(-1)).toEqual(["POST","/api/v1/projects/project-web/tasks",{title:"Later",description:"Details",status:"planned"}]);
+  expect(writes.at(-1)).toEqual(["POST","/api/v1/projects/project-web/tasks",{title:"Later",description:"Details",status:"planned",client_request_id:expect.any(String)}]);
   await api.mutate({type:"task.create",project_id:null,title:"Check",description:"",status:"todo"});
-  expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks",{title:"Check",description:"",status:"todo"}]);
+  expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks",{title:"Check",description:"",status:"todo",client_request_id:expect.any(String)}]);
   expect(writes.map(w=>(w as unknown[])[1])).not.toContain("/api/v1/workers/worker-stage2/cancel");
   expect(fetcher.mock.calls.some(([url])=>url.includes("domains=projects"))).toBe(true);
 });

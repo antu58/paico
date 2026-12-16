@@ -1897,7 +1897,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     addProperty("has_active_workers", taskHasActiveWorkers(updated.id))
                 }
             }
-            if (method == "POST" && sub in setOf("complete", "done", "cancel")) {
+            if (method == "POST" && sub in setOf("complete", "cancel")) {
                 val targetStatus = if (sub != "cancel") "done" else "canceled"
                 if (!current.active && current.status != targetStatus) throw ApiFailure(409, json("error" to "task already closed"))
                 val updated = current.copy(

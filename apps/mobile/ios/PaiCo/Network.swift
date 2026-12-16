@@ -788,41 +788,43 @@ struct Repository {
         try await tasks(projectID: id, status: status)
     }
     func createProjectTask(_ projectID: String?, title: String, description: String = "",
-                           status: String = "planned") async throws -> ProjectTask {
-        var fields = ["title": title, "status": status]
+                           status: String = "planned", requestID: String = UUID().uuidString) async throws -> ProjectTask {
+        var fields = ["title": title, "status": status, "client_request_id": requestID]
         if !description.isEmpty { fields["description"] = description }
         let path = projectID.map { "/projects/" + HTTPClient.segment($0) } ?? ""
         return try await write(Self.base + path + "/tasks", "POST", fields)
     }
-    func linkTask(_ id: String, projectID: String?) async throws -> TaskMutationResult {
+    func linkTask(_ id: String, projectID: String?, version: Int? = nil) async throws -> TaskMutationResult {
         guard projectID != "" else { throw SkiffError.invalidInput }
         return try await write(Self.base + "/tasks/" + HTTPClient.segment(id), "PATCH",
-                               ["project_id": projectID.map { $0 as Any } ?? NSNull()])
+                               taskFields(["project_id": projectID.map { $0 as Any } ?? NSNull()], version))
     }
-    func doneTask(_ id: String, summary: String? = nil) async throws -> TaskMutationResult {
-        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/done", "POST", summary.map { ["summary": $0] } ?? [:])
+    private func taskFields(_ fields: [String: Any], _ version: Int?) -> [String: Any] {
+        var body = fields
+        body["expected_version"] = version
+        return body
     }
-    func startTask(_ id: String) async throws -> TaskMutationResult {
-        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/start", "POST", [:])
+    func startTask(_ id: String, version: Int? = nil) async throws -> TaskMutationResult {
+        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/start", "POST", taskFields([:], version))
     }
-    func completeTask(_ id: String) async throws -> TaskMutationResult {
-        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/complete", "POST", [:])
+    func completeTask(_ id: String, version: Int? = nil) async throws -> TaskMutationResult {
+        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/complete", "POST", taskFields([:], version))
     }
-    func cancelTask(_ id: String) async throws -> TaskMutationResult {
-        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/cancel", "POST", [:])
+    func cancelTask(_ id: String, version: Int? = nil) async throws -> TaskMutationResult {
+        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/cancel", "POST", taskFields([:], version))
     }
-    func reopenProjectTask(id: String, summary: String? = nil) async throws -> TaskReopenResult {
+    func reopenProjectTask(id: String, summary: String? = nil, version: Int? = nil) async throws -> TaskReopenResult {
         let fields: [String: Any] = summary.map { ["summary": $0] } ?? [:]
-        return try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/reopen", "POST", fields)
+        return try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/reopen", "POST", taskFields(fields, version))
     }
     func updateTask(_ id: String, title: String? = nil, summary: String? = nil,
-                    description: String? = nil, status: String? = nil) async throws -> TaskMutationResult {
+                    description: String? = nil, status: String? = nil, version: Int? = nil) async throws -> TaskMutationResult {
         var fields: [String: String] = [:]
         fields["title"] = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         fields["summary"] = summary?.trimmingCharacters(in: .whitespacesAndNewlines)
         fields["description"] = description?.trimmingCharacters(in: .whitespacesAndNewlines)
         fields["status"] = status
-        return try await write(Self.base + "/tasks/" + HTTPClient.segment(id), "PATCH", fields)
+        return try await write(Self.base + "/tasks/" + HTTPClient.segment(id), "PATCH", taskFields(fields, version))
     }
     func projectNodeRelations(_ projectID: String) async throws -> [ProjectNodeRelation] {
         try await get(Self.base + "/projects/" + HTTPClient.segment(projectID) + "/nodes")

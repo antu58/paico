@@ -852,7 +852,8 @@ struct ProjectTaskEditSheet: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
-    let task: ProjectTask
+    // Keep the initial version paired with the draft across workspace refreshes.
+    @State private var task: ProjectTask
     @State private var title: String
     @State private var summary: String
     @State private var description: String
@@ -861,7 +862,7 @@ struct ProjectTaskEditSheet: View {
     @State private var errorText = ""
 
     init(task: ProjectTask) {
-        self.task = task
+        _task = State(initialValue: task)
         _title = State(initialValue: task.title)
         _summary = State(initialValue: task.summary)
         _description = State(initialValue: task.description)
@@ -914,7 +915,7 @@ struct ProjectTaskEditSheet: View {
                     saving = true
                     errorText = ""
                     Task {
-                        let err = await state.editProjectTask(task.id, title: title, summary: summary, description: description, status: status == task.status ? nil : status)
+                        let err = await state.editProjectTask(task.id, version: task.version, title: title, summary: summary, description: description, status: status == task.status ? nil : status)
                         saving = false
                         if let err { errorText = err } else { dismiss() }
                     }
@@ -1056,6 +1057,7 @@ struct ProjectTaskCardView: View {
     var source: String? = nil
 
     @State private var editing = false
+    @State private var cancelVersion: Int?
     @State private var confirmingCancel = false
     @State private var errorText = ""
 
@@ -1120,7 +1122,7 @@ struct ProjectTaskCardView: View {
                     Spacer()
                     if task.isPlanned {
                         Button(p.text("开始执行", "Start task")) {
-                            Task { errorText = await state.startProjectTask(task.id) ?? "" }
+                            Task { errorText = await state.startProjectTask(task.id, version: task.version) ?? "" }
                         }.frame(minHeight: 44).disabled(inFlight)
                         .accessibilityIdentifier("skiff-project-task-start-" + task.id)
                     }
@@ -1160,7 +1162,7 @@ struct ProjectTaskCardView: View {
                         Button {
                             errorText = ""
                             Task {
-                                if let err = await state.completeProjectTask(task.id) { errorText = err }
+                                if let err = await state.completeProjectTask(task.id, version: task.version) { errorText = err }
                             }
                         } label: {
                             Label(p.text("标记完成", "Mark complete"), systemImage: "checkmark.circle")
@@ -1173,6 +1175,7 @@ struct ProjectTaskCardView: View {
                         }
                         Button(role: .destructive) {
                             errorText = ""
+                            cancelVersion = task.version
                             confirmingCancel = true
                         } label: {
                             Label(p.text("取消任务", "Cancel task"), systemImage: "xmark.circle")
@@ -1181,7 +1184,7 @@ struct ProjectTaskCardView: View {
                         Button {
                             errorText = ""
                             Task {
-                                if let err = await state.reopenProjectTask(task.id) { errorText = err }
+                                if let err = await state.reopenProjectTask(task.id, version: task.version) { errorText = err }
                             }
                         } label: {
                             Label(p.text("重新打开", "Reopen"), systemImage: "arrow.counterclockwise")
@@ -1234,7 +1237,7 @@ struct ProjectTaskCardView: View {
             Button(p.text("取消任务", "Cancel task"), role: .destructive) {
                 errorText = ""
                 Task {
-                    if let err = await state.cancelProjectTask(task.id) { errorText = err }
+                    if let err = await state.cancelProjectTask(task.id, version: cancelVersion) { errorText = err }
                 }
             }
         } message: {
@@ -1435,6 +1438,7 @@ struct NewProjectPlanView: View {
     let projectID: String?
     @State private var selectedProject: String?
     @State private var status = "planned"
+    @State private var requestID = UUID().uuidString
     @State private var title = ""
     @State private var description = ""
     @State private var saving = false
@@ -1485,7 +1489,7 @@ struct NewProjectPlanView: View {
                     guard canSave else { return }
                     saving = true
                     Task {
-                        errorText = await state.createProjectTask(projectID ?? selectedProject, title: title, description: description, status: status)
+                        errorText = await state.createProjectTask(projectID ?? selectedProject, title: title, description: description, status: status, requestID: requestID)
                         saving = false
                         if errorText == nil { dismiss() }
                     }
@@ -1494,6 +1498,7 @@ struct NewProjectPlanView: View {
                 .accessibilityIdentifier("skiff-new-plan-save")
             }
         }
+        .onChange(of: [title, description, status, selectedProject ?? ""]) { requestID = UUID().uuidString }
         .skiffSheetNavigation()
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(saving)
@@ -1907,7 +1912,14 @@ struct ItemDetail: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
     var item: Item
+    var messageID: String
     private var current: Item? { state.workspace.items.first { $0.id == item.id } }
+    private var pending: Bool {
+        guard let current, ["needs-you", "blocked"].contains(current.status) else { return false }
+        return state.conversations.contains { session in
+            session.messages.contains { $0.id == messageID && $0.item_id == item.id && $0.settledCardStatus == nil }
+        }
+    }
     @State private var decision = ""
     @State private var cancel = false
 
@@ -1942,26 +1954,27 @@ struct ItemDetail: View {
                             }
                         }
 
-                        VStack(alignment: .leading, spacing: 10) {
-                            SkiffSectionHeader(p.text("处理", "Resolve"))
-                            SkiffTextField(placeholder: p.text("处理决定（可选）", "Decision (optional)"),
-                                           text: $decision, axis: .vertical, lineLimit: 2...5)
-                            if item.status == "needs-you" {
-                                SkiffPrimaryButton(title: p.text("确认", "Confirm"), fullWidth: true) {
-                                    update("done", defaultDecision: p.text("确认", "Confirmed"))
+                        if pending {
+                            VStack(alignment: .leading, spacing: 10) {
+                                SkiffSectionHeader(p.text("处理", "Resolve"))
+                                SkiffTextField(placeholder: p.text("处理决定（可选）", "Decision (optional)"),
+                                               text: $decision, axis: .vertical, lineLimit: 2...5)
+                                if item.status == "needs-you" {
+                                    SkiffPrimaryButton(title: p.text("确认", "Confirm"), fullWidth: true) {
+                                        update("done", defaultDecision: p.text("确认", "Confirmed"))
+                                    }
                                 }
+                                HStack(spacing: 8) {
+                                    SkiffSecondaryButton(title: p.text("进行中", "In progress"), fullWidth: true, compact: true) { update("doing") }
+                                    SkiffSecondaryButton(title: p.text("已完成", "Completed"), fullWidth: true, compact: true) { update("done") }
+                                }
+                                Button { cancel = true } label: {
+                                    Text(p.text("取消事项", "Cancel item"))
+                                }
+                                .buttonStyle(SkiffDangerButtonStyle(fullWidth: true, solid: false))
                             }
-                            HStack(spacing: 8) {
-                                SkiffSecondaryButton(title: p.text("进行中", "In progress"), fullWidth: true, compact: true) { update("doing") }
-                                SkiffSecondaryButton(title: p.text("已完成", "Completed"), fullWidth: true, compact: true) { update("done") }
-                                SkiffSecondaryButton(title: p.text("已阻塞", "Blocked"), fullWidth: true, compact: true) { update("blocked") }
-                            }
-                            Button { cancel = true } label: {
-                                Text(p.text("取消事项", "Cancel item"))
-                            }
-                            .buttonStyle(SkiffDangerButtonStyle(fullWidth: true, solid: false))
+                            .disabled(state.busy)
                         }
-                        .disabled(state.busy)
                     }
                     .padding(16)
                     .frame(maxWidth: 640)
@@ -1977,12 +1990,12 @@ struct ItemDetail: View {
         .background(SkiffTheme.canvas.ignoresSafeArea())
         .confirmationDialog(p.text("取消此事项？", "Cancel this item?"), isPresented: $cancel) {
             Button(p.text("确认取消", "Cancel item"), role: .destructive) {
-                Task { if let current, await state.updateItem(current, status: current.status, cancel: true) { dismiss() } }
+                Task { if let current, await state.updateItem(current, status: "canceled", messageID: messageID) { dismiss() } }
             }
             Button(p.text("保留", "Keep"), role: .cancel) {}
         }
     }
     private func update(_ status: String, defaultDecision: String = "") {
-        Task { if let current, await state.updateItem(current, status: status, decision: decision.isEmpty ? defaultDecision : decision) { dismiss() } }
+        Task { if let current, await state.updateItem(current, status: status, decision: decision.isEmpty ? defaultDecision : decision, messageID: messageID) { dismiss() } }
     }
 }

@@ -4063,7 +4063,7 @@ describe("stage 2 projects and workspace configuration",()=>{
     await menu(project,done.id);expect(button(document,"重新打开")).toBeTruthy();
     expect(button(document,"取消任务")).toBeUndefined();
     await click(button(document,"重新打开"));
-    expect(reopen).toHaveBeenCalledWith(done.id,undefined);
+    expect(reopen).toHaveBeenCalledWith(done.id,undefined,done.version);
     expect(card(project,done.id).dataset.status).toBe("doing");
     expect(card(project,done.id).textContent).not.toContain(done.summary);
     expect(project.querySelectorAll(`[data-task-id="${done.id}"]`)).toHaveLength(1);

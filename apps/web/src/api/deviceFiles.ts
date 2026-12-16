@@ -34,6 +34,10 @@ type Upload = {
   transfers: Pick<ReturnType<typeof createNodeCapabilitiesApi>, "send">;
 };
 
+// Preserve an ambiguous attempt while the selected file is retained. Once
+// acknowledged, a new upload of the same File is a distinct user intent.
+const pendingUploads = new WeakMap<File, Map<string,string>>();
+
 // Capture the selected device at selection time. Neither a failed send nor an
 // incomplete workspace projection authorizes trying a different destination.
 export async function uploadDeviceFile(file: File, upload: Upload): Promise<LocalFileRef> {
@@ -47,9 +51,15 @@ export async function uploadDeviceFile(file: File, upload: Upload): Promise<Loca
     if(file.size>maxAttachmentBytes)throw Error(zh?"单个文件不能超过 20 MB。":"Files must be 20 MB or smaller.");
     try {
       await prepare?.();
-      const ref=await api.uploadCloudFile(file,{session_id,bot_id});
+      const scope=JSON.stringify([state.account?.user_id,bot_id,session_id]);
+      const attempts=pendingUploads.get(file)??new Map<string,string>();
+      const client_upload_id=attempts.get(scope)??crypto.randomUUID();
+      attempts.set(scope,client_upload_id);
+      pendingUploads.set(file,attempts);
+      const ref=await api.uploadCloudFile(file,{session_id,bot_id,client_upload_id});
       if(ref.node_id!=="cloud" || !ref.name || ref.path!==`/uploads/${session_id}/${ref.name}` || ref.size_bytes!==file.size || ref.is_directory!==false)
         throw Error("Invalid cloud upload receipt");
+      attempts.delete(scope);
       return ref;
     } catch(error) {
       const {code,status}=(error??{}) as {code?:string;status?:number};

@@ -120,15 +120,18 @@ export function TaskCard({task,state,lang,openTask,mutate,openProject,showDetail
   const anchor=useRef<HTMLButtonElement>(null),[menu,setMenu]=useState(false),[dialog,setDialog]=useState<"edit"|"cancel"|"link"|null>(null);
   const [editStatus,setEditStatus]=useState(task.status);
   const [expanded,setExpanded]=useState(false),[description,setDescription]=useState(task.description);
-  const edit=()=>{setMenu(false);setDescription(task.description);setTitle(task.title);setSummary(task.summary||"");setEditStatus(task.status);setDialog("edit");};
+  const dialogVersion=useRef(task.version);
+  const edit=()=>{dialogVersion.current=task.version;setMenu(false);setDescription(task.description);setTitle(task.title);setSummary(task.summary||"");setEditStatus(task.status);setDialog("edit");};
   const [project,setProject]=useState(task.project_id??"");
   const [title,setTitle]=useState(task.title),[summary,setSummary]=useState(task.summary||""),[busy,setBusy]=useState(false);
   const EditIcon = statuses[editStatus]?.icon ?? Circle;
   const submitting=useRef(false);
-  const submit=async(action:Parameters<Mutate>[0])=>{
+  const submit=async(action:Extract<Parameters<Mutate>[0],{type:`task.${string}`;task_id:string}>)=>{
     if(submitting.current)return;
     submitting.current=true;
     setBusy(true);
+    const version=dialog?dialogVersion.current:task.version;
+    if(version!==undefined)action={...action,expected_version:version};
     try{if(await mutate(action))setDialog(null);}finally{submitting.current=false;setBusy(false);}
   };
   const name=memberName(state,task.bot_id,task.bot_name,lang);
@@ -169,10 +172,10 @@ export function TaskCard({task,state,lang,openTask,mutate,openProject,showDetail
       {!close&&task.status==="planned"&&<button onClick={()=>{setMenu(false);void submit({type:"task.start",task_id:task.id})}}><Play size={13}/>{zh?"开始执行":"Start task"}</button>}
       {(openProject||close)&&task.bot_id&&task.session_id&&<button onClick={()=>{setMenu(false);openTask(task.bot_id!,task.session_id!);}}>{zh?"查看对话":"Open chat"}</button>}
       {active(task)?<>
-      {(task.project_id||state.projects.length>0)&&<button onClick={()=>{setMenu(false);setProject(task.project_id??"");setDialog("link")}}><Folder size={15}/>{zh?"关联项目":"Link project"}</button>}
+      {(task.project_id||state.projects.length>0)&&<button onClick={()=>{setMenu(false);setProject(task.project_id??"");dialogVersion.current=task.version;setDialog("link")}}><Folder size={15}/>{zh?"关联项目":"Link project"}</button>}
       <button onClick={()=>{setMenu(false);void submit({type:"task.complete",task_id:task.id});}}><Check size={15}/>{zh?"标记完成":"Mark complete"}</button>
       <button onClick={edit}><Pencil size={15}/>{zh?"编辑标题/摘要":"Edit title / summary"}</button>
-      <button className="danger" onClick={()=>{setMenu(false);setDialog("cancel");}}><X size={15}/>{zh?"取消任务":"Cancel task"}</button>
+      <button className="danger" onClick={()=>{setMenu(false);dialogVersion.current=task.version;setDialog("cancel");}}><X size={15}/>{zh?"取消任务":"Cancel task"}</button>
       </>:<button disabled={busy} onClick={()=>{setMenu(false);void submit({type:"task.reopen",task_id:task.id});}}><RotateCcw size={15}/>{zh?"重新打开":"Reopen"}</button>}
     </Popover>}
     {dialog==="link"&&<Modal close={()=>setDialog(null)} dismissible={!busy} closeLabel={zh?"关闭":"Close"} title={zh?"关联项目":"Link project"}
@@ -204,18 +207,22 @@ export function TaskCard({task,state,lang,openTask,mutate,openProject,showDetail
 export function NewPlan({project,projects,lang,mutate}:{project?:Project;projects?:Project[];lang:Lang;mutate:Mutate}){
   const zh=lang==="zh", label=zh?"新建任务":"New task";
   const [projectID,setProjectID]=useState("");
+  const attempt=useRef<{body:string;id:string}|undefined>(undefined);
   const [status,setStatus]=useState<"planned"|"todo">("planned");
   const Icon = statuses[status].icon;
   const [open,setOpen]=useState(false),[title,setTitle]=useState(""),[description,setDescription]=useState("");
   const [busy,setBusy]=useState(false);
   return <>
-    <button className={project?"secondary":"primary"} onClick={()=>{setProjectID("");setStatus("planned");setTitle("");setDescription("");setOpen(true);}}><Plus size={14}/>{label}</button>
+    <button className={project?"secondary":"primary"} onClick={()=>{setProjectID("");setStatus("planned");setTitle("");setDescription("");attempt.current=undefined;setOpen(true);}}><Plus size={14}/>{label}</button>
     {open&&<Modal title={label} close={()=>setOpen(false)} closeLabel={zh?"关闭":"Close"} dismissible={!busy} onSubmit={async e=>{
       e.preventDefault();
       if(!title.trim()||busy)return;
       setBusy(true);
       try {
-        if(await mutate({type:"task.create",project_id:project?.project_id||projectID||null,status,title:title.trim(),description:description.trim()}))setOpen(false);
+        const fields={project_id:project?.project_id||projectID||null,status,title:title.trim(),description:description.trim()};
+        const body=JSON.stringify(fields);
+        if(attempt.current?.body!==body)attempt.current={body,id:crypto.randomUUID()};
+        if(await mutate({type:"task.create",...fields,client_request_id:attempt.current.id}))setOpen(false);
       } finally {setBusy(false);}
     }}>
       <Field label={zh?"标题":"Title"}><input autoFocus required maxLength={120} value={title} onChange={e=>setTitle(e.target.value)}/></Field>
