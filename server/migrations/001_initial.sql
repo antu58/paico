@@ -593,6 +593,53 @@ CREATE TABLE memory_revisions (
 CREATE UNIQUE INDEX memory_current ON memory_revisions(user_id,bot_id,entry_id) WHERE status='current';
 CREATE INDEX memory_topics ON memory_revisions(user_id,bot_id,topic,position) WHERE status='current';
 
+-- A session acknowledges only the runtime checkpoint installed with its reply.
+CREATE TABLE memory_checkpoints (
+    user_id text NOT NULL,
+    session_id text NOT NULL,
+    checkpoint text NOT NULL,
+    PRIMARY KEY(user_id,session_id),
+    FOREIGN KEY(user_id,session_id) REFERENCES bot_sessions(user_id,id) ON DELETE CASCADE
+);
+
+CREATE TABLE memory_upkeep_state (
+    user_id text NOT NULL,
+    bot_id text NOT NULL,
+    pressure_hash text NOT NULL,
+    task_seq bigint NOT NULL,
+    PRIMARY KEY(user_id,bot_id),
+    FOREIGN KEY(user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
+);
+
+-- Exclude Markdown decoration, generated dates, spacing and topic pointers.
+-- Hash whole sections and individual lines, so moving a fact cannot revive it.
+CREATE FUNCTION memory_keys(body text) RETURNS SETOF bytea
+LANGUAGE sql IMMUTABLE STRICT AS $$
+    WITH lines AS (
+        SELECT n, lower(regexp_replace(regexp_replace(regexp_replace(
+            v, '^[[:space:]]*([-*][[:space:]]+)?([0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]]+)?', ''),
+            '[[:space:]]*\(详见 memory/[-_a-z0-9]+\.md\)[[:space:]]*$', ''),
+            '[[:space:]　]+', '', 'g')) AS value
+        FROM regexp_split_to_table(body, E'\n') WITH ORDINALITY AS l(v,n)
+        WHERE v !~ '^#{1,6}[[:space:]]'
+    ), keys AS (
+        SELECT value FROM lines UNION SELECT string_agg(value,'' ORDER BY n) FROM lines
+    )
+    SELECT sha256(convert_to(value,'UTF8')) FROM keys WHERE value <> ''
+$$;
+
+CREATE TABLE memory_tombstones (
+    user_id text NOT NULL,
+    bot_id text NOT NULL,
+    entry_id text NOT NULL,
+    revision bigint NOT NULL,
+    fingerprint bytea NOT NULL,
+    withdrawn_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(user_id,bot_id,fingerprint,entry_id,revision),
+    FOREIGN KEY(user_id,bot_id,entry_id,revision) REFERENCES memory_revisions(user_id,bot_id,entry_id,revision) ON DELETE CASCADE
+);
+CREATE INDEX memory_withdrawals ON memory_tombstones(user_id,bot_id,withdrawn_at DESC);
+
 CREATE TABLE workers (
     task_epoch bigint,
     user_id text NOT NULL,
