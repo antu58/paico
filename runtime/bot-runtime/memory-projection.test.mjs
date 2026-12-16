@@ -112,12 +112,12 @@ async function agyTurn(root,prompt,extra=[]){
       "CREATE TABLE IF NOT EXISTS steps(idx INTEGER PRIMARY KEY,step_type INTEGER,status INTEGER,step_format INTEGER,step_payload BLOB)");
     let i=db.prepare("SELECT count(*) AS n FROM steps").get().n;
     if(!i)db.prepare("INSERT INTO trajectory_meta VALUES(?,?)").run(ref,"fixture-trajectory");
-    const add=db.prepare("INSERT INTO steps VALUES(?,?,3,0,?)");
-    for(const [code,type,source,content,details={},payload=content] of [
+    const add=db.prepare("INSERT INTO steps VALUES(?,?,?,0,?)");
+    for(const [code,type,source,content,{dbStatus=3,...details}={},payload=content] of [
       [14,"USER_INPUT","USER_EXPLICIT",agyInput(prompt),{},prompt],...extra,
       [15,"PLANNER_RESPONSE","MODEL","fixture answer",{model:"fixture"}],
     ]){
-      add.run(i,code,Buffer.from("fixture:"+payload));
+      add.run(i,code,dbStatus,Buffer.from("fixture:"+payload));
       records+=JSON.stringify({type,source,status:"DONE",step_index:i++,created_at:clock,content,...details})+"\n";
     }
   }finally{db.close()}
@@ -165,6 +165,47 @@ test("Agy native pair: 20 turns, one full, 19 silent, one changed line; no cross
       assert.equal(memoryProjection({...body,...changes},state,proof).mode,"full");
     assert.equal(botTurnRules({...body,external:true},false,plan),empty);
     previousRoot=root;
+  }
+});
+
+test("Agy accepts paired completed MCP results only, never 132/7 or partial tool batches",async t=>{
+  const parent=await mkdtemp(join(tmpdir(),"agy-tools-"));
+  t.after(()=>rm(parent,{recursive:true,force:true}));
+  const calls=[15,"PLANNER_RESPONSE","MODEL",undefined,{model:"fixture",tool_calls:[
+    {name:"memory",args:{op:"add",text:"fixture"}},{name:"tasks",args:{op:"list"}},
+  ]},"calls"];
+  const result=[132,"GENERIC","MODEL","fixture result"];
+  for(const [name,events] of [
+    ["complete",[calls,result,result]],
+    ["missing",[calls,result]],
+    ["extra",[calls,result,result,result]],
+    ["orphan",[result]],
+    ["error",[calls,result,[...result,{dbStatus:7,status:"ERROR"}]]],
+    ["false done",[calls,result,[...result,{dbStatus:7}]]],
+    ["running",[calls,result,[...result,{status:"RUNNING"}]]],
+    ["false success",[calls,result,[...result,{status:"ERROR"}]]],
+    ["unknown",[calls,result,[...result,{dbStatus:99}]]],
+  ]){
+    const root=join(parent,name),body={...fixture(),engine:"agy"};
+    const plan=memoryProjection(body),prompt=botTurnRules(body,false,plan)+"\n\nfixture";
+    await agyTurn(root,prompt,events);
+    const proof=await nativeMemoryProof(root,"agy",ref,prompt,null,"fixture answer");
+    const memory=plan.checkpoint(ref,proof);
+    if(name!=="complete"){
+      assert.equal(proof,undefined,name);
+      assert.equal(memory,undefined,name);
+      assert.equal(await nativeMemoryProof(root,"agy",ref),undefined,name);
+      continue;
+    }
+    assert.ok(memory);
+    body.external_session_id=ref;
+    body.memory_sync.ack=checkpointID(memory);
+    const resumed=await nativeMemoryProof(root,"agy",ref);
+    assert.equal(memoryProjection(body,{ref,memory},resumed).mode,"none");
+    body.memory+="- 2026-01-01 fixture\n";
+    const next=memoryProjection(body,{ref,memory},resumed);
+    assert.equal(next.mode,"delta");
+    assert.deepEqual(next.delta.previous_lines,[{line:63,remove:0,insert:["- 2026-01-01 fixture"]}]);
   }
 });
 

@@ -188,6 +188,13 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 			jsonOut(w, 200, map[string]bool{"ok": true})
 			return
 		}
+		tool := func(name, input string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest("POST", "/internal/tools/"+name, strings.NewReader(input))
+			req.Header.Set("Authorization", "Bearer "+body["token"].(string))
+			response := httptest.NewRecorder()
+			h.ServeHTTP(response, req)
+			return response
+		}
 		switch body["message"] {
 		case "agy login fixture":
 			jsonOut(w, 422, map[string]string{"code": "cli_auth_required", "error": "private fixture diagnostic"})
@@ -201,13 +208,6 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 				return
 			}
 		case "dispatch fixture":
-			tool := func(name, input string) *httptest.ResponseRecorder {
-				req := httptest.NewRequest("POST", "/internal/tools/"+name, strings.NewReader(input))
-				req.Header.Set("Authorization", "Bearer "+body["token"].(string))
-				response := httptest.NewRecorder()
-				h.ServeHTTP(response, req)
-				return response
-			}
 			lookup := tool("lookup_nodes", "{}")
 			if lookup.Code != 200 || !strings.Contains(lookup.Body.String(), "claude") {
 				t.Errorf("unexpected node lookup: %d %s", lookup.Code, lookup.Body)
@@ -244,13 +244,12 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/collaboration-chat" {
-			// The receipt wakes the owner Bot with a scoped, active conversation.
-			req := httptest.NewRequest("POST", "/internal/tools/list_workers", strings.NewReader(`{}`))
-			req.Header.Set("Authorization", "Bearer "+body["token"].(string))
-			response := httptest.NewRecorder()
-			h.ServeHTTP(response, req)
-			if response.Code != 200 {
-				t.Errorf("report turn lost its scoped worker lookup: %d", response.Code)
+			// The receipt can read the owner's current memory, not legacy worker lists.
+			if got := tool("read_memory_index", "{}"); got.Code != 200 {
+				t.Errorf("report turn lost its scoped memory lookup: %d", got.Code)
+			}
+			if got := tool("list_workers", "{}"); got.Code != 403 {
+				t.Errorf("report turn exposed a retired tool: %d", got.Code)
 			}
 			jsonOut(w, 200, map[string]string{"text": "Agy 汇报：桌面摘要已完成", "external_session_id": "agy-report-context"})
 			return

@@ -51,8 +51,10 @@ async function agyProof(root,ref,prompt,previous,reply){
     const meta=db.prepare("SELECT cascade_id,trajectory_id FROM trajectory_meta LIMIT 2").all();
     if(meta.length!==1||meta[0].cascade_id!==ref||typeof meta[0].trajectory_id!=="string"||!sessionID.test(meta[0].trajectory_id))return;
     const chain=createHash("sha256").update(meta[0].trajectory_id);
-    let count=0,request,answer,freshUsers=0,pendingTool=false;
+    let count=0,request,answer,freshUsers=0,pendingTools=0;
     for(const step of db.prepare("SELECT idx,step_type,status,step_format,step_payload FROM steps ORDER BY idx").iterate()){
+      // Agy 1.5.32: GENERIC (132) status 7 maps to ERROR, even if a
+      // later planner response succeeds. Require both 3 and DONE per step.
       if(step.idx!==count||step.status!==3||step.step_format!==0||!(step.step_payload instanceof Uint8Array))return;
       const row=JSON.parse(lines[count]),schema=agyTypes.get(row.type);
       if(!schema||row.step_index!==count||schema[0]!==step.step_type||row.source!==schema[1]||row.status!=="DONE"||
@@ -67,17 +69,17 @@ async function agyProof(root,ref,prompt,previous,reply){
         if(count>=(previous?.count??0))freshUsers++;
         answer=undefined;
       }else if(row.type==="PLANNER_RESPONSE"){
-        if(!request||answer||pendingTool||typeof row.model!=="string"||!row.model)return;
+        if(!request||answer||pendingTools||typeof row.model!=="string"||!row.model)return;
         if(row.tool_calls!==undefined){
           if(!Array.isArray(row.tool_calls)||!row.tool_calls.length)return;
-          pendingTool=true;
+          pendingTools=row.tool_calls.length;
         }else{
           if(typeof content!=="string"||!content.trim()||!data.includes(content))return;
           answer=content;
         }
       }else if(row.type==="GENERIC"){
-        if(!request||answer||typeof content!=="string")return;
-        pendingTool=false;
+        if(!pendingTools||typeof content!=="string")return;
+        pendingTools--;
       }else if(typeof content!=="string"||!content.includes("\n<SYSTEM_MESSAGE>\n")||
                !content.endsWith("\n</SYSTEM_MESSAGE>")||agyBoundary.test(content))return;
       // SQLite pages can change on append; prior logical steps must not.

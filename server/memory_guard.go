@@ -49,7 +49,7 @@ func verifyWithdrawnIndex(ctx context.Context, q querier, user, bot string, idx 
 	must(q.QueryRowContext(ctx, `SELECT CASE WHEN
       EXISTS(SELECT FROM memory_tombstones WHERE user_id=$1 AND bot_id=$2) AND
       EXISTS(SELECT FROM memory_revisions WHERE user_id=$1 AND bot_id=$2 AND topic='')
-      THEN (SELECT encode(sha256(convert_to(coalesce(string_agg(body||E'\\n','' ORDER BY position),''),'UTF8')),'hex')
+      THEN (SELECT encode(sha256(convert_to(coalesce(string_agg(body||chr(10),'' ORDER BY position),''),'UTF8')),'hex')
         FROM memory_revisions WHERE user_id=$1 AND bot_id=$2 AND topic='' AND status='current')
       ELSE '' END`, user, bot).Scan(&expected))
 	require(expected == "" || expected == idx.personalDigest(), 409, "MEMORY_SNAPSHOT_CHANGED: 记忆快照与版本不一致")

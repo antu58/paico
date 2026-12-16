@@ -140,6 +140,64 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	check(reply.memorySeen)
 }
 
+func TestMemoryWithdrawnIndexAcrossSessions(t *testing.T) {
+	for _, change := range []string{"topic", "forget"} {
+		t.Run(change, func(t *testing.T) {
+			f, dir, _ := personalFixture(t)
+			bot := f.bots[0]
+			path := filepath.Join(dir, "MEMORY.md")
+			const first, second, third = "验收先列风险", "复核保留双栏", "合成分组丙"
+			for _, note := range []string{first, second} {
+				f.tool(f.sender, "save_memory", map[string]any{"note": note}, 200)
+			}
+			backup := memoryContents(t, path)
+			f.tool(f.sender, "save_memory", map[string]any{"note": third}, 200)
+			if change == "forget" {
+				backup = memoryContents(t, path)
+				f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "note": third}, 200)
+			} else {
+				for _, input := range []map[string]any{
+					{"op": "add", "topic": "review", "text": "合成样式旧版"},
+					{"op": "update", "topic": "review", "old_text": "旧版", "text": "新版"},
+				} {
+					f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": input}, 200)
+				}
+			}
+			f.fact("SELECT FROM memory_tombstones WHERE user_id=$1 AND bot_id=$2", f.p.UserID, bot)
+			f.tool(f.sender, "read_memory_index", nil, 200)
+
+			views := make(chan string, 2)
+			model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct{ Memory string }
+				must(json.NewDecoder(r.Body).Decode(&body))
+				views <- body.Memory
+				jsonOut(w, 200, map[string]string{"text": "核对成功"})
+			}))
+			defer model.Close()
+			f.a.runtimeURL = model.URL
+			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
+			fresh := f.a.createChatSession(f.ctx, f.a.db, f.p, bot, "新会话")
+			for _, session := range []string{fresh, f.origin} {
+				api := foregroundTestAPI{t, f.a, f.p, bot, session}
+				api.send("核对当前约定", "queue", nil, 200)
+				f.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='核对成功' AND status='sent'", session)
+				view := <-views
+				if !strings.Contains(view, first) || !strings.Contains(view, second) || strings.Contains(view, third) != (change == "topic") {
+					t.Fatal("hot memory does not reflect current facts")
+				}
+			}
+
+			f.nextWorkspaceTurn()
+			exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id,queue_input)
+				VALUES($1,$2,'user','核对备份',$3,'{"owner_workbench":true}')`, id(), f.origin, f.turn)
+			must(os.WriteFile(path, []byte(backup), 0600))
+			if got := f.tool(f.sender, "read_memory_index", nil, 409); got["code"] != "MEMORY_SNAPSHOT_CHANGED" {
+				t.Fatal("stale backup did not trip the snapshot guard", got)
+			}
+		})
+	}
+}
+
 func TestMemoryPublicationAndMissingPointer(t *testing.T) {
 	root, err := os.OpenRoot(t.TempDir())
 	must(err)
