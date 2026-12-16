@@ -109,6 +109,20 @@ func containerSettings(root string) (*userContainers, error) {
 	return m, nil
 }
 
+// Docker can update limits on a running container. Compare inspect's base
+// units with the same CPU, memory and PID settings used at creation.
+func (m *userContainers) matchesLimits(nanoCPUs, memory, pids int64) bool {
+	cpu, cpuErr := strconv.ParseFloat(m.cpus, 64)
+	count, pidErr := strconv.ParseInt(m.pids, 10, 32)
+	if cpuErr != nil || pidErr != nil || nanoCPUs <= 0 || float64(nanoCPUs)/1e9 != cpu || pids <= 0 || pids != count {
+		return false
+	}
+	size := strings.ToLower(m.memory)
+	number := strings.TrimRight(size, "kmgb")
+	unit := map[string]int64{"": 1, "b": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[size[len(number):]]
+	return memory > 0 && unit > 0 && memory%unit == 0 && strconv.FormatInt(memory/unit, 10) == number
+}
+
 func (m *userContainers) control(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

@@ -179,22 +179,27 @@ func (b *userContainer) githubReady() (bool, error) {
 }
 
 func (b *userContainer) owns(c config) bool {
-	return c.shared != nil && c.shared.box == b && c.NodeID == "cloud" && validID.MatchString(b.user) && b.user == c.UserID &&
+	return b != nil && c.shared != nil && c.shared.box == b && c.NodeID == "cloud" && validID.MatchString(b.user) && b.user == c.UserID &&
 		b.manager != nil && b.manager.lock != nil && validHash.MatchString(b.manager.network) &&
 		c.shared.root == filepath.Join(b.manager.root, b.user) && b.dir == filepath.Join(b.manager.root, ".sandboxes", b.user)
 }
 
+func usesOuterSandbox(engine string) bool {
+	return engine == "codex" || engine == "agy"
+}
+
 // Docker IDs and mounts are immutable. Check the running instance again
 // (including warm resumes), without ever inspecting its environment.
-func (b *userContainer) isolatedCodex(ctx context.Context, c config, j protocol.Job, exe string) bool {
-	if j.Engine != "codex" || !b.owns(c) || !validHash.MatchString(b.id) || b.toolMount || j.NodeID != c.NodeID || j.UserID != b.user || c.workerID != j.ID || !validID.MatchString(j.ID) ||
+func (b *userContainer) verifiedOuterSandbox(ctx context.Context, c config, j protocol.Job, exe string) bool {
+	if !usesOuterSandbox(j.Engine) || !b.owns(c) || !validHash.MatchString(b.id) || b.toolMount ||
+		j.NodeID != c.NodeID || j.UserID != b.user || c.workerID != j.ID || !validID.MatchString(j.ID) ||
 		!inside(containerBin, exe) && !inside("/usr/bin", exe) && !inside("/usr/local/bin", exe) {
 		return false
 	}
-	const inspect = `{{.Id}} {{.Name}} {{.State.Running}} {{.Config.User}} {{.Config.WorkingDir}} {{len .Mounts}} {{index .Config.Labels "com.paico.cloud.worker-root"}} {{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}} {{json .HostConfig}}`
+	const inspect = `{{.Id}} {{.Name}} {{.State.Running}} {{.Config.User}} {{.Config.WorkingDir}} {{len .Mounts}} {{index .Config.Labels "com.paico.cloud.worker-root"}} {{len .NetworkSettings.Networks}} {{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}} {{json .HostConfig}}`
 	info, err := b.manager.control(ctx, "inspect", "--type=container", "--format", inspect, b.id)
 	specs := b.mounts()
-	header := strings.Join([]string{b.id, "/" + b.name(), "true", "1000:1000", containerWork, strconv.Itoa(len(specs)), b.manager.scope, b.manager.network, ""}, " ")
+	header := strings.Join([]string{b.id, "/" + b.name(), "true", "1000:1000", containerWork, strconv.Itoa(len(specs)), b.manager.scope, "1", b.manager.network, ""}, " ")
 	host, ok := strings.CutPrefix(info, header)
 	if err != nil || !ok {
 		return false
@@ -215,9 +220,9 @@ func (b *userContainer) isolatedCodex(ctx context.Context, c config, j protocol.
 		}
 	}
 	if json.Unmarshal([]byte(host), &h) != nil || h.Privileged || !h.ReadonlyRootfs || h.IpcMode != "none" || h.PidMode != "" ||
-		len(h.CapAdd)+len(h.Binds)+len(h.Devices) != 0 || !slices.Contains(h.CapDrop, "ALL") ||
+		len(h.CapAdd)+len(h.Binds)+len(h.Devices) != 0 || !slices.Equal(h.CapDrop, []string{"ALL"}) ||
 		len(h.SecurityOpt) != 1 || (h.SecurityOpt[0] != "no-new-privileges:true" && h.SecurityOpt[0] != "no-new-privileges") ||
-		h.NanoCpus <= 0 || h.Memory <= 0 || h.PidsLimit <= 0 {
+		!b.manager.matchesLimits(h.NanoCpus, h.Memory, h.PidsLimit) {
 		return false
 	}
 	// Compare the full set of bind sources or named-volume subpaths against
@@ -284,8 +289,9 @@ func (b *userContainer) command(ctx context.Context, c config, j protocol.Job, e
 		}
 	}
 	// Do not expose additional tool login material to unsandboxed children.
+	outer := usesOuterSandbox(j.Engine)
 	var ready bool
-	if j.Engine != "codex" {
+	if !outer {
 		var err error
 		ready, err = b.githubReady()
 		if err != nil {
@@ -309,15 +315,25 @@ func (b *userContainer) command(ctx context.Context, c config, j protocol.Job, e
 	if err := b.start(ctx); err != nil {
 		return nil, err
 	}
-	if j.Engine == "codex" {
-		if len(args) == 0 || !b.isolatedCodex(ctx, c, j, exe) {
+	opts = append(opts, b.id, "/usr/bin/setsid", "--wait", "--", exe)
+	if outer {
+		if len(args) == 0 || !b.verifiedOuterSandbox(ctx, c, j, exe) {
 			return nil, errors.New("cloud worker isolation check failed")
 		}
 		// This is the sole transition to the outer sandbox. No host command
 		// or fallback receives these arguments, even when Docker exec fails.
-		args = codexArguments(j, args[len(args)-1], "-c", `sandbox_mode="danger-full-access"`, "-c", `approval_policy="never"`)
+		switch j.Engine {
+		case "codex":
+			args = codexArguments(j, args[len(args)-1], "-c", `sandbox_mode="danger-full-access"`, "-c", `approval_policy="never"`)
+		case "agy":
+			// Auto mode can still require interactive approval. Prefix the
+			// Docker-only flag so the original argv and final prompt stay intact.
+			if !strings.HasPrefix(args[len(args)-1], "--print=") {
+				return nil, errors.New("invalid cloud Agy print arguments")
+			}
+			opts = append(opts, "--dangerously-skip-permissions")
+		}
 	}
-	opts = append(opts, b.id, "/usr/bin/setsid", "--wait", "--", exe)
 	cmd := exec.CommandContext(ctx, b.manager.docker, append(opts, args...)...)
 	// Killing the local Docker client alone does not terminate an exec.
 	cmd.Cancel = b.drain
