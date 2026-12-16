@@ -67,6 +67,38 @@ func TestObservedTerminalWorkerSuppressesOnlyItsOwnWake(t *testing.T) {
 	}
 }
 
+func TestTaskDetailConsumesOnlyReturnedDeviceResult(t *testing.T) {
+	for _, ref := range []string{"task_code", "task_id"} {
+		t.Run(ref, func(t *testing.T) {
+			f := newCollaborationFixture(t)
+			deviceTurnInput(f.ctx, f.a.db, f.origin, f.turn, id())
+			task := f.tool(f.sender, "create_project_task", map[string]any{"title": "verify"}, 201)
+			worker := f.worker(f.origin, f.bots[0], "desk", "running")
+			other := f.worker(f.origin, f.bots[0], "desk", "running")
+			exec(f.ctx, f.a.db, `UPDATE workers SET task_id=$2 WHERE id=$1`, worker, task["id"])
+			args := map[string]any{"status": "all", "task_code": task["code"]}
+			f.tool(f.sender, "list_project_tasks", args, 200) // Still running.
+			exec(f.ctx, f.a.db, `UPDATE workers SET status='succeeded',log_summary='verified' WHERE id IN ($1,$2)`, worker, other)
+			f.tool(f.sender, "list_project_tasks", map[string]any{"status": "all"}, 200)
+			f.tool(f.sender, "list_project_tasks", map[string]any{"task_id": task["id"], "status": "planned"}, 200)
+			f.fact("SELECT FROM worker_completion_listeners WHERE worker_id=$1 AND terminal_at IS NOT NULL", worker)
+			if ref == "task_id" {
+				drainDomainEvents(f.ctx, f.a)
+				args = map[string]any{"status": "all", "task_id": task["id"]}
+			}
+			result := f.tool(f.sender, "use_action", map[string]any{"action": "tasks.list", "input": args}, 200)
+			row := result["tasks"].([]any)[0].(map[string]any)["activities"].([]any)[0].(map[string]any)
+			if row["activity_id"] != worker || row["status"] != "succeeded" || row["summary"] != "verified" {
+				t.Fatal("device result was not returned", row)
+			}
+			drainDomainEvents(f.ctx, f.a)
+			f.fact("SELECT 1 WHERE NOT EXISTS (SELECT FROM bot_collaboration_turns WHERE worker_id=$1)", worker)
+			f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", other)
+			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND queue_input->'memory_devices' ? $2", f.turn, worker)
+		})
+	}
+}
+
 func TestStopAllDoesNotRequeueActiveCollaboration(t *testing.T) {
 	f := newCollaborationFixture(t)
 	key := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)["id"]

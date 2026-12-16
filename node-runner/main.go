@@ -999,7 +999,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	if isolatedCLI(j.Engine) || j.Engine == "agy" {
 		result.profileHome = home
 		if box != nil {
-			result.profileHome = filepath.Join(box.dir, "runtime", "home")
+			result.profileHome = box.runtimePath("home")
 		}
 	}
 	if j.Engine == "kimi" {
@@ -1041,13 +1041,18 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	conn.liveProgress.phase(j.ID, "launch", "正在启动执行器")
 	var authOut, authErr agyAuthWatch
 	if j.Engine == "agy" {
-		if c.shared != nil && j.AuthKind == "cli_login" && !sameAgyProfile(filepath.Join(cliHomesRoot(), c.UserID, "agy"), home) {
+		// box.command has already moved the staged HOME into the runtime mount.
+		if c.shared != nil && j.AuthKind == "cli_login" && !sameAgyProfile(filepath.Join(cliHomesRoot(), c.UserID, "agy"), result.profileHome) {
 			fail("Agy 登录资料已变更")
 			return
 		}
 		authOut.stop, authErr.stop = cancel, cancel
 		cmd.Stdout = io.MultiWriter(&authOut, cmd.Stdout)
 		cmd.Stderr = io.MultiWriter(&authErr, &result.outcome)
+	}
+	if box != nil {
+		// Pre-launch rejection has no writer: let box.end clear the moved HOME.
+		box.uncertain = true
 	}
 	if err = cmd.Start(); err == nil {
 		conn.liveProgress.running(j.ID)

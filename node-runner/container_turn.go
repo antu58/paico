@@ -96,6 +96,10 @@ func (b *userContainer) end() {
 	}
 }
 
+func (b *userContainer) runtimePath(name string) string {
+	return filepath.Join(b.dir, "runtime", name)
+}
+
 // Move only the selected, already copied HOME and writable memory into
 // view. Never mount state/, the credential store, or the account root. Move
 // them back out of view before validation and any atomic directory exchange.
@@ -105,7 +109,7 @@ func (b *userContainer) transfer(c config, collect bool) error {
 		if name == "home" {
 			parent = c.StateDir
 		}
-		src, dst := filepath.Join(parent, name), filepath.Join(b.dir, "runtime", name)
+		src, dst := filepath.Join(parent, name), b.runtimePath(name)
 		if collect {
 			src, dst = dst, src
 		}
@@ -316,7 +320,6 @@ func (b *userContainer) command(ctx context.Context, c config, j protocol.Job, e
 	opts = append(opts, b.id, "/usr/bin/setsid", "--wait", "--", exe)
 	cmd := exec.CommandContext(ctx, b.manager.docker, append(opts, args...)...)
 	// Killing the local Docker client alone does not terminate an exec.
-	b.uncertain = true
 	cmd.Cancel = b.drain
 	return cmd, nil
 }

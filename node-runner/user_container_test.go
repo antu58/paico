@@ -130,6 +130,80 @@ func TestUserContainerCommandProxyEnv(t *testing.T) {
 	}
 }
 
+func TestContainerAgyUnifiedProfileAtLaunch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Docker fixture requires /bin/sh")
+	}
+	for _, tc := range []struct{ name, change string }{
+		{"unchanged", ":"},
+		{"rotated", `mv "$HOME/replacement" "$source"`},
+		{"revoked", `rm "$source" "$source-session"`},
+		{"missing marker", `rm "$staged-session"`},
+		{"nonempty marker", `echo invalid > "$staged-session"`},
+		{"linked profile", `ln "$staged" "$HOME/alias"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(isolatedAgentHome(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", root)
+			t.Setenv("SKIFF_USER_CLI_HOMES_DIR", filepath.Join(root, "profiles"))
+			user := strings.Repeat("a", 32)
+			src := filepath.Join(cliHomesRoot(), user, "agy")
+			writeAgentFixture(t, src, agyUnified, "synthetic-first", 0600)
+			writeAgentFixture(t, src, agySession, "", 0600)
+			writeAgentFixture(t, root, "replacement", "synthetic-second", 0600)
+			// Docker ps runs after transfer but before the final login check.
+			writeAgentFixture(t, root, "docker", `#!/bin/sh
+set -eu
+case "$1" in
+  ps)
+    source="$HOME/profiles/`+user+`/agy/`+agyUnified+`"
+    staged="$HOME/.sandboxes/`+user+`/runtime/home/`+agyUnified+`"
+    test -s "$staged" && test -f "$staged-session" || exit 1
+    `+tc.change+`
+    echo running ;;
+  exec)
+    if [ "$3" != /bin/bash ]; then
+      touch "$HOME/launched"
+      echo '{"event":"result","result":{"status":"SUCCESS","conversation_id":"fixture-conversation","response":"fixture completed"}}'
+    fi ;;
+esac
+`, 0700)
+			m := &userContainers{root: root, docker: filepath.Join(root, "docker"), tools: mountRoot{host: root}, lock: &os.File{}, network: strings.Repeat("c", 64), idle: time.Hour, users: map[string]*userContainer{}}
+			box := m.forUser(user)
+			box.id = strings.Repeat("b", 64)
+			defer box.disarm()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"lease":"fixture"}`))
+			}))
+			defer srv.Close()
+			state := filepath.Join(root, user)
+			if err := os.Mkdir(state, 0700); err != nil {
+				t.Fatal(err)
+			}
+			c := config{UserID: user, NodeID: "cloud", StateDir: state, shared: &sharedTenant{root: state, box: box}, Engines: map[string]engine{"agy": {Executable: m.docker}}, Server: srv.URL}
+			job := protocol.Job{ID: user, UserID: user, NodeID: c.NodeID, Engine: "agy", AuthKind: "cli_login", Task: "fixture"}
+			conn, frames := workerSocket(t)
+			runJob(t.Context(), c, &cache{}, conn, job)
+			requireFrame(t, frames, protocol.WorkerRunning, job.ID)
+			result := requireFrame(t, frames, protocol.WorkerResult, job.ID)
+			if _, err := os.Lstat(box.runtimePath("home")); !os.IsNotExist(err) {
+				t.Fatal("runtime retained the staged profile after the turn")
+			}
+			_, launchErr := os.Stat(filepath.Join(root, "launched"))
+			if tc.name == "unchanged" {
+				if launchErr != nil || result.Status != "succeeded" || result.Log != "fixture completed" {
+					t.Fatalf("unchanged login rejected: %s %s", result.Status, result.Log)
+				}
+			} else if !os.IsNotExist(launchErr) || result.Status != "failed" || result.Log != "Agy 登录资料已变更" {
+				t.Fatalf("changed login not blocked before launch: %s %s", result.Status, result.Log)
+			}
+		})
+	}
+}
+
 func TestCodexOuterSandboxOnlyInVerifiedUserContainer(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Docker CLI fixture uses /bin/sh")
@@ -216,7 +290,6 @@ esac
 			!strings.HasSuffix(flags, j.Task) || strings.Contains(flags, "GH_CONFIG_DIR") {
 			t.Fatal("wrong Docker exec policy")
 		}
-		box.uncertain = false // no fixture process started
 		box.end()
 		box.disarm()
 	}

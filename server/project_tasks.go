@@ -177,7 +177,38 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 		require(bot == "" || bot == call.Bot, 403, "external conversation can only read this Pai's tasks")
 		bot = call.Bot
 	}
-	return a.taskList(ctx, call.Actor.UserID, project, bot, session, status, i)
+	result := a.taskList(ctx, call.Actor.UserID, project, bot, session, status, i)
+	// A targeted task read returns device output just like activities.inspect.
+	// Browsing the task index must not acknowledge unrelated completions.
+	if call.Permission == "plain_chat" && call.Project == "" && (i["task_id"] != nil || i["task_code"] != nil) {
+		a.consumeTaskDeviceResults(ctx, call, mustJSON(result))
+	}
+	return result
+}
+
+func (a *app) consumeTaskDeviceResults(ctx context.Context, call callContext, result []byte) {
+	if len(result) >= 2<<20 { // MCP rejects oversized responses instead of returning the rows.
+		return
+	}
+	var observed struct {
+		Tasks []struct {
+			Activities []struct {
+				ID, Status string
+				Type       string `json:"activity_type"`
+				Session    string `json:"session_id"`
+			}
+		}
+	}
+	must(json.Unmarshal(result, &observed))
+	var terminal []string
+	for _, task := range observed.Tasks {
+		for _, row := range task.Activities {
+			if row.Type == "device_run" && row.Session == call.Session && (row.Status == "succeeded" || row.Status == "failed" || row.Status == "canceled") {
+				terminal = append(terminal, row.ID)
+			}
+		}
+	}
+	a.consumeObservedWorkers(ctx, call, terminal)
 }
 
 func externalTaskOrigin(call callContext) bool {
