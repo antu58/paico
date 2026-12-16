@@ -61,7 +61,8 @@ import {
 import { activeOutgoingCollaborations, chatMessages, decisionRef, isActiveWorker, sessionWorkers, sessionDisplayTitle } from "../api/sessions";
 import { Popover } from "./overlays";
 
-import { CollaborationCard, TaskStatus } from "./CollaborationCard";
+import { cardStatus, CollaborationCard, TaskStatus } from "./CollaborationCard";
+import { markdownSummary } from "./markdownSummary";
 import { nodeDisplayName, nodeNameForId } from "../api/nodeNames";
 import type { MemorySaveStatus } from "../api/memorySaveStatus";
 import { MemorySaveHint } from "./MemorySaveHint";
@@ -133,12 +134,14 @@ export function ExecutionQuestion({route,disabled,openNode,submit,cancel,lang="z
     </div>
   </div>;
 }
-export const itemLabels = {
-  planned: "待规划",
-  "needs-you": "待你处理",
-  "in-progress": "进行中",
-  completed: "已完成",
-  cancelled: "已取消",
+const itemLabels: Record<Item["status"], Record<"zh" | "en", string>> = {
+  planned: {zh: "待规划", en: "Backlog"},
+  todo: {zh: "待办", en: "Todo"},
+  "needs-you": {zh: "待你处理", en: "Needs You"},
+  "in-progress": {zh: "进行中", en: "In Progress"},
+  completed: {zh: "已完成", en: "Done"},
+  cancelled: {zh: "已取消", en: "Canceled"},
+  unknown: {zh: "未知状态", en: "Unknown status"},
 };
 export function resolveItem(item: Item, choice: string, author: string): Item {
   return {
@@ -169,7 +172,7 @@ export function WorkerCard({
     worker.agent_id;
   const device = state.nodes.find(n => n.node_id === worker.node_id || n.agents.some(a => a.agent_id === worker.agent_id));
   const deviceLabel = device ? nodeDisplayName(device,lang) : (lang === "zh" ? "设备" : "Device");
-  const detail = ["queued","running","waiting_user","succeeded","failed","canceled","cancelled","completed"].includes(worker.detail) ? "" : worker.detail;
+  const detail = worker.detail === worker.status || cardStatus(worker.detail) !== "unknown" ? "" : markdownSummary(worker.detail);
   return (
     <div className="embed worker-card">
       <div className="embed-head">
@@ -179,14 +182,7 @@ export function WorkerCard({
         <strong className="collaboration-name" title={label}>{deviceLabel}</strong>
         {openTask ? <button type="button" className="collaboration-title" onClick={openTask}>{worker.title}</button>
           : <span className="collaboration-title" title={worker.title}>{worker.title}</span>}
-        {!(worker.status === "running" && detail.trim()) && <TaskStatus status={worker.status} label={{
-              running: lang === "zh" ? "执行中" : "Running",
-              completed: lang === "zh" ? "已完成" : "Completed",
-              failed: lang === "zh" ? "失败" : "Failed",
-              queued: lang === "zh" ? "排队中" : "Queued",
-              waiting_user: lang === "zh" ? "等待你确认" : "Waiting for you",
-              canceled: lang === "zh" ? "已取消" : "Canceled",
-            }[worker.status]}/>}
+        {!(worker.status === "running" && detail) && <TaskStatus status={worker.status} lang={lang} device/>}
       </div>
       {worker.progress_known !== false && (
         <progress
@@ -204,18 +200,15 @@ export function WorkerCard({
   );
 }
 export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSummary;lang?:"zh"|"en";openTask?:()=>void}) {
-  const labels:Record<WorkerSummary["status"],string>=lang==="zh"
-    ? {queued:"排队中",running:"执行中",waiting_user:"等待你确认",succeeded:"已完成",failed:"失败",canceled:"已取消",cancelled:"已取消"}
-    : {queued:"Queued",running:"Running",waiting_user:"Waiting for you",succeeded:"Completed",failed:"Failed",canceled:"Canceled",cancelled:"Canceled"};
-  const status=worker.status==="succeeded"?"completed":worker.status==="cancelled"?"canceled":worker.status;
+  const detail = markdownSummary(worker.error || worker.summary);
   return <div className="embed worker-card">
     <div className="embed-head">
       <span className="embed-icon"><Workflow size={16}/></span>
       {openTask ? <button type="button" onClick={openTask}>{lang==="zh"?"查看任务":"View task"}</button>
         : <strong>{lang==="zh"?"执行任务":"Task"}</strong>}
-      {!(status==="running" && worker.summary) && <TaskStatus status={status} label={labels[worker.status]}/>}
+      {!(worker.status==="running" && detail) && <TaskStatus status={worker.status} lang={lang} device/>}
     </div>
-    {(worker.summary||worker.error) && <div className="worker-detail"><span>{worker.error||worker.summary}</span></div>}
+    {detail && <div className="worker-detail"><span>{detail}</span></div>}
   </div>;
 }
 export function ItemCard({
@@ -231,7 +224,7 @@ export function ItemCard({
   author: string;
   open: () => void;
 }) {
-  if (item.status === "needs-you" || item.status === "cancelled" || item.resolution) {
+  if (item.status === "needs-you" || item.status === "cancelled" || (item.status === "completed" && item.resolution)) {
     const card=item.question_card;
     return <div id={"item-"+item.item_id} tabIndex={-1}>
       <ItemQuestion title={item.title} description={[...new Set([item.description,card?.title!==item.title && card?.title,card?.description].filter(Boolean))].join("\n")}
@@ -249,7 +242,7 @@ export function ItemCard({
         </span>
         <div>
           <strong>{item.code&&<code className="task-code">{item.code}</code>} {item.title}</strong>
-          <small>{lang==="zh"?itemLabels[item.status]:({planned:"Backlog","needs-you":"Needs You","in-progress":"In Progress",completed:"Done",cancelled:"Canceled"})[item.status]}</small>
+          <small>{itemLabels[item.status][lang]}</small>
         </div>
       </div>
       <p>{item.description}</p>
@@ -662,7 +655,7 @@ export function BotView({
     const task = linkedTask(worker.id, worker.task_id);
     activities.push({kind:"device", id:worker.id,
       title:(node ? nodeDisplayName(node,lang) : zh ? "设备" : "Device") + " · " +
-        (task?.title || record?.title || worker.summary || (zh ? "设备任务" : "Device task")),
+        (task?.title || record?.title || markdownSummary(worker.summary) || (zh ? "设备任务" : "Device task")),
       open:() => openRunning?.(worker.id,task), stop:() => cancelWorker(worker.id)});
   }
   for (const order of activeCollaborations) {

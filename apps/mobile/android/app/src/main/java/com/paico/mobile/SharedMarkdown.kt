@@ -26,9 +26,12 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
 import org.commonmark.ext.gfm.tables.TableBlock
+import org.commonmark.ext.gfm.tables.TableCell
 import org.commonmark.ext.gfm.tables.TableHead
 import org.commonmark.ext.gfm.tables.TablesExtension
+import org.commonmark.ext.task.list.items.TaskListItemsExtension
 import org.commonmark.node.*
 import org.commonmark.node.Node as MarkdownNode
 import org.commonmark.parser.Parser
@@ -37,6 +40,38 @@ import java.net.URI
 private val markdownParser = Parser.builder().extensions(listOf(TablesExtension.create())).build()
 internal fun parseMarkdown(text: String): MarkdownNode = markdownParser.parse(text)
 private fun MarkdownNode.children(): Sequence<MarkdownNode> = generateSequence(firstChild) { it.next }
+
+private val summaryParser = Parser.builder().extensions(listOf(
+    TablesExtension.create(), StrikethroughExtension.create(), TaskListItemsExtension.create()
+)).build()
+private val compactList = Regex("""((`+).*?\2(?!`))|(?<=[ \t])(?:[-+*]|[0-9]{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+|(?=(?:\*\*[^*]+\*\*|__[^_]+__)[ \t]*[:：]))""")
+private val compactFence = Regex("""(`{3,})([A-Za-z][\w.+-]*)[ \t]+([^`]+?)\1(?!`)""")
+private val summaryWhitespace = Regex("""(?U)\s+""")
+
+internal fun markdownSummary(source: String): String {
+    if (source.isEmpty()) return ""
+    // Stored receipts may have lost line breaks. Only recover unmistakable list markers.
+    val markdown = if ('\n' in source || '\r' in source) source else source
+        .replace(compactList, "$1")
+        .replace(compactFence, "\n\n$1$2\n$3\n$1\n\n")
+    return buildString { appendSummary(summaryParser.parse(markdown)) }.replace(summaryWhitespace, " ").trim()
+}
+
+private fun StringBuilder.appendSummary(node: MarkdownNode) {
+    when (node) {
+        is org.commonmark.node.Text -> append(node.literal)
+        is Code -> append(node.literal)
+        is FencedCodeBlock -> append(node.literal).append(' ')
+        is IndentedCodeBlock -> append(node.literal).append(' ')
+        is HtmlInline -> append(node.literal)
+        is HtmlBlock -> append(node.literal).append(' ')
+        is SoftLineBreak, is HardLineBreak -> append(' ')
+        else -> {
+            node.children().forEach { appendSummary(it) }
+            if (node is Block || node is TableCell) append(' ')
+        }
+    }
+}
 
 /** Only explicit taps on absolute web URLs may leave the app. No HTML, image fetches, or embedded browser. */
 internal fun safeMarkdownUrl(value: String): String? = runCatching {

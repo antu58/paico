@@ -487,7 +487,7 @@ describe("chat attachment wire contract",()=>{
 it("keeps cancelled legacy items canceled and distinguishes approval expiry from a model outage",async()=>{
   const mem=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
-  const items=["doing","cancelled","canceled","done"].map((status,n)=>({id:String(n),title:"Task",status}));
+  const items=["doing","cancelled","canceled","done","todo","future_status"].map((status,n)=>({id:String(n),title:"Task",status}));
   const writes:unknown[]=[];
   let chatStatus=409;
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
@@ -500,7 +500,7 @@ it("keeps cancelled legacy items canceled and distinguishes approval expiry from
   });
   const {createRemoteApi}=await import("./remote");
   const api=createRemoteApi(""),state=await api.load();
-  expect(state.items.map(i=>i.status)).toEqual(["in-progress","cancelled","cancelled","completed"]);
+  expect(state.items.map(i=>i.status)).toEqual(["in-progress","cancelled","cancelled","completed","todo","unknown"]);
   await api.mutate({type:"item.update",item:{...state.items[0],status:"cancelled"}});
   expect(writes).toEqual([["/api/v1/items/0","PATCH",{status:"canceled"}]]);
   for(chatStatus of [409,503]){

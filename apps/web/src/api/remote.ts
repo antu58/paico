@@ -113,11 +113,12 @@ const statusMap: Record<string, Item["status"]> = {
   canceled: "cancelled",
   cancelled: "cancelled",
   doing: "in-progress",
-  todo: "in-progress",
+  todo: "todo",
   blocked: "needs-you",
 };
-const wireStatus: Record<Item["status"], string> = {
+const wireStatus: Record<Exclude<Item["status"], "unknown">, string> = {
   planned: "planned",
+  todo: "todo",
   "needs-you": "needs-you",
   "in-progress": "doing",
   completed: "done",
@@ -462,7 +463,7 @@ export function createRemoteApi(base: string): SkiffApi {
           )?.bot_id || "",
         title: i.title,
         description: i.description,
-        status: statusMap[i.status] || "in-progress",
+        status: Object.hasOwn(statusMap, i.status) ? statusMap[i.status] : "unknown",
         options: i.status === "needs-you" ? ["确认"] : [],
         question_card:i.question_card||undefined,
         comments: [],
@@ -602,6 +603,7 @@ export function createRemoteApi(base: string): SkiffApi {
         break;
       case "item.update": {
         const i = a.item;
+        if (i.status === "unknown") throw new RemoteRequestError("INVALID_ITEM_STATUS", 400);
         if (i.status === "cancelled" && !a.activity_id)
           await write("/items/" + i.item_id, "PATCH", {status:wireStatus[i.status]});
         else {

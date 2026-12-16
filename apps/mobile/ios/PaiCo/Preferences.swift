@@ -78,7 +78,7 @@ final class Preferences: ObservableObject {
         case "allowed": text("已允许", "Allowed")
         case "denied": text("已拒绝", "Denied")
         case "expired": text("已过期", "Expired")
-        default: value
+        default: text("未知状态", "Unknown status")
         }
     }
     func taskStatus(_ value: String) -> String {

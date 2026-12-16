@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { previewSeed } from "../api/seed";
-import { ItemCard, WorkerCard } from "./BotView";
+import { ItemCard, SessionWorkerCard, WorkerCard } from "./BotView";
+import { CollaborationCard } from "./CollaborationCard";
 import { SessionStatusRing } from "./SessionStatusRing";
 import { Markdown, Thinking, Toggle } from "./ui";
 describe("core components", () => {
@@ -41,6 +42,34 @@ describe("core components", () => {
     expect(renderToStaticMarkup(<SessionStatusRing session={status} hideRunning={false} />)).toContain("running");
     expect(renderToStaticMarkup(<SessionStatusRing session={{...status, needs_you:true}} hideRunning />)).toContain("attention");
   });
+  it("shows cleaned details and localized statuses on both device card paths", () => {
+    const state = previewSeed();
+    const detail = "已创建 [report.md](file:///tmp/report.md)";
+    const full = {...state.workers[0], detail, status: "completed" as const};
+    const legacy = {id: "device", summary: detail, status: "succeeded" as const};
+    for (const html of [
+      renderToStaticMarkup(<WorkerCard worker={full} state={state}/>),
+      renderToStaticMarkup(<SessionWorkerCard worker={legacy}/>),
+    ]) {
+      expect(html).toContain("已创建 report.md");
+      expect(html).toContain("已完成");
+      expect(html).not.toContain("file://");
+    }
+    const status = "future_status" as typeof legacy.status;
+    const unknown = {...full, status: "future_status" as typeof full.status, detail: status};
+    const html = renderToStaticMarkup(<WorkerCard worker={unknown} state={state}/>);
+    expect(html).toContain("未知状态");
+    expect(html).not.toContain(status);
+    expect(renderToStaticMarkup(<SessionWorkerCard worker={{...legacy, status}} lang="en"/>)).toContain("Unknown status");
+  });
+  it("keeps a collaboration card readable when the server sends an unfamiliar status", () => {
+    const order = {status: "future_status", title: "协作", progress_note: "**进展**"} as unknown as
+      React.ComponentProps<typeof CollaborationCard>["order"];
+    const html = renderToStaticMarkup(<CollaborationCard order={order} lang="zh" select={() => {}}/>);
+    expect(html).toContain("未知状态");
+    expect(html).toContain(">进展<");
+    expect(html).not.toContain("**进展**");
+  });
   it.each([
     ["running", true, true, "attention", "75 25", "需要你", "Needs you"],
     ["running", true, false, "attention", "75 25", "需要你", "Needs you"],
@@ -73,6 +102,8 @@ describe("core components", () => {
     expect(renderToStaticMarkup(<ItemCard item={item} {...props} />)).toContain(
       "确认，按计划推进",
     );
+    expect(renderToStaticMarkup(<ItemCard item={{...item, status: "todo"}} {...props}/>)).toContain(">待办<");
+    expect(renderToStaticMarkup(<ItemCard item={{...item, status: "unknown"}} {...props}/>)).toContain(">未知状态<");
     expect(
       renderToStaticMarkup(
         <ItemCard

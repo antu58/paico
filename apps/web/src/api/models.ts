@@ -258,10 +258,12 @@ export type Worker = {
 };
 export type ItemStatus =
   | "planned"
+  | "todo"
   | "needs-you"
   | "in-progress"
   | "completed"
-  | "cancelled";
+  | "cancelled"
+  | "unknown";
 export type Item = {
   item_id: string;
   code: string;

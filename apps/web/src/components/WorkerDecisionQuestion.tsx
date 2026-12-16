@@ -1,4 +1,5 @@
 import { useToast } from "./Toast";
+import { markdownSummary } from "./markdownSummary";
 import { useRef, useState } from "react";
 import { Check, GitBranch, LoaderCircle, ShieldAlert } from "lucide-react";
 import { isWorkerCancellation, type WorkerDecisionCard } from "../api/models";
@@ -55,7 +56,7 @@ export function WorkerDecisionQuestion({ card, lang, disabled, submit, status }:
     <div className="worker-decision-body">
       <h3>{card.title}</h3>
       {status ? <>{done && <><p>{card.answer?.option_label}</p><p>{card.answer?.custom_input}</p></>}</>
-        : <p>{card.summary}</p>}
+        : <p>{markdownSummary(card.summary)}</p>}
     </div>
     {!status && <>
     {permission && (card.blocked_path || card.guide) && <div className="worker-decision-guide">

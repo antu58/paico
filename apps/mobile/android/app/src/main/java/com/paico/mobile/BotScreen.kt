@@ -1352,8 +1352,9 @@ private fun WorkerDecisionCard(model: AppModel, sessionId: String, message: Mess
                 if (!node.isNullOrBlank()) Text(node, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
             }
             if (decision.title.isNotBlank()) Text(decision.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            if (active && decision.summary.isNotBlank() && decision.summary != decision.title) {
-                Text(decision.summary, color = linear.muted, style = MaterialTheme.typography.bodyMedium)
+            val summary = remember(decision.summary) { markdownSummary(decision.summary) }
+            if (active && summary.isNotBlank() && summary != decision.title) {
+                Text(summary, color = linear.muted, style = MaterialTheme.typography.bodyMedium)
             }
             if (active && permission && (decision.blocked_path != null || decision.guide != null)) {
                 Surface(
@@ -1599,6 +1600,8 @@ private fun cardStatusText(model: AppModel, status: String?) = when (status) {
 internal fun CollaborationCard(model: AppModel, card: BotCollaboration) {
     val member = model.workspace.bots.find { it.id == card.to_bot_id }
     val name = member?.let(model::memberName) ?: model.t("派派", "Pai")
+    val note = card.result_summary.ifBlank { card.error_message.ifBlank { card.progress_note } }
+    val summary = remember(note) { markdownSummary(note) }
     Surface(
         onClick = { model.openChat(card.to_bot_id, card.target_session_id) },
         modifier = Modifier.fillMaxWidth().testTag("collaboration-${card.id}"),
@@ -1610,9 +1613,8 @@ internal fun CollaborationCard(model: AppModel, card: BotCollaboration) {
                 Text(name, Modifier.widthIn(max = 76.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                 Text(card.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                 val label = if (card.status == "waiting_user") model.t("去确认", "Review") else statusText(model, card.status)
-                if (card.status != "running" || card.progress_note.isBlank()) WorkStatusLabel(card.status, label)
+                if (card.status != "running" || summary.isBlank()) WorkStatusLabel(card.status, label)
             }
-            val summary = card.result_summary.ifBlank { card.error_message.ifBlank { card.progress_note } }
             if (summary.isNotBlank()) Text(summary, maxLines = 3, overflow = TextOverflow.Ellipsis, color = linear.secondary, style = MaterialTheme.typography.labelSmall)
         }
     }
@@ -1659,6 +1661,8 @@ internal fun WorkerProgressCard(model: AppModel, worker: SessionWorker) {
     val task = model.workspace.workers.firstOrNull { it.id == worker.id }
     val node = model.workspace.nodes.firstOrNull { it.node_id == task?.node_id }
     val linked = model.workspace.activeTaskRows.find { it.id == worker.task_id || it.activities.any { a -> a.id == worker.id } }
+    val note = worker.error.ifBlank { worker.summary.ifBlank { task?.log_summary.orEmpty() } }
+    val summary = remember(note) { markdownSummary(note) }
     Panel {
         Row(Modifier.fillMaxWidth().then(if (linked != null) Modifier.clickable { model.taskDetail = linked } else Modifier),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1672,7 +1676,7 @@ internal fun WorkerProgressCard(model: AppModel, worker: SessionWorker) {
                             maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall
                         )
                     }
-                    if (worker.status != "running" || worker.summary.isBlank() && task?.log_summary.isNullOrBlank())
+                    if (worker.status != "running" || summary.isBlank())
                         WorkStatusLabel(worker.status, statusText(model, worker.status))
                 }
                 if (!task?.task.isNullOrBlank()) Text(
@@ -1681,7 +1685,6 @@ internal fun WorkerProgressCard(model: AppModel, worker: SessionWorker) {
                 )
             }
         }
-        val summary = worker.error.ifBlank { worker.summary.ifBlank { task?.log_summary.orEmpty() } }
         if (summary.isNotBlank()) Text(
             summary, maxLines = 3, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.labelSmall,

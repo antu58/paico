@@ -1197,7 +1197,8 @@ private struct ChatActivityBar: View {
             let record = state.workspace.workers.first { $0.id == worker.id }
             let device = state.workspace.nodes.first { $0.id == record?.node_id }
             let name = device?.localizedDisplayName(chinese: p.chinese) ?? p.text("设备", "Device")
-            let title = record?.task ?? worker.summary.flatMap { $0.isEmpty ? nil : $0 } ?? p.text("设备任务", "Device task")
+            let summary = NativeMarkdown.summary(worker.summary ?? "")
+            let title = record?.task ?? (summary.isEmpty ? p.text("设备任务", "Device task") : summary)
             return (p.text("设备", "Device"), name + " · " + title)
         case .collaboration(let order):
             let peer = state.workspace.bots.first { $0.id == order.to_bot_id }
@@ -1956,7 +1957,7 @@ struct WorkerDecisionCard: View {
                     if !answer.custom_input.isEmpty { Text(answer.custom_input).font(.subheadline).foregroundStyle(SkiffTheme.inkMuted) }
                 }
             } else {
-                Text(decision.summary)
+                Text(NativeMarkdown.summary(decision.summary))
                     .font(.system(size: 13.5))
                     .foregroundStyle(SkiffTheme.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2143,6 +2144,7 @@ private struct CollaborationCard: View {
     let collaboration: BotCollaboration
     var body: some View {
         let target = state.workspace.bots.first { $0.id == collaboration.to_bot_id }
+        let summary = NativeMarkdown.summary(collaboration.summary ?? "")
         HStack(spacing: 6) {
             Button {
                 state.navigationRequest = Destination(id: collaboration.to_bot_id, conversation: collaboration.target_session_id)
@@ -2155,11 +2157,11 @@ private struct CollaborationCard: View {
                         }
                         Text(collaboration.title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(SkiffTheme.ink).lineLimit(1)
                         Spacer(minLength: 2)
-                        if collaboration.status != "running" || collaboration.summary == nil {
+                        if collaboration.status != "running" || summary.isEmpty {
                             TaskStatusBadge(status: collaboration.status, review: true)
                         }
                     }
-                    if let summary = collaboration.summary {
+                    if !summary.isEmpty {
                         Text(summary).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted).lineLimit(3)
                     }
                 }
@@ -2255,7 +2257,8 @@ struct SessionWorkerCard: View {
     var body: some View {
         let task = state.workspace.workers.first { $0.id == worker.id }
         let node = state.workspace.nodes.first { $0.id == task?.node_id }
-        let summary = [worker.summary, worker.error, task?.log_summary].compactMap { $0 }.first { !$0.isEmpty }
+        let summary = [worker.summary, worker.error, task?.log_summary].lazy.compactMap { $0 }
+            .map(NativeMarkdown.summary).first { !$0.isEmpty }
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Image(systemName: node?.symbol ?? "desktopcomputer").font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
@@ -2435,6 +2438,47 @@ enum MarkdownBlock: Equatable {
     case paragraph(String), heading(Int, String), listItem(String, String), quote(String), code(String), table([[String]])
 }
 enum NativeMarkdown {
+    static func summary(_ source: String) -> String {
+        guard !source.isEmpty else { return "" }
+        var markdown = source
+        // Stored receipts may have lost line breaks. Only recover unmistakable list markers.
+        if !source.contains(where: \.isNewline) {
+            markdown = markdown.replacingOccurrences(
+                of: #"((`+).*?\2(?!`))|(?<=[ \t])(?:[-+*]|[0-9]{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+|(?=(?:\*\*[^*]+\*\*|__[^_]+__)[ \t]*[:：]))"#,
+                with: "$1", options: .regularExpression
+            ).replacingOccurrences(
+                of: #"(`{3,})([A-Za-z][\w.+-]*)[ \t]+([^`]+?)\1(?!`)"#,
+                with: "\n\n$1$2\n$3\n$1\n\n", options: .regularExpression
+            )
+        }
+        guard let value = try? AttributedString(markdown: markdown) else {
+            return source.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        var text = ""
+        var block: Int?
+        for run in value.runs {
+            let content = String(value[run.range].characters)
+            let components = run.presentationIntent?.components ?? []
+            let nextBlock = components.first?.identity
+            if nextBlock != block {
+                text += " "
+                block = nextBlock
+                let isListParagraph = components.contains { component in
+                    if case .listItem = component.kind { return true }
+                    return false
+                }
+                if case .paragraph? = components.first?.kind, isListParagraph,
+                   run.inlinePresentationIntent?.contains(.code) != true {
+                    text += content.replacingOccurrences(of: #"^\[[ xX]\](?:\s+|$)"#, with: "", options: .regularExpression)
+                    continue
+                }
+            }
+            // Foundation uses an object replacement character for images with no alt text.
+            if content != "\u{FFFC}" { text += content }
+        }
+        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     static func inline(_ source: String) -> AttributedString {
         var value = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(source)
         for run in value.runs {

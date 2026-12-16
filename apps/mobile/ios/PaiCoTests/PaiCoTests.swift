@@ -6,6 +6,46 @@ import CryptoKit
 import ImageIO
 @testable import PaiCo
 
+final class ChatCardSummaryTests: XCTestCase {
+    func testCompactReceiptAndPlainPaths() {
+        let receipt = #"已在 `/tmp/workspace` 创建 [paico-mac-agy-check.md](file:///tmp/workspace/paico-mac-agy-check.md)。实际读回与校验结果如下： - **读回内容**： `PaiCo Mac 530\n` - **字节数**： 14 字节"#
+        XCTAssertEqual(NativeMarkdown.summary(receipt), #"已在 /tmp/workspace 创建 paico-mac-agy-check.md。实际读回与校验结果如下： 读回内容： PaiCo Mac 530\n 字节数： 14 字节"#)
+        let plain = "my_var_name /tmp/paico-mac-agy-check.md 10 - 2"
+        XCTAssertEqual(NativeMarkdown.summary(plain), plain)
+    }
+
+    func testMarkdownBlocksLabelsAndLiteralCode() {
+        let source = """
+        # 结果
+        > **粗体** __强调__ *斜体* _文本_ ~~旧版~~
+
+        - [x] ![截图](https://example.test/s.png) ![](http://example.test/empty.png)
+        * [文档](http://example.test/docs)
+        + `my_var_name`
+        1. 完成
+
+        ```sh
+        echo **literal**
+        ```
+        """
+        XCTAssertEqual(NativeMarkdown.summary(source), "结果 粗体 强调 斜体 文本 旧版 截图 文档 my_var_name 完成 echo **literal**")
+        XCTAssertEqual(NativeMarkdown.summary("运行 ```sh echo **literal** ``` 结束"), "运行 echo **literal** 结束")
+        XCTAssertEqual(NativeMarkdown.summary("`flags - **literal**: x`  10 - 2"), "flags - **literal**: x 10 - 2")
+    }
+
+    @MainActor func testLocalizedChatCardStatuses() {
+        let suite = "chat-card-summary." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = Preferences(defaults: defaults)
+        prefs.language = .zh
+        XCTAssertEqual(["queued", "running", "waiting_user", "succeeded", "completed", "failed", "canceled", "cancelled", "future_status"].map(prefs.status),
+                       ["排队中", "执行中", "待你处理", "已完成", "已完成", "失败", "已取消", "已取消", "未知状态"])
+        prefs.language = .en
+        XCTAssertEqual(prefs.status("future_status"), "Unknown status")
+    }
+}
+
 final class ChatDeviceFilesTests: XCTestCase {
     @MainActor func testTopLevelPreferenceAndComputerEligibility() throws {
         let decoder = JSONDecoder()

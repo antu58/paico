@@ -361,7 +361,7 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
             val record = model.workspace.workers.find { it.id == worker.id }
             val device = model.workspace.nodes.find { it.node_id == record?.node_id }?.let(model::nodeDisplayName) ?: model.t("设备", "Device")
             val task = model.workspace.activeTaskRows.find { it.id == worker.task_id || it.activities.any { a -> a.id == worker.id } }
-            val title = task?.title ?: record?.task ?: worker.summary.ifBlank { model.t("设备任务", "Device task") }
+            val title = task?.title ?: record?.task ?: markdownSummary(worker.summary).ifBlank { model.t("设备任务", "Device task") }
             add(ActivityControl(worker.id, "device", "$device · $title", pending = worker.id in model.cancelingWorkers, open = {
                 if (task != null) model.taskDetail = task
                 else model.openActivity(ProjectActivity(worker.id, "device_run", worker.status, bot_id = chat.botId, session_id = chat.id))
