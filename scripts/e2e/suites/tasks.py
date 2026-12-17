@@ -1,0 +1,157 @@
+"""Owner tasks, device runs, delegated work and schedules."""
+import re
+import time
+
+from common import Partial, require, uid
+
+
+def launch(f, sid, goal):
+    f.send(sid, '为此事新建一条独立任务，只派一次给云电脑（cloud），需要回执，'
+                '收到结果后向我汇报并结项。不改文件，不创建项目。' + goal)
+    rows = f.until(lambda: f.workers(sid), '没有实际派工')
+    require(len(rows) == 1 and rows[0]['node_id'] == 'cloud', '重复派工或设备不符')
+    w = rows[0]
+    require(any(t['id'] == w['task_id'] and any(a['id'] == w['id'] and
+                a['activity_type'] == 'device_run' for a in t['activities'])
+                for t in f.tasks(sid)), '设备活动未关联原任务')
+    return w
+
+
+def running(f, w):
+    f.until(lambda: f.api.get('/workers/' + w['id'])['status'] == 'running', '未观察到实际运行')
+
+
+def receipts(f, w):
+    return [c for c in f.cards(w['task_id']) if c['reply_to_card_id'] == w['id']]
+
+
+def single(f):
+    """不丢单、不复读，完成后静观 45 秒"""
+    _, sid = f.pair()
+    w = launch(f, sid, f'只读计算 37×43，最终汇报带标志 {f.tag}。')
+    row = f.terminal(w)
+    require('1591' in row['log_summary'], '缺少设备计算结果')
+    f.settled(w)
+    f.until(lambda: any(m['role'] == 'assistant' and '1591' in m['content'] and f.tag in m['content']
+                        for m in f.messages(sid)), '缺少最终汇报')
+
+    def snapshot():
+        messages = [m for m in f.messages(sid) if m['role'] == 'assistant' and m['content']]
+        require(sum('1591' in m['content'] and f.tag in m['content'] for m in messages) == 1,
+                '最终汇报丢失或重复')
+        require(len(f.tasks(sid)) == len(f.workers(sid)) == len(receipts(f, w)) == 1,
+                '任务、设备、回执必须各一条')
+        return [m['id'] for m in messages]
+    before = snapshot()
+    time.sleep(45)
+    require(before == snapshot(), '静观期间出现额外回复')
+
+
+def foreground(f):
+    """后台执行与前台插话、排队互不阻塞"""
+    _, sid = f.pair()
+    w = launch(f, sid, '执行 sleep 60 后回报完成，前台立即简短确认。')
+    running(f, w)
+    pending = []
+    for _ in range(2):
+        mark = uid()[:8]
+        ack = f.send(sid, f'前台插话，不要派工或停止设备，只回复 {mark}')
+        require(ack['queued'], '未进入前台队列')
+        pending.append((ack['message_id'], mark))
+    for mid, mark in pending:
+        require(mark in f.reply(sid, mid)['content'], '排队回复丢失或串轮')
+    require(f.api.get('/workers/' + w['id'])['status'] == 'running', '前台被后台阻塞')
+    f.terminal(w)
+    f.settled(w)
+    require(len(f.workers(sid)) == 1 and len(receipts(f, w)) == 1, '前台导致重复派工或丢回执')
+
+
+def stop(f):
+    """主动停止后进程清零、零回执、不复活"""
+    _, sid = f.pair()
+    w = launch(f, sid, '执行 sleep 90 后回报完成。')
+    running(f, w)
+    stopped = f.api.post(f'/sessions/{sid}/stop', {'scope': 'all', 'cancel_queued': True})
+    require(stopped['canceled_workers'] == 1, '主动停止未命中唯一设备执行')
+    f.terminal(w, 'canceled')
+    before = f.messages(sid)
+    time.sleep(10)
+    require(len(f.workers(sid)) == 1 and f.workers(sid)[0]['status'] == 'canceled'
+            and not receipts(f, w) and f.messages(sid) == before, '停止后复活或产生回执')
+    counts = f.evidence('remaining_processes', [w['id']])
+    require(type(counts[0]) is int and counts == [0], '停止后仍有设备进程')
+
+
+def relay(f):
+    """跨派派 A→B→设备→B→A 多级接力"""
+    a, sid = f.pair()
+    b = f.bot('B')
+    f.send(sid, f'新建一项独立任务，委派给派派 {f.tag}B（ID {b}），要求回执。'
+                '由对方派给云电脑只读计算 137×91；对方收到设备回执后将数字加 7 回给你，'
+                '你再加 3 汇报给我并结项。不建项目、不改文件。')
+
+    def delegated():
+        rows = f.api.get('/collaborations?bot_id=' + a)['items']
+        return next((r for r in rows if r['origin_session_id'] == sid and r['to_bot_id'] == b
+                     and r['from_bot_id'] == a and r['status'] == 'completed'), None)
+    link = f.until(delegated, '协作未完成')
+    workers = f.workers(link['target_session_id'])
+    require(len(workers) == 1 and workers[0]['bot_id'] == b and workers[0]['node_id'] == 'cloud'
+            and '12467' in f.terminal(workers[0])['log_summary'] and len(receipts(f, workers[0])) == 1,
+            '接力设备结果缺失')
+    require(link['expect_reply'] and '12474' in link['result_summary'] and not f.workers(sid),
+            '协作回执错误或绕过接收派派')
+    f.until(lambda: any('12477' in m['content'] for m in f.messages(sid) if m['role'] == 'assistant'),
+            '原会话缺少接力结果')
+
+
+def failures(f):
+    """离线 409；exit 1 标 failed 并保留退出码"""
+    bot, sid = f.pair()
+    offline = next((n for n in f.api.get('/nodes') if n.get('owned') and not n['online']
+                    and n.get('supports_agents') and n['device_type'] in ('server', 'desktop')), None)
+    if offline:
+        result = f.api.call('POST', f'/bots/{bot}/workers',
+                            {'task': '只读计算 1+1', 'node_id': offline['node_id']},
+                            (409,), error_json=True)
+        require(result['code'] == 'NODE_OFFLINE', '409 不是设备离线')
+    w = launch(f, sid, '只执行一次命令 exit 1，原样保留非零退出码和失败状态。不重试、不修复。')
+    summary = f.terminal(w, 'failed')['log_summary']
+    require(re.search(r'(?:exit(?:ed)?(?: with)?[ _-]*(?:code|status)?|退出码)\s*[:：=]?\s*1\b',
+                      summary, re.I), '失败摘要丢失退出码')
+    if not offline:
+        raise Partial('缺少已注册的离线设备，已验证失败命令')
+
+
+def approvals(f):
+    """require_approval 原卡拒绝、批准和重复提交"""
+    bot = f.bot()
+    for choice in ('deny', 'allow'):
+        task = f.webhook(bot, 'require_approval', '请计算 61×37，只回复结果。')
+        f.approval(task, choice)
+        result = [m for m in f.messages(task['session_id']) if m['role'] == 'assistant'
+                  and not m.get('question_card') and '2257' in m['content']]
+        require(len(result) == int(choice == 'allow'), '拒绝仍执行或批准后未得到结果')
+
+
+def recurring(f):
+    """周期规则复用任务，跨会话隔离、不刷屏"""
+    bot, sid = f.pair()
+    sessions = [sid, f.session(bot)]
+    rules = [f.schedule(s, '仅在本任务记录巡检结果，不通知主人，不派工。') for s in sessions]
+    require(rules[0]['task_id'] != rules[1]['task_id'], '不同规则错误合并')
+    baseline = [[m['id'] for m in f.messages(s) if m['role'] == 'assistant'] for s in sessions]
+    for index in (0, 1, 0):
+        rules[index] = f.run_rule(rules[index])
+    for i, rule in enumerate(rules):
+        rows = f.tasks(sessions[i])
+        require(len(rows) == 1 and rows[0]['id'] == rule['task_id'], '周期新增或串用任务')
+        cards = f.cards(rule['task_id'])
+        require(len(cards) == 2 - i and all(c['from_kind'] == 'schedule' and
+                c['session_id'] == sessions[i] and c['status'] == 'done' for c in cards), '周期执行卡不符')
+        require([m['id'] for m in f.messages(sessions[i]) if m['role'] == 'assistant'] == baseline[i],
+                '周期任务产生额外前台消息')
+
+
+CASES = [('T-1', single), ('T-2', foreground), ('T-3', stop), ('T-4', relay),
+         ('T-5', failures), ('T-6', approvals), ('T-7', recurring)]

@@ -1,7 +1,7 @@
 ---
 type: Deployment
 title: "本机后端 MVP 部署与验收"
-description: "`skiff-local` 服务组成、云电脑与工具卷映射、启动方式与全链路验收脚本。"
+description: "`skiff-local` 服务组成、启动方式、全链路验收与模块化回归。"
 tags: [Docker, 后端, 联调, 验收]
 status: draft
 sources:
@@ -14,6 +14,9 @@ sources:
   - id: avatars
     resource: "本仓库 server/Dockerfile、server/avatar_files.go、packages/flat-avatars/verify-assets.mjs、deploy/local/verify.py"
     title: "头像构建、初始化及本机验收"
+  - id: e2e
+    resource: "本仓库 AGENTS.md、scripts/e2e/README.md、scripts/e2e/runner.py、scripts/e2e/common.py"
+    title: "模块化回归规范与隔离执行契约"
   - id: beta-smoke
     resource: "本仓库 scripts/beta-lifeline-smoke.mjs、scripts/beta-lifeline-smoke.test.mjs、scripts/README.md"
     title: "正式网关核心链路定向验收"
@@ -22,7 +25,7 @@ sources:
     title: "内部上传服务与挂载边界"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-14T16:50:02Z"
+  at: "2026-12-17T14:06:31Z"
 ---
 
 # 本机服务栈（`skiff-local`）
@@ -85,6 +88,13 @@ API 验收可执行 `python3 deploy/local/verify_all.py` 共享本机管理员�
 
 本机推送服务使用独立 push 角色、数据库和持久加密密钥；`/operations/#push-panel` 配证书，与 [dev 部署](dev服务器部署与统一登录.md) 使用相同推送接口和安全边界。[^deploy]
 
+## 模块化端到端回归
+
+日常只跑受影响的记忆、任务、入口或[密钥](../services/密钥库与设备注入.md)模块，例如 `./scripts/e2e/run.sh --suite memory --case M-3`。每修复一个线上或集成 Bug，向对应模块追加编号用例。准备正式发版或负责人、开发者明确要求时才按需跑 `--suite all`。[^e2e]
+
+`--list` 和 `--dry-run` 离线可用。实跑使用独立测试账号、隔离 HTTPS 网关和仓库外凭据，按例清理资源、结束时恢复改动的偏好。Markdown 成绩单区分通过、缺少实测证据和失败；离线检查不代替实跑。[^e2e]
+
+[^e2e]: [使用说明](../../../scripts/e2e/README.md)、`scripts/e2e/runner.py`、`scripts/e2e/common.py` 和根目录 `AGENTS.md`。
 [^snapshot]: `scripts/sync-platform-base.py`、`platform/SYNC_MANIFEST.json`、`deploy/build-platform.sh` 和 `apps/web/src/operations/IdentityPage.tsx`。
 [^deploy]: `deploy/local/render.py`、`deploy/local/nginx.conf`、`deploy/contract_checks.py`、`deploy/local/docker-compose.yml`、`deploy/local/up.sh`、`deploy/local/verify*.py`、`deploy/local/register_user.py`。
 [^avatars]: `server/Dockerfile`、`server/avatar_files.go`、`packages/flat-avatars/verify-assets.mjs`、`deploy/local/verify.py`。

@@ -1,0 +1,259 @@
+"""Offline protocol tests. The only listener binds to loopback on an ephemeral port."""
+import base64
+import contextlib
+import hmac
+import io
+import json
+import os
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest.mock import patch
+from urllib.parse import parse_qs
+
+import runner
+from common import API, Check, Client, Fixture, Partial, uid
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def handle_request(self):
+        state = self.server
+        body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        path = self.path.removeprefix(API)
+        state.calls.append((self.command, path))
+        status, data = 500, {'error': state.canary}
+        if path == '/oauth2/token':
+            fields = parse_qs(body.decode())
+            if (fields.get('personal_access_token') == [state.pat] and
+                    fields.get('scope') == ['openid profile skiff.access'] and
+                    fields.get('grant_type') == ['urn:identity:params:oauth:grant-type:personal_access_token'] and
+                    'Authorization' not in self.headers):
+                status, data = 200, {'access_token': state.issued, 'expires_in': 600}
+        elif path == '/webhooks/inbound/' + state.hook:
+            stamp = self.headers.get('webhook-timestamp')
+            delivery = self.headers.get('webhook-id')
+            mac = hmac.digest(state.webhook_key, f'{delivery}.{stamp}.'.encode() + body, 'sha256')
+            if (self.headers.get('webhook-signature') == 'v1,' + base64.b64encode(mac).decode()
+                    and 'Authorization' not in self.headers):
+                state.tasks.append({'id': uid(), 'bot_id': state.bot, 'session_id': state.sid, 'status': 'done'})
+                status, data = 202, {'session_id': uid()}
+        elif self.headers.get('Authorization') != 'Bearer ' + state.issued:
+            status = 401
+        elif path == f'/bots/{state.bot}/webhooks':
+            content = json.loads(body)
+            state.webhook_key = base64.b64decode(content['secret'].removeprefix('whsec_'))
+            status, data = 201, {'webhook': {'id': state.hook, 'public_id': state.hook,
+                                            'trust_mode': content['trust_mode']}}
+        elif path == f'/secrets/{state.key}/reveal':
+            status, data = 200, {'value': state.canary}
+        elif path == '/cloud/agents' or path.startswith('/cloud/agents?'):
+            status, data = 200, {'chat_selection': state.old, 'exec_selection': state.old,
+                                 'user_managed_models': True, 'available_engines': [{
+                                     'engine': 'agy', 'logged_in': True, 'recommended_chat': state.new,
+                                     'recommended_exec': state.new}]}
+        elif path == '/cloud/preferences':
+            state.changes.append(json.loads(body))
+            status, data = 200, {k + '_selection': v for k, v in state.changes[-1].items()}
+        elif path == '/bots' and self.command == 'POST':
+            status, data = 201, {'id': state.bot}
+        elif path.endswith('/event-subscriptions'):
+            status = 404
+        elif path == f'/bots/{state.bot}/sessions':
+            status, data = 200, {'items': [{'id': state.sid, 'bot_id': state.bot},
+                                           {'id': uid(), 'bot_id': uid()}]}
+        elif path == f'/sessions/{state.sid}/stop':
+            status, data = 200, {}
+        elif path == '/workers':
+            status, data = 200, []
+        elif path == '/collaborations':
+            status, data = 200, {'items': []}
+        elif path == '/schedules':
+            status, data = 200, {'schedules': [{'creator_bot_id': state.bot, 'id': state.rule},
+                                              {'creator_bot_id': uid(), 'id': uid()}]}
+        elif path.startswith('/tasks?'):
+            status, data = 200, {'tasks': state.tasks}
+        elif path == '/secrets' and self.command == 'GET':
+            status, data = 200, [{'handle': state.tag, 'id': state.key}, {'handle': uid(), 'id': uid()}]
+        elif self.command == 'DELETE':
+            status = 204
+        elif path == '/redirect':
+            status = 307
+        elif path == '/sessions/' + state.sid + '/messages':
+            status, data = 200, {'items': state.messages}
+        elif path == '/workers/' + state.key:
+            status, data = 409, {'code': 'NODE_OFFLINE'}
+        self.send_response(status)
+        if path.endswith('/reveal') and state.no_store:
+            self.send_header('Cache-Control', 'private, no-store')
+        if status == 307:
+            self.send_header('Location', API + '/workers')
+        self.send_header('Content-Type', 'application/json')
+        self.end_headers()
+        if status != 204:
+            self.wfile.write(json.dumps(data).encode())
+
+    do_GET = do_POST = do_PATCH = do_DELETE = handle_request
+
+
+class Harness(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, {'NO_PROXY': '*'}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        s = self.server = HTTPServer(('localhost', 0), Handler)
+        s.pat, s.issued, s.canary = uid(), uid(), uid()
+        s.bot, s.sid, s.rule, s.key, s.tag = uid(), uid(), uid(), uid(), uid()
+        s.calls, s.changes, s.tasks = [], [], []
+        s.hook, s.no_store = uid(), True
+        s.old, s.new = {'engine': 'codex'}, {'engine': 'agy'}
+        thread = threading.Thread(target=s.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        self.addCleanup(s.server_close)
+        self.addCleanup(s.shutdown)
+        self.api = Client(f'http://localhost:{s.server_port}', s.pat, 3)
+
+    def cli(self, *args):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            try:
+                code = runner.main(args)
+            except SystemExit as error:
+                code = error.code
+        for value in (self.server.pat, self.server.issued, self.server.canary, self.api.base):
+            self.assertNotIn(value, output.getvalue())
+        return code, output.getvalue()
+
+    def test_offline_listing_dry_run_and_selection(self):
+        with patch.object(Client, 'configured', side_effect=AssertionError), \
+                patch('socket.socket.connect', side_effect=AssertionError):
+            code, output = self.cli('--list')
+            self.assertEqual(code, 0)
+            self.assertEqual(len(output.splitlines()), sum(len(m.CASES) for m, _, _ in runner.SUITES.values()))
+            for item in ('memory M-9', 'tasks T-7', 'ingress I-5', 'secrets S-3'):
+                self.assertIn(item, output)
+            code, output = self.cli('--suite', 'memory', '--case', 'M-3', '--list')
+            self.assertEqual(code, 0)
+            self.assertEqual(output.count('\n'), 1)
+            self.assertIn('M-3', output)
+            self.assertEqual(self.cli('--suite', 'all', '--dry-run')[0], 0)
+            self.assertEqual(self.cli('--case', 'S-1', '--dry-run')[0], 0)
+        self.assertEqual(self.server.calls, [])
+
+    def test_invalid_arguments_and_missing_contracts(self):
+        for args in [('--suite', 'memory', '--case', 'T-1'), ('--list', '--dry-run'),
+                     ('--suite', self.server.pat), ('--case', 'M-0'), ('--unknown', self.server.canary)]:
+            self.assertEqual(self.cli(*args)[0], 2)
+        with patch.object(runner.tasks, 'CASES', runner.tasks.CASES[:-1]):
+            self.assertEqual(self.cli('--dry-run')[0], 2)
+        with patch('pathlib.Path.read_text', return_value=''):
+            self.assertEqual(self.cli('--dry-run')[0], 2)
+        os.environ['PAICO_E2E_ENGINE'] = self.server.canary
+        self.assertEqual(self.cli('--dry-run')[0], 2)
+        self.assertEqual(self.server.calls, [])
+
+    def test_no_implicit_live_access(self):
+        self.assertEqual(self.cli()[0], 2)
+        self.assertEqual(self.cli('--suite', 'all')[0], 2)
+        os.environ['PAICO_E2E_BASE_URL'] = self.api.base
+        self.assertEqual(self.cli('--dry-run')[0], 2)
+        self.assertEqual(self.server.calls, [])
+
+    def test_real_http_exchange_markdown_and_preferences(self):
+        s = self.server
+        os.environ['PAICO_E2E_ENGINE'] = 'agy'
+        with patch.object(Client, 'configured', return_value=self.api):
+            code, output = self.cli('--suite', 'ingress', '--case', 'I-5')
+        self.assertEqual(code, 0, output)
+        self.assertRegex(output, r'\| I-5 \| .* \| PASS \| \d+\.\d{3} \|')
+        self.assertIn('PASS 1 · PARTIAL 0 · FAIL 0', output)
+        self.assertEqual(s.calls.count(('POST', '/oauth2/token')), 1)
+        self.assertEqual(s.changes, [{'chat': val, 'exec': val} for val in (s.new, s.old)])
+        self.assertEqual(s.calls[-1], ('PATCH', '/cloud/preferences'))
+        self.assertIn(('DELETE', '/bots/' + s.bot), s.calls)
+
+    def test_redacted_failure_partial_and_cleanup_callbacks(self):
+        s, calls = self.server, []
+
+        def failed(f):
+            """失败路径"""
+            f.defer(calls.append, 1)
+            f.defer(calls.append, 2)
+            f.api.get('/failure')
+
+        def unexpected(f):
+            """异常路径"""
+            raise ValueError(s.pat + s.issued + s.canary)
+
+        def missing(f):
+            """缺少证据"""
+            raise Partial('未计量')
+
+        cases = [('test', str(i), fn) for i, fn in enumerate((failed, unexpected, missing))]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.assertEqual(runner.execute(self.api, 'agy', cases), 1)
+            self.assertEqual(runner.execute(self.api, None, cases[-1:]), 3)
+        for value in (s.pat, s.issued, s.canary):
+            self.assertNotIn(value, out.getvalue())
+        self.assertIn('HTTP 500', out.getvalue())
+        self.assertIn('PARTIAL 1 · FAIL 2', out.getvalue())
+        self.assertEqual(calls, [2, 1])
+        self.assertEqual(s.changes[-1]['chat'], s.old)
+
+    def test_cleanup_only_owned_resources(self):
+        s = self.server
+        f = Fixture(self.api)
+        f.bots.add(s.bot)
+        f.handles.add(s.tag)
+        hook = '/bots/' + s.bot + '/webhooks/' + uid()
+        f.defer(self.api.delete, hook)
+        f.defer(self.api.get, '/failure')
+        with self.assertRaises(Check):
+            f.cleanup()
+        self.assertEqual([p for m, p in s.calls if m == 'DELETE'],
+                         [hook, '/schedules/' + s.rule, '/secrets/' + s.key,
+                          '/sessions/' + s.sid, '/bots/' + s.bot])
+
+    def test_redirect_rejected_and_expected_error_code(self):
+        with self.assertRaises(Check):
+            self.api.get('/redirect')
+        self.assertNotIn(('GET', '/workers'), self.server.calls)
+        result = self.api.call('GET', '/workers/' + self.server.key, expected=(409,), error_json=True)
+        self.assertEqual(result['code'], 'NODE_OFFLINE')
+
+    def test_reply_bound_to_original_message(self):
+        s, mid = self.server, uid()
+        s.messages = [{'id': uid(), 'role': 'assistant', 'status': 'sent', 'reply_to_message_id': i}
+                      for i in (uid(), mid)]
+        self.assertEqual(Fixture(self.api).reply(s.sid, mid), s.messages[1])
+
+    def test_webhook_signature_is_not_an_owner_request(self):
+        s, f = self.server, Fixture(self.api)
+        f.bots.add(s.bot)
+        task = f.webhook(s.bot, 'bot_judged', '隔离签名测试')
+        self.assertEqual(task['session_id'], s.sid)
+        f.settled({'id': uid(), 'task_id': task['id'], 'session_id': s.sid})
+        f.cleanup()
+        self.assertIn(('DELETE', f'/bots/{s.bot}/webhooks/{s.hook}'), s.calls)
+
+    def test_reveal_checks_header_and_no_store(self):
+        s, f = self.server, Fixture(self.api)
+        runner.secrets.reveal(f, {'id': s.key}, s.canary)
+        s.no_store = False
+        with self.assertRaisesRegex(Check, 'no-store'):
+            runner.secrets.reveal(f, {'id': s.key}, s.canary)
+        with self.assertRaises(Check):
+            runner.secrets.opaque({'nested': [s.canary]}, s.canary)
+
+    def test_interrupt_also_restores_preferences(self):
+        with self.assertRaises(KeyboardInterrupt):
+            with self.api.preferences('agy'):
+                raise KeyboardInterrupt
+        self.assertEqual(self.server.changes[-1]['exec'], self.server.old)
+
+
+if __name__ == '__main__':
+    unittest.main()
