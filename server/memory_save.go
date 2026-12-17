@@ -23,7 +23,8 @@ type memorySavePoint struct {
 	SessionID, TurnID, Action, Note, Topic             string
 	OwnerExcerpt, AssistantExcerpt                     string
 	WorkerReceipt, RequiresSuccess, deviceDenied       bool
-	directOwner                                        bool // set only by ownerMemoryEvidence after revalidating the active owner message
+	dispatchTurn                                       string // Exact activity parent; never taken from device output.
+	directOwner                                        bool   // set only by ownerMemoryEvidence after revalidating the active owner message
 	WorkerStatus                                       string
 	DispatchOwnerExcerpt, DeviceExcerpt                string
 	DeviceStates                                       map[string]string

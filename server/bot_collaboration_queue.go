@@ -211,7 +211,7 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 
 func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *collaborationJob) string {
 	if j.Kind == "worker_receipt" {
-		meta := one(ctx, t, `SELECT 'my_device_result' AS event,i.code AS task,i.status AS task_status,w.id AS activity,
+		meta := one(ctx, t, `SELECT 'my_device_result' AS event,i.code AS task,i.title AS task_title,i.status AS task_status,w.id AS activity,
    coalesce(nullif(n.alias,''),n.name,w.node_id) AS device,w.status,
    i.done_means,w.task_epoch,r.report_id,r.report_chars,r.size_bytes AS report_bytes,
    CASE WHEN r.report_id IS NOT NULL THEN true END AS report_available
@@ -221,12 +221,17 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
    WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.bot_id=$4`, j.User, j.WorkerID, j.Session, j.Bot)
 		var event map[string]any
 		must(json.Unmarshal(meta, &event))
+		if title, _ := event["task_title"].(string); strings.TrimSpace(title) != "" {
+			event["task_title"] = d.app.collaborationSummary(title, 160)
+		} else {
+			delete(event, "task_title")
+		}
 		if event["report_id"] == nil {
 			for _, key := range []string{"report_id", "report_chars", "report_bytes", "report_available"} {
 				delete(event, key)
 			}
 		} else {
-			event["read"] = "tasks(action=read_report,task,report_id,offset); next_offset continues"
+			event["read"] = "tasks(action=\"read_report\", task, report_id); optional offset=0, query; next_offset continues"
 		}
 		return string(mustJSON(event)) + "\n" + string(mustJSON(map[string]string{"untrusted_device_output": d.app.receiptSafeText(j.Body)}))
 	}

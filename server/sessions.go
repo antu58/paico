@@ -316,13 +316,25 @@ func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply ch
 
 // An accepted device execution has its own completion listener. Neither an
 // empty closing response nor a later lease expiry may retract that handoff.
-const deviceHandoff = `SELECT 1 FROM session_messages card
+const deviceHandoff = `SELECT card.history_audience FROM session_messages card
 	WHERE card.session_id=$1 AND card.queue_input->>'activity_turn_id'=$2 AND (card.queue_input ? 'device_dispatch' OR card.queue_input ? 'allow_failure_lesson')`
 
 func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason string) string {
 	// Includes legacy in-flight rows after an upgrade. Delivery is final.
 	exec(ctx, t, `UPDATE session_messages SET status='sent',error='' WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sending'`, session, turn)
-	if exists(ctx, t, deviceHandoff, session, turn) {
+	var audience string
+	err := t.QueryRowContext(ctx, deviceHandoff, session, turn).Scan(&audience)
+	mustUnlessNoRows(err)
+	if err == nil {
+		// The closing turn never committed its native history. Invalidate
+		// only that generation, retain any pending switch and do not advance
+		// memory_seen_seq: the next successful turn must acknowledge the view.
+		exec(ctx, t, `WITH invalidated AS (
+			UPDATE bot_sessions SET external_session_id='',external_session_audience=''
+			WHERE id=$1 AND active_turn_id=$2 AND active_turn_generation=engine_generation
+			RETURNING user_id,id
+		) DELETE FROM memory_checkpoints cp USING invalidated s
+			WHERE (cp.user_id,cp.session_id)=(s.user_id,s.id)`, session, turn)
 		var user string
 		must(t.QueryRowContext(ctx, "SELECT user_id FROM bot_sessions WHERE id=$1", session).Scan(&user))
 		lang := userLanguage(ctx, t, user)
@@ -330,9 +342,13 @@ func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason st
 		if exists(ctx, t, `SELECT FROM workers w JOIN session_messages m ON w.message_id=m.id WHERE m.session_id=$1 AND m.queue_input->>'activity_turn_id'=$2 AND w.status='failed'`, session, turn) {
 			note = localized(lang, "有设备任务未能完成，请查看任务卡。", "Some device work failed. Check the task cards.")
 		}
-		res, err := t.ExecContext(ctx, `INSERT INTO session_messages(id,session_id,role,content,turn_id,reply_to_message_id,created_at,webhook_origin,queue_input)
-			SELECT $3,$1,'assistant',$4,$2,id,clock_timestamp(),webhook_origin,'{"device_handoff":true}' FROM session_messages
-			WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sent' ON CONFLICT DO NOTHING`, session, turn, foregroundReplyID(session, turn), note)
+		res, err := t.ExecContext(ctx, `WITH source AS (
+			UPDATE session_messages SET history_audience=$5
+			WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sent'
+			RETURNING id,webhook_origin,history_audience
+		) INSERT INTO session_messages(id,session_id,role,content,turn_id,reply_to_message_id,created_at,webhook_origin,queue_input,history_audience)
+			SELECT $3,$1,'assistant',$4,$2,id,clock_timestamp(),webhook_origin,'{"device_handoff":true}',history_audience
+			FROM source ON CONFLICT DO NOTHING`, session, turn, foregroundReplyID(session, turn), note, audience)
 		must(err)
 		n, err := res.RowsAffected()
 		must(err)
@@ -527,7 +543,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	// The MCP runtime hides global search outside a real owner input.
 	// The callback independently rechecks the persisted turn provenance.
 	var seen, profileSeen int64
-	var notice, historyAudience, profileRequest string
+	var notice, historyAudience, profileRequest, dispatchTurn string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		admitWorkspaceOrigin(ctx, t, &call)
@@ -554,6 +570,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 			FROM bot_sessions s WHERE s.user_id=$1 AND s.id=$2`, p.UserID, key, welcomeMessageID(p.UserID)).Scan(&previous, &previousAudience, &welcome))
 		audience := a.projectMemoryView(ctx, t, call, payload)
 		historyAudience, _ = payload["audience_key"].(string)
+		call.historyAudience = historyAudience
 		if historyAudience != previousAudience {
 			delete(payload, "external_session_id")
 		} else if historyAudience != "" && externalChatSessionID.MatchString(externalID) {
@@ -569,7 +586,9 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 			notice = "[Name or bio updated. Current profile applies. Speak in first person.]\n"
 			profileSeen = seq
 		}
-		if welcome.Valid && !target.HandoffPending && (audience == originOwner || call.origin() == originBusinessEvent && !call.Scheduled && !call.External && !call.Collaboration) {
+		// A cold default-audience handoff already includes the seeded row.
+		welcomeInHistory := historyAudience == "" && payload["external_session_id"] == nil
+		if welcome.Valid && !welcomeInHistory && !target.HandoffPending && (audience == originOwner || call.origin() == originBusinessEvent && !call.Scheduled && !call.External && !call.Collaboration) {
 			notice += "[Prior welcome (context only): " + memoryQuoted(welcome.String) + "]\n"
 		}
 		payload["search_restricted"] = audience != originOwner || !searchOwnerTurn(ctx, t, call)
@@ -583,6 +602,9 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		if canSave && evidence.WorkerReceipt {
 			payload["owner_worker_memory_save"] = true
 		}
+		if audience == originOwner && call.AllowOwnerWorkerMemorySave {
+			dispatchTurn = evidence.dispatchTurn
+		}
 		if audience == originOwner {
 			seen = prepareMemorySync(ctx, t, call, target.Generation, payload)
 		}
@@ -592,9 +614,13 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	}
 	call.issueTools(payload)
 	payload["message"] = notice + prompt
-	if target.HandoffPending {
+	// A receipt can outlive the native thread or be overtaken by another
+	// user turn. Pin its own committed request, never the latest user text.
+	native, _ := payload["external_session_id"].(string)
+	cold := target.HandoffPending || native == ""
+	if cold || dispatchTurn != "" {
 		current := notice + prompt
-		message := a.handoffPrompt(ctx, p, key, turn, messageID, current, historyAudience)
+		message := a.handoffPrompt(ctx, call, current, dispatchTurn, cold)
 		payload["message"] = message
 		if extra := len(message) - len(current); extra > 0 {
 			payload["handoff_context_bytes"] = extra

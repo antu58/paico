@@ -517,7 +517,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 			require(call.Session != "" && call.Turn != "", 403, "active owner conversation required")
 			ctx = context.WithValue(ctx, workspaceOriginContextKey{}, call.downstreamOrigin())
 			var replayed bool
-			job := a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn, handoff: call.handoff, replayed: &replayed})
+			job := a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, handoff: call.handoff, replayed: &replayed})
 			if modelAction {
 				var state string
 				var wake bool

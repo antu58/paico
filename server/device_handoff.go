@@ -15,7 +15,7 @@ func (a *app) watchDeviceHandoff(ctx context.Context, stop context.CancelFunc, f
 		return
 	case <-first:
 	}
-	timer := time.NewTimer(15 * time.Second)
+	timer := time.NewTimer(42 * time.Second)
 	defer timer.Stop()
 	for {
 		select {

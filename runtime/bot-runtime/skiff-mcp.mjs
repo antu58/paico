@@ -136,6 +136,19 @@ function resolveCall(grant,name,args){
   const bad=(msg,field)=>({error:400,message:"HTTP 400: "+msg,field});
   const tool=allowedTools(grant).find(t=>t.name===name);
   if(!tool)return deny;
+  // Some adapters fill the entire tasks union with null/blank fields or
+  // copy the catalog's task_code spelling. Normalize only report reads,
+  // before both schema checks; conflicting identifiers still fail closed.
+  if(name==="tasks"&&args?.action==="read_report"&&record(args)){
+    args={...args};
+    for(const key of ["offset","query","title","status","project","task","task_code"]){
+      if(args[key]==null||typeof args[key]==="string"&&!args[key].trim())delete args[key];
+    }
+    if(typeof args.task_code==="string"&&/^[Tt]-[0-9]+$/.test(args.task_code)&&!("task" in args)){
+      args.task=args.task_code;
+      delete args.task_code;
+    }
+  }
   const error=invalid(tool.inputSchema,args);
   if(error)return bad(error,error.match(/^(?:Invalid|Missing) (\w+)$/)?.[1]);
   if(name==="find_actions")return {discovery:findActions(grant,args.query)};
@@ -296,7 +309,7 @@ async function responseText(response,clean,preserveProjectPaths=false,searchResp
 }
 
 const phases=new Set(["initialize","notifications/initialized","ping","tools/list","tools/call"]);
-export async function startSkiffMCP({handoffMs=12000,callback=process.env.SKIFF_CALLBACK_URL,ttl=10*60*1000,authorize=authorizeTool,paths=[],log=record=>console.error(JSON.stringify(record))}={}){
+export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_CALLBACK_URL,ttl=10*60*1000,authorize=authorizeTool,paths=[],log=record=>console.error(JSON.stringify(record))}={}){
   const grants=new Map();
   const valid=grant=>!!grant&&!grant.revoked;
   const active=(grant,turn=grant?.activeTurn)=>valid(grant)&&!!turn&&grant.activeTurn===turn&&Date.now()<turn.expiresAt;

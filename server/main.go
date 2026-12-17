@@ -91,6 +91,7 @@ type actor struct {
 }
 type callContext struct {
 	handoff                        chan<- struct{}
+	historyAudience                string // Trusted projection chosen before this turn's first call.
 	Tools                          *toolFacts
 	Actor                          actor
 	Bot, Permission, Project       string

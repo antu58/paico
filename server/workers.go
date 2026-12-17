@@ -654,6 +654,7 @@ func (a *app) agents(w http.ResponseWriter, r *http.Request) {
 
 type dispatchOrigin struct {
 	Session, Turn, Activity string
+	historyAudience         string
 	handoff                 chan<- struct{}
 	replayed                *bool
 }
@@ -771,7 +772,11 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 					settleDecision(ctx, t, p.UserID, origin.Session, origin.Activity, "confirmed")
 				}
 			}
-			exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at) VALUES($1,$2,'assistant','',jsonb_build_object('activity_turn_id',$3::text,'device_dispatch',true,'allow_failure_lesson',$4::boolean),clock_timestamp())", message, origin.Session, origin.Turn, permission == "plain_chat" && allowFailureLesson(ctx, t, origin))
+			// Keep the turn's audience with the durable dispatch. A reaper or a
+			// restarted Core has neither the runtime reply nor its in-memory grant.
+			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at,history_audience)
+				VALUES($1,$2,'assistant','',jsonb_build_object('activity_turn_id',$3::text,'device_dispatch',true,'allow_failure_lesson',$4::boolean),clock_timestamp(),$5)`,
+				message, origin.Session, origin.Turn, permission == "plain_chat" && allowFailureLesson(ctx, t, origin), origin.historyAudience)
 			sessionID, messageID = origin.Session, message
 		}
 		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,auth_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16,''),$17)", p.UserID, job.ID, bot, p.Subject, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, job.AuthKind)

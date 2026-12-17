@@ -96,11 +96,22 @@ type queueRuntimeFixture struct {
 
 func (rt *queueRuntimeFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Turn    string `json:"turn_id"`
-		Message string `json:"message"`
-		Session string `json:"session_key"`
+		Turn         string `json:"turn_id"`
+		Message      string `json:"message"`
+		Session      string `json:"session_key"`
+		HistoryBytes int    `json:"handoff_context_bytes"`
 	}
 	must(json.NewDecoder(r.Body).Decode(&in))
+	// This fixture returns no native reference. Route the current input,
+	// not the quoted context restored on each subsequent cold start.
+	if n := in.HistoryBytes; n > 0 {
+		if n > len(in.Message) || !strings.HasPrefix(in.Message, handoffStart) || !strings.HasSuffix(in.Message[:n], handoffEnd) {
+			rt.t.Error("invalid history boundary")
+			w.WriteHeader(400)
+			return
+		}
+		in.Message = in.Message[n:]
+	}
 	req := chatQueueRuntimeRequest{in.Turn, in.Message, in.Session}
 	if r.URL.Path == "/chat/abort" {
 		rt.aborts <- req

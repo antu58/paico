@@ -90,14 +90,29 @@ const (
 	handoffTruncated   = "[Earlier history omitted]\n"
 )
 
-// At admission only completed messages belong to the past. This also includes
-// a reply that completed after a FIFO message was enqueued (timestamps on
-// queued user messages are enqueue time, not inference time).
-func (a *app) handoffPrompt(ctx context.Context, p actor, session, turn, messageID, prompt, audience string) string {
+// Delivery is not a committed exchange. With a dispatch anchor, restore
+// the initiating owner exchange and (only on a cold start) its prior context.
+// A later interjection never becomes the source of the device request.
+func (a *app) handoffPrompt(ctx context.Context, call callContext, prompt, dispatchTurn string, cold bool) string {
 	rows, err := a.db.QueryContext(ctx, `SELECT m.role,m.content FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
-		WHERE s.user_id=$1 AND s.id=$2 AND s.active_turn_id=$3 AND m.id<>$4 AND m.turn_id IS DISTINCT FROM $3
+		LEFT JOIN session_messages u ON u.session_id=m.session_id AND u.role='user' AND u.id=coalesce(m.reply_to_message_id,m.id)
+		WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND m.id<>$5 AND m.turn_id IS DISTINCT FROM $4
 		AND m.history_audience=$6 AND m.role IN ('user','assistant') AND m.status='sent' AND NOT m.interrupted AND btrim(m.content)<>''
-		ORDER BY m.created_at DESC,m.id DESC LIMIT $5`, p.UserID, session, turn, messageID, handoffMaxMessages+1, audience)
+		AND m.question_card IS NULL AND NOT (m.queue_input ? 'failed_source')
+		AND (m.reply_to_message_id IS NULL OR u.status='sent' AND u.history_audience=$6)
+		AND (m.role<>'user' OR m.turn_id IS NULL OR EXISTS (
+			SELECT FROM session_messages r WHERE r.session_id=m.session_id AND r.reply_to_message_id=m.id
+			AND r.turn_id=m.turn_id AND r.history_audience=$6 AND r.role='assistant'
+			AND r.status='sent' AND NOT r.interrupted AND r.question_card IS NULL AND btrim(r.content)<>'' AND NOT (r.queue_input ? 'failed_source')))
+		AND ($6<>'' OR NOT m.webhook_origin AND NOT coalesce(u.webhook_origin,false)
+			AND (u.queue_input->'source' IS NULL OR u.queue_input->'source'->>'kind'='schedule'))
+		AND ($7='' OR EXISTS (
+			SELECT FROM session_messages origin WHERE origin.session_id=s.id AND origin.turn_id=$7
+			AND origin.history_audience=$6 AND origin.role='user' AND origin.status='sent'
+			AND origin.queue_input @> '{"owner_workbench":true}' AND NOT origin.webhook_origin AND NOT (origin.queue_input ? 'source')
+			AND (m.turn_id=$7 AND u.id=origin.id OR $8 AND m.created_at<origin.created_at)))
+		ORDER BY m.created_at DESC,m.id DESC LIMIT $9`, call.Actor.UserID, call.Bot, call.Session, call.Turn,
+		call.SourceMessageID, call.historyAudience, dispatchTurn, cold, handoffMaxMessages+1)
 	must(err)
 	defer rows.Close()
 	var newest []string

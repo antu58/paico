@@ -655,6 +655,7 @@ func ownerMemoryEvidence(ctx context.Context, q querier, call callContext) (poin
       AND (m.turn_id=nullif($3,'') OR EXISTS(SELECT FROM session_intent_receipts r WHERE r.scope='tool:'||m.id AND r.session_id=m.session_id AND r.result_id=$2))
       AND (m.webhook_origin OR m.queue_input ? 'source' AND coalesce(m.queue_input->'source'->>'kind','') NOT IN ('schedule','collaboration')))`,
 			call.Session, deviceID, dispatchTurn).Scan(&point.OwnerExcerpt, &point.DispatchOwnerExcerpt, &denied))
+		point.dispatchTurn = dispatchTurn
 		if denied {
 			return point, false
 		}

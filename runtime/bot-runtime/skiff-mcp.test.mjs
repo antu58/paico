@@ -42,6 +42,22 @@ test("side effects forward a stable typed operation independent of the HTTP atte
 
 const complete={permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",allowed_tools:[...Object.values(catalog).map(op=>op.backend),"save_memory"]};
 const use=(action,input={})=>({name:"use_action",arguments:{action,input}});
+test("report reads accept a first page without offset and keep identifier validation",async()=>{
+  const calls=[];
+  const core=http.createServer(async(req,res)=>{calls.push(await readBody(req));json(res,200,{offset:0})});
+  const mcp=await startSkiffMCP({callback:await listen(core)});
+  try{
+    const token=mcp.issueGrant(body(userA,tokenA,complete));
+    const read=async args=>(await rpc(mcp.url,token,"tools/call",{name:"tasks",arguments:{action:"read_report",report_id:"report",...args}})).body.result;
+    for(const args of [{task:"T-001"},{task_code:"T-001",offset:null,query:"",status:"",title:null},{task:"T-001",offset:"",query:null}]){
+      assert.equal((await read(args)).isError,false);
+      assert.deepEqual(calls.at(-1),{action:"tasks.read_report",input:{task_code:"T-001",report_id:"report"}});
+    }
+    for(const args of [{},{task:"T-001",offset:-1},{task:"T-001",offset:1.5},{task_code:"not-a-code"},{task:"T-001",task_code:"T-002"},{task:"T-001",report_id:""}])
+      assert.equal((await read(args)).isError,true);
+    assert.equal(calls.length,3);
+  }finally{await mcp.close();await close(core)}
+});
 test("parallel dispatch shares a single closing deadline; observation never waits for a result",async()=>{
   let count=0,reads=0,expired=0;
   const core=http.createServer(async(req,res)=>{
