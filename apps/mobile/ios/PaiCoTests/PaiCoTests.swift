@@ -51,8 +51,8 @@ final class ChatCardSummaryTests: XCTestCase {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 window.overrideUserInterfaceStyle = style
                 let content = VStack(spacing: 16) {
-                    HandoffRow(card: device) { _ in }
-                    HandoffRow(card: peer) { _ in }
+                    HandoffRow(card: device, jump: { _ in })
+                    HandoffRow(card: peer, jump: { _ in })
                 }.padding(.leading, 48).padding(.trailing, 20).frame(maxWidth: 740)
                     .environmentObject(prefs).environmentObject(app)
                 window.rootViewController = UIHostingController(rootView: content)
@@ -79,6 +79,11 @@ final class ChatCardSummaryTests: XCTestCase {
         XCTAssertNil(ComposerKey.resolve("\t", flags: [], composing: false, canQueue: false))
         XCTAssertEqual(ComposerKey.resolve("\t", flags: [], composing: false, canQueue: true), .queue)
     }
+    func testActivityTablesAndBareFileLinks() {
+        let source = "### 交接\n- **检查** [文档](file:///fixture)\n\n| 平台 | 状态 |\n|---|---|\n| 桌面 | 通过 |\n\nfile:///fixture"
+        XCTAssertEqual(NativeMarkdown.summary(source), "交接 检查 文档 平台 状态 桌面 通过")
+    }
+
     func testCompactReceiptAndPlainPaths() {
         let receipt = #"已在 `/tmp/workspace` 创建 [paico-mac-agy-check.md](file:///tmp/workspace/paico-mac-agy-check.md)。实际读回与校验结果如下： - **读回内容**： `PaiCo Mac 530\n` - **字节数**： 14 字节"#
         XCTAssertEqual(NativeMarkdown.summary(receipt), #"已在 /tmp/workspace 创建 paico-mac-agy-check.md。实际读回与校验结果如下： 读回内容： PaiCo Mac 530\n 字节数： 14 字节"#)
@@ -6831,16 +6836,15 @@ final class PaiCoTests: XCTestCase {
         let session = try XCTUnwrap(app.conversations.first { $0.id == "preview-active-workers" })
         let bot = try XCTUnwrap(app.workspace.bots.first { $0.id == session.bot_id })
         var card = try XCTUnwrap(session.messages.first)
-        XCTAssertTrue(card.isWorkerOnly)
+        XCTAssertEqual(card.role, "assistant")
         XCTAssertEqual(card.linkedWorkers(in: session, workspaceWorkers: app.workspace.workers).count, 1)
         card.content = " \n "
         card.workers = []
-        XCTAssertTrue(card.isWorkerOnly)
+        XCTAssertEqual(card.role, "assistant")
         XCTAssertEqual(card.linkedWorkers(in: session, workspaceWorkers: app.workspace.workers).count, 1)
         card.content = "Historical explanation"
-        XCTAssertFalse(card.isWorkerOnly)
         XCTAssertEqual(card.linkedWorkers(in: session, workspaceWorkers: app.workspace.workers).count, 1)
-        XCTAssertFalse(try XCTUnwrap(session.messages.last).isWorkerOnly)
+        XCTAssertFalse(try XCTUnwrap(session.messages.last).content.isEmpty)
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.windows.first { $0.isKeyWindow }
@@ -6898,7 +6902,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(try session(id).workers?.first?.status, "canceled", "Delayed demo completion must not resurrect canceled work")
         let card = try XCTUnwrap(session(id).messages.last)
         XCTAssertEqual(card.workers?.first?.status, "canceled")
-        XCTAssertTrue(card.isWorkerOnly)
+        XCTAssertEqual(card.role, "assistant")
         XCTAssertEqual(try session(id).status, "idle")
         XCTAssertEqual(app.workspace.workers.first { $0.id == workerID }?.status, "canceled")
     }
@@ -7352,7 +7356,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(finished.status, "idle")
         XCTAssertEqual(finished.messages.count, before + 1)
         let card = try XCTUnwrap(finished.messages.last)
-        XCTAssertTrue(card.isWorkerOnly)
+        XCTAssertEqual(card.role, "assistant")
         XCTAssertEqual(card.workers?.first?.status, "succeeded")
         XCTAssertNotNil(card.workers?.first?.summary)
         XCTAssertEqual(card.content, "")

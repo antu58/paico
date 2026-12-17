@@ -566,7 +566,8 @@ data class HandoffCard(
     val reply_to_message_id: String?, val description: String, val result_summary: String?,
     val created_at: String, val created_seq: Long, val outcome: String?, val phase: String?, val status: String,
     val progress_note: String?, val attachments: List<HandoffFile>?, val need_callback: Boolean,
-    val reason: String? = null, val output_report_id: String? = null
+    val reason: String? = null, val output_report_id: String? = null,
+    val title: String? = null, val from_bot_id: String? = null, val to_bot_id: String? = null
 ) {
     val receipt get() = kind == "receipt"
     val isReference get() = if (receipt) from_kind == "device" || from_kind == "pai"

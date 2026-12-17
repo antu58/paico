@@ -1533,6 +1533,9 @@ struct HandoffCard: Codable, Identifiable, Equatable {
     var need_callback: Bool; var attachments: [FileRef]?
     var reason: String?
     var output_report_id: String?
+    var title: String?
+    var from_bot_id: String?
+    var to_bot_id: String?
     var receipt: Bool { kind == "receipt" }
     var isReference: Bool {
         if receipt { return ["device", "pai"].contains(from_kind) }

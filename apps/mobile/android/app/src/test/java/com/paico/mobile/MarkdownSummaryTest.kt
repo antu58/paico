@@ -21,6 +21,11 @@ class MarkdownSummaryTest {
         assertEquals("Build failed", device.copy(outcome = "failed", description = "Build failed\n$raw").referenceHint(true))
     }
 
+    @Test fun cleansActivityTablesAndBareFileLinks() {
+        val source = "### 交接\n- **检查** [文档](file:///fixture)\n\n| 平台 | 状态 |\n|---|---|\n| 桌面 | 通过 |\n\nfile:///fixture"
+        assertEquals("交接 检查 文档 平台 状态 桌面 通过", markdownSummary(source))
+    }
+
     @Test fun cleansCompactReceiptAndPreservesPlainPaths() {
         val receipt = """已在 `/tmp/workspace` 创建 [paico-mac-agy-check.md](file:///tmp/workspace/paico-mac-agy-check.md)。实际读回与校验结果如下： - **读回内容**： `PaiCo Mac 530\n` - **字节数**： 14 字节"""
         assertEquals("""已在 /tmp/workspace 创建 paico-mac-agy-check.md。实际读回与校验结果如下： 读回内容： PaiCo Mac 530\n 字节数： 14 字节""", markdownSummary(receipt))

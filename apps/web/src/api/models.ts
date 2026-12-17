@@ -149,6 +149,7 @@ export type Session = ChatDefaults & {
 };
 export type HandoffCard = {
   id:string; task_id?:string; task_code?:string; kind:"request"|"receipt"|"decision";
+  title?:string; from_bot_id?:string; to_bot_id?:string;
   from_name?:string; to_name?:string; from_kind:string; to_kind:string;
   status:string; outcome?:string; phase?:string; progress_note?:string;
   created_seq:number; created_at:string; reply_to_message_id?:string; need_callback:boolean;

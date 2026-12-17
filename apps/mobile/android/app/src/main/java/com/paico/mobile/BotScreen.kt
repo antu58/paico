@@ -2,6 +2,8 @@
 package com.paico.mobile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.draw.rotate
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.alpha
@@ -740,43 +742,11 @@ private fun Chat(
                         }
                         val user = message.role == "user"
                         val active = conversation.pendingConfirmation(message)
-                        message.task_card?.let { card ->
-                            Column(Modifier.padding(start = 36.dp).testTag("message-${message.id}")) {
-                                HandoffRow(model, card, conversation.id) { id ->
-                                    val index = messages.indexOfFirst { it.id == id }
-                                    if (index >= 0) scope.launch {
-                                        followBottom = false
-                                        list.animateScrollToItem(index)
-                                        highlighted = id
-                                        delay(1400)
-                                        if (highlighted == id) highlighted = null
-                                    }
-                                }
-                                MessageTimestamp(message.id, message.createdAt)
-                            }
-                            return@Box
-                        }
-                        message.question_card?.collaboration?.let { embedded ->
-                            val current = model.workspace.collaborations.firstOrNull { it.id == embedded.id } ?: embedded
-                            Column(Modifier.padding(start = 36.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Surface(
-                                    border = if (highlighted == message.id) BorderStroke(1.5.dp, linear.link.copy(alpha = highlightPulse.value)) else null,
-                                    shape = LinearTokens.md, color = Color.Transparent,
-                                    modifier = Modifier.testTag(if (highlighted == message.id) "search-message-highlight-${message.id}" else "message-${message.id}")
-                                ) {
-                                    CollaborationCard(model, current)
-                                }
-                                MessageTimestamp(message.id, message.createdAt)
-                            }
-                            return@Box
-                        }
                         val messageTag = if (highlighted == message.id) "search-message-highlight-${message.id}" else "message-${message.id}"
                         if (user) {
                             UserMessageBubble(model, conversation, message, wide,
                                 highlighted = highlighted == message.id, pulse = highlightPulse.value)
                         } else {
-                            val workerOnly = message.isWorkerOnly
-                            // Pure device activity attaches to the reading flow without a second Pai header.
                             Row(
                                 Modifier.fillMaxWidth()
                                     .then(
@@ -789,14 +759,30 @@ private fun Chat(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.Top
                             ) {
-                                if (workerOnly) Spacer(Modifier.width(26.dp))
-                                else Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 26.dp)
+                                Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 26.dp)
                                 AssistantMessageContent(message, Modifier.weight(1f)) {
-                                    if (!workerOnly) Text(
+                                    Text(
                                         model.memberName(member),
                                         style = MaterialTheme.typography.titleSmall,
                                         color = linear.ink
                                     )
+                                    message.task_card?.let { card ->
+                                        HandoffRow(model, card, conversation.id) { id ->
+                                            val index = messages.indexOfFirst { it.id == id }
+                                            if (index >= 0) scope.launch {
+                                                followBottom = false
+                                                list.animateScrollToItem(index)
+                                                highlighted = id
+                                                delay(1400)
+                                                if (highlighted == id) highlighted = null
+                                            }
+                                        }
+                                        return@AssistantMessageContent
+                                    }
+                                    message.question_card?.collaboration?.let { embedded ->
+                                        CollaborationCard(model, model.workspace.collaborations.firstOrNull { it.id == embedded.id } ?: embedded)
+                                        return@AssistantMessageContent
+                                    }
                                     if (message.id == waiting?.id) ChatThinkingLabel(model.t("正在思考", "Thinking"))
                                     else if (!message.isApproval && message.text != message.question_card?.worker_decision?.summary && message.text.isNotBlank()) {
                                         SharedMarkdown(message.text, streaming = message.id == live?.id &&
@@ -854,11 +840,15 @@ private fun Chat(
                     }
                 }
                 items(unlinkedWorkers, key = { "worker-${it.id}" }) { worker ->
-                    Column(Modifier.widthIn(max = 756.dp).fillMaxWidth().padding(start = 36.dp)
+                    Row(Modifier.widthIn(max = 756.dp).fillMaxWidth()
                         .then(if (highlighted == worker.id) Modifier.border(1.dp, linear.link.copy(alpha = highlightPulse.value), LinearTokens.md) else Modifier),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        WorkerProgressCard(model, worker)
-                        MessageTimestamp("worker-${worker.id}", worker.updated_at)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 26.dp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text(model.memberName(member), style = MaterialTheme.typography.titleSmall, color = linear.ink)
+                            WorkerProgressCard(model, worker)
+                            MessageTimestamp("worker-${worker.id}", worker.updated_at)
+                        }
                     }
                 }
                 items(local, key = { "intent:${it.key}" }) { turn ->
@@ -887,7 +877,7 @@ private fun Chat(
 private fun AssistantMessageContent(message: Message, modifier: Modifier, body: @Composable ColumnScope.() -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Column(Modifier.testTag("message-body-${message.id}"),
-            verticalArrangement = Arrangement.spacedBy(if (message.isWorkerOnly) 5.dp else 7.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
             content = body)
         MessageTimestamp(message.id, message.createdAt)
     }
@@ -1620,60 +1610,104 @@ private fun cardStatusText(model: AppModel, status: String?) = when (status) {
 }
 
 @Composable
-internal fun CollaborationCard(model: AppModel, card: BotCollaboration) {
-    val member = model.workspace.bots.find { it.id == card.to_bot_id }
-    val name = member?.let(model::memberName) ?: model.t("派派", "Pai")
-    val note = card.result_summary.ifBlank { card.error_message.ifBlank { card.progress_note } }
-    val summary = remember(note) { markdownSummary(note) }
-    Surface(
-        onClick = { model.openChat(card.to_bot_id, card.target_session_id) },
-        modifier = Modifier.fillMaxWidth().testTag("collaboration-${card.id}"),
-        shape = LinearTokens.md, color = linear.panel, border = linearBorder, tonalElevation = 0.dp
-    ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Avatar(model, name, member?.avatarId.orEmpty(), member?.avatar_file_id.orEmpty(), member?.avatar_filename.orEmpty(), size = 22.dp)
-                Text(name, Modifier.widthIn(max = 76.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-                Text(card.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                val label = if (card.status == "waiting_user") model.t("去确认", "Review") else statusText(model, card.status)
-                if (card.status != "running" || summary.isBlank()) WorkStatusLabel(card.status, label)
+private fun ActivityDisclosure(
+    model: AppModel, id: String, heading: String, status: String, taskId: String?,
+    device: Boolean = false, peer: Bot? = null, node: Node? = null,
+    detail: @Composable ColumnScope.() -> Unit
+) {
+    var expanded by rememberSaveable(id) { mutableStateOf(false) }
+    val label = when (status) {
+        "running" -> if (device) model.t("执行中", "Running") else model.t("协作中", "Collaborating")
+        "waiting_user" -> model.t("去确认", "Review")
+        else -> statusText(model, status)
+    }
+    Surface(Modifier.fillMaxWidth(), shape = LinearTokens.md, border = linearBorder, color = linear.panel) {
+        Column {
+            Row(Modifier.fillMaxWidth().testTag("activity-toggle-$id")
+                .clickable(role = Role.Button, onClickLabel = if (expanded) model.t("收起", "Collapse") else model.t("展开", "Expand")) {
+                    expanded = !expanded
+                }.heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (device) NodeTypeIcon(node ?: Node("", "", false, emptyList(), "desktop"), Modifier.size(16.dp))
+                else Avatar(model, peer?.let(model::memberName) ?: model.t("派派", "Pai"), peer?.avatarId.orEmpty(),
+                    peer?.avatar_file_id.orEmpty(), peer?.avatar_filename.orEmpty(), size = 16.dp)
+                Text(heading, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelLarge, color = linear.ink)
+                WorkStatusLabel(status, label)
+                Box(Modifier.rotate(if (expanded) 180f else 0f)) { LinearChevronDown() }
             }
-            if (summary.isNotBlank()) Text(summary, maxLines = 3, overflow = TextOverflow.Ellipsis, color = linear.secondary, style = MaterialTheme.typography.labelSmall)
+            AnimatedVisibility(expanded) {
+                Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    CompositionLocalProvider(LocalContentColor provides linear.secondary) {
+                        ProvideTextStyle(MaterialTheme.typography.bodySmall) { detail() }
+                    }
+                    val linked = (model.workspace.tasks.orEmpty() + model.workspace.projects.flatMap { it.tasks.orEmpty() })
+                        .find { task -> if (taskId != null) task.id == taskId else task.activities.any { it.id == id } }
+                    if (linked != null) TextButton(onClick = { model.taskDetail = linked }, modifier = Modifier.testTag("activity-task-$id")) {
+                        Text(model.t("查看任务详情", "View task details"))
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
+internal fun CollaborationCard(model: AppModel, card: BotCollaboration) {
+    val member = model.workspace.bots.find { it.id == card.to_bot_id }
+    val name = member?.let(model::memberName) ?: model.t("派派", "Pai")
+    val note = card.result_summary.ifBlank { card.error_message.ifBlank { card.progress_note } }
+    val title = remember(card.title) { markdownSummary(card.title) }
+    ActivityDisclosure(model, card.id, model.t("交办给 ", "Delegated to ") + name + " · " + title, card.status, card.task_id, peer = member) {
+        Text(title)
+        if (note.isNotBlank()) Text(remember(note) { markdownSummary(note) })
+        TextButton(onClick = { model.openChat(card.to_bot_id, card.target_session_id) },
+            modifier = Modifier.testTag("collaboration-${card.id}")) { Text(model.t("查看协作会话", "View conversation")) }
+    }
+}
+
+@Composable
 internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, jump: ((String) -> Unit)? = null) {
-    if (card.isReference && jump != null) {
-        var detail by remember(card.id) { mutableStateOf(false) }
-        Surface(shape = LinearTokens.md, color = linear.panel) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (card.receipt && card.reply_to_message_id != null) {
-                        Box(Modifier.clickable(role = Role.Button) { jump(card.reply_to_message_id) }.heightIn(min = 48.dp),
-                            contentAlignment = Alignment.CenterStart) {
-                            Text(model.t("回应 ", "Reply to ") + card.task_code.orEmpty(), style = MaterialTheme.typography.labelMedium)
-                        }
-                    } else Text(card.task_code.orEmpty(), style = MaterialTheme.typography.labelMedium)
-                    val device = model.t("设备", "Device")
-                    val pai = model.t("派派", "Pai")
-                    val sender = card.from_name ?: if (card.from_kind == "device") device else pai
-                    val recipient = card.to_name ?: if (card.to_kind == "device") device else pai
-                    Text("$sender → $recipient",
-                        Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = linear.secondary, style = MaterialTheme.typography.labelMedium)
-                    WorkStatusLabel(card.displayStatus, statusText(model, card.displayStatus))
-                }
-                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { detail = true }.heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(card.referenceHint(model.display.english()), Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-                    Text(model.t("查看报告", "View report") + " ›", style = MaterialTheme.typography.labelMedium)
-                }
-            }
+    if (jump != null && card.from_kind in listOf("device", "pai")) {
+        val current = model.book.sessions.firstOrNull { it.id == sessionId }?.botId
+        val device = card.to_kind == "device" || card.from_kind == "device"
+        val incoming = !device && !card.receipt && current != null && (card.to_bot_id?.let { it == current }
+            ?: model.workspace.bots.any { it.id == current && it.name == card.to_name })
+        val source = card.receipt || incoming
+        val peerId = if (source) card.from_bot_id else card.to_bot_id
+        val raw = if (source) card.from_name else card.to_name
+        val peer = if (device) null else model.workspace.bots.firstOrNull { if (peerId != null) it.id == peerId else it.name == raw }
+        val name = peer?.let(model::memberName) ?: raw ?: if (device) model.t("设备", "Device") else model.t("派派", "Pai")
+        val title = remember(card.title) { markdownSummary(card.title.orEmpty()) }
+        val action = when {
+            card.receipt -> model.t("收到 $name 回执", "Update from $name")
+            incoming -> model.t("收到 $name 的协作", "Received from $name")
+            device -> model.t("调用 $name", "Using $name")
+            else -> model.t("交办给 $name", "Delegated to $name")
         }
-        if (detail) ReferenceDetail(model, card, sessionId) { detail = false }
+        val suffix = if (source) card.task_code.orEmpty() else title
+        ActivityDisclosure(model, card.id, listOf(action, suffix).filter { it.isNotBlank() }.joinToString(" · "),
+            card.displayStatus, card.task_id, device, peer) {
+            if (title.isNotBlank()) Text(title, fontWeight = FontWeight.Medium)
+            if (!card.receipt) {
+                Text(remember(card.description) { markdownSummary(card.description) })
+                card.progress_note?.takeIf { it.isNotBlank() }?.let { Text(remember(it) { markdownSummary(it) }) }
+            }
+            if (card.isReference) {
+                Text(card.referenceHint(model.display.english()))
+                ReferenceDetail(model, card, sessionId)
+            } else {
+                card.result_summary?.takeIf { it.isNotBlank() }?.let { Text(remember(it) { markdownSummary(it) }) }
+                HandoffFiles(model, card, sessionId)
+            }
+            if (card.receipt && card.reply_to_message_id != null) {
+                TextButton(onClick = { jump(card.reply_to_message_id) }) { Text(model.t("回应 ", "Reply to ") + card.task_code.orEmpty()) }
+            }
+            if (card.active && !incoming) LinearTextButton(onClick = {
+                if (device) model.cancelWorker(card.id) else model.cancelCollaboration(card.id)
+            }) { Text(model.t("停止", "Stop")) }
+        }
         return
     }
     Surface(shape = LinearTokens.md, border = BorderStroke(1.dp, linear.border), color = Color.Transparent) {
@@ -1701,7 +1735,7 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
 }
 
 @Composable
-private fun ReferenceDetail(model: AppModel, card: HandoffCard, sessionId: String, close: () -> Unit) {
+private fun ReferenceDetail(model: AppModel, card: HandoffCard, sessionId: String) {
     var offset by remember { mutableLongStateOf(0L) }
     var attempt by remember { mutableIntStateOf(0) }
     var text by remember(offset, attempt) { mutableStateOf("") }
@@ -1710,8 +1744,8 @@ private fun ReferenceDetail(model: AppModel, card: HandoffCard, sessionId: Strin
     LaunchedEffect(offset, attempt) {
         try {
             if (card.output_report_id != null) {
-                val file = card.attachments.orEmpty().first { it.kind == "report" && it.ref == card.output_report_id }
-                val page = model.loadReport(file.copy(task_id = card.task_id), offset)
+                val file = HandoffFile("report", card.output_report_id, "", 0, card.task_id)
+                val page = model.loadReport(file, offset)
                 text = page.text
                 next = page.next_offset.takeIf { it < page.report_chars }
             } else {
@@ -1725,28 +1759,13 @@ private fun ReferenceDetail(model: AppModel, card: HandoffCard, sessionId: Strin
         } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
           catch (_: Exception) { failed = true }
     }
-    ModalBottomSheet(onDismissRequest = close, containerColor = linear.floating,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(listOfNotNull(card.task_code, model.t("任务报告", "Task report")).joinToString(" · "),
-                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = close) { Text(model.t("关闭", "Close")) }
-            }
-            key(offset) {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    when {
-                        failed -> TextButton(onClick = { attempt++ }) { Text(model.t("读取失败，重试", "Failed to load. Retry")) }
-                        text.isEmpty() -> CircularProgressIndicator()
-                        else -> SelectionContainer { Text(text, style = MaterialTheme.typography.bodyMedium) }
-                    }
-                    next?.let { cursor -> TextButton(onClick = { offset = cursor }) { Text(model.t("下一页", "Next page")) } }
-                    HandoffFiles(model, card, sessionId)
-                }
-            }
-        }
+    when {
+        failed -> TextButton(onClick = { attempt++ }) { Text(model.t("读取失败，重试", "Failed to load. Retry")) }
+        text.isEmpty() -> CircularProgressIndicator()
+        else -> SelectionContainer { Text(remember(text) { markdownSummary(text) }) }
     }
+    next?.let { cursor -> TextButton(onClick = { offset = cursor }) { Text(model.t("下一页", "Next page")) } }
+    HandoffFiles(model, card, sessionId)
 }
 
 @Composable
@@ -1809,46 +1828,18 @@ private fun ChatThinkingLabel(title: String) {
     }
 }
 
-internal val Message.isWorkerOnly get() =
-    role == "assistant" && text.isBlank() && linkedWorkerIds.isNotEmpty() &&
-        question_card == null && execution_route == null && item_id == null &&
-        created_project_id == null && created_group_id == null &&
-        attachments.isEmpty() && !interrupted && status == "sent"
-
 @Composable
 internal fun WorkerProgressCard(model: AppModel, worker: SessionWorker) {
     val task = model.workspace.workers.firstOrNull { it.id == worker.id }
     val node = model.workspace.nodes.firstOrNull { it.node_id == task?.node_id }
-    val linked = model.workspace.activeTaskRows.find { it.id == worker.task_id || it.activities.any { a -> a.id == worker.id } }
     val note = worker.error.ifBlank { worker.summary.ifBlank { task?.log_summary.orEmpty() } }
-    val summary = remember(note) { markdownSummary(note) }
-    Panel {
-        Row(Modifier.fillMaxWidth().then(if (linked != null) Modifier.clickable { model.taskDetail = linked } else Modifier),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        if (node != null) NodeTypeIcon(node, Modifier.size(16.dp))
-                        Text(
-                            node?.let(model::nodeDisplayName) ?: model.t("设备任务", "Task"),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall
-                        )
-                    }
-                    if (worker.status != "running" || summary.isBlank())
-                        WorkStatusLabel(worker.status, statusText(model, worker.status))
-                }
-                if (!task?.task.isNullOrBlank()) Text(
-                    task.task, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall, color = linear.secondary
-                )
-            }
-        }
-        if (summary.isNotBlank()) Text(
-            summary, maxLines = 3, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (worker.status == "failed") linear.danger else linear.secondary
-        )
+    val title = remember(task?.task) { markdownSummary(task?.task.orEmpty()) }
+    val name = node?.let(model::nodeDisplayName) ?: model.t("设备", "Device")
+    val heading = model.t("调用 $name", "Using $name") + if (title.isBlank()) "" else " · $title"
+    ActivityDisclosure(model, worker.id, heading, worker.status, worker.task_id ?: task?.task_id, device = true, node = node) {
+        if (title.isNotBlank()) Text(title)
+        if (note.isNotBlank()) Text(remember(note) { markdownSummary(note) })
+        else if (title.isEmpty()) Text(statusText(model, worker.status))
     }
 }
 

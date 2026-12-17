@@ -85,6 +85,34 @@ function taskTime(value:string,lang:Lang,clock=false){
   return [date.getMonth()+1,date.getDate()].map(x=>String(x).padStart(2,"0")).join("-");
 }
 
+function TimelineRow({summary, children, jump, lang}:{
+  summary?:string;children:React.ReactNode;jump?:()=>void;lang:Lang
+}) {
+  const ref=useRef<HTMLSpanElement>(null);
+  const [expanded,setExpanded]=useState(false);
+  const [overflow,setOverflow]=useState(false);
+  const zh=lang==="zh";
+  const hint=zh?"查看原消息":"View original message";
+  useEffect(()=>{
+    const el=ref.current;
+    if (!el) return;
+    const measure=()=>setOverflow(el.scrollHeight>3*parseFloat(getComputedStyle(el).lineHeight)+1);
+    measure();
+    if (typeof ResizeObserver==="undefined") return;
+    const observer=new ResizeObserver(measure);
+    observer.observe(el);
+    return ()=>observer.disconnect();
+  },[summary,!!jump]);
+  const content=<>{children}{summary&&<span ref={ref} className="timeline-body" data-expanded={expanded}>{summary}</span>}</>;
+  return <>
+    {jump?<button type="button" className="timeline-row" title={hint} aria-description={hint} onClick={jump}>{content}</button>
+      :<div className="timeline-row">{content}</div>}
+    {summary&&overflow&&<button type="button" className="timeline-toggle" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+      {expanded?(zh?"收起":"Collapse"):(zh?"展开":"Expand")}
+    </button>}
+  </>;
+}
+
 function Timeline({task,state,lang,openTask}:{task:ProjectTask;state:Workspace;lang:Lang;openTask:OpenTask}){
   const zh=lang==="zh";
   const name=memberName(state,task.bot_id,task.bot_name,lang)||(zh?"你":"You");
@@ -106,18 +134,14 @@ function Timeline({task,state,lang,openTask}:{task:ProjectTask;state:Workspace;l
         const action=a.activity_type==="device_run"?(zh?"使用 "+device+" 执行"+(a.action_title||"任务"):"ran "+(a.action_title||"a task")+" on "+device):
           a.activity_type==="collaboration"?(zh?"与 "+target+" 协作":"worked with "+target):waiting?(zh?"等待你的确认":"requested your confirmation"):(zh?"收到你的决定":"received your decision");
         const link=a.bot_id&&a.session_id&&(a.activity_type!=="needs_you"||a.id!==task.id);
-        const hint=zh?"查看原消息":"View original message";
-        const content=<>
-          <span><strong>{memberName(state,a.bot_id,null,lang)||name}</strong> {action}
-            {!(waiting&&a.activity_type==="needs_you")&&<> · <span>{badge}</span></>}
-          </span>
-          <time title={a.updated_at}>{taskTime(a.updated_at,lang,true)}</time>
-          {a.summary&&a.summary!==a.action_title&&<span className="timeline-body">{a.summary}</span>}
-        </>;
         return <li key={a.activity_type+a.id} data-tone={tone}>
-          {link?<button type="button" className="timeline-row" title={hint} aria-description={hint}
-            onClick={()=>openTask(a.bot_id!,a.session_id!,a)}>{content}</button>
-            :<div className="timeline-row">{content}</div>}
+          <TimelineRow summary={a.summary!==a.action_title?a.summary:undefined} lang={lang}
+            jump={link?()=>openTask(a.bot_id!,a.session_id!,a):undefined}>
+            <span><strong>{memberName(state,a.bot_id,null,lang)||name}</strong> {action}
+              {!(waiting&&a.activity_type==="needs_you")&&<> · <span>{badge}</span></>}
+            </span>
+            <time title={a.updated_at}>{taskTime(a.updated_at,lang,true)}</time>
+          </TimelineRow>
         </li>;
       })}
     </ol>

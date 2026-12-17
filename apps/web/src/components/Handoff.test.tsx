@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HandoffCard } from "../api/models";
+import { previewSeed } from "../api/seed";
 import { CardHistory, Handoff } from "./Handoff";
 
 let host: HTMLDivElement, root: Root;
@@ -29,6 +30,37 @@ async function click(label:string) {
   await act(async()=>button!.click());
 }
 
+async function toggle(id="a") {
+  await act(async()=>host.querySelector<HTMLButtonElement>(`[data-card-id="${id}"] .activity-toggle`)!.click());
+}
+
+it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s", async lang=>{
+  const bots=previewSeed(lang).bots;
+  const ella=bots.find(b=>b.kind==="secretary")!, dev=bots[0];
+  const zh=lang==="zh";
+  const current=dev;
+  const request={...card,from_bot_id:ella.bot_id,to_kind:"pai",to_bot_id:dev.bot_id,
+    title:"**Release**",description:"### Notes\n- **Check** [file](file:///fixture)\n\n| A | B |\n|---|---|\n| 1 | 2 |\n"+"testing ".repeat(300)};
+  const props={lang,bots,api:{attachmentContent:vi.fn()}};
+  act(()=>root.render(<>
+    <Handoff {...props} current={current} card={request}/>
+    <Handoff {...props} current={ella} card={{...request,id:"send"}}/>
+    <Handoff {...props} current={ella} card={{...card,id:"device"}}/>
+    <Handoff {...props} current={ella} card={{...card,id:"update",kind:"receipt",from_kind:"device",from_name:"Mac",to_kind:"pai"}}/>
+  </>));
+  expect(host.textContent).toContain(zh?"收到 艾拉 的协作 · T-101":"Received from Ella · T-101");
+  expect(host.textContent).toContain(zh?"交办给 开发派派 · Release":"Delegated to Dev Pai · Release");
+  expect(host.textContent).toContain(zh?"调用 Mac":"Using Mac");
+  expect(host.textContent).toContain(zh?"收到 Mac 回执":"Update from Mac");
+  expect(host.querySelectorAll(".avatar-size-16")).toHaveLength(2);
+  expect(host.textContent).not.toContain("testing");
+  await toggle();
+  expect(host.textContent).toContain("Notes Check file A B 1 2");
+  expect(host.textContent).not.toMatch(/###|file:|\*\*|[|]/);
+  await toggle();
+  expect(host.querySelector(".activity-content")).toBeNull();
+});
+
 it("stops only the request, anchors the separate receipt and pages the referenced report", async()=>{
   const stop=vi.fn(async()=>true);
   const api={
@@ -47,25 +79,26 @@ it("stops only the request, anchors the separate receipt and pages the reference
     <Handoff card={receipt} lang="en" api={api} stop={stop}/>
   </>));
   render("running");
+  await toggle();
   await click("Stop");
   expect(stop).toHaveBeenCalledExactlyOnceWith("a");
   render("failed");
   expect(host.textContent).not.toContain("Stop");
   const anchor=host.querySelector<HTMLElement>("#message-source")!;
   anchor.scrollIntoView=vi.fn();
+  await toggle("b");
   await click("Reply to T-101");
   expect(document.activeElement).toBe(anchor);
   expect(anchor.scrollIntoView).toHaveBeenCalledOnce();
   expect(api.taskReport).not.toHaveBeenCalled();
   expect(host.textContent).toContain("Build failed");
-  expect(host.textContent).not.toContain("Result");
-  await click("View report");
+  expect(host.textContent).toContain("Result");
   await click("Result");
-  expect(document.querySelector("dialog")?.textContent).toContain("first page");
+  expect(host.textContent).toContain("first page");
   await click("Next page");
   expect(api.taskReport).toHaveBeenLastCalledWith("shared","r",10);
-  expect(document.querySelector("dialog")?.textContent).toContain("last page");
-  expect(document.querySelector("dialog")?.textContent).not.toContain("Next page");
+  expect(host.textContent).toContain("last page");
+  expect(host.textContent).not.toContain("Next page");
 });
 
 const raw="### Report\n| input | result |\n[file](file:///fixture)\n"+"details ".repeat(300);
@@ -73,10 +106,11 @@ it.each(["device","pai"])("keeps cached %s references out of the transcript",asy
   const receipt:HandoffCard={...card,from_kind,to_kind:"pai",kind:"receipt",outcome:"done",
     description:raw,result_summary:raw,progress_note:raw,need_callback:false};
   act(()=>root.render(<Handoff card={receipt} lang="zh" api={{attachmentContent:vi.fn()}}/>));
-  expect(host.textContent).toContain("资料已交给派派整理");
   expect(host.textContent).not.toMatch(/###|file:|details/);
-  await click("查看报告");
-  expect(document.querySelector("dialog")?.textContent).toContain(raw);
+  await toggle();
+  expect(host.textContent).toContain("资料已交给派派整理");
+  expect(host.textContent).toContain("details");
+  expect(host.textContent).not.toMatch(/###|file:/);
 });
 it("loads only the exact activity, not the most recent page of task history",async()=>{
   const receipt:HandoffCard={...card,kind:"receipt",from_kind:"pai",to_kind:"pai",outcome:"failed",
@@ -84,10 +118,11 @@ it("loads only the exact activity, not the most recent page of task history",asy
   const taskCards=vi.fn(async()=>({cards:[{...receipt,description:raw}]}));
   act(()=>root.render(<Handoff card={receipt} lang="en" api={{attachmentContent:vi.fn(),taskCards}}/>));
   expect(taskCards).not.toHaveBeenCalled();
+  await toggle();
   expect(host.textContent).toContain("No access");
-  await click("View report");
   expect(taskCards).toHaveBeenCalledWith("task",0,expect.any(AbortSignal),"a");
-  expect(document.querySelector("dialog")?.textContent).toContain(raw);
+  expect(host.textContent).toContain("details");
+  expect(host.textContent).not.toMatch(/###|file:/);
 });
 it("opens the device output directly, not an incoming report attachment",async()=>{
   const receipt:HandoffCard={...card,kind:"receipt",from_kind:"device",to_kind:"pai",outcome:"done",
@@ -95,20 +130,21 @@ it("opens the device output directly, not an incoming report attachment",async()
   const taskReport=vi.fn(async(_task:string,_id:string,offset:number)=>({text:offset?"end":raw,next_offset:offset+10,report_chars:20}));
   act(()=>root.render(<Handoff card={receipt} lang="en" api={{attachmentContent:vi.fn(),taskReport}}/>));
   expect(taskReport).not.toHaveBeenCalled();
-  await click("View report");
+  await toggle();
   expect(taskReport).toHaveBeenCalledWith("task","out",0);
-  expect(document.querySelector("dialog")?.textContent).toContain("Input");
+  expect(host.textContent).toContain("Input");
   await click("Next page");
   expect(taskReport).toHaveBeenCalledWith("task","out",10);
-  expect(document.querySelector("dialog")?.textContent).toContain("end");
+  expect(host.textContent).toContain("end");
 });
 
 it.each(["canceled","failed","done"])("keeps a terminal %s request compact without inventing a receipt",async status=>{
   const terminal={...card,status,need_callback:status==="canceled",result_summary:raw};
   act(()=>root.render(<Handoff card={terminal} lang="en" api={{attachmentContent:vi.fn()}}/>));
   expect(host.textContent).not.toMatch(/file:|###|Reply to|sent to Pai/);
-  await click("View report");
-  expect(document.querySelector("dialog")?.textContent).toContain(raw);
+  await toggle();
+  expect(host.textContent).toContain("details");
+  expect(host.textContent).not.toMatch(/###|file:/);
 });
 
 it("opens history on demand and uses the last creation sequence as an exclusive cursor", async()=>{

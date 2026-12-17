@@ -27,7 +27,7 @@ describe("core components", () => {
       <WorkerCard worker={state.workers[0]} state={state} />,
     );
     expect(html).toContain("65%");
-    expect(html).toContain("派派引擎 · Codex");
+    expect(html).toContain("调用 ");
     const noPercent = renderToStaticMarkup(
       <WorkerCard
         worker={{ ...state.workers[0], progress_known: false }}
@@ -42,7 +42,7 @@ describe("core components", () => {
     expect(renderToStaticMarkup(<SessionStatusRing session={status} hideRunning={false} />)).toContain("running");
     expect(renderToStaticMarkup(<SessionStatusRing session={{...status, needs_you:true}} hideRunning />)).toContain("attention");
   });
-  it("shows cleaned details and localized statuses on both device card paths", () => {
+  it("folds details and shows localized statuses on both device card paths", () => {
     const state = previewSeed();
     const detail = "已创建 [report.md](file:///tmp/report.md)";
     const full = {...state.workers[0], detail, status: "completed" as const};
@@ -51,7 +51,7 @@ describe("core components", () => {
       renderToStaticMarkup(<WorkerCard worker={full} state={state}/>),
       renderToStaticMarkup(<SessionWorkerCard worker={legacy}/>),
     ]) {
-      expect(html).toContain("已创建 report.md");
+      expect(html).not.toContain("已创建 report.md");
       expect(html).toContain("已完成");
       expect(html).not.toContain("file://");
     }
@@ -67,7 +67,7 @@ describe("core components", () => {
       React.ComponentProps<typeof CollaborationCard>["order"];
     const html = renderToStaticMarkup(<CollaborationCard order={order} lang="zh" select={() => {}}/>);
     expect(html).toContain("未知状态");
-    expect(html).toContain(">进展<");
+    expect(html).toContain("交办给 派派");
     expect(html).not.toContain("**进展**");
   });
   it.each([

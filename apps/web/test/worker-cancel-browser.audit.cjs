@@ -73,8 +73,10 @@ async function run() {
         await target.click();
         const cards=page.locator(".worker-card");
         await cards.nth(1).waitFor();
-        const pure=page.locator('.worker-only-message[data-message-id="fixture-running"]');
-        assert.equal(await pure.locator(".markdown, .message-author, .avatar").count(),0);
+        const pure=page.locator('.assistant-message[data-message-id="fixture-running"]');
+        assert.equal(await pure.locator(".markdown").count(),0);
+        assert.equal(await pure.locator(".message-author").innerText(),t("开发派派","Dev Pai"));
+        assert.equal(await pure.locator(":scope > .avatar").count(),1);
         assert.equal(await pure.locator(".worker-card").count(),1);
         assert.equal(await page.locator('[data-message-id="fixture-reply"] .markdown').count(),1);
         const queue=cards.first();

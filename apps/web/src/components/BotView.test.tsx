@@ -31,7 +31,7 @@ it("shows the approval scope in both languages and waits for a live notification
   expect(render(true,false,"en").body.textContent).toContain("Claude Code · Delete skill");
 });
 
-it("keeps pure worker cards compact, renders mixed historical messages and keeps cancellation only in the activity bar", () => {
+it("attributes pure worker cards to the current Pai, renders mixed historical messages and keeps cancellation only in the activity bar", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   const state = previewSeed();
   const bot = state.bots[0];
@@ -80,8 +80,9 @@ it("keeps pure worker cards compact, renders mixed historical messages and keeps
   const row = (id: string) => doc.querySelector(`[data-message-id="${id}"]`)!;
   for (const id of ["pure", "whitespace"]) {
     const element = row(id);
-    expect(element.classList.contains("worker-only-message")).toBe(true);
-    expect(element.querySelector(".markdown, .message-author, .avatar")).toBeNull();
+    expect(element.querySelector(".markdown")).toBeNull();
+    expect(element.querySelector(".message-author")?.textContent).toBe(bot.name);
+    expect(element.querySelector(":scope > .avatar")).not.toBeNull();
     expect(element.querySelector(".worker-card .task-status, .worker-card .worker-detail")).not.toBeNull();
     expect(element.querySelector(".worker-card .worker-cancel")).toBeNull();
     expect(element.querySelector(".worker-card + time")).not.toBeNull();
@@ -94,7 +95,7 @@ it("keeps pure worker cards compact, renders mixed historical messages and keeps
   expect(row("handoff").querySelectorAll(".secret-handoff button")).toHaveLength(2);
   expect(row("question").querySelector(".question-card + time")).not.toBeNull();
   expect(row("collaboration").querySelector(".collaboration-card + time")).not.toBeNull();
-  expect(doc.querySelectorAll(".worker-only-message:not([data-message-id]) .worker-card + time")).toHaveLength(1);
+  expect(doc.querySelectorAll(".assistant-message:not([data-message-id]) > .avatar + .message-content .worker-card + time")).toHaveLength(1);
   for (const id of ["user", "failed", "file", "attached", "question", "collaboration", "reply", "pure", "whitespace", "legacy", "thinking"]) {
     const times = row(id).querySelectorAll("time");
     expect(times).toHaveLength(1);
@@ -103,10 +104,8 @@ it("keeps pure worker cards compact, renders mixed historical messages and keeps
     if (["user", "failed", "file"].includes(id)) expect(times[0].previousElementSibling?.className).toBe("user-bubble");
   }
   expect(row("reply").querySelector(".markdown")?.textContent).toBe("I will follow up.");
-  expect(row("legacy").classList.contains("worker-only-message")).toBe(false);
   expect(row("legacy").querySelector(".markdown strong")?.textContent).toBe("Historical explanation");
   expect(row("legacy").querySelector(".worker-card")).not.toBeNull();
-  expect(row("thinking").classList.contains("worker-only-message")).toBe(false);
   expect(row("thinking").querySelector(".thinking")).not.toBeNull();
   expect(row("thinking").querySelector(".message-content > .markdown")).toBeNull();
 });

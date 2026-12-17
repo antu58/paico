@@ -603,15 +603,13 @@ struct BotChat: View {
                             .accessibilityIdentifier("skiff-system-message")
                             .id(message.id)
                         } else {
-                            let workerOnly = message.isWorkerOnly
                             HStack(alignment: .top, spacing: 10) {
                                 if message.user { Spacer(minLength: 28) }
-                                else if workerOnly { Color.clear.frame(width: 28, height: 1).accessibilityHidden(true) }
                                 else { MemberAvatar(bot: bot, size: 28) }
-                                VStack(alignment: .leading, spacing: workerOnly ? 5 : 7) {
-                                    if !workerOnly && (!message.user || message.source?.label(p) != nil || message.interrupted == true) {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    if !message.user || message.source?.label(p) != nil || message.interrupted == true {
                                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                            if let source = message.source?.label(p) {
+                                            if message.user, let source = message.source?.label(p) {
                                                 Text(source)
                                                     .font(.footnote.weight(.medium))
                                                     .foregroundStyle(SkiffTheme.muted)
@@ -632,7 +630,7 @@ struct BotChat: View {
                                     }
                                     if message.id == waiting?.id {
                                         ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
-                                    } else if !message.isApproval && message.content != message.workerDecision?.summary && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    } else if message.task_card == nil && message.question_card?.collaboration == nil && !message.isApproval && message.content != message.workerDecision?.summary && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                         MarkdownText(content: message.content, streaming: message.id == live?.id && state.liveChatStreams.entries[session.id]?.ended == false)
                                             .font(.callout)
                                             .foregroundStyle(SkiffTheme.ink)
@@ -642,11 +640,11 @@ struct BotChat: View {
                                     if let card = message.secret_export_card {
                                         SecretHandoffView(card: card)
                                     } else if let card = message.task_card {
-                                        HandoffRow(card: card) { id in
+                                        HandoffRow(card: card, current: bot, openTask: { runningTask = $0 }) { id in
                                             withAnimation { proxy.scrollTo(messages.first { $0.id == id }?.timelineKey ?? id, anchor: .center) }
                                         }
                                     } else if let embedded = message.question_card?.collaboration {
-                                        CollaborationCard(collaboration: state.workspace.collaborations.first { $0.id == embedded.id } ?? embedded)
+                                        CollaborationCard(collaboration: state.workspace.collaborations.first { $0.id == embedded.id } ?? embedded, openTask: { runningTask = $0 })
                                     } else if message.isApproval, let card = message.question_card {
                                         ApprovalCard(sessionID: session.id, message: message, card: card)
                                     } else if let action = message.workspaceAction, let card = message.question_card {
@@ -724,9 +722,16 @@ struct BotChat: View {
                         }
                     }
                     ForEach(standalone) { worker in
-                        workerCard(worker)
-                            .background(searchHighlight?.messageID == "run-" + worker.id ? SkiffTheme.accent.opacity(0.12) : Color.clear)
-                            .id("run-" + worker.id)
+                        HStack(alignment: .top, spacing: 10) {
+                            MemberAvatar(bot: bot, size: 28)
+                            VStack(alignment: .leading, spacing: 7) {
+                                Text(bot.displayName(chinese: p.chinese)).font(.footnote.weight(.medium))
+                                    .foregroundStyle(SkiffTheme.muted).padding(.top, 4)
+                                workerCard(worker)
+                            }
+                        }
+                        .background(searchHighlight?.messageID == "run-" + worker.id ? SkiffTheme.accent.opacity(0.12) : Color.clear)
+                        .id("run-" + worker.id)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -1230,12 +1235,8 @@ struct BotChat: View {
         }
     }
 
-    @ViewBuilder private func workerCard(_ worker: SessionWorker) -> some View {
-        if let task = state.workspace.activeTaskRows.first(where: { task in
-            task.id == worker.task_id || task.activities.contains { $0.id == worker.id }
-        }) {
-            Button { runningTask = task } label: { SessionWorkerCard(worker: worker) }.buttonStyle(.plain)
-        } else { SessionWorkerCard(worker: worker) }
+    private func workerCard(_ worker: SessionWorker) -> some View {
+        SessionWorkerCard(worker: worker, openTask: { runningTask = $0 })
     }
 }
 
@@ -2235,42 +2236,73 @@ struct ExecutionRouteView: View {
     }
 }
 
+private struct ActivityDisclosure<Detail: View>: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+    let id: String
+    let heading: String
+    let status: String
+    var device = false
+    var peer: Bot?
+    var taskID: String?
+    var openTask: ((ProjectTask) -> Void)?
+    @ViewBuilder let detail: () -> Detail
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    if let peer { MemberAvatar(bot: peer, size: 16) }
+                    else { Image(systemName: device ? "desktopcomputer" : "person.2").foregroundStyle(SkiffTheme.muted) }
+                    Text(heading).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    TaskStatusBadge(status: status, review: !device)
+                    Image(systemName: "chevron.down").font(.caption2).foregroundStyle(SkiffTheme.muted)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                }
+                .font(.system(size: 13, weight: .medium))
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("activity-toggle-" + id)
+            .accessibilityValue(expanded ? p.text("收起", "Collapse") : p.text("展开", "Expand"))
+            if expanded {
+                VStack(alignment: .leading, spacing: 7) {
+                    detail()
+                    if let openTask, let task = ((state.workspace.tasks ?? []) + state.workspace.projects.flatMap { $0.tasks ?? [] })
+                        .first(where: { task in taskID.map { task.id == $0 } ?? task.activities.contains { $0.id == id } }) {
+                        Button(p.text("查看任务详情", "View task details")) { openTask(task) }
+                            .frame(minHeight: 44).accessibilityIdentifier("activity-task-" + id)
+                    }
+                }
+                .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                .padding(.bottom, 10).transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 11).linearPanel(SkiffTheme.card, radius: 10)
+    }
+}
+
 private struct CollaborationCard: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     let collaboration: BotCollaboration
+    let openTask: (ProjectTask) -> Void
     var body: some View {
         let target = state.workspace.bots.first { $0.id == collaboration.to_bot_id }
-        let summary = NativeMarkdown.summary(collaboration.summary ?? "")
-        HStack(spacing: 6) {
-            Button {
+        let name = target?.displayName(chinese: p.chinese) ?? p.text("派派", "Pai")
+        let title = NativeMarkdown.summary(collaboration.title)
+        ActivityDisclosure(id: collaboration.id, heading: p.text("交办给 ", "Delegated to ") + name + " · " + title,
+                           status: collaboration.status, peer: target, taskID: collaboration.task_id, openTask: openTask) {
+            Text(title)
+            if let summary = collaboration.summary { Text(NativeMarkdown.summary(summary)) }
+            Button(p.text("查看协作会话", "View conversation")) {
                 state.navigationRequest = Destination(id: collaboration.to_bot_id, conversation: collaboration.target_session_id)
-            } label: {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
-                        if let target {
-                            MemberAvatar(bot: target, size: 20)
-                            Text(target.displayName(chinese: p.chinese)).font(.system(size: 12, weight: .medium)).foregroundStyle(SkiffTheme.muted).lineLimit(1)
-                        }
-                        Text(collaboration.title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(SkiffTheme.ink).lineLimit(1)
-                        Spacer(minLength: 2)
-                        if collaboration.status != "running" || summary.isEmpty {
-                            TaskStatusBadge(status: collaboration.status, review: true)
-                        }
-                    }
-                    if !summary.isEmpty {
-                        Text(summary).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted).lineLimit(3)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("skiff-collaboration-" + collaboration.id)
+            }.accessibilityIdentifier("skiff-collaboration-" + collaboration.id)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 6)
-        .linearPanel(SkiffTheme.card, radius: 10)
     }
 }
 
@@ -2278,9 +2310,64 @@ struct HandoffRow: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     let card: HandoffCard
+    var current: Bot?
+    var openTask: ((ProjectTask) -> Void)?
     var jump: ((String) -> Void)?
-    @State private var showDetail = false
-    private var compact: Bool { jump != nil && card.isReference }
+
+    var body: some View {
+        if let jump, card.from_kind == "pai" || card.from_kind == "device" {
+            let device = card.to_kind == "device" || card.from_kind == "device"
+            let incoming = !device && !card.receipt && (card.to_bot_id.map { $0 == current?.id } ??
+                (current != nil && card.to_name == current?.name))
+            let source = card.receipt || incoming
+            let peerID = source ? card.from_bot_id : card.to_bot_id
+            let raw = source ? card.from_name : card.to_name
+            let peer = device ? nil : state.workspace.bots.first { bot in peerID.map { bot.id == $0 } ?? (bot.name == raw) }
+            let name = peer?.displayName(chinese: p.chinese) ?? raw ?? (device ? p.text("设备", "Device") : p.text("派派", "Pai"))
+            let title = NativeMarkdown.summary(card.title ?? "")
+            let action = card.receipt ? p.text("收到 " + name + " 回执", "Update from " + name) :
+                incoming ? p.text("收到 " + name + " 的协作", "Received from " + name) :
+                (device ? p.text("调用 ", "Using ") : p.text("交办给 ", "Delegated to ")) + name
+            let suffix = source ? card.task_code ?? "" : title
+            ActivityDisclosure(id: card.id, heading: action + (suffix.isEmpty ? "" : " · " + suffix),
+                               status: card.displayStatus, device: device, peer: peer, taskID: card.task_id, openTask: openTask) {
+                if !title.isEmpty { Text(title).fontWeight(.medium) }
+                if !card.receipt {
+                    Text(NativeMarkdown.summary(card.description)).textSelection(.enabled)
+                    if let note = card.progress_note, !note.isEmpty { Text(NativeMarkdown.summary(note)) }
+                }
+                if card.isReference {
+                    Text(card.referenceHint(chinese: p.chinese))
+                    ReferenceDetail(card: card)
+                } else {
+                    if let result = card.result_summary, !result.isEmpty { Text(NativeMarkdown.summary(result)) }
+                    HandoffFiles(card: card)
+                }
+                if card.receipt, let message = card.reply_to_message_id {
+                    Button(p.text("回应 ", "Reply to ") + (card.task_code ?? "")) { jump(message) }
+                }
+                if card.active && !incoming { stop }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text(card.task_code ?? "")
+                    Text(sender).lineLimit(1)
+                    Image(systemName: "arrow.right")
+                    Text(card.to_name ?? (card.to_kind == "device" ? p.text("设备", "Device") : p.text("派派", "Pai"))).lineLimit(1)
+                    Spacer()
+                    TaskStatusBadge(status: card.displayStatus)
+                }.font(.caption)
+                Text(card.description).font(.subheadline)
+                if card.active {
+                    if let note = card.progress_note { Text(note).font(.caption) }
+                    stop
+                } else if !card.receipt, let summary = card.result_summary { Text(summary).font(.subheadline) }
+                if card.receipt || card.active || !card.need_callback { HandoffFiles(card: card) }
+            }.padding(12).linearPanel(Color.clear, radius: 12)
+        }
+    }
+
     private var sender: String {
         if let name = card.from_name, !name.isEmpty { return name }
         switch card.from_kind {
@@ -2291,63 +2378,18 @@ struct HandoffRow: View {
         }
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 0 : 7) {
-            HStack(spacing: 5) {
-                if let jump, card.receipt, let message = card.reply_to_message_id {
-                    Button { jump(message) } label: {
-                        Text(p.text("回应 ", "Reply to ") + (card.task_code ?? ""))
-                            .fixedSize().frame(minHeight: 44)
-                    }
-                } else if let code = card.task_code { Text(code) }
-                Text(sender).lineLimit(1)
-                Image(systemName: "arrow.right")
-                Text(card.to_name ?? (card.to_kind == "device" ? p.text("设备", "Device") : p.text("派派", "Pai"))).lineLimit(1)
-                Spacer(minLength: 0)
-                TaskStatusBadge(status: card.displayStatus)
-            }.font(.caption).frame(minHeight: compact ? 44 : nil)
-            if compact {
-                Button { showDetail = true } label: {
-                    HStack(spacing: 4) {
-                        Text(card.referenceHint(chinese: p.chinese)).lineLimit(2)
-                            .foregroundStyle(SkiffTheme.muted).multilineTextAlignment(.leading)
-                        Spacer(minLength: 0)
-                        Text(p.text("查看报告", "View report")).fixedSize()
-                        Image(systemName: "chevron.right").font(.caption2)
-                    }
-                    .font(.footnote)
-                    .frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .sheet(isPresented: $showDetail) { ReferenceDetail(card: card) }
-            } else {
-                Text(card.description).font(.subheadline)
-            }
-            if card.active {
-                if let note = card.progress_note, !note.isEmpty { Text(note).font(.caption) }
-                if card.to_kind == "device" {
-                    Button(p.text("停止", "Stop")) { Task { _ = await state.cancelWorker(workerID: card.id) } }
-                } else if let order = state.workspace.collaborations.first(where: { $0.id == card.id }) {
-                    Button(p.text("停止", "Stop")) { Task { await state.cancelCollaboration(order) } }
-                }
-            } else if !compact, !card.receipt, let summary = card.result_summary, !summary.isEmpty {
-                Text(summary).font(.subheadline)
-            }
-            if !compact && (card.receipt || card.active || !card.need_callback) {
-                HandoffFiles(card: card)
-            }
+    @ViewBuilder private var stop: some View {
+        if card.to_kind == "device" {
+            Button(p.text("停止", "Stop")) { Task { _ = await state.cancelWorker(workerID: card.id) } }
+        } else if let order = state.workspace.collaborations.first(where: { $0.id == card.id }) {
+            Button(p.text("停止", "Stop")) { Task { await state.cancelCollaboration(order) } }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, compact ? 0 : 12)
-        .background(compact ? SkiffTheme.card : Color.clear, in: RoundedRectangle(cornerRadius: 12))
-        .overlay { if !compact { RoundedRectangle(cornerRadius: 12).stroke(SkiffTheme.muted.opacity(0.25)) } }
     }
 }
 
 private struct ReferenceDetail: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Environment(\.dismiss) private var dismiss
     let card: HandoffCard
     @State private var text = ""
     @State private var offset = 0
@@ -2356,56 +2398,44 @@ private struct ReferenceDetail: View {
     @State private var attempt = 0
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if failed {
-                        Button(p.text("读取失败，重试", "Failed to load. Retry")) { attempt += 1 }
-                    } else if text.isEmpty {
-                        ProgressView()
-                    } else {
-                        Text(verbatim: text).textSelection(.enabled)
-                        if let next {
-                            Button(p.text("下一页", "Next page")) { offset = next }
-                        }
-                    }
-                    HandoffFiles(card: card)
+        VStack(alignment: .leading, spacing: 8) {
+            if failed {
+                Button(p.text("读取失败，重试", "Failed to load. Retry")) { attempt += 1 }
+            } else if text.isEmpty {
+                ProgressView()
+            } else {
+                Text(verbatim: NativeMarkdown.summary(text)).textSelection(.enabled)
+                if let next {
+                    Button(p.text("下一页", "Next page")) { offset = next }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding()
             }
-            .id(offset)
-            .navigationTitle([card.task_code, p.text("任务报告", "Task report")].compactMap { $0 }.joined(separator: " · "))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { dismiss() } }
-            }
-            .task(id: [offset, attempt]) {
-                failed = false
-                text = ""
-                next = nil
-                if card.output_report_id == nil, !card.referenceBody.isEmpty {
-                    text = card.referenceBody
-                    return
-                }
-                guard let task = card.task_id, let session = state.session else { failed = true; return }
-                do {
-                    if let id = card.output_report_id {
-                        let page = try await state.repository.taskReport(task, report: id, offset: offset)
-                        guard !Task.isCancelled, session == state.session else { return }
-                        text = page.text
-                        next = page.next_offset < page.report_chars ? page.next_offset : nil
-                    } else {
-                        let page = try await state.repository.taskCards(task, before: 0, cardID: card.id)
-                        guard !Task.isCancelled, session == state.session else { return }
-                        if let activity = page.cards.first(where: { $0.id == card.id && $0.task_id == task }) {
-                            text = activity.referenceBody.isEmpty ? activity.description : activity.referenceBody
-                        }
-                    }
-                    failed = text.isEmpty
-                } catch { if !Task.isCancelled { failed = true } }
-            }
+            HandoffFiles(card: card)
         }
-        .skiffSheetNavigation()
+        .task(id: [offset, attempt]) {
+            failed = false
+            text = ""
+            next = nil
+            if card.output_report_id == nil, !card.referenceBody.isEmpty {
+                text = card.referenceBody
+                return
+            }
+            guard let task = card.task_id, let session = state.session else { failed = true; return }
+            do {
+                if let id = card.output_report_id {
+                    let page = try await state.repository.taskReport(task, report: id, offset: offset)
+                    guard !Task.isCancelled, session == state.session else { return }
+                    text = page.text
+                    next = page.next_offset < page.report_chars ? page.next_offset : nil
+                } else {
+                    let page = try await state.repository.taskCards(task, before: 0, cardID: card.id)
+                    guard !Task.isCancelled, session == state.session else { return }
+                    if let activity = page.cards.first(where: { $0.id == card.id && $0.task_id == task }) {
+                        text = activity.referenceBody.isEmpty ? activity.description : activity.referenceBody
+                    }
+                }
+                failed = text.isEmpty
+            } catch { if !Task.isCancelled { failed = true } }
+        }
     }
 }
 
@@ -2462,8 +2492,8 @@ private struct TaskStatusBadge: View {
             case "failed": Image(systemName: "circle.fill").font(.system(size: 7)).foregroundStyle(SkiffTheme.danger)
             default: Image(systemName: status == "queued" ? "circle.fill" : "minus.circle").font(.system(size: 8)).foregroundStyle(SkiffTheme.muted)
             }
-            Text(status == "waiting_user" && review ? p.text("去确认", "Review") : p.status(status))
-                .accessibilityLabel(review ? p.status(status) : p.text("任务", "Task") + " · " + p.status(status))
+            Text(status == "running" && review ? p.text("协作中", "Collaborating") :
+                 status == "waiting_user" && review ? p.text("去确认", "Review") : p.status(status))
         }
         .font(.system(size: 11.5))
         .foregroundStyle(SkiffTheme.muted)
@@ -2501,14 +2531,6 @@ private struct MessageTimestamp: ViewModifier {
 }
 
 extension ChatMessage {
-    var isWorkerOnly: Bool {
-        role == "assistant" && content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            (!(worker_ids ?? []).isEmpty || !(workers ?? []).isEmpty) &&
-            question_card == nil && execution_route == nil && item_id == nil &&
-            created_project_id == nil && created_group_id == nil &&
-            (attachments ?? []).isEmpty && interrupted != true
-    }
-
     func linkedWorkers(in session: Conversation, workspaceWorkers: [Worker]) -> [SessionWorker] {
         var seen = Set<String>()
         return ((workers ?? []).map(\.id) + (worker_ids ?? [])).compactMap { id in
@@ -2526,37 +2548,19 @@ struct SessionWorkerCard: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     let worker: SessionWorker
+    var openTask: ((ProjectTask) -> Void)?
     var body: some View {
         let task = state.workspace.workers.first { $0.id == worker.id }
         let node = state.workspace.nodes.first { $0.id == task?.node_id }
-        let summary = [worker.summary, worker.error, task?.log_summary].lazy.compactMap { $0 }
-            .map(NativeMarkdown.summary).first { !$0.isEmpty }
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Image(systemName: node?.symbol ?? "desktopcomputer").font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
-                let device = node.map { Text($0.localizedDisplayName(chinese: p.chinese))
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(SkiffTheme.muted) }
-                let title = Text(task?.task ?? p.text("任务", "Task"))
-                    .font(.system(size: 13.5, weight: .medium)).foregroundStyle(SkiffTheme.ink)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) { device; title }.fixedSize()
-                    VStack(alignment: .leading, spacing: 4) {
-                        device?.lineLimit(1)
-                        title.lineLimit(2)
-                    }
-                }
-                Spacer(minLength: 2)
-                if worker.status != "running" || summary == nil {
-                    TaskStatusBadge(status: worker.status).fixedSize()
-                }
-            }
-            if let summary {
-                Text(summary).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted).lineLimit(3)
-            }
+        let title = NativeMarkdown.summary(task?.task ?? "")
+        let name = node?.localizedDisplayName(chinese: p.chinese) ?? p.text("设备", "Device")
+        ActivityDisclosure(id: worker.id, heading: p.text("调用 ", "Using ") + name + (title.isEmpty ? "" : " · " + title),
+                           status: worker.status, device: true, taskID: worker.task_id ?? task?.task_id, openTask: openTask) {
+            if !title.isEmpty { Text(title) }
+            if let note = [worker.error, worker.summary, task?.log_summary].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+                Text(NativeMarkdown.summary(note))
+            } else if title.isEmpty { Text(p.status(worker.status)) }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
-        .linearPanel(SkiffTheme.card, radius: 10)
     }
 }
 
@@ -2746,7 +2750,8 @@ enum NativeMarkdown {
             // Foundation uses an object replacement character for images with no alt text.
             if content != "\u{FFFC}" { text += content }
         }
-        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return text.replacingOccurrences(of: #"(?i)file://[^\s<>]+"#, with: "", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     static func inline(_ source: String) -> AttributedString {

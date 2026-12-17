@@ -96,8 +96,8 @@ class BotCollaborationUiTest {
         for (stage in listOf("queued", "completed", "failed", "canceled", "running", "waiting_user")) {
             compose.runOnIdle { status = stage; model.refresh() }
             compose.waitUntil(10000) { !model.busy && model.workspace.collaborations.single().status == stage }
-            compose.onNodeWithTag("collaboration-c").assertIsDisplayed()
-            if (stage == "completed") compose.onNodeWithTag("collaboration-c").assertTextContains(t("已完成", "Completed"), substring = true)
+            compose.onNodeWithTag("activity-toggle-c").assertIsDisplayed()
+            if (stage == "completed") compose.onNodeWithTag("activity-toggle-c").assertTextContains(t("已完成", "Completed"), substring = true)
             capture(stage)
         }
         val attention = compose.onNodeWithTag("attention-bookmark")
@@ -129,7 +129,8 @@ class BotCollaborationUiTest {
         capture("bookmark")
         compose.onNodeWithTag("runtime-collaboration").performClick()
         compose.onNodeWithTag("running-collaboration-c").performClick()
-        compose.onNodeWithTag("collaboration-c").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("activity-toggle-c").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("collaboration-c").performScrollTo().performClick()
         compose.waitUntil(10000) { model.viewedConversation == "s-5" && !model.busy }
         compose.runOnIdle { status = "waiting_user"; model.openChat("bot-1", "s-1"); model.refresh() }
         compose.waitUntil(10000) { !model.busy && model.viewedConversation == "s-1" && model.workspace.collaborations.single().status == "waiting_user" }
@@ -154,7 +155,7 @@ class BotCollaborationUiTest {
         input.assertTextContains(otherDraft)
         compose.runOnIdle { expectReply = false; status = "waiting_user"; model.openChat("bot-1", "s-1"); model.refresh() }
         compose.waitUntil(10000) { !model.busy && model.viewedConversation == "s-1" && !model.workspace.collaborations.single().expect_reply }
-        compose.onNodeWithTag("collaboration-c").assertIsDisplayed()
+        compose.onNodeWithTag("activity-toggle-c").assertIsDisplayed()
         attention.assertDoesNotExist()
         capture("one-way")
         assertEquals(1, fullReads)

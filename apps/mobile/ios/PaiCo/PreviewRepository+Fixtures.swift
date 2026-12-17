@@ -219,6 +219,9 @@ extension PreviewRepository {
         if state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-activities") {
             seedActivityControls(state)
         }
+        if state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-activity-cards") {
+            seedActivityCards(state)
+        }
         if ProcessInfo.processInfo.arguments.contains("--preview-sidebar-b2-sparse") {
             let t = state.preferences.text
             state.workspace.bots = Array(state.workspace.bots.prefix(3))
@@ -625,6 +628,53 @@ extension PreviewRepository {
     }
 
     #if DEBUG
+    private func seedActivityCards(_ state: AppState) {
+        let t = state.preferences.text
+        let ella = Bot(id: "preview-bot", name: "艾拉", kind: "secretary", avatar: "ella")
+        let dev = Bot(id: "preview-member", name: t("开发派派", "Dev Pai"), avatar: "dino")
+        state.workspace.bots = [ella, dev]
+        let now = Conversation.now()
+        let title = t("复核发布说明", "Review release notes")
+        let summary = """
+        核对本周更新与发布记录，确认安装包版本一致。
+        已复核桌面端和手机端的下载入口。
+        两端均能在断网后继续查看历史记录。
+        已补充升级步骤和兼容性说明。
+        文案校对完成，可以安排发布。
+        """
+        let raw = "### 交接要点\n- **说明** [文档](file:///fixture)\n\n| 平台 | 状态 |\n|---|---|\n| 桌面 | 通过 |\n\n" + summary
+        var send = HandoffCard(id: "peer", kind: "request", task_code: "T-137", task_id: "release", created_at: now,
+                               created_seq: 1, from_name: ella.name, to_name: dev.name, from_kind: "pai", to_kind: "pai",
+                               status: "running", description: raw, need_callback: true, title: title, from_bot_id: ella.id, to_bot_id: dev.id)
+        var run = send
+        run.id = "run"; run.to_kind = "device"; run.to_bot_id = nil; run.to_name = "MacBook Pro"
+        run.title = "整理发布资料"; run.description = "整理本周发布记录，汇总安装包版本和下载入口。"
+        var reply = run
+        reply.id = "update"; reply.kind = "receipt"; reply.from_kind = "device"; reply.from_name = run.to_name
+        reply.to_kind = "pai"; reply.to_bot_id = ella.id; reply.to_name = ella.name; reply.outcome = "done"
+        reply.description = "发布资料已归档，版本和下载地址均已核对。"
+        var original = Conversation(id: "outgoing", botID: ella.id, title: "发布准备")
+        var received = Conversation(id: "incoming", botID: dev.id, title: title)
+        func message(_ card: HandoffCard) -> ChatMessage {
+            var row = ChatMessage(id: card.id, user: false, content: "")
+            row.task_card = card
+            return row
+        }
+        var peerReply = reply
+        peerReply.id = "peer-update"; peerReply.from_name = dev.name; peerReply.from_bot_id = dev.id
+        peerReply.from_kind = "pai"; peerReply.title = title; peerReply.outcome = "failed"
+        peerReply.description = "没有访问权限"
+        original.messages = [message(run), message(send), message(reply), message(peerReply)]
+        send.id = "receive"
+        received.messages = [message(send)]
+        state.conversations = [original, received]
+        var activity = ProjectActivity(id: send.id, activity_type: "collaboration", status: "running", summary: summary,
+                                       bot_id: dev.id, session_id: received.id, target_bot_name: ella.name, updated_at: now)
+        activity.message_id = send.id
+        state.workspace.tasks = [ProjectTask(id: "release", project_id: nil, bot_id: dev.id, session_id: received.id,
+                                             title: title, status: "doing", created_at: now, updated_at: now, activities: [activity], code: "T-137")]
+    }
+
     private func seedActivityControls(_ state: AppState) {
         guard let bot = state.workspace.bots.first else { return }
         state.conversations = []

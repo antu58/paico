@@ -400,6 +400,64 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testFirstPersonCards() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-activity-cards", "--preview-zh", "--preview-" + theme,
+                                   "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            func open(_ id: String) {
+                let row = app.buttons["skiff-sidebar-session-" + id].firstMatch
+                if !row.waitForExistence(timeout: 3) { app.navigationBars.buttons.firstMatch.tap() }
+                XCTAssertTrue(row.waitForExistence(timeout: 8))
+                row.tap()
+            }
+            open("outgoing")
+            let run = app.buttons["activity-toggle-run"]
+            XCTAssertTrue(run.waitForExistence(timeout: 5))
+            XCTAssertTrue(run.label.contains("调用 MacBook Pro"))
+            XCTAssertTrue(app.buttons["activity-toggle-peer"].label.contains("交办给 开发派派"))
+            XCTAssertTrue(app.buttons["activity-toggle-update"].label.contains("收到 MacBook Pro 回执"))
+            XCTAssertTrue(app.buttons["activity-toggle-peer-update"].label.contains("收到 开发派派 回执"))
+            screenshot("cards-" + theme + "-send")
+            let receipt = app.buttons["activity-toggle-update"]
+            receipt.tap()
+            XCTAssertTrue(app.staticTexts["发布资料已归档，版本和下载地址均已核对。"].waitForExistence(timeout: 4))
+            screenshot("cards-" + theme + "-receipt")
+            receipt.tap()
+            run.tap()
+            XCTAssertTrue(app.buttons["activity-task-run"].waitForExistence(timeout: 3))
+            run.tap()
+            open("incoming")
+            let receive = app.buttons["activity-toggle-receive"]
+            XCTAssertTrue(receive.waitForExistence(timeout: 5))
+            XCTAssertTrue(receive.label.contains("收到 艾拉 的协作 · T-137"))
+            let task = app.buttons["activity-task-receive"]
+            XCTAssertFalse(task.exists)
+            screenshot("cards-" + theme + "-receive")
+            receive.tap()
+            XCTAssertTrue(task.waitForExistence(timeout: 4))
+            XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'file://'")).firstMatch.exists)
+            screenshot("cards-" + theme + "-expanded")
+            task.tap()
+            let toggle = app.buttons["timeline-toggle-receive"]
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            XCTAssertEqual(toggle.label, "展开")
+            screenshot("cards-" + theme + "-timeline")
+            toggle.tap()
+            XCTAssertEqual(toggle.label, "收起")
+            screenshot("cards-" + theme + "-full")
+            toggle.tap()
+            XCTAssertEqual(toggle.label, "展开")
+            app.buttons["task-source-receive"].tap()
+            XCTAssertTrue(toggle.waitForNonExistence(timeout: 4))
+            XCTAssertTrue(receive.exists)
+            app.terminate()
+        }
+    }
+
     @MainActor func testActivityControls() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -3237,15 +3295,15 @@ final class PaiCoUITests: XCTestCase {
             origin.tap()
             let running = app.buttons["skiff-activity-collaboration-running"]
             let attention = app.buttons["skiff-attention-bookmark"]
-            XCTAssertTrue(running.waitForExistence(timeout: 8))
-            XCTAssertTrue(attention.exists)
-            let review = app.buttons["skiff-collaboration-waiting_user"]
+            XCTAssertTrue(attention.waitForExistence(timeout: 8))
+            let review = app.buttons["activity-toggle-waiting_user"]
             XCTAssertTrue(review.waitForExistence(timeout: 8))
             screenshot("Collaboration latest " + suffix)
-            let scroll = app.scrollViews.containing(.button, identifier: "skiff-collaboration-waiting_user").firstMatch
-            if !app.buttons["skiff-collaboration-queued"].isHittable { scroll.swipeDown() }
+            let scroll = app.scrollViews.containing(.button, identifier: "activity-toggle-waiting_user").firstMatch
+            if !app.buttons["activity-toggle-queued"].isHittable { scroll.swipeDown() }
             screenshot("Collaboration progress " + suffix)
             app.buttons["skiff-runtime-collaboration"].tap()
+            XCTAssertTrue(running.waitForExistence(timeout: 8))
             XCTAssertTrue(app.buttons["skiff-stop-collaboration-running"].isHittable)
             XCTAssertFalse(app.buttons["skiff-activity-collaboration-queued"].exists, "The queued collaboration does not expect a reply")
             XCTAssertFalse(app.buttons["skiff-activity-collaboration-waiting_user"].exists)
@@ -3257,8 +3315,9 @@ final class PaiCoUITests: XCTestCase {
                 screenshot("Collaboration needs you " + suffix)
                 entry.tap()
             } else {
-                if !review.isHittable { app.scrollViews.containing(.button, identifier: "skiff-collaboration-queued").firstMatch.swipeUp() }
+                if !review.isHittable { app.scrollViews.containing(.button, identifier: "activity-toggle-queued").firstMatch.swipeUp() }
                 review.tap()
+                app.buttons["skiff-collaboration-waiting_user"].tap()
             }
             let decision = app.buttons["skiff-worker-decision-option-delivery-format-pdf"]
             XCTAssertTrue(decision.waitForExistence(timeout: 8))
@@ -3338,17 +3397,20 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(running.isHittable && queued.isHittable)
             XCTAssertTrue(queued.label.hasSuffix(zh ? " 执行" : " execution"))
             XCTAssertTrue(running.label.hasSuffix(zh ? " 执行" : " execution"))
-            XCTAssertTrue(app.staticTexts[zh ? "任务 · 排队中" : "Task · Queued"].exists)
-            XCTAssertTrue(app.staticTexts[zh ? "任务 · 执行中" : "Task · Running"].exists)
+            let queuedCard = app.buttons["activity-toggle-preview-worker-queued"]
+            let runningCard = app.buttons["activity-toggle-preview-worker-running"]
+            XCTAssertTrue(queuedCard.label.contains(zh ? "排队中" : "Queued"))
+            XCTAssertTrue(runningCard.label.contains(zh ? "执行中" : "Running"))
             screenshot("Active workers " + suffix)
             queued.tap()
-            let canceled = app.staticTexts[zh ? "任务 · 已取消" : "Task · Canceled"]
-            XCTAssertTrue(canceled.waitForExistence(timeout: 8))
+            let canceled = zh ? "已取消" : "Canceled"
+            XCTAssertTrue(queued.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(queuedCard.label.contains(canceled))
             XCTAssertFalse(queued.exists)
             XCTAssertTrue(running.isHittable)
             running.tap()
             XCTAssertTrue(running.waitForNonExistence(timeout: 8))
-            XCTAssertEqual(app.staticTexts.matching(identifier: zh ? "任务 · 已取消" : "Task · Canceled").count, 2)
+            XCTAssertTrue(runningCard.label.contains(canceled))
             screenshot("Canceled workers " + suffix)
             app.terminate()
         }

@@ -232,7 +232,18 @@ private fun TaskTimeline(model: AppModel, task: ProjectTask, member: String) {
                         style = MaterialTheme.typography.bodySmall, color = linear.weak, softWrap = false)
                 }
                 if (item != null && item.summary.isNotBlank() && item.summary != item.action_title) {
-                    Text(item.summary, style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
+                    key(task.id, item.activity_type, item.id) {
+                        var expanded by rememberSaveable { mutableStateOf(false) }
+                        var overflow by remember { mutableStateOf(false) }
+                        Text(item.summary, style = MaterialTheme.typography.bodyMedium, color = linear.secondary,
+                            maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { overflow = it.hasVisualOverflow || it.lineCount > 3 })
+                        if (overflow) {
+                            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("timeline-toggle-${item.id}")) {
+                                Text(if (expanded) model.t("收起", "Collapse") else model.t("展开", "Expand"))
+                            }
+                        }
+                    }
                 }
             }
         }

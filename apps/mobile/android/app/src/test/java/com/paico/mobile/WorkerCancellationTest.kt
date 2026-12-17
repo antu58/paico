@@ -32,11 +32,7 @@ class WorkerCancellationTest {
         assertEquals("running", session.status)
         assertEquals(setOf("queued", "running"), session.workers.map { it.status }.toSet())
         val card = session.messages.single { it.id == "m-3-worker" }
-        assertTrue(card.isWorkerOnly)
-        assertTrue(card.copy(text = " \n ").isWorkerOnly)
-        assertTrue(card.copy(workers = emptyList()).isWorkerOnly)
-        assertFalse(card.copy(text = "Legacy task explanation").isWorkerOnly)
-        assertFalse(card.copy(interrupted = true).isWorkerOnly)
+        assertEquals("assistant", card.role)
         assertTrue(session.messages.last().text.isNotBlank())
         assertTrue(session.messages.last().linkedWorkerIds.isEmpty())
         for ((id, remainingStatus) in listOf("w-queued" to "running", "w-running" to "idle")) {

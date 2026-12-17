@@ -27,7 +27,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Plus,
-  Workflow,
+  Monitor,
   X,
 } from "lucide-react";
 import {
@@ -44,7 +44,6 @@ import {
   type Worker,
   type WorkerSummary,
   type ExecutionRoute,
-  onlineAgents,
   type Node as DeviceNode,
   now,
 } from "../api/models";
@@ -62,7 +61,7 @@ import {
 import { activeOutgoingCollaborations, chatMessages, decisionRef, isActiveWorker, sessionWorkers, sessionDisplayTitle } from "../api/sessions";
 import { Popover } from "./overlays";
 
-import { cardStatus, CollaborationCard, TaskStatus } from "./CollaborationCard";
+import { cardStatus, CollaborationCard, ActivityDisclosure } from "./CollaborationCard";
 import { markdownSummary } from "./markdownSummary";
 import { nodeDisplayName, nodeNameForId } from "../api/nodeNames";
 import type { MemorySaveStatus } from "../api/memorySaveStatus";
@@ -163,54 +162,24 @@ export function WorkerCard({
   lang?: "zh" | "en";
   openTask?: () => void;
 }) {
-  const label =
-    onlineAgents(state,lang).find((a) => a.id === worker.agent_id)?.label ??
-    state.nodes
-      .flatMap((n) =>
-        n.agents.map((a) => [a.agent_id, nodeDisplayName(n,lang) + " · " + a.kind]),
-      )
-      .find((a) => a[0] === worker.agent_id)?.[1] ??
-    worker.agent_id;
   const device = state.nodes.find(n => n.node_id === worker.node_id || n.agents.some(a => a.agent_id === worker.agent_id));
   const deviceLabel = device ? nodeDisplayName(device,lang) : (lang === "zh" ? "设备" : "Device");
   const detail = worker.detail === worker.status || cardStatus(worker.detail) !== "unknown" ? "" : markdownSummary(worker.detail);
-  return (
-    <div className="embed worker-card">
-      <div className="embed-head">
-        <span className="embed-icon">
-          {device ? <DeviceIcon node={device} size={16}/> : <Workflow size={16}/>}
-        </span>
-        <strong className="collaboration-name" title={label}>{deviceLabel}</strong>
-        {openTask ? <button type="button" className="collaboration-title" onClick={openTask}>{worker.title}</button>
-          : <span className="collaboration-title" title={worker.title}>{worker.title}</span>}
-        {!(worker.status === "running" && detail) && <TaskStatus status={worker.status} lang={lang} device/>}
-      </div>
-      {worker.progress_known !== false && (
-        <progress
-          className="progress"
-          aria-label={lang === "zh" ? "任务进度" : "Task progress"}
-          max={100}
-          value={Math.min(100, Math.max(0, worker.progress))}
-        />
-      )}
-      {(detail || worker.progress_known !== false) && <div className="worker-detail">
-        <span>{detail}</span>
-        {worker.progress_known !== false && <span>{worker.progress}%</span>}
-      </div>}
-    </div>
-  );
+  const title = markdownSummary(worker.title);
+  return <ActivityDisclosure className="worker-card" device lang={lang} openTask={openTask} status={worker.status}
+    icon={device ? <DeviceIcon node={device} size={16}/> : <Monitor size={16}/>}
+    heading={[(lang==="zh"?"调用 ":"Using ")+deviceLabel,title].filter(Boolean).join(" · ")}
+    progress={worker.progress_known===false ? undefined : Math.min(100,Math.max(0,worker.progress))}>
+    <strong>{title}</strong>
+    {detail && <span>{detail}</span>}
+  </ActivityDisclosure>;
 }
 export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSummary;lang?:"zh"|"en";openTask?:()=>void}) {
   const detail = markdownSummary(worker.error || worker.summary);
-  return <div className="embed worker-card">
-    <div className="embed-head">
-      <span className="embed-icon"><Workflow size={16}/></span>
-      {openTask ? <button type="button" onClick={openTask}>{lang==="zh"?"查看任务":"View task"}</button>
-        : <strong>{lang==="zh"?"执行任务":"Task"}</strong>}
-      {!(worker.status==="running" && detail) && <TaskStatus status={worker.status} lang={lang} device/>}
-    </div>
-    {detail && <div className="worker-detail"><span>{detail}</span></div>}
-  </div>;
+  return <ActivityDisclosure className="worker-card" device lang={lang} openTask={openTask} status={worker.status}
+    icon={<Monitor size={16}/>} heading={lang==="zh"?"调用设备":"Using device"}>
+    {detail || (lang==="zh"?"暂无执行说明":"No execution details")}
+  </ActivityDisclosure>;
 }
 export function ItemCard({
   item, activityID, lang="zh",
@@ -482,8 +451,8 @@ export function BotView({
   const tasks = [...state.tasks ?? [], ...state.projects.flatMap(p => p.tasks ?? [])];
   const linkedTask = (id: string, taskId?: string | null) =>
     tasks.find(task => taskId ? task.id === taskId : task.activities.some(activity => activity.id === id));
-  const openWorker = (id: string) => {
-    const task = linkedTask(id, summaryById.get(id)?.task_id);
+  const openWorker = (id: string, taskId?: string) => {
+    const task = linkedTask(id, taskId ?? summaryById.get(id)?.task_id);
     return task && openRunning ? () => openRunning(id, task) : undefined;
   };
   const summaryById = new Map(linkedWorkers.map(worker => [worker.id, worker]));
@@ -818,10 +787,6 @@ export function BotView({
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
               const text = executionCardContent(m,state.nodes,lang);
               const ref = decisionRef(m);
-              const workerOnly = !m.task_card && m.role === "assistant" && !text.trim() && !m.thinking?.trim() &&
-                Boolean(m.workers?.length || m.worker_ids?.length) && !m.question_card && !m.execution_route &&
-                !m.item_ids?.length && !m.created_project_id && !m.created_group_id && !m.attachments?.length && !m.local_files?.length &&
-                !m.interrupted;
               const local=localRows.get(m.message_id);
               const rowKey=m.role==="user"&&m.client_message_id?"intent:"+m.client_message_id:m.message_id;
               return <Fragment key={rowKey}>{m.role==="system" ? <div className="date-rule" data-message-id={m.message_id}><span>{m.content}</span></div> : m.role === "user" ? (
@@ -850,18 +815,19 @@ export function BotView({
                   )}
                 </div>
               ) : (
-                <div key={m.message_id} id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} className={"assistant-message" + (workerOnly ? " worker-only-message" : "")}>
-                  {!workerOnly && <Avatar bot={bot} size={30} />}
+                <div key={m.message_id} id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} className="assistant-message">
+                  <Avatar bot={bot} size={30} />
                   <div className="message-content">
-                    {!workerOnly && <div className="message-author">
+                    <div className="message-author">
                       {memberDisplayName(bot, lang)}
                       {m.interrupted&&<small className="stopped-turn"><Square size={10} fill="currentColor"/>{lang==="zh"?"已停止":"Stopped"}</small>}
-                    </div>}
+                    </div>
                     <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                     <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                     {m.thinking?.trim() && <Thinking content={m.thinking} />}
                     {m.secret_export_card && <SecretHandoff card={m.secret_export_card} client={attachmentApi.secrets} lang={lang}/>}
                     {m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
+                      current={bot} bots={state.bots} openTask={openWorker(m.task_card.id,m.task_card.task_id)}
                       stop={id=>m.task_card?.to_kind==="device"?cancelWorker(id):cancelCollaboration(id)}/>
                       : m.status === "failed" ? <div className="failed-turn">
                       <small role="status">{m.error ? cleanClientError(m.error, lang) : (zh ? "回复失败，请重试" : "The reply failed. Try again.")}</small>
@@ -873,7 +839,7 @@ export function BotView({
                     </div> : m.question_card?.kind==="agent-approval"?<AgentApproval notificationsReady={notificationsReady} message={m} sessionId={session.session_id} state={state} lang={lang} mutate={mutate}/>:m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration
                       ? <CollaborationCard order={collaborationById.get(m.question_card.collaboration.id) ?? m.question_card.collaboration}
                           bot={state.bots.find(b => b.bot_id === m.question_card!.collaboration!.to_bot_id)}
-                          lang={lang} select={selectSession}/>
+                          lang={lang} select={selectSession} openTask={openWorker(m.question_card.collaboration.id,m.question_card.collaboration.task_id)}/>
                       : text.trim() && text.trim()!==m.question_card?.worker_decision?.summary ? <Markdown content={text} /> : null}
                     {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&m.question_card?.kind!=="agent-approval"&&!m.item_ids?.length&&m.question_card?.kind!=="worker-decision"&&m.question_card?.kind!=="workspace-action"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {m.question_card?.kind==="workspace-action"&&m.question_card.workspace_action&&<WorkspaceActionQuestion key={m.question_card.workspace_action.proposal_id}
@@ -962,8 +928,10 @@ export function BotView({
             })}
             {unlistedWorkers.map(worker => {
               const record = state.workers.find(w => w.worker_id === worker.id);
-              return <div className="assistant-message worker-only-message" key={worker.id} id={"message-"+worker.id} tabIndex={-1}>
+              return <div className="assistant-message" key={worker.id} id={"message-"+worker.id} tabIndex={-1}>
+                <Avatar bot={bot} size={30}/>
                 <div className="message-content">
+                  <div className="message-author">{memberDisplayName(bot,lang)}</div>
                   {record
                     ? <WorkerCard worker={record} state={state} lang={lang} openTask={openWorker(worker.id)}/>
                     : <SessionWorkerCard worker={worker} lang={lang} openTask={openWorker(worker.id)}/>}

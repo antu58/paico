@@ -79,7 +79,7 @@ class WorkerCancellationUiTest {
 
         val memberName = model.memberName(model.workspace.bots.single { it.id == "bot-1" })
         compose.onNodeWithTag("message-m-3-worker").assertIsDisplayed()
-        compose.onAllNodes(hasText(memberName) and hasAnyAncestor(hasTestTag("message-m-3-worker")), useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodes(hasText(memberName) and hasAnyAncestor(hasTestTag("message-m-3-worker")), useUnmergedTree = true).assertCountEquals(1)
         compose.onNodeWithText(if (english) "I'll follow up on the document review." else "我会跟进资料检查的进展。").assertIsDisplayed()
         val queued = compose.onNodeWithTag("stop-w-queued")
         val running = compose.onNodeWithTag("stop-w-running")

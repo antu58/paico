@@ -40,5 +40,5 @@ export function markdownSummary(source?: string | null): string {
   const markdown = /[\r\n]/.test(source) ? source : source
     .replace(compactList, "$1")
     .replace(compactFence, "\n\n$1$2\n$3\n$1\n\n");
-  return plainText(parser.parse(markdown)).replace(/\s+/g, " ").trim();
+  return plainText(parser.parse(markdown)).replace(/file:\/\/[^\s<>]+/gi, "").replace(/\s+/g, " ").trim();
 }

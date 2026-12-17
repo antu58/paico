@@ -56,13 +56,15 @@ private val compactList = Regex("""((`+).*?\2(?!`))|(?<=[ \t])(?:[-+*]|[0-9]{1,9
 private val compactFence = Regex("""(`{3,})([A-Za-z][\w.+-]*)[ \t]+([^`]+?)\1(?!`)""")
 private val summaryWhitespace = Regex("""[\p{Z}\t-\r\u0085]+""")
 
+private val summaryFileUrl = Regex("""(?i)file://[^\s<>]+""")
+
 internal fun markdownSummary(source: String): String {
     if (source.isEmpty()) return ""
     // Stored receipts may have lost line breaks. Only recover unmistakable list markers.
     val markdown = if ('\n' in source || '\r' in source) source else source
         .replace(compactList, "$1")
         .replace(compactFence, "\n\n$1$2\n$3\n$1\n\n")
-    return buildString { appendSummary(summaryParser.parse(markdown)) }.replace(summaryWhitespace, " ").trim()
+    return buildString { appendSummary(summaryParser.parse(markdown)) }.replace(summaryFileUrl, "").replace(summaryWhitespace, " ").trim()
 }
 
 private fun StringBuilder.appendSummary(node: MarkdownNode) {

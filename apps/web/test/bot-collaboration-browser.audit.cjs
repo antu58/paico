@@ -128,7 +128,7 @@ async function audit(browser,origin,v) {
     const errors=[];page.on("pageerror",e=>errors.push(e.message));
     const capture=name=>page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
     const chat=id=>page.locator('.bot-workspace[data-session-id="'+id+'"]');
-    const card=status=>page.locator('.collaboration-card[data-status="'+status+'"]');
+    const card=status=>page.locator('.collaboration-card:not(.worker-card)[data-status="'+status+'"]');
     const bounds=async locator=>{
       const box=await locator.boundingBox();assert.ok(box && box.x>=0 && box.y>=0 && box.x+box.width <= width+1 &&
         box.y+box.height <= page.viewportSize().height+1,JSON.stringify(box));
@@ -216,10 +216,12 @@ async function audit(browser,origin,v) {
     await capture("bookmark");
     await targetLink.click();
     await page.locator("#message-card-1.search-message-highlight").waitFor();
+    await card("running").locator(".activity-toggle").click();
     await card("running").locator(".collaboration-open").click();await chat("target-1").waitFor();
     await openList();const source=page.locator(".context-sidebar:visible .session-source").first();
     await source.waitFor();assert.equal(await source.innerText(),t("来自 艾拉","From Ella"));await capture("source");
     await openOrigin();
+    await card("waiting_user").locator(".activity-toggle").click();
     await card("waiting_user").locator(".collaboration-open").click();await chat("target-2").waitFor();
     await page.getByText(state.sessions[3].messages[0].content,{exact:true}).first().waitFor();
     await openOrigin();
@@ -239,7 +241,10 @@ async function audit(browser,origin,v) {
     state.sessions[2].status="idle";state.collaborations[1].status="completed";state.collaborations[1].result_summary=t("平板排版已核对。","Tablet layout checked.");
     state.sessions[0].messages.push({id:"receipt",role:"assistant",content:t("排版检查已完成。","The layout review is complete."),created_at:now()});
     changed("collaboration.updated","order-1");
+    const completed=page.locator('[data-card-id="order-1"][data-status="completed"] .activity-toggle');
+    await completed.click();
     await page.getByText(state.collaborations[1].result_summary,{exact:true}).waitFor();
+    await completed.click();
     await page.getByText(state.sessions[0].messages.at(-1).content,{exact:true}).waitFor();
     assert.equal(await bookmark.innerText(),label(1));
     await bookmark.click();
@@ -255,6 +260,7 @@ async function audit(browser,origin,v) {
     Object.assign(state.sessions[0], {status:"idle",needs_you:false,has_unread:false});
     Object.assign(state.sessions[2], {status:"running"});
     changed("collaboration.updated",oneWay.id);
+    await card("running").locator(".activity-toggle[aria-expanded=false]").click();
     await card("running").getByText(oneWay.progress_note,{exact:true}).waitFor();
     await bookmark.waitFor({state:"detached"});
     Object.assign(oneWay, {status:"waiting_user",progress_note:t("请确认这个版本。","Please approve this version.")});

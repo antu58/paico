@@ -963,6 +963,46 @@ struct ProjectTaskDetail: View {
     }
 }
 
+private struct TimelineEntry<Header: View>: View {
+    @EnvironmentObject private var p: Preferences
+    let item: ProjectActivity?
+    let jump: (() -> Void)?
+    @ViewBuilder let header: () -> Header
+    @State private var expanded = false
+    @State private var fullHeight: CGFloat = 0
+    @State private var shortHeight: CGFloat = 0
+
+    var body: some View {
+        let content = VStack(alignment: .leading, spacing: 5) {
+            header()
+            if let item, !item.summary.isEmpty, item.summary != item.action_title {
+                let text = Text(verbatim: item.summary).foregroundStyle(SkiffTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                text.lineLimit(expanded ? nil : 3)
+                    .background {
+                        text.lineLimit(3).hidden().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shortHeight = $0 }
+                        text.lineLimit(nil).hidden().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                    }
+            }
+        }.contentShape(Rectangle()).accessibilityElement(children: .combine)
+        VStack(alignment: .leading, spacing: 0) {
+            if let jump, let item {
+                Button(action: jump) { content }.buttonStyle(.plain)
+                    .accessibilityHint(p.text("查看原消息", "View original message"))
+                    .accessibilityIdentifier("task-source-" + item.id)
+            } else { content }
+            if let item, fullHeight > shortHeight + 1, shortHeight > 0 {
+                Button { expanded.toggle() } label: {
+                    Text(expanded ? p.text("收起", "Collapse") : p.text("展开", "Expand"))
+                        .font(.footnote).frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("timeline-toggle-" + item.id)
+            }
+        }
+    }
+}
+
 private struct TaskTimeline: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -998,16 +1038,21 @@ private struct TaskTimeline: View {
             running ? p.text("处理中", "Processing") : p.activityStatus(status)
         let title = item.map(action) ?? p.text("创建了任务", "created the task")
         let suffix = item == nil || (waiting && item?.activity_type == "needs_you") ? "" : " · " + label
-        let row = VStack(alignment: .leading, spacing: 5) {
+        let jump: (() -> Void)? = item.flatMap { activity in
+            guard !(activity.session_id ?? "").isEmpty, !(activity.bot_id ?? "").isEmpty,
+                  activity.activity_type != "needs_you" || activity.id != task.id else { return nil }
+            return {
+                if source != nil { dismiss() }
+                Task { await state.openProjectActivity(activity, returningTo: source) }
+            }
+        }
+        TimelineEntry(item: item, jump: jump) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("\(Text(name).fontWeight(.semibold).foregroundStyle(SkiffTheme.ink)) \(title)\(suffix)")
                     .foregroundStyle(waiting ? SkiffTheme.amber : SkiffTheme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(shortTaskTime(item?.updated_at ?? task.created_at, p, clock: true))
                     .font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.weak).fixedSize()
-            }
-            if let item, !item.summary.isEmpty, item.summary != item.action_title {
-                Text(item.summary).foregroundStyle(SkiffTheme.muted)
             }
         }
         .font(.subheadline)
@@ -1024,21 +1069,6 @@ private struct TaskTimeline: View {
                 Circle().strokeBorder(ring, lineWidth: 1.5)
                     .frame(width: 10, height: 10).padding(.leading, 4.5).padding(.top, 17)
             }
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-
-        if let item, !(item.session_id ?? "").isEmpty, !(item.bot_id ?? "").isEmpty,
-           item.activity_type != "needs_you" || item.id != task.id {
-            Button {
-                if source != nil { dismiss() }
-                Task { await state.openProjectActivity(item, returningTo: source) }
-            } label: { row }
-            .buttonStyle(.plain)
-            .accessibilityHint(p.text("查看原消息", "View original message"))
-            .accessibilityIdentifier("task-source-" + item.id)
-        } else {
-            row
         }
     }
 

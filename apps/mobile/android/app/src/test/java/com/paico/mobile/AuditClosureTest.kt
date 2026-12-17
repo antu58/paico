@@ -95,7 +95,7 @@ class AuditClosureTest {
         assertTrue(history.any { it.execution_route != null && it.card_status == "confirmed" })
         assertEquals(previousSize + 1, history.size)
         val card = history.last()
-        assertTrue(card.isWorkerOnly)
+        assertEquals("assistant", card.role)
         assertTrue(card.workers.any { it.status == "succeeded" })
         assertEquals("", card.text)
     }

@@ -16,41 +16,87 @@ class ReferenceReceiptUiTest {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         val preview = PreviewEndpoint(false)
         val raw = "### Evidence\n[file](file:///fixture)\n" + "| cell |\n".repeat(80)
-        val device = HandoffCard("device", "receipt", "T-136", "task", "MacBook Pro", "Ella", "device", "pai",
-            "source", raw, raw, "", 2, "done", null, "running", null, null, false)
-        val peer = device.copy(id = "peer", from_kind = "pai", from_name = "Orange", outcome = "failed",
-            reason = "Permission denied", description = "", created_seq = 3)
-        val messages = listOf(device, peer).map { json("id" to it.id, "role" to "assistant", "content" to "", "task_card" to it) }
+        val device = HandoffCard("device", "receipt", "T-137", "task", "MacBook Pro", "Ella", "device", "pai",
+            "run", raw, raw, "", 2, "done", null, "running", null, null, false)
+        val peer = device.copy(id = "peer", from_kind = "pai", from_name = "开发派派", outcome = "failed", reply_to_message_id = "send",
+            reason = "没有访问权限", description = "", created_seq = 3)
+        val summary = listOf("核对本周更新与发布记录，确认安装包版本一致。", "已复核桌面端和手机端的下载入口。",
+            "两端均能在断网后继续查看历史记录。", "已补充升级步骤和兼容性说明。", "文案校对完成，可以安排发布。").joinToString("\n")
+        val request = HandoffCard("receive", "request", "T-137", "task", "艾拉", "开发派派", "pai", "pai", null,
+            "### 交接要点\n- **说明** [文档](file:///fixture)\n\n| 平台 | 状态 |\n|---|---|\n| 桌面 | 通过 |\n\n" + summary,
+            null, "", 1, null, null, "running", null, null, true, title = "复核发布说明", from_bot_id = "secretary", to_bot_id = "bot-2")
+        val run = request.copy(id = "run", to_kind = "device", to_bot_id = null, to_name = "MacBook Pro",
+            title = "整理发布资料", description = "整理本周发布记录，汇总安装包版本和下载入口。")
+        fun messages(vararg cards: HandoffCard) = cards.map {
+            json("id" to it.id, "role" to "assistant", "content" to "", "task_card" to it, "created_at" to "2026-12-17T03:30:00Z")
+        }
+        val outgoing = messages(run, request.copy(id = "send"), device, peer.copy(from_bot_id = "bot-2"))
+        val incoming = messages(request)
+        val activity = ProjectActivity(request.id, "collaboration", "running", summary, task_id = "task",
+            bot_id = "bot-2", session_id = "s-2", message_id = request.id, target_bot_name = "艾拉", updated_at = "2026-12-17T03:30:00Z")
+        val task = ProjectTask("task", null, bot_id = "bot-2", session_id = "s-2", title = "复核发布说明",
+            status = "doing", activities = listOf(activity), code = "T-137", created_at = "2026-12-17T03:20:00Z")
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement = when {
                 path == "/api/v1/workspace" -> preview.request(path, method, body).asJsonObject.apply {
-                    add("sessions", gson.toJsonTree(listOf(json("id" to "s-1", "bot_id" to "bot-1",
-                        "title" to "Review", "status" to "idle", "messages" to messages))))
+                    getAsJsonArray("bots").first { it.asJsonObject.str("id") == "bot-2" }.asJsonObject.addProperty("name", "开发派派")
+                    add("tasks", gson.toJsonTree(listOf(task)))
+                    add("sessions", gson.toJsonTree(listOf(
+                        json("id" to "s-1", "bot_id" to "secretary", "title" to "发布准备", "status" to "idle", "messages" to outgoing),
+                        json("id" to "s-2", "bot_id" to "bot-2", "title" to task.title, "status" to "idle", "messages" to incoming))))
                 }
-                path == "/api/v1/sessions/s-1/messages" -> json("items" to messages)
+                path == "/api/v1/sessions/s-1/messages" -> json("items" to outgoing)
+                path == "/api/v1/sessions/s-2/messages" -> json("items" to incoming)
                 path == "/api/v1/tasks?task_id=task&before_card=0&card_id=peer" ->
-                    json("cards" to listOf(peer.copy(description = "Original evidence")))
+                    json("cards" to listOf(peer.copy(description = "发布目录暂时无法读取，已完成其余条目的校对。")))
                 else -> preview.request(path, method, body)
             }
         }
         compose.waitUntil(10000) { !model.loading && !model.busy }
         compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(endpoint) } }
         compose.waitUntil(10000) { model.preview && !model.busy }
-        compose.runOnIdle { model.openChat("bot-1", "s-1") }
-        compose.waitUntil(10000) { model.viewedConversation == "s-1" && !model.busy }
-        for ((language, appearance) in listOf(Language.zh to Appearance.light, Language.en to Appearance.dark)) {
-            compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(appearance) }
+        fun open(bot: String, session: String) {
+            compose.runOnIdle { model.openChat(bot, session) }
+            compose.waitUntil(10000) { model.viewedConversation == session && !model.busy }
+        }
+        fun toggle(id: String) = compose.onNodeWithTag("activity-toggle-$id")
+        for ((language, appearance) in listOf(Language.zh to Appearance.light, Language.zh to Appearance.dark, Language.en to Appearance.dark)) {
+            val zh = language == Language.zh
+            val scene = "cards-${language.name}-${appearance.name}"
+            compose.runOnIdle { model.taskDetail = null; model.changeLanguage(language); model.changeAppearance(appearance) }
+            open("secretary", "s-1")
+            toggle("run").assertTextContains(if (zh) "调用 MacBook Pro" else "Using MacBook Pro", substring = true)
+            toggle("send").assertTextContains(if (zh) "交办给 开发派派" else "Delegated to 开发派派", substring = true)
+            toggle("device").assertTextContains(if (zh) "收到 MacBook Pro 回执" else "Update from MacBook Pro", substring = true)
             compose.onNodeWithText("### Evidence", substring = true).assertDoesNotExist()
-            compose.onNodeWithText("Permission denied").assertIsDisplayed()
-            val entry = if (language == Language.zh) "查看报告" else "View report"
-            compose.onAllNodesWithText(entry, substring = true).assertCountEquals(2)
-            captureUxScreenshot("receipt-${language.name}")
-            compose.onAllNodesWithText(entry, substring = true)[1].performClick()
-            compose.waitUntil(5000) { compose.onAllNodesWithText("Original evidence").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Original evidence").assertIsDisplayed()
-            captureUxScreenshot("report-${language.name}")
-            compose.onNodeWithText(if (language == Language.zh) "关闭" else "Close").performClick()
-            compose.waitForIdle()
+            captureUxScreenshot("$scene-send")
+            toggle("peer").performClick()
+            compose.waitUntil(5000) { compose.onAllNodesWithText("发布目录暂时无法读取，已完成其余条目的校对。").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("发布目录暂时无法读取，已完成其余条目的校对。").performScrollTo().assertIsDisplayed()
+            captureUxScreenshot("$scene-receipt")
+            toggle("peer").performClick()
+            open("bot-2", "s-2")
+            toggle("receive").assertTextContains(if (zh) "收到 艾拉 的协作 · T-137" else "Received from Ella · T-137", substring = true)
+            val details = compose.onNodeWithTag("activity-task-receive")
+            details.assertDoesNotExist()
+            captureUxScreenshot("$scene-receive")
+            toggle("receive").performClick()
+            details.assertIsDisplayed()
+            compose.onNodeWithText("file://", substring = true).assertDoesNotExist()
+            captureUxScreenshot("$scene-expanded")
+            details.performClick()
+            val more = compose.onNodeWithTag("timeline-toggle-receive")
+            more.assertTextEquals(if (zh) "展开" else "Expand").assertIsDisplayed()
+            captureUxScreenshot("$scene-timeline")
+            more.performClick()
+            more.assertTextEquals(if (zh) "收起" else "Collapse")
+            captureUxScreenshot("$scene-full")
+            more.performClick()
+            more.assertTextEquals(if (zh) "展开" else "Expand")
+            compose.onNodeWithTag("project-activity-collaboration-receive").performClick()
+            compose.waitUntil(5000) { model.taskDetail == null }
+            toggle("receive").assertIsDisplayed()
+            if (details.isDisplayed()) toggle("receive").performClick()
         }
     }
 }

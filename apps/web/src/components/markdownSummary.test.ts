@@ -14,3 +14,8 @@ it("keeps labels and code literals while flattening Markdown blocks", () => {
   expect(markdownSummary("运行 ```sh echo **literal** ``` 结束")).toBe("运行 echo **literal** 结束");
   expect(markdownSummary("`flags - **literal**: x`  10 - 2")).toBe("flags - **literal**: x 10 - 2");
 });
+
+it("removes table separators and bare local links from activity details", () => {
+  const source = "### 交接\n- **检查** [文档](file:///fixture)\n\n| 平台 | 状态 |\n|---|---|\n| 桌面 | 通过 |\n\nfile:///fixture";
+  expect(markdownSummary(source)).toBe("交接 检查 文档 平台 状态 桌面 通过");
+});
