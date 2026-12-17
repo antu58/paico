@@ -122,6 +122,7 @@ def verify_secrets_contract(contract):
         ("POST", "/api/v1/secrets", "createSecret"),
         ("PATCH", "/api/v1/secrets/{id}", "updateSecret"),
         ("DELETE", "/api/v1/secrets/{id}", "deleteSecret"),
+        ("POST", "/api/v1/secrets/{id}/reveal", "revealSecret"),
     }, "Secret management must require skiff.access in the Core runtime contract")
 
 

@@ -620,7 +620,9 @@ struct BotChat: View {
                                     }
                                     ForEach(message.attachments ?? []) { AttachmentRow(attachment: $0) }
                                     ForEach(message.local_files ?? []) { DeviceFileChip(file: $0) }
-                                    if let card = message.task_card {
+                                    if let card = message.secret_export_card {
+                                        SecretHandoffView(card: card)
+                                    } else if let card = message.task_card {
                                         HandoffRow(card: card) { id in
                                             withAnimation { proxy.scrollTo(messages.first { $0.id == id }?.timelineKey ?? id, anchor: .center) }
                                         }

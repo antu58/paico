@@ -241,6 +241,15 @@ const emit=text=>{
     const mode=prompt.includes('"memory_delta":')?"delta":prompt.includes('"memory":')?"full":"none";
     return emit(mode);
   }
+  if(prompt.includes("first fixture")&&engine==="claude"){
+    const input={handle:"sample",kind:"env",target_name:"SAMPLE",value:"fixture-private-m4"+String.fromCharCode(10)+"two"};
+    const call={action:"secrets.save",input};
+    const saved=await mcp("tools/call",{name:"use_action",arguments:call});
+    assert.ok(!saved.isError);
+    const compact={action:"secrets.save",input:{...input,handle:"small",value:"短值"}};
+    assert.ok(!(await mcp("tools/call",{name:"use_action",arguments:compact})).isError);
+    fs.writeFileSync(path.join(path.dirname(history),"save.jsonl"),JSON.stringify({call,args:JSON.stringify([call,compact])}));
+  }
   fs.writeFileSync(path.join(path.dirname(history),"echo.jsonl"),JSON.stringify({text:engine+"-login-private "+(mcpToken||"")}));
   const model=args[args.indexOf(engine==="codex"?"-m":"--model")+1];
   const effort=engine==="codex"?args.find(v=>v.startsWith("model_reasoning_effort=")):args[args.indexOf(engine==="zcode"?"--thinking":"--effort")+1];
@@ -661,6 +670,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(req.headers.authorization,"Bearer "+token);
       let name=req.url.split("/").at(-1);
       if(name==="use_action"){
+        if(data.action==="secrets.save")return json(201,{authorized:true});
         name=data.action==="memory"?(data.input.op==="add"?"save_memory":"read_memory_topic"):({"memory.read_topic":"read_memory_topic","devices.list":"lookup_nodes","cards.send":"dispatch_worker"})[data.action];
         data=data.input;
       }
@@ -723,7 +733,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       const maintenance=await ok("/memory-upkeep",payload(engine,key,"upkeep fixture",{permission:"memory_upkeep",root_origin:"memory_upkeep",workspace_write_mode:"none",session_key:privateKey,allowed_tools:["list_memory_topics","read_memory_topic","remember_fact","demote_fact","forget_fact"]}));
       assert.equal(maintenance.text,"upkeep complete");
       assert.equal(await exists(join(root,user,"bots",bot,"rpc",privateKey)),false);
-      const body=payload(engine,key,"first fixture",{allowed_tools:["lookup_nodes","dispatch_worker","send_to_bot","list_memory_topics","read_memory_topic","save_memory"],owner_memory_write:true,root_origin:"owner_workbench",workspace_write_mode:"direct",images:[{type:"image",mimeType:"image/png",data:"YWJj"}],skills:[{skill_id:skill,version:1,content,content_hash:sha(content)}]});
+      const body=payload(engine,key,"first fixture",{allowed_tools:["lookup_nodes","dispatch_worker","send_to_bot","list_memory_topics","read_memory_topic","save_memory","save_secret"],owner_memory_write:true,root_origin:"owner_workbench",workspace_write_mode:"direct",images:[{type:"image",mimeType:"image/png",data:"YWJj"}],skills:[{skill_id:skill,version:1,content,content_hash:sha(content)}]});
       if(engine==="agy"){
         await put(join(root,user,"skill-files",skill,"1","refs","guide.md"),"guide");
         body.skills[0].references=[{path:"refs/guide.md",size:5,content_hash:sha("guide")}];
@@ -732,6 +742,10 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(first.external_session_id,ref);assert.match(first.text,new RegExp("first "+engine));assert.equal(first.thinking,"fixture reasoning");redacted(first);
       assert.equal(await exists(join(dir(key),"ext-home")),false);
       assert.equal(await readFile(join(dir(key),"external-history",histories[engine]),"utf8"),"native prior history");
+      if(engine==="claude"){
+        const history=await readFile(join(dirname(join(dir(key),"external-history",histories[engine])),"save.jsonl"),"utf8");
+        assert.doesNotMatch(history+stderr,/fixture-private-m4|短值/);
+      }
       const echoed=await readFile(join(dirname(join(dir(key),"external-history",histories[engine])),"echo.jsonl"),"utf8");
       assert.match(echoed,/\[redacted\]/);assert.ok(!echoed.includes(engine+"-login-private"));assert.doesNotMatch(echoed,/[a-f0-9]{64}/);
       assert.equal(await exists(join(dir(key),"external-history",config[engine])),false);

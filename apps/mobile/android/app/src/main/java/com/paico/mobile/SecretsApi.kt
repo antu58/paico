@@ -13,6 +13,9 @@ internal class SecretsApi(private val endpoint: Endpoint) {
 
     suspend fun list() = endpoint.request(path).asJsonArray.map { it.asJsonObject.decode<SecretMetadata>() }
 
+    suspend fun reveal(id: String): String =
+        endpoint.request("$path/${enc(id)}/reveal", "POST").asJsonObject["value"].asString
+
     suspend fun save(row: SecretMetadata, value: String): SecretMetadata {
         val creating = row.id.isEmpty()
         val input = json("name" to row.name, "description" to row.description,

@@ -1,5 +1,8 @@
 package com.paico.mobile
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.PersistableBundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -14,16 +17,75 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+
+@Composable
+internal fun SecretHandoff(model: AppModel, card: SecretExportCard) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val account = model.workspace.account?.user_id
+    var pending by remember(account, card) { mutableStateOf<String?>(null) }
+    var revealed by remember(account, card) { mutableStateOf<Pair<String, String>?>(null) }
+    LaunchedEffect(model.foreground) {
+        if (!model.foreground) { revealed = null; pending = null }
+    }
+    fun read(item: SecretExportCard.Item, copy: Boolean) {
+        if (pending != null) return
+        pending = item.id
+        scope.launch {
+            try {
+                check(!model.preview)
+                val value = model.secrets.reveal(item.id)
+                ensureActive()
+                if (account != model.workspace.account?.user_id || !model.foreground || pending != item.id) return@launch
+                if (copy) {
+                    val clip = ClipData.newPlainText(item.handle, value)
+                    clip.description.extras = PersistableBundle().apply {
+                        putBoolean("android.content.extra.IS_SENSITIVE", true)
+                    }
+                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                    model.showOperationToast("已复制", "Copied")
+                } else revealed = item.handle to value
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { model.showOperationToast("无法读取密钥", "Couldn’t read secret", error = true) }
+            finally { pending = null }
+        }
+    }
+    Column(Modifier.fillMaxWidth().background(linear.panel, LinearTokens.md).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(model.t("密钥交接卡", "Secret handoff"), style = MaterialTheme.typography.titleSmall, color = linear.ink)
+        card.note?.takeIf { it.isNotBlank() }?.let { Text(it, color = linear.secondary) }
+        card.items.forEach { item ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(item.handle, Modifier.weight(1f), fontFamily = FontFamily.Monospace, color = linear.ink)
+                if (pending == item.id) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                TextButton({ read(item, false) }, enabled = pending == null) { Text(model.t("查看", "View")) }
+                TextButton({ read(item, true) }, enabled = pending == null) { Text(model.t("复制", "Copy")) }
+            }
+        }
+    }
+    revealed?.let { (handle, value) ->
+        AlertDialog(onDismissRequest = { revealed = null },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            title = { Text(handle) },
+            text = { Text(value, Modifier.verticalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace) },
+            confirmButton = { TextButton({ revealed = null }) { Text(model.t("关闭", "Close")) } })
+    }
+}
 
 @Composable
 internal fun SecretsEntry(model: AppModel, open: () -> Unit) {

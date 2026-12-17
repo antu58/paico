@@ -58,6 +58,7 @@ it("keeps pure worker cards compact, renders mixed historical messages and keeps
         id: "review", kind: "ask", title: "Review", status: "completed", from_bot_id: bot.bot_id,
         to_bot_id: state.bots[1].bot_id, origin_session_id: "worker-card-test", target_session_id: "target",
       }}}),
+      message("handoff", "", {secret_export_card: {items: [{id: "one", handle: "ci"}]}}),
       message("pure", "", {worker_ids: [worker.worker_id]}),
       message("whitespace", " \n ", {workers: [{id: "summarized", status: "queued"}]}),
       message("reply", "I will follow up."),
@@ -89,6 +90,8 @@ it("keeps pure worker cards compact, renders mixed historical messages and keeps
   for (const id of ["missing", "invalid"]) expect(row(id).querySelector("time")).toBeNull();
   expect(row("file").querySelector(".user-bubble .message-attachments")).not.toBeNull();
   expect(row("attached").querySelector(".message-attachments + time")).not.toBeNull();
+  expect(row("handoff").querySelector(".secret-handoff + time")).not.toBeNull();
+  expect(row("handoff").querySelectorAll(".secret-handoff button")).toHaveLength(2);
   expect(row("question").querySelector(".question-card + time")).not.toBeNull();
   expect(row("collaboration").querySelector(".collaboration-card + time")).not.toBeNull();
   expect(doc.querySelectorAll(".worker-only-message:not([data-message-id]) .worker-card + time")).toHaveLength(1);

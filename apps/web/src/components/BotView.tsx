@@ -1,4 +1,5 @@
 import { Handoff } from "./Handoff";
+import { SecretHandoff } from "./SecretHandoff";
 import { composerKey, composerPlatform } from "./composerKeys";
 import { useToast } from "./Toast";
 import { WorkspaceActionQuestion } from "./WorkspaceActionQuestion";
@@ -416,7 +417,7 @@ export function BotView({
   retryLocal: (turn:LocalTurn)=>void;
   discardLocal: (turn:LocalTurn)=>void;
   chatOperation: (action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) => Promise<boolean>;
-  attachmentApi: Pick<SkiffApi,"attachmentContent"|"taskReport">;
+  attachmentApi: Pick<SkiffApi,"attachmentContent"|"taskReport"|"secrets">;
   connectorApi?: MemberConnectorApi;
   connectorSyncVersion?: number;
   openConnectorSession?: (id: string) => Promise<boolean>;
@@ -851,6 +852,7 @@ export function BotView({
                     <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                     <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                     {m.thinking?.trim() && <Thinking content={m.thinking} />}
+                    {m.secret_export_card && <SecretHandoff card={m.secret_export_card} client={attachmentApi.secrets} lang={lang}/>}
                     {m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
                       stop={id=>m.task_card?.to_kind==="device"?cancelWorker(id):cancelCollaboration(id)}/>
                       : m.status === "failed" ? <div className="failed-turn">

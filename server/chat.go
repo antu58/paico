@@ -254,6 +254,10 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	if modelAction {
 		envelope := i
 		action := i.raw("action")
+		if action == "secrets.save" || action == "secrets.export_card" {
+			defer clear(envelope["input"])
+			require(call.secretWriteAllowed(), 403, "owner approval required for secrets")
+		}
 		require(actionCatalog[action].Upkeep == (call.Permission == "memory_upkeep"), 403, "action unavailable")
 		tool, i = actionInput(i)
 		if action == "cards.send" && tool == "ask_project_task" && call.workspaceMode() == "none" {
@@ -509,6 +513,9 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		}
 	case "lookup_bots":
 		jsonOut(w, 200, a.lookupBots(ctx, a.db, p, bot, i.str("query"), i.str("role"), i.str("scope")))
+	case "save_secret", "export_secret_card":
+		require(modelAction, 403, "use_action required")
+		a.secretAction(ctx, w, call, tool, i)
 	case "list_secrets":
 		require(a.owner(ctx, a.db, p), 403, "owner required")
 		jsonOut(w, 200, many(ctx, a.db, "SELECT s.handle,s.kind,s.description"+grantedSecrets+" ORDER BY s.handle", p.UserID, bot))

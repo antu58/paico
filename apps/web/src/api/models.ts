@@ -187,6 +187,7 @@ export type Message = {
   error?: string;
   card_status?:"confirmed"|"canceled"|"expired"|"allowed"|"denied"|null;
   item_ids?: string[];
+  secret_export_card?: import("./secrets").SecretExportCard;
   question_card?: QuestionCard;
   execution_route?: ExecutionRoute;
   created_project_id?: string;

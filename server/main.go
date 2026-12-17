@@ -501,6 +501,7 @@ func (a *app) routes() []route {
 	add("POST", "/api/v1/secrets", "createSecret", a.secretsHTTP)
 	add("PATCH", "/api/v1/secrets/{id}", "updateSecret", a.secretsHTTP)
 	add("DELETE", "/api/v1/secrets/{id}", "deleteSecret", a.secretsHTTP)
+	add("POST", "/api/v1/secrets/{id}/reveal", "revealSecret", a.revealSecret)
 	add("GET", "/api/v1/search", "searchWorkspace", a.searchWorkspace)
 	add("GET", "/api/v1/chat-resources", "listChatResources", a.chatResources)
 	add("PATCH", "/api/v1/bots/{id}/chat-defaults", "updateBotChatDefaults", a.botChatDefaults)

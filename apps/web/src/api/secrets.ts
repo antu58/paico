@@ -7,17 +7,27 @@ export type SecretMetadata = {
 type Patch = Pick<SecretMetadata, "name"|"description"|"enabled"|"authorized_bot_ids"> &
   {value?: string; if_updated_at?: string};
 type Create = Patch & Pick<SecretMetadata,"handle"|"kind"|"env_var_name"|"file_name"> & {value:string};
+export type SecretExportCard = {
+  note?: string;
+  items: Pick<SecretMetadata,"id"|"handle">[];
+};
 export type SecretClient = {
+  reveal(id: string, signal?: AbortSignal): Promise<string>;
   list(): Promise<SecretMetadata[]>;
   create(input: Create): Promise<SecretMetadata>;
   update(id: string, input: Patch): Promise<SecretMetadata>;
   remove(id: string): Promise<void>;
 };
 
-export function secretClient(request: <T>(path:string, method?:string, body?:unknown)=>Promise<T>): SecretClient {
+export function secretClient(request: <T>(path:string, method?:string, body?:unknown, signal?:AbortSignal)=>Promise<T>): SecretClient {
   const base = "/api/v1/secrets";
   return {
     list: () => request(base),
+    async reveal(id, signal) {
+      const {value} = await request<{value:string}>(base+"/"+encodeURIComponent(id)+"/reveal", "POST", undefined, signal);
+      if(typeof value!=="string" || !value) throw new Error("Secret unavailable");
+      return value;
+    },
     create: input => request(base, "POST", input),
     update: (id,input) => request(base+"/"+encodeURIComponent(id), "PATCH", input),
     remove: id => request(base+"/"+encodeURIComponent(id), "DELETE"),
@@ -29,6 +39,7 @@ export function previewSecrets(): SecretClient {
   let rows: SecretMetadata[] = [];
   return {
     list: async () => rows,
+    async reveal() { throw new Error("Secret unavailable"); },
     async create({value:_, ...fields}) {
       if(rows.some(s=>s.handle===fields.handle)) throw {status:409};
       const now = new Date().toISOString();

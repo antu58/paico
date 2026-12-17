@@ -18,6 +18,18 @@ type toolRule struct {
 	names          []string
 }
 
+// Only an original owner turn can create or hand off credentials. An ingress
+// grant can also travel with a receipt; that is not another owner request.
+func (c callContext) secretWriteAllowed() bool {
+	if c.Permission != "plain_chat" || c.Session == "" || c.Turn == "" {
+		return false
+	}
+	if c.IngressID != "" {
+		return c.ingressExecution() && c.TrustMode == fullTrust && c.SourceMessageID == c.IngressID
+	}
+	return c.RootOrigin == originOwner && c.WorkspaceWriteMode == "direct" && c.workspaceMode() == "direct"
+}
+
 // Names are Core operations, not the grouped MCP display names. The runtime
 // only projects the resulting set. Resource and lease checks stay transactional.
 func policyMatrix(c callContext, f toolFacts) []toolRule {
@@ -28,6 +40,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 			{f.private && f.save && c.TrustMode == fullTrust, false, []string{"save_memory"}},
 			{true, true, []string{"ask_project_task"}},
 			{execute, false, []string{"lookup_nodes", "lookup_bots", "list_secrets"}},
+			{c.secretWriteAllowed(), true, []string{"save_secret", "export_secret_card"}},
 			{execute, true, []string{"dispatch_worker", "send_to_bot", "update_project_task"}},
 		}
 	}
@@ -47,6 +60,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{self || ownerFull, false, []string{"lookup_nodes"}},
 		{chat, true, []string{"dispatch_worker", "update_project"}},
 		{chat, false, []string{"list_secrets"}},
+		{c.secretWriteAllowed(), true, []string{"save_secret", "export_secret_card"}},
 		{chat, false, []string{"send_to_bot", "list_collaborations"}},
 		{chat && f.received, false, []string{"reply_collaboration"}},
 		{chat && f.connectors, false, []string{"list_connectors", "send_connector_message"}},

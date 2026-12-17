@@ -63,6 +63,8 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				}
 				return w.Body.Bytes()
 			}
+			save := map[string]any{"action": "secrets.save", "input": map[string]string{"handle": "admitted", "kind": "env", "target_name": "CI_TEST", "value": value}}
+			export := map[string]any{"action": "secrets.export_card", "input": map[string]any{"handles": []string{"admitted"}}}
 			if mode == requireApproval {
 				if decision == "" || a.collaborationDispatcher().claim(ctx) != nil || exists(ctx, a.db, "SELECT FROM live_ingress WHERE grant_id=$1", grant) {
 					t.Fatal("unapproved turn admitted")
@@ -76,6 +78,8 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				a.calls[key] = stale
 				a.callsMu.Unlock()
 				callback(key, "use_action", dispatch, 403)
+				callback(key, "use_action", save, 403)
+				callback(key, "use_action", export, 403)
 				callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/approvals/"+grant, "answerApproval", string(mustJSON(map[string]string{"task_id": task, "activity_id": decision, "decision": "allow"})), false, 200)
 			}
 			job := a.collaborationDispatcher().claim(ctx)
@@ -100,6 +104,14 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 					slices.Contains(in.Tools, "save_memory") != canWrite || slices.Contains(in.Tools, "list_secrets") != canExecute || slices.Contains(in.Tools, "dispatch_worker") != canExecute {
 					t.Error("incorrect ingress projection")
 				}
+				if slices.Contains(in.Tools, "save_secret") != canWrite || slices.Contains(in.Tools, "export_secret_card") != canWrite {
+					t.Error("incorrect secret action grants")
+				}
+				callback(in.Token, "use_action", save, map[bool]int{true: 201, false: 403}[canWrite])
+				if canWrite {
+					callback(in.Token, "use_action", save, 409)
+				}
+				callback(in.Token, "use_action", export, map[bool]int{true: 200, false: 403}[canWrite])
 				callback(in.Token, "read_memory_index", map[string]any{}, 200)
 				callback(in.Token, "save_memory", map[string]any{"note": "测试偏好为简明摘要"}, map[bool]int{true: 200, false: 403}[canWrite])
 				callback(in.Token, "use_action", map[string]any{"action": "secrets.list", "input": map[string]any{}}, map[bool]int{true: 200, false: 403}[canExecute])

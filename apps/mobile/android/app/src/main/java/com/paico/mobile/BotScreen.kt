@@ -797,6 +797,7 @@ private fun Chat(
                                     MessageAttachments(model, conversation.id, message.attachments)
                                     message.localFiles.forEach { DeviceFileChip(model, it) }
                                     MessageStatusFooter(model, conversation, message, user = false)
+                                    message.secret_export_card?.let { SecretHandoff(model, it) }
                                     message.question_card?.let { card ->
                                         when {
                                             message.isApproval -> ApprovalCard(model, conversation.id, message, card)

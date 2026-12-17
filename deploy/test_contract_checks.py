@@ -74,7 +74,8 @@ class SecretsContractTest(unittest.TestCase):
         ]}]}
         ops = [dict(method=method, path_template="/api/v1/secrets" + suffix, operation_id=name, security=oauth)
                for method, suffix, name in [("GET", "", "listSecrets"), ("POST", "", "createSecret"),
-                                            ("PATCH", "/{id}", "updateSecret"), ("DELETE", "/{id}", "deleteSecret")]]
+                                            ("PATCH", "/{id}", "updateSecret"), ("DELETE", "/{id}", "deleteSecret"),
+                                            ("POST", "/{id}/reveal", "revealSecret")]]
         contract = {"business_routes": [{"path_prefix": "/api", "upstreams": ["http://skiff-server:8080"], "operations": ops}]}
         verify_secrets_contract(contract)
         for op in ops:

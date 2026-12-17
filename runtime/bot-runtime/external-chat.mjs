@@ -355,7 +355,8 @@ async function scrubHistory(dir,known,checkAbort,checkQuota){
   const substitutions=new Map();
   for(const value of known){
     if(typeof value!=="string"||!value)continue;
-    if(value.length>=4){
+    // A valid vault value may be just two CJK characters (six UTF-8 bytes).
+    if(value.length>=4||Buffer.byteLength(value)>=6){
       substitutions.set(value,"[redacted]");
       substitutions.set(JSON.stringify(value).slice(1,-1),"[redacted]");
     }else substitutions.set(JSON.stringify(value),'"[redacted]"');
@@ -575,6 +576,13 @@ export async function externalChat(body,control,ctx){
       for(const value of (await agentConfiguration(engine,{home},sourceEnv)).secrets)known.add(value);
       clean=redactor(known,paths);setMCPRedactor(clean);
     };
+    ctx.onSecretInput?.(value=>{
+      // Some adapters embed serialized arguments inside a JSONL string.
+      known.add(value);
+      if(value.trim())known.add(value.trim());
+      known.add(JSON.stringify(value).slice(1,-1));
+      clean=redactor(known,paths);setMCPRedactor(clean);
+    });
     await refreshRedactor();
     const developer=engine==="codex"||engine==="claude"?botKernel(body):"";
     const prefix=[botTurnRules(body,!!developer,projectionPlan),...filesList.map((file,i)=>"Read-only skill "+body.skills[i].skill_id+"@"+body.skills[i].version+": "+file+

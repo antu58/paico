@@ -36,7 +36,7 @@ ZCode 在独立临时 HOME 的 `.zcode/cli/config.json` 启用 HTTP MCP，使用
 
 主人工作台、可信协作和有效定时执行正常读写；设备回执仅限成功结果追加。外部原通道默认无个人记忆。独立入口轮次中，替我判断和一般审批使用 `read_only`；仅经确认的本人独占请求可读写。后台整理使用单独租约。
 
-`secrets.list` 只返回本派派获授权的可用代号、类型和用途。`send_card` 与 `cards.send` 的设备目标 只接受 `secret_refs` 代号，不接收密钥值。Core 核实本轮执行权限与派派授权后才向设备发送一次性加密包；入口批准不改变长期记忆写权。
+`secrets.list` 只返回本派派获授权的可用代号、类型和用途。主人工作台直发与已验证的本人独占入口还可使用 `secrets.save` 新建并授权、`secrets.export_card` 生成[凭据交接卡](../../docs/okf/services/密钥库与设备注入.md#会话交接)。解密只在主人客户端与服务端之间进行。`send_card` 与 `cards.send` 的设备目标只接受 `secret_refs` 代号，不接收密钥值。Core 核实本轮执行权限与派派授权后才向设备发送一次性加密包；入口批准不改变长期记忆写权。
 
 `root_origin` 与 `workspace_write_mode` 仅由 Core 生成。定时规则、设备和内部协作要复核活跃来源；IM 可使用后台暂存通道，不具备定时身份。
 

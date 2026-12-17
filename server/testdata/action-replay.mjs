@@ -39,6 +39,11 @@ try {
   await invoke("memory.forget",{fact:"hello"},403);
   await invoke("devices.list");
   assert.deepEqual(await invoke("secrets.list"),[]);
+  const credential={handle:"bridge",kind:"env",target_name:"BRIDGE_AUTH",value:crypto.randomUUID()};
+  const result=await invoke("secrets.save",credential,201);
+  assert.ok(result.authorized&&!JSON.stringify(result).includes(credential.value));
+  await invoke("secrets.save",credential,409);
+  await invoke("secrets.export_card",{handles:["bridge"]});
   await invoke("cards.send",{to:"device:missing",description:"inspect"},404);
   await invoke("projects.list");
   await invoke("projects.create",{name:"Bridge project"},201);

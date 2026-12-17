@@ -142,7 +142,8 @@ function invalid(s,v){
     ([...v].length<s.minLength||[...v].length>s.maxLength||s.pattern&&!new RegExp(s.pattern).test(v));
 }
 function resolveCall(grant,name,args){
-  const deny={error:403,message:"HTTP 403: Action unavailable"};
+  const secretWrite=name==="use_action"&&["secrets.save","secrets.export_card"].includes(args?.action);
+  const deny={error:403,message:secretWrite?"HTTP 403: Owner approval required for secrets":"HTTP 403: Action unavailable"};
   const bad=(msg,field)=>({error:400,message:"HTTP 400: "+msg,field});
   const tool=allowedTools(grant).find(t=>t.name===name);
   if(!tool)return deny;
@@ -206,6 +207,11 @@ function resolveCall(grant,name,args){
   if(!availableAction(grant,grantedNames(grant),op))return deny;
   const problem=invalid(schema(grant,op),input);
   if(problem)return bad(problem);
+  if(action==="secrets.save"){
+    if(Buffer.byteLength(input.value.trim())<6||Buffer.byteLength(input.value)>32768||input.value.includes("\0"))return bad("Invalid value");
+    const target=input.kind==="env"?/^[A-Za-z_][A-Za-z0-9_]{0,95}$/:/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,126}$/;
+    if(!target.test(input.target_name))return bad("Invalid target_name");
+  }
   const backend=op.backend==="send_card"?cardBackend(grantedNames(grant),input.to):op.backend;
   if(!backend)return deny;
   if(action==="cards.send"&&backend!=="dispatch_worker"&&(input.secret_refs||input.local_path))return bad("Device target required");
@@ -375,6 +381,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     return {committedCard:()=>turn.committedCard===true,mcpToolNames:allowedTools(grant).map(tool=>tool.name),correlationID:turn.correlationID,
       // CLI service trust permits transport, not an action. For adapters
       // without native item events the bridge itself owns the request ID.
+      onSecretInput(protect){turn.protectSecret=protect},
       onHandoffTimeout(expire){turn.expireHandoff=expire},
       requireReviews({mode,seconds},native,onExpired){
         if(!active(grant,turn))throw new Error("Invalid approval lease");
@@ -428,6 +435,9 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       return respond(toolResult(message,true));
     };
     const tool=params?.name,input=params?.arguments??{};
+    // Even rejected attempts may be present in native tool history.
+    if(tool==="use_action"&&input.action==="secrets.save"&&typeof input.input?.value==="string"&&input.input.value)
+      turn.protectSecret?.(input.input.value);
     const call=resolveCall(grant,tool,input);
     if(call.error)return rejectTool(call.error,call.message,call.field);
     try{
@@ -438,6 +448,8 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       const clean=redactor([token,turn.serverCallbackToken,callback,...Object.entries(process.env)
         .filter(([key])=>/(?:SECRET|PASSWORD|TOKEN|_KEY|DATABASE_URL|^FILE_)/i.test(key)).map(([,value])=>value)],paths);
       const redact=(value,options)=>clean(turn.clean?turn.clean(value,options):value,options);
+      if(name==="export_secret_card"&&args.note&&redact(args.note,{preserveEngineeringText:true})!==args.note)
+        return rejectTool(400,"Invalid note");
       if(memoryMutations.includes(name)&&Object.values(args).flat().some(v=>typeof v==="string"&&(v.includes("<!-- skiff:")||redact(v,{preserveEngineeringText:true})!==v)))
         return rejectTool(400,"HTTP 400: Never save credentials or private paths.");
       // A grant may outlive a turn. Never throttle another turn or older work.
@@ -506,7 +518,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         grant.permission==="plain_chat"&&grant.rootOrigin==="owner_workbench"&&!grant.external&&!grant.im&&!grant.project&&!grant.webhookPermission&&
         ["list_project_tasks","list_workers","list_collaborations"].includes(name));
       const result=await responseText(response,redact,preserveProjectPaths,name==="search_workspace",preserveMemory,preserveTaskPaths);
-      if(response.ok&&!result.isError&&["ask_project_task","send_to_bot","dispatch_worker","reply_collaboration"].includes(name))turn.committedCard=true;
+      if(response.ok&&!result.isError&&["ask_project_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card"].includes(name))turn.committedCard=true;
       if(name==="dispatch_worker"&&response.status===202&&!result.isError){
         const data=JSON.parse(result.content[0].text.replace(/^HTTP 202: /,""));
         if(data.accepted===true && data.activity){

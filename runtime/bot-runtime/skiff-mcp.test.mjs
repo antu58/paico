@@ -168,8 +168,23 @@ test("secret handles are discoverable only by grant and values cannot enter the 
     assert.equal(authorizeTool(complete,"send_card",{to:"device",description:"sign",secret_refs}),false);
 });
 
+test("secret writes and handoffs require their own grants and validated input",()=>{
+  const save={handle:"build",kind:"file",target_name:"build.pem",value:"fixture"};
+  for(const [action,input] of [["secrets.save",save],["secrets.export_card",{handles:["build"]}]]){
+    assert.equal(findActions(complete,action).actions[0].action,action);
+    assert.ok(authorizeTool(complete,"use_action",{action,input}));
+    const read={allowed_tools:["list_secrets"]};
+    assert.ok(!authorizeTool(read,"use_action",{action,input}));
+    assert.ok(!findActions(read,action).actions?.some(a=>a.action===action));
+  }
+  for(const handles of [[],["../bad"],Array(17).fill("a")])
+    assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.export_card",input:{handles}}));
+  for(const invalid of [{kind:"text"},{value:""},{value:"short"},{handle:"bad/"},{target_name:""},{target_name:"../x"},{enabled:true}])
+    assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.save",input:{...save,...invalid}}));
+});
+
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,27);
+  assert.equal(Object.keys(catalog).length,29);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -184,6 +199,7 @@ test("all registered actions are discoverable with one grant and closed input, w
     const sample=f=>f.enum?.[0]??({string:"value",integer:1,boolean:false,object:{},array:["x"]})[f.type];
     const input=Object.fromEntries([...op.required,...(op.anyOf??op.oneOf??[[]])[0]].map(k=>[k,sample(op.properties[k])]));
     if(action==="cards.send")input.to="device";
+    if(action==="secrets.save")input.value="fixture";
     if(op.timing)input.cron_expr="0 0 * * *";
     assert.equal(authorizeTool(grant,"use_action",{action,input}),true,action);
   }

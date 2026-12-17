@@ -16,6 +16,8 @@ import (
 // Use the real loopback bridge and a disposable PG-backed Core, not a mock
 // accepting any action. The child receives only the test lease on stdin.
 func TestActionBridgeReplay(t *testing.T) {
+	t.Setenv("PAICO_SECRET_STORE", "local")
+	t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
 	f, dir, _ := personalFixture(t)
 	workspaceCapability(f, f.sender, originOwner, "direct", false)
 	exec(f.ctx, f.a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, f.bots[0])

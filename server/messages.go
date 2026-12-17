@@ -311,6 +311,9 @@ var messageEN = map[string]string{
 	"入站配置或签名无效":                        "Invalid inbound configuration or signature.",
 }
 var messageZH = map[string]string{
+	"owner approval required for secrets":                         "密钥操作需主人审批",
+	"secret handle already exists":                                "密钥代号已存在",
+	"secret unavailable or not authorized for this Pai":           "密钥不可用或未授权给当前派派",
 	"device reconnected":                                          "设备已重新连接",
 	"device disconnected or connection timed out":                 "设备已断开连接或连接超时",
 	"task no longer reported by the device":                       "设备已不再报告该任务的状态",

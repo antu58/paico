@@ -76,12 +76,6 @@ func (a *app) secretsHTTP(w http.ResponseWriter, r *http.Request) {
 		var m secrets.Meta
 		if create {
 			m = secrets.Meta{Handle: i.raw("handle"), Kind: i.raw("kind"), EnvVarName: i.raw("env_var_name"), FileName: i.raw("file_name"), Enabled: true}
-			require(protocol.ValidSecretHandle(m.Handle), 400, "invalid secret handle")
-			if m.Kind == "file" && m.EnvVarName == "" {
-				m.EnvVarName = "PAICO_" + strings.NewReplacer("-", "_", ".", "_").Replace(strings.ToUpper(m.Handle)) + "_FILE"
-			}
-			require(protocol.ValidSecretTarget(m.Kind, m.EnvVarName, m.FileName), 400, "invalid secret target")
-			require(!exists(ctx, t, "SELECT FROM user_secrets WHERE user_id=$1 AND handle=$2", p.UserID, m.Handle), 409, "secret handle already exists")
 		} else {
 			var current bool
 			must(t.QueryRowContext(ctx, `SELECT name,description,enabled,handle,kind,env_var_name,file_name,
@@ -95,17 +89,10 @@ func (a *app) secretsHTTP(w http.ResponseWriter, r *http.Request) {
 		scheduleString(i, "name", &m.Name)
 		scheduleString(i, "description", &m.Description)
 		m.Enabled = scheduleBool(i, "enabled", m.Enabled)
-		require(m.Name != "" && utf8.RuneCountInString(m.Name) <= 100 && utf8.RuneCountInString(m.Description) <= 500, 400, "invalid secret metadata")
-		if value != nil {
-			trimmed := strings.TrimSpace(string(value))
-			for _, field := range []string{m.Name, m.Handle, m.Description, m.EnvVarName, m.FileName} {
-				require(!strings.Contains(field, trimmed), 400, "value must not appear in metadata")
-			}
-		}
 		if create {
-			_, err := openVault(t).Put(ctx, ref, value, m)
-			require(err == nil, 503, "secret store unavailable")
+			insertSecret(ctx, t, ref, value, m)
 		} else {
+			validateSecretMetadata(m, value)
 			if value != nil {
 				_, err := openVault(t).Rotate(ctx, ref, value)
 				require(err == nil, 503, "secret store unavailable")
@@ -131,6 +118,49 @@ func (a *app) secretsHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		jsonOut(w, 200, result)
 	}
+}
+
+func validateSecretMetadata(m secrets.Meta, value []byte) {
+	require(m.Name != "" && utf8.RuneCountInString(m.Name) <= 100 && utf8.RuneCountInString(m.Description) <= 500, 400, "invalid secret metadata")
+	if value != nil {
+		trimmed := strings.TrimSpace(string(value))
+		for _, field := range []string{m.Name, m.Handle, m.Description, m.EnvVarName, m.FileName} {
+			require(!strings.Contains(field, trimmed), 400, "value must not appear in metadata")
+		}
+	}
+}
+
+// Caller holds the account lock. Both entry points are strictly insert-only.
+func insertSecret(ctx context.Context, t *sql.Tx, ref secrets.Ref, value []byte, m secrets.Meta) int64 {
+	require(protocol.ValidSecretHandle(m.Handle), 400, "invalid secret handle")
+	if m.Kind == "file" && m.EnvVarName == "" {
+		m.EnvVarName = "PAICO_" + strings.NewReplacer("-", "_", ".", "_").Replace(strings.ToUpper(m.Handle)) + "_FILE"
+	}
+	require(protocol.ValidSecretTarget(m.Kind, m.EnvVarName, m.FileName), 400, "invalid secret target")
+	require(!exists(ctx, t, "SELECT FROM user_secrets WHERE user_id=$1 AND handle=$2", ref.UserID, m.Handle), 409, "secret handle already exists")
+	validateSecretMetadata(m, value)
+	version, err := openVault(t).Put(ctx, ref, value, m)
+	require(err == nil, 503, "secret store unavailable")
+	return version
+}
+
+func (a *app) revealSecret(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	a.requireOwner(r)
+	ctx, p := r.Context(), who(r)
+	ref := secrets.Ref{UserID: p.UserID, ID: safeID(r.PathValue("id"))}
+	var value []byte
+	defer func() { clear(value) }()
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, ref.UserID)
+		require(a.owner(ctx, t, p), 403, "owner required")
+		require(exists(ctx, t, "SELECT FROM user_secrets WHERE user_id=$1 AND id=$2 AND enabled FOR UPDATE", ref.UserID, ref.ID), 404, "secret unavailable")
+		var err error
+		value, _, err = openVault(t).Get(ctx, ref)
+		require(err == nil, 503, "secret unavailable")
+		exec(ctx, t, "UPDATE user_secrets SET last_used_at=clock_timestamp() WHERE user_id=$1 AND id=$2", ref.UserID, ref.ID)
+	})
+	jsonOut(w, 200, map[string]string{"value": string(value)})
 }
 
 func secretReferences(i input) []string {

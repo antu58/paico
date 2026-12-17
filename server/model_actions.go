@@ -15,13 +15,13 @@ import (
 // Catalog is compiled into Core and shipped with the runtime. Only its public
 // schemas cross MCP. A caller cannot supply a schema, backend or callback URL.
 type actionField struct {
-	Type                                             string
-	Enum                                             []string
-	MinLength, MaxLength, Minimum, Maximum, MinItems int
-	Pattern                                          string
-	Items                                            *actionField
-	Properties                                       map[string]actionField
-	Required                                         []string
+	Type                                                       string
+	Enum                                                       []string
+	MinLength, MaxLength, Minimum, Maximum, MinItems, MaxItems int
+	Pattern                                                    string
+	Items                                                      *actionField
+	Properties                                                 map[string]actionField
+	Required                                                   []string
 }
 type actionContract struct {
 	Label        string
@@ -75,7 +75,7 @@ func (f actionField) validate(key string, v json.RawMessage) {
 		validateFields(obj, f.Properties, f.Required)
 	case "array":
 		var items []json.RawMessage
-		require(json.Unmarshal(v, &items) == nil && len(items) >= f.MinItems, 400, bad)
+		require(json.Unmarshal(v, &items) == nil && len(items) >= f.MinItems && (f.MaxItems == 0 || len(items) <= f.MaxItems), 400, bad)
 		for _, item := range items {
 			f.Items.validate(key, item)
 		}

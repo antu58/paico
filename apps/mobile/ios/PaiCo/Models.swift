@@ -1541,7 +1541,14 @@ struct HandoffCard: Codable, Identifiable, Equatable {
 struct HandoffPage: Decodable { var cards: [HandoffCard] }
 struct ReportPage: Decodable { var text: String; var next_offset: Int; var report_chars: Int }
 
+struct SecretExportCard: Codable, Equatable {
+    struct Item: Codable, Identifiable, Equatable { let id, handle: String }
+    let note: String?
+    let items: [Item]
+}
+
 struct ChatMessage: Codable, Identifiable, Equatable {
+    var secret_export_card: SecretExportCard? = nil
     var task_card: HandoffCard? = nil
     var id = UUID().uuidString
     var client_message_id: String? = nil

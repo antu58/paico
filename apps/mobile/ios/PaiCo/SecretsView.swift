@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Never include a value in a response model or Workspace.
+// Workspace and vault lists contain metadata only.
 private struct SecretRow: Decodable, Identifiable {
     let id, name, handle, kind, env_var_name, file_name, description, updated_at: String
     let enabled: Bool
@@ -53,6 +53,12 @@ private struct SecretDraft: Identifiable {
 }
 
 private extension Repository {
+    func revealSecret(_ id: String) async throws -> String {
+        struct Reveal: Decodable { let value: String }
+        let response: Reveal = try await write(Self.base + "/secrets/" + HTTPClient.segment(id) + "/reveal", "POST")
+        return response.value
+    }
+
     func listSecrets() async throws -> [SecretRow] { try await get(Self.base + "/secrets") }
 
     func saveSecret(_ draft: SecretDraft, value: String, delete: Bool) async throws {
@@ -63,6 +69,90 @@ private extension Repository {
         } else {
             try await change(path, "POST", draft.fields(value))
         }
+    }
+}
+
+struct SecretHandoffView: View {
+    let card: SecretExportCard
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.scenePhase) private var phase
+    private struct Request: Equatable {
+        let item: SecretExportCard.Item
+        let copy: Bool
+    }
+    private struct Reveal: Identifiable {
+        let id = UUID()
+        let handle, value: String
+    }
+    @State private var request: Request?
+    @State private var revealed: Reveal?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(p.text("密钥交接卡", "Secret handoff")).font(.subheadline.weight(.semibold))
+            if let note = card.note, !note.isEmpty {
+                Text(verbatim: note).font(.callout).foregroundStyle(SkiffTheme.muted)
+            }
+            ForEach(card.items) { item in
+                HStack(spacing: 8) {
+                    Text(verbatim: item.handle).font(.system(.footnote, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if request?.item == item { ProgressView().controlSize(.small) }
+                    action(item, copy: false)
+                    action(item, copy: true)
+                }
+            }
+        }
+        .padding(12)
+        .linearPanel(SkiffTheme.card, radius: 12)
+        .task(id: request) {
+            guard let request else { return }
+            defer { if self.request == request { self.request = nil } }
+            do {
+                guard !state.preview else { throw SkiffError.invalidInput }
+                let value = try await state.repository.revealSecret(request.item.id)
+                guard !Task.isCancelled, phase == .active, request == self.request else { return }
+                if request.copy {
+                    UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: value]],
+                        options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
+                    state.showLocalToast(zh: "已复制", en: "Copied", resourceType: "secret", resourceID: request.item.id)
+                } else {
+                    revealed = Reveal(handle: request.item.handle, value: value)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                state.showLocalToast(zh: "无法读取密钥", en: "Couldn’t read secret",
+                                     resourceType: "secret", resourceID: request.item.id, error: true)
+            }
+        }
+        .sheet(item: $revealed) { secret in
+            NavigationStack {
+                ScrollView {
+                    Text(verbatim: secret.value).font(.system(.body, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading).padding().privacySensitive()
+                }
+                .navigationTitle(secret.handle)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { revealed = nil } }
+                }
+            }
+        }
+        .onChange(of: phase) { _, next in
+            if next != .active { request = nil; revealed = nil }
+        }
+        .onDisappear { request = nil; revealed = nil }
+    }
+
+    private func action(_ item: SecretExportCard.Item, copy: Bool) -> some View {
+        Button { request = Request(item: item, copy: copy) } label: {
+            Text(copy ? p.text("复制", "Copy") : p.text("查看", "View"))
+                .font(.subheadline).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(request != nil)
+        .accessibilityHint(Text(verbatim: item.handle))
     }
 }
 
