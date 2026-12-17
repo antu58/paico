@@ -146,7 +146,7 @@ async function audit(browser,origin,v) {
     await card("waiting_user").scrollIntoViewIfNeeded();await capture("conversation");
     const bookmark=page.locator(".runtime-tabs [data-kind=collaboration]");
     const pop=page.locator(".runtime-panel");
-    const label=n=>t(`协作 ${n}`,`Pais ${n}`);
+    const label=n=>t(`协作中 · ${n}`,`Collaborating · ${n}`);
     async function openList() {if(mobile && !await page.locator(".context-sidebar:visible").count())await page.locator(".mobile-list-button:visible").click();}
     async function openChat(id) {
       await openList();
@@ -165,7 +165,7 @@ async function audit(browser,origin,v) {
     const thinking=bubble.locator(".stream-thinking");
     const author=bubble.locator(".message-author");
     await thinking.waitFor();await bookmark.waitFor({state:"detached"});
-    await page.locator(".session-runtime").getByRole("button",{name:t("停止回复","Stop reply"),exact:true}).waitFor();
+    await page.locator(".session-runtime").getByRole("button",{name:t("停止思考","Stop thinking"),exact:true}).waitFor();
     assert.equal(await author.innerText(),t("艾拉","Ella"));
     assert.equal(await author.locator("*").count(),0);
     assert.equal(await thinking.innerText(),"");
@@ -193,6 +193,14 @@ async function audit(browser,origin,v) {
     await thinking.waitFor({state:"detached"});
     assert.equal(await author.innerText(),t("艾拉","Ella"));
     assert.equal(await author.locator("*").count(),0);
+    const cursor=bubble.locator(".markdown p > .stream-cursor");
+    assert.deepEqual(await cursor.evaluate(mark=>{
+      const previous=document.createRange();
+      previous.selectNodeContents(mark.previousSibling);
+      const last=Array.from(previous.getClientRects()).at(-1);
+      const bounds=mark.getBoundingClientRect(), style=getComputedStyle(mark,"::after");
+      return [style.width,style.animationName,Math.abs(bounds.left-last.right)<1,Math.abs(bounds.top-last.top)<1];
+    }),["2px","none",true,true]);
     await bookmark.waitFor({state:"detached"});await capture("first-token");
     const stream=state.sessions.find(s=>s.id==="stream-only");
     Object.assign(stream,{status:"idle",active_turn_id:null});
@@ -248,7 +256,7 @@ async function audit(browser,origin,v) {
     await card("queued").waitFor({state:"detached"});
     await pop.waitFor({state:"detached"});
     await workerRow.click();
-    await page.locator(".session-runtime").getByRole("button",{name:t("停止设备任务","Stop device task"),exact:true}).click();
+    await page.locator(".session-runtime").getByRole("button",{name:t(/^停止 .+ 执行$/, /^Stop .+ execution$/)}).click();
     await pop.waitFor({state:"detached"});await bookmark.waitFor({state:"detached"});await chat("origin").waitFor();
     assert.equal(state.workers[1].status,"queued");
     const oneWay = state.collaborations[1];

@@ -611,7 +611,7 @@ struct BotChat: View {
                                         ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
                                     }
                                     if !message.isApproval && message.content != message.workerDecision?.summary && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                        MarkdownText(content: message.content)
+                                        MarkdownText(content: message.content, streaming: message.id == live?.id && state.liveChatStreams.entries[session.id]?.ended == false)
                                             .font(.callout)
                                             .foregroundStyle(SkiffTheme.ink)
                                     }
@@ -874,7 +874,7 @@ struct BotChat: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
             if let current {
-                ChatActivityBar(session: current, bot: bot, work: runningWork, select: openActivity)
+                ChatActivityBar(session: current, work: runningWork, select: openActivity)
                     .id(current.id)
             }
             ZStack(alignment: .bottom) {
@@ -1147,15 +1147,25 @@ struct BotChat: View {
 }
 
 private struct RuntimeStopStyle: ButtonStyle {
+    let inTag: Bool
+    @State private var hovered = false
+
     func makeBody(configuration: Configuration) -> some View {
-        let red = LinearStyle.adaptive(dark: 0xE06C6C, light: 0xC84B4B)
-        configuration.label.foregroundStyle(configuration.isPressed ? red : LinearStyle.adaptive(dark: 0x687082, light: 0x959CAA))
-            .background(red.opacity(configuration.isPressed ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 7))
+        let highlighted = hovered || configuration.isPressed
+        let fill = LinearStyle.adaptive(dark: 0xFFFFFF, light: 0x0F172A,
+            darkAlpha: configuration.isPressed ? 0.18 : 0.12, lightAlpha: configuration.isPressed ? 0.14 : 0.09)
+        let size: CGFloat = inTag ? 20 : 24
+        configuration.label
+            .foregroundStyle(highlighted ? SkiffTheme.ink : LinearStyle.adaptive(dark: 0x8D94A3, light: 0x6B7280))
+            .frame(width: size, height: size)
+            .background(highlighted ? fill : .clear, in: Circle())
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+            .onHover { hovered = $0 }
     }
 }
 
 enum ChatActivity: Identifiable {
-    enum Kind: String, CaseIterable { case reply, device, collaboration }
+    enum Kind: String, CaseIterable { case reply, queue, device, collaboration }
     var kind: Kind {
         switch self {
         case .reply: .reply
@@ -1181,72 +1191,70 @@ enum ChatActivity: Identifiable {
 private struct ChatActivityBar: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var active: ChatActivity.Kind?
     let session: Conversation
-    let bot: Bot
     let work: ConversationBackgroundWork
     let select: (String, String?) -> Void
+    private let idle = LinearStyle.adaptive(dark: 0x1C2029, light: 0xF1F2F6)
 
-    private func description(_ item: ChatActivity) -> (type: String, title: String) {
+    private func description(_ item: ChatActivity) -> (name: String, title: String) {
         switch item {
-        case .reply:
-            let streaming = state.liveChatStreams.message(for: session.id) != nil
-            let phase = streaming ? p.text("正在回复…", " is replying…") : p.text("正在思考…", " is thinking…")
-            return (p.text("回复", "Reply"), bot.displayName(chinese: p.chinese) + phase)
+        case .reply: return ("", p.text("思考中", "Thinking"))
         case .device(let worker):
             let record = state.workspace.workers.first { $0.id == worker.id }
             let device = state.workspace.nodes.first { $0.id == record?.node_id }
             let name = device?.localizedDisplayName(chinese: p.chinese) ?? p.text("设备", "Device")
             let summary = NativeMarkdown.summary(worker.summary ?? "")
             let title = record?.task ?? (summary.isEmpty ? p.text("设备任务", "Device task") : summary)
-            return (p.text("设备", "Device"), name + " · " + title)
+            return (name, title)
         case .collaboration(let order):
             let peer = state.workspace.bots.first { $0.id == order.to_bot_id }
             let name = peer?.displayName(chinese: p.chinese) ?? p.text("派派", "Pai")
-            return (p.text("协作", "Collaboration"), name + p.text("协作中 · ", " collaborating · ") + order.title)
+            return (name, order.title)
         }
     }
 
-    private func control(_ item: ChatActivity) -> some View {
-        HStack(spacing: 6) {
-            let title = description(item).title
-            if case .reply = item {
-                Text(title).lineLimit(1)
-            } else {
-                Button {
-                    switch item {
-                    case .device(let worker): select(worker.id, worker.task_id)
-                    case .collaboration(let order): select(order.id, nil)
-                    case .reply: break
-                    }
-                } label: {
-                    Text(title).lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+    private func stop(_ item: ChatActivity, name: String) -> some View {
+        let inTag = item.kind == .reply
+        let label = switch item {
+        case .reply: p.text("停止思考", "Stop thinking")
+        case .device: p.text("停止 \(name) 执行", "Stop \(name) execution")
+        case .collaboration: p.text("停止与\(name)的协作", "Stop collaboration with \(name)")
+        }
+        let side: CGFloat = inTag ? 8 : 8.5
+        return Button {
+            Task {
+                switch item {
+                case .reply(let turn): await state.stopChat(sessionID: session.id, turnID: turn)
+                case .device(let worker): _ = await state.cancelWorker(workerID: worker.id)
+                case .collaboration(let order): await state.cancelCollaboration(order)
                 }
-                .accessibilityIdentifier("skiff-activity-" + item.id)
             }
-            Spacer(minLength: 0)
-            let label = switch item {
-            case .reply: p.text("停止回复", "Stop reply")
-            case .device: p.text("停止设备任务", "Stop device task")
-            case .collaboration: p.text("向对端派派发送终止指令", "Send stop request to the other Pai")
-            }
+        } label: {
+            RoundedRectangle(cornerRadius: inTag ? 1.6 : 1.8).frame(width: side, height: side)
+        }
+        .buttonStyle(RuntimeStopStyle(inTag: inTag))
+        .disabled(state.stoppingSessions.contains(session.id) || state.busy)
+        .help(label).accessibilityLabel(label).accessibilityIdentifier("skiff-stop-" + item.id)
+    }
+
+    private func control(_ item: ChatActivity) -> some View {
+        let details = description(item)
+        return HStack(spacing: 6) {
+            ProgressView().controlSize(.mini).tint(item.kind == .device ? SkiffTheme.amber : SkiffTheme.accentText)
             Button {
-                Task {
-                    switch item {
-                    case .reply(let turn): await state.stopChat(sessionID: session.id, turnID: turn)
-                    case .device(let worker): _ = await state.cancelWorker(workerID: worker.id)
-                    case .collaboration(let order): await state.cancelCollaboration(order)
-                    }
+                switch item {
+                case .device(let worker): select(worker.id, worker.task_id)
+                case .collaboration(let order): select(order.id, nil)
+                case .reply: break
                 }
             } label: {
-                Circle().strokeBorder(lineWidth: 1.2).frame(width: 14, height: 14)
-                    .overlay { RoundedRectangle(cornerRadius: 1).frame(width: 5, height: 5) }
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                Text("\(Text(details.name).bold()) · \(details.title)").lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }
-            .buttonStyle(RuntimeStopStyle())
-            .disabled(state.stoppingSessions.contains(session.id) || state.busy)
-            .accessibilityLabel(label).accessibilityIdentifier("skiff-stop-" + item.id)
+            .accessibilityIdentifier("skiff-activity-" + item.id)
+            stop(item, name: details.name)
         }
     }
 
@@ -1272,24 +1280,29 @@ private struct ChatActivityBar: View {
         }.disabled(state.queueActions.contains(message.id))
     }
 
-    private func tab(_ kind: ChatActivity.Kind, count: Int, queued: Int) -> some View {
+    private func tab(_ kind: ChatActivity.Kind, count: Int, compact: Bool) -> some View {
         let selected = active == kind
-        let suffix = queued == 0 ? "" : p.text(" · \(queued) 排队", " · \(queued) queued")
         let title = switch kind {
-        case .reply: count > 0 ? p.text("思考中", "Thinking") + suffix : p.text("队列 · \(queued)", "Queue · \(queued)")
-        case .device: p.text("设备 \(count)", "Devices \(count)")
-        case .collaboration: p.text("协作 \(count)", "Pais \(count)")
+        case .queue: p.text("排队中", "Queued")
+        case .device: p.text("设备运行中", "Devices running")
+        case .collaboration: p.text("协作中", "Collaborating")
+        case .reply: p.text("思考中", "Thinking")
         }
         let tint = kind == .device ? SkiffTheme.amber : kind == .collaboration ? SkiffTheme.accentText : SkiffTheme.ink
-        let fill = kind == .reply ? LinearStyle.adaptive(dark: 0x303542, light: 0xE1E4EC) : tint.opacity(0.13)
+        let fill = switch kind {
+        case .device: LinearStyle.adaptive(dark: 0x2D2214, light: 0xFCF1E3)
+        case .collaboration: LinearStyle.adaptive(dark: 0x20243D, light: 0xEBEEFE)
+        default: LinearStyle.adaptive(dark: 0x272C38, light: 0xE2E5EE)
+        }
         return Button { active = selected ? nil : kind } label: {
-            HStack(spacing: 4) {
-                if count > 0 { ProgressView().controlSize(.mini).tint(selected ? tint : SkiffTheme.muted) }
-                Text(title).lineLimit(1)
+            HStack(spacing: compact ? 2 : 5) {
+                if kind != .queue { ProgressView().controlSize(.mini).tint(tint) }
+                Text("\(title) · \(count)").lineLimit(1)
+                Image(systemName: selected ? "chevron.up" : "chevron.down").font(.system(size: 9)).opacity(0.7)
             }.foregroundStyle(selected ? tint : SkiffTheme.inkMuted)
-                .padding(.horizontal, 8).frame(height: 31)
-                .background(selected ? fill : LinearStyle.adaptive(dark: 0x1C2029, light: 0xF1F2F6), in: RoundedRectangle(cornerRadius: 7))
-                .frame(minHeight: 38).contentShape(Rectangle())
+                .padding(.horizontal, compact ? 4 : 8).frame(height: 28)
+                .background(selected ? fill : idle, in: RoundedRectangle(cornerRadius: 7))
+                .frame(height: 44).contentShape(Rectangle())
         }.accessibilityIdentifier("skiff-runtime-" + kind.rawValue)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -1298,10 +1311,11 @@ private struct ChatActivityBar: View {
         let rows = ChatActivity.rows(turn: state.activeReply(in: session), work: work)
         let queue = session.messages.filter { $0.user && $0.status == "queued" }
         let kinds = ChatActivity.Kind.allCases.filter { kind in
-            (kind == .reply && !queue.isEmpty) || rows.contains { $0.kind == kind }
+            kind == .queue ? !queue.isEmpty : rows.contains { $0.kind == kind }
         }
+        let compact = kinds.count == 4 && horizontalSizeClass == .compact
         let visible = rows.filter { $0.kind == active }
-        let entries = active == .reply ? queue : []
+        let entries = active == .queue ? queue : []
         let ids = visible.map(\.id) + entries.map(\.id)
         if !kinds.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
@@ -1316,18 +1330,26 @@ private struct ChatActivityBar: View {
                         .background(LinearStyle.adaptive(dark: 0x171A21, light: 0xF5F6F9), in: RoundedRectangle(cornerRadius: 10))
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(kinds, id: \.self) { kind in
-                            tab(kind, count: rows.filter { $0.kind == kind }.count, queued: queue.count)
+                    HStack(spacing: compact ? 4 : 6) {
+                        if let reply = rows.first(where: { $0.kind == .reply }) {
+                            HStack(spacing: 0) {
+                                ProgressView().controlSize(.mini).padding(.trailing, compact ? 2 : 5)
+                                Text(p.text("思考中", "Thinking"))
+                                stop(reply, name: "")
+                            }.padding(.leading, compact ? 5 : 9)
+                                .background { RoundedRectangle(cornerRadius: 7).fill(idle).frame(height: 28) }
                         }
-                    }
+                        ForEach(kinds.filter { $0 != .reply }, id: \.self) { kind in
+                            tab(kind, count: kind == .queue ? queue.count : rows.filter { $0.kind == kind }.count, compact: compact)
+                        }
+                    }.font(.system(size: compact ? 11 : 12, weight: .medium))
                 }
             }
-            .onChange(of: kinds.contains(.reply), initial: true) { _, thinking in
-                if thinking { active = .reply }
+            .onChange(of: Set(queue.map(\.id)), initial: true) { old, next in
+                if !next.isEmpty && (old == next || !next.isSubset(of: old)) { active = .queue }
             }
             .onChange(of: kinds) { _, next in
-                if let current = active, !next.contains(current) { active = next.contains(.reply) ? .reply : nil }
+                if let current = active, !next.contains(current) { active = nil }
             }
             .font(.system(size: 12)).buttonStyle(.plain).foregroundStyle(SkiffTheme.inkMuted)
             .frame(maxWidth: 740).padding(.bottom, 4)
@@ -2562,9 +2584,37 @@ enum NativeMarkdown {
     }
 }
 
+private struct StreamingText: View {
+    let text: Text
+    let streaming: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let cursor = Image(uiImage: UIGraphicsImageRenderer(size: CGSize(width: 4, height: 15)).image { _ in
+        UIBezierPath(roundedRect: CGRect(x: 2, y: 0, width: 2, height: 15), cornerRadius: 1).fill()
+    }.withRenderingMode(.alwaysTemplate))
+
+    private func line(_ alpha: Double) -> Text {
+        let ink = LinearStyle.adaptive(dark: 0x8E98FF, light: 0x5E6AD2)
+        let mark = Text(Self.cursor).foregroundStyle(ink.opacity(alpha)).baselineOffset(-2)
+        return Text("\(text)\u{2060}\(mark)")
+    }
+
+    var body: some View {
+        if !streaming { text }
+        else if reduceMotion { line(1) }
+        else {
+            TimelineView(.animation(minimumInterval: 1 / 24)) { tick in
+                line(0.68 + 0.32 * cos(tick.date.timeIntervalSinceReferenceDate * 4))
+            }
+        }
+    }
+}
+
 struct MarkdownText: View {
     let content: String
     var reading = false
+    var streaming = false
+    @State private var paused = false
 
     private func inlineText(_ source: String) -> Text {
         var value = NativeMarkdown.inline(source)
@@ -2577,35 +2627,37 @@ struct MarkdownText: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: reading ? 12 : 8) {
-            ForEach(Array(NativeMarkdown.blocks(content).enumerated()), id: \.offset) { _, block in
+            let blocks = NativeMarkdown.blocks(content)
+            ForEach(Array(blocks.enumerated()), id: \.offset) { offset, block in
+                let tail = streaming && !paused && offset == blocks.count - 1
                 switch block {
-                case .paragraph(let text): inlineText(text).textSelection(.enabled)
+                case .paragraph(let text): StreamingText(text: inlineText(text), streaming: tail).textSelection(.enabled)
                 case .heading(let level, let text):
-                    inlineText(text)
+                    StreamingText(text: inlineText(text), streaming: tail)
                         .font(level == 1 ? .system(size: 20, weight: .semibold) : level == 2 ? .system(size: 17, weight: .semibold) : .system(size: 15, weight: .semibold))
                         .padding(.top, reading ? 4 : 0)
                         .accessibilityAddTraits(.isHeader).textSelection(.enabled)
                 case .listItem(let marker, let text):
                     HStack(alignment: .top, spacing: 8) {
                         Text(marker).foregroundStyle(SkiffTheme.muted)
-                        inlineText(text).textSelection(.enabled)
+                        StreamingText(text: inlineText(text), streaming: tail).textSelection(.enabled)
                     }
                 case .quote(let text):
                     HStack(alignment: .top, spacing: 10) {
                         UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 2)
                             .fill(SkiffTheme.lineStrong).frame(width: 3)
-                        inlineText(text).foregroundStyle(SkiffTheme.muted).textSelection(.enabled)
+                        StreamingText(text: inlineText(text), streaming: tail).foregroundStyle(SkiffTheme.muted).textSelection(.enabled)
                             .padding(.vertical, 3)
                     }
                     .fixedSize(horizontal: false, vertical: true)
-                case .code(let code): CodeBlock(content: code)
+                case .code(let code): CodeBlock(content: code, streaming: tail)
                 case .table(let rows):
                     ScrollView(.horizontal) {
                         Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                                 GridRow {
-                                    ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                        Text(NativeMarkdown.inline(cell))
+                                    ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
+                                        StreamingText(text: Text(NativeMarkdown.inline(cell)), streaming: tail && index == rows.count - 1 && column == row.count - 1)
                                             .font(index == 0 ? .system(size: 13, weight: .semibold) : .system(size: 13))
                                             .textSelection(.enabled)
                                             .padding(8)
@@ -2621,6 +2673,12 @@ struct MarkdownText: View {
             }
         }
         .lineSpacing(reading ? 4 : 3)
+        .task(id: streaming ? content : nil) {
+            paused = false
+            guard streaming else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            paused = true
+        }
         .environment(\.openURL, OpenURLAction { NativeMarkdown.safeLink($0) ? .systemAction : .discarded })
     }
 }
@@ -2628,6 +2686,7 @@ struct MarkdownText: View {
 private struct CodeBlock: View {
     @EnvironmentObject private var p: Preferences
     let content: String
+    var streaming = false
     @State private var copied = false
 
     private var parsed: (language: String, code: String) {
@@ -2658,7 +2717,7 @@ private struct CodeBlock: View {
             .padding(.horizontal, 12)
             SkiffHairlineDivider()
             ScrollView(.horizontal) {
-                Text(parsed.code)
+                StreamingText(text: Text(parsed.code), streaming: streaming)
                     .font(.system(size: 12.5, design: .monospaced))
                     .foregroundStyle(SkiffTheme.ink)
                     .textSelection(.enabled)

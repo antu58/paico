@@ -1,14 +1,17 @@
-import { useEffect, useState } from "react";
-import { LoaderCircle, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, LoaderCircle, X } from "lucide-react";
 
-
-export type Activity = {
-  kind: "reply" | "device" | "collaboration";
-  id: string;
+type BackgroundActivity = {
+  kind: "device" | "collaboration";
+  name: string;
   title: string;
   open?: () => void;
-  stop: () => Promise<unknown>;
 };
+
+export type Activity = {
+  id: string;
+  stop: () => Promise<unknown>;
+} & ({kind: "reply"} | BackgroundActivity);
 
 type QueueEntry = {
   id: string;
@@ -25,44 +28,49 @@ export function ActivityBar({items, queue, lang, disabled}: {
   disabled: boolean;
 }) {
   const zh = lang === "zh";
-  const reply = items.some(i => i.kind === "reply");
-  const thinking = reply || queue.length > 0;
-  const [active, select] = useState<Activity["kind"] | null>(thinking ? "reply" : null);
-  const [pending, setPending] = useState(new Set<string>());
-  useEffect(() => { select(thinking ? "reply" : null); }, [thinking]);
-  const rows = items.filter(i => i.kind === active);
-  const expanded = rows.length > 0 || (active === "reply" && queue.length > 0);
-  useEffect(() => { if (active && !expanded) select(thinking ? "reply" : null); }, [active, expanded, thinking]);
+  const reply = items.find(i => i.kind === "reply");
   const labels = {
-    reply: reply ? (zh ? "思考中" : "Thinking") + (queue.length ? " · " + queue.length + (zh ? " 排队" : " queued") : "")
-      : (zh ? "队列 · " : "Queue · ") + queue.length,
-    device: zh ? "设备" : "Devices",
-    collaboration: zh ? "协作" : "Pais",
+    queue: zh ? "排队中" : "Queued",
+    device: zh ? "设备运行中" : "Devices running",
+    collaboration: zh ? "协作中" : "Collaborating",
   };
-  const stopLabels = zh ? {reply:"停止回复", device:"停止设备任务", collaboration:"向对端派派发送终止指令"}
-    : {reply:"Stop reply", device:"Stop device task", collaboration:"Send stop request to the other Pai"};
+  type Panel = keyof typeof labels;
+  const [active, select] = useState<Panel | null>(queue.length ? "queue" : null);
+  const [pending, setPending] = useState(new Set<string>());
+  const previous = useRef(new Set<string>());
+  const rows = items.filter((i): i is Activity & BackgroundActivity => i.kind === active);
+  const expanded = active === "queue" ? queue.length > 0 : rows.length > 0;
+  useEffect(() => {
+    if (queue.some(q => !previous.current.has(q.id))) select("queue");
+    else if (active && !expanded) select(null);
+    previous.current = new Set(queue.map(q => q.id));
+  }, [active, expanded, queue]);
+
+  function stop(item: Activity) {
+    const id = item.kind + ":" + item.id;
+    const label = item.kind === "reply" ? (zh ? "停止思考" : "Stop thinking")
+      : item.kind === "device" ? (zh ? `停止 ${item.name} 执行` : `Stop ${item.name} execution`)
+      : (zh ? `停止与${item.name}的协作` : `Stop collaboration with ${item.name}`);
+    return <button type="button" className="runtime-stop" title={label} aria-label={label} disabled={disabled || pending.has(id)}
+      onClick={async () => {
+        setPending(old => new Set(old).add(id));
+        try { await item.stop(); }
+        finally { setPending(old => { const next = new Set(old); next.delete(id); return next; }); }
+      }}><span aria-hidden /></button>;
+  }
+
   return <div className="session-runtime">
     {expanded && <div className="runtime-panel">
       {rows.map(item => {
-        const id = item.kind + ":" + item.id;
-        const label = stopLabels[item.kind];
-        return <div className="running-worker-row" data-kind={item.kind} key={id}>
-          {item.open ? <button type="button" className="runtime-title" title={item.title} onClick={item.open}>{item.title}</button>
-            : <span className="runtime-title">{item.title}</span>}
-          <button type="button" className="runtime-stop" title={label} aria-label={label} disabled={disabled || pending.has(id)}
-            onClick={async () => {
-              setPending(old => new Set(old).add(id));
-              try { await item.stop(); }
-              finally { setPending(old => { const next = new Set(old); next.delete(id); return next; }); }
-            }}>
-            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
-              <circle cx="7" cy="7" r="6.3" fill="none" stroke="currentColor" strokeWidth="1.2"/>
-              <rect x="4.5" y="4.5" width="5" height="5" rx="1" fill="currentColor"/>
-            </svg>
-          </button>
+        const title = <><strong>{item.name}</strong> · {item.title}</>;
+        return <div className="running-worker-row" data-kind={item.kind} key={item.id}>
+          <LoaderCircle className="worker-decision-spinner" size={12} aria-hidden/>
+          {item.open ? <button type="button" className="runtime-title" title={item.name + " · " + item.title} onClick={item.open}>{title}</button>
+            : <span className="runtime-title">{title}</span>}
+          {stop(item)}
         </div>;
       })}
-      {active === "reply" && queue.map(q => <div className="queued-turn" data-message-id={q.id} key={q.id}>
+      {active === "queue" && queue.map(q => <div className="queued-turn" data-message-id={q.id} key={q.id}>
         <span aria-hidden>↳</span>{q.source}<span className="runtime-title" title={q.title}>{q.title}</span>
         {q.action && <div className="queue-actions">
           <button disabled={disabled || q.pending} onClick={()=>q.action?.("session.queue.interrupt")}>{zh?"引导":"Steer"}</button>
@@ -71,13 +79,17 @@ export function ActivityBar({items, queue, lang, disabled}: {
       </div>)}
     </div>}
     <div className="runtime-tabs">
-      {(Object.keys(labels) as Activity["kind"][]).map(kind => {
-        const count = items.filter(i => i.kind === kind).length;
-        if (kind === "reply" ? !thinking : !count) return null;
+      {reply && <span className="running-bookmark" data-kind="reply">
+        <LoaderCircle className="worker-decision-spinner" size={12} aria-hidden/>
+        {zh ? "思考中" : "Thinking"}{stop(reply)}
+      </span>}
+      {(Object.keys(labels) as Panel[]).map(kind => {
+        const count = kind === "queue" ? queue.length : items.filter(i => i.kind === kind).length;
+        if (!count) return null;
         return <button type="button" key={kind} className="running-bookmark" data-kind={kind}
           aria-expanded={active === kind} onClick={() => select(active === kind ? null : kind)}>
-          {count > 0 && <LoaderCircle className="worker-decision-spinner" size={12} aria-hidden/>}
-          {labels[kind]}{kind !== "reply" && " " + count}
+          {kind !== "queue" && <LoaderCircle className="worker-decision-spinner" size={12} aria-hidden/>}
+          {labels[kind]} · {count}<ChevronDown className="runtime-chevron" size={11} aria-hidden/>
         </button>;
       })}
     </div>

@@ -1105,7 +1105,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   // when the potentially long-running original synchronous POST returns.
   useEffect(()=>{if(state)localTurns.observe(state.sessions);},[state]);
   const outbox = session ? localTurns.visible(session) : [];
-  const visibleStream=remoteChat ? {session_id:remoteChat.session_id,turn_id:remoteChat.turn_id,reply:remoteChat.text}
+  const visibleStream=remoteChat ? {session_id:remoteChat.session_id,turn_id:remoteChat.turn_id,ended:remoteChat.ended,reply:remoteChat.text}
     : session?.active_turn_id&&liveChats.get(session.session_id)?.turn_id!==session.active_turn_id ? {session_id:session.session_id,turn_id:session.active_turn_id,reply:""} : undefined;
   const previewMemoryMode = api.mode === "preview" && typeof window !== "undefined"
     ? previewMemorySaveMode(window.location.search)

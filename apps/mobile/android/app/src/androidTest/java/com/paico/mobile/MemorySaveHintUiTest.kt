@@ -27,7 +27,7 @@ class MemorySaveHintUiTest {
         compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(preview) } }
         compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
         for (theme in listOf(Appearance.light, Appearance.dark)) {
-            for (scene in listOf("reply", "multi", "decision")) {
+            for (scene in listOf("reply", "stream", "queue", "multi", "decision")) {
                 val decision = scene == "decision"
                 val id = if (decision) "s-worker-decision" else "controls-$scene"
                 compose.runOnIdle {
@@ -35,6 +35,7 @@ class MemorySaveHintUiTest {
                     model.changeAppearance(theme)
                     model.page = Page.Bots
                     model.openChat(if (decision) "bot-3" else "secretary", id)
+                    if (scene == "stream") preview.emitActivityText()
                     if (scene == "reply") model.updateComposerText(Selection("secretary", id), "按优先级排序")
                 }
                 compose.waitUntil(8_000) { model.viewedConversation == id && !model.busy }
@@ -43,19 +44,24 @@ class MemorySaveHintUiTest {
                 if (scene == "reply") {
                     compose.onNodeWithTag("composer-send").assertIsEnabled()
                     compose.onNodeWithTag("chat-thinking").assertIsDisplayed()
-                    compose.onNodeWithTag("queued-next").assertIsDisplayed()
+                    compose.onNodeWithTag("runtime-queue").assertDoesNotExist()
+                    compose.onNodeWithTag("stop-$id").assertIsDisplayed()
+                }
+                if (scene == "stream") compose.onNodeWithText("接下来会逐项核对发布清单。").assertIsDisplayed()
+                if (scene == "queue") {
+                    compose.onNodeWithTag("queued-next-queue").assertIsDisplayed()
                 }
                 if (!decision) compose.onNodeWithTag("session-runtime").assertIsDisplayed()
                 if (scene == "multi") {
-                    compose.onNodeWithTag("queued-next").assertIsDisplayed()
-                    compose.onNodeWithTag("message-next").assertDoesNotExist()
+                    compose.onNodeWithTag("queued-next-multi").assertIsDisplayed()
+                    compose.onNodeWithTag("message-next-multi").assertDoesNotExist()
                     captureUxScreenshot("${theme.name}-thinking")
-                    compose.onNodeWithTag("runtime-reply").performClick()
-                    compose.onNodeWithTag("queued-next").assertDoesNotExist()
+                    compose.onNodeWithTag("runtime-queue").performClick()
+                    compose.onNodeWithTag("queued-next-multi").assertDoesNotExist()
                     compose.onNodeWithTag("runtime-device").performClick()
                     compose.onNodeWithTag("stop-work-controls-multi").assertIsDisplayed()
                     captureUxScreenshot("${theme.name}-device")
-                    compose.onNodeWithTag("runtime-collaboration").performClick()
+                    compose.onNodeWithTag("runtime-collaboration").performScrollTo().performClick()
                     compose.onNodeWithTag("stop-order-controls-multi").assertIsDisplayed()
                 }
                 if (decision) {

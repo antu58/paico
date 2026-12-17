@@ -443,7 +443,7 @@ export function BotView({
   requestDeleteMember: (bot: Bot) => void;
   notificationEntry?: React.ReactNode;
   setPanel: (v: boolean) => void;
-  stream?: { session_id: string; turn_id?: string; reply: string };
+  stream?: { session_id: string; turn_id?: string; ended?: boolean; reply: string };
   memorySave?: MemorySaveStatus;
   avatarTurn?: LiveChat;
   userAvatarUrl?: string | null;
@@ -641,11 +641,9 @@ export function BotView({
     finally {chatPendingRef.current.delete(key);setChatPending(new Set(chatPendingRef.current));}
   }
   const activities: Activity[] = [];
-  const turn = session?.active_turn_id || running?.turn_id;
+  const turn = session?.active_turn_id || (running?.ended ? undefined : running?.turn_id);
   if (session && turn) {
-    const name = memberDisplayName(bot, lang);
     activities.push({kind:"reply", id:turn,
-      title:name + (running?.reply ? (zh ? "正在回复…" : " is replying…") : (zh ? "正在思考…" : " is thinking…")),
       stop:() => runChatAction(turn, {type:"session.stop", session_id:session.session_id, turn_id:turn})});
   }
   for (const worker of activeWorkers) {
@@ -653,15 +651,14 @@ export function BotView({
     const node = state.nodes.find(n => n.node_id === record?.node_id || n.agents.some(a => a.agent_id === record?.agent_id));
     const task = linkedTask(worker.id, worker.task_id);
     activities.push({kind:"device", id:worker.id,
-      title:(node ? nodeDisplayName(node,lang) : zh ? "设备" : "Device") + " · " +
-        (task?.title || record?.title || markdownSummary(worker.summary) || (zh ? "设备任务" : "Device task")),
+      name:node ? nodeDisplayName(node,lang) : zh ? "设备" : "Device",
+      title:task?.title || record?.title || markdownSummary(worker.summary) || (zh ? "设备任务" : "Device task"),
       open:() => openRunning?.(worker.id,task), stop:() => cancelWorker(worker.id)});
   }
   for (const order of activeCollaborations) {
     const peer = state.bots.find(b => b.bot_id === order.to_bot_id);
     activities.push({kind:"collaboration", id:order.id,
-      title:(peer ? memberDisplayName(peer, lang) : zh ? "派派" : "Pai") +
-        (zh ? "协作中 · " : " collaborating · ") + order.title,
+      name:peer ? memberDisplayName(peer, lang) : zh ? "派派" : "Pai", title:order.title,
       open:() => openRunning?.(order.id), stop:() => cancelCollaboration(order.id)});
   }
   const bridge=window.skiffDesktop;
@@ -735,10 +732,7 @@ export function BotView({
         <Avatar bot={bot} size={30} />
         <div className="message-content">
           <div className="message-author">{memberDisplayName(bot,lang)}</div>
-          {running.reply ? <>
-            <Markdown content={running.reply} />
-            <span className="stream-cursor" aria-hidden />
-          </> : <div className="stream-thinking" role="status" aria-label={zh?"正在思考":"Thinking"}>
+          {running.reply ? <Markdown content={running.reply} streaming={!running.ended} /> : <div className="stream-thinking" role="status" aria-label={zh?"正在思考":"Thinking"}>
             <i/><i/><i/>
           </div>}
         </div>

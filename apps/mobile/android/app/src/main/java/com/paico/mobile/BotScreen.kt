@@ -784,7 +784,10 @@ private fun Chat(
                                         color = linear.ink
                                     )
                                     if (message.id == placeholder?.id) ChatThinkingLabel(model.t("正在思考", "Thinking"))
-                                    if (!message.isApproval && message.text != message.question_card?.worker_decision?.summary && message.text.isNotBlank()) SharedMarkdown(message.text)
+                                    if (!message.isApproval && message.text != message.question_card?.worker_decision?.summary && message.text.isNotBlank()) {
+                                        SharedMarkdown(message.text, streaming = message.id == live?.id &&
+                                            model.liveChatStreams.entries[conversation.id]?.ended == false)
+                                    }
                                     MessageAttachments(model, conversation.id, message.attachments)
                                     message.localFiles.forEach { DeviceFileChip(model, it) }
                                     MessageStatusFooter(model, conversation, message, user = false)

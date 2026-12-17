@@ -45,7 +45,7 @@ class RunningBookmarkUiTest {
         open("s-5", "bot-2")
         bookmark.assertDoesNotExist()
         open("s-3")
-        val label = if (language == Language.en) "Devices 2" else "设备 2"
+        val label = if (language == Language.en) "Devices running · 2" else "设备运行中 · 2"
         bookmark.assertIsDisplayed().assertTextContains(label, substring = true).performClick()
         sheet.assertIsDisplayed()
         compose.onNodeWithTag("stop-w-queued").assertIsDisplayed()

@@ -1,6 +1,7 @@
 import { useToast } from "./Toast";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Copy } from "lucide-react";
+import type { Root, Element } from "hast";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AvatarAsset, Bot } from "../api/models";
@@ -203,10 +204,40 @@ export function Empty({
   );
 }
 export { Modal } from "./overlays";
-export function Markdown({ content, readOnly = false, lang = "zh" }: { content: string; readOnly?: boolean; lang?: "zh" | "en" }) {
+// Attach the mark inside the last text container, before any trailing code newline.
+function streamCursor() {
+  function append(parent: Root | Element): boolean {
+    for (let i = parent.children.length - 1; i >= 0; i--) {
+      const child = parent.children[i];
+      if (child.type === "element" && append(child)) return true;
+      if (child.type !== "text" || !child.value.trim()) continue;
+      const text = child.value.trimEnd();
+      const trailing = child.value.slice(text.length);
+      child.value = text;
+      parent.children.splice(i + 1, 0, {
+        type: "element", tagName: "span", properties: {className: ["stream-cursor"], ariaHidden: "true"}, children: [],
+      }, {type: "text", value: trailing});
+      return true;
+    }
+    return false;
+  }
+  return (tree: Root) => { append(tree); };
+}
+
+export function Markdown({ content, readOnly = false, lang = "zh", streaming = false }: {
+  content: string; readOnly?: boolean; lang?: "zh" | "en"; streaming?: boolean;
+}) {
+  const [paused, setPaused] = useState(false);
+  useEffect(() => {
+    if (!streaming) return;
+    setPaused(false);
+    const timer = setTimeout(() => setPaused(true), 2000);
+    return () => clearTimeout(timer);
+  }, [content, streaming]);
   return (
     <div className="markdown">
       <ReactMarkdown
+        rehypePlugins={streaming && !paused ? [streamCursor] : []}
         remarkPlugins={[remarkGfm]}
         components={{
           a: ({ children, href }) => (

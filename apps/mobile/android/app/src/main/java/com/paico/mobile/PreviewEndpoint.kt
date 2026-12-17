@@ -996,13 +996,18 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun updatePreviewSession(session: Conversation) {
         conversations = conversations.copy(sessions = conversations.sessions.map { if (it.id == session.id) session else it })
     }
+    internal fun emitActivityText() {
+        val id = "controls-stream"
+        streamEvent(id, "snapshot", id, 1, "text" to "已整理好本周的工作重点。\n\n接下来会逐项核对**发布清单**。")
+    }
+
     internal fun seedActivityControls() {
         val sessions = mutableListOf<Conversation>()
-        for ((scene, title) in listOf("reply" to "周报要点", "device" to "整理发布资料", "collab" to "复核发布说明", "multi" to "准备本周发布")) {
+        for ((scene, title) in listOf("reply" to "周报要点", "stream" to "本周总结", "queue" to "下周计划", "device" to "整理发布资料", "collab" to "复核发布说明", "multi" to "准备本周发布")) {
             val id = "controls-$scene"
-            val turn = id.takeIf { scene == "reply" || scene == "multi" }
+            val turn = id.takeIf { scene in listOf("reply", "stream", "queue", "multi") }
             val rows = mutableListOf(Message("user", if (scene == "reply") "帮我梳理一下本周的工作重点。" else "请帮我$title。", "ask-$scene", turnId = turn))
-            if (turn != null) rows += Message("user", "再加上下一周的安排。", "next", status = "queued")
+            if (scene == "queue" || scene == "multi") rows += Message("user", "再加上下一周的安排。", "next-$scene", status = "queued")
             val workers = mutableListOf<SessionWorker>()
             if (scene == "device" || scene == "multi") {
                 val worker = SessionWorker("work-$id", "running", "正在生成任务结果")

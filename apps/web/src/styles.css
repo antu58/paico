@@ -39,8 +39,13 @@
   --accent: #5e6ad2;
   --chat-panel: #171a21;
   --chat-tab: #1c2029;
-  --chat-active: #303542;
-  --chat-stop: #687082;
+  --chat-active: #272c38;
+  --chat-device: #2d2214;
+  --chat-collaboration: #20243d;
+  --chat-stop: #8d94a3;
+  --chat-stop-hover: rgba(255,255,255,.12);
+  --chat-stop-pressed: rgba(255,255,255,.18);
+  --stream-ink: #8e98ff;
   --chat-red: #e06c6c;
   --chat-hairline: rgba(255,255,255,.075);
   --chat-card: #171a21;
@@ -255,8 +260,13 @@
 :root[data-theme="light"] {
   --chat-panel: #f5f6f9;
   --chat-tab: #f1f2f6;
-  --chat-active: #e1e4ec;
-  --chat-stop: #959caa;
+  --chat-active: #e2e5ee;
+  --chat-device: #fcf1e3;
+  --chat-collaboration: #ebeefe;
+  --chat-stop: #6b7280;
+  --chat-stop-hover: rgba(15,23,42,.09);
+  --chat-stop-pressed: rgba(15,23,42,.14);
+  --stream-ink: #5e6ad2;
   --chat-red: #c84b4b;
   --chat-hairline: rgba(15,23,42,.07);
   --chat-card: #f8f9fb;
@@ -331,8 +341,13 @@
   :root[data-theme="system"] {
   --chat-panel: #f5f6f9;
   --chat-tab: #f1f2f6;
-  --chat-active: #e1e4ec;
-  --chat-stop: #959caa;
+  --chat-active: #e2e5ee;
+  --chat-device: #fcf1e3;
+  --chat-collaboration: #ebeefe;
+  --chat-stop: #6b7280;
+  --chat-stop-hover: rgba(15,23,42,.09);
+  --chat-stop-pressed: rgba(15,23,42,.14);
+  --stream-ink: #5e6ad2;
   --chat-red: #c84b4b;
   --chat-hairline: rgba(15,23,42,.07);
   --chat-card: #f8f9fb;
@@ -1527,18 +1542,19 @@ code {
   gap: 6px;
   color: var(--success);
 }
-.stream-cursor {
-  display: inline-block;
-  width: 7px;
-  height: 12px;
-  background: var(--accent);
-  animation: blink 0.85s steps(2, start) infinite;
+.stream-cursor { position:relative; }
+.stream-cursor::after {
+  content:"";
+  position:absolute;
+  inset-inline-start:2px;
+  bottom:0;
+  width:2px;
+  height:1em;
+  border-radius:1px;
+  background:var(--stream-ink);
+  animation:stream-breathe 1.56s ease-in-out infinite;
 }
-@keyframes blink {
-  to {
-    visibility: hidden;
-  }
-}
+@keyframes stream-breathe { 50% { opacity:.36; } }
 .stream-thinking {
   display: inline-flex; gap: 4px; align-items: center; padding: 9px 11px;
   background: var(--surface); border-radius: 16px; color: var(--muted);
@@ -1553,7 +1569,7 @@ code {
   0%, 60%, 100% { transform: translateY(1px); opacity: .4; }
   30% { transform: translateY(-2px); opacity: 1; }
 }
-@media (prefers-reduced-motion: reduce) { .stream-cursor { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .stream-cursor::after { animation: none; } }
 .composer-wrap {
   padding: 8px var(--chat-gutter) 16px;
   flex: none;
@@ -3644,20 +3660,40 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .runtime-panel > div + div { border-top:1px solid var(--chat-hairline); }
 .runtime-title { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; text-align:left; padding:0; color:var(--ink-muted); }
 button.runtime-title:hover { color:var(--text); }
-.runtime-tabs { display:flex; gap:6px; overflow:auto; }
+.runtime-tabs { display:flex; gap:6px; overflow:auto; scrollbar-width:none; }
 .runtime-panel + .runtime-tabs { margin-top:7px; }
-.runtime-tabs .running-bookmark { border:0; display:flex; align-items:center; gap:5px; white-space:nowrap; font-size:12px; min-height:28px; padding:0 9px; background:var(--chat-tab); color:var(--ink-muted); border-radius:7px; }
+.runtime-tabs .running-bookmark { border:0; display:flex; align-items:center; gap:6px; white-space:nowrap; font-size:12.5px; font-weight:500; min-height:28px; padding:0 9px; background:var(--chat-tab); color:var(--ink-muted); border-radius:7px; }
 .runtime-tabs .running-bookmark[aria-expanded=true] { background:var(--chat-active); color:var(--text); }
-.runtime-tabs [data-kind=device][aria-expanded=true] { color:var(--amber); background:var(--amber-bg); }
-.runtime-tabs [data-kind=collaboration][aria-expanded=true] { color:var(--accent-text); background:color-mix(in srgb,var(--accent) 15%,var(--chat-tab)); }
-.runtime-stop { display:grid; place-items:center; width:30px; height:30px; border-radius:7px; color:var(--chat-stop); }
-.runtime-stop:is(:hover,:active) { color:var(--chat-red); background:color-mix(in srgb,currentColor 9%,transparent); }
+.runtime-tabs [data-kind=device][aria-expanded=true] { color:var(--amber); background:var(--chat-device); }
+.runtime-tabs [data-kind=collaboration][aria-expanded=true] { color:var(--accent-text); background:var(--chat-collaboration); }
+.session-runtime [data-kind=device] .worker-decision-spinner { color:var(--status-running); }
+.session-runtime [data-kind=collaboration] .worker-decision-spinner { color:var(--accent-text); }
+.runtime-chevron { opacity:.7; }
+[aria-expanded=true] .runtime-chevron { transform:rotate(180deg); }
+.runtime-tabs .running-bookmark[data-kind=reply] { padding-right:4px; }
+.runtime-stop { display:grid; place-items:center; flex:none; width:24px; height:24px; border:0; padding:0; background:transparent; color:var(--chat-stop); }
+.runtime-stop > span { display:grid; place-items:center; width:24px; height:24px; border-radius:50%; }
+.runtime-stop > span::after { content:""; width:8.5px; height:8.5px; border-radius:1.8px; background:currentColor; }
+.runtime-tabs .runtime-stop, .runtime-tabs .runtime-stop > span { width:20px; height:20px; }
+.runtime-tabs .runtime-stop > span::after { width:8px; height:8px; border-radius:1.6px; }
+.runtime-stop:is(:hover,:focus-visible,:active) > span { background:var(--chat-stop-hover); color:var(--text); }
+.runtime-stop:active > span { background:var(--chat-stop-pressed); }
 .composer-actions .composer-queue { min-height:30px; color:var(--muted); font-size:12px; white-space:nowrap; padding:0 6px; }
 .composer-queue:hover { color:var(--accent-text); }
 @media (max-width:768px), (pointer:coarse) {
   .runtime-panel > div { min-height:44px; }
   .runtime-stop, .runtime-panel .queue-actions button, .composer-actions .composer-queue { width:44px; min-height:44px; }
-  .runtime-tabs .running-bookmark { min-height:36px; padding-inline:7px; }
+  .runtime-tabs { padding-block:8px; }
+  .runtime-tabs .running-bookmark { position:relative; flex:none; padding-inline:7px; }
+  .runtime-tabs button.running-bookmark::before { content:""; position:absolute; inset:-8px 0; }
+  .runtime-tabs .running-bookmark[data-kind=reply] { padding-right:0; gap:4px; }
+  .runtime-tabs .runtime-stop { width:44px; margin-block:-8px; }
+}
+@media (max-width:480px) {
+  .runtime-tabs:has(:nth-child(4)) { gap:4px; }
+  .runtime-tabs:has(:nth-child(4)) .running-bookmark { padding-inline:4px; gap:2px; font-size:11px; }
+  .runtime-tabs:has(:nth-child(4)) [data-kind=reply] { padding-right:0; }
+  .runtime-tabs:has(:nth-child(4)) svg { width:10px; }
 }
 .activity-bookmarks {
   display: flex;

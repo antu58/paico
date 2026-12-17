@@ -9,8 +9,16 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.animation.core.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.AnnotatedString
@@ -46,7 +54,7 @@ private val summaryParser = Parser.builder().extensions(listOf(
 )).build()
 private val compactList = Regex("""((`+).*?\2(?!`))|(?<=[ \t])(?:[-+*]|[0-9]{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+|(?=(?:\*\*[^*]+\*\*|__[^_]+__)[ \t]*[:：]))""")
 private val compactFence = Regex("""(`{3,})([A-Za-z][\w.+-]*)[ \t]+([^`]+?)\1(?!`)""")
-private val summaryWhitespace = Regex("""(?U)\s+""")
+private val summaryWhitespace = Regex("""[\p{Z}\t-\r\u0085]+""")
 
 internal fun markdownSummary(source: String): String {
     if (source.isEmpty()) return ""
@@ -101,31 +109,57 @@ private fun AnnotatedString.Builder.appendInline(node: MarkdownNode, link: SpanS
     }
 }
 
+// Use the measured insertion point so a full last line cannot wrap the mark onto a new line.
 @Composable
-private fun InlineMarkdown(node: MarkdownNode, modifier: Modifier = Modifier, bold: Boolean = false) {
-    val link = SpanStyle(color = linear.link, textDecoration = TextDecoration.Underline)
-    val inlineCode = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, background = linear.raised)
-    val rendered = remember(node, link, inlineCode) { buildAnnotatedString { appendInline(node, link, inlineCode) } }
-    Text(
-        rendered, modifier,
-        style = MaterialTheme.typography.bodyLarge,
-        color = linear.ink,
-        fontWeight = if (bold) FontWeight.SemiBold else null
-    )
+private fun MarkdownLine(
+    value: AnnotatedString, streaming: Boolean, modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyLarge, weight: FontWeight? = null, wrap: Boolean = true
+) {
+    if (!streaming || value.isEmpty()) {
+        Text(value, modifier, style = style, color = linear.ink, fontWeight = weight, softWrap = wrap)
+        return
+    }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val color = if (linear.dark) Color(0xFF8E98FF) else Color(0xFF5E6AD2)
+    val pulse = if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        rememberInfiniteTransition(label = "cursor").animateFloat(1f, .36f,
+            infiniteRepeatable(tween(780), RepeatMode.Reverse), label = "opacity")
+    } else null
+    Text(value, modifier.drawWithContent {
+        drawContent()
+        val result = layout ?: return@drawWithContent
+        val end = result.layoutInput.text.text.trimEnd().length
+        if (end == 0) return@drawWithContent
+        val caret = result.getCursorRect(end)
+        val width = 2.dp.toPx()
+        val height = caret.height * .72f
+        drawRoundRect(color, Offset(caret.left + 1.dp.toPx(), caret.center.y - height / 2),
+            Size(width, height), CornerRadius(width / 2), alpha = pulse?.value ?: 1f)
+    }, style = style, color = linear.ink, fontWeight = weight, softWrap = wrap, onTextLayout = { layout = it })
 }
 
 @Composable
-internal fun SharedMarkdown(note: String, readingMode: Boolean = false) {
+private fun InlineMarkdown(node: MarkdownNode, modifier: Modifier = Modifier, bold: Boolean = false, streaming: Boolean = false) {
+    val link = SpanStyle(color = linear.link, textDecoration = TextDecoration.Underline)
+    val inlineCode = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, background = linear.raised)
+    val rendered = remember(node, link, inlineCode) { buildAnnotatedString { appendInline(node, link, inlineCode) } }
+    MarkdownLine(rendered, streaming, modifier, weight = if (bold) FontWeight.SemiBold else null)
+}
+
+@Composable
+internal fun SharedMarkdown(note: String, readingMode: Boolean = false, streaming: Boolean = false) {
     val root = remember(note) { parseMarkdown(note) }
+    var paused by remember(note) { mutableStateOf(false) }
+    if (streaming) LaunchedEffect(note) { delay(2000); paused = true }
     SelectionContainer {
         Column(verticalArrangement = Arrangement.spacedBy(if (readingMode) 10.dp else 7.dp)) {
-            root.children().forEach { MarkdownBlock(it, readingMode) }
+            root.children().forEach { MarkdownBlock(it, readingMode, streaming && !paused && it.next == null) }
         }
     }
 }
 
 @Composable
-private fun MarkdownBlock(node: MarkdownNode, readingMode: Boolean) {
+private fun MarkdownBlock(node: MarkdownNode, readingMode: Boolean, streaming: Boolean) {
     when (node) {
         is Heading -> {
             val link = SpanStyle(color = linear.link, textDecoration = TextDecoration.Underline)
@@ -139,9 +173,9 @@ private fun MarkdownBlock(node: MarkdownNode, readingMode: Boolean) {
                 1 -> MaterialTheme.typography.titleLarge
                 else -> MaterialTheme.typography.titleMedium
             }
-            Text(rendered, style = headingStyle, fontWeight = FontWeight.SemiBold, color = linear.ink)
+            MarkdownLine(rendered, streaming, style = headingStyle, weight = FontWeight.SemiBold)
         }
-        is Paragraph -> InlineMarkdown(node)
+        is Paragraph -> InlineMarkdown(node, streaming = streaming)
         is BulletList, is OrderedList -> {
             val start = if (node is OrderedList) node.markerStartNumber ?: 1 else 0
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -153,38 +187,38 @@ private fun MarkdownBlock(node: MarkdownNode, readingMode: Boolean) {
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            item.children().forEach { MarkdownBlock(it, readingMode) }
+                            item.children().forEach { MarkdownBlock(it, readingMode, streaming && item.next == null && it.next == null) }
                         }
                     }
                 }
             }
         }
-        is FencedCodeBlock -> MarkdownCode(node.literal)
-        is IndentedCodeBlock -> MarkdownCode(node.literal)
+        is FencedCodeBlock -> MarkdownCode(node.literal, streaming)
+        is IndentedCodeBlock -> MarkdownCode(node.literal, streaming)
         is BlockQuote -> Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.width(2.dp).fillMaxHeight().clip(LinearTokens.xs).background(linear.strongBorder))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                node.children().forEach { MarkdownBlock(it, readingMode) }
+                node.children().forEach { MarkdownBlock(it, readingMode, streaming && it.next == null) }
             }
         }
         is ThematicBreak -> HorizontalDivider(color = linear.border)
-        is HtmlBlock -> Text(node.literal, style = MaterialTheme.typography.bodyMedium)
-        is TableBlock -> MarkdownTable(node)
-        else -> node.children().forEach { MarkdownBlock(it, readingMode) }
+        is HtmlBlock -> MarkdownLine(AnnotatedString(node.literal.trimEnd()), streaming, style = MaterialTheme.typography.bodyMedium)
+        is TableBlock -> MarkdownTable(node, streaming)
+        else -> node.children().forEach { MarkdownBlock(it, readingMode, streaming && it.next == null) }
     }
 }
 
 @Composable
-private fun MarkdownCode(value: String) {
+private fun MarkdownCode(value: String, streaming: Boolean) {
     Surface(color = linear.panel, shape = LinearTokens.md, border = linearBorder, tonalElevation = 0.dp) {
         Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text(value.trimEnd('\n'), style = LinearTokens.mono, color = linear.ink, softWrap = false)
+            MarkdownLine(AnnotatedString(value.trimEnd('\n')), streaming, style = LinearTokens.mono, wrap = false)
         }
     }
 }
 
 @Composable
-private fun MarkdownTable(table: TableBlock) {
+private fun MarkdownTable(table: TableBlock, streaming: Boolean) {
     Surface(color = linear.canvas, shape = LinearTokens.md, border = linearBorder, tonalElevation = 0.dp) {
         Column(Modifier.horizontalScroll(rememberScrollState())) {
             table.children().forEach { section ->
@@ -197,7 +231,8 @@ private fun MarkdownTable(table: TableBlock) {
                                 border = linearBorder,
                                 tonalElevation = 0.dp
                             ) {
-                                InlineMarkdown(cell, Modifier.width(132.dp).padding(8.dp), bold = section is TableHead)
+                                InlineMarkdown(cell, Modifier.width(132.dp).padding(8.dp), bold = section is TableHead,
+                                    streaming = streaming && section.next == null && row.next == null && cell.next == null)
                             }
                         }
                     }
