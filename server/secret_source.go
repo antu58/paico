@@ -84,30 +84,24 @@ func (a *app) checkSourceText(ctx context.Context, q querier, user string, texts
 func (a *app) protectSecretSource(ctx context.Context, c callContext, value, token string, hint secretTag) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, c.Actor.UserID)
-		requireWorkspaceTurn(ctx, t, c)
-		label := localized(userLanguage(ctx, t, c.Actor.UserID), "已隐藏密钥", "Credential hidden")
-		if c.IngressID != "" {
-			// The private IM request lives on a card, not a workbench input.
-			// Never change the original admission scope or binding proof.
-			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,turn_id,queue_input)
-			 SELECT $1,$2,'user',$3,$4,'{"source":{"kind":"admission"}}'
-			 WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$2 AND turn_id=$4 AND role='user')`, id(), c.Session, label, c.Turn)
-		}
-		var original string
-		err := t.QueryRowContext(ctx, `SELECT content FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='user' FOR UPDATE`, c.Session, c.Turn).Scan(&original)
-		if err == sql.ErrNoRows {
-			// Only isolated synthetic/tool-only turns can lack a chat message.
-			require(c.SourceMessageID == "", 409, "source message unavailable")
-			return
-		}
-		must(err)
-		// On a local rejection or interactive approval, authenticate the match
-		// inside the original input. Never persist the turn key or hint.
+		evidence, ok := ownerMemoryEvidence(ctx, t, c)
+		require(ok, 409, "source message unavailable")
+		original := evidence.OwnerExcerpt
+		// Match the same evidence used to stage memory, never a redacted
+		// placeholder. An unverifiable hint closes the turn's copy queue.
 		if token != "" {
 			value = sourceTags{hint.Prefix: {hint}}.match([]byte(token), original)
 			if value == "" {
+				a.finishSourceGuard(ctx, c, "", false)
 				return
 			}
+		}
+		label := localized(userLanguage(ctx, t, c.Actor.UserID), "已隐藏密钥", "Credential hidden")
+		if c.IngressID != "" {
+			// Only the message stores tags. Admission scope and card are immutable.
+			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,turn_id,queue_input)
+                SELECT $1,$2,'user',$3,$4,'{"source":{"kind":"admission"}}'
+                WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$2 AND turn_id=$4 AND role='user')`, id(), c.Session, label, c.Turn)
 		}
 		key := a.sourceKey(c.Actor.UserID)
 		tags := []secretTag{}
@@ -121,7 +115,7 @@ func (a *app) protectSecretSource(ctx context.Context, c callContext, value, tok
 		exec(ctx, t, `UPDATE bot_sessions SET title=CASE WHEN NOT title_customized AND title=$3 THEN $5 ELSE title END,
 		 last_message_preview=CASE WHEN last_message_preview=$4 THEN $5 ELSE last_message_preview END,updated_at=clock_timestamp()
 		 WHERE user_id=$1 AND id=$2`, c.Actor.UserID, c.Session, textPreview(original, 24), textPreview(original, 160), label)
-		exec(ctx, t, `UPDATE session_messages SET content=$3,queue_input=jsonb_set(queue_input,'{sensitive}',coalesce(queue_input->'sensitive','[]')||$4::jsonb)
+		changed(ctx, t, `UPDATE session_messages SET content=$3,queue_input=jsonb_set(queue_input,'{sensitive}',coalesce(queue_input->'sensitive','[]')||$4::jsonb)
 		 WHERE session_id=$1 AND turn_id=$2 AND role='user'`, c.Session, c.Turn, label, string(mustJSON(tags)))
 	})
 }

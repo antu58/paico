@@ -26,11 +26,12 @@ test("Codex never preapproves an unknown or ungranted write, even in full_auto",
     res.end('{"status":"denied"}');
   });
   server.listen(0,"127.0.0.1");await once(server,"listening");
-  t.after(()=>{server.close();server.closeAllConnections()});
+  const mcp=await startSkiffMCP({callback:"http://127.0.0.1:"+server.address().port,log(){}});
+  t.after(async()=>{await mcp.close();server.close();server.closeAllConnections()});
   for(const mode of ["prompt","full_auto"]){
     const child={stdin:new PassThrough()},messages=[];
     child.stdin.on("data",b=>messages.push(JSON.parse(b)));
-    const session=codexSession({mode,seconds:2,grant,callback:"http://127.0.0.1:"+server.address().port},{reference(){}},child,()=>assert.fail());
+    const session=codexSession({...mcp.turnContext(mcp.issueGrant(grant)),mode,seconds:2,startTurn(){}},{reference(){}},child,()=>assert.fail());
     const send=session.onMessage;
     send({id:1,result:{}});send({id:2,result:{thread:{id:"t"}}});send({id:3,result:{turn:{id:"r"}}});
     const scope={threadId:"t",turnId:"r"};
@@ -76,7 +77,7 @@ test("app-server item, canonical arguments and one-shot MCP dispatch are insepar
   const token=mcp.issueGrant(grant);
   const child={stdin:new PassThrough()},messages=[];
   child.stdin.on("data",b=>messages.push(JSON.parse(b)));
-  const session=codexSession({...mcp.turnContext(token),developer:"kernel",mode:"prompt",seconds:3,grant,callback},
+  const session=codexSession({...mcp.turnContext(token),developer:"kernel",mode:"prompt",seconds:3,startTurn(){}},
     {reference(){}},child,()=>assert.fail());
   t.after(async()=>{session.close();await mcp.close();server.closeAllConnections();server.close()});
   const send=session.onMessage;
@@ -115,7 +116,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
 const scenario=${JSON.stringify(scenario)},auto=scenario==='auto'||${outbound};
 assert.deepEqual(process.argv.slice(2,4),['app-server','--stdio']);
 const write=x=>console.log(JSON.stringify(x)),threadId='thread-123456',turnId='turn-123456';
-require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+require('node:readline').createInterface({input:process.stdin}).on('line',async line=>{
  const {id,method,params,result}=JSON.parse(line);
  if(method==='initialize')return write({id,result:{userAgent:'fixture'}});
  if(method==='initialized')return;
@@ -127,6 +128,24 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
    assert.equal(params.threadId,threadId);assert.equal(params.input[0].type,'text');
    write({id,result:{turn:{id:turnId,status:'inProgress'}}});
    if(scenario==='stream')write({method:'item/agentMessage/delta',params:{threadId,turnId,itemId:'a',delta:'partial '.repeat(2000)}});
+   if(['direct','collaboration','receipt','ingress'].includes(scenario)){
+     const url=JSON.parse(process.argv.find(x=>x.startsWith('mcp_servers.skiff.url=')).split('=')[1]);
+     for(const args of [{op:'find',query:'fixture'},{op:'add',text:'sample'},{op:'update',old_text:'sample',text:'new'}]){
+       const item={type:'mcpToolCall',server:'skiff',id:args.op,tool:'memory',arguments:args};
+       write({method:'item/started',params:{threadId,turnId,item}});
+       const invoke=async()=>{
+         const r=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+process.env.SKIFF_MCP_TOKEN},
+           body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'memory',arguments:args}})});
+         return (await r.json()).result.isError;
+       };
+       const denied=args.op!=='find'&&(scenario==='ingress'||scenario==='receipt'&&args.op==='update');
+       assert.equal(await invoke(),denied);
+       if(!denied)assert.ok(await invoke());
+       write({method:'item/completed',params:{threadId,turnId,item}});
+     }
+     write({method:'item/completed',params:{threadId,turnId,item:{type:'agentMessage',id:'a',text:'accept'}}});
+     return write({method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}});
+   }
    if(${outbound}){
      const url=JSON.parse(process.argv.find(x=>x.startsWith('mcp_servers.skiff.url=')).split('=')[1]);
      const call={action:'connectors.send',input:{connector_id:'a'.repeat(32),text:'test'}};
@@ -242,7 +261,7 @@ test("Core approval conflict revokes only an expired turn and never executes the
     const params={name:"use_action",arguments:mode==="prompt"?{action:"tasks.update",input:{task_code:"T-001",status:"done"}}:
       {action:"connectors.send",input:{connector_id:"a".repeat(32),text:"test"}}};
     if(native){
-      session=codexSession({...ctx,mode,seconds:2,grant,callback},result,{stdin:new PassThrough()},()=>{stopped=true});
+      session=codexSession({...ctx,mode,seconds:2,startTurn(){}},result,{stdin:new PassThrough()},()=>{stopped=true});
       const send=session.onMessage;
       send({id:1,result:{}});send({id:2,result:{thread:{id:"thread"}}});send({id:3,result:{turn:{id:"turn"}}});
       send({method:"item/started",params:{threadId:"thread",turnId:"turn",item:{id:"item",type:"mcpToolCall",server:"skiff",tool:params.name,arguments:params.arguments}}});
@@ -266,15 +285,28 @@ test("only prompt and full_auto are valid",()=>{
   assert.throws(()=>approvalConfig({CLOUD_CLI_APPROVAL_MODE:"agent"}));
 });
 
-for(const scenario of ["allow","deny","timeout","exit","auto"])test(`sandbox Codex approval: ${scenario}`,{timeout:10000},async t=>{
+for(const scenario of ["allow","deny","timeout","exit","auto","direct","collaboration","receipt","ingress"])test(`sandbox Codex approval: ${scenario}`,{timeout:10000},async t=>{
   const root=await mkdtemp(join(await realpath(tmpdir()),"approval-")),agents=join(root,"agents");
   const ensureDescendant=async(...parts)=>{const path=join(...parts);await mkdir(path,{recursive:true});return path};
   await ensureDescendant(agents,"home");await ensureDescendant(agents,"bin");
   await writeFile(join(agents,"bin","codex"),fixture(scenario),{mode:0o700});
+  const scopes={
+    direct:{workspace_write_mode:"direct"},
+    collaboration:{workspace_write_mode:"continuation",background:true},
+    receipt:{workspace_write_mode:"continuation",background:true,owner_worker_receipt:true},
+    ingress:{workspace_write_mode:"ingress",root_origin:"external_im",ingress_mode:"require_approval",memory_mode:"read_only"},
+  };
+  const scope=scopes[scenario],calls=[];
   let requests=0,expired=false;
   const callback=createServer(async(req,res)=>{
     requests++;let data="";for await(const part of req)data+=part;
-    assert.equal(req.url,"/internal/v1/approvals");assert.equal(req.headers.authorization,"Bearer fixture");
+    assert.equal(req.headers.authorization,"Bearer fixture");
+    if(scope){
+      assert.equal(req.url,"/internal/tools/use_action");
+      const {action,input}=JSON.parse(data);assert.equal(action,"memory");
+      calls.push(input.op);return res.end("{}");
+    }
+    assert.equal(req.url,"/internal/v1/approvals");
     assert.deepEqual(JSON.parse(data),{operation:"command",target:"workspace",timeout_seconds:1});
     if(scenario==="exit"){res.on("close",()=>{expired=true});return}
     await delay(scenario==="timeout"?1000:50);
@@ -285,16 +317,23 @@ for(const scenario of ["allow","deny","timeout","exit","auto"])test(`sandbox Cod
   const env={CLOUD_AGENTS_DIR:agents,SKIFF_CALLBACK_URL:`http://127.0.0.1:${callback.address().port}`,CLOUD_CLI_APPROVAL_MODE:scenario==="auto"?"full_auto":"prompt",CLOUD_CLI_APPROVAL_SECONDS:"1"};
   const prior={...process.env};Object.assign(process.env,env);
   t.after(async()=>{for(const k of Object.keys(env))if(k in prior)process.env[k]=prior[k];else delete process.env[k];callback.close();callback.closeAllConnections();await rm(root,{recursive:true,force:true})});
-  const result=externalChat({engine:"codex",permission:"plain_chat",task_write_allowed:true,turn_id:"turn",token:"fixture",skills:[],message:"test"},{},{
+  const body={engine:"codex",permission:"plain_chat",task_write_allowed:true,turn_id:"turn",token:"fixture",skills:[],message:"test",
+    root_origin:"owner_workbench",memory_audience:"owner_workbench",allowed_tools:scope?["read_memory_index","save_memory"]:[],...scope};
+  const mcp=await startSkiffMCP({callback:env.SKIFF_CALLBACK_URL,log(){}});
+  t.after(()=>mcp.close());
+  const mcpToken=mcp.issueGrant(body);
+  body.allowed_tools.length=0; // neither approval nor dispatch may reread the mutable request
+  const result=externalChat(body,{},{
     dir:root,root,images:[],timeout:5000,ensureDescendant,checkedWrite:writeFile,skillFiles:async()=>[],
-    checkAbort(){},checkQuota(){},mcpURL:"http://localhost",mcpToken:"grant",mcpToolNames:[],setMCPRedactor(){},
+    checkAbort(){},checkQuota(){},mcpURL:mcp.url,mcpToken,...mcp.turnContext(mcpToken),setMCPRedactor(){},
   });
   if(["exit","timeout"].includes(scenario)){
     await assert.rejects(result,{publicCode:scenario==="timeout"?"approval_expired":"chat_external_failed"});
     for(let i=0;!expired&&i<50;i++)await delay(10);
     assert.ok(expired);
   }else assert.equal((await result).text,scenario==="deny"?"decline":"accept");
-  assert.equal(requests,scenario==="auto"?0:1);
+  if(scope)assert.deepEqual(calls,scenario==="ingress"?["find"]:scenario==="receipt"?["find","add"]:["find","add","update"]);
+  else assert.equal(requests,scenario==="auto"?0:1);
   if(process.platform==="linux")for(const pid of (await readdir("/proc")).filter(s=>/^\d+$/.test(s))){
     const status=await readFile(`/proc/${pid}/status`,"utf8").catch(()=>"");
     if(status.includes(`PPid:\t${process.pid}\n`))assert.doesNotMatch(status,/^State:\s+Z/m);

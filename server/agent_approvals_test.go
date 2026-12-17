@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -181,6 +183,77 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 			}
 		}
 		previous = task
+	}
+}
+
+func TestApprovalRechecksTurn(t *testing.T) {
+	for _, loss := range []string{"foreground", "epoch", "card", "ingress"} {
+		t.Run(loss, func(t *testing.T) {
+			var f *collaborationFixture
+			if loss == "ingress" {
+				f, _ = admittedIM(t, fullTrust, "check")
+			} else {
+				f = newEllaFixture(t)
+				if loss == "card" {
+					f.send(f.sender, f.bots[1], nil, 202)
+					j, token := f.claim()
+					c := f.a.calls[token]
+					c.Scheduled, c.Collaboration, c.SourceMessageID = true, true, j.ID
+					tx(f.ctx, f.a.db, func(q *sql.Tx) { admitWorkspaceOrigin(f.ctx, q, &c) })
+					f.a.calls[token] = c
+					f.sender = token
+				}
+			}
+			c := f.a.calls[f.sender]
+			req := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(`{"operation":"command","target":"workspace","timeout_seconds":10}`))
+			req.Header.Set("Authorization", "Bearer "+f.sender)
+			w, done := httptest.NewRecorder(), make(chan struct{})
+			go func() { defer close(done); f.a.handler().ServeHTTP(w, req) }()
+			var activity, approval, task string
+			for n := 0; n < 200; n++ {
+				err := f.a.db.QueryRow(`SELECT id,target_id,task_id FROM decisions WHERE turn_id=$1 AND status='pending'`, c.Turn).Scan(&activity, &approval, &task)
+				if err == nil {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if task == "" {
+				t.Fatal("missing live decision")
+			}
+			switch loss {
+			case "foreground":
+				exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_expires_at=now()-interval '1 second' WHERE id=$1", c.Session)
+			case "epoch":
+				exec(f.ctx, f.a.db, "UPDATE items SET status='done' WHERE id=$1", task)
+				exec(f.ctx, f.a.db, "UPDATE items SET status='doing',epoch=epoch+1 WHERE id=$1", task)
+			case "card":
+				exec(f.ctx, f.a.db, "UPDATE task_cards SET lease_until=now()-interval '1 second' WHERE id=$1", c.SourceMessageID)
+			case "ingress":
+				exec(f.ctx, f.a.db, "UPDATE connectors SET enabled=false WHERE user_id=$1", f.p.UserID)
+			}
+			f.fact("SELECT FROM decisions WHERE id=$1 AND status='pending' AND expires_at>clock_timestamp()", activity)
+			body := string(mustJSON(map[string]string{"activity_id": activity, "task_id": task, "decision": "allow"}))
+			answer := httptest.NewRequest("POST", "/", strings.NewReader(body)).WithContext(context.WithValue(f.ctx, contextKey{}, f.p))
+			answer.SetPathValue("id", c.Session)
+			answer.SetPathValue("approval", approval)
+			out := httptest.NewRecorder()
+			recoverHTTP(http.HandlerFunc(f.a.answerApproval)).ServeHTTP(out, answer)
+			if out.Code != 409 || !strings.Contains(out.Body.String(), approvalExpiredCode) {
+				t.Fatal("expected approval expiration", out.Code, out.Body)
+			}
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("waiter not released")
+			}
+			if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"expired"`) {
+				t.Fatal("expired approval resumed execution")
+			}
+			f.fact("SELECT FROM decisions WHERE id=$1 AND status='expired'", activity)
+			if loss == "epoch" {
+				f.fact("SELECT FROM items WHERE id=$1 AND status='doing'", task)
+			}
+		})
 	}
 }
 

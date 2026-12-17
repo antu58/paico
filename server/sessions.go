@@ -357,7 +357,7 @@ func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason st
 	res, err := t.ExecContext(ctx, `INSERT INTO session_messages(id,session_id,role,content,error,status,turn_id,created_at,webhook_origin,queue_input)
 		SELECT md5('reply-failure:'||m.id||':'||$2),$1,'assistant',$3,$3,'failed',$2,clock_timestamp(),m.webhook_origin,
 			jsonb_strip_nulls(jsonb_build_object('failed_source',m.id,'source',m.queue_input->'source','retryable',
-				NOT m.webhook_origin AND coalesce(m.queue_input->'source'->>'kind','') NOT IN ('schedule','collaboration','admission')
+				NOT m.webhook_origin AND NOT (m.queue_input ? 'effect_attempted') AND coalesce(m.queue_input->'source'->>'kind','') NOT IN ('schedule','collaboration','admission')
 				AND NOT EXISTS (SELECT FROM connector_inbox WHERE session_id=$1 AND turn_id=$2)
 				AND NOT EXISTS (SELECT FROM admissions WHERE id=m.id AND channel='internal')))
 		FROM session_messages m WHERE m.session_id=$1 AND m.turn_id=$2 AND m.role='user' AND m.status='sent'
@@ -378,6 +378,7 @@ func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason st
 func committedCard(ctx context.Context, q querier, session, turn string) bool {
 	return exists(ctx, q, `SELECT FROM decisions WHERE session_id=$1 AND turn_id=$2
  UNION ALL SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND queue_input->>'activity_turn_id'=$2
+ UNION ALL SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2 AND kind='request' AND from_kind='pai' AND status='done'
  UNION ALL SELECT FROM task_cards c JOIN admissions a ON (a.user_id,a.id)=(c.user_id,c.grant_ref)
  JOIN items i ON (i.user_id,i.id,i.epoch)=(a.user_id,a.task_id,a.task_epoch)
  WHERE c.target_session_id=$1 AND c.turn_id=$2 AND i.status='done' AND a.outcome='succeeded'`, session, turn)

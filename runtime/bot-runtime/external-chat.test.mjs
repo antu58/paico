@@ -181,6 +181,15 @@ const emit=(text,thinking="fixture reasoning")=>{
         assert.ok(result.isError);assert.match(result.content[0].text,/HTTP 403/);
       }
     }
+    if(prompt.includes("legacy owner fixture")){
+      assert.match(read("MEMORY.md"),/fixture memory/);
+      assert.deepEqual(tools.find(t=>t.name==="memory").inputSchema.properties.op.enum,["find"]);
+      return emit("private");
+    }
+    if(prompt.includes("legacy project fixture")){
+      assert.ok(restricted&&!names.includes("memory")&&names.includes("tasks"));
+      return emit("bound");
+    }
     if(prompt.includes("lookup only fixture"))assert.deepEqual(names,[]);
     if(prompt.includes("first fixture")){
       const available=await actions("memory");assert.deepEqual(available,[]);assert.ok(names.includes("memory"));
@@ -807,6 +816,11 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(next.memory_ack,"1");
       await checkDisk();
     });
+    const legacy={permission:"full",workspace_write_mode:"none",memory_mode:"read_only",memory_audience:"owner_workbench",
+      audience_key:sha("legacy"),history_audience:sha("legacy"),allowed_tools:["read_memory_index"]};
+    assert.equal((await ok("/chat",payload("claude","0","legacy owner fixture",legacy))).text,"private");
+    assert.equal((await ok("/chat",payload("claude","0","legacy project fixture",{...legacy,project_id:sha("project"),
+      memory_audience:"external",allowed_tools:["lookup_projects","lookup_bots","list_project_tasks"]}))).text,"bound");
     for(const engine of ["codex","agy","claude"]){
       const session_key=sha(engine+"-projection");
       const file=join(root,user,"bots",bot,"rpc",session_key,"bot-workspace","MEMORY.md");
@@ -822,7 +836,9 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
           assert.deepEqual(ask,{memory_need_full:true});
           body.model="model-two";
         }
-        const result=await ok("/chat",body);
+        if(i===0)body.workspace_write_mode="continuation";
+        const result=await ok(i===0?"/collaboration-chat":"/chat",body);
+        assert.equal(result.external_session_id,ref);
         assert.equal(result.text,mode);
         assert.equal(result.memory_ack,body.memory_sync.current);
         assert.equal(await readFile(file,"utf8"),memory);
@@ -965,9 +981,10 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     const neverStarted="8".repeat(32);
     assert.equal((await ok("/chat/abort",{user_id:user,session_key:retry.session_key,turn_id:neverStarted})).aborted,false);
     assert.equal((await post("/chat",{...retry,turn_id:neverStarted,message:"too late"})).body.code,"chat_canceled");
+    const before=collaborationChecks;
     const delivered=await ok("/collaboration-chat",payload("claude","0","member collaboration",{session_key:sha("external collaboration")}));
     assert.equal(delivered.external_session_id,ref);
-    assert.equal(collaborationChecks,2,"one admission and one committed turn");
+    assert.equal(collaborationChecks-before,2,"one admission and one committed turn");
     assert.ok(quotaChecks.includes(3),"image bytes must be quota-accounted");
     assert.equal(await readFile(other,"utf8"),"other tenant");
   }finally{

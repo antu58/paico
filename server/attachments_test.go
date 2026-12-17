@@ -606,7 +606,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		task := a.decisionTask(ctx, t, callContext{Actor: p, Bot: bot, Session: retrySession}, "proposal", card)
 		insertDecision(ctx, t, p.UserID, retrySession, proposalTurn, task, id(), "", card, proposal, nil)
 	})
-	exec(ctx, db, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id) VALUES($1,$2,'user','relation fixture','sending',$3)`, proposalMessage, retrySession, proposalTurn)
+	exec(ctx, db, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input) VALUES($1,$2,'user','relation fixture','sending',$3,'{"owner_workbench":true}')`, proposalMessage, retrySession, proposalTurn)
 	a.finishPlainChat(p, retrySession, proposalTurn, "", "", false)
 	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload->>'proposal_id'=$2) AND status='idle'`, retrySession, proposal.ProposalID) || !exists(ctx, db, `SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card->'relation'->>'proposal_id'=$2`, retrySession, proposal.ProposalID) {
 		t.Fatal("failed model reply lost pending relationship card")

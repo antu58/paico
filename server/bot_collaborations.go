@@ -143,7 +143,8 @@ func resolvePaiTarget(ctx context.Context, q querier, user, to string) string {
 }
 
 func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) map[string]any {
-	require(call.pass().execute, 403, "owner task turn required")
+	pass := call.pass()
+	require(pass.execute, 403, "owner task turn required")
 	require(i["root_origin"] == nil, 403, "协作来源由平台维护")
 	user, to, key := call.Actor.UserID, i.str("to_bot_id"), i.str("collaboration_id")
 	title, body, kind := i.str("title"), i.str("body"), i.str("kind")
@@ -154,10 +155,16 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 	if raw := i["expect_reply"]; raw != nil {
 		require(json.Unmarshal(raw, &expectReply) == nil, 400, "expect_reply must be a boolean")
 	}
-	var result, inFlight json.RawMessage
+	var result map[string]any
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		requireWorkspaceTurn(ctx, t, call)
+		projectResult := func(key, project string) {
+			result = map[string]any{"collaboration": collaborationRow(ctx, t, user, key)}
+			if pass.internal {
+				result["in_flight"] = many(ctx, t, collaborationSelect+` AND c.id<>$2 AND c.status IN `+cardActive+` AND (c.to_bot_id=$3 OR ($4<>'' AND c.project_id=$4)) ORDER BY c.created_at,c.id`, user, key, to, project)
+			}
+		}
 		receipt := toolIntent(ctx)
 		if saved := receipt.lookup(ctx, t); saved != "" {
 			var project string
@@ -168,8 +175,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			if project != "" && (i.str("task_id") != "" || i.str("task_code") != "" || i.str("target_task_id") != "") {
 				require(a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
 			}
-			result = collaborationRow(ctx, t, user, saved)
-			inFlight = many(ctx, t, collaborationSelect+` AND c.id<>$2 AND c.status IN `+cardActive+` AND (c.to_bot_id=$3 OR ($4<>'' AND c.project_id=$4)) ORDER BY c.created_at,c.id`, user, saved, to, project)
+			projectResult(saved, project)
 			return
 		}
 		to = resolvePaiTarget(ctx, t, user, to)
@@ -286,12 +292,11 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'assistant','',clock_timestamp(),jsonb_build_object('card_id',$1::text))`, key, target)
 		}
 		touchTask(ctx, t, user, task, call.Session)
-		inFlight = many(ctx, t, collaborationSelect+` AND c.id<>$2 AND c.status IN `+cardActive+` AND (c.to_bot_id=$3 OR ($4<>'' AND c.project_id=$4)) ORDER BY c.created_at,c.id`, user, key, to, project)
-		result = collaborationRow(ctx, t, user, key)
+		projectResult(key, project)
 		receipt.save(ctx, t, key)
 	})
 	a.collaborationDispatcher().signal()
-	return map[string]any{"collaboration": result, "in_flight": inFlight}
+	return result
 }
 
 func requireCardBudget(ctx context.Context, t *sql.Tx, user, root string) {

@@ -107,7 +107,7 @@ func (a *app) handoffPrompt(ctx context.Context, call callContext, prompt, dispa
 			AND r.status='sent' AND NOT r.interrupted AND r.question_card IS NULL AND btrim(r.content)<>'' AND NOT (r.queue_input ? 'failed_source')))
 		AND ($6<>'' OR NOT m.webhook_origin AND NOT (m.queue_input ? 'source') AND (
             (`+ownerInput+`) OR m.role='assistant' AND origin.id IS NULL AND (
-                m.turn_id IS NULL AND NOT (m.queue_input ? 'card_id') OR EXISTS (
+                m.turn_id IS NULL AND m.id=$10 OR EXISTS (
                     SELECT FROM task_cards c WHERE c.user_id=s.user_id AND c.target_session_id=s.id AND c.turn_id=m.turn_id
                     AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done'))))
 		AND ($7='' OR EXISTS (
@@ -115,7 +115,7 @@ func (a *app) handoffPrompt(ctx context.Context, call callContext, prompt, dispa
             AND NOT (origin.queue_input ? 'sensitive') AND origin.history_audience=$6 AND origin.status='sent'
             AND `+ownerInput+` AND (m.turn_id=$7 AND coalesce(m.reply_to_message_id,m.id)=origin.id OR $8 AND m.created_at<origin.created_at)))
 		ORDER BY m.created_at DESC,m.id DESC LIMIT $9`, call.Actor.UserID, call.Bot, call.Session, call.Turn,
-		call.SourceMessageID, call.historyAudience, dispatchTurn, cold, handoffMaxMessages+1)
+		call.SourceMessageID, call.historyAudience, dispatchTurn, cold, handoffMaxMessages+1, welcomeMessageID(call.Actor.UserID))
 	must(err)
 	defer rows.Close()
 	var newest []string

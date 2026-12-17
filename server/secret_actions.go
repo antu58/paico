@@ -57,6 +57,12 @@ func (a *app) secretAction(ctx context.Context, w http.ResponseWriter, c callCon
 		var items []json.RawMessage
 		must(json.Unmarshal(rows, &items))
 		require(len(items) == len(handles), 403, "secret unavailable or not authorized for this Pai")
+		receipt := toolIntent(ctx)
+		if saved := receipt.lookup(ctx, t); saved != "" {
+			require(exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND id=$2 AND queue_input#>'{secret_export_card,items}'=$3::jsonb`, c.Session, saved, string(rows)), 409, "handoff card changed")
+			result = map[string]any{"message_id": saved}
+			return
+		}
 		payload := mustJSON(map[string]any{"activity_turn_id": c.Turn, "secret_export_card": map[string]any{"items": items, "note": note}})
 		a.checkQuota(ctx, t, user, int64(len(payload)))
 		message := id()
@@ -64,6 +70,10 @@ func (a *app) secretAction(ctx context.Context, w http.ResponseWriter, c callCon
 		 VALUES($1,$2,'assistant','',$3,clock_timestamp())`, message, c.Session, string(payload))
 		preview := localized(userLanguage(ctx, t, user), "密钥交接卡", "Secret handoff")
 		changed(ctx, t, `UPDATE bot_sessions SET last_message_at=clock_timestamp(),last_message_preview=$3,updated_at=clock_timestamp(),has_unread=true,unread_count=unread_count+1 WHERE user_id=$1 AND id=$2`, user, c.Session, preview)
+		if c.pass().direct {
+			changed(ctx, t, `UPDATE session_messages SET queue_input=queue_input||'{"effect_attempted":true}' WHERE session_id=$1 AND turn_id=$2 AND id=$3 AND role='user'`, c.Session, c.Turn, c.SourceMessageID)
+		}
+		receipt.save(ctx, t, message)
 		result = map[string]any{"message_id": message}
 	})
 	jsonOut(w, status, result)

@@ -25,7 +25,9 @@ export function privateMemory(g){
     return g.workspaceWriteMode==="continuation"&&["owner_workbench","schedule"].includes(g.rootOrigin);
   if(g.permission==="memory_upkeep")
     return g.background&&g.rootOrigin==="memory_upkeep"&&(!g.memoryAudience||g.memoryAudience==="memory_upkeep");
-  return !g.background&&(g.permission==="plain_chat"||g.permission==="full")&&
+  if(g.permission==="full")return !g.background&&g.rootOrigin==="owner_workbench"&&g.workspaceWriteMode==="none"&&
+    g.memoryAudience==="owner_workbench"&&g.memoryMode==="read_only";
+  return !g.background&&g.permission==="plain_chat"&&
     g.rootOrigin==="owner_workbench"&&g.workspaceWriteMode==="direct"&&(!g.memoryAudience||g.memoryAudience==="owner_workbench");
 }
 

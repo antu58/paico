@@ -57,21 +57,21 @@ func (c callContext) origin() string {
 type turnPass struct {
 	mode, audience                                 string
 	direct, internal, workspace, execute, original bool
-	shared, connector, upkeep, readOnly            bool
+	shared, connector, bound, upkeep, readOnly     bool
 }
 
 func (c callContext) pass() turnPass {
 	p := turnPass{mode: "none", audience: externalMemoryAudience}
-	p.shared = c.Permission == "read_only" && c.Project != ""
+	p.shared = c.Project != "" && (c.Permission == "read_only" || c.Permission == "full")
 	p.connector = c.IM || c.Webhook != (webhookTurn{})
 	if c.Project != "" || c.External || p.connector {
 		return p
 	}
-	bound := c.Permission == "plain_chat" && c.Session != "" && c.Turn != ""
+	p.bound = c.Permission == "plain_chat" && c.Session != "" && c.Turn != ""
 	background := c.Collaboration || c.Scheduled
 	switch {
 	case c.IngressID != "":
-		if bound && c.WorkspaceWriteMode == "ingress" {
+		if p.bound && c.WorkspaceWriteMode == "ingress" {
 			p.mode, p.audience = "ingress", originOwner
 			p.execute = c.TrustMode == requireApproval || c.TrustMode == fullTrust
 			p.original = c.TrustMode == fullTrust && c.SourceMessageID == c.IngressID
@@ -80,8 +80,8 @@ func (c callContext) pass() turnPass {
 	case c.Permission == "memory_upkeep" && c.origin() == originMemory && !background && c.Turn != "":
 		p.upkeep, p.audience = true, originMemory
 	case c.Permission == "full" && c.origin() == originOwner && !background:
-		p.workspace, p.audience = true, originOwner
-	case bound:
+		p.workspace, p.readOnly, p.audience = true, true, originOwner
+	case p.bound:
 		p.direct = !background && c.RootOrigin == originOwner && c.WorkspaceWriteMode == "direct"
 		if p.direct || c.WorkspaceWriteMode == "continuation" &&
 			(c.Collaboration && c.RootOrigin == originOwner || c.Scheduled && c.RootOrigin == originSchedule) {
@@ -120,51 +120,60 @@ func (c callContext) directInput(ctx context.Context, q querier) (id, content st
 	return
 }
 
-// Only a live card, including a matching scheduler occurrence for schedule
-// roots, proves a continuation. A defensive default on an old row does not.
+// A successful cards.finish clears the lease. Only the transcript probe can
+// accept that terminal state; tool callbacks still need a running card.
+const cardTurn = ` FROM task_cards j
+ WHERE (j.user_id,j.to_bot_id,j.target_session_id,j.turn_id)=($1,$2,$3,$4)
+ AND EXISTS(SELECT` + activeSession + ` AND ` + workbenchSession + `)
+ AND (j.task_id IS NULL OR EXISTS(SELECT FROM items i WHERE (i.user_id,i.id,i.epoch)=(j.user_id,j.task_id,j.task_epoch)))
+ AND (j.origin<>'schedule' OR EXISTS(SELECT FROM task_cards root JOIN scheduled_tasks r ON ` + currentOccurrence + `
+     JOIN items i ON (i.user_id,i.id,i.epoch)=(root.user_id,root.task_id,root.task_epoch)
+     WHERE root.user_id=j.user_id AND root.id=j.root_id AND root.status='running' AND i.status NOT IN ('done','canceled')))`
+const runningCard = `j.status='running' AND j.lease_until>clock_timestamp()`
+
 func continuationSource(ctx context.Context, q querier, c callContext) (origin, kind, task string) {
 	err := q.QueryRowContext(ctx, `SELECT j.origin,CASE WHEN j.from_kind='device' THEN 'device_result' ELSE j.kind END,
-    coalesce((SELECT i.id FROM items i WHERE i.user_id=j.user_id AND i.id=coalesce(j.target_task_id,j.task_id) AND i.bot_id=j.to_bot_id),'')
-   FROM task_cards j
-   WHERE j.user_id=$1 AND j.to_bot_id=$2 AND j.target_session_id=$3 AND j.turn_id=$4 AND ($6='' OR j.id=$6)
-    AND j.status='running' AND j.lease_until>clock_timestamp() AND j.grant_ref IS NULL
-    AND EXISTS(SELECT`+activeSession+` AND `+workbenchSession+`)
-    AND (j.origin<>'schedule' OR EXISTS(SELECT FROM task_cards root JOIN scheduled_tasks r ON `+currentOccurrence+`
-     JOIN items i ON (i.user_id,i.id,i.epoch)=(root.user_id,root.task_id,root.task_epoch)
-     WHERE root.user_id=j.user_id AND root.id=j.root_id AND root.status='running' AND i.status NOT IN ('done','canceled')))`, append(c.liveArgs(), c.SourceMessageID)...).Scan(&origin, &kind, &task)
+    coalesce((SELECT i.id FROM items i WHERE i.user_id=j.user_id AND i.id=coalesce(j.target_task_id,j.task_id) AND i.bot_id=j.to_bot_id),'')`+cardTurn+
+		` AND ($6='' OR j.id=$6) AND j.grant_ref IS NULL AND `+runningCard, append(c.liveArgs(), c.SourceMessageID)...).Scan(&origin, &kind, &task)
 	mustUnlessNoRows(err)
 	return
 }
 
 // An issued capability can expire, never expand. Repeat this check inside
 // mutation transactions after acquiring the account lock.
-func requireWorkspaceTurn(ctx context.Context, q querier, c callContext) {
+func (c callContext) workspaceLive(ctx context.Context, q querier) bool {
 	switch c.pass().mode {
 	case "ingress":
-		require(ingressLive(ctx, q, c), 403, executionApprovalRequired)
+		return ingressLive(ctx, q, c)
 	case "continuation":
 		origin, kind, _ := continuationSource(ctx, q, c)
-		require(origin == c.RootOrigin && (kind == "device_result") == c.AllowOwnerWorkerMemorySave, 403, "continuation expired")
+		return origin == c.RootOrigin && (kind == "device_result") == c.AllowOwnerWorkerMemorySave
 	case "direct":
-		require(exists(ctx, q, "SELECT"+activeSession+" AND "+workbenchSession, c.liveArgs()...), 403, "conversation access expired")
-	default:
-		fail(403, "owner turn required")
+		return exists(ctx, q, "SELECT"+activeSession+" AND "+workbenchSession, c.liveArgs()...)
+	}
+	return false
+}
+
+func requireWorkspaceTurn(ctx context.Context, q querier, c callContext) {
+	if !c.workspaceLive(ctx, q) {
+		require(c.IngressID == "", 403, executionApprovalRequired)
+		fail(403, "conversation access expired")
 	}
 }
 
 func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) (ownerText string) {
 	call.AllowOwnerWorkerMemorySave = false
 	call.RootOrigin, call.WorkspaceWriteMode = call.origin(), "none"
-	if call.Permission != "plain_chat" || call.External || call.IM || call.Webhook != (webhookTurn{}) || call.Project != "" || bindIngress(ctx, t, call) {
+	if !call.pass().bound || bindIngress(ctx, t, call) {
 		return
 	}
 	if call.Collaboration || call.Scheduled {
 		origin, kind, task := continuationSource(ctx, t, *call)
-		if validRootOrigin(origin) {
-			call.RootOrigin = origin
+		if origin == "" {
+			return
 		}
-		if origin == originOwner && call.Collaboration || origin == originSchedule && call.Scheduled {
-			call.WorkspaceWriteMode = "continuation"
+		call.RootOrigin, call.WorkspaceWriteMode = origin, "continuation"
+		if call.pass().internal {
 			call.AllowOwnerWorkerMemorySave = kind == "device_result"
 			call.TaskID, call.SourceTaskID = task, task
 		}

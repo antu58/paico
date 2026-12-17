@@ -18,8 +18,10 @@ import (
 func TestActionBridgeReplay(t *testing.T) {
 	t.Setenv("PAICO_SECRET_STORE", "local")
 	t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
-	f, dir, _ := personalFixture(t)
-	workspaceCapability(f, f.sender, originOwner, "direct", false)
+	f, dir, mid := personalFixture(t)
+	c := f.a.calls[f.sender]
+	c.SourceMessageID = mid
+	f.a.calls[f.sender] = c
 	exec(f.ctx, f.a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, f.bots[0])
 	must(os.MkdirAll(filepath.Join(dir, "memory"), 0700))
 	must(os.WriteFile(filepath.Join(dir, "memory", "notes.md"), []byte("fixture"), 0600))

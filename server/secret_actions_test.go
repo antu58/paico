@@ -38,6 +38,8 @@ func TestSecretActionsAndReveal(t *testing.T) {
 	defer log.SetOutput(log.Writer())
 	log.SetOutput(&logs)
 	c := testOwnerToolTurn(ctx, a, p, bot)
+	c.SourceMessageID = id()
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content,queue_input) VALUES($1,$2,'user',$3,'fixture','{"owner_workbench":true}')`, c.SourceMessageID, c.Session, c.Turn)
 	c.issueTools(map[string]any{})
 	token := digest(id())
 	a.callsMu.Lock()
@@ -86,6 +88,24 @@ func TestSecretActionsAndReveal(t *testing.T) {
 	if len(sent) != 1 || !committedCard(ctx, a.db, c.Session, c.Turn) {
 		t.Fatal("missing committed card")
 	}
+	op := digest(id())
+	repeat := func(note string, status int) any {
+		return f.tool(token, "use_action", map[string]any{"action": "secrets.export_card", "input": map[string]any{"handles": []string{"build-key"}, "note": note}}, status, op)["message_id"]
+	}
+	second := repeat("handoff fixture", 200)
+	if second == sent["message_id"] || repeat("handoff fixture", 200) != second {
+		t.Fatal("operation identity lost")
+	}
+	repeat("changed", 409)
+	exec(ctx, a.db, "UPDATE user_secrets SET enabled=false WHERE id=$1", key)
+	repeat("handoff fixture", 403)
+	exec(ctx, a.db, "UPDATE user_secrets SET enabled=true WHERE id=$1", key)
+	if repeat("handoff fixture", 200) != second {
+		t.Fatal("renewed grant duplicated card")
+	}
+	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND unread_count=2 AND
+        (SELECT count(*) FROM session_messages WHERE session_id=$1 AND queue_input ? 'secret_export_card')=2
+        AND EXISTS(SELECT FROM session_messages WHERE id=$2 AND queue_input ? 'effect_attempted')`, c.Session, c.SourceMessageID)
 	var raw string
 	must(a.db.QueryRow("SELECT row_to_json(m)::text FROM session_messages m WHERE id=$1 AND session_id=$2 AND role='assistant' AND content=''", sent["message_id"], c.Session).Scan(&raw))
 	safe(raw)
@@ -139,5 +159,7 @@ func TestSecretActionsAndReveal(t *testing.T) {
 	callPlatform(t, a, "PATCH", path, "updateSecret", string(mustJSON(map[string]any{"authorized_bot_ids": []string{bot}, "enabled": false})), false, 200)
 	export([]string{"build-key"}, 403)
 	safe(callPlatform(t, a, "POST", path+"/reveal", "revealSecret", "", false, 404).Body.String())
+	a.finishPlainChat(p, c.Session, c.Turn, "", "", false)
+	callPlatform(t, a, "POST", "/api/v1/sessions/"+c.Session+"/retry", "retryChatSession", string(mustJSON(map[string]string{"message_id": c.SourceMessageID})), false, 409)
 	safe(logs.String())
 }

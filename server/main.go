@@ -50,7 +50,7 @@ type app struct {
 	nodes                                              map[string]*nodeConn
 	calls                                              map[string]callContext
 	runtimeRequests                                    sync.Map // *runtimeRequestHandle -> user ID
-	approvals                                          sync.Map // activity ID -> live engine decision channel
+	approvals                                          sync.Map // activity ID -> approvalWaiter
 	imOnce                                             sync.Once
 	imQueue                                            *imDispatcher
 	managerOnce                                        sync.Once

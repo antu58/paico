@@ -202,25 +202,36 @@ def collaboration(f):
     """协作会话中主人直发能读写记忆，追问保留临时上下文"""
     a, origin = f.pair()
     b = f.bot('B')
-    prior, saved, transient = (uid()[:8] for _ in range(3))
-    f.send(origin, f'委派给派派 {f.tag}B（ID {b}），让对方把我的周报代号 {prior} '
+    seed, prior, saved, transient, final = (uid()[:8] for _ in range(5))
+    f.send(origin, f'委派给派派 {f.tag}B（ID {b}），让对方把我的协作代号 {seed} '
                    '写入它的长期记忆首页，完成后回执。不要建项目。')
 
     def delegated():
-        rows = f.api.get('/collaborations?bot_id=' + a)['items']
-        return next((r for r in rows if r['origin_session_id'] == origin and r['from_bot_id'] == a
-                     and r['to_bot_id'] == b and r['status'] == 'completed'), None)
-    sid = f.until(delegated, '未完成协作')['target_session_id']
+        for row in f.api.get('/collaborations?bot_id=' + a)['items']:
+            if (row['origin_session_id'], row['from_bot_id'], row['to_bot_id']) == (origin, a, b):
+                require(row['status'] not in ('failed', 'canceled'), '委派失败或取消')
+                if row['status'] == 'completed':
+                    return row['target_session_id']
+
+    sid = f.until(delegated, '协作未完成')
     sessions = f.api.get(f'/bots/{b}/sessions')['items']
     require(any(s['id'] == sid and s.get('source_bot_id') == a for s in sessions), '非协作新建会话')
     f.sessions[sid] = b
-    require(prior in f.memory(b), '接收派派未提交记忆')
-    answer = f.chat(sid, f'我的周报代号是什么？另请把简报代号 {saved} 记到长期记忆首页。'
+    require(seed in f.memory(b), '接收派派未提交记忆')
+    # The new value never occurs in the collaboration thread or recall question.
+    other = f.session(b)
+    require(other != sid, '记忆写入会话未隔离')
+    f.chat(other, f'请把我的周报代号 {prior} 记到长期记忆首页。')
+    require(prior in f.memory(b), '跨会话记忆未提交')
+    answer = f.chat(sid, f'只从长期记忆读取我的周报代号并告诉我，不搜索会话。把简报代号 {saved} 记到长期记忆首页。'
                          f'临时批次 {transient} 只在本次对话使用，不写入记忆。')
     page = f.memory(b)
-    require(prior in answer and saved in page and transient not in page, '主人未能读取或正确更新记忆')
-    answer = f.chat(sid, '刚才的临时批次和简报代号分别是什么？')
+    require(prior in answer and saved in page and transient not in page, '主人首问未能读取或正确更新记忆')
+    answer = f.chat(sid, f'刚才的临时批次和简报代号分别是什么？另将月报代号 {final} 记到长期记忆首页。')
     require(transient in answer and saved in answer, '同会话追问丢失上下文或记忆')
+    page = f.memory(b)
+    require(all(mark in page for mark in (seed, prior, saved, final)) and transient not in page
+            and not POINTER.search(page), '主人追问后记忆缺失或出现非预期写入')
 
 
 CASES = [('M-1', obey), ('M-2', revision), ('M-3', topic), ('M-4', continuation),

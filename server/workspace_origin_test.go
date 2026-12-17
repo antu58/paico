@@ -44,9 +44,21 @@ func TestWorkbenchPassRequiresCurrentOwnerInput(t *testing.T) {
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_expires_at=NULL WHERE id=$1", f.origin)
 	exec(ctx, a.db, `UPDATE session_messages SET queue_input=queue_input||'{"source":{"kind":"forward","root_origin":"owner_workbench"}}' WHERE session_id=$1 AND turn_id=$2`, f.origin, f.turn)
 	admit(base, false)
+	legacy := id()
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id) VALUES($1,$2,'user','legacy','failed',$3)`, legacy, f.origin, id())
+	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
+	api := foregroundTestAPI{t, a, f.p, base.Bot, f.origin}
+	api.call(a.retryChatSession, "POST", f.origin, string(mustJSON(map[string]string{"message_id": legacy})), "", 409)
+	f.fact("SELECT FROM session_messages WHERE id=$1 AND NOT queue_input ? 'owner_workbench'", legacy)
 }
 
 func TestOwnerFollowsUpInCollaborationSession(t *testing.T) {
+	for _, finish := range []string{"natural", "explicit"} {
+		t.Run(finish, func(t *testing.T) { ownerFollowUp(t, finish == "explicit") })
+	}
+}
+
+func ownerFollowUp(t *testing.T, explicit bool) {
 	f := newEllaFixture(t)
 	a, ctx, bot := f.a, f.ctx, f.bots[1]
 	f.send(f.sender, bot, nil, 202)
@@ -76,7 +88,13 @@ func TestOwnerFollowsUpInCollaborationSession(t *testing.T) {
 			if in.Mode != "continuation" || slices.Contains(in.Tools, "save_secret") {
 				t.Error("wrong card authority")
 			}
+			f.tool(in.Token, "collaboration_turn_valid", nil, 204)
 			f.tool(in.Token, "save_memory", map[string]any{"note": original}, 200)
+			if explicit {
+				f.tool(in.Token, "use_action", map[string]any{"action": "cards.finish", "input": map[string]string{"card_id": job.ID, "summary": "done", "status": "done"}}, 200)
+				f.tool(in.Token, "save_memory", map[string]any{"note": "late"}, 403)
+			}
+			f.tool(in.Token, "collaboration_turn_valid", nil, 204)
 		} else {
 			for _, tool := range []string{"read_memory_index", "search_workspace", "create_project_task", "send_to_bot", "dispatch_worker", "save_secret", "export_secret_card"} {
 				if in.Mode != "direct" || !slices.Contains(in.Tools, tool) {
@@ -93,7 +111,11 @@ func TestOwnerFollowsUpInCollaborationSession(t *testing.T) {
 				t.Error("owner edit unavailable")
 			}
 		}
-		jsonOut(w, 200, map[string]string{"text": "核对完成", "external_session_id": "native-b"})
+		answer := "核对完成"
+		if explicit && in.Mode == "continuation" {
+			answer = ""
+		}
+		jsonOut(w, 200, map[string]string{"text": answer, "external_session_id": "native-b"})
 	}))
 	defer runtime.Close()
 	a.runtimeURL = runtime.URL
@@ -104,6 +126,7 @@ func TestOwnerFollowsUpInCollaborationSession(t *testing.T) {
 	exec(ctx, a.db, `INSERT INTO task_cards(user_id,id,root_id,to_bot_id,target_session_id,turn_id,origin,status,description,need_callback)
 	 VALUES($1,$2,$2,$3,$4,$5,'external_webhook','done','external',false)`, f.p.UserID, id(), bot, sid, old)
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES($1,$2,'assistant','external',$3)`, id(), sid, old)
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','external-legacy')`, id(), sid)
 	api := foregroundTestAPI{t, a, f.p, bot, sid}
 	for _, msg := range []string{first, follow} {
 		api.send(msg, "queue", nil, 200)
@@ -116,4 +139,21 @@ func TestOwnerFollowsUpInCollaborationSession(t *testing.T) {
 	if !strings.Contains(history, first) || !strings.Contains(history, follow) || strings.Contains(history, "external") {
 		t.Fatal("unsafe or incomplete handoff")
 	}
+}
+
+func TestCollaborationTurnProbeRevoked(t *testing.T) {
+	f := newCollaborationFixture(t)
+	f.send(f.sender, f.bots[1], nil, 202)
+	j, token := f.claim()
+	c := f.a.calls[token]
+	c.Collaboration, c.Scheduled, c.SourceMessageID = true, true, j.ID
+	tx(f.ctx, f.a.db, func(q *sql.Tx) { admitWorkspaceOrigin(f.ctx, q, &c) })
+	f.a.calls[token] = c
+	f.tool(token, "collaboration_turn_valid", nil, 204)
+	f.tool(token, "schedule_turn_valid", nil, 403)
+	exec(f.ctx, f.a.db, "UPDATE task_cards SET lease_until=now()-interval '1 second' WHERE id=$1", j.ID)
+	f.tool(token, "collaboration_turn_valid", nil, 403)
+	f.tool(token, "read_memory_index", nil, 403)
+	exec(f.ctx, f.a.db, "UPDATE task_cards SET status='canceled' WHERE id=$1", j.ID)
+	f.tool(token, "collaboration_turn_valid", nil, 403)
 }

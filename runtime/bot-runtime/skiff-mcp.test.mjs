@@ -30,14 +30,30 @@ test("side effects forward a stable typed operation independent of the HTTP atte
   const core=http.createServer((req,res)=>{received.push(req.headers["x-skiff-tool-operation"]);json(res,202,{worker_id:"fixture"})});
   const mcp=await startSkiffMCP({callback:await listen(core)});
   try {
-    const token=mcp.issueGrant(body());
-    for(const id of [8,8,"8",9]){
-      const response=await fetch(mcp.url,{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},
-        body:JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name:"send_card",arguments:{to:"device:Mac",description:"fixture"}}})});
-      assert.equal((await response.json()).result.isError,false);
+    const token=mcp.issueGrant(body(userA,tokenA,complete));
+    for(const params of [{name:"send_card",arguments:{to:"device:Mac",description:"fixture"}},use("secrets.export_card",{handles:["test"]})]){
+      received.length=0;
+      for(const id of [8,8,"8",9]){
+        const response=await fetch(mcp.url,{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},
+          body:JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params})});
+        assert.equal((await response.json()).result.isError,false);
+      }
+      assert.match(received[0],/^[0-9a-f]{64}$/);assert.equal(received[0],received[1]);assert.equal(new Set(received).size,3);
     }
-    assert.match(received[0],/^[0-9a-f]{64}$/);assert.equal(received[0],received[1]);assert.equal(new Set(received).size,3);
   }finally{await mcp.close();await close(core)}
+});
+
+test("legacy full reads owner memory only outside a project and never saves",()=>{
+  const owner={permission:"full",workspace_write_mode:"none",root_origin:"owner_workbench",memory_mode:"read_only",
+    memory_audience:"owner_workbench",allowed_tools:["read_memory_index","save_memory"]};
+  const ops=extra=>allowedTools({...owner,...extra}).find(t=>t.name==="memory")?.inputSchema.properties.op.enum;
+  assert.deepEqual(ops({}),["find"]);
+  for(const denied of [{project_id:"project"},{external:true},{background:true},{memory_mode:"direct"},{memory_audience:"external"}])
+    assert.equal(ops(denied),undefined);
+  const project={...owner,project_id:"project",allowed_tools:["lookup_projects","lookup_bots","list_project_tasks"]};
+  assert.ok(authorizeTool(project,"tasks",{action:"list"}));
+  assert.ok(!authorizeTool(project,"tasks",{action:"create",title:"test"}));
+  assert.ok(!authorizeTool(project,"use_action",{action:"admissions.request",input:{task:"test"}}));
 });
 
 test("ingress memory projection is read-only unless an exclusive personal source is verified",()=>{
@@ -71,7 +87,7 @@ test("report reads accept a first page without offset and keep identifier valida
 });
 test("rejected saves mark the source without sending a credential or storage request",async()=>{
   const seen=[];
-  const core=http.createServer(async(req,res)=>{seen.push([req.url,await readBody(req)]);json(res,200,{})});
+  const core=http.createServer(async(req,res)=>{seen.push([req.url,await readBody(req)]);json(res,seen.length===1?200:503,{})});
   const mcp=await startSkiffMCP({callback:await listen(core)});
   try{
     const token=mcp.issueGrant(body(userA,tokenA,complete));
@@ -82,6 +98,10 @@ test("rejected saves mark the source without sending a credential or storage req
     assert.equal(seen[0][0],"/internal/tools/protect_secret_source");
     assert.equal(seen[0][1].tag.Size,Buffer.byteLength(value));
     assert.ok(!JSON.stringify([seen,result]).includes(value));
+    const ctx=mcp.turnContext(token);
+    assert.equal(ctx.sourcePending(),false);
+    await rpc(mcp.url,token,"tools/call",use("secrets.save",{handle:"x",kind:"env",target_name:"PATH",value}));
+    assert.equal(ctx.sourcePending(),true);
   }finally{await mcp.close();await close(core)}
 });
 

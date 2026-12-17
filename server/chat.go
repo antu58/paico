@@ -208,6 +208,7 @@ func (a *app) chatRun(ctx context.Context, p actor, bot, message, permission, pr
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		a.projectMemoryView(ctx, t, call, payload)
+		payload["history_audience"] = payload["audience_key"]
 		currentName, summary, soul, _ := a.syncSoulProfile(ctx, t, p.UserID, bot, false)
 		payload["name"], payload["summary"], payload["soul"] = currentName, summary, soul
 		payload["profile_notes"] = profileNotes(currentName, summary, soul)
@@ -235,6 +236,15 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	}
 	i := readInput(w, r)
 	tool := r.PathValue("tool")
+	if tool == "schedule_turn_valid" || tool == "collaboration_turn_valid" {
+		require(call.Scheduled && call.Collaboration == (tool == "collaboration_turn_valid"), 403, "invalid background turn")
+		require(exists(ctx, a.db, "SELECT"+cardTurn+`
+            AND j.id=$6 AND (`+runningCard+` OR j.status='done' AND j.kind='request' AND j.from_kind='pai' AND $7)
+            AND (j.grant_ref IS NULL OR EXISTS(SELECT FROM `+executableIngress+` g WHERE (g.user_id,g.grant_id)=(j.user_id,j.grant_ref)))`,
+			append(call.liveArgs(), call.SourceMessageID, pass.internal)...), 403, "background turn expired")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	var approvedDestination string
 	// Privacy-only callback for saves rejected before use_action (including
 	// denied native confirmations). It cannot write a credential or grant.
@@ -248,14 +258,6 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	modelAction := tool == "use_action"
-	if pass.mode == "none" && (tool == "dispatch_worker" || tool == "run_on_node" || modelAction && i.raw("action") == "cards.send") {
-		args := i
-		if modelAction {
-			args = nil
-			_ = json.Unmarshal(i["input"], &args)
-		}
-		require(args["secret_refs"] == nil, 403, "owner approval required to use secrets")
-	}
 	if modelAction {
 		envelope := i
 		action := i.raw("action")
@@ -295,7 +297,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "send_to_bot", "forward_to_session", "route_to_active_task_session", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task":
+	case "send_to_bot", "forward_to_session", "route_to_active_task_session", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card":
 		name := tool
 		if name == "route_to_active_task_session" {
 			name = "forward_to_session"
@@ -398,10 +400,6 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		key := safeID(i.str("worker_id"))
 		jsonOut(w, 200, a.cancelMemberWorker(ctx, call.Actor, key, &call))
 		return
-	case "collaboration_turn_valid":
-		require(call.Collaboration, 403, "collaboration turn required")
-		w.WriteHeader(http.StatusNoContent)
-		return
 	case "send_to_bot", "list_collaborations", "cancel_collaboration", "reply_collaboration", "update_collaboration_progress", "list_workers", "inspect_worker_progress":
 		a.collaborationTool(w, ctx, tool, call, i)
 		return
@@ -435,19 +433,12 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	if tool == "run_on_node" {
 		tool = "dispatch_worker"
 	}
-	if tool == "schedule_turn_valid" {
-		require(call.Scheduled, 409, "scheduled turn ended")
-		w.WriteHeader(204)
-		return
-	}
 	if pass.shared {
 		switch tool {
 		case "lookup_bots":
 			jsonOut(w, 200, a.lookupBoundProjectBots(ctx, a.db, p, bot, call.Project, i.str("query"), i.str("role")))
 		case "lookup_projects", "list_projects":
 			jsonOut(w, 200, a.lookupBoundProject(ctx, a.db, p, call.Project, i.str("query"), i.str("code")))
-		case "lookup_nodes", "list_agents":
-			fail(403, "read-only context cannot query execution nodes")
 		case "list_schedules":
 			// Project-scoped external conversations cannot read personal task
 			// instructions: schedules have no shared project scope.
@@ -509,7 +500,6 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		require(modelAction, 403, "use_action required")
 		a.secretAction(ctx, w, call, tool, i)
 	case "list_secrets":
-		require(a.owner(ctx, a.db, p), 403, "owner required")
 		jsonOut(w, 200, many(ctx, a.db, "SELECT s.handle,s.kind,s.description"+grantedSecrets+" ORDER BY s.handle", p.UserID, bot))
 	case "lookup_nodes":
 		project := i.str("project_id")
@@ -523,11 +513,6 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	case "list_projects":
 		jsonOut(w, 200, many(ctx, a.db, projectSelect+` AND ($2='' OR x.id=$2) AND EXISTS(SELECT 1 FROM bots b WHERE b.user_id=x.user_id AND b.id=$3 AND (b.kind='secretary' OR EXISTS(SELECT 1 FROM project_bots pb WHERE (pb.user_id,pb.project_id,pb.bot_id)=(x.user_id,x.id,b.id)) OR EXISTS(SELECT 1 FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(x.user_id,x.group_id,b.id))))`, p.UserID, call.Project, bot))
 	case "list_skills":
-		if call.Permission == "read_only" {
-			jsonOut(w, 200, []any{})
-			return
-		}
-		require(a.owner(ctx, a.db, p), 403, "skill access denied")
 		jsonOut(w, 200, many(ctx, a.db, skillSelect+" AND EXISTS(SELECT 1 FROM bot_skills bs WHERE bs.user_id=s.user_id AND bs.skill_id=s.id AND bs.bot_id=$2)"+skillSearch("$3"), p.UserID, bot, i.str("query")))
 	case "list_agents":
 		jsonOut(w, 200, a.agentList(ctx, p, bot))

@@ -677,7 +677,14 @@ export async function externalChat(body,control,ctx){
       result.expiredApproval=true;
       control.external?.stop();
     });
-    if(interactive)result.interactive={...approval,developer,bindApproval:ctx.bindApproval,expireApproval:ctx.expireApproval,grant:{allowed_tools:body.allowed_tools,workspace_write_mode:body.workspace_write_mode},model,thinking,prompt,cwd:workspace,token:body.token,callback:process.env.SKIFF_CALLBACK_URL,correlationID};
+    if(interactive)result.interactive={
+      ...approval,developer,model,cwd:workspace,correlationID,
+      bindApproval:ctx.bindApproval,expireApproval:ctx.expireApproval,approvalCall:ctx.approvalCall,requestApproval:ctx.requestApproval,
+      startTurn(write,id,threadId){
+        const effort=({off:"none",max:"xhigh"})[thinking]||thinking||undefined;
+        write({id,method:"turn/start",params:{threadId,effort,input:[{type:"text",text:prompt,text_elements:[]}]}});
+      },
+    };
     const cleanText=value=>clean(value,{preserveProjectPaths:preserveOwnerProjectPaths(body)}).trim();
     const cleanReply=value=>redactReply(value,cleanText);
     const projection=onFrame?redactedTextProjection(onFrame,cleanText,()=>[...known,...paths]):null;
@@ -689,6 +696,7 @@ export async function externalChat(body,control,ctx){
       streamed=cleanReply(text);if(streamed)onDelta(streamed);
     },projection?async(text,final)=>{await refreshRedactor();checkAbort();projection.update(text,final)}:null);
     await refreshRedactor();checkAbort();
+    if(ctx.sourcePending?.())throw failure();
     ref=result.ref;
     if(ref&&clean(ref)!==ref||engine!=="zcode"&&!ref)throw unrecoverable();
     const text=cleanReply(result.text);

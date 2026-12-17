@@ -5,9 +5,12 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +18,148 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/server/internal/connector"
 )
+
+func (f *imFixture) inboundMode(mode string) connector.Inbound {
+	a, ctx, t := f.a, f.ctx, f.t
+	e := f.external("feishu", "p2p")
+	if mode != requireApproval {
+		t.Setenv("CONNECTOR_ENCRYPTION_KEY", digest(id()))
+		exec(ctx, a.db, "UPDATE connectors SET secret_ciphertext=$1 WHERE id=$2", a.encrypt("fixture-only"), e.ConnectorID)
+		settings := map[string]string{"trust_mode": mode}
+		if mode == fullTrust {
+			a.imDispatcher().send = func(_ context.Context, _, _ string, d connector.Delivery) error {
+				settings["binding_code"] = d.Text[len(d.Text)-16:]
+				return nil
+			}
+			f.submit(e, "/bind")
+		}
+		callPlatform(t, a, "PATCH", "/api/v1/bots/"+f.bot+"/connectors/"+e.ConnectorID, "updateBotConnector", string(mustJSON(settings)), false, 200)
+	}
+	return e
+}
+
+func admittedIM(t *testing.T, mode, goal string) (*collaborationFixture, callContext) {
+	im := newIMFixture(t)
+	e := im.inboundMode(mode)
+	im.submit(e, goal)
+	a, ctx := im.a, im.ctx
+	if mode == requireApproval {
+		var task, decision, grant, session string
+		must(a.db.QueryRow("SELECT task_id,decision_id,id,session_id FROM admissions WHERE actor=$1", e.ConnectorID).Scan(&task, &decision, &grant, &session))
+		tx(ctx, a.db, func(q *sql.Tx) {
+			userLock(ctx, q, im.p.UserID)
+			decideAdmission(ctx, q, im.p, session, task, decision, grant, "allowed")
+		})
+	}
+	j := a.collaborationDispatcher().claim(ctx)
+	if j == nil {
+		t.Fatal("missing ingress turn")
+	}
+	c := callContext{Actor: im.p, Bot: j.Bot, Session: j.Session, Turn: j.Turn, Permission: "plain_chat", SourceMessageID: j.ID, Until: im.p.Expires}
+	tx(ctx, a.db, func(q *sql.Tx) { admitWorkspaceOrigin(ctx, q, &c) })
+	if c.TrustMode != mode {
+		t.Fatal("wrong admission")
+	}
+	c.issueTools(map[string]any{"owner_memory_write": c.pass().original})
+	c.sourceGuard = &sourceGuard{}
+	f := &collaborationFixture{a: a, p: im.p, t: t, ctx: ctx, origin: j.Session, turn: j.Turn, sender: digest(id())}
+	a.calls[f.sender] = c
+	return f, c
+}
+
+func TestRestrictedCollaborationProjection(t *testing.T) {
+	for _, mode := range []string{requireApproval, fullTrust} {
+		t.Run(mode, func(t *testing.T) {
+			f, c := admittedIM(t, mode, "external")
+			target := id()
+			exec(f.ctx, f.a.db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Target','seed','seed.webp')`, f.p.UserID, target)
+			owner := testOwnerToolTurn(f.ctx, f.a, f.p, c.Bot)
+			token := f.cap(f.p, c.Bot, owner.Session, owner.Turn)
+			other := f.send(token, target, map[string]any{"body": "unrelated-private", "title": "private-title"}, 202)["collaboration"].(map[string]any)
+			op := digest(id())
+			send := map[string]any{"action": "cards.send", "input": map[string]string{"to": "pai:" + target, "description": "external-check"}}
+			var key any
+			for n := 0; n < 2; n++ {
+				got := f.tool(f.sender, "use_action", send, 202, op)
+				row := got["collaboration"].(map[string]any)
+				if len(got) != 1 || row["task_id"] != c.SourceTaskID || row["request_body"] != "external-check" || n == 1 && row["id"] != key {
+					t.Fatal("unexpected collaboration projection")
+				}
+				key = row["id"]
+				for _, text := range []any{"unrelated-private", "private-title", other["task_id"], other["id"], owner.Session, other["target_session_id"]} {
+					if bytes.Contains(mustJSON(got), []byte(text.(string))) {
+						t.Fatal("unrelated collaboration leaked")
+					}
+				}
+			}
+			f.tool(f.sender, "list_collaborations", nil, 403)
+			if len(f.send(token, target, nil, 202)["in_flight"].([]any)) != 2 {
+				t.Fatal("internal view lost")
+			}
+			f.claim() // earlier private task
+			j, child := f.claim()
+			if j.ID != key {
+				t.Fatal("wrong derived turn")
+			}
+			derived := f.a.calls[child]
+			derived.Collaboration, derived.Scheduled, derived.SourceMessageID = true, true, j.ID
+			tx(f.ctx, f.a.db, func(q *sql.Tx) { admitWorkspaceOrigin(f.ctx, q, &derived) })
+			f.a.calls[child] = derived
+			f.tool(child, "read_memory_index", nil, 403)
+			f.tool(child, "collaboration_turn_valid", nil, 204)
+			exec(f.ctx, f.a.db, "UPDATE connectors SET enabled=false WHERE user_id=$1", f.p.UserID)
+			f.tool(child, "collaboration_turn_valid", nil, 403)
+			f.tool(f.sender, "use_action", send, 403, op)
+		})
+	}
+}
+
+func TestPrivateIMSecretGuard(t *testing.T) {
+	for _, scenario := range []string{"rejected", "mismatch", "before", "failed"} {
+		t.Run(scenario, func(t *testing.T) {
+			value := "松林" + id()[:12]
+			goal := "保存 " + value
+			f, c := admittedIM(t, fullTrust, goal)
+			hint := sourceTag([]byte(f.sender), value)
+			if scenario == "mismatch" {
+				hint = sourceTag([]byte(id()), value)
+			}
+			protect := func() { f.tool(f.sender, "protect_secret_source", map[string]any{"tag": hint}, 200) }
+			if scenario == "before" {
+				protect()
+			}
+			for _, topic := range []string{"", "备忘"} {
+				note := map[string]any{"note": "记录 " + value}
+				if topic != "" {
+					note["topic"] = topic
+				}
+				if scenario == "before" {
+					f.tool(f.sender, "save_memory", note, 400)
+				} else if f.tool(f.sender, "save_memory", note, 200)["status"] != "pending" {
+					t.Fatal("copy was not staged")
+				}
+			}
+			switch scenario {
+			case "rejected", "mismatch":
+				protect()
+			case "failed":
+				f.tool(f.sender, "use_action", map[string]any{"action": "secrets.save", "input": map[string]string{"value": value}}, 400)
+			}
+			f.a.finishSourceGuard(f.ctx, c, f.sender, true)
+			f.fact(`SELECT FROM task_cards j JOIN admissions a ON a.id=j.grant_ref WHERE j.id=$1 AND j.description=$2 AND a.scope_json->>'goal'=$2`, c.IngressID, goal)
+			if scenario != "mismatch" && !f.a.sourceTags(f.ctx, f.a.db, c.Actor.UserID).contains(f.a.sourceKey(c.Actor.UserID), value) {
+				t.Fatal("missing source protection")
+			}
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM memory_revisions WHERE strpos(body,$1)>0) AND NOT EXISTS(SELECT FROM user_secrets)", value)
+			must(filepath.Walk(filepath.Join(f.a.root, f.p.UserID, "bots", c.Bot), func(path string, info os.FileInfo, err error) error {
+				if err == nil && info.Mode().IsRegular() && strings.Contains(memoryContents(t, path), value) {
+					t.Error("private evidence persisted")
+				}
+				return err
+			}))
+		})
+	}
+}
 
 // Exercise the actual callback issued to a foreground turn. A private read,
 // a memory edit, and a credential-bearing dispatch are three distinct grants.
@@ -34,20 +179,7 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 			connect, disconnect := reauditSocket(t, a, f.p, "claude", private.PublicKey().Bytes())
 			ws := connect("device")
 			defer disconnect(ws, "device")
-			e := f.external("feishu", "p2p")
-			if mode != requireApproval {
-				t.Setenv("CONNECTOR_ENCRYPTION_KEY", digest(id()))
-				exec(ctx, a.db, "UPDATE connectors SET secret_ciphertext=$1 WHERE id=$2", a.encrypt("fixture-only"), e.ConnectorID)
-				settings := map[string]string{"trust_mode": mode}
-				if mode == fullTrust {
-					a.imDispatcher().send = func(_ context.Context, _, _ string, d connector.Delivery) error {
-						settings["binding_code"] = d.Text[len(d.Text)-16:]
-						return nil
-					}
-					f.submit(e, "/bind")
-				}
-				callPlatform(t, a, "PATCH", "/api/v1/bots/"+f.bot+"/connectors/"+e.ConnectorID, "updateBotConnector", string(mustJSON(settings)), false, 200)
-			}
+			e := f.inboundMode(mode)
 			f.submit(e, "请记住测试偏好并执行检查")
 			var session, task, grant, decision string
 			must(a.db.QueryRow("SELECT session_id,task_id,id,coalesce(decision_id,'') FROM admissions WHERE actor=$1", e.ConnectorID).Scan(&session, &task, &grant, &decision))

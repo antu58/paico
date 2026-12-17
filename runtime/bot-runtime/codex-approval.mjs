@@ -1,7 +1,6 @@
 // Codex 0.177.4 app-server v2, stdio. RPC IDs are local to one child.
 // Never forward raw commands, arguments, filesystem paths or elicitation text.
 import { createHash } from "node:crypto";
-import { approvalCall, approvalResult } from "./skiff-mcp.mjs";
 
 export function approvalConfig(env=process.env){
   const mode=env.CLOUD_CLI_APPROVAL_MODE||"prompt";
@@ -35,7 +34,7 @@ function request(method,p,items){
   }
 }
 
-export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callback,correlationID,grant,bindApproval,expireApproval,developer},result,child,stop){
+export function codexSession({mode,seconds,model,cwd,startTurn,requestApproval,correlationID,approvalCall,bindApproval,expireApproval,developer},result,child,stop){
   const controller=new AbortController(),pending=new Set(),items=new Map();
   const auto=mode==="full_auto",seen=new Set();
   const live=entry=>!controller.signal.aborted&&items.get(entry.id)===entry;
@@ -69,21 +68,9 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
   function review(operation,target,entry){
     if(auto||entry?.internal)return {status:"allowed"};
     if(entry?.review)return entry.review;
-    const task=(async()=>{
-      log("approval_requested",{operation});
-      try{
-        const binding=entry?{action:entry.action,args_digest:entry.args_digest,item_digest:entry.item_digest,connector_id:entry.connector_id,session_id:entry.session_id}:{};
-        const response=await fetch(callback+"/internal/v1/approvals",{
-          method:"POST",redirect:"error",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
-          body:JSON.stringify({operation,target,...binding,timeout_seconds:seconds}),
-          signal:AbortSignal.any([controller.signal,AbortSignal.timeout(seconds*1000+1500)])
-        });
-        return await approvalResult(response);
-      }catch(error){
-        if(error.name==="TimeoutError")return {status:"expired"};
-      }
-      return {status:"failed"};
-    })();
+    log("approval_requested",{operation});
+    const binding=entry?{action:entry.action,args_digest:entry.args_digest,item_digest:entry.item_digest,connector_id:entry.connector_id,session_id:entry.session_id}:{};
+    const task=requestApproval({operation,target,...binding,timeout_seconds:seconds},controller.signal);
     if(entry)entry.review=task;
     return task;
   }
@@ -110,8 +97,7 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
       }else if(step===2){
         thread=response.thread?.id;result.reference(thread);
         if(!thread||result.failed)return fail();
-        const effort=({off:"none",max:"xhigh"})[thinking]||thinking||undefined;
-        write({id:++step,method:"turn/start",params:{threadId:thread,effort,input:[{type:"text",text:prompt,text_elements:[]}]}});
+        startTurn(write,++step,thread);
       }else if(step===3){
         turn=response.turn?.id;
         if(!turn)return fail();
@@ -133,7 +119,7 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
       const key=p.item.id;
       if(seen.has(key)){items.delete(key);return}
       seen.add(key);
-      const call=approvalCall(grant??{},tool,args);
+      const call=approvalCall(tool,args);
       if(call)items.set(key,{...call,id:key,item_digest:createHash("sha256").update(JSON.stringify([thread,turn,key])).digest("hex")});
     }
     if(method==="item/completed")items.delete(p.item?.id);

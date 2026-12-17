@@ -302,15 +302,6 @@ function resolveCall(grant,name,args){
 }
 export function authorizeTool(grant,name,args){return !resolveCall(grant,name,args).error}
 
-// Core can time out waiting for its account lock before a card exists.
-// Other conflicts (e.g. duplicate items) are failures, not turn timeouts.
-export async function approvalResult(response){
-  const data=await response.json();
-  if(response.status===409&&data?.code==="APPROVAL_EXPIRED")return {status:"expired"};
-  if(response.ok&&["allowed","denied","expired"].includes(data?.status))return data;
-  return {status:"failed"};
-}
-
 // Bind an app-server approval to the exact same validated public call as MCP.
 // Never forward raw tool arguments to the card or derive a grant from them.
 // Canonical encoding matches encoding/json for this closed schema (ASCII
@@ -320,11 +311,6 @@ export function approvalDigest(action,input){
     Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])):value)
     .replace(/[<>&\u2028\u2029]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0"));
   return createHash("sha256").update(canonical).digest("hex");
-}
-export function approvalCall(body,tool,args){
-  const grant={...conversationScope(body),allowed_tools:body.allowed_tools};
-  const call=resolveCall(grant,tool,args);
-  if(call.action)return {...approvalBinding(call),internal:internalAction(body.workspace_write_mode,call.action)};
 }
 function internalAction(mode,action){
   return (mode==="direct"||mode==="continuation"||mode==="ingress")&&catalog[action]?.internal===true;
@@ -436,7 +422,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     const token=randomBytes(32).toString("hex");
     const grant={
       userID:body.user_id,botID:body.bot_id,sessionKey:body.session_key,
-      ...conversationScope(body),allowed_tools:[...grantedNames(body)],
+      scope:Object.freeze({...conversationScope(body),allowed_tools:Object.freeze([...grantedNames(body)])}),
       session,revoked:false,activeTurn:null,
     };
     grants.set(token,grant);
@@ -446,6 +432,24 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     const grant=grants.get(token);
     if(!valid(grant)||grant.activeTurn)throw new Error("Invalid MCP turn lease");
     const turn={turnID,serverCallbackToken,expiresAt,controller:new AbortController(),correlationID:randomUUID()};
+    // Both review paths use this lease. Only the transport sees the callback token.
+    turn.requestApproval=async(request,signal)=>{
+      if(!active(grant,turn))return {status:"expired"};
+      const timeout=AbortSignal.timeout(request.timeout_seconds*1000+1500);
+      turn.pendingReviews=(turn.pendingReviews??0)+1;
+      try{
+        const response=await fetch(callback+"/internal/v1/approvals",{
+          method:"POST",redirect:"error",headers:{Authorization:"Bearer "+serverCallbackToken,"Content-Type":"application/json"},
+          body:JSON.stringify(request),signal:AbortSignal.any([turn.controller.signal,timeout,signal].filter(Boolean))
+        });
+        const data=await response.json();
+        if(!active(grant,turn)||response.status===409&&data?.code==="APPROVAL_EXPIRED")return {status:"expired"};
+        if(response.ok&&["allowed","denied","expired"].includes(data?.status))return data;
+      }catch{
+        if(timeout.aborted)return {status:"expired"};
+      }finally{turn.pendingReviews--}
+      return {status:"failed"};
+    };
     turn.timer=setTimeout(()=>{if(grant.session)deactivateTurn(token);else revokeGrant(token)},Math.max(0,expiresAt-Date.now())).unref();
     grant.activeTurn=turn;
   }
@@ -461,14 +465,21 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     const grant=grants.get(token);
     if(!active(grant))throw new Error("Inactive MCP turn");
     const turn=grant.activeTurn;
-    return {committedCard:()=>turn.committedCard===true,mcpToolNames:allowedTools(grant).map(tool=>tool.name),correlationID:turn.correlationID,
+    return {committedCard:()=>turn.committedCard===true,mcpToolNames:allowedTools(grant.scope).map(tool=>tool.name),correlationID:turn.correlationID,
       // CLI service trust permits transport, not an action. For adapters
       // without native item events the bridge itself owns the request ID.
       onSecretInput(protect){turn.protectSecret=protect},
+      sourcePending:()=>turn.sourcePending>0,
       onHandoffTimeout(expire){turn.expireHandoff=expire},
       requireReviews({mode,seconds},native,onExpired){
         if(!active(grant,turn))throw new Error("Invalid approval lease");
         turn.review={native,mode,seconds,onExpired};
+      },
+      requestApproval:turn.requestApproval,
+      approvalCall(tool,args){
+        if(!active(grant,turn))return;
+        const call=resolveCall(grant.scope,tool,args);
+        if(call.action)return {...approvalBinding(call),internal:internalAction(grant.scope.workspaceWriteMode,call.action)};
       },
       expireApproval:()=>expireApproval(token,grant,turn),
       bindApproval(gate){
@@ -488,7 +499,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     const token=(req.headers.authorization||"").match(/^Bearer ([a-f0-9]{64})$/)?.[1];
     const grant=grants.get(token);
     if(!valid(grant)||!grant.session&&!active(grant)){json(res,401,{error:"invalid MCP capability"});return}
-    const admittedTurn=grant.activeTurn;
+    const {scope,activeTurn:admittedTurn}=grant;
     correlationID=admittedTurn?.correlationID;
     const origin=req.headers.origin;
     if(origin&&origin!=="http://127.0.0.1:"+server.address().port){json(res,403,{error:"invalid origin"});return}
@@ -506,7 +517,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       return respond({protocolVersion:version,capabilities:{tools:{listChanged:false}},serverInfo:{name:"skiff",version:"1.0.0"}});
     }
     if(method==="ping")return respond({});
-    if(method==="tools/list")return respond({tools:allowedTools(grant)});
+    if(method==="tools/list")return respond({tools:allowedTools(scope)});
     if(method!=="tools/call"){category="unknown_method";json(res,200,rpcError(id,-32601,"Method not found"));return}
     const turn=admittedTurn;
     if(!active(grant,turn)){json(res,401,{error:"inactive MCP turn"});return}
@@ -521,28 +532,30 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     // Even rejected attempts may be present in native tool history.
     if(tool==="use_action"&&input.action==="secrets.save"&&typeof input.input?.value==="string"&&input.input.value)
       turn.protectSecret?.(input.input.value);
-    const call=resolveCall(grant,tool,input);
+    const call=resolveCall(scope,tool,input);
     try{
       // A rejected save never reaches the vault callback. Send only a
       // turn-keyed match hint for the owner's already submitted message.
       if(tool==="use_action"&&input.action==="secrets.save"&&typeof input.input?.value==="string"&&
-        grantedNames(grant).has("save_secret")&&(call.error||turn.approve||turn.review?.mode==="prompt")){
+        grantedNames(scope).has("save_secret")&&(call.error||turn.approve||turn.review?.mode==="prompt")){
         const bytes=Buffer.from(input.input.value.trim());
         if(bytes.length>=6&&bytes.length<=32768){
           const mac=b=>createHmac("sha256",turn.serverCallbackToken).update(b).digest("hex");
           const tag={Prefix:mac(bytes.subarray(0,6)),Full:mac(bytes),Size:bytes.length};
           bytes.fill(0);
+          turn.sourcePending=(turn.sourcePending??0)+1;
           const response=await fetch(callback+"/internal/tools/protect_secret_source",{
             method:"POST",redirect:"error",headers:{Authorization:"Bearer "+turn.serverCallbackToken,"Content-Type":"application/json"},
             body:JSON.stringify({tag}),signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(5000)])
           });
           await response.body?.cancel();
           if(!response.ok)return rejectTool(403,"Source protection unavailable");
+          turn.sourcePending--;
         }
       }
       if(call.error)return rejectTool(call.error,call.message,call.field);
       const {name,args,action}=call;
-      if(authorize!==authorizeTool&&!await authorize({...grant,turnID:turn.turnID,serverCallbackToken:turn.serverCallbackToken,expiresAt:turn.expiresAt},tool,input))return rejectTool(403,"HTTP 403: Tool not permitted in this conversation");
+      if(authorize!==authorizeTool&&!await authorize({...grant,...scope,turnID:turn.turnID,serverCallbackToken:turn.serverCallbackToken,expiresAt:turn.expiresAt},tool,input))return rejectTool(403,"HTTP 403: Tool not permitted in this conversation");
       if(!active(grant,turn)){json(res,401,{error:"inactive MCP turn"});return}
       if(call.discovery)return respond(toolResult(JSON.stringify(call.discovery)));
       const clean=redactor([token,turn.serverCallbackToken,callback,...Object.entries(process.env)
@@ -564,7 +577,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       }
       const headers={Authorization:"Bearer "+turn.serverCallbackToken,"Content-Type":"application/json"};
       const review=turn.review;
-      const internal=internalAction(grant.workspaceWriteMode,action);
+      const internal=internalAction(scope.workspaceWriteMode,action);
       const proofNeeded=(review?.mode==="prompt"&&!internal&&(review.native||!execSafe.has(name)))||action==="connectors.send";
       if(turn.approve||proofNeeded){
         let proof;
@@ -573,21 +586,9 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
           if(proof?.status==="expired")return expired();
         }else if(review&&!(review.native&&review.mode==="prompt")){
           const item_digest=createHash("sha256").update(randomUUID()).digest("hex");
-          const timeout=AbortSignal.timeout(review.seconds*1000+1500);
-          try{
-            turn.pendingReviews=(turn.pendingReviews??0)+1;
-            const response=await fetch(callback+"/internal/v1/approvals",{
-              method:"POST",redirect:"error",headers,
-              signal:AbortSignal.any([turn.controller.signal,timeout]),
-              body:JSON.stringify({operation:"tool",target:"skiff",timeout_seconds:review.seconds,item_digest,...approvalBinding(call)})
-            });
-            const data=await approvalResult(response);
-            if(data.status==="allowed"&&data.approval_id)proof={approval_id:data.approval_id,item_digest};
-            if(data.status==="expired")return expired();
-          }catch(error){
-            if(timeout.aborted)return expired();
-            throw error;
-          }finally{turn.pendingReviews--}
+          const data=await turn.requestApproval({operation:"tool",target:"skiff",timeout_seconds:review.seconds,item_digest,...approvalBinding(call)});
+          if(data.status==="allowed"&&data.approval_id)proof={approval_id:data.approval_id,item_digest};
+          if(data.status==="expired")return expired();
         }
         function expired(){
           expireApproval(token,grant,turn);
@@ -600,7 +601,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
           headers["X-Skiff-Item"]=proof.item_digest;
         }
       }
-      if(["send_to_bot","dispatch_worker","create_project_task","ask_project_task"].includes(name)){
+      if(["send_to_bot","dispatch_worker","create_project_task","ask_project_task","export_secret_card"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
           return rejectTool(400,"HTTP 400: Missing tool operation ID");
@@ -611,11 +612,11 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         body:JSON.stringify({action,input:args}),signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(30000)])
       });
       callbackStatus=response.status;
-      const preserveProjectPaths=response.ok&&grant.permission==="plain_chat"&&!grant.external&&!grant.project&&!grant.webhookPermission&&
+      const preserveProjectPaths=response.ok&&scope.permission==="plain_chat"&&!scope.external&&!scope.project&&!scope.webhookPermission&&
         ["lookup_projects","create_project","update_project"].includes(name);
-      const preserveMemory=response.ok&&memoryRead.includes(name)&&privateMemory(grant);
+      const preserveMemory=response.ok&&memoryRead.includes(name)&&privateMemory(scope);
       const preserveTaskPaths=response.ok&&(name==="inspect_worker_progress"||
-        grant.permission==="plain_chat"&&grant.rootOrigin==="owner_workbench"&&!grant.external&&!grant.im&&!grant.project&&!grant.webhookPermission&&
+        scope.permission==="plain_chat"&&scope.rootOrigin==="owner_workbench"&&!scope.external&&!scope.im&&!scope.project&&!scope.webhookPermission&&
         ["list_project_tasks","list_workers","list_collaborations"].includes(name));
       const result=await responseText(response,redact,preserveProjectPaths,name==="search_workspace",preserveMemory,preserveTaskPaths);
       if(response.ok&&!result.isError&&["ask_project_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card"].includes(name))turn.committedCard=true;

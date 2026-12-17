@@ -101,9 +101,10 @@ func decisionChanged(ctx context.Context, t *sql.Tx, user, session, activity str
 			outcome = "done"
 		}
 		exec(ctx, t, `UPDATE items SET status=$3 WHERE user_id=$1 AND id=$2 AND status='doing'
+         AND epoch=(SELECT task_epoch FROM decisions WHERE user_id=$1 AND id=$4)
 		 AND NOT EXISTS(SELECT FROM workers WHERE user_id=$1 AND task_id=$2)
 		 AND NOT EXISTS(SELECT FROM task_cards WHERE kind='request' AND user_id=$1 AND task_id=$2)
-		 AND NOT EXISTS(SELECT FROM decisions WHERE user_id=$1 AND task_id=$2 AND status='pending')`, user, task, outcome)
+		 AND NOT EXISTS(SELECT FROM decisions WHERE user_id=$1 AND task_id=$2 AND status='pending')`, user, task, outcome, activity)
 	} else if !standalone && kind != "worker-decision" {
 		exec(ctx, t, `UPDATE items SET updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, user, task)
 	}

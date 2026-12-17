@@ -411,15 +411,15 @@ func TestSessionHandoffHistoryBudget(t *testing.T) {
 	turn := id()
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", session, turn)
 	for i := 0; i < 205; i++ {
-		exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'assistant',$3,clock_timestamp())", id(), session, fmt.Sprintf("history-%03d", i))
+		exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'user',$3,clock_timestamp(),'{"owner_workbench":true}')`, id(), session, fmt.Sprintf("history-%03d", i))
 	}
 	call := callContext{Actor: p, Bot: bot, Session: session, Turn: turn, SourceMessageID: id()}
 	actual := a.handoffPrompt(ctx, call, "current", "", true)
-	if strings.Count(actual, "assistant:") != 200 || strings.Contains(actual, "history-004") || !strings.Contains(actual, "history-005") ||
+	if strings.Count(actual, "user:") != 200 || strings.Contains(actual, "history-004") || !strings.Contains(actual, "history-005") ||
 		!strings.Contains(actual, "history-204") || !strings.Contains(actual, handoffTruncated) || strings.Index(actual, "history-005") >= strings.Index(actual, "history-204") {
 		t.Fatal("count or chronology limit violated")
 	}
-	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'assistant',$3,clock_timestamp())", id(), session, strings.Repeat("中文😀", 20000)+"newest-tail")
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'user',$3,clock_timestamp(),'{"owner_workbench":true}')`, id(), session, strings.Repeat("中文😀", 20000)+"newest-tail")
 	actual = a.handoffPrompt(ctx, call, "current", "", true)
 	if !utf8.ValidString(actual) || len(actual)-len("current") > handoffMaxBytes || !strings.Contains(actual, "newest-tail") || !strings.Contains(actual, handoffTruncated) {
 		t.Fatal("UTF-8 byte limit violated", len(actual))

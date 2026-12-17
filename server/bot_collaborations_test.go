@@ -65,13 +65,15 @@ func (f *collaborationFixture) cap(p actor, bot, session, turn string) string {
 	return token
 }
 
-func (f *collaborationFixture) tool(token, name string, i map[string]any, status int) map[string]any {
+func (f *collaborationFixture) tool(token, name string, i map[string]any, status int, operation ...string) map[string]any {
 	f.t.Helper()
 	if i == nil {
 		i = map[string]any{}
 	}
 	r := httptest.NewRequest("POST", "/internal/tools/"+name, bytes.NewReader(mustJSON(i)))
-	if name == "use_action" {
+	if len(operation) > 0 {
+		r.Header.Set("X-Skiff-Tool-Operation", operation[0])
+	} else if name == "use_action" {
 		r.Header.Set("X-Skiff-Tool-Operation", digest(id()))
 	}
 	r.Header.Set("Authorization", "Bearer "+token)
@@ -79,6 +81,9 @@ func (f *collaborationFixture) tool(token, name string, i map[string]any, status
 	f.a.handler().ServeHTTP(w, r)
 	if w.Code != status {
 		f.t.Fatalf("%s: expected %d got %d: %s", name, status, w.Code, w.Body)
+	}
+	if status == 204 {
+		return nil
 	}
 	var result map[string]any
 	must(json.Unmarshal(w.Body.Bytes(), &result))

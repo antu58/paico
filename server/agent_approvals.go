@@ -11,6 +11,11 @@ import (
 	"time"
 )
 
+type approvalWaiter struct {
+	call   callContext
+	answer chan string
+}
+
 // Only the runtime holds the server callback capability. Neither the CLI nor
 // MCP receives it. Keep the callback open: losing it revokes the live request.
 func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +65,7 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	approval, activity := id(), id()
 	answer := make(chan string, 1)
-	a.approvals.Store(activity, answer)
+	a.approvals.Store(activity, approvalWaiter{call, answer})
 	defer a.approvals.Delete(activity)
 	engine := firstConfigured(externalAgentNames[call.ChatEngine], localized(lang, "智能体", "Agent"))
 	summary := engine + localized(lang, " 请求", " requests permission to ") + label + " · " + targetLabel
@@ -175,15 +180,24 @@ func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]string{"status": status, "task_id": task, "activity_id": activity, "approval_id": approval})
 		return
 	}
+	live := waiter.(approvalWaiter)
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		a.chatSessionBot(ctx, t, p, session)
-		require(exists(ctx, t, `SELECT FROM decisions d JOIN bot_sessions s ON (d.user_id,d.session_id,d.turn_id)=(s.user_id,s.id,s.active_turn_id)
-        WHERE d.user_id=$1 AND s.id=$2 AND d.id=$3 AND d.task_id=$4 AND d.payload_json#>>'{card,approval_id}'=$5
-        AND d.kind='agent-approval' AND d.status='pending' AND d.expires_at>clock_timestamp() FOR UPDATE OF d`, p.UserID, session, activity, task, approval), 409, "approval no longer active")
+		var valid bool
+		err := t.QueryRowContext(ctx, `SELECT d.expires_at>clock_timestamp() AND EXISTS(
+          SELECT FROM items i WHERE (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch) AND i.status IN `+taskActive+`)
+          FROM decisions d WHERE (d.user_id,d.session_id,d.id,d.task_id,d.turn_id)=($1,$2,$3,$4,$5)
+          AND d.payload_json#>>'{card,approval_id}'=$6 AND d.kind='agent-approval' AND d.status='pending' FOR UPDATE`,
+			p.UserID, session, activity, task, live.call.Turn, approval).Scan(&valid)
+		require(err != sql.ErrNoRows, 409, "approval no longer active")
+		must(err)
+		if !valid || !live.call.workspaceLive(ctx, t) {
+			status = "expired"
+		}
 		settleDecision(ctx, t, p.UserID, session, activity, status)
 	})
-	waiter.(chan string) <- status
+	live.answer <- status
+	require(status != "expired", 409, approvalExpiredCode+": approval expired")
 	jsonOut(w, 200, map[string]string{"status": status, "task_id": task, "activity_id": activity, "approval_id": approval})
 }
 

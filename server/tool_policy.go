@@ -21,11 +21,11 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 	rules := []toolRule{
 		{p.audience != externalMemoryAudience, false, []string{"list_memory_topics", "read_memory_topic", "read_memory_index"}},
 		{f.save && (p.internal || p.original), false, []string{"save_memory"}},
-		{p.original, true, []string{"save_secret", "export_secret_card"}},
+		{p.original, false, []string{"save_secret", "export_secret_card"}},
 		{p.execute, false, []string{"list_secrets"}},
 		{p.execute, true, []string{"dispatch_worker"}},
 		{p.execute, false, []string{"send_to_bot", "update_project_task"}},
-		{p.mode != "none", true, []string{"ask_project_task"}},
+		{p.mode != "none", false, []string{"ask_project_task"}},
 		{p.workspace || p.execute, false, []string{"lookup_nodes"}},
 		{p.workspace || p.execute || p.shared, false, []string{"lookup_bots"}},
 		{p.workspace || p.shared, false, []string{"lookup_projects", "list_project_tasks"}},
@@ -33,8 +33,8 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.internal, false, []string{"list_collaborations", "create_project_task"}},
 		{p.internal && f.received, false, []string{"reply_collaboration"}},
 		{p.internal && f.connectors, false, []string{"list_connectors", "send_connector_message"}},
-		{p.shared || c.Permission == "plain_chat" && p.connector, false, []string{"request_external_admission"}},
-		{p.internal || p.shared, false, []string{"list_schedules"}},
+		{p.shared && c.Permission == "read_only" || c.Permission == "plain_chat" && p.connector, false, []string{"request_external_admission"}},
+		{p.internal || p.shared && c.Permission == "read_only", false, []string{"list_schedules"}},
 		{p.direct, true, []string{"create_project", "create_schedule", "update_schedule", "delete_schedule"}},
 		{p.direct, false, []string{"search_workspace"}},
 		{p.upkeep, false, []string{"remember_fact", "forget_fact", "demote_fact"}},
@@ -92,10 +92,6 @@ func (a *app) authorizeTool(ctx context.Context, c callContext, name string) con
 		require(a.owner(ctx, a.db, c.Actor) && a.botAccess(ctx, a.db, c.Actor, c.Bot), 403, "owner required")
 	} else {
 		require(activeUser(ctx, a.db, c.Actor.UserID) && a.botAccess(ctx, a.db, c.Actor, c.Bot), 403, "Pai access revoked")
-	}
-	// Runtime lease probes, not callable MCP operations.
-	if name == "schedule_turn_valid" || name == "collaboration_turn_valid" {
-		return ctx
 	}
 	f := c.Tools
 	if f == nil {

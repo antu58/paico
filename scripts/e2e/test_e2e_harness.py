@@ -242,27 +242,40 @@ class Harness(unittest.TestCase):
         self.assertIn(('DELETE', f'/bots/{s.bot}/webhooks/{s.hook}'), s.calls)
 
     def test_m10_binds_the_collaboration_thread_and_requires_unsaved_context(self):
-        a, b, origin, sid, prior, saved, batch = (uid()[:8] for _ in range(7))
-        f = Mock(sessions={})
-        f.pair.return_value, f.bot.return_value = (a, origin), b
-        f.until.side_effect = lambda fn, _: fn()
-        link = dict(origin_session_id=origin, from_bot_id=a, to_bot_id=b,
-                    target_session_id=sid, status='completed')
-        for source, answer in [(a, batch + saved), (a, saved), (b, batch + saved)]:
+        a, b, origin, sid, other = (uid() for _ in range(5))
+        seed, prior, saved, batch, final = marks = [uid()[:8] for _ in range(5)]
+        complete = seed + prior + saved + final
+
+        def run(status='completed', source=a, first=prior, follow=batch + saved,
+                initial=seed, alternate=prior, page=prior + saved, last=complete):
+            f = Mock(sessions={})
+            f.pair.return_value, f.bot.return_value, f.session.return_value = (a, origin), b, other
+            f.until.side_effect = lambda fn, _: fn()
+            link = dict(origin_session_id=origin, from_bot_id=a, to_bot_id=b,
+                        target_session_id=sid, status=status)
             f.api.get.side_effect = [{'items': [link]}, {'items': [dict(id=sid, source_bot_id=source)]}]
-            f.memory.side_effect = [prior, prior + saved]
-            f.chat.side_effect = [prior, answer]
-            with patch.object(runner.memory, 'uid', side_effect=[prior, saved, batch]):
-                if source != a or batch not in answer:
-                    with self.assertRaises(Check):
-                        runner.memory.collaboration(f)
-                else:
-                    runner.memory.collaboration(f)
-                    self.assertEqual(f.sessions, {sid: b})
-                    first, second = (c.args for c in f.chat.call_args_list)
-                    self.assertEqual((first[0], second[0]), (sid, sid))
-                    self.assertNotIn(prior, first[1])
-                    self.assertNotIn(batch, second[1])
+            f.memory.side_effect = [initial, alternate, page, last]
+            f.chat.side_effect = ['', first, follow]
+            with patch.object(runner.memory, 'uid', side_effect=marks):
+                runner.memory.collaboration(f)
+            return f
+
+        f = run()
+        self.assertEqual(f.sessions, {sid: b})
+        self.assertEqual([c.args[0] for c in f.chat.call_args_list], [other, sid, sid])
+        write, first, second = [c.args[1] for c in f.chat.call_args_list]
+        self.assertIn(prior, write)
+        self.assertNotIn(prior, f.send.call_args.args[1] + first + second)
+        self.assertNotIn(batch, second)
+        self.assertNotIn(saved, second)
+        for status in ('failed', 'canceled'):
+            with self.assertRaisesRegex(Check, '委派失败'):
+                run(status=status)
+        for failure in [dict(source=b), dict(initial=''), dict(alternate=''), dict(first=''),
+                        dict(page=prior), dict(page=saved + batch), dict(follow=saved), dict(follow=batch),
+                        dict(last=complete + batch), dict(last=seed + prior + saved), dict(last=final)]:
+            with self.subTest(case=list(failure)), self.assertRaises(Check):
+                run(**failure)
 
     def test_t5_rejects_success_or_missing_exit_evidence(self):
         api = Mock(timeout=1)
