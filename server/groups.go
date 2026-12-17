@@ -64,6 +64,9 @@ func (a *app) insertGroup(ctx context.Context, t *sql.Tx, p actor, key string, d
 	if data.Description == "" && len(descriptions) > 0 {
 		data.Description = strings.Join(descriptions, "；")
 	}
+	for _, value := range []string{data.Name, data.Description, data.ContextNote} {
+		a.safeMemoryText(value, "")
+	}
 	exec(ctx, t, "INSERT INTO project_groups(user_id,id,name,description,context_note) VALUES($1,$2,$3,$4,$5)", p.UserID, key, data.Name, data.Description, data.ContextNote)
 	b, err := json.Marshal(data.BotIDs)
 	must(err)
@@ -71,7 +74,6 @@ func (a *app) insertGroup(ctx context.Context, t *sql.Tx, p actor, key string, d
 	for _, project := range data.ProjectIDs {
 		changed(ctx, t, "UPDATE projects SET group_id=$3 WHERE user_id=$1 AND id=$2 AND group_id IS NULL", p.UserID, project, key)
 	}
-	a.syncProjectMemory(ctx, t, p.UserID, "")
 	return data
 }
 
@@ -88,7 +90,6 @@ func (a *app) groupBootstrapHTTP(w http.ResponseWriter, r *http.Request) {
 	i := readInput(w, r)
 
 	data := parseGroup(i)
-	defer a.quotaWriteLock(ctx, p.UserID)()
 	key, session := id(), ""
 	var bot, content string
 	tx(ctx, a.db, func(t *sql.Tx) {
@@ -108,9 +109,6 @@ func (a *app) projectGroups(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), r.PathValue("id")
 	if key != "" {
 		safeID(key)
-	}
-	if r.Method != "GET" {
-		defer a.quotaWriteLock(ctx, p.UserID)()
 	}
 	switch r.Method {
 	case "GET":
@@ -134,11 +132,8 @@ func (a *app) projectGroups(w http.ResponseWriter, r *http.Request) {
 	case "DELETE":
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
-			var code string
-			must(t.QueryRowContext(ctx, "SELECT code FROM project_groups WHERE user_id=$1 AND id=$2", p.UserID, key).Scan(&code))
 			exec(ctx, t, "UPDATE projects SET group_id=NULL WHERE user_id=$1 AND group_id=$2", p.UserID, key)
 			changed(ctx, t, "DELETE FROM project_groups WHERE user_id=$1 AND id=$2", p.UserID, key)
-			a.syncProjectMemory(ctx, t, p.UserID, code)
 		})
 		w.WriteHeader(204)
 	}
@@ -151,7 +146,6 @@ func (a *app) answerGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	require(i.yes("confirm"), 400, "explicit confirmation required")
-	defer a.quotaWriteLock(ctx, p.UserID)()
 	key := id()
 	var content string
 	tx(ctx, a.db, func(t *sql.Tx) {

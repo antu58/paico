@@ -57,6 +57,7 @@ func (a *app) consumeIdentityEvent(ctx context.Context, msg *nats.Msg) (err erro
 		exec(ctx, t, `UPDATE users SET deleted_at=$2,memory_upkeep_enabled=false WHERE id=$1 AND deleted_at IS NULL`, user, e.Occurred)
 		exec(ctx, t, `UPDATE scheduled_tasks SET enabled=false,status='paused',next_run_at=NULL,running_at=NULL,updated_at=now()
             WHERE user_id=$1 AND (enabled OR status='active' OR running_at IS NOT NULL)`, user)
+		exec(ctx, t, `DELETE FROM user_secrets WHERE user_id=$1`, user)
 		exec(ctx, t, `DELETE FROM schedule_run_requests WHERE user_id=$1`, user)
 		exec(ctx, t, `UPDATE connectors SET enabled=false,updated_at=now() WHERE user_id=$1 AND enabled`, user)
 		exec(ctx, t, `UPDATE bot_webhook_deliveries SET status='failed',completed_at=now(),error_message='account unavailable'
@@ -75,7 +76,7 @@ func (a *app) consumeIdentityEvent(ctx context.Context, msg *nats.Msg) (err erro
 		exec(ctx, t, `DELETE FROM worker_completion_listeners WHERE user_id=$1`, user)
 		exec(ctx, t, `UPDATE node_agents SET ready=false WHERE user_id=$1 AND ready`, user)
 		exec(ctx, t, `UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL WHERE user_id=$1 AND active_turn_id IS NOT NULL`, user)
-		exec(ctx, t, `UPDATE decisions SET push_due_at=NULL WHERE user_id=$1 AND push_due_at IS NOT NULL`, user)
+		exec(ctx, t, `UPDATE notification_intents SET due_at=NULL WHERE user_id=$1 AND due_at IS NOT NULL`, user)
 		exec(ctx, t, `UPDATE agent_nodes SET online=false,connection_id='' WHERE user_id=$1 AND online`, user)
 	})
 	// A replay also retries post-commit teardown. Synchronize with the gap

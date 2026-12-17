@@ -40,7 +40,7 @@ case "$*" in
   [ "$PWD" = %q ] || exit 8
   case "$*" in *'sandbox_workspace_write.writable_roots=["'"$PWD"'"]'*) ;; *) exit 9;; esac
   printf 'direct report' > report.txt
-  printf '%%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"completed"}}'
+  printf '%%s\n' '{"type":"thread.started","thread_id":"fixture-session"}' '{"type":"item.completed","item":{"type":"agent_message","text":"completed"}}'
   ;;
 *)
   [ "$PWD" = %q ] || exit 10
@@ -60,7 +60,6 @@ esac
 	}
 	j.ResumeHistory = []protocol.WorkerDecisionPayload{{QuestionID: "fixture", OptionID: chooseTaskDirectory, CustomInput: repo}}
 	j.SessionRef = card.SessionRef
-	fixtureExternalHistory(t, "codex", card.SessionRef, "intact")
 	if card = runJob(context.Background(), c, &cache{}, conn, j); card != nil {
 		t.Fatalf("unexpected suspension: %+v", card)
 	}

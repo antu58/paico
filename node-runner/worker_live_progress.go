@@ -150,13 +150,14 @@ var progressPEMEnd = regexp.MustCompile(`-----END [^-\r\n]*PRIVATE KEY-----`)
 
 func redactProgressText(text string) string {
 	text = privateKey.ReplaceAllString(text, "[redacted]")
-	text = credentialField.ReplaceAllString(text, "[redacted]")
+	text = credentialField.ReplaceAllStringFunc(text, maskedField)
 	text = credentialShape.ReplaceAllString(text, "[redacted]")
 	return progressURLCredential.ReplaceAllString(text, "${1}[redacted]@")
 }
 
 // Each stream has its own PEM state so even multi-line keys cannot leak.
 type progressObserver struct {
+	injected        *secretMatcher
 	store           *liveProgressStore
 	id              string
 	redact          func(string) string
@@ -167,6 +168,7 @@ type progressObserver struct {
 }
 
 func (o *progressObserver) clean(text string) string {
+	text = o.injected.redact(text)
 	if o.inPEM {
 		if end := progressPEMEnd.FindStringIndex(text); end != nil {
 			o.inPEM = false
@@ -212,6 +214,17 @@ func (o *progressObserver) delta(text string) {
 		return
 	}
 	o.store.touch(o.id, "正在生成回复")
+	// A newline may be part of a credential. Hold secret-bearing deltas until
+	// the step ends; oversized fragments never become live previews.
+	if o.injected != nil {
+		if len(o.partial)+len(text) > 16<<10 {
+			o.droppingPartial = true
+			o.partial = ""
+		} else if !o.droppingPartial {
+			o.partial += text
+		}
+		return
+	}
 	for len(text) > 0 {
 		part, rest, lineEnd := strings.Cut(text, "\n")
 		if !o.droppingPartial {

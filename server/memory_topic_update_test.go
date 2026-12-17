@@ -42,8 +42,7 @@ func TestFoundationMemoryRevisionCAS(t *testing.T) {
 		t.Fatal("withdrawal diverged")
 	}
 	f.fact(`SELECT FROM memory_revisions WHERE entry_id=$1 AND status='retracted' AND revision=2`, middle["entry_id"])
-	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM bot_memory_events WHERE bot_id=$1 AND (summary LIKE '%唯一更正%' OR summary LIKE '%旧值%'))`, f.bots[0])
-	f.fact(`SELECT FROM bot_memory_events WHERE bot_id=$1 AND summary LIKE '%retracted%'`, f.bots[0])
+	f.fact(`SELECT FROM bot_memory_events WHERE bot_id=$1 AND action='forget' AND change_refs IS NOT NULL`, f.bots[0])
 	f.tool(f.sender, "save_memory", map[string]any{"note": "撤回示例"}, 200)
 	f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "note": "撤回示例"}, 200)
 	if rows := f.tool(f.sender, "read_memory_index", map[string]any{"scope": "all_current", "query": "撤回示例"}, 200)["entries"].([]any); len(rows) != 0 {
@@ -53,7 +52,7 @@ func TestFoundationMemoryRevisionCAS(t *testing.T) {
 
 func TestFoundationMemoryBeyondHotView(t *testing.T) {
 	f, dir, _ := personalFixture(t)
-	core := "# Memory\n- 主人核心约定\n" + strings.Repeat("- 示例\n", 149) + "- 第151条可达\n" + projectMemoryStart + strings.Repeat("项目资料", 20000) + "\n" + projectMemoryEnd
+	core := "# Memory\n- 主人核心约定\n" + strings.Repeat("- 示例\n", 4000) + "- 第151条可达\n" + projectMemoryStart + strings.Repeat("项目资料", 20000) + "\n" + projectMemoryEnd
 	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte(core), 0600))
 	hot := parsePersonalIndex(core).hotView()
 	if !strings.Contains(hot, "主人核心约定") || strings.Contains(hot, "第151条可达") || len(hot) > 48<<10 {

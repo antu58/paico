@@ -1309,7 +1309,7 @@ final class PaiCoTests: XCTestCase {
             }
             if path.hasSuffix("/retry") {
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
-                XCTAssertEqual(fields, ["message_id": "persisted"])
+                XCTAssertEqual(fields, ["message_id": "failure-persisted"])
                 retryID = fields["message_id"]!
                 return (200, MockProtocol.json(["session_id": request.url!.deletingLastPathComponent().lastPathComponent]))
             }
@@ -1333,7 +1333,16 @@ final class PaiCoTests: XCTestCase {
                 if text == "setup" { return (409, MockProtocol.json(["code": "CLOUD_AGENT_SETUP_REQUIRED"])) }
                 if text == "route" { return (409, MockProtocol.json(["execution_route": ["status": "offline", "message": "offline"]])) }
                 if ["INTENT_CONFLICT", "INTENT_CANCELED"].contains(text) { return (409, MockProtocol.json(["code": text])) }
-                if text == "persisted" { return (503, MockProtocol.json(["session_id": id, "message_id": text, "code": "CLI_NOT_FOUND"])) }
+                if text == "persisted" {
+                    // The accepted input stays sent. The failed assistant reply owns retry.
+                    let input: [String: Any] = ["id": text, "role": "user", "content": text, "client_message_id": key,
+                                                "status": "sent", "turn_id": "attempt", "created_at": Conversation.now()]
+                    let failure: [String: Any] = ["id": "failure-persisted", "role": "assistant", "content": "Unavailable",
+                                                  "reply_to_message_id": text, "status": "failed", "turn_id": "attempt", "created_at": Conversation.now()]
+                    lock.withLock { rows[id] = ["id": id, "bot_id": "b", "status": "idle", "messages": [input, failure],
+                                                "title": text, "updated_at": Conversation.now()] }
+                    return (503, MockProtocol.json(["session_id": id, "message_id": text, "code": "CLI_NOT_FOUND"]))
+                }
                 if let status = Int(text) { return (status, MockProtocol.json(["error": "unconfirmed"])) }
                 if text == "cancel" { throw URLError(.cancelled) }
                 if text == "timeout" { throw URLError(.timedOut) }
@@ -1450,11 +1459,14 @@ final class PaiCoTests: XCTestCase {
         }
         _ = await app.send(bot: bot, conversation: id, message: "persisted", dispatch: false, agent: nil)
         let persisted = try XCTUnwrap(app.chatConversation(id)?.messages.first { $0.id == "persisted" })
-        XCTAssertEqual(persisted.status, "failed")
+        XCTAssertEqual(persisted.status, "sent")
+        XCTAssertFalse(persisted.allowsRetry)
+        try await app.reload(sessionIDs: [id])
+        let failed = try XCTUnwrap(app.chatConversation(id)?.messages.first { $0.reply_to_message_id == persisted.id && $0.replyFailed })
         XCTAssertTrue(app.localSends.isEmpty)
         let posts = requests.count
-        _ = await app.retryMessage(sessionID: id, messageID: persisted.id)
-        XCTAssertEqual(retryID, persisted.id)
+        _ = await app.retryMessage(sessionID: id, messageID: failed.id)
+        XCTAssertEqual(retryID, failed.id)
         XCTAssertEqual(requests.count, posts)
         let old = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: "stale", dispatch: false, agent: nil))
         app.clearAttachmentReferences()

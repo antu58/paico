@@ -42,7 +42,7 @@ it("delivers schedule.updated through the authenticated notification stream", as
     expect(path).toBe("/notifications/stream");
     expect(new Headers(init.headers).get("Authorization")).toBe("Bearer fixture");
     expect(new Headers(init.headers).get("X-Skiff-Browser-OS")).toBe("Android 15");
-    expect(new Headers(init.headers).get("X-Skiff-Notification-Features")).toBe("chat-stream-v1");
+    expect(new Headers(init.headers).get("X-Skiff-Notification-Features")).toBe("chat-stream-v1,notice-v1");
     return new Response("event: ready\ndata: {}\n\n" + frame({...event,user_id:"other",event_id:"other"}) + frame(event) + frame(event),
       {headers:{"content-type":"text/event-stream"}});
   });

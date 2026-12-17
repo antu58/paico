@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,33 +23,16 @@ func memoryContinuation(f *collaborationFixture, bot, session, turn, source stri
 	f.a.callsMu.Unlock()
 }
 
-// Verify exact evidence, not just HTTP 200, and both files touched by a topic save.
-func checkDeviceSave(f *collaborationFixture, states map[string]string, allowed bool) {
+func checkDeviceSave(f *collaborationFixture, note string) {
 	f.t.Helper()
-	const note = "发布时核对变更清单"
-	f.a.callsMu.Lock()
 	c := f.a.calls[f.sender]
-	f.a.callsMu.Unlock()
-	dir := filepath.Join(f.a.root, f.p.UserID, "bots", c.Bot)
-	index, topic := filepath.Join(dir, "MEMORY.md"), filepath.Join(dir, "memory/releases.md")
-	before := memoryContents(f.t, index)
 	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": note, "topic": "releases"}}, 200)
-	want := "insufficient_evidence"
-	if allowed {
-		want = "saved"
-	}
-	f.fact(`SELECT FROM bot_memory_save_requests WHERE id=$1 AND source_message_id=$2 AND turn_id=$3 AND status=$4
-		AND evidence_json->'device_states'=$5::jsonb`, out["save_id"], c.SourceMessageID, c.Turn, want, string(mustJSON(states)))
-	if allowed {
-		f.fact("SELECT FROM bot_memory_events WHERE bot_id=$1", c.Bot)
-		if out["saved"] != true || !strings.Contains(memoryContents(f.t, index), note) || !strings.Contains(memoryContents(f.t, topic), note) {
-			f.t.Fatal("missing saved fact", out)
-		}
-		return
-	}
-	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_memory_events WHERE bot_id=$1)", c.Bot)
-	if _, err := os.Stat(topic); !os.IsNotExist(err) || before != memoryContents(f.t, index) || out["status"] != "rejected" || out["reason"] != want {
-		f.t.Fatal("rejected save changed files or returned wrong reason", out)
+	f.fact(`SELECT FROM bot_memory_save_requests WHERE id=$1 AND source_message_id=$2 AND turn_id=$3 AND status='saved'`, out["save_id"], c.SourceMessageID, c.Turn)
+	var topic string
+	must(f.a.db.QueryRow("SELECT topic FROM memory_topic_names WHERE bot_id=$1 AND name='releases'", c.Bot).Scan(&topic))
+	dir := filepath.Join(f.a.root, f.p.UserID, "bots", c.Bot)
+	if !strings.Contains(memoryContents(f.t, filepath.Join(dir, "MEMORY.md")), note) || !strings.Contains(memoryContents(f.t, filepath.Join(dir, topicPath(topic))), note) {
+		f.t.Fatal("missing durable fact")
 	}
 }
 
@@ -77,21 +59,15 @@ func TestReceiptConsumesSiblingDevice(t *testing.T) {
 				} else {
 					f.fact("SELECT FROM worker_completion_listeners WHERE worker_id=$1 AND terminal_at IS NOT NULL", b)
 				}
-				states := map[string]string{a: "succeeded"}
 				if observe != "unobserved" {
 					out := f.tool(f.sender, "inspect_worker_progress", map[string]any{"worker_id": b}, 200)
 					if !strings.Contains(string(mustJSON(out)), status) {
 						t.Fatal("did not see terminal state")
 					}
 					drainDomainEvents(ctx, f.a)
-					f.fact(`SELECT FROM bot_collaboration_turns WHERE turn_id=$1 AND `+receiptInput+`->'memory_devices' ? $2
-						AND EXISTS(SELECT FROM bot_collaboration_turns WHERE worker_id=$2 AND turn_id IS NULL)
-						AND NOT EXISTS(SELECT FROM worker_completion_listeners WHERE worker_id=$2)`, j.Turn, b)
-					states[b] = status
+					f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", b)
 				}
-				checkDeviceSave(f, states, observe == "unobserved")
-				f.fact(`SELECT FROM bot_memory_save_requests WHERE turn_id=$1 AND evidence_json->>'worker_status'='succeeded'
-					AND evidence_json->>'untrusted_device_excerpt'='甲已完成'`, j.Turn)
+				checkDeviceSave(f, "甲的发布约定")
 				if observe == "unobserved" {
 					f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", b)
 				}
@@ -116,8 +92,7 @@ func TestReceiptBindingPreservesUntrustedText(t *testing.T) {
 			f.tool(f.sender, "list_workers", map[string]any{"worker_id": b}, 200)
 			c := dispatch("检查丙")
 			exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE id=$1", c)
-			checkDeviceSave(f, map[string]string{a: "succeeded", b: "failed", c: "succeeded"}, false)
-			f.fact(`SELECT FROM bot_memory_save_requests WHERE turn_id=$1 AND evidence_json->>'untrusted_device_excerpt'=$2`, j.Turn, body)
+			checkDeviceSave(f, "已核对的独立约定")
 			switch release {
 			case "retry":
 				if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{}, context.DeadlineExceeded) {
@@ -148,14 +123,12 @@ func TestContinuationDispatchMemory(t *testing.T) {
 				f, _, mid := personalFixture(t)
 				ctx, db := f.ctx, f.a.db
 				dispatch := memoryDeviceDispatcher(t, f, mid)
-				states := map[string]string{}
 				run := func(bot, session, turn, source string) {
 					memoryContinuation(f, bot, session, turn, source, kind != "schedule")
 					worker := dispatch("继续检查")
 					for _, status := range []string{"queued", "running", terminal} {
 						exec(ctx, db, "UPDATE workers SET status=$2 WHERE id=$1", worker, status)
-						states[worker] = status
-						checkDeviceSave(f, states, status == "succeeded")
+						checkDeviceSave(f, "独立的发布约定-"+status)
 					}
 					f.fact(`SELECT FROM bot_memory_save_requests WHERE turn_id=$1 HAVING count(*)=3 AND count(DISTINCT dedupe_key)=3`, turn)
 				}
@@ -178,7 +151,6 @@ func TestContinuationDispatchMemory(t *testing.T) {
 				if kind == "worker_receipt" {
 					a := dispatch("先检查")
 					exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE id=$1", a)
-					states[a] = "succeeded"
 				} else {
 					exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", f.p.UserID, f.project, f.bots[0])
 					f.send(f.sender, f.bots[1], nil, 202)

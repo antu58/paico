@@ -63,7 +63,9 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
     return () => ipcRenderer.removeListener("skiff:power-settings-changed", receive);
   },
   authorize:(url:string)=>ipcRenderer.invoke("skiff:authorize",url),
-  notifyPush: (payload: {title:string;body:string;deepLink:string;activityId?:string}) => ipcRenderer.invoke("skiff:push-notify",payload),
+  viewIdle:()=>ipcRenderer.invoke("skiff:view-idle"),
+  onViewChange:(listener:()=>void)=>{const receive=()=>listener();ipcRenderer.on("skiff:view-change",receive);return()=>ipcRenderer.removeListener("skiff:view-change",receive);},
+  notifyPush: (payload: {title:string;body:string;deepLink:string;noticeId?:string;activityId?:string}) => ipcRenderer.invoke("skiff:push-notify",payload),
   clearPushNotices: (activityId?:string) => ipcRenderer.invoke("skiff:push-clear",activityId),
   onPushNavigate: (listener:(deepLink:string)=>void) => {
     const receive=(_event:Electron.IpcRendererEvent,deepLink:string)=>listener(deepLink);

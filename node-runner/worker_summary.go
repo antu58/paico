@@ -17,6 +17,7 @@ import (
 const maxAgentEventBytes = 2 << 20
 
 type workerSummary struct {
+	injected           *secretMatcher
 	outcome            workerOutcome
 	live               *progressObserver
 	paths              *cloudPathBoundary
@@ -44,7 +45,7 @@ type workerSummary struct {
 }
 
 var (
-	credentialField = regexp.MustCompile(`(?i)(?:authorization\s*[:=]\s*(?:bearer|basic|oauth)\s+|(?:bearer|oauth)\s+|(?:cookie|authorization|oauth[_-]?token|api[ _-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|密码|密钥|令牌)["']?\s*[:=：]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;，；。]+)`)
+	credentialField = regexp.MustCompile(maskPattern + `|(?i)(?:authorization\s*[:=]\s*(?:bearer|basic|oauth)\s+|(?:bearer|oauth)\s+|(?:cookie|authorization|oauth[_-]?token|api[ _-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|密码|密钥|令牌)["']?\s*[:=：]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;，；。]+)`)
 	credentialShape = regexp.MustCompile(`(?:eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:sk-|github_pat_|gh[pousr]_|AIza|ya29\.|xox[baprs]-)[A-Za-z0-9_-]{12,})`)
 	privateKey      = regexp.MustCompile(`(?s)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$)`)
 )
@@ -70,17 +71,18 @@ func newWorkerSummary(engine string, env []string, loginToken string) *workerSum
 }
 
 func (s *workerSummary) redact(text string) string {
-	return s.redactCredentials(s.paths.clean(text))
+	return s.redactCredentials(s.paths.clean(s.injected.redact(text)))
 }
 
 func (s *workerSummary) redactCredentials(text string) string {
+	text = s.injected.redact(text)
 	for _, secret := range s.secrets {
 		if secret != "" {
 			text = strings.ReplaceAll(text, secret, "[redacted]")
 		}
 	}
 	text = privateKey.ReplaceAllString(text, "[redacted]")
-	text = credentialField.ReplaceAllString(text, "[redacted]")
+	text = credentialField.ReplaceAllStringFunc(text, maskedField)
 	text = credentialShape.ReplaceAllString(text, "[redacted]")
 	text = progressURLCredential.ReplaceAllString(text, "${1}[redacted]@")
 	return text
@@ -121,6 +123,7 @@ func (s *workerSummary) set(text string) {
 		}
 		text = src.buf.String()
 	}
+	text = s.injected.redact(text)
 	s.report.reset()
 	s.question = s.readQuestion(text)
 	s.summary, s.report, s.blockedReason = "", nil, ""
@@ -258,7 +261,7 @@ func (s *workerSummary) Write(p []byte) (int, error) {
 			case len(s.line)+len(chunk) <= maxAgentEventBytes:
 				s.line = append(s.line, chunk...)
 			case bytes.HasPrefix(bytes.TrimSpace(s.line), []byte("{")) || len(bytes.TrimSpace(s.line)) == 0 && bytes.HasPrefix(bytes.TrimSpace(chunk), []byte("{")):
-				s.largeLine = &reportSpool{}
+				s.largeLine = &reportSpool{confidential: s.injected != nil}
 				s.largeLine.Write(s.line)
 				s.largeLine.Write(chunk)
 				s.line = nil

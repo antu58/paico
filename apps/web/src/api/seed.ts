@@ -205,7 +205,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
         {id:"connector-wecom", bot_id:"bot-orange", name:lang === "zh" ? "客户服务" : "Customer support", kind:"wechat", enabled:false, configured:true, status:"disabled",
           config:{bot_id:"support-preview", has_secret:true, allowed_senders:[]}},
         {id:"connector-hook", bot_id:"bot-orange", name:lang === "zh" ? "项目事件" : "Project events", kind:"webhook", enabled:true, configured:true, status:"configured",
-          config:{inbound_enabled:true, outbound_enabled:false, adapter:"github", permission:"analyze_only", session_mode:"reuse", rate_limit_per_hour:60,
+          trust_mode:"require_approval", config:{inbound_enabled:true, outbound_enabled:false, adapter:"github", session_mode:"reuse", rate_limit_per_hour:60,
             inbound_url:"https://preview.invalid/api/v1/webhooks/inbound/wh_project", public_id:"wh_project", inbound_secret_hint:"••••demo"},
           deliveries:[{id:"delivery-preview", event_key:"issue-18", session_id:"session-architecture", status:"succeeded", signature_valid:true, is_sample:false,
             payload_preview:"Issue #18", error_message:"", created_at:"2026-12-04T09:00:00Z"}]},

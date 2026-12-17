@@ -35,7 +35,7 @@ func reauditOwner(t *testing.T, a *app) (actor, string) {
 	return actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}, bot
 }
 
-func reauditSocket(t *testing.T, a *app, p actor, engine string) (func(string) *websocket.Conn, func(*websocket.Conn, string)) {
+func reauditSocket(t *testing.T, a *app, p actor, engine string, publicKey ...[]byte) (func(string) *websocket.Conn, func(*websocket.Conn, string)) {
 	t.Helper()
 	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
@@ -58,7 +58,11 @@ func reauditSocket(t *testing.T, a *app, p actor, engine string) (func(string) *
 		}
 		ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1), headers)
 		must(err)
-		must(ws.WriteJSON(protocol.Message{Type: "register", NodeID: node, UserID: p.UserID, Name: "Device", AgentProbes: &[]protocol.AgentProbeStatus{{Engine: engine, Found: true, Available: true, Runnable: true}}, Engines: []string{engine},
+		var pub []byte
+		if len(publicKey) != 0 {
+			pub = publicKey[0]
+		}
+		must(ws.WriteJSON(protocol.Message{Type: "register", SecretPublicKey: pub, NodeID: node, UserID: p.UserID, Name: "Device", AgentProbes: &[]protocol.AgentProbeStatus{{Engine: engine, Found: true, Available: true, Runnable: true}}, Engines: []string{engine},
 			Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
 		var m protocol.Message
 		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))

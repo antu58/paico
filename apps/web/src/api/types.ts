@@ -3,6 +3,7 @@ import type { AgentCapability } from "./models";
 export type ProbeNodeAgentsResult = { agent_probes: AgentCapability[] };
 
 export type WebhookAdapter = "standard" | "github" | "gitlab" | "sentry" | "linear" | "pagerduty" | "stripe";
+export type TrustMode = "require_approval" | "bot_judged" | "full_trust";
 export type WebhookPermission = "analyze_only" | "auto_dispatch";
 export type WebhookSessionMode = "reuse" | "new_each";
 
@@ -59,6 +60,9 @@ export type MemberConnectorStatus = {
 };
 
 export type MemberConnector = MemberConnectorStatus & {
+  trust_mode?: TrustMode;
+  bound_sender?: string;
+  policy_revision?: number;
   id: string;
   bot_id: string;
   name: string;
@@ -68,6 +72,8 @@ export type MemberConnector = MemberConnectorStatus & {
 };
 
 export type MemberConnectorInput = {
+  trust_mode?: TrustMode;
+  binding_code?: string;
   name: string;
   kind: ConnectorKind;
   enabled: boolean;

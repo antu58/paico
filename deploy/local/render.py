@@ -14,7 +14,7 @@ from user_avatar_env import prepare_user_avatar_env, user_avatar_identity
 from contract_checks import verify_user_avatar_contract, verify_user_avatar_identity
 from event_env import prepare_event_env
 from push_env import prepare_push_env
-from contract_checks import verify_reset_credits_contract, verify_connector_contract, verify_chat_queue_contract, verify_project_active_tasks_contract, verify_search_contract, verify_session_engine_switch_contract, verify_memory_upkeep_contract, verify_cloud_chat_admin_gateway, push_admin_route, verify_push_gateway, verify_push_contract
+from contract_checks import verify_reset_credits_contract, verify_connector_contract, verify_chat_queue_contract, verify_project_active_tasks_contract, verify_search_contract, verify_secrets_contract, verify_session_engine_switch_contract, verify_memory_upkeep_contract, verify_cloud_chat_admin_gateway, push_admin_route, verify_push_gateway, verify_push_contract
 from contract_checks import verify_workspace_control_contract, verify_browser_session_gateway
 
 here = Path(__file__).resolve().parent
@@ -72,7 +72,7 @@ if not envfile.exists():
     env = {k: secrets.token_hex(32) for k in [
         "POSTGRES_PASSWORD", "IDENTITY_DB_PASSWORD", "SKIFF_DB_PASSWORD",
         "REDIS_PASSWORD", "IDENTITY_KEY", "PROVIDER_KEY",
-        "GATEWAY_RESOURCE_SECRET", "BOT_RUNTIME_SECRET", "CLOUD_NODE_SECRET", "CONNECTOR_ENCRYPTION_KEY",
+        "GATEWAY_RESOURCE_SECRET", "BOT_RUNTIME_SECRET", "CLOUD_NODE_SECRET", "CONNECTOR_ENCRYPTION_KEY", "PAICO_SECRET_MASTER_KEY",
         "FILE_SEED_CLIENT_SECRET", "FILE_INTROSPECTION_CLIENT_SECRET", "FILE_AUTH_TOKEN"
     ]}
     env["NETWORK_BASE_DIR"] = network_base_dir()
@@ -85,7 +85,7 @@ if not envfile.exists():
         f.write("".join(f"{k}={v}\n" for k,v in env.items()))
 env = dict(line.strip().split("=", 1) for line in envfile.read_text().splitlines() if line and not line.startswith("#") and "=" in line)
 if not args.contract:
-    for key in ["CLOUD_NODE_SECRET","BOT_RUNTIME_SECRET","FILE_SEED_CLIENT_SECRET","FILE_INTROSPECTION_CLIENT_SECRET","FILE_AUTH_TOKEN"]:
+    for key in ["PAICO_SECRET_MASTER_KEY","CLOUD_NODE_SECRET","BOT_RUNTIME_SECRET","FILE_SEED_CLIENT_SECRET","FILE_INTROSPECTION_CLIENT_SECRET","FILE_AUTH_TOKEN"]:
         if not env.get(key):
             env[key]=secrets.token_hex(32)
             with envfile.open("a") as f:f.write(key+"="+env[key]+"\n")
@@ -185,6 +185,7 @@ verify_connector_contract(contract)
 verify_chat_queue_contract(contract)
 verify_project_active_tasks_contract(contract)
 verify_search_contract(contract)
+verify_secrets_contract(contract)
 verify_memory_upkeep_contract(contract)
 verify_workspace_control_contract(contract)
 verify_session_engine_switch_contract(contract)

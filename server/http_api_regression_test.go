@@ -31,6 +31,7 @@ func TestCanonicalResourceRoutes(t *testing.T) {
 		}
 	}
 	for _, current := range []string{
+		"GET /api/v1/secrets", "POST /api/v1/secrets", "PATCH /api/v1/secrets/{id}", "DELETE /api/v1/secrets/{id}",
 		"GET /api/v1/chat-resources", "GET /api/v1/cloud/agents", "PATCH /api/v1/cloud/preferences", "PATCH /api/v1/sessions/{id}/state", "POST /api/v1/tasks/{id}/complete",
 		"POST /api/v1/items", "PATCH /api/v1/items/{id}", "DELETE /api/v1/items/{id}", "POST /api/v1/bots/{id}/connectors/{connectorId}/test", "POST /api/v1/webhooks/inbound/{publicId}",
 		"HEAD /api/v1/users/{userId}/avatar/{sha256}", "GET /api/v1/workers/{id}/skills/{skill}/{version}",
@@ -163,7 +164,7 @@ func TestDeletedAccountFencesBackgroundWork(t *testing.T) {
 	if a.scheduler().claim(ctx, scheduleCandidate{UserID: p.UserID, ID: schedule}, true) != nil {
 		t.Fatal("stale schedule claimed")
 	}
-	if job, _ := a.webhookDispatcher().claim(ctx); job != nil {
+	if exists(ctx, a.db, "SELECT FROM bound_ingress WHERE user_id=$1", p.UserID) {
 		t.Fatal("stale webhook claimed")
 	}
 	r := httptest.NewRequest("GET", "/", nil)
@@ -192,7 +193,7 @@ func TestItemDecisionCancellationAtomic(t *testing.T) {
 		patch(activity, 409)
 		if !exists(ctx, a.db, `SELECT FROM items i JOIN decisions d ON d.task_id=i.id JOIN session_messages m ON m.id=d.id JOIN bot_sessions s ON s.id=m.session_id
             JOIN event_outbox e ON e.resource_id=s.id AND e.type='question.updated' AND e.payload->>'activity_id'=d.id
-            WHERE i.id=$1 AND i.status=$2 AND m.card_status=$3 AND d.status=$4 AND NOT s.needs_you AND d.push_due_at IS NULL
+            WHERE i.id=$1 AND i.status=$2 AND m.card_status=$3 AND d.status=$4 AND NOT s.needs_you AND NOT EXISTS(SELECT FROM notification_intents n WHERE n.user_id=d.user_id AND n.decisions ? d.id AND n.due_at IS NOT NULL)
             AND e.payload->>'status'=m.card_status AND e.payload->>'decision_status'=d.status AND e.payload->>'task_id'=i.id`, key, test.state, test.card, test.outcome) {
 			t.Fatalf("inconsistent item decision for %s", test.state)
 		}

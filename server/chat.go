@@ -243,6 +243,16 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	tool := r.PathValue("tool")
 	var approvedDestination string
 	modelAction := tool == "use_action"
+	if call.workspaceMode() == "none" {
+		if tool == "dispatch_worker" || tool == "run_on_node" || modelAction && i.raw("action") == "devices.use" {
+			args := i
+			if modelAction {
+				args = nil
+				_ = json.Unmarshal(i["input"], &args)
+			}
+			require(args["secret_refs"] == nil, 403, "owner approval required to use secrets")
+		}
+	}
 	if modelAction {
 		envelope := i
 		action := i.raw("action")
@@ -252,6 +262,16 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		ctx = a.authorizeTool(ctx, call, tool)
 		approvedDestination = a.consumeApproval(ctx, call, envelope, r)
 		resolveActionTarget(ctx, a.db, call, i)
+	}
+	if call.IngressID != "" {
+		switch tool {
+		case "ask_project_task", "update_project_task", "dispatch_worker", "send_to_bot", "run_on_node":
+			require(i["task_id"] == nil || i.str("task_id") == call.SourceTaskID, 403, "request task mismatch")
+			for _, k := range []string{"task_code", "target_task_id", "target_session_id", "target_worker_id", "depends_on_id", "collaboration_id", "project_code", "project_id", "unlink_project"} {
+				require(i[k] == nil, 403, "request target mismatch")
+			}
+			i["task_id"] = mustJSON(call.SourceTaskID)
+		}
 	}
 	if call.SourceTaskID != "" && (tool == "dispatch_worker" || tool == "send_to_bot") && i["task_id"] == nil && i["task_code"] == nil && i["collaboration_id"] == nil && i["target_task_id"] == nil {
 		i["task_id"] = mustJSON(call.SourceTaskID)
@@ -473,7 +493,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		require((call.Permission == "full" || call.Permission == "plain_chat") && call.Project == "" && a.owner(ctx, a.db, p), 403, "owner conversation required")
 		// Inference never owns the account writer. Acquire it only for
 		// the tool's filesystem transaction, never for read-only inspection.
-		if tool != "lookup_projects" {
+		if tool == "update_self_profile" {
 			defer a.quotaWriteLock(ctx, p.UserID)()
 		}
 		switch tool {
@@ -492,6 +512,9 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		}
 	case "lookup_bots":
 		jsonOut(w, 200, a.lookupBots(ctx, a.db, p, bot, i.str("query"), i.str("role"), i.str("scope")))
+	case "list_secrets":
+		require(a.owner(ctx, a.db, p), 403, "owner required")
+		jsonOut(w, 200, many(ctx, a.db, "SELECT s.handle,s.kind,s.description"+grantedSecrets+" ORDER BY s.handle", p.UserID, bot))
 	case "lookup_nodes":
 		project := i.str("project_id")
 		if project == "" {

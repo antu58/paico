@@ -36,8 +36,11 @@ func main() {
 	} else if client != nil {
 		hub.Push = notification.NewPushDispatcher(context.Background(), db, client)
 	}
+	if hub.Push == nil {
+		hub.Push = notification.NewPushDispatcher(context.Background(), db, nil)
+	}
 	go hub.Run(context.Background(), bus)
-	service := notification.Service{Hub: hub, Authenticate: notification.GatewayAuth(db, gatewayIP, issuer), CheckDB: db.PingContext, PresenceBus: bus}
+	service := notification.Service{DB: db, Hub: hub, Authenticate: notification.GatewayAuth(db, gatewayIP, issuer), CheckDB: db.PingContext, PresenceBus: bus}
 	server := &http.Server{Addr: ":8080", Handler: service.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	log.Print("skiff-notification listening :8080")
 	log.Fatal(server.ListenAndServe())

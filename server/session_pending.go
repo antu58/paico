@@ -72,7 +72,7 @@ func settleDecision(ctx context.Context, t *sql.Tx, user, session, activity, sta
 	outcome := map[string]string{"allowed": "accepted", "confirmed": "accepted", "denied": "declined", "expired": "expired", "canceled": "declined", "revoked": "revoked"}[status]
 	require(outcome != "", 400, "invalid decision outcome")
 	res, err := t.ExecContext(ctx, `UPDATE decisions d SET status=CASE WHEN d.kind='item-decision' AND $5='canceled' THEN 'revoked' ELSE $4 END,revision=revision+1,decided_by=CASE WHEN $4 IN ('expired','revoked') THEN 'system' ELSE 'owner:'||$1 END,
-       updated_at=clock_timestamp(),decided_at=clock_timestamp(),push_due_at=NULL
+       updated_at=clock_timestamp(),decided_at=clock_timestamp()
        FROM items i WHERE (d.user_id,d.session_id,d.id)=($1,$2,$3) AND d.status='pending' AND (i.user_id,i.id)=(d.user_id,d.task_id)
        AND ($4<>'accepted' OR ((d.expires_at IS NULL OR d.expires_at>clock_timestamp()) AND
         (d.kind='worker-decision' OR d.kind='item-decision' OR (i.epoch=d.task_epoch AND i.status IN `+taskActive+`))))`, user, session, activity, outcome, status)

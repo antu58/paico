@@ -275,11 +275,13 @@ function scopeChat(body,endpoint){
   body.background=endpoint!=="/chat";
   const scope=conversationScope(body);
   if(privateMemory(scope)){
+    if(scope.memoryMode==="read_only"&&(!/^[a-f0-9]{64}$/.test(body.audience_key)||body.history_audience!==body.audience_key))throw new Error("Missing private audience");
     if(/^[a-f0-9]{64}$/.test(body.audience_key)&&body.history_audience===body.audience_key)
       body[historyScope]=sha("owner:"+body.audience_key);
     return;
   }
   delete body.memory_sync;
+  delete body.memory_delta;
   if(body.permission==="memory_upkeep")throw new Error("Invalid memory upkeep scope");
   body.memory="";
   const scoped=/^[a-f0-9]{64}$/.test(body.audience_key)&&body.history_audience===body.audience_key;
@@ -398,6 +400,7 @@ async function stagedChat(body,control,onFrame,{background,collaboration,staged}
     }});
     // The staged turn uses its own read-only Bot context and native history.
     const reply=await chat(body,{dir,cacheKey:stageKey,background},control,onFrame,staged);
+    if(reply.memory_need_full)return reply;
     const stagedFiles=await fileSizes(dir);
     await leaseQuota(userID,async()=>{
       await validate();
@@ -413,7 +416,7 @@ async function stagedChat(body,control,onFrame,{background,collaboration,staged}
       for(const file of stagedFiles.keys()){
         const rel=relative(dir,file),dest=destination(file);
         if(rel.startsWith(".skiff-turn-result-")){metadata.push([file,dest]);continue}
-        if(rel.startsWith("external-history/"))continue;
+        if(rel.startsWith("external-history/")||rel==="bot-workspace/MEMORY.md"&&body.memory_sync&&body.memory===undefined)continue;
         if(rel==="external-chat.json"){
           metadata.push([file,dest]);continue;
         }

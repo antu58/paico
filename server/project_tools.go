@@ -111,7 +111,7 @@ func (a *app) updateProjectTool(ctx context.Context, p actor, bot string, i inpu
 		require(related, 403, "只能编辑已参与的项目")
 		if i.yes("append_context_note") {
 			require(!group && strings.TrimSpace(i.raw("context_note")) != "", 400, "appending context requires a project and non-empty context_note")
-			appendProjectContextNote(ctx, t, p.UserID, key, i.raw("context_note"))
+			a.appendProjectContextNote(ctx, t, p.UserID, key, i.raw("context_note"))
 			delete(i, "context_note")
 		}
 		if _, ok := i["relation_description"]; ok {

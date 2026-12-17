@@ -249,7 +249,7 @@ func (a *app) runForegroundJob(ctx context.Context, w http.ResponseWriter, j *fo
 			a.finishPlainChat(j.p, j.session, j.turn, "", "", false, chatFailureReason(j.engineErr, ""))
 		}
 	}()
-	if j.readBound && a.runAdmission(ctx, j) {
+	if j.readBound && a.runLegacyDeviceAdmission(ctx, j) {
 		completed = true
 		return
 	}

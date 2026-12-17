@@ -583,6 +583,7 @@ function previewProposal(state:Workspace,content:string):QuestionCard|undefined 
 type PreviewIncomingMessage = {botId:string; connectorId:string; externalChatId:string; senderId:string; text:string};
 type PreviewApi = SkiffApi & {receivePreviewIM(message: PreviewIncomingMessage): Session};
 
+import { previewSecrets } from "./secrets";
 export function createPreviewApi(
   storage: Pick<Storage, "getItem" | "setItem"> = localStorage,
   delay = 125,
@@ -965,6 +966,7 @@ export function createPreviewApi(
         resource_type:"node",resource_id:id,payload:{},occurred_at:now()}));
     }),
     mode: "preview",
+    secrets: previewSecrets(),
     ...(scenario ? {sync: async ({signal}: {signal?:AbortSignal} = {}) => {signal?.throwIfAborted();return api.load(signal);}} : {}),
     async search(options, signal) {
       signal?.throwIfAborted();

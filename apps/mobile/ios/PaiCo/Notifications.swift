@@ -376,6 +376,8 @@ enum NotificationSignal {
 struct NotificationStream {
     let gateway: Gateway
     let transport: URLSession?
+    var viewIdentity = ""
+    var onViewReady: (@MainActor @Sendable (String) -> Void)?
 
     func request(token: String, lastEventID: String?) -> URLRequest {
         var request = URLRequest(url: URL(string: gateway.origin + "/notifications/stream")!)
@@ -412,7 +414,10 @@ struct NotificationStream {
             do {
                 let current = try await auth?.validSession(rejectedToken: rejected).token ?? token
                 rejected = nil
-                let (bytes, response) = try await client.bytes(for: request(token: current, lastEventID: lastEventID))
+                let view = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+                var streamRequest = request(token: current, lastEventID: lastEventID)
+                if !viewIdentity.isEmpty { streamRequest.setValue(viewIdentity + ":" + view, forHTTPHeaderField: "X-Skiff-View") }
+                let (bytes, response) = try await client.bytes(for: streamRequest)
                 defer { bytes.task.cancel() }
                 guard let http = response as? HTTPURLResponse else { throw SkiffError.invalidResponse }
                 if http.statusCode == 401 {
@@ -433,6 +438,7 @@ struct NotificationStream {
                             guard let payload = try? JSONDecoder().decode(Ready.self, from: Data(frame.data.utf8)),
                                   payload.protocol_version == 1, payload.requires_snapshot else { throw SkiffError.invalidResponse }
                             ready = true; delay = 0.25
+                            await onViewReady?(view)
                             await signal(.ready) // Pub/Sub has no replay, even with Last-Event-ID.
                         } else if frame.event == "resync-required" {
                             await signal(.ready)

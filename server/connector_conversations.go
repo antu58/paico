@@ -56,6 +56,7 @@ func (a *app) SubmitIM(ctx context.Context, m connector.Inbound) (err error) {
 			return connector.ErrInvalidEvent
 		}
 	}
+	var verification *connector.Delivery
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, m.UserID)
 		if !activeUser(ctx, t, m.UserID) || !exists(ctx, t, `SELECT 1 FROM connectors c JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.bot_id)
@@ -63,10 +64,27 @@ func (a *app) SubmitIM(ctx context.Context, m connector.Inbound) (err error) {
 			AND (COALESCE(c.config->'allowed_senders','[]')='[]'::jsonb OR c.config->'allowed_senders' ?| ARRAY[$5,$6])`, m.UserID, m.ConnectorID, m.Kind, m.BotID, m.SenderID, m.SenderOpenID, m.AppID) {
 			return
 		}
-		if exists(ctx, t, `SELECT 1 FROM connector_inbox WHERE user_id=$1 AND connector_id=$2 AND external_message_id=$3`, m.UserID, m.ConnectorID, m.MessageID) {
+		sender := firstConfigured(m.SenderOpenID, m.SenderID)
+		request := digest(string(mustJSON([]string{m.AppID, m.ChatID, m.ChatType, sender, m.ReplyID, m.Text})))
+		var previous string
+		prior := t.QueryRowContext(ctx, "SELECT request_digest FROM connector_inbox WHERE user_id=$1 AND connector_id=$2 AND external_message_id=$3", m.UserID, m.ConnectorID, m.MessageID).Scan(&previous)
+		mustUnlessNoRows(prior)
+		if prior == nil {
+			require(previous == "" || previous == request, 409, "conflicting message id")
 			return
 		}
-
+		require(!exists(ctx, t, `SELECT FROM connector_inbox WHERE user_id=$1 AND connector_id=$2 AND received_at>now()-interval '1 minute' OFFSET 59`, m.UserID, m.ConnectorID), 429, "too many incoming messages")
+		require(!exists(ctx, t, `SELECT FROM connector_inbox WHERE user_id=$1 AND connector_id=$2 AND received_at>clock_timestamp()-interval '1 minute' OFFSET 119`, m.UserID, m.ConnectorID), 429, "too many messages")
+		body = a.connectorText(body, "")
+		var mode, bound, chat string
+		var revision int64
+		must(t.QueryRowContext(ctx, `SELECT trust_mode,bound_sender,bound_chat,policy_revision FROM connectors WHERE user_id=$1 AND id=$2`, m.UserID, m.ConnectorID).Scan(&mode, &bound, &chat, &revision))
+		if mode == fullTrust && (sender != bound || m.ChatID != chat || m.ChatType != "p2p") {
+			mode = requireApproval
+		}
+		if sender == "" {
+			mode = requireApproval
+		}
 		var session string
 		var reusable bool
 		err := t.QueryRowContext(ctx, `SELECT s.id,c.last_activity_at > clock_timestamp()-interval '12 hours' AND s.closed_at IS NULL AND s.deleting_at IS NULL
@@ -91,7 +109,16 @@ func (a *app) SubmitIM(ctx context.Context, m connector.Inbound) (err error) {
 		exec(ctx, t, `INSERT INTO connector_conversations(user_id,bot_id,connector_id,external_chat_id,chat_type,session_id) VALUES($1,$2,$3,$4,$5,$6)
 			ON CONFLICT(user_id,connector_id,external_chat_id) DO UPDATE SET session_id=EXCLUDED.session_id,last_activity_at=clock_timestamp(),chat_type=EXCLUDED.chat_type`,
 			m.UserID, m.BotID, m.ConnectorID, m.ChatID, m.ChatType, session)
-		state, reply := "queued", ""
+		state, reply := "waiting", ""
+		var binding any
+		if body == "/bind" {
+			state = "done"
+			if m.ChatType == "p2p" && sender != "" {
+				code := id()[:16]
+				binding = digest(code)
+				verification = &connector.Delivery{AppID: m.AppID, ChatID: m.ChatID, ReplyID: m.ReplyID, DeliveryID: id(), Text: localized(userLanguage(ctx, t, m.UserID), "本人私聊验证码（5 分钟有效）：", "Private chat code (5 minutes): ") + code}
+			}
+		}
 		if fresh && body == "" {
 			state, reply = "reply", localized(userLanguage(ctx, t, m.UserID), newIMConfirmation, "New chat started. Send a message anytime.")
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)`, id(), session, reply)
@@ -101,9 +128,17 @@ func (a *app) SubmitIM(ctx context.Context, m connector.Inbound) (err error) {
 		if !m.SentAt.IsZero() {
 			sentAt = m.SentAt
 		}
-		exec(ctx, t, `INSERT INTO connector_inbox(user_id,bot_id,connector_id,session_id,external_chat_id,external_message_id,reply_id,sender_id,body,state,reply_text,source_app_id,sent_at)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13,clock_timestamp()))`, m.UserID, m.BotID, m.ConnectorID, session, m.ChatID, m.MessageID, m.ReplyID, firstConfigured(m.SenderOpenID, m.SenderID), body, state, reply, m.AppID, sentAt)
+		var source string
+		must(t.QueryRowContext(ctx, `INSERT INTO connector_inbox(user_id,bot_id,connector_id,session_id,external_chat_id,external_message_id,reply_id,sender_id,body,state,reply_text,source_app_id,sent_at,request_digest,chat_type,binding_digest,policy_revision)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13,clock_timestamp()),$14,$15,$16,$17) RETURNING seq::text`, m.UserID, m.BotID, m.ConnectorID, session, m.ChatID, m.MessageID, m.ReplyID, sender, body, state, reply, m.AppID, sentAt, request, m.ChatType, binding, revision).Scan(&source))
+		if state == "waiting" {
+			a.intake(ctx, t, m.UserID, m.BotID, "im", m.ConnectorID, source, session, mode, sender, body)
+		}
 	})
+	if verification != nil {
+		return a.imDispatcher().send(ctx, m.UserID, m.ConnectorID, *verification)
+	}
+	a.foregroundDispatcher().signal()
 	a.imDispatcher().signal()
 	return nil
 }

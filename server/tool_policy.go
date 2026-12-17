@@ -21,6 +21,16 @@ type toolRule struct {
 // Names are Core operations, not the grouped MCP display names. The runtime
 // only projects the resulting set. Resource and lease checks stay transactional.
 func policyMatrix(c callContext, f toolFacts) []toolRule {
+	if c.IngressID != "" {
+		execute := c.ingressExecution()
+		return []toolRule{
+			{f.private, false, []string{"list_memory_topics", "read_memory_topic", "read_memory_index"}},
+			{f.private && f.save && c.TrustMode == fullTrust, false, []string{"save_memory"}},
+			{true, true, []string{"ask_project_task"}},
+			{execute, false, []string{"lookup_nodes", "lookup_bots", "list_secrets"}},
+			{execute, true, []string{"dispatch_worker", "send_to_bot", "update_project_task"}},
+		}
+	}
 	plain, full, ro := c.Permission == "plain_chat", c.Permission == "full", c.Permission == "read_only" && c.Project != ""
 	hook := c.Webhook.ID != "" || c.Webhook.Permission != ""
 	internal := !c.External && !c.IM && !hook && c.Project == ""
@@ -31,11 +41,12 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 	chat := direct || plain && internal && c.workspaceMode() == "continuation"
 	self := chat || ownerFull && internal
 	upkeep := internal && c.Permission == "memory_upkeep" && c.origin() == originMemory && !c.Scheduled && !c.Collaboration && c.Turn != ""
-	private := (self || internal && plain && c.AdmittedMemoryReceipt) && f.private
+	private := (self || plain && c.MemoryMode == "read_only") && f.private
 	return []toolRule{
 		{self || ownerFull || ro, false, []string{"lookup_bots", "lookup_projects", "list_project_tasks"}},
 		{self || ownerFull, false, []string{"lookup_nodes"}},
 		{chat, true, []string{"dispatch_worker", "update_project"}},
+		{chat, false, []string{"list_secrets"}},
 		{chat, false, []string{"send_to_bot", "list_collaborations"}},
 		{chat && f.received, false, []string{"reply_collaboration"}},
 		{chat && f.connectors, false, []string{"list_connectors", "send_connector_message"}},
@@ -46,10 +57,10 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{direct, true, []string{"create_project", "create_schedule", "update_schedule", "delete_schedule", "create_event_subscription", "update_event_subscription", "delete_event_subscription"}},
 		{direct && f.search, false, []string{"search_workspace"}},
 		{private || upkeep, false, []string{"list_memory_topics", "read_memory_topic", "read_memory_index"}},
-		{plain && private && f.save, false, []string{"save_memory"}},
+		{plain && private && f.save && c.MemoryMode != "read_only", false, []string{"save_memory"}},
 		{upkeep, false, []string{"remember_fact"}},
-		{upkeep && !c.ReceiptSaveOnly, false, []string{"forget_fact", "demote_fact"}},
-		{upkeep && !c.ReceiptSaveOnly && len(c.MemoryTitleSessions) > 0, false, []string{"update_session_title"}},
+		{upkeep, false, []string{"forget_fact", "demote_fact"}},
+		{upkeep && len(c.MemoryTitleSessions) > 0, false, []string{"update_session_title"}},
 	}
 }
 
@@ -89,6 +100,9 @@ func (c *callContext) issueTools(payload map[string]any) {
 }
 
 func (a *app) authorizeTool(ctx context.Context, c callContext, name string) context.Context {
+	if c.IngressID != "" {
+		require(ingressLive(ctx, a.db, c), 403, "request no longer active")
+	}
 	// These verify a runtime lease, and are not callable MCP actions.
 	if name == "schedule_turn_valid" || name == "collaboration_turn_valid" {
 		return ctx

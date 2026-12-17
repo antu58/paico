@@ -332,7 +332,7 @@ CREATE TABLE bot_sessions (
     engine_handoff jsonb,
     active_turn_engine text,
     active_turn_generation integer,
-    memory_seen_seq bigint NOT NULL DEFAULT 0,
+    memory_seen_seq bigint, -- NULL: never delivered; zero is a valid acknowledged version.
     profile_seen_seq bigint NOT NULL DEFAULT 0 CHECK (profile_seen_seq>=0),
     close_after_turn_id text,
     title_customized boolean NOT NULL DEFAULT false,
@@ -536,10 +536,6 @@ CREATE TABLE decisions (
     result_ref text,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    -- A pending revision is its own durable notification intent. Redis is only a wakeup.
-    push_due_at timestamptz DEFAULT clock_timestamp(),
-    push_attempts integer NOT NULL DEFAULT 0,
-    pushed_at timestamptz,
     PRIMARY KEY (user_id,id),
     UNIQUE (user_id,intent_key),
     FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE CASCADE,
@@ -547,7 +543,98 @@ CREATE TABLE decisions (
 );
 CREATE INDEX decisions_task ON decisions(user_id,task_id,status,created_at DESC);
 CREATE INDEX decisions_session ON decisions(user_id,session_id) WHERE status='pending';
-CREATE INDEX decisions_due ON decisions(push_due_at) WHERE status='pending' AND push_due_at IS NOT NULL;
+-- Only committed facts own a reminder. The view lease is transient, never an inbox.
+CREATE UNLOGGED TABLE notification_views (
+    user_id text NOT NULL, installation text NOT NULL, scene text NOT NULL, generation text NOT NULL,
+    seq bigint NOT NULL DEFAULT 0, visible_session_id text, valid_until timestamptz,
+    connected_until timestamptz NOT NULL,
+    PRIMARY KEY(user_id,installation,scene), UNIQUE(user_id,generation)
+);
+CREATE INDEX notification_views_session ON notification_views(user_id,visible_session_id,valid_until);
+
+CREATE TABLE notification_intents (
+    notice_id text PRIMARY KEY DEFAULT replace(gen_random_uuid()::text,'-',''),
+    user_id text NOT NULL,
+    visible_session_id text NOT NULL,
+    logical_turn text NOT NULL,
+    notification_group text NOT NULL,
+    message_id text,
+    decisions jsonb NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    due_at timestamptz DEFAULT clock_timestamp(),
+    attempts integer NOT NULL DEFAULT 0,
+    desktop_at timestamptz,
+    desktop_event_id bigint,
+    suppressed_at timestamptz,
+    pushed_at timestamptz,
+    idempotency_key text,
+    UNIQUE(user_id,visible_session_id,notification_group),
+    FOREIGN KEY(user_id,visible_session_id) REFERENCES bot_sessions(user_id,id) ON DELETE CASCADE
+);
+CREATE INDEX notification_due ON notification_intents(due_at) WHERE due_at IS NOT NULL;
+CREATE INDEX notification_replay ON notification_intents(user_id,desktop_at) WHERE desktop_event_id IS NOT NULL;
+CREATE INDEX notification_turn ON notification_intents(user_id,visible_session_id,logical_turn,created_at DESC);
+
+CREATE FUNCTION notify_committed() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    uid text; sid text := NEW.session_id; logical text; grouping text;
+    cards jsonb := '{}'; msg text; prior notification_intents; is_card boolean := TG_TABLE_NAME='decisions';
+BEGIN
+    IF is_card THEN
+        IF NEW.status<>'pending' OR NEW.expires_at<=clock_timestamp() THEN RETURN NULL; END IF;
+        cards := jsonb_build_object(NEW.id,NEW.revision);
+    ELSE
+        IF NEW.role<>'assistant' OR NEW.status<>'sent' OR NEW.interrupted OR NEW.webhook_origin
+           OR NEW.question_card IS NOT NULL OR NEW.turn_id IS NULL
+           OR (NEW.content !~ '[^[:space:]]' AND NEW.attachment_count=0)
+           OR NEW.queue_input ?| ARRAY['failed_source','device_handoff'] THEN RETURN NULL; END IF;
+        msg := NEW.id;
+    END IF;
+    SELECT user_id INTO uid FROM bot_sessions WHERE id=sid AND connector_kind IS NULL AND deleting_at IS NULL;
+    IF uid IS NULL THEN RETURN NULL; END IF;
+    SELECT coalesce(nullif(queue_input->>'activity_turn_id',''),id) INTO logical
+        FROM session_messages WHERE session_id=sid AND turn_id=NEW.turn_id AND role='user' LIMIT 1;
+    logical := coalesce(logical,nullif(NEW.turn_id,''),NEW.id);
+    SELECT * INTO prior FROM notification_intents WHERE user_id=uid AND visible_session_id=sid
+        AND logical_turn=logical ORDER BY created_at DESC LIMIT 1 FOR UPDATE;
+    grouping := coalesce(prior.notification_group,logical);
+    IF is_card AND prior.decisions<>'{}' AND NOT EXISTS (
+        SELECT FROM decisions d WHERE d.user_id=uid AND d.session_id=sid AND d.status='pending'
+        AND prior.decisions->>d.id=d.revision::text AND (d.expires_at IS NULL OR d.expires_at>now())
+    ) THEN grouping := logical||':'||NEW.id; END IF;
+    INSERT INTO notification_intents(user_id,visible_session_id,logical_turn,notification_group,message_id,decisions,due_at)
+    VALUES(uid,sid,logical,grouping,msg,cards,clock_timestamp()+CASE WHEN is_card THEN interval '0' ELSE interval '500 milliseconds' END)
+    ON CONFLICT(user_id,visible_session_id,notification_group) DO UPDATE SET
+        decisions=notification_intents.decisions||excluded.decisions,
+        message_id=coalesce(excluded.message_id,notification_intents.message_id),
+        due_at=CASE WHEN notification_intents.pushed_at IS NULL AND notification_intents.desktop_at IS NULL
+                    AND notification_intents.suppressed_at IS NULL THEN least(notification_intents.due_at,excluded.due_at)
+                    ELSE notification_intents.due_at END;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER decision_notice AFTER INSERT ON decisions FOR EACH ROW EXECUTE FUNCTION notify_committed();
+CREATE TRIGGER message_notice AFTER INSERT ON session_messages FOR EACH ROW EXECUTE FUNCTION notify_committed();
+CREATE FUNCTION settle_notice() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    WITH closed AS (
+      UPDATE notification_intents n SET desktop_event_id=NULL
+      WHERE n.user_id=NEW.user_id AND n.visible_session_id=NEW.session_id
+        AND n.decisions ? NEW.id AND n.desktop_event_id IS NOT NULL
+        AND NOT EXISTS (SELECT FROM decisions d WHERE d.user_id=n.user_id AND d.session_id=n.visible_session_id
+          AND d.status='pending' AND n.decisions->>d.id=d.revision::text)
+      RETURNING n.user_id,n.visible_session_id,n.notice_id
+    ) INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
+      SELECT 'notice.closed',user_id,'session',visible_session_id,jsonb_build_object('notice_id',notice_id) FROM closed;
+    UPDATE notification_intents n SET due_at=NULL
+    WHERE n.user_id=NEW.user_id AND n.visible_session_id=NEW.session_id AND n.decisions ? NEW.id AND n.due_at IS NOT NULL
+      AND (n.message_id IS NULL OR n.suppressed_at IS NOT NULL)
+      AND NOT EXISTS (SELECT FROM decisions d WHERE d.user_id=n.user_id AND d.session_id=n.visible_session_id
+          AND d.status='pending' AND n.decisions->>d.id=d.revision::text);
+    RETURN NULL;
+END $$;
+CREATE TRIGGER decision_notice_settled AFTER UPDATE OF status ON decisions FOR EACH ROW
+    WHEN (OLD.status='pending' AND NEW.status<>'pending') EXECUTE FUNCTION settle_notice();
+
 
 CREATE TABLE admissions (
     user_id text NOT NULL,
@@ -562,7 +649,7 @@ CREATE TABLE admissions (
     session_id text NOT NULL,
     task_id text NOT NULL,
     task_epoch bigint NOT NULL CHECK (task_epoch>0),
-    decision_id text NOT NULL,
+    decision_id text,
     scope_json jsonb NOT NULL CHECK (jsonb_typeof(scope_json)='object'),
     policy_version integer NOT NULL DEFAULT 1,
     status text NOT NULL CHECK (status IN ('pending','active','declined','expired','revoked','approved')),
@@ -570,13 +657,19 @@ CREATE TABLE admissions (
     revoked_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (user_id,id),
+    outcome text CHECK (outcome IN ('succeeded','failed','stopped')),
+    result_message_id text,
+    finalized_at timestamptz,
     UNIQUE (user_id,channel,source_id),
     UNIQUE (user_id,parent_admission_id),
+    CONSTRAINT admissions_authority CHECK (decision_id IS NOT NULL OR (channel IN ('im','webhook') AND parent_admission_id IS NULL
+        AND policy_version=2 AND scope_json->>'mode' IN ('bot_judged','full_trust') AND status NOT IN ('pending','approved')) IS TRUE),
     FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE CASCADE,
     FOREIGN KEY (user_id,bot_id,session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE CASCADE,
     FOREIGN KEY (user_id,decision_id) REFERENCES decisions(user_id,id) ON DELETE CASCADE,
     FOREIGN KEY (user_id,parent_admission_id) REFERENCES admissions(user_id,id) ON DELETE CASCADE
 );
+CREATE INDEX admissions_unfinished ON admissions(created_at) WHERE policy_version=2 AND finalized_at IS NULL AND parent_admission_id IS NULL;
 CREATE INDEX admissions_task ON admissions(user_id,task_id,task_epoch);
 
 CREATE TABLE task_events (
@@ -617,13 +710,14 @@ CREATE TABLE memory_revisions (
 CREATE UNIQUE INDEX memory_current ON memory_revisions(user_id,bot_id,entry_id) WHERE status='current';
 CREATE INDEX memory_topics ON memory_revisions(user_id,bot_id,topic,position) WHERE status='current';
 
--- A session acknowledges only the runtime checkpoint installed with its reply.
-CREATE TABLE memory_checkpoints (
+CREATE TABLE memory_topic_names (
     user_id text NOT NULL,
-    session_id text NOT NULL,
-    checkpoint text NOT NULL,
-    PRIMARY KEY(user_id,session_id),
-    FOREIGN KEY(user_id,session_id) REFERENCES bot_sessions(user_id,id) ON DELETE CASCADE
+    bot_id text NOT NULL,
+    topic text NOT NULL CHECK (topic ~ '^[a-z0-9][a-z0-9_-]{0,47}$'),
+    name text NOT NULL CHECK (name <> '' AND name IS NFC NORMALIZED),
+    PRIMARY KEY(user_id,bot_id,topic),
+    UNIQUE(user_id,bot_id,name),
+    FOREIGN KEY(user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
 );
 
 CREATE TABLE memory_upkeep_state (
@@ -825,6 +919,11 @@ CREATE TABLE connectors (
     last_delivery_id text,
     total_calls integer NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL DEFAULT now(),
+    trust_mode text NOT NULL DEFAULT 'require_approval' CHECK (trust_mode IN ('require_approval','bot_judged','full_trust')),
+    policy_revision bigint NOT NULL DEFAULT 1 CHECK (policy_revision>0),
+    bound_sender text NOT NULL DEFAULT '',
+    bound_chat text NOT NULL DEFAULT '',
+    CONSTRAINT connectors_verified_sender CHECK (trust_mode<>'full_trust' OR (kind IN ('feishu','wechat') AND app_id<>'' AND bound_sender<>'' AND bound_chat<>'')),
     UNIQUE(user_id,bot_id,id),
     CONSTRAINT connector_webhook_direction CHECK (kind<>'webhook' OR config @> '{"inbound_enabled":true}' OR config @> '{"outbound_enabled":true}'),
     CONSTRAINT connector_webhook_identity CHECK ((public_id IS NULL OR (kind='webhook' AND inbound_secret_ciphertext<>'')) AND
@@ -869,6 +968,10 @@ CREATE TABLE bot_webhook_deliveries (
     message_id text,
     summary text DEFAULT ''::text NOT NULL,
     needs_attention boolean DEFAULT false NOT NULL,
+    admission_id text,
+    request_digest text NOT NULL DEFAULT '',
+    final_reply text NOT NULL DEFAULT '',
+    FOREIGN KEY(user_id,admission_id) REFERENCES admissions(user_id,id) ON DELETE SET NULL (admission_id),
     CONSTRAINT bot_webhook_deliveries_permission_check CHECK ((permission = ANY (ARRAY['analyze_only'::text, 'auto_dispatch'::text]))),
     CONSTRAINT bot_webhook_deliveries_pkey PRIMARY KEY (id)
 );
@@ -1253,6 +1356,7 @@ BEGIN
         IF NEW.status NOT IN ('succeeded','failed','canceled') THEN RETURN NEW; END IF;
         IF TG_OP='UPDATE' AND OLD.status IN ('succeeded','failed','canceled') THEN RETURN NEW; END IF;
         recipient := NEW.user_id;
+        IF NEW.root_origin IN ('external_im','external_webhook') THEN RETURN NEW; END IF;
         member := NEW.bot_id;
         event_name := CASE WHEN NEW.status='failed' THEN 'worker.failed' ELSE 'worker.completed' END;
         data := jsonb_build_object('worker_id',NEW.id,'bot_id',member,'project_id',NEW.project_id,'status',NEW.status);
@@ -1569,14 +1673,14 @@ CREATE TABLE cloud_storage_reports (
 CREATE UNIQUE INDEX connector_inbound_id ON connectors(id) WHERE public_id IS NOT NULL;
 CREATE UNIQUE INDEX connector_provider_account ON connectors(kind,app_id) WHERE enabled AND kind IN ('feishu','wechat') AND app_id<>'';
 CREATE VIEW bot_webhooks AS
-SELECT id,user_id,bot_id,public_id,name,config->>'adapter' AS adapter,config->>'permission' AS permission,
+SELECT id,user_id,bot_id,public_id,name,config->>'adapter' AS adapter,'analyze_only'::text AS permission,
        config @> '{"legacy_inbound_token":true}' AS legacy_inbound_token,
        config->>'session_mode' AS session_mode,(config->>'rate_limit_per_hour')::integer AS rate_limit_per_hour,
        CASE WHEN enabled AND config @> '{"outbound_enabled":true,"reply_callback":true}'
             THEN config->>'target_url' ELSE '' END AS callback_url,
        enabled AND config @> '{"inbound_enabled":true}' AS enabled,
        inbound_secret_ciphertext AS secret_ciphertext,inbound_secret_hint AS secret_hint,
-       default_session_id,last_called_at,last_signature_valid,last_status,last_session_id,last_delivery_id,total_calls,created_at,updated_at
+       default_session_id,last_called_at,last_signature_valid,last_status,last_session_id,last_delivery_id,total_calls,created_at,updated_at,trust_mode,policy_revision
 FROM connectors WHERE kind='webhook' AND public_id IS NOT NULL;
 
 ALTER TABLE bot_sessions ADD FOREIGN KEY (user_id,bot_id,connector_id) REFERENCES connectors(user_id,bot_id,id) ON DELETE SET NULL (connector_id);
@@ -1607,15 +1711,70 @@ CREATE TABLE connector_inbox (
     source_app_id text NOT NULL,
     sent_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     body text NOT NULL,
-    state text NOT NULL CHECK (state IN ('queued','running','merged','reply','sending','done')),
+    state text NOT NULL CHECK (state IN ('queued','running','merged','reply','sending','done','waiting','failed','revoked')),
     turn_id text,
     reply_text text NOT NULL DEFAULT '',
     attempts integer NOT NULL DEFAULT 0,
     available_at timestamptz NOT NULL DEFAULT now(),
+    received_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    admission_id text,
+    request_digest text NOT NULL DEFAULT '',
+    chat_type text NOT NULL DEFAULT '',
+    binding_digest text,
+    policy_revision bigint,
+    FOREIGN KEY(user_id,admission_id) REFERENCES admissions(user_id,id) ON DELETE SET NULL (admission_id),
     UNIQUE (user_id,connector_id,external_message_id),
     FOREIGN KEY (user_id,bot_id,connector_id) REFERENCES connectors(user_id,bot_id,id) ON DELETE CASCADE,
     FOREIGN KEY (user_id,bot_id,session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE SET NULL (session_id)
 );
+CREATE FUNCTION connector_policy_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.policy_revision := OLD.policy_revision;
+    IF (NEW.bot_id,NEW.app_id,NEW.enabled,NEW.trust_mode,NEW.bound_sender,NEW.bound_chat,NEW.config,NEW.public_id,
+        NEW.secret_ciphertext,NEW.inbound_secret_ciphertext,NEW.callback_secret_ciphertext) IS DISTINCT FROM
+       (OLD.bot_id,OLD.app_id,OLD.enabled,OLD.trust_mode,OLD.bound_sender,OLD.bound_chat,OLD.config,OLD.public_id,
+        OLD.secret_ciphertext,OLD.inbound_secret_ciphertext,OLD.callback_secret_ciphertext) THEN
+        NEW.policy_revision := OLD.policy_revision+1;
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER connector_policy BEFORE UPDATE ON connectors FOR EACH ROW EXECUTE FUNCTION connector_policy_change();
+
+-- A source is still bound only while BOTH the private request and original
+-- thread exist. A new credential, recipient, callback or trust never retargets it.
+CREATE VIEW bound_ingress AS
+SELECT a.*,c.policy_revision
+FROM admissions a JOIN connectors c ON (c.user_id,c.bot_id,c.id)=(a.user_id,a.bot_id,a.actor)
+JOIN items i ON (i.user_id,i.id,i.epoch)=(a.user_id,a.task_id,a.task_epoch)
+JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(a.user_id,a.bot_id,a.session_id)
+JOIN bot_sessions orig ON (orig.user_id,orig.bot_id,orig.id)=(a.user_id,a.bot_id,a.scope_json->>'thread')
+JOIN users u ON u.id=a.user_id
+JOIN bots b ON (b.user_id,b.id)=(a.user_id,a.bot_id)
+WHERE a.policy_version=2 AND a.parent_admission_id IS NULL AND a.revoked_at IS NULL
+AND a.expires_at>clock_timestamp() AND (i.status<>'canceled' OR a.finalized_at IS NOT NULL)
+AND s.deleting_at IS NULL AND s.closed_at IS NULL AND orig.deleting_at IS NULL AND orig.closed_at IS NULL
+AND u.deleted_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL
+AND c.enabled AND c.policy_revision::text=a.scope_json->>'revision'
+AND ((a.channel='webhook' AND c.config @> '{"inbound_enabled":true}' AND EXISTS (
+ SELECT FROM bot_webhook_deliveries d WHERE (d.user_id,d.webhook_id,d.id,d.admission_id,d.session_id)=(a.user_id,c.id,a.source_id,a.id,orig.id)
+ AND d.signature_valid AND NOT d.is_sample AND d.request_digest=a.scope_json->>'request'
+ AND encode(sha256(convert_to(jsonb_build_array(d.delivery_id,d.event_key,c.id,c.policy_revision)::text,'UTF8')),'hex')=a.scope_json->>'target'))
+ OR (a.channel='im' AND EXISTS (
+ SELECT FROM connector_inbox m JOIN connector_conversations v ON v.session_id=m.session_id
+ WHERE (m.user_id,m.connector_id,m.seq::text,m.admission_id,m.session_id,m.source_app_id)=(a.user_id,c.id,a.source_id,a.id,orig.id,c.app_id)
+ AND m.request_digest=a.scope_json->>'request' AND v.chat_type=m.chat_type AND v.external_chat_id=m.external_chat_id
+ AND v.last_activity_at>clock_timestamp()-interval '12 hours'
+ AND encode(sha256(convert_to(jsonb_build_array(m.source_app_id,m.external_chat_id,m.chat_type,m.sender_id,m.reply_id,c.policy_revision)::text,'UTF8')),'hex')=a.scope_json->>'target')));
+
+CREATE VIEW live_ingress AS
+SELECT g.id AS grant_id,r.id AS root_id,r.user_id,r.bot_id,r.session_id,r.task_id,r.task_epoch,r.origin,r.scope_json->>'mode' AS mode
+FROM bound_ingress r JOIN admissions g ON g.user_id=r.user_id AND (g.id=r.id OR g.parent_admission_id=r.id)
+WHERE g.status='active' AND g.revoked_at IS NULL AND g.finalized_at IS NULL AND g.expires_at>clock_timestamp()
+ AND g.scope_json=r.scope_json AND (g.id=r.id OR (r.status='approved' AND EXISTS(
+   SELECT FROM decisions d WHERE d.user_id=r.user_id AND d.id=r.decision_id AND d.status='accepted' AND d.result_ref=g.id
+     AND d.payload_json->'proposal'=g.scope_json)));
+
+CREATE INDEX connector_inbox_rate ON connector_inbox(user_id,connector_id,received_at);
 CREATE INDEX connector_inbox_ready ON connector_inbox(seq) WHERE state='queued';
 CREATE INDEX connector_inbox_session ON connector_inbox(session_id,seq) WHERE state='queued';
 CREATE INDEX connector_inbox_delivery ON connector_inbox(user_id,connector_id,external_chat_id,seq) WHERE state IN ('reply','sending','queued','running');
@@ -1648,21 +1807,11 @@ CREATE TABLE bot_memory_events (
     bot_id text NOT NULL,
     source_session_id text,
     action text NOT NULL CHECK (action IN ('remember','forget','replace','topic_update','topic_delete','upkeep')),
-    summary text NOT NULL CHECK (char_length(summary) <= 300),
+    change_refs jsonb, -- NULL requires a fresh page; otherwise only line ranges, never content.
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
 );
 CREATE INDEX bot_memory_events_member ON bot_memory_events(user_id,bot_id,id);
-
-CREATE FUNCTION initialize_memory_seen_seq() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    PERFORM pg_advisory_xact_lock(hashtextextended(NEW.user_id,1));
-    SELECT coalesce(max(id),0) INTO NEW.memory_seen_seq FROM bot_memory_events
-        WHERE user_id=NEW.user_id AND bot_id=NEW.bot_id;
-    RETURN NEW;
-END $$;
-CREATE TRIGGER initialize_memory_seen_seq BEFORE INSERT ON bot_sessions
-    FOR EACH ROW EXECUTE FUNCTION initialize_memory_seen_seq();
 
 -- A bounded lease fences both concurrent schedulers and late tool callbacks.
 CREATE TABLE bot_memory_upkeep_leases (
@@ -2040,23 +2189,17 @@ CREATE TABLE bot_memory_save_requests (
     session_id text NOT NULL,
     turn_id text NOT NULL,
     source_message_id text NOT NULL,
-    action text NOT NULL CHECK (action IN ('remember','update','forget')),
-    note text NOT NULL,
-    topic text NOT NULL DEFAULT '',
+    action text NOT NULL CHECK (action IN ('remember','update','forget','rename')),
     dedupe_key text NOT NULL,
-    evidence_json jsonb NOT NULL,
-    status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','processing','saved','noop','insufficient_evidence','failed')),
-    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-    next_retry_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    lease_until timestamptz,
+    status text NOT NULL CHECK (status IN ('saved','noop','insufficient_evidence','failed','frozen')),
     result_summary text NOT NULL DEFAULT '',
+    result_entry_id text NOT NULL DEFAULT '',
+    result_revision bigint NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     UNIQUE (user_id,bot_id,source_message_id,action,dedupe_key),
     FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
 );
-CREATE INDEX bot_memory_save_pending ON bot_memory_save_requests(user_id,bot_id,created_at,id)
-    WHERE status IN ('queued','processing');
 
 -- Legacy card lookup for clients opening a message by task.
 CREATE INDEX decision_task ON session_messages ((question_card->>'task_id'),created_at DESC)
@@ -2108,3 +2251,35 @@ CREATE TRIGGER activate_session AFTER INSERT ON workers FOR EACH ROW EXECUTE FUN
 CREATE TRIGGER activate_session AFTER INSERT ON connector_inbox FOR EACH ROW EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT ON scheduled_tasks FOR EACH ROW EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT ON bot_webhook_event_sessions FOR EACH ROW EXECUTE FUNCTION activate_session();
+
+-- Only encrypted values are stored. Grants cannot cross accounts.
+CREATE TABLE user_secrets (
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id text NOT NULL,
+    handle text NOT NULL,
+    name text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('env','file')),
+    env_var_name text NOT NULL,
+    file_name text NOT NULL DEFAULT '',
+    description text NOT NULL DEFAULT '',
+    enabled boolean NOT NULL DEFAULT true,
+    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+    ciphertext bytea NOT NULL,
+    nonce bytea NOT NULL,
+    wrapped_dek bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
+    PRIMARY KEY (user_id,id),
+    UNIQUE (user_id,handle)
+);
+
+CREATE TABLE user_secret_grants (
+    user_id text NOT NULL,
+    secret_id text NOT NULL,
+    bot_id text NOT NULL,
+    PRIMARY KEY (user_id,secret_id,bot_id),
+    FOREIGN KEY (user_id,secret_id) REFERENCES user_secrets(user_id,id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
+);
+CREATE INDEX user_secret_grants_bot ON user_secret_grants (user_id,bot_id);

@@ -169,9 +169,10 @@ enum WebhookAdapter: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum WebhookPermission: String, Codable, CaseIterable, Identifiable {
-    case analyzeOnly = "analyze_only"
-    case autoDispatch = "auto_dispatch"
+enum ConnectorTrust: String, Codable, CaseIterable, Identifiable {
+    case approval = "require_approval"
+    case judged = "bot_judged"
+    case full = "full_trust"
     var id: String { rawValue }
 }
 
@@ -1269,6 +1270,8 @@ struct ConnectorConfig: Codable, Equatable {
 }
 
 struct Connector: Codable, Identifiable, Equatable {
+    var trust_mode: String? = nil
+    var bound_sender: String? = nil
     var id: String
     var bot_id: String
     var kind: ConnectorKind
@@ -1306,7 +1309,8 @@ struct ConnectorDraft {
     var inbound: Bool
     var outbound: Bool
     var adapter: WebhookAdapter
-    var permission: WebhookPermission
+    var trust: ConnectorTrust
+    var bindingCode = ""
     var mode: WebhookSessionMode
     var rate: String
     var target: String
@@ -1328,7 +1332,7 @@ struct ConnectorDraft {
         inbound = config.inbound_enabled ?? true
         outbound = config.outbound_enabled ?? false
         adapter = WebhookAdapter(rawValue: config.adapter ?? "") ?? .standard
-        permission = WebhookPermission(rawValue: config.permission ?? "") ?? .analyzeOnly
+        trust = ConnectorTrust(rawValue: source?.trust_mode ?? "") ?? .approval
         mode = WebhookSessionMode(rawValue: config.session_mode ?? "") ?? .reuse
         rate = String(config.rate_limit_per_hour ?? 60)
         target = config.target_url ?? ""
@@ -1360,7 +1364,6 @@ struct ConnectorDraft {
         var fields: [String: AnyHashable] = ["inbound_enabled": inbound, "outbound_enabled": outbound, "reply_callback": inbound && outbound && reply]
         if inbound {
             fields["adapter"] = adapter.rawValue
-            fields["permission"] = permission.rawValue
             fields["session_mode"] = mode.rawValue
             fields["rate_limit_per_hour"] = Int(rate)
         }
@@ -1385,6 +1388,8 @@ struct ConnectorDraft {
         let original = baseline.map { ConnectorDraft(kind, source: $0) }
         var result = [String: Any]()
         if baseline == nil { result["kind"] = kind.rawValue }
+        if original?.trust != trust { result["trust_mode"] = trust.rawValue }
+        if trust == .full && !bindingCode.isEmpty { result["binding_code"] = trimmed(bindingCode) }
         if trimmed(name) != baseline?.name { result["name"] = trimmed(name) }
         if enabled != baseline?.enabled { result["enabled"] = enabled }
         let previous = original?.configuration ?? [:]

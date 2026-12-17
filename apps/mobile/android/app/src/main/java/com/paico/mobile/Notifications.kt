@@ -188,9 +188,22 @@ internal class WorkspaceNotifications(
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build()
 ) {
     private val cursor = EventCursor(userId)
+    private fun viewId() = java.util.UUID.randomUUID().toString().replace("-", "")
+    private val scene = viewId()
+    var installation = viewId()
+    private var generation = ""
+    private var seq = 0L
+
+    suspend fun reportView(session: String) {
+        if (generation.isEmpty()) return
+        val body = json("installation" to installation, "scene" to scene, "generation" to generation,
+            "seq" to ++seq, "idle_ms" to 0, "visible_session_id" to session)
+        auth.request("/api/v1/notifications/visibility", "POST", body)
+    }
     private fun frames(token: String) = callbackFlow {
         val request = Request.Builder().url(auth.gateway.transport + "/notifications/stream")
             .header("Authorization", "Bearer $token").header("Accept", "text/event-stream")
+            .header("X-Skiff-View", "$installation:$scene:$generation")
             .header("Cache-Control", "no-cache").header("X-Skiff-Notification-Features", "chat-stream-v1").apply {
                 auth.gateway.hostHeader?.let { header("Host", it) }
                 cursor.lastEventId?.let { header("Last-Event-ID", it) }
@@ -229,6 +242,7 @@ internal class WorkspaceNotifications(
             try {
                 token = rejected?.let { auth.renewRejectedToken(it) } ?: auth.notificationToken()
                 rejected = null
+                generation = viewId()
                 frames(token).collect { frame ->
                     when (frame.event) {
                         "ready" -> {

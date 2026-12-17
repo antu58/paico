@@ -27,6 +27,7 @@ def verify_connector_contract(contract):
         ("GET", root), ("POST", root), ("PATCH", item), ("DELETE", item),
         ("GET", item + "/status"), ("POST", item + "/test"),
         ("POST", item + "/rotate-secret"), ("POST", "/api/v1/sessions/{id}/close"),
+        ("POST", "/api/v1/notifications/visibility"),
     }
     oauth = {"alternatives": [{"requirements": [
         {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
@@ -35,7 +36,7 @@ def verify_connector_contract(contract):
                   for route in contract["business_routes"] if route["upstreams"] == ["http://skiff-server:8080"]
                   for op in route["operations"]}
     if any(operations.get(key) != oauth for key in secured):
-        raise SystemExit("Member connectors and session close must require skiff.access")
+        raise SystemExit("Member connectors, session close and visibility must require skiff.access")
     if operations.get(("POST", "/api/v1/webhooks/inbound/{publicId}")) != {"alternatives": [{"requirements": []}]}:
         raise SystemExit("Inbound Webhooks require public access with application signature verification")
     if any(path.endswith("/wechat/callback") for _, path in operations):
@@ -113,6 +114,15 @@ def verify_chat_queue_contract(contract):
         ("POST", "/api/v1/sessions/{id}/queue/{messageId}/interrupt", "interruptWithQueuedMessage"),
     }
     _verify_skiff_operations(contract, expected, "Chat queue and interruption operations must require skiff.access in the Core runtime contract")
+
+
+def verify_secrets_contract(contract):
+    _verify_skiff_operations(contract, {
+        ("GET", "/api/v1/secrets", "listSecrets"),
+        ("POST", "/api/v1/secrets", "createSecret"),
+        ("PATCH", "/api/v1/secrets/{id}", "updateSecret"),
+        ("DELETE", "/api/v1/secrets/{id}", "deleteSecret"),
+    }, "Secret management must require skiff.access in the Core runtime contract")
 
 
 def verify_search_contract(contract):

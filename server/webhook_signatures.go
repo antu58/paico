@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -65,9 +66,19 @@ func webhookPreview(obj map[string]any, body []byte, secret string) string {
 	if obj == nil {
 		return fmt.Sprintf("[非 JSON 载荷，%d 字节，未保存原文]", len(body))
 	}
+	goal, _ := webhookGoal(obj, body, secret)
+	return textPreview(goal, 8000)
+}
+
+func webhookGoal(obj map[string]any, body []byte, secret string) (string, bool) {
+	if len(obj) == 0 || len(body) > 128<<10 || !json.Valid(body) {
+		return "", false
+	}
+	complete := true
 	var clean func(any, int) any
 	clean = func(v any, depth int) any {
 		if depth > 12 {
+			complete = false
 			return "[已截断]"
 		}
 		switch x := v.(type) {
@@ -85,6 +96,7 @@ func webhookPreview(obj map[string]any, body []byte, secret string) string {
 			return out
 		case []any:
 			if len(x) > 100 {
+				complete = false
 				x = x[:100]
 			}
 			for i, item := range x {
@@ -92,11 +104,11 @@ func webhookPreview(obj map[string]any, body []byte, secret string) string {
 			}
 			return x
 		case string:
-			return textPreview(redactWebhookText(x, secret), 2000)
+			return redactWebhookText(x, secret)
 		default:
 			return x
 		}
 	}
 	out := string(mustJSON(clean(obj, 0)))
-	return textPreview(strings.ReplaceAll(out, secret, "[redacted]"), 8000)
+	return out, complete && len(out) <= 32<<10
 }

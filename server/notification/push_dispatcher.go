@@ -5,10 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
-	"strconv"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -121,25 +122,143 @@ func candidate(e eventbus.Event) (pushCandidate, bool) {
 }
 
 type pushNotice struct {
-	title, body, bot, session, dedup string
-	deviceLocale                     bool
+	title, body, bot, session, dedup, id, name string
+	count                                      int
+	message                                    bool
+	deviceLocale                               bool
 }
 
+// The event is a wake-up only. Lock before checking the current revision,
+// audience and view; the independent desktop outbox commits with this verdict.
 func resolvePush(ctx context.Context, db *sql.DB, c pushCandidate) (n pushNotice, err error) {
-	// Claim only the still-current revision. A failed or uncertain delivery
-	// becomes eligible again with the same upstream idempotency key.
-	var preferred string
-	err = db.QueryRowContext(ctx, `UPDATE decisions d SET push_attempts=push_attempts+1,
-       push_due_at=clock_timestamp()+interval '15 seconds' * least(20,push_attempts+1)
-       FROM bot_sessions s JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL LEFT JOIN user_profiles p ON p.user_id=u.id WHERE (d.user_id,d.id,d.revision,d.session_id)=($1,$2,$3,$4)
-       AND (s.user_id,s.id)=(d.user_id,d.session_id) AND s.deleting_at IS NULL
-       AND d.status='pending' AND d.push_due_at<=clock_timestamp()
-       AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp()) AND d.created_at>clock_timestamp()-interval '1 hour'
-       RETURNING s.bot_id,d.session_id,coalesce(p.preferred_locale,'')`, c.user, c.decision, c.revision, c.resourceID).Scan(&n.bot, &n.session, &preferred)
-	n.title, n.body = decisionCopy(preferred)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return n, err
+	}
+	defer tx.Rollback()
+	var preferred, name string
+	var visible, fallback, desktop, message bool
+	err = tx.QueryRowContext(ctx, `SELECT n.notice_id,s.bot_id,s.id,coalesce(p.preferred_locale,''),b.name,
+    EXISTS (SELECT FROM notification_views v WHERE v.user_id=n.user_id AND v.visible_session_id=s.id
+       AND least(v.valid_until,v.connected_until)>clock_timestamp()),
+    n.suppressed_at IS NOT NULL,n.desktop_at IS NOT NULL,
+    (SELECT count(*) FROM decisions d WHERE d.user_id=n.user_id AND d.session_id=s.id
+       AND d.status='pending' AND n.decisions->>d.id=d.revision::text AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp())),
+    EXISTS(SELECT FROM session_messages m WHERE m.id=n.message_id AND m.session_id=s.id AND m.status='sent' AND NOT m.interrupted),
+    coalesce(n.idempotency_key,'notice:'||n.notice_id)
+   FROM notification_intents n JOIN bot_sessions s ON (s.user_id,s.id)=(n.user_id,n.visible_session_id)
+   JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
+   JOIN users u ON u.id=s.user_id LEFT JOIN user_profiles p ON p.user_id=u.id
+   WHERE n.user_id=$1 AND s.id=$2 AND (($3='' AND n.notice_id=$4) OR n.decisions->>$3=$5)
+    AND n.due_at<=clock_timestamp() AND n.created_at>now()-interval '1 hour'
+    AND n.pushed_at IS NULL AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL AND u.deleted_at IS NULL
+   FOR UPDATE OF n SKIP LOCKED`, c.user, c.resourceID, c.decision, c.id, fmt.Sprint(c.revision)).Scan(&n.id, &n.bot, &n.session, &preferred, &name, &visible, &fallback, &desktop, &n.count, &message, &n.dedup)
+	if err != nil {
+		return n, err
+	}
+	suppress := visible && !fallback && !desktop
+	invalid := n.count == 0 && (!message || fallback)
+	if invalid || suppress {
+		_, err = tx.ExecContext(ctx, `UPDATE notification_intents SET suppressed_at=now(),
+     due_at=CASE WHEN $2 THEN greatest(created_at+interval '2 minutes',now()) END WHERE notice_id=$1`, n.id, !invalid && n.count > 0)
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
+			return n, err
+		}
+		return n, sql.ErrNoRows
+	}
+	n.message = n.count == 0
+	if safeName.MatchString(name) {
+		n.name = name
+	}
+	n.title, n.body = n.copy(preferred)
 	n.deviceLocale = preferred == ""
-	n.dedup = "decision:" + c.decision + ":" + strconv.FormatInt(c.revision, 10)
+	var eventID *int64
+	if !fallback && !desktop {
+		err = tx.QueryRowContext(ctx, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
+      VALUES('notice.ready',$1,'session',$2,$3) RETURNING event_id`, c.user, n.session, string(n.desktopPayload())).Scan(&eventID)
+		if err != nil {
+			return n, err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE notification_intents SET attempts=attempts+1,
+    desktop_event_id=coalesce(desktop_event_id,$2),desktop_at=CASE WHEN suppressed_at IS NULL THEN coalesce(desktop_at,now()) END,
+    due_at=clock_timestamp()+interval '15 seconds'*least(20,attempts+1) WHERE notice_id=$1`, n.id, eventID)
+	if err == nil {
+		err = tx.Commit()
+	}
 	return
+}
+
+var safeName = regexp.MustCompile(`^[\p{Han}a-zA-Z]{1,16}$`)
+
+func (n pushNotice) copy(lang string) (string, string) {
+	title, body := decisionCopy(lang)
+	if n.name != "" {
+		title = n.name
+	}
+	if n.message {
+		if region.Language(lang) == region.Chinese {
+			body = "收到一条新消息。"
+		} else {
+			body = "You have a new message."
+		}
+	} else if n.count > 1 {
+		if region.Language(lang) == region.Chinese {
+			body = fmt.Sprintf("有 %d 项决定需要你确认。", n.count)
+		} else {
+			body = fmt.Sprintf("%d decisions need your attention.", n.count)
+		}
+	}
+	return title, body
+}
+
+// Redis fanout is best effort. Reconnect can recover only a recent, still
+// actionable desktop verdict. Reuse the original event and notice identifiers.
+func recentNotices(ctx context.Context, db *sql.DB, user string) []eventbus.Event {
+	rows, err := db.QueryContext(ctx, `SELECT n.desktop_event_id::text,n.visible_session_id,n.desktop_at,n.notice_id,s.bot_id,
+   coalesce(p.preferred_locale,''),b.name,
+   (SELECT count(*) FROM decisions d WHERE d.user_id=n.user_id AND d.session_id=s.id AND d.status='pending'
+       AND n.decisions->>d.id=d.revision::text AND (d.expires_at IS NULL OR d.expires_at>now())),
+   EXISTS(SELECT FROM session_messages m WHERE m.id=n.message_id AND m.session_id=s.id AND m.status='sent' AND NOT m.interrupted)
+ FROM notification_intents n JOIN bot_sessions s ON (s.user_id,s.id)=(n.user_id,n.visible_session_id)
+ JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id) LEFT JOIN user_profiles p ON p.user_id=s.user_id
+ WHERE n.user_id=$1 AND n.desktop_event_id IS NOT NULL AND n.desktop_at>now()-interval '30 seconds'
+ AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL
+ ORDER BY n.desktop_at DESC LIMIT 32`, user)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var result []eventbus.Event
+	for rows.Next() {
+		e := eventbus.Event{UserID: user, ResourceType: "session", Type: "notice.ready"}
+		var n pushNotice
+		var lang, name string
+		var message bool
+		if rows.Scan(&e.ID, &e.ResourceID, &e.OccurredAt, &n.id, &n.bot, &lang, &name, &n.count, &message) != nil {
+			continue
+		}
+		if n.count == 0 && !message {
+			continue
+		}
+		n.session = e.ResourceID
+		n.message = n.count == 0
+		if safeName.MatchString(name) {
+			n.name = name
+		}
+		n.title, n.body = n.copy(lang)
+		e.Payload = n.desktopPayload()
+		result = append(result, e)
+	}
+	return result
+}
+
+func (n pushNotice) desktopPayload() json.RawMessage {
+	raw, _ := json.Marshal(map[string]any{"notice_id": n.id, "session_id": n.session, "bot_id": n.bot, "title": n.title, "body": n.body, "needs_you": n.count > 0})
+	return raw
 }
 
 func decisionCopy(preferred string) (string, string) {
@@ -173,13 +292,13 @@ func pushRequest(c pushCandidate, n pushNotice, subject string) pushsdk.SendRequ
 	// language. Older push servers still have a complete deployment fallback.
 	var variants map[string]string
 	if n.deviceLocale {
-		zhTitle, zhBody := decisionCopy(region.Chinese)
-		enTitle, enBody := decisionCopy(region.English)
+		zhTitle, zhBody := n.copy(region.Chinese)
+		enTitle, enBody := n.copy(region.English)
 		variants = map[string]string{"locale.zh.title": zhTitle, "locale.zh.body": zhBody, "locale.en.title": enTitle, "locale.en.body": enBody}
 	}
 	return pushsdk.SendRequest{UserIDs: []string{subject}, Title: n.title, Body: string(body), TemplateVars: variants,
 		DeepLink: link, CollapseKey: collapse, IdempotencyKey: "skiff:" + key, TTLSeconds: pushTTL,
-		SuppressIfActivePlatforms: []string{"desktop", "web"}}
+		Data: map[string]any{"notice_id": n.id}}
 }
 
 // PushDispatcher is independent of SSE. Its only
@@ -209,7 +328,7 @@ func NewPushDispatcher(ctx context.Context, db *sql.DB, sender pushSender) *Push
 }
 
 func (d *PushDispatcher) catchUp(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		select {
@@ -217,15 +336,14 @@ func (d *PushDispatcher) catchUp(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		rows, err := d.db.QueryContext(ctx, `SELECT user_id,id,revision,session_id,created_at FROM decisions
-        WHERE status='pending' AND push_due_at<=now() AND (expires_at IS NULL OR expires_at>now())
-        AND created_at>now()-interval '1 hour' ORDER BY push_due_at LIMIT 64`)
+		rows, err := d.db.QueryContext(ctx, `SELECT user_id,notice_id,visible_session_id,created_at FROM notification_intents
+ WHERE due_at<=now() AND created_at>now()-interval '1 hour' ORDER BY due_at LIMIT 128`)
 		if err != nil {
 			continue
 		}
 		for rows.Next() {
 			c := pushCandidate{eventType: "question.updated", resource: "session"}
-			if rows.Scan(&c.user, &c.decision, &c.revision, &c.resourceID, &c.occurred) == nil {
+			if rows.Scan(&c.user, &c.id, &c.resourceID, &c.occurred) == nil {
 				select {
 				case d.queue <- c:
 				default:
@@ -296,6 +414,10 @@ func (d *PushDispatcher) dispatch(ctx context.Context, c pushCandidate) {
 	}
 	req := pushRequest(c, n, subject)
 
+	if d.sender == nil {
+		_, _ = d.db.ExecContext(ctx, "UPDATE notification_intents SET due_at=NULL WHERE notice_id=$1", n.id)
+		return
+	}
 	_, err = d.sender.Send(ctx, req)
 	if err != nil {
 		// Never log upstream error bodies or credentials.
@@ -303,7 +425,7 @@ func (d *PushDispatcher) dispatch(ctx context.Context, c pushCandidate) {
 		return
 	}
 	if d.db != nil {
-		_, err = d.db.ExecContext(ctx, `UPDATE decisions SET pushed_at=now(),push_due_at=NULL WHERE user_id=$1 AND id=$2 AND revision=$3`, c.user, c.decision, c.revision)
+		_, err = d.db.ExecContext(ctx, `UPDATE notification_intents SET pushed_at=now(),due_at=NULL WHERE user_id=$1 AND notice_id=$2`, c.user, n.id)
 		if err != nil {
 			failure("receipt_failed")
 		}

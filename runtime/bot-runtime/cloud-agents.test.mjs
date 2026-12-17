@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, symlink, link, trunc
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { argumentsFor } from "./external-cli.mjs";
-import { agySession, agyUnified, agyAuthWatcher, agentEnv, agentConfiguration, resolveAgent, probe, redactor, probeCloudAgents, parseCodexRateLimit, parseAgyQuota, recordCodexUsage, agentLocation, cachedAgyFamilies } from "./cloud-agents.mjs";
+import { agySession, agyUnified, agyAuthWatcher, agentEnv, agentConfiguration, resolveAgent, probe, redactor, probeCloudAgents, parseAgyQuota, agentLocation, cachedAgyFamilies } from "./cloud-agents.mjs";
 
 test("Agy unified credentials require a trusted regular pair and an exactly empty marker",async t=>{
   const home=await realpath(await mkdtemp(join(tmpdir(),"paico-pair-")));
@@ -202,8 +202,7 @@ esac
     ])assert.deepEqual(flags(model,thinking),["--model",raw,...(effort?["--effort",effort]:[])]);
     assert.deepEqual(flags("gemini-pro","high",null),["--model","gemini-pro","--effort","high"]);
     assert.deepEqual(flags("gemini-pro-high","",null),["--model","gemini-pro-high","--effort","high"]);
-    assert.equal(first.quotas.codex.scope,"shared");
-    assert.equal(first.quotas.codex.windows[0].used_percent,33);
+    assert.equal(first.quotas.codex,undefined); // A private session fixture must be ignored.
     assert.equal(first.quotas.agy.scope,"shared");
     assert.deepEqual(first.quotas.agy.windows.map(w=>[w.group,w.name,w.used_percent]),[["Gemini Models","7天窗口",25],["Claude and GPT models","5小时窗口",20]]);
     assert.equal(first.quotas.agy.windows[1].resets_at,undefined);
@@ -284,26 +283,8 @@ test("probes receive proxy variables but never expose credentials in metadata or
   }
 });
 
-test("isolated Codex turns publish only validated shared quota metadata",async()=>{
-  const root=await realpath(await mkdtemp(join(tmpdir(),"skiff-codex-quota-")));
-  try{
-    const isolated=join(root,"worker-home"),shared=join(root,"cloud-agents"),home=join(shared,"home");
-    const path=join(isolated,".codex","sessions","fixture.jsonl");
-    await mkdir(dirname(path),{recursive:true});await mkdir(home,{recursive:true});
-    const timestamp=new Date().toISOString();
-    await writeFile(path,JSON.stringify({timestamp,type:"event_msg",payload:{type:"token_count",secret:"private-transcript",rate_limits:{primary:{used_percent:41,window_minutes:300,resets_at:Math.floor(Date.now()/1000)+3600}}}}));
-    await recordCodexUsage(isolated,{dir:shared,home});
-    const data=await readFile(join(home,".codex","sessions",".skiff-cloud-quota.jsonl"),"utf8");
-    assert.ok(!data.includes("private-transcript"));
-    assert.equal(parseCodexRateLimit(data).quota.windows[0].used_percent,41);
-  }finally{await rm(root,{recursive:true,force:true})}
-});
-
-test("quota parsers reject invalid and expired windows and preserve latest empty Codex event",()=>{
+test("quota parsers reject invalid and expired windows",()=>{
   const now=Date.parse("2026-12-08T00:00:00Z");
-  const event={timestamp:new Date(now-2000).toISOString(),type:"event_msg",payload:{type:"token_count",rate_limits:{primary:{used_percent:20,window_minutes:300,resets_at:now/1000-1}}}};
-  assert.deepEqual(parseCodexRateLimit(JSON.stringify(event),now),{at:now-2000,quota:null});
-  assert.equal(parseCodexRateLimit('{"rate_limits":{}}',now),null);
   assert.equal(parseAgyQuota("g\tWeekly Limit Remaining\t101%\t2099-01-01T00:00:00Z",now),null);
   assert.equal(parseAgyQuota("g\tFive Hour Limit Remaining\t10%\t2026-12-07T00:00:00Z",now),null);
 });

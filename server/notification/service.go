@@ -160,6 +160,7 @@ func GatewayAuth(db *sql.DB, gatewayIP, issuer string) Authenticate {
 }
 
 type Service struct {
+	DB           *sql.DB
 	Hub          *Hub
 	Authenticate Authenticate
 	CheckDB      func(context.Context) error
@@ -208,6 +209,23 @@ func (s Service) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unsubscribe()
+	var viewGeneration string
+	if s.DB != nil {
+		ids := strings.Split(r.Header.Get("X-Skiff-View"), ":")
+		if len(ids) == 3 && browserSessionID.MatchString(ids[0]) && browserSessionID.MatchString(ids[1]) && browserSessionID.MatchString(ids[2]) {
+			_, err := s.DB.ExecContext(r.Context(), `INSERT INTO notification_views(user_id,installation,scene,generation,connected_until)
+       VALUES($1,$2,$3,$4,now()+interval '30 seconds') ON CONFLICT(user_id,installation,scene) DO UPDATE SET generation=excluded.generation,
+       seq=0,visible_session_id=NULL,valid_until=NULL,connected_until=excluded.connected_until`, user, ids[0], ids[1], ids[2])
+			if err == nil {
+				defer func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					defer cancel()
+					_, _ = s.DB.ExecContext(ctx, "DELETE FROM notification_views WHERE user_id=$1 AND generation=$2", user, ids[2])
+				}()
+				viewGeneration = ids[2]
+			}
+		}
+	}
 	maxLifetime := s.MaxLifetime
 	if maxLifetime <= 0 {
 		maxLifetime = 5 * time.Minute
@@ -259,11 +277,22 @@ func (s Service) stream(w http.ResponseWriter, r *http.Request) {
 	if !send("event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n") {
 		return
 	}
+	if viewGeneration != "" && strings.Contains(r.Header.Get("X-Skiff-Notification-Features"), "notice-v1") {
+		for _, e := range recentNotices(ctx, s.DB, user) {
+			data, err := json.Marshal(e)
+			if err != nil || !send(fmt.Sprintf("id: %s\nevent: %s\ndata: %s\n\n", e.ID, e.Type, data)) {
+				return
+			}
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if viewGeneration != "" {
+				_, _ = s.DB.ExecContext(ctx, "UPDATE notification_views SET connected_until=now()+interval '30 seconds' WHERE user_id=$1 AND generation=$2", user, viewGeneration)
+			}
 			if presence != nil {
 				presence("heartbeat")
 			}

@@ -17,6 +17,7 @@ func (a *app) applyWebhookConnector(ctx context.Context, c *connectorRow, i inpu
 		s.SessionMode = "reuse"
 		s.RateLimit = 60
 	}
+	s.Permission = "analyze_only"
 	if s.HTTPMethod == "" {
 		s.HTTPMethod = "POST"
 	}

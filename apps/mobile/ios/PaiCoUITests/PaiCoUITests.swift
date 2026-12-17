@@ -1630,10 +1630,10 @@ final class PaiCoUITests: XCTestCase {
                 if kind == "webhook" {
                     let inbound = app.switches["skiff-connector-inbound"]
                     let outbound = app.switches["skiff-connector-outbound"]
-                    let permission = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", zh ? "仅分析" : "Analyze only")).firstMatch
+                    let permission = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", zh ? "需要审批" : "Require approval")).firstMatch
                     XCTAssertTrue(permission.waitForExistence(timeout: 4))
                     permission.tap()
-                    let flag = app.buttons[zh ? "标为待处理" : "Flag for review"].firstMatch
+                    let flag = app.buttons[zh ? "替我判断" : "Let Pai decide"].firstMatch
                     XCTAssertTrue(flag.waitForExistence(timeout: 4))
                     flag.tap()
                     screenshot("Webhook receive " + suffix)

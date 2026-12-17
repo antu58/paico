@@ -15,7 +15,7 @@ import (
 func (idx personalIndex) hotCount() (count, bytes int) {
 	for _, n := range idx.personal {
 		size := len(idx.lines[n]) + 1
-		if count == memoryHotFactLimit || bytes+size > memoryHotIndexBytes {
+		if bytes+size > memoryHotIndexBytes-80 {
 			break
 		}
 		count++
@@ -26,9 +26,13 @@ func (idx personalIndex) hotCount() (count, bytes int) {
 
 func (idx personalIndex) hotView() string { return idx.view(true) }
 func (idx personalIndex) view(inline bool) string {
-	count, bytes := idx.hotCount()
+	count, bytes := len(idx.personal), 0
+	if inline {
+		count, bytes = idx.hotCount()
+	}
 	lines := make([]string, 0, count+len(idx.managed)+1)
-	p, m, managedBytes := 0, 0, 0
+	p, m := 0, 0
+	inProject := false
 	for n, line := range idx.lines {
 		switch {
 		case p < len(idx.personal) && n == idx.personal[p]:
@@ -38,13 +42,22 @@ func (idx personalIndex) view(inline bool) string {
 			}
 		case m < len(idx.managed) && n == idx.managed[m]:
 			m++
-			managedBytes += len(line) + 1
-			if inline && managedBytes > 8<<10 {
+			if strings.Contains(line, strings.TrimSpace(projectMemoryStart)) {
+				inProject = true
+			}
+			if inProject {
+				if strings.Contains(line, projectMemoryEnd) {
+					inProject = false
+				}
 				continue
 			}
+			if inline && bytes+len(line)+1 > memoryHotIndexBytes-80 {
+				continue
+			}
+			bytes += len(line) + 1
 		default:
 			// Imported headings and blank lines cannot bypass the byte budget.
-			if bytes+len(line)+1 > memoryHotIndexBytes {
+			if inline && bytes+len(line)+1 > memoryHotIndexBytes-80 {
 				continue
 			}
 			bytes += len(line) + 1
@@ -244,7 +257,6 @@ func (m *memoryEdit) demote(facts []string, topic string, keepPointer bool) map[
 		index = parsePersonalIndex(index).prepend(datedFact(pointerLine, m.date))
 	}
 	m.index(index)
-	m.summary = fmt.Sprintf(localized(m.lang, "降级 %d 条到 %s", "Moved %d entries to %s"), len(moved), topicPath(topic))
 	return map[string]any{"demoted": len(moved), "topic": topic}
 }
 
@@ -266,8 +278,8 @@ func (a *app) upkeepTopicContext(dir *os.Root, store revisionStore) string {
 		file := loadMemoryFile(dir, note.Topic+".md", memoryTopicBytes)
 		// Validate imported sections before old disk bytes can enter upkeep.
 		store.current(note.Topic, file.body)
-		preview := textPreview(strings.Join(strings.Fields(a.upkeepText(file.body)), " "), 60)
-		fmt.Fprintf(&b, "%s：%s\n", a.upkeepText(note.Path), preview)
+		preview := topicPreview(a.upkeepText(file.body), 60)
+		fmt.Fprintf(&b, "%s：%s\n", a.upkeepText(store.topicDisplay(note.Topic)), preview)
 		shown++
 	}
 	if total > shown {

@@ -102,7 +102,7 @@ func TestPushRequestPrivacyAndContract(t *testing.T) {
 	if strings.Contains(string(raw), "secret") || strings.Contains(string(raw), "internal-user") || len([]rune(req.Body)) != 100 {
 		t.Fatal("unexpected sensitive or long content")
 	}
-	if req.Title != "派派协作" || req.DeepLink != "skiff://bot/"+bot+"/session/"+session || req.CollapseKey != "session:"+session || req.IdempotencyKey != "skiff:question.updated:123" || req.TTLSeconds != 3600 || !reflect.DeepEqual(req.UserIDs, []string{"identity-subject"}) || !reflect.DeepEqual(req.SuppressIfActivePlatforms, []string{"desktop", "web"}) {
+	if req.Title != "派派协作" || req.DeepLink != "skiff://bot/"+bot+"/session/"+session || req.CollapseKey != "session:"+session || req.IdempotencyKey != "skiff:question.updated:123" || req.TTLSeconds != 3600 || !reflect.DeepEqual(req.UserIDs, []string{"identity-subject"}) || len(req.SuppressIfActivePlatforms) != 0 {
 		t.Fatalf("wrong contract: %+v", req)
 	}
 	invalid := pushRequest(c, pushNotice{body: "派派协作", bot: "invalid/path", session: session}, "identity-subject")
@@ -262,8 +262,8 @@ func TestPushQueueDoesNotBlockSSE(t *testing.T) {
 	}
 }
 
-func TestPushDispatchPostgresMapping(t *testing.T) {
-	t.Setenv("PAICO_DEFAULT_LOCALE", "en-US")
+func noticeTestDB(t *testing.T) *sql.DB {
+	t.Helper()
 	dsn := os.Getenv("SKIFF_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set SKIFF_TEST_DATABASE_URL")
@@ -272,12 +272,12 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
+	t.Cleanup(func() { admin.Close() })
 	schema := fmt.Sprintf("push_dispatch_%d", time.Now().UnixNano())
 	if _, err = admin.Exec("CREATE SCHEMA " + schema); err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Exec("DROP SCHEMA " + schema + " CASCADE")
+	t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
 	u, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -289,7 +289,7 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
 	migration, err := os.ReadFile("../migrations/001_initial.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -297,6 +297,95 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 	if _, err = db.Exec(string(migration)); err != nil {
 		t.Fatal(err)
 	}
+	return db
+}
+
+// Simulate the database clock rather than sleeping through a fallback.
+func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
+	db := noticeTestDB(t)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(sql string, want int) {
+		t.Helper()
+		var count int
+		if err := db.QueryRow("SELECT count(*) FROM " + sql).Scan(&count); err != nil || count != want {
+			t.Fatal(sql, count, want, err)
+		}
+	}
+	exec("INSERT INTO users(id,subject) VALUES('user','owner')")
+	exec("INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES('user','bot','小派','asset','file')")
+	exec("INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES('one','user','bot','A'),('two','user','bot','B')")
+	exec("INSERT INTO items(user_id,id,title) VALUES('user','task','private')")
+	exec(`INSERT INTO session_messages(id,session_id,role,content,turn_id,interrupted) VALUES
+ ('welcome','one','assistant','welcome',NULL,false),('anchor','one','assistant','', 't',false),
+ ('fragment','one','assistant','partial','cut',true),('u','one','user','request','t',false)`)
+	check("notification_intents", 0)
+	card := func(id string) {
+		exec(`INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,turn_id,kind,target_kind,target_id,intent_key,target_digest,payload_json)
+ VALUES('user',$1,'task',1,'one','t','task-question','task','task',$1,'opaque','{}')`, id)
+	}
+	candidate := func(id string) pushCandidate {
+		return pushCandidate{user: "user", decision: id, resourceID: "one", revision: 1}
+	}
+	exec("INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES('answer','one','assistant','private path /tmp/fixture','t')")
+	card("first")
+	card("second")
+	check("notification_intents WHERE decisions ?& ARRAY['first','second'] AND message_id='answer' AND due_at<=clock_timestamp()", 1)
+	exec("INSERT INTO notification_views VALUES('user','device','tab','gen',1,'two',now()+interval '30 seconds',now()+interval '30 seconds')")
+	n, err := resolvePush(ctx, db, candidate("first"))
+	if err != nil || n.count != 2 || n.message || n.name != "小派" || strings.Contains(n.body, "private") {
+		t.Fatal("wrong priority", n, err)
+	}
+	check("event_outbox WHERE type='notice.ready' AND payload->>'notice_id' IS NOT NULL", 1)
+	exec("UPDATE decisions SET status='accepted',revision=2")
+	card("next")
+	check("notification_intents", 2)
+	exec("UPDATE notification_views SET visible_session_id='one'")
+	suppressed := func(id string) {
+		t.Helper()
+		if _, err := resolvePush(ctx, db, candidate(id)); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal("expected suppression", err)
+		}
+	}
+	suppressed("next")
+	check("notification_intents WHERE suppressed_at IS NOT NULL AND due_at=created_at+interval '2 minutes'", 1)
+	suppressed("next")
+	exec("UPDATE notification_intents SET created_at=now()-interval '2 minutes',due_at=now() WHERE decisions ? 'next'")
+	if n, err = resolvePush(ctx, db, candidate("next")); err != nil || n.count != 1 {
+		t.Fatal("missing mobile fallback", err)
+	}
+	suppressed("next")
+	check("event_outbox WHERE type='notice.ready'", 1)
+	exec("UPDATE decisions SET status='accepted',revision=2 WHERE id='next'")
+	card("cancel")
+	suppressed("cancel")
+	exec("UPDATE decisions SET status='revoked',revision=2 WHERE id='cancel'")
+	check("notification_intents WHERE decisions ? 'cancel' AND due_at IS NULL", 1)
+	exec("INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES('ordinary','two','assistant','visible','other')")
+	exec("UPDATE notification_intents SET due_at=now() WHERE message_id='ordinary'")
+	var notice string
+	if err := db.QueryRow("SELECT notice_id FROM notification_intents WHERE message_id='ordinary'").Scan(&notice); err != nil {
+		t.Fatal(err)
+	}
+	if n, err = resolvePush(ctx, db, pushCandidate{user: "user", id: notice, resourceID: "two"}); err != nil || !n.message || n.id != notice {
+		t.Fatal("missing chat push", err)
+	}
+	check("event_outbox WHERE type='notice.ready'", 2)
+	check("event_outbox WHERE type='notice.closed'", 1)
+	replay := recentNotices(ctx, db, "user")
+	if len(replay) != 1 || !strings.Contains(string(replay[0].Payload), notice) || len(recentNotices(ctx, db, "other")) != 0 {
+		t.Fatal("invalid or cross-account replay")
+	}
+}
+
+func TestPushDispatchPostgresMapping(t *testing.T) {
+	t.Setenv("PAICO_DEFAULT_LOCALE", "en-US")
+	db := noticeTestDB(t)
 	user, bot, session, message := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32), strings.Repeat("d", 32)
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -332,7 +421,7 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := candidate(e); ok {
-		t.Fatal("ordinary assistant message is SSE only")
+		t.Fatal("an outbox message must not bypass its durable intent")
 	}
 	exec("INSERT INTO items(user_id,id,title) VALUES($1,'task','private')", user)
 	exec(`INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,kind,target_kind,target_id,intent_key,target_digest,payload_json)
@@ -347,7 +436,7 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 	d.Enqueue(e)
 	select {
 	case req := <-got:
-		if !reflect.DeepEqual(req.UserIDs, []string{"identity-subject"}) || req.Body != "有一项决定需要你确认。" || req.IdempotencyKey != "skiff:"+user+":decision:"+message+":1" || req.DeepLink != "skiff://bot/"+bot+"/session/"+session {
+		if !reflect.DeepEqual(req.UserIDs, []string{"identity-subject"}) || req.Body != "有一项决定需要你确认。" || !strings.HasPrefix(req.IdempotencyKey, "skiff:"+user+":notice:") || req.DeepLink != "skiff://bot/"+bot+"/session/"+session {
 			t.Fatalf("unexpected push %+v", req)
 		}
 	case <-time.After(3 * time.Second):
@@ -356,7 +445,7 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 	if _, err := resolvePush(ctx, db, c); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("duplicate revision", err)
 	}
-	exec("UPDATE decisions SET status='accepted',revision=2,push_due_at=now()")
+	exec("UPDATE decisions SET status='accepted',revision=2")
 	if _, err := resolvePush(ctx, db, c); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("settled decision", err)
 	}

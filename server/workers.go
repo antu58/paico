@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/server/secrets"
 	"github.com/gorilla/websocket"
 	"github.com/lib/pq"
 )
@@ -22,6 +23,7 @@ import (
 const nodeHeartbeatTimeout = 45 * time.Second
 
 type nodeConn struct {
+	secretPublicKey       []byte
 	userCLISupported      bool
 	ws                    *websocket.Conn
 	mu                    sync.Mutex
@@ -144,7 +146,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	nid := m.NodeID
 	key := nodeKey(p.UserID, nid)
 	n := &nodeConn{
-		ws: ws, generation: id(), engines: seen,
+		ws: ws, generation: id(), engines: seen, secretPublicKey: m.SecretPublicKey,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
 		userCLISupported:      sharedNodeRequest(r) && m.UserCLISupported,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
@@ -672,6 +674,22 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	job.Task = i.raw("task")
 	require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= 32<<10, 400, "invalid task")
 	title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
+	refs := secretReferences(i)
+	if len(refs) > 0 {
+		origin, _ := ctx.Value(workspaceOriginContextKey{}).(string)
+		call, ok := ctx.Value(workspaceCallContextKey{}).(callContext)
+		trusted := (origin == "" || origin == originOwner) && (permission == "full" || ok && call.workspaceMode() != "none")
+		if call.IngressID != "" {
+			// Keep the external root: recheckWorkspaceTurn verifies the live
+			// grant in the transaction, and we revalidate just before sending.
+			trusted = call.ingressExecution() && call.Actor.UserID == p.UserID && call.Bot == bot &&
+				len(origins) == 1 && call.Session == origins[0].Session && call.Turn == origins[0].Turn && call.SourceTaskID == i.str("task_id")
+		}
+		require(projectScope == "" && trusted && a.owner(ctx, a.db, p), 403, "owner approval required to use secrets")
+		defer a.secretLocks.lock(p.UserID)()
+	}
+	var keys []secrets.Ref
+	var box *protocol.SecretBox
 	var node *nodeConn
 	receipt := toolIntent(ctx)
 	replayed := false
@@ -688,6 +706,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			require(len(origins) == 1 && webhookTurnValid(ctx, t, scope, p, bot, origins[0].Session, origins[0].Turn, true), 403, "webhook dispatch permission revoked")
 		}
 		require(a.botAccess(ctx, t, p, bot), 403, "Pai access denied")
+		keys = authorizedCredentials(ctx, t, job, refs)
 		if receipt.key != "" {
 			if receipt.session != "" {
 				require(len(origins) == 1 && exists(ctx, t, `SELECT 1 FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id) WHERE s.user_id=$1 AND s.id=$2 AND b.id=$3 AND b.deleting_at IS NULL AND s.deleting_at IS NULL AND s.active_turn_id=$4`, p.UserID, receipt.session, bot, origins[0].Turn), 403, "conversation access expired")
@@ -696,9 +715,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 				must(t.QueryRowContext(ctx, `SELECT id,coalesce(project_id,''),coalesce(task_id,''),node_id,engine,local_path,model,thinking,auth_kind FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.ProjectID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking, &job.AuthKind))
 				require((projectScope == "" || job.ProjectID == projectScope) && ((job.ProjectID == "" && a.owner(ctx, t, p)) || (job.ProjectID != "" && a.projectAccess(ctx, t, p, job.ProjectID, bot))), 403, "project access denied")
 				must(json.Unmarshal(many(ctx, t, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest AS "references" FROM worker_skills ws JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version) JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=$1 AND ws.worker_id=$2 ORDER BY ws.skill_id,ws.version`, p.UserID, saved), &job.Skills))
-				if permission == "plain_chat" && len(origins) == 1 {
-					bindTurnDevices(ctx, t, origins[0].Session, origins[0].Turn, []string{job.ID})
-				}
 				replayed = true
 				return
 			}
@@ -763,7 +779,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			// Publish the initiating message before the Worker can run. The
 			// worker/session association and pending-state change commit together.
 			if permission == "plain_chat" {
-				bindTurnDevices(ctx, t, origin.Session, origin.Turn, []string{job.ID})
 				changed(ctx, t, "UPDATE bot_sessions SET updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND deleting_at IS NULL", p.UserID, origin.Session, bot, origin.Turn)
 			} else {
 				changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview=$5,unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4", p.UserID, origin.Session, bot, origin.Turn, localized(userLanguage(ctx, t, p.UserID), "任务已提交", "Task submitted"))
@@ -775,8 +790,8 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			// Keep the turn's audience with the durable dispatch. A reaper or a
 			// restarted Core has neither the runtime reply nor its in-memory grant.
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at,history_audience)
-				VALUES($1,$2,'assistant','',jsonb_build_object('activity_turn_id',$3::text,'device_dispatch',true,'allow_failure_lesson',$4::boolean),clock_timestamp(),$5)`,
-				message, origin.Session, origin.Turn, permission == "plain_chat" && allowFailureLesson(ctx, t, origin), origin.historyAudience)
+				VALUES($1,$2,'assistant','',jsonb_build_object('activity_turn_id',$3::text,'device_dispatch',true),clock_timestamp(),$4)`,
+				message, origin.Session, origin.Turn, origin.historyAudience)
 			sessionID, messageID = origin.Session, message
 		}
 		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,auth_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16,''),$17)", p.UserID, job.ID, bot, p.Subject, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, job.AuthKind)
@@ -798,6 +813,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		for _, s := range job.Skills {
 			exec(ctx, t, "INSERT INTO worker_skills VALUES($1,$2,$3,$4)", p.UserID, job.ID, s.ID, s.Version)
 		}
+		box = sealWorkerSecrets(ctx, t, node, job, keys)
 		receipt.save(ctx, t, job.ID)
 	})
 	if len(origins) == 1 {
@@ -815,7 +831,13 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	if replayed {
 		return job
 	}
-	if err := node.send(protocol.Message{Type: "dispatch", Job: &job}); err != nil {
+	var sendErr error
+	if c, ok := ctx.Value(workspaceCallContextKey{}).(callContext); ok && c.IngressID != "" && !ingressLive(ctx, a.db, c) {
+		sendErr = context.Canceled
+	} else {
+		sendErr = node.send(protocol.Message{Type: "dispatch", Job: &job, SecretBox: box})
+	}
+	if err := sendErr; err != nil {
 		log.Printf("event=worker_dispatch class=delivery_failed worker_id=%s elapsed_ms=%d attempt=1", job.ID, time.Since(started).Milliseconds())
 		failed := false
 		tx(context.WithoutCancel(ctx), a.db, func(t *sql.Tx) {
@@ -837,6 +859,16 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		if len(origins) == 0 {
 			fail(503, "task delivery failed")
+		}
+	} else if box != nil {
+		ids := make([]string, len(keys))
+		for k, ref := range keys {
+			ids[k] = ref.ID
+		}
+		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, err := a.db.ExecContext(auditCtx, "UPDATE user_secrets SET last_used_at=statement_timestamp() WHERE user_id=$1 AND id=ANY($2)", job.UserID, pq.Array(ids)); err != nil {
+			log.Printf("event=worker_dispatch class=secret_audit_failed worker_id=%s", job.ID)
 		}
 	}
 	return job

@@ -215,6 +215,8 @@ services:
       NO_PROXY: skiff-server,skiff-bot-runtime,skiff-cloud-node,identity-provider,127.0.0.1,localhost,::1
       no_proxy: skiff-server,skiff-bot-runtime,skiff-cloud-node,identity-provider,127.0.0.1,localhost,::1
       BOT_RUNTIME_SECRET: ${BOT_RUNTIME_SECRET:?run render.py}
+      PAICO_SECRET_STORE: ${PAICO_SECRET_STORE:-local}
+      PAICO_SECRET_MASTER_KEY: ${PAICO_SECRET_MASTER_KEY:-}
       CONNECTOR_ENCRYPTION_KEY: ${CONNECTOR_ENCRYPTION_KEY:?run up.sh}
       FILE_CONTROL_URL: http://file-service:18301
       FILE_DATA_URL: http://file-service:18302

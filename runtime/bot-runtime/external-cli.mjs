@@ -2,14 +2,14 @@ import { mkdir, lstat, readdir, realpath, symlink, copyFile, chmod, rm, writeFil
 import { constants } from "node:fs";
 import { dirname, join, relative, isAbsolute, delimiter, basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, thinkingLevels, agyModelArguments, redactor, recordCodexUsage } from "./cloud-agents.mjs";
+import { agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, thinkingLevels, agyModelArguments, redactor } from "./cloud-agents.mjs";
 
 export const sessionID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export const historyPaths = {
-  codex:[".codex/sessions",".codex/session_index.jsonl",".codex/history.jsonl"],
+  codex:[".codex/sessions"],
   claude:[".claude/projects"],
   gemini:[".gemini/tmp"],
-  agy:[".gemini/antigravity-cli/sessions",".gemini/antigravity-cli/chats",".gemini/tmp"],
+  agy:[".gemini/antigravity-cli/conversations",".gemini/antigravity-cli/sessions",".gemini/antigravity-cli/chats",".gemini/tmp"],
   copilot:[".copilot/session-state"],
   cursor:[".cursor/chats"],
   kimi:[".kimi/sessions",".kimi/metadata.json"],
@@ -43,6 +43,7 @@ export async function copyTree(source,dest,{checkQuota,checkAbort,links=false,ma
       entries.push({src,dst,info});
       for(const name of await readdir(src))await walk(join(src,name),join(dst,name));
     }else if(info.isFile()){
+      if(!links&&info.nlink!==1)throw new Error("Invalid external runtime file");
       total+=info.size;
       if(total>maxBytes)throw new Error("External runtime size limit exceeded");
       entries.push({src,dst,info});
@@ -66,38 +67,17 @@ export async function copyTree(source,dest,{checkQuota,checkAbort,links=false,ma
     }
   }
 }
-// Agy 1.5.32 keeps one SQLite trajectory and one generated transcript per
-// conversation. Never copy the brain tree (artifacts, scratch, other refs).
-// Older layouts without either directory still use the legacy roots above.
-const agyRoot=".gemini/antigravity-cli";
-export async function agyHistoryFiles(root,ref){
-  if(typeof ref!=="string"||!sessionID.test(ref)||!(await lstat(root)).isDirectory())throw new Error("Invalid Agy history");
-  const db=agyRoot+"/conversations/"+ref+".db";
-  const log=agyRoot+"/brain/"+ref+"/.system_generated/logs/transcript_full.jsonl";
-  if(!await infoAt(root,agyRoot+"/conversations")&&!await infoAt(root,agyRoot+"/brain"))return;
-  const files=[];
-  let bytes=0;
-  for(const path of [db,db+"-wal",db+"-shm",db+"-journal",log]){
-    const info=await infoAt(root,path);
+// Transport only isolated, allow-listed opaque directories. No vendor file
+// name, database schema, history record or token event is a resume signal.
+export async function copyHistory(engine,source,dest,options){
+  let copied=false;
+  for(const path of historyPaths[engine]){
+    const info=await infoAt(source,path);
     if(!info)continue;
-    if(!info.isFile()||info.nlink!==1||info.mode&0o111)throw new Error("Invalid Agy history file");
-    if(path===log&&info.size>32<<20)continue;
-    if(!info.size&&path===db)throw new Error("Empty Agy history database");
-    bytes+=info.size;
-    if(bytes>256<<20)throw new Error("External runtime size limit exceeded");
-    files.push(path);
-  }
-  // A partial snapshot or SQLite recovery files are never continuity proof.
-  if(!files.includes(db))return {files:[]};
-  return {db,log,files,ready:files.length===2&&files.includes(log)};
-}
-
-export async function copyHistory(engine,source,dest,options,ref){
-  const agy=engine==="agy"&&await agyHistoryFiles(source,ref);
-  for(const path of agy?.files??historyPaths[engine]){
-    if(!await infoAt(source,path))continue;
     await copyTree(join(source,path),join(dest,path),{...options,maxBytes:256<<20});
+    copied=true;
   }
+  return copied;
 }
 function npmPackage(path){
   const parts=path.split("/");

@@ -20,12 +20,12 @@ func seedPrivateMemory(a *app, user, bot string) {
 	must(os.MkdirAll(filepath.Join(dir, "memory"), 0700))
 	must(os.WriteFile(filepath.Join(dir, "memory", "archive-2026-12.md"), []byte(privateQuote), 0600))
 	must(os.WriteFile(filepath.Join(dir, "memory", "notes.md"), []byte(privateHome), 0600))
-	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("# Memory\n- 2026-12-12 "+privateHome+" (详见 memory/notes.md)\n"+strings.Repeat("- 2026-12-11 保留在热层\n", 151)+"- 2026-12-10 超出热层\n"), 0600))
+	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("# Memory\n- 2026-12-12 "+privateHome+" (详见 memory/notes.md)\n"+strings.Repeat("- 2026-12-11 保留在热层\n", 1050)+"- 2026-12-10 超出热层\n"), 0600))
 }
 func assertExternalMemory(t *testing.T, a *app, payload map[string]any) {
 	t.Helper()
 	body := string(mustJSON(payload))
-	if payload["memory"] != "" || payload["memory_audience"] != "external" || payload["external_session_id"] != nil || strings.Contains(body, privateHome) || strings.Contains(body, privateQuote) {
+	if payload["memory"] != nil && payload["memory"] != "" || payload["memory_audience"] != "external" || payload["external_session_id"] != nil || strings.Contains(body, privateHome) || strings.Contains(body, privateQuote) {
 		t.Error("external payload includes private memory or history")
 	}
 	for _, c := range []struct{ name, args string }{{"list_memory_topics", "{}"}, {"read_memory_topic", `{"topic":"notes"}`}, {"read_memory_topic", `{"topic":"archive-2026-12"}`}} {
@@ -45,25 +45,19 @@ func TestExternalIMMemoryBoundary(t *testing.T) {
 				f := newIMFixture(t)
 				configureTestCLI(f.a)
 				seedPrivateMemory(f.a, f.p.UserID, f.bot)
-				assertTasks := seedPrivateTasks(t, f.a, f.p, f.bot)
+				seedPrivateTasks(t, f.a, f.p, f.bot)
 				_, session := f.submit(f.external(channel, kind), "公开问题")
 				legacy := digest(strings.Join([]string{originIM, session, "", "", ""}, "|"))
 				exec(f.ctx, f.a.db, "UPDATE bot_sessions SET external_session_id='previous',external_session_audience=$2 WHERE id=$1", session, legacy)
 				exec(f.ctx, f.a.db, "INSERT INTO session_messages(id,session_id,role,content,history_audience) VALUES($1,$2,'assistant',$3,$4)", id(), session, privateHome, legacy)
-				runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					var payload map[string]any
-					must(json.NewDecoder(r.Body).Decode(&payload))
-					assertExternalMemory(t, f.a, payload)
-					if payload["audience_key"] == legacy {
-						t.Error("reused pre-isolation engine history")
-					}
-					assertTasks(payload)
-					jsonOut(w, 200, map[string]string{"text": "公开回答"})
-				}))
+				runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("pending IM entered runtime") }))
 				defer runtime.Close()
 				f.a.runtimeURL = runtime.URL
-				if !f.a.imDispatcher().workModel(f.ctx) || !exists(f.ctx, f.a.db, "SELECT 1 FROM connector_inbox WHERE session_id=$1 AND state='reply' AND reply_text='公开回答'", session) {
-					t.Fatal("IM turn not completed")
+				if f.a.foregroundDispatcher().claim(f.ctx) != nil || !exists(f.ctx, f.a.db, "SELECT FROM connector_inbox WHERE session_id=$1 AND state='waiting' AND reply_text=''", session) {
+					t.Fatal("pending IM read private data")
+				}
+				if exists(f.ctx, f.a.db, "SELECT FROM admissions WHERE scope_json::text LIKE '%'||$1::text||'%'", privateHome) {
+					t.Fatal("private history leaked into an admission")
 				}
 			})
 		}
@@ -91,7 +85,11 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 		var payload map[string]any
 		must(json.NewDecoder(r.Body).Decode(&payload))
 		views <- payload
-		jsonOut(w, 200, map[string]string{"text": "已知悉"})
+		ack := ""
+		if v, ok := payload["memory_sync"].(map[string]any); ok {
+			ack = v["current"].(string)
+		}
+		jsonOut(w, 200, map[string]string{"text": "已知悉", "external_session_id": "native", "memory_ack": ack})
 	}))
 	defer runtime.Close()
 	a.runtimeURL = runtime.URL
@@ -103,21 +101,22 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	must(err)
 	compat, normal := <-views, <-views
 	memory := normal["memory"].(string)
-	if compat["memory"] != memory || !strings.Contains(memory, privateHome) || strings.Contains(memory, "超出热层") || strings.Count(memory, "保留在热层") > 149 || len(memory) > memoryHotIndexBytes {
+	if compat["memory"] != memory || !strings.Contains(memory, privateHome) || strings.Contains(memory, "超出热层") || len(memory) > memoryHotIndexBytes {
 		t.Fatal("inconsistent hot view")
 	}
-	if reply.memorySeen == 0 || normal["memory_sync"] == nil || strings.Contains(normal["message"].(string), "topic=notes") {
+	if reply.memoryDelivery == nil || reply.memoryDelivery.current == 0 || normal["memory_sync"] == nil || strings.Contains(normal["message"].(string), "topic=notes") {
 		t.Fatal("missing snapshot cursor or redundant notice", normal["message"])
 	}
-	check := func(want int64) {
+	check := func(want any) {
 		t.Helper()
-		if !exists(f.ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND memory_seen_seq=$2", f.origin, want) {
+		if !exists(f.ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND memory_seen_seq IS NOT DISTINCT FROM $2", f.origin, want) {
 			t.Fatal("unexpected memory cursor", want)
 		}
 	}
-	check(0)
+	exec(f.ctx, a.db, "UPDATE bot_sessions SET chat_model=$2,active_turn_engine=chat_engine,active_turn_generation=engine_generation WHERE id=$1", f.origin, target.Model)
+	check(nil)
 	exec(f.ctx, a.db, `CREATE FUNCTION reject_cursor() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure after reply'; END $$;
- CREATE CONSTRAINT TRIGGER reject_cursor AFTER UPDATE ON bot_sessions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.memory_seen_seq > OLD.memory_seen_seq) EXECUTE FUNCTION reject_cursor()`)
+ CREATE CONSTRAINT TRIGGER reject_cursor AFTER UPDATE ON bot_sessions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.memory_seen_seq IS DISTINCT FROM OLD.memory_seen_seq) EXECUTE FUNCTION reject_cursor()`)
 	finish := func() bool {
 		return a.finishForegroundReply(p, f.origin, f.turn, foregroundReplyID(f.origin, f.turn), reply, true)
 	}
@@ -129,7 +128,7 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 		}()
 		finish()
 	}()
-	check(0)
+	check(nil)
 	if exists(f.ctx, a.db, "SELECT 1 FROM session_messages WHERE session_id=$1 AND role='assistant' AND turn_id=$2", f.origin, f.turn) {
 		t.Fatal("reply committed without memory cursor")
 	}
@@ -137,7 +136,7 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	if !finish() {
 		t.Fatal("reply lost")
 	}
-	check(reply.memorySeen)
+	check(reply.memoryDelivery.current)
 }
 
 func TestMemoryWithdrawnIndexAcrossSessions(t *testing.T) {
@@ -247,7 +246,7 @@ func TestMemoryCommitAcknowledgementLost(t *testing.T) {
 			runTransaction(f.ctx, f.a.db, func(tx *sql.Tx) {
 				userLock(f.ctx, tx, f.p.UserID)
 				onTransactionRollback(tx, func() { restored = true })
-				f.a.recordMemoryEvent(f.ctx, tx, f.p.UserID, f.bots[0], f.origin, "upkeep", "提交确认")
+				f.a.recordMemoryEvent(f.ctx, tx, f.p.UserID, f.bots[0], f.origin, "upkeep", nil)
 			}, func(tx *sql.Tx) error {
 				if commit {
 					must(tx.Commit())

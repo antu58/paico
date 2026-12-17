@@ -42,8 +42,10 @@ func memorySections(rows []memoryEntry, i input) map[string]any {
 			break
 		}
 		if query == "" && section == "" {
-			heading, _, _ := strings.Cut(r.Body, "\n")
-			r.Body = clipMemoryBytes(heading, 120)
+			// A directory lists titles, not each section's body. Same-day
+			// entries may start with a separator rather than another date.
+			heading, _, _ := strings.Cut(strings.TrimSpace(r.Body), "\n")
+			r.Body = memoryPreview(heading, 120)
 		} else if section == "" || query != "" {
 			r.Body = memoryExcerpt(r.Body, query)
 		}

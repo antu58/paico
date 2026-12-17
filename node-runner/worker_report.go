@@ -21,11 +21,13 @@ import (
 const reportBuffer = 64 << 10
 
 type reportSpool struct {
-	buf    bytes.Buffer
-	file   *os.File
-	linked bool
-	size   int64
-	err    error
+	confidential bool
+	scratch      *privateSpill
+	buf          bytes.Buffer
+	file         *os.File
+	linked       bool
+	size         int64
+	err          error
 }
 
 func (b *reportSpool) Write(p []byte) (int, error) {
@@ -41,13 +43,21 @@ func (b *reportSpool) Write(p []byte) (int, error) {
 		if os.Remove(b.file.Name()) != nil {
 			b.linked = true
 		}
-		if _, b.err = b.buf.WriteTo(b.file); b.err != nil {
+		var dst io.Writer = b.file
+		if b.confidential {
+			b.scratch = newPrivateSpill(b.file)
+			dst = b.scratch
+			defer clear(b.buf.Bytes())
+		}
+		if _, b.err = b.buf.WriteTo(dst); b.err != nil {
 			return 0, b.err
 		}
 	}
 	var n int
 	if b.file == nil {
 		n, b.err = b.buf.Write(p)
+	} else if b.scratch != nil {
+		n, b.err = b.scratch.Write(p)
 	} else {
 		n, b.err = b.file.Write(p)
 	}
@@ -57,6 +67,9 @@ func (b *reportSpool) Write(p []byte) (int, error) {
 func (b *reportSpool) reset() {
 	if b == nil {
 		return
+	}
+	if b.confidential {
+		clear(b.buf.Bytes())
 	}
 	if b.file != nil {
 		b.file.Close()
@@ -68,7 +81,9 @@ func (b *reportSpool) reset() {
 }
 func (b *reportSpool) section(start, end int64) *io.SectionReader {
 	var r io.ReaderAt = b.file
-	if b.file == nil {
+	if b.scratch != nil {
+		r = b.scratch
+	} else if b.file == nil {
 		r = bytes.NewReader(b.buf.Bytes())
 	}
 	return io.NewSectionReader(r, start, end-start)
@@ -166,7 +181,7 @@ func (s *workerSummary) largeEvent() error {
 		if c != '"' {
 			envelope.WriteByte(c)
 		} else {
-			part := &reportSpool{}
+			part := &reportSpool{confidential: s.injected != nil}
 			if err := decodeEventString(in, part); err != nil {
 				part.reset()
 				return err
@@ -194,6 +209,7 @@ func (s *workerSummary) largeEvent() error {
 }
 
 func (s *workerSummary) appendCandidate(dst *reportSpool, text string) {
+	dst.confidential = s.injected != nil
 	for len(text) > 0 {
 		n := len(text)
 		var matched string
@@ -223,6 +239,20 @@ func (s *workerSummary) appendCandidate(dst *reportSpool, text string) {
 func (s *workerSummary) cleanReport(src, dst *reportSpool) error {
 	if src.err != nil {
 		return src.err
+	}
+	// Independent JSON deltas may reassemble a value only after decoding.
+	// A bounded overlap pass precedes generic regexes and transport chunking.
+	if s.injected != nil {
+		clean := &reportSpool{}
+		defer clean.reset()
+		filter := &secretStream{matcher: s.injected, dst: clean}
+		if _, err := io.Copy(filter, src.section(0, src.size)); err != nil {
+			return err
+		}
+		if err := filter.finish(); err != nil {
+			return err
+		}
+		src = clean
 	}
 	patterns := []string{privateKey.String(), credentialField.String(), credentialShape.String(), progressURLCredential.String()}
 	for _, secret := range s.secrets {
@@ -265,7 +295,7 @@ func (s *workerSummary) cleanReport(src, dst *reportSpool) error {
 			if _, err = io.ReadFull(src.section(end, next), raw); err != nil {
 				return err
 			}
-			if clean := s.paths.repairSummaryPaths(s.redact(string(raw))); clean != string(raw) {
+			if clean := s.paths.repairSummaryPaths(s.redact(string(raw))); clean != string(raw) || secretMask.Match(raw) {
 				replacement = clean
 			}
 		}

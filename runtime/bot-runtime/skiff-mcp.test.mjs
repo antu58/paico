@@ -40,6 +40,17 @@ test("side effects forward a stable typed operation independent of the HTTP atte
   }finally{await mcp.close();await close(core)}
 });
 
+test("ingress memory projection is read-only unless an exclusive personal source is verified",()=>{
+  const scope={permission:"plain_chat",root_origin:"external_im",workspace_write_mode:"ingress",memory_audience:"owner_workbench",
+    allowed_tools:["read_memory_index","save_memory"]};
+  const ops=extra=>allowedTools({...scope,...extra}).find(t=>t.name==="memory")?.inputSchema.properties.op.enum;
+  assert.deepEqual(ops({ingress_mode:"bot_judged"}),["find"]);
+  assert.deepEqual(ops({ingress_mode:"require_approval"}),["find"]);
+  assert.deepEqual(ops({ingress_mode:"full_trust"}),["find","add","update","forget","rename"]);
+  assert.deepEqual(ops({ingress_mode:"full_trust",memory_mode:"read_only"}),["find"]);
+  assert.equal(ops({ingress_mode:"unknown"}),undefined);
+  assert.equal(ops({ingress_mode:"bot_judged",external:true}),undefined);
+});
 const complete={permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",allowed_tools:[...Object.values(catalog).map(op=>op.backend),"save_memory"]};
 const use=(action,input={})=>({name:"use_action",arguments:{action,input}});
 test("report reads accept a first page without offset and keep identifier validation",async()=>{
@@ -79,7 +90,7 @@ test("parallel dispatch shares a single closing deadline; observation never wait
     assert.equal(reads,1);
     assert.equal((await call("tasks",{action:"read_report",task:"T-001",report_id:"attachment",offset:4,query:"abc"})).isError,false);
     assert.equal((await call("tasks",{action:"update",task:"T-001",status:"doing"})).isError,false);
-    const invalid=await call("memory",{op:"add",topic:"Invalid topic",text:"fixture"});
+    const invalid=await call("memory",{op:"add",topic:"../invalid",text:"fixture"});
     const reason=JSON.parse(invalid.content[0].text);
     assert.equal(reason.field,"topic");assert.equal(reason.retryable,false);assert.ok(reason.reason_code&&reason.expected);
     await new Promise(resolve=>setTimeout(resolve,200));
@@ -100,7 +111,12 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   assert.equal(prefix,botKernel()+'\nData: {"name":"艾拉"}\n\n');
   assert.equal(botTurnRules({name:"艾拉",profile_notes:"",im_connector:true,external:true,background:true})+"\n\n",prefix);
   assert.ok(Buffer.byteLength(rpc)<=1950);
-  assert.ok(Z/1.65+(C-Z)/3.75<=550);
+  // Keep the base grant within its existing budget. With access to secret
+  // handles the complete tool set gets one additional typed array.
+  const base=allowedTools({...complete,allowed_tools:complete.allowed_tools.filter(n=>n!=="list_secrets")});
+  const basePrompt=prefix+JSON.stringify({jsonrpc:"2.0",id:1,result:{tools:base}});
+  assert.ok(Z/1.65+([...basePrompt].length-Z)/3.75<=550);
+  assert.ok(Z/1.65+(C-Z)/3.75<=565);
   assert.doesNotMatch(rpc,/\p{Script=Han}/u);
   for(const {label,...schema} of Object.values(catalog))
     assert.doesNotMatch(JSON.stringify(schema),/\p{Script=Han}/u);
@@ -134,8 +150,26 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   }
 });
 
+test("secret handles are discoverable only by grant and values cannot enter the device schema",()=>{
+  assert.equal(findActions(complete,"密钥").actions[0].action,"secrets.list");
+  assert.equal(authorizeTool(complete,"use_action",{action:"secrets.list",input:{}}),true);
+  assert.equal(authorizeTool({allowed_tools:["lookup_nodes"]},"use_action",{action:"secrets.list",input:{}}),false);
+  const dispatchOnly={allowed_tools:["dispatch_worker"]};
+  const goal={goal:"sign",secret_refs:["ci-signing"]};
+  assert.equal(authorizeTool(dispatchOnly,"use_device",goal),false);
+  assert.equal(authorizeTool(dispatchOnly,"use_action",{action:"devices.use",input:goal}),false);
+  assert.equal(authorizeTool(dispatchOnly,"use_device",{goal:"build"}),true);
+  for(const secret_refs of [[],["ci-signing"]]){
+    const input={goal:"sign",secret_refs};
+    assert.ok(authorizeTool(complete,"use_device",input));
+    assert.ok(authorizeTool(complete,"use_action",{action:"devices.use",input}));
+  }
+  for(const secret_refs of ["one",["../bad"],[{value:"x"}],Array(17).fill("k")])
+    assert.equal(authorizeTool(complete,"use_device",{goal:"sign",secret_refs}),false);
+});
+
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,34);
+  assert.equal(Object.keys(catalog).length,35);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend]};
@@ -154,8 +188,8 @@ test("all registered actions are discoverable with one grant and closed input, w
   }
   for(const [q,action] of [["任务提问","tasks.ask"],["外部执行申请","admissions.request"],["项目笔记","projects.update"],["定时","schedules.create"]])
     assert.ok(findActions(complete,q).actions.some(r=>r.action===action),q);
-  assert.deepEqual(allowedTools(complete).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add","update","forget"]);
-  assert.deepEqual(allowedTools({...complete,continuation:true}).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add"]);
+  assert.deepEqual(allowedTools(complete).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add","update","forget","rename"]);
+  assert.deepEqual(allowedTools({...complete,owner_worker_receipt:true}).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add"]);
   assert.ok(!findActions(complete,"memory").actions);
   for(const extra of [{external:true},{im_connector:true},{project_id:"shared"},{webhook_permission:"analyze_only"},{memory_audience:"external"}]){
     const restricted={...complete,...extra};
@@ -172,7 +206,9 @@ test("all registered actions are discoverable with one grant and closed input, w
     ["skills.create",{scope:"worker",name:"x",content:"x"}],["skills.install_recommended",{slug:"x",recommended_skill_id:"x"}],
     ["tasks.create",{title:"x",status:"done"}],["schedules.create",{schedule_kind:"once",content:"x"}],["__proto__",{}],["/internal/tools/dispatch_worker",{}]])
     assert.equal(authorizeTool(complete,"use_action",{action,input}),false,action);
-  assert.equal(authorizeTool({...complete,memoryAppendOnly:true},"use_action",{action:"memory.remember",input:{fact:"x",replace_topic:true}}),false);
+  assert.deepEqual(allowedTools({...complete,memory_mode:"read_only",memory_audience:"owner_workbench",external:true}).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find"]);
+  assert.ok(authorizeTool(complete,"memory",{op:"add",topic:"项目 周报",text:"fixture"}));
+  assert.ok(authorizeTool(complete,"memory",{op:"rename",topic:"项目 周报",text:"项目更新"}));
   assert.equal(authorizeTool({...complete,continuation:true},"use_action",{action:"memory.save",input:{note:"x",save_action:"forget"}}),false);
 });
 

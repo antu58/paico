@@ -32,22 +32,21 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 			native := ""
 			if mode == "resumed" {
 				native = "prior-native"
-				previous := chatModelReply{Text: "之前的回复", ExternalSessionID: native, MemoryCheckpoint: digest("prior")}
+				previous := chatModelReply{Text: "之前的回复", ExternalSessionID: native}
 				if !a.finishForegroundReply(f.p, f.origin, f.turn, foregroundReplyID(f.origin, f.turn), previous, true) {
 					t.Fatal("prior native turn not committed")
 				}
 				f.nextWorkspaceTurn()
 				mid = id()
 				exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,queue_input) VALUES($1,$2,$3,'user',$4,'{"owner_workbench":true}')`, mid, f.origin, f.turn, request)
-				f.fact("SELECT FROM memory_checkpoints WHERE session_id=$1", f.origin)
+				exec(ctx, a.db, "UPDATE bot_sessions SET memory_seen_seq=0 WHERE id=$1", f.origin)
 			} else if mode == "restart" {
-				// Rotate away from the default empty owner audience. Recovery
-				// cannot rely on the in-flight reply or on a previous native ID.
+				// A withdrawal updates the page without rotating the owner history.
 				f.tool(f.sender, "save_memory", map[string]any{"note": "过期偏好"}, 200)
 				f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "note": "过期偏好"}, 200)
 			}
 			exec(ctx, a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, request)
-			exec(ctx, a.db, `INSERT INTO bot_memory_events(user_id,bot_id,action,summary) VALUES($1,$2,'remember','change')`, user, bot)
+			exec(ctx, a.db, `INSERT INTO bot_memory_events(user_id,bot_id,action) VALUES($1,$2,'remember')`, user, bot)
 			dispatch := runtimeDeviceDispatcher(t, f)
 			first, second := make(chan map[string]any, 1), make(chan map[string]any, 1)
 			model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +68,7 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 					if out["saved"] != true {
 						t.Error("receipt memory write not committed")
 					}
-					jsonOut(w, 200, map[string]string{"text": "已汇总发布规范", "external_session_id": "new-native", "memory_checkpoint": digest("new")})
+					jsonOut(w, 200, map[string]string{"text": "已汇总发布规范", "external_session_id": "new-native", "memory_ack": data["memory_sync"].(map[string]any)["current"].(string)})
 				default:
 					t.Errorf("unexpected path %s", r.URL.Path)
 					w.WriteHeader(404)
@@ -84,15 +83,15 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 			in := <-first
 			previous, _ := in["external_session_id"].(string)
 			audience, _ := in["history_audience"].(string)
-			if previous != native || mode == "restart" && audience == "" {
+			if previous != native || audience != "" {
 				t.Fatal("wrong initial audience or resume state")
 			}
 			worker := in["worker"].(string)
 			var note string
 			must(a.db.QueryRow(`SELECT a.content FROM session_messages u JOIN session_messages a ON (a.session_id,a.turn_id,a.reply_to_message_id)=(u.session_id,u.turn_id,u.id)
 				WHERE u.id=$1 AND u.status='sent' AND a.status='sent' AND a.queue_input ? 'device_handoff' AND u.history_audience=$2 AND a.history_audience=$2`, mid, audience).Scan(&note))
-			f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND engine_handoff IS NULL AND memory_seen_seq=0
-				AND external_session_id='' AND external_session_audience='' AND NOT EXISTS(SELECT FROM memory_checkpoints WHERE session_id=$1)`, f.origin)
+			f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND engine_handoff IS NULL AND memory_seen_seq IS NULL
+				AND external_session_id='' AND external_session_audience=''`, f.origin)
 			if mode == "interleaved" {
 				f.nextWorkspaceTurn()
 				exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,queue_input) VALUES($1,$2,$3,'user',$4,'{"owner_workbench":true}')`, id(), f.origin, f.turn, unrelated)
@@ -118,15 +117,15 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 			if mode == "resumed" && !strings.Contains(history, "之前的回复") {
 				t.Fatal("cold receipt lost the previous exchange")
 			}
-			if wake["owner_worker_memory_save"] != true || wake["owner_memory_write"] != false || wake["memory_sync"].(map[string]any)["ack"] != "" ||
+			if wake["owner_worker_memory_save"] != true || wake["owner_memory_write"] != false || wake["memory"] == nil ||
 				(mode != "interleaved" && wake["external_session_id"] != nil) || (mode == "interleaved" && wake["external_session_id"] != "other-native") {
 				t.Fatal("stale native state or lost receipt grant")
 			}
-			if !strings.Contains(memoryContents(t, filepath.Join(dir, "memory", "releases.md")), fact) || !strings.Contains(memoryContents(t, filepath.Join(dir, "MEMORY.md")), "releases.md") {
+			if !strings.Contains(memoryContents(t, filepath.Join(dir, testTopicPath(f, "releases"))), fact) || !strings.Contains(memoryContents(t, filepath.Join(dir, "MEMORY.md")), testTopicPath(f, "releases")) {
 				t.Fatal("missing saved topic or preview")
 			}
-			f.fact(`SELECT FROM bot_sessions s JOIN memory_checkpoints cp ON cp.session_id=s.id WHERE s.id=$1 AND s.active_turn_id IS NULL
-				AND s.external_session_id='new-native' AND s.memory_seen_seq>0 AND cp.checkpoint=$2 AND NOT EXISTS(SELECT FROM bot_collaboration_turns WHERE worker_id=$3)`, f.origin, digest("new"), worker)
+			f.fact(`SELECT FROM bot_sessions s WHERE s.id=$1 AND s.active_turn_id IS NULL
+				AND s.external_session_id='new-native' AND s.memory_seen_seq>0 AND NOT EXISTS(SELECT FROM bot_collaboration_turns WHERE worker_id=$2)`, f.origin, worker)
 		})
 	}
 }

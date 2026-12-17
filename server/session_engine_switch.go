@@ -53,7 +53,7 @@ func (a *app) resolveCloudChatTarget(ctx context.Context, t *sql.Tx, user, sessi
 	target.Generation, target.ExternalSessionID, target.HandoffPending = old.Generation, old.ExternalSessionID, old.HandoffPending
 	if old.Engine == target.Engine {
 		if old.Model != target.Model || old.Thinking != target.Thinking {
-			exec(ctx, t, `UPDATE bot_sessions SET chat_model=$2,chat_thinking=$3,updated_at=now() WHERE id=$1`, session, target.Model, target.Thinking)
+			exec(ctx, t, `UPDATE bot_sessions SET memory_seen_seq=CASE WHEN chat_model=$2 THEN memory_seen_seq END,chat_model=$2,chat_thinking=$3,updated_at=now() WHERE id=$1`, session, target.Model, target.Thinking)
 		}
 		return target, nil
 	}
@@ -69,7 +69,7 @@ func (a *app) resolveCloudChatTarget(ctx context.Context, t *sql.Tx, user, sessi
 		pending = string(mustJSON(engineHandoff{FromEngine: old.Engine, ToEngine: target.Engine, ToModel: target.Model,
 			PreviousExternalSessionID: old.ExternalSessionID, PreviousEngineGeneration: old.Generation, SwitchedAt: time.Now().UTC()}))
 	}
-	exec(ctx, t, `UPDATE bot_sessions SET chat_engine=$2,chat_model=$3,chat_thinking=$4,external_session_id='',external_session_audience='',engine_generation=$5,engine_handoff=$6,updated_at=now() WHERE id=$1`,
+	exec(ctx, t, `UPDATE bot_sessions SET chat_engine=$2,chat_model=$3,chat_thinking=$4,memory_seen_seq=NULL,external_session_id='',external_session_audience='',engine_generation=$5,engine_handoff=$6,updated_at=now() WHERE id=$1`,
 		session, target.Engine, target.Model, target.Thinking, target.Generation, pending)
 	return target, nil
 }

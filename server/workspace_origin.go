@@ -53,6 +53,9 @@ func (c callContext) origin() string {
 }
 
 func (c callContext) workspaceMode() string {
+	if c.IngressID != "" && c.WorkspaceWriteMode == "ingress" {
+		return "ingress"
+	}
 	if c.External || c.IM || c.Webhook.ID != "" || c.Webhook.Permission != "" || c.Project != "" ||
 		(c.Permission != "plain_chat" && c.Permission != "full") {
 		return "none"
@@ -119,6 +122,9 @@ func liveContinuation(ctx context.Context, q querier, c callContext) bool {
 func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) {
 	call.AllowOwnerWorkerMemorySave = false
 	call.RootOrigin, call.WorkspaceWriteMode = call.origin(), "none"
+	if bindIngress(ctx, t, call) {
+		return
+	}
 	if call.IM || call.External || call.Webhook.ID != "" || call.Webhook.Permission != "" || call.Project != "" {
 		return
 	}

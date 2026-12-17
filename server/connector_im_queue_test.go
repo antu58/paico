@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -92,7 +91,7 @@ func TestIMConversationLifecycle(t *testing.T) {
 						t.Fatal(cmd, "failed to rotate")
 					}
 					if strings.Contains(cmd, "日志") {
-						if !exists(f.ctx, f.a.db, "SELECT 1 FROM connector_inbox WHERE session_id=$1 AND state='queued' AND body='帮我看看日志'", next) {
+						if !exists(f.ctx, f.a.db, "SELECT 1 FROM connector_inbox WHERE session_id=$1 AND state='waiting' AND body='帮我看看日志'", next) {
 							t.Fatal("command lost suffix")
 						}
 					} else if !exists(f.ctx, f.a.db, "SELECT 1 FROM connector_inbox WHERE session_id=$1 AND state='reply' AND reply_text=$2", next, newIMConfirmation) {
@@ -123,60 +122,32 @@ func TestIMDurableBurstAndDelivery(t *testing.T) {
 	f := newIMFixture(t)
 	e := f.external("feishu", "group")
 	d := f.a.imDispatcher()
-	initial, session := f.submit(e, "第一条")
-	claimed := make(chan struct{})
-	unblock := make(chan struct{})
-	var unblockOnce sync.Once
-	release := func() { unblockOnce.Do(func() { close(unblock) }) }
-	defer release()
-	d.execute = func(ctx context.Context, j *imJob) (chatModelReply, error) {
-		if j.body == "第一条" {
-			close(claimed)
-			select {
-			case <-unblock:
-			case <-ctx.Done():
-				return chatModelReply{}, ctx.Err()
-			}
-			return chatModelReply{Text: "第一轮回复"}, nil
-		}
-		tx(ctx, f.a.db, func(t *sql.Tx) {
-			fixtureDecision(ctx, t, f.p.UserID, session, id(), map[string]any{"kind": "worker-decision"}, nil)
-		})
-		return chatModelReply{Text: "补充已收到"}, nil
-	}
-	done := make(chan bool, 1)
-	go func() { done <- d.workModel(f.ctx) }()
-	select {
-	case <-claimed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no first turn")
-	}
-	e.SentAt = time.Now()
-	third, _ := f.submit(e, "第三条")
-	e.SentAt = e.SentAt.Add(-time.Second)
-	f.submit(e, "第二条")
-	if err := f.a.SubmitIM(f.ctx, third); err != nil {
+	initial, thread := f.submit(e, "one")
+	e.SenderID = "second"
+	second, _ := f.submit(e, "two")
+	if err := f.a.SubmitIM(f.ctx, second); err != nil {
 		t.Fatal(err)
 	}
-	if j := d.claim(f.ctx); j != nil {
-		t.Fatal("overlapping model turns", j.turn)
+	second.Text = "conflict"
+	if err := f.a.SubmitIM(f.ctx, second); err == nil {
+		t.Fatal("accepted conflicting replay")
 	}
-	release()
-	if !<-done {
-		t.Fatal("first turn not completed")
+	if !exists(f.ctx, f.a.db, `SELECT FROM admissions a JOIN decisions d ON d.id=a.decision_id
+ JOIN notification_intents n ON n.decisions ? d.id JOIN items i ON i.id=a.task_id
+ WHERE a.scope_json->>'thread'=$1 AND d.status='pending' AND i.status='needs-you'
+ HAVING count(distinct a.session_id)=2 AND count(distinct a.scope_json->>'principal')=2`, thread) {
+		t.Fatal("merged requests or missing intents")
 	}
-	if !d.workModel(f.ctx) || d.workModel(f.ctx) {
-		t.Fatal("expected exactly one follow-up")
+	if f.a.foregroundDispatcher().claim(f.ctx) != nil || d.workReply(f.ctx) {
+		t.Fatal("pre-approval side effect")
 	}
-	for _, body := range []string{"第一条", "第二条\n第三条"} {
-		if !exists(f.ctx, f.a.db, "SELECT 1 FROM session_messages WHERE session_id=$1 AND role='user' AND status='sent' AND content=$2", session, body) {
-			t.Fatal("missing merged input", body)
-		}
-	}
+	var source string
+	must(f.a.db.QueryRow("SELECT seq::text FROM connector_inbox WHERE external_message_id=$1", initial.MessageID).Scan(&source))
+	approveAndFinish(t, f.a, f.ctx, source)
 	var sent []connector.Delivery
 	d.send = func(ctx context.Context, user, key string, m connector.Delivery) error {
-		if user != e.UserID || key != e.ConnectorID || m.ChatID != e.ChatID || m.AppID != e.AppID {
-			t.Fatal("delivery crossed conversation", m)
+		if user != e.UserID || key != e.ConnectorID || m.ChatID != e.ChatID || m.AppID != e.AppID || m.ReplyID != initial.ReplyID || strings.Contains(m.Text, "private") {
+			t.Error("unbound result")
 		}
 		sent = append(sent, m)
 		if len(sent) == 1 {
@@ -185,14 +156,41 @@ func TestIMDurableBurstAndDelivery(t *testing.T) {
 		return nil
 	}
 	if !d.workReply(f.ctx) || d.workReply(f.ctx) {
-		t.Fatal("failed reply bypassed backoff or later reply overtook it")
+		t.Fatal("retry ignored backoff")
 	}
-	exec(f.ctx, f.a.db, "UPDATE connector_inbox SET available_at=now() WHERE session_id=$1", session)
-	if !d.workReply(f.ctx) || !d.workReply(f.ctx) || d.workReply(f.ctx) {
-		t.Fatal("replies not drained")
+	exec(f.ctx, f.a.db, "UPDATE connector_inbox SET available_at=now() WHERE session_id=$1", thread)
+	if !d.workReply(f.ctx) || d.workReply(f.ctx) || len(sent) != 2 || sent[0].DeliveryID != sent[1].DeliveryID {
+		t.Fatal("unexpected sends", len(sent))
 	}
-	if sent[0].ReplyID != initial.ReplyID || sent[0].DeliveryID != sent[1].DeliveryID || !strings.Contains(sent[2].Text, imAttentionText) {
-		t.Fatal("reply correlation, retry or attention hint lost", sent)
+}
+
+func approveAndFinish(t *testing.T, a *app, ctx context.Context, source string) {
+	t.Helper()
+	var session, task, activity, approval, user string
+	must(a.db.QueryRow("SELECT session_id,task_id,decision_id,id,user_id FROM admissions WHERE source_id=$1", source).Scan(&session, &task, &activity, &approval, &user))
+	for _, code := range []int{200, 409} {
+		callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/approvals/"+approval, "answerApproval", string(mustJSON(map[string]string{"task_id": task, "activity_id": activity, "decision": "allow"})), false, code)
+	}
+	j := a.foregroundDispatcher().claimAccount(ctx, user)
+	if j == nil || j.session != session {
+		t.Fatal("missing bounded turn")
+	}
+	var count int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		must(json.NewDecoder(r.Body).Decode(&body))
+		if r.URL.Path != "/chat" || body["workspace_write_mode"] != "ingress" || body["source_task_id"] != task {
+			t.Error("unbound model invocation")
+		}
+		count++
+		jsonOut(w, 200, map[string]string{"text": "private result"})
+	}))
+	defer server.Close()
+	a.runtimeURL = server.URL
+	a.runBackgroundForeground(ctx, j)
+	a.settleIngress(ctx)
+	if count != 1 || !exists(ctx, a.db, "SELECT FROM admissions WHERE id=$1 AND finalized_at IS NOT NULL", approval) {
+		t.Fatal("unsettled approval", count)
 	}
 }
 
@@ -224,54 +222,10 @@ func TestIMRedeliveryRecoveryAndAsyncConfirmation(t *testing.T) {
 	}
 
 	_, session := f.submit(e, "交给设备")
-	j := d.claim(f.ctx)
-	if j == nil {
-		t.Fatal("missing IM turn")
-	}
 	f.submit(e, "再汇报一次")
-	// Boot first fences the old model capability and unresolved user message.
-	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", session)
-	exec(f.ctx, f.a.db, "UPDATE session_messages SET status='failed' WHERE session_id=$1 AND status='sending'", session)
 	f.a.recoverIMTurns(f.ctx)
-	if !exists(f.ctx, f.a.db, "SELECT 1 FROM connector_inbox WHERE turn_id=$1 AND state='reply'", j.turn) {
-		t.Fatal("interrupted turn lost user notification")
-	}
-	next := d.claim(f.ctx)
-	if next == nil || next.body != "再汇报一次" {
-		t.Fatal("queued user input did not survive restart", next)
-	}
-	d.persistOutcome(next, chatModelReply{Text: "已提交设备任务"}, nil)
-	for d.workReply(f.ctx) {
-	}
-	// A node asks for approval after the IM model turn has completed.
-	worker := (&collaborationFixture{t: t, a: f.a, ctx: f.ctx, p: f.p}).worker(session, f.bot, "cloud", "running")
-	decision := id()
-	tx(f.ctx, f.a.db, func(t *sql.Tx) {
-		exec(f.ctx, t, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, worker, decision)
-		fixtureDecision(f.ctx, t, f.p.UserID, session, decision, map[string]any{"kind": "worker-decision", "target_id": worker}, nil)
-		syncWorker(f.ctx, t, f.p.UserID, worker)
-	})
-	var attention connector.Delivery
-	d.send = func(ctx context.Context, user, key string, m connector.Delivery) error { attention = m; return nil }
-	if !d.workReply(f.ctx) || d.workReply(f.ctx) || attention.ChatID != e.ChatID || attention.ReplyID != "" || attention.Text != imAttentionText {
-		t.Fatal("missing asynchronous workbench confirmation", attention)
-	}
-	if !exists(f.ctx, f.a.db, "SELECT 1 FROM connector_inbox WHERE session_id=$1 AND external_message_id LIKE 'skiff.attention.%' AND reply_text=$2 AND state='done'", session, imAttentionText) {
-		t.Fatal("domain transition must persist current branding at rest")
-	}
-	tx(f.ctx, f.a.db, func(t *sql.Tx) {
-		settleDecision(f.ctx, t, f.p.UserID, session, decision, "confirmed")
-		exec(f.ctx, t, "UPDATE workers SET status='succeeded',pending_question=NULL,pending_question_id=NULL WHERE id=$1", worker)
-		syncWorker(f.ctx, t, f.p.UserID, worker)
-	})
-	reply, _ := f.submit(e, "请逐字引用原通知")
-	quoted := d.claim(f.ctx)
-	if quoted == nil {
-		t.Fatal("missing ordinary turn")
-	}
-	d.persistOutcome(quoted, chatModelReply{Text: "通知原文"}, nil)
-	if !d.workReply(f.ctx) || attention.ReplyID != reply.ReplyID || attention.Text != "通知原文" {
-		t.Fatal("ordinary model reply must not be rebranded", attention)
+	if d.workReply(f.ctx) || f.a.foregroundDispatcher().claim(f.ctx) != nil || !exists(f.ctx, f.a.db, "SELECT FROM connector_inbox WHERE session_id=$1 AND state='waiting' HAVING count(*)=2", session) {
+		t.Fatal("restart activated pending requests")
 	}
 }
 
@@ -300,7 +254,7 @@ func TestIMAdmissionScope(t *testing.T) {
 		t.Fatal("allowlisted sender was not accepted")
 	}
 	exec(f.ctx, f.a.db, "UPDATE connectors SET app_id=$2 WHERE id=$1", e.ConnectorID, id())
-	if f.a.imDispatcher().claim(f.ctx) != nil {
+	if f.a.foregroundDispatcher().claim(f.ctx) != nil || exists(f.ctx, f.a.db, "SELECT FROM bound_ingress WHERE actor=$1", e.ConnectorID) {
 		t.Fatal("old message crossed platform account switch")
 	}
 }
@@ -309,55 +263,37 @@ func TestIMCannotUseCrossSessionWorkerTools(t *testing.T) {
 	for _, kind := range []string{"feishu", "wechat"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newIMFixture(t)
-			configureTestCLI(f.a)
 			e := f.external(kind, "p2p")
-			manual := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bot, "工作台任务")
-			cf := collaborationFixture{t: t, ctx: f.ctx, a: f.a, p: f.p}
-			worker := cf.worker(manual, f.bot, "cloud", "running")
-			collabBot := id()
-			exec(f.ctx, f.a.db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'同事','icon','avatar.webp')`, f.p.UserID, collabBot)
-			manualTurn := id()
-			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", manual, manualTurn)
-			collab := cf.send(cf.cap(f.p, f.bot, manual, manualTurn), collabBot, nil, 202)["collaboration"].(map[string]any)["id"].(string)
-			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", manual)
-			var prompt, token string
-			server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+			exec(f.ctx, f.a.db, "UPDATE connectors SET trust_mode='bot_judged' WHERE id=$1", e.ConnectorID)
+			seedPrivateMemory(f.a, f.p.UserID, f.bot)
+			f.submit(e, "summarize")
+			j := f.a.foregroundDispatcher().claim(f.ctx)
+			if j == nil {
+				t.Fatal("missing autonomous turn")
+			}
+			var token string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var in map[string]any
 				must(json.NewDecoder(r.Body).Decode(&in))
-				prompt, _ = in["message"].(string)
 				token, _ = in["token"].(string)
-				if in["external"] != true || in["im_connector"] != true || r.URL.Path != "/scheduled-chat" {
-					t.Errorf("missing external turn flags or route: %v %s", in, r.URL.Path)
+				if in["ingress_mode"] != botJudged || !strings.Contains(in["memory"].(string), privateHome) {
+					t.Error("missing read projection")
 				}
-				for _, tool := range []string{"list_workers", "inspect_worker_progress", "cancel_worker", "dispatch_worker", "send_to_bot", "read_memory_index", "save_memory", "mount_skill"} {
-					req := httptest.NewRequest("POST", "/internal/tools/"+tool, strings.NewReader(string(mustJSON(map[string]string{"worker_id": worker, "session_id": manual}))))
-					req.Header.Set("Authorization", "Bearer "+token)
-					result := httptest.NewRecorder()
-					f.a.handler().ServeHTTP(result, req)
-					if result.Code != 403 {
-						t.Errorf("%s: %d %s", tool, result.Code, result.Body)
-					}
+				cf := collaborationFixture{a: f.a, ctx: f.ctx, p: f.p, t: t}
+				for _, tool := range []string{"dispatch_worker", "send_to_bot", "forward_to_session", "save_memory", "create_schedule", "send_connector_message", "update_project_task"} {
+					cf.tool(token, tool, nil, 403)
 				}
-				jsonOut(out, 200, map[string]string{"text": "请在工作台确认。"})
+				cf.tool(token, "read_memory_index", nil, 200)
+				cf.tool(token, "ask_project_task", map[string]any{"question": "confirm?"}, 200)
+				jsonOut(w, 200, map[string]string{"text": ""})
 			}))
 			defer server.Close()
 			f.a.runtimeURL = server.URL
-			f.submit(e, "停掉工作台任务")
-			if !f.a.imDispatcher().workModel(f.ctx) {
-				t.Fatal("IM model did not claim input")
-			}
-			if strings.Contains(prompt, worker) || strings.Contains(prompt, collab) {
-				t.Fatal("external prompt exposed unrelated work")
-			}
-			if !exists(f.ctx, f.a.db, "SELECT 1 FROM workers WHERE id=$1 AND session_id=$2 AND status='running'", worker, manual) {
-				t.Fatal("external request affected workbench task")
-			}
-			req := httptest.NewRequest("POST", "/internal/tools/list_workers", strings.NewReader("{}"))
-			req.Header.Set("Authorization", "Bearer "+token)
-			result := httptest.NewRecorder()
-			f.a.handler().ServeHTTP(result, req)
-			if result.Code != 401 {
-				t.Fatal("finished IM tool token remains active", result.Code)
+			f.a.runBackgroundForeground(f.ctx, j)
+			f.a.settleIngress(f.ctx)
+			if token == "" || exists(f.ctx, f.a.db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND question_card IS NULL", j.session) ||
+				!exists(f.ctx, f.a.db, "SELECT FROM decisions WHERE session_id=$1 AND kind='task-question' AND status='pending'", j.session) || f.a.imDispatcher().workReply(f.ctx) {
+				t.Fatal("card-only answer did not wait")
 			}
 		})
 	}

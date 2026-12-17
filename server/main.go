@@ -43,7 +43,7 @@ type app struct {
 	platformSkillMu                                    sync.Mutex
 	root, issuer, gatewayIP, runtimeURL, runtimeSecret string
 	nodesMu, callsMu                                   sync.Mutex
-	fileLocks, reportLocks, toolLocks                  accountLocks
+	fileLocks, reportLocks, toolLocks, secretLocks     accountLocks
 	cliSettingsLocks                                   accountLocks
 	measureFiles                                       func(context.Context, string) (int64, error)
 	preferences                                        preferenceQueue
@@ -82,7 +82,6 @@ type app struct {
 	scheduleQueue                                      *scheduleDispatcher
 	webhookOnce                                        sync.Once
 	webhookQueue                                       *webhookDispatcher
-	memorySaves                                        memorySaveQueue
 }
 type contextKey struct{}
 type actor struct {
@@ -90,6 +89,7 @@ type actor struct {
 	Expires         time.Time
 }
 type callContext struct {
+	IngressID, TrustMode           string
 	handoff                        chan<- struct{}
 	historyAudience                string // Trusted projection chosen before this turn's first call.
 	Tools                          *toolFacts
@@ -108,11 +108,8 @@ type callContext struct {
 	RootOrigin, WorkspaceWriteMode string
 	ChatEngine                     string
 	AllowOwnerWorkerMemorySave     bool
-	AdmittedMemoryReceipt          bool
-	MemorySourceSession            string
+	MemoryMode                     string // Optional trusted ingress cap: read_only. Never read from tool input.
 	MemoryTitleSessions            map[string]bool
-	MemorySaveResult               *memorySaveResult
-	ReceiptSaveOnly                bool
 	UpkeepBaselineFacts            int
 	UpkeepGuard                    *upkeepMemoryGuard
 }
@@ -501,6 +498,10 @@ func (a *app) routes() []route {
 	add := func(method, path, op string, h http.HandlerFunc) { all = append(all, route{method, path, op, h}) }
 	add("GET", "/api/v1/me/memory-upkeep", "getMemoryUpkeep", a.memoryUpkeepSettings)
 	add("PATCH", "/api/v1/me/memory-upkeep", "updateMemoryUpkeep", a.memoryUpkeepSettings)
+	add("GET", "/api/v1/secrets", "listSecrets", a.secretsHTTP)
+	add("POST", "/api/v1/secrets", "createSecret", a.secretsHTTP)
+	add("PATCH", "/api/v1/secrets/{id}", "updateSecret", a.secretsHTTP)
+	add("DELETE", "/api/v1/secrets/{id}", "deleteSecret", a.secretsHTTP)
 	add("GET", "/api/v1/search", "searchWorkspace", a.searchWorkspace)
 	add("GET", "/api/v1/chat-resources", "listChatResources", a.chatResources)
 	add("PATCH", "/api/v1/bots/{id}/chat-defaults", "updateBotChatDefaults", a.botChatDefaults)
@@ -554,6 +555,7 @@ func (a *app) routes() []route {
 	add("POST", base+"/schedules/{id}/run", "runSchedule", a.runScheduleHTTP)
 	add("DELETE", base+"/schedules/{id}", "deleteSchedule", a.deleteScheduleHTTP)
 	add("GET", base+"/notifications", "listNotifications", a.listNotifications)
+	add("POST", base+"/notifications/visibility", "reportVisibility", a.reportVisibility)
 	add("POST", base+"/notifications/{id}/retry", "retryNotification", a.retryNotification)
 	add("POST", base+"/notifications/{id}/dismiss", "dismissNotification", a.dismissNotification)
 	add("POST", base+"/attachments", "uploadAttachment", a.uploadAttachment)
@@ -857,7 +859,6 @@ func main() {
 	// Workers are reconciled in the same recovery transaction.
 	a.recoverChatTurns(upkeepCtx)
 	tx(upkeepCtx, db, func(t *sql.Tx) { expireApprovals(upkeepCtx, t, "", "") })
-	a.recoverMemorySaves(upkeepCtx)
 	if err = recoverWorkerStateContext(upkeepCtx, db); err != nil {
 		log.Fatal(err)
 	}
@@ -879,11 +880,6 @@ func main() {
 	go a.webhookDispatcher().run(upkeepCtx)
 	go a.scheduler().run(upkeepCtx)
 
-	// Drain only requests accepted by a pre-upgrade Core. New calls never queue.
-	stopMemorySaves := func() {}
-	if exists(upkeepCtx, a.db, "SELECT 1 FROM bot_memory_save_requests WHERE status IN ('queued','processing')") {
-		stopMemorySaves = a.startMemorySaves(upkeepCtx)
-	}
 	upkeepDone := make(chan struct{})
 	go func() { defer close(upkeepDone); a.runMemoryUpkeep(upkeepCtx) }()
 	go a.imManager().Run(upkeepCtx)
@@ -923,7 +919,6 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("skiff listening %s", server.Addr)
-	go a.refreshProjectMemories(upkeepCtx)
 	go a.runWorkerReceiptReconciliation(upkeepCtx)
 	go a.runForegroundRecovery(upkeepCtx)
 	shutdownDone := make(chan struct{})
@@ -938,7 +933,6 @@ func main() {
 		log.Fatal(err)
 	}
 	stopUpkeep()
-	stopMemorySaves()
 	<-upkeepDone
 	<-shutdownDone
 }

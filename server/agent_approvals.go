@@ -20,7 +20,7 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	call, ok := a.calls[token]
 	a.callsMu.Unlock()
 	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
-	require(taskWriteAllowed(call), 403, "owner turn required")
+	require(taskWriteAllowed(call) && call.TrustMode != botJudged, 403, "owner turn required")
 	ctx := r.Context()
 	i := readInputLimit(w, r, 2048)
 	scheduleFields(i, "operation", "target", "timeout_seconds", "action", "args_digest", "item_digest", "connector_id", "session_id")
@@ -157,6 +157,15 @@ func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
 	require(status != "", 400, "invalid decision")
 	waiter, ok := a.approvals.Load(activity)
 	if !ok {
+		if exists(ctx, a.db, "SELECT FROM decisions WHERE user_id=$1 AND id=$2 AND session_id=$3 AND kind='agent-approval'", p.UserID, activity, session) {
+			tx(ctx, a.db, func(t *sql.Tx) {
+				userLock(ctx, t, p.UserID)
+				if exists(ctx, t, "SELECT FROM decisions WHERE user_id=$1 AND id=$2 AND status='pending'", p.UserID, activity) {
+					settleDecision(ctx, t, p.UserID, session, activity, "expired")
+				}
+			})
+			fail(409, "approval expired")
+		}
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
 			a.chatSessionBot(ctx, t, p, session)

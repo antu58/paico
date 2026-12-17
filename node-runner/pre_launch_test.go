@@ -36,7 +36,7 @@ func TestPreLaunchExternal(t *testing.T) {
 				const question = `{"type":"worker_question","kind":"decision","title":"Continue?","summary":"First launch","options":[{"id":"retry","label":"Continue"}]}`
 				escaped := strings.ReplaceAll(question, `"`, `\"`)
 				first := `{"type":"thread.started","thread_id":"` + ref + `"}` + "\n" + `{"type":"item.completed","item":{"type":"agent_message","text":"` + escaped + `"}}`
-				next := `{"type":"item.completed","item":{"type":"agent_message","text":"resumed"}}`
+				next := `{"type":"thread.started","thread_id":"` + ref + `"}` + "\n" + `{"type":"item.completed","item":{"type":"agent_message","text":"resumed"}}`
 				if kind == "claude" {
 					first = `{"type":"system","subtype":"init","session_id":"` + ref + `"}` + "\n" + `{"type":"result","result":"` + escaped + `","session_id":"` + ref + `"}`
 					next = `{"type":"result","result":"resumed","session_id":"` + ref + `"}`
@@ -96,7 +96,6 @@ esac`, next, first)
 				if saved, err := readWorkerSession(c, j.ID, kind); err != nil || saved.PreLaunch || saved.Ref != ref {
 					t.Fatalf("real session did not replace pre-launch marker: %+v %v", saved, err)
 				}
-				fixtureExternalHistory(t, kind, ref, "intact")
 				j.ResumeHistory = append(j.ResumeHistory, protocol.WorkerDecisionPayload{QuestionID: "first-turn", OptionID: "retry"})
 				j.SessionRef = ref
 				if mode == "deleted-record" {

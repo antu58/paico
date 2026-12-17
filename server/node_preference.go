@@ -3,9 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"log"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -45,26 +42,10 @@ func localizedNodePreference(lang, old, node, engine string) string {
 }
 
 func (a *app) writeNodePreference(ctx context.Context, t *sql.Tx, user, bot, node, engine string) {
-	path := filepath.Join(a.root, user, "bots", bot, "MEMORY.md")
-	defer a.fileLocks.lock(user)()
-	old, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return
-	}
-	must(err)
-	content := localizedNodePreference(userLanguage(ctx, t, user), string(old), node, engine)
-	if content == string(old) {
-		return
-	}
-	a.checkQuota(ctx, t, user, int64(len(content)-len(old)))
-	must(replaceMemoryFile(path, []byte(content)))
-	onTransactionRollback(t, func() {
-		defer a.fileLocks.lock(user)()
-		if err := replaceMemoryFile(path, old); err != nil {
-			log.Print("node preference restore failed")
-		}
+	a.appendPersonalMemoryTx(ctx, t, user, bot, "", func(m *memoryEdit) {
+		m.index(localizedNodePreference(m.lang, m.core.body, node, engine))
+		m.action = "upkeep"
 	})
-	exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('bot.updated',$1,'bot',$2,'{}')`, user, bot)
 }
 
 func (a *app) removeNodePreferences(ctx context.Context, t *sql.Tx, user, node string) {

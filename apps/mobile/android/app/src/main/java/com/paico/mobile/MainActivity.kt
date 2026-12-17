@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity() {
         com.paico.networkbase.push.NotificationHelper.ensureNotificationChannels(this)
         if (savedInstanceState == null) handlePushIntent(intent)
         setContent {
+            LaunchedEffect(model.page, model.taskDetail, model.globalSearchOpen) { model.renewView() }
             LaunchedEffect(model.signedIn, model.preview) {
                 if (model.signedIn && !model.preview && Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -194,7 +195,14 @@ class MainActivity : ComponentActivity() {
         validated = manager.getNetworkCapabilities(lastNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         runCatching { manager.registerDefaultNetworkCallback(networkCallback) }.onSuccess { networkManager = manager }
     }
-    override fun onResume() { super.onResume(); if (::model.isInitialized) model.setActive(true) }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (::model.isInitialized) model.setWindowFocused(hasFocus)
+    }
+    override fun onResume() { super.onResume(); if (::model.isInitialized) {
+        model.setWindowFocused(hasWindowFocus())
+        model.setActive(true)
+    } }
     override fun onPause() { if (::model.isInitialized) model.setActive(false); super.onPause() }
     override fun onStop() {
         networkManager?.let { runCatching { it.unregisterNetworkCallback(networkCallback) } }
@@ -1141,11 +1149,13 @@ private fun SignOutConfirmation(model: AppModel, close: () -> Unit) {
 @Composable
 internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(TabletSettingsPage.General) }
+    var secretsOpen by remember { mutableStateOf(false) }
     var engineOpen by rememberSaveable { mutableStateOf(false) }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
     if (accountOpen) AccountCenter(model, true) { accountOpen = false }
     val privacy = page == TabletSettingsPage.Privacy
     fun back() {
+        if (secretsOpen) { secretsOpen = false; return }
         if (engineOpen) { engineOpen = false; return }
         val previous = page.back()
         if (previous == null) close() else page = previous
@@ -1160,7 +1170,8 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
             shadowElevation = if (linear.dark) 16.dp else 10.dp,
             tonalElevation = 0.dp
         ) {
-            if (engineOpen) NodeScreen(model, wide = false) { engineOpen = false }
+            if (secretsOpen) SecretsScreen(model, ::back)
+            else if (engineOpen) NodeScreen(model, wide = false) { engineOpen = false }
             else Column(Modifier.fillMaxWidth().background(if (privacy) linear.floating else ProfileStyle.canvas)) {
                 LinearTopBar(
                     title = { Text(if (privacy) pageTitle(model, Page.Privacy) else model.t("设置", "Settings")) },
@@ -1177,7 +1188,11 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                     if (privacy) PrivacyPolicyContent(model)
                     else {
                         ProfileHero(model) { accountOpen = true }
-                        ProfileCard { PaiEngineEntry(model) { engineOpen = true } }
+                        ProfileCard {
+                            PaiEngineEntry(model) { engineOpen = true }
+                            ProfileDivider(icon = true)
+                            SecretsEntry(model) { secretsOpen = true }
+                        }
                         ProfilePreferences(model, model.t("通用", "General"))
                         ProfileCard(model.t("关于", "About")) {
                             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { page = TabletSettingsPage.Privacy }
@@ -1283,6 +1298,12 @@ private fun PaiEngineEntry(model: AppModel, open: () -> Unit) {
 
 @Composable
 fun MeScreen(model: AppModel, wide: Boolean = false) {
+    var secretsOpen by remember { mutableStateOf(false) }
+    if (secretsOpen) {
+        ReportDetailVisibility(true)
+        SecretsScreen(model) { secretsOpen = false }
+        return
+    }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
     var engineOpen by rememberSaveable { mutableStateOf(false) }
     if (engineOpen) {
@@ -1306,7 +1327,11 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 ProfileHero(model) { accountOpen = true }
-                ProfileCard { PaiEngineEntry(model) { engineOpen = true } }
+                ProfileCard {
+                    PaiEngineEntry(model) { engineOpen = true }
+                    ProfileDivider(icon = true)
+                    SecretsEntry(model) { secretsOpen = true }
+                }
                 ProfileCard(model.t("扩展", "Extensions")) {
                     if (!wide) {
                         MeEntry(model, pageTitle(model, Page.Projects), Page.Projects)

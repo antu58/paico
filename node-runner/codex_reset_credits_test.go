@@ -145,8 +145,8 @@ func TestCodexResetCreditQuotaOutranksOldSessions(t *testing.T) {
 	}
 	samples := &nodeTelemetry{}
 	before := samples.snapshot(context.Background(), c, true, true)
-	if q := before.AgentQuotas["codex"]; q == nil || *q.Windows[0].UsedPercent != 100 {
-		t.Fatal("fixture did not sample old quota")
+	if before.AgentQuotas["codex"] != nil {
+		t.Fatal("private session data was used as telemetry")
 	}
 	card := "card-1"
 	// Exercise the actual device RPC dispatcher with a real WS connection.
@@ -180,7 +180,6 @@ func TestCodexResetCreditQuotaOutranksOldSessions(t *testing.T) {
 		t.Fatalf("bad device response: %+v %v", reply, err)
 	}
 	ops.wg.Wait()
-	samples.quotas["codex"] = cachedQuota{} // force a fresh session scan, not just a cache hit
 	after := samples.snapshot(context.Background(), c, true, true)
 	if q := after.AgentQuotas["codex"]; q == nil || *q.Windows[0].UsedPercent != 0 {
 		t.Fatal("old session resurrected exhausted quota")

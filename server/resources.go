@@ -147,7 +147,6 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key, project st
 	a.ensureBotFiles(p.UserID, key, name, persona, "", summary)
 	if project != "" {
 		exec(ctx, t, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", p.UserID, project, key)
-		a.syncProjectMemory(ctx, t, p.UserID, "")
 	}
 }
 
@@ -159,7 +158,7 @@ func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {
 	p, i, ctx := who(r), readInput(w, r), r.Context()
 	key := id()
 	name := i.str("name")
-	if t == "projects" || t == "bots" || t == "skills" {
+	if t == "bots" || t == "skills" {
 		defer a.quotaWriteLock(ctx, p.UserID)()
 	}
 	switch t {
@@ -202,7 +201,7 @@ func validateThinking(v string) {
 }
 func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 	p, i, ctx, key := who(r), readInput(w, r), r.Context(), safeID(r.PathValue("id"))
-	if t == "bots" || t == "skills" || t == "projects" {
+	if t == "bots" || t == "skills" {
 		defer a.quotaWriteLock(ctx, p.UserID)()
 	}
 	if t == "projects" {
@@ -367,12 +366,6 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 		w.WriteHeader(204)
 		return
 	}
-	if t == "projects" {
-		// Check before waiting for a cloud worker's quota lease, and recheck
-		// below under the authorization lock to fence concurrent dispatch.
-		require(!exists(ctx, a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND project_id=$2 AND status IN ('queued','running','waiting_user')", p.UserID, key), 409, activeWorkersError)
-		defer a.quotaWriteLock(ctx, p.UserID)()
-	}
 	tx(ctx, a.db, func(tx *sql.Tx) {
 		userLock(ctx, tx, p.UserID)
 		switch t {
@@ -380,12 +373,9 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 			require(a.projectAccess(ctx, tx, p, key, ""), 404, "project not found")
 			require(!exists(ctx, tx, "SELECT 1 FROM workers WHERE user_id=$1 AND project_id=$2 AND status IN ('queued','running','waiting_user')", p.UserID, key), 409, activeWorkersError)
 			require(!exists(ctx, tx, "SELECT 1 FROM items WHERE user_id=$1 AND project_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
-			var code string
-			must(tx.QueryRowContext(ctx, "SELECT code FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key).Scan(&code))
 			exec(ctx, tx, "UPDATE workers SET project_id=NULL WHERE user_id=$1 AND project_id=$2", p.UserID, key)
 			exec(ctx, tx, "UPDATE items SET project_id=NULL WHERE user_id=$1 AND project_id=$2", p.UserID, key)
 			changed(ctx, tx, "DELETE FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key)
-			a.syncProjectMemory(ctx, tx, p.UserID, code)
 		default:
 			if t == "items" {
 				require(exists(ctx, tx, `SELECT FROM items i WHERE user_id=$1 AND id=$2 AND bot_id='' AND session_id='' AND source_turn_id IS NULL
@@ -436,7 +426,8 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
 	require(a.botAccess(ctx, a.db, p, bot), 404, "Pai not found")
-	path := filepath.Join(a.root, p.UserID, "bots", bot, "MEMORY.md")
+	root := openMemoryRoot(a.root, p.UserID, bot)
+	defer root.Close()
 	if r.Method != "GET" {
 		i := readInput(w, r)
 		ctx, release := a.memoryWrite(ctx, p.UserID)
@@ -455,15 +446,10 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			defer a.fileLocks.lock(p.UserID)()
-			b, err := os.ReadFile(path)
-			must(err)
-			var backup string
-			replaced := false
-			defer func() {
-				if backup != "" && !replaced {
-					_ = os.Remove(backup)
-				}
-			}()
+			old := loadMemoryFile(root, "MEMORY.md", 0)
+			require(old.exists, 409, "核心记忆文件缺失")
+			b := old.body
+			a.checkMemoryContent(b, "")
 			require(i.yes("confirm") && i.str("content_hash") == digest(string(b)), 409, "explicit confirmation and current content hash required")
 			managed := managedProjectMemory(string(b))
 			if strings.Contains(content, "<!-- skiff:project-memory:") {
@@ -475,29 +461,30 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 			must(t.QueryRowContext(ctx, "SELECT COALESCE(last_node_id,''),COALESCE(last_engine,'') FROM bots WHERE user_id=$1 AND id=$2", p.UserID, bot).Scan(&node, &engine))
 			content = replaceNodePreference(content, node, engine)
 			content = a.checkedMemoryReplacement(string(b), content)
-			(revisionStore{ctx, t, p.UserID, bot}).apply(memoryChange{"MEMORY.md", memoryFile{body: string(b), exists: true}, memoryFile{body: content, exists: true}}, "owner", "", false, "")
-			exec(ctx, t, "UPDATE bot_memory_events SET summary=$3 WHERE user_id=$1 AND bot_id=$2", p.UserID, bot, systemMessage(userLanguage(ctx, t, p.UserID), "个人记忆已变更"))
-			// The retained backup replaces the old original's storage.
+			(revisionStore{ctx, t, p.UserID, bot, a}).apply(memoryChange{"MEMORY.md", memoryFile{body: string(b), exists: true}, memoryFile{body: content, exists: true}}, "owner", "", false, "")
+			a.checkMemoryContent(content, "")
+			if b == content {
+				return
+			}
 			a.checkQuota(ctx, t, p.UserID, int64(len(content)))
-			backup = path + ".backup-" + id()
-			must(os.WriteFile(backup, b, 0600))
-			must(replaceMemoryFile(path, []byte(content)))
-			replaced = true
+			backup := "MEMORY.md.backup-" + id()
+			must(writeMemoryFile(root, backup, old))
 			onTransactionRollback(t, func() {
-				if err := replaceMemoryFile(path, b); err != nil {
+				defer a.fileLocks.lock(p.UserID)()
+				if err := writeMemoryFile(root, "MEMORY.md", old); err != nil {
 					log.Print("member memory restore failed")
+					return
 				}
-				if backup != "" {
-					_ = os.Remove(backup)
-				}
+				_ = root.Remove(backup)
 			})
-			a.recordMemoryEvent(ctx, t, p.UserID, bot, "", "replace", localized(userLanguage(ctx, t, p.UserID), "主人更新了核心记忆", "The owner updated core memory."))
+			must(writeMemoryFile(root, "MEMORY.md", memoryFile{body: content, exists: true}))
+			a.recordMemoryEvent(ctx, t, p.UserID, bot, "", "replace", nil)
 		})
 		jsonOut(w, 200, map[string]string{"content": content, "content_hash": digest(content)})
 		return
 	}
 	defer a.fileLocks.lock(p.UserID)()
-	b, err := os.ReadFile(path)
-	must(err)
+	b := loadMemoryFile(root, "MEMORY.md", 0).body
+	a.checkMemoryContent(b, "")
 	jsonOut(w, 200, map[string]string{"content": string(b), "content_hash": digest(string(b))})
 }

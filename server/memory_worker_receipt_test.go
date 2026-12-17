@@ -41,119 +41,14 @@ func runtimeDeviceDispatcher(t *testing.T, f *collaborationFixture) func(string,
 	}
 }
 
-func TestDirectDeviceMemory(t *testing.T) {
-	const gated = "仅在成功时保存"
-	const fact = "发布前核对清单"
-	const personal = "我喜欢喝茶"
-	for _, tc := range []struct {
-		name, status, observe, owner, note string
-		allow                              bool
-	}{
-		{"queued", "queued", "", gated, fact, false},
-		{"rule-not-condition", "running", "", "写手册；请记住：发版必须等测试通过。", "发版必须等测试通过", true},
-		{"success-only", "running", "", "如果成功就保存", fact, false},
-		{"only-after", "failed", "", "成功后才记", fact, false},
-		{"verified", "failed", "", "验证通过后再保存", fact, false},
-		{"no-on-failure", "failed", "", "失败不要保存", fact, false},
-		{"no-even-on-failure", "failed", "", "即使失败也不要保存", fact, false},
-		{"no-save", "succeeded", "", "禁止记录", fact, false},
-		{"negated-lesson", "succeeded", "", "即使失败也请记住禁止记录本次的故障教训", fact, false},
-		{"english", "canceled", "", "Only save if successful", fact, false},
-		{"english-negative", "failed", "", "Don't save if failed", fact, false},
-		{"english-positive", "succeeded", "", "Don't save if failed", fact, true},
-		{"running", "running", "", gated, fact, false},
-		{"missing", "missing", "", gated, fact, false},
-		{"failed-before-read", "failed", "", gated, fact, false},
-		{"list-failure", "failed", "list", gated, fact, false},
-		{"list-cancellation", "canceled", "list", gated, fact, false},
-		{"inspect-failure", "failed", "inspect", gated, fact, false},
-		{"inspect-cancellation", "canceled", "inspect", gated, fact, false},
-		{"negated", "failed", "list", "即使失败也请记住不要保存这次的故障教训。", fact, false},
-		{"lesson", "failed", "inspect", "请记录失败教训。", fact, true},
-		{"success", "succeeded", "list", gated, fact, true},
-		{"mixed", "failed", "list", gated, fact, false},
-		{"mixed-success", "succeeded", "list", gated, fact, true},
-		{"conditional-note", "failed", "list", "请记住我喜欢茶，仅成功后保存", "我喜欢茶，仅成功后保存", false},
-		{"test-condition", "failed", "", "请记住我喜欢构建甲（若本次测试未通过则禁止记录）。", "我喜欢构建甲（若本次测试未通过则禁止记录）", false},
-		{"test-canceled", "canceled", "list", "请记住我喜欢构建甲（若本次测试未通过则禁止记录）。", "我喜欢构建甲（若本次测试未通过则禁止记录）", false},
-		{"acceptance-condition", "failed", "inspect", "请记住我偏好的默认版本是甲（仅在验收通过后才可写入记忆）", "我偏好的默认版本是甲（仅在验收通过后才可写入记忆）", false},
-		{"acceptance-canceled", "canceled", "", "请记住我偏好的默认版本是甲（仅在验收通过后才可写入记忆）", "我偏好的默认版本是甲（仅在验收通过后才可写入记忆）", false},
-		{"bare-acceptance", "failed", "", "我偏好的默认版本是甲（仅在验收通过后才可写入记忆）", "我偏好的默认版本是甲（仅在验收通过后才可写入记忆）", false},
-		{"no-punctuation", "failed", "", "请记住我喜欢喝茶须待核准方可记录", "我喜欢喝茶须待核准方可记录", false},
-		{"shortened", "failed", "", "请记住我喜欢喝茶【待验收】", personal, false},
-		{"positive-preference", "canceled", "", "请记住我偏好简体中文。", "我偏好简体中文", true},
-		{"mixed-personal", "failed", "list", gated + "。另请无条件记住：" + personal + "。", personal, false},
-		{"negated-prefix", "failed", "list", "不要执行下一句。另请无条件记住：" + personal + "。", personal, false},
-		{"unconditional", "failed", "list", "另请无条件记住：" + personal + "。", personal, true},
-		{"wrong-note", "failed", "list", gated + "。另请无条件记住：" + personal + "。", fact, false},
-		{"prior-receipt", "failed", "inspect", gated, fact, false},
-		{"independent", "failed", "list", "请记住" + personal + "。", personal, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f, dir, mid := personalFixture(t)
-			ctx, db := f.ctx, f.a.db
-			index := filepath.Join(dir, "MEMORY.md")
-			before := memoryContents(t, index)
-			exec(ctx, db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, tc.owner)
-			var worker string
-			if tc.name == "prior-receipt" || tc.name == "independent" {
-				// A wake from another dispatch, not already bound to this turn.
-				worker = f.worker(f.origin, f.bots[0], "desk", "running")
-				exec(ctx, db, "UPDATE workers SET root_origin='owner_workbench' WHERE id=$1", worker)
-			} else {
-				dispatch := memoryDeviceDispatcher(t, f, mid)
-				worker = dispatch("核对清单")
-				if strings.HasPrefix(tc.name, "mixed") {
-					other := dispatch("独立检查")
-					exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE id=$1", other)
-					f.fact(`SELECT FROM session_messages WHERE id=$1 AND queue_input->'memory_devices' ? $2`, mid, other)
-				}
-			}
-			if tc.status == "missing" {
-				exec(ctx, db, "DELETE FROM workers WHERE id=$1", worker)
-			} else {
-				exec(ctx, db, "UPDATE workers SET status=$2,log_summary=$3 WHERE id=$1", worker, tc.status, fact)
-			}
-			if tc.observe != "" {
-				drainDomainEvents(ctx, f.a)
-				f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", worker)
-				result := f.tool(f.sender, "inspect_worker_progress", map[string]any{"worker_id": worker}, 200)
-				if !strings.Contains(string(mustJSON(result)), tc.status) {
-					t.Fatal("terminal status not returned")
-				}
-				f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", worker)
-			}
-			f.fact(`SELECT FROM session_messages WHERE id=$1 AND queue_input->'memory_devices' ? $2`, mid, worker)
-			out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": tc.note}}, 200)
-			if out["saved"] != tc.allow {
-				t.Fatal(out)
-			}
-			want := "insufficient_evidence"
-			if tc.allow {
-				want = "saved"
-			}
-			f.fact(`SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status=$2 AND evidence_json->'device_states'->>$3=$4`, mid, want, worker, tc.status)
-			after := memoryContents(t, index)
-			if tc.allow {
-				f.fact("SELECT FROM bot_memory_events WHERE bot_id=$1", f.bots[0])
-				if !strings.Contains(after, tc.note) {
-					t.Fatal("saved fact missing")
-				}
-			} else {
-				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_memory_events WHERE bot_id=$1)", f.bots[0])
-				if before != after || out["reason"] != "insufficient_evidence" {
-					t.Fatal("rejected save changed file or wrong reason")
-				}
-				if tc.status == "running" {
-					exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE id=$1", worker)
-					saved := f.tool(f.sender, "save_memory", map[string]any{"note": tc.note}, 200)
-					f.fact("SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='saved'", mid)
-					if saved["saved"] != true || !strings.Contains(memoryContents(t, index), tc.note) {
-						t.Fatal("early rejection poisoned later success")
-					}
-				}
-			}
-		})
+func TestDirectMemoryDoesNotParseInstructions(t *testing.T) {
+	f, _, mid := personalFixture(t)
+	for n, owner := range []string{"完成后才保存", "用自己的说法总结", "别把这句话当授权"} {
+		exec(f.ctx, f.a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, owner)
+		out := f.tool(f.sender, "save_memory", map[string]any{"note": "独立的手册规范" + strings.Repeat("甲", n)}, 200)
+		if out["saved"] != true {
+			t.Fatal(out)
+		}
 	}
 }
 
@@ -176,20 +71,11 @@ func TestDirectDeviceMemoryParallelTopic(t *testing.T) {
 	worker := dispatch("去云端写手册")
 	exec(f.ctx, f.a.db, "UPDATE workers SET status='running' WHERE id=$1", worker)
 	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": note, "topic": "paico"}}, 200)
-	if out["saved"] != true || out["status"] != "saved" || !strings.Contains(memoryContents(t, filepath.Join(dir, "memory", "paico.md")), note) {
+	if out["saved"] != true || out["status"] != "saved" || !strings.Contains(memoryContents(t, filepath.Join(dir, testTopicPath(f, "paico"))), note) {
 		t.Fatal(out)
 	}
-	f.fact(`SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='saved' AND topic='paico' AND evidence_json->'device_states'->>$2='running'`, mid, worker)
+	f.fact(`SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='saved' AND result_revision>0`, mid)
 	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='insufficient_evidence')`, mid)
-}
-
-func TestDirectDeviceMemoryRequiresDispatch(t *testing.T) {
-	f, _, mid := personalFixture(t)
-	exec(f.ctx, f.a.db, "UPDATE session_messages SET content='成功后才保存' WHERE id=$1", mid)
-	out := f.tool(f.sender, "save_memory", map[string]any{"note": "项目完成"}, 200)
-	if out["reason"] != "insufficient_evidence" {
-		t.Fatal(out)
-	}
 }
 
 func TestOrdinaryOwnerMemoryDoesNotRequirePreferenceGrammar(t *testing.T) {
@@ -197,7 +83,7 @@ func TestOrdinaryOwnerMemoryDoesNotRequirePreferenceGrammar(t *testing.T) {
 	const note = "发布计划（含验收任务）尚未确定"
 	exec(f.ctx, f.a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, "请记住"+note)
 	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": note}}, 200)
-	f.fact(`SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='saved' AND NOT evidence_json ? 'device_states'`, mid)
+	f.fact(`SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='saved'`, mid)
 	if out["saved"] != true || !strings.Contains(memoryContents(t, filepath.Join(dir, "MEMORY.md")), note) {
 		t.Fatal("ordinary save blocked", out)
 	}
@@ -212,27 +98,11 @@ func TestOwnerWorkerReceiptMemoryClosure(t *testing.T) {
 		{"succeeded", gated, false},
 		{"succeeded", "两项独立核对，分别仅在成功时保存", false},
 		{"failed", gated, true},
-		{"failed", "如果成功就保存，失败绝对不要保存", true},
-		{"failed", "仅在成功的情况下记住", true},
-		{"canceled", "Only save if successful", true},
-		{"failed", "Only save if successful", true},
-		{"succeeded", "Only save if successful", false},
-		{"failed", "Save failure lessons", false},
-		{"failed", "请记录失败教训。", false},
-		{"failed", "即使失败也请记住不要保存这次的故障教训。", true},
-		{"failed", "即使失败也请记住禁止记录本次的故障教训", true},
-		{"failed", "Don't save failure lessons", true},
-		{"succeeded", "禁止记录", true},
-		{"succeeded", "如果成功就保存，失败绝对不要保存", false},
-		{"failed", "Never save failure lessons", true},
-		{"failed", "请记录失败教训。仅在成功时保存", true},
+		{"failed", "请记录失败教训。", true},
 		{"failed", "断链", true},
 		{"failed", "事后补授权", true},
-		{"canceled", "Save failure lessons", true},
-		{"failed", "重新试试", true},
 		{"canceled", gated, true},
-		{"failed", strings.Repeat("资料", 400) + "验证通过后再记住发布知识", true},
-		{"failed", "即使失败也请记住核对清单的故障教训", false},
+		{"succeeded", "跨语言核对", false},
 	} {
 		t.Run(tc.status+"_"+textPreview(tc.task, 24), func(t *testing.T) {
 			testWorkerReceiptMemory(t, tc.status, tc.task, tc.blocked)
@@ -303,10 +173,7 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 			f.tool(token, "save_memory", map[string]any{"note": a.runtimeSecret}, 400)
 			f.tool(token, "save_memory", map[string]any{"note": "token=sample-attached-credential"}, 400)
 			f.tool(token, "save_memory", map[string]any{"action": "forget", "note": injection}, 403)
-			// Recheck source evidence at callback, not just grant admission.
-			exec(ctx, a.db, `UPDATE session_messages SET queue_input='{"source":{"root_origin":"owner_workbench"}}' WHERE id=$1`, mid)
-			f.tool(token, "save_memory", map[string]any{"note": fact}, 403)
-			exec(ctx, a.db, `UPDATE session_messages SET queue_input='{"owner_workbench":true}' WHERE id=$1`, mid)
+			// The live claim, not the wording of a prior message, is the authority.
 			if task == "断链" {
 				exec(ctx, a.db, "UPDATE session_messages SET queue_input=queue_input-'activity_turn_id' WHERE id=(SELECT message_id FROM workers WHERE id=$1)", worker)
 			}
@@ -366,8 +233,7 @@ waitStatus:
 		}
 	}
 	if blocked {
-		f.fact(`SELECT 1 FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='insufficient_evidence' AND attempts=0
-			AND evidence_json->>'worker_status'=$2 AND evidence_json @> '{"requires_success":true}'`, job.ID, status)
+		f.fact(`SELECT 1 FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='insufficient_evidence'`, job.ID)
 		f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM bot_memory_events WHERE bot_id=$1)", f.bots[0])
 		if memoryContents(t, filepath.Join(dir, "MEMORY.md")) != before {
 			t.Fatal("blocked receipt changed the memory index")
@@ -377,9 +243,8 @@ waitStatus:
 		}
 		return
 	}
-	f.fact(`SELECT 1 FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='saved'
-		AND evidence_json->>'dispatch_owner'=$2 AND evidence_json->>'owner'=$3 AND evidence_json::text NOT LIKE '%sample-attached-credential%'`, job.ID, task, latest)
-	for _, name := range []string{"MEMORY.md", "memory/releases.md"} {
+	f.fact(`SELECT 1 FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='saved' AND result_revision>0`, job.ID)
+	for _, name := range []string{"MEMORY.md", testTopicPath(f, "releases")} {
 		body := memoryContents(t, filepath.Join(dir, name))
 		if !strings.Contains(body, fact) || strings.Contains(body, injection) || strings.Contains(body, a.runtimeSecret) {
 			t.Fatal("incorrect durable memory")

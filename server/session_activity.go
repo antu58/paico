@@ -7,30 +7,7 @@ import (
 	"slices"
 
 	"github.com/antu58/paico/packages/protocol"
-	"github.com/lib/pq"
 )
-
-// Reading a result binds memory evidence, never delivery. Only the dedicated
-// worker_receipt claim commits its ACK with the final report or fallback.
-func (a *app) observeWorkers(ctx context.Context, call callContext, ids []string) {
-	if len(ids) == 0 {
-		return
-	}
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, call.Actor.UserID)
-		collaborationCapability(ctx, t, call)
-		var observed pq.StringArray
-		must(t.QueryRowContext(ctx, `SELECT ARRAY(SELECT id FROM workers w
-		  WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND id=ANY($4)
-		  AND status IN ('succeeded','failed','canceled')
-		  AND (EXISTS (SELECT FROM worker_completion_listeners WHERE user_id=w.user_id AND worker_id=w.id AND terminal_at IS NOT NULL)
-		    OR EXISTS (SELECT FROM bot_collaboration_turns WHERE user_id=w.user_id AND worker_id=w.id AND kind='worker_receipt' AND turn_id IS NULL)))`,
-			call.Actor.UserID, call.Bot, call.Session, pq.Array(ids)).Scan(&observed))
-		if len(observed) > 0 {
-			bindTurnDevices(ctx, t, call.Session, call.Turn, observed)
-		}
-	})
-}
 
 // Called under the user lock, before stopping the model so its normal
 // turn-only retry path cannot recreate a request. Cancel only owned branches, leaving unrelated

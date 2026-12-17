@@ -98,13 +98,12 @@ func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
 	}
 	f.fact(`SELECT FROM admissions WHERE parent_admission_id=$1 AND status='active' HAVING count(*)=1`, approval)
 	j := a.foregroundDispatcher().claimAccount(ctx, p.UserID)
-	if j == nil || j.session != session || !a.runAdmission(ctx, j) {
+	if j == nil || j.session != session || !a.runLegacyDeviceAdmission(ctx, j) {
 		t.Fatal("approved grant not dispatched")
 	}
 	f.fact(`SELECT FROM workers w JOIN decisions d ON w.id=d.result_ref WHERE w.task_id=$1 AND w.node_id='local-agy' AND w.engine='agy' AND w.root_origin='external_im' AND d.status='accepted'`, task)
 	f.fact(`SELECT FROM decisions WHERE task_id=$1 HAVING count(*)=1`, task)
-	// A private admitted receipt may append evidence. It does not inherit a
-	// general owner workspace capability and the external sender never sees it.
+	// An external root does not inherit write authority from an execution grant.
 	exec(ctx, a.db, "UPDATE workers SET status='succeeded' WHERE task_id=$1", task)
 	receipt, token := f.claim()
 	if receipt.Session != session || receipt.Kind != "worker_receipt" {
@@ -114,18 +113,21 @@ func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
 	call.Scheduled, call.Collaboration, call.SourceMessageID = true, true, receipt.ID
 	tx(ctx, a.db, func(t *sql.Tx) {
 		admitWorkspaceOrigin(ctx, t, &call)
-		call.AdmittedMemoryReceipt = admittedMemoryReceipt(ctx, t, call)
-		if call.workspaceMode() != "none" || a.memoryAudience(ctx, t, call) != originOwner {
-			f.t.Fatal("missing private admitted receipt")
+		if call.workspaceMode() != "none" || a.memoryAudience(ctx, t, call) != externalMemoryAudience {
+			f.t.Fatal("external root elevated")
+		}
+		call.MemoryMode = "read_only"
+		if a.memoryAudience(ctx, t, call) != originOwner {
+			f.t.Fatal("missing authorized read scope")
 		}
 	})
-	call.issueTools(map[string]any{"memory_audience": originOwner, "owner_worker_memory_save": true})
+	call.issueTools(map[string]any{"memory_audience": originOwner})
 	a.calls[token] = call
 	f.tool(token, "dispatch_worker", map[string]any{"task": "new"}, 403)
-	f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "add", "text": "已核对公开资料"}}, 200)
+	f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "add", "text": "已核对公开资料"}}, 403)
 	f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find", "query": "已核对"}}, 200)
 	f.tool(token, "save_memory", map[string]any{"action": "forget", "note": "已核对公开资料"}, 403)
-	exec(ctx, a.db, "UPDATE admissions SET revoked_at=clock_timestamp(),status='revoked' WHERE parent_admission_id=$1", approval)
+	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", session)
 	f.tool(token, "read_memory_index", nil, 403)
 	f.tool(token, "save_memory", map[string]any{"note": "stale"}, 403)
 }
@@ -156,26 +158,11 @@ func TestFoundationIMAdmissionScope(t *testing.T) {
 	im := newIMFixture(t)
 	event := im.external("feishu", "group")
 	_, session := im.submit(event, "请求设备执行")
-	job := im.a.imDispatcher().claim(im.ctx)
-	if job == nil {
-		t.Fatal("missing IM claim")
-	}
 	f := collaborationFixture{t: t, a: im.a, p: im.p, ctx: im.ctx}
-	token := f.cap(im.p, im.bot, session, job.turn)
-	call := im.a.calls[token]
-	call.External = true
-	call.IM = true
-	call.SourceMessageID = job.messageID
-	im.a.calls[token] = call
-	f.tool(token, "dispatch_worker", map[string]any{"task": "拒绝直达"}, 403)
-	f.tool(token, "read_memory_index", nil, 403)
-	args := map[string]any{"action": "admissions.request", "input": map[string]string{"goal": "查看公开发布信息"}}
-	for range 2 {
-		out := f.tool(token, "use_action", args, 202)
-		if len(out) != 1 || out["status"] != "pending" {
-			t.Fatal("private response")
-		}
+	if im.a.foregroundDispatcher().claim(im.ctx) != nil {
+		t.Fatal("pending request was executable")
 	}
+	f.fact("SELECT FROM admissions WHERE session_id<>$1 AND scope_json->>'thread'=$1", session)
 	f.fact(`SELECT FROM admissions WHERE user_id=$1 AND channel='im' AND actor=$2 AND status='pending' AND session_id<>$3 HAVING count(*)=1`, im.p.UserID, event.ConnectorID, session)
 	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM workers WHERE user_id=$1)`, im.p.UserID)
 	exec(im.ctx, im.a.db, "UPDATE admissions SET expires_at=now() WHERE user_id=$1", im.p.UserID)

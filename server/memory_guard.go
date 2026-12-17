@@ -6,6 +6,14 @@ import (
 	"strings"
 )
 
+// High-confidence secrets and managed credential locations must never
+// enter an index, topic, revision, backup, or projected project note.
+var privateMemoryContent = regexp.MustCompile(`(?i)-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[A-Za-z0-9_-]{35}\b|\b(?:sk|rk)_live_[A-Za-z0-9]{16,}|\b(?:postgres(?:ql)?|mysql|redis|https?)://[^\s/:@]+:[^\s/@]{6,}@|\b(?:github_pat_|xox[baprs]-|Bearer[ \t]+)[A-Za-z0-9_./+=-]{12,}|["']?\b(?:access[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|token|password|passwd|secret|authorization|cookie)\b["']?\s*[:=]\s*["']?[^\s,"';{}；，。]{10,}|(?:^|[\s/\\])(?:\.ssh|\.gnupg|\.aws|\.kube|\.env(?:\.[^\s/\\]*)?|\.codex[/\\]auth\.json|\.claude[/\\]\.credentials\.json)(?:$|[\s/\\])|/data/(?:user-cli-homes|user-tool-homes|bot-workspaces)/`)
+
+func (a *app) checkMemoryContent(s, token string) {
+	require(!privateMemoryContent.MatchString(s) && !collabSecretPattern.MatchString(s) && a.runtimeLiteralsText(s, token) == s, 400, "记忆不能包含明文凭据或受管路径")
+}
+
 // Only a fresh first-party instruction naming the withdrawn fact can restore it.
 // This test is deliberately narrower than the normal save evidence policy:
 // summaries, assistant replies, receipts and implicit preferences don't qualify.
@@ -33,7 +41,11 @@ func (s revisionStore) checkWithdrawals(entries []memoryEntry, source, ref strin
 		instruction = strings.Trim(restoreInstruction.ReplaceAllString(instruction, ""), " ：:，,。.!！")
 	}
 	require(!exists(s.ctx, s.t, `SELECT 1 FROM jsonb_array_elements($3::jsonb) a
- CROSS JOIN LATERAL memory_keys(a->>'body') k
+ CROSS JOIN LATERAL (
+    SELECT memory_keys(a->>'body') AS k
+    UNION SELECT memory_keys(regexp_replace(line,'^#{1,6}[[:space:]]+',''))
+      FROM regexp_split_to_table(a->>'body',chr(10)) line WHERE line ~ '^#{1,6}[[:space:]]'
+ ) fingerprints
  JOIN memory_tombstones d ON d.user_id=$1 AND d.bot_id=$2 AND d.fingerprint=k
  WHERE a->>'entry_id'<>''
  AND NOT EXISTS (SELECT 1 FROM memory_revisions r WHERE r.user_id=$1 AND r.bot_id=$2

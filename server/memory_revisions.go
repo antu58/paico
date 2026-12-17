@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// One current row per personal line or Markdown section. The managed block,
+// One current row per personal line or logical topic entry. The managed block,
 // headings of the index and cold archives are not personal facts. Keep line
 // endings in section bodies so editing one never reformats its neighbours.
 type memoryEntry struct {
@@ -51,6 +51,7 @@ type revisionStore struct {
 	ctx       context.Context
 	t         *sql.Tx
 	user, bot string
+	a         *app
 }
 
 func (s revisionStore) insert(rows []memoryEntry, source, ref string) {
@@ -72,8 +73,13 @@ func newEntry(topic, body string, locked bool) memoryEntry {
 // Lazy import under userLock. Once imported, a stale file is never silently
 // re-imported (including after the last current entry was retracted).
 func (s revisionStore) current(topic, body string) []memoryEntry {
+	s.a.checkMemoryContent(body, "")
 	var rows []memoryEntry
 	must(json.Unmarshal(many(s.ctx, s.t, `SELECT entry_id,section_id,topic,revision,body,owner_locked FROM memory_revisions WHERE user_id=$1 AND bot_id=$2 AND topic=$3 AND status='current' ORDER BY position`, s.user, s.bot, topic), &rows))
+	if topic != "" && len(rows) > 0 {
+		require(strings.Join(entryBodies(rows), "") == body, 409, "MEMORY_SNAPSHOT_CHANGED: 记忆快照与版本不一致")
+		return rows
+	}
 	parts := memoryParts(topic, body)
 	if len(rows) == 0 && len(parts) > 0 && !exists(s.ctx, s.t, `SELECT 1 FROM memory_revisions WHERE user_id=$1 AND bot_id=$2 AND topic=$3`, s.user, s.bot, topic) {
 		for _, p := range parts {
@@ -90,9 +96,17 @@ func (s revisionStore) current(topic, body string) []memoryEntry {
 	return rows
 }
 
+func entryBodies(rows []memoryEntry) []string {
+	parts := make([]string, len(rows))
+	for j, r := range rows {
+		parts[j] = r.Body
+	}
+	return parts
+}
+
 // Match unchanged entries before assigning IDs to edits. Insertion at the
 // front changes display positions only, never every existing revision.
-func (s revisionStore) apply(c memoryChange, source, ref string, forget bool, target string) string {
+func (s revisionStore) apply(c memoryChange, source, ref string, forget bool, target string, logical ...[]string) string {
 	topic := ""
 	if c.name != "MEMORY.md" {
 		topic = memoryName(c.name, true)
@@ -102,6 +116,36 @@ func (s revisionStore) apply(c memoryChange, source, ref string, forget bool, ta
 	}
 	old := s.current(topic, c.old.body)
 	parts := memoryParts(topic, c.next.body)
+	if topic != "" {
+		switch {
+		case len(logical) > 0 && logical[0] != nil:
+			parts = logical[0]
+		case strings.HasPrefix(c.next.body, c.old.body) && len(c.next.body) > len(c.old.body):
+			parts = append(entryBodies(old), c.next.body[len(c.old.body):])
+		}
+		require(strings.Join(parts, "") == c.next.body, 409, "记忆条目边界冲突")
+	}
+	// A shared date belongs to the group, not to the withdrawn entry.
+	// Preserve the successor's identity and lock when its wrapper moves.
+	if forget && topic != "" && len(parts)+1 == len(old) {
+		for n := 0; n < len(parts); n++ {
+			if old[n].ID != target {
+				continue
+			}
+			head, _, _ := strings.Cut(old[n].Body, "\n")
+			r := old[n+1]
+			if memoryTopicSection.MatchString(head) && parts[n] == head+"\n"+r.Body {
+				changed(s.ctx, s.t, "UPDATE memory_revisions SET status='superseded',retract_reason='regrouped' WHERE user_id=$1 AND bot_id=$2 AND entry_id=$3 AND status='current'", s.user, s.bot, r.ID)
+				r.Body = parts[n]
+				r.Revision++
+				updated := make([]memoryEntry, n+2)
+				updated[n+1] = r
+				s.insert(updated, source, ref)
+				old[n+1] = r
+			}
+			break
+		}
+	}
 	byBody := map[string][]int{}
 	for n, r := range old {
 		if target == "" || r.ID != target {
@@ -201,14 +245,18 @@ func (s revisionStore) search(root, dir *os.Root, query string, offset int) map[
 		result["next_offset"] = offset + 20
 	}
 	for j := range entries {
+		s.a.checkMemoryContent(entries[j].Body, "")
 		entries[j].Body = memoryExcerpt(entries[j].Body, query)
+		if entries[j].Topic != "" {
+			entries[j].Topic = s.topicDisplay(entries[j].Topic)
+		}
 	}
 	result["entries"] = entries
 	return result
 }
 
 // A caller can replace or withdraw exactly one previously observed entry.
-// A topic slug or a short summary alone never authorizes whole-file replacement.
+// A display name or a short summary alone never authorizes replacement.
 func (s revisionStore) patch(m *memoryEdit, p memorySavePoint, i input) (string, string) {
 	body := m.core.body
 	var file memoryFile
@@ -248,14 +296,22 @@ func (s revisionStore) patch(m *memoryEdit, p memorySavePoint, i input) (string,
 			}
 			m.index(strings.Join(lines, "\n"))
 		} else {
-			parts := memoryParts(p.Topic, body)
+			parts := entryBodies(rows)
 			var pointer string
 			if p.Action == "forget" {
 				parts = slices.Delete(parts, n, n+1)
+				// If a date was shared by several logical entries, keep it
+				// with the first survivor instead of losing the whole group.
+				if n < len(parts) && strings.HasPrefix(parts[n], "\n") {
+					head, _, _ := strings.Cut(r.Body, "\n")
+					if memoryTopicSection.MatchString(head) {
+						parts[n] = head + "\n" + parts[n]
+					}
+				}
 			} else if p.OldText != "" {
 				uniqueMemoryAnchor(parts[n], p.OldText)
 				parts[n] = strings.Replace(parts[n], p.OldText, p.Note, 1)
-				require(strings.TrimSpace(parts[n]) != "" && slices.Equal(parts, memoryParts(p.Topic, strings.Join(parts, ""))), 409, "MEMORY_ANCHOR: 不可删除小节或改动相邻节边界")
+				require(strings.TrimSpace(parts[n]) != "", 409, "MEMORY_ANCHOR: 条目不能为空")
 			} else {
 				old := parts[n]
 				heading, _, _ := strings.Cut(old, "\n")
@@ -267,11 +323,10 @@ func (s revisionStore) patch(m *memoryEdit, p memorySavePoint, i input) (string,
 				if strings.HasPrefix(text, prefix) && prefix != "" {
 					text = strings.TrimPrefix(text, prefix)
 				}
-				require(!sectionStart.MatchString(text), 400, "一次只修改一个小节")
 				parts[n] = prefix + text + old[len(strings.TrimRight(old, "\r\n")):]
 			}
 			next := strings.Join(parts, "")
-			require(slices.Equal(parts, memoryParts(p.Topic, next)), 409, "不可改变相邻节边界")
+			m.topicParts = parts
 			if next == body {
 				return "noop", "主题内容未变化"
 			}
@@ -288,7 +343,7 @@ func (s revisionStore) patch(m *memoryEdit, p memorySavePoint, i input) (string,
 				lines = append(lines, line)
 			}
 			if next != "" {
-				pointer = datedFact(localized(m.lang, "专题：", "Topic: ")+p.Topic, m.date) + suffix
+				pointer = datedFact(localized(m.lang, "专题：", "Topic: ")+s.topicDisplay(p.Topic), m.date) + suffix
 			}
 			idx := parsePersonalIndex(strings.Join(lines, "\n"))
 			if pointer != "" {

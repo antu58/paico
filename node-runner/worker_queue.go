@@ -18,6 +18,7 @@ const workerConcurrency = 2
 const workerQueueLimit = 128
 
 type queuedWorker struct {
+	sealed      *protocol.SecretBox
 	job         protocol.Job
 	decisionKey string
 	commandID   string
@@ -44,12 +45,15 @@ func (q *workerQueue) receipt(id, key string) string {
 }
 
 func (q *workerQueue) submit(j protocol.Job, decisionKey string) {
+	q.submitDispatch(j, decisionKey, nil)
+}
+func (q *workerQueue) submitDispatch(j protocol.Job, decisionKey string, sealed *protocol.SecretBox) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.submitLocked(j, decisionKey, "")
+	q.submitLocked(j, decisionKey, "", sealed)
 	q.startLocked()
 }
-func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string) {
+func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string, sealed *protocol.SecretBox) {
 	if q.ctx.Err() != nil || q.canceled[j.ID] || q.running[j.ID] != nil || q.reconciling[j.ID].Job != nil {
 		return
 	}
@@ -71,6 +75,11 @@ func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string
 	q.conn.mu.Unlock()
 	if len(q.pending) >= workerQueueLimit && commandID == "" {
 		q.conn.liveProgress.enqueue(j.ID, j.Engine, len(q.pending)+1)
+		if sealed != nil {
+			q.conn.finishWorker(j.ID, "failed", "设备繁忙，请重新提交")
+			q.conn.liveProgress.remove(j.ID)
+			return
+		}
 		// Saturation is a retriable suspension, not an unsuccessful task.
 		question := &protocol.WorkerQuestionPayload{Kind: "decision", Title: "待执行任务过多", Summary: "本机有较多待执行任务，请稍后重试。", Options: []protocol.WorkerOption{{ID: "retry", Label: "重试", Style: "primary"}, {ID: "cancel", Label: "取消", Style: "danger"}}}
 		if q.conn.startWorker(j.ID) == nil {
@@ -102,7 +111,7 @@ func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string
 		}
 		return
 	}
-	q.pending = append(q.pending, queuedWorker{j, decisionKey, commandID})
+	q.pending = append(q.pending, queuedWorker{job: j, decisionKey: decisionKey, commandID: commandID, sealed: sealed})
 	q.conn.liveProgress.enqueue(j.ID, j.Engine, len(q.pending))
 }
 
@@ -114,6 +123,7 @@ func (q *workerQueue) startLocked() {
 	}
 	for q.ctx.Err() == nil && len(q.running) < limit && len(q.pending) > 0 {
 		next := q.pending[0]
+		q.pending[0] = queuedWorker{}
 		q.pending = q.pending[1:]
 		j := next.job
 		if next.commandID != "" {
@@ -144,7 +154,7 @@ func (q *workerQueue) startLocked() {
 			}
 		}
 		q.wg.Go(func() {
-			question := runJobStarted(ctx, q.config, q.cache, q.conn, j, next.commandID != "")
+			question := runJobStarted(ctx, q.config, q.cache, q.conn, j, next.commandID != "", next.sealed)
 			stop()
 			q.mu.Lock()
 			defer q.mu.Unlock()
@@ -335,7 +345,7 @@ func (q *workerQueue) accept(m protocol.Message) error {
 	if m.Type == protocol.WorkerCancel {
 		q.cancelLocked(m.WorkerID, m.Job)
 	} else {
-		q.submitLocked(*m.Job, decision, key)
+		q.submitLocked(*m.Job, decision, key, nil)
 	}
 	if err = ack(); err != nil {
 		return err
@@ -521,7 +531,7 @@ func (q *workerQueue) reconcile(items []protocol.WorkerReconcileItem) error {
 	}
 	sort.SliceStable(ready, func(i, j int) bool { return ready[i].AcceptedAt < ready[j].AcceptedAt })
 	for _, r := range ready {
-		q.submitLocked(*r.Job, r.DecisionID, r.CommandID)
+		q.submitLocked(*r.Job, r.DecisionID, r.CommandID, nil)
 	}
 	q.startLocked()
 	return nil

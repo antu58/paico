@@ -89,9 +89,9 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 - 文件经 WebRTC DataChannel 直达本机（Pion WebRTC v4，显式启用 mDNS 查询兼容 Safari `.local` 候选）；服务端在内存转发 SDP/Trickle ICE、活跃进度与终态。流式写接收目录临时文件，验证 SHA-256 后以同文件系统原子发布并同名加序号；自动保存，无需确认。优先使用服务端下发的 `ice_servers`（含短期 TURN 凭据），由 ICE 优先直连、必要时经 TURN 转发加密数据包。25 秒建连超时，不通过 HTTP 中转文件。
 - `node-runner -probe-agents` 并发扫描当前 PATH 及常见本机安装目录，返回 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi` 的安装、就绪状态与版本、模型及思考强度能力。`-probe-agents -probe-local-only` 只读取本地安装、凭据和模型配置，不运行任何 Agent 子进程，版本留空。
-- 节点先以本地探测、快速硬件指标和 Codex 本地配额注册；收到 `registered` 后在后台补全 CLI 版本、模型、GPU 指标及 Agy 分组配额，完成即发送一次心跳，后续每 15 秒的保活心跳不等待探测完成。Agy 识别新版 `~/.gemini/antigravity-cli/antigravity-oauth-token`、旧版 Gemini 凭据及 API Key，优先读取新版设置；已有本地凭据时联网超时不影响就绪状态，明确未登录错误除外。后台复用 5 分钟内存模型列表缓存，凭据变化或显式完整扫描立即刷新；`agy usage` 的剩余百分比换算为已用百分比，分别呈现模型组的 5 小时与 7 天窗口，零值重置时间省略。注册及心跳不上传凭据、安装路径或命令参数。
+- 节点先以本地探测和快速硬件指标注册；收到 `registered` 后在后台补全 CLI 版本、模型、GPU 指标及 Agy 分组配额，完成即发送一次心跳，后续每 15 秒的保活心跳不等待探测完成。Agy 识别新版 `~/.gemini/antigravity-cli/antigravity-oauth-token`、旧版 Gemini 凭据及 API Key，优先读取新版设置；已有本地凭据时联网超时不影响就绪状态，明确未登录错误除外。后台复用 5 分钟内存模型列表缓存，凭据变化或显式完整扫描立即刷新；`agy usage` 的剩余百分比换算为已用百分比，分别呈现模型组的 5 小时与 7 天窗口，零值重置时间省略。注册及心跳不上传凭据、安装路径或命令参数。
 - 非云 runner 注册声明 `probe_agents_supported`；收到 `probe_agents_request` 后后台执行有界完整扫描（最多 4 个并发请求、每次 12 秒超时），回复同 `request_id` 的 `probe_agents_result` 及最新探测清单。连接内维护线程安全的本机可执行路径缓存，派工时重新校验已缓存路径，并在未命中时即时本机查找；迟到的后台探测不会覆盖较新的探测结果。探测不会阻塞任务调度，不接收远程命令、路径或参数。
-- Codex 重置卡按需调用本机已安装的 `codex app-server`（stdio v2 JSON-RPC），沿用 `CODEX_HOME` 及代理环境。查询读取重置卡及额度；兑换携带单次幂等键，收到结果后复读额度。官方额度快照立即用于 RPC 响应和后续心跳，早于快照的 rollout 不能覆盖它。单次调用最多 20 秒，结束时关闭 stdin 并回收子进程。
+- Codex 重置卡按需调用本机已安装的 `codex app-server`（stdio v2 JSON-RPC），沿用 `CODEX_HOME` 及代理环境。查询读取重置卡及额度；兑换携带单次幂等键，收到结果后复读额度。官方额度快照立即用于 RPC 响应和后续心跳，无官方数据时省略额度，不扫描本地转录。单次调用最多 20 秒，结束时关闭 stdin 并回收子进程。
 
 - 终端采用 go-pty 打开当前本机用户 shell（Unix `SHELL` 或 `/bin/sh`，Windows 为 ComSpec/CMD），按实际屏幕尺寸转发，关闭会话时回收 PTY 及 shell。环境仅传递必要的终端环境变量。
 - 远程桌面需在本机设置 `SKIFF_ENABLE_REMOTE_DESKTOP=true`，并开启本机屏幕共享/VNC 服务。未开启时，远程会话返回清晰的提示。所有 RFB/VNC 数据经当前已认证节点连接流转。

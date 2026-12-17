@@ -259,7 +259,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 "kind" to "webhook", "enabled" to true, "configured" to true, "status" to "configured",
                 "config" to json("inbound_enabled" to true, "outbound_enabled" to false, "public_id" to "wh_release",
                     "inbound_url" to "https://preview.skiff.test/api/v1/webhooks/inbound/wh_release", "inbound_secret_hint" to "••••9af2",
-                    "adapter" to "github", "permission" to "analyze_only", "session_mode" to "reuse", "rate_limit_per_hour" to 60),
+                    "adapter" to "github", "session_mode" to "reuse", "rate_limit_per_hour" to 60),
                 "deliveries" to listOf(json("id" to "d-1", "session_id" to "s-4", "event_key" to "release",
                     "signature_valid" to true, "status" to "succeeded", "created_at" to old(1)))))
         seed("schedules",
@@ -1227,7 +1227,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             if (!validWebhookSecret(oneTime)) throw ApiFailure(400)
         } else {
             if (operation.isNotEmpty() || method != (if (previous == null) "POST" else "PATCH")) throw ApiFailure(405)
-            for (field in listOf("name", "enabled")) input.get(field)?.let { row.add(field, it.deepCopy()) }
+            for (field in listOf("name", "enabled", "trust_mode")) input.get(field)?.let { row.add(field, it.deepCopy()) }
             if (row.str("name").isBlank() || row.str("kind") !in connectorKinds) throw ApiFailure(400)
             input.obj("config")?.entrySet()?.forEach { (key, value) ->
                 when (key) {

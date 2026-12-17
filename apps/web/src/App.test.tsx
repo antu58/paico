@@ -996,7 +996,7 @@ describe("member connectors", () => {
       await typeText(field("名称"),name); await typeText(field(idField),"provider-id"); await typeText(field(secretField),"fixture-secret");
       await typeText(field("允许发送者（可选）"),"first, second\nfirst");
       await click(control(modal(),"创建"));
-      expect(create).toHaveBeenLastCalledWith("bot-orange", {kind,name,enabled:true,config:{
+      expect(create).toHaveBeenLastCalledWith("bot-orange", {kind,name,enabled:true,trust_mode:"require_approval",config:{
         [kind === "feishu" ? "app_id" : "bot_id"]:"provider-id",[kind === "feishu" ? "app_secret" : "secret"]:"fixture-secret",allowed_senders:["first","second"],
       }});
       await action(name,"编辑");
@@ -1819,7 +1819,7 @@ describe("workspace title bar", () => {
     expect(menu.querySelector(".account-identity strong")?.textContent).toBe("开发派派");
     expect(menu.querySelector(".account-identity small")?.textContent).toBe("preview@skiff.local");
     expect(menu.querySelector(".menu-divider")).toBeTruthy();
-    expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号中心","派派引擎Codex / Agy","设置","退出登录"]);
+    expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号中心","派派引擎Codex / Agy","密钥管理","设置","退出登录"]);
     await click([...menu.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="设置")!);
     const themeSelect=document.querySelector<HTMLSelectElement>('.settings-dialog select[aria-label="外观"]')!;
     await act(async()=>{themeSelect.value="light";themeSelect.dispatchEvent(new Event("change",{bubbles:true}));});
