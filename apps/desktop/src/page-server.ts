@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import path, { join } from "node:path";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Socket } from "node:net";
@@ -23,6 +23,12 @@ interface PageServerOptions {
   packaged: boolean;
   gateway: () => string;
   proxyFor: (url: string) => Promise<string | undefined>;
+}
+
+// URL paths use '/', but the resolved file and its directory boundary are native.
+export function resolveWebFile(webRoot: string, pathname: string, paths = path) {
+  const file = paths.resolve(webRoot, "." + (pathname === "/" ? "/index.html" : pathname));
+  return file.startsWith(webRoot + paths.sep) ? file : undefined;
 }
 
 // The relay belongs to the app, not an individual BrowserWindow. Resolve
@@ -105,11 +111,8 @@ export function createPageServer({ webRoot, packaged, gateway, proxyFor }: PageS
         req.pipe(upstream);
         return;
       }
-      const file = resolve(
-        webRoot,
-        "." + (pathname === "/" ? "/index.html" : pathname),
-      );
-      if (!file.startsWith(webRoot + "/") || !existsSync(file)) {
+      const file = resolveWebFile(webRoot, pathname);
+      if (!file || !existsSync(file)) {
         res.writeHead(404).end();
         return;
       }

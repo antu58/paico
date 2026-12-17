@@ -12,7 +12,8 @@
     "pretest": "node -e \"require('electron')\"",
     "test": "npm run build && node --test test/*.test.cjs",
     "icons:mac": "node scripts/sync-icons.cjs",
-    "package:mac": "node scripts/package-mac.cjs"
+    "package:mac": "node scripts/package-mac.cjs",
+    "package:win": "node scripts/package-win.cjs"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

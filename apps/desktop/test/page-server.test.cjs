@@ -4,8 +4,16 @@ const { once } = require("node:events");
 const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
 const { createServer } = require("node:http");
 const { tmpdir } = require("node:os");
-const { join } = require("node:path");
-const { createPageServer } = require("../dist/page-server");
+const { join, win32 } = require("node:path");
+const { createPageServer, resolveWebFile } = require("../dist/page-server");
+
+test("packaged Windows pages resolve URL paths within resources\\web", () => {
+  const root = "C:\\PaiCo\\resources\\web";
+  assert.equal(resolveWebFile(root, "/", win32), root + "\\index.html");
+  assert.equal(resolveWebFile(root, "/assets/app.js", win32), root + "\\assets\\app.js");
+  assert.equal(resolveWebFile(root, "/../web-old/app.js", win32), undefined);
+  assert.equal(resolveWebFile(root, "/..\\skiff-build-config.json", win32), undefined);
+});
 
 test("page server reuses its loopback origin and relays only same-origin requests to the current gateway", async (t) => {
   const webRoot = mkdtempSync(join(tmpdir(), "paico-page-"));

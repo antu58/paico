@@ -73,6 +73,17 @@ test("native menu labels follow system Chinese or English without changing the n
   assert.equal(nativeMenuLabel("en-US", "quit", "Quit Skiff"), "Quit PaiCo");
 });
 
+test("packaged Windows keeps OS-encrypted sessions without macOS signing metadata", () => {
+  const profile = { path: "profile", storageName: "@skiff/desktop" };
+  assert.deepEqual(credentialStorage(profile, "win32", true, undefined), {
+    storageName: profile.storageName,
+    sessionData: profile.path,
+    authFile: join(profile.path, "auth-session.enc"),
+    ssoPartition: "persist:skiff-sso",
+    useMockKeychain: false,
+  });
+});
+
 test("signed macOS uses a fresh certificate-bound keychain and session namespace without losing settings", () => {
   const { userData: root, cleanup } = resolveDesktopTestUserData();
   try {

@@ -31,7 +31,7 @@
 
 主进程通过 [page-server.ts](src/page-server.ts) 启动应用级回环服务，提供 Web 页面并转发 API 和 SSE。服务按请求读取网关与代理设置，生产环境仅允许同源终端和远程桌面会话升级 WebSocket。设备执行仍由 Core 调度 `node-runner`。
 
-## 测试与 macOS 打包
+## 测试与打包
 
 ```sh
 npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
@@ -41,5 +41,15 @@ open "apps/desktop/dist-app/派派协作.app"
 ```
 
 打包会编译 Web、Electron 和本机架构的执行器，并写入网关配置。改地址后重新打包。无证书时仅做本机临时签名；正式分发使用 Developer ID 签名并另行公证。签名身份仅在本机指定。
+
+### Windows x64 免安装版
+
+在 macOS、Linux 或 Windows 上完成前两步，另备 Python 3（Windows 用 `python`，其余用 `python3`），执行：
+
+```sh
+npm --prefix apps/desktop run package:win
+```
+
+默认生成 `apps/desktop/release/PaiCo-<version>-Windows-x64.zip`，可用 `PAICO_RELEASE_DIR` 和 `PAICO_PACKAGE_VERSION` 指定输出目录和文件名中的版本。完整解压后运行 `PaiCo/PaiCo.exe`。此包未做发布者签名，Windows 可能显示 SmartScreen 提示。
 
 应用隔离、分发和设备权限见[客户端契约](../../docs/okf/services/多端客户端形态.md)与[设备执行器](../../docs/okf/services/设备节点与Agent执行器.md)。

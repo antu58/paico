@@ -2,7 +2,7 @@
 // Use a real certificate when available so the Keychain trusts rebuilds.
 const { execFileSync } = require("node:child_process");
 const {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync,
+  copyFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync,
   writeFileSync,
 } = require("node:fs");
 const { dirname, join, resolve } = require("node:path");
@@ -11,9 +11,7 @@ const { findSigningIdentity } = require("./mac-signing.cjs");
 const { writeAppInfoPlistLocalizations } = require("./mac-info-plist.cjs");
 
 if (process.platform !== "darwin") throw Error("package:mac 必须在 macOS 上运行");
-const desktop = resolve(__dirname, "..");
-const root = resolve(desktop, "../..");
-const web = join(root, "apps/web");
+const { desktop, root, web, buildDesktop } = require("./package-build.cjs");
 const pkg = require("../package.json");
 const executable = "Skiff";
 const englishDisplayName = "PaiCo";
@@ -26,27 +24,8 @@ if (identity.hash === "-")
 const run = (program, args, options = {}) =>
   execFileSync(program, args, { stdio: "inherit", cwd: desktop, ...options });
 
-run("npm", ["run", "build"]);
-// Always rebuild the shared Web UI for the real gateway, never ship a preview.
-const { loadBuildConfig } = require("../dist/server-settings");
-const buildConfig = loadBuildConfig(false);
-const { gateway_origin: baseUrl, oidc_client_id: clientId, apple_bundle_id: bundleId } = buildConfig;
-if (!existsSync(join(web, "node_modules/.bin/vite")))
-  run("npm", ["ci"], { cwd: web });
-run("npm", ["run", "build"], {
-  cwd: web, env: {
-    ...process.env,
-    VITE_MODE: "remote",
-    VITE_API_BASE: "/",
-    VITE_BASE_PATH: "/",
-    // Bundled pages are served from the desktop's loopback relay; their
-    // initial gateway/OIDC defaults match the fixed packaged main process.
-    VITE_GATEWAY_URL: baseUrl,
-    VITE_OIDC_CLIENT_ID: clientId,
-    VITE_OIDC_REDIRECT_URI: baseUrl + "/skiff/callback",
-    VITE_OIDC_RESOURCE: baseUrl + "/api/skiff",
-  },
-});
+const buildConfig = buildDesktop();
+const bundleId = buildConfig.apple_bundle_id;
 mkdirSync(output, { recursive: true });
 const stage = mkdtempSync(join(output, ".stage-"));
 try {
