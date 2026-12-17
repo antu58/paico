@@ -1319,7 +1319,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const openTaskChat = async (owner: string, id: string, activity?:Partial<import("./api/models").ProjectActivity>) => {
     const jump=(sessions:Workspace["sessions"])=>{
       const messages=sessions.find(s=>s.session_id===id)?.messages??[];
-      const match=activity&&messages.find(m=>m.worker_ids?.includes(activity.id!)||m.workers?.some(w=>w.id===activity.id)||m.question_card?.activity_id===activity.id||m.question_card?.collaboration?.id===activity.id||m.message_id===activity.id);
+      const match=activity&&messages.find(m=>m.task_card?.id===activity.id||m.worker_ids?.includes(activity.id!)||m.workers?.some(w=>w.id===activity.id)||m.question_card?.activity_id===activity.id||m.question_card?.collaboration?.id===activity.id||m.message_id===activity.id);
       const time=Date.parse(activity?.updated_at??"");
       const nearby=Number.isFinite(time)&&!activity?.message_id&&!match
         ? messages.filter(m=>m.created_at).sort((a,b)=>Math.abs(Date.parse(a.created_at)-time)-Math.abs(Date.parse(b.created_at)-time))[0]
@@ -1942,7 +1942,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     ) : page === "projects" || page === "tasks" ? (
       <>
         {page === "tasks" ?
-          <WorkspaceTasks historyRevision={projectHistoryRevision} listWorkspaceTasks={api.listWorkspaceTasks}
+          <WorkspaceTasks schedules={()=>switchPage("schedules")} historyRevision={projectHistoryRevision} listWorkspaceTasks={api.listWorkspaceTasks}
             mutate={mutate} openTask={openTaskChat} state={state} lang={lang}
             openProject={id=>setSelected(s=>({...s,projects:id}))}/> :
           <ProjectsGrid back={mobile ? ()=>switchPage("profile") : undefined} state={state} lang={lang} notificationEntry={mobileNotification} openGroup={selectGroup} openProject={id=>select("projects",id)} newGroup={()=>setCreation("group")} newProject={()=>{setCreationGroup("");setCreation("project")}}/>}
@@ -1994,7 +1994,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             selectSession(task.session_id);
           else noticeError(lang === "zh" ? "会话暂不可用，请稍后重试。" : "Chat unavailable. Try again later.");
         }}
-        back={mobile ? () => switchPage("profile") : undefined} notificationEntry={mobileNotification} />
+        back={() => switchPage("tasks")} notificationEntry={mobileNotification} api={api} />
     ) : (
       <div className="profile-page profile-canvas">
         <div className="profile-page-heading"><h1>{lang === "zh" ? "我的" : "Me"}</h1>{mobileNotification}</div>
@@ -2003,7 +2003,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         <h2 className="profile-label">{lang==="zh"?"扩展":"Extensions"}</h2>
         <div className="profile-card">
           {nav
-            .filter((n) => ["projects", "skills", "schedules"].includes(n.id))
+            .filter((n) => ["projects", "skills"].includes(n.id))
             .map((n) => (
               <button
                 className="profile-link profile-item"
@@ -2082,13 +2082,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       <nav className="rail" aria-label="主导航">
         {!desktop && !mobile && <button type="button" className="rail-brand" aria-label={lang === "zh" ? "派派协作" : "PaiCo"} onClick={() => switchPage("bots")}><AppIcon theme={resolvedTheme} /></button>}
         <button type="button" className="rail-button search-rail-button" aria-label={lang==="zh"?"全局搜索":"Global search"} title={lang==="zh"?"全局搜索（⌘ / Ctrl + K）":"Global search (⌘ / Ctrl + K)"} onClick={openSearch}><Search size={18} strokeWidth={1.8}/></button>
-        {nav.map((n) => (
+        {nav.filter(n=>n.id!=="schedules").map((n) => (
           <button
             key={n.id}
             title={n[lang]}
             aria-label={n[lang]}
-            aria-current={page === n.id ? "page" : undefined}
-            className={"rail-button " + (page === n.id ? "active" : "")}
+            aria-current={(page === n.id || page==="schedules" && n.id==="tasks") ? "page" : undefined}
+            className={"rail-button " + ((page === n.id || page==="schedules" && n.id==="tasks") ? "active" : "")}
             onClick={() => switchPage(n.id)}
           >
             <n.icon size={18} strokeWidth={1.8} />
@@ -2162,8 +2162,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               ? searchOpen
               : !searchOpen && (
                 n.id === "profile"
-                  ? ["profile", "projects", "skills", "schedules"].includes(page)
-                  : page === n.id
+                  ? ["profile", "projects", "skills"].includes(page)
+                  : page === n.id || (page==="schedules" && n.id==="tasks")
               );
           return (
             <button

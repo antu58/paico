@@ -339,7 +339,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 		if job == nil {
 			t.Fatal("schedule not claimed")
 		}
-		scheduler.runJob(ctx, *job)
+		a.collaborationDispatcher().runJob(ctx, a.collaborationDispatcher().claim(ctx))
 		schedule = scheduleFor(ctx, a.db, user, schedule.ID)
 		if schedule.LastRunStatus != "succeeded" {
 			t.Fatal(schedule)
@@ -377,7 +377,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'user','earlier worker request')", originMessage, receiptSession)
 	targetSession := a.createChatSession(ctx, a.db, p, foreignBot, "active collaboration")
 	collaboration := id()
-	exec(ctx, a.db, `INSERT INTO bot_collaborations(user_id,id,kind,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,root_id,depth,status,title,request_body)
+	exec(ctx, a.db, `INSERT INTO task_cards(user_id,id,purpose,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,root_id,depth,status,title,description)
 		VALUES($1,$2,'ask',$3,$4,$5,$6,$7,$2,1,'running','fixture collaboration','ongoing work')`, user, collaboration, bot, receiptSession, originMessage, foreignBot, targetSession)
 	worker := id()
 	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status,root_origin)
@@ -386,7 +386,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND session_id=$2 AND status='running' AND engine='claude'", worker, receiptSession) {
 		t.Fatal("switch changed worker")
 	}
-	if !exists(ctx, a.db, "SELECT 1 FROM bot_collaborations WHERE id=$1 AND origin_session_id=$2 AND target_session_id=$3 AND status='running'", collaboration, receiptSession, targetSession) {
+	if !exists(ctx, a.db, "SELECT 1 FROM task_cards WHERE id=$1 AND origin_session_id=$2 AND target_session_id=$3 AND status='running'", collaboration, receiptSession, targetSession) {
 		t.Fatal("switch changed collaboration")
 	}
 	exec(ctx, a.db, "UPDATE workers SET status='succeeded',log_summary='worker done' WHERE id=$1", worker)

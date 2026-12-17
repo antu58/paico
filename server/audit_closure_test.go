@@ -101,7 +101,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	if frame.Job == nil || frame.Job.ID != worker {
 		t.Fatal(frame)
 	}
-	if !exists(ctx, db, "SELECT 1 FROM workers w JOIN session_messages m ON m.id=w.message_id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND s.status='running' AND m.content='' AND m.worker_ids->>0=w.id AND m.workers->0->>'id'=w.id AND w.engine='claude'", worker) {
+	if !exists(ctx, db, "SELECT 1 FROM workers w JOIN session_messages m ON m.id=w.message_id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND s.status='running' AND m.content='' AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.id=w.id AND c.to_kind='device') AND w.engine='claude'", worker) {
 		t.Fatal("worker/session/message linkage missing")
 	}
 	if res := remove("bots", member, 409); res["code"] != "ACTIVE_WORKERS_EXIST" {
@@ -117,7 +117,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	for !exists(ctx, db, "SELECT 1 FROM workers WHERE id=$1 AND status='succeeded'", worker) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !exists(ctx, db, `SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND s.has_unread AND m.workers->0->>'status'='succeeded' AND m.workers->0->>'summary'='任务完成摘要'`, session) {
+	if !exists(ctx, db, `SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND s.has_unread AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.status='done') AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id)='任务完成摘要'`, session) {
 		t.Fatal("terminal summary/session did not converge")
 	}
 	messages := invoke(a.chatSessionMessages, "GET", session, "", 200)

@@ -177,6 +177,6 @@ func TestEventPlatformProcesses(t *testing.T) {
 	fact("inbox dedupe", `SELECT FROM domain_event_inbox HAVING count(*)=$1`, info.State.Msgs)
 	fact("no repeated worker reply", reply, session)
 	fact("no duplicate device conversation", `SELECT FROM bot_sessions WHERE bot_id=$1 AND id<>$2 HAVING count(*)=1`, ella, session)
-	fact("all published", `SELECT 1 WHERE NOT EXISTS(SELECT FROM domain_event_outbox WHERE published_at IS NULL) AND NOT EXISTS(SELECT FROM worker_completion_listeners)`)
+	fact("all published", `SELECT 1 WHERE NOT EXISTS(SELECT FROM domain_event_outbox WHERE published_at IS NULL) AND (SELECT count(*) FROM task_cards WHERE kind='receipt')=1`)
 	t.Logf("PASS %d stored facts replayed and ACKed; one Inbox per ID; no duplicate sessions or replies", info.State.Msgs)
 }

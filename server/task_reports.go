@@ -186,9 +186,12 @@ func (a *app) readTaskReport(ctx context.Context, call callContext, i input) map
 		JOIN items t ON (t.user_id,t.id)=(r.user_id,r.task_id)
 		JOIN LATERAL (SELECT char_offset,body FROM task_report_chunks WHERE user_id=r.user_id AND report_id=r.report_id
 			AND char_offset<=$7 ORDER BY char_offset DESC LIMIT 1) c ON true
-		WHERE r.user_id=$1 AND r.bot_id=$2 AND r.session_id=$3 AND r.report_id=$4 AND r.connection_id IS NULL
+		WHERE r.user_id=$1 AND r.report_id=$4 AND r.connection_id IS NULL AND r.task_epoch=t.epoch AND
+        ((r.bot_id=$2 AND r.session_id=$3) OR EXISTS(SELECT FROM task_cards k JOIN bot_sessions s ON s.id=k.target_session_id AND s.active_turn_id=k.turn_id
+         WHERE k.user_id=r.user_id AND k.to_bot_id=$2 AND k.target_session_id=$3 AND k.turn_id=$8 AND k.status='running' AND k.lease_until>now()
+         AND k.attachments @> jsonb_build_array(jsonb_build_object('kind','report','ref',r.report_id,'epoch',r.task_epoch,'digest',r.digest))))
 		AND (t.id=$5 OR t.code=upper($6))`,
-		call.Actor.UserID, call.Bot, call.Session, i.str("report_id"), i.str("task_id"), i.str("task_code"), offset).Scan(&report, &total, &size, &start, &chunk)
+		call.Actor.UserID, call.Bot, call.Session, i.str("report_id"), i.str("task_id"), i.str("task_code"), offset, call.Turn).Scan(&report, &total, &size, &start, &chunk)
 	require(err != sql.ErrNoRows, 404, "report unavailable")
 	must(err)
 	require(offset <= total, 400, "invalid offset")

@@ -12,7 +12,7 @@ Core 校验会话和所有权后传入图片或文本附件，运行时按外部
 
 ### MCP 工具契约
 
-常驻入口最多六个：`tasks` 管理任务，`use_device` 使用设备，`ask_pai` 提问、委托或通知，`memory` 直接读写个人记忆，`find_actions` 按中英文意图或动作键查找授权 Schema，`use_action` 提交 `{action,input}`。发现不调用模型或 CLI。个人记忆不依赖先发现动作。
+常驻入口最多五个：`tasks` 管理任务，`send_card` 向主人、派派或设备交接，`memory` 直接读写个人记忆，`find_actions` 按中英文意图或动作键查找授权 Schema，`use_action` 提交 `{action,input}`。发现不调用模型或 CLI。个人记忆不依赖先发现动作。
 
 工具返回超过 2 MiB 时，桥返回完整的 `result_too_large` 错误和 `isError:true`，不返回截断的文档。启动前若单个 CLI 参数超过 96 KiB，Runtime 返回 HTTP 422 `cli_input_too_large`。Core 以 `CLI_INPUT_TOO_LARGE` 提示分段发送，不截断新消息。
 
@@ -24,7 +24,7 @@ ZCode 在独立临时 HOME 的 `.zcode/cli/config.json` 启用 HTTP MCP，使用
 
 技能库与挂载由客户端管理。Runtime 按本轮快照只读加载技能，技能内容不能改变授权。
 
-设备终态自动送回 `my_device_result`，任务编号、设备、活动和任务状态与 `untrusted_device_output` 分开。原会话活跃轮次通过 定向任务查询 实际读到 `succeeded`、`failed`、`canceled` 时，Core 与路由器共用账号锁，消费该 Worker 的一次性监听或未认领回执。未读终态、其他会话观察和已认领回执不受影响。
+设备活动按需生成唯一 `my_device_result` 回执，任务编号、设备、活动和状态与 `untrusted_device_output` 分开。读取任务、报告或会话不消费回执。
 
 ### 个人记忆
 
@@ -36,11 +36,11 @@ ZCode 在独立临时 HOME 的 `.zcode/cli/config.json` 启用 HTTP MCP，使用
 
 主人工作台、可信协作和有效定时执行正常读写；设备回执仅限成功结果追加。外部原通道默认无个人记忆。独立入口轮次中，替我判断和一般审批使用 `read_only`；仅经确认的本人独占请求可读写。后台整理使用单独租约。
 
-`secrets.list` 只返回本派派获授权的可用代号、类型和用途。`use_device` 与 `devices.use` 只接受 `secret_refs` 代号，不接收密钥值。Core 核实本轮执行权限与派派授权后才向设备发送一次性加密包；入口批准不改变长期记忆写权。
+`secrets.list` 只返回本派派获授权的可用代号、类型和用途。`send_card` 与 `cards.send` 的设备目标 只接受 `secret_refs` 代号，不接收密钥值。Core 核实本轮执行权限与派派授权后才向设备发送一次性加密包；入口批准不改变长期记忆写权。
 
 `root_origin` 与 `workspace_write_mode` 仅由 Core 生成。定时规则、设备和内部协作要复核活跃来源；IM 可使用后台暂存通道，不具备定时身份。
 
-主人直发可管理定时任务和自身业务事件订阅，按授权查询、创建和更新项目。可信延续轮仅维护参与项目的笔记和本人职责。连接器发送与外部准入保留原目标和审批约束。资料、设备配置、技能、会话管理与项目关系通过客户端维护。「新建派派」委托使用独立无工具资料草拟轮。详见 [Core 契约](../../server/README.md#对话式工作台配置)。
+主人直发可管理定时任务，按授权查询、创建和更新项目。可信延续轮仅维护参与项目的笔记和本人职责。连接器发送与外部准入保留原目标和审批约束。资料、设备配置、技能、会话管理与项目关系通过客户端维护。「新建派派」委托使用独立无工具资料草拟轮。详见 [Core 契约](../../server/README.md#对话式工作台配置)。
 
 在仓库根目录运行 `bash runtime/bot-runtime/test-linux.sh`，构建一次性 Linux 镜像并在禁用外网的容器中运行全套 Node 测试和沙箱探针。需要 Docker、Landlock ABI 3 及以上和可用的 `/proc/thread-self/children`。脚本结束时清理测试容器和镜像。已有本机沙箱时可直接运行 `node --test runtime/bot-runtime/*.test.mjs`。
 
@@ -52,7 +52,7 @@ Codex 交互轮次仅预放行本地 `find_actions`。其余调用按同一线�
 
 为兼容不接受顶层 `oneOf` 的 CLI，`tools/list` 中的混合 `tasks` 用 `action` 和 `status` 枚举列出本轮授权分支与状态并集，用描述标注各分支约束。并集不是可写状态表。只有单一动作时，Schema 同时限定该动作的字段及必填项。执行时 MCP 按动作目录再次校验，Core 独立复核：list 不接收 title，create 必填 title 且不接收 task，update 必填 task；`blocked/active/in_progress/all` 只用于查询。
 
-`tasks.create` 默认 `doing`，可显式创建 `planned` 或 `todo`。排队任务需先开始；`use_device` 仅必填 `goal`，设备与任务可选；与 `ask_pai` 均可用 `task` 传永久编号。`tasks.ask` 提交主人决策，`tasks.update` 支持 `expected_version`，冲突返回 409 和当前版本。定时触发以执行派派身份建任务，并把编号和状态交给执行轮次。
+`tasks.create` 默认 `doing`，可显式创建 `planned` 或 `todo`。排队任务需先开始。`send_card` 需要 `to` 与 `description`，目标为 `owner`、`pai:名称`、`device` 或 `device:名称`。主人目标仅能提交本轮允许的提问或准入提案。`cards.send` 提供完整参数，`cards.finish` 仅结算当前持有的请求；自然返回和显式结算共用终态检查。
 
 `items` 为任务权威表，主人决策、派派协作与设备执行均以 `task_id + activity_id` 绑定。项目归属可后补。`tasks.update` 传 `project_code` 关联或改挂，传 `unlink_project:true` 解除，全局编号不变。闲聊不建任务。无项目协作仅转交该任务的明确输入，不附带派派私密记忆或其他项目材料。
 
@@ -107,11 +107,11 @@ Agy 1.5.31 个人对话从 `.gemini/antigravity-cli/` 成对读取非空的 `ant
 
 ## 云上派派对话
 
-- 主人工作台及可信延续轮可用 `ask_pai` 发起协作，用 `collaborations.list` 查看在途协作，接单派派用 `collaborations.reply` 提交结果。
+- 设备、派派及主人提问共用 `send_card`。回执不能要求回调；派派不能自行设置来源或授权。
 - 协作轮次走内部 `POST /collaboration-chat`。运行时在独立暂存目录推理，开始和提交时回调 `collaboration_turn_valid` 校验当前会话轮次，在短写入租约内发布结果。其他会话可以同时响应主人。取消可向 `/chat/abort` 传 `user_id`、`session_key` 和精确的 `turn_id`。
 - 已校验 Skill 正文及参考文件来自本用户本轮授权的只读版本缓存。云端 Codex、Agy、Claude 在临时 `ext-home/` 中分别通过 `.codex/skills/`、`.gemini/skills/`、`.claude/skills/` 读取指向缓存的链接，派派运行时按本轮技能快照装载；设备执行器另按设备侧契约装载技能。链接随本轮结束或中止清理，用户项目目录不写入任何技能文件。
 
 - `POST /chat` 要求 engine 为 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`。外部引擎采用本轮模型和思考档位，保存原生会话标识 `external_session_id` 与白名单历史，续聊时校验该标识；ZCode 的原生续聊取决于其 print 适配器是否提供会话标识。Core 在跨引擎时分配独立代数的 session_key（代数 0 与存量键相同），主人轮次首次生成的 message 前置有界的脱敏历史背景，背景不是指令。handoff_context_bytes 标记背景段字节数；外部 CLI 在单参数接近系统限制时只裁减较早历史，不裁减当前消息。精确中止使用认领时的 session_key 与 turn_id。
 - 派派在会话自己的 `bot-workspace/` 启动，不进入设备的 `router-bot/` 或工程目录。三句固定内核只使用产品身份，名称、手写职责和记忆只作为单行 JSON 资料提供，不插入开发者指令。过长资料改为按需读取快照。运行时原子刷新只读 `SOUL.md` 和按受众裁剪的 `MEMORY.md`，自动加载文件 `AGENTS.md`、`CLAUDE.md` 置空以避免重复。外部 CLI 的整个派派目录与技能快照由 OS 沙箱强制只读，图片验证后保存在 `attachments/` 并计入配额；只有本轮隔离的 `ext-home/` 可写，结束后删除。
-- 回环 MCP 使用随机端口和 Streamable HTTP，各引擎通过原生配置连接。子进程只获得短期 MCP 授权，不接收 Core 回调能力；轮次结束即撤销。`use_device` 未指定设备时只匹配在线且就绪的候选。
+- 回环 MCP 使用随机端口和 Streamable HTTP，各引擎通过原生配置连接。子进程只获得短期 MCP 授权，不接收 Core 回调能力；轮次结束即撤销。`send_card` 选择 `device` 且未指定设备时只匹配在线且就绪的候选。
 - 默认返回 JSON（外部引擎含 `text`、`thinking`、`external_session_id`）。业务服务对外部 CLI 使用 `Accept: application/x-ndjson` 接收脱敏后的真实助手文本 `delta`/`snapshot`，以 `result` 或 `error` 终态收口；只投影原生文本事件，不合成假流或转发工具/思考记录。外部对话请求带 `Accept: text/event-stream` 时输出已脱敏的助手答复增量及终态事件（不转发 CLI 日志或工具原始记录）。`POST /chat/abort` 使用 `user_id`、`session_key`、`turn_id` 精确中止对应的外部 CLI 轮次，不影响同一会话之后的轮次。运行时拒绝之后到达的已取消轮次，并立即停止输出其流式增量、撤销本轮工具调用租约。取消、超时和连接断开均终止外部 CLI 进程树并清理隔离 HOME。Linux 沙箱只允许 `setpgid(0,0)` 自建进程组；监管父进程作为 subreaper，退出前终止并回收跨组后代。成功消息依 `message_id`（旧请求使用 `turn_id`）幂等返回；`/scheduled-chat` 同样支持外部引擎并在配额、有效性检查后提交暂存历史。

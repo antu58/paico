@@ -29,10 +29,10 @@ func TestTargetedCollaborationRouteAndReceipt(t *testing.T) {
 	}
 	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM bot_sessions WHERE user_id=$1)=2`, f.p.UserID)
 	var message string
-	must(f.a.db.QueryRow(`SELECT id FROM session_messages WHERE session_id=$1 AND status='queued' AND queue_input->'source' @> jsonb_build_object('kind','collaboration','bot_id',$2::text,'bot_name','A','session_id',$3::text,'collaboration_id',$4::text,'worker_id',$5::text)`, session, f.bots[0], f.origin, key, original).Scan(&message))
+	must(f.a.db.QueryRow(`SELECT id FROM task_cards WHERE target_session_id=$1 AND status='pending' AND from_bot_id=$2 AND origin_session_id=$3 AND id=$4 AND target_worker_id=$5`, session, f.bots[0], f.origin, key, original).Scan(&message))
 	api := foregroundTestAPI{t: t, a: f.a, p: f.p, bot: targetBot, session: session}
-	api.call(f.a.cancelQueuedMessage, "DELETE", session, "", message, 409)
-	api.call(f.a.interruptWithQueuedMessage, "POST", session, "", message, 409)
+	api.call(f.a.cancelQueuedMessage, "DELETE", session, "", message, 404)
+	api.call(f.a.interruptWithQueuedMessage, "POST", session, "", message, 404)
 	later := api.send("再补充一条", "queue", nil, 202)["message_id"].(string)
 	if f.a.collaborationDispatcher().claim(f.ctx) != nil || f.a.foregroundDispatcher().claim(f.ctx) != nil {
 		t.Fatal("injected into a busy turn")
@@ -49,10 +49,10 @@ func TestTargetedCollaborationRouteAndReceipt(t *testing.T) {
 	if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "已结合设备上的任务核对。"}, nil) {
 		t.Fatal("outcome not persisted")
 	}
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='completed'`, key)
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='done'`, key)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, original)
-	f.fact(`SELECT 1 FROM session_messages WHERE session_id=$1 AND reply_to_message_id=$2 AND role='assistant'`, session, message)
-	f.fact(`SELECT 1 FROM bot_collaboration_turns WHERE collaboration_id=$1 AND session_id=$2 AND kind='receipt'`, key, f.origin)
+	f.fact(`SELECT 1 FROM task_cards WHERE target_session_id=$1 AND id=$2 AND status='done'`, session, message)
+	f.fact(`SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND coalesce(reply_to_card_id,id)=$1 AND target_session_id=$2 AND kind='receipt'`, key, f.origin)
 	fg := f.a.foregroundDispatcher().claim(f.ctx)
 	if fg == nil || fg.messageID != later {
 		t.Fatal("foreground queue lost the next turn")
@@ -78,37 +78,35 @@ func TestTargetedCollaborationCancelPreservesSessionAndOtherOrders(t *testing.T)
 		t.Fatal("unexpected order")
 	}
 	child := f.send(receiver, f.bots[2], nil, 202)["collaboration"].(map[string]any)["id"].(string)
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND parent_id=$2`, child, first)
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND parent_id=$2`, child, first)
 	derived := f.worker(session, j.Bot, "desk", "running")
-	tx(f.ctx, f.a.db, func(t *sql.Tx) {
-		assignWorkerCollaboration(f.ctx, t, f.p.UserID, derived, []dispatchOrigin{{Session: session, Turn: j.Turn}})
-	})
+
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
 		exec(f.ctx, t, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, derived, id())
 		syncWorker(f.ctx, t, f.p.UserID, derived)
 	})
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='waiting_user'`, first)
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='queued'`, second)
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='running'`, first)
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='pending'`, second)
 	f.tool(f.sender, "cancel_collaboration", map[string]any{"collaboration_id": third}, 200)
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id=$2`, session, j.Turn)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='waiting_user'`, derived)
 	f.tool(f.sender, "cancel_collaboration", map[string]any{"collaboration_id": first}, 200)
 	for _, key := range []string{first, third, child} {
-		f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='canceled'`, key)
+		f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='canceled'`, key)
 	}
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='canceled'`, derived)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, original)
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND collaboration_id IS NULL AND title='现场'`, session)
-	f.fact(`SELECT 1 FROM bot_collaboration_turns WHERE collaboration_id=$1 AND turn_id IS NULL`, second)
+	f.fact(`SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND coalesce(reply_to_card_id,id)=$1 AND turn_id IS NULL`, second)
 	next, _ := f.claim()
 	if next.Collaboration != second || next.Session != session {
 		t.Fatal("sibling order canceled or misrouted")
 	}
 	exec(f.ctx, f.a.db, `UPDATE workers SET status='succeeded' WHERE id=$1`, original)
 	drainDomainEvents(f.ctx, f.a)
-	f.fact(`SELECT 1 FROM bot_collaboration_turns WHERE kind='worker_receipt' AND worker_id=$1 AND session_id=$2`, original, session)
+	f.fact(`SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND kind='receipt' AND reply_to_card_id=$1 AND target_session_id=$2`, original, session)
 	f.a.collaborationDispatcher().saveOutcome(next, chatModelReply{Text: "处理第二封协作"}, nil)
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='completed'`, second)
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='done'`, second)
 }
 
 func TestTargetedCollaborationRecoveryAndStopKeepSource(t *testing.T) {
@@ -120,7 +118,7 @@ func TestTargetedCollaborationRecoveryAndStopKeepSource(t *testing.T) {
 	j, _ := f.claim()
 	f.a.recoverChatTurns(f.ctx)
 	f.a.recoverCollaborationTurns(f.ctx)
-	f.fact(`SELECT 1 FROM session_messages WHERE id=$1 AND status='queued' AND turn_id IS NULL AND queue_input->'source'->>'collaboration_id'=$2`, j.ID, key)
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='pending' AND turn_id IS NULL AND id=$2`, j.ID, key)
 	recovered, _ := f.claim()
 	if recovered.ID != j.ID || recovered.Turn == j.Turn {
 		t.Fatal("recovery lost message or reused lease")
@@ -128,8 +126,7 @@ func TestTargetedCollaborationRecoveryAndStopKeepSource(t *testing.T) {
 	api := foregroundTestAPI{t: t, a: f.a, p: f.p, bot: f.bots[1], session: session}
 	api.call(f.a.stopChatSession, "POST", session, `{"cancel_queued":true}`, "", 200)
 	f.fact(`SELECT 1 FROM session_messages WHERE id=$1 AND status='sent'`, j.ID)
-	f.fact(`SELECT 1 FROM session_messages m JOIN bot_collaboration_turns q ON (q.session_id,q.id)=(m.session_id,m.id)
-		WHERE m.session_id=$1 AND m.id<>$2 AND m.status='queued' AND m.queue_input->'source'->>'collaboration_id'=$3 AND m.queue_input->'source'->>'worker_id'=$4 AND q.turn_id IS NULL`, session, j.ID, key, original)
+	f.fact("SELECT FROM task_cards WHERE target_session_id=$1 AND id=$2 AND status='canceled' AND target_worker_id=$3", session, key, original)
 	api.call(f.a.cancelCollaborationHTTP, "POST", key, "", "", 200)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, original)
 	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM session_messages WHERE session_id=$1 AND status='queued')`, session)
@@ -152,5 +149,5 @@ func TestTargetedTaskFollowupKeepsExactTask(t *testing.T) {
 	// The existing collaboration route remains valid after its target task
 	// closes; the same task ID must survive the follow-up.
 	f.send(f.sender, bot, map[string]any{"collaboration_id": key}, 202)
-	f.fact(`SELECT 1 FROM session_messages WHERE session_id=$1 AND queue_input->'source'->>'collaboration_id'=$2 AND queue_input->'source'->>'target_task_id'=$3 GROUP BY session_id HAVING count(*)=3`, session, key, a)
+	f.fact(`SELECT FROM task_cards WHERE target_session_id=$1 AND root_id IS NOT NULL AND target_task_id=$3 HAVING count(*)=3 AND bool_or(id=$2)`, session, key, a)
 }

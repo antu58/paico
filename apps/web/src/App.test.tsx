@@ -1093,12 +1093,12 @@ describe("scheduled tasks", () => {
   const row = (id: string) => host.querySelector<HTMLElement>(`[data-schedule-id="${id}"]`)!;
   const action = (id: string, label: string) => [...row(id).querySelectorAll<HTMLButtonElement>(".schedule-action")].find(b => b.textContent === label)!;
   const toggle = (id: string) => row(id).querySelector<HTMLButtonElement>('[role="switch"]')!;
-  const go = () => click(titleButton("定时任务"));
+  const go = async () => {await click(titleButton("任务"));await click([...host.querySelectorAll<HTMLButtonElement>(".task-filters button")].find(b=>b.textContent==="周期")!);};
   const modalButton = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("dialog .modal-footer button")].find(b=>b.textContent===name)!;
   it("shows quota, all four facts and statuses; toggles, runs and finishes through preview events", async () => {
     await render();
     await go();
-    expect(titleButton("定时任务").getAttribute("aria-current")).toBe("page");
+    expect(titleButton("任务").getAttribute("aria-current")).toBe("page");
     expect(host.querySelector(".context-sidebar")).toBeNull();
     expect(host.querySelector(".schedule-quota strong")?.textContent).toBe("1 / 20");
     expect(row("schedule-daily").textContent).toContain("每天 09:00");
@@ -1192,25 +1192,26 @@ describe("scheduled tasks", () => {
     await act(async () => {await vi.advanceTimersByTimeAsync(5000);});
     expect(load).toHaveBeenCalledTimes(3);
   });
-  it("keeps five mobile nav entries with Search beside Me, and Schedules under Me with a single back header", async () => {
+  it("keeps five mobile nav entries with Search beside Me, and Schedules under Tasks with a single back header", async () => {
     localStorage.setItem("skiff.language","en");
     await render(390);
     const mobile = () => [...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")];
     expect(mobile().map(b=>b.textContent)).toEqual(["Chats","Tasks","Devices","Search","Me"]);
     await click(mobile()[4]);
-    expect([...host.querySelectorAll(".profile-link")].map(b=>b.textContent)).toEqual(["Projects","Skills","Schedules"]);
+    expect([...host.querySelectorAll(".profile-link")].map(b=>b.textContent)).toEqual(["Projects","Skills"]);
     expect(host.querySelector(".profile-identity")?.getAttribute("aria-label")).toBe("Account Center");
     expect(host.querySelector(".profile-page .user-avatar-trigger")).toBeNull();
     expect(host.querySelector(".profile-storage")).toBeTruthy();
     expect(host.querySelector(".profile-page > .profile-card:last-child")?.textContent).toBe("Sign out");
-    const link = [...host.querySelectorAll<HTMLButtonElement>(".profile-link")].find(b=>b.textContent==="Schedules")!;
+    await click(mobile()[1]);
+ const link = [...host.querySelectorAll<HTMLButtonElement>(".task-filters button")].find(b=>b.textContent==="Schedules")!;
     await click(link);
     expect(host.querySelector(".schedules-top h1")?.textContent).toBe("Schedules");
     expect(host.querySelector(".context-sidebar")).toBeNull();
-    expect(mobile()[4].getAttribute("aria-current")).toBe("page");
+    expect(mobile()[1].getAttribute("aria-current")).toBe("page");
     expect(row("schedule-daily").textContent).toContain("Every day at 09:00");
-    await click(titleButton("Back to Me"));
-    expect(host.querySelector(".profile-page-heading h1")?.textContent).toBe("Me");
+    await click(titleButton("Back to tasks"));
+    expect(host.querySelector(".projects-top h1")?.textContent).toBe("Tasks");
   });
 });
 
@@ -1458,7 +1459,7 @@ describe("workspace title bar", () => {
       expect(button.querySelector("svg")?.getAttribute("width")).toBe("18");
     }
     const buttons = rail.querySelectorAll(".rail-button");
-    expect(buttons).toHaveLength(7);
+    expect(buttons).toHaveLength(6);
     expect(rail.querySelector('button[aria-label="连接器"],button[aria-label="Connectors"]')).toBeNull();
     for (const button of buttons) {
       expect(button.querySelector("svg")?.getAttribute("width")).toBe("18");
@@ -1475,7 +1476,7 @@ describe("workspace title bar", () => {
     expect(host.querySelector(".browser-shell.sidebar-folded")).not.toBeNull();
     expect(host.querySelector(".workspace-titlebar-leading svg.lucide-panel-left-open")).not.toBeNull();
     expect([...host.querySelectorAll(".workspace-titlebar-leading > button")].map(b => b.getAttribute("aria-label"))).toEqual(["展开左侧栏"]);
-    for (const page of ["任务", "项目", "技能", "设备", "定时任务"]) {
+    for (const page of ["任务", "项目", "技能", "设备"]) {
       await click(titleButton(page));
       expect(host.querySelector(".browser-shell.content-shell")).not.toBeNull();
       expect(host.querySelector(".workspace-titlebar")).toBeNull();
@@ -1508,7 +1509,7 @@ describe("workspace title bar", () => {
     expect(brand.textContent).toBe("PaiCo");
     expect(Boolean(brand.querySelector(".app-icon"))).toBe(platform==="win32");
     expect(titlebar.querySelectorAll(".window-controls button")).toHaveLength(platform==="win32"?3:0);
-    for (const page of ["Tasks", "Projects", "Skills", "Devices", "Schedules"]) {
+    for (const page of ["Tasks", "Projects", "Skills", "Devices"]) {
       await click(titleButton(page));
       expect(host.querySelector(".workspace-titlebar")).toBe(titlebar);
       expect(titlebar.querySelector(".workspace-brand")).toBe(brand);

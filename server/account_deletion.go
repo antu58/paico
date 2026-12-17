@@ -73,7 +73,6 @@ func (a *app) consumeIdentityEvent(ctx context.Context, msg *nats.Msg) (err erro
 			job := workerJob{Job: protocol.Job{ID: row.ID, NodeID: row.Node, Path: row.Path, UserID: user}}
 			cancelWorkerTx(ctx, t, job, row.Session, firstConfigured(row.Decision, id()))
 		}
-		exec(ctx, t, `DELETE FROM worker_completion_listeners WHERE user_id=$1`, user)
 		exec(ctx, t, `UPDATE node_agents SET ready=false WHERE user_id=$1 AND ready`, user)
 		exec(ctx, t, `UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL WHERE user_id=$1 AND active_turn_id IS NOT NULL`, user)
 		exec(ctx, t, `UPDATE notification_intents SET due_at=NULL WHERE user_id=$1 AND due_at IS NOT NULL`, user)

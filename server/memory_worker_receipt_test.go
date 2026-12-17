@@ -36,7 +36,7 @@ func runtimeDeviceDispatcher(t *testing.T, f *collaborationFixture) func(string,
 	exec(ctx, a.db, "UPDATE agent_nodes SET alias='My laptop' WHERE user_id=$1 AND id='test-device'", user)
 	return func(token, task string) string {
 		t.Helper()
-		f.tool(token, "use_action", map[string]any{"action": "devices.use", "input": map[string]string{"device": "My laptop", "goal": task}}, 202)
+		f.tool(token, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "device:My laptop", "description": task}}, 202)
 		return readSharedDispatch(t, ws).Job.ID
 	}
 }
@@ -58,7 +58,7 @@ func TestActionBridgeDeviceTitle(t *testing.T) {
 	memoryDeviceDispatcher(t, f, mid)
 	const title = "创建 PaiCo 项目上手手册"
 	goal := strings.Repeat("在工作区创建并核对手册。", 12)
-	f.tool(f.sender, "use_action", map[string]any{"action": "devices.use", "input": map[string]string{"device": "My laptop", "title": title, "goal": goal}}, 202)
+	f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "device:My laptop", "title": title, "description": goal}}, 202)
 	f.fact("SELECT FROM items i JOIN workers w ON w.task_id=i.id WHERE w.session_id=$1 AND i.title=$2 AND w.task_title=$2 AND w.task=$3", f.origin, title, goal)
 }
 
@@ -131,7 +131,7 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 		exec(ctx, a.db, "UPDATE workers SET status='failed' WHERE id=$1", other)
 		drainDomainEvents(ctx, a)
 		f.tool(f.sender, "inspect_worker_progress", map[string]any{"worker_id": other}, 200)
-		f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", other)
+		f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", other)
 	}
 	if task == "事后补授权" {
 		exec(ctx, a.db, "UPDATE session_messages SET content='Save failure lessons' WHERE id=$1", mid)
@@ -202,15 +202,22 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 	}))
 	defer model.Close()
 	a.runtimeURL = model.URL
+	if status == "canceled" {
+		f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE reply_to_card_id=$1)", worker)
+		if a.collaborationDispatcher().claim(ctx) != nil || before != memoryContents(t, filepath.Join(dir, "MEMORY.md")) {
+			t.Fatal("canceled work woke a model or changed memory")
+		}
+		return
+	}
 	job, _ := f.claim()
 	if task == "两项独立核对，分别仅在成功时保存" {
-		if job.WorkerID == worker || job.Kind != "worker_receipt" {
+		if job.WorkerID == worker || job.Kind != "receipt" {
 			t.Fatal("earlier failed receipt lost")
 		}
 		a.collaborationDispatcher().saveOutcome(job, chatModelReply{Text: "独立检查未通过。"}, nil)
 		job, _ = f.claim()
 	}
-	if job.Kind != "worker_receipt" || job.WorkerID != worker || job.Session != f.origin {
+	if job.Kind != "receipt" || job.WorkerID != worker || job.Session != f.origin {
 		t.Fatal("wrong wake")
 	}
 	a.collaborationDispatcher().runJob(ctx, job)

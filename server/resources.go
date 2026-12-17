@@ -259,7 +259,7 @@ func (a *app) deleteMember(ctx context.Context, p actor, key string, op *asyncOp
 		require(!exists(ctx, a.db, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleting_at IS NOT NULL", p.UserID, key), 409, deletionInProgress)
 	}
 	const activeMemberTasks = `SELECT 1 FROM workers WHERE user_id=$1 AND bot_id=$2 AND status IN ` + collaborationActive + `
-		UNION ALL SELECT 1 FROM bot_collaborations WHERE user_id=$1 AND (from_bot_id=$2 OR to_bot_id=$2) AND status IN ` + collaborationActive
+		UNION ALL SELECT 1 FROM task_cards WHERE user_id=$1 AND (from_bot_id=$2 OR to_bot_id=$2) AND status IN ('pending','running')`
 	require(!exists(ctx, a.db, activeMemberTasks, p.UserID, key), 409, activeWorkersError)
 	require(!exists(ctx, a.db, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
 	defer a.quotaWriteLock(ctx, p.UserID)()
@@ -380,7 +380,7 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 			if t == "items" {
 				require(exists(ctx, tx, `SELECT FROM items i WHERE user_id=$1 AND id=$2 AND bot_id='' AND session_id='' AND source_turn_id IS NULL
                    AND NOT EXISTS(SELECT FROM workers WHERE user_id=$1 AND task_id=$2)
-                   AND NOT EXISTS(SELECT FROM bot_collaborations WHERE user_id=$1 AND task_id=$2)
+                   AND NOT EXISTS(SELECT FROM task_cards WHERE kind='request' AND user_id=$1 AND task_id=$2)
                    AND NOT EXISTS(SELECT FROM decisions WHERE user_id=$1 AND task_id=$2)
                    AND NOT EXISTS(SELECT FROM task_events WHERE user_id=$1 AND task_id=$2
                      AND (activity_id IS NOT NULL OR event_type='task.imported' OR (event_type='task.created' AND actor_kind IN ('owner','pai')))) FOR UPDATE`, p.UserID, key), 409, "请使用任务操作保留执行和协作记录")

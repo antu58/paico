@@ -36,21 +36,10 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 			VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$4 LIMIT 1),true,clock_timestamp())`, stopped.replyID, session, partial, stopped.turn)
 	}
 
-	// A stopped collaboration model round cannot settle its surrounding
-	// collaboration. Keep the request/receipt for a fresh turn; a new
-	// request ID preserves any interrupted assistant's reply reference.
-	exec(ctx, t, `DELETE FROM bot_collaboration_turns q USING bot_collaborations c WHERE (c.user_id,c.id)=(q.user_id,q.collaboration_id)
-		AND q.user_id=$1 AND q.session_id=$2 AND q.turn_id=$3
-		AND ((q.kind='request' AND c.status IN ('completed','failed','canceled')) OR (q.kind='receipt' AND NOT c.expect_reply))`, p.UserID, session, stopped.turn)
-	a.settleHandedOffReceipts(ctx, t, session, stopped.turn)
-	retryID := id()
-	res, err := t.ExecContext(ctx, `UPDATE bot_collaboration_turns SET `+releaseCollaborationTurn+`,id=CASE WHEN kind='request' THEN $4 ELSE id END,
-		available_at=now()+interval '2 seconds' WHERE user_id=$1 AND session_id=$2 AND turn_id=$3`, p.UserID, session, stopped.turn, retryID)
-	must(err)
-	n, err := res.RowsAffected()
-	must(err)
-	if n > 0 {
-		storeTargetedRequest(ctx, t, retryID, "", stopped.turn)
+	if card := turnCollaboration(ctx, t, p.UserID, session, stopped.turn); card != "" {
+		var stops collaborationStops
+		stops.cancelBranch(ctx, t, p, card, stopped.turn)
+		onTransactionCommit(t, func() { a.finishCollaborationStops(ctx, p, stops) })
 	}
 	// Fence IM delivery as well, so a late outcome cannot manufacture an
 	// external reply for the explicitly stopped turn.
@@ -146,7 +135,7 @@ func (a *app) recoverChatTurns(ctx context.Context) {
 		rows.Close()
 		must(err)
 		for _, old := range turns {
-			if exists(ctx, t, "SELECT FROM bot_collaboration_turns WHERE session_id=$1 AND turn_id=$2", old.session, old.turn) {
+			if exists(ctx, t, "SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2", old.session, old.turn) {
 				continue
 			}
 			reason := localized(userLanguage(ctx, t, old.p.UserID), "回复中断，请重试", "Reply interrupted. Try again.")

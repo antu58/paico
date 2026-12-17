@@ -1466,6 +1466,14 @@ code {
   border: 1px solid var(--line);
   border-radius: 8px;
 }
+.handoff-card { display:grid; gap:6px; padding:12px; overflow-wrap:anywhere; }
+.handoff-card header { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.handoff-card header .task-status { margin-inline-start:auto; }
+.handoff-card button,.card-history button,.card-history summary { color:var(--text-secondary); font-size:13px; text-align:start; cursor:pointer; }
+.handoff-card button:hover,.card-history button:hover { color:var(--text); text-decoration:underline; }
+.handoff-card .handoff-result { white-space:pre-wrap; max-height:40vh; overflow:auto; }
+.card-history { display:grid; gap:6px; margin-block-start:8px; }
+.card-history details > div { display:grid; gap:8px; margin-block:8px; }
 .collaboration-card:hover { border-color: var(--line-strong); }
 .collaboration-open {
   display: block;

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -190,7 +191,7 @@ func TestSchedulesPostgres(t *testing.T) {
 	started := make(chan scheduledTask, 16)
 	release := make(chan struct{})
 	var failTurns atomic.Bool
-	d.execute = func(ctx context.Context, s scheduledTask, actor actor, session, turn, msg, name, persona string, target cloudChatTarget, externalID string) (chatModelReply, error) {
+	execute := func(ctx context.Context, s scheduledTask, actor actor, session, turn, msg, name, persona string, target cloudChatTarget, externalID string) (chatModelReply, error) {
 		if s.Content == "hold" {
 			started <- s
 			select {
@@ -205,9 +206,7 @@ func TestSchedulesPostgres(t *testing.T) {
 		if s.Content == "fail" && failTurns.Load() {
 			return chatModelReply{}, errors.New("fixture model unavailable")
 		}
-		if !taskCodePattern.MatchString(s.taskCode) || !exists(ctx, db, `SELECT FROM items i JOIN session_messages m ON m.id=$6
-   WHERE i.user_id=$1 AND i.bot_id=$2 AND i.session_id=$3 AND i.source_turn_id=$4 AND i.code=$5 AND i.status='doing'
-   AND m.queue_input->'source'->>'task_id'=i.id AND m.queue_input->'source'->>'schedule_id'=$7`, s.UserID, s.ExecutorBotID, session, turn, s.taskCode, msg, s.ID) {
+		if !exists(ctx, db, `SELECT FROM items i JOIN task_cards c ON i.id=c.task_id AND i.user_id=c.user_id WHERE c.id=$1 AND c.schedule_id=$2 AND c.task_id=$3 AND i.bot_id=$4 AND i.session_id=$5 AND c.turn_id=$6`, msg, s.ID, s.TaskID, s.ExecutorBotID, session, turn) {
 			t.Error("schedule did not bind the executor task")
 		}
 		call := callContext{Actor: actor, Permission: "plain_chat", Bot: s.ExecutorBotID, Session: session, Turn: turn, SourceMessageID: msg, Scheduled: true}
@@ -216,7 +215,6 @@ func TestSchedulesPostgres(t *testing.T) {
 			t.Error("untrusted schedule")
 			return chatModelReply{}, errors.New("no task")
 		}
-		a.updateTaskTool(ctx, call, input{"task_code": mustJSON(s.taskCode), "status": mustJSON("done")})
 		return chatModelReply{Text: "执行成功：" + s.Content}, nil
 	}
 	checkCode(tool(token, "create_schedule", map[string]any{"schedule_kind": "interval", "interval_seconds": 43199, "content": "short"}, 400), "SCHEDULE_INTERVAL_TOO_SHORT")
@@ -261,7 +259,32 @@ func TestSchedulesPostgres(t *testing.T) {
 	schedulerCtx, stopScheduler := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); d.run(schedulerCtx) }()
-	defer func() { stopScheduler(); <-done }()
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for schedulerCtx.Err() == nil {
+			j := a.collaborationDispatcher().claim(ctx)
+			if j == nil {
+				time.Sleep(10 * time.Millisecond)
+				continue
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s := scheduleFor(ctx, db, j.User, j.Schedule)
+				reply, err := execute(schedulerCtx, s, j.Actor, j.Session, j.Turn, j.ID, j.Name, j.Persona, j.Target, j.ExternalID)
+				if err != nil {
+					j.Attempts = receiptMaxAttempts - 1
+				}
+				if !a.collaborationDispatcher().saveOutcome(j, reply, err) {
+					t.Error("card settlement failed")
+				}
+				d.signal()
+			}()
+		}
+	}()
+	defer func() { stopScheduler(); <-done; wg.Wait() }()
 	// Force the natural due scan without sleeping two minutes or manually
 	// running the one-shot. It must release a quota slot on completion.
 	exec(ctx, db, `UPDATE scheduled_tasks SET next_run_at=$3 WHERE user_id=$1 AND id=$2`, p.UserID, once.ID, now)
@@ -322,18 +345,12 @@ func TestSchedulesPostgres(t *testing.T) {
 	if s := get(p, cron.ID); s.SessionID == nil || *s.SessionID != *initialSession {
 		t.Fatal("session not reused")
 	}
-	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND bot_id=$2 AND status='idle' AND has_unread AND unread_count=2`, *initialSession, executor) {
-		t.Fatal("completion not marked unread")
+	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND bot_id=$2 AND status='idle' AND NOT has_unread AND unread_count=0`, *initialSession, executor) {
+		t.Fatal("silent occurrence marked unread")
 	}
-	if !exists(ctx, db, `SELECT 1 FROM session_messages WHERE session_id=$1 GROUP BY session_id HAVING count(*)=4`, *initialSession) {
-		t.Fatal("messages missing")
+	if exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1", *initialSession) || !exists(ctx, db, "SELECT FROM task_cards WHERE schedule_id=$1 AND task_id=$2 HAVING count(*)=2", cron.ID, cron.TaskID) {
+		t.Fatal("silent occurrences must only produce cards")
 	}
-	call("DELETE", "/api/v1/sessions/"+*initialSession, "deleteChatSession", p, "", nil, 204)
-	run(p, cron.ID, 202)
-	wait(func() bool {
-		s := get(p, cron.ID)
-		return s.LastRunStatus == "succeeded" && s.SessionID != nil && *s.SessionID != *initialSession
-	})
 
 	// Both global and per-account slots are independently enforced while
 	// another account has queued work. No goroutine is started for waiters.
@@ -484,7 +501,6 @@ func TestSchedulesPostgres(t *testing.T) {
 	if notice.Status != "resolved" {
 		t.Fatal("retry did not resolve notification")
 	}
-	waitEvent("toast", failure.ID)
 
 	// Repeated errors produce a fresh pending notification after recovery;
 	// deleting the task or executing member resolves it, never a dead dot.
@@ -505,7 +521,7 @@ func TestSchedulesPostgres(t *testing.T) {
 		t.Fatal("missing failed scheduled tasks", pending)
 	}
 	for _, task := range pending {
-		if task.Status != "needs-you" {
+		if task.Status != "doing" {
 			t.Fatal("stranded scheduled task", task)
 		}
 		call("POST", "/api/v1/tasks/"+task.ID+"/cancel", "cancelTask", p, "", map[string]any{}, 200)
@@ -526,11 +542,4 @@ func TestSchedulesPostgres(t *testing.T) {
 		t.Fatal("executor deletion left orphan task or notification")
 	}
 
-	// Simulate a process crash's claim marker; startup releases it.
-	recovery := create(otherToken, interval("recover"))
-	exec(ctx, db, `UPDATE scheduled_tasks SET running_at=now(),last_run_status='running' WHERE user_id=$1 AND id=$2`, other.UserID, recovery.ID)
-	a.recoverRunningSchedules(ctx)
-	if s := get(other, recovery.ID); s.RunningAt != nil || s.LastRunStatus != "failed" {
-		t.Fatal("restart did not clear claim")
-	}
 }

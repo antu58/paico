@@ -10,7 +10,7 @@ extension AppState {
             // history before selecting the target, just as a search result does.
             try await prepareSearchTarget(.conversation(botID: task.bot_id, sessionID: id, messageID: nil))
             let message = conversations.first(where: { $0.id == id })?.realMessages.last { message in
-                message.worker_ids?.contains(task.worker_id) == true ||
+                message.task_card?.id == task.worker_id || message.worker_ids?.contains(task.worker_id) == true ||
                     message.workers?.contains(where: { $0.id == task.worker_id }) == true ||
                     message.workerDecision?.worker_id == task.worker_id
             }
@@ -25,7 +25,7 @@ extension AppState {
             try await prepareSearchTarget(.conversation(botID: botID, sessionID: sessionID, messageID: nil))
             let activityIDs = Set(task.activities.map(\.id))
             let message = conversations.first(where: { $0.id == sessionID })?.realMessages.last { message in
-                message.item_id == task.id ||
+                message.item_id == task.id || message.task_card?.task_id == task.id ||
                     (message.worker_ids ?? []).contains(where: { activityIDs.contains($0) }) ||
                     (message.workers ?? []).contains(where: { activityIDs.contains($0.id) }) ||
                     (message.question_card?.collaboration.map { activityIDs.contains($0.id) } ?? false) ||
@@ -42,7 +42,7 @@ extension AppState {
             try await prepareSearchTarget(.conversation(botID: botID, sessionID: sessionID, messageID: activity.message_id))
             let messages = conversations.first(where: { $0.id == sessionID })?.realMessages ?? []
             let message = messages.first { $0.id == activity.message_id } ?? messages.last { message in
-                message.id == activity.id ||
+                message.id == activity.id || message.task_card?.id == activity.id ||
                 message.activityID == (activity.activity_id ?? activity.id) ||
                     message.worker_ids?.contains(activity.id) == true ||
                     message.workers?.contains(where: { $0.id == activity.id }) == true ||

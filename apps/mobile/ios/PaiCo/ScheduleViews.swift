@@ -161,6 +161,7 @@ struct SchedulesView: View {
                     LazyVStack(spacing: 12) {
                         ForEach(state.workspace.schedules) { task in
                             scheduleRow(task)
+                            if let id = task.task_id { ScheduleHistory(task: id).id(task.updated_at) }
                         }
                     }
                     .padding(16)
@@ -284,5 +285,41 @@ struct SchedulesView: View {
         }
         .font(.system(size: 12, weight: .medium))
         .foregroundStyle(SkiffTheme.statusRunning)
+    }
+}
+
+private struct ScheduleHistory: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    let task: String
+    @State private var rows: [HandoffCard] = []
+    @State private var expanded = false
+    @State private var more = false
+    @State private var cursor: Int64 = 0
+    @State private var failed = false
+
+    var body: some View {
+        DisclosureGroup(p.text("运行记录", "Run history"), isExpanded: $expanded) {
+            if expanded {
+                let days = Dictionary(grouping: rows) { String($0.created_at.prefix(10)) }
+                ForEach(days.keys.sorted(by: >), id: \.self) { day in
+                    DisclosureGroup(day) {
+                        ForEach(days[day] ?? []) { card in HandoffRow(card: card) }
+                    }
+                }
+                if more { Button(p.text("更早", "Earlier")) { cursor = rows.last?.created_seq ?? 0 } }
+                if failed { Text(p.text("读取失败", "Failed to load")) }
+            }
+        }
+        .task(id: "\(expanded)-\(cursor)") {
+            guard expanded, let session = state.session else { return }
+            do {
+                let page = try await state.repository.taskCards(task, before: cursor)
+                guard !Task.isCancelled, session == state.session else { return }
+                rows = (cursor == 0 ? [] : rows.filter { $0.created_seq >= cursor }) + page.cards
+                more = page.cards.count == 50
+                failed = false
+            } catch { if !Task.isCancelled { failed = true } }
+        }
     }
 }

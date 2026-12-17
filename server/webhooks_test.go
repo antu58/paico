@@ -473,8 +473,8 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	var session, taskID, decision, key string
 	must(db.QueryRow("SELECT session_id,task_id,decision_id,id FROM admissions WHERE source_id=$1", analysis.TaskID).Scan(&session, &taskID, &decision, &key))
 	manage("POST", "/api/v1/sessions/"+session+"/approvals/"+key, "answerApproval", p, map[string]any{"task_id": taskID, "activity_id": decision, "decision": "allow"}, 200)
-	j := a.foregroundDispatcher().claim(ctx)
-	if j == nil || !a.finishPlainChat(j.p, j.session, j.turn, "private result", "", true) {
+	j := a.collaborationDispatcher().claim(ctx)
+	if j == nil || !a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "private result"}, nil) {
 		t.Fatal("missing grant")
 	}
 	a.settleIngress(ctx)

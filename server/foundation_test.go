@@ -106,7 +106,7 @@ func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
 	// An external root does not inherit write authority from an execution grant.
 	exec(ctx, a.db, "UPDATE workers SET status='succeeded' WHERE task_id=$1", task)
 	receipt, token := f.claim()
-	if receipt.Session != session || receipt.Kind != "worker_receipt" {
+	if receipt.Session != session || receipt.Kind != "receipt" {
 		t.Fatal("wrong receipt")
 	}
 	call := a.calls[token]

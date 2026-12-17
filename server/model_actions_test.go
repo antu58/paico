@@ -87,7 +87,7 @@ func TestModelTaskStatusesAndActionBoundary(t *testing.T) {
 	for _, data := range []map[string]any{{"status": "done", "title": "invalid"}, {"title": "bad", "extra": 1}, {"title": false}, {"title": nil}} {
 		use("tasks.create", data, 400)
 	}
-	use("event_subscriptions.create", map[string]any{"event_type": "device.online", "filters": map[string]any{"url": "invalid"}}, 400)
+	use("event_subscriptions.create", map[string]any{"event_type": "device.online", "filters": map[string]any{"url": "invalid"}}, 403)
 	use("skills.install_recommended", map[string]any{"slug": "x", "recommended_skill_id": id()}, 403)
 	use("activities.cancel", map[string]any{"worker_id": id()}, 403)
 	use("tasks.update", map[string]any{"status": "done"}, 400)
@@ -130,8 +130,8 @@ func TestModelActionUntrustedAndIdempotent(t *testing.T) {
 		call.Tools = &toolFacts{private: true, save: true, secretary: true}
 		f.a.calls[f.sender] = call
 		for action, data := range map[string]map[string]any{
-			"memory": {"op": "find"}, "memory.index": {}, "memory.save": {"note": "untrusted"}, "devices.use": {"goal": "no"},
-			"collaborations.send": {"kind": "ask", "pai": "B", "title": "no", "body": "no"}, "collaborations.forward": {"target_task_id": key, "message": "no"},
+			"memory": {"op": "find"}, "memory.index": {}, "memory.save": {"note": "untrusted"},
+			"cards.send": {"to": "pai:B", "description": "no"}, "collaborations.forward": {"target_task_id": key, "message": "no"},
 			"tasks.create": {"title": "hidden"}, "skills.mount": {"skill_id": id()}, "devices.set_defaults": {"device": "desk", "default_engine": "codex"},
 		} {
 			f.tool(f.sender, "use_action", map[string]any{"action": action, "input": data}, 403)
@@ -149,10 +149,10 @@ func TestModelActionNamesAndConfirmation(t *testing.T) {
 	}
 	use("devices.rename", map[string]any{"device": "Desk", "alias": "QA"}, 403)
 	f.fact("SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND coalesce(alias,'')=''", f.p.UserID)
-	use("collaborations.send", map[string]any{"pai": "B", "kind": "ask", "title": "Check", "body": "Verify this"}, 202)
-	f.fact("SELECT FROM bot_collaborations WHERE user_id=$1 AND to_bot_id=$2", f.p.UserID, f.bots[1])
+	use("cards.send", map[string]any{"to": "pai:B", "title": "Check", "description": "Verify this"}, 202)
+	f.fact("SELECT FROM task_cards WHERE user_id=$1 AND to_bot_id=$2", f.p.UserID, f.bots[1])
 	exec(f.ctx, f.a.db, "UPDATE bots SET name='B' WHERE id=$1", f.bots[2])
-	use("collaborations.send", map[string]any{"pai": "B", "kind": "ask", "title": "Check", "body": "Verify this"}, 409)
+	use("cards.send", map[string]any{"to": "pai:B", "title": "Check", "description": "Verify this"}, 409)
 	use("skills.create", map[string]any{"name": "Custom", "content": "fixture", "scope": "pai"}, 403)
 	use("skills.delete", map[string]any{"skill_id": id()}, 403)
 }
@@ -167,7 +167,7 @@ func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
 	if j == nil {
 		t.Fatal("claim lost")
 	}
-	d.execute = func(ctx context.Context, s scheduledTask, p actor, session, turn, msg, name, persona string, target cloudChatTarget, ext string) (chatModelReply, error) {
+	execute := func(ctx context.Context, s scheduledTask, p actor, session, turn, msg, name, persona string, target cloudChatTarget, ext string) (chatModelReply, error) {
 		c := callContext{Actor: p, Bot: s.ExecutorBotID, Session: session, Turn: turn, SourceMessageID: msg, Permission: "plain_chat", Scheduled: true}
 		tx(ctx, f.a.db, func(t *sql.Tx) { admitWorkspaceOrigin(ctx, t, &c) })
 		if c.Bot != f.bots[1] || c.TaskID == "" || !liveContinuation(ctx, f.a.db, c) {
@@ -185,14 +185,18 @@ func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
 		r := httptest.NewRequest("POST", "/api/v1/tasks/"+c.TaskID+"/cancel", nil)
 		r.SetPathValue("id", c.TaskID)
 		r = r.WithContext(context.WithValue(r.Context(), contextKey{}, p))
+		f.a.cancelCollaboration(ctx, p, nil, msg)
 		f.a.taskHTTP(httptest.NewRecorder(), r, "canceled")
 		if liveContinuation(ctx, f.a.db, c) {
 			t.Error("canceled schedule retained authority")
 		}
 		return chatModelReply{Text: "late reply"}, nil
 	}
-	d.runJob(f.ctx, *j)
-	d.runJob(f.ctx, *j) // Replaying a completed claim must not restart the generation.
+	job, _ := f.claim()
+	reply, err := execute(f.ctx, s, f.p, job.Session, job.Turn, job.ID, "", "", job.Target, "")
+	for range 2 {
+		f.a.collaborationDispatcher().saveOutcome(job, reply, err)
+	}
 	f.fact("SELECT FROM items WHERE user_id=$1 AND bot_id=$2 HAVING count(*)=1", f.p.UserID, f.bots[1])
 	f.fact("SELECT FROM items WHERE user_id=$1 AND bot_id=$2 AND status='canceled' AND closed_at IS NOT NULL", f.p.UserID, f.bots[1])
 	f.fact("SELECT FROM scheduled_tasks WHERE id=$1 AND running_at IS NULL AND NOT enabled AND next_run_at IS NULL", s.ID)

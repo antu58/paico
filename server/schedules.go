@@ -10,11 +10,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/antu58/paico/server/internal/region"
-	"github.com/lib/pq"
 )
 
 type scheduleLimits struct {
@@ -48,7 +46,8 @@ func loadScheduleConfig() scheduleConfig {
 }
 
 type scheduledTask struct {
-	taskCode            string     // execution-only; never persisted on the recurring rule
+	TaskID              string     `json:"task_id"`
+	RuleRevision        int64      `json:"rule_revision"`
 	UserID              string     `json:"user_id"`
 	ID                  string     `json:"id"`
 	CreatorBotID        *string    `json:"creator_bot_id"`
@@ -74,7 +73,7 @@ type scheduledTask struct {
 	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
-const scheduleColumns = `s.id,s.user_id,s.creator_bot_id,
+const scheduleColumns = `s.task_id,s.rule_revision,s.id,s.user_id,s.creator_bot_id,
 	COALESCE(cb.name,s.creator_bot_name) AS creator_bot_name,s.executor_bot_id,
 	COALESCE(eb.name,s.executor_bot_name) AS executor_bot_name,s.session_id,s.schedule_kind,
 	s.cron_expr,s.interval_seconds,s.timezone,s.run_at,s.content,s.enabled,s.status,s.next_run_at,
@@ -248,8 +247,13 @@ func (a *app) createSchedule(ctx context.Context, p actor, creator string, i inp
 			validateSchedule(s, d.config, now, true)
 		}
 		s.NextRunAt = d.config.next(s, now)
-		exec(ctx, t, `INSERT INTO scheduled_tasks(user_id,id,creator_bot_id,creator_bot_name,executor_bot_id,executor_bot_name,schedule_kind,cron_expr,interval_seconds,timezone,run_at,content,next_run_at,session_id)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, p.UserID, s.ID, creator, s.CreatorBotName, s.ExecutorBotID, s.ExecutorBotName, s.Kind, s.Cron, s.Interval, s.Timezone, s.RunAt, s.Content, s.NextRunAt, s.SessionID)
+		if s.SessionID == nil {
+			session := a.createBackgroundChatSession(ctx, t, p, s.ExecutorBotID, textPreview(s.Content, 60))
+			s.SessionID = &session
+		}
+		s.TaskID = a.insertTask(ctx, t, p.UserID, "", s.ExecutorBotID, *s.SessionID, "doing", input{"title": mustJSON(textPreview(s.Content, 120))})
+		exec(ctx, t, `INSERT INTO scheduled_tasks(task_id,user_id,id,creator_bot_id,creator_bot_name,executor_bot_id,executor_bot_name,schedule_kind,cron_expr,interval_seconds,timezone,run_at,content,next_run_at,session_id)
+			VALUES($15,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, p.UserID, s.ID, creator, s.CreatorBotName, s.ExecutorBotID, s.ExecutorBotName, s.Kind, s.Cron, s.Interval, s.Timezone, s.RunAt, s.Content, s.NextRunAt, s.SessionID, s.TaskID)
 		s = scheduleFor(ctx, t, p.UserID, s.ID)
 	})
 	d.signal()
@@ -280,6 +284,7 @@ func (a *app) updateSchedule(ctx context.Context, p actor, key string, i input) 
 			s.ConsecutiveFailures = 0
 		}
 		if enabling {
+			requireScheduleTarget(ctx, t, s)
 			scheduleActiveLimit(ctx, t, p.UserID, d.config.scheduleLimits)
 			s.ConsecutiveFailures = 0
 			s.LastError = ""
@@ -298,7 +303,7 @@ func (a *app) updateSchedule(ctx context.Context, p actor, key string, i input) 
 			// A pause cancels queued manual work, but not an executing turn.
 			exec(ctx, t, `DELETE FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, p.UserID, key)
 		}
-		exec(ctx, t, `UPDATE scheduled_tasks SET schedule_kind=$3,cron_expr=$4,interval_seconds=$5,timezone=$6,run_at=$7,content=$8,
+		exec(ctx, t, `UPDATE scheduled_tasks SET rule_revision=rule_revision+1,schedule_kind=$3,cron_expr=$4,interval_seconds=$5,timezone=$6,run_at=$7,content=$8,
 			enabled=$9,status=$10,next_run_at=$11,consecutive_failures=$12,last_error=$13,updated_at=now() WHERE user_id=$1 AND id=$2`,
 			p.UserID, key, s.Kind, s.Cron, s.Interval, s.Timezone, s.RunAt, s.Content, s.Enabled, s.Status, s.NextRunAt, s.ConsecutiveFailures, s.LastError)
 		s = scheduleFor(ctx, t, p.UserID, key)
@@ -354,35 +359,38 @@ func (a *app) runScheduleHTTP(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 202, map[string]string{"status": "accepted", "schedule_id": key})
 }
 
+func requireScheduleTarget(ctx context.Context, t *sql.Tx, s scheduledTask) {
+	require(s.SessionID != nil && exists(ctx, t, `SELECT FROM items i JOIN bot_sessions b ON b.user_id=i.user_id AND b.id=$3 AND b.bot_id=i.bot_id
+ WHERE i.user_id=$1 AND i.id=$2 AND i.status NOT IN ('canceled','done') AND b.deleting_at IS NULL`, s.UserID, s.TaskID, s.SessionID), 409, "schedule task unavailable")
+}
+
 // A retry reserves an active slot at acceptance, not after execution, so the
 // quota cannot be exceeded by another creation during the retry.
 func (a *app) requestScheduleRun(ctx context.Context, t *sql.Tx, user, key string, retry bool) {
 	require(activeUser(ctx, t, user), 403, "user access revoked")
 	s := lockSchedule(ctx, t, user, key)
+	requireScheduleTarget(ctx, t, s)
 	require(s.RunningAt == nil && !exists(ctx, t, `SELECT 1 FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, user, key), 409, "SCHEDULE_ALREADY_RUNNING: 定时任务正在执行或等待执行")
 	retry = retry || s.ConsecutiveFailures >= 3
 	if retry && s.Kind != "once" && !s.Enabled {
 		scheduleActiveLimit(ctx, t, user, a.scheduler().config.scheduleLimits)
-		exec(ctx, t, `UPDATE scheduled_tasks SET enabled=true,status='active',next_run_at=NULL,updated_at=now() WHERE user_id=$1 AND id=$2`, user, key)
+		exec(ctx, t, `UPDATE scheduled_tasks SET enabled=true,status='active',next_run_at=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, user, key, a.scheduler().config.next(s, a.scheduler().now()))
 	}
 	exec(ctx, t, `INSERT INTO schedule_run_requests(user_id,schedule_id,retry,requested_at) VALUES($1,$2,$3,$4)`, user, key, retry, a.scheduler().now())
 }
 
-// The queue owns its own slots, never a foreground chat admission channel.
-// The database stores manual requests and the running marker; no unbounded
-// goroutines wait for capacity.
+// Schedules produce cards; they do not execute model turns.
 type scheduleDispatcher struct {
-	app     *app
-	config  scheduleConfig
-	now     func() time.Time
-	execute func(context.Context, scheduledTask, actor, string, string, string, string, string, cloudChatTarget, string) (chatModelReply, error)
-	wake    chan struct{}
+	app    *app
+	config scheduleConfig
+	now    func() time.Time
+
+	wake chan struct{}
 }
 
 func (a *app) scheduler() *scheduleDispatcher {
 	a.scheduleOnce.Do(func() {
 		d := &scheduleDispatcher{app: a, config: loadScheduleConfig(), now: time.Now, wake: make(chan struct{}, 1)}
-		d.execute = a.executeScheduledModel
 		a.scheduleQueue = d
 	})
 	return a.scheduleQueue
@@ -400,113 +408,28 @@ type scheduleCandidate struct {
 	Running bool   `json:"running"`
 }
 type scheduleJob struct {
-	task     scheduledTask
-	retry    bool
-	previous scheduleOccurrence
-}
-
-func scheduleTurn(s scheduledTask) string {
-	return digest(s.UserID + ":" + s.ID + ":" + s.RunningAt.UTC().Format(time.RFC3339Nano))[:32]
-}
-
-// Only touch the task recorded for this occurrence, not other work in the same session.
-func interruptedSchedule(ctx context.Context, t *sql.Tx, user, turn string) {
-	exec(ctx, t, `UPDATE items i SET status='needs-you' FROM session_messages m
-	WHERE i.user_id=$1 AND i.status='doing' AND i.session_id=m.session_id AND m.turn_id=$2 AND m.role='user'
-	AND m.queue_input->'source'->>'kind'='schedule' AND i.id=m.queue_input->'source'->>'task_id'`, user, turn)
-}
-
-func (a *app) recoverRunningSchedules(ctx context.Context) {
-	d := a.scheduler()
-	var candidates []scheduleCandidate
-	must(json.Unmarshal(many(ctx, a.db, `SELECT user_id,id FROM scheduled_tasks WHERE running_at IS NOT NULL`), &candidates))
-	for _, c := range candidates {
-		tx(ctx, a.db, func(t *sql.Tx) {
-			userLock(ctx, t, c.UserID)
-			s := lockSchedule(ctx, t, c.UserID, c.ID)
-			if s.RunningAt == nil {
-				return
-			}
-			interruptedSchedule(ctx, t, s.UserID, scheduleTurn(s))
-			if s.Kind == "once" {
-				if _, safe := retryOccurrence(ctx, t, s, s.RunningAt); !safe || s.ConsecutiveFailures >= 2 {
-					pauseOccurrence(ctx, t, s)
-					return
-				}
-				exec(ctx, t, "UPDATE scheduled_tasks SET consecutive_failures=consecutive_failures+1,last_run_at=running_at WHERE user_id=$1 AND id=$2", s.UserID, s.ID)
-			}
-			next := s.NextRunAt
-			if s.Enabled && next == nil {
-				if s.Kind == "once" {
-					n := d.now()
-					next = &n
-				} else {
-					next = d.config.next(s, d.now())
-				}
-			}
-			exec(ctx, t, `UPDATE scheduled_tasks SET running_at=NULL,last_run_status='failed',last_error=$4,
-				next_run_at=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, c.UserID, c.ID, next, localized(userLanguage(ctx, t, c.UserID), "执行中断，请重试", "Execution interrupted. Try again."))
-		})
-	}
+	task scheduledTask
+	card string
 }
 
 func (d *scheduleDispatcher) run(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
-	finished := make(chan string, d.config.global)
-	users := map[string]int{}
-	total := 0
-	var workers sync.WaitGroup
-	defer workers.Wait()
 	for ctx.Err() == nil {
-		// A transient SQL error must not kill the scheduler.
 		func() {
 			defer func() {
-				if v := recover(); v != nil {
+				if v := recover(); v != nil && ctx.Err() == nil {
 					log.Printf("schedule scan failed: %T", v)
 				}
 			}()
-			saturated := []string{}
-			for user, n := range users {
-				if n >= d.config.perUser {
-					saturated = append(saturated, user)
-				}
-			}
 			var candidates []scheduleCandidate
-			must(json.Unmarshal(many(ctx, d.app.db, `SELECT s.user_id,s.id,s.running_at IS NOT NULL AS running FROM scheduled_tasks s JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL LEFT JOIN schedule_run_requests q
-				ON (q.user_id,q.schedule_id)=(s.user_id,s.id)
-				WHERE (s.enabled AND s.status='active' AND s.next_run_at<=$1 AND s.running_at IS NOT NULL)
-				OR ($2 AND s.running_at IS NULL AND NOT(s.user_id=ANY($3::text[]))
-					AND (q.schedule_id IS NOT NULL OR (s.enabled AND s.status='active' AND s.next_run_at<=$1))
-					AND (q.requested_at IS NULL OR q.requested_at<=$1)
-					AND NOT EXISTS (SELECT 1 FROM bot_sessions bs WHERE bs.id=s.session_id AND bs.user_id=s.user_id
-					AND bs.bot_id=s.executor_bot_id AND bs.deleting_at IS NULL AND (`+scheduleSessionBusy+`)))
-				ORDER BY (s.running_at IS NOT NULL) DESC,COALESCE(q.requested_at,s.next_run_at),s.id LIMIT 1000`, d.now(), total < d.config.global, pq.Array(saturated)), &candidates))
-			launched := false
+			must(json.Unmarshal(many(ctx, d.app.db, `SELECT s.user_id,s.id,s.running_at IS NOT NULL AS running
+            FROM scheduled_tasks s JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL
+            LEFT JOIN schedule_run_requests q ON (q.user_id,q.schedule_id)=(s.user_id,s.id)
+            WHERE (s.enabled AND s.status='active' AND s.next_run_at<=$1) OR q.requested_at<=$1
+            ORDER BY coalesce(q.requested_at,s.next_run_at),s.id LIMIT 1000`, d.now()), &candidates))
 			for _, c := range candidates {
-				capacity := total < d.config.global && users[c.UserID] < d.config.perUser
-				if !capacity && !c.Running {
-					continue
-				}
-				job := d.claim(ctx, c, capacity)
-				if job == nil {
-					continue
-				}
-				total++
-				users[c.UserID]++
-				launched = true
-				workers.Add(1)
-				go func(j scheduleJob) {
-					defer workers.Done()
-					defer func() { finished <- j.task.UserID }()
-					d.runJob(ctx, j)
-				}(*job)
-			}
-			// A batch may contain many requests from an account that has
-			// just filled its slots. Rescan excluding that account if another
-			// global slot remains, rather than waiting for the scan timer.
-			if launched && total < d.config.global {
-				d.signal()
+				d.claim(ctx, c, true)
 			}
 		}()
 		select {
@@ -514,22 +437,8 @@ func (d *scheduleDispatcher) run(ctx context.Context) {
 			return
 		case <-ticker.C:
 		case <-d.wake:
-		case user := <-finished:
-			total--
-			users[user]--
-			if users[user] == 0 {
-				delete(users, user)
-			}
 		}
 	}
-}
-
-const scheduleSessionBusy = `bs.status<>'idle' OR bs.active_turn_id IS NOT NULL OR skiff_session_pending(bs.id)
-	OR EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id=bs.id AND m.status='queued')`
-
-func scheduleBoundSessionBusy(ctx context.Context, q querier, s scheduledTask) bool {
-	return s.SessionID != nil && exists(ctx, q, `SELECT 1 FROM bot_sessions bs WHERE bs.id=$1 AND bs.user_id=$2
-		AND bs.bot_id=$3 AND bs.deleting_at IS NULL AND (`+scheduleSessionBusy+`)`, *s.SessionID, s.UserID, s.ExecutorBotID)
 }
 
 func (d *scheduleDispatcher) claim(ctx context.Context, c scheduleCandidate, capacity bool) *scheduleJob {
@@ -552,12 +461,19 @@ func (d *scheduleDispatcher) claim(ctx context.Context, c scheduleCandidate, cap
 			}
 			return
 		}
-		if !capacity || scheduleBoundSessionBusy(ctx, t, s) {
+		if s.SessionID == nil || !exists(ctx, t, `SELECT FROM items i JOIN bot_sessions b ON b.id=$3 AND b.user_id=i.user_id AND b.bot_id=i.bot_id AND b.deleting_at IS NULL
+          WHERE i.user_id=$1 AND i.id=$2 AND i.status NOT IN ('canceled','done')`, s.UserID, s.TaskID, s.SessionID) {
+			exec(ctx, t, "UPDATE scheduled_tasks SET enabled=false,status='paused',next_run_at=NULL WHERE user_id=$1 AND id=$2", s.UserID, s.ID)
+			exec(ctx, t, "DELETE FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2", s.UserID, s.ID)
 			return
 		}
+		if !capacity || exists(ctx, t, `SELECT FROM scheduled_tasks WHERE running_at IS NOT NULL HAVING count(*)>=$2 OR count(*) FILTER(WHERE user_id=$1)>=$3`, c.UserID, d.config.global, d.config.perUser) {
+			return
+		}
+		var request string
 		var retry bool
 		var requestedAt time.Time
-		err := t.QueryRowContext(ctx, `SELECT retry,requested_at FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, s.UserID, s.ID).Scan(&retry, &requestedAt)
+		err := t.QueryRowContext(ctx, `SELECT request_id,retry,requested_at FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, s.UserID, s.ID).Scan(&request, &retry, &requestedAt)
 		if err != sql.ErrNoRows {
 			must(err)
 		}
@@ -572,267 +488,64 @@ func (d *scheduleDispatcher) claim(ctx context.Context, c scheduleCandidate, cap
 				next = d.config.next(s, now)
 			}
 		}
-		var previous scheduleOccurrence
-		if s.Kind == "once" && err == sql.ErrNoRows && s.LastRunStatus == "failed" && s.ConsecutiveFailures > 0 {
-			var safe bool
-			if previous, safe = retryOccurrence(ctx, t, s, s.LastRunAt); !safe {
-				pauseOccurrence(ctx, t, s)
-				return
-			}
+		var occurrence *time.Time
+		if request == "" {
+			occurrence = s.NextRunAt
 		}
-		var marker time.Time
-		must(t.QueryRowContext(ctx, `UPDATE scheduled_tasks SET running_at=statement_timestamp(),last_run_at=statement_timestamp(),last_run_status='running',next_run_at=$3,updated_at=now()
-			WHERE user_id=$1 AND id=$2 RETURNING running_at`, s.UserID, s.ID, next).Scan(&marker))
-		if previous.message != "" {
-			changed(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('retry_claim',$2::timestamptz::text) WHERE id=$1`, previous.message, marker)
-		}
+		card := id()
+		changed(ctx, t, `INSERT INTO task_cards(user_id,id,root_id,task_id,purpose,from_kind,origin,to_bot_id,target_session_id,description,need_callback,schedule_id,rule_revision,scheduled_for_utc,idempotency_key)
+            VALUES($1,$2,$2,$3,'schedule','schedule','schedule',$4,$5,$6,false,$7,$8,$9,nullif($10,''))`, s.UserID, card, s.TaskID, s.ExecutorBotID, s.SessionID, s.Content, s.ID, s.RuleRevision, occurrence, request)
+		changed(ctx, t, `UPDATE scheduled_tasks SET running_at=statement_timestamp(),last_run_at=statement_timestamp(),last_run_status='running',next_run_at=$3,updated_at=now()
+            WHERE user_id=$1 AND id=$2`, s.UserID, s.ID, next)
 		exec(ctx, t, `DELETE FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, s.UserID, s.ID)
-		s.RunningAt = &marker
-		job = &scheduleJob{task: s, retry: retry, previous: previous}
+		job = &scheduleJob{task: s, card: card}
 	})
+	if job != nil {
+		d.app.collaborationDispatcher().signal()
+	}
 	return job
-}
-
-func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
-	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
-	defer cancel()
-	s := j.task
-	var p actor
-	var session, turn string
-	var reason string
-	var category modelFailure
-	var reply chatModelReply
-	succeeded := false
-	var deferred bool
-	defer func() {
-		if deferred {
-			return
-		}
-		if v := recover(); v != nil {
-			log.Printf("scheduled turn %s failed: %T", s.ID, v)
-			if e, ok := v.(apiError); ok {
-				reason = e.message
-			} else if e, ok := v.(sessionEngineUnavailable); ok {
-				reason = e.Error()
-			} else if e, ok := v.(quotaExceeded); ok {
-				reason = e.Error()
-			} else {
-				reason = "Execution could not be completed"
-			}
-		}
-		// The outcome and notification use a new context even after a timeout.
-		for {
-			if d.persistOutcome(j, p, session, turn, reply, succeeded, reason, category) {
-				break
-			}
-			// Do not release the slot while a durable running marker is
-			// stranded by a transient database outage. On shutdown startup
-			// recovery handles any remaining claims.
-			select {
-			case <-parent.Done():
-				return
-			case <-time.After(5 * time.Second):
-			}
-		}
-	}()
-	var name, persona, messageID string
-	var target cloudChatTarget
-	var externalID string
-	var targetErr error
-	d.app.cloudAgentTx(ctx, func(t *sql.Tx) {
-		userLock(ctx, t, s.UserID)
-		// The account lock and stable message key fence both concurrent and late replays.
-		claimTurn := scheduleTurn(s)
-		messageID = digest("schedule:" + claimTurn)[:32]
-		if !activeUser(ctx, t, s.UserID) || !exists(ctx, t, `SELECT 1 FROM scheduled_tasks WHERE user_id=$1 AND id=$2 AND running_at=$3`, s.UserID, s.ID, s.RunningAt) ||
-			exists(ctx, t, "SELECT FROM session_messages WHERE id=$1", messageID) {
-			onTransactionCommit(t, func() { deferred = true })
-			return
-		}
-		if j.previous.id != "" {
-			previous, safe := retryOccurrence(ctx, t, s, s.LastRunAt)
-			if !safe || previous != j.previous {
-				pauseOccurrence(ctx, t, s)
-				onTransactionCommit(t, func() { deferred = true })
-				return
-			}
-		}
-		must(t.QueryRowContext(ctx, `SELECT subject FROM users WHERE id=$1`, s.UserID).Scan(&p.Subject))
-		p.UserID, p.Expires = s.UserID, time.Now().Add(11*time.Minute)
-		must(t.QueryRowContext(ctx, `SELECT name,persona FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, s.UserID, s.ExecutorBotID).Scan(&name, &persona))
-		if s.SessionID != nil && exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND deleting_at IS NULL`, s.UserID, s.ExecutorBotID, *s.SessionID) {
-			session = *s.SessionID
-		}
-		if session != "" && scheduleBoundSessionBusy(ctx, t, s) {
-			// A foreground turn won the gap between claim and execution.
-			// Restore the pending delivery durably and release the slot now.
-			current := lockSchedule(ctx, t, s.UserID, s.ID)
-			exec(ctx, t, `UPDATE scheduled_tasks SET running_at=NULL,last_run_at=$3,last_run_status=$4,updated_at=now()
-				WHERE user_id=$1 AND id=$2`, s.UserID, s.ID, s.LastRunAt, s.LastRunStatus)
-			if j.previous.id != "" {
-				if current.Enabled {
-					exec(ctx, t, "UPDATE scheduled_tasks SET next_run_at=$3 WHERE user_id=$1 AND id=$2", s.UserID, s.ID, d.now().Add(2*time.Second))
-				}
-			} else if current.Enabled || !s.Enabled {
-				exec(ctx, t, `INSERT INTO schedule_run_requests(user_id,schedule_id,retry,requested_at) VALUES($1,$2,$3,$4)
-					ON CONFLICT(user_id,schedule_id) DO UPDATE SET retry=excluded.retry,requested_at=excluded.requested_at`, s.UserID, s.ID, j.retry, d.now().Add(2*time.Second))
-			}
-			onTransactionCommit(t, func() { deferred = true })
-			return
-		}
-		if session == "" {
-			session = d.app.createBackgroundChatSession(ctx, t, p, s.ExecutorBotID, localized(userLanguage(ctx, t, s.UserID), "定时任务 · ", "Scheduled task · ")+textPreview(s.Content, 24))
-			exec(ctx, t, `UPDATE scheduled_tasks SET session_id=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, s.UserID, s.ID, session)
-		}
-		state := lockCloudChatSession(ctx, t, p, session)
-		require(state.Status == "idle", 409, "Session busy or awaiting confirmation")
-		// Even engine admission failures need a visible task and a retryable result.
-		target, targetErr = d.app.resolveCloudChatTarget(ctx, t, p.UserID, session, true)
-		externalID = target.ExternalSessionID
-		turn = claimTurn
-		res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET status='running',chat_engine=COALESCE(chat_engine,$4),active_turn_id=$2,last_message_at=now(),last_message_preview=$3,updated_at=now()
-			WHERE id=$1 AND status='idle' AND deleting_at IS NULL AND NOT skiff_session_pending(id)`, session, turn, textPreview(s.Content, 160), target.Engine)
-		must(err)
-		n, err := res.RowsAffected()
-		must(err)
-		require(n == 1, 409, "Session busy or awaiting confirmation")
-		task, occurrence := j.previous.task, firstConfigured(j.previous.id, messageID)
-		if task != "" {
-			changed(ctx, t, "UPDATE items SET status='doing',source_turn_id=$3 WHERE user_id=$1 AND id=$2 AND status='needs-you'", s.UserID, task, turn)
-		} else {
-			task = d.app.insertTask(ctx, t, s.UserID, "", s.ExecutorBotID, session, "doing", input{
-				"title": mustJSON(localized(userLanguage(ctx, t, s.UserID), "定时 · ", "Schedule · ") + textPreview(s.Content, 100)), "description": mustJSON(s.Content),
-			})
-		}
-		must(t.QueryRowContext(ctx, "SELECT code FROM items WHERE user_id=$1 AND id=$2", s.UserID, task).Scan(&s.taskCode))
-		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input,created_at)
-   VALUES($1,$2,'user',$3,'sent',$4,jsonb_build_object('source',jsonb_build_object('kind','schedule','root_origin','schedule',
-   'schedule_id',$5::text,'task_id',$6::text,'claim',$7::timestamptz::text,'occurrence_id',$8::text,'instruction_hash',$9::text)),clock_timestamp())`, messageID, session, s.Content, turn, s.ID, task, s.RunningAt, occurrence, digest(s.Content))
-	})
-	if deferred {
-		return
-	}
-	if targetErr != nil {
-		category = failureClass(targetErr)
-		reason = chatFailureReason(targetErr, truncate(targetErr.Error(), 500))
-		return
-	}
-	var err error
-	if !d.app.startChatStream(ctx, p, s.ExecutorBotID, session, turn) {
-		reason = "Session was deleted or reset"
-		return
-	}
-	reply, err = d.execute(ctx, s, p, session, turn, messageID, name, persona, target, externalID)
-	if err != nil {
-		category = failureClass(err)
-		reason = chatFailureReason(err, truncate(err.Error(), 500))
-		return
-	}
-	if strings.TrimSpace(reply.Text) == "" {
-		reason = "Model returned no text"
-		return
-	}
-	succeeded = true
 }
 
 func scheduleFailureOperation(s scheduledTask) asyncOperation {
 	return asyncOperation{kind: "schedule.failed", resourceType: "schedule", resourceID: s.ID, resourceName: textPreview(s.Content, 60), retryAction: "schedule.run", retryPayload: map[string]string{"schedule_id": s.ID}}
 }
 
-func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, turn string, reply chatModelReply, success bool, reason string, category modelFailure) (ok bool) {
-	defer func() {
-		if v := recover(); v != nil {
-			log.Printf("schedule outcome persistence failed: %T", v)
-		}
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	streamStatus, replyID := "failed", id()
-	tx(ctx, d.app.db, func(t *sql.Tx) {
-		userLock(ctx, t, j.task.UserID)
-		notificationLock(ctx, t, j.task.UserID)
-		if session != "" && turn != "" {
-			stored := finishPlainChatMessageTx(ctx, t, p, session, turn, replyID, reply, success, chatFailureReason(category, ""))
-			if stored {
-				streamStatus = "completed"
-			} else if success {
-				streamStatus = "canceled"
-			}
-			if success && !stored {
-				success = false
-				reason = "Session was deleted or reset"
-			}
-			if !success {
-				interruptedSchedule(ctx, t, p.UserID, turn)
-			}
-		}
-		if !exists(ctx, t, `SELECT 1 FROM scheduled_tasks WHERE user_id=$1 AND id=$2 AND running_at=$3`, j.task.UserID, j.task.ID, j.task.RunningAt) {
-			return
-		}
-		s := lockSchedule(ctx, t, j.task.UserID, j.task.ID)
-		op := scheduleFailureOperation(s)
-		status := s.Status
-		enabled := s.Enabled
-		next := s.NextRunAt
-		failures := s.ConsecutiveFailures
-		lastStatus := "failed"
-		stopped := exists(ctx, t, `SELECT FROM session_messages m JOIN items i ON i.user_id=$1 AND i.id=m.queue_input->'source'->>'task_id'
-    WHERE m.session_id=$2 AND m.turn_id=$3 AND m.role='user' AND i.status='canceled'`, s.UserID, session, turn)
-		if stopped {
-			reason = localized(userLanguage(ctx, t, s.UserID), "本次定时任务已取消", "Scheduled run canceled.")
-			if s.Kind == "once" {
-				status = "paused"
-				enabled = false
-				next = nil
-			}
-		} else if success {
-			failures = 0
-			reason = ""
-			lastStatus = "succeeded"
-			if s.Kind == "once" {
-				status = "completed"
-				enabled = false
-				next = nil
-			}
-			if enabled && next == nil {
-				next = d.config.next(s, d.now())
-			}
-			if op.pendingID(ctx, t, s.UserID) != "" || j.retry {
-				op.complete(ctx, t, s.UserID)
-			}
-		} else {
-			failures++
-			if reason == "" {
-				reason = "Execution failed"
-			}
-			// A one-off retry cannot renew the login. Preserve the manual
-			// retry action; recurring tasks keep their regular cadence.
-			safe := true
-			if s.Kind == "once" {
-				_, safe = retryOccurrence(ctx, t, s, s.RunningAt)
-			}
-			if failures >= 3 || !safe || s.Kind == "once" && category.cliCode() != "" {
-				status = "paused"
-				enabled = false
-				next = nil
-				op.recordFailure(ctx, t, s.UserID, asyncFailure{"SCHEDULE_RUN_FAILED", "定时任务执行失败：" + reason, "Scheduled task failed: " + systemMessage(region.English, reason)})
-			} else if enabled && s.Kind == "once" {
-				// Bounded retry on failed one-off delivery, not another schedule.
-				n := d.now().Add(time.Duration(failures) * time.Minute)
-				next = &n
-			}
-		}
-		exec(ctx, t, `UPDATE scheduled_tasks SET status=$3,enabled=$4,next_run_at=$5,last_run_status=$6,last_error=$7,consecutive_failures=$8,running_at=NULL,updated_at=now()
-			WHERE user_id=$1 AND id=$2`, s.UserID, s.ID, status, enabled, next, lastStatus, systemMessage(userLanguage(ctx, t, s.UserID), reason), failures)
-	})
-	if streamStatus != "completed" {
-		replyID = ""
+func settleScheduledCard(ctx context.Context, t *sql.Tx, user, key, outcome, summary string, login bool) {
+	if !exists(ctx, t, "SELECT FROM scheduled_tasks WHERE user_id=$1 AND id=$2 AND running_at IS NOT NULL", user, key) {
+		return
 	}
-	d.app.chatStreams.finish(p.UserID, session, turn, streamStatus, replyID)
-	return true
-}
-
-func (a *app) executeScheduledModel(ctx context.Context, s scheduledTask, p actor, session, turn, messageID, name, persona string, target cloudChatTarget, externalID string) (chatModelReply, error) {
-	a.checkQuota(ctx, a.db, s.UserID, int64(len(s.Content)))
-	return a.invokePlainChatModel(ctx, p, s.ExecutorBotID, session, turn, messageID, name, persona, string(mustJSON(map[string]string{"event": "scheduled_task", "task": s.taskCode, "status": "doing"}))+"\n"+s.Content, target, externalID, nil, true)
+	notificationLock(ctx, t, user)
+	s := lockSchedule(ctx, t, user, key)
+	op := scheduleFailureOperation(s)
+	last := "failed"
+	switch outcome {
+	case "done":
+		last = "succeeded"
+		summary = ""
+		s.ConsecutiveFailures = 0
+		if s.Kind == "once" {
+			s.Status = "completed"
+			s.Enabled = false
+			s.NextRunAt = nil
+		}
+		if op.pendingID(ctx, t, user) != "" {
+			op.complete(ctx, t, user)
+		}
+	case "canceled":
+		if s.Kind == "once" {
+			s.Enabled = false
+			s.NextRunAt = nil
+			s.Status = "paused"
+		}
+		summary = localized(userLanguage(ctx, t, user), "本次运行已停止", "Run stopped")
+	default:
+		s.ConsecutiveFailures++
+		if login || s.Kind == "once" || s.ConsecutiveFailures >= 3 {
+			s.Status = "paused"
+			s.Enabled = false
+			s.NextRunAt = nil
+			op.recordFailure(ctx, t, user, asyncFailure{"SCHEDULE_RUN_FAILED", "定时任务执行失败：" + summary, "Scheduled task failed: " + systemMessage(region.English, summary)})
+		}
+	}
+	exec(ctx, t, `UPDATE scheduled_tasks SET running_at=NULL,last_run_status=$3,last_error=$4,consecutive_failures=$5,status=$6,enabled=$7,next_run_at=$8,updated_at=now() WHERE user_id=$1 AND id=$2`, user, key, last, summary, s.ConsecutiveFailures, s.Status, s.Enabled, s.NextRunAt)
 }

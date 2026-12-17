@@ -438,7 +438,6 @@ func (a *app) account(ctx context.Context, sub string, firstRequest ...http.Head
 		defaults := a.platformChatDefaults()
 		avatar := a.avatarAsset(ellaAvatarID)
 		exec(ctx, t, "INSERT INTO bots(user_id,id,name,persona,kind,role_type,avatar,avatar_file_id,avatar_filename,summary,chat_engine,chat_model,chat_thinking) VALUES($1,$2,$3,$4,'secretary','secretary',$5,$6,$7,$8,$9,$10,$11)", user, rootID, profile.name, profile.persona, avatar.ID, avatar.FileID, avatar.Filename, profile.summary, defaults.Engine, defaults.Model, defaults.Thinking)
-		exec(ctx, t, `INSERT INTO bot_event_subscriptions(id,user_id,bot_id,event_type,filters) VALUES($1,$2,$3,'device.joined','{"device_types":["desktop"]}'::jsonb)`, id(), user, rootID)
 		title, message := welcomeCopy(chinese, protocol.ClientHint(headers))
 		session := a.createChatSession(ctx, t, actor{UserID: user, Subject: sub}, rootID, title)
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", welcomeMessageID(user), session, message)
@@ -507,10 +506,6 @@ func (a *app) routes() []route {
 	add("PATCH", "/api/v1/bots/{id}/chat-defaults", "updateBotChatDefaults", a.botChatDefaults)
 	add("GET", "/api/v1/collaborations", "listCollaborations", a.listCollaborations)
 	add("POST", "/api/v1/collaborations/{id}/cancel", "cancelCollaboration", a.cancelCollaborationHTTP)
-	add("GET", "/api/v1/bots/{id}/event-subscriptions", "listEventSubscriptions", a.eventSubscriptionsHTTP)
-	add("POST", "/api/v1/bots/{id}/event-subscriptions", "createEventSubscription", a.eventSubscriptionsHTTP)
-	add("PATCH", "/api/v1/bots/{id}/event-subscriptions/{subscriptionId}", "updateEventSubscription", a.eventSubscriptionsHTTP)
-	add("DELETE", "/api/v1/bots/{id}/event-subscriptions/{subscriptionId}", "deleteEventSubscription", a.eventSubscriptionsHTTP)
 	add("GET", "/api/v1/bots/{id}/sessions", "listChatSessions", a.chatSessions)
 	add("POST", "/api/v1/bots/{id}/sessions", "createChatSession", a.chatSessions)
 	add("GET", "/api/v1/sessions/{id}/messages", "listChatSessionMessages", a.chatSessionMessages)
@@ -866,7 +861,6 @@ func main() {
 		log.Fatal(err)
 	}
 	a.recoverDeletedSkills(upkeepCtx)
-	a.recoverRunningSchedules(upkeepCtx)
 	a.recoverWebhooks(upkeepCtx)
 	if addr := os.Getenv("REDIS_ADDR"); addr != "" {
 		a.liveBus = eventbus.Redis{Addr: addr, Password: os.Getenv("REDIS_PASSWORD")}
@@ -919,7 +913,6 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("skiff listening %s", server.Addr)
-	go a.runWorkerReceiptReconciliation(upkeepCtx)
 	go a.runForegroundRecovery(upkeepCtx)
 	shutdownDone := make(chan struct{})
 	go func() {

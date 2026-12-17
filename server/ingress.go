@@ -81,8 +81,8 @@ func (a *app) intake(ctx context.Context, t *sql.Tx, user, bot, channel, key, so
 }
 
 func queueIngress(ctx context.Context, t *sql.Tx, message, session, goal, origin, grant, task string) {
-	exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,queue_input)
-  VALUES($1,$2,'user',$3,'queued',jsonb_build_object('source',jsonb_build_object('kind','admission','root_origin',$4::text,'grant',$5::text,'task_id',$6::text)))`, message, session, goal, origin, grant, task)
+	changed(ctx, t, `INSERT INTO task_cards(user_id,id,task_id,root_id,from_kind,to_bot_id,target_session_id,description,origin,grant_ref,need_callback)
+ SELECT user_id,$1,$6,$1,'admission',bot_id,id,$3,$4,$5,false FROM bot_sessions WHERE id=$2`, message, session, goal, origin, grant, task)
 }
 
 func (c callContext) ingressExecution() bool {
@@ -104,15 +104,7 @@ func bindIngress(ctx context.Context, t *sql.Tx, c *callContext) bool {
  WHERE m.session_id=$1 AND m.turn_id=$2 AND m.role='user' AND m.queue_input#>>'{source,kind}'='admission'`, c.Session, c.Turn).Scan(&grant)
 	mustUnlessNoRows(err)
 	if err == sql.ErrNoRows {
-		if !c.Collaboration {
-			return false
-		}
-		err = t.QueryRowContext(ctx, `SELECT g.id FROM bot_collaboration_turns j
-  LEFT JOIN workers w ON (w.user_id,w.id)=(j.user_id,j.worker_id)
-  LEFT JOIN bot_collaborations b ON (b.user_id,b.id)=(j.user_id,j.collaboration_id)
-  JOIN admissions g ON g.user_id=j.user_id AND g.session_id=j.session_id AND g.task_id=coalesce(w.task_id,b.task_id)
-   AND g.task_epoch=coalesce(w.task_epoch,b.task_epoch) AND g.policy_version=2 AND g.status<>'approved'
-  WHERE j.user_id=$1 AND j.session_id=$2 AND j.turn_id=$3 AND j.kind IN ('receipt','worker_receipt')`, c.Actor.UserID, c.Session, c.Turn).Scan(&grant)
+		err = t.QueryRowContext(ctx, `SELECT grant_ref FROM task_cards WHERE user_id=$1 AND target_session_id=$2 AND turn_id=$3 AND status='running' AND grant_ref IS NOT NULL AND from_kind<>'pai'`, c.Actor.UserID, c.Session, c.Turn).Scan(&grant)
 		mustUnlessNoRows(err)
 		if err == sql.ErrNoRows {
 			return false
@@ -123,7 +115,7 @@ func bindIngress(ctx context.Context, t *sql.Tx, c *callContext) bool {
 	require(err != sql.ErrNoRows, 403, "request no longer active")
 	must(err)
 	c.SourceTaskID, c.IngressID, c.WorkspaceWriteMode = c.TaskID, grant, "ingress"
-	if c.TrustMode != fullTrust || c.Collaboration {
+	if c.TrustMode != fullTrust || c.Collaboration && c.SourceMessageID != grant {
 		c.MemoryMode = "read_only"
 	}
 	require(ingressLive(ctx, t, *c), 403, "request no longer active")
@@ -136,9 +128,7 @@ func ingressOutcome(ctx context.Context, t *sql.Tx, session, turn, message, outc
 	exec(ctx, t, `UPDATE admissions a SET outcome=$3,result_message_id=nullif($4,'')
  WHERE a.session_id=$1 AND a.policy_version=2 AND a.status='active' AND a.finalized_at IS NULL AND a.outcome IS DISTINCT FROM 'stopped' AND (
   EXISTS(SELECT FROM session_messages m WHERE m.session_id=$1 AND m.turn_id=$2 AND m.role='user' AND m.queue_input#>>'{source,grant}'=a.id)
-  OR EXISTS(SELECT FROM bot_collaboration_turns j LEFT JOIN workers w ON w.user_id=j.user_id AND w.id=j.worker_id
-      LEFT JOIN bot_collaborations b ON b.user_id=j.user_id AND b.id=j.collaboration_id
-      WHERE j.session_id=$1 AND j.turn_id=$2 AND (a.task_id,a.task_epoch)=(coalesce(w.task_id,b.task_id),coalesce(w.task_epoch,b.task_epoch))))`, session, turn, outcome, message)
+  OR EXISTS(SELECT FROM task_cards j WHERE j.user_id=a.user_id AND j.target_session_id=$1 AND j.turn_id=$2 AND j.grant_ref=a.id))`, session, turn, outcome, message)
 }
 
 // Result publication is a separate capability. Private free text, tool output,
@@ -169,19 +159,9 @@ func (a *app) settleIngress(ctx context.Context) {
      g.id,coalesce(g.outcome,''),
      EXISTS(SELECT FROM bound_ingress x WHERE x.user_id=r.user_id AND x.id=r.id)
        AND (r.status='pending' OR EXISTS(SELECT FROM live_ingress x WHERE x.user_id=r.user_id AND x.grant_id=g.id)),
-     EXISTS(SELECT FROM workers w WHERE (w.user_id,w.task_id,w.task_epoch)=(r.user_id,r.task_id,r.task_epoch) AND w.status='failed')
-      OR EXISTS(SELECT FROM bot_collaborations b WHERE b.user_id=r.user_id AND b.task_id=r.task_id AND b.status='failed'),
-     EXISTS(SELECT FROM decisions d WHERE d.user_id=r.user_id AND d.task_id=r.task_id AND d.status='pending')
-      OR EXISTS(SELECT FROM workers w WHERE w.user_id=r.user_id AND w.task_id=r.task_id AND
-        (w.status IN ('running','queued') OR EXISTS(SELECT FROM worker_completion_listeners l WHERE l.user_id=w.user_id AND l.worker_id=w.id)))
-      OR EXISTS(SELECT FROM bot_collaborations b WHERE b.user_id=r.user_id AND b.task_id=r.task_id AND b.status IN ('queued','running','waiting_user'))
-      OR EXISTS(SELECT FROM bot_collaboration_turns j LEFT JOIN workers w ON w.user_id=j.user_id AND w.id=j.worker_id
-       LEFT JOIN bot_collaborations b ON b.user_id=j.user_id AND b.id=j.collaboration_id
-       WHERE j.user_id=r.user_id AND coalesce(w.task_id,b.task_id)=r.task_id)
-      OR EXISTS(SELECT FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE m.session_id=r.session_id
-       AND m.queue_input#>>'{source,grant}'=g.id AND (m.status='queued' OR s.active_turn_id=m.turn_id)),
-     EXISTS(SELECT FROM workers w WHERE w.user_id=r.user_id AND w.task_id=r.task_id AND w.status='canceled')
-      OR EXISTS(SELECT FROM bot_collaborations b WHERE b.user_id=r.user_id AND b.task_id=r.task_id AND b.status='canceled')
+     EXISTS(SELECT FROM task_cards b WHERE b.user_id=r.user_id AND b.grant_ref=g.id AND b.status='failed'),
+     EXISTS(SELECT FROM task_cards b WHERE b.user_id=r.user_id AND (b.grant_ref=g.id OR (b.task_id=r.task_id AND b.task_epoch=r.task_epoch)) AND b.status IN ('pending','running')),
+     EXISTS(SELECT FROM task_cards b WHERE b.user_id=r.user_id AND b.grant_ref=g.id AND b.status='canceled')
     FROM admissions r JOIN items i ON i.user_id=r.user_id AND i.id=r.task_id
     JOIN admissions g ON g.user_id=r.user_id AND (g.parent_admission_id=r.id OR (r.status<>'approved' AND g.id=r.id))
     WHERE r.user_id=$1 AND r.id=$2 AND r.finalized_at IS NULL FOR UPDATE OF r,g`, r.User, r.ID).Scan(&channel, &source, &session, &task, &code, &grant, &outcome, &valid, &failed, &blocked, &stopped)
@@ -207,6 +187,7 @@ func (a *app) settleIngress(ctx context.Context) {
 					settleDecision(ctx, t, r.User, session, d.ID, "expired")
 				}
 				refreshSessionNeedsYou(ctx, t, r.User, session)
+				exec(ctx, t, "UPDATE task_cards SET status='canceled' WHERE user_id=$1 AND grant_ref=$2 AND to_kind='pai' AND status IN ('pending','running')", r.User, grant)
 				exec(ctx, t, `UPDATE session_messages SET status='failed',error='Request expired' WHERE session_id=$1 AND status='queued' AND queue_input#>>'{source,grant}'=$2`, session, grant)
 			}
 			exec(ctx, t, `UPDATE admissions SET finalized_at=now(),status=CASE WHEN $3 AND status IN ('active','pending') THEN 'revoked' ELSE status END,

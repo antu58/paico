@@ -18,9 +18,9 @@ func TestAgyAuthReceiptSkipsRetries(t *testing.T) {
 	if r == nil || r.Kind != "receipt" || !d.saveOutcome(r, chatModelReply{}, cliAuthRequired) {
 		t.Fatal("receipt failure was not committed")
 	}
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='completed' AND result_summary='原始结论'
-		AND NOT EXISTS(SELECT 1 FROM bot_collaboration_turns)
-		AND (SELECT count(*) FROM session_messages WHERE session_id=$2 AND content LIKE '%查看协作卡片%')=1`, request.Collaboration, f.origin)
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='done' AND result_summary='原始结论'
+		AND NOT EXISTS(SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') )
+		AND (SELECT count(*) FROM task_cards WHERE target_session_id=$2 AND reply_to_card_id=$1 AND status='failed')=1`, request.Collaboration, f.origin)
 }
 
 func TestOrdinaryCollaborationReceiptRetryBudget(t *testing.T) {
@@ -44,15 +44,15 @@ func TestOrdinaryCollaborationReceiptRetryBudget(t *testing.T) {
 			t.Fatal("failed receipt claimed without backoff")
 		}
 		if attempt < 2 {
-			f.fact(`SELECT 1 FROM bot_collaboration_turns WHERE id=$1 AND attempts=$2 AND turn_id IS NULL
+			f.fact(`SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND id=$1 AND attempts=$2 AND turn_id IS NULL
 				AND available_at-now() BETWEEN ($3::int-1)*interval '1 second' AND $3*interval '1 second'`, r.ID, attempt+1, 2<<attempt)
-			exec(ctx, db, "UPDATE bot_collaboration_turns SET available_at=now() WHERE id=$1", r.ID)
+			exec(ctx, db, "UPDATE task_cards SET available_at=now() WHERE id=$1", r.ID)
 		} else {
 			d.saveOutcome(r, chatModelReply{Text: "late"}, nil)
 		}
 	}
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='completed' AND result_summary='原始结论'
-		AND NOT EXISTS(SELECT 1 FROM bot_collaboration_turns)
-		AND (SELECT count(*) FROM session_messages WHERE session_id=$2 AND content LIKE '%查看协作卡片%')=1
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='done' AND result_summary='原始结论'
+		AND NOT EXISTS(SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') )
+		AND (SELECT count(*) FROM task_cards WHERE target_session_id=$2 AND reply_to_card_id=$1 AND status='failed')=1
 		AND NOT EXISTS(SELECT 1 FROM session_messages WHERE content='late')`, request.Collaboration, f.origin)
 }

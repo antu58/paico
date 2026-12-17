@@ -35,7 +35,7 @@ func TestLegacyToolChatReadOnly(t *testing.T) {
 		}
 		for _, action := range []string{
 			`{"action":"devices.rename","input":{"device":"desk","alias":"changed"}}`,
-			`{"action":"devices.use","input":{"device":"desk","goal":"fixture"}}`,
+			`{"action":"cards.send","input":{"to":"device:desk","description":"fixture"}}`,
 			`{"action":"projects.create","input":{"name":"changed"}}`,
 		} {
 			req := httptest.NewRequest("POST", "/internal/tools/use_action", strings.NewReader(action))

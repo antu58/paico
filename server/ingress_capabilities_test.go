@@ -51,7 +51,7 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 			f.submit(e, "请记住测试偏好并执行检查")
 			var session, task, grant, decision string
 			must(a.db.QueryRow("SELECT session_id,task_id,id,coalesce(decision_id,'') FROM admissions WHERE actor=$1", e.ConnectorID).Scan(&session, &task, &grant, &decision))
-			dispatch := map[string]any{"action": "devices.use", "input": map[string]any{"device": "device", "goal": "check", "secret_refs": []string{"ci"}}}
+			dispatch := map[string]any{"action": "cards.send", "input": map[string]any{"to": "device:device", "description": "check", "secret_refs": []string{"ci"}}}
 			callback := func(token, name string, input any, status int) []byte {
 				req := httptest.NewRequest("POST", "/internal/tools/"+name, bytes.NewReader(mustJSON(input)))
 				req.Header.Set("Authorization", "Bearer "+token)
@@ -64,7 +64,7 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				return w.Body.Bytes()
 			}
 			if mode == requireApproval {
-				if decision == "" || a.foregroundDispatcher().claim(ctx) != nil || exists(ctx, a.db, "SELECT FROM live_ingress WHERE grant_id=$1", grant) {
+				if decision == "" || a.collaborationDispatcher().claim(ctx) != nil || exists(ctx, a.db, "SELECT FROM live_ingress WHERE grant_id=$1", grant) {
 					t.Fatal("unapproved turn admitted")
 				}
 				// Even a stale callback attached to this pending grant must fail closed.
@@ -78,8 +78,8 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				callback(key, "use_action", dispatch, 403)
 				callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/approvals/"+grant, "answerApproval", string(mustJSON(map[string]string{"task_id": task, "activity_id": decision, "decision": "allow"})), false, 200)
 			}
-			job := a.foregroundDispatcher().claim(ctx)
-			if job == nil || job.session != session {
+			job := a.collaborationDispatcher().claim(ctx)
+			if job == nil || job.Session != session {
 				t.Fatal("missing admitted job")
 			}
 			canWrite, canExecute := mode == fullTrust, mode != botJudged
@@ -104,7 +104,7 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				callback(in.Token, "save_memory", map[string]any{"note": "测试偏好为简明摘要"}, map[bool]int{true: 200, false: 403}[canWrite])
 				callback(in.Token, "use_action", map[string]any{"action": "secrets.list", "input": map[string]any{}}, map[bool]int{true: 200, false: 403}[canExecute])
 				if canExecute {
-					callback(in.Token, "use_action", map[string]any{"action": "devices.use", "input": map[string]any{"device": "device", "goal": "check", "secret_refs": []string{"ungranted"}}}, 403)
+					callback(in.Token, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{"to": "device:device", "description": "check", "secret_refs": []string{"ungranted"}}}, 403)
 				} else {
 					callback(in.Token, "ask_project_task", map[string]string{"question": "继续吗？"}, 200)
 				}
@@ -113,7 +113,7 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 			}))
 			defer model.Close()
 			a.runtimeURL = model.URL
-			a.runBackgroundForeground(ctx, job)
+			a.collaborationDispatcher().runJob(ctx, job)
 			if !exists(ctx, a.db, "SELECT FROM bot_sessions WHERE id=$1 AND memory_seen_seq IS NOT NULL AND external_session_audience<>''", session) {
 				t.Error("committed card did not acknowledge projected version")
 			}

@@ -28,11 +28,9 @@ class Stage4ScheduleUiTest {
             return node(tag).assertIsDisplayed()
         }
         fun openSchedules() {
-            if (wide) node("rail-Schedules").assertIsDisplayed().performClick()
-            else {
-                node("nav-Me").assertIsDisplayed().performClick()
-                node("me-entry-Schedules").performScrollTo().assertIsDisplayed().performClick()
-            }
+            node(if (wide) "rail-Tasks" else "nav-Tasks").assertIsDisplayed().performClick()
+            node("tasks-filter").performClick()
+            node("tasks-filter-periodic").performClick()
             node("schedule-screen").assertIsDisplayed()
         }
         ready()
@@ -47,14 +45,14 @@ class Stage4ScheduleUiTest {
             compose.enterPreviewIfSignedOut(model)
             ready { model.signedIn && model.preview && model.workspace.schedules.size == 3 }
             if (wide) {
-                node("rail-Schedules").assertIsDisplayed()
+                node("rail-Schedules").assertDoesNotExist()
                 node("primary-bottom-nav").assertDoesNotExist()
             } else {
                 node("nav-Me").performClick()
                 node("primary-bottom-nav").assertIsDisplayed()
                 primaryPages.forEach { node("nav-${it.name}").assertIsDisplayed() }
                 node("nav-Schedules").assertDoesNotExist()
-                node("me-entry-Schedules").performScrollTo().assertIsDisplayed()
+                node("me-entry-Schedules").assertDoesNotExist()
                 compose.onNodeWithText(t("扩展", "Extensions")).assertIsDisplayed()
                 shot("me")
             }
@@ -62,8 +60,7 @@ class Stage4ScheduleUiTest {
             compose.onAllNodesWithTag("page-top-bar").assertCountEquals(1)
             node("primary-bottom-nav").assertDoesNotExist()
             if (wide) {
-                node("rail-Schedules").assertIsSelected()
-                compose.onNodeWithContentDescription(t("返回", "Back")).assertDoesNotExist()
+                compose.onNodeWithContentDescription(t("返回", "Back")).assertIsDisplayed()
             } else {
                 compose.onNodeWithContentDescription(t("返回", "Back")).assertIsDisplayed()
                 compose.onNodeWithContentDescription(t("返回", "Back")).performClick()

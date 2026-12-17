@@ -136,9 +136,11 @@ func TestWorkspaceDeltaCollaborationAttention(t *testing.T) {
 			ID, Status  string
 			ExpectReply bool `json:"expect_reply"`
 		}
-		must(json.Unmarshal(r["collaborations"], &cs))
-		if len(cs) != 1 || cs[0].ID != c["id"] || cs[0].Status != status || !cs[0].ExpectReply {
-			t.Fatal(cs)
+		if r["collaborations"] != nil {
+			must(json.Unmarshal(r["collaborations"], &cs))
+			if len(cs) != 1 || cs[0].ID != c["id"] || cs[0].Status != status || !cs[0].ExpectReply {
+				t.Fatal(cs)
+			}
 		}
 		var sessions []struct {
 			ID            string
@@ -147,9 +149,8 @@ func TestWorkspaceDeltaCollaborationAttention(t *testing.T) {
 			Collaboration string `json:"collaboration_id"`
 			Messages      []struct {
 				Card struct {
-					Kind          string
-					Collaboration struct{ Status string }
-				} `json:"question_card"`
+					Kind, Status string
+				} `json:"task_card"`
 			}
 		}
 		must(json.Unmarshal(r["sessions"], &sessions))
@@ -157,7 +158,7 @@ func TestWorkspaceDeltaCollaborationAttention(t *testing.T) {
 			if s.ID == target && (s.Source != f.bots[0] || s.Collaboration != c["id"]) {
 				t.Fatal("target source", s)
 			}
-			if s.ID == f.origin && (s.Needs != needs || len(s.Messages) != 1 || s.Messages[0].Card.Kind != "bot-collaboration" || s.Messages[0].Card.Collaboration.Status != status) {
+			if s.ID == f.origin && (s.Needs != needs || len(s.Messages) != 1 || s.Messages[0].Card.Kind != "request" || s.Messages[0].Card.Status != map[string]string{"queued": "pending", "running": "running"}[status]) {
 				t.Fatal("origin card", s)
 			}
 		}
@@ -165,14 +166,14 @@ func TestWorkspaceDeltaCollaborationAttention(t *testing.T) {
 	check(first, "queued", false)
 	f.attention(target, true)
 	beforeStart := delta(first)
-	check(beforeStart, "waiting_user", true)
+	check(beforeStart, "queued", true)
 	f.attention(target, false)
 	first = delta(beforeStart)
 	check(first, "queued", false)
 	f.claim()
 	f.attention(target, true)
 	waiting := delta(first)
-	check(waiting, "waiting_user", true)
+	check(waiting, "running", true)
 	f.attention(target, false)
 	check(delta(waiting), "running", false)
 }

@@ -798,6 +798,10 @@ internal fun AllProjectTasksScreen(model: AppModel) {
                     LinearChevronDown(size = 12.dp)
                 }
                 LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    LinearDropdownItem(text = model.t("周期", "Schedules"), modifier = Modifier.testTag("tasks-filter-periodic"), onClick = {
+                        menu = false
+                        model.page = Page.Schedules
+                    })
                     TaskFilter.entries.forEach { option ->
                         LinearDropdownItem(text = model.t(option.zh, option.en), modifier = Modifier.testTag("tasks-filter-${option.wire}"),
                             leadingIcon = { if (option != TaskFilter.Open) TaskStatusGlyph(option.wire) },

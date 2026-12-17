@@ -28,7 +28,7 @@ func (a *app) startEventPlatform(ctx context.Context) (func(), error) {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { runEventRelay(ctx, a.db, pub) })
-	router := DomainEventRouter{a, eventCooldown()}
+	router := DomainEventRouter{a, 0}
 	wg.Go(func() { eventrouter.Run(ctx, sub, router.consume) })
 	return func() { cancel(); wg.Wait(); producer.Close(); consumer.Close() }, nil
 }
@@ -58,11 +58,6 @@ func (r DomainEventRouter) routeCommitted(ctx context.Context, e DomainEvent) (e
 			}
 		}
 	}()
-	routed := false
-	r.app.cloudAgentTx(ctx, func(t *sql.Tx) { routed = r.Route(ctx, t, e, time.Now()) })
-	if routed {
-		r.app.foregroundDispatcher().signal()
-		r.app.collaborationDispatcher().signal()
-	}
+	r.app.cloudAgentTx(ctx, func(t *sql.Tx) { r.Route(ctx, t, e, time.Now()) })
 	return nil
 }

@@ -46,7 +46,7 @@ internal fun ScheduleScreen(model: AppModel, wide: Boolean) {
     ReportDetailVisibility(!wide)
     Column(Modifier.fillMaxSize().background(linear.canvas).testTag("schedule-screen")) {
         PageTopBar(
-            model, pageTitle(model, Page.Schedules), back = if (wide) null else ({ model.page = Page.Me }),
+            model, pageTitle(model, Page.Schedules), back = { model.page = Page.Tasks },
             bell = false,
             actions = {
                 Text(
@@ -154,6 +154,7 @@ private fun ScheduleCard(model: AppModel, task: ScheduledTask, wide: Boolean, re
                 }
                 if (expanded) Text(task.last_error, color = linear.secondary, style = MaterialTheme.typography.labelSmall)
             }
+            task.task_id?.let { ScheduleHistory(model, task, it) }
             HorizontalDivider(color = linear.border)
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
                 val padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
@@ -187,5 +188,34 @@ private fun ScheduleStatusLabel(model: AppModel, task: ScheduledTask) {
         ScheduleStatus.Active -> LinearStatus(model.t("已启用", "Enabled"), linear.success, dot = true)
         ScheduleStatus.Paused -> LinearStatus(model.t("已暂停", "Paused"), linear.secondary, dot = true)
         ScheduleStatus.Completed -> LinearStatus(model.t("已完成", "Completed"), linear.secondary, dot = true)
+    }
+}
+
+@Composable
+private fun ScheduleHistory(model: AppModel, task: ScheduledTask, id: String) {
+    var open by rememberSaveable(id) { mutableStateOf(false) }
+    LinearTextButton(onClick = { open = !open }) { Text(model.t("运行记录", "Run history")) }
+    if (!open) return
+    var cursor by remember(id, task.updated_at) { mutableLongStateOf(0) }
+    var rows by remember(id, task.updated_at) { mutableStateOf(emptyList<HandoffCard>()) }
+    var more by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(false) }
+    LaunchedEffect(id, task.updated_at, cursor) {
+        try {
+            val page = model.loadCards(id, cursor)
+            rows = rows + page
+            more = page.size == 50
+            error = false
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+          catch (_: Exception) { error = true }
+    }
+    if (error) Text(model.t("读取失败", "Failed to load"))
+    rows.groupBy { it.created_at.take(10) }.forEach { (day, cards) ->
+        var expanded by remember(day) { mutableStateOf(false) }
+        LinearTextButton(onClick = { expanded = !expanded }) { Text("$day · ${cards.size}") }
+        if (expanded) cards.forEach { card -> HandoffRow(model, card, task.session_id.orEmpty()) }
+    }
+    if (more && rows.isNotEmpty()) LinearTextButton(onClick = { cursor = rows.last().created_seq }) {
+        Text(model.t("更早", "Earlier"))
     }
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 
@@ -794,9 +795,31 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 				message, origin.Session, origin.Turn, origin.historyAudience)
 			sessionID, messageID = origin.Session, message
 		}
-		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,auth_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16,''),$17)", p.UserID, job.ID, bot, p.Subject, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, job.AuthKind)
+		var parent, grant string
+		source := originOwner
+		callback := len(origins) > 0 && scheduleBool(i, "need_callback", true)
+		attachments := "[]"
+		if len(origins) > 0 {
+			parent = turnCollaboration(ctx, t, p.UserID, sourceSession, origins[0].Turn)
+			if parent != "" {
+				var root string
+				must(t.QueryRowContext(ctx, "SELECT root_id FROM task_cards WHERE user_id=$1 AND id=$2", p.UserID, parent).Scan(&root))
+				requireCardBudget(ctx, t, p.UserID, root)
+			}
+			if root, ok := ctx.Value(workspaceOriginContextKey{}).(string); ok && validRootOrigin(root) {
+				source = root
+			}
+			if call, ok := ctx.Value(workspaceCallContextKey{}).(callContext); ok {
+				grant = call.IngressID
+				attachments = cardAttachments(ctx, t, call, i)
+			}
+		}
+		if refs == nil {
+			refs = []string{}
+		}
+		exec(ctx, t, "SELECT set_config('paico.grant',$1,true),set_config('paico.callback',$2,true),set_config('paico.refs',$3,true),set_config('paico.attachments',$4,true)", grant, fmt.Sprint(callback), string(mustJSON(refs)), attachments)
+		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,auth_kind,collaboration_id,root_origin) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16,''),$17,nullif($18,''),$19)", p.UserID, job.ID, bot, p.Subject, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, job.AuthKind, parent, source)
 		touchTask(ctx, t, p.UserID, job.TaskID, sourceSession)
-		assignWorkerCollaboration(ctx, t, p.UserID, job.ID, origins)
 		syncWorker(ctx, t, p.UserID, job.ID)
 		rows, err := t.QueryContext(ctx, `SELECT s.id,s.name,s.description,v.version,v.content_hash,v.references_manifest FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND NOT s.builtin AND s.scope IN ('worker','both') ORDER BY s.id,v.version`, p.UserID, bot)
 		must(err)
@@ -833,6 +856,8 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	}
 	var sendErr error
 	if c, ok := ctx.Value(workspaceCallContextKey{}).(callContext); ok && c.IngressID != "" && !ingressLive(ctx, a.db, c) {
+		sendErr = context.Canceled
+	} else if !exists(ctx, a.db, `SELECT FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id) WHERE w.user_id=$1 AND w.id=$2 AND w.status='queued' AND n.online AND n.connection_id=$3`, p.UserID, job.ID, node.generation) {
 		sendErr = context.Canceled
 	} else {
 		sendErr = node.send(protocol.Message{Type: "dispatch", Job: &job, SecretBox: box})

@@ -1,3 +1,5 @@
+import { Handoff } from "./Handoff";
+import { composerKey, composerPlatform } from "./composerKeys";
 import { useToast } from "./Toast";
 import { WorkspaceActionQuestion } from "./WorkspaceActionQuestion";
 import { UserAvatar } from "./UserAvatar";
@@ -414,7 +416,7 @@ export function BotView({
   retryLocal: (turn:LocalTurn)=>void;
   discardLocal: (turn:LocalTurn)=>void;
   chatOperation: (action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) => Promise<boolean>;
-  attachmentApi: Pick<SkiffApi,"attachmentContent">;
+  attachmentApi: Pick<SkiffApi,"attachmentContent"|"taskReport">;
   connectorApi?: MemberConnectorApi;
   connectorSyncVersion?: number;
   openConnectorSession?: (id: string) => Promise<boolean>;
@@ -628,6 +630,9 @@ export function BotView({
   }
   const bridge=window.skiffDesktop;
   const desktop=Boolean(bridge?.isDesktop);
+  const appleKeys=composerPlatform(navigator);
+  const queueKey=appleKeys?"⌘⏎":"Ctrl+Enter";
+  const breakKey=appleKeys?"⇧⏎":"Shift+Enter";
   const localNode=desktop?state.nodes.find(node=>node.local):undefined;
   const localFiles=localFileDraft?.files??[];
   const selecting=Boolean(uploadingSelections[session?.session_id||""]);
@@ -804,7 +809,7 @@ export function BotView({
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
               const text = executionCardContent(m,state.nodes,lang);
               const ref = decisionRef(m);
-              const workerOnly = m.role === "assistant" && !text.trim() && !m.thinking?.trim() &&
+              const workerOnly = !m.task_card && m.role === "assistant" && !text.trim() && !m.thinking?.trim() &&
                 Boolean(m.workers?.length || m.worker_ids?.length) && !m.question_card && !m.execution_route &&
                 !m.item_ids?.length && !m.created_project_id && !m.created_group_id && !m.attachments?.length && !m.local_files?.length &&
                 !m.interrupted;
@@ -846,7 +851,9 @@ export function BotView({
                     <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                     <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                     {m.thinking?.trim() && <Thinking content={m.thinking} />}
-                    {m.status === "failed" ? <div className="failed-turn">
+                    {m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
+                      stop={id=>m.task_card?.to_kind==="device"?cancelWorker(id):cancelCollaboration(id)}/>
+                      : m.status === "failed" ? <div className="failed-turn">
                       <small role="status">{m.error ? cleanClientError(m.error, lang) : (zh ? "回复失败，请重试" : "The reply failed. Try again.")}</small>
                       {m.retryable !== false && m.source?.kind !== "collaboration" && <button type="button" className="secondary" disabled={disabled} onClick={async () => {
                         setSending(true);
@@ -912,12 +919,12 @@ export function BotView({
                         }
                       />
                     )}
-                    {m.workers?.map(worker => {
+                    {!m.task_card && m.workers?.map(worker => {
                       const record = state.workers.find(w => w.worker_id === worker.id);
                       return record ? <WorkerCard key={worker.id} worker={record} state={state} lang={lang} openTask={openWorker(worker.id)}/>
                         : <SessionWorkerCard key={worker.id} worker={{...worker,status:summaryById.get(worker.id)?.status ?? worker.status}} lang={lang} openTask={openWorker(worker.id)}/>;
                     })}
-                    {m.worker_ids?.filter(id=>!m.workers?.some(w=>w.id===id)).map((id) => {
+                    {!m.task_card && m.worker_ids?.filter(id=>!m.workers?.some(w=>w.id===id)).map((id) => {
                       const w = state.workers.find((x) => x.worker_id === id);
                       return (
                         w ? <WorkerCard key={id} worker={w} state={state} lang={lang} openTask={openWorker(id)}/> :
@@ -997,13 +1004,16 @@ export function BotView({
                 if(files.length){e.preventDefault();void addFiles(files);}
               }}
               onKeyDown={(e) => {
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing
-                ) {
+                const action=composerKey(e.nativeEvent,appleKeys,Boolean(turn),canSend);
+                if(action){
                   e.preventDefault();
-                  void submit(turn && e.altKey ? "queue" : undefined);
+                  if(action==="newline") {
+                    const field=e.currentTarget;
+                    if(!field.readOnly){
+                      field.setRangeText("\n",field.selectionStart,field.selectionEnd,"end");
+                      composerDraft?.setText(field.value);
+                    }
+                  } else if(!e.repeat)void submit(action==="queue"?"queue":undefined);
                 }
               }}
             />
@@ -1011,8 +1021,10 @@ export function BotView({
               {!desktop&&<input ref={fileInput} type="file" multiple hidden aria-label={lang==="zh"?"选择附件":"Choose attachments"} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void addFiles(files);}}/>}
               <button type="button" className="icon-button composer-attach" aria-label={lang==="zh"?"添加附件":"Add attachment"} title={lang==="zh"?"添加图片或文件":"Add image or file"} disabled={composerDisabled||selecting||Boolean(desktop&&!bridge?.pickChatFiles)||localFiles.length>=maxLocalFiles&&attachmentDrafts.length>=maxMessageAttachments} onClick={pickFiles}><Plus size={20}/></button>
               <div className="composer-actions">
-                {turn && <button type="button" className="composer-queue" disabled={!canSend} onClick={()=>void submit("queue")}>
-                  {zh?"排队":"Queue"}{!mobile && " ⌥⏎"}
+                {turn && <button type="button" className="composer-queue"
+                  title={mobile?undefined:zh?`Tab / ${queueKey} 排队，${breakKey} 换行`:`Tab / ${queueKey} to queue, ${breakKey} for a new line`}
+                  disabled={!canSend} onClick={()=>void submit("queue")}>
+                  {zh?"排队":"Queue"}{!mobile && " "+queueKey}
                 </button>}
                 <button type="submit" className="send-button" aria-label={zh?"发送消息":"Send message"} title={zh?"发送消息":"Send message"} disabled={!canSend}>
                   <ArrowUp size={17} strokeWidth={1.8} />

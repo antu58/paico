@@ -1575,6 +1575,10 @@ struct AllProjectTasksView: View {
             }
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
+                    NavigationLink { SchedulesView() } label: {
+                        Label(p.text("周期", "Schedules"), systemImage: "clock")
+                    }
+                    .accessibilityIdentifier("skiff-task-schedules")
                     ForEach(ProjectTaskFilter.allCases) { selection in
                         Button {
                             if selection != filter { remote = nil; failed = false; filter = selection }

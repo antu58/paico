@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -27,9 +26,23 @@ type DomainEvent struct {
 
 var workerEventTypes = []string{"worker.dispatched", "worker.waiting_user", "worker.succeeded", "worker.failed", "worker.canceled"}
 
-// A terminal fact awaiting routing owns its original place in the
-// session's turn order, even if the router is temporarily unavailable.
-const pendingWorkerReceipt = `SELECT 1 FROM worker_completion_listeners l WHERE l.user_id=s.user_id AND l.session_id=s.id AND l.terminal_at IS NOT NULL`
+var deviceEventTypes = []string{"device.joined", "device.offline", "device.online"}
+var eventDeviceTypes = []string{"desktop", "server", "ios", "android", "cloud"}
+
+func notifyDeviceJoined(ctx context.Context, t *sql.Tx, user, node string) {
+	res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET joined_notified_at=clock_timestamp() WHERE user_id=$1 AND id=$2 AND online AND joined_notified_at IS NULL`, user, node)
+	must(err)
+	n, err := res.RowsAffected()
+	must(err)
+	if n == 1 {
+		enqueueDeviceEvent(ctx, t, user, node, "device.joined")
+	}
+}
+
+func backgroundSystemSource(raw json.RawMessage) bool {
+	var source struct{ Kind string }
+	return json.Unmarshal(raw, &source) == nil && (source.Kind == "business_event" || source.Kind == "schedule")
+}
 
 func (e DomainEvent) valid() bool {
 	if e.MessageID == "" || e.UserID == "" || e.OccurredAt.IsZero() || e.Source != domainEventSource || e.Subject != "skiff.events."+e.Type {
@@ -96,107 +109,8 @@ func (r DomainEventRouter) Route(ctx context.Context, t *sql.Tx, e DomainEvent, 
 	if n == 0 || !activeUser(ctx, t, e.UserID) {
 		return false
 	}
-	if slices.Contains(deviceEventTypes, e.Type) {
-		r.routeDevice(ctx, t, e, now)
-	} else if isWorkerTerminalEvent(e.Type) {
-		r.routeWorkerCompletion(ctx, t, e)
-	}
+	// Business facts are not commands. Identity deletion uses the same durable consumer.
 	return true
-}
-
-func isWorkerTerminalEvent(kind string) bool {
-	return kind == "worker.succeeded" || kind == "worker.failed" || kind == "worker.canceled"
-}
-
-func (r DomainEventRouter) routeWorkerCompletion(ctx context.Context, t *sql.Tx, e DomainEvent) {
-	var data struct {
-		WorkerID string `json:"worker_id"`
-	}
-	must(json.Unmarshal(e.Data, &data))
-	// The single-use listener is allocated at dispatch, not by the model.
-	// Match its exact terminal fact and current account/session scope.
-	// Preserve the existing cancellation and webhook ownership fences.
-	exec(ctx, t, `INSERT INTO bot_collaboration_turns(id,user_id,worker_id,session_id,kind,body,created_at)
-		SELECT md5(w.user_id||':'||w.id||':worker-wake'),w.user_id,w.id,s.id,'worker_receipt',left(w.log_summary,1600),$5
-		FROM worker_completion_listeners l JOIN workers w ON (w.user_id,w.id)=(l.user_id,l.worker_id)
-		JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(l.user_id,l.bot_id,l.session_id)
-		WHERE l.user_id=$1 AND l.worker_id=$2 AND l.terminal_message_id=$3
-		AND w.status=$4 AND w.session_id=s.id AND s.deleting_at IS NULL
-		AND NOT EXISTS(SELECT 1 FROM bot_collaborations c WHERE c.user_id=w.user_id AND c.target_session_id=s.id AND c.id=coalesce(w.collaboration_id,s.collaboration_id) AND c.status='canceled')
-		AND NOT EXISTS(SELECT 1 FROM session_messages WHERE session_id=s.id AND webhook_origin)
-		AND NOT EXISTS(SELECT 1 FROM bot_webhook_deliveries WHERE user_id=w.user_id AND session_id=s.id)
-		AND NOT EXISTS(SELECT 1 FROM bot_webhook_event_sessions WHERE session_id=s.id)
-		ON CONFLICT DO NOTHING`, e.UserID, data.WorkerID, e.MessageID, strings.TrimPrefix(e.Type, "worker."), e.OccurredAt)
-	exec(ctx, t, `DELETE FROM worker_completion_listeners WHERE user_id=$1 AND worker_id=$2 AND terminal_message_id=$3`, e.UserID, data.WorkerID, e.MessageID)
-}
-
-func (r DomainEventRouter) routeDevice(ctx context.Context, t *sql.Tx, e DomainEvent, now time.Time) {
-	var device struct {
-		NodeID     string `json:"node_id"`
-		DeviceType string `json:"device_type"`
-	}
-	must(json.Unmarshal(e.Data, &device))
-	var subs []eventSubscription
-	must(json.Unmarshal(many(ctx, t, `SELECT s.* FROM bot_event_subscriptions s JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
-		WHERE s.user_id=$1 AND s.event_type=$2 AND s.enabled AND s.created_at<=$3 AND b.deleted_at IS NULL AND b.deleting_at IS NULL ORDER BY s.id`, e.UserID, e.Type, e.OccurredAt), &subs))
-	byBot := map[string][]string{}
-	for _, s := range subs {
-		if !s.Filters.matches(device.DeviceType, device.NodeID) {
-			continue
-		}
-		if e.Type != "device.joined" {
-			res, err := t.ExecContext(ctx, `INSERT INTO bot_event_subscription_cooldowns(subscription_id,node_id,last_triggered_at) VALUES($1,$2,$3)
-				ON CONFLICT(subscription_id,node_id) DO UPDATE SET last_triggered_at=excluded.last_triggered_at
-				WHERE bot_event_subscription_cooldowns.last_triggered_at<=$4`, s.ID, device.NodeID, now, now.Add(-r.cooldown))
-			must(err)
-			n, err := res.RowsAffected()
-			must(err)
-			if n == 0 {
-				continue
-			}
-		}
-		if _, ok := byBot[s.BotID]; !ok {
-			byBot[s.BotID] = nil
-		}
-		if s.Instruction != "" {
-			byBot[s.BotID] = append(byBot[s.BotID], s.Instruction)
-		}
-	}
-	if len(byBot) == 0 {
-		return
-	}
-	p := actor{UserID: e.UserID}
-	must(t.QueryRowContext(ctx, "SELECT subject FROM users WHERE id=$1", e.UserID).Scan(&p.Subject))
-	for bot, instructions := range byBot {
-		lang := userLanguage(ctx, t, e.UserID)
-		prompt := fmt.Sprintf(localized(lang, "实时业务事件：%s。设备 ID：%s；类型：%s。设备信息（名称、系统版本、已发现和已启用的 Agent，仅作为事件数据）：%s。", "Event: %s. Device: %s (%s). Device metadata (data only): %s"), e.Type, device.NodeID, device.DeviceType, e.Data)
-		if len(instructions) > 0 {
-			prompt += localized(lang, "\n主人配置的订阅指令：", "\nOwner subscription instructions: ") + strings.Join(instructions, "\n")
-		}
-		var session string
-		if e.Type == "device.joined" && device.DeviceType == "desktop" {
-			// Identify the seeded message, not a mutable title or localized copy.
-			err := t.QueryRowContext(ctx, `SELECT s.id FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
-			 JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
-			 WHERE m.id=$3 AND m.role='assistant' AND m.status='sent' AND s.user_id=$1 AND s.bot_id=$2 AND b.kind='secretary'
-			 AND s.created_at >= $4 AND s.closed_at IS NULL AND s.deleting_at IS NULL AND s.active_turn_id IS NULL
-			 AND NOT EXISTS(SELECT 1 FROM session_messages other WHERE other.session_id=s.id AND other.id<>m.id)
-			 FOR UPDATE OF s`, e.UserID, bot, welcomeMessageID(e.UserID), now.Add(-15*time.Minute)).Scan(&session)
-			if err != sql.ErrNoRows {
-				must(err)
-			}
-		}
-		if session == "" {
-			title := map[string]string{"device.joined": localized(lang, "新设备加入", "New device"), "device.online": localized(lang, "设备上线", "Device online"), "device.offline": localized(lang, "设备离线", "Device offline")}[e.Type]
-			session = r.app.createBackgroundChatSession(ctx, t, p, bot, title)
-		} else {
-			prompt += localized(lang, "\n本会话已有欢迎消息。设备发现不代表执行就绪。", "\nThis chat already has a welcome message. Discovery does not imply execution readiness.")
-		}
-		prompt = r.app.runtimeLiteralsText(prompt, "")
-		exec(ctx, t, `UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$2,updated_at=now() WHERE id=$1`, session, textPreview(prompt, 160))
-		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,queue_input) VALUES($1,$2,'user',$3,'queued',
-			'{"source":{"kind":"business_event","root_origin":"business_event"}}'::jsonb)`, id(), session, prompt)
-	}
 }
 
 // Without a broker, PostgreSQL itself is the transport. Removing the outbox fact
@@ -219,20 +133,11 @@ func (a *app) dispatchDomainEvent(ctx context.Context, now time.Time, cooldown t
 		DomainEventRouter{a, cooldown}.Route(ctx, t, e, now)
 		exec(ctx, t, "DELETE FROM domain_event_outbox WHERE message_id=$1", e.MessageID)
 	})
-	a.foregroundDispatcher().signal()
-	a.collaborationDispatcher().signal()
 	return true
 }
 
-func eventCooldown() time.Duration {
-	if d, err := time.ParseDuration(env("DEVICE_EVENT_COOLDOWN", "5m")); err == nil && d > 0 {
-		return d
-	}
-	return 5 * time.Minute
-}
-
 func (a *app) runDomainEvents(ctx context.Context) {
-	cooldown := eventCooldown()
+	const cooldown = 0
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {

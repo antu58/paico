@@ -1520,7 +1520,29 @@ struct DeviceFileRef: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+struct HandoffCard: Codable, Identifiable, Equatable {
+    struct FileRef: Codable, Equatable {
+        var kind: String; var ref: String; var display_name: String; var size: Int64
+        var task_id: String?
+    }
+    var id: String; var kind: String; var task_code: String?; var task_id: String?
+    var created_at: String; var created_seq: Int64
+    var from_name: String?; var to_name: String?; var from_kind: String; var to_kind: String
+    var status: String; var outcome: String?; var phase: String?; var progress_note: String?
+    var reply_to_message_id: String?; var description: String; var result_summary: String?
+    var need_callback: Bool; var attachments: [FileRef]?
+    var receipt: Bool { kind == "receipt" }
+    var active: Bool { !receipt && ["pending", "running"].contains(status) }
+    var displayStatus: String {
+        let value = outcome ?? phase ?? status
+        return value == "done" ? "completed" : value == "pending" ? "queued" : value
+    }
+}
+struct HandoffPage: Decodable { var cards: [HandoffCard] }
+struct ReportPage: Decodable { var text: String; var next_offset: Int; var report_chars: Int }
+
 struct ChatMessage: Codable, Identifiable, Equatable {
+    var task_card: HandoffCard? = nil
     var id = UUID().uuidString
     var client_message_id: String? = nil
     var role: String
@@ -1579,7 +1601,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var workspaceAction: WorkspaceAction? { question_card?.kind == "workspace-action" ? question_card?.workspace_action : nil }
     var workerDecision: WorkerDecision? { question_card?.kind == "worker-decision" ? question_card?.worker_decision : nil }
     func completes(_ turn: String?, owner: String? = nil, messageID: String? = nil) -> Bool {
-        guard role == "assistant", !isApproval, question_card?.kind != "bot-collaboration",
+        guard role == "assistant", task_card == nil, !isApproval, question_card?.kind != "bot-collaboration",
               (activity_turn_id ?? "").isEmpty else { return false }
         return (turn != nil && turn_id == turn) || (owner != nil && reply_to_message_id == owner) || id == messageID
     }
@@ -1912,6 +1934,7 @@ struct ScheduleLimits: Codable, Equatable {
 }
 
 struct ScheduledTask: Codable, Equatable, Identifiable {
+    var task_id: String? = nil
     var id: String
     var user_id: String
     var creator_bot_id: String?

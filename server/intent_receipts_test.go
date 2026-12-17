@@ -142,7 +142,7 @@ func TestToolIntentReclaimAndIndependentCalls(t *testing.T) {
 	if send(key) != first {
 		t.Fatal("reclaim created another collaboration")
 	}
-	f.fact("SELECT 1 WHERE (SELECT count(*) FROM bot_collaborations WHERE origin_session_id=$1)=1 AND (SELECT count(*) FROM bot_collaboration_turns WHERE session_id=$2 AND kind='request')=1", f.origin, target)
+	f.fact("SELECT 1 WHERE (SELECT count(*) FROM task_cards WHERE origin_session_id=$1)=1 AND (SELECT count(*) FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND target_session_id=$2 AND kind='request')=1", f.origin, target)
 	// Release the initiating turn so its single receipt can run. Both members
 	// must get their own projection, not two copies in either conversation.
 	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -162,8 +162,8 @@ func TestToolIntentReclaimAndIndependentCalls(t *testing.T) {
 		}
 		d.runJob(f.ctx, j)
 	}
-	f.fact("SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content<>'')=1 AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='')=1", f.origin)
-	f.fact("SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='user')=1 AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant')=1", target)
+	f.fact("SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content<>'')=1 AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='')=2", f.origin)
+	f.fact("SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='user')=0 AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant')=1", target)
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", f.origin, turn)
 	if send(digest("new rpc id")) == first {
 		t.Fatal("independent collaboration lost")

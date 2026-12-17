@@ -57,8 +57,9 @@ func TestDeletedAccountFencesBackgroundWork(t *testing.T) {
 		t.Fatal("fixture must not depend on an avatar")
 	}
 	schedule := id()
-	exec(ctx, a.db, `INSERT INTO scheduled_tasks(user_id,id,executor_bot_id,schedule_kind,interval_seconds,content,next_run_at)
-        VALUES($1,$2,$3,'interval',3600,'review',now()-interval '1 hour')`, p.UserID, schedule, bot)
+	exec(ctx, a.db, `WITH definition AS (INSERT INTO items(user_id,id,bot_id,title) VALUES ($1,$2,$3,'schedule') RETURNING id)
+ INSERT INTO scheduled_tasks(task_id,user_id,id,executor_bot_id,schedule_kind,interval_seconds,content,next_run_at)
+        VALUES($2,$1,$2,$3,'interval',3600,'review',now()-interval '1 hour')`, p.UserID, schedule, bot)
 	exec(ctx, a.db, `INSERT INTO schedule_run_requests(user_id,schedule_id) VALUES($1,$2)`, p.UserID, schedule)
 	var hook protocol.BotWebhookCredential
 	must(json.Unmarshal(callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/webhooks", "createBotWebhook", `{"name":"review"}`, false, 201).Body.Bytes(), &hook))

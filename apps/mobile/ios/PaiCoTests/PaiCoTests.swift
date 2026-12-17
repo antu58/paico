@@ -7,6 +7,16 @@ import ImageIO
 @testable import PaiCo
 
 final class ChatCardSummaryTests: XCTestCase {
+    func testHardwareComposerKeys() {
+        for flags: UIKeyModifierFlags in [[], .command, .alternate, .control, .shift] {
+            XCTAssertNil(ComposerKey.resolve("\r", flags: flags, composing: true, canQueue: true))
+            XCTAssertEqual(ComposerKey.resolve("\r", flags: flags, composing: false, canQueue: false), flags.isEmpty ? .send : .newline)
+            XCTAssertEqual(ComposerKey.resolve("\r", flags: flags, composing: false, canQueue: true), flags.isEmpty ? .send : (flags == .command || flags == .alternate ? .queue : .newline))
+        }
+        XCTAssertNil(ComposerKey.resolve("\t", flags: [], composing: true, canQueue: true))
+        XCTAssertNil(ComposerKey.resolve("\t", flags: [], composing: false, canQueue: false))
+        XCTAssertEqual(ComposerKey.resolve("\t", flags: [], composing: false, canQueue: true), .queue)
+    }
     func testCompactReceiptAndPlainPaths() {
         let receipt = #"已在 `/tmp/workspace` 创建 [paico-mac-agy-check.md](file:///tmp/workspace/paico-mac-agy-check.md)。实际读回与校验结果如下： - **读回内容**： `PaiCo Mac 530\n` - **字节数**： 14 字节"#
         XCTAssertEqual(NativeMarkdown.summary(receipt), #"已在 /tmp/workspace 创建 paico-mac-agy-check.md。实际读回与校验结果如下： 读回内容： PaiCo Mac 530\n 字节数： 14 字节"#)
@@ -2339,7 +2349,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertNotEqual(active.creator_bot_id, active.executor_bot_id)
         XCTAssertFalse(paused.last_error.isEmpty)
         XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
-        XCTAssertTrue(Area.tabletAreas.contains(.schedules))
+        XCTAssertFalse(Area.tabletAreas.contains(.schedules))
         let stop = await app.setScheduleEnabled(active.id, enabled: false)
         XCTAssertTrue(stop)
         XCTAssertEqual(app.currentOperationToast?.title_en, "Schedule paused")
@@ -6835,14 +6845,21 @@ final class PaiCoTests: XCTestCase {
         let editor = TabletComposer.Editor()
         var actions: [Bool] = []
         editor.onSubmit = { actions.append($0) }
-        let commands = try XCTUnwrap(editor.keyCommands)
-        for flags in [UIKeyModifierFlags.alternate, []] {
-            let command = try XCTUnwrap(commands.first { $0.input == "\r" && $0.modifierFlags == flags })
+        XCTAssertFalse(try XCTUnwrap(editor.keyCommands).contains { $0.input == "\t" })
+        editor.canQueue = true
+        func press(_ input: String, _ flags: UIKeyModifierFlags = []) throws {
+            let command = try XCTUnwrap(editor.keyCommands?.first { $0.input == input && $0.modifierFlags == flags })
             XCTAssertTrue(command.wantsPriorityOverSystemBehavior)
             XCTAssertTrue(UIApplication.shared.sendAction(try XCTUnwrap(command.action), to: editor, from: command, for: nil))
         }
-        XCTAssertEqual(actions, [true, false])
-        XCTAssertFalse(commands.contains { $0.modifierFlags.contains(.shift) })
+        try press("\r", .alternate)
+        try press("\r", .command)
+        try press("\t")
+        try press("\r")
+        try press("\r", .shift)
+        try press("\r", .control)
+        XCTAssertEqual(actions, [true, true, true, false])
+        XCTAssertEqual(editor.text, "\n\n")
     }
 
     @MainActor func testTextOnlyDecisionPreview() async throws {
@@ -9049,7 +9066,7 @@ final class GlobalSearchTests: XCTestCase {
     @MainActor func testPhoneTabsPlaceSearchBeforeMeWithConsistentMetadata() {
         XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
         XCTAssertFalse(Area.tabletAreas.contains(.search))
-        XCTAssertEqual(Area.tabletAreas, [.bots, .tasks, .projects, .skills, .nodes, .schedules])
+        XCTAssertEqual(Area.tabletAreas, [.bots, .tasks, .projects, .skills, .nodes])
         XCTAssertEqual(ProjectTaskFilter.active.map(\.rawValue), ["needs-you", "doing", "todo", "planned"])
         XCTAssertTrue(ProjectTaskFilter.needsYou.includes(ProjectTask(id: "legacy", project_id: nil, title: "Legacy", status: "blocked")))
         XCTAssertEqual(Area.search.icon, .search)

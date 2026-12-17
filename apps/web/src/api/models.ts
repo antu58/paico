@@ -147,7 +147,16 @@ export type Session = ChatDefaults & {
   worker_ids?: string[];
   workers?: WorkerSummary[];
 };
+export type HandoffCard = {
+  id:string; task_id?:string; task_code?:string; kind:"request"|"receipt"|"decision";
+  from_name?:string; to_name?:string; from_kind:string; to_kind:string;
+  status:string; outcome?:string; phase?:string; progress_note?:string;
+  created_seq:number; created_at:string; reply_to_message_id?:string; need_callback:boolean;
+  description:string; result_summary?:string;
+  attachments?:{kind:"report"|"file"; ref:string; display_name:string; task_id?:string}[];
+};
 export type Message = {
+  task_card?:HandoffCard;
   message_id: string;
   client_message_id?: string;
   role: "user" | "assistant" | "system";
@@ -387,6 +396,7 @@ export type UserNotification = NotificationToast & {
   resolved_at?: string | null;
 };
 export type ScheduledTask = {
+  task_id?:string;
   id: string;
   user_id: string;
   creator_bot_id: string | null;
@@ -523,6 +533,8 @@ export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceTool
   load(signal?:AbortSignal): Promise<Workspace>;
   search(options: SearchOptions, signal?: AbortSignal): Promise<SearchResult>;
   sync?(options?: WorkspaceSyncOptions): Promise<Workspace>;
+  taskCards?(id:string,before:number,signal?:AbortSignal):Promise<{cards:HandoffCard[]}>;
+  taskReport?(task:string,id:string,offset:number):Promise<{text:string;next_offset:number;report_chars:number}>;
   listWorkspaceTasks(signal?:AbortSignal):Promise<TaskProjection>;
   listProjectTasks(id:string, signal?:AbortSignal):Promise<TaskProjection>;
   reopenProjectTask(taskId:string, summary?:string, version?:number):Promise<Workspace>;

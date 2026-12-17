@@ -1,3 +1,5 @@
+import { CardHistory } from "./Handoff";
+import type { SkiffApi } from "../api/models";
 import { memberDisplayName } from "../api/memberNames";
 import { useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, CheckCircle2, Clock, LoaderCircle, MessageSquare, PauseCircle, Play, Trash2 } from "lucide-react";
@@ -19,8 +21,8 @@ function ScheduleStatus({task, lang}: {task: ScheduledTask; lang: Lang}) {
   return <span className="schedule-status active"><span className="schedule-active-dot" />{zh ? "已启用" : "Enabled"}</span>;
 }
 
-function ScheduleRow({task, lang, mutate, openSession, confirmDelete}: {
-  task: ScheduledTask; lang: Lang; mutate: Mutate;
+function ScheduleRow({task, api, lang, mutate, openSession, confirmDelete}: {
+  api?:SkiffApi; task: ScheduledTask; lang: Lang; mutate: Mutate;
   openSession: () => void; confirmDelete: () => void;
 }) {
   const zh = lang === "zh";
@@ -64,6 +66,7 @@ function ScheduleRow({task, lang, mutate, openSession, confirmDelete}: {
       {task.session_id && <button type="button" className="schedule-action" onClick={openSession}><MessageSquare size={15} strokeWidth={1.8} />{zh ? "查看会话" : "View chat"}</button>}
       <button type="button" className="schedule-action schedule-delete" disabled={busy} onClick={confirmDelete}><Trash2 size={15} strokeWidth={1.8} />{zh ? "删除" : "Delete"}</button>
     </footer>
+    {api && task.task_id && <CardHistory task={task.task_id} lang={lang} api={api} revision={task.last_run_status}/>}
   </article>;
 }
 
@@ -92,8 +95,8 @@ function DeleteScheduleDialog({task, lang, mutate, close}: {
   </Modal>;
 }
 
-export function SchedulesPage({state, lang, mutate, openSession, back, notificationEntry}: {
-  state: Workspace; lang: Lang; mutate: Mutate; openSession: (task: ScheduledTask) => void;
+export function SchedulesPage({state, api, lang, mutate, openSession, back, notificationEntry}: {
+  api?:SkiffApi; state: Workspace; lang: Lang; mutate: Mutate; openSession: (task: ScheduledTask) => void;
   back?: () => void; notificationEntry?: ReactNode;
 }) {
   const zh = lang === "zh";
@@ -103,7 +106,7 @@ export function SchedulesPage({state, lang, mutate, openSession, back, notificat
   return <section className="schedules-page" aria-label={zh ? "定时任务" : "Schedules"}>
     <header className="schedules-top workspace-page-header">
       <div className="schedules-heading">
-        {back && <IconButton label={zh ? "返回我的" : "Back to Me"} onClick={back}><ArrowLeft size={19} strokeWidth={1.7} /></IconButton>}
+        {back && <IconButton label={zh ? "返回任务" : "Back to tasks"} onClick={back}><ArrowLeft size={19} strokeWidth={1.7} /></IconButton>}
         <h1 className="workspace-page-title">{zh ? "定时任务" : "Schedules"}</h1>
       </div>
       <div className="schedules-top-right">
@@ -113,7 +116,7 @@ export function SchedulesPage({state, lang, mutate, openSession, back, notificat
     </header>
     <div className="schedules-scroll">
       {state.schedules.length ? <div className="schedules-list">
-        {state.schedules.map(task => <ScheduleRow key={task.id} task={{...task,creator_bot_name:state.bots.find(b=>b.bot_id===task.creator_bot_id)?memberDisplayName(state.bots.find(b=>b.bot_id===task.creator_bot_id)!,lang):task.creator_bot_name,executor_bot_name:state.bots.find(b=>b.bot_id===task.executor_bot_id)?memberDisplayName(state.bots.find(b=>b.bot_id===task.executor_bot_id)!,lang):task.executor_bot_name}} lang={lang} mutate={mutate}
+        {state.schedules.map(task => <ScheduleRow api={api} key={task.id} task={{...task,creator_bot_name:state.bots.find(b=>b.bot_id===task.creator_bot_id)?memberDisplayName(state.bots.find(b=>b.bot_id===task.creator_bot_id)!,lang):task.creator_bot_name,executor_bot_name:state.bots.find(b=>b.bot_id===task.executor_bot_id)?memberDisplayName(state.bots.find(b=>b.bot_id===task.executor_bot_id)!,lang):task.executor_bot_name}} lang={lang} mutate={mutate}
           openSession={() => openSession(task)} confirmDelete={() => setDeleting(task.id)} />)}
       </div> : <div className="schedules-empty">
         <Clock size={30} strokeWidth={1.35} aria-hidden="true" />

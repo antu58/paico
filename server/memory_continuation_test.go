@@ -53,11 +53,13 @@ func TestReceiptConsumesSiblingDevice(t *testing.T) {
 				}
 				memoryContinuation(f, j.Bot, j.Session, j.Turn, j.ID, true)
 				exec(ctx, db, "UPDATE workers SET status=$2,log_summary='乙未完成' WHERE id=$1", b, status)
-				if status == "failed" || observe == "unobserved" {
+				if status == "failed" {
 					drainDomainEvents(ctx, f.a)
-					f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", b)
+					if status == "failed" {
+						f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", b)
+					}
 				} else {
-					f.fact("SELECT FROM worker_completion_listeners WHERE worker_id=$1 AND terminal_at IS NOT NULL", b)
+					f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE reply_to_card_id=$1)", b)
 				}
 				if observe != "unobserved" {
 					out := f.tool(f.sender, "inspect_worker_progress", map[string]any{"worker_id": b}, 200)
@@ -65,11 +67,13 @@ func TestReceiptConsumesSiblingDevice(t *testing.T) {
 						t.Fatal("did not see terminal state")
 					}
 					drainDomainEvents(ctx, f.a)
-					f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", b)
+					if status == "failed" {
+						f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", b)
+					}
 				}
 				checkDeviceSave(f, "甲的发布约定")
-				if observe == "unobserved" {
-					f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", b)
+				if observe == "unobserved" && status == "failed" {
+					f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", b)
 				}
 			})
 		}
@@ -106,12 +110,15 @@ func TestReceiptBindingPreservesUntrustedText(t *testing.T) {
 			case "recovery":
 				f.a.recoverCollaborationTurns(ctx)
 			}
-			// The follow-on device is committed. Preserve the original untrusted
-			// excerpt in one fallback rather than rerunning this dispatch.
-			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_collaboration_turns WHERE id=$1)", j.ID)
-			f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND position($2 IN content)>0 HAVING count(*)=1`, j.Session, body)
+			// A committed child fences replay. Stopping cancels its unclaimed receipt.
+			f.fact("SELECT FROM task_cards WHERE id=$1 AND status NOT IN ('pending','done') AND turn_id IS NULL OR id=$1 AND status='canceled'", j.ID)
+			f.fact("SELECT FROM task_cards WHERE id=$1 AND description=$2", j.ID, body)
+			if release == "stop" {
+				f.fact("SELECT FROM task_cards WHERE reply_to_card_id=$1 AND status='canceled'", c)
+				return
+			}
 			drainDomainEvents(ctx, f.a)
-			f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id IN ($1,$2) AND turn_id IS NULL HAVING count(*)=2", b, c)
+			f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id IN ($1,$2) AND turn_id IS NULL HAVING count(*)=2", b, c)
 		})
 	}
 }
@@ -140,11 +147,9 @@ func TestContinuationDispatchMemory(t *testing.T) {
 					if j == nil {
 						t.Fatal("schedule not claimed")
 					}
-					d.execute = func(_ context.Context, task scheduledTask, _ actor, session, turn, msg, _, _ string, _ cloudChatTarget, _ string) (chatModelReply, error) {
-						run(task.ExecutorBotID, session, turn, msg)
-						return chatModelReply{Text: "已检查"}, nil
-					}
-					d.runJob(ctx, *j)
+					job, _ := f.claim()
+					run(job.Bot, job.Session, job.Turn, job.ID)
+					f.a.collaborationDispatcher().saveOutcome(job, chatModelReply{Text: "已检查"}, nil)
 					f.fact("SELECT FROM bot_memory_save_requests HAVING count(*)=3")
 					return
 				}
@@ -161,7 +166,7 @@ func TestContinuationDispatchMemory(t *testing.T) {
 				}
 				exec(ctx, db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", f.origin)
 				j, _ := f.claim()
-				if j.Kind != kind {
+				if j.Kind != kind && !(kind == "worker_receipt" && j.Kind == "receipt" && j.WorkerID != "") {
 					t.Fatal("wrong queue item", j.Kind)
 				}
 				run(j.Bot, j.Session, j.Turn, j.ID)

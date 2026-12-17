@@ -310,7 +310,7 @@ fun PageGlyph(page: Page, size: Dp = 19.dp, tint: Color = LocalContentColor.curr
 }
 
 internal val primaryPages = listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Search, Page.Me)
-internal val railPages = listOf(Page.Bots, Page.Tasks, Page.Projects, Page.Skills, Page.Nodes, Page.Schedules, Page.Me)
+internal val railPages = listOf(Page.Bots, Page.Tasks, Page.Projects, Page.Skills, Page.Nodes, Page.Me)
 internal fun showBottomNavigation(wide: Boolean, page: Page, detail: Boolean) =
     !wide && page in primaryPages && !detail
 
@@ -1340,7 +1340,6 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                     MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
                     if (!wide) {
                         ProfileDivider(icon = true)
-                        MeEntry(model, pageTitle(model, Page.Schedules), Page.Schedules)
                     }
                 }
                 if (!wide) ProfilePreferences(model, model.t("偏好设置", "Preferences"))

@@ -353,7 +353,7 @@ func TestForegroundStopInterruptFenceAndPreserveWork(t *testing.T) {
 	f.fact(`SELECT 1 FROM session_messages u JOIN session_messages r ON r.reply_to_message_id=u.id WHERE u.turn_id=$1 AND u.status='sent' AND r.interrupted AND r.content='partial old'`, old.Turn)
 	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM session_messages WHERE turn_id=$1 AND role='assistant' AND content<>'partial old')`, old.Turn)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, worker)
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='running'`, collab)
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='running'`, collab)
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id=$2`, cj.Session, cj.Turn)
 	qA := api.queued("a", nil)
 	qB := api.queued("b", nil)
@@ -383,7 +383,7 @@ func TestForegroundStopInterruptFenceAndPreserveWork(t *testing.T) {
 	api.waitReply(qB, "reply b")
 	api.waitReply(qA, "reply a")
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, worker)
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='running'`, collab)
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='running'`, collab)
 	// Idempotent on idle, including sessions running only background work.
 	for range 2 {
 		result := api.call(f.a.stopChatSession, "POST", f.origin, "{}", "", 200)
@@ -436,7 +436,7 @@ func TestForegroundQueueRecoverAbandonedTurnAndEmptyStop(t *testing.T) {
 	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM session_messages WHERE turn_id=$1 AND role='assistant')`, turn)
 }
 
-func TestForegroundStopActiveCollaborationKeepsRequest(t *testing.T) {
+func TestForegroundStopFencesCardAndDescendants(t *testing.T) {
 	f := newCollaborationFixture(t)
 	collab := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)["id"]
 	job, _ := f.claim()
@@ -447,18 +447,15 @@ func TestForegroundStopActiveCollaborationKeepsRequest(t *testing.T) {
 	work := f.worker(job.Session, job.Bot, "desk", "running")
 	api.call(f.a.stopChatSession, "POST", job.Session, "{}", "", 200)
 	rt.aborted(chatQueueRuntimeRequest{Turn: job.Turn, Session: digest("plain-chat|" + f.p.Subject + "|" + job.Session)})
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='running'`, collab)
-	f.fact(`SELECT 1 FROM bot_collaboration_turns WHERE collaboration_id=$1 AND turn_id IS NULL AND id<>$2`, collab, job.ID)
-	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, work)
-	f.fact(`SELECT 1 FROM session_messages WHERE turn_id=$1 AND interrupted AND content='partial collaboration'`, job.Turn)
-	if !f.a.collaborationDispatcher().saveOutcome(job, chatModelReply{Text: "late collaboration"}, nil) {
-		t.Fatal("old outcome not fenced")
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='canceled'", collab)
+	f.fact("SELECT FROM workers WHERE id=$1 AND status='canceled'", work)
+	f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND interrupted AND content='partial collaboration'", job.Turn)
+	if !f.a.collaborationDispatcher().saveOutcome(job, chatModelReply{Text: "late"}, nil) {
+		t.Fatal("late result")
 	}
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='running'`, collab)
-	exec(f.ctx, f.a.db, `UPDATE bot_collaboration_turns SET available_at=now() WHERE collaboration_id=$1`, collab)
-	retry := f.a.collaborationDispatcher().claim(f.ctx)
-	if retry == nil || retry.Turn == job.Turn || retry.ID == job.ID {
-		t.Fatal("collaboration request lost", retry)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE reply_to_card_id IN ($1,$2))", collab, work)
+	if f.a.collaborationDispatcher().claim(f.ctx) != nil {
+		t.Fatal("canceled work reclaimed")
 	}
 }
 

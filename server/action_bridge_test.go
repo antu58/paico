@@ -33,7 +33,7 @@ func TestActionBridgeReplay(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bridge: %v %s", err, out)
 	}
-	f.fact(`SELECT FROM bot_event_subscriptions WHERE user_id=$1 AND filters='{"node_ids":["cloud"]}'::jsonb`, f.p.UserID)
+	f.fact(`SELECT FROM task_cards WHERE user_id=$1 AND to_kind='pai'`, f.p.UserID)
 }
 
 func TestMemoryIndexBoundedPages(t *testing.T) {

@@ -150,7 +150,7 @@ func TestSecretEnvelopeAndGrantLifecycle(t *testing.T) {
 	if len(projected) != 1 || len(projected[0]) != 3 || projected[0]["handle"] != "ci" {
 		t.Fatal("model projection exceeded grant")
 	}
-	request := `{"action":"devices.use","input":{"device":"device","goal":"fixture","secret_refs":["ci"]}}`
+	request := `{"action":"cards.send","input":{"to":"device:device","description":"fixture","secret_refs":["ci"]}}`
 	for _, mode := range []string{"external", "im", "hook", "forwarded"} {
 		x := c
 		switch mode {
@@ -183,6 +183,9 @@ func TestSecretEnvelopeAndGrantLifecycle(t *testing.T) {
 	defer disconnect(ws, "device")
 	tool(c, request, 202)
 	frame := readSharedDispatch(t, ws)
+	if !exists(ctx, a.db, `SELECT FROM task_cards WHERE user_id=$1 AND to_kind='device' AND secret_refs='["ci"]'::jsonb`, p.UserID) {
+		t.Fatal("dispatch card did not retain exactly the authorized handle")
+	}
 	if frame.SecretBox == nil || frame.Job == nil || bytes.Contains(mustJSON(frame), []byte(rotated)) {
 		t.Fatal("delivery not encrypted")
 	}

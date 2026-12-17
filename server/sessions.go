@@ -22,8 +22,8 @@ const chatSessionColumns = `id,user_id,bot_id,title,title_customized,source_bot_
     CASE WHEN active_turn_id IS NOT NULL OR EXISTS (
       SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id
         AND w.status IN ('queued','running','waiting_user')) OR EXISTS (
-      SELECT 1 FROM bot_collaborations c WHERE c.user_id=bot_sessions.user_id AND
-        ((c.origin_session_id=bot_sessions.id AND c.expect_reply) OR c.target_session_id=bot_sessions.id) AND c.status IN ('queued','running','waiting_user'))
+      SELECT 1 FROM task_cards c WHERE c.to_kind='pai' AND c.user_id=bot_sessions.user_id AND
+        ((c.origin_session_id=bot_sessions.id AND c.need_callback) OR c.target_session_id=bot_sessions.id) AND c.status IN ('pending','running'))
     THEN 'running' ELSE status END AS status,chat_engine,chat_model,chat_thinking,active_turn_id,deleting_at,unread_count,has_unread,needs_you,last_read_at,last_message_at,
     last_message_preview,created_at,updated_at,` + eventbus.SessionActivitySQL + ` AS runtime_activity,
     COALESCE((SELECT jsonb_agg(w.value ORDER BY m.created_at,m.id,w.ordinality) FROM session_messages m
@@ -32,6 +32,8 @@ const chatSessionColumns = `id,user_id,bot_id,title,title_customized,source_bot_
         CROSS JOIN LATERAL jsonb_array_elements(m.workers) WITH ORDINALITY w WHERE m.session_id=bot_sessions.id),'[]') AS workers` + "," + sessionDraftAttachments
 
 const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
+    (SELECT row_to_json(card) FROM (` + cardProjection + ` WHERE c.kind<>'decision' AND
+      (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND c.target_session_id=m.session_id)) LIMIT 1) card) AS task_card,
     m.thinking,m.question_card,m.execution_route,m.created_project_id,m.created_group_id,m.created_at,
     m.item_id,m.worker_ids,m.workers,m.card_status,m.status,m.error,m.turn_id,m.attachment_count,
     m.queue_input->>'client_message_id' AS client_message_id,coalesce(m.reply_to_message_id,m.queue_input->>'failed_source') AS reply_to_message_id,m.queue_input->>'activity_turn_id' AS activity_turn_id,m.webhook_origin,m.queue_input->'retryable' AS retryable,m.interrupted,m.engine_switch,m.queue_input->'source' AS source,
@@ -198,7 +200,7 @@ func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncO
 		validate := func(q querier) {
 			require(!exists(ctx, q, "SELECT 1 FROM items WHERE user_id=$1 AND session_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
 			require(!exists(ctx, q, `SELECT 1 FROM workers WHERE user_id=$1 AND session_id=$2 AND status IN `+collaborationActive+`
-				UNION ALL SELECT 1 FROM bot_collaborations WHERE user_id=$1 AND (origin_session_id=$2 OR target_session_id=$2) AND status IN `+collaborationActive, p.UserID, key), 409, activeWorkersError)
+				UNION ALL SELECT 1 FROM task_cards WHERE user_id=$1 AND (origin_session_id=$2 OR target_session_id=$2) AND status IN ('pending','running')`, p.UserID, key), 409, activeWorkersError)
 			require(!exists(ctx, q, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleting_at IS NOT NULL", p.UserID, bot), 409, deletionInProgress)
 			require(op != nil || !exists(ctx, q, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND deleting_at IS NOT NULL", p.UserID, key), 409, deletionInProgress)
 		}
@@ -282,9 +284,6 @@ func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply ch
 					handoff = exists(ctx, t, deviceHandoff, key, turn)
 				}
 				stored = finishPlainChatMessageTx(ctx, t, p, key, turn, replyID, reply, succeeded, failureReason...)
-				if stored {
-					a.finishCollaborationResponse(ctx, t, p.UserID, key, turnCollaboration(ctx, t, p.UserID, key, turn), reply.Text)
-				}
 			})
 			return nil
 		}()
@@ -363,7 +362,7 @@ func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason st
 				AND NOT EXISTS (SELECT FROM admissions WHERE id=m.id AND channel='internal')))
 		FROM session_messages m WHERE m.session_id=$1 AND m.turn_id=$2 AND m.role='user' AND m.status='sent'
 		AND NOT EXISTS (SELECT FROM session_messages a WHERE a.session_id=$1 AND a.turn_id=$2 AND a.role='assistant' AND a.status='sent' AND a.question_card IS NULL AND a.content<>'')
-		AND NOT EXISTS (SELECT FROM bot_collaboration_turns q WHERE q.session_id=$1 AND q.turn_id=$2 AND q.kind<>'request')
+		AND NOT EXISTS (SELECT FROM task_cards q WHERE q.target_session_id=$1 AND q.turn_id=$2 AND q.kind<>'request')
 		ON CONFLICT DO NOTHING`, session, turn, reason)
 	must(err)
 	n, err := res.RowsAffected()
@@ -411,7 +410,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 			WHEN engine_handoff IS NOT NULL AND engine_handoff->>'from_engine'=active_turn_engine
 			AND (engine_handoff->>'previous_engine_generation')::integer=active_turn_generation AND $6<>''
 			THEN jsonb_set(engine_handoff,'{previous_external_session_id}',to_jsonb($6::text))
-			ELSE engine_handoff END,status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,needs_you=skiff_session_pending(id),unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$5,updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4`, p.UserID, p.Subject, key, turn, textPreview(content, 160), externalID, reply.historyAudience)
+			ELSE engine_handoff END,status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,needs_you=skiff_session_pending(id),unread_count=unread_count+($5<>'')::int,has_unread=has_unread OR $5<>'',last_message_at=CASE WHEN $5<>'' THEN now() ELSE last_message_at END,last_message_preview=coalesce(nullif($5,''),last_message_preview),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4`, p.UserID, p.Subject, key, turn, textPreview(content, 160), externalID, reply.historyAudience)
 	must(err)
 	n, err := res.RowsAffected()
 	must(err)
@@ -419,12 +418,8 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	if n != 0 {
 		exec(ctx, t, `UPDATE session_messages SET status='sent',error='',history_audience=$3 WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sent','sending')`, key, turn, reply.historyAudience)
 		if strings.TrimSpace(content) != "" {
-			// Only a pre-upgrade, unprocessed worker receipt can have an existing
-			// synthetic reply. Replace that row in place, never append a second bubble.
 			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,question_card,reply_to_message_id,turn_id,created_at,history_audience) VALUES($1,$2,'assistant',$3,$4,$5,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$6),$6,clock_timestamp(),$7)
-			ON CONFLICT (id) DO UPDATE SET content=excluded.content,thinking=excluded.thinking,question_card=excluded.question_card,history_audience=excluded.history_audience,turn_id=excluded.turn_id,created_at=excluded.created_at
-			WHERE session_messages.session_id=$2 AND session_messages.role='assistant' AND session_messages.turn_id IS NULL AND EXISTS (
-				SELECT 1 FROM bot_collaboration_turns q WHERE q.session_id=$2 AND q.turn_id=$6 AND q.kind='worker_receipt' AND md5(q.worker_id||'worker-final')=$1)`, replyID, key, content, thinking, nil, turn, reply.historyAudience)
+			`, replyID, key, content, thinking, nil, turn, reply.historyAudience)
 		} else {
 			replyID = ""
 		}

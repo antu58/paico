@@ -44,18 +44,36 @@ func taskReference(ctx context.Context, q querier, user string, i input, filter 
 	return resolved
 }
 
-// Activities are a projection of the existing execution records, not a second
-// lifecycle. Terminal linked activities remain visible as recent history.
-const taskActivities = `SELECT w.id,w.project_id,w.task_id,w.bot_id,w.session_id,'device_run' AS activity_type,w.status,
-	coalesce(nullif(w.log_summary,''),nullif(w.task_description,''),w.task_title) AS summary,
-	w.node_id,n.name AS node_name,n.alias AS node_alias,NULL::text AS target_bot_id,NULL::text AS target_bot_name,w.updated_at,w.message_id,w.task_title AS action_title
-	FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id) WHERE w.user_id=$1
-	UNION ALL SELECT c.id,c.project_id,c.task_id,c.from_bot_id,c.origin_session_id,'collaboration',c.status,
-	coalesce(nullif(c.result_summary,''),nullif(c.error_message,''),nullif(c.progress_note,''),c.title),
-	NULL,NULL,NULL,c.to_bot_id,b.name,c.updated_at,c.origin_message_id,c.title FROM bot_collaborations c
-	JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id) WHERE c.user_id=$1`
+// All clients render the same allowlisted projection; grants, secret handles,
+// private proposals, lease and terminal protocol data are never serialized.
+const cardProjection = `SELECT c.id,c.id AS activity_id,c.task_id,i.code AS task_code,c.task_epoch,c.kind,c.created_seq,c.created_at,c.updated_at,
+    c.from_kind,c.to_kind,c.from_bot_id,c.to_bot_id,c.node_id,c.need_callback,c.reply_to_card_id,
+    coalesce(nullif(n.alias,''),n.name) AS node_name,
+    CASE WHEN c.from_kind='device' THEN coalesce(nullif(n.alias,''),n.name) ELSE f.name END AS from_name,
+    CASE WHEN c.to_kind='device' THEN coalesce(nullif(n.alias,''),n.name) ELSE b.name END AS to_name,
+    c.status,original.status AS outcome,original.origin_message_id AS reply_to_message_id,
+    CASE WHEN c.kind='receipt' THEN c.target_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END AS session_id,
+    c.origin_message_id AS message_id,c.title,left(c.description,1600) AS description,c.attachments,c.progress_note,
+    CASE WHEN NOT c.need_callback THEN left(c.result_summary,1600) END AS result_summary,
+    w.status AS phase
+    FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id)
+    LEFT JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
+    LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
+    LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
+    LEFT JOIN task_cards original ON (original.user_id,original.id)=(c.user_id,c.reply_to_card_id)
+    LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)`
 
-const taskSelect = `SELECT i.id,i.code,p.id AS project_id,p.code AS project_code,p.name AS project_name,
+const taskActivities = `SELECT c.id,c.project_id,c.task_id,coalesce(c.from_bot_id,c.to_bot_id) AS bot_id,coalesce(c.origin_session_id,c.target_session_id) AS session_id,
+    CASE WHEN c.to_kind='device' THEN 'device_run' WHEN c.schedule_id IS NOT NULL THEN 'schedule' ELSE 'collaboration' END AS activity_type,
+    coalesce(w.status,CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END) AS status,
+    coalesce(nullif(c.result_summary,''),nullif(c.progress_note,''),nullif(c.title,''),left(c.description,160)) AS summary,
+    c.node_id,n.name AS node_name,n.alias AS node_alias,c.to_bot_id AS target_bot_id,b.name AS target_bot_name,c.updated_at,c.origin_message_id AS message_id,c.title AS action_title
+    FROM task_cards c LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)
+    LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
+    LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
+    WHERE c.user_id=$1 AND c.kind='request'`
+
+const taskSelect = `SELECT i.id,i.code,(SELECT id FROM scheduled_tasks st WHERE st.user_id=i.user_id AND st.task_id=i.id) AS schedule_id,p.id AS project_id,p.code AS project_code,p.name AS project_name,
 	i.bot_id,coalesce(b.name,'') AS bot_name,i.session_id,coalesce(s.title,'') AS session_title,
 	i.title,i.description,i.summary,i.status,i.version,i.epoch,i.done_means,i.completion_note,i.cancel_reason,i.last_activity_at,i.created_at,i.updated_at,i.closed_at,
 	coalesce((SELECT json_agg(a ORDER BY a.updated_at DESC,a.id) FROM (SELECT * FROM (
@@ -69,7 +87,7 @@ const taskSelect = `SELECT i.id,i.code,p.id AS project_id,p.code AS project_code
      FROM decisions d JOIN bot_sessions owner ON (owner.user_id,owner.id)=(d.user_id,d.session_id)
      JOIN session_messages m ON (m.session_id,m.id)=(d.session_id,d.id)
      WHERE d.user_id=i.user_id AND d.task_id=i.id
-     ) recent ORDER BY (status='needs-you') DESC,updated_at DESC,id LIMIT (50 + (SELECT count(*) FROM decisions open WHERE open.user_id=i.user_id AND open.task_id=i.id AND open.status='pending'))) a),'[]') AS activities
+     ) recent ORDER BY (status IN ('needs-you','queued','running','waiting_user')) DESC,updated_at DESC,id LIMIT (50 + (SELECT count(*) FROM task_cards open WHERE open.user_id=i.user_id AND open.task_id=i.id AND open.status IN ('pending','running')))) a),'[]') AS activities
 	FROM items i LEFT JOIN projects p ON (p.user_id,p.id)=(i.user_id,i.project_id)
 	LEFT JOIN bots b ON (b.user_id,b.id)=(i.user_id,i.bot_id)
 	LEFT JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(i.user_id,i.bot_id,i.session_id)
@@ -79,6 +97,8 @@ func taskStatusFilter(status string) string {
 	switch status {
 	case "", "active":
 		return " AND i.status IN " + taskActive
+	case "periodic":
+		return " AND EXISTS(SELECT FROM scheduled_tasks st WHERE st.user_id=i.user_id AND st.task_id=i.id)"
 	case "all":
 		return ""
 	case "in_progress":
@@ -121,6 +141,21 @@ func (a *app) listTasks(w http.ResponseWriter, r *http.Request) {
 		if q.Has(key) {
 			i[key] = mustJSON(q.Get(key))
 		}
+	}
+	if q.Has("before_card") || q.Has("card_id") || q.Has("report_id") {
+		key := required(taskReference(ctx, a.db, p.UserID, i, false))
+		require(exists(ctx, a.db, "SELECT FROM items WHERE user_id=$1 AND id=$2 AND ($3='' OR project_id=$3)", p.UserID, key, project), 404, "task not found")
+		if q.Has("report_id") {
+			offset, err := strconv.ParseInt(firstConfigured(q.Get("offset"), "0"), 10, 64)
+			require(err == nil && offset >= 0, 400, "invalid offset")
+			jsonOut(w, 200, one(ctx, a.db, `SELECT r.report_chars,r.report_id,c.body AS text,c.char_offset+length(c.body) AS next_offset FROM task_reports r
+                JOIN task_report_chunks c USING(user_id,report_id) WHERE r.user_id=$1 AND r.task_id=$2 AND r.report_id=$3 AND r.connection_id IS NULL AND c.char_offset=$4`, p.UserID, key, q.Get("report_id"), offset))
+			return
+		}
+		cursor, err := strconv.ParseInt(firstConfigured(q.Get("before_card"), "0"), 10, 64)
+		require(err == nil && cursor >= 0, 400, "invalid card cursor")
+		jsonOut(w, 200, map[string]any{"cards": many(ctx, a.db, cardProjection+` WHERE c.user_id=$1 AND c.task_id=$2 AND ($3::bigint=0 OR c.created_seq<$3) AND ($4='' OR c.id=$4) ORDER BY c.created_seq DESC LIMIT 50`, p.UserID, key, cursor, q.Get("card_id"))})
+		return
 	}
 	if q.Has("after") {
 		key := required(taskReference(ctx, a.db, p.UserID, i, false))
@@ -349,9 +384,7 @@ func (a *app) changeTask(ctx context.Context, t *sql.Tx, p actor, key, bot, stat
 		exec(ctx, t, "SELECT set_config('paico.task_actor',$1,true)", actor)
 		changed(ctx, t, "UPDATE items SET "+strings.Join(assignments, ",")+" WHERE user_id=$1 AND id=$2", args...)
 	}
-	if status == "canceled" {
-		a.cancelScheduledOccurrence(ctx, t, p, key)
-	}
+
 	if status == "done" || status == "canceled" || current == "needs-you" && status != "" && status != "needs-you" {
 		var pending []struct{ ID, Session string }
 		must(json.Unmarshal(many(ctx, t, `SELECT id,session_id AS session FROM decisions WHERE user_id=$1 AND task_id=$2 AND status='pending'
@@ -379,7 +412,21 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)
 		taskWriteCapability(ctx, t, call)
-		key := required(taskReference(ctx, t, call.Actor.UserID, i, false))
+		receipt := toolIntent(ctx)
+		if saved := receipt.lookup(ctx, t); saved != "" {
+			require(exists(ctx, t, "SELECT FROM items WHERE user_id=$1 AND id=$2 AND bot_id=$3", call.Actor.UserID, saved, call.Bot), 403, "only task owner can update")
+			result = a.taskRow(ctx, t, call.Actor.UserID, saved)
+			return
+		}
+		key := taskReference(ctx, t, call.Actor.UserID, i, false)
+		if key == "" && i.str("question") != "" && i.str("status") == "needs-you" {
+			key = call.TaskID
+			if key == "" {
+				require(call.IngressID == "" && i["expected_version"] == nil, 400, "task required")
+				key = a.insertTask(ctx, t, call.Actor.UserID, "", call.Bot, call.Session, "doing", input{"title": mustJSON(a.collaborationSummary(i.str("question"), 120))})
+			}
+		}
+		required(key)
 		require(exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND id=$2 AND bot_id=$3", call.Actor.UserID, key, call.Bot), 403, "only task owner can update")
 		var status string
 		scheduleString(i, "status", &status)
@@ -391,6 +438,7 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 		}
 		touchTask(ctx, t, call.Actor.UserID, key, call.Session)
 		result = a.changeTask(ctx, t, call.Actor, key, call.Bot, status, i)
+		receipt.save(ctx, t, key)
 	})
 	return result
 }

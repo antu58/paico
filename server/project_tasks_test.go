@@ -110,7 +110,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerRunning, WorkerID: workerA}))
 	reauditWait(t, a, "SELECT 1 FROM workers WHERE id=$1 AND status='running'", workerA)
 	exec(ctx, a.db, "UPDATE workers SET status='succeeded' WHERE id=$1", workerA)
-	exec(ctx, a.db, "UPDATE bot_collaborations SET status='completed' WHERE task_id=$1", taskA)
+	exec(ctx, a.db, "UPDATE task_cards SET status='done' WHERE task_id=$1 AND to_kind='pai' AND status IN ('pending','running')", taskA)
 	f.fact("SELECT 1 FROM items WHERE id=$1 AND status='doing' AND closed_at IS NULL", taskA)
 	peerSession, peerTurn := a.createChatSession(ctx, a.db, p, otherBot, "Peer"), id()
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", peerSession, peerTurn)
@@ -286,7 +286,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	newWorker := dispatch("P-001", taskA)
 	newCollaboration := f.send(token, otherBot, map[string]any{"project_code": "P-001", "task_id": taskA}, 202)["collaboration"].(map[string]any)["id"]
 	f.fact("SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3 AND project_id=$4", p.UserID, newWorker, taskA, projectA)
-	f.fact("SELECT 1 FROM bot_collaborations WHERE user_id=$1 AND id=$2 AND task_id=$3 AND project_id=$4", p.UserID, newCollaboration, taskA, projectA)
+	f.fact("SELECT 1 FROM task_cards WHERE user_id=$1 AND id=$2 AND task_id=$3 AND project_id=$4", p.UserID, newCollaboration, taskA, projectA)
 	for _, row := range assertTasks(map[string]any{"current_session_only": true, "status": "active"}, taskA, taskB, extra)["tasks"].([]any) {
 		task := row.(map[string]any)
 		if task["id"] == taskA && len(task["activities"].([]any)) != 6 {
@@ -327,8 +327,8 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 		t.Run(origin, func(t *testing.T) {
 			exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", f.origin, f.turn)
 			task := create("Receipt " + origin)
-			worker := f.worker(f.origin, f.bots[0], "desk", "running")
-			exec(ctx, a.db, "UPDATE workers SET root_origin=$2,task_id=$3,project_id=$4 WHERE id=$1", worker, origin, task, f.project)
+			worker := id()
+			exec(ctx, a.db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status,root_origin,task_id,project_id) VALUES($1,$2,$3,$4,'desk','claude','fixture',$5,'running',$6,$7,$8)", f.p.UserID, worker, f.bots[0], f.p.Subject, f.origin, origin, task, f.project)
 			exec(ctx, a.db, "UPDATE workers SET status='succeeded',log_summary='fixture success' WHERE id=$1", worker)
 			exec(ctx, a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
 			f.fact("SELECT 1 FROM items WHERE id=$1 AND status='doing' AND closed_at IS NULL", task)
@@ -360,7 +360,7 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 			drainDomainEvents(ctx, a)
 			d := a.collaborationDispatcher()
 			job := d.claim(ctx)
-			if job == nil || job.Kind != "worker_receipt" || job.Session != f.origin {
+			if job == nil || job.Kind != "receipt" || job.Session != f.origin {
 				t.Fatalf("missing worker receipt: %+v", job)
 			}
 			checkEvent := func(prompt, status string, _ bool) {

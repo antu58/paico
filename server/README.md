@@ -12,7 +12,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 排查异步失败时，在 Core、Runtime、云电脑和通知服务的标准日志中按 `event`、`class` 和关联 ID 定位，再核对 `attempt`、`elapsed_ms`。区分存储繁忙、超额、服务不可用、模型超时、空答复及会话失效；不记录正文、凭据、租约值或物理路径。
 
-前台队列按账号轮转，每账号最多占用一个后台领取槽位，同一会话保持顺序。轮次每 20 秒续期，90 秒未续期后由回收器核对轮次和回复记录。模型生成完成后按固定消息 ID 查重并至多尝试四次写库，不自动重跑模型。协作与设备回执失败后间隔 2、4 秒重试；用尽次数或引擎不可用时，设备回执按真实终态和脱敏摘要兜底。每 10 秒检查最多 32 条超龄设备终态监听（`WORKER_RECEIPT_RECONCILE_AGE` 默认 45 秒），按原事实 ID 复用同一路由事务。已消费但仍残留的监听仅告警。
+前台队列按账号轮转，每账号最多占用一个后台领取槽位，同一会话保持顺序。轮次每 20 秒续期，90 秒未续期后由回收器核对轮次和回复记录。模型生成完成后按固定消息 ID 查重并至多尝试四次写库，不自动重跑模型。可安全重试的卡片轮次间隔 2、4 秒重试；已有写入尝试或引擎不可用时保留原卡与失败摘要，不自动重派。
 
 ## 工作台快照
 
@@ -51,7 +51,7 @@ Identity 发布的 `user.deleted` 由 [Core 账号生命周期消费者](../docs
 
 ## MCP 领域工具与 Core 回调
 
-模型使用[按轮裁剪的六个入口](../runtime/bot-runtime/README.md#mcp-工具契约)。下文 `域.动作` 是已注册的公开动作键。`find_actions` 在本地按本轮授权发现独立 Schema；其余入口都经 `/internal/tools/use_action` 传 `{action,input}`。Core 用[共用合同](../runtime/bot-runtime/actions/catalog.json)拒绝未知键、字段、类型和无效组合，解析账号内名称，再进入原有业务处理器。下表使用兼容回调字段，模型侧用 `activity`、`device`、`pai` 等公开词汇。
+模型使用[按轮裁剪的五个入口](../runtime/bot-runtime/README.md#mcp-工具契约)。下文 `域.动作` 是已注册的公开动作键。`find_actions` 在本地按本轮授权发现独立 Schema；其余入口都经 `/internal/tools/use_action` 传 `{action,input}`。Core 用[共用合同](../runtime/bot-runtime/actions/catalog.json)拒绝未知键、字段、类型和无效组合，解析账号内名称，再进入原有业务处理器。下表使用兼容回调字段，模型侧用 `activity`、`device`、`pai` 等公开词汇。
 
 Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生成本轮 `allowed_tools: string[]`（后端操作名）。Runtime 按此白名单投影 MCP 工具及动作，缺失或格式错误时不开放工具。Core 回调再按同一策略校验，并复核资源归属与轮次租约。`has_connectors` 和 `has_received_collaborations` 是策略输入，不能单独授权。
 
@@ -143,32 +143,17 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 静默切换随会话状态提交产生既有 `session.updated`；不写入 `role=system` / `engine_switch` 分割线消息。既有历史系统消息仍可读取，四端按现有 SSE 工作台增量替换会话，不需要轮询。四端派派信息和输入区分别保留派派资料及对话操作，隐藏派派模型设置、输入框模型标识及历史系统分割线；设备执行设置独立保留。
 
-## 定时任务与业务事件订阅
+## 定时任务
 
 用户改语言只切换内置技能的打包版本，保留挂载关系、个人副本和既有会话内容。推送服务与通知服务配套部署；无个人语言时，通知服务通过 `template_vars` 传入固定双语标题和正文，推送服务按设备挑选后才调用供应商，不下发备选文案。旧版推送服务不支持按设备选择。
 
 新建任务按显式 `timezone`、个人偏好、部署默认依次选用时区，已保存任务不随偏好变化。夜间整理按个人时区或部署时区计算。
 
-定时规则 `schedules.*` 维持原有主人授权、周期、配额、失败熔断和重叠防护。同派派在有效工作台会话创建的任务直接绑定当前 `scheduled_tasks.session_id`，跨派派或无来源保持空值；第一次执行或原会话删除后创建执行派派的新会话并持久绑定。绑定会话忙或有待处理消息/确认时保留待执行请求，不占全局并发槽；认领后的竞争也会短暂退回队列，空闲后在原会话执行。
+`scheduled_tasks` 是 `items` 的一对一扩展。创建时分配永久任务号，同派派可绑定当前会话，否则为执行派派新建专用会话。触发只推进时间并新增一张免回调请求卡，按规则、修订和 UTC 发生时间去重；手动触发使用独立请求 ID。统一领取器在绑定会话执行，按卡重试，结果写回运行摘要。静默运行不生成用户气泡或推送；原卡提问和主人可见消息沿用通知意图。
 
-执行时以 `executor_bot_id` 创建 `doing` 任务，永久编号随 `scheduled_task` 事件传入。会话消息记录规则、认领、发生 ID 和任务 ID。执行失败的进行中任务转 `needs-you`。单次自动重试和恢复复核原绑定、指令摘要及副作用，在同一任务上重试；证据缺失或已有写操作尝试时暂停，交主人核对。取消在账号锁内撤销对应单次重试并中断精确匹配的轮次，不停止独立设备进程。主人手动再运行和下个周期属于新的一次执行。
+保留一次性、Cron 和间隔规则。重叠触发记为 `skipped_overlap`，连续失败三次、单次失败或登录失效自动暂停。结项停止未来触发，重开不自动启用。结束任务不隐式杀掉设备进程。
 
-业务事件为普通派派提供自主可配置订阅：
-
-| REST | Core 工具接口 |
-| --- | --- |
-| GET /bots/{id}/event-subscriptions | `list_event_subscriptions` |
-| POST /bots/{id}/event-subscriptions | `create_event_subscription` |
-| PATCH /bots/{id}/event-subscriptions/{subscriptionId} | `update_event_subscription` |
-| DELETE /bots/{id}/event-subscriptions/{subscriptionId} | `delete_event_subscription` |
-
-创建参数 `event_type`（`device.joined/device.offline/device.online`）、`filters?`（REST/Core 用 `filters.device_types` 和 `filters.node_ids`，公开 MCP 用 `filters.device_types` 和 `filters.device_ids`，不接受 `node_ids`；均为字符串数组，省略或空数组不限，条件 AND）、`instruction?`、`enabled?`；设备类型限定 desktop/server/ios/android/cloud。列表返回订阅、支持类型及筛选契约；修改允许部分字段，工具修改及删除用 `subscription_id`。REST 仅本人账户；MCP 增删改仅当前派派的有效主人工作台直发轮次，其他源头及派生链不可写。
-
-普通派派默认无订阅；新账户艾拉预置 desktop 的 device.joined。订阅可正常编辑、停用、删除；重启不会恢复已删除订阅。WebSocket 首次携带初始探针时同事务原子设置 `agent_nodes.joined_notified_at` 并写入 `domain_event_outbox`；移动设备使用已认证在线登记。重连、重启不重复加入；硬删除后新登记可再次触发。上线/离线真实状态转换排队，按订阅与设备默认 5 分钟冷却（`DEVICE_EVENT_COOLDOWN`），持久记录冷却时间。
-
-部署中，Core 在业务事务写入事实快照，Relay 在收到 JetStream PubAck 后标记 `published_at`，失败保留记录并退避重试。Core 内置 `server/eventrouter` 使用独立的 NATS 身份绑定唯一 durable；Inbox、监听消费与对话入队一并提交后唤醒本进程调度器并 ACK。不按账号或派派创建 Broker 资源，亦不经 `skiff-notification` 路由。仅未配置 `EVENT_NATS_URL` 时使用 PostgreSQL 本地路由。凭据、信封与重放边界见[业务事件传输合同](../docs/okf/services/业务事实投递.md)。
-
-后台匹配同账号有效订阅，合并同一派派匹配指令，在普通会话持久排队；艾拉的桌面加入事件优先续接 15 分钟内仍打开、仅含初始欢迎消息的会话，其他情况新建会话，复用前台对话队列、正常模型、技能、工具授权和会话未读/SSE 同步。事件消息包含类型、设备名称、系统版本、已发现/已启用 Agent 概况与订阅指令；设备元数据作为资料，归因 `business_event`，不提升主人写权限。后续主人直接对话仍适用统一记忆与标题机制。`device-onboarding` 默认挂载给艾拉。`user-onboarding` 随初始化或内置技能刷新进入新老账号的个人库，默认不挂载给任何派派。主人同意后才挂载，完成或跳过引导即卸载；两者均为普通内置技能，不授予特殊执行或记忆权限。
+设备与执行事实保留 `domain_event_outbox` 和 Inbox 去重契约，不再驱动模型。工作台的 `event_outbox`、增量游标和通知意图独立运行。
 
 ## 云端空间配额
 
@@ -261,7 +246,7 @@ IM 和 Webhook 统一使用 [入口信任](../docs/okf/integrations/连接器与
 
 ### 会话决策
 
-三类动态共用 `task_id + activity_id`。主人决策取 `session_messages.id`，派派间协作取 `bot_collaborations.id`，设备执行取 `workers.id`。设备执行中的决策有独立消息 ID，不用 Worker ID 代替。客户端从原消息 `question_card` 取两个标识，执行确认也可从 `execution_route` 取同一对 ID。会话的 `needs_you` 是权威待办汇总，不是授权或卡片标识。
+三类动态共用 `task_id + activity_id`。主人决策取 `session_messages.id`，派派间协作取 `task_cards.id`，设备执行取 `workers.id`。设备执行中的决策有独立消息 ID，不用 Worker ID 代替。客户端从原消息 `question_card` 取两个标识，执行确认也可从 `execution_route` 取同一对 ID。会话的 `needs_you` 是权威待办汇总，不是授权或卡片标识。
 
 [activity_transitions.go](activity_transitions.go) 在账号锁与业务事务内同步执行、协作、原消息和会话待办；[session_pending.go](session_pending.go) 逐卡登记、锁定与结算。提议参数只保存在 Core 私有的 `session_messages.decision_payload`，结算写 `card_status` 并清空载荷。同一会话可有多张同类卡。独立决策可创建 `decision_only` 任务，满足条件时随卡关闭；单次执行、协作或决策不能自动关闭已有父任务。
 
@@ -277,7 +262,7 @@ Core 签发 `root_origin`、`workspace_write_mode`（`direct/continuation/ingres
 
 | 来源 | 可用工作台写操作（Core 独立复核，越权 403；MCP 同步隐藏） |
 | --- | --- |
-| `owner_workbench` 主人直发 | 任务、记忆、设备执行、协作、项目查询与维护、定时任务和事件订阅、搜索、连接器；危险操作由主人确认 |
+| `owner_workbench` 主人直发 | 任务、记忆、设备执行、协作、项目查询与维护、定时任务、搜索、连接器；危险操作由主人确认 |
 | 主人来源的设备、跨派派协作或有效定时执行 | 管理自己的任务、核实与追加记忆、更新参与项目笔记 |
 | `external_im/external_webhook/memory_upkeep/business_event` 及派生链 | 无工作台配置写权限 |
 | 转达、无有效认领的定时来源 | 不授予工作台写权限 |
@@ -367,7 +352,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
 | POST /sessions/{id}/retry | `{message_id}`；按失败的原用户消息重新请求模型（含纯文本），复用已绑定附件，成功响应为 ChatReply；已成功重试返回已有回复，并发 409 |
 | POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,engine?,model?,thinking?}`；个人模式默认入队返回 200 `{session_id,message_id,queued,session,message}`；平台模式带键、懒创建或忙碌入队返回 202 同结构，无键空闲保留同步 200 ChatReply。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
-| POST /sessions/{id}/stop | 默认或 `scope:"turn"` 只停止生成，`cancel_queued:true` 可一并取消前台队列及附件。`scope:"all"` 同时停止当前轮次、取消前台队列和本会话未终态 Worker、清除监听与待处理回执、终止本会话接单；对要求回执的发单递归终止关联协作轮次和设备执行，保留目标会话中无关的工作。可选 `turn_id` 不匹配时不执行。200 `{session,stopped_turn_id,interrupted_message_id,canceled_queued,canceled_workers}`，无对应 ID 时返回空字符串。 |
+| POST /sessions/{id}/stop | 默认或 `scope:"turn"` 只停止生成，`cancel_queued:true` 可一并取消前台队列及附件。`scope:"all"` 同时停止当前轮次、取消前台队列和本会话未终态 Worker、撤销待处理回执、终止本会话接单；对要求回执的发单递归终止关联协作轮次和设备执行，保留目标会话中无关的工作。可选 `turn_id` 不匹配时不执行。200 `{session,stopped_turn_id,interrupted_message_id,canceled_queued,canceled_workers}`，无对应 ID 时返回空字符串。 |
 | DELETE /sessions/{id}/queue/{messageId} | 取消仍为 queued 的用户消息，释放已绑定附件；成功 204，消息已开始执行返回 409、附件清理失败返回 503 可重试 |
 | POST /sessions/{id}/queue/{messageId}/interrupt | 立即中止当前回复并优先认领指定 queued 消息，其它排队项仍按原顺序保留；202 `{session_id,message_id,queued:false,session,message}`，消息已开始执行返回 409 |
 | POST /sessions/{id}/question | 410 `PROJECT_BOOTSTRAP_REMOVED`；项目关系确认使用 `/sessions/{id}/project-relation` |
@@ -382,7 +367,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 
 BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unread_count,has_unread,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,execution_route?,created_project_id?,created_group_id?,engine_switch?`（可空字段 JSON null）。会话及消息附带 `worker_ids:string[]` 与 `workers`；设备动态卡含 `id,activity_id,task_id,status,summary,error,updated_at`，执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
 
-工作台快照、会话增量及 `session.updated.payload` 提供 `runtime_activity`：`active_turn` 表示有活跃生成，`running_workers` 统计本会话排队、运行或等待确认的设备任务，`active_collaborations` 统计相同状态的接单和要求回执的发单，`pending_receipts` 包含未认领回执及已终态尚未路由的一次性监听，`queued_messages` 统计未开始取消的前台队列项。`running` 为上述任一项活跃，普通进行中任务不算运行。
+工作台快照、会话增量及 `session.updated.payload` 提供 `runtime_activity`：`active_turn` 表示有活跃生成，`running_workers` 统计本会话排队、运行或等待确认的设备任务，`active_collaborations` 统计相同状态的接单和要求回执的发单，`pending_receipts` 包含待处理的回执卡，`queued_messages` 统计未开始取消的前台队列项。`running` 为上述任一项活跃，普通进行中任务不算运行。
 
 时间线按 `created_at`（保留微秒）稳定升序。同轮回复用 `reply_to_message_id`，动态卡用 `activity_turn_id` 对应用户消息的 `turn_id`。只有后续用户消息先于本轮产物落库时，才将跨过该消息的同轮产物按时间移到它之前；无轮次标识的旧设备或协作卡仅在跨队列回复区间推断归属。流式占位与中断回复遵循相同规则，独立回执不前移。
 
@@ -401,11 +386,13 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 | GET /api/v1/collaborations | 当前账号的协作列表，返回 `{items:[…]}`。支持 `bot_id`、`direction=sent/received/all`、`project_code`、`collaboration_id` 和 `active_only=true`。 |
 | POST /api/v1/collaborations/{id}/cancel | 停止排队、执行或等待确认的协作单和下游任务，返回更新后的协作行。 |
 
-`collaborations.send`（`POST /internal/tools/send_to_bot`）接受可选布尔值 `expect_reply`：新单默认 `true`，追加省略时沿用原值，显式传入时原子更新；`null` 等同省略，其他非布尔值返回 400。`false` 时成功或失败均更新原卡结果并解除下游依赖，但不新增原会话回执、不唤醒发起派派，也不因来信等待占用发起会话或阻塞其父协作。接单会话照常处理及提醒主人。
+`task_cards` 是异步交接的唯一记录。`items` 持有永久任务号，`workers` 记录设备执行事实，`decisions` 保留只能在原卡回答的决定，`admissions` 约束外部来源与授权。服务端解析发起方、接收方、任务代次、来源与父链。`pending` 等待领取，`running` 执行或等待相关子卡，终态为 `done`、`failed`、`canceled`。
 
-消息 `question_card.kind=bot-collaboration` 的 `collaboration` 对象包含目标派派、`target_session_id`、标题、状态、进度、结果和 `expect_reply`。新接单会话携带 `source_bot_id` 和 `collaboration_id`。待确认时从原卡进入接单会话。工作台增量中的 `collaborations` 是该账号此域的完整投影。变化触发 `collaboration.updated` 和相应会话或消息事件。
+首次成功或失败且 `need_callback=true` 时，同一事务插入一张反向回执。`reply_to_card_id` 在账号内唯一，回执不能要求回调。主人停止只取消对应分支，无回执；晚到结果不能覆盖终态。回执轮再委派继承原链，不能重访祖先；每条根链最多三层、16 张请求卡，超过 24 小时拒绝新委派。
 
-本人工作台会话可发起与查询协作。有活跃接单或本轮接单时可通过 `collaborations.reply` 提交结果；设备进度和终态使用任务动态与原会话回执。独立活动管理、转达和取消操作不向模型签发。
+`send_card` 需要 `to` 与 `description`，目标为 `owner`、`pai:名称`、`device` 或 `device:名称`。主人目标仅能提交本轮允许的提问或准入提案。`cards.send` 提供完整参数，`cards.finish` 仅结算当前持有的请求；自然返回和显式结算共用终态检查。
+
+`GET /api/v1/tasks?task_id=…&before_card=0` 返回最近 50 张卡；取最后一条 `created_seq` 作排他游标，或以 `card_id` 精确定位。主人凭任务 ID、`report_id` 和 `offset` 分块读取已提交报告，下一块使用 `next_offset`。消息的 `task_card` 来自只读投影，旧消息仍可读。只把引用写入卡，不复制报告正文、密钥或审批私有载荷。
 
 ### 会话附件
 

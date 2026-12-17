@@ -68,7 +68,7 @@ class WebStyleRedesignScreenshotUiTest {
             if (wide) {
                 compose.onNodeWithTag("session-tab-bar").assertIsDisplayed()
                 compose.onNodeWithTag("rail-Skills").assertIsDisplayed()
-                compose.onNodeWithTag("rail-Schedules").assertIsDisplayed()
+                compose.onNodeWithTag("rail-Tasks").assertIsDisplayed()
             } else {
                 compose.onNodeWithTag("primary-bottom-nav").assertDoesNotExist()
             }

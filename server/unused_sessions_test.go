@@ -327,8 +327,9 @@ func TestUnusedSessionDefensivelyPreservesSystemAndUsedHistory(t *testing.T) {
 	// Default-titled rows with *only* a system reference must survive;
 	// real system turns usually have additional markers or messages.
 	scheduled, webhook, im, collaboration, task, worker, notice, project, renamed := newDefault(), newDefault(), newDefault(), newDefault(), newDefault(), newDefault(), newDefault(), newDefault(), newDefault()
-	exec(f.ctx, f.a.db, `INSERT INTO scheduled_tasks(user_id,id,executor_bot_id,session_id,schedule_kind,content)
-		VALUES($1,$2,$3,$4,'once','fixture')`, f.p.UserID, id(), api.bot, scheduled)
+	exec(f.ctx, f.a.db, `WITH definition AS (INSERT INTO items(user_id,id,bot_id,title) VALUES ($1,$2,$3,'schedule') RETURNING id)
+ INSERT INTO scheduled_tasks(task_id,user_id,id,executor_bot_id,session_id,schedule_kind,content)
+		VALUES($2,$1,$2,$3,$4,'once','fixture')`, f.p.UserID, id(), api.bot, scheduled)
 	hook := id()
 	exec(f.ctx, f.a.db, `INSERT INTO connectors(user_id,id,kind,name,bot_id,public_id,inbound_secret_ciphertext,config)
 		VALUES($1,$2,'webhook','fixture',$3,$4,'fixture','{"inbound_enabled":true}')`, f.p.UserID, hook, api.bot, id())

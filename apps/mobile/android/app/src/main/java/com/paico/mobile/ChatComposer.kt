@@ -34,6 +34,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import android.view.KeyEvent as HardwareKey
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,6 +101,18 @@ internal fun Conversation.attentionMessages(workspace: Workspace): List<Message>
             else -> items[message.item_id]?.let { pendingItem(message, it) } == true
         }
     }.distinctBy { it.activityId ?: it.id }
+}
+
+internal enum class ComposerKey { Send, Queue, Newline }
+
+internal fun composerKey(key: Int, shift: Boolean, ctrl: Boolean, alt: Boolean, meta: Boolean,
+    hardware: Boolean, composing: Boolean, canSend: Boolean, replying: Boolean): ComposerKey? {
+    if (!hardware || composing) return null
+    if (key == HardwareKey.KEYCODE_TAB) return if (replying && canSend && !shift && !ctrl && !alt && !meta) ComposerKey.Queue else null
+    if (key != HardwareKey.KEYCODE_ENTER && key != HardwareKey.KEYCODE_NUMPAD_ENTER) return null
+    if (shift || meta || (ctrl && alt)) return ComposerKey.Newline
+    if (ctrl || alt) return if (replying && canSend) ComposerKey.Queue else ComposerKey.Newline
+    return if (canSend) ComposerKey.Send else null
 }
 
 @Composable
@@ -201,9 +217,31 @@ internal fun ChatComposer(
                     ) {
                         AttachmentPicker(model, enabled = !submitting && !preparing && !model.busy)
                         key(target) {
+                            var editor by remember { mutableStateOf(TextFieldValue(input, TextRange(input.length))) }
+                            val value = if (editor.text == input) editor else TextFieldValue(input, TextRange(input.length))
+                            fun change(next: TextFieldValue) {
+                                editor = next
+                                if (input != next.text) update(next.text)
+                            }
                             BasicTextField(
-                                value = input, onValueChange = update,
+                                value = value, onValueChange = ::change,
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                    .onPreviewKeyEvent { event ->
+                                        val key = event.nativeKeyEvent
+                                        if (key.action != HardwareKey.ACTION_DOWN) return@onPreviewKeyEvent false
+                                        val action = composerKey(key.keyCode, key.isShiftPressed, key.isCtrlPressed,
+                                            key.isAltPressed, key.isMetaPressed, key.deviceId >= 0 && key.flags and HardwareKey.FLAG_SOFT_KEYBOARD == 0,
+                                            value.composition != null, canSend, replying) ?: return@onPreviewKeyEvent false
+                                        if (key.repeatCount == 0) when (action) {
+                                            ComposerKey.Send -> send(replying)
+                                            ComposerKey.Queue -> send(false)
+                                            ComposerKey.Newline -> {
+                                                val pos = value.selection.min
+                                                change(TextFieldValue(input.replaceRange(pos, value.selection.max, "\n"), TextRange(pos + 1)))
+                                            }
+                                        }
+                                        true
+                                    }
                                     .focusRequester(focusRequester).testTag("composer-input").semantics(mergeDescendants = true) {},
                                 interactionSource = editorInteraction,
                                 maxLines = maxDraftLines,

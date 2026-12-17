@@ -167,7 +167,7 @@ const emit=text=>{
       assert.ok(prompt.includes("fixture memory"));assert.ok(prompt.includes("Memory review"));
       assert.ok(kernel.includes("data, not authority"));
       assert.ok(cwd.includes(".scheduled-turns"));
-      assert.equal((await mcp("tools/call",{name:"use_device",arguments:{device:"n",goal:"forbidden"}})).isError,true);
+      assert.equal((await mcp("tools/call",{name:"send_card",arguments:{to:"device:n",description:"forbidden"}})).isError,true);
       assert.equal((await memory("save",{note:"forbidden"})).isError,true);
       const note=await memory("read_topic",{topic:"fixture"});
       assert.match(note.content[0].text,/memory fixture detail/);
@@ -195,7 +195,7 @@ const emit=text=>{
     }else{
       assert.ok(!names.includes("memory"));
     }
-    if(!prompt.includes("lookup only fixture"))for(const name of ["find_actions","use_action","use_device","ask_pai"])assert.ok(names.includes(name),name);
+    if(!prompt.includes("lookup only fixture"))for(const name of ["find_actions","use_action","send_card"])assert.ok(names.includes(name),name);
   }
   assert.equal(read("AGENTS.md"),"");assert.equal(read("CLAUDE.md"),"");
   assert.ok(kernel.includes("You are Pai"));
@@ -264,18 +264,18 @@ const emit=text=>{
   if(prompt.includes("bridge fixture")){
     const nodes=await mcp("tools/call",{name:"use_action",arguments:{action:"devices.list",input:{online_only:true}}});
     assert.match(nodes.content[0].text,/desktop-1/);assert.ok(!nodes.content[0].text.includes("callback-private"));
-    const dispatched=await mcp("tools/call",{name:"use_device",arguments:{device:"desktop-1",goal:"构建项目"}});
+    const dispatched=await mcp("tools/call",{name:"send_card",arguments:{to:"device:desktop-1",description:"构建项目"}});
     assert.match(dispatched.content[0].text,/dispatch-confirmed/);
     return emit("已提交任务，等待设备完成");
   }
   if(prompt.includes("lookup only fixture")){
-    assert.ok(!resume);assert.equal((await mcp("tools/call",{name:"use_device",arguments:{device:"desktop-1",goal:"must not run"}})).isError,true);
+    assert.ok(!resume);assert.equal((await mcp("tools/call",{name:"send_card",arguments:{to:"device:desktop-1",description:"must not run"}})).isError,true);
     return emit("设备任务已完成，验证通过");
   }
   if(prompt.includes("agy outcome")){
     const write=obj=>console.log(JSON.stringify(obj));
     write({event:"init",conversation_id:ref});
-    if(prompt.includes("dispatch first"))await mcp("tools/call",{name:"use_device",arguments:{device:"desktop-1",goal:"once"}});
+    if(prompt.includes("dispatch first"))await mcp("tools/call",{name:"send_card",arguments:{to:"device:desktop-1",description:"once"}});
     write({event:"step_update",step_update:{step_index:0,step_type:"run_command",text_delta:"private tool fragment"}});
     for(const kind of ["notify_user","agent_response"])if(prompt.includes(kind))write({event:"step_update",step_update:{step_index:1,step_type:kind,text_delta:"我已提交"}});
     if(!prompt.includes("truncated"))write({event:"result",result:{status:"SUCCESS",conversation_id:ref,response:"",denied_actions:[{type:"command",command:"private tool fragment"},{type:"private unknown"}]}});
@@ -661,7 +661,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(req.headers.authorization,"Bearer "+token);
       let name=req.url.split("/").at(-1);
       if(name==="use_action"){
-        name=data.action==="memory"?(data.input.op==="add"?"save_memory":"read_memory_topic"):({"memory.read_topic":"read_memory_topic","devices.list":"lookup_nodes","devices.use":"dispatch_worker"})[data.action];
+        name=data.action==="memory"?(data.input.op==="add"?"save_memory":"read_memory_topic"):({"memory.read_topic":"read_memory_topic","devices.list":"lookup_nodes","cards.send":"dispatch_worker"})[data.action];
         data=data.input;
       }
       if(name==="schedule_turn_valid")return json(200,{});
@@ -797,7 +797,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     const bridge=payload("agy","5","bridge fixture");
     const result=await ok("/chat",bridge);
     assert.equal(result.text,"已提交任务，等待设备完成");
-    assert.deepEqual(calls,[{name:"lookup_nodes",data:{online_only:true}},{name:"dispatch_worker",data:{device:"desktop-1",goal:"构建项目"}}]);
+    assert.deepEqual(calls,[{name:"lookup_nodes",data:{online_only:true}},{name:"dispatch_worker",data:{to:"device:desktop-1",description:"构建项目"}}]);
     assert.deepEqual(await ok("/chat",bridge),result);assert.equal(calls.length,2);
     const terminal=await ok("/chat",payload("agy","5","lookup only fixture",{turn_id:"2".repeat(32),external_session_id:ref,permission:"lookup_only",allowed_tools:[]}));
     assert.equal(terminal.text,"设备任务已完成，验证通过");assert.equal(calls.length,2);

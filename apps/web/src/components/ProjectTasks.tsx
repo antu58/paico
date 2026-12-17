@@ -263,8 +263,8 @@ function TaskGroups({tasks,compact,openProject,...props}:TaskViewProps & {tasks:
   });
 }
 
-export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision, ...props}:TaskViewProps & {
-  openProject:(id:string)=>void; listWorkspaceTasks:SkiffApi["listWorkspaceTasks"]; historyRevision:number;
+export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision, schedules, ...props}:TaskViewProps & {
+  schedules?:()=>void; openProject:(id:string)=>void; listWorkspaceTasks:SkiffApi["listWorkspaceTasks"]; historyRevision:number;
 }){
   const zh = props.lang === "zh";
   const [query,setQuery] = useState(""), [filter,setFilter] = useState<"active"|typeof groups[number]>("active");
@@ -310,6 +310,7 @@ export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision
             <Icon className="project-task-mark" size={14}/>{statuses[key][props.lang]}
           </button>;
         })}
+        {schedules&&<button aria-pressed="false" onClick={schedules}>{zh?"周期":"Schedules"}</button>}
       </div>
       <label className="task-search"><Search size={15}/><input type="search" aria-label={placeholder} placeholder={placeholder} value={query} onChange={e=>setQuery(e.target.value)}/></label>
     </div>

@@ -387,76 +387,86 @@ CREATE TABLE session_messages (
 CREATE UNIQUE INDEX collaboration_session_scope ON bot_sessions(user_id, bot_id, id);
 CREATE UNIQUE INDEX collaboration_message_scope ON session_messages(session_id, id);
 
-CREATE TABLE bot_collaborations (
-    task_epoch bigint,
-    user_id text NOT NULL,
+-- One durable handoff. Protocol-specific state flows INTO cards only.
+CREATE TABLE task_cards (
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     id text NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('ask','delegate')),
-    from_bot_id text NOT NULL,
-    origin_session_id text NOT NULL,
-    origin_message_id text NOT NULL,
-    to_bot_id text NOT NULL,
-    target_session_id text NOT NULL,
+    created_seq bigint GENERATED ALWAYS AS IDENTITY,
+    task_id text,
+    task_epoch bigint,
+    kind text NOT NULL DEFAULT 'request' CHECK (kind IN ('request','receipt','decision')),
+    purpose text NOT NULL DEFAULT 'delegate',
+    from_kind text NOT NULL DEFAULT 'pai' CHECK (from_kind IN ('pai','device','owner','schedule','admission')),
+    from_bot_id text,
+    origin_session_id text,
+    origin_message_id text UNIQUE,
+    to_kind text NOT NULL DEFAULT 'pai' CHECK (to_kind IN ('pai','owner','device')),
+    to_bot_id text,
+    target_session_id text,
+    target_task_id text,
+    target_worker_id text,
+    node_id text,
     project_id text,
     depends_on_id text,
     root_id text NOT NULL,
     parent_id text,
-    depth integer NOT NULL CHECK (depth BETWEEN 1 AND 3),
-    status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','waiting_user','completed','failed','canceled')),
-    title text NOT NULL,
-    request_body text NOT NULL,
-    progress_note text NOT NULL DEFAULT '' CHECK (char_length(progress_note) <= 240),
-    result_summary text NOT NULL DEFAULT '' CHECK (char_length(result_summary) <= 1200),
+    reply_to_card_id text,
+    depth integer NOT NULL DEFAULT 1 CHECK (depth BETWEEN 1 AND 3),
+    origin text NOT NULL DEFAULT 'owner_workbench' CHECK (origin IN ('owner_workbench','external_im','external_webhook','schedule','memory_upkeep','business_event')),
+    grant_ref text,
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','done','failed','canceled')),
+    title text NOT NULL DEFAULT '',
+    description text NOT NULL,
+    progress_note text NOT NULL DEFAULT '' CHECK (char_length(progress_note)<=240),
+    result_summary text NOT NULL DEFAULT '',
     error_message text NOT NULL DEFAULT '',
-    fallback_summary text CHECK (char_length(fallback_summary) <= 1200),
+    attachments jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(attachments)='array'),
+    secret_refs jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(secret_refs)='array' AND (to_kind='device' OR secret_refs='[]')),
+    need_callback boolean NOT NULL DEFAULT true,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     started_at timestamptz,
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     completed_at timestamptz,
-    root_origin text NOT NULL DEFAULT 'owner_workbench'::text CHECK (root_origin IN ('owner_workbench','external_im','external_webhook','schedule','memory_upkeep','business_event')),
-    task_id text,
-    expect_reply boolean NOT NULL DEFAULT true,
-    PRIMARY KEY (user_id, id),
-    UNIQUE (origin_message_id),
-    CHECK (from_bot_id <> to_bot_id),
-    CHECK (depends_on_id IS DISTINCT FROM id),
-    CHECK ((depth = 1 AND parent_id IS NULL AND root_id = id) OR (depth > 1 AND parent_id IS NOT NULL AND root_id <> id)),
-    FOREIGN KEY (user_id, from_bot_id, origin_session_id) REFERENCES bot_sessions(user_id, bot_id, id) ON DELETE CASCADE,
-    FOREIGN KEY (user_id, to_bot_id, target_session_id) REFERENCES bot_sessions(user_id, bot_id, id) ON DELETE CASCADE,
-    FOREIGN KEY (origin_session_id, origin_message_id) REFERENCES session_messages(session_id, id) ON DELETE CASCADE,
-    FOREIGN KEY (user_id, project_id) REFERENCES projects(user_id,id) ON DELETE SET NULL (project_id),
-    FOREIGN KEY (user_id, depends_on_id) REFERENCES bot_collaborations(user_id,id) ON DELETE SET NULL (depends_on_id),
-    FOREIGN KEY (user_id, parent_id) REFERENCES bot_collaborations(user_id,id) ON DELETE CASCADE,
-    FOREIGN KEY (user_id, root_id) REFERENCES bot_collaborations(user_id,id) ON DELETE CASCADE
-);
-CREATE INDEX collaboration_target_session ON bot_collaborations(user_id,target_session_id);
-CREATE INDEX collaboration_target_active ON bot_collaborations(user_id, to_bot_id, created_at) WHERE status IN ('queued','running','waiting_user');
-CREATE INDEX collaboration_origin_active ON bot_collaborations(user_id, origin_session_id, status);
-CREATE INDEX collaboration_dependency ON bot_collaborations(user_id, depends_on_id) WHERE depends_on_id IS NOT NULL;
-CREATE INDEX collaboration_parent ON bot_collaborations(user_id, parent_id) WHERE parent_id IS NOT NULL;
-
-CREATE TABLE bot_collaboration_turns (
-    id text PRIMARY KEY,
-    user_id text NOT NULL,
-    collaboration_id text,
-    worker_id text,
-    session_id text NOT NULL REFERENCES bot_sessions(id) ON DELETE CASCADE,
-    kind text NOT NULL CHECK (kind IN ('request','receipt','worker_receipt')),
-    body text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     turn_id text,
+    lease_until timestamptz,
     available_at timestamptz NOT NULL DEFAULT now(),
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts>=0),
-    CHECK ((kind='worker_receipt' AND worker_id IS NOT NULL AND collaboration_id IS NULL) OR
-           (kind IN ('request','receipt') AND collaboration_id IS NOT NULL AND worker_id IS NULL)),
-    FOREIGN KEY (user_id, collaboration_id) REFERENCES bot_collaborations(user_id,id) ON DELETE CASCADE
+    effect_attempted boolean NOT NULL DEFAULT false,
+    idempotency_key text,
+    schedule_id text,
+    rule_revision bigint,
+    scheduled_for_utc timestamptz,
+    PRIMARY KEY(user_id,id),
+    UNIQUE(user_id,idempotency_key),
+    CHECK (kind <> 'receipt' OR (reply_to_card_id IS NOT NULL AND NOT need_callback)),
+    CHECK ((kind='receipt')=(reply_to_card_id IS NOT NULL)),
+    CHECK (kind<>'decision' OR to_kind='owner'),
+    CHECK (to_kind<>'pai' OR (to_bot_id IS NOT NULL AND target_session_id IS NOT NULL)),
+    CHECK (NOT need_callback OR (from_kind='pai' AND from_bot_id IS NOT NULL AND origin_session_id IS NOT NULL)),
+    CHECK (from_bot_id IS DISTINCT FROM to_bot_id OR from_bot_id IS NULL),
+    CHECK (depends_on_id IS DISTINCT FROM id AND parent_id IS DISTINCT FROM id),
+    FOREIGN KEY (user_id,from_bot_id,origin_session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id,to_bot_id,target_session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id,project_id) REFERENCES projects(user_id,id) ON DELETE SET NULL (project_id),
+    FOREIGN KEY (user_id,depends_on_id) REFERENCES task_cards(user_id,id) ON DELETE SET NULL (depends_on_id),
+    FOREIGN KEY (user_id,parent_id) REFERENCES task_cards(user_id,id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id,root_id) REFERENCES task_cards(user_id,id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id,reply_to_card_id) REFERENCES task_cards(user_id,id) ON DELETE CASCADE
 );
-CREATE UNIQUE INDEX collaboration_worker_receipt ON bot_collaboration_turns(user_id,worker_id) WHERE kind='worker_receipt';
-CREATE INDEX collaboration_turn_session_queue ON bot_collaboration_turns(user_id, session_id, created_at, id);
+CREATE UNIQUE INDEX card_response ON task_cards(user_id,reply_to_card_id) WHERE reply_to_card_id IS NOT NULL;
+CREATE UNIQUE INDEX card_occurrence ON task_cards(user_id,schedule_id,rule_revision,scheduled_for_utc) WHERE scheduled_for_utc IS NOT NULL;
+CREATE UNIQUE INDEX card_turn ON task_cards(user_id,target_session_id,turn_id) WHERE turn_id IS NOT NULL;
+CREATE INDEX card_queue ON task_cards(available_at,created_seq) WHERE status='pending' AND to_kind='pai';
+CREATE INDEX card_session ON task_cards(user_id,target_session_id,status);
+CREATE INDEX card_origin ON task_cards(user_id,origin_session_id,status);
+CREATE INDEX card_branch ON task_cards(user_id,parent_id,status);
+CREATE INDEX card_budget ON task_cards(user_id,root_id);
+CREATE INDEX card_timeline ON task_cards(user_id,task_id,created_seq DESC);
+
 ALTER TABLE bot_sessions ADD CONSTRAINT session_collaboration_source FOREIGN KEY (user_id,source_bot_id)
     REFERENCES bots(user_id,id) ON DELETE SET NULL (source_bot_id);
 ALTER TABLE bot_sessions ADD CONSTRAINT session_collaboration FOREIGN KEY (user_id,collaboration_id)
-    REFERENCES bot_collaborations(user_id,id) ON DELETE SET NULL (collaboration_id) DEFERRABLE INITIALLY DEFERRED;
+    REFERENCES task_cards(user_id,id) ON DELETE SET NULL (collaboration_id) DEFERRABLE INITIALLY DEFERRED;
 
 CREATE TABLE session_attachments (
     id text NOT NULL,
@@ -785,7 +795,7 @@ CREATE TABLE workers (
     root_origin text NOT NULL DEFAULT 'schedule'::text CHECK (root_origin IN ('owner_workbench','external_im','external_webhook','schedule','memory_upkeep','business_event')),
     task_id text,
     auth_kind text NOT NULL DEFAULT '',
-    FOREIGN KEY (user_id,collaboration_id) REFERENCES bot_collaborations(user_id,id) ON DELETE SET NULL (collaboration_id),
+    FOREIGN KEY (user_id,collaboration_id) REFERENCES task_cards(user_id,id) ON DELETE SET NULL (collaboration_id),
     task_title text DEFAULT ''::text NOT NULL,
     task_description text DEFAULT ''::text NOT NULL,
     started_at timestamptz,
@@ -1034,6 +1044,10 @@ CREATE TABLE scheduled_tasks (
     running_at timestamptz,
     created_at timestamptz DEFAULT now() NOT NULL,
     updated_at timestamptz DEFAULT now() NOT NULL,
+    task_id text NOT NULL,
+    rule_revision bigint NOT NULL DEFAULT 1,
+    UNIQUE(user_id,task_id),
+    FOREIGN KEY(user_id,task_id) REFERENCES items(user_id,id) ON DELETE CASCADE,
     CONSTRAINT scheduled_tasks_consecutive_failures_check CHECK ((consecutive_failures >= 0)),
     CONSTRAINT scheduled_tasks_content_check CHECK (((char_length(TRIM(BOTH FROM content)) >= 1) AND (char_length(TRIM(BOTH FROM content)) <= 4000))),
     CONSTRAINT scheduled_tasks_last_run_status_check CHECK ((last_run_status = ANY (ARRAY[''::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'skipped_overlap'::text]))),
@@ -1047,6 +1061,7 @@ CREATE TABLE schedule_run_requests (
     schedule_id text NOT NULL,
     retry boolean DEFAULT false NOT NULL,
     requested_at timestamptz DEFAULT clock_timestamp() NOT NULL,
+    request_id text NOT NULL DEFAULT replace(gen_random_uuid()::text,'-',''),
     CONSTRAINT schedule_run_requests_pkey PRIMARY KEY (user_id, schedule_id)
 );
 
@@ -1097,7 +1112,7 @@ CREATE TABLE workspace_sync_meta (
 );
 
 ALTER TABLE workers ADD FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE SET NULL (task_id);
-ALTER TABLE bot_collaborations ADD FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE SET NULL (task_id);
+ALTER TABLE task_cards ADD FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE SET NULL (task_id);
 
 -- Foreign keys (including cyclic references), after all tables exist.
 
@@ -1559,15 +1574,15 @@ CREATE FUNCTION skiff_session_pending(session_key text) RETURNS boolean LANGUAGE
  WITH RECURSIVE scope(user_id,session_id,order_id) AS (
     SELECT user_id,id,NULL::text FROM bot_sessions WHERE id=session_key
     UNION
-    SELECT c.user_id,c.target_session_id,c.id FROM scope s JOIN bot_collaborations c
+    SELECT c.user_id,c.target_session_id,c.id FROM scope s JOIN task_cards c
     ON (c.user_id,c.origin_session_id)=(s.user_id,s.session_id)
-    WHERE c.expect_reply AND c.status='waiting_user' AND (s.order_id IS NULL OR c.parent_id=s.order_id)
+    WHERE c.need_callback AND c.to_kind='pai' AND c.status IN ('pending','running') AND (s.order_id IS NULL OR c.parent_id=s.order_id)
  )
  SELECT EXISTS (
     SELECT FROM scope s JOIN decisions d ON (d.user_id,d.session_id)=(s.user_id,s.session_id)
     JOIN bot_sessions b ON b.id=d.session_id
     WHERE d.status='pending' AND (d.expires_at IS NULL OR d.expires_at>now())
-    AND (s.order_id IS NULL OR b.collaboration_id=s.order_id OR EXISTS(
+    AND (s.order_id IS NULL OR b.collaboration_id=s.order_id OR EXISTS(SELECT FROM task_cards dc WHERE dc.user_id=d.user_id AND dc.id=d.id AND dc.parent_id=s.order_id) OR EXISTS(
         SELECT FROM workers w WHERE w.user_id=d.user_id AND w.id=d.target_id AND w.collaboration_id=s.order_id))
  );
 $$;
@@ -1859,7 +1874,6 @@ CREATE INDEX items_session_status ON items(user_id,session_id,status);
 CREATE INDEX items_bot_status ON items(user_id,bot_id,status);
 
 CREATE INDEX workers_task ON workers(user_id,task_id,updated_at DESC);
-CREATE INDEX collaborations_task ON bot_collaborations(user_id,task_id,updated_at DESC);
 
 CREATE FUNCTION protect_decision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -1921,7 +1935,12 @@ BEGIN
         IF NEW.task_id IS NULL OR (TG_OP='UPDATE' AND OLD.status=NEW.status) THEN RETURN NEW; END IF;
         parent := NEW.task_id;
         ref := NEW.id;
-        activity := CASE TG_TABLE_NAME WHEN 'decisions' THEN 'decision' WHEN 'workers' THEN 'device_run' ELSE 'collaboration' END;
+        IF TG_TABLE_NAME='task_cards' THEN
+            IF NEW.to_kind<>'pai' THEN RETURN NEW; END IF;
+            activity:=CASE WHEN NEW.kind='receipt' THEN 'receipt' WHEN NEW.schedule_id IS NOT NULL THEN 'schedule' ELSE 'collaboration' END;
+        ELSE
+            activity:=CASE WHEN TG_TABLE_NAME='decisions' THEN 'decision' ELSE 'device_run' END;
+        END IF;
         event := activity||'.'||NEW.status;
         -- Serialize allocation before taking a sequence value, including progress-only updates.
         UPDATE items SET last_activity_at=clock_timestamp() WHERE user_id=NEW.user_id AND id=parent RETURNING epoch INTO generation;
@@ -1938,7 +1957,7 @@ BEGIN
 END $$;
 CREATE TRIGGER task_history AFTER INSERT OR UPDATE ON items FOR EACH ROW EXECUTE FUNCTION record_task_event();
 CREATE TRIGGER task_history AFTER INSERT OR UPDATE OF status ON workers FOR EACH ROW EXECUTE FUNCTION record_task_event();
-CREATE TRIGGER task_history AFTER INSERT OR UPDATE OF status ON bot_collaborations FOR EACH ROW EXECUTE FUNCTION record_task_event();
+CREATE TRIGGER task_history AFTER INSERT OR UPDATE OF status ON task_cards FOR EACH ROW EXECUTE FUNCTION record_task_event();
 CREATE TRIGGER task_history AFTER INSERT OR UPDATE OF status ON decisions FOR EACH ROW EXECUTE FUNCTION record_task_event();
 
 CREATE FUNCTION bind_task_epoch() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1949,7 +1968,6 @@ BEGIN
     RETURN NEW;
 END $$;
 CREATE TRIGGER task_generation BEFORE INSERT OR UPDATE OF task_id ON workers FOR EACH ROW EXECUTE FUNCTION bind_task_epoch();
-CREATE TRIGGER task_generation BEFORE INSERT OR UPDATE OF task_id ON bot_collaborations FOR EACH ROW EXECUTE FUNCTION bind_task_epoch();
 CREATE TRIGGER task_timestamps BEFORE INSERT OR UPDATE ON items
     FOR EACH ROW EXECUTE FUNCTION skiff_task_timestamps();
 
@@ -1986,6 +2004,11 @@ BEGIN
             WHERE w.user_id=recipient AND w.node_id=resource_key;
         RETURN NULL;
     ELSE
+        IF TG_TABLE_NAME='task_cards' AND row_data->>'kind'='request' AND row_data->>'from_kind'='pai' AND row_data->>'to_kind'='pai' THEN
+            INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
+            VALUES('collaboration.updated',recipient,'collaboration',resource_key,jsonb_build_object(
+                'operation',lower(TG_OP),'session_id',row_data->>'origin_session_id','expect_reply',row_data->'need_callback'));
+        END IF;
         -- Activity events follow the task's current project, not its original execution scope.
         IF row_data->>'task_id' IS NOT NULL OR before_row->>'task_id' IS NOT NULL THEN
             INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
@@ -2006,7 +2029,7 @@ CREATE TRIGGER task_projection_event AFTER INSERT OR UPDATE OR DELETE ON items
     FOR EACH ROW EXECUTE FUNCTION skiff_task_projection_event();
 CREATE TRIGGER task_projection_event AFTER INSERT OR UPDATE OR DELETE ON workers
     FOR EACH ROW EXECUTE FUNCTION skiff_task_projection_event();
-CREATE TRIGGER task_projection_event AFTER INSERT OR UPDATE OR DELETE ON bot_collaborations
+CREATE TRIGGER task_projection_event AFTER INSERT OR UPDATE OR DELETE ON task_cards
     FOR EACH ROW EXECUTE FUNCTION skiff_task_projection_event();
 CREATE TRIGGER task_projection_event AFTER UPDATE OR DELETE ON bot_sessions
     FOR EACH ROW EXECUTE FUNCTION skiff_task_projection_event();
@@ -2066,23 +2089,6 @@ END $$;
 CREATE TRIGGER user_profile_event AFTER INSERT OR UPDATE OR DELETE ON user_profiles
     FOR EACH ROW EXECUTE FUNCTION skiff_user_profile_event();
 
--- Owner-managed business event subscriptions and bounded asynchronous delivery.
-
-CREATE TABLE bot_event_subscriptions (
-    id text PRIMARY KEY,
-    user_id text NOT NULL,
-    bot_id text NOT NULL,
-    event_type text NOT NULL CHECK (event_type IN ('device.joined','device.offline','device.online')),
-    filters jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(filters)='object'),
-    instruction text NOT NULL DEFAULT '' CHECK (char_length(instruction)<=4000),
-    enabled boolean NOT NULL DEFAULT true,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
-);
-CREATE INDEX bot_event_subscriptions_bot_idx ON bot_event_subscriptions(user_id,bot_id);
-CREATE INDEX bot_event_subscriptions_match_idx ON bot_event_subscriptions(user_id,event_type) WHERE enabled;
-
 -- Domain facts are committed alongside the state change. This outbox has
 -- no dependency on whether a Pai currently subscribes to that fact.
 CREATE TABLE domain_event_outbox (
@@ -2108,21 +2114,6 @@ CREATE TABLE domain_event_inbox (
     PRIMARY KEY(consumer,message_id)
 );
 
--- An automatic, single-use subscription, scoped to the original Pai/session.
-CREATE TABLE worker_completion_listeners (
-    user_id text NOT NULL,
-    worker_id text NOT NULL,
-    bot_id text NOT NULL,
-    session_id text NOT NULL,
-    terminal_message_id text,
-    terminal_at timestamptz,
-    PRIMARY KEY(user_id,worker_id),
-    FOREIGN KEY (user_id,worker_id) REFERENCES workers(user_id,id) ON DELETE CASCADE,
-    FOREIGN KEY (user_id,bot_id,session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE CASCADE,
-    CHECK ((terminal_message_id IS NULL)=(terminal_at IS NULL))
-);
-CREATE INDEX worker_completion_listener_session ON worker_completion_listeners(session_id,terminal_at) WHERE terminal_at IS NOT NULL;
-
 CREATE FUNCTION skiff_publish_domain_event(event_id text, event_type text, account_id text, event_time timestamptz, event_data jsonb) RETURNS void LANGUAGE sql AS $$
     INSERT INTO domain_event_outbox(message_id,subject,event_type,user_id,payload,created_at)
     VALUES(event_id,'skiff.events.'||event_type,event_type,account_id,event_data,event_time)
@@ -2137,10 +2128,6 @@ DECLARE
 BEGIN
     event_data := jsonb_build_object('worker_id',NEW.id,'bot_id',NEW.bot_id,'node_id',NEW.node_id,'session_id',NEW.session_id,'status',NEW.status);
     IF TG_OP='INSERT' THEN
-        INSERT INTO worker_completion_listeners(user_id,worker_id,bot_id,session_id)
-        SELECT NEW.user_id,NEW.id,s.bot_id,s.id FROM bot_sessions s
-        WHERE (s.user_id,s.bot_id,s.id)=(NEW.user_id,NEW.bot_id,NEW.session_id) AND s.deleting_at IS NULL
-        ON CONFLICT DO NOTHING;
         PERFORM skiff_publish_domain_event(gen_random_uuid()::text,'worker.dispatched',NEW.user_id,clock_timestamp(),event_data);
     ELSIF NEW.status=OLD.status OR OLD.status IN ('succeeded','failed','canceled') THEN
         RETURN NEW;
@@ -2149,10 +2136,6 @@ BEGIN
         event_id := gen_random_uuid()::text;
         event_time := clock_timestamp();
         PERFORM skiff_publish_domain_event(event_id,'worker.'||NEW.status,NEW.user_id,event_time,event_data);
-        IF NEW.status IN ('succeeded','failed','canceled') THEN
-            UPDATE worker_completion_listeners SET terminal_message_id=event_id,terminal_at=event_time
-            WHERE user_id=NEW.user_id AND worker_id=NEW.id AND terminal_message_id IS NULL;
-        END IF;
     END IF;
     RETURN NEW;
 END $$;
@@ -2172,15 +2155,7 @@ CREATE TABLE session_intent_receipts (
     FOREIGN KEY(user_id,bot_id,session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE CASCADE
 );
 
-CREATE TABLE bot_event_subscription_cooldowns (
-    subscription_id text NOT NULL REFERENCES bot_event_subscriptions(id) ON DELETE CASCADE,
-    node_id text NOT NULL,
-    last_triggered_at timestamptz NOT NULL,
-    PRIMARY KEY(subscription_id,node_id)
-);
-
 CREATE INDEX bot_sessions_turn_expiry ON bot_sessions(active_turn_expires_at) WHERE active_turn_id IS NOT NULL;
-CREATE INDEX worker_completion_listener_terminal ON worker_completion_listeners(terminal_at,user_id,worker_id) WHERE terminal_at IS NOT NULL;
 
 CREATE TABLE bot_memory_save_requests (
     id text PRIMARY KEY,
@@ -2283,3 +2258,169 @@ CREATE TABLE user_secret_grants (
     FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
 );
 CREATE INDEX user_secret_grants_bot ON user_secret_grants (user_id,bot_id);
+
+-- The first winning terminal transition and its reverse edge commit together.
+CREATE FUNCTION card_transition() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    parent task_cards;
+    original task_cards;
+    current_epoch bigint;
+BEGIN
+    IF TG_OP='UPDATE' THEN
+        IF OLD.status IN ('done','failed','canceled') AND (NEW.status,NEW.result_summary,NEW.error_message,NEW.attachments)
+            IS DISTINCT FROM (OLD.status,OLD.result_summary,OLD.error_message,OLD.attachments) THEN
+            RAISE EXCEPTION 'terminal card' USING ERRCODE='23514';
+        END IF;
+        IF (NEW.id,NEW.user_id,NEW.created_seq,NEW.created_at,NEW.task_epoch,NEW.secret_refs,NEW.origin_message_id,NEW.root_id,NEW.parent_id,NEW.reply_to_card_id,NEW.kind,NEW.depth,NEW.origin,NEW.grant_ref,NEW.need_callback,
+            NEW.from_kind,NEW.from_bot_id,NEW.origin_session_id,NEW.to_kind,NEW.to_bot_id,NEW.target_session_id,NEW.node_id,NEW.description)
+          IS DISTINCT FROM
+           (OLD.id,OLD.user_id,OLD.created_seq,OLD.created_at,OLD.task_epoch,OLD.secret_refs,OLD.origin_message_id,OLD.root_id,OLD.parent_id,OLD.reply_to_card_id,OLD.kind,OLD.depth,OLD.origin,OLD.grant_ref,OLD.need_callback,
+            OLD.from_kind,OLD.from_bot_id,OLD.origin_session_id,OLD.to_kind,OLD.to_bot_id,OLD.target_session_id,OLD.node_id,OLD.description) THEN
+            RAISE EXCEPTION 'immutable card scope' USING ERRCODE='23514';
+        END IF;
+        NEW.updated_at:=clock_timestamp();
+        IF NEW.status IN ('done','failed','canceled') THEN
+            NEW.completed_at:=coalesce(OLD.completed_at,NEW.updated_at);
+            NEW.lease_until:=NULL;
+        END IF;
+        RETURN NEW;
+    END IF;
+    SELECT epoch INTO current_epoch FROM items WHERE user_id=NEW.user_id AND id=NEW.task_id FOR UPDATE;
+    NEW.task_epoch:=coalesce(NEW.task_epoch,current_epoch);
+    IF NEW.kind='receipt' THEN
+        SELECT * INTO STRICT original FROM task_cards WHERE user_id=NEW.user_id AND id=NEW.reply_to_card_id;
+        IF NOT original.need_callback OR original.status NOT IN ('done','failed') OR
+           (NEW.task_id,NEW.task_epoch,NEW.root_id,NEW.parent_id,NEW.depth,NEW.origin,NEW.grant_ref,NEW.from_kind,NEW.from_bot_id,NEW.origin_session_id,NEW.to_bot_id,NEW.target_session_id,NEW.node_id,NEW.attachments)
+           IS DISTINCT FROM
+           (original.task_id,original.task_epoch,original.root_id,original.parent_id,original.depth,original.origin,original.grant_ref,original.to_kind,original.to_bot_id,original.target_session_id,original.from_bot_id,original.origin_session_id,original.node_id,original.attachments) THEN
+            RAISE EXCEPTION 'invalid reverse edge' USING ERRCODE='23514';
+        END IF;
+        IF current_epoch IS DISTINCT FROM NEW.task_epoch OR (NEW.grant_ref IS NOT NULL AND NOT EXISTS(SELECT FROM live_ingress WHERE user_id=NEW.user_id AND grant_id=NEW.grant_ref)) THEN
+            NEW.status:='canceled'; NEW.completed_at:=clock_timestamp();
+        END IF;
+    ELSIF NEW.parent_id IS NOT NULL THEN
+        SELECT * INTO STRICT parent FROM task_cards WHERE user_id=NEW.user_id AND id=NEW.parent_id;
+        NEW.root_id:=parent.root_id;
+        NEW.origin:=parent.origin;
+        NEW.grant_ref:=parent.grant_ref;
+        NEW.depth:=parent.depth+CASE WHEN NEW.to_kind='pai' THEN 1 ELSE 0 END;
+        IF parent.status NOT IN ('pending','running') THEN RAISE EXCEPTION 'inactive parent'; END IF;
+        IF NEW.kind='request' AND ((SELECT count(*) FROM task_cards WHERE user_id=NEW.user_id AND root_id=NEW.root_id AND kind='request')>=16
+            OR EXISTS(SELECT FROM task_cards WHERE user_id=NEW.user_id AND id=NEW.root_id AND created_at<now()-interval '24 hours')) THEN
+            RAISE EXCEPTION 'card budget exceeded' USING ERRCODE='23514';
+        END IF;
+    ELSIF NEW.root_id<>NEW.id OR NEW.depth<>1 THEN
+        RAISE EXCEPTION 'invalid root';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER card_guard BEFORE INSERT OR UPDATE ON task_cards FOR EACH ROW EXECUTE FUNCTION card_transition();
+
+CREATE FUNCTION card_result() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    receipt text;
+    anchor text;
+BEGIN
+    IF NEW.origin_message_id IS NOT NULL AND TG_OP='UPDATE' THEN
+        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
+        SELECT 'message.created',NEW.user_id,'message',m.id,jsonb_build_object('session_id',m.session_id,'operation','update')
+        FROM session_messages m WHERE m.id=NEW.origin_message_id;
+    END IF;
+    -- A stopped child has no reverse edge. A parked parent must not wait
+    -- forever for it. Never interrupt an active turn or an unrelated sibling.
+    IF NEW.status='canceled' AND OLD.status IN ('pending','running') AND (NEW.need_callback OR NEW.kind='receipt') THEN
+        UPDATE task_cards p SET status='canceled'
+        WHERE p.user_id=NEW.user_id AND p.id=NEW.parent_id AND p.to_kind='pai'
+          AND p.status='running' AND p.turn_id IS NULL
+          AND NOT EXISTS(SELECT FROM task_cards child WHERE child.user_id=p.user_id AND child.parent_id=p.id
+                         AND child.status IN ('pending','running') AND (child.need_callback OR child.kind='receipt'));
+    END IF;
+    IF NEW.status='canceled' AND NEW.schedule_id IS NOT NULL AND OLD.turn_id IS NULL THEN
+        UPDATE scheduled_tasks SET running_at=NULL,last_run_status='failed',updated_at=clock_timestamp(),
+            enabled=enabled AND schedule_kind<>'once',status=CASE WHEN schedule_kind='once' THEN 'paused' ELSE status END
+        WHERE user_id=NEW.user_id AND id=NEW.schedule_id;
+    END IF;
+    IF TG_OP='UPDATE' AND NEW.need_callback AND OLD.status IN ('pending','running') AND NEW.status IN ('done','failed') THEN
+        receipt:=coalesce((SELECT result_ref FROM decisions WHERE user_id=NEW.user_id AND id=NEW.id AND kind='task-question'),replace(gen_random_uuid()::text,'-',''));
+        anchor:=replace(gen_random_uuid()::text,'-','');
+        INSERT INTO task_cards(user_id,id,task_id,task_epoch,kind,purpose,from_kind,from_bot_id,origin_session_id,origin_message_id,
+            to_bot_id,target_session_id,node_id,root_id,parent_id,reply_to_card_id,depth,origin,grant_ref,title,description,attachments,need_callback)
+        VALUES(NEW.user_id,receipt,NEW.task_id,NEW.task_epoch,'receipt',NEW.purpose,NEW.to_kind,NEW.to_bot_id,NEW.target_session_id,anchor,
+            NEW.from_bot_id,NEW.origin_session_id,NEW.node_id,NEW.root_id,NEW.parent_id,NEW.id,NEW.depth,NEW.origin,NEW.grant_ref,NEW.title,
+            left(coalesce(nullif(NEW.result_summary,''),nullif(NEW.error_message,''),NEW.status),1600),NEW.attachments,false);
+        INSERT INTO session_messages(id,session_id,role,content,created_at)
+        SELECT anchor,NEW.origin_session_id,'assistant','',created_at FROM task_cards
+        WHERE user_id=NEW.user_id AND id=receipt AND status='pending';
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER result_card AFTER UPDATE OF status ON task_cards FOR EACH ROW EXECUTE FUNCTION card_result();
+
+-- Protocol state is authoritative for execution and live approvals only.
+CREATE FUNCTION adapter_card() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    state text;
+    parent text;
+    sender text;
+    source text;
+    summary text;
+    refs jsonb;
+    current_grant text;
+BEGIN
+    IF TG_OP='UPDATE' AND OLD.status=NEW.status THEN RETURN NULL; END IF;
+    IF TG_TABLE_NAME='workers' THEN
+        state:=CASE NEW.status WHEN 'queued' THEN 'pending' WHEN 'succeeded' THEN 'done' WHEN 'waiting_user' THEN 'running' ELSE NEW.status END;
+        IF TG_OP='INSERT' THEN
+            INSERT INTO task_cards(user_id,id,task_id,task_epoch,root_id,parent_id,purpose,origin,from_bot_id,origin_session_id,origin_message_id,
+                 to_kind,node_id,project_id,status,title,description,created_at,need_callback,grant_ref,secret_refs,attachments)
+            VALUES(NEW.user_id,NEW.id,NEW.task_id,NEW.task_epoch,NEW.id,NEW.collaboration_id,'execution',NEW.root_origin,NEW.bot_id,NEW.session_id,NEW.message_id,
+                 'device',NEW.node_id,NEW.project_id,state,NEW.task_title,NEW.task,NEW.created_at,
+                 NEW.session_id IS NOT NULL AND coalesce(nullif(current_setting('paico.callback',true),'')::boolean,true)
+                 AND NOT EXISTS(SELECT FROM bot_webhook_deliveries WHERE session_id=NEW.session_id),
+                 nullif(current_setting('paico.grant',true),''),coalesce(nullif(current_setting('paico.refs',true),'')::jsonb,'[]'),
+                 coalesce(nullif(current_setting('paico.attachments',true),'')::jsonb,'[]'));
+            RETURN NULL;
+        END IF;
+        summary:=left(regexp_replace(NEW.log_summary,'(token|authorization|password|secret|api[_-]?key)[[:space:]]*[:=][[:space:]]*[^[:space:]]+', '\1=[redacted]', 'gi'),1600);
+        SELECT jsonb_build_array(jsonb_build_object('kind','report','ref',report_id,'task_id',task_id,'epoch',task_epoch,
+                'digest',digest,'size',size_bytes,'display_name',filename)) INTO refs
+        FROM task_reports WHERE user_id=NEW.user_id AND worker_id=NEW.id AND connection_id IS NULL;
+    ELSE
+        state:=CASE WHEN NEW.status='pending' THEN 'pending' WHEN NEW.status IN ('expired','revoked') THEN 'canceled' ELSE 'done' END;
+        IF TG_OP='INSERT' THEN
+            SELECT bot_id INTO sender FROM bot_sessions WHERE id=NEW.session_id;
+            SELECT id INTO parent FROM task_cards WHERE user_id=NEW.user_id AND target_session_id=NEW.session_id AND turn_id=NEW.turn_id AND status='running';
+            IF NEW.kind='worker-decision' THEN
+                SELECT id INTO parent FROM task_cards WHERE user_id=NEW.user_id AND id=NEW.target_id AND to_kind='device' AND status IN ('pending','running');
+            END IF;
+            SELECT origin,grant_id INTO source,current_grant FROM live_ingress WHERE user_id=NEW.user_id AND task_id=NEW.task_id AND session_id=NEW.session_id;
+            INSERT INTO task_cards(user_id,id,task_id,task_epoch,root_id,parent_id,kind,purpose,origin,grant_ref,from_bot_id,origin_session_id,
+                   origin_message_id,to_kind,status,title,description,need_callback)
+            VALUES(NEW.user_id,NEW.id,NEW.task_id,NEW.task_epoch,NEW.id,parent,'decision',NEW.kind,coalesce(source,'owner_workbench'),current_grant,
+                   sender,NEW.session_id,NEW.id,'owner',state,coalesce(NEW.payload_json#>>'{card,title}',''),
+                   coalesce(NEW.payload_json#>>'{card,description}',NEW.payload_json#>>'{card,title}',''),NEW.kind='task-question');
+            RETURN NULL;
+        END IF;
+        SELECT concat_ws(' ',question_card#>>'{worker_decision,answer,option_label}',question_card#>>'{worker_decision,answer,custom_input}')
+           INTO summary FROM session_messages WHERE id=NEW.id;
+    END IF;
+    UPDATE task_cards SET status=state,result_summary=coalesce(nullif(summary,''),NEW.status),started_at=coalesce(started_at,clock_timestamp()),
+       attachments=attachments||coalesce(refs,'[]'::jsonb)
+    WHERE user_id=NEW.user_id AND id=NEW.id AND status IN ('pending','running');
+    RETURN NULL;
+END $$;
+CREATE TRIGGER execution_card AFTER INSERT OR UPDATE OF status ON workers FOR EACH ROW EXECUTE FUNCTION adapter_card();
+CREATE TRIGGER owner_card AFTER INSERT OR UPDATE OF status ON decisions FOR EACH ROW EXECUTE FUNCTION adapter_card();
+
+CREATE FUNCTION stop_task_schedule() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.status IN ('done','canceled') AND OLD.status<>NEW.status THEN
+        UPDATE scheduled_tasks SET status='paused',enabled=false,next_run_at=NULL WHERE user_id=NEW.user_id AND task_id=NEW.id;
+        DELETE FROM schedule_run_requests WHERE user_id=NEW.user_id AND schedule_id IN (SELECT id FROM scheduled_tasks WHERE user_id=NEW.user_id AND task_id=NEW.id);
+    ELSIF NEW.epoch<>OLD.epoch THEN
+        UPDATE task_cards SET status='canceled' WHERE user_id=NEW.user_id AND task_id=NEW.id AND task_epoch<>NEW.epoch AND status IN ('pending','running') AND to_kind='pai';
+        UPDATE scheduled_tasks SET running_at=NULL WHERE user_id=NEW.user_id AND task_id=NEW.id;
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER schedule_closure AFTER UPDATE OF status ON items FOR EACH ROW EXECUTE FUNCTION stop_task_schedule();

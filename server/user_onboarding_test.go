@@ -59,7 +59,7 @@ func TestWelcomeFirstLoginMatrix(t *testing.T) {
 	}
 }
 
-func TestDesktopJoinUsesOnlyPristineWelcome(t *testing.T) {
+func TestDesktopJoinNeverQueuesAModelTurn(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := t.Context()
 	for _, state := range []string{"pristine", "user message", "queued", "another assistant", "expired", "closed", "deleting", "deleted"} {
@@ -89,10 +89,8 @@ func TestDesktopJoinUsesOnlyPristineWelcome(t *testing.T) {
 			now := time.Now()
 			e := DomainEvent{MessageID: id(), Source: domainEventSource, Type: "device.joined", Subject: "skiff.events.device.joined", OccurredAt: now, UserID: user, Data: []byte(`{"node_id":"desk","device_type":"desktop","name":"Desk","discovered":["codex"]}`)}
 			tx(ctx, a.db, func(t *sql.Tx) { DomainEventRouter{a, time.Minute}.Route(ctx, t, e, now) })
-			var target, title string
-			must(a.db.QueryRow(`SELECT s.id,s.title FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.user_id=$1 AND m.status='queued' AND m.queue_input->'source'->>'kind'='business_event'`, user).Scan(&target, &title))
-			if (target == session) != (state == "pristine") || (target != session && title != "新设备加入") {
-				t.Fatal("incorrect event destination", state, target, title)
+			if exists(ctx, a.db, "SELECT FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND m.queue_input#>>'{source,kind}'='business_event'", user) || exists(ctx, a.db, "SELECT FROM task_cards WHERE user_id=$1", user) {
+				t.Fatal("device fact woke a model")
 			}
 		})
 	}

@@ -110,6 +110,47 @@ func actionInput(i input) (string, input) {
 	if i.raw("action") == "memory" {
 		return memoryActionInput(data)
 	}
+	if i.raw("action") == "cards.send" {
+		target, body := data.str("to"), required(data.str("description"))
+		delete(data, "description")
+		delete(data, "to")
+		switch {
+		case target == "owner":
+			scheduleFields(data, "task_id", "task_code", "expected_version", "options", "need_callback")
+			require(scheduleBool(data, "need_callback", true), 400, "owner decisions require an answer")
+			delete(data, "need_callback")
+			data["question"] = mustJSON(body)
+			return "ask_project_task", data
+		case strings.HasPrefix(target, "pai:"):
+			scheduleFields(data, "task_id", "task_code", "project_code", "title", "target_task_id", "target_activity", "target_session_id", "depends_on_id", "need_callback", "attachments")
+			data["pai"] = mustJSON(required(strings.TrimPrefix(target, "pai:")))
+			data["body"], data["kind"] = mustJSON(body), mustJSON("delegate")
+			if data["title"] == nil {
+				data["title"] = mustJSON(textPreview(body, 120))
+			}
+			if v := data["need_callback"]; v != nil {
+				data["expect_reply"] = v
+				delete(data, "need_callback")
+			}
+			op.Backend = "send_to_bot"
+		case target == "device" || strings.HasPrefix(target, "device:"):
+			scheduleFields(data, "task_id", "task_code", "project_id", "project_code", "title", "local_path", "attachments", "need_callback", "secret_refs")
+			if target != "device" {
+				data["device"] = mustJSON(required(strings.TrimPrefix(target, "device:")))
+			}
+			data["goal"] = mustJSON(body)
+			op.Backend = "dispatch_worker"
+		default:
+			fail(400, "invalid target")
+		}
+	}
+	if i.raw("action") == "cards.finish" {
+		data["collaboration_id"] = data["card_id"]
+		delete(data, "card_id")
+		if data.str("status") == "done" {
+			data["status"] = mustJSON("completed")
+		}
+	}
 	// Translate only enumerated keys. Preserve arbitrary user-authored strings.
 	for public, internal := range map[string]string{
 		"activity": "worker_id", "target_activity": "target_worker_id",
@@ -120,15 +161,7 @@ func actionInput(i input) (string, input) {
 			delete(data, public)
 		}
 	}
-	if raw, ok := data["filters"]; ok {
-		var filters input
-		must(json.Unmarshal(raw, &filters))
-		if ids, ok := filters["device_ids"]; ok {
-			filters["node_ids"] = ids
-			delete(filters, "device_ids")
-		}
-		data["filters"] = mustJSON(filters)
-	}
+
 	return op.Backend, data
 }
 

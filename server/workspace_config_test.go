@@ -413,7 +413,7 @@ func TestWorkspaceDeviceSessionAndProjectControls(t *testing.T) {
 	// A worker in this session may not be silently killed by closing it.
 	active := f.worker(f.origin, f.bots[0], "desk", "queued")
 	f.tool(f.sender, "close_session", nil, 409)
-	exec(f.ctx, db, "DELETE FROM workers WHERE user_id=$1 AND id=$2", p.UserID, active)
+	exec(f.ctx, db, "UPDATE workers SET status='canceled' WHERE user_id=$1 AND id=$2", p.UserID, active)
 	// The current turn is closed only after its own reply is committed.
 	f.tool(f.sender, "close_session", nil, 200)
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND closed_at IS NULL AND close_after_turn_id=$2", f.origin, f.turn)

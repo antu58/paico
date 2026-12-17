@@ -348,8 +348,18 @@ struct BotChat: View {
                     }
             }
         }
-        .navigationDestination(isPresented: Binding(get: { runningTask != nil }, set: { if !$0 { runningTask = nil } })) {
-            if let runningTask { ProjectTaskDetail(initial: runningTask, source: current?.id) }
+        .sheet(item: $runningTask) { task in
+            // The chat already lives inside the selected tab's navigation stack.
+            // Keep this detail independent of changes to that tab's selection.
+            NavigationStack {
+                ProjectTaskDetail(initial: task, source: selected)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            SkiffSheetButton(.close) { runningTask = nil }
+                        }
+                    }
+            }
+            .skiffSheetNavigation()
         }
         .navigationTitle(showsConversationToolbar ? headerTitle : "")
         .navigationBarTitleDisplayMode(.inline)
@@ -545,7 +555,8 @@ struct BotChat: View {
         let outbox = state.outbox(for: session)
         let messages = session.messagesWithLiveReply(live).filter { !$0.user || $0.status != "queued" } + outbox.map(\.message)
         let jump = state.searchMessageJump
-        let linked = Set(messages.flatMap { ($0.worker_ids ?? []) + ($0.workers ?? []).map(\.id) })
+        let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
+        let linked = Set(messages.flatMap { ($0.worker_ids ?? []) + ($0.workers ?? []).map(\.id) }).union(handedOff)
         let standalone = runningWork.workers.filter { !linked.contains($0.id) }
         let jumpReady = jump?.sessionID == session.id && (messages.contains(where: { $0.id == jump?.messageID }) ||
             standalone.contains { "run-" + $0.id == jump?.messageID })
@@ -609,7 +620,11 @@ struct BotChat: View {
                                     }
                                     ForEach(message.attachments ?? []) { AttachmentRow(attachment: $0) }
                                     ForEach(message.local_files ?? []) { DeviceFileChip(file: $0) }
-                                    if let embedded = message.question_card?.collaboration {
+                                    if let card = message.task_card {
+                                        HandoffRow(card: card) { id in
+                                            withAnimation { proxy.scrollTo(messages.first { $0.id == id }?.timelineKey ?? id, anchor: .center) }
+                                        }
+                                    } else if let embedded = message.question_card?.collaboration {
                                         CollaborationCard(collaboration: state.workspace.collaborations.first { $0.id == embedded.id } ?? embedded)
                                     } else if message.isApproval, let card = message.question_card {
                                         ApprovalCard(sessionID: session.id, message: message, card: card)
@@ -639,7 +654,7 @@ struct BotChat: View {
                                                 .foregroundStyle(SkiffTheme.muted)
                                         }
                                     }
-                                    ForEach(message.linkedWorkers(in: session, workspaceWorkers: state.workspace.workers)) { worker in
+                                    ForEach(message.task_card == nil ? message.linkedWorkers(in: session, workspaceWorkers: state.workspace.workers) : []) { worker in
                                         workerCard(worker)
                                     }
                                     if let local = outbox.first(where: { $0.message.id == message.id }) {
@@ -822,7 +837,7 @@ struct BotChat: View {
         let prompt = p.text("发送消息", "Message")
         return Group {
             if UIDevice.current.userInterfaceIdiom == .pad {
-                TabletComposer(text: draft, focused: $composerFocused, prompt: prompt) { submit(queue: $0) }
+                TabletComposer(text: draft, focused: $composerFocused, prompt: prompt, canQueue: replying && canSend) { submit(queue: $0) }
                     .background(alignment: .topLeading) {
                         if draft.wrappedValue.isEmpty {
                             Text(prompt).font(.callout).foregroundStyle(SkiffTheme.weak).accessibilityHidden(true)
@@ -1105,7 +1120,7 @@ struct BotChat: View {
         }) {
             runningTask = task
         } else if let message = current.realMessages.last(where: {
-            $0.worker_ids?.contains(id) == true || $0.workers?.contains(where: { $0.id == id }) == true ||
+            $0.task_card?.id == id || $0.worker_ids?.contains(id) == true || $0.workers?.contains(where: { $0.id == id }) == true ||
             $0.workerDecision?.worker_id == id
         }) {
             state.searchMessageJump = .init(sessionID: current.id, messageID: message.id)
@@ -2141,6 +2156,74 @@ private struct CollaborationCard: View {
         .padding(.horizontal, 11)
         .padding(.vertical, 6)
         .linearPanel(SkiffTheme.card, radius: 10)
+    }
+}
+
+struct HandoffRow: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let card: HandoffCard
+    var jump: ((String) -> Void)?
+    @State private var report: ReportPage?
+    @State private var selected: HandoffCard.FileRef?
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                if let jump, card.receipt, let message = card.reply_to_message_id {
+                    Button(p.text("回应 ", "Reply to ") + (card.task_code ?? "")) { jump(message) }
+                } else if let code = card.task_code { Text(code) }
+                Text(card.from_name ?? (card.from_kind == "schedule" ? p.text("定时", "Schedule") : p.text("主人", "Owner")))
+                Image(systemName: "arrow.right")
+                Text(card.to_name ?? p.text("派派", "Pai"))
+                Spacer()
+                TaskStatusBadge(status: card.displayStatus)
+            }.font(.caption)
+            Text(card.description).font(.subheadline)
+            if card.active {
+                if let note = card.progress_note, !note.isEmpty { Text(note).font(.caption) }
+                if card.to_kind == "device" {
+                    Button(p.text("停止", "Stop")) { Task { _ = await state.cancelWorker(workerID: card.id) } }
+                } else if let order = state.workspace.collaborations.first(where: { $0.id == card.id }) {
+                    Button(p.text("停止", "Stop")) { Task { await state.cancelCollaboration(order) } }
+                }
+            } else if !card.receipt, let summary = card.result_summary, !summary.isEmpty {
+                Text(summary).font(.subheadline)
+            }
+            if card.receipt || card.active || !card.need_callback {
+                ForEach(card.attachments ?? [], id: \.ref) { file in
+                    if file.kind == "report" {
+                        Button(file.display_name) { load(file, offset: 0) }
+                    } else {
+                        AttachmentRow(attachment: Attachment(id: file.ref, filename: file.display_name, mime_type: "application/octet-stream", size_bytes: file.size, kind: "file", content_url: "/api/v1/attachments/" + file.ref + "/content"))
+                    }
+                }
+            }
+            if failed { Text(p.text("附件无法读取", "Cannot read attachment")).font(.caption) }
+            if let report, let selected {
+                ScrollView { Text(report.text).textSelection(.enabled) }.frame(maxHeight: 280)
+                if report.next_offset < report.report_chars {
+                    Button(p.text("下一页", "Next page")) { load(selected, offset: report.next_offset) }
+                }
+                Button(p.text("收起", "Close")) { self.report = nil }
+            }
+        }
+        .padding(12)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(SkiffTheme.muted.opacity(0.25)))
+    }
+
+    private func load(_ file: HandoffCard.FileRef, offset: Int) {
+        guard let task = file.task_id ?? card.task_id, let session = state.session else { return }
+        selected = file
+        Task {
+            do {
+                let page = try await state.repository.taskReport(task, report: file.ref, offset: offset)
+                guard session == state.session, selected == file else { return }
+                report = page
+                failed = false
+            } catch { failed = true }
+        }
     }
 }
 
@@ -3343,37 +3426,50 @@ private struct MemberProfileDialog: View {
 }
 
 // Keep hardware Return distinct from the iPad software keyboard's newline.
+enum ComposerKey: Equatable {
+    case send, queue, newline
+
+    static func resolve(_ input: String, flags: UIKeyModifierFlags, composing: Bool, canQueue: Bool) -> Self? {
+        guard !composing else { return nil }
+        let modifiers = flags.intersection([.command, .control, .shift, .alternate])
+        if input == "\t" { return modifiers.isEmpty && canQueue ? .queue : nil }
+        guard input == "\r" else { return nil }
+        if modifiers.isEmpty { return .send }
+        if canQueue && (modifiers == .command || modifiers == .alternate) { return .queue }
+        return .newline
+    }
+}
+
 struct TabletComposer: UIViewRepresentable {
     @Binding var text: String
     let focused: FocusState<Bool>.Binding
     let prompt: String
+    let canQueue: Bool
     let submit: (Bool) -> Void
 
     final class Editor: UITextView, UITextViewDelegate {
         var onSubmit: ((Bool) -> Void)?
         var onTextChange: ((String) -> Void)?
         var onFocusChange: ((Bool) -> Void)?
+        var canQueue = false
         override var keyCommands: [UIKeyCommand]? {
             guard markedTextRange == nil else { return super.keyCommands }
-            return [UIKeyModifierFlags(), .alternate].map { flags in
-                let key = UIKeyCommand(input: "\r", modifierFlags: flags, action: #selector(send(_:)))
+            var inputs: [(String, UIKeyModifierFlags)] = [("\r", []), ("\r", .alternate), ("\r", .command), ("\r", .shift), ("\r", .control)]
+            if canQueue { inputs.append(("\t", [])) }
+            return inputs.map { input, flags in
+                let key = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(handle(_:)))
                 key.wantsPriorityOverSystemBehavior = true
                 return key
             }
         }
 
-        @objc private func send(_ command: UIKeyCommand) {
-            if markedTextRange == nil { onSubmit?(command.modifierFlags.contains(.alternate)) }
-        }
-
-        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-            if markedTextRange == nil, let key = presses.first?.key,
-               key.keyCode == .keyboardReturnOrEnter,
-               key.modifierFlags.intersection([.command, .control, .shift]).isEmpty {
-                onSubmit?(key.modifierFlags.contains(.alternate))
-                return
+        @objc private func handle(_ command: UIKeyCommand) {
+            switch ComposerKey.resolve(command.input ?? "", flags: command.modifierFlags, composing: markedTextRange != nil, canQueue: canQueue) {
+            case .send: onSubmit?(false)
+            case .queue: onSubmit?(true)
+            case .newline: insertText("\n")
+            case nil: break
             }
-            super.pressesBegan(presses, with: event)
         }
 
         func textViewDidChange(_ textView: UITextView) {
@@ -3398,6 +3494,7 @@ struct TabletComposer: UIViewRepresentable {
     }
 
     func updateUIView(_ editor: Editor, context: Context) {
+        editor.canQueue = canQueue
         editor.onSubmit = submit
         editor.onTextChange = { text = $0 }
         editor.onFocusChange = { focused.wrappedValue = $0 }

@@ -13,11 +13,11 @@ import (
 
 // Collaboration messages share the visible history but retain their own claim
 // and dependency rules. Only the foreground dispatcher consumes other inputs.
-const foregroundOwned = "coalesce(m.queue_input->'source'->>'kind','')<>'collaboration'"
+const foregroundOwned = "coalesce(m.queue_input->'source'->>'kind','') NOT IN ('collaboration','business_event','schedule')"
 const foregroundRunnable = foregroundOwned + " AND m.status='queued' AND NOT (m.queue_input ? 'canceling')"
 const noForegroundQueue = ` AND NOT EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND ` + foregroundRunnable + `)`
 const sessionInactiveStatus = `CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ` + collaborationActive + `)
-	OR EXISTS(SELECT 1 FROM bot_collaborations c WHERE c.user_id=bot_sessions.user_id AND ((c.origin_session_id=bot_sessions.id AND c.expect_reply) OR c.target_session_id=bot_sessions.id) AND c.status IN ` + collaborationActive + `)
+	OR EXISTS(SELECT 1 FROM task_cards c WHERE c.to_kind='pai' AND c.user_id=bot_sessions.user_id AND ((c.origin_session_id=bot_sessions.id AND c.need_callback) OR c.target_session_id=bot_sessions.id) AND c.status IN ('pending','running'))
 	THEN 'running' ELSE 'idle' END`
 
 type foregroundJob struct {
@@ -164,8 +164,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			}
 			queued = true
 		} else if delivery == "queue" {
-			queued = state.ActiveTurn || exists(ctx, t, `SELECT 1 FROM session_messages m WHERE m.session_id=$1 AND `+foregroundRunnable+` UNION ALL SELECT 1`+runnableCollaborationTurns+` AND q.session_id=$1
-				UNION ALL SELECT 1 FROM worker_completion_listeners l WHERE l.session_id=$1 AND l.terminal_at IS NOT NULL`, j.session)
+			queued = state.ActiveTurn || exists(ctx, t, `SELECT 1 FROM session_messages m WHERE m.session_id=$1 AND `+foregroundRunnable+` UNION ALL SELECT 1`+runnableCollaborationTurns+` AND q.target_session_id=$1`, j.session)
 		}
 		// Check quota while the account is serialized. Attachments
 		// were charged on upload and are merely bound here.
@@ -306,7 +305,7 @@ func (d *foregroundDispatcher) signal() { signalWebhook(d.wake) }
 
 const foregroundReady = ` FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
 	JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id) JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL
-	WHERE ` + foregroundRunnable + ` AND s.active_turn_id IS NULL AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL AND NOT EXISTS(SELECT 1` + runnableCollaborationTurns + ` AND q.session_id=m.session_id AND (q.created_at,q.id)<(m.created_at,m.id)) AND NOT EXISTS(` + pendingWorkerReceipt + ` AND (l.terminal_at,md5(l.user_id||':'||l.worker_id||':worker-wake'))<(m.created_at,m.id))`
+	WHERE ` + foregroundRunnable + ` AND s.active_turn_id IS NULL AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL AND NOT EXISTS(SELECT 1` + runnableCollaborationTurns + ` AND q.target_session_id=m.session_id AND (q.created_at,q.id)<(m.created_at,m.id))`
 
 // Runtime serves ordinary foreground turns serially per account. Only one
 // such turn should take a dispatcher slot. Background dispatchers have their

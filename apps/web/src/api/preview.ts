@@ -1033,6 +1033,14 @@ export function createPreviewApi(
       return state;
     },
     reopenProjectTask(taskId,summary) {return api.mutate({type:"task.reopen",task_id:taskId,summary});},
+    async taskCards(task,before) {
+      const cards=new Map<string,import("./models").HandoffCard>();
+      for(const session of load().sessions) for(const message of session.messages){
+        const card=message.task_card;
+        if(card?.task_id===task && (!before || card.created_seq<before)) cards.set(card.id,card);
+      }
+      return {cards:Array.from(cards.values()).sort((a,b)=>b.created_seq-a.created_seq).slice(0,50)};
+    },
     async listWorkspaceTasks() {
       const state = load();
       const open = state.tasks ?? state.projects.flatMap(p => p.tasks ?? []);
@@ -1189,17 +1197,20 @@ export function createPreviewApi(
           state.items.some(item => item.status === "needs-you" && messages.some(m => m.item_ids?.includes(item.item_id)));
         return {...s, messages, needs_you};
       });
-      save({...state, sessions, collaborations});
+      save({...state, sessions:sessions.map(s=>({...s,messages:s.messages.map(m=>m.task_card?.id===id
+        ? {...m,task_card:{...m.task_card,status:"canceled"}} : m)})), collaborations});
       for (const listener of listeners) listener();
     },
     async cancelWorker(workerId) {
       const state = load();
       if (!state.account) throw Error("Please sign in");
-      const linked = state.sessions.filter(session => sessionWorkers(session, state.workers).some(w => w.id === workerId));
+      const linked = state.sessions.filter(session => sessionWorkers(session, state.workers).some(w => w.id === workerId)
+        || session.messages.some(m=>m.task_card?.id===workerId && m.task_card.to_kind==="device"));
       const worker = state.workers.find(w => w.worker_id === workerId) ??
-        linked.flatMap(session => sessionWorkers(session, state.workers)).find(w => w.id === workerId);
+        linked.flatMap(session => sessionWorkers(session, state.workers)).find(w => w.id === workerId) ??
+        linked.flatMap(session=>session.messages).find(m=>m.task_card?.id===workerId)?.task_card;
       if (!worker) throw Error("Task not found");
-      if (!isActiveWorker(worker.status) && worker.status !== "waiting_user") return;
+      if (!["pending","queued","running","waiting_user"].includes(worker.status)) return;
 
       const timestamp = now();
       const updateSummary = (summary: WorkerSummary): WorkerSummary =>
@@ -1211,6 +1222,7 @@ export function createPreviewApi(
         const messages = session.messages.map(message => ({
           ...message,
           ...(message.workers ? {workers: message.workers.map(updateSummary)} : {}),
+          ...(message.task_card?.id===workerId ? {task_card:{...message.task_card,status:"canceled",phase:"canceled"}} : {}),
           ...(!message.card_status && message.question_card?.kind === "worker-decision" &&
             message.question_card.worker_decision?.worker_id === workerId ? {card_status: "canceled" as const} : {}),
         }));

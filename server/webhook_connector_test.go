@@ -126,7 +126,8 @@ func TestUnifiedWebhookDirectionsPostgres(t *testing.T) {
 		}
 	}
 	schedule := id()
-	exec(ctx, a.db, `INSERT INTO scheduled_tasks(user_id,id,executor_bot_id,schedule_kind,content) VALUES($1,$2,$3,'once','test')`, user, schedule, bot)
+	exec(ctx, a.db, `WITH definition AS (INSERT INTO items(user_id,id,bot_id,title) VALUES ($1,$2,$3,'schedule') RETURNING id)
+ INSERT INTO scheduled_tasks(task_id,user_id,id,executor_bot_id,schedule_kind,content) VALUES($2,$1,$2,$3,'once','test')`, user, schedule, bot)
 	exec(ctx, a.db, `INSERT INTO user_notifications(user_id,id,kind,title,message,resource_id) VALUES($1,$2,'schedule.failed','test','failed',$3)`, user, id(), schedule)
 	if !a.workConnectorWebhook(ctx) {
 		t.Fatal("missing schedule event")

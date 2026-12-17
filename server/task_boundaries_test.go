@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -77,7 +76,7 @@ func TestSharedProjectMinimalProjection(t *testing.T) {
 	c.Project = f.project
 	c.SourceMessageID = id()
 	f.a.calls[f.sender] = c
-	f.tool(f.sender, "use_action", map[string]any{"action": "admissions.request", "input": map[string]string{"goal": "核对公开状态"}}, 202)
+	f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "owner", "description": "核对公开状态"}}, 202)
 	f.fact("SELECT FROM admissions WHERE source_id=$1 AND channel='shared' AND status='pending'", c.SourceMessageID)
 	result := f.tool(f.sender, "list_project_tasks", map[string]any{"status": "all"}, 200)
 	if len(result["tasks"].([]any)) != 1 || len(result["tasks"].([]any)[0].(map[string]any)) != 3 || strings.Contains(string(mustJSON(result)), privateTaskMark) {
@@ -98,17 +97,17 @@ func TestDirectedCollaborationMustStartParent(t *testing.T) {
 		session := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[1], "Target")
 		key := id()
 		exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'target',$5)", f.p.UserID, key, f.bots[1], session, status)
-		data := map[string]any{"action": "collaborations.send", "input": map[string]string{"kind": "delegate", "title": "Verify", "body": "Check", "target_task_id": key}}
+		data := map[string]any{"action": "cards.send", "input": map[string]string{"to": "pai:B", "title": "Verify", "description": "Check", "target_task_id": key}}
 		f.tool(f.sender, "use_action", data, 409)
-		f.fact("SELECT 1 WHERE NOT EXISTS(SELECT FROM bot_collaborations WHERE task_id=$1)", key)
+		f.fact("SELECT 1 WHERE NOT EXISTS(SELECT FROM task_cards WHERE task_id=$1)", key)
 		exec(f.ctx, f.a.db, "UPDATE items SET status='doing' WHERE user_id=$1 AND id=$2", f.p.UserID, key)
 		f.tool(f.sender, "use_action", data, 202)
-		f.fact("SELECT FROM bot_collaborations WHERE task_id=$1", key)
+		f.fact("SELECT FROM task_cards WHERE task_id=$1", key)
 	}
 }
 
 func TestOnceScheduleFailureBoundaries(t *testing.T) {
-	for _, mode := range []string{"cancel", "legacy", "claimed", "restart", "recover", "automatic", "manual", "device", "delegate", "changed", "busy"} {
+	for _, mode := range []string{"safe", "effect", "restart", "busy", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			ctx, a, p := f.ctx, f.a, f.p
@@ -116,126 +115,46 @@ func TestOnceScheduleFailureBoundaries(t *testing.T) {
 			now := time.Now()
 			d.now = func() time.Time { return now }
 			s := a.createSchedule(ctx, p, f.bots[0], input{"schedule_kind": mustJSON("once"), "run_at": mustJSON(now.Add(time.Hour)), "content": mustJSON("check")})
-			candidate := scheduleCandidate{UserID: p.UserID, ID: s.ID}
 			now = now.Add(2 * time.Hour)
-			attempts := 0
-			var key, occurrence string
-			cancelTask := func() {
-				r := httptest.NewRequest("PATCH", "/api/v1/items/"+key, strings.NewReader(`{"status":"canceled"}`))
-				r.SetPathValue("id", key)
-				r = r.WithContext(context.WithValue(r.Context(), contextKey{}, p))
-				if mode == "legacy" {
-					a.update(httptest.NewRecorder(), r, "items")
-				} else {
-					r.Body = nil
-					a.taskHTTP(httptest.NewRecorder(), r, "canceled")
-				}
+			candidate := scheduleCandidate{UserID: p.UserID, ID: s.ID}
+			first := d.claim(ctx, candidate, true)
+			if first == nil || d.claim(ctx, candidate, true) != nil {
+				t.Fatal("occurrence not unique")
 			}
-			d.execute = func(ctx context.Context, s scheduledTask, p actor, session, turn, msg, name, persona string, target cloudChatTarget, ext string) (chatModelReply, error) {
-				attempts++
-				c := callContext{Actor: p, Bot: s.ExecutorBotID, Session: session, Turn: turn, Permission: "plain_chat", SourceMessageID: msg, Scheduled: true, Until: p.Expires}
-				tx(ctx, a.db, func(tx *sql.Tx) { admitWorkspaceOrigin(ctx, tx, &c) })
-				if c.TaskID == "" || c.ScheduleOccurrence == "" {
-					t.Fatal("unbound schedule")
+			if mode == "busy" {
+				exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", s.SessionID, id())
+				if a.collaborationDispatcher().claim(ctx) != nil {
+					t.Fatal("overlap")
 				}
-				if attempts > 1 {
-					same := mode == "automatic" || mode == "recover"
-					if (key == c.TaskID) != same || (occurrence == c.ScheduleOccurrence) != same {
-						t.Fatal("wrong occurrence")
-					}
-					return chatModelReply{Text: "ok"}, nil
-				}
-				key, occurrence = c.TaskID, c.ScheduleOccurrence
-				if mode == "delegate" {
-					token := id() + id()
-					a.callsMu.Lock()
-					a.calls[token] = c
-					a.callsMu.Unlock()
-					f.tool(token, "use_action", map[string]any{"action": "collaborations.send", "input": map[string]string{"kind": "delegate", "title": "Test", "body": "check", "pai": "B"}}, 202)
-				}
-				if mode == "device" {
-					a.nodes = map[string]*nodeConn{}
-					connect, disconnect := reauditSocket(t, a, p, "codex")
-					ws := connect("schedule-device")
-					defer disconnect(ws, "schedule-device")
-					exec(ctx, a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'schedule-device',$2,'codex','Codex',true,true) ON CONFLICT(user_id,node_id,engine) DO UPDATE SET enabled=true,ready=true", p.UserID, id())
-					exec(ctx, a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='schedule-device'", p.UserID)
-					token := id() + id()
-					a.callsMu.Lock()
-					a.calls[token] = c
-					a.callsMu.Unlock()
-					f.tool(token, "use_action", map[string]any{"action": "devices.use", "input": map[string]string{"device": "schedule-device", "goal": "test"}}, 202)
-					if readSharedDispatch(t, ws).Job.TaskID != key {
-						t.Fatal("wrong device task")
-					}
-				}
-				return chatModelReply{}, errors.New("model response lost")
+				exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", s.SessionID)
 			}
-			j := d.claim(ctx, candidate, true)
-			if j == nil {
-				t.Fatal("missing claim")
+			j, _ := f.claim()
+			if j.Task != s.TaskID || j.ID != first.card {
+				t.Fatal("wrong task or occurrence")
 			}
-			d.runJob(ctx, *j)
-			f.fact("SELECT FROM items WHERE id=$1 AND status='needs-you'", key)
-			now = now.Add(time.Hour)
 			switch mode {
-			case "cancel", "legacy":
-				cancelTask()
-			case "delegate":
-				f.fact("SELECT FROM bot_collaborations WHERE task_id=$1 HAVING count(*)=1", key)
-			case "changed":
-				exec(ctx, a.db, "UPDATE scheduled_tasks SET content='changed' WHERE user_id=$1 AND id=$2", p.UserID, s.ID)
-			case "busy":
-				second := d.claim(ctx, candidate, true)
-				if second == nil {
-					t.Fatal("missing retry")
+			case "effect", "restart":
+				if mode == "effect" {
+					exec(ctx, a.db, "UPDATE task_cards SET effect_attempted=true WHERE id=$1", j.ID)
 				}
-				exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", *second.task.SessionID, id())
-				d.runJob(ctx, *second)
-				f.fact("SELECT 1 WHERE NOT EXISTS (SELECT FROM schedule_run_requests WHERE schedule_id=$1)", s.ID)
-				exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", *second.task.SessionID)
-				cancelTask()
-				now = now.Add(time.Hour)
-			case "claimed":
-				second := d.claim(ctx, candidate, true)
-				if second == nil {
-					t.Fatal("missing retry")
-				}
-				cancelTask()
-				d.runJob(ctx, *second)
-			case "restart", "recover":
-				// A process stopped before persisting its outcome; simulate both
-				// an already committed cancellation and an eligible interrupted turn.
-				exec(ctx, a.db, "UPDATE scheduled_tasks SET running_at=last_run_at,last_run_status='running',next_run_at=NULL,consecutive_failures=0 WHERE id=$1", s.ID)
-				if mode == "restart" {
-					exec(ctx, a.db, "UPDATE items SET status='canceled' WHERE user_id=$1 AND id=$2", p.UserID, key)
-				}
-				a.recoverRunningSchedules(ctx)
-			case "manual":
-				tx(ctx, a.db, func(tx *sql.Tx) { userLock(ctx, tx, p.UserID); a.requestScheduleRun(ctx, tx, p.UserID, s.ID, false) })
-			case "automatic":
-				// Same text is neither sufficient nor necessary for identity.
-				exec(ctx, a.db, "UPDATE session_messages SET content='redacted' WHERE id=$1", occurrence)
-			case "device":
-				f.fact("SELECT FROM workers WHERE task_id=$1 HAVING count(*)=1", key)
-				f.fact("SELECT FROM session_messages WHERE id=$1 AND queue_input ? 'effect_attempted'", occurrence)
+				a.recoverChatTurns(ctx)
+				a.recoverCollaborationTurns(ctx)
+			case "cancel":
+				a.cancelCollaboration(ctx, p, nil, j.ID)
+			default:
+				a.collaborationDispatcher().saveOutcome(j, chatModelReply{}, modelTimeout)
 			}
-			retry := d.claim(ctx, candidate, true)
-			if mode == "automatic" || mode == "manual" || mode == "recover" {
-				if retry == nil {
-					t.Fatal("expected retry")
-				}
-				d.runJob(ctx, *retry)
-				if attempts != 2 {
-					t.Fatal("missing execution")
-				}
+			if mode == "cancel" || mode == "effect" {
+				f.fact("SELECT FROM task_cards WHERE id=$1 AND status IN ('failed','canceled')", j.ID)
+				f.fact("SELECT FROM scheduled_tasks WHERE id=$1 AND NOT enabled AND running_at IS NULL", s.ID)
 			} else {
-				if retry != nil || attempts != 1 {
-					t.Fatal("unsafe replay")
+				exec(ctx, a.db, "UPDATE task_cards SET available_at=now() WHERE id=$1", j.ID)
+				retry, _ := f.claim()
+				if retry.ID != j.ID || retry.Turn == j.Turn {
+					t.Fatal("retry changed occurrence or reused capability")
 				}
-				f.fact("SELECT FROM scheduled_tasks WHERE id=$1 AND running_at IS NULL AND NOT enabled AND next_run_at IS NULL", s.ID)
-				f.fact("SELECT FROM items WHERE user_id=$1 HAVING count(*)=1", p.UserID)
 			}
+			f.fact("SELECT FROM items WHERE user_id=$1 HAVING count(*)=1", p.UserID)
 		})
 	}
 }

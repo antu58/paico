@@ -151,7 +151,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		deviceTurnInput(ctx, db, session, turn, id())
 		result := invoke(a.internalTool, "", "dispatch_worker", `{"task":"核查项目","node_id":"`+target+`","local_path":"/tmp/fixture"}`, token, 202)
 		worker := result["worker_id"].(string)
-		if !exists(ctx, db, "SELECT 1 FROM workers w JOIN bot_sessions s ON w.session_id=s.id WHERE w.id=$1 AND s.id=$2 AND s.active_turn_id=$3 AND EXISTS(SELECT 1 FROM session_messages m WHERE m.id=w.message_id AND m.content='' AND m.worker_ids->>0=w.id)", worker, session, turn) {
+		if !exists(ctx, db, "SELECT 1 FROM workers w JOIN bot_sessions s ON w.session_id=s.id WHERE w.id=$1 AND s.id=$2 AND s.active_turn_id=$3 AND EXISTS(SELECT 1 FROM session_messages m WHERE m.id=w.message_id AND m.content='' AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.id=w.id AND c.to_kind='device'))", worker, session, turn) {
 			t.Fatal("dispatch lost session or active turn")
 		}
 		return session, turn, worker
@@ -281,7 +281,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	}
 	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "测试任务完成"})
 	heartbeat()
-	wait("SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND NOT s.needs_you AND m.workers->0->>'summary'='测试任务完成'", session)
+	wait("SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND NOT s.needs_you AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id)='测试任务完成'", session)
 	// The next question arrives during the planning turn, which must stay active.
 	session, turn, worker = dispatch("device")
 	read("dispatch")
@@ -320,7 +320,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Fatal(cmd)
 	}
 	heartbeat()
-	wait("SELECT 1 FROM workers w JOIN bot_sessions s ON s.id=w.session_id JOIN session_messages m ON m.session_id=s.id WHERE w.id=$1 AND w.status='failed' AND w.pending_question IS NULL AND NOT s.needs_you AND s.status='idle' AND m.workers->0->>'error' LIKE '%交互确认次数已达上限，任务已自动结束%'", worker)
+	wait("SELECT 1 FROM workers w JOIN bot_sessions s ON s.id=w.session_id JOIN session_messages m ON m.session_id=s.id WHERE w.id=$1 AND w.status='failed' AND w.pending_question IS NULL AND NOT s.needs_you AND s.status='idle' AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id) LIKE '%交互确认次数已达上限，任务已自动结束%'", worker)
 	if exists(ctx, db, "SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card->>'kind'='worker-decision'", session) {
 		t.Fatal("33rd question created a card")
 	}
@@ -349,7 +349,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	}
 	must(cloud.WriteJSON(workerMessage{Message: protocol.Message{Type: "worker_command_ack", WorkerID: worker}, CommandID: command.CommandID, DecisionID: command.DecisionID}))
 	must(cloud.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "云电脑执行完成"}))
-	wait("SELECT 1 FROM workers w JOIN bot_sessions s ON s.id=w.session_id JOIN session_messages m ON m.session_id=s.id WHERE w.id=$1 AND w.status='succeeded' AND s.status='idle' AND NOT s.needs_you AND m.workers->0->>'summary'='云电脑执行完成'", worker)
+	wait("SELECT 1 FROM workers w JOIN bot_sessions s ON s.id=w.session_id JOIN session_messages m ON m.session_id=s.id WHERE w.id=$1 AND w.status='succeeded' AND s.status='idle' AND NOT s.needs_you AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id)='云电脑执行完成'", worker)
 	wait("SELECT 1 FROM session_messages WHERE session_id=$1 AND content='云电脑执行完成（正式汇报）'", session)
 	wait("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2)", worker, qid)
 

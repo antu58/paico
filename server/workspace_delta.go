@@ -40,7 +40,7 @@ func (c workspaceCursor) encode() string {
 	nonce := make([]byte, aead.NonceSize())
 	_, err := rand.Read(nonce)
 	must(err)
-	return base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, mustJSON(c), []byte("skiff-workspace-delta-v1")))
+	return base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, mustJSON(c), []byte("skiff-workspace-delta-v2")))
 }
 
 // The random generation is held by the database, not the client. Encrypting
@@ -109,7 +109,7 @@ func decodeWorkspaceCursor(encoded string, current workspaceCursor) (workspaceCu
 	if len(data) < n+aead.Overhead() {
 		return prior, false
 	}
-	clear, err := aead.Open(nil, data[:n], data[n:], []byte("skiff-workspace-delta-v1"))
+	clear, err := aead.Open(nil, data[:n], data[n:], []byte("skiff-workspace-delta-v2"))
 	if err != nil || json.Unmarshal(clear, &prior) != nil || prior.User != current.User || prior.Generation != current.Generation || prior.IssuedAt > current.IssuedAt || prior.IssuedAt <= current.IssuedAt-int64(workspaceCursorTTL/time.Second) {
 		return prior, false
 	}

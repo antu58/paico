@@ -56,9 +56,9 @@ func (a *app) answerTaskQuestion(ctx context.Context, p actor, session, activity
 		userLock(ctx, t, p.UserID)
 		a.chatSessionBot(ctx, t, p, session)
 		var raw []byte
-		var code string
-		err := t.QueryRowContext(ctx, `SELECT d.payload_json#>'{card,worker_decision}',i.code FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
-   WHERE d.user_id=$1 AND d.session_id=$2 AND d.id=$3 AND d.task_id=$4 AND d.kind='task-question' AND d.status='pending' AND i.status='needs-you' FOR UPDATE`, p.UserID, session, activity, task).Scan(&raw, &code)
+
+		err := t.QueryRowContext(ctx, `SELECT d.payload_json#>'{card,worker_decision}' FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
+   WHERE d.user_id=$1 AND d.session_id=$2 AND d.id=$3 AND d.task_id=$4 AND d.kind='task-question' AND d.status='pending' AND i.status='needs-you' FOR UPDATE`, p.UserID, session, activity, task).Scan(&raw)
 		require(err != sql.ErrNoRows, 409, "question no longer pending")
 		must(err)
 		var q protocol.WorkerQuestionPayload
@@ -76,22 +76,12 @@ func (a *app) answerTaskQuestion(ctx context.Context, p actor, session, activity
 			require(label != "" || option == "" && strings.TrimSpace(note) != "", 400, "invalid answer")
 			answer := string(mustJSON(map[string]string{"option_label": label, "custom_input": note}))
 			changed(ctx, t, `UPDATE session_messages SET question_card=jsonb_set(question_card,'{worker_decision,answer}',$2::jsonb) WHERE id=$1`, activity, answer)
-			message := id()
-			content := code + " · " + q.Summary + "\n" + label + " " + note
-			var grant, origin string
-			err := t.QueryRowContext(ctx, "SELECT grant_id,origin FROM live_ingress WHERE user_id=$1 AND task_id=$2 AND session_id=$3", p.UserID, task, session).Scan(&grant, &origin)
-			mustUnlessNoRows(err)
-			if err == nil {
-				queueIngress(ctx, t, message, session, content, origin, grant, task)
-			} else {
-				require(!exists(ctx, t, "SELECT FROM admissions WHERE user_id=$1 AND task_id=$2", p.UserID, task), 409, "request expired")
-				exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,status,content,queue_input) VALUES($1,$2,'user','queued',$3,'{"owner_workbench":true}')`, message, session, content)
-			}
-			changed(ctx, t, `UPDATE decisions SET result_ref=$3 WHERE user_id=$1 AND id=$2`, p.UserID, activity, message)
+			require(!exists(ctx, t, "SELECT FROM admissions WHERE user_id=$1 AND task_id=$2", p.UserID, task) || exists(ctx, t, "SELECT FROM live_ingress WHERE user_id=$1 AND task_id=$2 AND session_id=$3", p.UserID, task, session), 409, "request expired")
+			changed(ctx, t, `UPDATE decisions SET result_ref=$3 WHERE user_id=$1 AND id=$2`, p.UserID, activity, id())
 		}
 		settleDecision(ctx, t, p.UserID, session, activity, status)
 		exec(ctx, t, `UPDATE items SET status='doing' WHERE user_id=$1 AND id=$2 AND status='needs-you' AND NOT EXISTS(SELECT FROM decisions WHERE user_id=$1 AND task_id=$2 AND kind='task-question' AND status='pending')`, p.UserID, task)
 		refreshSessionNeedsYou(ctx, t, p.UserID, session)
 	})
-	a.foregroundDispatcher().signal()
+	a.collaborationDispatcher().signal()
 }

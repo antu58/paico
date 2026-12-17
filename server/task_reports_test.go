@@ -29,7 +29,7 @@ func TestAsyncDeviceReport(t *testing.T) {
 			exec(ctx, a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='device'", user)
 			exec(ctx, a.db, `INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'device',$2,'codex','Codex',true,true)
    ON CONFLICT(user_id,node_id,engine) DO UPDATE SET enabled=true,ready=true`, user, id())
-			ack := f.tool(f.sender, "use_action", map[string]any{"action": "devices.use", "input": map[string]string{"device": "device", "goal": "Check release"}}, 202)
+			ack := f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "device:device", "description": "Check release"}}, 202)
 			job := readSharedDispatch(t, ws).Job
 			if ack["activity"] != job.ID || ack["accepted"] != true || ack["automatic_receipt"] != true || ack["status"] != "queued" || ack["device"] != "device" || !strings.Contains(ack["handoff"].(string), "new turn") {
 				t.Fatal(ack)
@@ -117,6 +117,16 @@ func TestAsyncDeviceReport(t *testing.T) {
 			turn := id()
 			exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", other, turn)
 			page(f.cap(f.p, f.bots[0], other, turn), meta.Task, 0, 404)
+			// Explicit handoff only: the other Pai cannot borrow another
+			// session's access, and loses the read when this claim ends.
+			f.send(token, f.bots[1], map[string]any{"project_code": "", "attachments": []string{meta.ID}, "expect_reply": false}, 202)
+			receiving, reader := f.claim()
+			page(reader, meta.Task, 0, 200)
+			page(reader, "T-9999999", 0, 404)
+			a.collaborationDispatcher().saveOutcome(receiving, chatModelReply{Text: "Read"}, nil)
+			nextTurn := id()
+			exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", receiving.Session, nextTurn)
+			page(f.cap(f.p, receiving.Bot, receiving.Session, nextTurn), meta.Task, 0, 404)
 			var read strings.Builder
 			offset := 0
 			for {
@@ -141,15 +151,15 @@ func TestAsyncDeviceReport(t *testing.T) {
 			request := httptest.NewRequest("GET", "/api/v1/workspace", nil)
 			response := httptest.NewRecorder()
 			a.workspaceSnapshot(response, request.WithContext(context.WithValue(ctx, contextKey{}, f.p)))
-			if response.Code != 200 || strings.Contains(response.Body.String(), "end of document") || strings.Contains(response.Body.String(), meta.ID) {
-				t.Fatal("report leaked into snapshot")
+			if response.Code != 200 || strings.Contains(response.Body.String(), "end of document") || !strings.Contains(response.Body.String(), meta.ID) {
+				t.Fatal("snapshot must carry the report handle but not the body")
 			}
 			// Reporting commits exactly once. Device removal does not own the report.
 			a.collaborationDispatcher().saveOutcome(wake, chatModelReply{Text: "Release checked."}, nil)
 			drainDomainEvents(ctx, a)
 			drainDomainEvents(ctx, a)
 			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content='Release checked.' HAVING count(*)=1", f.origin)
-			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_collaboration_turns WHERE worker_id=$1)", job.ID)
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1)", job.ID)
 			exec(ctx, a.db, "DELETE FROM workers WHERE user_id=$1 AND id=$2", user, job.ID)
 			f.fact("SELECT FROM task_reports WHERE report_id=$1 AND connection_id IS NULL", meta.ID)
 			exec(ctx, a.db, "DELETE FROM items WHERE user_id=$1 AND id=$2", user, job.TaskID)
@@ -189,8 +199,7 @@ func TestReportRedactionMarkers(t *testing.T) {
 		{"split secret", strings.Repeat("x", protocol.MaxReportChunkBytes-len(mask)-3) + mask + "secret:abc", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			worker := f.worker(f.origin, f.bots[0], "desk", "running")
-			exec(ctx, a.db, "UPDATE workers SET task_id=$2 WHERE id=$1", worker, task)
+			worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
 			u := make(reportUploads)
 			defer u.close()
 			m := protocol.Message{WorkerID: worker, ReportBytes: int64(len(tc.body)), ReportDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(tc.body)))}
@@ -213,8 +222,7 @@ func TestReportFencingAndReservation(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, ctx, user := f.a, f.ctx, f.p.UserID
 	task := f.tool(f.sender, "create_project_task", map[string]any{"title": "Report checks"}, 201)["id"].(string)
-	worker := f.worker(f.origin, f.bots[0], "desk", "running")
-	exec(ctx, a.db, "UPDATE workers SET task_id=$2 WHERE id=$1", worker, task)
+	worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
 	generation := id()
 	exec(ctx, a.db, "UPDATE agent_nodes SET connection_id=$2 WHERE user_id=$1 AND id='desk'", user, generation)
 	before := storageSnapshot(ctx, a.db, user)
@@ -250,8 +258,7 @@ func TestReportFencingAndReservation(t *testing.T) {
 	if storageSnapshot(ctx, a.db, user).UsedBytes != before.UsedBytes {
 		t.Fatal("canceled reservation retained")
 	}
-	other := f.worker(f.origin, f.bots[0], "desk", "running")
-	exec(ctx, a.db, "UPDATE workers SET task_id=$2 WHERE id=$1", other, task)
+	other := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
 	exec(ctx, a.db, "UPDATE items SET status='done' WHERE user_id=$1 AND id=$2", user, task)
 	exec(ctx, a.db, "UPDATE items SET status='doing',epoch=epoch+1 WHERE user_id=$1 AND id=$2", user, task)
 	first.WorkerID = other

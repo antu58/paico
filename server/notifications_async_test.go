@@ -407,6 +407,8 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	}
 	assertRestored(active)
 	exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE user_id=$1 AND id=$2", user, activeWorker)
+	// A completed callback is still live work until its consumer settles it.
+	exec(ctx, db, "UPDATE task_cards SET status='done' WHERE reply_to_card_id=$1 AND status='pending'", activeWorker)
 	fixture.mu.Lock()
 	fixture.failDeleteID = activeMeta.Object.ID
 	fixture.mu.Unlock()
@@ -477,6 +479,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 		t.Fatal("session failure was not recorded and restored", sn)
 	}
 	exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE user_id=$1 AND id=$2", user, sessionWorker)
+	exec(ctx, db, "UPDATE task_cards SET status='done' WHERE reply_to_card_id=$1 AND status='pending'", sessionWorker)
 	retry(sn.ID, owner, 202)
 	waitNotice("notification.updated", sn.ID, session, "ACTIVE_WORKERS_EXIST", 1, "resolved")
 	waitToast("session.delete", session, "待删除会话", sn.ID)
@@ -492,6 +495,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 		diskSession := seedSession(diskBot, "磁盘会话")
 		diskWorker := seedWorker(diskBot, diskSession)
 		exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE user_id=$1 AND id=$2", user, diskWorker)
+		exec(ctx, db, "UPDATE task_cards SET status='done' WHERE reply_to_card_id=$1 AND status='pending'", diskWorker)
 		dir := filepath.Join(a.root, user, "bots", diskBot, "fixture")
 		must(os.MkdirAll(dir, 0700))
 		must(os.WriteFile(filepath.Join(dir, "result.txt"), []byte("fixture"), 0600))
@@ -535,6 +539,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	deleteBot(staleBot, owner, "", 202)
 	stale := waitNotice("notification.created", "", staleBot, "ACTIVE_WORKERS_EXIST", 1, "pending")
 	exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE user_id=$1 AND id=$2", user, staleWorker)
+	exec(ctx, db, "UPDATE task_cards SET status='done' WHERE reply_to_card_id=$1 AND status='pending'", staleWorker)
 	call("DELETE", "/api/v1/bots/"+staleBot, "delete_bots", owner, "", nil, "", 204)
 	retry(stale.ID, owner, 202)
 	waitNotice("notification.updated", stale.ID, staleBot, "ACTIVE_WORKERS_EXIST", 1, "resolved")

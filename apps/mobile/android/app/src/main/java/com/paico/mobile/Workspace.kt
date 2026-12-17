@@ -558,6 +558,24 @@ data class MessageSource(val kind: String, val channel: String = "", val bot_nam
 data class EngineSwitch(val from_engine: String, val to_engine: String, val to_model: String = "")
 enum class ApprovalState { Pending, Offline, Submitting, Invalid, Expired, Allowed, Denied }
 
+data class HandoffFile(val kind: String, val ref: String, val display_name: String, val size: Long, val task_id: String?)
+data class ReportPage(val text: String, val next_offset: Long, val report_chars: Long)
+data class HandoffCard(
+    val id: String, val kind: String, val task_code: String?, val task_id: String?,
+    val from_name: String?, val to_name: String?, val from_kind: String, val to_kind: String,
+    val reply_to_message_id: String?, val description: String, val result_summary: String?,
+    val created_at: String, val created_seq: Long, val outcome: String?, val phase: String?, val status: String,
+    val progress_note: String?, val attachments: List<HandoffFile>?, val need_callback: Boolean
+) {
+    val receipt get() = kind == "receipt"
+    val active get() = !receipt && status in listOf("running", "pending")
+    val displayStatus get() = when (val value = outcome ?: phase ?: status) {
+        "done" -> "succeeded"
+        "pending" -> "queued"
+        else -> value
+    }
+}
+
 data class Message(val role: String, val text: String, val id: String = "", val question_card: QuestionCard? = null,
                    val execution_route: ExecutionRoute? = null, val created_project_id: String? = null, val created_group_id: String? = null,
                    val item_id: String? = null, val attachments: List<Attachment> = emptyList(),
@@ -565,9 +583,9 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val worker_ids: List<String> = emptyList(), val workers: List<SessionWorker> = emptyList(),
                    val attachment_count: Int = attachments.size, val turnId: String? = null, val replyToMessageId: String? = null,
                    val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null,
-                   val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null, val retryable: Boolean? = null) {
+                   val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null, val retryable: Boolean? = null, val task_card: HandoffCard? = null) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
-        role == "assistant" && !isApproval && question_card?.kind != "bot-collaboration" && activityTurnId == null &&
+        role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" && activityTurnId == null &&
             (turnId == turn || (owner != null && replyToMessageId == owner) || id == messageId)
     val isApproval get() = question_card?.kind == "agent-approval"
     val decisionTaskId get() = item_id ?: question_card?.task_id ?: execution_route?.task_id
@@ -618,7 +636,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     }
     val pendingWorkspaceAction get() = isPendingCard && question_card?.kind == "workspace-action" && question_card.workspace_action != null
     val pendingWorkerDecision get() = isPendingCard && question_card?.kind == "worker-decision" && question_card.worker_decision?.actionable == true
-    fun wire() = json("id" to id, "role" to role, "content" to text, "created_at" to createdAt, "question_card" to question_card,
+    fun wire() = json("id" to id, "role" to role, "content" to text, "created_at" to createdAt, "question_card" to question_card, "task_card" to task_card,
         "execution_route" to execution_route, "created_project_id" to created_project_id, "created_group_id" to created_group_id, "item_id" to item_id, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
         "worker_ids" to worker_ids, "workers" to workers, "attachment_count" to attachment_count,
@@ -633,7 +651,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             row.str("attachment_count").toIntOrNull() ?: row.rows("attachments").size,
             row.str("turn_id").ifBlank { null }, row.str("reply_to_message_id").ifBlank { null },
             row.str("interrupted") == "true", row.obj("source")?.let(MessageSource::from), row.obj("engine_switch")?.decode<EngineSwitch>(),row.str("client_message_id").ifBlank { null }, row.rows("local_files").map(DeviceFileRef::from),
-            row.str("created_at"), row.str("activity_turn_id").ifBlank { null }, row.str("retryable").toBooleanStrictOrNull())
+            row.str("created_at"), row.str("activity_turn_id").ifBlank { null }, row.str("retryable").toBooleanStrictOrNull(), row.obj("task_card")?.decode<HandoffCard>())
     }
 }
 
@@ -691,7 +709,7 @@ internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message
     }
 }
 
-internal val Message.linkedWorkerIds get() = (worker_ids + workers.map { it.id }).distinct()
+internal val Message.linkedWorkerIds get() = (worker_ids + workers.map { it.id } + listOfNotNull(task_card?.takeIf { it.to_kind == "device" }?.id)).distinct()
 
 internal fun Conversation.workerRows(workspaceWorkers: Map<String, Worker>): Map<String, SessionWorker> {
     val embedded = messages.flatMap { it.workers }.associateBy { it.id }
@@ -1136,6 +1154,10 @@ class Repository(
         val query = listOfNotNull("status" to status, taskCode?.let { "task_code" to it }, taskId?.let { "task_id" to it })
         return TaskProjection.from(objectAt(base + query.joinToString("&", "?") { (key, value) -> "$key=${enc(value)}" }))
     }
+    suspend fun taskCards(id: String, before: Long) =
+        objectAt("/tasks?task_id=${enc(id)}&before_card=$before").rows("cards").map { it.decode<HandoffCard>() }
+    suspend fun taskReport(task: String, id: String, offset: Long) =
+        objectAt("/tasks?task_id=${enc(task)}&report_id=${enc(id)}&offset=$offset").decode<ReportPage>()
     suspend fun projectTasks(projectId: String, status: String = "all") = tasks(projectId, status)
     suspend fun createProjectTask(projectId: String?, title: String, description: String = "", status: String = "planned",
                                   requestId: String = UUID.randomUUID().toString()): ProjectTask {

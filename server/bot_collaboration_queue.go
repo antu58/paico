@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lib/pq"
 	"log"
 	"strings"
 	"sync"
@@ -33,77 +32,36 @@ func (d *collaborationDispatcher) signal() {
 }
 
 type collaborationJob struct {
-	ID, User, Collaboration, Kind, Body, Session, Bot, Turn     string
-	Name, Persona, ExternalID, Prompt, TargetWorker, TargetTask string
-	Targeted                                                    bool
-	Actor                                                       actor
-	Target                                                      cloudChatTarget
-	EngineErr                                                   error
-	WorkerID, LegacyReplyID                                     string
-	Attempts                                                    int
-	batch                                                       []string
-	started                                                     time.Time
+	ID, User, Collaboration, Kind, Body, Session, Bot, Turn           string
+	Name, Persona, ExternalID, Prompt, TargetWorker, TargetTask       string
+	Targeted                                                          bool
+	Actor                                                             actor
+	Target                                                            cloudChatTarget
+	EngineErr                                                         error
+	WorkerID, Schedule, From, Parent, Task, Attachments, ResultStatus string
+	Attempts                                                          int
+	started                                                           time.Time
 }
 
 const receiptMaxAttempts = 3
 
-// Receipts have no user message. Only when devices are bound do we wrap
-// the claimed input. The turn ID is random and assigned after enqueue, so
-// even JSON device text can't supply its own metadata. Restore the original
-// text before any new claim or batch, including after a process restart.
-const receiptInput = `(CASE WHEN starts_with(body,turn_id||':') THEN substr(body,length(turn_id)+2)::jsonb END)`
-const releaseCollaborationTurn = `body=CASE WHEN kind='request' THEN body ELSE coalesce(` + receiptInput + `->>'body',body) END,turn_id=NULL`
-
-// A job stays in PostgreSQL until the model response has committed. Before
-// replaying an interrupted turn, startup fences its old capability and keeps
-// the original user message ID, including for origin-session receipts.
+// The leader owns startup recovery. Never replay a possible mutation. A
+// request with children stays running without a lease until the exact child
+// result has been handled.
 func (a *app) recoverCollaborationTurns(ctx context.Context) {
 	tx(ctx, a.db, func(t *sql.Tx) {
-		// A committed handoff survives restart; only unclaimed requests requeue.
-		exec(ctx, t, `WITH accepted AS (
-			DELETE FROM bot_collaboration_turns q USING bot_collaborations c,bot_sessions s
-			WHERE (c.user_id,c.id)=(q.user_id,q.collaboration_id) AND (s.user_id,s.id)=(q.user_id,q.session_id)
-			 AND q.kind='request' AND q.turn_id IS NOT NULL
-			 AND (c.status IN ('completed','failed') OR (c.status IN ('running','waiting_user') AND `+collaborationHasPending+`))
-			RETURNING q.id,q.turn_id,q.collaboration_id
-		), acknowledged AS (
-			UPDATE session_messages m SET status='sent',error='' FROM accepted a WHERE m.id=a.id AND m.turn_id=a.turn_id
-		)
-		UPDATE bot_collaborations c SET fallback_summary=CASE WHEN `+recoveryChinese+` THEN '等待后续结果' ELSE 'Awaiting further results' END
- FROM accepted a,users u LEFT JOIN user_profiles p ON p.user_id=u.id
- WHERE c.user_id=u.id AND c.id=a.collaboration_id AND c.status IN ('running','waiting_user')`, recoveryLocale())
-		exec(ctx, t, `DELETE FROM bot_collaboration_turns q USING bot_collaborations c WHERE (c.user_id,c.id)=(q.user_id,q.collaboration_id)
-			AND ((q.kind='request' AND c.status IN ('completed','failed','canceled')) OR (q.kind='receipt' AND NOT c.expect_reply))`)
-		// Do not repeat a write whose result was lost at process exit.
-		// Committed results and pending downstream work were handled above.
-		var fenced []struct{ User, ID, Request string }
-		must(json.Unmarshal(many(ctx, t, `SELECT q.user_id AS "User",q.collaboration_id AS "ID",q.id AS "Request"
-			FROM bot_collaboration_turns q JOIN session_messages m ON q.id=m.id
-			WHERE q.kind='request' AND q.turn_id IS NOT NULL AND m.queue_input ? 'effect_attempted'`), &fenced))
-		for _, r := range fenced {
-			changed(ctx, t, "DELETE FROM bot_collaboration_turns WHERE user_id=$1 AND id=$2", r.User, r.Request)
-			completeCollaboration(ctx, t, r.User, r.ID, "failed", localized(userLanguage(ctx, t, r.User), "接收处理已中断，请先核对操作结果", "Processing interrupted. Check the result before retrying."))
+		var jobs []collaborationJob
+		must(json.Unmarshal(many(ctx, t, `SELECT id,user_id AS "User",target_session_id AS "Session",parent_id AS "Parent",kind,schedule_id AS "Schedule" FROM task_cards WHERE to_kind='pai' AND status='running' AND turn_id IS NOT NULL FOR UPDATE`), &jobs))
+		for _, j := range jobs {
+			if collaborationBlocked(ctx, t, j.User, j.ID, j.Session) {
+				exec(ctx, t, "UPDATE task_cards SET turn_id=NULL,lease_until=NULL WHERE user_id=$1 AND id=$2", j.User, j.ID)
+			} else if exists(ctx, t, "SELECT FROM task_cards WHERE user_id=$1 AND id=$2 AND effect_attempted", j.User, j.ID) {
+				settleCard(ctx, t, j.User, j.ID, "failed", localized(userLanguage(ctx, t, j.User), "处理已中断，请核对执行结果", "Interrupted. Check the result before retrying."), true)
+			} else {
+				exec(ctx, t, "UPDATE task_cards SET status='pending',turn_id=NULL,lease_until=NULL WHERE user_id=$1 AND id=$2 AND status='running'", j.User, j.ID)
+			}
 		}
-		exec(ctx, t, `UPDATE session_messages m SET status='queued',turn_id=NULL,error='' FROM bot_collaboration_turns q
-			WHERE q.id=m.id AND q.session_id=m.session_id AND q.kind='request' AND q.turn_id IS NOT NULL AND NOT (`+foregroundOwned+`)`)
-		a.settleHandedOffReceipts(ctx, t, "", "")
-		exec(ctx, t, `UPDATE bot_collaboration_turns SET `+releaseCollaborationTurn+` WHERE turn_id IS NOT NULL`)
 	})
-}
-
-// A continuation that already dispatched work must not replay it after
-// a stop or restart. Report the original input, not a second dispatch.
-func (a *app) settleHandedOffReceipts(ctx context.Context, t *sql.Tx, session, turn string) {
-	var handedOff []collaborationJob
-	must(json.Unmarshal(many(ctx, t, `SELECT q.id AS "ID",q.user_id AS "User",q.kind AS "Kind",q.session_id AS "Session",q.worker_id AS "WorkerID"
-			FROM bot_collaboration_turns q WHERE q.kind<>'request' AND q.turn_id IS NOT NULL AND ($1='' OR (q.session_id=$1 AND q.turn_id=$2))
-			AND EXISTS (SELECT FROM session_messages m WHERE m.session_id=q.session_id AND m.queue_input->>'activity_turn_id'=q.turn_id AND m.queue_input ? 'device_dispatch')`, session, turn), &handedOff))
-	for _, j := range handedOff {
-		a.collaborationDispatcher().storeReceiptFallback(ctx, t, &j)
-		j.batch = []string{j.ID}
-		j.ack(ctx, t)
-	}
-
 }
 
 // Foreground session completion and all collaboration mutations signal this
@@ -122,7 +80,7 @@ func (d *collaborationDispatcher) run(ctx context.Context) {
 					log.Printf("collaboration queue scan: %T", v)
 				}
 			}()
-			d.resumeUnblocked(ctx)
+
 			for len(slots) < cap(slots) {
 				j := d.claim(ctx)
 				if j == nil {
@@ -146,23 +104,21 @@ func (d *collaborationDispatcher) run(ctx context.Context) {
 	}
 }
 
-const runnableCollaborationTurns = ` FROM bot_collaboration_turns q
-	LEFT JOIN bot_collaborations c ON (c.user_id,c.id)=(q.user_id,q.collaboration_id)
-	JOIN bot_sessions s ON (s.user_id,s.id)=(q.user_id,q.session_id)
-	JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
-	JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL
-	LEFT JOIN bot_collaborations d ON (d.user_id,d.id)=(c.user_id,c.depends_on_id)
-	WHERE q.turn_id IS NULL AND q.available_at<=now() AND s.active_turn_id IS NULL AND s.deleting_at IS NULL
-	AND b.deleting_at IS NULL AND b.deleted_at IS NULL
-	AND (q.kind='worker_receipt' OR (q.kind='receipt' AND c.expect_reply` + receiptReady + `) OR (q.kind='request' AND c.status IN ` + collaborationActive + ` AND (s.collaboration_id IS DISTINCT FROM c.id OR (c.status<>'waiting_user' AND NOT s.needs_you)) AND coalesce(d.status,'completed') NOT IN ` + collaborationActive + `))`
-
-const collaborationReady = runnableCollaborationTurns + ` AND NOT EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=q.session_id AND ` + foregroundRunnable + ` AND (m.created_at,m.id)<(q.created_at,q.id)) AND NOT EXISTS(` + pendingWorkerReceipt + ` AND (l.terminal_at,md5(l.user_id||':'||l.worker_id||':worker-wake'))<(q.created_at,q.id))`
-
-const oldestReadyTurn = " ORDER BY q.created_at,q.id LIMIT 1"
+const runnableCollaborationTurns = ` FROM task_cards q
+ JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(q.user_id,q.to_bot_id,q.target_session_id)
+ JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
+ JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL
+ WHERE q.status='pending' AND q.to_kind='pai' AND q.available_at<=now() AND s.active_turn_id IS NULL AND s.deleting_at IS NULL
+ AND b.deleting_at IS NULL AND b.deleted_at IS NULL
+ AND NOT EXISTS(SELECT FROM task_cards dep WHERE dep.user_id=q.user_id AND dep.id=q.depends_on_id AND dep.status IN ('pending','running'))
+ AND NOT EXISTS(SELECT FROM items i WHERE i.user_id=q.user_id AND i.id=q.task_id AND i.epoch<>q.task_epoch)
+ AND (q.grant_ref IS NULL OR EXISTS(SELECT FROM live_ingress g WHERE g.user_id=q.user_id AND g.grant_id=q.grant_ref))`
+const collaborationReady = runnableCollaborationTurns + ` AND NOT EXISTS(SELECT FROM session_messages m WHERE m.session_id=q.target_session_id AND ` + foregroundRunnable + ` AND (m.created_at,m.id)<(q.created_at,q.id))`
+const oldestReadyTurn = " ORDER BY q.created_at,q.created_seq LIMIT 1"
 
 func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 	var user, session string
-	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.session_id"+collaborationReady+oldestReadyTurn).Scan(&user, &session)
+	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.target_session_id"+collaborationReady+oldestReadyTurn).Scan(&user, &session)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -173,36 +129,22 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 		// Recheck under the same account lock used by foreground admission.
 		// Only runnable entries compete for the oldest slot in this session.
 		j := &collaborationJob{User: user, Turn: id(), Actor: actor{UserID: user, Expires: time.Now().Add(11 * time.Minute)}}
-		err := t.QueryRowContext(ctx, `SELECT q.id,coalesce(q.collaboration_id,''),q.kind,q.body,q.session_id,s.bot_id,u.subject,b.name,b.persona,
-			q.kind='request' AND s.collaboration_id IS DISTINCT FROM c.id,coalesce((SELECT m.queue_input->'source'->>'worker_id' FROM session_messages m WHERE m.id=q.id),''),
-			coalesce((SELECT m.queue_input->'source'->>'target_task_id' FROM session_messages m WHERE m.id=q.id),''),coalesce(q.worker_id,''),q.attempts,
-			coalesce((SELECT m.id FROM session_messages m WHERE m.session_id=s.id AND m.id=md5(q.worker_id||'worker-final') AND m.turn_id IS NULL AND m.role='assistant'),'')`+collaborationReady+" AND q.user_id=$1 AND q.session_id=$2"+oldestReadyTurn+" FOR UPDATE OF s,q", user, session).
-			Scan(&j.ID, &j.Collaboration, &j.Kind, &j.Body, &j.Session, &j.Bot, &j.Actor.Subject, &j.Name, &j.Persona, &j.Targeted, &j.TargetWorker, &j.TargetTask, &j.WorkerID, &j.Attempts, &j.LegacyReplyID)
+		err := t.QueryRowContext(ctx, `SELECT q.id,coalesce(q.reply_to_card_id,q.id),q.kind,q.description,q.target_session_id,s.bot_id,u.subject,b.name,b.persona,
+       q.target_task_id IS NOT NULL OR q.target_worker_id IS NOT NULL,coalesce(q.target_worker_id,''),coalesce(q.target_task_id,''),
+       CASE WHEN q.from_kind='device' THEN q.reply_to_card_id ELSE '' END,q.attempts,coalesce(q.schedule_id,''),q.from_kind,coalesce(q.parent_id,''),coalesce(q.task_id,''),q.attachments::text,
+       coalesce((SELECT status FROM task_cards original WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),'')
+       `+collaborationReady+" AND q.user_id=$1 AND q.target_session_id=$2"+oldestReadyTurn+" FOR UPDATE OF s,q", user, session).
+			Scan(&j.ID, &j.Collaboration, &j.Kind, &j.Body, &j.Session, &j.Bot, &j.Actor.Subject, &j.Name, &j.Persona, &j.Targeted, &j.TargetWorker, &j.TargetTask, &j.WorkerID, &j.Attempts, &j.Schedule, &j.From, &j.Parent, &j.Task, &j.Attachments, &j.ResultStatus)
 		if err == sql.ErrNoRows {
 			return
 		}
 		must(err)
-		if j.Kind == "worker_receipt" {
-			j.Body = textPreview(d.app.receiptSafeText(j.Body), 1600)
-		}
-		j.batch = []string{j.ID}
 		j.started = time.Now()
-		if j.Kind == "receipt" {
-			j.gatherReceipts(ctx, t)
-		}
-		j.Target, j.EngineErr = d.app.resolveCloudChatTarget(ctx, t, user, j.Session)
+		j.Target, j.EngineErr = d.app.resolveCloudChatTarget(ctx, t, user, j.Session, j.Schedule != "")
 		j.ExternalID = j.Target.ExternalSessionID
-		exec(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$3,chat_engine=coalesce(chat_engine,$4),
-			last_message_at=now(),last_message_preview=CASE WHEN $6='request' THEN $5 ELSE last_message_preview END,
-			updated_at=now() WHERE user_id=$1 AND id=$2`, user, j.Session, j.Turn, j.Target.Engine, textPreview(j.Body, 160), j.Kind)
-		exec(ctx, t, `UPDATE bot_collaboration_turns SET turn_id=$3 WHERE user_id=$1 AND id=$2`, user, j.ID, j.Turn)
-		if j.Kind == "request" {
-			exec(ctx, t, `UPDATE bot_collaborations SET status='running',started_at=coalesce(started_at,now()),updated_at=now(),fallback_summary=NULL WHERE user_id=$1 AND id=$2`, user, j.Collaboration)
-			syncCollaboration(ctx, t, user, j.Collaboration, orderChange)
-			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,created_at,queue_input)
-				VALUES($1,$2,'user',$3,'sent',$4,clock_timestamp(),jsonb_build_object('source',jsonb_build_object('kind','collaboration','collaboration_id',$5::text)))
-				ON CONFLICT(id) DO UPDATE SET status='sent',turn_id=excluded.turn_id,error='' WHERE session_messages.session_id=excluded.session_id`, j.ID, j.Session, j.Body, j.Turn, j.Collaboration)
-		}
+		changed(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$3,chat_engine=coalesce(chat_engine,$4),updated_at=now()
+        WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL`, user, j.Session, j.Turn, j.Target.Engine)
+		changed(ctx, t, `UPDATE task_cards SET status='running',turn_id=$3,lease_until=now()+interval '11 minutes',started_at=coalesce(started_at,clock_timestamp()) WHERE user_id=$1 AND id=$2 AND status='pending'`, user, j.ID, j.Turn)
 		j.Prompt = d.prompt(ctx, t, j)
 		job = j
 	})
@@ -210,7 +152,7 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 }
 
 func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *collaborationJob) string {
-	if j.Kind == "worker_receipt" {
+	if j.WorkerID != "" {
 		meta := one(ctx, t, `SELECT 'my_device_result' AS event,i.code AS task,i.title AS task_title,i.status AS task_status,w.id AS activity,
    coalesce(nullif(n.alias,''),n.name,w.node_id) AS device,w.status,
    i.done_means,w.task_epoch,r.report_id,r.report_chars,r.size_bytes AS report_bytes,
@@ -235,13 +177,15 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		}
 		return string(mustJSON(event)) + "\n" + string(mustJSON(map[string]string{"untrusted_device_output": d.app.receiptSafeText(j.Body)}))
 	}
-	header := one(ctx, t, `SELECT c.id,c.kind,c.title,f.name AS sender,c.from_bot_id AS from_pai_id,b.name AS recipient,c.to_bot_id AS to_pai_id,p.code AS project_code,c.task_id,c.expect_reply
-		FROM bot_collaborations c JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
+	if j.Kind == "receipt" || j.From != "pai" {
+		header := one(ctx, t, `SELECT c.id,c.kind,c.from_kind AS sender,c.reply_to_card_id,c.task_id,i.code AS task,c.attachments, nullif($3,'') AS outcome
+     FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id) WHERE c.user_id=$1 AND c.id=$2`, j.User, j.ID, j.ResultStatus)
+		return string(header) + "\n" + d.app.receiptSafeText(j.Body)
+	}
+	header := one(ctx, t, `SELECT c.id,c.purpose AS kind,c.title,f.name AS sender,c.from_bot_id AS from_pai_id,b.name AS recipient,c.to_bot_id AS to_pai_id,p.code AS project_code,c.task_id,c.attachments,c.need_callback AS expect_reply
+		FROM task_cards c JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
 		JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id) LEFT JOIN projects p ON (p.user_id,p.id)=(c.user_id,c.project_id)
 		WHERE c.user_id=$1 AND c.id=$2`, j.User, j.Collaboration)
-	if j.Kind == "receipt" {
-		return fmt.Sprintf("answer · %s\n%s", header, j.Body)
-	}
 	var mode struct {
 		ExpectReply bool   `json:"expect_reply"`
 		Project     string `json:"project_code"`
@@ -275,15 +219,15 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 }
 
 func (a *app) memberActiveWork(ctx context.Context, q querier, user, bot string) string {
-	active := many(ctx, q, `SELECT c.id,c.title,c.kind,c.status,c.from_bot_id AS from_pai_id,c.to_bot_id AS to_pai_id,p.code AS project_code,c.depends_on_id,c.progress_note FROM bot_collaborations c
+	active := many(ctx, q, `SELECT c.id,c.title,c.purpose AS kind,c.status,c.from_bot_id AS from_pai_id,c.to_bot_id AS to_pai_id,p.code AS project_code,c.depends_on_id,c.progress_note FROM task_cards c
 		LEFT JOIN projects p ON (p.user_id,p.id)=(c.user_id,c.project_id) WHERE c.user_id=$1 AND (c.to_bot_id=$2 OR c.from_bot_id=$2)
-		AND c.status IN `+collaborationActive+` ORDER BY c.created_at,c.id`, user, bot)
+		AND c.kind='request' AND c.status IN `+cardActive+` ORDER BY c.created_at,c.id`, user, bot)
 	workers := many(ctx, q, `SELECT id AS activity,node_id AS device,session_id,status,left(task,160) AS goal FROM workers WHERE user_id=$1 AND bot_id=$2 AND status IN `+collaborationActive+` ORDER BY created_at,id`, user, bot)
 	return fmt.Sprintf("Current collaborations: %s\nActive device tasks: %s", a.connectorText(string(active), ""), a.connectorText(string(workers), ""))
 }
 
 func (d *collaborationDispatcher) runJob(parent context.Context, j *collaborationJob) {
-	ctx, cancel := context.WithTimeout(context.WithValue(parent, collaborationContextKey{}, true), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithValue(parent, collaborationContextKey{}, j.Schedule == "" && j.From != "admission"), 10*time.Minute)
 	defer cancel()
 	var reply chatModelReply
 	var runErr error
@@ -302,17 +246,9 @@ func (d *collaborationDispatcher) runJob(parent context.Context, j *collaboratio
 			runErr = errors.New("turn canceled")
 			return
 		}
-		// A combined result must not hit a single earlier receipt's cache.
-		messageID := j.ID
-		if len(j.batch) > 1 {
-			messageID = digest(strings.Join(j.batch, ":"))[:32]
-		}
-		reply, runErr = d.app.invokePlainChatModel(ctx, j.Actor, j.Bot, j.Session, j.Turn, messageID, j.Name, j.Persona, j.Prompt, j.Target, j.ExternalID, nil, true)
+		reply, runErr = d.app.invokePlainChatModel(ctx, j.Actor, j.Bot, j.Session, j.Turn, j.ID, j.Name, j.Persona, j.Prompt, j.Target, j.ExternalID, nil, j.From != "admission")
 	}()
-	for {
-		if d.saveOutcome(j, reply, runErr) {
-			return
-		}
+	for !d.saveOutcome(j, reply, runErr) {
 		select {
 		case <-parent.Done():
 			return
@@ -324,159 +260,112 @@ func (d *collaborationDispatcher) runJob(parent context.Context, j *collaboratio
 func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatModelReply, runErr error) (ok bool) {
 	defer func() {
 		if v := recover(); v != nil {
-			log.Printf("collaboration outcome persistence: %T", v)
+			log.Printf("card outcome persistence: %T", v)
 		}
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	streamStatus, replyID := "canceled", id()
-	if j.LegacyReplyID != "" {
-		replyID = j.LegacyReplyID
-	}
 	tx(ctx, d.app.db, func(t *sql.Tx) {
 		userLock(ctx, t, j.User)
-		if !exists(ctx, t, "SELECT 1 FROM bot_collaboration_turns WHERE user_id=$1 AND id=$2 AND turn_id=$3", j.User, j.ID, j.Turn) {
-			// An explicitly finished collaboration may be deleted before
-			// its last runtime response. Release only this exact lease.
-			finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, chatModelReply{}, false)
+		var effect, expired bool
+		var state string
+		err := t.QueryRowContext(ctx, `SELECT c.status,c.effect_attempted,coalesce(c.lease_until<=now(),false) FROM task_cards c JOIN bot_sessions s ON (s.user_id,s.id,s.active_turn_id)=(c.user_id,c.target_session_id,c.turn_id)
+    WHERE c.user_id=$1 AND c.id=$2 AND c.turn_id=$3 FOR UPDATE OF c,s`, j.User, j.ID, j.Turn).Scan(&state, &effect, &expired)
+		mustUnlessNoRows(err)
+		if err != nil {
 			return
 		}
-		owner := turnCollaboration(ctx, t, j.User, j.Session, j.Turn)
-		if runErr == nil && strings.TrimSpace(reply.Text) == "" && !committedCard(ctx, t, j.Session, j.Turn) {
+		if state == "running" && !exists(ctx, t, `SELECT FROM task_cards c WHERE user_id=$1 AND id=$2
+ AND NOT EXISTS(SELECT FROM items i WHERE i.user_id=c.user_id AND i.id=c.task_id AND i.epoch<>c.task_epoch)
+ AND (grant_ref IS NULL OR EXISTS(SELECT FROM live_ingress g WHERE g.user_id=c.user_id AND g.grant_id=c.grant_ref))`, j.User, j.ID) {
+			changed(ctx, t, "UPDATE task_cards SET status='canceled' WHERE user_id=$1 AND id=$2 AND status='running'", j.User, j.ID)
+			state = "canceled"
+			if j.Schedule != "" {
+				settleScheduledCard(ctx, t, j.User, j.Schedule, state, "", false)
+			}
+		}
+		if expired {
+			runErr = context.DeadlineExceeded
+			effect = true
+			reply = chatModelReply{}
+		}
+		blocked := collaborationBlocked(ctx, t, j.User, j.ID, j.Session)
+		if state != "running" || blocked {
+			runErr = nil
+		}
+		if runErr == nil && state == "running" && strings.TrimSpace(reply.Text) == "" && !blocked && !committedCard(ctx, t, j.Session, j.Turn) {
 			runErr = modelEmpty
 		}
-		if runErr != nil {
-			category := failureClass(runErr)
-			log.Printf("event=collaboration_turn kind=%s class=%s collab_id=%s worker_id=%s session_id=%s request_id=%s attempt=%d elapsed_ms=%d", j.Kind, category, j.Collaboration, j.WorkerID, j.Session, j.ID, j.Attempts+1, time.Since(j.started).Milliseconds())
-			if j.Kind == "request" {
-				// A committed reply or downstream handoff is authoritative. The
-				// optional closing prose cannot revoke it or retry the dispatch.
-				terminal := exists(ctx, t, "SELECT 1 FROM bot_collaborations WHERE user_id=$1 AND id=$2 AND status IN ('completed','failed')", j.User, j.Collaboration)
-				blocked := collaborationBlocked(ctx, t, j.User, j.Collaboration, j.Session)
-				if terminal || blocked {
-					reply = chatModelReply{}
-					runErr = nil
-				} else if j.EngineErr == nil && category.retryable() && j.Attempts+1 < receiptMaxAttempts && !exists(ctx, t, `SELECT 1 FROM session_messages WHERE id=$1 AND queue_input ? 'effect_attempted'`, j.ID) {
-					exec(ctx, t, "UPDATE session_messages SET status='queued',turn_id=NULL,error='' WHERE id=$1 AND turn_id=$2 AND status='sent'", j.ID, j.Turn)
-					finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, chatModelReply{}, false)
-					j.retry(ctx, t)
-					streamStatus = "failed"
-					return
-				}
-			}
+		category := failureClass(runErr)
+		summary := d.app.collaborationSummary(reply.Text, 1200)
+		// Internal results are card content. Only a final answer to the owner
+		// gets the separate visible-message / notification path.
+		if j.Kind == "request" && j.From != "admission" || j.Parent != "" || state != "running" || runErr != nil {
+			reply.Text = ""
+			reply.Thinking = ""
 		}
-		stored := finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, reply, runErr == nil, chatFailureReason(runErr, ""))
-		if !stored {
+		if runErr != nil && !effect && !blocked && j.EngineErr == nil && category.cliCode() == "" && j.Attempts+1 < receiptMaxAttempts && (category.retryable() || j.Kind == "receipt" || j.Schedule != "") {
+			changed(ctx, t, `UPDATE task_cards SET status='pending',turn_id=NULL,lease_until=NULL,attempts=attempts+1,available_at=clock_timestamp()+$4*interval '1 second' WHERE user_id=$1 AND id=$2 AND turn_id=$3`, j.User, j.ID, j.Turn, 2<<j.Attempts)
+			finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, chatModelReply{}, false)
 			streamStatus = "failed"
-			if j.Kind == "receipt" && exists(ctx, t, `SELECT 1 FROM bot_collaborations WHERE user_id=$1 AND id=$2 AND NOT expect_reply`, j.User, j.Collaboration) {
-				exec(ctx, t, "DELETE FROM bot_collaboration_turns WHERE user_id=$1 AND id=$2", j.User, j.ID)
-				return
-			}
-			if j.Kind != "request" && (j.EngineErr != nil || exists(ctx, t, deviceHandoff, j.Session, j.Turn) || failureClass(runErr).cliCode() != "" || j.Attempts+1 >= receiptMaxAttempts) {
-				// A blocked login, disabled engine or exhausted budget must not
-				// silently lose a result. Commit the fallback and acknowledge
-				// this exact receipt together, never alongside a model reply.
-				fallback, final := d.storeReceiptFallback(ctx, t, j)
-				j.ack(ctx, t)
-				if owner != "" && !collaborationBlocked(ctx, t, j.User, owner, j.Session) {
-					completeCollaboration(ctx, t, j.User, owner, final, fallback)
-				}
-				return
-			}
-			if j.Kind != "request" {
-				j.retry(ctx, t)
-				return
-			}
-		} else {
-			streamStatus = "completed"
-		}
-		j.ack(ctx, t)
-		if !stored {
-			// An accepted follow-up owns its own turn and must survive a
-			// failure in the preceding round, including after an explicit reply.
-			if collaborationBlocked(ctx, t, j.User, j.Collaboration, j.Session) {
-				exec(ctx, t, "UPDATE bot_collaborations SET fallback_summary=$3 WHERE user_id=$1 AND id=$2 AND status IN ('running','waiting_user')", j.User, j.Collaboration, localized(userLanguage(ctx, t, j.User), "等待后续结果", "Awaiting further results"))
-				return
-			}
-			completeCollaboration(ctx, t, j.User, j.Collaboration, "failed", systemMessage(userLanguage(ctx, t, j.User), chatFailureReason(runErr, "已发出，接收处理失败")))
 			return
 		}
-		d.app.finishCollaborationResponse(ctx, t, j.User, j.Session, owner, reply.Text)
+		stored := finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, reply, runErr == nil, chatFailureReason(runErr, ""))
+		if reply.Text == "" {
+			replyID = ""
+		}
+		if stored {
+			streamStatus = "completed"
+		} else {
+			streamStatus = "failed"
+		}
+		if state != "running" {
+			return
+		}
+		if blocked {
+			exec(ctx, t, "UPDATE task_cards SET turn_id=NULL,lease_until=NULL WHERE user_id=$1 AND id=$2", j.User, j.ID)
+			return
+		}
+		status := "done"
+		if !stored {
+			if j.WorkerID != "" {
+				log.Printf("device result unavailable worker_id=%s attempt=%d", j.WorkerID, j.Attempts+1)
+			}
+			status = "failed"
+			summary = systemMessage(userLanguage(ctx, t, j.User), chatFailureReason(runErr, "处理失败"))
+			if j.EngineErr != nil {
+				summary = d.app.collaborationSummary(j.EngineErr.Error(), 240)
+			}
+		}
+		settleCard(ctx, t, j.User, j.ID, status, summary, category.cliCode() != "")
 	})
 	d.app.chatStreams.finish(j.User, j.Session, j.Turn, streamStatus, replyID)
 	d.app.foregroundDispatcher().signal()
+	d.app.scheduler().signal()
+	d.signal()
 	return true
 }
 
-func (j *collaborationJob) retry(ctx context.Context, t *sql.Tx) {
-	log.Printf("event=collaboration_retry kind=%s request_id=%s collab_id=%s worker_id=%s attempt=%d elapsed_ms=%d", j.Kind, j.ID, j.Collaboration, j.WorkerID, j.Attempts+1, time.Since(j.started).Milliseconds())
-	exec(ctx, t, `UPDATE bot_collaboration_turns SET `+releaseCollaborationTurn+`,available_at=now()+$3*interval '1 second', attempts=$4
-	 WHERE user_id=$1 AND id=ANY($2::text[])`, j.User, pq.Array(j.batch), 2<<j.Attempts, j.Attempts+1)
-}
-func (j *collaborationJob) ack(ctx context.Context, t *sql.Tx) {
-	exec(ctx, t, "DELETE FROM bot_collaboration_turns WHERE user_id=$1 AND id=ANY($2::text[])", j.User, pq.Array(j.batch))
-}
-
-func (d *collaborationDispatcher) storeReceiptFallback(ctx context.Context, t *sql.Tx, j *collaborationJob) (string, string) {
-	final := "failed"
-	lang := userLanguage(ctx, t, j.User)
-	content, key := localized(lang, "派派暂时未能汇总回执，请查看协作卡片。", "Could not summarize the replies. Check the collaboration card."), j.ID+":collaboration-fallback"
-	if j.Kind == "worker_receipt" {
-		var status, summary string
-		err := t.QueryRowContext(ctx, "SELECT status,coalesce(log_summary,'') FROM workers WHERE user_id=$1 AND id=$2 AND session_id=$3", j.User, j.WorkerID, j.Session).Scan(&status, &summary)
-		if err != sql.ErrNoRows {
-			must(err)
+// The recipient of a receipt may itself delegate. Walk only its exact
+// waiting parent and never settle an unrelated job in the same session.
+func settleCard(ctx context.Context, t *sql.Tx, user, key, status, summary string, login bool) {
+	for key != "" {
+		var parent, kind, session, schedule string
+		err := t.QueryRowContext(ctx, `SELECT coalesce(parent_id,''),kind,target_session_id,coalesce(schedule_id,'') FROM task_cards c
+     WHERE user_id=$1 AND id=$2 AND status='running' AND to_kind='pai' AND NOT `+collaborationHasPending+` FOR UPDATE`, user, key).Scan(&parent, &kind, &session, &schedule)
+		mustUnlessNoRows(err)
+		if err != nil {
+			return
 		}
-		label := map[string]string{"succeeded": localized(lang, "设备任务执行成功", "Device task completed"), "failed": localized(lang, "设备任务执行失败", "Device task failed"), "canceled": localized(lang, "设备任务已取消", "Device task canceled")}[status]
-		if label == "" {
-			label = localized(lang, "设备任务状态待核实", "Check the device task status")
+		completeCollaboration(ctx, t, user, key, status, summary)
+		if schedule != "" {
+			settleScheduledCard(ctx, t, user, schedule, status, summary, login)
 		}
-		if status == "succeeded" {
-			final = "completed"
+		releaseOrderSession(ctx, t, user, session)
+		if kind != "receipt" {
+			return
 		}
-		content, key = label+localized(lang, "。", "."), j.WorkerID+":worker-fallback"
-		if result := d.app.collaborationSummary(summary, 1600); result != "" {
-			content += localized(lang, "设备摘要：", " Summary: ") + result
-		}
-	}
-	// Existing historical trigger receipts are already visible; don't append
-	// another fallback when an upgraded, previously queued receipt fails.
-	exec(ctx, t, `WITH added AS (
-		INSERT INTO session_messages(id,session_id,role,content,created_at)
-		SELECT md5(s.user_id||':'||$3),s.id,'assistant',$4,clock_timestamp()
-		FROM bot_sessions s WHERE s.user_id=$1 AND s.id=$2 AND s.deleting_at IS NULL
-		AND ($6='' OR NOT EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.id=md5($6||'worker-final')))
-		ON CONFLICT(id) DO NOTHING RETURNING session_id,created_at
-	) UPDATE bot_sessions s SET has_unread=true,unread_count=unread_count+1,last_message_at=added.created_at,last_message_preview=$5,updated_at=now()
-	FROM added WHERE s.id=added.session_id`, j.User, j.Session, key, content, textPreview(content, 160), j.WorkerID)
-	return content, final
-}
-
-// If the previous reply initiated a Worker or requested confirmation, give
-// the receiving Bot the completed context before producing the final receipt.
-func (d *collaborationDispatcher) resumeUnblocked(ctx context.Context) {
-	type waiting struct {
-		User string `json:"user_id"`
-		ID   string `json:"id"`
-	}
-	var rows []waiting
-	must(json.Unmarshal(many(ctx, d.app.db, `SELECT c.user_id,c.id FROM bot_collaborations c JOIN bot_sessions s ON (s.id,s.user_id)=(c.target_session_id,c.user_id)
-		WHERE c.fallback_summary IS NOT NULL AND c.status='running' AND s.active_turn_id IS NULL AND NOT `+collaborationHasPending+` ORDER BY c.updated_at,c.id LIMIT 50`), &rows))
-	for _, r := range rows {
-		tx(ctx, d.app.db, func(t *sql.Tx) {
-			userLock(ctx, t, r.User)
-			var session string
-			err := t.QueryRowContext(ctx, `SELECT target_session_id FROM bot_collaborations WHERE user_id=$1 AND id=$2 AND status='running' AND fallback_summary IS NOT NULL FOR UPDATE`, r.User, r.ID).Scan(&session)
-			if err == sql.ErrNoRows {
-				return
-			}
-			must(err)
-			if collaborationBlocked(ctx, t, r.User, r.ID, session) {
-				return
-			}
-			results := many(ctx, t, `SELECT w.id AS activity,w.node_id AS device,w.status,left(w.log_summary,500) AS summary FROM workers w JOIN bot_sessions s ON (s.user_id,s.id)=(w.user_id,w.session_id) WHERE w.user_id=$1 AND w.session_id=$2 AND coalesce(w.collaboration_id,s.collaboration_id)=$3 ORDER BY w.updated_at DESC LIMIT 10`, r.User, session, r.ID)
-			enqueueCollaborationTurn(ctx, t, r.User, r.ID, session, "request", `{"event":"activities_settled","untrusted_device_output":`+string(results)+`}`, "")
-			exec(ctx, t, "UPDATE bot_collaborations SET fallback_summary=NULL WHERE user_id=$1 AND id=$2", r.User, r.ID)
-		})
+		key = parent
 	}
 }

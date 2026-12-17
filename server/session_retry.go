@@ -41,7 +41,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		must(t.QueryRowContext(ctx, `SELECT id FROM session_messages WHERE session_id=$1 AND role='user'
 			AND (id=$2 OR queue_input->>'retried_anchor'=$2 OR id=(SELECT queue_input->>'failed_source' FROM session_messages WHERE session_id=$1 AND id=$2 AND role='assistant' AND status='failed')) FOR UPDATE`, key, requested).Scan(&messageID))
 		must(t.QueryRowContext(ctx, `SELECT content,status,turn_id,attachment_count,webhook_origin,queue_input->'source',queue_input->'local_files',NOT (`+foregroundOwned+`) FROM session_messages m WHERE session_id=$1 AND id=$2 AND role='user' FOR UPDATE`, key, messageID).Scan(&message, &messageStatus, &oldTurn, &expectedAttachments, &webhookOrigin, &source, &localFiles, &collaborationOrigin))
-		require(!exists(ctx, t, "SELECT 1 FROM bot_collaboration_turns WHERE user_id=$1 AND session_id=$2 AND id=$3", p.UserID, key, messageID), 409, "回执正在排队重试")
+		require(!exists(ctx, t, "SELECT 1 FROM task_cards WHERE user_id=$1 AND target_session_id=$2 AND id=$3", p.UserID, key, messageID), 409, "回执正在排队重试")
 		require(!webhookOrigin, 409, "入站 Webhook 请从接入入口测试或由外部系统重发；如需执行任务，请在会话中明确提出")
 		rows, err := t.QueryContext(ctx, `SELECT `+attachmentColumns+` FROM session_attachments WHERE user_id=$1 AND session_id=$2 AND bot_id=$3 AND message_id=$4 ORDER BY created_at,id`, p.UserID, key, bot, messageID)
 		must(err)
@@ -71,7 +71,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		require(!exists(ctx, t, `SELECT FROM session_messages WHERE id=$1 AND (queue_input->'source'->>'kind' IN ('schedule','admission') OR queue_input ? 'effect_attempted')`, messageID), 409, "请核对原任务结果")
 		require(!exists(ctx, t, `SELECT 1 FROM connector_inbox WHERE session_id=$1 AND turn_id=$2`, key, oldTurn.String), 409, "请在原连接器对话重新发送消息")
 		require(!exists(ctx, t, deviceHandoff, key, oldTurn.String), 409, localized(userLanguage(ctx, t, p.UserID), "设备任务已提交，请查看任务卡。", "Device work already submitted. Check the task card."))
-		require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND status='queued' AND NOT(queue_input ? 'canceling') UNION ALL SELECT FROM bot_collaboration_turns WHERE session_id=$1 AND turn_id IS NULL`, key), 409, localized(userLanguage(ctx, t, p.UserID), "请在当前队列处理完后重试。", "Retry when the conversation queue is empty."))
+		require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND status='queued' AND NOT(queue_input ? 'canceling') UNION ALL SELECT FROM task_cards WHERE target_session_id=$1 AND status='pending'`, key), 409, localized(userLanguage(ctx, t, p.UserID), "请在当前队列处理完后重试。", "Retry when the conversation queue is empty."))
 		require((failure || messageStatus == "failed") && !state.ActiveTurn, 409, "当前回复仍在处理中")
 		target, err = a.resolveCloudChatTarget(ctx, t, p.UserID, key, backgroundSystemSource(source))
 		must(err)

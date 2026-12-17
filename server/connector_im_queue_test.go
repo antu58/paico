@@ -171,8 +171,8 @@ func approveAndFinish(t *testing.T, a *app, ctx context.Context, source string) 
 	for _, code := range []int{200, 409} {
 		callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/approvals/"+approval, "answerApproval", string(mustJSON(map[string]string{"task_id": task, "activity_id": activity, "decision": "allow"})), false, code)
 	}
-	j := a.foregroundDispatcher().claimAccount(ctx, user)
-	if j == nil || j.session != session {
+	j := a.collaborationDispatcher().claim(ctx)
+	if j == nil || j.Session != session {
 		t.Fatal("missing bounded turn")
 	}
 	var count int
@@ -187,7 +187,7 @@ func approveAndFinish(t *testing.T, a *app, ctx context.Context, source string) 
 	}))
 	defer server.Close()
 	a.runtimeURL = server.URL
-	a.runBackgroundForeground(ctx, j)
+	a.collaborationDispatcher().runJob(ctx, j)
 	a.settleIngress(ctx)
 	if count != 1 || !exists(ctx, a.db, "SELECT FROM admissions WHERE id=$1 AND finalized_at IS NOT NULL", approval) {
 		t.Fatal("unsettled approval", count)
@@ -267,7 +267,7 @@ func TestIMCannotUseCrossSessionWorkerTools(t *testing.T) {
 			exec(f.ctx, f.a.db, "UPDATE connectors SET trust_mode='bot_judged' WHERE id=$1", e.ConnectorID)
 			seedPrivateMemory(f.a, f.p.UserID, f.bot)
 			f.submit(e, "summarize")
-			j := f.a.foregroundDispatcher().claim(f.ctx)
+			j := f.a.collaborationDispatcher().claim(f.ctx)
 			if j == nil {
 				t.Fatal("missing autonomous turn")
 			}
@@ -289,10 +289,10 @@ func TestIMCannotUseCrossSessionWorkerTools(t *testing.T) {
 			}))
 			defer server.Close()
 			f.a.runtimeURL = server.URL
-			f.a.runBackgroundForeground(f.ctx, j)
+			f.a.collaborationDispatcher().runJob(f.ctx, j)
 			f.a.settleIngress(f.ctx)
-			if token == "" || exists(f.ctx, f.a.db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND question_card IS NULL", j.session) ||
-				!exists(f.ctx, f.a.db, "SELECT FROM decisions WHERE session_id=$1 AND kind='task-question' AND status='pending'", j.session) || f.a.imDispatcher().workReply(f.ctx) {
+			if token == "" || exists(f.ctx, f.a.db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND question_card IS NULL", j.Session) ||
+				!exists(f.ctx, f.a.db, "SELECT FROM decisions WHERE session_id=$1 AND kind='task-question' AND status='pending'", j.Session) || f.a.imDispatcher().workReply(f.ctx) {
 				t.Fatal("card-only answer did not wait")
 			}
 		})

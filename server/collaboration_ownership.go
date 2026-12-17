@@ -3,44 +3,39 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 )
 
-// A shared conversation can handle requests from many orders, each owning
-// its own device jobs and child orders. Receipts continue their parent's work.
-const queueCollaborationOwner = `coalesce(CASE q.kind
-	WHEN 'request' THEN q.collaboration_id
-	WHEN 'worker_receipt' THEN (SELECT w.collaboration_id FROM workers w WHERE w.user_id=q.user_id AND w.id=q.worker_id)
-	WHEN 'receipt' THEN (SELECT child.parent_id FROM bot_collaborations child WHERE child.user_id=q.user_id AND child.id=q.collaboration_id)
-	END, s.collaboration_id)`
-
+// Only the exact claim can delegate. A conversation's previous requests and
+// unrelated inputs are not authority, even in a dedicated conversation.
 func turnCollaboration(ctx context.Context, t *sql.Tx, user, session, turn string) string {
-	var owner string
-	must(t.QueryRowContext(ctx, `SELECT coalesce(`+queueCollaborationOwner+`,'') FROM bot_sessions s
-		LEFT JOIN bot_collaboration_turns q ON q.user_id=s.user_id AND q.session_id=s.id AND q.turn_id=$3
-		WHERE s.user_id=$1 AND s.id=$2`, user, session, turn).Scan(&owner))
-	return owner
+	var key string
+	err := t.QueryRowContext(ctx, `SELECT id FROM task_cards WHERE user_id=$1 AND target_session_id=$2 AND turn_id=$3 AND status='running'`, user, session, turn).Scan(&key)
+	mustUnlessNoRows(err)
+	return key
 }
 
-func assignWorkerCollaboration(ctx context.Context, t *sql.Tx, user, worker string, origins []dispatchOrigin) {
-	if len(origins) == 0 {
-		return
-	}
-	owner := turnCollaboration(ctx, t, user, origins[0].Session, origins[0].Turn)
-	if owner != "" {
-		changed(ctx, t, `UPDATE workers SET collaboration_id=$3,root_origin=(SELECT root_origin FROM bot_collaborations WHERE user_id=$1 AND id=$3) WHERE user_id=$1 AND id=$2`, user, worker, owner)
-	}
-	if origin, ok := ctx.Value(workspaceOriginContextKey{}).(string); ok && validRootOrigin(origin) {
-		// A directly routed external update must not inherit a more
-		// privileged collaboration merely because it addressed that session.
-		changed(ctx, t, "UPDATE workers SET root_origin=$3 WHERE user_id=$1 AND id=$2", user, worker, origin)
-	}
-}
+// A reverse edge is itself pending work for the original parent. One-way
+// children and unrelated decisions in the same conversation never block it.
+const collaborationHasPending = `EXISTS(SELECT FROM task_cards child WHERE child.user_id=c.user_id AND child.parent_id=c.id AND child.status IN ('pending','running') AND (child.need_callback OR child.kind='receipt'))`
 
-const collaborationHasPending = `(
-	(s.collaboration_id IS NOT DISTINCT FROM c.id AND (s.needs_you OR skiff_session_pending(s.id)))
-	OR EXISTS(SELECT 1 FROM workers w WHERE w.user_id=c.user_id AND w.session_id=s.id AND coalesce(w.collaboration_id,s.collaboration_id)=c.id AND w.status IN ` + collaborationActive + `)
-	OR EXISTS(SELECT 1 FROM worker_completion_listeners l JOIN workers w ON (w.user_id,w.id)=(l.user_id,l.worker_id)
-		WHERE l.user_id=c.user_id AND l.session_id=s.id AND l.terminal_at IS NOT NULL AND coalesce(w.collaboration_id,s.collaboration_id)=c.id)
-	OR EXISTS(SELECT 1 FROM bot_collaborations child WHERE child.user_id=c.user_id AND child.parent_id=c.id AND child.expect_reply AND child.status IN ` + collaborationActive + `)
-	OR EXISTS(SELECT 1 FROM bot_collaboration_turns q WHERE q.user_id=c.user_id AND q.session_id=s.id AND ` + queueCollaborationOwner + `=c.id AND q.turn_id IS NULL)
-)`
+// Never accept an assertion about an attachment's owner, digest or version.
+func cardAttachments(ctx context.Context, t *sql.Tx, c callContext, i input) string {
+	var refs []string
+	if raw := i["attachments"]; raw != nil {
+		require(json.Unmarshal(raw, &refs) == nil && len(refs) <= 32, 400, "invalid attachments")
+	}
+	out := []json.RawMessage{}
+	for _, ref := range refs {
+		var data []byte
+		err := t.QueryRowContext(ctx, `SELECT jsonb_build_object('kind','report','ref',r.report_id,'task_id',r.task_id,'epoch',r.task_epoch,'digest',r.digest,'size',r.size_bytes,'display_name',r.filename)
+    FROM task_reports r JOIN items i ON (i.user_id,i.id,i.epoch)=(r.user_id,r.task_id,r.task_epoch)
+    WHERE r.user_id=$1 AND r.bot_id=$2 AND r.session_id=$3 AND r.report_id=$4 AND r.connection_id IS NULL
+    UNION ALL SELECT jsonb_build_object('kind','file','ref',id,'size',size_bytes,'display_name',filename)
+    FROM session_attachments WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND id=$4 AND message_id IS NOT NULL AND NOT deleting`, c.Actor.UserID, c.Bot, c.Session, ref).Scan(&data)
+		require(err != sql.ErrNoRows, 403, "attachment unavailable")
+		must(err)
+		out = append(out, data)
+	}
+	return string(mustJSON(out))
+}

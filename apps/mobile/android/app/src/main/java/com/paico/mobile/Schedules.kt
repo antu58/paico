@@ -23,7 +23,7 @@ data class ScheduledTask(
     val content: String = "", val enabled: Boolean = false, val status: String = "",
     val next_run_at: String? = null, val last_run_at: String? = null, val last_run_status: String = "",
     val last_error: String = "", val consecutive_failures: Int = 0, val running_at: String? = null,
-    val created_at: String = "", val updated_at: String = ""
+    val created_at: String = "", val updated_at: String = "", val task_id: String? = null
 ) {
     val running get() = !running_at.isNullOrBlank()
     val active get() = enabled && status == "active"
@@ -39,7 +39,7 @@ data class ScheduledTask(
             row.str("run_at").ifBlank { null }, row.str("content"), row.str("enabled") == "true",
             row.str("status"), row.str("next_run_at").ifBlank { null }, row.str("last_run_at").ifBlank { null },
             row.str("last_run_status"), row.str("last_error"), row.str("consecutive_failures").toIntOrNull() ?: 0,
-            row.str("running_at").ifBlank { null }, row.str("created_at"), row.str("updated_at"))
+            row.str("running_at").ifBlank { null }, row.str("created_at"), row.str("updated_at"), row.str("task_id").ifBlank { null })
     }
 }
 

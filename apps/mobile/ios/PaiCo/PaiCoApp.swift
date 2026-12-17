@@ -600,7 +600,7 @@ enum NavigationIcon: String, CaseIterable {
 enum Area: String, CaseIterable, Identifiable {
     case bots, tasks, projects, skills, nodes, search, schedules, me
     static let phoneTabs: [Self] = [.bots, .tasks, .nodes, .search, .me]
-    static let tabletAreas: [Self] = [.bots, .tasks, .projects, .skills, .nodes, .schedules]
+    static let tabletAreas: [Self] = [.bots, .tasks, .projects, .skills, .nodes]
     var id: String { rawValue }
     var icon: NavigationIcon {
         switch self {
@@ -1568,19 +1568,6 @@ struct ProfileView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("skiff-profile-skills")
-
-                            if UIDevice.current.userInterfaceIdiom == .phone || size == .compact {
-                                ProfileSeparator(inset: 47)
-                                NavigationLink(value: ProfileRoute.schedules) {
-                                    SkiffSurfaceRow(title: Area.schedules.label(p), chevron: true, leading: {
-                                        Area.schedules.icon.image(size: 17)
-                                            .foregroundStyle(SkiffTheme.muted)
-                                            .frame(width: 22)
-                                    })
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("skiff-profile-schedules")
-                            }
 
                         }
                     }

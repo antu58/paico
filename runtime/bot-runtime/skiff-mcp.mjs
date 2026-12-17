@@ -26,8 +26,13 @@ function memoryOps(grant,names){
   if(names.has("save_memory")&&scope.memoryMode!=="read_only"&&(!scope.ingress||scope.ingress==="full_trust"))ops.push("add",...(scope.ownerReceipt?[]:["update","forget","rename"]));
   return ops;
 }
+function cardBackend(names,to){
+  const target=to==="owner"?(names.has("ask_project_task")?"ask_project_task":"request_external_admission"):
+    to?.startsWith("pai:")?"send_to_bot":/^device(?::.+)?$/.test(to)?"dispatch_worker":"";
+  return names.has(target)?target:null;
+}
 function availableAction(grant,names,op){
-  return !op.direct&&!!op.upkeep===(grant.permission==="memory_upkeep")&&names.has(op.backend);
+  return !op.direct&&!!op.upkeep===(grant.permission==="memory_upkeep")&&(op.backend==="send_card"?["owner","pai:id","device"].some(to=>cardBackend(names,to)):names.has(op.backend));
 }
 export function allowedTools(grant){
   const names=grantedNames(grant),tools=[];
@@ -48,12 +53,13 @@ export function allowedTools(grant){
     fields.project=S;
     add("tasks",guide,fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
   }
-  if(names.has("dispatch_worker")){
-    const fields={device:S,goal:S,title:S,task:S,local_path:S};
+  if(availableAction(grant,names,catalog["cards.send"])){
+    const fields={to:S,description:S,task:S,need_callback:B,attachments:{type:"array",items:S}};
+    if(names.has("dispatch_worker"))fields.local_path=S;
     if(names.has("list_secrets"))fields.secret_refs={type:"array",items:S};
-    add("use_device","Async; auto-wake",fields,["goal"]);
+    const targets=[["owner","owner"],["pai:id","pai:name"],["device","device[:name]"]].filter(([to])=>cardBackend(names,to)).map(([,s])=>s);
+    add("send_card","to: "+targets.join("|"),fields,["to","description"]);
   }
-  if(names.has("send_to_bot"))add("ask_pai","",{pai:S,message:S,task:S,expect_reply:B,kind:choice("ask","delegate")},["pai","message"]);
   const ops=memoryOps(grant,names);
   if(ops.length)add("memory","",{...catalog.memory.properties,op:choice(...ops)},["op"]);
   if(Object.values(catalog).some(op=>availableAction(grant,names,op))){
@@ -66,8 +72,8 @@ export function allowedTools(grant){
 const domains={
   memory:"记忆 笔记 长期 偏好 memory facts notes",tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",
   secrets:"密钥 代号 凭据 secret credential handle",devices:"设备 电脑 引擎 device agent engine",projects:"项目 project",pais:"派派 成员 pai",
-  collaborations:"协作 委托 回复 collaboration reply",schedules:"定时 日程 提醒 schedule timer reminder cron",
-  event_subscriptions:"订阅 事件 上线 下线 event subscription",sessions:"会话 聊天 session chat",
+  cards:"协作 委托 回复 设备 提问 主人 collaboration reply decision device",schedules:"定时 日程 提醒 schedule timer reminder cron",
+  sessions:"会话 聊天 session chat",
   connectors:"连接器 渠道 飞书 企微 connector channel",search:"搜索 检索 历史 search history",
 };
 const aliases={
@@ -78,7 +84,7 @@ const aliases={
 };
 function schema(grant,op){
   const properties={...op.properties};
-  if(op.backend==="dispatch_worker"&&!grantedNames(grant).has("list_secrets"))delete properties.secret_refs;
+  if(op.backend==="send_card"&&!grantedNames(grant).has("list_secrets"))delete properties.secret_refs;
   if(grant.continuation&&op.backend==="update_project"){
     delete properties.name;delete properties.description;
   }
@@ -191,12 +197,8 @@ function resolveCall(grant,name,args){
       if(args.project!==undefined)input.project_code=args.project;
       for(const k of ["title","status","report_id","offset","query"])if(k in args)input[k]=args[k];
       break;
-    case "use_device":
-      action="devices.use";input={...task,goal:args.goal};
-      for(const k of ["device","title","local_path","secret_refs"])if(k in args)input[k]=args[k];
-      break;
-    case "ask_pai":
-      action="collaborations.send";input={...task,pai:args.pai,kind:args.kind??"ask",body:args.message,title:[...args.message].slice(0,120).join(""),expect_reply:args.expect_reply??true};
+    case "send_card":
+      action="cards.send";input={...args,...task};delete input.task;
       break;
   }
   if(!Object.hasOwn(catalog,action))return deny;
@@ -204,7 +206,10 @@ function resolveCall(grant,name,args){
   if(!availableAction(grant,grantedNames(grant),op))return deny;
   const problem=invalid(schema(grant,op),input);
   if(problem)return bad(problem);
-  return {name:op.backend,action,args:input};
+  const backend=op.backend==="send_card"?cardBackend(grantedNames(grant),input.to):op.backend;
+  if(!backend)return deny;
+  if(action==="cards.send"&&backend!=="dispatch_worker"&&(input.secret_refs||input.local_path))return bad("Device target required");
+  return {name:backend,action,args:input};
 }
 export function authorizeTool(grant,name,args){return !resolveCall(grant,name,args).error}
 
@@ -483,7 +488,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
           headers["X-Skiff-Item"]=proof.item_digest;
         }
       }
-      if(["send_to_bot","dispatch_worker","create_project_task"].includes(name)){
+      if(["send_to_bot","dispatch_worker","create_project_task","ask_project_task"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
           return rejectTool(400,"HTTP 400: Missing tool operation ID");
@@ -501,7 +506,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         grant.permission==="plain_chat"&&grant.rootOrigin==="owner_workbench"&&!grant.external&&!grant.im&&!grant.project&&!grant.webhookPermission&&
         ["list_project_tasks","list_workers","list_collaborations"].includes(name));
       const result=await responseText(response,redact,preserveProjectPaths,name==="search_workspace",preserveMemory,preserveTaskPaths);
-      if(response.ok&&!result.isError&&["ask_project_task","send_to_bot","dispatch_worker"].includes(name))turn.committedCard=true;
+      if(response.ok&&!result.isError&&["ask_project_task","send_to_bot","dispatch_worker","reply_collaboration"].includes(name))turn.committedCard=true;
       if(name==="dispatch_worker"&&response.status===202&&!result.isError){
         const data=JSON.parse(result.content[0].text.replace(/^HTTP 202: /,""));
         if(data.accepted===true && data.activity){

@@ -1,0 +1,125 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+// Exercise the real trigger, claim, commit, and keyset-read paths. Simulating
+// time at the scheduler boundary keeps this deterministic across time zones.
+func TestCardScheduleThousandOccurrences(t *testing.T) {
+	f := newCollaborationFixture(t)
+	a, ctx := f.a, f.ctx
+	d := a.scheduler()
+	d.config.jitter = 0
+	now := time.Now().UTC().Truncate(time.Second)
+	d.now = func() time.Time { return now }
+	s := a.createSchedule(ctx, f.p, f.bots[0], input{"schedule_kind": mustJSON("interval"), "interval_seconds": mustJSON(86400), "content": mustJSON("Inspect")})
+	c := scheduleCandidate{UserID: f.p.UserID, ID: s.ID}
+	queue := a.collaborationDispatcher()
+	for n := 0; n < 1000; n++ {
+		now = now.Add(24 * time.Hour)
+		job := d.claim(ctx, c, true)
+		if job == nil {
+			t.Fatalf("missing occurrence %d", n)
+		}
+		if n == 0 && d.claim(ctx, c, true) != nil {
+			t.Fatal("duplicate occurrence")
+		}
+		claim := queue.claim(ctx)
+		if claim == nil || claim.ID != job.card || claim.Task != s.TaskID || !queue.saveOutcome(claim, chatModelReply{Text: "checked"}, nil) {
+			t.Fatalf("wrong occurrence %d", n)
+		}
+	}
+	f.fact("SELECT FROM items HAVING count(*)=1")
+	f.fact("SELECT FROM task_cards WHERE task_id=$1 AND schedule_id=$2 AND status='done' AND NOT need_callback HAVING count(*)=1000 AND count(distinct scheduled_for_utc)=1000", s.TaskID, s.ID)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1) AND NOT EXISTS(SELECT FROM notification_intents) AND NOT EXISTS(SELECT FROM task_cards WHERE kind='receipt')", *s.SessionID)
+	var cursor int64
+	seen := map[string]bool{}
+	for {
+		path := fmt.Sprintf("/api/v1/tasks?task_id=%s&before_card=%d", s.TaskID, cursor)
+		r := httptest.NewRequest("GET", path, nil)
+		w := httptest.NewRecorder()
+		a.listTasks(w, r.WithContext(context.WithValue(ctx, contextKey{}, f.p)))
+		var result struct {
+			Cards []struct {
+				ID  string
+				Seq int64 `json:"created_seq"`
+			}
+		}
+		must(json.Unmarshal(w.Body.Bytes(), &result))
+		if len(result.Cards) == 0 {
+			break
+		}
+		if len(result.Cards) > 50 {
+			t.Fatal("unbounded page")
+		}
+		for _, card := range result.Cards {
+			if seen[card.ID] || card.Seq <= 0 || cursor != 0 && card.Seq >= cursor {
+				t.Fatal("non-monotonic cursor")
+			}
+			seen[card.ID] = true
+			cursor = card.Seq
+		}
+	}
+	if len(seen) != 1000 {
+		t.Fatal(len(seen))
+	}
+}
+
+func TestCardReceiptCannotResetRootBudget(t *testing.T) {
+	f := newCollaborationFixture(t)
+	d := f.a.collaborationDispatcher()
+	f.send(f.sender, f.bots[1], nil, 202)
+	j, _ := f.claim()
+	d.saveOutcome(j, chatModelReply{Text: "done"}, nil)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", f.origin)
+	receipt, token := f.claim()
+	if receipt.Kind != "receipt" {
+		t.Fatal(receipt.Kind)
+	}
+	f.send(token, f.bots[1], nil, 409)
+	for range 15 {
+		f.send(token, f.bots[2], map[string]any{"expect_reply": false}, 202)
+	}
+	f.send(token, f.bots[3], nil, 409)
+	f.fact("SELECT FROM task_cards WHERE root_id=$1 AND depth=2 AND parent_id=$2 HAVING count(*)=15", j.ID, receipt.ID)
+	d.saveOutcome(receipt, chatModelReply{Text: "checked"}, nil)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE reply_to_card_id=$1)", receipt.ID)
+}
+
+func TestCardOwnerQuestionWithoutPriorTask(t *testing.T) {
+	f := newCollaborationFixture(t)
+	f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{"to": "owner", "description": "Which option?"}}, 200)
+	f.fact("SELECT FROM task_cards c JOIN decisions d USING(user_id,id,task_id) WHERE c.status='pending' AND c.to_kind='owner' AND c.need_callback AND d.kind='task-question' HAVING count(*)=1")
+}
+
+func TestCardCanceledDependencyReleasesParkedParent(t *testing.T) {
+	f := newCollaborationFixture(t)
+	d := f.a.collaborationDispatcher()
+	f.send(f.sender, f.bots[1], nil, 202)
+	j, token := f.claim()
+	child := f.send(token, f.bots[2], nil, 202)["collaboration"].(map[string]any)["id"].(string)
+	if !d.saveOutcome(j, chatModelReply{Text: "waiting"}, nil) {
+		t.Fatal("park")
+	}
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='running' AND turn_id IS NULL", j.ID)
+	f.a.cancelCollaboration(f.ctx, f.p, nil, child)
+	f.fact("SELECT FROM task_cards WHERE root_id=$1 HAVING count(*)=2 AND bool_and(status='canceled')", j.ID)
+}
+
+func TestCardExpiredTurnCannotPublishSuccess(t *testing.T) {
+	f := newCollaborationFixture(t)
+	f.send(f.sender, f.bots[1], nil, 202)
+	j, _ := f.claim()
+	exec(f.ctx, f.a.db, "UPDATE task_cards SET lease_until=now()-interval '1 second' WHERE id=$1", j.ID)
+	if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "late"}, nil) {
+		t.Fatal("settle")
+	}
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='failed' AND result_summary<>'late'", j.ID)
+	f.fact("SELECT FROM task_cards WHERE reply_to_card_id=$1 AND NOT need_callback HAVING count(*)=1", j.ID)
+}

@@ -1539,7 +1539,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             val chat = book.sessions.find { it.id == session && it.botId == bot } ?: throw ApiFailure(404)
             val time = runCatching { java.time.Instant.parse(activity.updated_at).toEpochMilli() }.getOrNull()
             val anchor = activity.message_id ?: chat.messages.lastOrNull { message ->
-                message.id == activity.id || activity.id in message.worker_ids ||
+                message.id == activity.id || message.task_card?.id == activity.id || activity.id in message.worker_ids ||
                     message.workers.any { it.id == activity.id } || message.question_card?.activity_id == activity.id ||
                     message.question_card?.collaboration?.id == activity.id
             }?.id ?: time?.let { target ->
@@ -2172,6 +2172,20 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (e is SessionExpired) { resetWorkspace(); return errorText(e) }
             projectNodeRelationErrorText(e, display.english())
         }
+    }
+
+    internal suspend fun loadCards(id: String, before: Long): List<HandoffCard> {
+        val repo = repository ?: throw ApiFailure(401)
+        val rows = repo.taskCards(id, before)
+        if (repository !== repo) throw CancellationException("Workspace changed")
+        return rows
+    }
+
+    internal suspend fun loadReport(file: HandoffFile, offset: Long): ReportPage {
+        val repo = repository ?: throw ApiFailure(401)
+        val page = repo.taskReport(file.task_id ?: throw ApiFailure(404), file.ref, offset)
+        if (repository !== repo) throw CancellationException("Workspace changed")
+        return page
     }
 
     internal suspend fun loadTasks(status: String): List<ProjectTask> {

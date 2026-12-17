@@ -166,9 +166,7 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 func runtimeToolHints(ctx context.Context, t querier, payload map[string]any, user, bot, session, turn string) {
 	var connectors, received bool
 	must(t.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM connectors WHERE user_id=$1 AND bot_id=$2 AND enabled),
-		EXISTS(SELECT FROM bot_collaborations WHERE user_id=$1 AND to_bot_id=$2 AND status IN `+collaborationActive+`) OR
-		EXISTS(SELECT FROM bot_collaboration_turns q JOIN bot_collaborations c ON (c.user_id,c.id)=(q.user_id,q.collaboration_id)
-			WHERE q.user_id=$1 AND c.to_bot_id=$2 AND q.session_id=$3 AND q.turn_id=$4 AND q.kind='request')`,
+		EXISTS(SELECT FROM task_cards WHERE user_id=$1 AND to_bot_id=$2 AND target_session_id=$3 AND turn_id=$4 AND kind='request' AND from_kind='pai' AND status='running')`,
 		user, bot, session, turn).Scan(&connectors, &received))
 	payload["has_connectors"], payload["has_received_collaborations"] = connectors, received
 }
@@ -244,7 +242,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	var approvedDestination string
 	modelAction := tool == "use_action"
 	if call.workspaceMode() == "none" {
-		if tool == "dispatch_worker" || tool == "run_on_node" || modelAction && i.raw("action") == "devices.use" {
+		if tool == "dispatch_worker" || tool == "run_on_node" || modelAction && i.raw("action") == "cards.send" {
 			args := i
 			if modelAction {
 				args = nil
@@ -258,6 +256,10 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		action := i.raw("action")
 		require(actionCatalog[action].Upkeep == (call.Permission == "memory_upkeep"), 403, "action unavailable")
 		tool, i = actionInput(i)
+		if action == "cards.send" && tool == "ask_project_task" && call.workspaceMode() == "none" {
+			tool = "request_external_admission"
+			i = input{"task": i["question"]}
+		}
 		// Authorize before any lookup, including error paths for ambiguous names.
 		ctx = a.authorizeTool(ctx, call, tool)
 		approvedDestination = a.consumeApproval(ctx, call, envelope, r)
@@ -277,7 +279,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "send_to_bot", "forward_to_session", "route_to_active_task_session", "dispatch_worker", "run_on_node", "create_project_task":
+	case "send_to_bot", "forward_to_session", "route_to_active_task_session", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task":
 		name := tool
 		if name == "route_to_active_task_session" {
 			name = "forward_to_session"
@@ -303,20 +305,17 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		}
 		require(isMemoryTool(tool), 403, "后台整理仅可使用个人记忆工具")
 	}
-	if call.Scheduled && !call.Collaboration && call.workspaceMode() == "continuation" && !readOnlyCollaborationTool(tool) {
-		a.fenceScheduleEffect(ctx, call)
-	}
+
 	if call.IM {
 		collaborationCapability(ctx, a.db, call)
 		ctx = context.WithValue(ctx, imDispatchContextKey{}, call)
 	}
-	if call.Collaboration {
+	if call.Collaboration || call.Scheduled || call.IngressID != "" {
 		collaborationCapability(ctx, a.db, call)
 		// A lost response after a mutation must never replay its business
 		// action. Fence before entering a potentially side-effecting tool.
 		if !readOnlyCollaborationTool(tool) {
-			exec(ctx, a.db, `UPDATE session_messages m SET queue_input=queue_input||'{"effect_attempted":true}'::jsonb
-				FROM bot_collaboration_turns q WHERE q.id=m.id AND q.kind='request' AND q.session_id=$1 AND q.turn_id=$2 AND q.user_id=$3 AND NOT m.queue_input ? 'effect_attempted'`, call.Session, call.Turn, p.UserID)
+			changed(ctx, a.db, `UPDATE task_cards SET effect_attempted=true WHERE target_session_id=$1 AND turn_id=$2 AND user_id=$3 AND status='running' AND lease_until>now()`, call.Session, call.Turn, p.UserID)
 		}
 	}
 	if call.Webhook.ID != "" {
@@ -336,9 +335,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		a.memoryTool(w, r, call, tool, token, i)
 		return
 	}
-	if a.eventSubscriptionTool(ctx, w, call, tool, i) {
-		return
-	}
+
 	if a.workspaceConfigTool(ctx, w, call, tool, i) {
 		return
 	}
@@ -544,9 +541,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 			if modelAction {
 				var state string
 				var wake bool
-				must(a.db.QueryRowContext(ctx, `SELECT status, EXISTS (SELECT FROM worker_completion_listeners WHERE user_id=$1 AND worker_id=$2)
-				 OR EXISTS (SELECT FROM bot_collaboration_turns WHERE user_id=$1 AND worker_id=$2 AND kind='worker_receipt')
-				 FROM workers WHERE user_id=$1 AND id=$2`, p.UserID, job.ID).Scan(&state, &wake))
+				must(a.db.QueryRowContext(ctx, `SELECT w.status,c.need_callback AND c.status<>'canceled' FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.user_id=$1 AND w.id=$2`, p.UserID, job.ID).Scan(&state, &wake))
 				message := "Async dispatch. No waiting or polling."
 				if wake {
 					message += " Completion starts a new turn automatically."

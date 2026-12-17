@@ -392,7 +392,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	call("POST", confirmPath, "confirmExecution", decisionInput(db, sid, `{"confirm":true}`), 202)
 	replacement := readJob(ws2)
 	assertJob(replacement, "gemini", "fixture/model", "low")
-	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN workers w ON w.session_id=s.id JOIN session_messages m ON m.id=w.message_id WHERE s.id=$1 AND w.id=$2 AND s.status='running' AND m.worker_ids->>0=w.id", sid, replacement.ID) {
+	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN workers w ON w.session_id=s.id JOIN session_messages m ON m.id=w.message_id WHERE s.id=$1 AND w.id=$2 AND s.status='running' AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.id=w.id AND c.to_kind='device')", sid, replacement.ID) {
 		t.Fatal("local worker not linked to running session")
 	}
 	if err := ws2.WriteJSON(protocol.Message{Type: "result", WorkerID: replacement.ID, Status: "succeeded", Log: "fixture finished"}); err != nil {
@@ -407,7 +407,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	queueEventually(t, func() bool {
 		return exists(ctx, db, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND last_engine='gemini'", user, bot)
 	})
-	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND s.has_unread AND m.workers->0->>'status'='succeeded'", sid) {
+	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND s.has_unread AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.status='done')", sid) {
 		t.Fatal("local worker result not returned to session")
 	}
 	ws2.Close()

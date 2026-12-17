@@ -29,9 +29,9 @@ func TestDeviceReadDoesNotClaimResultOrBindMemory(t *testing.T) {
 		f.tool(f.sender, "list_workers", map[string]any{"worker_id": w}, 200)
 		f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'memory_devices')", f.origin)
 		if routed {
-			f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", w)
+			f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", w)
 		} else {
-			f.fact("SELECT FROM worker_completion_listeners WHERE worker_id=$1 AND terminal_at IS NOT NULL", w)
+			f.fact("SELECT FROM task_cards WHERE reply_to_card_id=$1 AND status='pending'", w)
 		}
 	}
 }
@@ -55,10 +55,10 @@ func TestObservedTerminalWorkerRetainsItsWake(t *testing.T) {
 			drainDomainEvents(f.ctx, f.a)
 			drainDomainEvents(f.ctx, f.a)
 			job, _ := f.claim()
-			if job.Kind != "worker_receipt" || job.WorkerID != worker {
+			if job.Kind != "receipt" || job.WorkerID != worker {
 				t.Fatal(job)
 			}
-			f.fact("SELECT 1 FROM bot_collaboration_turns WHERE worker_id=$1 HAVING count(*)=1", worker)
+			f.fact("SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 HAVING count(*)=1", worker)
 		})
 	}
 }
@@ -69,15 +69,14 @@ func TestTaskDetailDoesNotBindEvidenceOrAcknowledgeResult(t *testing.T) {
 			f := newCollaborationFixture(t)
 			deviceTurnInput(f.ctx, f.a.db, f.origin, f.turn, id())
 			task := f.tool(f.sender, "create_project_task", map[string]any{"title": "verify"}, 201)
-			worker := f.worker(f.origin, f.bots[0], "desk", "running")
+			worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task["id"].(string))
 			other := f.worker(f.origin, f.bots[0], "desk", "running")
-			exec(f.ctx, f.a.db, `UPDATE workers SET task_id=$2 WHERE id=$1`, worker, task["id"])
 			args := map[string]any{"status": "all", "task_code": task["code"]}
 			f.tool(f.sender, "list_project_tasks", args, 200) // Still running.
 			exec(f.ctx, f.a.db, `UPDATE workers SET status='succeeded',log_summary='verified' WHERE id IN ($1,$2)`, worker, other)
 			f.tool(f.sender, "list_project_tasks", map[string]any{"status": "all"}, 200)
 			f.tool(f.sender, "list_project_tasks", map[string]any{"task_id": task["id"], "status": "planned"}, 200)
-			f.fact("SELECT FROM worker_completion_listeners WHERE worker_id=$1 AND terminal_at IS NOT NULL", worker)
+			f.fact("SELECT FROM task_cards WHERE reply_to_card_id=$1 AND status='pending'", worker)
 			if ref == "task_id" {
 				drainDomainEvents(f.ctx, f.a)
 				args = map[string]any{"status": "all", "task_id": task["id"]}
@@ -88,8 +87,8 @@ func TestTaskDetailDoesNotBindEvidenceOrAcknowledgeResult(t *testing.T) {
 				t.Fatal("device result was not returned", row)
 			}
 			drainDomainEvents(f.ctx, f.a)
-			f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", worker)
-			f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", other)
+			f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", worker)
+			f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", other)
 			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE turn_id=$1 AND queue_input ? 'memory_devices')", f.turn)
 		})
 	}
@@ -101,8 +100,8 @@ func TestStopAllDoesNotRequeueActiveCollaboration(t *testing.T) {
 	job, _ := f.claim()
 	api := foregroundTestAPI{t, f.a, f.p, job.Bot, job.Session}
 	api.call(f.a.stopChatSession, "POST", job.Session, `{"scope":"all"}`, "", 200)
-	f.fact("SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='canceled'", key)
-	f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM bot_collaboration_turns WHERE session_id=$1)", job.Session)
+	f.fact("SELECT 1 FROM task_cards WHERE id=$1 AND status='canceled'", key)
+	f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND target_session_id=$1)", job.Session)
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", f.origin, f.turn)
 }
 
@@ -113,12 +112,13 @@ func TestStopSessionAllScopedAndIdempotent(t *testing.T) {
 	foreign := f.worker(other, f.bots[0], "desk", "running")
 	active := f.worker(f.origin, f.bots[0], "desk", "running")
 	queued := f.worker(f.origin, f.bots[0], "desk", "queued")
-	finished := f.worker(f.origin, f.bots[0], "desk", "succeeded")
+	finished := f.worker(f.origin, f.bots[0], "desk", "running")
+	exec(f.ctx, f.a.db, "UPDATE workers SET status='succeeded' WHERE id=$1", finished)
 	drainDomainEvents(f.ctx, f.a)
 	otherTurn := id()
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", other, otherTurn)
 	f.tool(f.cap(f.p, f.bots[0], other, otherTurn), "inspect_worker_progress", map[string]any{"worker_id": finished}, 200)
-	f.fact("SELECT 1 FROM bot_collaboration_turns WHERE worker_id=$1", finished)
+	f.fact("SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1", finished)
 	api.queued("cancel me", nil)
 	order := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)
 	var activity map[string]any
@@ -161,8 +161,8 @@ func TestStopSessionAllScopedAndIdempotent(t *testing.T) {
 	f.fact("SELECT 1 FROM workers WHERE id IN ($1,$2) AND status='canceled' HAVING count(*)=2", active, queued)
 	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='running'", foreign)
 	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='succeeded'", finished)
-	f.fact("SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='canceled'", order["id"])
-	f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM bot_collaboration_turns WHERE session_id=$1)", f.origin)
+	f.fact("SELECT 1 FROM task_cards WHERE id=$1 AND status='canceled'", order["id"])
+	f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND target_session_id=$1)", f.origin)
 }
 
 func TestCollaborationStopAbortsTargetAndWorker(t *testing.T) {
@@ -204,7 +204,7 @@ func TestCollaborationStopAbortsTargetAndWorker(t *testing.T) {
 		drainDomainEvents(f.ctx, f.a)
 		f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL", job.Session)
 		f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='canceled'", worker)
-		f.fact("SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='canceled'", key)
-		f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM bot_collaboration_turns WHERE collaboration_id=$1 OR worker_id=$2)", key, worker)
+		f.fact("SELECT 1 FROM task_cards WHERE id=$1 AND status='canceled'", key)
+		f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND coalesce(reply_to_card_id,id)=$1 OR reply_to_card_id=$2)", key, worker)
 	}
 }

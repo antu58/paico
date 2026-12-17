@@ -69,7 +69,7 @@ func lockProposal(ctx context.Context, t *sql.Tx, user, session, kind string, i 
 }
 
 func settleDecision(ctx context.Context, t *sql.Tx, user, session, activity, status string) {
-	outcome := map[string]string{"allowed": "accepted", "confirmed": "accepted", "denied": "declined", "expired": "expired", "canceled": "declined", "revoked": "revoked"}[status]
+	outcome := map[string]string{"allowed": "accepted", "confirmed": "accepted", "denied": "declined", "expired": "expired", "canceled": "revoked", "revoked": "revoked"}[status]
 	require(outcome != "", 400, "invalid decision outcome")
 	res, err := t.ExecContext(ctx, `UPDATE decisions d SET status=CASE WHEN d.kind='item-decision' AND $5='canceled' THEN 'revoked' ELSE $4 END,revision=revision+1,decided_by=CASE WHEN $4 IN ('expired','revoked') THEN 'system' ELSE 'owner:'||$1 END,
        updated_at=clock_timestamp(),decided_at=clock_timestamp()
@@ -102,7 +102,7 @@ func decisionChanged(ctx context.Context, t *sql.Tx, user, session, activity str
 		}
 		exec(ctx, t, `UPDATE items SET status=$3 WHERE user_id=$1 AND id=$2 AND status='doing'
 		 AND NOT EXISTS(SELECT FROM workers WHERE user_id=$1 AND task_id=$2)
-		 AND NOT EXISTS(SELECT FROM bot_collaborations WHERE user_id=$1 AND task_id=$2)
+		 AND NOT EXISTS(SELECT FROM task_cards WHERE kind='request' AND user_id=$1 AND task_id=$2)
 		 AND NOT EXISTS(SELECT FROM decisions WHERE user_id=$1 AND task_id=$2 AND status='pending')`, user, task, outcome)
 	} else if !standalone && kind != "worker-decision" {
 		exec(ctx, t, `UPDATE items SET updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, user, task)

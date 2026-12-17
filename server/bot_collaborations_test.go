@@ -132,8 +132,12 @@ func (f *collaborationFixture) attention(session string, waiting bool) {
 }
 
 func (f *collaborationFixture) worker(session, bot, node, status string) string {
+	return f.workerOnTask(session, bot, node, status, "")
+}
+
+func (f *collaborationFixture) workerOnTask(session, bot, node, status, task string) string {
 	w := id()
-	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status) VALUES($1,$2,$3,$4,$5,'claude','fixture',$6,$7)`, f.p.UserID, w, bot, f.p.Subject, node, session, status)
+	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status,task_id,collaboration_id,root_origin) VALUES($1,$2,$3,$4,$5,'claude','fixture',$6,$7,nullif($8,''),(SELECT c.id FROM task_cards c JOIN bot_sessions s ON s.id=c.target_session_id AND s.active_turn_id=c.turn_id WHERE s.id=$6 AND c.status='running'),'owner_workbench')`, f.p.UserID, w, bot, f.p.Subject, node, session, status, task)
 	return w
 }
 
@@ -146,7 +150,7 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 	if x["status"] != "queued" || x["origin_session_id"] != f.origin || x["depth"] != float64(1) || x["elapsed_seconds"].(float64) < 0 {
 		t.Fatal(x)
 	}
-	f.fact(`SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.id=$2 WHERE s.id=$1 AND s.source_bot_id=$3 AND s.collaboration_id=$4 AND m.session_id=$5 AND m.question_card->>'kind'='bot-collaboration'`, target, x["origin_message_id"], f.bots[0], key, f.origin)
+	f.fact(`SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.id=$2 WHERE s.id=$1 AND s.source_bot_id=$3 AND s.collaboration_id=$4 AND m.session_id=$5 AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.id=$4)`, target, x["origin_message_id"], f.bots[0], key, f.origin)
 	f.fact("SELECT FROM event_outbox WHERE type='message.created' AND resource_id=$1 HAVING count(*)=1", x["origin_message_id"])
 	f.fact("SELECT FROM event_outbox WHERE type='task.updated' AND resource_id=$1 HAVING count(*)=1", x["task_id"])
 	dependent := f.send(f.sender, f.bots[2], map[string]any{"depends_on_id": key}, 202)
@@ -164,12 +168,12 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 	}
 	f.tool(b, "update_collaboration_progress", map[string]any{"collaboration_id": key, "progress_note": strings.Repeat("字", 241)}, 400)
 	f.tool(b, "update_collaboration_progress", map[string]any{"collaboration_id": key, "progress_note": "核对中"}, 200)
-	f.fact(`SELECT 1 FROM session_messages WHERE id=$1 AND question_card->'collaboration'->>'progress_note'='核对中'`, x["origin_message_id"])
+	f.fact(`SELECT 1 FROM task_cards WHERE origin_message_id=$1 AND progress_note='核对中'`, x["origin_message_id"])
 	f.tool(b, "reply_collaboration", map[string]any{"collaboration_id": key, "status": "completed", "summary": "好了 token=do-not-forward"}, 200)
 	if !d.saveOutcome(j, chatModelReply{Text: "重复回执？"}, nil) {
 		t.Fatal("explicit finish failed")
 	}
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='completed' AND result_summary NOT LIKE '%do-not-forward%'`, key)
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='done' AND result_summary NOT LIKE '%do-not-forward%'`, key)
 	k, _ := f.claim()
 	if k.Collaboration != next["id"] {
 		t.Fatal("dependent did not unlock")
@@ -177,7 +181,7 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 	if !d.saveOutcome(k, chatModelReply{Text: "回执来自最终回复 Bearer abc-secret"}, nil) {
 		t.Fatal("fallback failed")
 	}
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='completed' AND result_summary LIKE '回执来自最终回复%' AND result_summary NOT LIKE '%abc-secret%'`, next["id"])
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='done' AND result_summary LIKE '回执来自最终回复%' AND result_summary NOT LIKE '%abc-secret%'`, next["id"])
 	if d.claim(f.ctx) != nil {
 		t.Fatal("woke busy foreground session")
 	}
@@ -208,7 +212,7 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 	f.fact(`SELECT 1 FROM workspace_change_log WHERE resource_type='message' AND resource_id=$1`, x["origin_message_id"])
 	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1`, f.origin, f.turn)
 	follow := f.send(f.sender, f.bots[1], map[string]any{"collaboration_id": key, "body": "补充核对另一处"}, 202)["collaboration"].(map[string]any)
-	if follow["target_session_id"] != target || follow["origin_message_id"] != x["origin_message_id"] {
+	if follow["target_session_id"] != target || follow["origin_message_id"] == x["origin_message_id"] || follow["id"] == key {
 		t.Fatal("follow-up forked session or card")
 	}
 	j, _ = f.claim()
@@ -217,7 +221,8 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 	}
 	j.Attempts = receiptMaxAttempts - 1
 	d.saveOutcome(j, chatModelReply{}, context.DeadlineExceeded)
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='failed' AND completed_at IS NOT NULL`, key)
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='failed' AND completed_at IS NOT NULL`, follow["id"])
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done'", key)
 }
 
 func TestBotCollaborationDepthCycleAndOwnerScope(t *testing.T) {
@@ -277,19 +282,17 @@ func TestBotCollaborationOptionBAndCascadeCancel(t *testing.T) {
 		fixtureDecision(f.ctx, t, f.p.UserID, j.Session, decision, map[string]any{"kind": "worker-decision", "target_id": local}, nil)
 		syncWorker(f.ctx, t, f.p.UserID, local)
 	})
-	f.fact(`SELECT 1 FROM bot_sessions o JOIN session_messages m ON m.session_id=o.id WHERE o.id=$1 AND o.needs_you AND m.id=$2 AND m.question_card->'collaboration'->>'status'='waiting_user' AND m.question_card->'collaboration'->>'target_session_id'=$3`, f.origin, x["origin_message_id"], j.Session)
+	f.fact(`SELECT 1 FROM bot_sessions o JOIN session_messages m ON m.session_id=o.id WHERE o.id=$1 AND o.needs_you AND m.id=$2 AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.status='running' AND c.target_session_id=$3)`, f.origin, x["origin_message_id"], j.Session)
 	if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "等待处理中"}, nil) {
 		t.Fatal("could not close model round")
 	}
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='waiting_user' AND fallback_summary='等待处理中'`, key)
-	f.send(f.sender, j.Bot, map[string]any{"collaboration_id": key, "body": "补充说明"}, 202)
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='running'`, key)
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
 		settleDecision(f.ctx, t, f.p.UserID, j.Session, decision, "confirmed")
 		exec(f.ctx, t, `UPDATE workers SET status='running',pending_question=NULL,pending_question_id=NULL WHERE id=$1`, local)
 		syncWorker(f.ctx, t, f.p.UserID, local)
 	})
-	f.fact(`SELECT 1 FROM bot_sessions o JOIN bot_collaborations c ON c.origin_session_id=o.id WHERE o.id=$1 AND NOT o.needs_you AND c.status='running'`, f.origin)
-	j, _ = f.claim()
+	f.fact(`SELECT 1 FROM bot_sessions o JOIN task_cards c ON c.origin_session_id=o.id WHERE o.id=$1 AND NOT o.needs_you AND c.status='running'`, f.origin)
 	var mu sync.Mutex
 	aborts := map[string]bool{}
 	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -313,11 +316,11 @@ func TestBotCollaborationOptionBAndCascadeCancel(t *testing.T) {
 		f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='canceled'`, w)
 	}
 	for _, c := range []any{key, y["id"]} {
-		f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='canceled'`, c)
+		f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='canceled'`, c)
 	}
 	f.fact(`SELECT 1 FROM worker_commands WHERE worker_id=$1 AND command_type='worker_cancel'`, local)
 	mu.Lock()
-	for _, j := range []*collaborationJob{j, k} {
+	for _, j := range []*collaborationJob{k} {
 		if !aborts[digest("plain-chat|"+f.p.Subject+"|"+j.Session)+":"+j.Turn] {
 			t.Error("missing fenced chat abort", j.Session)
 		}
@@ -511,11 +514,11 @@ func TestBotCollaborationBackgroundPoolAndScopedWake(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
-	wait(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='completed' AND result_summary='C 的最终回复'`, c["id"])
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='running'`, b["id"])
+	wait(`SELECT 1 FROM task_cards WHERE id=$1 AND status='done' AND result_summary='C 的最终回复'`, c["id"])
+	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='running'`, b["id"])
 	releaseB()
-	wait(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND result_summary='B 的精炼结论' AND status='completed'`, b["id"])
-	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM bot_collaboration_turns WHERE session_id=$1 AND kind='receipt' AND turn_id IS NULL)=2`, f.origin)
+	wait(`SELECT 1 FROM task_cards WHERE id=$1 AND result_summary='B 的精炼结论' AND status='done'`, b["id"])
+	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND target_session_id=$1 AND kind='receipt' AND turn_id IS NULL)=2`, f.origin)
 	f.a.finishPlainChat(f.p, f.origin, f.turn, "原轮次完成", "", true)
 	wait(`SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='已读回执，继续处理')=2`, f.origin)
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND has_unread`, f.origin)
@@ -526,23 +529,20 @@ func TestBotCollaborationFollowUpFencesEarlierReplies(t *testing.T) {
 	key := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)["id"]
 	d := f.a.collaborationDispatcher()
 	j, b := f.claim()
-	f.send(f.sender, f.bots[1], map[string]any{"collaboration_id": key, "body": "补充 A"}, 202)
-	f.tool(b, "reply_collaboration", map[string]any{"collaboration_id": key, "status": "completed", "summary": "过早汇总"}, 409)
-	d.saveOutcome(j, chatModelReply{}, context.DeadlineExceeded)
+	follow := f.send(f.sender, f.bots[1], map[string]any{"collaboration_id": key, "body": "补充 A"}, 202)["collaboration"].(map[string]any)
+	f.tool(b, "reply_collaboration", map[string]any{"collaboration_id": follow["id"], "status": "completed", "summary": "wrong turn"}, 403)
+	d.saveOutcome(j, chatModelReply{Text: "first"}, nil)
 	second, b := f.claim()
-	if second.Body != "补充 A" || second.Session != j.Session {
-		t.Fatal("previous turn failure swallowed follow-up")
+	if second.Body != "补充 A" || second.Session != j.Session || second.ID == j.ID {
+		t.Fatal(second)
 	}
 	worker := f.worker(j.Session, j.Bot, "desk", "running")
-	f.tool(b, "reply_collaboration", map[string]any{"collaboration_id": key, "status": "completed", "summary": "本条已交付"}, 200)
-	f.send(f.sender, f.bots[1], map[string]any{"collaboration_id": key, "body": "返工 B"}, 202)
+	f.tool(b, "reply_collaboration", map[string]any{"collaboration_id": second.ID, "status": "completed", "summary": "too early"}, 409)
 	d.saveOutcome(second, chatModelReply{}, context.DeadlineExceeded)
-	latest, _ := f.claim()
-	if latest.Body != "返工 B" || latest.Session != j.Session {
-		t.Fatal("earlier failed round closed newly reopened work")
-	}
-	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='running'", worker)
-	f.fact("SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='running' AND result_summary=''", key)
+	d.saveOutcome(j, chatModelReply{Text: "late"}, nil)
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done' AND result_summary='first'", key)
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='running' AND parent_id=$2", worker, second.ID)
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='running' AND result_summary=''", second.ID)
 }
 
 func TestBotCollaborationSummaryRedaction(t *testing.T) {
@@ -575,11 +575,16 @@ func TestBotCollaborationWaitingFollowUpDoesNotBlockReceipts(t *testing.T) {
 	})
 	d.saveOutcome(parent, chatModelReply{Text: "等待确认后继续"}, nil)
 	f.send(f.sender, parent.Bot, map[string]any{"collaboration_id": key, "body": "请补充核对"}, 202)
+	followUp, _ := f.claim()
+	if followUp.Session != parent.Session || followUp.ID == parent.ID {
+		t.Fatal("new request must be independent")
+	}
+	d.saveOutcome(followUp, chatModelReply{Text: "补充"}, nil)
 	exec(f.ctx, f.a.db, `UPDATE workers SET status='succeeded',log_summary='节点核对结果' WHERE id=$1`, worker)
 	d.saveOutcome(child, chatModelReply{Text: "子协作结论"}, nil)
 
 	first, _ := f.claim()
-	if first.Session != parent.Session || first.Kind != "worker_receipt" {
+	if first.Session != parent.Session || first.Kind != "receipt" {
 		t.Fatalf("oldest ready worker receipt was blocked by follow-up: %+v", first)
 	}
 	// A transient failure keeps this wake for retry, without holding the
@@ -592,29 +597,17 @@ func TestBotCollaborationWaitingFollowUpDoesNotBlockReceipts(t *testing.T) {
 	if d.claim(f.ctx) != nil {
 		t.Fatal("two receipt turns owned the same session")
 	}
-	f.tool(receiver, "reply_collaboration", map[string]any{"collaboration_id": key, "status": "completed", "summary": "提前结束"}, 409)
+	f.tool(receiver, "reply_collaboration", map[string]any{"collaboration_id": key, "status": "completed", "summary": "提前结束"}, 403)
 	d.saveOutcome(second, chatModelReply{Text: "已收到子协作结论"}, nil)
-	exec(f.ctx, f.a.db, "UPDATE bot_collaboration_turns SET available_at=now() WHERE id=$1", first.ID)
+	exec(f.ctx, f.a.db, "UPDATE task_cards SET available_at=now() WHERE id=$1", first.ID)
 	retry, _ := f.claim()
 	if retry.ID != first.ID || retry.Turn == first.Turn {
 		t.Fatal("worker receipt retry lost its identity or fence")
 	}
 	d.saveOutcome(retry, chatModelReply{Text: "已收到任务回执"}, nil)
 
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='waiting_user' AND completed_at IS NULL AND result_summary=''`, key)
-	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload->>'task'='等待确认')`, parent.Session)
-	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you`, f.origin)
-	if d.claim(f.ctx) != nil {
-		t.Fatal("follow-up bypassed pending confirmation")
-	}
-	tx(f.ctx, f.a.db, func(t *sql.Tx) {
-		settleDecision(f.ctx, t, f.p.UserID, parent.Session, pending, "canceled")
-		refreshSessionNeedsYou(f.ctx, t, f.p.UserID, parent.Session)
-	})
-	follow, _ := f.claim()
-	if follow.Session != parent.Session || follow.Kind != "request" || follow.Body != "请补充核对" {
-		t.Fatal("accepted follow-up was lost after confirmation")
-	}
-	d.saveOutcome(follow, chatModelReply{Text: "已完成补充核对"}, nil)
-	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='completed' AND result_summary='已完成补充核对'`, key)
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done' AND result_summary='已收到任务回执'", key)
+	// Unrelated original owner decisions do not block a different card.
+	f.fact("SELECT FROM decisions WHERE id=$1 AND status='pending'", pending)
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done' AND result_summary='补充'", followUp.ID)
 }

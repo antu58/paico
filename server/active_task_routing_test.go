@@ -16,9 +16,9 @@ import (
 func TestRouteToProjectlessTaskSession(t *testing.T) {
 	f := newCollaborationFixture(t)
 	target := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "无项目会话")
-	worker, task := f.worker(target, f.bots[0], "desk", "running"), id()
+	task := id()
 	exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'核对页面','doing')`, f.p.UserID, task, f.bots[0], target)
-	exec(f.ctx, f.a.db, "UPDATE workers SET task_id=$2,project_id=NULL WHERE id=$1", worker, task)
+	worker := f.workerOnTask(target, f.bots[0], "desk", "running", task)
 	for field, key := range map[string]string{"target_worker_id": worker, "target_session_id": target} {
 		args := map[string]any{field: key, "message": "补充范围"}
 		got := f.tool(f.sender, "route_to_active_task_session", args, 202)
@@ -76,7 +76,7 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 			worker := cf.worker(target, f.bot, "cloud", "succeeded")
 			exec(f.ctx, f.a.db, `UPDATE workers SET project_id=$1,task_title='核对页面',task_description='检查登录页面',task_id=$3 WHERE id=$2`, project, worker, task)
 			drainDomainEvents(f.ctx, f.a)
-			exec(f.ctx, f.a.db, "DELETE FROM bot_collaboration_turns WHERE worker_id=$1", worker) // receipt already handled in this fixture
+			exec(f.ctx, f.a.db, "UPDATE task_cards SET status='done' WHERE reply_to_card_id=$1", worker) // receipt already handled in this fixture
 			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", target, busyTurn)
 			var submit func(text string) string
 
@@ -148,11 +148,11 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 				var approval, session, bound, decision string
 				must(f.a.db.QueryRow(`SELECT id,session_id,task_id,decision_id FROM admissions WHERE scope_json->>'thread'=$1 AND strpos(scope_json->>'goal',$2)>0 AND status='pending'`, source, pair[0]).Scan(&approval, &session, &bound, &decision))
 				callPlatform(t, f.a, "POST", "/api/v1/sessions/"+session+"/approvals/"+approval, "answerApproval", string(mustJSON(map[string]string{"task_id": bound, "activity_id": decision, "decision": "allow"})), false, 200)
-				job := f.a.foregroundDispatcher().claimAccount(f.ctx, f.p.UserID)
-				if job == nil || job.session != session || session == target || session == source {
+				job := f.a.collaborationDispatcher().claim(f.ctx)
+				if job == nil || job.Session != session || session == target || session == source {
 					t.Fatal("wrong admitted session")
 				}
-				f.a.runBackgroundForeground(f.ctx, job)
+				f.a.collaborationDispatcher().runJob(f.ctx, job)
 				f.a.settleIngress(f.ctx)
 				cf.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content=$2 AND question_card IS NULL HAVING count(*)=1", session, pair[1])
 			}

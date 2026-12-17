@@ -236,10 +236,8 @@ func sessionCanClose(ctx context.Context, t *sql.Tx, user, session, ownTurn stri
 		AND NOT s.needs_you AND NOT skiff_session_pending(s.id)
 		AND NOT EXISTS(SELECT 1 FROM items i WHERE i.user_id=$1 AND i.session_id=s.id AND i.status IN `+taskActive+`)
 		AND NOT EXISTS(SELECT 1 FROM workers w WHERE w.user_id=$1 AND w.session_id=s.id AND w.status IN `+collaborationActive+`)
-		AND NOT EXISTS(SELECT 1 FROM bot_collaborations c WHERE c.user_id=$1 AND (c.target_session_id=s.id OR c.origin_session_id=s.id) AND c.status IN `+collaborationActive+`)
+		AND NOT EXISTS(SELECT 1 FROM task_cards c WHERE c.user_id=$1 AND (c.target_session_id=s.id OR c.origin_session_id=s.id) AND c.status IN ('pending','running'))
 		AND NOT EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.status='queued')
-		AND NOT EXISTS(`+pendingWorkerReceipt+`)
-		AND NOT EXISTS(SELECT 1 FROM bot_collaboration_turns q WHERE q.session_id=s.id AND q.turn_id IS NULL)
 		AND NOT EXISTS(SELECT 1 FROM connector_inbox i WHERE i.session_id=s.id AND i.state IN ('queued','running'))`, user, session, ownTurn)
 }
 func closeSessionTx(ctx context.Context, t *sql.Tx, user, session string) {

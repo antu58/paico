@@ -371,6 +371,7 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	var scheduleInput input
 	must(json.Unmarshal([]byte(`{"schedule_kind":"interval","interval_seconds":43200,"content":"scheduled fixture"}`), &scheduleInput))
 	s := a.createSchedule(ctx, p, bot, scheduleInput)
+	stopQueue()
 	d := a.scheduler()
 	runSchedule := func() scheduledTask {
 		t.Helper()
@@ -379,7 +380,7 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 		if j == nil {
 			t.Fatal("schedule not claimed")
 		}
-		d.runJob(ctx, *j)
+		a.collaborationDispatcher().runJob(ctx, a.collaborationDispatcher().claim(ctx))
 		return scheduleFor(ctx, a.db, user, s.ID)
 	}
 	s = runSchedule()
@@ -443,8 +444,12 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	// without invoking a different engine or duplicating the terminal result.
 	fallbackWorker := id()
 	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status,log_summary)
-		VALUES($1,$2,$3,$4,'desktop','claude','fixture',$5,'succeeded','fallback fixture')`, user, fallbackWorker, bot, p.Subject, empty)
-	reauditWait(t, a, "SELECT 1 FROM session_messages WHERE id=md5($3||':'||$1||':worker-fallback') AND session_id=$2 AND content='设备任务执行成功。设备摘要：fallback fixture'", fallbackWorker, empty, user)
+		VALUES($1,$2,$3,$4,'desktop','claude','fixture',$5,'running','fallback fixture')`, user, fallbackWorker, bot, p.Subject, empty)
+	exec(ctx, a.db, "UPDATE workers SET status='succeeded' WHERE id=$1", fallbackWorker)
+	if j := a.collaborationDispatcher().claim(ctx); j != nil {
+		a.collaborationDispatcher().runJob(ctx, j)
+	}
+	reauditWait(t, a, "SELECT FROM task_cards WHERE reply_to_card_id=$1 AND target_session_id=$2 AND status='failed' AND description='fallback fixture'", fallbackWorker, empty)
 	if exists(ctx, a.db, "SELECT 1 FROM session_messages WHERE id=md5($1||'worker-final')", fallbackWorker) {
 		t.Fatal("trigger produced a synthetic terminal reply")
 	}

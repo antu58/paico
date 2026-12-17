@@ -733,6 +733,22 @@ private fun Chat(
                         }
                         val user = message.role == "user"
                         val active = conversation.pendingConfirmation(message)
+                        message.task_card?.let { card ->
+                            Column(Modifier.padding(start = 36.dp).testTag("message-${message.id}")) {
+                                HandoffRow(model, card, conversation.id) { id ->
+                                    val index = messages.indexOfFirst { it.id == id }
+                                    if (index >= 0) scope.launch {
+                                        followBottom = false
+                                        list.animateScrollToItem(index)
+                                        highlighted = id
+                                        delay(1400)
+                                        if (highlighted == id) highlighted = null
+                                    }
+                                }
+                                MessageTimestamp(message.id, message.createdAt)
+                            }
+                            return@Box
+                        }
                         message.question_card?.collaboration?.let { embedded ->
                             val current = model.workspace.collaborations.firstOrNull { it.id == embedded.id } ?: embedded
                             Column(Modifier.padding(start = 36.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1609,6 +1625,59 @@ internal fun CollaborationCard(model: AppModel, card: BotCollaboration) {
                 if (card.status != "running" || summary.isBlank()) WorkStatusLabel(card.status, label)
             }
             if (summary.isNotBlank()) Text(summary, maxLines = 3, overflow = TextOverflow.Ellipsis, color = linear.secondary, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, jump: ((String) -> Unit)? = null) {
+    val scope = rememberCoroutineScope()
+    var page by remember(card.id) { mutableStateOf<ReportPage?>(null) }
+    var failed by remember(card.id) { mutableStateOf(false) }
+    var selected by remember(card.id) { mutableStateOf<HandoffFile?>(null) }
+    fun open(file: HandoffFile, offset: Long) {
+        selected = file
+        scope.launch {
+            try {
+                val result = model.loadReport(file, offset)
+                if (selected == file) page = result
+                failed = false
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+              catch (_: Exception) { failed = true }
+        }
+    }
+    Surface(shape = LinearTokens.md, border = BorderStroke(1.dp, linear.border), color = Color.Transparent) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (card.receipt && jump != null && card.reply_to_message_id != null) {
+                    Text(model.t("回应 ", "Reply to ") + card.task_code.orEmpty(), color = linear.link,
+                        modifier = Modifier.clickable { jump(card.reply_to_message_id) }, style = MaterialTheme.typography.labelMedium)
+                } else Text(card.task_code.orEmpty(), style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.weight(1f))
+                WorkStatusLabel(card.displayStatus, statusText(model, card.displayStatus))
+            }
+            val sender = card.from_name ?: if (card.from_kind == "schedule") model.t("定时", "Schedule") else model.t("主人", "Owner")
+            Text(sender + " → " + (card.to_name ?: model.t("派派", "Pai")), color = linear.secondary, style = MaterialTheme.typography.labelMedium)
+            Text(card.description, style = MaterialTheme.typography.bodyMedium)
+            if (card.active) {
+                card.progress_note?.takeIf { it.isNotBlank() }?.let { Text(it) }
+                if (card.from_kind == "pai") LinearTextButton(onClick = {
+                    if (card.to_kind == "device") model.cancelWorker(card.id) else model.cancelCollaboration(card.id)
+                }) { Text(model.t("停止", "Stop")) }
+            } else if (!card.receipt) card.result_summary?.takeIf { it.isNotBlank() }?.let { Text(it) }
+            if (card.receipt || !card.need_callback || card.active) card.attachments.orEmpty().forEach { file ->
+                if (file.kind == "report") LinearTextButton(onClick = { open(file, 0) }) { Text(file.display_name) }
+                else MessageAttachments(model, sessionId, listOf(Attachment(file.ref, file.display_name,
+                    "application/octet-stream", file.size, "file", "/api/v1/attachments/${file.ref}/content")))
+            }
+            if (failed) Text(model.t("附件无法读取", "Cannot read attachment"))
+            page?.let { report ->
+                Text(report.text, style = MaterialTheme.typography.bodySmall)
+                if (report.next_offset < report.report_chars) LinearTextButton(onClick = {
+                    selected?.let { open(it, report.next_offset) }
+                }) { Text(model.t("下一页", "Next page")) }
+                LinearTextButton(onClick = { page = null }) { Text(model.t("收起", "Close")) }
+            }
         }
     }
 }

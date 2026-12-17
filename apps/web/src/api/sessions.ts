@@ -197,7 +197,7 @@ export function chatMessages(messages: readonly Message[], liveReply?: Message):
   let legacyOwner: number | undefined;
   for (let index = rows.length - 1; index >= 0; index--) {
     const row = rows[index];
-    if (row.role !== "assistant") continue;
+    if (row.role !== "assistant" || row.task_card) continue;
     const turn = row.activity_turn_id || row.turn_id;
     let owner = row.reply_to_message_id ? users.get(row.reply_to_message_id) : turn ? turns.get(turn) : undefined;
     if (row.reply_to_message_id) legacyOwner = owner;

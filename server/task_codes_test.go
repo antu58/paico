@@ -169,5 +169,5 @@ func TestPlannedTaskToolsAndAttachment(t *testing.T) {
 	}
 	dispatch("t-001", plan["id"])
 	f.send(cap, peer, map[string]any{"task_code": "t-001", "task_id": plan["id"]}, 202)
-	f.fact("SELECT 1 FROM bot_collaborations WHERE task_id=$1", plan["id"])
+	f.fact("SELECT 1 FROM task_cards WHERE task_id=$1", plan["id"])
 }
