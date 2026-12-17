@@ -9767,6 +9767,51 @@ final class ApprovalContractTests: XCTestCase {
 }
 
 final class ProjectTaskCodesTests: XCTestCase {
+    @MainActor func testTimelineStatesAndWrapping() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        for language in [Language.zh, .en] {
+            prefs.language = language
+            await app.startPreview(includeStage2: true)
+            var task = try XCTUnwrap(app.workspace.tasks?.first { $0.code == "T-001" })
+            var done = try XCTUnwrap(task.activities.first)
+            done.id = "checked"
+            done.status = "succeeded"
+            done.summary = prefs.text("检查完成", "Review complete")
+            var failed = done
+            failed.id = "offline"
+            failed.status = "failed"
+            failed.session_id = nil
+            failed.action_title = prefs.text("检查导航和多语言布局", "Check navigation and multilingual layouts")
+            failed.summary = prefs.text("无法连接设备，请检查网络。", "The device could not connect. Please check the network. ") + String(repeating: "longtext", count: 7)
+            let decision = ProjectActivity(id: "question", activity_type: "needs_you", status: "waiting_user",
+                                           summary: prefs.text("是否继续执行？", "Continue the review?"), updated_at: done.updated_at)
+            task.activities = [done, failed, decision]
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                let root = ScrollView { ProjectTaskCardView(task: task, detail: true).padding(10).frame(maxWidth: 740) }
+                    .background(SkiffTheme.canvas).environmentObject(prefs).environmentObject(app)
+                    .environment(\.locale, prefs.locale)
+                window.rootViewController = UIHostingController(rootView: root)
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .milliseconds(300))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+                }
+                let shot = XCTAttachment(image: image)
+                shot.name = "matrix-\(language.rawValue)-\(style == .dark ? "dark" : "light")"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+        }
+    }
+
     func testCodeAndSevenStatesDecodeWithoutDroppingLegacyRows() throws {
         let states = ["planned", "todo", "doing", "needs-you", "blocked", "done", "canceled"]
         let rows = try states.map { status in

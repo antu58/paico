@@ -91,23 +91,33 @@ function Timeline({task,state,lang,openTask}:{task:ProjectTask;state:Workspace;l
   return <section className="task-timeline">
     <h3>{zh?"动态":"Activity"}</h3>
     <ol>
-      <li data-tone="completed"><div><strong>{name}</strong> {zh?"创建了任务":"created the task"}</div><time>{taskTime(task.created_at,lang,true)}</time></li>
+      <li data-tone="neutral"><div className="timeline-row">
+        <span><strong>{name}</strong> {zh?"创建了任务":"created the task"}</span>
+        <time>{taskTime(task.created_at,lang,true)}</time>
+      </div></li>
       {[...task.activities].sort((a,b)=>Date.parse(a.updated_at)-Date.parse(b.updated_at)).map(a=>{
         const done=["done","succeeded","completed","confirmed","allowed","delivered"].includes(a.status);
         const waiting=["needs-you","waiting_user"].includes(a.status);
         const running=["queued","running"].includes(a.status);
-        const tone=done?"completed":waiting?"waiting":running?"running":"neutral";
+        const tone=done?"completed":waiting?"waiting":a.status==="failed"?"failed":"neutral";
         const badge=done?(zh?"节点完成":"Completed"):waiting?(zh?"待确认":"Pending"):running?(zh?"处理中":"Processing"):activityStatuses[a.status]?.[zh?0:1]||(zh?"已更新":"Updated");
         const device=nodeNameForId(state.nodes,a.node_id??undefined,a.node_alias||a.node_name||"",lang)||(zh?"设备":"device");
         const target=memberName(state,a.target_bot_id,a.target_bot_name,lang)||(zh?"派派":"Pai");
         const action=a.activity_type==="device_run"?(zh?"使用 "+device+" 执行"+(a.action_title||"任务"):"ran "+(a.action_title||"a task")+" on "+device):
           a.activity_type==="collaboration"?(zh?"与 "+target+" 协作":"worked with "+target):waiting?(zh?"等待你的确认":"requested your confirmation"):(zh?"收到你的决定":"received your decision");
         const link=a.bot_id&&a.session_id&&(a.activity_type!=="needs_you"||a.id!==task.id);
-        return <li key={a.activity_type+a.id} data-tone={tone}>
-          <div><strong>{memberName(state,a.bot_id,null,lang)||name}</strong> {action} <span>{badge}</span></div>
+        const hint=zh?"查看原消息":"View original message";
+        const content=<>
+          <span><strong>{memberName(state,a.bot_id,null,lang)||name}</strong> {action}
+            {!(waiting&&a.activity_type==="needs_you")&&<> · <span>{badge}</span></>}
+          </span>
           <time title={a.updated_at}>{taskTime(a.updated_at,lang,true)}</time>
-          {a.summary&&a.summary!==a.action_title&&<p>{a.summary}</p>}
-          {link&&<button onClick={()=>openTask(a.bot_id!,a.session_id!,a)}>{zh?"查看对话":"View chat"} ›</button>}
+          {a.summary&&a.summary!==a.action_title&&<span className="timeline-body">{a.summary}</span>}
+        </>;
+        return <li key={a.activity_type+a.id} data-tone={tone}>
+          {link?<button type="button" className="timeline-row" title={hint} aria-description={hint}
+            onClick={()=>openTask(a.bot_id!,a.session_id!,a)}>{content}</button>
+            :<div className="timeline-row">{content}</div>}
         </li>;
       })}
     </ol>

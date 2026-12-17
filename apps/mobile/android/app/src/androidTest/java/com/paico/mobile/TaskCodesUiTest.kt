@@ -1,6 +1,13 @@
 package com.paico.mobile
 
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -12,17 +19,21 @@ class TaskCodesUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun taskTabs() {
+    @Test fun taskTabs() = taskActivity(Language.zh)
+    @Test fun englishTaskActivity() = taskActivity(Language.en)
+
+    private fun taskActivity(language: Language) {
+        val english = language == Language.en
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         fun tag(id: String) = compose.onNodeWithTag(id, useUnmergedTree = true)
         fun shot(scene: String, theme: Appearance) {
             compose.waitForIdle()
-            captureUxScreenshot("$scene-${theme.name}")
+            captureUxScreenshot("${if (english) "en-" else ""}$scene-${theme.name}")
         }
         compose.waitUntil(10_000) { !model.loading && !model.busy }
-        compose.runOnIdle { model.changeLanguage(Language.zh) }
+        compose.runOnIdle { model.changeLanguage(language) }
         compose.startPostLoginFlow {
-            compose.runOnIdle { model.enterPreview(PreviewEndpoint(false).apply { seedApprovals() }) }
+            compose.runOnIdle { model.enterPreview(PreviewEndpoint(english).apply { seedApprovals() }) }
         }
         compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
         val wide = compose.activity.resources.configuration.screenWidthDp >= 768
@@ -43,6 +54,8 @@ class TaskCodesUiTest {
             tag("structured-task-link-task-preview-release").performClick()
             tag("task-timeline").assertIsDisplayed()
             val origin = "project-activity-device_run-w-stage2-run"
+            tag(origin).assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(240.dp)
+            compose.onNodeWithText(if (english) "View chat ›" else "查看对话 ›").assertDoesNotExist()
             shot("timeline", theme)
             tag(origin).performScrollTo().performClick()
             fun await(id: String) = compose.waitUntil(10_000) {
@@ -60,7 +73,8 @@ class TaskCodesUiTest {
             tag("task-detail").assertDoesNotExist()
             assertEquals("session-workspace-stage2", model.selection.conversation)
             shot("source", theme)
-            if (!wide) compose.onNodeWithContentDescription("返回列表").performClick()
+            if (!wide) compose.onNodeWithContentDescription(if (english) "Back to list" else "返回列表").performClick()
+            if (english) continue
             tag(prefix + "Tasks").performClick()
             tag("tasks-filter").performClick()
             shot("filter", theme)
@@ -84,6 +98,43 @@ class TaskCodesUiTest {
             shot("detail", theme)
             compose.onNodeWithContentDescription("返回").performClick()
             if (!wide) compose.onNodeWithContentDescription("返回").performClick()
+        }
+    }
+
+    @Test fun timelineStatesAndWrapping() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        for (language in listOf(Language.zh, Language.en)) {
+            compose.runOnIdle { model.changeLanguage(language) }
+            val time = "2026-12-06T08:30:00Z"
+            val done = ProjectActivity("checked", "device_run", "succeeded", model.t("检查完成", "Review complete"),
+                bot_id = "bot", session_id = "chat", node_name = "Studio", updated_at = time)
+            val failed = done.copy(id = "offline", status = "failed", session_id = null,
+                action_title = model.t("检查导航和多语言布局", "Check navigation and multilingual layouts"),
+                summary = model.t("无法连接设备，请检查网络。", "The device could not connect. Please check the network. ") + "longtext".repeat(7))
+            val decision = ProjectActivity("question", "needs_you", "waiting_user",
+                model.t("是否继续执行？", "Continue the review?"), updated_at = time)
+            val task = ProjectTask("review", null, title = model.t("界面验收", "UI review"),
+                bot_name = model.t("开发派派", "Developer"), status = "doing", created_at = time,
+                activities = listOf(done, failed, decision))
+            for (dark in listOf(false, true)) {
+                compose.runOnIdle {
+                    compose.activity.setContent {
+                        LinearTheme(dark) {
+                            Surface(Modifier.fillMaxSize(), color = linear.canvas) {
+                                Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                                    .verticalScroll(rememberScrollState()).padding(16.dp)) {
+                                    ProjectTaskCard(model, task, linear.canvas, { _, _ -> }, detail = true)
+                                }
+                            }
+                        }
+                    }
+                }
+                compose.onNodeWithText(failed.summary).assertIsDisplayed().assertHasNoClickAction()
+                compose.onNodeWithText(decision.summary).assertIsDisplayed().assertHasNoClickAction()
+                compose.onNodeWithTag("project-activity-device_run-checked").assertHasClickAction()
+                captureUxScreenshot("matrix-${language.name}-${if (dark) "dark" else "light"}")
+            }
         }
     }
 

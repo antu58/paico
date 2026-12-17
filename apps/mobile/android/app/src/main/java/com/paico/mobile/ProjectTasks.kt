@@ -39,6 +39,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -173,11 +176,16 @@ private fun TaskTimeline(model: AppModel, task: ProjectTask, member: String) {
     Column(Modifier.padding(horizontal = 12.dp).testTag("task-timeline")) {
         Text(model.t("动态", "Activity"), Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.titleMedium)
         rows.forEachIndexed { index, item ->
-            val status = item?.status ?: "done"
+            val status = item?.status.orEmpty()
             val done = status in listOf("completed", "succeeded", "done", "confirmed", "allowed", "delivered")
             val waiting = status in listOf("needs-you", "waiting_user")
             val running = status in listOf("running", "queued")
-            val ring = when { done -> linear.success; waiting -> linear.danger; running -> linear.running; else -> linear.secondary }
+            val ring = when {
+                done -> linear.success
+                waiting -> linear.warning
+                status == "failed" -> linear.danger.copy(alpha = .8f)
+                else -> linear.weak.copy(alpha = .7f)
+            }
             val badge = when {
                 done -> model.t("节点完成", "Completed")
                 waiting -> model.t("待确认", "Pending")
@@ -198,29 +206,33 @@ private fun TaskTimeline(model: AppModel, task: ProjectTask, member: String) {
                 }
                 else -> if (waiting) model.t("等待你的确认", "requested confirmation") else model.t("收到你的决定", "received your decision")
             }
-            Column(Modifier.fillMaxWidth().drawBehind {
-                val center = Offset(7.dp.toPx(), 11.dp.toPx())
-                val radius = 6.dp.toPx()
-                if (index != 0) drawLine(line, Offset(center.x, 0f), Offset(center.x, center.y-radius), 1.dp.toPx())
-                if (index != rows.lastIndex) drawLine(line, Offset(center.x, center.y+radius), Offset(center.x, size.height), 1.dp.toPx())
-                drawCircle(ring.copy(alpha=.1f), radius, center)
-                drawCircle(ring, radius, center, style = Stroke(1.7.dp.toPx()))
-            }.padding(start = 24.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(member.ifBlank { model.t("你", "You") } + " " + action, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    if (item != null) Text(badge, Modifier.background(ring.copy(alpha=.1f), LinearTokens.xs)
-                        .padding(horizontal = 5.dp, vertical = 2.dp), color = ring, style = MaterialTheme.typography.labelSmall)
-                    Text(messageTime(item?.updated_at ?: task.created_at).orEmpty(), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
+            val source = if (item != null && !item.session_id.isNullOrBlank() && !item.bot_id.isNullOrBlank() &&
+                (item.activity_type != "needs_you" || item.id != task.id)) {
+                Modifier.testTag("project-activity-${item.activity_type}-${item.id}")
+                    .clickable(role = Role.Button, onClickLabel = model.t("查看原消息", "View original message")) {
+                        model.openActivity(item)
+                    }
+            } else Modifier
+            Column(Modifier.fillMaxWidth().then(source).heightIn(min = 48.dp).drawBehind {
+                val center = Offset(9.dp.toPx(), 24.dp.toPx())
+                val gap = 8.dp.toPx()
+                if (index != 0) drawLine(line, Offset(center.x, 0f), Offset(center.x, center.y - gap), 1.dp.toPx())
+                if (index != rows.lastIndex) drawLine(line, Offset(center.x, center.y + gap), Offset(center.x, size.height), 1.dp.toPx())
+                drawCircle(ring, 4.25.dp.toPx(), center, style = Stroke(1.5.dp.toPx()))
+            }.padding(start = 27.dp, top = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val actor = SpanStyle(color = linear.ink, fontWeight = FontWeight.SemiBold)
+                    Text(buildAnnotatedString {
+                        withStyle(actor) { append(member.ifBlank { model.t("你", "You") }) }
+                        append(" $action")
+                        if (item != null && !(waiting && item.activity_type == "needs_you")) append(" · $badge")
+                    }, Modifier.weight(1f).alignByBaseline(), style = MaterialTheme.typography.bodyMedium,
+                        color = if (waiting) linear.warning else linear.secondary)
+                    Text(messageTime(item?.updated_at ?: task.created_at).orEmpty(), Modifier.alignByBaseline(),
+                        style = MaterialTheme.typography.bodySmall, color = linear.weak, softWrap = false)
                 }
                 if (item != null && item.summary.isNotBlank() && item.summary != item.action_title) {
-                    Text(item.summary, Modifier.fillMaxWidth().background(linear.muted.copy(alpha=.09f), LinearTokens.sm).padding(10.dp),
-                        style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-                }
-                if (item != null && !item.session_id.isNullOrBlank() && !item.bot_id.isNullOrBlank() &&
-                    (item.activity_type != "needs_you" || item.id != task.id)) {
-                    LinearTextButton(onClick = { model.openActivity(item) }, modifier = Modifier.testTag("project-activity-${item.activity_type}-${item.id}")) {
-                        Text(model.t("查看对话 ›", "View chat ›"))
-                    }
+                    Text(item.summary, style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
                 }
             }
         }

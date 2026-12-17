@@ -986,53 +986,59 @@ private struct TaskTimeline: View {
         }
     }
 
+    @ViewBuilder
     private func entry(_ item: ProjectActivity?, last: Bool) -> some View {
-        let status = item?.status ?? "done"
+        let status = item?.status ?? ""
         let done = ["done","completed","succeeded","allowed","confirmed","delivered"].contains(status)
         let waiting = ["waiting_user","needs-you"].contains(status)
         let running = ["queued","running"].contains(status)
-        let color = done ? SkiffTheme.success : waiting ? SkiffTheme.statusAttention : running ? SkiffTheme.statusRunning : SkiffTheme.weak
-        let badge = done ? p.text("节点完成", "Completed") : waiting ? p.text("待确认", "Pending") : running ? p.text("处理中", "Processing") : p.activityStatus(status)
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(Text(name).fontWeight(.semibold).foregroundStyle(SkiffTheme.ink)) \(item.map(action) ?? p.text("创建了任务", "created the task"))")
-                    .foregroundStyle(SkiffTheme.muted)
-                if item != nil {
-                    Text(badge).font(.caption).foregroundStyle(color)
-                        .padding(.horizontal, 5).padding(.vertical, 2)
-                        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 4)).fixedSize()
-                }
-                Spacer(minLength: 0)
+        let ring = done ? SkiffTheme.success : waiting ? SkiffTheme.amber :
+            status == "failed" ? SkiffTheme.danger.opacity(0.8) : SkiffTheme.weak.opacity(0.7)
+        let label = done ? p.text("节点完成", "Completed") : waiting ? p.text("待确认", "Pending") :
+            running ? p.text("处理中", "Processing") : p.activityStatus(status)
+        let title = item.map(action) ?? p.text("创建了任务", "created the task")
+        let suffix = item == nil || (waiting && item?.activity_type == "needs_you") ? "" : " · " + label
+        let row = VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(Text(name).fontWeight(.semibold).foregroundStyle(SkiffTheme.ink)) \(title)\(suffix)")
+                    .foregroundStyle(waiting ? SkiffTheme.amber : SkiffTheme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text(shortTaskTime(item?.updated_at ?? task.created_at, p, clock: true))
                     .font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.weak).fixedSize()
             }
             if let item, !item.summary.isEmpty, item.summary != item.action_title {
-                Text(item.summary).font(.subheadline).foregroundStyle(SkiffTheme.inkMuted)
-                    .padding(11).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(SkiffTheme.muted.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
-            }
-            if let item, !(item.session_id ?? "").isEmpty, !(item.bot_id ?? "").isEmpty,
-               item.activity_type != "needs_you" || item.id != task.id {
-                Button {
-                    if source != nil { dismiss() }
-                    Task { await state.openProjectActivity(item, returningTo: source) }
-                } label: {
-                    Text(p.text("查看对话 ›", "View chat ›")).font(.footnote).frame(minHeight: 44)
-                }.accessibilityIdentifier("task-source-" + item.id)
+                Text(item.summary).foregroundStyle(SkiffTheme.muted)
             }
         }
         .font(.subheadline)
-        .padding(.leading, 24).padding(.bottom, 18)
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.leading, 27).padding(.vertical, 13)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
         .background(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
                 if !last {
-                    Rectangle().fill(SkiffTheme.line).frame(width: 1).padding(.leading, 6).offset(y: 10)
+                    Rectangle().fill(SkiffTheme.line).frame(width: 1)
+                        .padding(.leading, 9).padding(.vertical, 8).offset(y: 22)
                 }
-                Circle().fill(SkiffTheme.canvas)
-                    .overlay(Circle().fill(color.opacity(0.12)))
-                    .overlay(Circle().strokeBorder(color, lineWidth: 1.7))
-                    .frame(width: 13, height: 13).padding(.top, 4)
+                Circle().strokeBorder(ring, lineWidth: 1.5)
+                    .frame(width: 10, height: 10).padding(.leading, 4.5).padding(.top, 17)
             }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+
+        if let item, !(item.session_id ?? "").isEmpty, !(item.bot_id ?? "").isEmpty,
+           item.activity_type != "needs_you" || item.id != task.id {
+            Button {
+                if source != nil { dismiss() }
+                Task { await state.openProjectActivity(item, returningTo: source) }
+            } label: { row }
+            .buttonStyle(.plain)
+            .accessibilityHint(p.text("查看原消息", "View original message"))
+            .accessibilityIdentifier("task-source-" + item.id)
+        } else {
+            row
         }
     }
 

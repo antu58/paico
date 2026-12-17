@@ -42,8 +42,9 @@ final class PaiCoUITests: XCTestCase {
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         let app = XCUIApplication()
         defer { app.terminate() }
-        for theme in ["light", "dark"] {
-            app.launchArguments = ["--preview", "--preview-stage2", "--preview-task-tabs", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme, "-AppleLanguages", "(zh-Hans)"]
+        for (theme, language) in [("light", "zh"), ("dark", "zh"), ("light", "en"), ("dark", "en")] {
+            app.launchArguments = ["--preview", "--preview-stage2", "--preview-task-tabs", "--ui-testing-fresh",
+                                   "--preview-" + language, "--preview-" + theme, "-AppleLanguages", language == "zh" ? "(zh-Hans)" : "(en)"]
             app.launch()
             func tap(_ key: String) {
                 let button = app.buttons[key].firstMatch
@@ -55,7 +56,7 @@ final class PaiCoUITests: XCTestCase {
             func capture(_ name: String) {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.45))
                 let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-                shot.name = (phone ? "iphone-" : "ipad-") + name + "-" + theme
+                shot.name = (phone ? "iphone-" : "ipad-") + name + "-" + theme + "-" + language
                 shot.lifetime = .keepAlways
                 add(shot)
             }
@@ -70,6 +71,11 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertFalse(app.buttons["task-source-worker-stage2-run"].exists)
             capture("tasks")
             tap("skiff-project-task-task-preview-release")
+            let origin = app.buttons["task-source-worker-stage2-run"].firstMatch
+            XCTAssertTrue(origin.waitForExistence(timeout: 5))
+            XCTAssertGreaterThanOrEqual(origin.frame.height, 44)
+            XCTAssertGreaterThan(origin.frame.width, 240)
+            XCTAssertTrue(origin.label.contains(language == "zh" ? "检查导航" : "Review navigation"))
             capture("timeline")
             tap("task-source-worker-stage2-run")
             tap("skiff-runtime-device")

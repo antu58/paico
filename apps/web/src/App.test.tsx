@@ -4036,6 +4036,29 @@ describe("stage 2 projects and workspace configuration",()=>{
     await click(button(drawer(),"历史任务"));
     expect(card(drawer(),created.dataset.taskId!).dataset.status).toBe("canceled");
   });
+  it("keeps one timeline row per activity, in stable order, with links only on sourced rows",async()=>{
+    const state=fixture(), task=state.tasks!.find(t=>t.id==="task-preview-release")!;
+    const [run,collab]=task.activities;
+    task.activities=[
+      {...run,id:"failed",status:"failed",summary:"未连上设备",session_id:null,updated_at:"2026-12-07T00:00:00Z"},
+      run,collab,
+      {...run,id:"complete",status:"succeeded",summary:"检查完成"},
+      {...run,id:task.id,activity_type:"needs_you",status:"needs-you",summary:"确认继续？"},
+    ];
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+    await render();
+    await click(host.querySelector<HTMLButtonElement>('.rail button[aria-label="任务"]')!);
+    await click(card(host,task.id).querySelector<HTMLButtonElement>(".structured-task-link")!);
+    const rows=[...document.querySelectorAll<HTMLElement>(".task-timeline li")];
+    expect(rows.map(r=>r.dataset.tone)).toEqual(["neutral","neutral","neutral","completed","waiting","failed"]);
+    expect(rows.map(r=>r.querySelector(".timeline-body")?.textContent)).toEqual([
+      undefined,run.summary,collab.summary,"检查完成","确认继续？","未连上设备",
+    ]);
+    expect(rows.map(r=>!!r.querySelector("button"))).toEqual([false,true,true,true,false,false]);
+    expect(rows[1].querySelector("button time")).not.toBeNull();
+    expect(rows[1].querySelector("button")?.textContent).toContain(run.summary);
+    expect(rows[1].textContent).not.toContain("查看对话");
+  });
   it("shows task activity only in details, supports edit, complete, cancel, source chat and history",async()=>{
     const state=fixture();state.projects[1]={...state.projects[1],tasks:undefined,activities:undefined};localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
     await render();await openProjects();
