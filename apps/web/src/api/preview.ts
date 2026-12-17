@@ -1033,11 +1033,11 @@ export function createPreviewApi(
       return state;
     },
     reopenProjectTask(taskId,summary) {return api.mutate({type:"task.reopen",task_id:taskId,summary});},
-    async taskCards(task,before) {
+    async taskCards(task,before,_signal,cardId) {
       const cards=new Map<string,import("./models").HandoffCard>();
       for(const session of load().sessions) for(const message of session.messages){
         const card=message.task_card;
-        if(card?.task_id===task && (!before || card.created_seq<before)) cards.set(card.id,card);
+        if(card?.task_id===task && (!cardId || card.id===cardId) && (!before || card.created_seq<before)) cards.set(card.id,card);
       }
       return {cards:Array.from(cards.values()).sort((a,b)=>b.created_seq-a.created_seq).slice(0,50)};
     },

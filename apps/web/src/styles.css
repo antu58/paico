@@ -1471,7 +1471,20 @@ code {
 .handoff-card header .task-status { margin-inline-start:auto; }
 .handoff-card button,.card-history button,.card-history summary { color:var(--text-secondary); font-size:13px; text-align:start; cursor:pointer; }
 .handoff-card button:hover,.card-history button:hover { color:var(--text); text-decoration:underline; }
-.handoff-card .handoff-result { white-space:pre-wrap; max-height:40vh; overflow:auto; }
+.reference-card { padding:0 12px; gap:0; border:0; border-radius:12px; }
+.reference-card header { min-height:44px; font-size:12px; color:var(--ink-muted); }
+.reference-card header button { min-height:44px; }
+.reference-card header span:first-of-type { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.reference-open,.reference-open strong { display:flex; gap:4px; align-items:center; }
+.reference-card .reference-open { min-height:44px; justify-content:space-between; color:var(--ink-muted); }
+.reference-card .reference-open:hover { text-decoration:none; }
+.reference-open:hover strong { text-decoration:underline; }
+.reference-open span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.reference-open strong { color:var(--text); font-weight:500; white-space:nowrap; }
+.reference-detail .modal-body { overflow-wrap:anywhere; }
+.reference-detail .modal-body button { min-height:44px; color:var(--ink-muted); cursor:pointer; }
+.reference-text { white-space:pre-wrap; user-select:text; }
+.reference-detail .handoff-result,.handoff-card .handoff-result { white-space:pre-wrap; max-height:40vh; overflow:auto; }
 .card-history { display:grid; gap:6px; margin-block-start:8px; }
 .card-history details > div { display:grid; gap:8px; margin-block:8px; }
 .collaboration-card:hover { border-color: var(--line-strong); }

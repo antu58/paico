@@ -14,7 +14,7 @@ const collaborationActive = "('queued','running','waiting_user')"
 
 const collaborationSelect = `SELECT c.id,c.purpose AS kind,c.from_bot_id,f.name AS from_bot_name,c.origin_session_id,c.origin_message_id,
 	c.to_bot_id,b.name AS to_bot_name,c.target_session_id,c.project_id,p.code AS project_code,c.depends_on_id,c.parent_id,c.root_id,c.depth,c.origin AS root_origin,
-	CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END AS status,c.title,c.description AS request_body,c.progress_note,c.result_summary,c.error_message,c.created_at,c.started_at,c.updated_at,c.completed_at,c.task_id,c.need_callback AS expect_reply,
+	CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END AS status,c.title,c.description AS request_body,c.progress_note,left(c.result_summary,1200) AS result_summary,c.error_message,c.created_at,c.started_at,c.updated_at,c.completed_at,c.task_id,c.need_callback AS expect_reply,
 	greatest(0, floor(extract(epoch from coalesce(c.completed_at,clock_timestamp())-coalesce(c.started_at,c.created_at))))::bigint AS elapsed_seconds,
 	CASE WHEN c.status='pending' AND d.status IN ` + cardActive + ` THEN 'dependency'
 	     WHEN skiff_session_pending(c.target_session_id) THEN 'waiting_user' ELSE '' END AS blocked_reason
@@ -126,8 +126,8 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 			require(exists(ctx, t, `SELECT 1 FROM task_cards WHERE user_id=$1 AND id=$2 AND to_bot_id=$3 AND target_session_id=$4 AND turn_id=$5 AND kind='request' AND from_kind='pai'`, user, key, call.Bot, call.Session, call.Turn), 403, "only the receiving conversation can reply")
 			require(exists(ctx, t, "SELECT 1 FROM task_cards WHERE user_id=$1 AND id=$2 AND status='running'", user, key), 409, "collaboration is not running")
 			if tool == "reply_collaboration" {
-				status, summary := i.str("status"), a.collaborationSummary(i.str("summary"), 1200)
-				require((status == "completed" || status == "failed") && summary != "", 400, "status and summary required")
+				status, summary := i.str("status"), a.receiptSafeText(i.raw("summary"))
+				require((status == "completed" || status == "failed") && strings.TrimSpace(summary) != "", 400, "status and summary required")
 				require(!collaborationBlocked(ctx, t, user, key, call.Session), 409, "pending downstream results")
 				attachments := cardAttachments(ctx, t, call, i)
 				if attachments != "[]" {
@@ -325,6 +325,8 @@ func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, su
 	if status == "completed" {
 		status = "done"
 	}
-	exec(ctx, t, `UPDATE task_cards SET status=$3,result_summary=$4,error_message=CASE WHEN $3='failed' THEN $4 ELSE '' END
+	exec(ctx, t, `UPDATE task_cards SET status=$3,
+ result_summary=CASE WHEN kind='request' AND from_kind='pai' THEN $4 ELSE left($4,1200) END,
+ error_message=CASE WHEN $3='failed' THEN left($4,1200) ELSE '' END
  WHERE user_id=$1 AND id=$2 AND status='running' AND to_kind='pai'`, user, key, status, summary)
 }

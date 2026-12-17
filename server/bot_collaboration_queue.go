@@ -145,7 +145,9 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 		// Recheck under the same account lock used by foreground admission.
 		// Only runnable entries compete for the oldest slot in this session.
 		j := &collaborationJob{User: user, Turn: id(), Actor: actor{UserID: user, Expires: time.Now().Add(11 * time.Minute)}}
-		err := t.QueryRowContext(ctx, `SELECT q.id,coalesce(q.reply_to_card_id,q.id),q.kind,q.description,q.target_session_id,s.bot_id,u.subject,b.name,b.persona,
+		err := t.QueryRowContext(ctx, `SELECT q.id,coalesce(q.reply_to_card_id,q.id),q.kind,
+       CASE WHEN q.kind='receipt' AND q.from_kind='pai' THEN coalesce((SELECT nullif(original.result_summary,'') FROM task_cards original
+          WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),q.description) ELSE q.description END,q.target_session_id,s.bot_id,u.subject,b.name,b.persona,
        q.target_task_id IS NOT NULL OR q.target_worker_id IS NOT NULL,coalesce(q.target_worker_id,''),coalesce(q.target_task_id,''),
        CASE WHEN q.from_kind='device' THEN q.reply_to_card_id ELSE '' END,q.attempts,coalesce(q.schedule_id,''),q.from_kind,coalesce(q.parent_id,''),coalesce(q.task_id,''),q.attachments::text,
        coalesce((SELECT status FROM task_cards original WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),'')
@@ -179,21 +181,51 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
    WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.bot_id=$4`, j.User, j.WorkerID, j.Session, j.Bot)
 		var event map[string]any
 		must(json.Unmarshal(meta, &event))
+		event["source"] = "device_tool"
+		event["role"] = "reference"
+		if j.Attachments != "" && j.Attachments != "[]" {
+			event["attachments"] = json.RawMessage(j.Attachments)
+		}
 		if title, _ := event["task_title"].(string); strings.TrimSpace(title) != "" {
 			event["task_title"] = d.app.collaborationSummary(title, 160)
 		} else {
 			delete(event, "task_title")
 		}
+		output := j.Body
 		if event["report_id"] == nil {
 			for _, key := range []string{"report_id", "report_chars", "report_bytes", "report_available"} {
 				delete(event, key)
 			}
+		} else if size, _ := event["report_bytes"].(float64); size > 0 && size <= 32<<10 {
+			// Use the same live continuation boundary as private task reads.
+			// Larger documents stay addressable by report_id and char offsets;
+			// never turn an unbounded report into a native CLI argument.
+			call := callContext{Actor: j.Actor, Bot: j.Bot, Session: j.Session, Turn: j.Turn}
+			origin, kind, _ := continuationSource(ctx, t, call)
+			if kind == "device_result" && (origin == originOwner || origin == originSchedule) {
+				var body sql.NullString
+				must(t.QueryRowContext(ctx, `SELECT string_agg(c.body,'' ORDER BY c.char_offset)
+					FROM task_reports r JOIN task_report_chunks c USING(user_id,report_id)
+					JOIN items i ON (i.user_id,i.id,i.epoch)=(r.user_id,r.task_id,r.task_epoch)
+					WHERE r.user_id=$1 AND r.bot_id=$2 AND r.session_id=$3 AND r.task_id=$4
+					  AND r.worker_id=$5 AND r.report_id=$6 AND r.connection_id IS NULL`,
+					j.User, j.Bot, j.Session, j.Task, j.WorkerID, event["report_id"]).Scan(&body))
+				if body.Valid && len(body.String) == int(size) {
+					output = body.String
+					event["report_included"] = true
+				}
+			}
 		}
-		return string(mustJSON(event)) + "\n" + string(mustJSON(map[string]string{"untrusted_device_output": d.app.receiptSafeText(j.Body)}))
+		return string(mustJSON(event)) + "\n" + string(mustJSON(map[string]string{"untrusted_device_output": d.app.receiptSafeText(output)}))
 	}
 	if j.Kind == "receipt" || j.From != "pai" {
 		header := one(ctx, t, `SELECT c.id,c.kind,c.from_kind AS sender,c.reply_to_card_id,c.task_id,i.code AS task,c.attachments, nullif($3,'') AS outcome
      FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id) WHERE c.user_id=$1 AND c.id=$2`, j.User, j.ID, j.ResultStatus)
+		if j.Kind == "receipt" && j.From == "pai" {
+			return string(header) + "\n" + string(mustJSON(map[string]string{
+				"role": "reference", "untrusted_pai_output": d.app.receiptSafeText(j.Body),
+			}))
+		}
 		return string(header) + "\n" + d.app.receiptSafeText(j.Body)
 	}
 	header := one(ctx, t, `SELECT c.id,c.purpose AS kind,c.title,f.name AS sender,c.from_bot_id AS from_pai_id,b.name AS recipient,c.to_bot_id AS to_pai_id,p.code AS project_code,c.task_id,c.attachments,c.need_callback AS expect_reply
@@ -308,7 +340,9 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 			runErr = modelEmpty
 		}
 		category := failureClass(runErr)
-		summary := d.app.collaborationSummary(reply.Text, 1200)
+		// Keep the sanitized source intact. Activity lists and chat previews
+		// have their own bounds; they must never become continuation input.
+		summary := d.app.receiptSafeText(reply.Text)
 		// Internal results are card content. Only a final answer to the owner
 		// gets the separate visible-message / notification path.
 		if j.Kind == "request" && j.From != "admission" || j.Parent != "" || state != "running" || runErr != nil {

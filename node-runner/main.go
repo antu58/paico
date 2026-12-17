@@ -670,7 +670,7 @@ func (c *connection) finishWorkerReport(id, status, summary string, report *repo
 	// unrelated executions are never queued behind a large attachment.
 	var offset int64
 	digest := sha256.New()
-	if report != nil && status == "succeeded" && report.err == nil {
+	if report != nil && status != "canceled" && report.err == nil {
 		reader := bufio.NewReaderSize(report.section(0, report.size), protocol.MaxReportChunkBytes+1)
 		for offset < report.size {
 			buf, err := reader.Peek(int(min(report.size-offset, protocol.MaxReportChunkBytes+1)))
@@ -706,7 +706,7 @@ func (c *connection) finishWorkerReport(id, status, summary string, report *repo
 		status = "canceled"
 	}
 	frame := protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: status, Log: summary}
-	if status == "succeeded" && report != nil {
+	if status != "canceled" && report != nil {
 		frame.ReportBytes = offset
 		frame.ReportDigest = hex.EncodeToString(digest.Sum(nil))
 		frame.ReportUnavailable = report.err != nil || offset != report.size
@@ -1204,14 +1204,17 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		// Preserve structured process/adapter exits even on a normal CLI turn.
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() > 0 && result.summary != "" {
+			report = result.report
 			fail(fmt.Sprintf("agent exited unsuccessfully (code %d)\n%s", exit.ExitCode(), result.summary))
 			return
 		}
 		if result.exitCode != 0 {
+			report = result.report
 			fail(strings.TrimSpace(fmt.Sprintf("Exit code: %d\n%s", result.exitCode, result.summary)))
 			return
 		}
 		if result.summary != "" && protocol.WorkerSummaryFailure(result.summary) != "" {
+			report = result.report
 			fail(result.summary)
 			return
 		}
@@ -1261,6 +1264,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	if result.failed {
 		if result.summary != "" {
+			report = result.report
 			fail(result.summary)
 		} else {
 			fail("agent reported unsuccessful completion")

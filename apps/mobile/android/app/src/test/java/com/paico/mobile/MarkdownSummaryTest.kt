@@ -4,6 +4,23 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class MarkdownSummaryTest {
+    @Test fun referencesNeverShowRawMarkdown() {
+        val raw = "### Failure\n[file](file:///fixture)\n| value |"
+        val device = HandoffCard("id", "receipt", "T-136", "task", "Mac", "Ella", "device", "pai",
+            "source", raw, raw, "", 2, "done", null, "running", null, null, false)
+        assertEquals(true, device.isReference)
+        val stopped = device.copy(kind = "request", from_kind = "pai", to_kind = "device", status = "canceled",
+            need_callback = true, outcome = null)
+        assertEquals(true, stopped.isReference)
+        assertEquals("Work stopped", stopped.referenceHint(true))
+        assertEquals(true, device.copy(from_kind = "pai").isReference)
+        assertEquals(false, device.copy(from_kind = "owner").isReference)
+        assertEquals("资料已交给派派整理", device.referenceHint(false))
+        assertEquals("Work could not be completed", device.copy(outcome = "failed").referenceHint(true))
+        assertEquals("Work stopped", device.copy(outcome = "canceled").referenceHint(true))
+        assertEquals("Build failed", device.copy(outcome = "failed", description = "Build failed\n$raw").referenceHint(true))
+    }
+
     @Test fun cleansCompactReceiptAndPreservesPlainPaths() {
         val receipt = """已在 `/tmp/workspace` 创建 [paico-mac-agy-check.md](file:///tmp/workspace/paico-mac-agy-check.md)。实际读回与校验结果如下： - **读回内容**： `PaiCo Mac 530\n` - **字节数**： 14 字节"""
         assertEquals("""已在 /tmp/workspace 创建 paico-mac-agy-check.md。实际读回与校验结果如下： 读回内容： PaiCo Mac 530\n 字节数： 14 字节""", markdownSummary(receipt))

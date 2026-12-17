@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -1632,20 +1633,36 @@ internal fun CollaborationCard(model: AppModel, card: BotCollaboration) {
 
 @Composable
 internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, jump: ((String) -> Unit)? = null) {
-    val scope = rememberCoroutineScope()
-    var page by remember(card.id) { mutableStateOf<ReportPage?>(null) }
-    var failed by remember(card.id) { mutableStateOf(false) }
-    var selected by remember(card.id) { mutableStateOf<HandoffFile?>(null) }
-    fun open(file: HandoffFile, offset: Long) {
-        selected = file
-        scope.launch {
-            try {
-                val result = model.loadReport(file, offset)
-                if (selected == file) page = result
-                failed = false
-            } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
-              catch (_: Exception) { failed = true }
+    if (card.isReference && jump != null) {
+        var detail by remember(card.id) { mutableStateOf(false) }
+        Surface(shape = LinearTokens.md, color = linear.panel) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (card.receipt && card.reply_to_message_id != null) {
+                        Box(Modifier.clickable(role = Role.Button) { jump(card.reply_to_message_id) }.heightIn(min = 48.dp),
+                            contentAlignment = Alignment.CenterStart) {
+                            Text(model.t("回应 ", "Reply to ") + card.task_code.orEmpty(), style = MaterialTheme.typography.labelMedium)
+                        }
+                    } else Text(card.task_code.orEmpty(), style = MaterialTheme.typography.labelMedium)
+                    val device = model.t("设备", "Device")
+                    val pai = model.t("派派", "Pai")
+                    val sender = card.from_name ?: if (card.from_kind == "device") device else pai
+                    val recipient = card.to_name ?: if (card.to_kind == "device") device else pai
+                    Text("$sender → $recipient",
+                        Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = linear.secondary, style = MaterialTheme.typography.labelMedium)
+                    WorkStatusLabel(card.displayStatus, statusText(model, card.displayStatus))
+                }
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { detail = true }.heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(card.referenceHint(model.display.english()), Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                    Text(model.t("查看报告", "View report") + " ›", style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
+        if (detail) ReferenceDetail(model, card, sessionId) { detail = false }
+        return
     }
     Surface(shape = LinearTokens.md, border = BorderStroke(1.dp, linear.border), color = Color.Transparent) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1666,20 +1683,89 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
                     if (card.to_kind == "device") model.cancelWorker(card.id) else model.cancelCollaboration(card.id)
                 }) { Text(model.t("停止", "Stop")) }
             } else if (!card.receipt) card.result_summary?.takeIf { it.isNotBlank() }?.let { Text(it) }
-            if (card.receipt || !card.need_callback || card.active) card.attachments.orEmpty().forEach { file ->
-                if (file.kind == "report") LinearTextButton(onClick = { open(file, 0) }) { Text(file.display_name) }
-                else MessageAttachments(model, sessionId, listOf(Attachment(file.ref, file.display_name,
-                    "application/octet-stream", file.size, "file", "/api/v1/attachments/${file.ref}/content")))
+            if (card.receipt || !card.need_callback || card.active) HandoffFiles(model, card, sessionId)
+        }
+    }
+}
+
+@Composable
+private fun ReferenceDetail(model: AppModel, card: HandoffCard, sessionId: String, close: () -> Unit) {
+    var offset by remember { mutableLongStateOf(0L) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var text by remember(offset, attempt) { mutableStateOf("") }
+    var next by remember(offset, attempt) { mutableStateOf<Long?>(null) }
+    var failed by remember(offset, attempt) { mutableStateOf(false) }
+    LaunchedEffect(offset, attempt) {
+        try {
+            if (card.output_report_id != null) {
+                val file = card.attachments.orEmpty().first { it.kind == "report" && it.ref == card.output_report_id }
+                val page = model.loadReport(file.copy(task_id = card.task_id), offset)
+                text = page.text
+                next = page.next_offset.takeIf { it < page.report_chars }
+            } else {
+                text = card.referenceBody.ifEmpty {
+                    model.loadCards(requireNotNull(card.task_id), 0, card.id)
+                        .first { it.id == card.id && it.task_id == card.task_id }
+                        .let { it.referenceBody.ifEmpty { it.description } }
+                }
             }
-            if (failed) Text(model.t("附件无法读取", "Cannot read attachment"))
-            page?.let { report ->
-                Text(report.text, style = MaterialTheme.typography.bodySmall)
-                if (report.next_offset < report.report_chars) LinearTextButton(onClick = {
-                    selected?.let { open(it, report.next_offset) }
-                }) { Text(model.t("下一页", "Next page")) }
-                LinearTextButton(onClick = { page = null }) { Text(model.t("收起", "Close")) }
+            failed = text.isEmpty()
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+          catch (_: Exception) { failed = true }
+    }
+    ModalBottomSheet(onDismissRequest = close, containerColor = linear.floating,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(listOfNotNull(card.task_code, model.t("任务报告", "Task report")).joinToString(" · "),
+                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = close) { Text(model.t("关闭", "Close")) }
+            }
+            key(offset) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    when {
+                        failed -> TextButton(onClick = { attempt++ }) { Text(model.t("读取失败，重试", "Failed to load. Retry")) }
+                        text.isEmpty() -> CircularProgressIndicator()
+                        else -> SelectionContainer { Text(text, style = MaterialTheme.typography.bodyMedium) }
+                    }
+                    next?.let { cursor -> TextButton(onClick = { offset = cursor }) { Text(model.t("下一页", "Next page")) } }
+                    HandoffFiles(model, card, sessionId)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun HandoffFiles(model: AppModel, card: HandoffCard, sessionId: String) {
+    val scope = rememberCoroutineScope()
+    var page by remember(card.id) { mutableStateOf<ReportPage?>(null) }
+    var failed by remember(card.id) { mutableStateOf(false) }
+    var selected by remember(card.id) { mutableStateOf<HandoffFile?>(null) }
+    fun open(file: HandoffFile, offset: Long) {
+        selected = file
+        scope.launch {
+            try {
+                val result = model.loadReport(file, offset)
+                if (selected == file) page = result
+                failed = false
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+              catch (_: Exception) { failed = true }
+        }
+    }
+    card.attachments.orEmpty().filterNot { it.ref == card.output_report_id }.forEach { file ->
+        if (file.kind == "report") LinearTextButton(onClick = { open(file, 0) }) { Text(file.display_name) }
+        else MessageAttachments(model, sessionId, listOf(Attachment(file.ref, file.display_name,
+            "application/octet-stream", file.size, "file", "/api/v1/attachments/${file.ref}/content")))
+    }
+    if (failed) Text(model.t("附件无法读取", "Cannot read attachment"))
+    page?.let { report ->
+        Text(report.text, style = MaterialTheme.typography.bodySmall)
+        if (report.next_offset < report.report_chars) LinearTextButton(onClick = {
+            selected?.let { open(it, report.next_offset) }
+        }) { Text(model.t("下一页", "Next page")) }
+        LinearTextButton(onClick = { page = null }) { Text(model.t("收起", "Close")) }
     }
 }
 

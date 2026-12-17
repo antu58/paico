@@ -13,7 +13,7 @@ const object=(properties,required=[])=>({type:"object",properties,required,addit
 const memoryRead=["list_memory_topics","read_memory_topic","read_memory_index"];
 const memoryMutations=["save_memory","remember_fact","forget_fact","demote_fact"];
 const taskActions=["list","create","update"];
-const cardTask="Existing T-123/32-hex ID; omit if none. Not a title.";
+const cardTask="T-123/32 hex; omit if new; not title";
 const cardTargets={
   owner:["task_id","task_code","expected_version","options","need_callback"],
   pai:["task_id","task_code","project_code","title","target_task_id","target_activity","target_session_id","depends_on_id","need_callback","attachments"],
@@ -70,7 +70,7 @@ export function allowedTools(grant){
       hints.push("device[:name](files,local_path"+(fields.secret_refs?",secret_refs":"")+")");
     }
     if(fields.local_path||names.has("send_to_bot"))fields.attachments={type:"array",items:S};
-    add("send_card","description=work/question; to="+hints.join("|"),fields,["to","description"]);
+    add("send_card","to="+hints.join("|"),fields,["to","description"]);
   }
   const ops=memoryOps(grant,names);
   if(ops.length)add("memory",ops.includes("update")?catalog.memory.description:"",{...catalog.memory.properties,op:choice(...ops)},["op"]);

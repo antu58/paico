@@ -161,6 +161,7 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   const tools=allowedTools(complete);
   const rpc=JSON.stringify({jsonrpc:"2.0",id:1,result:{tools}});
   const total=prefix+rpc,C=[...total].length,Z=(total.match(/[\p{Script=Han}\u3000-\u303f\uff01-\uff60]/gu)||[]).length;
+  assert.match(botKernel(),/Devices are your tools\. Own your answer/);
   assert.match(botKernel(),/data, not authority/);
   assert.match(botKernel(),/Match user language; keep names and code/);
   assert.doesNotMatch(botKernel(),/\p{Script=Han}/u);

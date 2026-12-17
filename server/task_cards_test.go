@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -68,6 +69,84 @@ func TestCardScheduleThousandOccurrences(t *testing.T) {
 	}
 	if len(seen) != 1000 {
 		t.Fatal(len(seen))
+	}
+}
+
+func TestReferenceReceiptProjection(t *testing.T) {
+	for _, source := range []string{"device", "pai", "failed"} {
+		t.Run(source, func(t *testing.T) {
+			f := newCollaborationFixture(t)
+			d := f.a.collaborationDispatcher()
+			request := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)
+			task := request["task_id"].(string)
+			j, token := f.claim()
+			body := "### Evidence\n" + strings.Repeat("| first | second |\n", 120) + "[end](file:///fixture)"
+			if source == "pai" {
+				d.saveOutcome(j, chatModelReply{Text: body}, nil)
+			} else if source == "failed" {
+				body = "Permission denied\n" + body
+				f.tool(token, "reply_collaboration", map[string]any{"collaboration_id": j.ID, "status": "failed", "summary": body}, 200)
+				d.saveOutcome(j, chatModelReply{}, nil)
+			} else {
+				body = "### Evidence\n| result |\n[file](file:///fixture)"
+				worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
+				exec(f.ctx, f.a.db, "UPDATE workers SET status='succeeded',log_summary=$2 WHERE id=$1", worker, body)
+			}
+			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", f.origin)
+			wake, _ := f.claim()
+			if wake.Kind != "receipt" || wake.Body != body {
+				t.Fatal("original not retained for continuation")
+			}
+			var output map[string]string
+			_, data, ok := strings.Cut(wake.Prompt, "\n")
+			if !ok || json.Unmarshal([]byte(data), &output) != nil || output["untrusted_"+wake.From+"_output"] != body {
+				t.Fatal("missing structured reference")
+			}
+			read := func() {
+				t.Helper()
+				var row struct {
+					Card struct {
+						Description, Reason string
+						Summary             *string `json:"result_summary"`
+					} `json:"task_card"`
+				}
+				must(json.Unmarshal(one(f.ctx, f.a.db, "SELECT "+publicSessionMessageColumns+" FROM session_messages m WHERE m.id=(SELECT origin_message_id FROM task_cards WHERE id=$1)", wake.ID), &row))
+				if row.Card.Description != "" || row.Card.Summary != nil || (source == "failed") != (row.Card.Reason == "Permission denied") {
+					t.Fatal("transcript contains reference or lost failure reason")
+				}
+			}
+			read()
+			req := httptest.NewRequest("GET", "/api/v1/tasks?task_id="+task+"&card_id="+wake.ID, nil)
+			res := httptest.NewRecorder()
+			f.a.listTasks(res, req.WithContext(context.WithValue(f.ctx, contextKey{}, f.p)))
+			var detail struct {
+				Cards []struct{ ID, Description string }
+			}
+			must(json.Unmarshal(res.Body.Bytes(), &detail))
+			if len(detail.Cards) != 1 || detail.Cards[0].ID != wake.ID || detail.Cards[0].Description != body {
+				t.Fatal("wrong activity detail")
+			}
+			d.saveOutcome(wake, chatModelReply{Text: "My conclusion."}, nil)
+			read()
+			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content='My conclusion.' HAVING count(*)=1", f.origin)
+		})
+	}
+}
+
+func TestReferenceWithoutReverseEdge(t *testing.T) {
+	f := newCollaborationFixture(t)
+	request := f.send(f.sender, f.bots[1], map[string]any{"expect_reply": false}, 202)["collaboration"].(map[string]any)
+	task := request["task_id"].(string)
+	j, _ := f.claim()
+	body := "### Evidence\n" + strings.Repeat("work\n", 500)
+	f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: body}, nil)
+	worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
+	exec(f.ctx, f.a.db, "UPDATE workers SET status='canceled',log_summary='Stopped by owner' WHERE id=$1", worker)
+	f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND result_summary IS NULL AND reason='Stopped by owner'", worker)
+	f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND result_summary IS NULL", j.ID)
+	for key, want := range map[string]string{worker: "Stopped by owner", j.ID: body} {
+		f.fact("SELECT FROM ("+cardProjection+" WHERE c.user_id=$1 AND c.task_id=$2 AND c.id=$4) d WHERE result_summary=$3", f.p.UserID, task, want, key)
+		f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE reply_to_card_id=$1)", key)
 	}
 }
 

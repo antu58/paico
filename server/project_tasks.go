@@ -46,27 +46,56 @@ func taskReference(ctx context.Context, q querier, user string, i input, filter 
 
 // All clients render the same allowlisted projection; grants, secret handles,
 // private proposals, lease and terminal protocol data are never serialized.
-const cardProjection = `SELECT c.id,c.id AS activity_id,c.task_id,i.code AS task_code,c.task_epoch,c.kind,c.created_seq,c.created_at,c.updated_at,
+// A reply belongs to the receiving Pai's context, not to the transcript.
+// Peer results live on the immutable terminal request; the reverse edge
+// contains only the trigger's bounded preview. Owner decisions are unchanged.
+const referenceCard = `c.kind='receipt' AND c.from_kind IN ('device','pai')`
+
+// Cancellation and explicit one-way requests have no reverse edge. Their
+// terminal evidence is available on the original activity, not a new turn.
+const resultOnRequest = `c.kind='request' AND c.from_kind='pai' AND c.to_kind IN ('device','pai')
+    AND (c.status='canceled' OR (NOT c.need_callback AND c.status IN ('done','failed')))`
+const chatResult = `((` + referenceCard + `) OR (` + resultOnRequest + `))`
+const resultLine = `split_part(CASE WHEN c.kind='receipt' THEN c.description ELSE c.result_summary END,chr(10),1)`
+
+const cardReference = `CASE WHEN c.kind='receipt' AND c.from_kind='pai'
+    THEN coalesce(nullif(original.result_summary,''),c.description) ELSE c.description END`
+
+const cardFields = `SELECT c.id,c.id AS activity_id,c.task_id,i.code AS task_code,c.task_epoch,c.kind,c.created_seq,c.created_at,c.updated_at,
     c.from_kind,c.to_kind,c.from_bot_id,c.to_bot_id,c.node_id,c.need_callback,c.reply_to_card_id,
     coalesce(nullif(n.alias,''),n.name) AS node_name,
     CASE WHEN c.from_kind='device' THEN coalesce(nullif(n.alias,''),n.name) ELSE f.name END AS from_name,
     CASE WHEN c.to_kind='device' THEN coalesce(nullif(n.alias,''),n.name) ELSE b.name END AS to_name,
     c.status,original.status AS outcome,original.origin_message_id AS reply_to_message_id,
     CASE WHEN c.kind='receipt' THEN c.target_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END AS session_id,
-    c.origin_message_id AS message_id,c.title,left(c.description,1600) AS description,c.attachments,c.progress_note,
-    CASE WHEN NOT c.need_callback THEN left(c.result_summary,1600) END AS result_summary,
-    w.status AS phase
-    FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id)
+    c.origin_message_id AS message_id,c.title,c.attachments,w.status AS phase,`
+const cardTables = ` FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id)
     LEFT JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
     LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
     LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
     LEFT JOIN task_cards original ON (original.user_id,original.id)=(c.user_id,c.reply_to_card_id)
     LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)`
 
+const cardProjection = cardFields + `
+    CASE WHEN $4<>'' AND ` + referenceCard + ` THEN ` + cardReference + ` ELSE left(c.description,1600) END AS description,
+    c.progress_note,CASE WHEN $4<>'' AND ` + resultOnRequest + ` THEN c.result_summary
+        WHEN NOT c.need_callback THEN left(c.result_summary,1600) END AS result_summary` + cardTables
+
+const chatCardProjection = cardFields + `
+    CASE WHEN ` + referenceCard + ` THEN '' ELSE left(c.description,1600) END AS description,
+    CASE WHEN NOT (` + referenceCard + `) THEN c.progress_note END AS progress_note,
+    CASE WHEN NOT c.need_callback AND NOT ` + chatResult + ` THEN left(c.result_summary,1600) END AS result_summary,
+    CASE WHEN ` + chatResult + ` AND coalesce(original.status,c.status) IN ('failed','canceled')
+        AND ` + resultLine + ` ~ '^[[:alnum:]][[:alnum:] ，。！？：、,.!?:;-]{0,71}$'
+        THEN ` + resultLine + ` END AS reason,
+    CASE WHEN ` + chatResult + ` AND (c.from_kind='device' OR c.to_kind='device') THEN
+        (SELECT report_id FROM task_reports r WHERE (r.user_id,r.task_id,r.worker_id)=(c.user_id,c.task_id,coalesce(c.reply_to_card_id,c.id))
+         AND r.connection_id IS NULL) END AS output_report_id` + cardTables
+
 const taskActivities = `SELECT c.id,c.project_id,c.task_id,coalesce(c.from_bot_id,c.to_bot_id) AS bot_id,coalesce(c.origin_session_id,c.target_session_id) AS session_id,
     CASE WHEN c.to_kind='device' THEN 'device_run' WHEN c.schedule_id IS NOT NULL THEN 'schedule' ELSE 'collaboration' END AS activity_type,
     coalesce(w.status,CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END) AS status,
-    coalesce(nullif(c.result_summary,''),nullif(c.progress_note,''),nullif(c.title,''),left(c.description,160)) AS summary,
+    coalesce(nullif(left(c.result_summary,1600),''),nullif(c.progress_note,''),nullif(c.title,''),left(c.description,160)) AS summary,
     c.node_id,n.name AS node_name,n.alias AS node_alias,c.to_bot_id AS target_bot_id,b.name AS target_bot_name,c.updated_at,c.origin_message_id AS message_id,c.title AS action_title
     FROM task_cards c LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)
     LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)

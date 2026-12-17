@@ -783,8 +783,10 @@ struct Repository {
         let result: Result = try await get(Self.base + "/projects/" + HTTPClient.segment(id) + "/active-tasks")
         return result.active_tasks
     }
-    func taskCards(_ task: String, before: Int64) async throws -> HandoffPage {
-        try await get(Self.base + "/tasks?" + HTTPClient.form(["task_id": task, "before_card": String(before)]))
+    func taskCards(_ task: String, before: Int64, cardID: String? = nil) async throws -> HandoffPage {
+        var query = ["task_id": task, "before_card": String(before)]
+        query["card_id"] = cardID
+        return try await get(Self.base + "/tasks?" + HTTPClient.form(query))
     }
     func taskReport(_ task: String, report: String, offset: Int) async throws -> ReportPage {
         try await get(Self.base + "/tasks?" + HTTPClient.form(["task_id": task, "report_id": report, "offset": String(offset)]))

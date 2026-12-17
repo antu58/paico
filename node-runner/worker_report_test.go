@@ -53,6 +53,20 @@ func TestLargeDeltaReportAndStreamingScrub(t *testing.T) {
 	}
 }
 
+func TestFailedResultPreservesScrubbedReport(t *testing.T) {
+	s := newWorkerSummary("claude", nil, "")
+	defer s.closeReports()
+	s.set("Execution failed\n" + strings.Repeat("details\n", 400) + "password=fixture-value")
+	conn, frames := workerSocket(t)
+	conn.finishWorkerReport("run", "failed", s.summary, s.report)
+	chunk := requireFrame(t, frames, protocol.WorkerReportChunk, "run")
+	last := requireFrame(t, frames, protocol.WorkerResult, "run")
+	if last.Status != "failed" || last.ReportBytes != int64(len(chunk.ReportChunk)) ||
+		!strings.Contains(chunk.ReportChunk, "[redacted]") || strings.Contains(chunk.ReportChunk, "fixture-value") {
+		t.Fatal("failed result must preserve only the scrubbed report")
+	}
+}
+
 func TestReportChunksAndSummary(t *testing.T) {
 	s := newWorkerSummary("claude", nil, "")
 	s.set(strings.Repeat("✓", protocol.MaxWorkerSummaryChars))

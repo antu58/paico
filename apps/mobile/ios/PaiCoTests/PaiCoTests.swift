@@ -7,6 +7,68 @@ import ImageIO
 @testable import PaiCo
 
 final class ChatCardSummaryTests: XCTestCase {
+    @MainActor func testReferenceReceipts() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let raw = "### Release\n[file](file:///fixture)\n" + String(repeating: "| cell |\n", count: 80)
+        var device = HandoffCard(id: "device", kind: "receipt", task_code: "T-136", task_id: "task",
+                                 created_at: "", created_seq: 2, from_name: "MacBook Pro", to_name: "艾拉",
+                                 from_kind: "device", to_kind: "pai", status: "running", outcome: "done",
+                                 reply_to_message_id: "source", description: raw, result_summary: raw, need_callback: false)
+        XCTAssertTrue(device.isReference)
+        XCTAssertEqual(device.referenceHint(chinese: true), "资料已交给派派整理")
+        var peer = device
+        peer.from_kind = "pai"
+        peer.from_name = "橙子"
+        peer.outcome = "failed"
+        XCTAssertTrue(peer.isReference)
+        XCTAssertEqual(peer.referenceHint(chinese: false), "Work could not be completed")
+        peer.reason = "Permission denied"
+        XCTAssertEqual(peer.referenceHint(chinese: false), "Permission denied")
+        var stopped = device
+        stopped.kind = "request"
+        stopped.from_kind = "pai"
+        stopped.to_kind = "device"
+        stopped.status = "canceled"
+        stopped.need_callback = true
+        stopped.outcome = nil
+        XCTAssertTrue(stopped.isReference)
+        XCTAssertEqual(stopped.referenceHint(chinese: false), "Work stopped")
+        var owner = device
+        owner.from_kind = "owner"
+        XCTAssertFalse(owner.isReference)
+        for language in [Language.zh, .en] {
+            prefs.language = language
+            peer.reason = prefs.text("没有访问权限", "Permission denied")
+            device.to_name = prefs.text("艾拉", "Ella")
+            peer.to_name = device.to_name
+            peer.from_name = prefs.text("橙子", "Orange")
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                let content = VStack(spacing: 16) {
+                    HandoffRow(card: device) { _ in }
+                    HandoffRow(card: peer) { _ in }
+                }.padding(.leading, 48).padding(.trailing, 20).frame(maxWidth: 740)
+                    .environmentObject(prefs).environmentObject(app)
+                window.rootViewController = UIHostingController(rootView: content)
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .milliseconds(250))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+                }
+                let shot = XCTAttachment(image: image)
+                shot.name = "receipt-\(language.rawValue)-\(style == .dark ? "dark" : "light")"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+        }
+    }
+
     func testHardwareComposerKeys() {
         for flags: UIKeyModifierFlags in [[], .command, .alternate, .control, .shift] {
             XCTAssertNil(ComposerKey.resolve("\r", flags: flags, composing: true, canQueue: true))

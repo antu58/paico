@@ -2166,23 +2166,50 @@ struct HandoffRow: View {
     @EnvironmentObject private var state: AppState
     let card: HandoffCard
     var jump: ((String) -> Void)?
-    @State private var report: ReportPage?
-    @State private var selected: HandoffCard.FileRef?
-    @State private var failed = false
+    @State private var showDetail = false
+    private var compact: Bool { jump != nil && card.isReference }
+    private var sender: String {
+        if let name = card.from_name, !name.isEmpty { return name }
+        switch card.from_kind {
+        case "device": return p.text("设备", "Device")
+        case "pai": return p.text("派派", "Pai")
+        case "schedule": return p.text("定时", "Schedule")
+        default: return p.text("主人", "Owner")
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
+        VStack(alignment: .leading, spacing: compact ? 0 : 7) {
+            HStack(spacing: 5) {
                 if let jump, card.receipt, let message = card.reply_to_message_id {
-                    Button(p.text("回应 ", "Reply to ") + (card.task_code ?? "")) { jump(message) }
+                    Button { jump(message) } label: {
+                        Text(p.text("回应 ", "Reply to ") + (card.task_code ?? ""))
+                            .fixedSize().frame(minHeight: 44)
+                    }
                 } else if let code = card.task_code { Text(code) }
-                Text(card.from_name ?? (card.from_kind == "schedule" ? p.text("定时", "Schedule") : p.text("主人", "Owner")))
+                Text(sender).lineLimit(1)
                 Image(systemName: "arrow.right")
-                Text(card.to_name ?? p.text("派派", "Pai"))
-                Spacer()
+                Text(card.to_name ?? (card.to_kind == "device" ? p.text("设备", "Device") : p.text("派派", "Pai"))).lineLimit(1)
+                Spacer(minLength: 0)
                 TaskStatusBadge(status: card.displayStatus)
-            }.font(.caption)
-            Text(card.description).font(.subheadline)
+            }.font(.caption).frame(minHeight: compact ? 44 : nil)
+            if compact {
+                Button { showDetail = true } label: {
+                    HStack(spacing: 4) {
+                        Text(card.referenceHint(chinese: p.chinese)).lineLimit(2)
+                            .foregroundStyle(SkiffTheme.muted).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        Text(p.text("查看报告", "View report")).fixedSize()
+                        Image(systemName: "chevron.right").font(.caption2)
+                    }
+                    .font(.footnote)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .sheet(isPresented: $showDetail) { ReferenceDetail(card: card) }
+            } else {
+                Text(card.description).font(.subheadline)
+            }
             if card.active {
                 if let note = card.progress_note, !note.isEmpty { Text(note).font(.caption) }
                 if card.to_kind == "device" {
@@ -2190,29 +2217,109 @@ struct HandoffRow: View {
                 } else if let order = state.workspace.collaborations.first(where: { $0.id == card.id }) {
                     Button(p.text("停止", "Stop")) { Task { await state.cancelCollaboration(order) } }
                 }
-            } else if !card.receipt, let summary = card.result_summary, !summary.isEmpty {
+            } else if !compact, !card.receipt, let summary = card.result_summary, !summary.isEmpty {
                 Text(summary).font(.subheadline)
             }
-            if card.receipt || card.active || !card.need_callback {
-                ForEach(card.attachments ?? [], id: \.ref) { file in
-                    if file.kind == "report" {
-                        Button(file.display_name) { load(file, offset: 0) }
-                    } else {
-                        AttachmentRow(attachment: Attachment(id: file.ref, filename: file.display_name, mime_type: "application/octet-stream", size_bytes: file.size, kind: "file", content_url: "/api/v1/attachments/" + file.ref + "/content"))
-                    }
-                }
-            }
-            if failed { Text(p.text("附件无法读取", "Cannot read attachment")).font(.caption) }
-            if let report, let selected {
-                ScrollView { Text(report.text).textSelection(.enabled) }.frame(maxHeight: 280)
-                if report.next_offset < report.report_chars {
-                    Button(p.text("下一页", "Next page")) { load(selected, offset: report.next_offset) }
-                }
-                Button(p.text("收起", "Close")) { self.report = nil }
+            if !compact && (card.receipt || card.active || !card.need_callback) {
+                HandoffFiles(card: card)
             }
         }
-        .padding(12)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(SkiffTheme.muted.opacity(0.25)))
+        .padding(.horizontal, 12)
+        .padding(.vertical, compact ? 0 : 12)
+        .background(compact ? SkiffTheme.card : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+        .overlay { if !compact { RoundedRectangle(cornerRadius: 12).stroke(SkiffTheme.muted.opacity(0.25)) } }
+    }
+}
+
+private struct ReferenceDetail: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    let card: HandoffCard
+    @State private var text = ""
+    @State private var offset = 0
+    @State private var next: Int?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if failed {
+                        Button(p.text("读取失败，重试", "Failed to load. Retry")) { attempt += 1 }
+                    } else if text.isEmpty {
+                        ProgressView()
+                    } else {
+                        Text(verbatim: text).textSelection(.enabled)
+                        if let next {
+                            Button(p.text("下一页", "Next page")) { offset = next }
+                        }
+                    }
+                    HandoffFiles(card: card)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding()
+            }
+            .id(offset)
+            .navigationTitle([card.task_code, p.text("任务报告", "Task report")].compactMap { $0 }.joined(separator: " · "))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { dismiss() } }
+            }
+            .task(id: [offset, attempt]) {
+                failed = false
+                text = ""
+                next = nil
+                if card.output_report_id == nil, !card.referenceBody.isEmpty {
+                    text = card.referenceBody
+                    return
+                }
+                guard let task = card.task_id, let session = state.session else { failed = true; return }
+                do {
+                    if let id = card.output_report_id {
+                        let page = try await state.repository.taskReport(task, report: id, offset: offset)
+                        guard !Task.isCancelled, session == state.session else { return }
+                        text = page.text
+                        next = page.next_offset < page.report_chars ? page.next_offset : nil
+                    } else {
+                        let page = try await state.repository.taskCards(task, before: 0, cardID: card.id)
+                        guard !Task.isCancelled, session == state.session else { return }
+                        if let activity = page.cards.first(where: { $0.id == card.id && $0.task_id == task }) {
+                            text = activity.referenceBody.isEmpty ? activity.description : activity.referenceBody
+                        }
+                    }
+                    failed = text.isEmpty
+                } catch { if !Task.isCancelled { failed = true } }
+            }
+        }
+        .skiffSheetNavigation()
+    }
+}
+
+private struct HandoffFiles: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let card: HandoffCard
+    @State private var report: ReportPage?
+    @State private var selected: HandoffCard.FileRef?
+    @State private var failed = false
+
+    var body: some View {
+        ForEach((card.attachments ?? []).filter { $0.ref != card.output_report_id }, id: \.ref) { file in
+            if file.kind == "report" {
+                Button(file.display_name) { load(file, offset: 0) }
+            } else {
+                AttachmentRow(attachment: Attachment(id: file.ref, filename: file.display_name, mime_type: "application/octet-stream", size_bytes: file.size, kind: "file", content_url: "/api/v1/attachments/" + file.ref + "/content"))
+            }
+        }
+        if failed { Text(p.text("附件无法读取", "Cannot read attachment")).font(.caption) }
+        if let report, let selected {
+            ScrollView { Text(report.text).textSelection(.enabled) }.frame(maxHeight: 280)
+            if report.next_offset < report.report_chars {
+                Button(p.text("下一页", "Next page")) { load(selected, offset: report.next_offset) }
+            }
+            Button(p.text("收起", "Close")) { self.report = nil }
+        }
     }
 
     private func load(_ file: HandoffCard.FileRef, offset: Int) {

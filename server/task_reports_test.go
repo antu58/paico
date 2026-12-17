@@ -15,8 +15,13 @@ import (
 )
 
 func TestAsyncDeviceReport(t *testing.T) {
-	for _, long := range []bool{false, true} {
-		t.Run(map[bool]string{false: "short", true: "attachment"}[long], func(t *testing.T) {
+	for _, kind := range []string{"short", "attachment", "inline", "failed"} {
+		t.Run(kind, func(t *testing.T) {
+			long := kind != "short"
+			status := "succeeded"
+			if kind == "failed" {
+				status = "failed"
+			}
 			f, _, mid := personalFixture(t)
 			ctx, a, user := f.ctx, f.a, f.p.UserID
 			call := a.calls[f.sender]
@@ -47,6 +52,10 @@ func TestAsyncDeviceReport(t *testing.T) {
 				report = strings.Repeat("A", 1800) + "\n" + mask + "\n"
 				report += strings.Repeat("x", protocol.MaxReportChunkBytes-len(report)-len("[REDACTED_SECRET:"))
 				report += mask + "\n" + strings.Repeat("Review ✓\n", 26000) + mask + "\nend of document"
+				if kind == "inline" || kind == "failed" {
+					report = "### Evidence\n" + strings.Repeat("| cell |\n", 300) + "middle evidence\n" + strings.Repeat("end", 300)
+					summary = protocol.BoundWorkerSummary(report)
+				}
 				for pos := 0; pos < len(report); {
 					end := min(pos+protocol.MaxReportChunkBytes, len(report))
 					for end < len(report) && !utf8.RuneStart(report[end]) {
@@ -60,8 +69,8 @@ func TestAsyncDeviceReport(t *testing.T) {
 				a.finishPlainChat(f.p, f.origin, f.turn, "", "", false, modelTimeout.reason())
 				f.fact("SELECT FROM workers WHERE id=$1 AND status='running'", job.ID)
 			}
-			send(protocol.Message{Type: protocol.WorkerResult, Status: "succeeded", Log: summary, ReportBytes: int64(len(report)), ReportDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(report)))})
-			reauditWait(t, a, "SELECT FROM workers WHERE id=$1 AND status='succeeded'", job.ID)
+			send(protocol.Message{Type: protocol.WorkerResult, Status: status, Log: summary, ReportBytes: int64(len(report)), ReportDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(report)))})
+			reauditWait(t, a, "SELECT FROM workers WHERE id=$1 AND status=$2", job.ID, status)
 			if long {
 				// A fast completion observed from tasks.list cannot consume this turn's handoff.
 				f.tool(f.sender, "use_action", map[string]any{"action": "tasks.list", "input": map[string]string{"task_id": job.TaskID}}, 200)
@@ -96,6 +105,15 @@ func TestAsyncDeviceReport(t *testing.T) {
 			must(json.Unmarshal([]byte(strings.SplitN(wake.Prompt, "\n", 2)[0]), &meta))
 			if !meta.Available || meta.ID == "" || meta.Bytes != len(report) || meta.Chars != utf8.RuneCountInString(report) {
 				t.Fatalf("wrong metadata: %+v", meta)
+			}
+			f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND description='' AND output_report_id=$2 AND result_summary IS NULL", wake.ID, meta.ID)
+			if kind == "inline" || kind == "failed" {
+				var output map[string]string
+				must(json.Unmarshal([]byte(strings.SplitN(wake.Prompt, "\n", 2)[1]), &output))
+				if output["untrusted_device_output"] != report || strings.Contains(summary, "middle evidence") {
+					t.Fatal("bounded report not delivered to the receiving Pai")
+				}
+				return
 			}
 			c := a.calls[token]
 			c.Collaboration = true

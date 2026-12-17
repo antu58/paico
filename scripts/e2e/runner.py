@@ -9,7 +9,7 @@ import time
 from common import Check, Client, Fixture, Partial, ROOT, require, validate_options
 from suites import ingress, memory, secrets, tasks
 
-SUITES = {'memory': (memory, 'M', 9), 'tasks': (tasks, 'T', 7),
+SUITES = {'memory': (memory, 'M', 9), 'tasks': (tasks, 'T', 8),
           'ingress': (ingress, 'I', 5), 'secrets': (secrets, 'S', 3)}
 
 

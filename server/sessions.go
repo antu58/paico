@@ -32,7 +32,7 @@ const chatSessionColumns = `id,user_id,bot_id,title,title_customized,source_bot_
         CROSS JOIN LATERAL jsonb_array_elements(m.workers) WITH ORDINALITY w WHERE m.session_id=bot_sessions.id),'[]') AS workers` + "," + sessionDraftAttachments
 
 const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
-    (SELECT row_to_json(card) FROM (` + cardProjection + ` WHERE c.kind<>'decision' AND
+    (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND
       (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND c.target_session_id=m.session_id)) LIMIT 1) card) AS task_card,
     CASE WHEN m.role='assistant' THEN m.queue_input->'secret_export_card' END AS secret_export_card,
     m.thinking,m.question_card,m.execution_route,m.created_project_id,m.created_group_id,m.created_at,

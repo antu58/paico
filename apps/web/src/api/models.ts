@@ -152,7 +152,7 @@ export type HandoffCard = {
   from_name?:string; to_name?:string; from_kind:string; to_kind:string;
   status:string; outcome?:string; phase?:string; progress_note?:string;
   created_seq:number; created_at:string; reply_to_message_id?:string; need_callback:boolean;
-  description:string; result_summary?:string;
+  description:string; result_summary?:string; reason?:string; output_report_id?:string;
   attachments?:{kind:"report"|"file"; ref:string; display_name:string; task_id?:string}[];
 };
 export type Message = {
@@ -534,7 +534,7 @@ export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceTool
   load(signal?:AbortSignal): Promise<Workspace>;
   search(options: SearchOptions, signal?: AbortSignal): Promise<SearchResult>;
   sync?(options?: WorkspaceSyncOptions): Promise<Workspace>;
-  taskCards?(id:string,before:number,signal?:AbortSignal):Promise<{cards:HandoffCard[]}>;
+  taskCards?(id:string,before:number,signal?:AbortSignal,cardId?:string):Promise<{cards:HandoffCard[]}>;
   taskReport?(task:string,id:string,offset:number):Promise<{text:string;next_offset:number;report_chars:number}>;
   listWorkspaceTasks(signal?:AbortSignal):Promise<TaskProjection>;
   listProjectTasks(id:string, signal?:AbortSignal):Promise<TaskProjection>;

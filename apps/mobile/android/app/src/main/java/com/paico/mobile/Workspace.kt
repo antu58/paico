@@ -565,9 +565,26 @@ data class HandoffCard(
     val from_name: String?, val to_name: String?, val from_kind: String, val to_kind: String,
     val reply_to_message_id: String?, val description: String, val result_summary: String?,
     val created_at: String, val created_seq: Long, val outcome: String?, val phase: String?, val status: String,
-    val progress_note: String?, val attachments: List<HandoffFile>?, val need_callback: Boolean
+    val progress_note: String?, val attachments: List<HandoffFile>?, val need_callback: Boolean,
+    val reason: String? = null, val output_report_id: String? = null
 ) {
     val receipt get() = kind == "receipt"
+    val isReference get() = if (receipt) from_kind == "device" || from_kind == "pai"
+        else kind == "request" && from_kind == "pai" && (to_kind == "device" || to_kind == "pai") &&
+            (status == "canceled" || (!need_callback && status in listOf("done", "failed")))
+    val referenceBody get() = if (receipt) description else result_summary.orEmpty()
+
+    fun referenceHint(english: Boolean): String {
+        if (displayStatus !in listOf("failed", "canceled", "cancelled")) {
+            if (!receipt) return if (english) "Results available" else "结果已返回"
+            return if (english) "Results sent to Pai for review" else "资料已交给派派整理"
+        }
+        val line = (reason ?: referenceBody).lineSequence().first().trim()
+        if (line.lowercase() !in listOf("failed", "canceled", "cancelled") &&
+            line.matches(Regex("""[\p{L}\p{N}][\p{L}\p{N} ，。！？：、,.!?:;-]{0,71}"""))) return line
+        if (displayStatus == "failed") return if (english) "Work could not be completed" else "未能完成任务"
+        return if (english) "Work stopped" else "执行已停止"
+    }
     val active get() = !receipt && status in listOf("running", "pending")
     val displayStatus get() = when (val value = outcome ?: phase ?: status) {
         "done" -> "succeeded"
@@ -1160,8 +1177,8 @@ class Repository(
         val query = listOfNotNull("status" to status, taskCode?.let { "task_code" to it }, taskId?.let { "task_id" to it })
         return TaskProjection.from(objectAt(base + query.joinToString("&", "?") { (key, value) -> "$key=${enc(value)}" }))
     }
-    suspend fun taskCards(id: String, before: Long) =
-        objectAt("/tasks?task_id=${enc(id)}&before_card=$before").rows("cards").map { it.decode<HandoffCard>() }
+    suspend fun taskCards(id: String, before: Long, cardId: String? = null) =
+        objectAt("/tasks?task_id=${enc(id)}&before_card=$before" + (cardId?.let { "&card_id=${enc(it)}" } ?: "")).rows("cards").map { it.decode<HandoffCard>() }
     suspend fun taskReport(task: String, id: String, offset: Long) =
         objectAt("/tasks?task_id=${enc(task)}&report_id=${enc(id)}&offset=$offset").decode<ReportPage>()
     suspend fun projectTasks(projectId: String, status: String = "all") = tasks(projectId, status)

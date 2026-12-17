@@ -2174,9 +2174,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
 
-    internal suspend fun loadCards(id: String, before: Long): List<HandoffCard> {
+    internal suspend fun loadCards(id: String, before: Long, cardId: String? = null): List<HandoffCard> {
         val repo = repository ?: throw ApiFailure(401)
-        val rows = repo.taskCards(id, before)
+        val rows = repo.taskCards(id, before, cardId)
         if (repository !== repo) throw CancellationException("Workspace changed")
         return rows
     }

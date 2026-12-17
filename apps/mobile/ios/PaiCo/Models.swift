@@ -1531,7 +1531,29 @@ struct HandoffCard: Codable, Identifiable, Equatable {
     var status: String; var outcome: String?; var phase: String?; var progress_note: String?
     var reply_to_message_id: String?; var description: String; var result_summary: String?
     var need_callback: Bool; var attachments: [FileRef]?
+    var reason: String?
+    var output_report_id: String?
     var receipt: Bool { kind == "receipt" }
+    var isReference: Bool {
+        if receipt { return ["device", "pai"].contains(from_kind) }
+        return kind == "request" && from_kind == "pai" && ["device", "pai"].contains(to_kind)
+            && (status == "canceled" || (!need_callback && ["done", "failed"].contains(status)))
+    }
+    var referenceBody: String { receipt ? description : result_summary ?? "" }
+
+    func referenceHint(chinese: Bool) -> String {
+        guard ["failed", "canceled", "cancelled"].contains(displayStatus) else {
+            if !receipt { return chinese ? "结果已返回" : "Results available" }
+            return chinese ? "资料已交给派派整理" : "Results sent to Pai for review"
+        }
+        let line = (reason ?? referenceBody).prefix { !$0.isNewline }.trimmingCharacters(in: .whitespaces)
+        if !["failed", "canceled", "cancelled"].contains(line.lowercased()),
+           line.range(of: #"^[\p{L}\p{N}][\p{L}\p{N} ，。！？：、,.!?:;-]{0,71}$"#, options: .regularExpression) != nil {
+            return line
+        }
+        if displayStatus == "failed" { return chinese ? "未能完成任务" : "Work could not be completed" }
+        return chinese ? "执行已停止" : "Work stopped"
+    }
     var active: Bool { !receipt && ["pending", "running"].contains(status) }
     var displayStatus: String {
         let value = outcome ?? phase ?? status

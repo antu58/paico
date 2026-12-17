@@ -413,7 +413,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
 				summary = protocol.BoundWorkerSummary(a.receiptSafeText(summary))
-				if status == "succeeded" && (m.ReportUnavailable || m.ReportBytes != 0 && (!verified || !commitReport(ctx, t, p.UserID, nid, n.generation, m, summary))) {
+				if (status == "succeeded" || status == "failed") && (m.ReportUnavailable || m.ReportBytes != 0 && (!verified || !commitReport(ctx, t, p.UserID, nid, n.generation, m, summary))) {
 					// An unavailable attachment must not rewrite the execution outcome.
 					note := localized(userLanguage(ctx, t, p.UserID), "完整报告未保存，请检查存储空间或设备连接。", "Full report not saved. Check storage or the device connection.")
 					summary = protocol.BoundWorkerSummary(note + "\n" + summary)

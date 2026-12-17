@@ -155,5 +155,26 @@ def recurring(f):
                 '周期任务产生额外前台消息')
 
 
+def reference(f):
+    """设备原文仅在任务动态可读，派派另发自己的结论"""
+    _, sid = f.pair()
+    w = launch(f, sid, '设备只读计算 67×83，以 Markdown 标题和表格返回乘积。'
+                       '由你把乘积加 9，只用一句话告诉我加完后的数，不贴原表。')
+    require('5561' in f.terminal(w)['log_summary'], '设备报告缺少计算结果')
+    f.settled(w)
+    rows = receipts(f, w)
+    require(len(rows) == 1, '设备回应丢失或重复')
+    card = rows[0]
+    details = f.api.get('/tasks?task_id=' + w['task_id'] + '&card_id=' + card['id'])['cards']
+    require(len(details) == 1 and details[0]['id'] == card['id'] and '5561' in details[0]['description'],
+            '任务动态未保留原文')
+    messages = f.messages(sid)
+    replies = [m for m in messages if (m.get('task_card') or {}).get('id') == card['id']]
+    require(len(replies) == 1 and not replies[0]['content'] and not replies[0]['task_card']['description']
+            and not replies[0]['task_card'].get('result_summary'), '对话回应卡透传了原文')
+    f.until(lambda: any(m['role'] == 'assistant' and not m.get('task_card') and '5570' in m['content']
+                        and '|' not in m['content'] for m in f.messages(sid)), '缺少派派独立结论')
+
+
 CASES = [('T-1', single), ('T-2', foreground), ('T-3', stop), ('T-4', relay),
-         ('T-5', failures), ('T-6', approvals), ('T-7', recurring)]
+         ('T-5', failures), ('T-6', approvals), ('T-7', recurring), ('T-8', reference)]

@@ -761,8 +761,9 @@ export function createRemoteApi(base: string): SkiffApi {
       return result;
     },
     reopenProjectTask,
-    async taskCards(id,before,signal) {
-      return request(path("/tasks?"+new URLSearchParams({task_id:id,before_card:String(before)})),"GET",undefined,signal);
+    async taskCards(id,before,signal,cardId) {
+      const query:Record<string,string> = cardId ? {task_id:id,card_id:cardId} : {task_id:id,before_card:String(before)};
+      return request(path("/tasks?"+new URLSearchParams(query)),"GET",undefined,signal);
     },
     async taskReport(task_id,report_id,offset) {
       return request(path("/tasks?"+new URLSearchParams({task_id,report_id,offset:String(offset)})),"GET");

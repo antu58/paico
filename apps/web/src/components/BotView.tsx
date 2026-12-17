@@ -417,7 +417,7 @@ export function BotView({
   retryLocal: (turn:LocalTurn)=>void;
   discardLocal: (turn:LocalTurn)=>void;
   chatOperation: (action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) => Promise<boolean>;
-  attachmentApi: Pick<SkiffApi,"attachmentContent"|"taskReport"|"secrets">;
+  attachmentApi: Pick<SkiffApi,"attachmentContent"|"taskReport"|"taskCards"|"secrets">;
   connectorApi?: MemberConnectorApi;
   connectorSyncVersion?: number;
   openConnectorSession?: (id: string) => Promise<boolean>;
