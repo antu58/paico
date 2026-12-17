@@ -254,7 +254,7 @@ func plainChatPayload(p actor, bot, key, name, persona, model, thinking, message
 	return map[string]any{
 		"user_id": p.UserID, "bot_id": bot, "session_key": digest("plain-chat|" + p.Subject + "|" + key),
 		"name": name, "persona": persona, "model": model, "thinking": thinking,
-		"message": message, "permission": "plain_chat", "memory": "", "skills": []any{},
+		"message": message, "permission": "plain_chat", "skills": []any{},
 		"token": id() + id(),
 	}
 }
@@ -317,7 +317,7 @@ func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply ch
 // An accepted device execution has its own completion listener. Neither an
 // empty closing response nor a later lease expiry may retract that handoff.
 const deviceHandoff = `SELECT card.history_audience FROM session_messages card
-	WHERE card.session_id=$1 AND card.queue_input->>'activity_turn_id'=$2 AND (card.queue_input ? 'device_dispatch' OR card.queue_input ? 'allow_failure_lesson')`
+	WHERE card.session_id=$1 AND card.queue_input->>'activity_turn_id'=$2 AND card.queue_input ? 'device_dispatch'`
 
 func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason string) string {
 	// Includes legacy in-flight rows after an upgrade. Delivery is final.
@@ -329,12 +329,8 @@ func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason st
 		// The closing turn never committed its native history. Invalidate
 		// only that generation, retain any pending switch and do not advance
 		// memory_seen_seq: the next successful turn must acknowledge the view.
-		exec(ctx, t, `WITH invalidated AS (
-			UPDATE bot_sessions SET external_session_id='',external_session_audience=''
-			WHERE id=$1 AND active_turn_id=$2 AND active_turn_generation=engine_generation
-			RETURNING user_id,id
-		) DELETE FROM memory_checkpoints cp USING invalidated s
-			WHERE (cp.user_id,cp.session_id)=(s.user_id,s.id)`, session, turn)
+		exec(ctx, t, `UPDATE bot_sessions SET external_session_id='',external_session_audience='',memory_seen_seq=NULL
+     WHERE id=$1 AND active_turn_id=$2 AND active_turn_generation=engine_generation`, session, turn)
 		var user string
 		must(t.QueryRowContext(ctx, "SELECT user_id FROM bot_sessions WHERE id=$1", session).Scan(&user))
 		lang := userLanguage(ctx, t, user)
@@ -406,6 +402,8 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 
 	if !externalChatSessionID.MatchString(externalID) {
 		externalID = ""
+	} else if sameGeneration {
+		reply.memoryDelivery.confirm(ctx, t, key, turn, reply)
 	}
 	res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET external_session_id=CASE WHEN active_turn_engine=chat_engine AND active_turn_generation=engine_generation AND $6<>'' THEN $6 ELSE external_session_id END,
         external_session_audience=CASE WHEN active_turn_engine=chat_engine AND active_turn_generation=engine_generation AND $6<>'' THEN $7 ELSE external_session_audience END,
@@ -431,14 +429,6 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 			replyID = ""
 		}
 		ingressOutcome(ctx, t, key, turn, replyID, "succeeded")
-		if reply.memorySeen > 0 {
-			exec(ctx, t, "UPDATE bot_sessions SET memory_seen_seq=greatest(memory_seen_seq,$2) WHERE id=$1", key, reply.memorySeen)
-		}
-		if sameGeneration && externalID != "" && len(reply.MemoryCheckpoint) == 64 {
-			exec(ctx, t, `INSERT INTO memory_checkpoints(user_id,session_id,checkpoint)
-           SELECT user_id,id,$3 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND external_session_id=$4
-           ON CONFLICT(user_id,session_id) DO UPDATE SET checkpoint=excluded.checkpoint`, p.UserID, key, reply.MemoryCheckpoint, externalID)
-		}
 		finishWorkspaceClose(ctx, t, p.UserID, key, turn, true)
 		return true
 	}
@@ -553,15 +543,12 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	}
 	// The MCP runtime hides global search outside a real owner input.
 	// The callback independently rechecks the persisted turn provenance.
-	var seen, profileSeen int64
+	var delivery *memoryDelivery
+	var profileSeen int64
 	var notice, historyAudience, profileRequest, dispatchTurn string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		admitWorkspaceOrigin(ctx, t, &call)
-		if call.workspaceMode() == "none" && admittedMemoryReceipt(ctx, t, call) {
-			call.AdmittedMemoryReceipt = true
-			payload["memory_admitted"], payload["memory_append_only"] = true, true
-		}
 		payload["root_origin"], payload["workspace_write_mode"] = call.origin(), call.workspaceMode()
 		payload["task_write_allowed"] = taskWriteAllowed(call)
 		if call.IngressID != "" {
@@ -621,7 +608,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 			dispatchTurn = evidence.dispatchTurn
 		}
 		if audience == originOwner {
-			seen = prepareMemorySync(ctx, t, call, target.Generation, payload)
+			delivery = a.prepareMemorySync(ctx, t, call, target, payload, false)
 		}
 	})
 	if profileRequest != "" {
@@ -684,11 +671,24 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	go a.watchDeviceHandoff(runtimeCtx, stop, handoff, p, key, turn, target.Generation)
 	result, err := a.runtimeRequest(runtimeCtx, path, payload, stream)
 	var reply chatModelReply
-	if err == nil && (json.Unmarshal(result, &reply) != nil || strings.TrimSpace(reply.Text) == "" && !committedCard(ctx, a.db, key, turn)) {
+	// Runtime can ask for a cold page only before starting the CLI. A
+	// transport failure or partial response is never a retry signal.
+	if err == nil && delivery != nil && json.Unmarshal(result, &reply) == nil && reply.NeedFull && reply.Text == "" && payload["memory"] == nil && ctx.Err() == nil {
+		tx(ctx, a.db, func(t *sql.Tx) {
+			userLock(ctx, t, p.UserID)
+			require(a.memoryAudience(ctx, t, call) == originOwner, 403, "记忆权限已失效")
+			delivery = a.prepareMemorySync(ctx, t, call, target, payload, true)
+		})
+		result, err = a.runtimeRequest(runtimeCtx, path, payload, stream)
+	}
+	reply = chatModelReply{}
+	if err == nil && (json.Unmarshal(result, &reply) != nil || reply.NeedFull || strings.TrimSpace(reply.Text) == "" && !committedCard(ctx, a.db, key, turn)) {
 		err = modelEmpty
 	}
 	reply.historyAudience = historyAudience
-	reply.memorySeen = seen
+	if err == nil && ctx.Err() == nil {
+		reply.memoryDelivery = delivery
+	}
 	if err == nil && profileSeen > 0 {
 		exec(ctx, a.db, "UPDATE bot_sessions SET profile_seen_seq=greatest(profile_seen_seq,$2) WHERE id=$1 AND active_turn_id=$3", key, profileSeen, turn)
 	}

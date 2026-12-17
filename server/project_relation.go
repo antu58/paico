@@ -60,6 +60,9 @@ func (a *app) proposeProjectRelation(ctx context.Context, call callContext, i in
 		require(k == "action" || k == "code" || k == "name" || k == "description" || k == "relation_description" || k == "context_note" || k == "remember_skipped_location", 400, "unsupported proposal field")
 	}
 	p := projectRelationProposal{ProposalID: id(), Action: i.str("action"), Code: strings.ToUpper(i.str("code")), Name: i.str("name"), Description: i.raw("description"), ContextNote: i.raw("context_note"), RelationDescription: relationDescription(i.raw("relation_description"))}
+	for _, text := range []string{p.Name, p.Description, p.ContextNote, p.RelationDescription} {
+		a.safeMemoryText(text, "")
+	}
 	p.RememberSkippedLocation = i.yes("remember_skipped_location")
 	require(p.Action == "link_existing" || p.Action == "create_and_link" || p.Action == "unlink", 400, "invalid relation action")
 	require(len([]rune(p.Name)) <= 80 && len(p.Description) <= 32<<10 && len(p.ContextNote) <= 1<<20, 400, "invalid proposed project")
@@ -106,11 +109,12 @@ func (a *app) proposeProjectRelation(ctx context.Context, call callContext, i in
 
 // The account lock serializes this read/merge with normal project edits.
 // Preserve the existing Markdown and avoid duplicate location paragraphs.
-func appendProjectContextNote(ctx context.Context, t *sql.Tx, user, project, proposed string) {
+func (a *app) appendProjectContextNote(ctx context.Context, t *sql.Tx, user, project, proposed string) {
 	note := strings.TrimSpace(proposed)
 	if note == "" {
 		return
 	}
+	a.safeMemoryText(proposed, "")
 	var current string
 	must(t.QueryRowContext(ctx, "SELECT context_note FROM projects WHERE user_id=$1 AND id=$2", user, project).Scan(&current))
 	if strings.Contains(strings.TrimSpace(current), note) {
@@ -131,7 +135,10 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 	if cancelConfirmation(i) {
 		choice = "skip"
 	}
-	defer a.quotaWriteLock(ctx, p.UserID)()
+	// Declining a proposed link may explicitly save its location as a personal note.
+	if choice == "skip" {
+		defer a.quotaWriteLock(ctx, p.UserID)()
+	}
 	var stale bool
 	var resultID, resultCode, resultText string
 	group := false
@@ -180,7 +187,7 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 			resultCode = proposal.Code
 			if choice == "link_existing" {
 				if !group {
-					appendProjectContextNote(ctx, t, p.UserID, resultID, proposal.ContextNote)
+					a.appendProjectContextNote(ctx, t, p.UserID, resultID, proposal.ContextNote)
 				}
 				a.changeProjectMembers(ctx, t, p, resultID, group, input{"member_relations": relationPayload([]memberRelation{{BotID: bot, RelationDescription: proposal.RelationDescription}})})
 				resultText = localized(lang, "已加入 ["+resultCode+"] "+name+"。", "Joined ["+resultCode+"] "+name+".")
@@ -190,7 +197,6 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 				a.changeProjectMembers(ctx, t, p, resultID, group, input{"unlink_bot_ids": b})
 				resultText = localized(lang, "已退出 ["+resultCode+"] "+name+"。", "Left ["+resultCode+"] "+name+".")
 			}
-			a.syncProjectMemory(ctx, t, p.UserID, "")
 		}
 		var label string
 		for _, opt := range proposal.card().Fields[0].Options {

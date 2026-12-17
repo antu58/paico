@@ -13,15 +13,16 @@ export function conversationScope(body){
     ingress:body.ingress_mode,permission:body.permission,project:body.project||body.project_id||"",
     webhookPermission:body.webhook_permission,external:body.external===true,im:body.im_connector===true,
     background:body.background===true,rootOrigin:body.root_origin,workspaceWriteMode:body.workspace_write_mode,
-    memoryAudience:body.memory_audience,admittedReceipt:body.memory_admitted===true&&body.memory_append_only===true,ownerReceipt:body.owner_worker_receipt===true,
+    memoryAudience:body.memory_audience,memoryMode:body.memory_mode??body.memoryMode,ownerReceipt:body.owner_worker_receipt===true,
   };
 }
 export function privateMemory(g){
+  if(g.memoryMode==="read_only"&&g.permission==="plain_chat"&&g.memoryAudience==="owner_workbench"&&!g.project)return true;
   if(g.external||g.im||g.project||g.webhookPermission)return false;
   if(g.workspaceWriteMode==="ingress")return g.permission==="plain_chat"&&g.memoryAudience==="owner_workbench"&&
     ["external_im","external_webhook"].includes(g.rootOrigin)&&["require_approval","bot_judged","full_trust"].includes(g.ingress);
   if(g.background&&g.permission==="plain_chat"&&g.memoryAudience==="owner_workbench")
-    return g.admittedReceipt&&g.workspaceWriteMode==="none"||g.workspaceWriteMode==="continuation"&&["owner_workbench","schedule"].includes(g.rootOrigin);
+    return g.workspaceWriteMode==="continuation"&&["owner_workbench","schedule"].includes(g.rootOrigin);
   if(g.permission==="memory_upkeep")
     return g.background&&g.rootOrigin==="memory_upkeep"&&(!g.memoryAudience||g.memoryAudience==="memory_upkeep");
   return !g.background&&(g.permission==="plain_chat"||g.permission==="full")&&
@@ -47,7 +48,7 @@ export function botTurnRules(body,trustedChannel=false,projection={mode:"full"})
   if(body.name)data.name=body.name;
   if(notes&&body.permission!=="memory_upkeep")data.profile=notes;
   if(personal&&projection.mode==="delta")data.memory_delta=projection.delta;
-  if(personal&&projection.mode==="full"&&body.memory?.trim()&&body.memory.trim()!=="# Memory")data.memory=body.memory;
+  if(personal&&projection.mode==="full"&&(body.memory_sync||body.memory?.trim()&&body.memory.trim()!=="# Memory"))data.memory=body.memory;
   // One JSON record. Escaped newlines and delimiters cannot terminate it.
   const quote=record=>JSON.stringify(record,(_,v)=>typeof v==="string"?withoutCapability(body,v):v)
     .replace(/[<>\u2028\u2029]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0"));
@@ -55,10 +56,10 @@ export function botTurnRules(body,trustedChannel=false,projection={mode:"full"})
   if(Buffer.byteLength(quoted)>48<<10){
     const snapshots=[data.profile&&"SOUL.md",data.memory&&"MEMORY.md"].filter(Boolean);
     quoted=quote({name:data.name,memory:data.memory,memory_delta:data.memory_delta,"read_only":snapshots.filter(s=>s!=="MEMORY.md")});
-    if(Buffer.byteLength(quoted)>48<<10)quoted=quote({name:data.name,"read_only":snapshots});
+    if(!body.memory_sync&&Buffer.byteLength(quoted)>48<<10)quoted=quote({name:data.name,"read_only":snapshots});
   }
   const context=quoted&&"Data: "+quoted;
-  return [!trustedChannel&&botKernel(body),body.permission==="memory_upkeep"&&"Memory review:"+(body.memory_append_only?" verify and append only.":""),context].filter(Boolean).join("\n");
+  return [!trustedChannel&&botKernel(body),body.permission==="memory_upkeep"&&"Memory review:",context].filter(Boolean).join("\n");
 }
 
 // Rename a fresh, quota-accounted file rather than editing an existing
@@ -72,6 +73,7 @@ export async function syncBotContext(body,{dir,ensureDescendant,checkedWrite}){
     ["SOUL.md",withoutCapability(body,body.soul??("# "+(body.name??"")+"\n\n"+(body.persona??"")))],
     ["MEMORY.md",personal?withoutCapability(body,body.memory):""],
   ]){
+    if(name==="MEMORY.md"&&personal&&body.memory===undefined)continue;
     const file=join(workspace,name),temp=file+"."+randomUUID()+".tmp";
     const info=await lstat(file).catch(error=>{if(error.code==="ENOENT")return null;throw error});
     if(info&&(!info.isFile()||info.nlink!==1))throw new Error("Invalid Pai context file");

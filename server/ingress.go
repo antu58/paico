@@ -119,6 +119,9 @@ func bindIngress(ctx context.Context, t *sql.Tx, c *callContext) bool {
 	require(err != sql.ErrNoRows, 403, "request no longer active")
 	must(err)
 	c.SourceTaskID, c.IngressID, c.WorkspaceWriteMode = c.TaskID, grant, "ingress"
+	if c.TrustMode != fullTrust || c.Collaboration {
+		c.MemoryMode = "read_only"
+	}
 	require(ingressLive(ctx, t, *c), 403, "request no longer active")
 	return true
 }

@@ -1,4 +1,4 @@
-import { checkpointID, memoryProjection, nativeMemoryProof } from "./memory-projection.mjs";
+import { applyMemoryDelta, memoryProjection } from "./memory-projection.mjs";
 import { execAutoApproval } from "./skiff-mcp.mjs";
 import { approvalConfig, codexSession } from "./codex-approval.mjs";
 import { currentAgyAccount, localAgent } from "./user-cli.mjs";
@@ -7,7 +7,7 @@ import { lstat, mkdir, realpath, rename, rm, writeFile, copyFile, readdir, readF
 import { constants, createReadStream } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { agyAuthWatcher, agySession, agyUnified, hasAgyCredentials, agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, redactor, recordCodexUsage, cachedAgyFamilies } from "./cloud-agents.mjs";
+import { agyAuthWatcher, agySession, agyUnified, hasAgyCredentials, agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, redactor, cachedAgyFamilies } from "./cloud-agents.mjs";
 import { botKernel, botTurnRules, syncBotContext, withoutCapability, preserveOwnerProjectPaths } from "./bot-context.mjs";
 import { argumentLimit, checkArgumentBudget, argumentsFor, copyHistory, mountNativeSkills, sandbox, sessionID, stageExecutable } from "./external-cli.mjs";
 import { redactedTextProjection } from "./chat-stream.mjs";
@@ -46,7 +46,7 @@ export function externalPrompt(body,prefix,suffix,stdio=false){
   const input=string(body.message);
   const limit=stdio?8<<20:argumentLimit-16;
   const text=withoutCapability(body,input);
-  if(Buffer.byteLength(prefix+text+suffix)>limit&&Buffer.byteLength(prefix)>4096){
+  if(!body.memory_sync&&Buffer.byteLength(prefix+text+suffix)>limit&&Buffer.byteLength(prefix)>4096){
     const kernel=botKernel(body);
     if(prefix.startsWith(kernel)||prefix.startsWith("Data: ")||prefix.startsWith("read_only：")){
       prefix=(prefix.startsWith(kernel)?kernel+"\n":"")+"Context truncated; read-only snapshots available.\n\n";
@@ -147,6 +147,7 @@ class ChatResult {
       return;
     }
     if(!e||typeof e!=="object")return;
+    if(e.method==="thread/compacted"||e.type==="context_compacted"||e.type==="session.reset"||e.subtype==="compact_boundary"||e.params?.item?.type==="contextCompaction")this.contextReset=true;
     if(this.engine==="agy"){
       // Native action details can contain file paths, URLs and whole commands.
       const denied=e.result?.denied_actions??e.denied_actions;
@@ -491,6 +492,13 @@ export async function externalChat(body,control,ctx){
     if(resultFile&&await stat(resultFile)){
       const cached=JSON.parse(await runtimeRead(resultFile,maxOutput*4));
       if(state&&cached.turn_id===turnID&&typeof cached.reply?.text==="string"&&cached.reply.external_session_id===state.ref){
+        // A retry can reuse the answer, never its ACK under another
+        // version, process, model or audience.
+        if(body.memory_sync){
+          const prior=memoryProjection({...body,memory:undefined,external_session_id:state.ref,
+            memory_sync:{...body.memory_sync,seen:body.memory_sync.current}},state);
+          if(prior.mode==="need_full"||cached.reply.memory_ack!==body.memory_sync.current)delete cached.reply.memory_ack;
+        }
         onDelta?.(cached.reply.text);return cached.reply;
       }
       throw unrecoverable();
@@ -499,11 +507,17 @@ export async function externalChat(body,control,ctx){
       if(!body.memory_sync)throw unrecoverable();
       state=null;
     }
-    const proof=body.memory_sync&&state?.memory?await nativeMemoryProof(history,engine,state.ref):null;
-    // Recover a lost or replaced verified transcript in a fresh native thread.
-    if(body.memory_sync&&state&&(state.ref!==body.external_session_id||
-        state.memory&&(!proof||proof.hash!==state.memory.history)))state=null;
-    const projectionPlan=memoryProjection(body,state,proof);
+    if(body.memory_sync&&state&&(state.ref!==body.external_session_id||!state.version))state=null;
+    const projectionPlan=memoryProjection(body,state);
+    if(projectionPlan.mode==="need_full")return {memory_need_full:true};
+    if(projectionPlan.mode!=="full"){
+      const file=join(workspace,"MEMORY.md"),info=await stat(file);
+      if(!info?.isFile()||info.nlink!==1||info.size!==state.pageBytes)return {memory_need_full:true};
+      if(projectionPlan.mode==="delta"){
+        try{body.memory=applyMemoryDelta((await runtimeRead(file,64<<10)).toString(),projectionPlan.delta)}
+        catch{return {memory_need_full:true}}
+      }
+    }
     await checkQuota();checkAbort();
     await syncBotContext(body,{dir,ensureDescendant,checkedWrite});
     if(images.length){
@@ -545,7 +559,7 @@ export async function externalChat(body,control,ctx){
       await mkdir(dirname(path),{recursive:true,mode:0o700});
       await writeFile(path,content,{flag:"wx",mode:0o600});
     }
-    if(state)await copyHistory(engine,history,home,options,state.ref);
+    if(state)await copyHistory(engine,history,home,options);
     const filesList=await skillFiles(dir,body.skills);
     const mounted=await mountNativeSkills(engine,home,body.skills,filesList);
     readOnly.push(...mounted);
@@ -660,7 +674,6 @@ export async function externalChat(body,control,ctx){
       await refreshRedactor();checkAbort();
       streamed=cleanReply(text);if(streamed)onDelta(streamed);
     },projection?async(text,final)=>{await refreshRedactor();checkAbort();projection.update(text,final)}:null);
-    if(!personal&&engine==="codex")await recordCodexUsage(home,location).catch(()=>{});
     await refreshRedactor();checkAbort();
     ref=result.ref;
     if(ref&&clean(ref)!==ref||engine!=="zcode"&&!ref)throw unrecoverable();
@@ -672,20 +685,19 @@ export async function externalChat(body,control,ctx){
     const reply={text,thinking:clean(result.thinking).trim(),external_session_id:ref};
     await rm(next,{recursive:true,force:true});
     await mkdir(next,{mode:0o700});
-    await copyHistory(engine,home,next,options,ref);
+    const retained=await copyHistory(engine,home,next,options);
     await scrubHistory(next,known,checkAbort,checkQuota);
     // A successful response records only the history and opaque session
     // reference; the isolated home and CLI credentials are never published.
     const nextState=statePath+".tmp",nextResult=resultFile&&resultFile+".tmp";
     try{
-      let memory;
-      if(projectionPlan.checkpoint&&prompt.startsWith(prefix)&&
-         (projectionPlan.mode==="none"||prefix.includes(projectionPlan.mode==="delta"?'"memory_delta":':'"memory":')||!body.memory?.trim()||body.memory.trim()==="# Memory")){
-        const evidence=await nativeMemoryProof(next,engine,ref,prompt,projectionPlan.mode==="full"?null:proof,result.text);
-        memory=projectionPlan.checkpoint(ref,evidence);
-        if(memory)reply.memory_checkpoint=checkpointID(memory);
-      }
-      await checkedWrite(nextState,JSON.stringify({engine,ref,memory}),{mode:0o600});
+      const {mode}=projectionPlan;
+      const included=mode==="none"||prefix.includes(mode==="delta"?'"memory_delta":':'"memory":');
+      const version=projectionPlan.version&&included&&prompt.startsWith(prefix)&&ref&&retained&&!result.contextReset
+        ?projectionPlan.version:undefined;
+      if(version)reply.memory_ack=version.seq;
+      const pageBytes=mode==="none"?state.pageBytes:Buffer.byteLength(body.memory||"");
+      await checkedWrite(nextState,JSON.stringify({engine,ref,version,pageBytes}),{mode:0o600});
       if(nextResult)await checkedWrite(nextResult,JSON.stringify({turn_id:turnID,reply}),{mode:0o600});
       await checkQuota();checkAbort();
       await publishExternalHistory(dir,next,[[nextState,statePath],...(nextResult?[[nextResult,resultFile]]:[])],checkQuota);

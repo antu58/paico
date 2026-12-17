@@ -967,16 +967,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	// Resume only from the runner-owned record for this worker, never an
 	// arbitrary remote-supplied CLI argument.
 	promptJob.SessionRef = ""
-	if resume && !firstLaunch && (j.Engine == "codex" || j.Engine == "claude") {
-		promptJob.SessionRef = saved.Ref
-		if refErr != nil || j.SessionRef != "" && j.SessionRef != promptJob.SessionRef || !externalSessionHistory(j.Engine, promptJob.SessionRef, agentEnv) {
-			fail(unrecoverableSession)
-			return
-		}
-	}
-	if (isolatedCLI(j.Engine) || j.Engine == "agy" || j.Engine == "gemini") && resume && !firstLaunch {
-		// Agy's conversation database is owned and validated by the CLI.
-		// Only pass the exact runner-recorded ID, never --continue (latest).
+	if sessionEngine && resume && !firstLaunch {
+		// Resume only by the exact runner-owned ID. Never consult a private
+		// transcript and never fall back to launching the job again.
 		promptJob.SessionRef = saved.Ref
 		if refErr != nil || !sessionIDPattern.MatchString(saved.Ref) || j.SessionRef != "" && j.SessionRef != saved.Ref {
 			fail(unrecoverableSession)
@@ -1127,7 +1120,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 	}
 	sessionRef := result.sessionRef
-	if (isolatedCLI(j.Engine) || j.Engine == "agy" || j.Engine == "gemini") && promptJob.SessionRef != "" && sessionRef != "" && sessionRef != promptJob.SessionRef {
+	if promptJob.SessionRef != "" && (sessionRef != "" || j.Engine == "codex" || j.Engine == "claude") && sessionRef != promptJob.SessionRef {
 		fail(unrecoverableSession)
 		return
 	}

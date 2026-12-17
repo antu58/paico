@@ -169,7 +169,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 			t.Fatalf("read-only scoped response invalid: %s", tool)
 		}
 	}
-	// B07: aggregate projected memory growth is rejected before any write.
+	// Project-only changes never write member files or consume file quota.
 	first := filepath.Join(a.root, p.UserID, "bots", member, "MEMORY.md")
 	second := filepath.Join(a.root, p.UserID, "bots", other, "MEMORY.md")
 	firstBefore, err := os.ReadFile(first)
@@ -178,17 +178,17 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	must(err)
 	current := a.cloudStorage(ctx, db, p.UserID)
 	exec(ctx, db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", p.UserID, current.UsedBytes+32)
-	update("projects", project, `{"description":"`+strings.Repeat("长", 1000)+`","link_bot_ids":["`+other+`"]}`, 413)
+	update("projects", project, `{"description":"`+strings.Repeat("长", 1000)+`","link_bot_ids":["`+other+`"]}`, 200)
 	firstAfter, err := os.ReadFile(first)
 	must(err)
 	secondAfter, err := os.ReadFile(second)
 	must(err)
-	if string(firstAfter) != string(firstBefore) || string(secondAfter) != string(secondBefore) || exists(ctx, db, "SELECT 1 FROM project_bots WHERE project_id=$1 AND bot_id=$2", project, other) {
-		t.Fatal("quota rejection changed memory or relation")
+	if string(firstAfter) != string(firstBefore) || string(secondAfter) != string(secondBefore) || !exists(ctx, db, "SELECT 1 FROM project_bots WHERE project_id=$1 AND bot_id=$2", project, other) {
+		t.Fatal("project edit touched memory or lost relation")
 	}
 	exec(ctx, db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", p.UserID, defaultCloudQuotaBytes)
-	// A late transaction failure after file replacement restores all changed
-	// member memories, not just the last one.
+	update("projects", project, `{"unlink_bot_ids":["`+other+`"]}`, 200)
+	// A failed membership change must not affect projection or any file.
 	func() {
 		defer func() { _ = recover() }()
 		defer a.quotaWriteLock(ctx, p.UserID)()

@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { stripVTControlCharacters } from "node:util";
 import { tmpdir } from "node:os";
-import { access, lstat, mkdtemp, open, readdir, realpath, mkdir, writeFile, rename, rm } from "node:fs/promises";
+import { access, lstat, mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 
 export const engines = ["codex","claude","agy","zcode","gemini","copilot","cursor","kimi"];
 export const engineKeys = {
@@ -605,92 +605,6 @@ function geminiLevels(id){
   return /3(?:\.0)?-pro/i.test(id)?["low","high"]:thinkingLevels.gemini;
 }
 const percent = v=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=100;
-const windowName = n=>n%1440===0?n/1440+"天窗口":n%60===0?n/60+"小时窗口":n+"分钟窗口";
-export function parseCodexRateLimit(line,now=Date.now()) {
-  if(!line.includes('"rate_limits"'))return null;
-  const event=json(line),at=Date.parse(event?.timestamp);
-  if(event?.type!=="event_msg"||event.payload?.type!=="token_count"||!event.payload.rate_limits||!Number.isFinite(at)||at>now+60000)return null;
-  const windows=[];
-  for(const w of [event.payload.rate_limits.primary,event.payload.rate_limits.secondary]){
-    if(!w||!percent(w.used_percent)||!Number.isSafeInteger(w.window_minutes)||w.window_minutes<=0)continue;
-    const reset=Number(w.resets_at)*1000;
-    if(reset>0?reset<=now||reset>8640000000000000:at+w.window_minutes*60000<=now)continue;
-    windows.push({name:windowName(w.window_minutes),used_percent:w.used_percent,...(reset>0?{resets_at:new Date(reset).toISOString()}:{})});
-  }
-  return {at,quota:windows.length?{scope:"shared",updated_at:new Date(at).toISOString(),windows}:null};
-}
-async function latestCodexQuotaEvent(home,now) {
-  const files=[],stack=[join(home,".codex","sessions")];
-  let entries=0;
-  if(!await directory(join(home,".codex")))return null;
-  while(stack.length&&entries<20000){
-    const dir=stack.pop();
-    if(!await directory(dir))continue;
-    for(const entry of await readdir(dir,{withFileTypes:true}).catch(()=>[])){
-      if(++entries>20000)break;
-      const path=join(dir,entry.name);
-      if(entry.isDirectory())stack.push(path);
-      else if(entry.isFile()&&entry.name.endsWith(".jsonl")){
-        const info=await lstat(path).catch(()=>null);
-        if(info?.isFile())files.push({path,size:info.size,mtime:info.mtimeMs});
-      }
-    }
-  }
-  files.sort((a,b)=>b.mtime-a.mtime);
-  let best=null,budget=16<<20;
-  for(const {path,size,mtime} of files){
-    if(budget<=0||best&&mtime<best.at)break;
-    const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK).catch(()=>null);
-    if(!handle)continue;
-    try{
-      const info=await handle.stat();
-      if(!info.isFile()||info.size!==size)continue;
-      const n=Math.min(size,budget,4<<20),buf=Buffer.alloc(n);
-      budget-=n;
-      const {bytesRead}=await handle.read(buf,0,n,size-n);
-      if(bytesRead!==n)continue;
-      const lines=buf.toString("utf8").split("\n");
-      if(size>n)lines.shift();
-      for(let i=lines.length-1;i>=0;i--){
-        const found=parseCodexRateLimit(lines[i],now);
-        if(found){if(!best||found.at>best.at)best=found;break}
-      }
-    }finally{await handle.close()}
-  }
-  return best;
-}
-// Workers never merge their isolated transcripts or refreshed credentials
-// into the shared login HOME. Publish only the validated rate-limit event
-// fields, so real cloud executions contribute to the shared usage snapshot.
-let codexUsageTail=Promise.resolve();
-export async function recordCodexUsage(workerHome,location) {
-  const event=await latestCodexQuotaEvent(workerHome,Date.now());
-  if(!event||!location.dir||await realpath(join(location.dir,"home")).catch(()=>null)!==location.home)return;
-  const persist=async()=>{
-    let dir=location.home;
-    for(const name of [".codex","sessions"]){
-      dir=join(dir,name);
-      await mkdir(dir,{mode:0o700}).catch(error=>{if(error.code!=="EEXIST")throw error});
-      if(!await directory(dir))throw new Error("Invalid Codex quota metadata directory");
-    }
-    const target=join(dir,".skiff-cloud-quota.jsonl");
-    const prior=parseCodexRateLimit(await readAgentFile(location.home,".codex/sessions/.skiff-cloud-quota.jsonl"),Date.now());
-    if(prior&&prior.at>event.at)return;
-    const limits={};
-    for(const [i,w] of (event.quota?.windows||[]).entries()){
-      const m=w.name.match(/^(\d+)(天|小时|分钟)窗口$/);
-      if(!m)continue;
-      limits[i===0?"primary":"secondary"]={used_percent:w.used_percent,window_minutes:Number(m[1])*({"天":1440,"小时":60,"分钟":1}[m[2]]),...(w.resets_at?{resets_at:Date.parse(w.resets_at)/1000}:{})};
-    }
-    const body=JSON.stringify({timestamp:new Date(event.at).toISOString(),type:"event_msg",payload:{type:"token_count",rate_limits:limits}})+"\n";
-    const temp=join(dir,".skiff-quota-"+randomUUID());
-    try{await writeFile(temp,body,{flag:"wx",mode:0o600});await rename(temp,target)}
-    finally{await rm(temp,{force:true})}
-  };
-  const task=codexUsageTail.then(persist);
-  codexUsageTail=task.catch(()=>{});
-  await task;
-}
 export function parseAgyQuota(output,now=Date.now(),clean=redactor()) {
   const windows=[],seen=new Set();
   for(const line of output.split("\n")){
@@ -713,12 +627,7 @@ async function scan(rescan) {
   const configurations=await Promise.all(engines.map(engine=>agentConfiguration(engine,location,env)));
   const allSecrets=new Set(configurations.flatMap(c=>[...c.secrets]));
   const results=await Promise.all(engines.map((engine,i)=>probe(engine,location,rescan,configurations[i],allSecrets,env)));
-  const quotas={},now=Date.now();
-  const codex=results[0],agy=results[2];
-  if(codex.p.found){
-    const value=(await latestCodexQuotaEvent(location.home,now))?.quota;
-    if(value)quotas.codex=value;
-  }
+  const quotas={},agy=results[2];
   if(agy.p.available){
     const usage=await probeCommand("agy",agy.executable.file,location,["usage"],agy.clean,env);
     const value=parseAgyQuota(usage.output,Date.now(),agy.clean);

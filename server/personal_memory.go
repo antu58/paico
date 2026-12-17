@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -54,15 +55,11 @@ func topicPath(name string) string { return "memory/" + name + ".md" }
 // Memory accepts ordinary engineering language and paths verbatim. It is
 // separate from the external connector/search presentation scrubbers.
 func (a *app) safeMemoryText(s, token string) string {
-	require(!strings.ContainsRune(s, '\x00') && !strings.Contains(s, "<!-- skiff:") &&
-		(a.root == "" || !strings.Contains(s, a.root+"/")) &&
-		(a.runtimeSecret == "" || !strings.Contains(s, a.runtimeSecret)) &&
-		(token == "" || !strings.Contains(s, token)), 400, "记忆不能包含平台内部凭据、路径或标记")
+	a.checkMemoryContent(s, token)
+	require(!strings.Contains(s, "<!-- skiff:"), 400, "记忆不能包含平台标记")
 	return a.memoryRuntimeText(s, token)
 }
 
-// Only known platform runtime values are scrubbed, never a guessed credential
-// shape, project path or technical word. Excerpts are untrusted data.
 func (a *app) memoryRuntimeText(s, token string) string {
 	return strings.ReplaceAll(a.runtimeLiteralsText(s, token), "<!-- skiff:", "[redacted]")
 }
@@ -159,7 +156,7 @@ func (idx personalIndex) prepend(line string) string {
 	if strings.HasPrefix(strings.TrimSpace(idx.lines[0]), "#") {
 		at = 1
 	}
-	lines := slices.Insert(idx.lines, at, line)
+	lines := slices.Insert(slices.Clip(idx.lines), at, line)
 	return strings.Join(lines, "\n")
 }
 
@@ -229,7 +226,7 @@ func loadMemoryFile(root *os.Root, name string, max int) memoryFile {
 	defer f.Close()
 	current, err := f.Stat()
 	must(err)
-	require(os.SameFile(info, current), 409, "记忆文件已变更")
+	require(os.SameFile(info, current) && current.Sys().(*syscall.Stat_t).Nlink == 1, 409, "记忆文件已变更")
 	var reader io.Reader = f
 	if max > 0 {
 		reader = io.LimitReader(f, int64(max)+1)
@@ -287,7 +284,7 @@ func memoryOffset(i input, key string) int {
 }
 
 // Sort metadata first and open only this page of topic files under userLock.
-func memoryTopics(dir *os.Root, offset int) ([]memoryTopic, int) {
+func memoryTopics(dir *os.Root, offset int, stores ...revisionStore) ([]memoryTopic, int) {
 	list := slices.DeleteFunc(memoryTopicFiles(dir), func(note memoryTopic) bool { return reservedMemoryTopic(note.Topic) })
 	start := min(offset, len(list))
 	end := min(start+20, len(list))
@@ -303,7 +300,11 @@ func memoryTopics(dir *os.Root, offset int) ([]memoryTopic, int) {
 		if file.body != "" && !strings.HasSuffix(file.body, "\n") {
 			note.Lines++
 		}
-		note.Preview = textPreview(strings.Join(strings.Fields(file.body), " "), 100)
+		if len(stores) > 0 {
+			stores[0].current(note.Topic, file.body)
+			note.Topic = stores[0].topicDisplay(note.Topic)
+		}
+		note.Preview = topicPreview(file.body, 100)
 	}
 	return list, next
 }
@@ -386,9 +387,10 @@ type memoryEdit struct {
 	changes                  []memoryChange
 	retired                  int
 	safeArchiveText          func(string) string
-	action, summary          string
+	action                   string
 	source, evidence, target string
 	retract                  bool
+	topicParts               []string
 }
 
 func (m *memoryEdit) change(name string, old memoryFile, body string, exists bool) {
@@ -399,19 +401,39 @@ func (m *memoryEdit) change(name string, old memoryFile, body string, exists boo
 func (m *memoryEdit) index(body string) {
 	m.change("MEMORY.md", m.core, body, true)
 }
+
+// Strip only a leading automatic wrapper. Dates in prose, code and
+// Markdown subsections are user content.
+func stripTopicDate(detail, heading string) string {
+	detail = strings.TrimSpace(detail)
+	for {
+		first, rest, ok := strings.Cut(detail, "\n")
+		if !ok || strings.TrimSuffix(first, "\r") != heading {
+			return detail
+		}
+		detail = strings.TrimSpace(rest)
+	}
+}
+
 func (m *memoryEdit) setTopic(topic, detail string, replace bool) {
 	name := topic + ".md"
 	old := loadMemoryFile(m.topics, name, memoryTopicBytes)
-	body := "## " + m.date + "\n\n" + strings.TrimSpace(detail) + "\n"
+	heading := "## " + m.date
+	detail = stripTopicDate(detail, heading)
+	require(detail != "", 400, "专题正文不能为空")
+	body := heading + "\n\n" + detail + "\n"
 	if old.exists && !replace && old.body != "" {
-		if strings.HasSuffix(old.body, "\n\n"+body) || old.body == body {
+		if old.body == body {
 			return
 		}
-		sep := ""
-		if !strings.HasSuffix(old.body, "\n") {
-			sep = "\n"
+		dates := memoryTopicSection.FindAllString(old.body, -1)
+		if len(dates) > 0 && dates[len(dates)-1] == heading {
+			body = "\n" + detail + "\n"
 		}
-		body = old.body + sep + body
+		if !strings.HasSuffix(old.body, "\n") {
+			body = "\n" + body
+		}
+		body = old.body + body
 	}
 	require(len(body) <= memoryTopicBytes, 400, "主题笔记已达 64 KiB")
 	if replace && old.exists && old.body != "" && old.body != body {
@@ -434,6 +456,7 @@ func (a *app) appendPersonalMemoryTx(ctx context.Context, t *sql.Tx, user, bot, 
 		return old.body
 	}
 	next := m.changes[0].next
+	a.checkMemoryContent(next.body, "")
 	a.checkQuota(ctx, t, user, int64(len(next.body)-len(old.body)))
 	onTransactionRollback(t, func() {
 		defer a.fileLocks.lock(user)()
@@ -443,9 +466,9 @@ func (a *app) appendPersonalMemoryTx(ctx context.Context, t *sql.Tx, user, bot, 
 			log.Print("member memory restore failed")
 		}
 	})
-	(revisionStore{ctx, t, user, bot}).apply(m.changes[0], "owner", source, false, "")
+	(revisionStore{ctx, t, user, bot, a}).apply(m.changes[0], "owner", source, false, "")
 	must(writeMemoryFile(root, "MEMORY.md", next))
-	a.recordMemoryEvent(ctx, t, user, bot, source, m.action, m.summary)
+	a.recordMemoryEvent(ctx, t, user, bot, source, m.action, m.eventRefs())
 	return next.body
 }
 
@@ -459,7 +482,7 @@ func (a *app) rememberSkippedProjectLocation(ctx context.Context, t *sql.Tx, use
 			}
 		}
 		m.index(m.idx.prepend("- " + m.date + " " + entry))
-		m.action, m.summary = "remember", localized(m.lang, "新增：", "Added: ")+entry
+		m.action = "remember"
 	})
 }
 
@@ -495,11 +518,11 @@ func (m *memoryEdit) remember(fact, topic, detail string, replace bool) map[stri
 	}
 	if len(matches) == 0 {
 		m.index(m.idx.prepend(line))
-		m.action, m.summary = "remember", localized(m.lang, "新增：", "Added: ")+factText(line)
+		m.action = "remember"
 	}
 	if detail != "" {
 		m.setTopic(topic, detail, replace)
-		m.action, m.summary = "topic_update", localized(m.lang, "更新主题 ", "Updated topic: ")+topicPath(topic)+" · "+factText(line)
+		m.action = "topic_update"
 	}
 	return map[string]any{"deduplicated": len(matches) > 0 && len(m.changes) == 0}
 }
@@ -539,12 +562,11 @@ func (m *memoryEdit) forget(fact, replacement, topic, archive string, del bool) 
 			return map[string]any{"matched": len(matches), "candidates": candidates}
 		}
 		n := matches[0]
-		old := factText(m.idx.lines[n])
 		lines := slices.Clone(m.idx.lines)
-		m.action, m.summary = "forget", localized(m.lang, "遗忘：", "Forgot: ")+old
+		m.action = "forget"
 		if replacement != "" {
 			line := datedFact(replacement, m.date)
-			m.action, m.summary = "replace", localized(m.lang, "更正：", "Corrected: ")+old+" → "+factText(line)
+			m.action = "replace"
 			dup := m.idx.matches(line, false)
 			if len(dup) == 0 || len(dup) == 1 && dup[0] == n {
 				lines[n] = line
@@ -581,10 +603,6 @@ func (m *memoryEdit) forget(fact, replacement, topic, archive string, del bool) 
 			}
 		}
 		body = strings.Join(idx.lines, "\n")
-		if m.summary != "" {
-			m.summary += localized(m.lang, "；", "; ")
-		}
-		m.summary += localized(m.lang, "移除主题 ", "Removed topic: ") + topicPath(topic)
 		m.action = "topic_delete"
 	} else if len(retiring) != 0 && !m.retract {
 		m.archive(retiring[0])
@@ -601,93 +619,6 @@ func isMemoryTool(tool string) bool {
 		return true
 	}
 	return false
-}
-
-// The active, same-account queue entry is the authorization. Optional dispatch
-// evidence refines success conditions; it isn't a second capability.
-func ownerMemoryEvidence(ctx context.Context, q querier, call callContext) (point memorySavePoint, ok bool) {
-	if call.IngressID != "" {
-		if call.TrustMode != fullTrust || call.Collaboration || !ingressLive(ctx, q, call) {
-			return
-		}
-		point.SourceMessageID = call.SourceMessageID
-		err := q.QueryRowContext(ctx, "SELECT content FROM session_messages WHERE id=$1 AND session_id=$2 AND turn_id=$3 AND role='user'", call.SourceMessageID, call.Session, call.Turn).Scan(&point.OwnerExcerpt)
-		mustUnlessNoRows(err)
-		return point, err == nil
-	}
-	if call.AdmittedMemoryReceipt && admittedMemoryReceipt(ctx, q, call) {
-		var worker string
-		must(q.QueryRowContext(ctx, `SELECT j.id,w.id,w.status,j.body FROM bot_collaboration_turns j
-        JOIN workers w ON (w.user_id,w.id)=(j.user_id,j.worker_id)
-        WHERE j.user_id=$1 AND j.session_id=$2 AND j.turn_id=$3 AND j.kind='worker_receipt'`,
-			call.Actor.UserID, call.Session, call.Turn).Scan(&point.SourceMessageID, &worker, &point.WorkerStatus, &point.DeviceExcerpt))
-		point.WorkerReceipt, point.RequiresSuccess = true, true
-		point.DeviceStates = map[string]string{worker: point.WorkerStatus}
-		return point, true
-	}
-	if call.Permission != "plain_chat" || call.workspaceMode() == "none" {
-		return
-	}
-	var err error
-	if liveContinuation(ctx, q, call) {
-		point.SourceMessageID = call.SourceMessageID
-		if !call.AllowOwnerWorkerMemorySave {
-			if call.Scheduled && !call.Collaboration {
-				err = q.QueryRowContext(ctx, `SELECT content FROM session_messages WHERE session_id=$1 AND id=$2 AND turn_id=$3 AND role='user'`, call.Session, call.SourceMessageID, call.Turn).Scan(&point.OwnerExcerpt)
-			}
-			return point, point.SourceMessageID != "" && err == nil
-		}
-		var deviceID, dispatchTurn string
-		var allowLesson bool
-		err = q.QueryRowContext(ctx, `SELECT j.id,w.id,coalesce(j.receipt_input->>'body',j.body),w.status,coalesce(activity.queue_input->>'activity_turn_id',''),
-		coalesce(activity.queue_input @> '{"allow_failure_lesson":true}',false)
-		FROM (SELECT *,`+receiptInput+` AS receipt_input FROM bot_collaboration_turns) j
-   JOIN workers w ON (w.user_id,w.bot_id,w.session_id,w.id)=(j.user_id,$2,j.session_id,j.worker_id)
-   LEFT JOIN session_messages activity ON activity.id=w.message_id AND activity.session_id=w.session_id AND activity.role='assistant'
-   WHERE j.user_id=$1 AND j.session_id=$3 AND j.turn_id=$4 AND j.kind='worker_receipt' AND w.root_origin='owner_workbench'`,
-			call.Actor.UserID, call.Bot, call.Session, call.Turn).Scan(&point.SourceMessageID, &deviceID, &point.DeviceExcerpt, &point.WorkerStatus, &dispatchTurn, &allowLesson)
-		if err == sql.ErrNoRows {
-			return point, false
-		}
-		must(err)
-		// Keep the exact initiating input when available (including retry-only
-		// dispatches), never require an unrelated later owner message to exist.
-		var denied bool
-		must(q.QueryRowContext(ctx, `SELECT coalesce((SELECT content FROM session_messages WHERE session_id=$1 AND role='user'
-     AND status='sent' AND queue_input @> '{"owner_workbench":true}' AND NOT (queue_input ? 'source') AND NOT webhook_origin
-     ORDER BY created_at DESC,id DESC LIMIT 1),''),coalesce((
-    SELECT m.content FROM session_messages m
-    WHERE m.session_id=$1 AND m.role='user' AND NOT m.webhook_origin
-      AND m.turn_id=nullif($3,'') AND m.status IN ('sent','sending')
-      AND ((m.queue_input @> '{"owner_workbench":true}' AND NOT m.queue_input ? 'source') OR m.queue_input->'source'->>'kind'='schedule') LIMIT 1),''),
-    EXISTS(SELECT FROM session_messages m WHERE m.session_id=$1 AND m.role='user'
-      AND (m.turn_id=nullif($3,'') OR EXISTS(SELECT FROM session_intent_receipts r WHERE r.scope='tool:'||m.id AND r.session_id=m.session_id AND r.result_id=$2))
-      AND (m.webhook_origin OR m.queue_input ? 'source' AND coalesce(m.queue_input->'source'->>'kind','') NOT IN ('schedule','collaboration')))`,
-			call.Session, deviceID, dispatchTurn).Scan(&point.OwnerExcerpt, &point.DispatchOwnerExcerpt, &denied))
-		point.dispatchTurn = dispatchTurn
-		if denied {
-			return point, false
-		}
-		point.WorkerReceipt = true
-		point.DeviceStates = map[string]string{deviceID: point.WorkerStatus}
-		point.RequiresSuccess = !allowLesson || !point.receiptAllowed()
-	} else if call.workspaceMode() == "direct" && searchOwnerTurn(ctx, q, call) {
-		point.directOwner = true
-		err = q.QueryRowContext(ctx, `SELECT m.id,m.content,coalesce((SELECT reply.content FROM session_messages reply
-			WHERE reply.session_id=m.session_id AND reply.reply_to_message_id=m.id AND reply.turn_id=m.turn_id AND reply.role='assistant' AND reply.question_card IS NULL AND NOT reply.interrupted
-			AND reply.status='sent' AND NOT reply.webhook_origin ORDER BY reply.created_at DESC,reply.id DESC LIMIT 1),'')
-			FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id AND m.turn_id=s.active_turn_id
-			WHERE s.id=$1 AND s.active_turn_id=$2 AND s.source_bot_id IS NULL AND m.role='user' AND m.status IN ('sending','sent')
-			AND NOT m.webhook_origin AND NOT (m.queue_input ? 'source') AND m.queue_input @> '{"owner_workbench":true}'
-			ORDER BY m.created_at DESC,m.id DESC LIMIT 1`, call.Session, call.Turn).Scan(&point.SourceMessageID, &point.OwnerExcerpt, &point.AssistantExcerpt)
-	} else {
-		return
-	}
-	if err == sql.ErrNoRows {
-		return point, false
-	}
-	must(err)
-	return point, true
 }
 
 // Revalidate provenance under the same account lock as the file publication.
@@ -721,57 +652,14 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 			point.Action = ""
 			require(json.Unmarshal(raw, &point.Action) == nil, 400, "无效的记忆操作")
 		}
-		require(point.Action == "remember" || point.Action == "update" || point.Action == "forget", 400, "无效的记忆操作")
+		require(point.Action == "remember" || point.Action == "update" || point.Action == "forget" || point.Action == "rename", 400, "无效的记忆操作")
 		if raw, ok := i["previous"]; ok {
 			require(point.Action == "update" && json.Unmarshal(raw, &point.Previous) == nil && strings.TrimSpace(point.Previous) != "" && utf8.RuneCountInString(point.Previous) <= memoryFactChars, 400, "更正需要完整旧事实")
-			point.Previous = a.receiptSafeText(a.safeMemoryText(point.Previous, token))
+			point.Previous = a.safeMemoryText(point.Previous, token)
 		}
 		if raw, ok := i["topic"]; ok {
 			require(json.Unmarshal(raw, &point.Topic) == nil, 400, "无效的主题名")
-			memoryName(point.Topic, false)
-			require(a.receiptSafeText(a.safeMemoryText(point.Topic, token)) == point.Topic, 400, "主题名不能包含凭据")
-			require(!reservedMemoryTopic(point.Topic), 400, "归档卷只读")
-		}
-		scheduleString(i, "entry_id", &point.Entry)
-		scheduleString(i, "section_id", &point.Section)
-		targeted := point.Entry != "" || point.Section != ""
-		require(targeted == (i["expected_revision"] != nil) && (!targeted || point.Action != "remember"), 400, "修改目标与版本须同时提供")
-		if targeted {
-			if point.Topic == "" {
-				err := t.QueryRowContext(ctx, `SELECT topic FROM memory_revisions WHERE user_id=$1 AND bot_id=$2 AND status='current'
-                AND ($3='' OR entry_id=$3) AND ($4='' OR section_id=$4)`, user, bot, point.Entry, point.Section).Scan(&point.Topic)
-				require(err != sql.ErrNoRows, 409, "MEMORY_ENTRY_CHANGED: 目标已撤回或不存在")
-				must(err)
-			}
-			require(json.Unmarshal(i["expected_revision"], &point.Revision) == nil && point.Revision > 0, 400, "无效的记忆版本")
-		}
-		require(point.OldText == "" || point.Topic != "" && point.Action == "update" && point.Previous == "", 400, "原文替换仅适用于专题")
-		require(point.Topic == "" || point.Action == "remember" || targeted || point.OldText != "", 409, "MEMORY_REVISION_REQUIRED: 请提供小节或条目及当前版本")
-		if call.workspaceMode() == "continuation" || call.AdmittedMemoryReceipt {
-			require(point.Action == "remember", 403, "延续轮仅可追加记忆")
-			require(a.receiptSafeText(point.Note) == point.Note, 400, "设备资料含凭据，请仅提交事实")
-			point.DeviceExcerpt = clipMemoryBytes(a.memoryRuntimeText(a.receiptSafeText(point.DeviceExcerpt), token), 2048)
-		}
-		point.checkTurnDevices(ctx, t, user, bot)
-		point.DispatchOwnerExcerpt = clipMemoryBytes(a.receiptSafeText(a.memoryRuntimeText(point.DispatchOwnerExcerpt, token)), 2048)
-		point.Note = a.receiptSafeText(point.Note)
-		require((point.Topic != "" && len(point.Note) <= memoryTopicBytes || utf8.RuneCountInString(point.Note) <= memoryFactChars) && !memoryTopicPointer.MatchString(factText(point.Note)), 400, "请提交简短事实，主题另传 topic")
-		point.OwnerExcerpt = clipMemoryBytes(a.receiptSafeText(a.memoryRuntimeText(point.OwnerExcerpt, token)), 2048)
-		point.AssistantExcerpt = clipMemoryBytes(a.receiptSafeText(a.memoryRuntimeText(point.AssistantExcerpt, token)), 2048)
-		fresh := persistMemorySave(ctx, t, user, bot, &point)
-		status, summary = "noop", "记忆已存在，无需重复保存"
-		if !point.receiptAllowed() || point.Status == "insufficient_evidence" {
-			status, summary = "rejected", firstConfigured(point.Summary, "未满足保存条件")
-			return
-		}
-		if !fresh {
-			if point.Status == "noop" && point.Summary != "" {
-				summary = point.Summary
-			}
-			if point.Status != "saved" && point.Status != "noop" {
-				status, summary = "rejected", "旧请求未完成，请重新确认"
-			}
-			return
+			point.Topic = topicName(a.safeMemoryText(point.Topic, token))
 		}
 		defer a.fileLocks.lock(user)()
 		root := openMemoryRoot(a.root, user, bot)
@@ -779,6 +667,45 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 		topics := topicDirectory(root, false)
 		if topics != nil {
 			defer topics.Close()
+		}
+		store := revisionStore{ctx, t, user, bot, a}
+		if point.Topic != "" {
+			point.Topic = store.topicKey(topics, point.Topic, point.Action == "remember")
+		}
+		scheduleString(i, "entry_id", &point.Entry)
+		scheduleString(i, "section_id", &point.Section)
+		targeted := point.Entry != "" || point.Section != ""
+		require(targeted == (i["expected_revision"] != nil) && (!targeted || point.Action != "remember"), 400, "修改目标与版本须同时提供")
+		if targeted {
+			if point.Topic == "" {
+				err := t.QueryRowContext(ctx, `SELECT topic FROM memory_revisions WHERE user_id=$1 AND bot_id=$2 AND ($3='' OR entry_id=$3) AND ($4='' OR section_id=$4) ORDER BY revision DESC LIMIT 1`, user, bot, point.Entry, point.Section).Scan(&point.Topic)
+				require(err != sql.ErrNoRows, 409, "MEMORY_ENTRY_CHANGED: 目标已撤回或不存在")
+				must(err)
+			}
+			require(json.Unmarshal(i["expected_revision"], &point.Revision) == nil && point.Revision > 0, 400, "无效的记忆版本")
+		}
+		require(point.OldText == "" || point.Topic != "" && point.Action == "update" && point.Previous == "", 400, "原文替换仅适用于专题")
+		require(point.Topic == "" || point.Action == "remember" || point.Action == "rename" || targeted || point.OldText != "", 409, "MEMORY_REVISION_REQUIRED: 请提供条目及当前版本")
+		if point.WorkerReceipt {
+			require(point.Action == "remember", 403, "设备回执只能追加事实")
+		}
+		require((point.Topic != "" || utf8.RuneCountInString(point.Note) <= memoryFactChars) && !memoryTopicPointer.MatchString(factText(point.Note)), 400, "请提交简短事实，主题另传 topic")
+		fresh := persistMemorySave(ctx, t, user, bot, &point)
+		status, summary = "noop", "记忆已存在，无需重复保存"
+		if point.WorkerReceipt && point.WorkerStatus != "succeeded" {
+			exec(ctx, t, "UPDATE bot_memory_save_requests SET status='insufficient_evidence' WHERE id=$1", point.SaveID)
+			status, summary = "rejected", firstConfigured(point.Summary, "未满足保存条件")
+			return
+		}
+		if !fresh {
+			resultID, resultRev = point.resultID, point.resultRev
+			if point.Status == "noop" && point.Summary != "" {
+				summary = point.Summary
+			}
+			if point.Status != "saved" && point.Status != "noop" {
+				status, summary = "rejected", "旧请求未完成，请重新确认"
+			}
+			return
 		}
 		core := loadMemoryFile(root, "MEMORY.md", 0)
 		require(core.exists, 409, "核心记忆文件缺失")
@@ -790,17 +717,35 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 		if point.WorkerReceipt || call.workspaceMode() == "continuation" {
 			m.source = "device_receipt"
 		}
-		if targeted || point.OldText != "" {
-			status, summary = (revisionStore{ctx, t, user, bot}).patch(&m, point, i)
+		if point.Action == "rename" {
+			require(point.Topic != "" && !targeted, 400, "请指定原专题和新名称")
+			store.renameTopic(topics, point.Topic, point.Note)
+			m.action = "topic_update"
+			status, summary = "saved", "已重命名专题"
+		} else if targeted || point.OldText != "" {
+			status, summary = store.patch(&m, point, i)
 		} else {
+			if point.Topic != "" && point.Action == "remember" {
+				file := loadMemoryFile(topics, point.Topic+".md", memoryTopicBytes)
+				point.Note = stripTopicDate(point.Note, "## "+m.date)
+				for _, entry := range store.current(point.Topic, file.body) {
+					body := strings.TrimSpace(entry.Body)
+					if head, rest, ok := strings.Cut(body, "\n"); ok && memoryTopicSection.MatchString(head) {
+						body = rest
+					}
+					if factKey(body) == factKey(point.Note) {
+						return
+					}
+				}
+			}
 			status, summary = m.savePoint(point)
 		}
 		// A later explicit lock is meaningful even if the fact already exists.
 		// Supersede only its metadata, preserving the exact line and position.
 		if status == "noop" && m.source == "owner_pinned" && point.Action == "remember" && point.Topic == "" {
-			if saved := (revisionStore{ctx, t, user, bot}).pinExisting(core.body, point.Note, point.SourceMessageID); saved {
+			if saved := store.pinExisting(core.body, point.Note, point.SourceMessageID); saved {
 				status, summary = "saved", "已锁定长期记忆"
-				m.action, m.summary = "remember", systemMessage(m.lang, summary)
+				m.action = "remember"
 			}
 		}
 		auditStatus := status
@@ -809,10 +754,13 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 		}
 		if status == "saved" {
 			a.publishPersonalEdit(ctx, t, root, user, bot, token, point.SaveID, &m)
-			if point.Topic != "" && point.Action != "forget" {
+			if point.Topic != "" && point.Action != "forget" && point.Action != "rename" {
 				verifyCurrentTopic(root, point.Topic)
 			}
-			a.recordMemoryEvent(ctx, t, user, bot, call.Session, m.action, m.summary)
+			if m.retract {
+				m.action = "forget"
+			}
+			a.recordMemoryEvent(ctx, t, user, bot, call.Session, m.action, m.eventRefs())
 			if point.Action != "forget" {
 				err := t.QueryRowContext(ctx, `SELECT entry_id,revision FROM memory_revisions
                WHERE user_id=$1 AND bot_id=$2 AND topic=$3 AND status='current' AND evidence_ref=$4
@@ -824,7 +772,7 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 			count = 1
 		}
 		summary = systemMessage(userLanguage(ctx, t, user), summary)
-		exec(ctx, t, "UPDATE bot_memory_save_requests SET status=$2,result_summary=$3,updated_at=clock_timestamp() WHERE id=$1", point.SaveID, auditStatus, summary)
+		exec(ctx, t, "UPDATE bot_memory_save_requests SET status=$2,result_summary=$3,result_entry_id=$4,result_revision=$5,updated_at=clock_timestamp() WHERE id=$1", point.SaveID, auditStatus, summary, resultID, resultRev)
 	})
 	release()
 	a.publishMemorySaveStatus(context.WithoutCancel(ctx), memorySaveKey{user, bot}, call.Session, status, count, summary)
@@ -843,7 +791,7 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 var topicHeading = regexp.MustCompile(`(?m)^[ \t]*(?:(?:#{1,6}|[-*+]|[0-9]+[.)])(?:[ \t]+|$))+(?:[0-9]{4}-[0-9]{2}-[0-9]{2}\b[ \t]*)?`)
 
 func topicPreview(note string, limit int) string {
-	return textPreview(factText(topicHeading.ReplaceAllString(note, "")), limit)
+	return memoryPreview(factText(topicHeading.ReplaceAllString(note, "")), limit)
 }
 
 var memoryTopicSection = regexp.MustCompile(`(?m)^## [0-9]{4}-[0-9]{2}-[0-9]{2}$`)
@@ -869,13 +817,6 @@ func (m *memoryEdit) savePoint(p memorySavePoint) (string, string) {
 			// Keep the pointer short. Compare complete entries, not the
 			// preview: two notes may have the same opening sentence.
 			fact, detail = firstConfigured(topicPreview(p.Note, 96), p.Topic), p.Note
-			old := loadMemoryFile(m.topics, p.Topic+".md", memoryTopicBytes)
-			for _, entry := range memoryTopicSection.Split(old.body, -1) {
-				if factKey(entry) == factKey(p.Note) {
-					detail = ""
-					break
-				}
-			}
 		}
 		m.remember(fact, p.Topic, detail, false)
 	}
@@ -889,6 +830,7 @@ func (a *app) publishPersonalEdit(ctx context.Context, t *sql.Tx, root *os.Root,
 	var delta int64
 	for n := range m.changes {
 		c := &m.changes[n]
+		a.checkMemoryContent(c.next.body, token)
 		if strings.HasPrefix(c.name, "memory/") && c.next.exists {
 			c.next.body = a.safeMemoryText(c.next.body, token)
 			require(len(c.next.body) <= memoryTopicBytes, 400, "主题笔记已达 64 KiB")
@@ -896,18 +838,9 @@ func (a *app) publishPersonalEdit(ctx context.Context, t *sql.Tx, root *os.Root,
 		delta += int64(len(c.next.body) - len(c.old.body))
 	}
 	a.checkQuota(ctx, t, user, delta)
-	store := revisionStore{ctx, t, user, bot}
+	store := revisionStore{ctx, t, user, bot, a}
 	for _, c := range m.changes {
-		if marker := store.apply(c, firstConfigured(m.source, "upkeep"), firstConfigured(m.evidence, request), m.retract, m.target); marker != "" && !strings.HasPrefix(m.summary, "retracted ") && !strings.HasPrefix(m.summary, "superseded ") {
-			m.summary = marker
-		}
-	}
-	if m.retract || m.action == "replace" || m.action == "forget" || m.action == "topic_delete" || strings.HasPrefix(m.summary, "superseded ") {
-		// Older unread notices may themselves contain the withdrawn value.
-		exec(ctx, t, "UPDATE bot_memory_events SET summary=$3 WHERE user_id=$1 AND bot_id=$2", user, bot, systemMessage(m.lang, "个人记忆已变更"))
-		if !strings.HasPrefix(m.summary, "retracted ") && !strings.HasPrefix(m.summary, "superseded ") {
-			m.summary = systemMessage(m.lang, "个人记忆已变更")
-		}
+		store.apply(c, firstConfigured(m.source, "upkeep"), firstConfigured(m.evidence, request), m.retract, m.target, m.topicParts)
 	}
 	orderMemoryChanges(m.changes)
 	var applied []memoryChange
@@ -925,7 +858,6 @@ func (a *app) publishPersonalEdit(ctx context.Context, t *sql.Tx, root *os.Root,
 		applied = append(applied, c)
 		must(writeMemoryFile(root, c.name, c.next))
 	}
-
 }
 
 func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContext, tool, token string, i input) {
@@ -938,13 +870,8 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 	upkeep := call.Permission == "memory_upkeep" && call.origin() == originMemory && call.Turn != "" &&
 		!call.External && !call.IM && !call.Collaboration && !call.Scheduled && call.Project == "" &&
 		call.Webhook.ID == "" && call.Webhook.Permission == ""
-	var point memorySavePoint
 	if write {
-		point = call.MemorySaveResult.bind(i)
 		require(upkeep && call.UpkeepGuard != nil && a.validMemoryUpkeep(ctx, a.db, call), 403, "仅有效的后台整理轮次可写个人记忆")
-		if call.ReceiptSaveOnly {
-			require(tool == "remember_fact" && !scheduleBool(i, "replace_topic", false), 403, "设备资料核实轮次仅可补充记忆")
-		}
 		call.UpkeepGuard.mu.Lock()
 		defer call.UpkeepGuard.mu.Unlock()
 		var release func()
@@ -968,31 +895,38 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 		}
 		var fact, detail, topic, replacement, archive string
 		scheduleString(i, "topic", &topic)
-		topicUpdate := point.Action == "update" && point.Topic != ""
-		if topicUpdate {
-			require(tool == "remember_fact" && topic == point.Topic && scheduleBool(i, "replace_topic", false) && strings.TrimSpace(i.str("detail")) != "", 400, "更正专题须用原主题名及 replace_topic=true 提交完整新版，旧版自动归档")
-			require(loadMemoryFile(topics, topic+".md", memoryTopicBytes).exists, 409, "当前专题不存在，请先核实")
-		}
-		if write && topic != "" {
-			require(a.safeMemoryText(topic, token) == topic, 400, "主题名不能包含凭据")
+		store := revisionStore{ctx, t, user, bot, a}
+		if topic != "" {
+			if tool == "read_memory_topic" && strings.HasPrefix(topic, "memory/") {
+				topic = memoryName(topic, true)
+			}
+			if reservedMemoryTopic(topic) && !write {
+				fail(404, "归档不参与召回")
+			}
+			topic = store.topicKey(topics, a.safeMemoryText(topic, token), tool == "remember_fact" || tool == "demote_fact")
 		}
 		switch tool {
 		case "read_memory_index":
 			scheduleFields(i, "offset", "content_offset", "query", "scope")
 			require(i.str("scope") == "" || i.str("scope") == "hot" || i.str("scope") == "all_current", 400, "invalid scope")
 			if i.str("scope") == "all_current" || i["query"] != nil {
-				result = (revisionStore{ctx, t, user, bot}).search(root, topics, i.str("query"), memoryOffset(i, "offset"))
+				result = store.search(root, topics, i.str("query"), memoryOffset(i, "offset"))
 				return
 			}
 			core := loadMemoryFile(root, "MEMORY.md", 0)
 			require(core.exists, 409, "核心记忆文件缺失")
 			idx := parsePersonalIndex(core.body)
 			verifyWithdrawnIndex(ctx, t, user, bot, idx)
-			text := []rune(idx.view(false))
+			view := idx.view(false)
+			a.checkMemoryContent(view, token)
+			text := []rune(view)
 			start := min(memoryOffset(i, "content_offset"), len(text))
 			end := min(start+32768, len(text))
-			page, next := memoryTopics(topics, memoryOffset(i, "offset"))
+			page, next := memoryTopics(topics, memoryOffset(i, "offset"), store)
 			index := map[string]any{"path": "MEMORY.md", "content": string(text[start:end]), "topics": page}
+			if !upkeep && call.MemoryMode != "read_only" {
+				index["projects"] = a.projectNotes(ctx, t, user, bot)
+			}
 			if end < len(text) {
 				index["next_content_offset"] = end
 			}
@@ -1003,8 +937,11 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			return
 		case "list_memory_topics":
 			scheduleFields(i, "offset")
-			page, next := memoryTopics(topics, memoryOffset(i, "offset"))
+			page, next := memoryTopics(topics, memoryOffset(i, "offset"), store)
 			directory := map[string]any{"topics": page}
+			if !upkeep && call.MemoryMode != "read_only" && memoryOffset(i, "offset") == 0 {
+				directory["projects"] = a.projectNotes(ctx, t, user, bot)
+			}
 			if next != 0 {
 				directory["next_offset"] = next
 			}
@@ -1016,7 +953,7 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			require(!reservedMemoryTopic(topic), 404, "归档不参与召回")
 			file := loadMemoryFile(topics, topic+".md", memoryTopicBytes)
 			require(file.exists, 404, "主题笔记不存在")
-			result = memorySections((revisionStore{ctx, t, user, bot}).current(topic, file.body), i)
+			result = memorySections(store.current(topic, file.body), i)
 			return
 		}
 		defer a.fileLocks.lock(user)()
@@ -1037,12 +974,9 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			if scheduleBool(i, "replace_topic", false) && topic != "" {
 				memoryName(topic, false)
 				require(!reservedMemoryTopic(topic), 400, "归档卷只读")
-				require(len(loadMemoryFile(topics, topic+".md", memoryTopicBytes).body) <= memoryFactChars, 409, "长专题仅允许按版本局部更正")
+				require(utf8.RuneCountInString(loadMemoryFile(topics, topic+".md", memoryTopicBytes).body) <= memoryFactChars, 409, "长专题仅允许按版本局部更正")
 			}
 			scheduleString(i, "detail", &detail)
-			if call.ReceiptSaveOnly {
-				require(a.receiptSafeText(fact) == fact && a.receiptSafeText(detail) == detail, 400, "设备资料含凭据，请仅保存事实")
-			}
 			result = m.remember(a.safeMemoryText(fact, token), topic, a.safeMemoryText(detail, token), scheduleBool(i, "replace_topic", false))
 		} else if tool == "demote_fact" {
 			scheduleFields(i, "fact", "facts", "topic", "keep_pointer")
@@ -1063,7 +997,6 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			result = m.forget(fact, a.safeMemoryText(replacement, token), topic, archive, scheduleBool(i, "delete_topic", false))
 		}
 		if len(m.changes) == 0 {
-			point.finish(ctx, t, "noop", "")
 			return
 		}
 		require(guard.removed+m.retired <= max(1, call.UpkeepBaselineFacts/4), 409, "UPKEEP_REMOVAL_LIMIT: 本轮已达退役上限，请优先降级原文或等下轮整理")
@@ -1073,20 +1006,8 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 				nextHash = parsePersonalIndex(c.next.body).personalDigest()
 			}
 		}
-		a.publishPersonalEdit(ctx, t, root, user, bot, token, point.SaveID, &m)
-		if topicUpdate {
-			verifyCurrentTopic(root, point.Topic)
-		}
-		action, source := "upkeep", firstConfigured(point.SessionID, call.MemorySourceSession)
-		if m.action == "topic_update" && nextHash == guard.expectedHash {
-			action = "topic_update"
-		}
-		a.recordMemoryEvent(ctx, t, user, bot, source, action, m.summary)
-		summary := textPreview(a.upkeepText(m.summary), 300)
-		if containsHan(summary) {
-			summary = localized(m.lang, summary, "Memory saved.")
-		}
-		point.finish(ctx, t, "saved", summary)
+		a.publishPersonalEdit(ctx, t, root, user, bot, token, call.Turn, &m)
+		a.recordMemoryEvent(ctx, t, user, bot, "", "upkeep", m.eventRefs())
 		onTransactionCommit(t, func() {
 			guard.expectedHash = nextHash
 			guard.removed += m.retired
@@ -1113,10 +1034,23 @@ func verifyCurrentTopic(root *os.Root, topic string) {
 	fail(409, "当前专题索引缺失")
 }
 
-func (a *app) recordMemoryEvent(ctx context.Context, t *sql.Tx, user, bot, source, action, summary string) {
-	summary = textPreview(a.upkeepText(summary), 300)
+func (m *memoryEdit) eventRefs() *memoryRange {
+	for _, c := range m.changes {
+		if c.name == "MEMORY.md" {
+			change := memoryRanges(m.idx.hotView(), parsePersonalIndex(c.next.body).hotView())
+			return &change
+		}
+	}
+	return &memoryRange{}
+}
+
+func (a *app) recordMemoryEvent(ctx context.Context, t *sql.Tx, user, bot, source, action string, refs *memoryRange) {
+	var ranges any
+	if refs != nil {
+		ranges = string(mustJSON(refs))
+	}
 	var eventID int64
-	must(t.QueryRowContext(ctx, `INSERT INTO bot_memory_events(user_id,bot_id,source_session_id,action,summary) VALUES($1,$2,nullif($3,''),$4,$5) RETURNING id`, user, bot, source, action, summary).Scan(&eventID))
+	must(t.QueryRowContext(ctx, `INSERT INTO bot_memory_events(user_id,bot_id,source_session_id,action,change_refs) VALUES($1,$2,nullif($3,''),$4,$5) RETURNING id`, user, bot, source, action, ranges).Scan(&eventID))
 	transactionVerifiers.Store(t, func() (bool, error) {
 		check, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -1134,8 +1068,7 @@ func (a *app) recordMemoryEvent(ctx context.Context, t *sql.Tx, user, bot, sourc
 		err = probe.QueryRowContext(check, "SELECT EXISTS(SELECT 1 FROM bot_memory_events WHERE user_id=$1 AND bot_id=$2 AND id=$3)", user, bot, eventID).Scan(&found)
 		return found, err
 	})
-	// Only the next committed owner reply may consume a notification about
-	// other sessions' unseen changes; only a successful foreground turn may.
+	// Keep anchors per Pai; event IDs are global and need not be consecutive.
 	exec(ctx, t, `DELETE FROM bot_memory_events WHERE user_id=$1 AND bot_id=$2 AND id <= (SELECT id FROM bot_memory_events WHERE user_id=$1 AND bot_id=$2 ORDER BY id DESC OFFSET 100 LIMIT 1)`, user, bot)
 	exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('bot.updated',$1,'bot',$2,'{}'),('cloud_storage.updated',$1,'workspace',$1,'{}')`, user, bot)
 }

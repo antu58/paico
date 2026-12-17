@@ -83,8 +83,8 @@ func TestMemoryIndexBoundedPages(t *testing.T) {
 		}
 		offset = int(result["next_content_offset"].(float64))
 	}
-	if content.String() != managed {
-		t.Fatal("managed memory page lost content")
+	if content.Len() != 0 || memoryContents(t, filepath.Join(dir, "MEMORY.md")) != managed {
+		t.Fatal("legacy block projected or rewritten")
 	}
 }
 

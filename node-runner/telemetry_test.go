@@ -3,56 +3,19 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
-func TestCodexRateLimits(t *testing.T) {
-	now := time.Now().UTC()
-	reset := now.Add(7 * 24 * time.Hour).Unix()
-	event := func(at time.Time, limits string) string {
-		return fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":%s}}`, at.Format(time.RFC3339Nano), limits)
+func TestCodexQuotaNeverReadsPrivateHistory(t *testing.T) {
+	if _, ok := quotaProbes["codex"]; ok {
+		t.Fatal("private quota probe enabled")
 	}
-	valid := fmt.Sprintf(`{"limit_id":"codex","limit_name":null,"primary":{"used_percent":10.0,"window_minutes":10080,"resets_at":%d},"secondary":{"used_percent":0.0,"window_minutes":300,"resets_at":%d},"credits":null}`, reset, now.Add(time.Hour).Unix())
-	_, q := parseCodexRateLimit([]byte(event(now.Add(-time.Second), valid)), now)
-	if q == nil || len(q.Windows) != 2 || q.Windows[0].Name != "7天窗口" || q.Windows[0].Group != "" || *q.Windows[0].UsedPercent != 10 || q.Windows[1].Name != "5小时窗口" || q.Windows[1].Group != "" || *q.Windows[1].UsedPercent != 0 || q.Windows[0].ResetsAt.Unix() != reset {
-		t.Fatalf("incorrect Codex quota %+v", q)
-	}
-	root := t.TempDir()
-	dir := filepath.Join(root, "2026", "12", "06")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	older := filepath.Join(dir, "rollout-old.jsonl")
-	newer := filepath.Join(dir, "rollout-new.jsonl")
-	if err := os.WriteFile(older, []byte(event(now.Add(-time.Hour), `{"primary":{"used_percent":55,"window_minutes":300}}`)+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(newer, []byte(event(now.Add(-time.Second), valid)+"\n"+`{"type":"event_msg","payload":{"type":"token_count","rate_limits":null}}`+"\n{"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(older, now, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(newer, now.Add(-time.Second), now.Add(-time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	q = readCodexQuota(root, now)
-	if q == nil || *q.Windows[0].UsedPercent != 10 {
-		t.Fatalf("did not select latest event across rollouts: %+v", q)
-	}
-	if err := os.WriteFile(newer, []byte(event(now, fmt.Sprintf(`{"primary":{"used_percent":50,"window_minutes":300,"resets_at":%d},"secondary":{"window_minutes":300}}`, now.Add(-time.Second).Unix()))+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if q = readCodexQuota(root, now); q != nil {
-		t.Fatal("expired/missing usage resurrected old quota")
-	}
-	if q = readCodexQuota(filepath.Join(root, "absent"), now); q != nil {
-		t.Fatal("missing sessions returned quota")
+	s := nodeTelemetry{}
+	if s.codexQuotaLocked(nil) != nil {
+		t.Fatal("fabricated usage")
 	}
 }
 
@@ -106,7 +69,7 @@ func TestRealAgentQuotaProbes(t *testing.T) {
 	if os.Getenv("SKIFF_TEST_REAL_TELEMETRY") != "1" {
 		t.Skip("optional local real-source check")
 	}
-	for _, engineName := range []string{"codex", "agy"} {
+	for _, engineName := range []string{"agy"} {
 		path, err := exec.LookPath(engineName)
 		if err != nil {
 			t.Logf("%s not installed; omitted", engineName)

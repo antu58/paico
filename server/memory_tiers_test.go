@@ -32,7 +32,7 @@ func TestHotMemoryTurnProjection(t *testing.T) {
 		total, loaded int
 		suffix        string
 	}{
-		{memoryHotFactLimit + 3, memoryHotFactLimit, ""},
+		{memoryHotFactLimit + 3, memoryHotFactLimit + 3, ""},
 		{100, memoryHotIndexBytes / (len("- 2000-01-01 row-000 \n") + len(strings.Repeat("界", 300))), strings.Repeat("界", 300)},
 	} {
 		var source strings.Builder
@@ -44,7 +44,7 @@ func TestHotMemoryTurnProjection(t *testing.T) {
 		must(os.WriteFile(path, []byte(source.String()), 0600))
 		api.send("加载记忆", "queue", nil, 200)
 		got := <-payloads
-		if !strings.Contains(got, managed) || !strings.Contains(got, "row-000") || !strings.Contains(got, fmt.Sprintf("row-%03d", tc.loaded-1)) || strings.Contains(got, fmt.Sprintf("row-%03d", tc.loaded)) || !strings.Contains(got, fmt.Sprintf("%d older entries omitted", tc.total-tc.loaded)) {
+		if strings.Contains(got, "管理区") || !strings.Contains(got, "桌面设备") || !strings.Contains(got, "row-000") || !strings.Contains(got, fmt.Sprintf("row-%03d", tc.loaded-1)) || strings.Contains(got, fmt.Sprintf("row-%03d", tc.loaded)) || tc.total > tc.loaded && !strings.Contains(got, fmt.Sprintf("%d older entries omitted", tc.total-tc.loaded)) {
 			t.Fatal("incorrect bounded turn projection")
 		}
 		if source.String() != memoryContents(t, path) {
@@ -94,10 +94,10 @@ func TestUpkeepTierGuardsAndVerbatimDemotion(t *testing.T) {
 	}
 	f.tool(token, "demote_fact", map[string]any{"facts": []string{"细节甲", "- 2001-01-01 首项  保留空格"}, "topic": "notes"}, 200)
 	f.tool(token, "demote_fact", map[string]any{"fact": "细节乙", "topic": "notes", "keep_pointer": true}, 200)
-	if got := memoryContents(t, filepath.Join(notesDir, "notes.md")); got != "- 2001-01-01 首项  保留空格\n- 2001-01-02 细节甲\n- 2001-01-03 细节乙\n" {
+	if got := memoryContents(t, filepath.Join(dir, testTopicPath(f, "notes"))); got != "- 2001-01-01 首项  保留空格\n- 2001-01-02 细节甲\n- 2001-01-03 细节乙\n" {
 		t.Fatal(got)
 	}
-	if got := memoryContents(t, path); strings.Contains(got, "细节") || strings.Count(got, "详见 memory/notes.md") != 1 || !strings.Contains(got, managed) {
+	if got := memoryContents(t, path); strings.Contains(got, "细节") || strings.Count(got, "详见 "+testTopicPath(f, "notes")) != 1 || !strings.Contains(got, managed) {
 		t.Fatal(got)
 	}
 	before = memoryContents(t, archivePath)
@@ -180,7 +180,7 @@ func TestMonthlyArchiveRolloverAndPrompt(t *testing.T) {
 		t.Fatal(claim)
 	}
 	prompt := attempt.payload["message"].(string)
-	for _, want := range []string{"主题预览", "36 other topics available", "Personal entries: 155.", "细节-154", "memory.demote preserves original lines"} {
+	for _, want := range []string{"主题预览", "36 other topics available", "Personal entries: 155."} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("missing %q", want)
 		}
@@ -190,7 +190,7 @@ func TestMonthlyArchiveRolloverAndPrompt(t *testing.T) {
 			t.Fatal(not)
 		}
 	}
-	if !utf8.ValidString(prompt) || len(prompt) > 20<<10 || !strings.Contains(attempt.payload["memory"].(string), "5 older entries omitted") {
+	if !utf8.ValidString(prompt) || len(prompt) > 20<<10 || !strings.Contains(attempt.payload["memory"].(string), "细节-154") {
 		t.Fatal("unbounded or incomplete tier context")
 	}
 }

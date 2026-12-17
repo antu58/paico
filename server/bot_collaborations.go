@@ -104,16 +104,13 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 			WHERE w.user_id=$1 AND w.bot_id=$2 AND ($3='' OR w.session_id=$3) AND ($4='' OR w.id=$4) AND (NOT $5 OR w.status IN ('queued','running','waiting_user')) ORDER BY w.created_at DESC,w.id`, user, call.Bot, session, worker, i.yes("active_only"), call.Session)
 		var observed []map[string]any
 		must(json.Unmarshal(items, &observed))
-		var terminal []string
 		for _, row := range observed {
 			if row["session_id"] == call.Session && (row["status"] == "succeeded" || row["status"] == "failed" || row["status"] == "canceled") {
-				terminal = append(terminal, row["worker_id"].(string))
 				if s, ok := row["log_summary"].(string); ok {
 					row["log_summary"] = a.receiptSafeText(s)
 				}
 			}
 		}
-		a.observeWorkers(ctx, call, terminal)
 		jsonOut(w, 200, map[string]any{"items": observed})
 	case "list_collaborations":
 		jsonOut(w, 200, map[string]any{"items": collaborationList(ctx, a.db, user, call.Bot, i.str("direction"), i.str("project_code"), i.str("collaboration_id"), i.yes("active_only"))})

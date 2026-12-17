@@ -41,7 +41,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 	chat := direct || plain && internal && c.workspaceMode() == "continuation"
 	self := chat || ownerFull && internal
 	upkeep := internal && c.Permission == "memory_upkeep" && c.origin() == originMemory && !c.Scheduled && !c.Collaboration && c.Turn != ""
-	private := (self || internal && plain && c.AdmittedMemoryReceipt) && f.private
+	private := (self || plain && c.MemoryMode == "read_only") && f.private
 	return []toolRule{
 		{self || ownerFull || ro, false, []string{"lookup_bots", "lookup_projects", "list_project_tasks"}},
 		{self || ownerFull, false, []string{"lookup_nodes"}},
@@ -56,10 +56,10 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{direct, true, []string{"create_project", "create_schedule", "update_schedule", "delete_schedule", "create_event_subscription", "update_event_subscription", "delete_event_subscription"}},
 		{direct && f.search, false, []string{"search_workspace"}},
 		{private || upkeep, false, []string{"list_memory_topics", "read_memory_topic", "read_memory_index"}},
-		{plain && private && f.save, false, []string{"save_memory"}},
+		{plain && private && f.save && c.MemoryMode != "read_only", false, []string{"save_memory"}},
 		{upkeep, false, []string{"remember_fact"}},
-		{upkeep && !c.ReceiptSaveOnly, false, []string{"forget_fact", "demote_fact"}},
-		{upkeep && !c.ReceiptSaveOnly && len(c.MemoryTitleSessions) > 0, false, []string{"update_session_title"}},
+		{upkeep, false, []string{"forget_fact", "demote_fact"}},
+		{upkeep && len(c.MemoryTitleSessions) > 0, false, []string{"update_session_title"}},
 	}
 }
 

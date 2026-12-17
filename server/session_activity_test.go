@@ -16,7 +16,7 @@ func deviceTurnInput(ctx context.Context, db querier, session, turn, message str
 		VALUES($1,$2,'user','检查设备',$3,'{"owner_workbench":true}')`, message, session, turn)
 }
 
-func TestDeviceObservationNeedsInput(t *testing.T) {
+func TestDeviceReadDoesNotClaimResultOrBindMemory(t *testing.T) {
 	for _, routed := range []bool{false, true} {
 		f := newCollaborationFixture(t)
 		w := f.worker(f.origin, f.bots[0], "desk", "running")
@@ -24,9 +24,10 @@ func TestDeviceObservationNeedsInput(t *testing.T) {
 		if routed {
 			drainDomainEvents(f.ctx, f.a)
 		}
-		// A message in another turn cannot own this observation.
+		// Listing does not require or attach memory evidence. The result wake stays pending.
 		deviceTurnInput(f.ctx, f.a.db, f.origin, id(), id())
-		f.tool(f.sender, "list_workers", map[string]any{"worker_id": w}, 409)
+		f.tool(f.sender, "list_workers", map[string]any{"worker_id": w}, 200)
+		f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'memory_devices')", f.origin)
 		if routed {
 			f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", w)
 		} else {
@@ -62,7 +63,7 @@ func TestObservedTerminalWorkerRetainsItsWake(t *testing.T) {
 	}
 }
 
-func TestTaskDetailBindsEvidenceWithoutAcknowledgingResult(t *testing.T) {
+func TestTaskDetailDoesNotBindEvidenceOrAcknowledgeResult(t *testing.T) {
 	for _, ref := range []string{"task_code", "task_id"} {
 		t.Run(ref, func(t *testing.T) {
 			f := newCollaborationFixture(t)
@@ -89,7 +90,7 @@ func TestTaskDetailBindsEvidenceWithoutAcknowledgingResult(t *testing.T) {
 			drainDomainEvents(f.ctx, f.a)
 			f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", worker)
 			f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", other)
-			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND queue_input->'memory_devices' ? $2", f.turn, worker)
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE turn_id=$1 AND queue_input ? 'memory_devices')", f.turn)
 		})
 	}
 }

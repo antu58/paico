@@ -82,7 +82,6 @@ type app struct {
 	scheduleQueue                                      *scheduleDispatcher
 	webhookOnce                                        sync.Once
 	webhookQueue                                       *webhookDispatcher
-	memorySaves                                        memorySaveQueue
 }
 type contextKey struct{}
 type actor struct {
@@ -109,11 +108,8 @@ type callContext struct {
 	RootOrigin, WorkspaceWriteMode string
 	ChatEngine                     string
 	AllowOwnerWorkerMemorySave     bool
-	AdmittedMemoryReceipt          bool
-	MemorySourceSession            string
+	MemoryMode                     string // Optional trusted ingress cap: read_only. Never read from tool input.
 	MemoryTitleSessions            map[string]bool
-	MemorySaveResult               *memorySaveResult
-	ReceiptSaveOnly                bool
 	UpkeepBaselineFacts            int
 	UpkeepGuard                    *upkeepMemoryGuard
 }
@@ -859,7 +855,6 @@ func main() {
 	// Workers are reconciled in the same recovery transaction.
 	a.recoverChatTurns(upkeepCtx)
 	tx(upkeepCtx, db, func(t *sql.Tx) { expireApprovals(upkeepCtx, t, "", "") })
-	a.recoverMemorySaves(upkeepCtx)
 	if err = recoverWorkerStateContext(upkeepCtx, db); err != nil {
 		log.Fatal(err)
 	}
@@ -881,11 +876,6 @@ func main() {
 	go a.webhookDispatcher().run(upkeepCtx)
 	go a.scheduler().run(upkeepCtx)
 
-	// Drain only requests accepted by a pre-upgrade Core. New calls never queue.
-	stopMemorySaves := func() {}
-	if exists(upkeepCtx, a.db, "SELECT 1 FROM bot_memory_save_requests WHERE status IN ('queued','processing')") {
-		stopMemorySaves = a.startMemorySaves(upkeepCtx)
-	}
 	upkeepDone := make(chan struct{})
 	go func() { defer close(upkeepDone); a.runMemoryUpkeep(upkeepCtx) }()
 	go a.imManager().Run(upkeepCtx)
@@ -925,7 +915,6 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("skiff listening %s", server.Addr)
-	go a.refreshProjectMemories(upkeepCtx)
 	go a.runWorkerReceiptReconciliation(upkeepCtx)
 	go a.runForegroundRecovery(upkeepCtx)
 	shutdownDone := make(chan struct{})
@@ -940,7 +929,6 @@ func main() {
 		log.Fatal(err)
 	}
 	stopUpkeep()
-	stopMemorySaves()
 	<-upkeepDone
 	<-shutdownDone
 }

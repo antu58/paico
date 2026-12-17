@@ -97,7 +97,14 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 		if strings.HasSuffix(in.Prompt, "old in flight") {
 			text = "old in-flight reply"
 		}
-		jsonOut(w, 200, map[string]string{"text": text, "external_session_id": in.Engine + "-native-" + in.Turn[:8]})
+		reply := map[string]string{"text": text, "external_session_id": in.Engine + "-native-" + in.Turn[:8]}
+		if sync, ok := m["memory_sync"].(map[string]any); ok {
+			reply["memory_ack"] = sync["current"].(string)
+			if (in.Prompt == "second new turn" || strings.HasSuffix(in.Prompt, "first new turn")) && (m["memory"] == nil || sync["seen"] != nil) {
+				t.Error("engine/model switch reused a warm memory cursor")
+			}
+		}
+		jsonOut(w, 200, reply)
 	}))
 	defer runtime.Close()
 	defer releaseAll()
@@ -188,6 +195,9 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	assertContext(req, "first new turn", "reply claude")
 	ref := "codex-native-" + req.Turn[:8]
 	assertSession(f.session, "codex", "alpha", "high", ref, 2, false)
+	if !exists(ctx, a.db, "SELECT FROM bot_sessions WHERE id=$1 AND memory_seen_seq IS NOT NULL", f.session) {
+		t.Fatal("successful handoff failed to confirm memory")
+	}
 	patch("codex", "beta", "low")
 	assertSession(f.session, "codex", "alpha", "high", ref, 2, false)
 	f.send("second new turn", "queue", nil, 200)

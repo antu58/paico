@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -77,6 +76,7 @@ func TestMemoryTombstoneFreshInstruction(t *testing.T) {
 	up := personalUpkeepToken(f, f.origin)
 	f.tool(up, "remember_fact", map[string]any{"fact": variant}, 409)
 	f.tool(up, "remember_fact", map[string]any{"fact": "资料", "topic": "topic", "detail": variant}, 409)
+	f.tool(up, "remember_fact", map[string]any{"fact": "资料", "topic": "topic", "detail": "### " + fact + "\n注释"}, 409)
 	f.tool(up, "remember_fact", map[string]any{"fact": "资料", "topic": "archive-bad"}, 400)
 	if strings.Contains(memoryContents(t, filepath.Join(dir, "MEMORY.md")), "里程碑") {
 		t.Fatal("resurrected")
@@ -140,7 +140,7 @@ func TestMemoryOwnerLocksAllowOnlyLosslessDemotion(t *testing.T) {
 	if len(paths) != 1 {
 		t.Fatal("missing archive")
 	}
-	for _, p := range []string{paths[0], filepath.Join(dir, "memory", "terms.md")} {
+	for _, p := range []string{paths[0], filepath.Join(dir, testTopicPath(f, "terms"))} {
 		body := memoryContents(t, p)
 		if !strings.Contains(body, "异地验收规则") || !strings.Contains(body, "历史材料") || strings.Contains(body, "不得改写") {
 			t.Fatal("lossy move")
@@ -187,29 +187,4 @@ func TestMemoryUpkeepClosedTaskCursor(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "memory", "journal")); !os.IsNotExist(err) {
 		t.Fatal("unexpected journal")
 	}
-}
-
-func TestMemoryCommittedCheckpoint(t *testing.T) {
-	f, _, _ := personalFixture(t)
-	ctx, db := f.ctx, f.a.db
-	ref := "fixture-session"
-	exec(ctx, db, "UPDATE bot_sessions SET chat_engine='codex',active_turn_engine='codex',active_turn_generation=engine_generation WHERE id=$1", f.origin)
-	ack := digest("proof")
-	reply := chatModelReply{Text: "OK", MemoryCheckpoint: ack, ExternalSessionID: ref}
-	if !f.a.finishForegroundReply(f.p, f.origin, f.turn, foregroundReplyID(f.origin, f.turn), reply, true) {
-		t.Fatal("missing reply")
-	}
-	f.fact("SELECT FROM memory_checkpoints WHERE session_id=$1 AND checkpoint=$2", f.origin, ack)
-	f.nextWorkspaceTurn()
-	reply.MemoryCheckpoint = digest("lost")
-	f.a.finishForegroundReply(f.p, f.origin, f.turn, foregroundReplyID(f.origin, f.turn), reply, false)
-	f.fact("SELECT FROM memory_checkpoints WHERE session_id=$1 AND checkpoint=$2", f.origin, ack)
-	tx(ctx, db, func(txx *sql.Tx) {
-		exec(ctx, txx, `INSERT INTO bot_memory_events(user_id,bot_id,action,summary) SELECT $1,$2,'remember','x' FROM generate_series(1,100)`, f.p.UserID, f.bots[0])
-		payload := map[string]any{}
-		prepareMemorySync(ctx, txx, f.a.calls[f.sender], 0, payload)
-		if payload["memory_sync"].(map[string]any)["gap"] != true {
-			t.Fatal("pruned cursor accepted")
-		}
-	})
 }

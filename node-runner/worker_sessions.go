@@ -1,15 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strings"
 )
 
 var sessionIDPattern = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$")
@@ -128,142 +125,4 @@ func prepareWorkerSessionDir(c config, id string) (string, []os.DirEntry, error)
 	return dir, previous, err
 }
 
-const unrecoverableSession = "无法恢复原任务会话历史，请重新发起任务"
-
-// Read the target transcript through an identity-checked regular file.
-func hasConversation(path, engine string) (bool, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return false, err
-	}
-	if !info.Mode().IsRegular() {
-		return false, errors.New("invalid worker history file")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return false, err
-	}
-	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !os.SameFile(info, opened) {
-		return false, errors.New("worker history file changed")
-	}
-	reader := bufio.NewReaderSize(f, 64*1024)
-	var line []byte
-	oversized := false
-	for {
-		chunk, err := reader.ReadSlice('\n')
-		if !oversized {
-			if len(line)+len(chunk) > maxAgentEventBytes {
-				oversized = true
-				line = line[:0]
-			} else {
-				line = append(line, chunk...)
-			}
-		}
-		if err == bufio.ErrBufferFull {
-			continue // Drain just this record; do not allocate for its tail.
-		}
-		if err != nil && err != io.EOF {
-			return false, err
-		}
-		var rec struct {
-			Type    string
-			Message struct{ Role string }
-			Payload struct{ Type, Role string }
-		}
-		if !oversized && json.Unmarshal(line, &rec) == nil {
-			switch engine {
-			case "codex":
-				if rec.Type == "response_item" && (rec.Payload.Type == "message" && rec.Payload.Role == "assistant" || rec.Payload.Type == "function_call" || rec.Payload.Type == "custom_tool_call") {
-					return true, nil
-				}
-			case "claude":
-				if rec.Type == "assistant" || rec.Message.Role == "assistant" {
-					return true, nil
-				}
-			}
-		}
-		if err == io.EOF {
-			return false, nil
-		}
-		line = line[:0]
-		oversized = false
-	}
-}
-
-// Old records without a filename can resume only an unambiguous transcript.
-func sessionEnv(env []string, key string) string {
-	for _, item := range env {
-		if strings.HasPrefix(item, key+"=") {
-			return strings.TrimPrefix(item, key+"=")
-		}
-	}
-	return ""
-}
-
-func externalSessionHistory(engine, ref string, env []string) bool {
-	if !sessionIDPattern.MatchString(ref) {
-		return false
-	}
-	home := sessionEnv(env, "HOME")
-	if home == "" {
-		home = sessionEnv(env, "USERPROFILE")
-	}
-	var roots []string
-	switch engine {
-	case "codex":
-		base := sessionEnv(env, "CODEX_HOME")
-		if base == "" {
-			if home == "" {
-				return false
-			}
-			base = filepath.Join(home, ".codex")
-		}
-		roots = []string{filepath.Join(base, "sessions"), filepath.Join(base, "archived_sessions")}
-	case "claude":
-		base := sessionEnv(env, "CLAUDE_CONFIG_DIR")
-		if base == "" {
-			if home == "" {
-				return false
-			}
-			base = filepath.Join(home, ".claude")
-		}
-		roots = []string{filepath.Join(base, "projects")}
-	default:
-		return false
-	}
-	for _, root := range roots {
-		found := false
-		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				return nil
-			}
-			name := d.Name()
-			if !d.Type().IsRegular() {
-				return nil
-			}
-			match := name == ref+".jsonl"
-			if engine == "codex" {
-				match = match || strings.HasPrefix(name, "rollout-") && strings.HasSuffix(name, "-"+ref+".jsonl")
-			}
-			if engine == "claude" {
-				match = match && filepath.Dir(filepath.Dir(path)) == root
-			}
-			if match {
-				if ok, err := hasConversation(path, engine); err == nil && ok {
-					found = true
-					return filepath.SkipAll
-				}
-			}
-			return nil
-		})
-		if found {
-			return true
-		}
-	}
-	return false
-}
+const unrecoverableSession = "无法确认原任务会话，请先核实执行结果"

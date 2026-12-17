@@ -147,24 +147,21 @@ func (a *app) readTaskReport(ctx context.Context, call callContext, i input) map
 		require(json.Unmarshal(raw, &offset) == nil && offset >= 0, 400, "invalid offset")
 	}
 	var total, size, start int64
-	var report, chunk, worker string
+	var report, chunk string
 	require((i.str("task_id") == "") != (i.str("task_code") == ""), 400, "provide one task identifier")
 	// Scope both identifiers to the owner, Pai, originating conversation
 	// and exact task, including when several executions share that task.
-	err := a.db.QueryRowContext(ctx, `SELECT r.report_id,r.report_chars,r.size_bytes,c.char_offset,c.body,r.worker_id
+	err := a.db.QueryRowContext(ctx, `SELECT r.report_id,r.report_chars,r.size_bytes,c.char_offset,c.body
 		FROM task_reports r
 		JOIN items t ON (t.user_id,t.id)=(r.user_id,r.task_id)
 		JOIN LATERAL (SELECT char_offset,body FROM task_report_chunks WHERE user_id=r.user_id AND report_id=r.report_id
 			AND char_offset<=$7 ORDER BY char_offset DESC LIMIT 1) c ON true
 		WHERE r.user_id=$1 AND r.bot_id=$2 AND r.session_id=$3 AND r.report_id=$4 AND r.connection_id IS NULL
 		AND (t.id=$5 OR t.code=upper($6))`,
-		call.Actor.UserID, call.Bot, call.Session, i.str("report_id"), i.str("task_id"), i.str("task_code"), offset).Scan(&report, &total, &size, &start, &chunk, &worker)
+		call.Actor.UserID, call.Bot, call.Session, i.str("report_id"), i.str("task_id"), i.str("task_code"), offset).Scan(&report, &total, &size, &start, &chunk)
 	require(err != sql.ErrNoRows, 404, "report unavailable")
 	must(err)
 	require(offset <= total, 400, "invalid offset")
-	if offset == 0 {
-		a.observeWorkers(ctx, call, []string{worker})
-	}
 	body := string([]rune(chunk)[offset-start:])
 	query := i.str("query")
 	require(len(query) <= 512, 400, "query too long")

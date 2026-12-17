@@ -120,7 +120,7 @@ func TestWorkerSessionRefsForExternalAdapters(t *testing.T) {
 			first, second, check := "", "", ""
 			if kind == "codex" {
 				first = `{"type":"thread.started","thread_id":"` + ref + `"}` + "\n" + `{"type":"item.completed","item":{"type":"agent_message","text":"` + escaped + `"}}`
-				second = `{"type":"item.completed","item":{"type":"agent_message","text":"resumed"}}`
+				second = `{"type":"thread.started","thread_id":"` + ref + `"}` + "\n" + `{"type":"item.completed","item":{"type":"agent_message","text":"resumed"}}`
 				check = `[ "$1" = exec ] && [ "$2" = resume ] && [ "$3" = ` + ref + ` ]`
 			} else if kind == "claude" {
 				first = `{"type":"system","subtype":"init","session_id":"` + ref + `"}` + "\n" + `{"type":"result","result":"` + escaped + `","session_id":"` + ref + `"}`
@@ -143,9 +143,6 @@ func TestWorkerSessionRefsForExternalAdapters(t *testing.T) {
 			}
 			j.ResumeHistory = []protocol.WorkerDecisionPayload{{QuestionID: "first", OptionID: "retry"}}
 			j.SessionRef = ref
-			if kind != "agy" {
-				fixtureExternalHistory(t, kind, ref, "intact")
-			}
 			if q = runJob(context.Background(), c, &cache{}, conn, j); q != nil {
 				t.Fatal(q)
 			}
@@ -436,108 +433,34 @@ func TestWorkerDirectGitDirectoryRetainsResults(t *testing.T) {
 	}
 }
 
-// Fake engine transcripts live in an isolated HOME; the test never reads a
-// developers actual CLI history. The launch marker distinguishes a validation
-// failure from an engine process that ran and exited unsuccessfully.
-func fixtureExternalHistory(t *testing.T, engine, ref, mode string) {
-	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("CODEX_HOME", "")
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	var file, content, conversation, largeRecord string
-	if engine == "codex" {
-		file = filepath.Join(home, ".codex", "sessions", "2026", "12", "rollout-2026-12-08-"+ref+".jsonl")
-		content = `{"type":"session_meta","payload":{"id":"fixture"}}` + "\n" + `{"type":"response_item","payload":{"type":"message","role":"developer","content":[]}}`
-		conversation = `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"previous dialogue"}]}}`
-		if strings.HasPrefix(mode, "long-") {
-			largeRecord = `{"type":"response_item","payload":{"type":"function_call_output","output":"` + strings.Repeat("x", 13*1024*1024) + `"}}`
-		}
-	} else {
-		file = filepath.Join(home, ".claude", "projects", "fixture", ref+".jsonl")
-		content = `{"type":"queue-operation"}` + "\n" + `{"type":"summary","summary":"metadata only"}`
-		conversation = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"previous dialogue"}]}}`
-		if strings.HasPrefix(mode, "long-") {
-			largeRecord = `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"fixture","content":"` + strings.Repeat("x", 13*1024*1024) + `"}]}}`
-		}
-	}
-	if largeRecord != "" {
-		if len(largeRecord) <= 13269593 {
-			t.Fatal("fixture did not exceed the original image transcript")
-		}
-		content += "\n" + largeRecord
-	}
-	intact := mode == "intact" || mode == "long-intact"
-	if intact {
-		content += "\n" + conversation
-	}
-	if mode == "missing" {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(file, []byte(content+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := hasConversation(file, engine); err != nil || ok != intact {
-		t.Fatalf("conversation check for %s: %v %v", mode, ok, err)
-	}
-}
-
-func TestExternalWorkerResumeRejectsEmptyOrMissingHistory(t *testing.T) {
+func TestExternalWorkerResumeRequiresMatchingPublicRef(t *testing.T) {
 	for _, kind := range []string{"codex", "claude"} {
-		for _, mode := range []string{"intact", "metadata", "missing", "long-intact", "long-metadata"} {
+		for _, mode := range []string{"missing", "wrong", "unconfirmed"} {
 			t.Run(kind+"/"+mode, func(t *testing.T) {
-				const ref = "f184c0a1-1234-4321-abcd-112233445566"
-				fixtureExternalHistory(t, kind, ref, mode)
-				result := `{"type":"item.completed","item":{"type":"agent_message","text":"resumed"}}`
-				if kind == "claude" {
-					result = `{"type":"result","result":"resumed","session_id":"` + ref + `"}`
-				}
-				c, j, _ := localFixture(t, kind, "printf launched > launched.txt\nprintf '%s\\n' '"+result+"'")
-				if err := saveSessionRef(c, j.ID, kind, ref); err != nil {
-					t.Fatal(err)
+				c, j, _ := localFixture(t, kind, `printf x >> launched.txt
+printf '%s\n' '{"type":"result","result":"not a confirmation","session_id":"foreign"}'`)
+				if mode != "missing" {
+					mustSave := saveSessionRef(c, j.ID, kind, "own")
+					if mustSave != nil {
+						t.Fatal(mustSave)
+					}
 				}
 				j.ResumeHistory = []protocol.WorkerDecisionPayload{{QuestionID: "q", OptionID: "retry"}}
-				j.SessionRef = ref
+				j.SessionRef = "own"
+				if mode == "wrong" {
+					j.SessionRef = "foreign"
+				}
 				conn, frames := workerSocket(t)
 				if q := runJob(context.Background(), c, &cache{}, conn, j); q != nil {
 					t.Fatal(q)
 				}
 				requireFrame(t, frames, protocol.WorkerRunning, j.ID)
 				m := requireFrame(t, frames, protocol.WorkerResult, j.ID)
-				_, err := os.Stat(filepath.Join(j.Path, "launched.txt"))
-				if mode == "intact" || mode == "long-intact" {
-					if m.Status != "succeeded" || err != nil {
-						t.Fatalf("intact history rejected: %+v %v", m, err)
-					}
-				} else if m.Status != "failed" || m.Log != unrecoverableSession || !os.IsNotExist(err) {
-					t.Fatalf("empty history launched CLI: %+v %v", m, err)
+				body, _ := os.ReadFile(filepath.Join(j.Path, "launched.txt"))
+				if m.Status != "failed" || m.Log != unrecoverableSession || len(body) > 1 || mode != "unconfirmed" && len(body) != 0 {
+					t.Fatal(m, len(body))
 				}
 			})
 		}
-	}
-}
-
-func TestClaudeConversationLongRecords(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "history.jsonl")
-	large := `{"type":"message","message":{"role":"toolResult","content":"` + strings.Repeat("x", 13*1024*1024) + `"}}`
-	for _, tc := range []struct {
-		name, content string
-		valid         bool
-	}{
-		{"only-header", `{"type":"session"}`, false},
-		{"oversized-at-eof", `{"type":"session"}` + "\n" + large, false},
-		{"valid-after-oversized-at-eof", `{"type":"session"}` + "\n" + large + "\n" + `{"type":"message","message":{"role":"assistant","content":"previous dialogue"}}`, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := os.WriteFile(path, []byte(tc.content), 0600); err != nil {
-				t.Fatal(err)
-			}
-			if ok, err := hasConversation(path, "claude"); err != nil || ok != tc.valid {
-				t.Fatalf("conversation check: %v %v", ok, err)
-			}
-		})
 	}
 }

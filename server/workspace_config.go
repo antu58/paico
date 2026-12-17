@@ -336,7 +336,6 @@ func (a *app) workspaceProjectTool(ctx context.Context, call callContext, tool s
 				target = key
 			}
 			exec(ctx, t, "UPDATE projects SET group_id=$3 WHERE user_id=$1 AND id=$2", p.UserID, project, target)
-			a.syncProjectMemory(ctx, t, p.UserID, "")
 			result = one(ctx, t, projectSelect+" AND x.id=$2", p.UserID, project)
 		case "list_project_node_relations":
 			scheduleFields(i, "project_code")

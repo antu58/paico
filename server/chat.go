@@ -483,7 +483,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		require((call.Permission == "full" || call.Permission == "plain_chat") && call.Project == "" && a.owner(ctx, a.db, p), 403, "owner conversation required")
 		// Inference never owns the account writer. Acquire it only for
 		// the tool's filesystem transaction, never for read-only inspection.
-		if tool != "lookup_projects" {
+		if tool == "update_self_profile" {
 			defer a.quotaWriteLock(ctx, p.UserID)()
 		}
 		switch tool {

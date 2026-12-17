@@ -76,11 +76,13 @@ func (a *app) insertProject(ctx context.Context, t *sql.Tx, p actor, key string,
 	if data.GroupID != "" {
 		require(exists(ctx, t, "SELECT 1 FROM project_groups WHERE user_id=$1 AND id=$2", p.UserID, safeID(data.GroupID)), 404, "group not found")
 	}
+	for _, value := range []string{data.Name, data.Description, data.ContextNote} {
+		a.safeMemoryText(value, "")
+	}
 	exec(ctx, t, "INSERT INTO projects(user_id,id,name,description,group_id,context_note) VALUES($1,$2,$3,$4,NULLIF($5,''),$6)", p.UserID, key, data.Name, data.Description, data.GroupID, data.ContextNote)
 	b, err := json.Marshal(data.BotIDs)
 	must(err)
 	a.changeProjectMembers(ctx, t, p, key, false, input{"link_bot_ids": b, "member_relations": relationPayload(data.MemberRelations)})
-	a.syncProjectMemory(ctx, t, p.UserID, "")
 }
 func jsonString(s string) json.RawMessage { b, err := json.Marshal(s); must(err); return b }
 func matchNodes(message string, nodes []questionOption) []string {
@@ -141,7 +143,6 @@ func (a *app) bootstrapHTTP(w http.ResponseWriter, r *http.Request) {
 	i := readInput(w, r)
 
 	data := parseBootstrap(i)
-	defer a.quotaWriteLock(ctx, p.UserID)()
 	key, session := id(), ""
 	var content, bot string
 	tx(ctx, a.db, func(t *sql.Tx) {

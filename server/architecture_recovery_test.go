@@ -75,17 +75,14 @@ func TestPreferenceFailureAndStartupLeaseIsolation(t *testing.T) {
 	another, bot := id(), id()
 	exec(f.ctx, a.db, "INSERT INTO users(id,subject) VALUES($1,$1)", another)
 	exec(f.ctx, a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Repair','seed','seed.webp')", another, bot)
-	must(os.Remove(filepath.Join(dir, "MEMORY.md")))
-	ctx, cancel := context.WithCancel(f.ctx)
-	defer cancel()
+	file := filepath.Join(dir, "MEMORY.md")
+	before := memoryContents(t, file)
 	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(a.runtimeQuotaRelease)))
 	defer srv.Close()
-	done := make(chan struct{})
-	go func() { defer close(done); a.refreshProjectMemories(ctx) }()
-	queueEventually(t, func() bool {
-		_, err := os.Stat(filepath.Join(a.root, another, "bots", bot, "MEMORY.md"))
-		return err == nil
-	})
+	_ = a.projectNotes(f.ctx, a.db, another, bot)
+	if _, err := os.Stat(filepath.Join(a.root, another, "bots", bot, "MEMORY.md")); !os.IsNotExist(err) {
+		t.Fatal("projection created a file")
+	}
 	req, err := http.NewRequest("POST", srv.URL, strings.NewReader(string(mustJSON(map[string]string{"lease": token, "user_id": f.p.UserID}))))
 	must(err)
 	req.Header.Set("Authorization", "Bearer "+a.runtimeSecret)
@@ -95,13 +92,8 @@ func TestPreferenceFailureAndStartupLeaseIsolation(t *testing.T) {
 	if resp.StatusCode != 204 {
 		t.Fatal(resp.StatusCode)
 	}
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("startup repair blocked on released lease")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "MEMORY.md")); err != nil {
-		t.Fatal(err)
+	if memoryContents(t, file) != before {
+		t.Fatal("project query touched memory")
 	}
 }
 

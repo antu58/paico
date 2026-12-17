@@ -73,7 +73,14 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 		t.Fatal(member)
 	}
 	path := a.root + "/" + p.UserID + "/bots/" + bot + "/MEMORY.md"
-	mem := func() string { b, err := os.ReadFile(path); must(err); return string(b) }
+	mem := func() string {
+		b, err := os.ReadFile(path)
+		must(err)
+		if strings.Contains(string(b), projectMemoryStart) {
+			t.Fatal("project mutation rewrote personal file")
+		}
+		return string(b) + "\n" + strings.Join(a.projectNotes(ctx, db, p.UserID, bot), "\n")
+	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
 	must(err)
 	_, err = f.WriteString("我的独立记忆\n")
@@ -136,7 +143,9 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	cb("update_project", `{"code":"P-001","link_bot_ids":["`+otherBot+`"]}`, 403)
 	cb("update_project", `{"code":"P-001","unlink_bot_ids":["`+bot+`"]}`, 409)
 	request(func(w http.ResponseWriter, r *http.Request) { a.update(w, r, "projects") }, "PATCH", `{"unlink_bot_ids":["`+bot+`"]}`, project, "", 200)
-	assertMemory("已不再参与")
+	if strings.Contains(mem(), "[P-001]") {
+		t.Fatal("unlinked project visible")
+	}
 	cb("update_project", `{"code":"P-001","link_self":true}`, 409)
 	request(func(w http.ResponseWriter, r *http.Request) { a.update(w, r, "projects") }, "PATCH", `{"link_bot_ids":["`+bot+`"]}`, project, "", 200)
 	assertMemory("客户平台")
@@ -151,9 +160,14 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	request(a.projectGroups, "PATCH", `{"name":"客户组"}`, group["id"].(string), "", 200)
 	assertMemory("客户组")
 	request(a.projectGroups, "DELETE", "", group["id"].(string), "", 204)
-	assertMemory("- [PG-001] 已删除", "当前独立项目")
+	assertMemory("当前独立项目")
+	if strings.Contains(mem(), "[PG-001]") {
+		t.Fatal("deleted group visible")
+	}
 	request(projectDelete, "DELETE", "", project, "", 204)
-	assertMemory("- [P-001] 已删除")
+	if strings.Contains(mem(), "[P-001]") {
+		t.Fatal("deleted project visible")
+	}
 	if !a.botAccess(ctx, db, p, bot) {
 		t.Fatal("member was deleted")
 	}
@@ -337,7 +351,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	}
 	prop = propose(`{"action":"unlink","code":"P-003"}`)
 	answer(prop, "unlink", 200)
-	if !strings.Contains(mem(), "[P-003] 已不再参与") {
+	if strings.Contains(mem(), "[P-003]") {
 		t.Fatal(mem())
 	}
 	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload IS NOT NULL))", session) {

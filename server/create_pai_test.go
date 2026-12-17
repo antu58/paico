@@ -48,7 +48,7 @@ func TestToolFreeNewPaiDelegation(t *testing.T) {
 		rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var data map[string]any
 			must(json.NewDecoder(r.Body).Decode(&data))
-			if data["permission"] != "profile_draft" || data["allowed_tools"] != nil || data["memory"] != "" || !strings.Contains(data["message"].(string), "设计伙伴") {
+			if data["permission"] != "profile_draft" || data["allowed_tools"] != nil || data["memory"] != nil || data["memory_sync"] != nil || !strings.Contains(data["message"].(string), "设计伙伴") {
 				t.Error("draft scope")
 			}
 			jsonOut(w, 200, map[string]any{"text": string(mustJSON(createPaiArgs()))})
@@ -168,7 +168,7 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 	}
 	memory, err := os.ReadFile(filepath.Join(dir, "MEMORY.md"))
 	must(err)
-	if !strings.HasPrefix(string(memory), "# Memory\n\n") || !strings.Contains(string(memory), "["+f.code+"]") || strings.Count(string(memory), "["+f.code+"]") != 1 {
+	if !strings.HasPrefix(string(memory), "# Memory\n\n") || strings.Contains(string(memory), "["+f.code+"]") || strings.Count(strings.Join(a.projectNotes(ctx, a.db, f.p.UserID, key), "\n"), "["+f.code+"]") != 1 {
 		t.Fatal("incorrect MEMORY.md", string(memory))
 	}
 	f.fact("SELECT 1 FROM event_outbox WHERE user_id=$1 AND resource_type='bot' AND resource_id=$2 AND type='bot.created'", f.p.UserID, key)

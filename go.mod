@@ -11,6 +11,7 @@ require (
 	github.com/pelletier/go-toml/v2 v2.2.4
 	github.com/pion/stun/v3 v3.0.0
 	github.com/pion/webrtc/v4 v4.1.6
+	github.com/rivo/uniseg v0.4.7
 	github.com/shirou/gopsutil/v4 v4.25.6
 	golang.org/x/sys v0.44.0
 )

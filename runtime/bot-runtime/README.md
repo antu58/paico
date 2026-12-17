@@ -28,15 +28,13 @@ ZCode 在独立临时 HOME 的 `.zcode/cli/config.json` 启用 HTTP MCP，使用
 
 ### 个人记忆
 
-首轮传个人热层（最多 150 条、24 KiB，另有 8 KiB 受管区）；每轮重新同步 `0400` 的只读快照。原生历史发布与 Core 成功回复都确认后，Codex、Claude 和 Agy 可以省略未变化的正文。小变化通过 `memory_delta.previous_lines` 指定上版的 1 起始行号、删除行数和插入行，不包含被移除内容。基线只存散列与水位，不能用会话 ID 代替原生历史证明。历史不连续、压缩、换引擎或受众、事件缺口、超预算和其他无法验证的引擎均回退全量。
+八种引擎共用 `memory_sync`。首轮发送最多 24 KiB 的完整热页；原生引用、受众、模型、代次、两端启动标识与已确认水位匹配时，同版不传正文、不覆盖只读快照。变化时 `memory_delta` 按上版从 0 起的行号提供 `{at,remove,lines}`，仅含最新可见行。遗忘不强制换代。
 
-Agy 1.5.32 仅保留当前原生引用的会话库和 `brain/<ref>/.system_generated/logs/transcript_full.jsonl`，不复制其他会话、草稿或附件目录。只有库和转录均为不超过 32 MiB 的普通单链文件且没有 SQLite 恢复文件，才核对会话归属、连续步骤、完整用户输入、最终回复及上轮前缀。遇到 `CHECKPOINT`、回滚或截断信号、结构变化、缺失或不一致时，仍随轮发送完整热层。
+运行时只依据自有元数据判断连续性，不解析厂商转录或数据库。原生历史以隔离目录白名单搬运，发布前检查文件边界和已知凭据。缺页时在启动 CLI 前返回 `memory_need_full`，Core 最多补发一次。成功纳入的版本以 `memory_ack` 回传，只有回复事务提交才推进游标。显式压缩、重置后冷发；静默压缩可通过记忆工具按需恢复。
 
-`memory` 的 `op` 为 `find/add/update/forget`。无参查专题目录，`query` 查有效条目，`topic` 查小节目录，配合 `query` 取摘录或 `section_id` 取单节，按 `next_offset` 续查。首页事实最多 400 码点，专题最多 64 KiB。追加用 `text`，更正用唯一 `old_text` 或指定版本；指定 `id` 或 `section_id` 时必须有 `rev`。专题局部替换不能跨节。写入结果为精简的状态、标识与版本或拒绝原因。
+`memory` 提供 `find/add/update/forget/rename`。首页事实最多 400 码点，专题最多 64 KiB；自然名称按 NFC 规整，改名用 `topic` 和新名 `text`。局部更正用唯一 `old_text`，指定 `id` 或 `section_id` 时必须带 `rev`。
 
-Core 用 `memory_audience`、根来源、会话与租约区分受众。主人直发和可信延续轮拥有个人视图；飞书、企微、Webhook、只读项目及转达轮次不加载私人记忆，历史按受众隔离。经批准的内部设备终态回执另验子准入，限核实与追加。后台整理使用单独租约和专用动作。
-
-主人来源的设备结果、内部协作与有效定时执行采用 `continuation`：可更新自己的任务、追加记忆、维护参与项目的笔记。失败、取消或证据断链默认不保存，只有派发原话明确单独授权的失败教训例外。外部轮次不能借设备、委托或转发建任务或提升权限。
+主人工作台、可信协作和有效定时执行正常读写；设备回执仅限成功结果追加。外部默认无个人记忆，只有 Core 授予的 `read_only` 可在独立受众中读取，不能写入。后台整理使用单独租约。
 
 `root_origin` 与 `workspace_write_mode` 仅由 Core 生成。定时规则、设备和内部协作要复核活跃来源；IM 可使用后台暂存通道，不具备定时身份。
 
@@ -102,7 +100,7 @@ Agy 1.5.31 个人对话从 `.gemini/antigravity-cli/` 成对读取非空的 `ant
 - 运行时镜像基于 Debian glibc（`node:24-bookworm-slim`），兼容依赖 glibc 的 Linux CLI，并内置 CA 证书和健康检查使用的 wget。
 - 可选代理变量：`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 及其四个全小写形式。探针和外部 CLI 只透传这些白名单内非空且不含 NUL、回车、换行的代理值；不传递运行时服务凭据。代理 URL 凭据及密码不会出现在公开探针结果或答复中。
 - `CLOUD_AGENTS_DIR=/data/cloud-agents` 持久化安装与登录配置：dev 对应 `~/services/skiff/cloud-agents`（随 `SKIFF_SECRETS_DIR` 所在父目录），local 使用独立 named volume。管理员将与容器系统/架构兼容的 CLI 安装到 `bin/`、`home/.local/bin/` 或 `home/.npm-global/bin/`，使用 `home/` 完成登录；确保 UID 1000 可访问这些目录。容器重建不清空安装或登录配置。
-- 内部接口 `POST /cloud-agents/probe`（同 `BOT_RUNTIME_SECRET` Bearer 鉴权，body `{}` 或 `{"rescan":true}`）按 codex、claude、agy、zcode、gemini、copilot、cursor、kimi 顺序返回安装、登录就绪、版本、模型/思考档位和可采集的共享额度。普通请求复用 60 秒快照；Agy 模型查询另有 5 分钟凭据与代理配置指纹缓存。显式 rescan 绕过缓存。Codex 只扫描有界 JSONL 尾部并在独立执行后保存纯额度事件；Agy 通过 `agy usage` 分模型组输出 5 小时/7 天窗口，不暴露登录凭据、安装路径或原始会话。
+- 内部接口 `POST /cloud-agents/probe`（同 `BOT_RUNTIME_SECRET` Bearer 鉴权，body `{}` 或 `{"rescan":true}`）按 codex、claude、agy、zcode、gemini、copilot、cursor、kimi 顺序返回安装、登录就绪、版本、模型/思考档位和可采集的共享额度。普通请求复用 60 秒快照；Agy 模型查询另有 5 分钟凭据与代理配置指纹缓存。显式 rescan 绕过缓存。Codex 不扫描会话采集额度，缺少官方数据时省略额度；Agy 通过 `agy usage` 分模型组输出 5 小时/7 天窗口，不暴露登录凭据、安装路径或原始会话。
 - Agy 模型目录将 `gemini-4-neon-low`、`gemini-4-neon-high` 等档位变体合并为 `gemini-4-neon` / `Gemini 4 Neon`，仅上报实际支持的档位；默认变体拆出家族 ID 和默认档位。无档位后缀的模型支持全档位，`gemini-pro-orchestrator*` 不支持思考档位。执行按最新同账户探测缓存还原原始模型 ID，再传匹配的 `--effort`；带后缀的配置仍可执行，也可切换到已探测的同族档位。无映射时安全透传模型和合法档位，带后缀的模型保持匹配档位，Orchestrator 不传 `--effort`。
 
 ## 云上派派对话

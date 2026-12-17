@@ -332,7 +332,7 @@ CREATE TABLE bot_sessions (
     engine_handoff jsonb,
     active_turn_engine text,
     active_turn_generation integer,
-    memory_seen_seq bigint NOT NULL DEFAULT 0,
+    memory_seen_seq bigint, -- NULL: never delivered; zero is a valid acknowledged version.
     profile_seen_seq bigint NOT NULL DEFAULT 0 CHECK (profile_seen_seq>=0),
     close_after_turn_id text,
     title_customized boolean NOT NULL DEFAULT false,
@@ -710,13 +710,14 @@ CREATE TABLE memory_revisions (
 CREATE UNIQUE INDEX memory_current ON memory_revisions(user_id,bot_id,entry_id) WHERE status='current';
 CREATE INDEX memory_topics ON memory_revisions(user_id,bot_id,topic,position) WHERE status='current';
 
--- A session acknowledges only the runtime checkpoint installed with its reply.
-CREATE TABLE memory_checkpoints (
+CREATE TABLE memory_topic_names (
     user_id text NOT NULL,
-    session_id text NOT NULL,
-    checkpoint text NOT NULL,
-    PRIMARY KEY(user_id,session_id),
-    FOREIGN KEY(user_id,session_id) REFERENCES bot_sessions(user_id,id) ON DELETE CASCADE
+    bot_id text NOT NULL,
+    topic text NOT NULL CHECK (topic ~ '^[a-z0-9][a-z0-9_-]{0,47}$'),
+    name text NOT NULL CHECK (name <> '' AND name IS NFC NORMALIZED),
+    PRIMARY KEY(user_id,bot_id,topic),
+    UNIQUE(user_id,bot_id,name),
+    FOREIGN KEY(user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
 );
 
 CREATE TABLE memory_upkeep_state (
@@ -1806,21 +1807,11 @@ CREATE TABLE bot_memory_events (
     bot_id text NOT NULL,
     source_session_id text,
     action text NOT NULL CHECK (action IN ('remember','forget','replace','topic_update','topic_delete','upkeep')),
-    summary text NOT NULL CHECK (char_length(summary) <= 300),
+    change_refs jsonb, -- NULL requires a fresh page; otherwise only line ranges, never content.
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
 );
 CREATE INDEX bot_memory_events_member ON bot_memory_events(user_id,bot_id,id);
-
-CREATE FUNCTION initialize_memory_seen_seq() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    PERFORM pg_advisory_xact_lock(hashtextextended(NEW.user_id,1));
-    SELECT coalesce(max(id),0) INTO NEW.memory_seen_seq FROM bot_memory_events
-        WHERE user_id=NEW.user_id AND bot_id=NEW.bot_id;
-    RETURN NEW;
-END $$;
-CREATE TRIGGER initialize_memory_seen_seq BEFORE INSERT ON bot_sessions
-    FOR EACH ROW EXECUTE FUNCTION initialize_memory_seen_seq();
 
 -- A bounded lease fences both concurrent schedulers and late tool callbacks.
 CREATE TABLE bot_memory_upkeep_leases (
@@ -2198,23 +2189,17 @@ CREATE TABLE bot_memory_save_requests (
     session_id text NOT NULL,
     turn_id text NOT NULL,
     source_message_id text NOT NULL,
-    action text NOT NULL CHECK (action IN ('remember','update','forget')),
-    note text NOT NULL,
-    topic text NOT NULL DEFAULT '',
+    action text NOT NULL CHECK (action IN ('remember','update','forget','rename')),
     dedupe_key text NOT NULL,
-    evidence_json jsonb NOT NULL,
-    status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','processing','saved','noop','insufficient_evidence','failed')),
-    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-    next_retry_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    lease_until timestamptz,
+    status text NOT NULL CHECK (status IN ('saved','noop','insufficient_evidence','failed','frozen')),
     result_summary text NOT NULL DEFAULT '',
+    result_entry_id text NOT NULL DEFAULT '',
+    result_revision bigint NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     UNIQUE (user_id,bot_id,source_message_id,action,dedupe_key),
     FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
 );
-CREATE INDEX bot_memory_save_pending ON bot_memory_save_requests(user_id,bot_id,created_at,id)
-    WHERE status IN ('queued','processing');
 
 -- Legacy card lookup for clients opening a message by task.
 CREATE INDEX decision_task ON session_messages ((question_card->>'task_id'),created_at DESC)

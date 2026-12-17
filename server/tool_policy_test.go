@@ -83,8 +83,8 @@ func TestToolGrantCeiling(t *testing.T) {
 			nil, []string{"list_project_tasks", "lookup_projects", "lookup_bots", "create_pai", "save_memory", "update_project_task", "search_workspace", "mount_skill"}},
 		{"webhook", callContext{Permission: "plain_chat", External: true, Webhook: webhookTurn{ID: id(), Permission: "analyze_only"}},
 			[]string{"request_external_admission"}, []string{"dispatch_worker", "send_to_bot", "read_memory_topic", "update_project_task"}},
-		{"upkeep", callContext{Permission: "memory_upkeep", Turn: id(), ReceiptSaveOnly: true},
-			[]string{"remember_fact"}, []string{"update_session_title", "forget_fact", "save_memory", "create_skill"}},
+		{"upkeep", callContext{Permission: "memory_upkeep", Turn: id()},
+			[]string{"remember_fact", "forget_fact"}, []string{"update_session_title", "save_memory", "create_skill"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			payload := map[string]any{"is_secretary": true, "has_connectors": true, "memory_audience": originOwner, "owner_memory_write": true, "search_restricted": false}

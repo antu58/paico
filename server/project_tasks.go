@@ -178,10 +178,7 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 		bot = call.Bot
 	}
 	result := a.taskList(ctx, call.Actor.UserID, project, bot, session, status, i)
-	// A targeted task read binds only the device evidence returned.
-	// Browsing the task index must not acknowledge unrelated completions.
 	if call.Permission == "plain_chat" && call.Project == "" && (i["task_id"] != nil || i["task_code"] != nil) {
-		a.observeTaskDeviceResults(ctx, call, mustJSON(result))
 		if taskWriteAllowed(call) {
 			result["reports"] = many(ctx, a.db, `SELECT r.report_id,r.worker_id AS activity,r.task_epoch,r.report_chars,r.size_bytes AS report_bytes,r.filename,r.created_at
 				FROM task_reports r JOIN items i ON (i.user_id,i.id)=(r.user_id,r.task_id)
@@ -191,31 +188,6 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 		}
 	}
 	return result
-}
-
-func (a *app) observeTaskDeviceResults(ctx context.Context, call callContext, result []byte) {
-	if len(result) >= 2<<20 { // MCP rejects oversized responses instead of returning the rows.
-		return
-	}
-	var observed struct {
-		Tasks []struct {
-			Activities []struct {
-				ID, Status string
-				Type       string `json:"activity_type"`
-				Session    string `json:"session_id"`
-			}
-		}
-	}
-	must(json.Unmarshal(result, &observed))
-	var terminal []string
-	for _, task := range observed.Tasks {
-		for _, row := range task.Activities {
-			if row.Type == "device_run" && row.Session == call.Session && (row.Status == "succeeded" || row.Status == "failed" || row.Status == "canceled") {
-				terminal = append(terminal, row.ID)
-			}
-		}
-	}
-	a.observeWorkers(ctx, call, terminal)
 }
 
 func externalTaskOrigin(call callContext) bool {

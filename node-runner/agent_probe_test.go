@@ -379,8 +379,8 @@ printf '%s %s\n' "$0" "$1" >> "$HOME/probe-calls"
 	start = time.Now()
 	m := samples.snapshot(context.Background(), config{DeviceType: "desktop", StateDir: t.TempDir()}, true, true)
 	checkFast(start)
-	if m.Metrics == nil || len(m.AgentQuotas) != 1 || m.AgentQuotas["codex"] == nil || len(m.AgentQuotas["codex"].Windows) != 1 || *m.AgentQuotas["codex"].Windows[0].UsedPercent != 12 {
-		t.Fatalf("local snapshot missing hardware or Codex quota: %+v", m)
+	if m.Metrics == nil || m.AgentQuotas["codex"] != nil {
+		t.Fatal("missing hardware or private session quota was read")
 	}
 
 	// Exercise the actual CLI entrypoint without rebuilding the executable or

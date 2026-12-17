@@ -23,7 +23,7 @@ function memoryOps(grant,names){
   const scope=grant.workspaceWriteMode===undefined?conversationScope(grant):grant;
   if(scope.permission==="memory_upkeep"||!privateMemory(scope))return [];
   const ops=memoryRead.some(name=>names.has(name))?["find"]:[];
-  if(names.has("save_memory")&&(!scope.ingress||scope.ingress==="full_trust"))ops.push("add",...(grant.continuation||scope.admittedReceipt||scope.workspaceWriteMode==="continuation"?[]:["update","forget"]));
+  if(names.has("save_memory")&&scope.memoryMode!=="read_only"&&(!scope.ingress||scope.ingress==="full_trust"))ops.push("add",...(scope.ownerReceipt?[]:["update","forget","rename"]));
   return ops;
 }
 function availableAction(grant,names,op){
@@ -74,7 +74,6 @@ const aliases={
 };
 function schema(grant,op){
   const properties={...op.properties};
-  if(grant.memoryAppendOnly)delete properties.replace_topic;
   if(grant.continuation&&op.backend==="update_project"){
     delete properties.name;delete properties.description;
   }
@@ -158,7 +157,13 @@ function resolveCall(grant,name,args){
     const problem=invalid(schema(grant,catalog.memory),args);
     if(problem)return bad(problem);
     if(id===""||section_id===""||topic==="")return bad("Non-empty target",id===""?"id":section_id===""?"section_id":"topic");
-    if(topic && op!=="find" && !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(topic))return bad("Lowercase topic slug, 1-48 characters","topic");
+    if(topic){
+      const name=topic.trim().normalize("NFC");
+      const legacy=op==="find"&&/^memory\/[a-z0-9][a-z0-9_-]{0,47}\.md$/.test(name);
+      if(!name||[...name].length>96||!legacy&&(/[\/\\\p{Cc}]/u.test(topic)||/^(?:\.|archive(?:-|$))/i.test(name)))return bad("Invalid topic name","topic");
+      args.topic=name;
+    }
+    if(op==="rename"&&(!topic||!text?.trim()||target||old_text!==undefined))return bad("Use topic + new name in text","topic");
     if(op!=="find" && text && (topic?Buffer.byteLength(text)>65536:!target&&[...text].length>400))
       return bad(topic?"Topic including existing sections: 64 KiB":"Fact: 400 characters","text");
     if(op==="find"){
@@ -218,7 +223,7 @@ export function approvalDigest(action,input){
   return createHash("sha256").update(canonical).digest("hex");
 }
 export function approvalCall(body,tool,args){
-  const grant={...conversationScope(body),allowed_tools:body.allowed_tools,continuation:body.workspace_write_mode==="continuation",memoryAppendOnly:body.memory_append_only===true};
+  const grant={...conversationScope(body),allowed_tools:body.allowed_tools};
   const call=resolveCall(grant,tool,args);
   if(call.action)return {...approvalBinding(call),internal:internalAction(body.workspace_write_mode,call.action)};
 }
@@ -333,7 +338,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     const grant={
       userID:body.user_id,botID:body.bot_id,sessionKey:body.session_key,
       ...conversationScope(body),allowed_tools:[...grantedNames(body)],
-      continuation:body.workspace_write_mode==="continuation",memoryAppendOnly:body.memory_append_only===true,session,revoked:false,activeTurn:null,
+      session,revoked:false,activeTurn:null,
     };
     grants.set(token,grant);
     return token;

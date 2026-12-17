@@ -4,10 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/lib/pq"
@@ -64,144 +62,27 @@ func (e projectMemoryEntry) line(lang string) string {
 	return line + localized(lang, "；当前独立项目", "; independent project")
 }
 
-// replaceProjectMemory only rewrites the server-owned block. Ordinary notes,
-// even ones mentioning a project code, are retained byte for byte.
-func replaceProjectMemory(lang, old string, active map[string]string, deleted string) string {
-	entries := map[string]string{}
-	start := strings.Index(old, projectMemoryStart)
-	end := -1
-	if start >= 0 {
-		if n := strings.Index(old[start+len(projectMemoryStart):], projectMemoryEnd); n >= 0 {
-			end = start + len(projectMemoryStart) + n
-			for _, line := range strings.Split(old[start+len(projectMemoryStart):end], "\n") {
-				if head, ok := strings.CutPrefix(line, "- ["); ok {
-					if code, _, ok := strings.Cut(head, "]"); ok {
-						entries[code] = line
-					}
-				}
-			}
-		}
-	}
-	if deleted != "" {
-		if _, ok := entries[deleted]; ok {
-			entries[deleted] = "- [" + deleted + localized(lang, "] 已删除（历史归档，不再有效）", "] Deleted (archived)")
-			delete(active, deleted)
-		}
-	}
-	for code, line := range entries {
-		if _, ok := active[code]; !ok && line != "- ["+code+"] 已删除（历史归档，不再有效）" && line != "- ["+code+"] Deleted (archived)" {
-			entries[code] = "- [" + code + localized(lang, "] 已不再参与", "] No longer participating")
-		}
-	}
-	for code, line := range active {
-		entries[code] = line
-	}
-	if len(entries) == 0 && end < 0 {
-		return old
-	}
-	keys := make([]string, 0, len(entries))
-	for key := range entries {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	var block strings.Builder
-	block.WriteString(projectMemoryStart)
-	for _, key := range keys {
-		block.WriteString(entries[key] + "\n")
-	}
-	block.WriteString(projectMemoryEnd)
-	if end >= 0 {
-		return old[:start] + block.String() + old[end+len(projectMemoryEnd):]
-	}
-	return old + "\n" + block.String() + "\n"
-}
-
-// Every project mutation serializes with userLock, then updates all affected
-// member memories. A group summary includes its direct and aggregated members.
-// Call with deleted set after deleting the entity, retaining the history.
-func (a *app) syncProjectMemory(ctx context.Context, t *sql.Tx, user, deleted string) {
-	lang := userLanguage(ctx, t, user)
+// Project context is a live query, not part of the durable personal page.
+func (a *app) projectNotes(ctx context.Context, q querier, user, bot string) []string {
 	var entries []projectMemoryEntry
-	must(json.Unmarshal(many(ctx, t, `SELECT p.code,p.name,p.description,COALESCE(g.code,'') AS group_code,COALESCE(g.name,'') AS group_name,pb.bot_id,'' AS children,pb.relation_description
-	 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) LEFT JOIN project_groups g ON (g.user_id,g.id)=(p.user_id,p.group_id) WHERE p.user_id=$1
-	 UNION ALL
-	 SELECT g.code,g.name,g.description,'','',b.bot_id,COALESCE((SELECT string_agg('['||p.code||']', ', ' ORDER BY p.code) FROM projects p WHERE p.user_id=g.user_id AND p.group_id=g.id),''),COALESCE(gb.relation_description,'')
-	 FROM project_groups g JOIN LATERAL (SELECT bot_id FROM project_group_bots gb WHERE gb.user_id=g.user_id AND gb.group_id=g.id UNION SELECT pb.bot_id FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id) b ON true LEFT JOIN project_group_bots gb ON (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,b.bot_id) WHERE g.user_id=$1`, user), &entries))
-	byBot := map[string]map[string]string{}
+	must(json.Unmarshal(many(ctx, q, `WITH member AS (
+ SELECT p.code,p.name,p.description,p.group_id,pb.relation_description FROM projects p JOIN project_bots pb
+ ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=$1 AND pb.bot_id=$2)
+ SELECT p.code,p.name,p.description,coalesce(g.code,'') group_code,coalesce(g.name,'') group_name,'' children,p.relation_description
+ FROM member p LEFT JOIN project_groups g ON g.user_id=$1 AND g.id=p.group_id
+ UNION ALL
+ SELECT g.code,g.name,g.description,'','',coalesce((SELECT string_agg('['||p.code||']',', ' ORDER BY p.code) FROM member p WHERE p.group_id=g.id),''),coalesce(gb.relation_description,'')
+ FROM project_groups g LEFT JOIN project_group_bots gb ON gb.user_id=g.user_id AND gb.group_id=g.id AND gb.bot_id=$2
+ WHERE g.user_id=$1 AND (gb.bot_id IS NOT NULL OR EXISTS(SELECT FROM member p WHERE p.group_id=g.id))
+ ORDER BY code`, user, bot), &entries))
+	lang := userLanguage(ctx, q, user)
+	var out []string
 	for _, e := range entries {
-		if byBot[e.BotID] == nil {
-			byBot[e.BotID] = map[string]string{}
-		}
-		byBot[e.BotID][e.Code] = e.line(lang)
+		line := e.line(lang)
+		a.checkMemoryContent(line, "")
+		out = append(out, line)
 	}
-	var bots []struct {
-		ID      string `json:"id"`
-		Name    string `json:"name"`
-		Persona string `json:"persona"`
-		Summary string `json:"summary"`
-	}
-	must(json.Unmarshal(many(ctx, t, "SELECT id,name,persona,summary FROM bots WHERE user_id=$1 AND deleted_at IS NULL", user), &bots))
-	defer a.fileLocks.lock(user)()
-	type memoryUpdate struct {
-		path, bot string
-		old, next []byte
-		missing   bool
-	}
-	var updates []memoryUpdate
-	var incoming int64
-	for _, b := range bots {
-		path := filepath.Join(a.root, user, "bots", b.ID, "MEMORY.md")
-		old, err := os.ReadFile(path)
-		missing := os.IsNotExist(err)
-		base := string(old)
-		if missing {
-			// Recover a missing projection from the authoritative bot record.
-			base = botFiles(b.Name, b.Persona, "")["MEMORY.md"]
-			soul := filepath.Join(filepath.Dir(path), "SOUL.md")
-			if _, e := os.Stat(soul); os.IsNotExist(e) {
-				body := []byte(botFiles(b.Name, b.Persona, "", b.Summary)["SOUL.md"])
-				incoming += int64(len(body))
-				updates = append(updates, memoryUpdate{soul, b.ID, nil, body, true})
-			}
-		} else {
-			must(err)
-		}
-		next := replaceProjectMemory(lang, base, byBot[b.ID], deleted)
-		if !missing && next == string(old) {
-			continue
-		}
-		incoming += int64(len(next) - len(old))
-		updates = append(updates, memoryUpdate{path, b.ID, old, []byte(next), missing})
-	}
-	if len(updates) == 0 {
-		return
-	}
-	// One net-byte admission check covers every affected member before any
-	// file is changed. All mutation entry points hold the writer lease.
-	a.checkQuota(ctx, t, user, incoming)
-	var written []memoryUpdate
-	onTransactionRollback(t, func() {
-		defer a.fileLocks.lock(user)()
-		for _, u := range written {
-			var err error
-			if u.missing {
-				err = os.Remove(u.path)
-			} else {
-				err = replaceMemoryFile(u.path, u.old)
-			}
-			if err != nil && !os.IsNotExist(err) {
-				log.Printf("project memory restore failed for member %s", u.bot)
-			}
-		}
-	})
-	for _, u := range updates {
-		if u.missing {
-			must(os.MkdirAll(filepath.Dir(u.path), 0700))
-		}
-		must(replaceMemoryFile(u.path, u.next))
-		written = append(written, u)
-		exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('bot.updated',$1,'bot',$2,'{}')`, user, u.bot)
-	}
+	return out
 }
 
 func idList(i input, key string) []string {
@@ -268,6 +149,7 @@ func (a *app) changeProjectMembers(ctx context.Context, t *sql.Tx, p actor, key 
 		require(a.botAccess(ctx, t, p, bot), 404, "Pai not found")
 	}
 	for _, r := range relations {
+		a.safeMemoryText(r.RelationDescription, "")
 		require(a.botAccess(ctx, t, p, r.BotID), 404, "Pai not found")
 	}
 	for _, bot := range link {
@@ -288,6 +170,7 @@ func (a *app) updateProjectEntity(ctx context.Context, t *sql.Tx, p actor, key s
 	}
 	require(exists(ctx, t, "SELECT 1 FROM "+table+" WHERE user_id=$1 AND id=$2", p.UserID, key), 404, "project not found")
 	updateText := func(field, value string) {
+		a.safeMemoryText(value, "")
 		set := field + "=$3"
 		// Only groups have an updated_at column in the immutable baseline.
 		// Keep it current for search relevance when searchable text changes.
@@ -319,7 +202,6 @@ func (a *app) updateProjectEntity(ctx context.Context, t *sql.Tx, p actor, key s
 		exec(ctx, t, "UPDATE projects SET group_id=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, i.nullable("group_id"))
 	}
 	a.changeProjectMembers(ctx, t, p, key, group, i)
-	a.syncProjectMemory(ctx, t, p.UserID, "")
 }
 
 func replaceMemoryFile(path string, body []byte) error {

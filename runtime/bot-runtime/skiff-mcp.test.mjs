@@ -46,7 +46,8 @@ test("ingress memory projection is read-only unless an exclusive personal source
   const ops=extra=>allowedTools({...scope,...extra}).find(t=>t.name==="memory")?.inputSchema.properties.op.enum;
   assert.deepEqual(ops({ingress_mode:"bot_judged"}),["find"]);
   assert.deepEqual(ops({ingress_mode:"require_approval"}),["find"]);
-  assert.deepEqual(ops({ingress_mode:"full_trust"}),["find","add","update","forget"]);
+  assert.deepEqual(ops({ingress_mode:"full_trust"}),["find","add","update","forget","rename"]);
+  assert.deepEqual(ops({ingress_mode:"full_trust",memory_mode:"read_only"}),["find"]);
   assert.equal(ops({ingress_mode:"unknown"}),undefined);
   assert.equal(ops({ingress_mode:"bot_judged",external:true}),undefined);
 });
@@ -89,7 +90,7 @@ test("parallel dispatch shares a single closing deadline; observation never wait
     assert.equal(reads,1);
     assert.equal((await call("tasks",{action:"read_report",task:"T-001",report_id:"attachment",offset:4,query:"abc"})).isError,false);
     assert.equal((await call("tasks",{action:"update",task:"T-001",status:"doing"})).isError,false);
-    const invalid=await call("memory",{op:"add",topic:"Invalid topic",text:"fixture"});
+    const invalid=await call("memory",{op:"add",topic:"../invalid",text:"fixture"});
     const reason=JSON.parse(invalid.content[0].text);
     assert.equal(reason.field,"topic");assert.equal(reason.retryable,false);assert.ok(reason.reason_code&&reason.expected);
     await new Promise(resolve=>setTimeout(resolve,200));
@@ -164,8 +165,8 @@ test("all registered actions are discoverable with one grant and closed input, w
   }
   for(const [q,action] of [["任务提问","tasks.ask"],["外部执行申请","admissions.request"],["项目笔记","projects.update"],["定时","schedules.create"]])
     assert.ok(findActions(complete,q).actions.some(r=>r.action===action),q);
-  assert.deepEqual(allowedTools(complete).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add","update","forget"]);
-  assert.deepEqual(allowedTools({...complete,continuation:true}).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add"]);
+  assert.deepEqual(allowedTools(complete).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add","update","forget","rename"]);
+  assert.deepEqual(allowedTools({...complete,owner_worker_receipt:true}).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add"]);
   assert.ok(!findActions(complete,"memory").actions);
   for(const extra of [{external:true},{im_connector:true},{project_id:"shared"},{webhook_permission:"analyze_only"},{memory_audience:"external"}]){
     const restricted={...complete,...extra};
@@ -182,7 +183,9 @@ test("all registered actions are discoverable with one grant and closed input, w
     ["skills.create",{scope:"worker",name:"x",content:"x"}],["skills.install_recommended",{slug:"x",recommended_skill_id:"x"}],
     ["tasks.create",{title:"x",status:"done"}],["schedules.create",{schedule_kind:"once",content:"x"}],["__proto__",{}],["/internal/tools/dispatch_worker",{}]])
     assert.equal(authorizeTool(complete,"use_action",{action,input}),false,action);
-  assert.equal(authorizeTool({...complete,memoryAppendOnly:true},"use_action",{action:"memory.remember",input:{fact:"x",replace_topic:true}}),false);
+  assert.deepEqual(allowedTools({...complete,memory_mode:"read_only",memory_audience:"owner_workbench",external:true}).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find"]);
+  assert.ok(authorizeTool(complete,"memory",{op:"add",topic:"项目 周报",text:"fixture"}));
+  assert.ok(authorizeTool(complete,"memory",{op:"rename",topic:"项目 周报",text:"项目更新"}));
   assert.equal(authorizeTool({...complete,continuation:true},"use_action",{action:"memory.save",input:{note:"x",save_action:"forget"}}),false);
 });
 
