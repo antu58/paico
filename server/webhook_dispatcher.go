@@ -185,7 +185,7 @@ func (d *webhookDispatcher) claim(ctx context.Context) (job *webhookJob, worked 
 			if n != 1 {
 				return
 			}
-			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,webhook_origin,created_at) VALUES($1,$2,'user',$3,'sending',$4,true,clock_timestamp())`, j.MessageID, j.SessionID, j.Prompt, j.Turn)
+			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,webhook_origin,created_at) VALUES($1,$2,'user',$3,'sent',$4,true,clock_timestamp())`, j.MessageID, j.SessionID, j.Prompt, j.Turn)
 			exec(ctx, t, `UPDATE bot_webhook_deliveries SET status='running',message_id=$2,permission=$3,
 			needs_attention=needs_attention OR ($3='auto_dispatch' AND NOT is_sample) WHERE id=$1`, j.ID, j.MessageID, j.Permission)
 			exec(ctx, t, `UPDATE bot_webhooks SET last_status='running',updated_at=now() WHERE id=$1 AND last_delivery_id=$2`, j.WebhookID, j.ID)
@@ -325,7 +325,7 @@ func (d *webhookDispatcher) finish(ctx context.Context, j webhookJob, reply chat
 				log.Printf("event=webhook_finish class=session_unavailable request_id=%s session_id=%s", j.ID, j.SessionID)
 			}
 			if j.MessageID != "" {
-				exec(ctx, t, `UPDATE session_messages SET error=$2 WHERE id=$1 AND webhook_origin AND status='failed'`, j.MessageID, localized(userLanguage(ctx, t, j.UserID), "Webhook 执行失败，请从接入入口测试或让外部系统重发", "Webhook failed. Test the endpoint or resend from the source."))
+				exec(ctx, t, `UPDATE session_messages SET error=$2,content=$2 WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND webhook_origin AND status='failed'`, j.MessageID, localized(userLanguage(ctx, t, j.UserID), "Webhook 执行失败，请从接入入口测试或让外部系统重发", "Webhook failed. Test the endpoint or resend from the source."))
 			}
 			webhookFailure(ctx, t, j, reason)
 			summary = reason
@@ -441,7 +441,7 @@ func (a *app) recoverWebhooks(ctx context.Context) {
 			}
 			must(err)
 			webhookFinishDelivery(ctx, t, j, "failed", "执行中断，请核对会话", "执行中断，请核对会话")
-			exec(ctx, t, `UPDATE session_messages SET error=$2 WHERE id=$1 AND webhook_origin AND status='failed'`, j.MessageID, localized(userLanguage(ctx, t, j.UserID), "Webhook 执行中断，请核对会话后从接入入口测试或重发", "Webhook interrupted. Check the chat before testing or resending."))
+			exec(ctx, t, `UPDATE session_messages SET error=$2,content=$2 WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND webhook_origin AND status='failed'`, j.MessageID, localized(userLanguage(ctx, t, j.UserID), "Webhook 执行中断，请核对会话后从接入入口测试或重发", "Webhook interrupted. Check the chat before testing or resending."))
 			webhookFailure(ctx, t, j, "执行中断，请核对会话")
 		})
 	}

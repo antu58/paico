@@ -41,6 +41,7 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 	exec(ctx, t, `DELETE FROM bot_collaboration_turns q USING bot_collaborations c WHERE (c.user_id,c.id)=(q.user_id,q.collaboration_id)
 		AND q.user_id=$1 AND q.session_id=$2 AND q.turn_id=$3
 		AND ((q.kind='request' AND c.status IN ('completed','failed','canceled')) OR (q.kind='receipt' AND NOT c.expect_reply))`, p.UserID, session, stopped.turn)
+	a.settleHandedOffReceipts(ctx, t, session, stopped.turn)
 	retryID := id()
 	res, err := t.ExecContext(ctx, `UPDATE bot_collaboration_turns SET `+releaseCollaborationTurn+`,id=CASE WHEN kind='request' THEN $4 ELSE id END,
 		available_at=now()+interval '2 seconds' WHERE user_id=$1 AND session_id=$2 AND turn_id=$3`, p.UserID, session, stopped.turn, retryID)
@@ -143,11 +144,16 @@ func (a *app) recoverChatTurns(ctx context.Context) {
 		err = rows.Err()
 		rows.Close()
 		must(err)
-		exec(ctx, t, `UPDATE session_messages m SET status='failed',
- error=CASE WHEN `+recoveryChinese+` THEN '回复中断，请重试' ELSE 'Reply interrupted. Try again.' END
- FROM bot_sessions s LEFT JOIN user_profiles p ON s.user_id=p.user_id
- WHERE s.id=m.session_id AND m.status='sending'`, recoveryLocale())
-		exec(ctx, t, `UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL,close_after_turn_id=NULL,updated_at=now()
+		for _, old := range turns {
+			if exists(ctx, t, "SELECT FROM bot_collaboration_turns WHERE session_id=$1 AND turn_id=$2", old.session, old.turn) {
+				continue
+			}
+			reason := localized(userLanguage(ctx, t, old.p.UserID), "回复中断，请重试", "Reply interrupted. Try again.")
+			if note := recordReplyFailure(ctx, t, old.session, old.turn, reason); note != "" {
+				exec(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$2 WHERE id=$1", old.session, textPreview(note, 160))
+			}
+		}
+		exec(ctx, t, `UPDATE bot_sessions SET status=`+sessionInactiveStatus+`,active_turn_id=NULL,active_turn_expires_at=NULL,close_after_turn_id=NULL,updated_at=now()
 			WHERE active_turn_id IS NOT NULL OR (status='running' AND NOT EXISTS(SELECT 1 FROM workers w WHERE w.session_id=bot_sessions.id AND w.status IN ('queued','running')));
 			UPDATE bot_sessions SET needs_you=skiff_session_pending(id) WHERE needs_you IS DISTINCT FROM skiff_session_pending(id)`)
 	})
@@ -308,7 +314,7 @@ func (a *app) interruptWithQueuedMessage(w http.ResponseWriter, r *http.Request)
 		j.loadTarget(ctx, t, a)
 		must(j.engineErr)
 		j.claim(ctx, t)
-		accepted = a.chatAccepted(ctx, t, j, false)
+		accepted = a.chatAccepted(ctx, t, j)
 	})
 	jsonOut(w, 202, accepted)
 }

@@ -537,7 +537,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const session=s.sessions.find(x=>x.session_id===a.session_id),message=session?.messages.find(m=>m.message_id===a.message_id&&m.status==="failed");
       if(!session||!message||session.active_turn_id)throw Error("消息不可重试");
       if(message.source?.kind==="collaboration")throw new RemoteRequestError("请通过原协作单重新发送",409);
-      const ts=now(),content="本地预览：已重试原消息。";return {...s,sessions:s.sessions.map(x=>x===session?{...x,status:"idle",has_unread:true,unread_count:x.unread_count+1,updated_at:ts,last_message_at:ts,last_message_preview:content,messages:[...x.messages.map(m=>m===message?{...m,status:undefined,error:undefined}:m),{message_id:uid("msg"),role:"assistant",content,created_at:ts}]}:x)};
+      const ts=now(),content="本地预览：已重试原消息。";return {...s,sessions:s.sessions.map(x=>x===session?{...x,status:"idle",has_unread:true,unread_count:x.unread_count+1,updated_at:ts,last_message_at:ts,last_message_preview:content,messages:[...x.messages.filter(m=>m!==message||m.role==="user").map(m=>m===message?{...m,status:"sent",error:undefined}:m),{message_id:uid("msg"),role:"assistant",reply_to_message_id:message.reply_to_message_id??message.message_id,content,created_at:ts}]}:x)};
     }
     case "account.logout":
       return { ...s, account: null };

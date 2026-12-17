@@ -702,6 +702,70 @@ CREATE TABLE workers (
     CONSTRAINT workers_pkey PRIMARY KEY (user_id, id)
 );
 
+-- A device report is an attachment of one task activity, never a snapshot
+-- field. Uploads become readable atomically with the terminal result.
+CREATE TABLE task_reports (
+    user_id text NOT NULL,
+    report_id text NOT NULL,
+    task_id text NOT NULL,
+    worker_id text NOT NULL,
+    bot_id text NOT NULL,
+    session_id text,
+    task_epoch bigint NOT NULL,
+    reserved_bytes bigint NOT NULL CHECK (reserved_bytes>0),
+    digest text,
+    filename text NOT NULL,
+    summary text NOT NULL DEFAULT '',
+    size_bytes bigint NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
+    report_chars bigint NOT NULL DEFAULT 0 CHECK (report_chars >= 0),
+    received_bytes bigint NOT NULL DEFAULT 0,
+    connection_id text,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(user_id,report_id),
+    UNIQUE(user_id,worker_id),
+    CHECK (received_bytes BETWEEN 0 AND reserved_bytes),
+    CHECK ((connection_id IS NOT NULL AND digest IS NULL) OR
+           (connection_id IS NULL AND received_bytes=reserved_bytes AND digest IS NOT NULL AND length(digest)=64)),
+    FOREIGN KEY(user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE,
+    FOREIGN KEY(user_id,task_id) REFERENCES items(user_id,id) ON DELETE CASCADE
+);
+CREATE INDEX task_reports_task ON task_reports(user_id,task_id,created_at DESC);
+
+CREATE TABLE task_report_chunks (
+    user_id text NOT NULL,
+    report_id text NOT NULL,
+    char_offset bigint NOT NULL,
+    body text NOT NULL,
+    PRIMARY KEY(user_id,report_id,char_offset),
+    FOREIGN KEY(user_id,report_id) REFERENCES task_reports(user_id,report_id) ON DELETE CASCADE
+);
+
+-- Chunk ownership and quota release are transactional. Keep only an opaque
+-- tombstone for reconciliation, never an object or account identifier.
+CREATE TABLE task_report_releases (
+    report_id text PRIMARY KEY,
+    released_bytes bigint NOT NULL,
+    released_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE FUNCTION record_task_report_release() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO task_report_releases(report_id,released_bytes)
+        VALUES(OLD.report_id,OLD.reserved_bytes);
+    RETURN OLD;
+END $$;
+CREATE TRIGGER record_task_report_release AFTER DELETE ON task_reports
+    FOR EACH ROW EXECUTE FUNCTION record_task_report_release();
+
+CREATE FUNCTION discard_partial_task_report() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM task_reports WHERE user_id=OLD.user_id AND worker_id=OLD.id AND connection_id IS NOT NULL;
+    RETURN OLD;
+END $$;
+CREATE TRIGGER discard_interrupted_upload AFTER DELETE ON workers
+    FOR EACH ROW EXECUTE FUNCTION discard_partial_task_report();
+CREATE TRIGGER discard_partial_task_report AFTER UPDATE OF status ON workers
+    FOR EACH ROW WHEN (NEW.status NOT IN ('queued','running')) EXECUTE FUNCTION discard_partial_task_report();
+
 CREATE TABLE worker_skills (
     user_id text NOT NULL,
     worker_id text NOT NULL,

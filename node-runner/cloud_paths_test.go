@@ -198,6 +198,14 @@ func TestCloudPathWorkerOutput(t *testing.T) {
 	if s.summary != want {
 		t.Fatal(s.summary)
 	}
+	long := newWorkerSummary("claude", nil, "")
+	long.paths = paths
+	long.event(makeEvent(strings.Repeat("heading\n", 400) + text))
+	defer long.closeReports()
+	full := reportText(t, long.report)
+	if !strings.HasSuffix(full, want) || strings.Contains(full, w.work) || strings.Contains(full, c.StateDir) {
+		t.Fatal("report failed to enforce workspace boundary")
+	}
 	s.live.event("file", w.work+"/src/app.py", "")
 	s.live.delta(w.work[:12])
 	s.live.delta(w.work[12:] + "/src/chunk.go\n")

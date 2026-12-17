@@ -1,6 +1,4 @@
 import { useToast } from "./Toast";
-import { avatarState } from "../api/avatarState";
-import type { LiveChat } from "../api/chatStreams";
 import { WorkspaceActionQuestion } from "./WorkspaceActionQuestion";
 import { UserAvatar } from "./UserAvatar";
 import { memberDisplayName } from "../api/memberNames";
@@ -248,16 +246,11 @@ export function ItemCard({
     </div>
   );
 }
-export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,connectorSyncVersion=0,openConnectorSession,onIdentityActive}: {
+export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,connectorSyncVersion=0,openConnectorSession}: {
   bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];draftPreviews?:ReadonlyMap<string, string>;localRows?:Session[];
   connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; openConnectorSession?: (id: string) => Promise<boolean>;
-  onIdentityActive?: (active: boolean) => void;
 }) {
   const zh=lang==="zh",[tab,setTab]=useState<"sessions"|"info">("sessions"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
-  useEffect(() => {
-    onIdentityActive?.(tab === "info");
-    return () => onIdentityActive?.(false);
-  }, [tab, onIdentityActive]);
   const [menuOpen,setMenuOpen]=useState(false), menuAnchor=useRef<HTMLButtonElement>(null);
   const [editing,setEditing]=useState<"name"|"summary">(),[value,setValue]=useState(""),[editError,setEditError]=useState(""),[saving,setSaving]=useState(false);
   const {show} = useToast();
@@ -387,7 +380,6 @@ export function BotView({
   notificationEntry,
   setPanel,
   stream,
-  avatarTurn,
   memorySave,
   userAvatarUrl,
 }: {
@@ -445,7 +437,6 @@ export function BotView({
   setPanel: (v: boolean) => void;
   stream?: { session_id: string; turn_id?: string; ended?: boolean; reply: string };
   memorySave?: MemorySaveStatus;
-  avatarTurn?: LiveChat;
   userAvatarUrl?: string | null;
 }) {
   const mobile = useMediaQuery("(max-width: 767px)");
@@ -496,22 +487,8 @@ export function BotView({
   const selectedAgent = bot.default_agent_id;
   const running =
     stream?.session_id === session?.session_id ? stream : undefined;
-  const working = Boolean(session && (linkedWorkers.some(w => w.status === "running") ||
-    state.collaborations?.some(c => c.status === "running" && (c.target_session_id === session.session_id ||
-      (c.origin_session_id === session.session_id && c.expect_reply !== false))) ||
-    state.activities?.some(a => a.session_id === session.session_id && a.status === "running" &&
-      (a.activity_type === "device_run" || (a.activity_type === "collaboration" && collaborationById.get(a.id)?.expect_reply !== false)))));
-  const [panelIdentity, setPanelIdentity] = useState(false);
-  const chatLive = !(panel && panelIdentity);
-  const [, refreshAvatar] = useState(0);
-  const avatarMood = avatarState({session, stream: running, turn: avatarTurn, sending, working}, Date.now());
-  useEffect(() => {
-    if (avatarMood.until === undefined) return;
-    const timer = setTimeout(() => refreshAvatar(v => v + 1), Math.max(0, avatarMood.until! - Date.now()) + 1);
-    return () => clearTimeout(timer);
-  }, [avatarMood.until]);
   const hasTranscript = Boolean(session && (outbox.length || session.messages.some(m=>m.role!=="system" || !m.engine_switch) || running));
-  const activeTurn = running?.turn_id;
+  const activeTurn = running?.reply.trim() ? running.turn_id : undefined;
   const liveRow = useMemo<Message | undefined>(() => {
     const parent = activeTurn && session?.messages.find(m=>m.role==="user" && m.turn_id===activeTurn);
     return parent ? {message_id:"live:"+activeTurn,role:"assistant",reply_to_message_id:parent.message_id,content:"",created_at:""} : undefined;
@@ -527,18 +504,6 @@ export function BotView({
       attachments:turn.attachments,local_files:turn.local_files,created_at:turn.startedAt});
   }
   const lastLocal = outbox.at(-1);
-  const finalAssistant = timeline.filter(m=>m !== liveRow && m.role==="assistant").at(-1);
-  // Narrow screens have one animated identity in the header, not duplicates
-  // in every streaming bubble. An empty chat uses the larger welcome avatar.
-  const currentAssistant = avatarMood.state === 5
-    ? session?.messages.find(m=>m.role==="assistant" && (m.message_id===avatarTurn?.message_id || m.turn_id===avatarTurn?.turn_id))
-    : avatarMood.state === 1 && session?.needs_you && !sending
-      ? finalAssistant
-      : avatarMood.state === 3 && working
-        ? finalAssistant
-        : undefined;
-  const liveHistoryId = chatLive && !mobile && !running ? currentAssistant?.message_id : undefined;
-  const waitingAvatar = chatLive && !mobile && !running && !outbox.length && hasTranscript && !liveHistoryId && avatarMood.state !== 0;
   const pinned=useRef(true),lastScrollSession=useRef<string|undefined>(undefined);
   useEffect(() => {
     const switched=lastScrollSession.current!==session?.session_id;
@@ -726,15 +691,13 @@ export function BotView({
       : await send(content, selectedAgent, false, undefined, attachments, delivery);}
     finally {settle?.(ok);settleFiles?.(ok);}
   }
-  const liveBubble=running&&(
+  const liveBubble=running&&!!running.reply.trim()&&(
     <>
       <div className="assistant-message" data-live-stream="true">
         <Avatar bot={bot} size={30} />
         <div className="message-content">
           <div className="message-author">{memberDisplayName(bot,lang)}</div>
-          {running.reply ? <Markdown content={running.reply} streaming={!running.ended} /> : <div className="stream-thinking" role="status" aria-label={zh?"正在思考":"Thinking"}>
-            <i/><i/><i/>
-          </div>}
+          <Markdown content={running.reply} streaming={!running.ended} />
         </div>
       </div>
     </>
@@ -760,7 +723,6 @@ export function BotView({
       connectorApi={connectorApi}
       connectorSyncVersion={connectorSyncVersion}
       openConnectorSession={openConnectorSession}
-      onIdentityActive={setPanelIdentity}
     />
   );
   return (
@@ -863,14 +825,7 @@ export function BotView({
                           <button type="button" onClick={()=>discardLocal(local)}>{zh?"删除":"Delete"}</button>
                         </> : <span role="status"><Clock3 size={12} aria-hidden/>{zh?"发送中":"Sending"}</span>}
                       </div>}
-                      {m.status === "failed" && <div className="failed-turn">
-                        <small role="status">{m.error ? cleanClientError(m.error,lang) : (lang === "zh" ? "发送失败" : "Could not send")}</small>
-                        {m.source?.kind !== "collaboration" && <button type="button" className="secondary" disabled={disabled} onClick={async () => {
-                          setSending(true);
-                          try { await mutate({type:"session.retry", session_id:session.session_id, message_id:m.message_id}); }
-                          finally { setSending(false); }
-                        }}>{lang === "zh" ? "重试" : "Retry"}</button>}
-                      </div>}
+
                     </div>
                     <MessageTimestamp value={m.created_at} lang={lang}/>
                   </div>
@@ -881,7 +836,7 @@ export function BotView({
                   )}
                 </div>
               ) : (
-                <div key={m.message_id} id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} className={"assistant-message" + (workerOnly ? " worker-only-message" : "")}>
+                <div key={m.message_id} id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} className={"assistant-message" + (workerOnly ? " worker-only-message" : "")}>
                   {!workerOnly && <Avatar bot={bot} size={30} />}
                   <div className="message-content">
                     {!workerOnly && <div className="message-author">
@@ -891,7 +846,14 @@ export function BotView({
                     <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                     <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                     {m.thinking?.trim() && <Thinking content={m.thinking} />}
-                    {m.question_card?.kind==="agent-approval"?<AgentApproval notificationsReady={notificationsReady} message={m} sessionId={session.session_id} state={state} lang={lang} mutate={mutate}/>:m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration
+                    {m.status === "failed" ? <div className="failed-turn">
+                      <small role="status">{m.error ? cleanClientError(m.error, lang) : (zh ? "回复失败，请重试" : "The reply failed. Try again.")}</small>
+                      {m.retryable !== false && m.source?.kind !== "collaboration" && <button type="button" className="secondary" disabled={disabled} onClick={async () => {
+                        setSending(true);
+                        try { await mutate({type:"session.retry", session_id:session.session_id, message_id:m.message_id}); }
+                        finally { setSending(false); }
+                      }}>{zh ? "重试" : "Retry"}</button>}
+                    </div> : m.question_card?.kind==="agent-approval"?<AgentApproval notificationsReady={notificationsReady} message={m} sessionId={session.session_id} state={state} lang={lang} mutate={mutate}/>:m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration
                       ? <CollaborationCard order={collaborationById.get(m.question_card.collaboration.id) ?? m.question_card.collaboration}
                           bot={state.bots.find(b => b.bot_id === m.question_card!.collaboration!.to_bot_id)}
                           lang={lang} select={selectSession}/>
@@ -993,7 +955,6 @@ export function BotView({
               </div>;
             })}
             {!liveRow&&liveBubble}
-            {waitingAvatar && <div className="assistant-message" aria-hidden="true"><Avatar bot={bot} size={30}/></div>}
           </div>
         </div>
         {session && <div className="composer-wrap">
@@ -1002,8 +963,8 @@ export function BotView({
               openEntry={entry => {setFocusEntry({...entry}); if (entry.session !== session.session_id) selectSession(entry.session);}}/>}
             {memorySave && <MemorySaveHint status={memorySave} lang={lang} />}
           </div>}
-          {(activities.length > 0 || queued.length > 0) && <ActivityBar key={session.session_id}
-            items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
+          {(activities.length > 0 || queued.length > 0 || (session.runtime_activity?.pending_receipts ?? 0) > 0) && <ActivityBar key={session.session_id}
+            items={activities} awaitingReceipt={!!session.runtime_activity?.pending_receipts} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
               id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
               action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id})
             }))}/>}

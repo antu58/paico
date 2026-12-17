@@ -2817,21 +2817,25 @@ describe("project activity and directed messages", () => {
     const fixture = previewProjectTasks("en", "single");
     const chat = fixture.sessions[0];
     const plain = {...chat.messages[1], source:null, message_id:"plain"};
-    chat.messages = [...chat.messages, plain].map(m => ({...m, status:"failed"}));
+    chat.messages = [...chat.messages, plain].flatMap(m => [{...m, status:"sent"}, {
+      message_id:"reply-"+m.message_id, role:"assistant" as const, reply_to_message_id:m.message_id,
+      source:m.source, content:"", created_at:m.created_at, status:"failed"
+    }]);
     localStorage.setItem("skiff.language", "en");
     localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
     await render();
     await click(host.querySelector<HTMLButtonElement>('.rail button[aria-label="Projects"]')!);
     await click(firstProject());
     await click(detailTask());
-    const rows = [...host.querySelectorAll<HTMLElement>(".user-message")];
-    expect(rows.map(row => row.querySelector(".failed-turn [role=status]")?.textContent)).toEqual(Array(3).fill("Could not send"));
+    expect(host.querySelector(".user-message .failed-turn")).toBeNull();
+    const rows = [...host.querySelectorAll<HTMLElement>('.assistant-message[data-message-status="failed"]')];
+    expect(rows.map(row => row.querySelector(".failed-turn [role=status]")?.textContent)).toEqual(Array(3).fill("The reply failed. Try again."));
     const retries = rows.map(row => row.querySelector<HTMLButtonElement>(".failed-turn button"));
     expect(retries.map(button => button?.textContent)).toEqual([undefined, "Retry", "Retry"]);
     const mutate = vi.spyOn(api, "mutate");
     await click(retries[1]!);
-    expect(mutate).toHaveBeenCalledWith({type:"session.retry", session_id:chat.session_id, message_id:"release-forward"});
-    await expect(api.mutate({type:"session.retry", session_id:chat.session_id, message_id:"release-collaboration"})).rejects.toMatchObject({status:409});
+    expect(mutate).toHaveBeenCalledWith({type:"session.retry", session_id:chat.session_id, message_id:"reply-release-forward"});
+    await expect(api.mutate({type:"session.retry", session_id:chat.session_id, message_id:"reply-release-collaboration"})).rejects.toMatchObject({status:409});
   });
 
   it.each([false, true])("resolves a missing source chat for its owner and respects leaving the project (%s)", async leave => {
@@ -2895,7 +2899,7 @@ describe("composer activity bookmark", () => {
     expect(findSession("开发派派","Dev running").querySelector('.sidebar-status-mark[data-status="running"]')).not.toBeNull();
     expect(bookmark()).toBeNull();
     await click(findSession("开发派派","Dev running"));
-    expect(bookmark()?.textContent).toContain("设备");
+    expect(bookmark()?.textContent).toContain("设备运行中");
     await click(bookmark()!);
     await click(compose("开发派派"));
     expect(host.querySelector(".composer")).not.toBeNull();
@@ -2942,7 +2946,7 @@ describe("composer activity bookmark", () => {
     expect(popover()?.textContent).not.toContain("One-way notice");
     await click(link);
     expect(selected()).toBe(target.session_id);
-    expect(bookmark()?.textContent).toContain("设备");
+    expect(bookmark()?.textContent).toContain("设备运行中");
     expect(popover()).toBeNull();
     await click(bookmark()!);
     expect(popover()?.textContent).toContain("设备");
@@ -3312,6 +3316,19 @@ describe("active Worker cancellation from chat and activity bookmark", () => {
     expect(storedSessions().find(s=>s.session_id===session.session_id)).toMatchObject({status:"idle",needs_you:false});
   });
 
+  it("shows pending results above the composer without inventing a reply or a stop action", async () => {
+    const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    const session = fixture.sessions.find(s=>s.session_id==="Secretary chat")!;
+    session.status="running";
+    session.runtime_activity={running:true,active_turn:false,running_workers:0,active_collaborations:0,pending_receipts:1,queued_messages:0};
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(fixture));
+    localStorage.setItem("skiff.language","en");
+    await render();
+    expect(host.querySelector(".session-runtime [role=status]")?.textContent).toBe("Working");
+    expect(host.querySelector(".runtime-stop,.assistant-message[aria-hidden=true],[data-live-stream=true]")).toBeNull();
+    expect(host.querySelector<HTMLTextAreaElement>(".composer textarea")?.disabled).toBe(false);
+  });
+
   it("lists each active Worker in a conversation, cancels the selected queued task without navigating, and preserves the other running task", async () => {
     const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     const session = fixture.sessions.find(s=>s.session_id==="Secretary chat")!;
@@ -3485,23 +3502,21 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await f.sendEvent(event("end",3,{status:"completed",message_id:"live-assistant"}),150);
     expect(host.querySelectorAll(".assistant-message")).toHaveLength(1);expect(f.load).toHaveBeenCalledTimes(1);
   });
-  it.each(["zh","en"] as const)("shows the %s thinking indicator before the first token and keeps only the Pai name above streaming text",async lang=>{
+  it.each(["zh","en"] as const)("shows only the %s activity bar before the first token and keeps only the Pai name above streaming text",async lang=>{
     localStorage.setItem("skiff.language",lang);
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
     const name=heading();
     f.revise({status:"running",active_turn_id:turn,messages:[userMessage()]});
     await f.sendEvent(event("start",0),150);
+    expect(bubbles()).toHaveLength(0);
+    expect(host.querySelector(".session-runtime")?.textContent).toContain(lang==="zh"?"思考中":"Thinking");
+    expect(host.querySelector(".runtime-panel")).toBeNull();
+    expect(host.querySelector('[data-kind="reply"] .runtime-stop')?.getAttribute("aria-label")).toBe(lang==="zh"?"停止思考":"Stop thinking");
+    await f.sendEvent(event("delta",1,{delta:"First token"}));
     const bubble=bubbles()[0];
     const author=bubble.querySelector(".message-author")!;
     expect(author.textContent).toBe(name);
     expect(author.childElementCount).toBe(0);
-    const thinking=bubble.querySelector(".stream-thinking[role=status]")!;
-    expect(thinking.textContent).toBe("");
-    expect(host.querySelector(".session-runtime")?.textContent).toContain(lang==="zh"?"思考中":"Thinking");
-    expect(host.querySelector(".runtime-panel")).toBeNull();
-    expect(thinking.querySelectorAll("i")).toHaveLength(3);
-    expect(bubble.querySelector(".markdown, .stream-cursor")).toBeNull();
-    await f.sendEvent(event("delta",1,{delta:"First token"}));
     expect(bubble.querySelector(".stream-thinking")).toBeNull();
     expect(bubble.querySelector(".markdown")?.textContent).toBe("First token");
     expect(bubble.querySelector("p > .stream-cursor")).toBeTruthy();
@@ -4635,7 +4650,8 @@ describe("unused chat drafts",()=>{
    expect(mutate.mock.calls.some(([a])=>a.type==="bot.create"||a.type==="session.create")).toBe(false);
    expect(storedSessions()).toHaveLength(count+1);
    expect(host.querySelector(".user-message")?.textContent).toContain(description);
-   expect(host.querySelector(".assistant-message[data-live-stream=true]")).not.toBeNull();
+   expect(host.querySelector(".assistant-message[data-live-stream=true]")).toBeNull();
+   expect(host.querySelector(".session-runtime")?.textContent).toContain(zh?"思考中":"Thinking");
    if(width<768)expect(document.querySelector("dialog.drawer-left[open]")).toBeNull();
    await act(async()=>vi.advanceTimersByTimeAsync(10_000));
    expect(host.querySelector(".assistant-message")?.textContent).toContain(zh?"设计助手":"Design Assistant");

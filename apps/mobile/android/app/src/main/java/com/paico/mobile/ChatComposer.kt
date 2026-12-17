@@ -350,7 +350,8 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
     val live = model.liveChatStreams.entries[chat.id]?.takeUnless { it.ended }?.stream
     val turn = live?.turnId ?: chat.activeTurnId?.takeIf { it.isNotBlank() }
     val queue = chat.messages.filter { it.role == "user" && it.status == "queued" }
-    if (turn == null && queue.isEmpty() && work.isEmpty()) return
+    val awaitingReceipt = (chat.runtimeActivity?.pending_receipts ?: 0) > 0
+    if (turn == null && queue.isEmpty() && work.isEmpty() && !awaitingReceipt) return
     val ids = queue.mapTo(mutableSetOf()) { it.id }
     var previous by remember(chat.id) { mutableStateOf(ids) }
     var active by remember(chat.id) { mutableStateOf(if (queue.isEmpty()) "" else "queue") }
@@ -439,6 +440,11 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
                         model.stopChat(chat.id, turn)
                     }
                 }
+            }
+            if (awaitingReceipt && turn == null && work.isEmpty()) {
+                Text(model.t("正在工作", "Working"), Modifier.padding(vertical = 10.dp)
+                    .background(idle, RoundedCornerShape(7.dp)).heightIn(min = 28.dp).padding(horizontal = 9.dp)
+                    .wrapContentHeight(), color = linear.secondary, style = labelStyle)
             }
             val tabs = buildMap {
                 if (queue.isNotEmpty()) put("queue", model.t("排队中", "Queued") + " · " + queue.size)

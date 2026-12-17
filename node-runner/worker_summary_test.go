@@ -110,7 +110,7 @@ func TestWorkerFinalSummary(t *testing.T) {
 		_, _ = s.Write([]byte(strings.Repeat("x", maxAgentEventBytes+1) + "\n"))
 		_, _ = s.Write([]byte(`{"event":"result","result":{"conversation_id":"fixture-conversation","status":"SUCCESS","response":"` + strings.Repeat("结果", 5000) + `"}}`))
 		s.flush()
-		if !utf8.ValidString(s.summary) || len(s.summary) > protocol.MaxWorkerSummaryBytes || !strings.HasSuffix(s.summary, "…") {
+		if !utf8.ValidString(s.summary) || len(s.summary) > protocol.MaxWorkerSummaryBytes || !strings.Contains(s.summary, "\n…\n") || !strings.HasSuffix(s.summary, "结果") || utf8.RuneCountInString(s.summary) != protocol.MaxWorkerSummaryChars || reportText(t, s.report) != strings.Repeat("结果", 5000) {
 			t.Fatal("summary must be bounded valid UTF-8")
 		}
 	})

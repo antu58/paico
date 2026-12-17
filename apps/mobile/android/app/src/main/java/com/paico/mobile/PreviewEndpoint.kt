@@ -1617,11 +1617,11 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     "draft_attachments" to drafts(id))
                 if (sub == "retry" && method == "POST") {
                     val session = conversations.sessions.find { it.id == id } ?: throw ApiFailure(404)
-                    val message = session.messages.find { it.id == input.str("message_id") && it.role == "user" }
+                    val message = session.messages.find { it.id == input.str("message_id") && (it.role == "user" || it.replyFailed) }
                         ?: throw ApiFailure(404)
                     if (message.status == "sent") return json("session_id" to id, "message_id" to message.id, "text" to session.preview)
-                    if (!message.canRetryDelivery) throw ApiFailure(409)
-                    conversations = conversations.messages(id, session.messages.map {
+                    if (!message.allowsRetry) throw ApiFailure(409)
+                    conversations = conversations.messages(id, session.messages.filterNot { it.id == message.id && it.replyFailed }.map {
                         if (it.id == message.id) it.copy(status = "sent", error = "") else it
                     })
                     val reply = t("【预览】重试成功。", "[Preview] Retry succeeded.")

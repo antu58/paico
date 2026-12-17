@@ -307,7 +307,7 @@ func TestForegroundQueueFIFOAttachmentsAndRecovery(t *testing.T) {
 	rt.next("fail queued")
 	rt.next("after failure")
 	api.waitReply(after, "reply after failure")
-	f.fact(`SELECT 1 FROM session_messages WHERE id=$1 AND status='failed'`, failed)
+	f.fact(`SELECT 1 FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed'`, failed)
 }
 
 func TestForegroundStopInterruptFenceAndPreserveWork(t *testing.T) {
@@ -349,7 +349,7 @@ func TestForegroundStopInterruptFenceAndPreserveWork(t *testing.T) {
 	api.waitPartial(nextTurn.Turn, "partial next")
 	rt.hold("new")
 	interrupt := api.send("new", "interrupt", nil, 202)
-	if interrupt["queued"] != false || interrupt["message"].(map[string]any)["status"] != "sending" {
+	if interrupt["queued"] != false || interrupt["message"].(map[string]any)["status"] != "sent" {
 		t.Fatal(interrupt)
 	}
 	rt.aborted(nextTurn)
@@ -366,7 +366,7 @@ func TestForegroundStopInterruptFenceAndPreserveWork(t *testing.T) {
 	rt.release("new")
 	f.fact(`SELECT 1 FROM session_messages WHERE id=$1 AND status='queued'`, qA)
 	f.fact(`SELECT 1 FROM session_messages WHERE id=$1 AND status='sent'`, next)
-	f.fact(`SELECT 1 FROM session_messages WHERE id=$1 AND status='sending' AND turn_id=$2`, qB, bTurn.Turn)
+	f.fact(`SELECT 1 FROM session_messages WHERE id=$1 AND status='sent' AND turn_id=$2`, qB, bTurn.Turn)
 	rt.release("b")
 	rt.next("a")
 	api.waitReply(qB, "reply b")
@@ -408,7 +408,7 @@ func TestForegroundQueueRecoverAbandonedTurnAndEmptyStop(t *testing.T) {
 	// and leave the queued user message available to a new process.
 	f.a.recoverChatTurns(f.ctx)
 	rt.aborted(chatQueueRuntimeRequest{Turn: f.turn, Session: digest("plain-chat|" + f.p.Subject + "|" + f.origin)})
-	f.fact(`SELECT 1 FROM session_messages WHERE id=$1 AND status='failed'`, old)
+	f.fact(`SELECT 1 FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed'`, old)
 	stop := runForegroundTestQueue(f.a)
 	defer stop()
 	rt.next("survives restart")

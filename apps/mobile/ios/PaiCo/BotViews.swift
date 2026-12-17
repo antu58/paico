@@ -539,16 +539,11 @@ struct BotChat: View {
     }
 
     private func messageList(_ session: Conversation) -> some View {
-        let live = state.liveChatStreams.message(for: session.id)
-        let placeholder = state.activeReply(in: session).flatMap { turn -> ChatMessage? in
-            guard live == nil, !turn.isEmpty else { return nil }
-            var row = ChatMessage(id: "stream-" + turn, user: false, content: "")
-            row.turn_id = turn
-            return row
+        let live = state.liveChatStreams.message(for: session.id).flatMap { row in
+            row.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : row
         }
         let outbox = state.outbox(for: session)
-        let messages = session.messagesWithLiveReply(live ?? placeholder).filter { !$0.user || $0.status != "queued" } + outbox.map(\.message)
-        let mood = state.softAvatarState(for: session)
+        let messages = session.messagesWithLiveReply(live).filter { !$0.user || $0.status != "queued" } + outbox.map(\.message)
         let jump = state.searchMessageJump
         let linked = Set(messages.flatMap { ($0.worker_ids ?? []) + ($0.workers ?? []).map(\.id) })
         let standalone = runningWork.workers.filter { !linked.contains($0.id) }
@@ -607,9 +602,6 @@ struct BotChat: View {
                                         }
                                         .padding(.top, message.user ? 0 : 4)
                                     }
-                                    if message.id == placeholder?.id {
-                                        ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
-                                    }
                                     if !message.isApproval && message.content != message.workerDecision?.summary && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                         MarkdownText(content: message.content, streaming: message.id == live?.id && state.liveChatStreams.entries[session.id]?.ended == false)
                                             .font(.callout)
@@ -652,7 +644,7 @@ struct BotChat: View {
                                     }
                                     if let local = outbox.first(where: { $0.message.id == message.id }) {
                                         LocalSendActions(send: local)
-                                    } else if message.user && message.status == "failed" {
+                                    } else if message.replyFailed {
                                         FailedMessageActions(sessionID: session.id, message: message, disabled: session.foregroundBusy)
                                     }
                                     if let id = message.item_id, let item = state.workspace.items.first(where: { $0.id == id }) {
@@ -695,19 +687,6 @@ struct BotChat: View {
                         workerCard(worker)
                             .background(searchHighlight?.messageID == "run-" + worker.id ? SkiffTheme.accent.opacity(0.12) : Color.clear)
                             .id("run-" + worker.id)
-                    }
-                    if outbox.isEmpty && live == nil && placeholder == nil && !showsConversationToolbar && mood == .listening &&
-                        !session.needs_you && state.sendingConversationIDs.contains(session.id) {
-                        HStack(alignment: .top, spacing: 10) {
-                            MemberAvatar(bot: bot, size: 28)
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(bot.displayName(chinese: p.chinese))
-                                    .font(.footnote.weight(.medium))
-                                    .foregroundStyle(SkiffTheme.muted)
-                                ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
-                            }
-                            Spacer(minLength: 0)
-                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -1317,7 +1296,8 @@ private struct ChatActivityBar: View {
         let visible = rows.filter { $0.kind == active }
         let entries = active == .queue ? queue : []
         let ids = visible.map(\.id) + entries.map(\.id)
-        if !kinds.isEmpty {
+        let awaitingReceipt = (session.runtime_activity?.pending_receipts ?? 0) > 0
+        if !kinds.isEmpty || awaitingReceipt {
             VStack(alignment: .leading, spacing: 3) {
                 if !ids.isEmpty {
                     ScrollView {
@@ -1338,6 +1318,10 @@ private struct ChatActivityBar: View {
                                 stop(reply, name: "")
                             }.padding(.leading, compact ? 5 : 9)
                                 .background { RoundedRectangle(cornerRadius: 7).fill(idle).frame(height: 28) }
+                        } else if awaitingReceipt && rows.isEmpty {
+                            Text(p.text("正在工作", "Working")).foregroundStyle(SkiffTheme.muted)
+                                .padding(.horizontal, 9).frame(height: 28)
+                                .background(idle, in: RoundedRectangle(cornerRadius: 7))
                         }
                         ForEach(kinds.filter { $0 != .reply }, id: \.self) { kind in
                             tab(kind, count: kind == .queue ? queue.count : rows.filter { $0.kind == kind }.count, compact: compact)
@@ -1367,45 +1351,6 @@ private struct RuntimeRow: ViewModifier {
             }
         }.padding(.leading, 12)
     }
-}
-
-private struct ChatThinkingLabel: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var started = Date()
-    let title: String
-
-    var body: some View {
-        Group {
-            if reduceMotion {
-                label(dots: 3)
-            } else {
-                TimelineView(.periodic(from: started, by: 0.45)) { tick in
-                    label(dots: ChatThinking.dots(elapsed: tick.date.timeIntervalSince(started)))
-                }
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier("skiff-chat-thinking")
-    }
-
-    private func label(dots: Int) -> some View {
-        HStack(spacing: 4) {
-            ForEach(1...3, id: \.self) { index in
-                Circle().frame(width: 5, height: 5)
-                    .offset(y: !reduceMotion && index == dots ? -2 : 0)
-                    .opacity(reduceMotion || index == dots ? 1 : 0.45)
-            }
-        }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: dots)
-        .foregroundStyle(SkiffTheme.muted)
-        .padding(.horizontal, 11).padding(.vertical, 9)
-        .background(SkiffTheme.card, in: Capsule())
-    }
-}
-
-enum ChatThinking {
-    static func dots(elapsed: TimeInterval) -> Int { Int(max(0, elapsed) / 0.45) % 3 + 1 }
 }
 
 struct DeviceFileChip: View {
@@ -2347,12 +2292,10 @@ struct FailedMessageActions: View {
     var disabled = false
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label(p.text("发送失败", "Send failed"), systemImage: "exclamationmark.circle")
+            let reason = message.error ?? message.content
+            Label(reason.isEmpty ? p.text("回复失败，请重试", "The reply failed. Try again.") : p.cliHint(reason) ?? reason, systemImage: "exclamationmark.circle")
                 .font(.system(size: 12))
                 .foregroundStyle(SkiffTheme.danger)
-            if let error = message.error, !error.isEmpty {
-                Text(p.cliHint(error) ?? error).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
-            }
             if message.allowsRetry {
                 Button {
                     Task { _ = await state.retryMessage(sessionID: sessionID, messageID: message.id) }

@@ -3,10 +3,6 @@ package com.paico.mobile
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.boundsInWindow
@@ -46,7 +42,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
@@ -584,17 +579,13 @@ private fun Chat(
             highlightPulse.animateTo(0f, tween(850))
         }
     }
-    val live = conversation?.id?.let(model.liveChatStreams::message)
-    val activeTurn = conversation?.let { model.liveChatStreams.entries[it.id] }
-        ?.takeUnless { it.ended }?.stream?.turnId ?: conversation?.activeTurnId
-    val placeholder = activeTurn?.takeIf { it.isNotBlank() && live == null }
-        ?.let { Message("assistant", "", "stream-$it", turnId = it) }
-    val local = conversation?.let(model::localSends).orEmpty()
-    val messages = remember(conversation?.messages, live, placeholder) {
-        chatTimeline(conversation?.messages.orEmpty(), live ?: placeholder).filterNot { it.role == "user" && it.status == "queued" }
-    }
+    val live = conversation?.id?.let(model.liveChatStreams::message)?.takeIf { it.text.isNotBlank() }
     val tasksById = remember(model.workspace.workers) { model.workspace.workers.associateBy { it.id } }
     val workerRows = remember(conversation, tasksById) { conversation?.workerRows(tasksById).orEmpty() }
+    val local = conversation?.let(model::localSends).orEmpty()
+    val messages = remember(conversation?.messages, live) {
+        chatTimeline(conversation?.messages.orEmpty(), live).filterNot { it.role == "user" && it.status == "queued" }
+    }
     val linkedWorkerIds = messages.flatMapTo(mutableSetOf()) { it.linkedWorkerIds }
     // A pending decision may already show this device and task. Keep rows with any extra progress or errors.
     messages.forEach { message ->
@@ -783,7 +774,6 @@ private fun Chat(
                                         style = MaterialTheme.typography.titleSmall,
                                         color = linear.ink
                                     )
-                                    if (message.id == placeholder?.id) ChatThinkingLabel(model.t("正在思考", "Thinking"))
                                     if (!message.isApproval && message.text != message.question_card?.worker_decision?.summary && message.text.isNotBlank()) {
                                         SharedMarkdown(message.text, streaming = message.id == live?.id &&
                                             model.liveChatStreams.entries[conversation.id]?.ended == false)
@@ -947,11 +937,11 @@ private fun LocalSendFooter(model: AppModel, turn: LocalSend) {
 
 @Composable
 private fun MessageStatusFooter(model: AppModel, conversation: Conversation, message: Message, user: Boolean) {
-    if (message.status == "failed") {
+    if (message.replyFailed) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(model.t("发送失败", "Send failed"), color = linear.danger, style = MaterialTheme.typography.labelMedium)
-            if (message.error.isNotBlank()) Text(cliHint(message.error, model.display.english()) ?: message.error, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
-            if (message.canRetryDelivery) {
+            val reason = message.error.ifBlank { message.text }.ifBlank { model.t("回复失败，请重试", "The reply failed. Try again.") }
+            Text(cliHint(reason, model.display.english()) ?: reason, color = linear.danger, style = MaterialTheme.typography.labelMedium)
+            if (message.allowsRetry) {
                 LinearSecondaryButton(
                     onClick = { model.retryMessage(conversation.id, message.id) },
                     modifier = Modifier.testTag("retry-${message.id}"),
@@ -1634,23 +1624,6 @@ private fun WorkStatusLabel(status: String, label: String) {
         else -> "•" to linear.secondary
     }
     Text("$symbol $label", color = color, style = MaterialTheme.typography.labelSmall)
-}
-
-internal fun thinkingDots(frame: Int) = frame % 3 + 1
-
-@Composable
-private fun ChatThinkingLabel(title: String) {
-    val animation = rememberInfiniteTransition(label = "thinking")
-    val phase by animation.animateFloat(0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "dots")
-    val ink = linear.secondary
-    Canvas(Modifier.testTag("chat-thinking").clearAndSetSemantics { contentDescription = title }
-        .background(linear.panel, LinearTokens.lg).size(46.dp, 24.dp)) {
-        repeat(3) { index ->
-            val wave = kotlin.math.sin((phase - index * .14f) * 2 * Math.PI).toFloat().coerceAtLeast(0f)
-            drawCircle(ink.copy(alpha = .45f + .55f * wave), 2.5.dp.toPx(),
-                Offset(center.x + (index - 1) * 9.dp.toPx(), center.y - wave * 3.dp.toPx()))
-        }
-    }
 }
 
 internal val Message.isWorkerOnly get() =

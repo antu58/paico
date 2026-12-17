@@ -1516,7 +1516,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             receiptRevision=++revision.current;
             if(draft)promoteDraft(id);
             const previousStream=liveChatsRef.current.get(id);
-            if(delivery==="interrupt"&&message.status==="sending"&&previousStream&&previousStream.turn_id===session.active_turn_id&&
+            if(delivery==="interrupt"&&message.status!=="queued"&&previousStream&&previousStream.turn_id===session.active_turn_id&&
               previousStream.turn_id!==authoritative.active_turn_id) {
               const next=new Map(liveChatsRef.current);
               next.set(id,{...previousStream,text:"",closed:true,ended:true,gap:false});
@@ -1924,7 +1924,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           requestDeleteMember={member => { if (!member.deleting_at) setPendingDeleteMember({id: member.bot_id, name: member.name}); }}
           setPanel={setPanel}
           stream={visibleStream}
-          avatarTurn={session ? liveChats.get(session.session_id) : undefined}
           memorySave={visibleMemorySave}
           userAvatarUrl={userAvatarUrl}
         />

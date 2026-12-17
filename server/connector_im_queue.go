@@ -154,7 +154,7 @@ func (d *imDispatcher) claim(ctx context.Context) *imJob {
 		j.target, j.engineErr = d.app.resolveCloudChatTarget(ctx, t, user, j.session)
 		j.externalID = j.target.ExternalSessionID
 		exec(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$2,chat_engine=coalesce(chat_engine,$3),last_message_preview=$4,last_message_at=now(),updated_at=now() WHERE id=$1`, j.session, j.turn, j.target.Engine, textPreview(j.body, 160))
-		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id) VALUES($1,$2,'user',$3,'sending',$4)`, j.messageID, j.session, j.body, j.turn)
+		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id) VALUES($1,$2,'user',$3,'sent',$4)`, j.messageID, j.session, j.body, j.turn)
 		exec(ctx, t, `UPDATE connector_inbox SET state=CASE WHEN seq=$1 THEN 'running' ELSE 'merged' END,turn_id=$2 WHERE seq=ANY($3)`, candidate, j.turn, pq.Array(seqs))
 		job = j
 	})

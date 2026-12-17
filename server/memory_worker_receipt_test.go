@@ -114,7 +114,7 @@ func TestDirectDeviceMemory(t *testing.T) {
 				if !strings.Contains(string(mustJSON(result)), tc.status) {
 					t.Fatal("terminal status not returned")
 				}
-				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_collaboration_turns WHERE worker_id=$1)", worker)
+				f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", worker)
 			}
 			f.fact(`SELECT FROM session_messages WHERE id=$1 AND queue_input->'memory_devices' ? $2`, mid, worker)
 			out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": tc.note}}, 200)
@@ -254,7 +254,7 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 		exec(ctx, a.db, "UPDATE workers SET status='failed' WHERE id=$1", other)
 		drainDomainEvents(ctx, a)
 		f.tool(f.sender, "inspect_worker_progress", map[string]any{"worker_id": other}, 200)
-		f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_collaboration_turns WHERE worker_id=$1)", other)
+		f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", other)
 	}
 	if task == "事后补授权" {
 		exec(ctx, a.db, "UPDATE session_messages SET content='Save failure lessons' WHERE id=$1", mid)
@@ -329,6 +329,13 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 	defer model.Close()
 	a.runtimeURL = model.URL
 	job, _ := f.claim()
+	if task == "两项独立核对，分别仅在成功时保存" {
+		if job.WorkerID == worker || job.Kind != "worker_receipt" {
+			t.Fatal("earlier failed receipt lost")
+		}
+		a.collaborationDispatcher().saveOutcome(job, chatModelReply{Text: "独立检查未通过。"}, nil)
+		job, _ = f.claim()
+	}
 	if job.Kind != "worker_receipt" || job.WorkerID != worker || job.Session != f.origin {
 		t.Fatal("wrong wake")
 	}

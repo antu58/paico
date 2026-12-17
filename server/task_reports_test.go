@@ -1,0 +1,221 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+func TestAsyncDeviceReport(t *testing.T) {
+	for _, long := range []bool{false, true} {
+		t.Run(map[bool]string{false: "short", true: "attachment"}[long], func(t *testing.T) {
+			f, _, mid := personalFixture(t)
+			ctx, a, user := f.ctx, f.a, f.p.UserID
+			call := a.calls[f.sender]
+			call.SourceMessageID = mid
+			a.calls[f.sender] = call
+			a.nodes = map[string]*nodeConn{}
+			connect, disconnect := reauditSocket(t, a, f.p, "codex")
+			ws := connect("device")
+			defer disconnect(ws, "device")
+			exec(ctx, a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='device'", user)
+			exec(ctx, a.db, `INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'device',$2,'codex','Codex',true,true)
+   ON CONFLICT(user_id,node_id,engine) DO UPDATE SET enabled=true,ready=true`, user, id())
+			ack := f.tool(f.sender, "use_action", map[string]any{"action": "devices.use", "input": map[string]string{"device": "device", "goal": "Check release"}}, 202)
+			job := readSharedDispatch(t, ws).Job
+			if ack["activity"] != job.ID || ack["accepted"] != true || ack["automatic_receipt"] != true || ack["status"] != "queued" || ack["device"] != "device" || !strings.Contains(ack["handoff"].(string), "new turn") {
+				t.Fatal(ack)
+			}
+			send := func(m protocol.Message) { m.WorkerID = job.ID; must(ws.WriteJSON(m)) }
+			send(protocol.Message{Type: protocol.WorkerRunning})
+			reauditWait(t, a, "SELECT FROM workers WHERE id=$1 AND status='running'", job.ID)
+			before := storageSnapshot(ctx, a.db, user)
+			summary := strings.Repeat("a", 1399) + "\nshort conclusion"
+			report := ""
+			if long {
+				summary = protocol.BoundWorkerSummary(strings.Repeat("A", 1800))
+				report = strings.Repeat("A", 1800) + "\n" + strings.Repeat("Review ✓\n", 26000) + "end of document"
+				for pos := 0; pos < len(report); {
+					end := min(pos+protocol.MaxReportChunkBytes, len(report))
+					for end < len(report) && !utf8.RuneStart(report[end]) {
+						end--
+					}
+					send(protocol.Message{Type: protocol.WorkerReportChunk, ReportChunk: report[pos:end], ReportOffset: int64(pos), ReportBytes: int64(len(report))})
+					pos = end
+				}
+			} else {
+				// Timeout first; the accepted job and listener remain untouched.
+				a.finishPlainChat(f.p, f.origin, f.turn, "", "", false, modelTimeout.reason())
+				f.fact("SELECT FROM workers WHERE id=$1 AND status='running'", job.ID)
+			}
+			send(protocol.Message{Type: protocol.WorkerResult, Status: "succeeded", Log: summary, ReportBytes: int64(len(report)), ReportDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(report)))})
+			reauditWait(t, a, "SELECT FROM workers WHERE id=$1 AND status='succeeded'", job.ID)
+			if long {
+				// A fast completion observed from tasks.list cannot consume this turn's handoff.
+				f.tool(f.sender, "use_action", map[string]any{"action": "tasks.list", "input": map[string]string{"task_id": job.TaskID}}, 200)
+				// Simulate the original Core exiting after the tool response but
+				// before its model can commit any visible text.
+				a.recoverChatTurns(ctx)
+				a.recoverCollaborationTurns(ctx)
+				drainDomainEvents(ctx, a)
+			}
+			f.fact("SELECT FROM session_messages WHERE id=$1 AND status='sent' AND error='' AND EXISTS(SELECT FROM session_messages WHERE reply_to_message_id=$1 AND status='sent' AND content<>'' AND queue_input ? 'device_handoff')", mid)
+			if used := storageSnapshot(ctx, a.db, user).WorkerUsedBytes - before.WorkerUsedBytes; used != int64(len(report)) {
+				t.Fatalf("quota delta=%d", used)
+			}
+			wake, token := f.claim()
+			if wake.WorkerID != job.ID || wake.Body != summary || strings.Contains(wake.Prompt, "end of document") {
+				t.Fatal("receipt lost summary or embedded complete report")
+			}
+			if !long {
+				if strings.Contains(wake.Prompt, "report_id") {
+					t.Fatal("short output repeated")
+				}
+				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_reports WHERE worker_id=$1)", job.ID)
+				return
+			}
+			var meta struct {
+				ID        string `json:"report_id"`
+				Task      string `json:"task"`
+				Chars     int    `json:"report_chars"`
+				Bytes     int    `json:"report_bytes"`
+				Available bool   `json:"report_available"`
+			}
+			must(json.Unmarshal([]byte(strings.SplitN(wake.Prompt, "\n", 2)[0]), &meta))
+			if !meta.Available || meta.ID == "" || meta.Bytes != len(report) || meta.Chars != utf8.RuneCountInString(report) {
+				t.Fatalf("wrong metadata: %+v", meta)
+			}
+			c := a.calls[token]
+			c.Collaboration = true
+			c.Scheduled = true
+			tx(ctx, a.db, func(t *sql.Tx) { admitWorkspaceOrigin(ctx, t, &c) })
+			c.issueTools(map[string]any{})
+			a.calls[token] = c
+			page := func(tok, task string, offset int, status int) map[string]any {
+				return f.tool(tok, "use_action", map[string]any{"action": "tasks.read_report", "input": map[string]any{"task_code": task, "report_id": meta.ID, "offset": offset}}, status)
+			}
+			page(token, "T-9999999", 0, 404)
+			page(token, meta.Task, -1, 400)
+			page(token, meta.Task, meta.Chars+1, 400)
+			hit := f.tool(token, "use_action", map[string]any{"action": "tasks.read_report", "input": map[string]any{"task_code": meta.Task, "report_id": meta.ID, "offset": meta.Chars - 30, "query": "end of document"}}, 200)
+			if int(hit["match_offset"].(float64)) != meta.Chars-len("end of document") {
+				t.Fatal("lookup failed")
+			}
+			other := a.createChatSession(ctx, a.db, f.p, f.bots[0], "Other")
+			turn := id()
+			exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", other, turn)
+			page(f.cap(f.p, f.bots[0], other, turn), meta.Task, 0, 404)
+			var read strings.Builder
+			offset := 0
+			for {
+				out := page(token, meta.Task, offset, 200)
+				data := out["untrusted_device_output"].(string)
+				if len(data) > 16<<10 || len(data) == 0 {
+					t.Fatal("unbounded or empty page")
+				}
+				read.WriteString(data)
+				if out["next_offset"] == nil {
+					break
+				}
+				next := int(out["next_offset"].(float64))
+				if next != offset+utf8.RuneCountInString(data) {
+					t.Fatal("invalid cursor")
+				}
+				offset = next
+			}
+			if read.String() != report {
+				t.Fatal("paged report differs")
+			}
+			request := httptest.NewRequest("GET", "/api/v1/workspace", nil)
+			response := httptest.NewRecorder()
+			a.workspaceSnapshot(response, request.WithContext(context.WithValue(ctx, contextKey{}, f.p)))
+			if response.Code != 200 || strings.Contains(response.Body.String(), "end of document") || strings.Contains(response.Body.String(), meta.ID) {
+				t.Fatal("report leaked into snapshot")
+			}
+			// Reporting commits exactly once. Device removal does not own the report.
+			a.collaborationDispatcher().saveOutcome(wake, chatModelReply{Text: "Release checked."}, nil)
+			drainDomainEvents(ctx, a)
+			drainDomainEvents(ctx, a)
+			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content='Release checked.' HAVING count(*)=1", f.origin)
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_collaboration_turns WHERE worker_id=$1)", job.ID)
+			exec(ctx, a.db, "DELETE FROM workers WHERE user_id=$1 AND id=$2", user, job.ID)
+			f.fact("SELECT FROM task_reports WHERE report_id=$1 AND connection_id IS NULL", meta.ID)
+			exec(ctx, a.db, "DELETE FROM items WHERE user_id=$1 AND id=$2", user, job.TaskID)
+			f.fact("SELECT FROM task_report_releases WHERE report_id=$1 AND released_bytes=$2", meta.ID, len(report))
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_report_chunks WHERE report_id=$1)", meta.ID)
+			if storageSnapshot(ctx, a.db, user).WorkerUsedBytes != before.WorkerUsedBytes {
+				t.Fatal("attachment not reclaimed")
+			}
+		})
+	}
+}
+
+func TestReportFencingAndReservation(t *testing.T) {
+	f := newCollaborationFixture(t)
+	a, ctx, user := f.a, f.ctx, f.p.UserID
+	task := f.tool(f.sender, "create_project_task", map[string]any{"title": "Report checks"}, 201)["id"].(string)
+	worker := f.worker(f.origin, f.bots[0], "desk", "running")
+	exec(ctx, a.db, "UPDATE workers SET task_id=$2 WHERE id=$1", worker, task)
+	generation := id()
+	exec(ctx, a.db, "UPDATE agent_nodes SET connection_id=$2 WHERE user_id=$1 AND id='desk'", user, generation)
+	before := storageSnapshot(ctx, a.db, user)
+	u := make(reportUploads)
+	defer u.close()
+	body := "pass" + "word=" + strings.Repeat("x", 80)
+	first := protocol.Message{WorkerID: worker, ReportBytes: int64(len(body)), ReportChunk: body[:4]}
+	u.accept(ctx, a, user, "desk", id(), first)
+	if len(u) != 0 {
+		t.Fatal("stale generation admitted")
+	}
+	exec(ctx, a.db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", user, before.UsedBytes+int64(len(body))-1)
+	u.accept(ctx, a, user, "desk", generation, first)
+	if len(u) != 0 {
+		t.Fatal("over quota upload admitted")
+	}
+	exec(ctx, a.db, "UPDATE users SET cloud_storage_quota_bytes=NULL WHERE id=$1", user)
+	u.accept(ctx, a, user, "desk", generation, first)
+	u.accept(ctx, a, user, "desk", generation, first)
+	if delta := storageSnapshot(ctx, a.db, user).UsedBytes - before.UsedBytes; delta != int64(len(body)) {
+		t.Fatal("incorrect reservation", delta)
+	}
+	last := first
+	last.ReportOffset = 4
+	last.ReportChunk = body[4:]
+	u.accept(ctx, a, user, "desk", generation, last)
+	last.ReportDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
+	if u.finish(last) {
+		t.Fatal("split secret published")
+	}
+	f.fact("SELECT FROM task_reports WHERE worker_id=$1 AND received_bytes=reserved_bytes AND connection_id IS NOT NULL", worker)
+	exec(ctx, a.db, "UPDATE workers SET status='canceled' WHERE id=$1", worker)
+	if storageSnapshot(ctx, a.db, user).UsedBytes != before.UsedBytes {
+		t.Fatal("canceled reservation retained")
+	}
+	other := f.worker(f.origin, f.bots[0], "desk", "running")
+	exec(ctx, a.db, "UPDATE workers SET task_id=$2 WHERE id=$1", other, task)
+	exec(ctx, a.db, "UPDATE items SET status='done' WHERE user_id=$1 AND id=$2", user, task)
+	exec(ctx, a.db, "UPDATE items SET status='doing',epoch=epoch+1 WHERE user_id=$1 AND id=$2", user, task)
+	first.WorkerID = other
+	u.accept(ctx, a, user, "desk", generation, first)
+	if len(u) != 0 {
+		t.Fatal("old epoch admitted")
+	}
+}
+
+func TestTopicPreviewStripsOnlyHeadingSyntax(t *testing.T) {
+	note := "## 2026-12-17\n\n### Release notes\n- C# and issue #66\n## 2026-12-18\n1. Done"
+	if got := topicPreview(note, 96); got != "Release notes C# and issue #66 Done" {
+		t.Fatal(got)
+	}
+	if got := topicPreview("## 2026-12-17 Result", 6); got != "Result" {
+		t.Fatal(got)
+	}
+}

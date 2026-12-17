@@ -49,6 +49,7 @@ const chatCanceled=()=>publicError("chat_canceled","用户取消对话");
 const chatInterrupted=()=>publicError("chat_interrupted","对话连接已断开");
 function checkChatAbort(control){
   if(control?.explicitCanceled)throw chatCanceled();
+  if(control?.handoffExpired)throw publicError("model_timeout","Device handoff complete");
   if(control?.transportAborted)throw chatInterrupted();
 }
 function stopChat(control){
@@ -311,6 +312,11 @@ async function chat(body, staging, control=null, onFrame=null, staged) {
     control.mcpToken=externalMcpToken;
     const turnContext=mcp.turnContext(externalMcpToken);
     control.correlationID=turnContext.correlationID;
+    turnContext.onHandoffTimeout(()=>{
+      if(control.external?.awaitingApproval())return false;
+      control.handoffExpired=true;
+      stopChat(control);
+    });
     await ensureDescendant(dirname(dir),basename(dir));
     return await externalChat(body,control,{
       dir,root,images,staged,turnID:resultID,timeout,

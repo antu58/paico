@@ -706,7 +706,7 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 		}
 		must(t.QueryRowContext(ctx, "SELECT code FROM items WHERE user_id=$1 AND id=$2", s.UserID, task).Scan(&s.taskCode))
 		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input,created_at)
-   VALUES($1,$2,'user',$3,'sending',$4,jsonb_build_object('source',jsonb_build_object('kind','schedule','root_origin','schedule',
+   VALUES($1,$2,'user',$3,'sent',$4,jsonb_build_object('source',jsonb_build_object('kind','schedule','root_origin','schedule',
    'schedule_id',$5::text,'task_id',$6::text,'claim',$7::timestamptz::text,'occurrence_id',$8::text,'instruction_hash',$9::text)),clock_timestamp())`, messageID, session, s.Content, turn, s.ID, task, s.RunningAt, occurrence, digest(s.Content))
 	})
 	if deferred {

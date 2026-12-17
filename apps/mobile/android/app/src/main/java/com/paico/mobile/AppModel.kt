@@ -2728,9 +2728,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         // It must use /retry, never replay the original /chat.
                         val base = book.sessions.firstOrNull { it.id == id && it.botId == turn.target.bot } ?: sessionDraft(turn.target)?.render()
                         if (base != null && base.messages.none { it.id == saved }) {
-                            val reason = code?.takeIf { cliHint(it, true) != null } ?: errorText(e)
-                            val failed = turn.bubble.copy(id = saved, status = "failed", error = reason)
-                            val used = base.copy(messages = base.messages + failed)
+                            val sent = turn.bubble.copy(id = saved, status = "sent")
+                            val used = base.copy(messages = base.messages + sent)
                             book = book.copy(sessions = book.sessions.filterNot { it.id == id } + used)
                             promoteDraft(used)
                         }
@@ -2832,7 +2831,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         chatControl(sessionId, messageId) { repo -> repo.interruptQueuedMessage(sessionId, messageId) }
 
     fun retryMessage(sessionId: String, messageId: String) = chatControl(sessionId, messageId) { repo ->
-        if (book.sessions.find { it.id == sessionId }?.messages?.any { it.id == messageId && it.canRetryDelivery } == true)
+        if (book.sessions.find { it.id == sessionId }?.messages?.any { it.id == messageId && it.allowsRetry } == true)
             repo.retryMessage(sessionId, messageId)
     }
     override fun onCleared() {

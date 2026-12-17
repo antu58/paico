@@ -334,7 +334,7 @@ func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	end = waitChatStream(t, ch, "chat.stream.end")
-	if end.Status != "failed" || end.MessageID != "" || !exists(ctx, a.db, `SELECT 1 FROM session_messages WHERE session_id=$1 AND role='user' AND status='failed' AND turn_id=$2`, failedSession, end.TurnID) || len(readStreams("stream-owner")) != 0 {
+	if end.Status != "failed" || end.MessageID != "" || !exists(ctx, a.db, `SELECT 1 FROM session_messages WHERE session_id=$1 AND role='assistant' AND status='failed' AND turn_id=$2 AND reply_to_message_id IS NULL AND queue_input ? 'failed_source'`, failedSession, end.TurnID) || len(readStreams("stream-owner")) != 0 {
 		t.Fatal("failure did not settle authoritative retry state", end)
 	}
 

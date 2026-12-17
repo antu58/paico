@@ -84,15 +84,18 @@ func TestChatIntentReceipt(t *testing.T) {
 	failed := call(failedKey, "fail queued", nil, 202)["message_id"].(string)
 	j = f.a.foregroundDispatcher().claim(f.ctx)
 	f.a.runBackgroundForeground(f.ctx, j)
-	f.fact("SELECT 1 FROM session_messages WHERE id=$1 AND status='failed'", failed)
+	f.fact("SELECT 1 FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed'", failed)
 	if call(failedKey, "fail queued", nil, 202)["message_id"] != failed || f.a.foregroundDispatcher().claim(f.ctx) != nil {
 		t.Fatal("ordinary replay retried a failed execution")
 	}
 	retryRuntime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { jsonOut(w, 200, map[string]string{"text": "retried"}) }))
 	defer retryRuntime.Close()
 	f.a.runtimeURL = retryRuntime.URL
-	for range 2 {
-		api.call(f.a.retryChatSession, "POST", api.session, string(mustJSON(map[string]string{"message_id": failed})), "", 200)
+	f.fact("SELECT 1 FROM session_messages WHERE id=$1 AND status='sent' AND error=''", failed)
+	var anchor string
+	must(f.a.db.QueryRow("SELECT id FROM session_messages WHERE queue_input->>'failed_source'=$1 AND status='failed'", failed).Scan(&anchor))
+	for _, retryID := range []string{anchor, anchor, failed} {
+		api.call(f.a.retryChatSession, "POST", api.session, string(mustJSON(map[string]string{"message_id": retryID})), "", 200)
 	}
 	f.fact("SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='user' AND content='fail queued')=1 AND (SELECT count(*) FROM session_messages WHERE reply_to_message_id=$2)=1", api.session, failed)
 }

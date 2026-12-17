@@ -43,7 +43,8 @@ class MemorySaveHintUiTest {
                 compose.onNodeWithTag("composer-stop").assertDoesNotExist()
                 if (scene == "reply") {
                     compose.onNodeWithTag("composer-send").assertIsEnabled()
-                    compose.onNodeWithTag("chat-thinking").assertIsDisplayed()
+                    compose.onNodeWithTag("chat-thinking").assertDoesNotExist()
+                    compose.onNodeWithTag("runtime-reply").assertIsDisplayed()
                     compose.onNodeWithTag("runtime-queue").assertDoesNotExist()
                     compose.onNodeWithTag("stop-$id").assertIsDisplayed()
                 }

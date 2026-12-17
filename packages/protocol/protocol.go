@@ -229,7 +229,10 @@ const (
 	WorkerResult          = "worker_result"
 	WorkerProgressRead    = "worker_progress_read"
 	WorkerProgressResult  = "worker_progress_result"
-	MaxWorkerSummaryBytes = 8 << 10
+	WorkerReportChunk     = "worker_report_chunk"
+	MaxReportChunkBytes   = 32 << 10 // transport frame, not a report limit
+	MaxWorkerSummaryChars = 1600
+	MaxWorkerSummaryBytes = MaxWorkerSummaryChars * utf8.UTFMax
 )
 
 // WorkerLiveProgress is an ephemeral, read-only observation of a worker on
@@ -342,14 +345,16 @@ type WorkerReconcileItem struct {
 // BoundWorkerSummary keeps terminal summaries small, valid UTF-8 and PostgreSQL-safe.
 func BoundWorkerSummary(s string) string {
 	s = strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(s, "�"), "\x00", ""))
-	if len(s) <= MaxWorkerSummaryBytes {
+	if utf8.RuneCountInString(s) <= MaxWorkerSummaryChars {
 		return s
 	}
-	end := MaxWorkerSummaryBytes - len("…")
-	for !utf8.RuneStart(s[end]) {
-		end--
+	i := 0
+	// Return a rune-aligned prefix including space for the ellipsis.
+	for range MaxWorkerSummaryChars - 1 {
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
 	}
-	return s[:end] + "…"
+	return s[:i] + "…"
 }
 
 // AgentModelCapability is the public model and thinking selector metadata.
@@ -440,7 +445,12 @@ type Message struct {
 	WorkerID        string                 `json:"worker_id,omitempty"`
 	Status          string                 `json:"status,omitempty"`
 	// Log carries only the terminal result summary; ignored on other frames.
-	Log string `json:"log,omitempty"`
+	Log               string `json:"log,omitempty"`
+	ReportChunk       string `json:"report_chunk,omitempty"`
+	ReportOffset      int64  `json:"report_offset,omitempty"`
+	ReportBytes       int64  `json:"report_bytes,omitempty"`
+	ReportDigest      string `json:"report_digest,omitempty"`
+	ReportUnavailable bool   `json:"report_unavailable,omitempty"`
 	// nil means no active-set capability; a pointer to an empty slice means idle.
 	ActiveWorkerIDs *[]string             `json:"active_worker_ids,omitempty"`
 	Reconcile       []WorkerReconcileItem `json:"reconcile,omitempty"`

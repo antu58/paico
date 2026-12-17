@@ -20,7 +20,7 @@ func requireReceipt(t *testing.T, receipt map[string]any, session, message strin
 	s, sok := receipt["session"].(map[string]any)
 	m, mok := receipt["message"].(map[string]any)
 	if !sok || !mok || s["id"] != session || receipt["session_id"] != session || m["session_id"] != session ||
-		m["id"] != receipt["message_id"] || m["content"] != message || receipt["queued"] != true {
+		m["id"] != receipt["message_id"] || m["content"] != message || receipt["queued"] != (m["status"] == "queued") {
 		t.Fatal("incorrect accepted receipt", receipt)
 	}
 	return receipt["message_id"].(string)

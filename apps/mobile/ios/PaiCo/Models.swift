@@ -1539,9 +1539,11 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var error: String? = nil
     var interrupted: Bool? = nil
     var source: MessageSource? = nil
+    var retryable: Bool? = nil
     private var userManaged: Bool { user && source?.kind != "collaboration" }
     var allowsQueuedActions: Bool { userManaged && status == "queued" }
-    var allowsRetry: Bool { userManaged && status == "failed" }
+    var replyFailed: Bool { role == "assistant" && status == "failed" }
+    var allowsRetry: Bool { (replyFailed || userManaged && status == "failed") && retryable != false && source?.kind != "collaboration" }
     var isApproval: Bool { question_card?.kind == "agent-approval" }
     var decisionTaskID: String? { item_id ?? question_card?.task_id ?? execution_route?.task_id }
     var activityID: String? { item_id != nil ? id : question_card?.activity_id ?? execution_route?.activity_id }

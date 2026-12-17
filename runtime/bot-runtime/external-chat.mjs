@@ -291,7 +291,7 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
     signal("SIGTERM");
     killer=setTimeout(()=>signal("SIGKILL"),2000);
   };
-  control.external={stop};
+  control.external={stop,awaitingApproval:()=>result.rpc?.awaitingApproval?.()};
   if(result.interactive)result.rpc=codexSession(result.interactive,result,child,stop);
   let diagnosticTail="";
   const outPrompt=agyAuthWatcher(),errPrompt=agyAuthWatcher();

@@ -264,7 +264,7 @@ final class Preferences: ObservableObject {
         case SkiffError.http(_, "CODEX_RESET_BUSY"): text("正在处理其他重置卡请求，请稍后重试。", "Another reset card request is in progress. Try again shortly.")
         case SkiffError.http(_, "CODEX_RESET_TIMEOUT"): text("Codex 响应超时，请重试。", "Codex did not respond in time. Try again.")
         case SkiffError.http(_, "CODEX_RESET_UNAVAILABLE"): text("暂时无法获取 Codex 重置卡，请检查登录状态后重试。", "Could not access Codex reset cards. Check sign-in and try again.")
-        case SkiffError.persistedMessageFailure: text("回复失败，请在原消息中重试。", "Reply failed. Retry from the original message.")
+        case SkiffError.persistedMessageFailure: text("回复失败，请在会话中重试。", "The reply failed. Retry in the chat.")
         case SkiffError.http(503, "QUEUE_CANCEL_RETRY"): text("附件暂时无法清理，请重试取消排队。", "Couldn't remove the attachments. Try canceling again.")
         case SkiffError.http(409, "STALE_RELATION"), SkiffError.http(409, "PROJECT_RELATION_EXPIRED"), SkiffError.http(409, "WORKER_DECISION_EXPIRED"): text("此确认已处理或过期。", "This confirmation was already handled or expired.")
         case CloudFailure.setupRequired: text("请先完成派派引擎设置。", "Finish setting up Pai Engine first.")

@@ -212,18 +212,18 @@ extension AppState {
                 try? await reload(sessionIDs: [id])
             } catch {
                 guard current(send) else { return }
-                if case SkiffError.persistedMessageFailure(let status, let reason, let sid, let messageID) = error,
+                if case SkiffError.persistedMessageFailure(_, _, let sid, let messageID) = error,
                    sid.isEmpty || sid == id {
                     await recover(send, messageID: messageID)
                     guard current(send) else { return }
                     if newChatDraft(for: id) != nil { promoteNewChat(previous, admittedMessage: true) }
                     if let index = conversations.firstIndex(where: { $0.id == id }),
                        !conversations[index].messages.contains(where: { $0.id == messageID }) {
-                        var failed = send.message
-                        failed.id = messageID
-                        failed.status = "failed"
-                        failed.error = preferences.message(SkiffError.http(status, reason))
-                        conversations[index].messages.append(failed)
+                        var sent = send.message
+                        sent.id = messageID
+                        sent.status = "sent"
+                        conversations[index].messages.append(sent)
+                        requestSync(workspace: true, transfers: false, sessionIDs: [id])
                     }
                     localSends.removeAll { $0.id == send.id }
                     return

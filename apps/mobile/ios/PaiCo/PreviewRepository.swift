@@ -901,7 +901,11 @@ final class PreviewRepository: WorkspaceRepository {
     }
 
     func retry(_ state: AppState, sessionID: String, messageID: String, c: Int, m: Int) async throws {
-        state.conversations[c].messages[m].status = "sent"; state.conversations[c].messages[m].error = nil
+        if state.conversations[c].messages[m].replyFailed {
+            state.conversations[c].messages.remove(at: m)
+        } else {
+            state.conversations[c].messages[m].status = "sent"; state.conversations[c].messages[m].error = nil
+        }
         state.conversations[c].receive(state.preferences.text("重试成功", "Retry succeeded"), isVisible: state.activeConversation == sessionID)
     }
 

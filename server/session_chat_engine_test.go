@@ -331,12 +331,12 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	failTurn.Store(true)
 	expired := chat(empty, "approval timeout fixture", 409)
 	readCall("/chat", map[string]any{"engine": "agy"})
-	if expired["code"] != "APPROVAL_EXPIRED" || expired["error"] != approvalExpired.reason() || !exists(ctx, a.db, "SELECT FROM session_messages WHERE id=$1 AND status='failed' AND error=$2", expired["message_id"], approvalExpired.reason()) {
+	if expired["code"] != "APPROVAL_EXPIRED" || expired["error"] != approvalExpired.reason() || !exists(ctx, a.db, "SELECT FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed' AND error=$2", expired["message_id"], approvalExpired.reason()) {
 		t.Fatal("approval timeout lost", expired)
 	}
 	auth := chat(empty, "agy login fixture", 409)
 	readCall("/chat", map[string]any{"engine": "agy", "external_session_id": "agy-context"})
-	if auth["code"] != "CLI_AUTH_REQUIRED" || auth["error"] != cliAuthRequired.reason() || !exists(ctx, a.db, "SELECT FROM session_messages WHERE id=$1 AND status='failed' AND error=$2", auth["message_id"], cliAuthRequired.reason()) {
+	if auth["code"] != "CLI_AUTH_REQUIRED" || auth["error"] != cliAuthRequired.reason() || !exists(ctx, a.db, "SELECT FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed' AND error=$2", auth["message_id"], cliAuthRequired.reason()) {
 		t.Fatal("Agy login failure lost")
 	}
 	assertState(empty, "agy", "agy-context", "idle")

@@ -2706,13 +2706,13 @@ final class PaiCoUITests: XCTestCase {
 
             composer.tap() // Sending while focused must not require a second tap.
             app.buttons["skiff-send-message"].tap()
-            let thinking = app.descendants(matching: .any)["skiff-chat-thinking"].firstMatch
-            XCTAssertTrue(thinking.waitForExistence(timeout: 4))
-            XCTAssertEqual(thinking.label, en ? "Thinking" : "正在思考")
+            let stop = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-stop-reply-")).firstMatch
+            XCTAssertTrue(stop.waitForExistence(timeout: 4))
+            XCTAssertTrue(app.staticTexts[en ? "Thinking" : "思考中"].exists)
+            XCTAssertFalse(app.descendants(matching: .any)["skiff-chat-thinking"].exists)
             XCTAssertFalse(app.staticTexts[en ? "Replying" : "回复中"].exists)
-            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-stop-reply-")).firstMatch.exists && running.exists)
-            screenshot("Thinking before first token " + suffix)
-            XCTAssertTrue(thinking.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(running.exists)
+            screenshot("Activity before first token " + suffix)
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", en ? "Working on" : "正在处理")).firstMatch.waitForExistence(timeout: 5))
             screenshot("First token " + suffix)
             app.terminate()

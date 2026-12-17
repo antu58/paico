@@ -57,11 +57,14 @@ func (a *app) requireWritableChat(ctx context.Context, q querier, p actor, sessi
 	return bot
 }
 
-func (a *app) chatAccepted(ctx context.Context, q querier, j *foregroundJob, queued bool) map[string]any {
+func (a *app) chatAccepted(ctx context.Context, q querier, j *foregroundJob) map[string]any {
+	message := one(ctx, q, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m WHERE m.session_id=$1 AND m.id=$2`, j.session, j.messageID)
+	var row struct{ Status string }
+	must(json.Unmarshal(message, &row))
 	return map[string]any{
-		"session_id": j.session, "message_id": j.messageID, "queued": queued,
+		"session_id": j.session, "message_id": j.messageID, "queued": row.Status == "queued",
 		"session": a.chatPreferenceRow(one(ctx, q, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE user_id=$1 AND id=$2`, j.p.UserID, j.session)),
-		"message": one(ctx, q, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m WHERE m.session_id=$1 AND m.id=$2`, j.session, j.messageID),
+		"message": message,
 	}
 }
 
@@ -123,7 +126,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 				require(err != sql.ErrNoRows, 409, sessionIDConflict)
 				must(err)
 				require(saved == "" || saved == j.messageID, 409, sessionIDConflict)
-				accepted = a.chatAccepted(ctx, t, j, true)
+				accepted = a.chatAccepted(ctx, t, j)
 				j.replay = true
 				return
 			}
@@ -140,7 +143,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			require(exists(ctx, t, "SELECT 1 FROM session_messages WHERE session_id=$1 AND id=$2 AND NOT (queue_input ? 'canceling')", j.session, mid), 409, "INTENT_CANCELED: message was removed")
 			j.messageID = mid
 			j.replay = true
-			accepted = a.chatAccepted(ctx, t, j, delivery == "queue")
+			accepted = a.chatAccepted(ctx, t, j)
 			return
 		}
 		if clientMessageID != "" {
@@ -196,7 +199,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		}
 		exec(ctx, t, `UPDATE bot_sessions SET title=CASE WHEN NOT title_customized AND title IN ('新会话','New chat') AND NOT EXISTS(SELECT 1 FROM session_messages WHERE session_id=$2 AND role IN ('user','assistant')) THEN $3 ELSE title END,
 			last_message_at=now(),last_message_preview=$4,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, j.session, textPreview(preview, 24), textPreview(preview, 160))
-		status, turn := "sending", any(j.turn)
+		status, turn := "sent", any(j.turn)
 		if queued {
 			status, turn = "queued", nil
 		}
@@ -204,7 +207,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			VALUES($1,$2,'user',$3,$4,$5,$6,$7,clock_timestamp())`, j.messageID, j.session, message, status, turn, len(j.attachments), string(mustJSON(j.options)))
 		receipt.save(ctx, t, j.messageID)
 		if queued || delivery == "interrupt" {
-			accepted = a.chatAccepted(ctx, t, j, queued)
+			accepted = a.chatAccepted(ctx, t, j)
 		}
 	}
 	if delivery == "interrupt" && newSessionID == "" {
@@ -368,7 +371,7 @@ func (d *foregroundDispatcher) claimAccount(ctx context.Context, user string) (j
 func (j *foregroundJob) claim(ctx context.Context, t *sql.Tx) {
 	changed(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$3,active_turn_expires_at=clock_timestamp()+interval '90 seconds',chat_engine=COALESCE(chat_engine,$4),updated_at=now()
 		WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL`, j.p.UserID, j.session, j.turn, j.target.Engine)
-	changed(ctx, t, `UPDATE session_messages SET status='sending',turn_id=$3,error='' WHERE session_id=$1 AND id=$2 AND status='queued'`, j.session, j.messageID, j.turn)
+	changed(ctx, t, `UPDATE session_messages SET status='sent',turn_id=$3,error='' WHERE session_id=$1 AND id=$2 AND status='queued'`, j.session, j.messageID, j.turn)
 }
 
 func (d *foregroundDispatcher) run(ctx context.Context) {

@@ -34,7 +34,7 @@ const chatSessionColumns = `id,user_id,bot_id,title,title_customized,source_bot_
 const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
     m.thinking,m.question_card,m.execution_route,m.created_project_id,m.created_group_id,m.created_at,
     m.item_id,m.worker_ids,m.workers,m.card_status,m.status,m.error,m.turn_id,m.attachment_count,
-    m.queue_input->>'client_message_id' AS client_message_id,m.reply_to_message_id,m.queue_input->>'activity_turn_id' AS activity_turn_id,m.webhook_origin,m.interrupted,m.engine_switch,m.queue_input->'source' AS source,
+    m.queue_input->>'client_message_id' AS client_message_id,coalesce(m.reply_to_message_id,m.queue_input->>'failed_source') AS reply_to_message_id,m.queue_input->>'activity_turn_id' AS activity_turn_id,m.webhook_origin,m.queue_input->'retryable' AS retryable,m.interrupted,m.engine_switch,m.queue_input->'source' AS source,
     COALESCE(m.queue_input->'local_files','[]'::jsonb) AS local_files`
 
 func localizedSessionTitle(ctx context.Context, q querier, user, s string) string {
@@ -266,7 +266,7 @@ func (a *app) finishPlainChat(p actor, key, turn, content, thinking string, succ
 // Retry only the transaction. A failed COMMIT response can still mean the
 // deterministic reply and its side effects are already durable.
 func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) bool {
-	stored := false
+	stored, handoff := false, false
 	for attempt := 0; ; attempt++ {
 		err := func() (failure any) {
 			defer func() { failure = recover() }()
@@ -277,6 +277,9 @@ func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply ch
 				if succeeded && exists(ctx, t, `SELECT 1 FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.turn_id=$3 AND m.id=$4 AND m.role='assistant' AND m.status='sent' AND m.question_card IS NULL AND NOT m.interrupted`, p.UserID, key, turn, replyID) {
 					stored = true
 					return
+				}
+				if !succeeded {
+					handoff = exists(ctx, t, deviceHandoff, key, turn)
 				}
 				stored = finishPlainChatMessageTx(ctx, t, p, key, turn, replyID, reply, succeeded, failureReason...)
 				if stored {
@@ -299,6 +302,8 @@ func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply ch
 	status, message := "failed", ""
 	if stored {
 		status, message = "completed", replyID
+	} else if handoff {
+		status = "completed"
 	} else if succeeded {
 		status = "canceled"
 	}
@@ -307,6 +312,54 @@ func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply ch
 	a.imDispatcher().signal()
 	a.foregroundDispatcher().signal()
 	return stored
+}
+
+// An accepted device execution has its own completion listener. Neither an
+// empty closing response nor a later lease expiry may retract that handoff.
+const deviceHandoff = `SELECT 1 FROM session_messages card
+	WHERE card.session_id=$1 AND card.queue_input->>'activity_turn_id'=$2 AND (card.queue_input ? 'device_dispatch' OR card.queue_input ? 'allow_failure_lesson')`
+
+func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason string) string {
+	// Includes legacy in-flight rows after an upgrade. Delivery is final.
+	exec(ctx, t, `UPDATE session_messages SET status='sent',error='' WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sending'`, session, turn)
+	if exists(ctx, t, deviceHandoff, session, turn) {
+		var user string
+		must(t.QueryRowContext(ctx, "SELECT user_id FROM bot_sessions WHERE id=$1", session).Scan(&user))
+		lang := userLanguage(ctx, t, user)
+		note := localized(lang, "已提交设备任务，结果会另行汇报。", "Device tasks submitted. Results will be reported separately.")
+		if exists(ctx, t, `SELECT FROM workers w JOIN session_messages m ON w.message_id=m.id WHERE m.session_id=$1 AND m.queue_input->>'activity_turn_id'=$2 AND w.status='failed'`, session, turn) {
+			note = localized(lang, "有设备任务未能完成，请查看任务卡。", "Some device work failed. Check the task cards.")
+		}
+		res, err := t.ExecContext(ctx, `INSERT INTO session_messages(id,session_id,role,content,turn_id,reply_to_message_id,created_at,webhook_origin,queue_input)
+			SELECT $3,$1,'assistant',$4,$2,id,clock_timestamp(),webhook_origin,'{"device_handoff":true}' FROM session_messages
+			WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sent' ON CONFLICT DO NOTHING`, session, turn, foregroundReplyID(session, turn), note)
+		must(err)
+		n, err := res.RowsAffected()
+		must(err)
+		if n > 0 {
+			return note
+		}
+		return ""
+	}
+	// Failures are attempt projections, not answers. The unique reply slot
+	// remains available for the formal response (including a stopped fragment).
+	res, err := t.ExecContext(ctx, `INSERT INTO session_messages(id,session_id,role,content,error,status,turn_id,created_at,webhook_origin,queue_input)
+		SELECT md5('reply-failure:'||m.id||':'||$2),$1,'assistant',$3,$3,'failed',$2,clock_timestamp(),m.webhook_origin,
+			jsonb_strip_nulls(jsonb_build_object('failed_source',m.id,'source',m.queue_input->'source','retryable',
+				NOT m.webhook_origin AND coalesce(m.queue_input->'source'->>'kind','') NOT IN ('schedule','collaboration')
+				AND NOT EXISTS (SELECT FROM connector_inbox WHERE session_id=$1 AND turn_id=$2)
+				AND NOT EXISTS (SELECT FROM admissions WHERE id=m.id AND channel='internal')))
+		FROM session_messages m WHERE m.session_id=$1 AND m.turn_id=$2 AND m.role='user' AND m.status='sent'
+		AND NOT EXISTS (SELECT FROM session_messages a WHERE a.session_id=$1 AND a.turn_id=$2 AND a.role='assistant' AND a.status='sent' AND a.question_card IS NULL AND a.content<>'')
+		AND NOT EXISTS (SELECT FROM bot_collaboration_turns q WHERE q.session_id=$1 AND q.turn_id=$2 AND q.kind<>'request')
+		ON CONFLICT DO NOTHING`, session, turn, reason)
+	must(err)
+	n, err := res.RowsAffected()
+	must(err)
+	if n > 0 {
+		return reason
+	}
+	return ""
 }
 
 // The scheduler can commit a reply and the schedule outcome/notification in
@@ -320,13 +373,11 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	}
 	must(err)
 	if !succeeded {
-
 		reason := systemMessage(userLanguage(ctx, t, p.UserID), firstConfigured(append(failureReason, "回复失败，请重试")...))
-		res, err := t.ExecContext(ctx, `UPDATE session_messages SET status='failed',error=$3 WHERE session_id=$1 AND turn_id=$2 AND status='sending'`, key, turn, reason)
-		must(err)
-		count, err := res.RowsAffected()
-		must(err)
-		exec(ctx, t, `UPDATE bot_sessions SET status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,updated_at=now(),needs_you=skiff_session_pending(id),has_unread=has_unread OR $2::boolean,unread_count=unread_count+CASE WHEN $2::boolean THEN 1 ELSE 0 END WHERE id=$1`, key, count > 0)
+		feedback := recordReplyFailure(ctx, t, key, turn, reason)
+		exec(ctx, t, `UPDATE bot_sessions SET status=`+sessionInactiveStatus+`,active_turn_id=NULL,active_turn_expires_at=NULL,updated_at=now(),
+			needs_you=skiff_session_pending(id),has_unread=has_unread OR $2,unread_count=unread_count+CASE WHEN $2 THEN 1 ELSE 0 END,
+			last_message_at=CASE WHEN $2 THEN now() ELSE last_message_at END,last_message_preview=CASE WHEN $2 THEN $3 ELSE last_message_preview END WHERE id=$1`, key, feedback != "", textPreview(feedback, 160))
 		finishWorkspaceClose(ctx, t, p.UserID, key, turn, false)
 		return false
 	}
@@ -346,7 +397,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	must(err)
 	// Deletion while a reply is in flight is final; never recreate the row.
 	if n != 0 {
-		exec(ctx, t, `UPDATE session_messages SET status='sent',error='',history_audience=$3 WHERE session_id=$1 AND turn_id=$2 AND status='sending'`, key, turn, reply.historyAudience)
+		exec(ctx, t, `UPDATE session_messages SET status='sent',error='',history_audience=$3 WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sent','sending')`, key, turn, reply.historyAudience)
 		// Only a pre-upgrade, unprocessed worker receipt can have an existing
 		// synthetic reply. Replace that row in place, never append a second bubble.
 		changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,question_card,reply_to_message_id,turn_id,created_at,history_audience) VALUES($1,$2,'assistant',$3,$4,$5,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$6),$6,clock_timestamp(),$7)
@@ -394,9 +445,12 @@ func (a *app) runPlainChatModel(w http.ResponseWriter, ctx context.Context, p ac
 			}
 			return
 		}
-		// Publish the failed original message before sending the HTTP response.
+		// Handoff is durable even if the model never supplied closing prose.
+		handoff := exists(ctx, a.db, deviceHandoff, key, turn)
 		var reason, code string
 		switch category := failureClass(err); {
+		case category == modelTimeout || category == modelEmpty:
+			reason = category.reason()
 		case category == approvalExpired:
 			reason, code = approvalExpired.reason(), approvalExpiredCode
 		case category.cliCode() != "":
@@ -407,15 +461,19 @@ func (a *app) runPlainChatModel(w http.ResponseWriter, ctx context.Context, p ac
 		if w == nil {
 			return
 		}
-		if reason != "" {
-			jsonOut(w, http.StatusConflict, map[string]any{"error": reason, "code": code, "session_id": key, "message_id": messageID})
+		if handoff {
+			jsonOut(w, http.StatusAccepted, map[string]any{"session_id": key, "message_id": messageID, "status": "accepted"})
+			return
+		}
+		if code != "" {
+			jsonOut(w, http.StatusConflict, map[string]any{"error": systemMessage(userLanguage(ctx, a.db, p.UserID), reason), "code": code, "session_id": key, "message_id": messageID})
 			return
 		}
 		if quota, ok := err.(quotaExceeded); ok {
 			jsonOut(w, 413, map[string]any{"error": quota.Error(), "code": quotaExceededCode, "used_bytes": quota.UsedBytes, "quota_bytes": quota.QuotaBytes, "session_id": key, "message_id": messageID})
 			return
 		}
-		jsonOut(w, 503, map[string]any{"error": "回复失败，请重试", "session_id": key, "message_id": messageID})
+		jsonOut(w, 503, map[string]any{"error": systemMessage(userLanguage(ctx, a.db, p.UserID), "回复失败，请重试"), "session_id": key, "message_id": messageID})
 		return
 	}
 	replyID := foregroundReplyID(key, turn)
@@ -459,7 +517,8 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		until = p.Expires
 	}
 	collaboration, _ := ctx.Value(collaborationContextKey{}).(bool)
-	call := callContext{Actor: p, Bot: bot, ChatEngine: target.Engine, External: im, IM: im, Collaboration: collaboration, Permission: "plain_chat", Session: key, Turn: turn, SourceMessageID: messageID, Until: until, Scheduled: scheduled}
+	handoff := make(chan struct{}, 1)
+	call := callContext{handoff: handoff, Actor: p, Bot: bot, ChatEngine: target.Engine, External: im, IM: im, Collaboration: collaboration, Permission: "plain_chat", Session: key, Turn: turn, SourceMessageID: messageID, Until: until, Scheduled: scheduled}
 	if len(webhook) > 0 {
 		call.Webhook, call.External = webhook[0], true
 		payload["webhook_permission"] = call.Webhook.Permission
@@ -579,6 +638,9 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		runtimeCtx = ctx
 	}
 	stream := a.chatStreams.get(p.UserID, key, turn)
+	runtimeCtx, stop := context.WithCancel(runtimeCtx)
+	defer stop()
+	go a.watchDeviceHandoff(runtimeCtx, stop, handoff, p, key, turn, target.Generation)
 	result, err := a.runtimeRequest(runtimeCtx, path, payload, stream)
 	var reply chatModelReply
 	if err == nil && (json.Unmarshal(result, &reply) != nil || strings.TrimSpace(reply.Text) == "") {

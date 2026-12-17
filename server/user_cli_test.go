@@ -324,7 +324,7 @@ func TestPersonalChatAdmissionDoesNotWaitForCLI(t *testing.T) {
 			t.Fatal("not claimable")
 		}
 		a.runBackgroundForeground(ctx, j)
-		if !exists(ctx, a.db, "SELECT FROM session_messages WHERE id=$1 AND status='failed' AND error=$2", mid, cliAuthRequired.reason()) {
+		if !exists(ctx, a.db, "SELECT FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed' AND error=$2", mid, cliAuthRequired.reason()) {
 			t.Fatal("missing actionable error")
 		}
 	}

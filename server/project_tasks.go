@@ -178,15 +178,22 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 		bot = call.Bot
 	}
 	result := a.taskList(ctx, call.Actor.UserID, project, bot, session, status, i)
-	// A targeted task read returns device output and consumes that receipt.
+	// A targeted task read binds only the device evidence returned.
 	// Browsing the task index must not acknowledge unrelated completions.
 	if call.Permission == "plain_chat" && call.Project == "" && (i["task_id"] != nil || i["task_code"] != nil) {
-		a.consumeTaskDeviceResults(ctx, call, mustJSON(result))
+		a.observeTaskDeviceResults(ctx, call, mustJSON(result))
+		if taskWriteAllowed(call) {
+			result["reports"] = many(ctx, a.db, `SELECT r.report_id,r.worker_id AS activity,r.task_epoch,r.report_chars,r.size_bytes AS report_bytes,r.filename,r.created_at
+				FROM task_reports r JOIN items i ON (i.user_id,i.id)=(r.user_id,r.task_id)
+				WHERE r.user_id=$1 AND r.bot_id=$2 AND r.session_id=$3 AND r.connection_id IS NULL
+				AND ($4='' OR i.id=$4) AND ($5='' OR i.code=upper($5)) AND ($4<>'' OR $5<>'')
+				ORDER BY r.created_at DESC LIMIT 50`, call.Actor.UserID, call.Bot, call.Session, i.str("task_id"), i.str("task_code"))
+		}
 	}
 	return result
 }
 
-func (a *app) consumeTaskDeviceResults(ctx context.Context, call callContext, result []byte) {
+func (a *app) observeTaskDeviceResults(ctx context.Context, call callContext, result []byte) {
 	if len(result) >= 2<<20 { // MCP rejects oversized responses instead of returning the rows.
 		return
 	}
@@ -208,7 +215,7 @@ func (a *app) consumeTaskDeviceResults(ctx context.Context, call callContext, re
 			}
 		}
 	}
-	a.consumeObservedWorkers(ctx, call, terminal)
+	a.observeWorkers(ctx, call, terminal)
 }
 
 func externalTaskOrigin(call callContext) bool {

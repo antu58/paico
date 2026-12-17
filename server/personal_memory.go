@@ -828,6 +828,14 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 	jsonOut(w, 200, out)
 }
 
+// Flatten Markdown headings before clipping a topic into a homepage pointer.
+// Preserve the original section and inline text (including C# and issue IDs).
+var topicHeading = regexp.MustCompile(`(?m)^[ \t]*(?:(?:#{1,6}|[-*+]|[0-9]+[.)])(?:[ \t]+|$))+(?:[0-9]{4}-[0-9]{2}-[0-9]{2}\b[ \t]*)?`)
+
+func topicPreview(note string, limit int) string {
+	return textPreview(factText(topicHeading.ReplaceAllString(note, "")), limit)
+}
+
 var memoryTopicSection = regexp.MustCompile(`(?m)^## [0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
 func (m *memoryEdit) savePoint(p memorySavePoint) (string, string) {
@@ -850,7 +858,7 @@ func (m *memoryEdit) savePoint(p memorySavePoint) (string, string) {
 		if p.Topic != "" {
 			// Keep the pointer short. Compare complete entries, not the
 			// preview: two notes may have the same opening sentence.
-			fact, detail = textPreview(factText(p.Note), 96), p.Note
+			fact, detail = firstConfigured(topicPreview(p.Note, 96), p.Topic), p.Note
 			old := loadMemoryFile(m.topics, p.Topic+".md", memoryTopicBytes)
 			for _, entry := range memoryTopicSection.Split(old.body, -1) {
 				if factKey(entry) == factKey(p.Note) {

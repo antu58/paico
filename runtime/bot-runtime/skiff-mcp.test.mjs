@@ -42,6 +42,35 @@ test("side effects forward a stable typed operation independent of the HTTP atte
 
 const complete={permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",allowed_tools:[...Object.values(catalog).map(op=>op.backend),"save_memory"]};
 const use=(action,input={})=>({name:"use_action",arguments:{action,input}});
+test("parallel dispatch shares a single closing deadline; observation never waits for a result",async()=>{
+  let count=0,reads=0,expired=0;
+  const core=http.createServer(async(req,res)=>{
+    const {action}=await readBody(req);
+    if(action==="devices.use")return json(res,202,{accepted:true,activity:"activity-"+(++count),task_id:"task-"+count,automatic_receipt:true});
+    if(action==="tasks.list")reads++;
+    json(res,200,{tasks:[]});
+  });
+  const mcp=await startSkiffMCP({callback:await listen(core),handoffMs:150});
+  try{
+    const token=mcp.issueGrant(body(userA,tokenA,complete));
+    mcp.turnContext(token).onHandoffTimeout(()=>{expired++});
+    const call=async(name,args)=>(await rpc(mcp.url,token,"tools/call",{name,arguments:args})).body.result;
+    await Promise.all(["a","b"].map(device=>call("use_device",{device,goal:"verify",task:"T-001"})));
+    assert.equal(count,2);
+    await call("tasks",{action:"list",task:"T-001"});
+    const repeat=await call("use_action",{action:"tasks.list",input:{task_code:"T-001"}});
+    assert.match(repeat.content[0].text,/accepted/);
+    assert.equal(reads,1);
+    assert.equal((await call("tasks",{action:"read_report",task:"T-001",report_id:"attachment",offset:4,query:"abc"})).isError,false);
+    assert.equal((await call("tasks",{action:"update",task:"T-001",status:"doing"})).isError,false);
+    const invalid=await call("memory",{op:"add",topic:"Invalid topic",text:"fixture"});
+    const reason=JSON.parse(invalid.content[0].text);
+    assert.equal(reason.field,"topic");assert.equal(reason.retryable,false);assert.ok(reason.reason_code&&reason.expected);
+    await new Promise(resolve=>setTimeout(resolve,200));
+    assert.equal(expired,1);
+  }finally{await mcp.close();await close(core)}
+});
+
 test("minimal default prompt and full id=1 MCP response fit audited budget",()=>{
   const prefix=botTurnRules({name:"艾拉",profile_notes:"",memory:"# Memory\n\n\n",permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",memory_audience:"owner_workbench"})+"\n\n";
   const tools=allowedTools(complete);
@@ -72,7 +101,7 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
     const [single]=allowedTools({allowed_tools:[spec.backend]});
     assert.deepEqual(single.inputSchema.required,["action",...required]);
     assert.deepEqual(single.inputSchema.properties.status,spec.properties.status);
-    assert.ok(tools[0].description.includes(action));
+    assert.ok(tools[0].inputSchema.properties.action.enum.includes(action));
     assert.ok(single.description.includes(spec.properties.status.enum.join("|")));
   }
   assert.ok(tools.every(t=>t.inputSchema.additionalProperties===false));
@@ -90,7 +119,7 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,33);
+  assert.equal(Object.keys(catalog).length,34);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend]};

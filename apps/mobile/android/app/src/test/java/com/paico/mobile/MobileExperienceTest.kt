@@ -27,7 +27,6 @@ class MobileExperienceTest {
         assertEquals(listOf("ask"), work.collaborations.map { it.id })
         assertEquals(2, work.size)
         assertTrue(session.copy(workers = emptyList()).backgroundWork(Workspace()).isEmpty())
-        assertEquals(listOf(1, 2, 3, 1), (0..3).map(::thinkingDots))
     }
 
     @Test fun readRetriesOnlyOnceAndOnlyWhileForeground() = runBlocking {

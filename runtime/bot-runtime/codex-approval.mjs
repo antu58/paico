@@ -147,5 +147,5 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
     }
   };
   write({method:"initialize",id:1,params:{clientInfo:{name:"paico",version:"1.0.0"}}});
-  return {onMessage,close:()=>controller.abort()};
+  return {onMessage,awaitingApproval:()=>pending.size>0,close:()=>controller.abort()};
 }

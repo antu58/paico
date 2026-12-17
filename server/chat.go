@@ -333,6 +333,10 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, http.StatusAccepted, a.routeToActiveTaskSession(ctx, call, i, token))
 		return
 	case "list_project_tasks":
+		if i["report_id"] != nil {
+			jsonOut(w, 200, a.readTaskReport(ctx, call, i))
+			return
+		}
 		jsonOut(w, 200, a.listTasksTool(ctx, call, i))
 		return
 	case "ask_project_task":
@@ -512,7 +516,22 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		if call.Permission == "plain_chat" {
 			require(call.Session != "" && call.Turn != "", 403, "active owner conversation required")
 			ctx = context.WithValue(ctx, workspaceOriginContextKey{}, call.downstreamOrigin())
-			jsonOut(w, 202, a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn}))
+			var replayed bool
+			job := a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn, handoff: call.handoff, replayed: &replayed})
+			if modelAction {
+				var state string
+				var wake bool
+				must(a.db.QueryRowContext(ctx, `SELECT status, EXISTS (SELECT FROM worker_completion_listeners WHERE user_id=$1 AND worker_id=$2)
+				 OR EXISTS (SELECT FROM bot_collaboration_turns WHERE user_id=$1 AND worker_id=$2 AND kind='worker_receipt')
+				 FROM workers WHERE user_id=$1 AND id=$2`, p.UserID, job.ID).Scan(&state, &wake))
+				message := "Async dispatch. No waiting or polling."
+				if wake {
+					message += " Completion starts a new turn automatically."
+				}
+				jsonOut(w, 202, map[string]any{"accepted": true, "replayed": replayed, "activity": job.ID, "device": job.NodeID, "task_id": job.TaskID, "status": state, "automatic_receipt": wake, "handoff": message})
+			} else {
+				jsonOut(w, 202, job)
+			}
 		} else {
 			jsonOut(w, 202, a.dispatch(ctx, p, bot, i, call.Permission, call.Project))
 		}

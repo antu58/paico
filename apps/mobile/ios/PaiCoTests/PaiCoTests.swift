@@ -1015,7 +1015,6 @@ final class MobileExperienceTests: XCTestCase {
         XCTAssertEqual(work.count, 2)
         session.workers = nil
         XCTAssertTrue(session.backgroundWork(workspaceWorkers: [], collaborations: []).isEmpty, "The foreground turn does not count")
-        XCTAssertEqual([0, 0.46, 0.91, 1.36].map(ChatThinking.dots), [1, 2, 3, 1])
     }
 
     @MainActor func testOnlyForegroundGetAndSessionReadReplayOnce() async throws {
@@ -7037,6 +7036,18 @@ final class PaiCoTests: XCTestCase {
             do { _ = try await repo.uploadAttachment(data: bytes, filename: "x", mime: "text/plain", botID: "member", sessionID: "session"); XCTFail("413 accepted") }
             catch { XCTAssertEqual(error as? SkiffError, .http(413, code)) }
         }
+    }
+
+    func testReplyFailureBelongsToAssistant() throws {
+        var sent = ChatMessage(id: "original", user: true, content: "Check")
+        sent.status = "sent"; sent.turn_id = "attempt"
+        var failure = ChatMessage(id: "failure", user: false, content: "Unavailable")
+        failure.reply_to_message_id = sent.id; failure.status = "failed"
+        XCTAssertFalse(sent.allowsRetry)
+        XCTAssertTrue(failure.replyFailed && failure.allowsRetry)
+        XCTAssertTrue([sent, failure].persistedTurn("attempt"))
+        failure.retryable = false
+        XCTAssertFalse(failure.allowsRetry)
     }
 
     func testStageOneSessionWireAndRecoveryGuards() throws {

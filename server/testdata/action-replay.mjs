@@ -44,6 +44,7 @@ try {
   await invoke("projects.update",{code:project,context_note:"note"});
   await invoke("admissions.request",{goal:"external only"},403);
   await invoke("tasks.list");
+  await invoke("tasks.read_report",{task_id:missing,report_id:missing},404);
   const task=await invoke("tasks.create",{title:"Bridge task",status:"todo"},201);
   await invoke("tasks.update",{task_code:task.code,status:"doing",expected_version:task.version});
   await invoke("pais.list");

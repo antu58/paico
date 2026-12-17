@@ -35,7 +35,7 @@ func TestDeviceObservationNeedsInput(t *testing.T) {
 	}
 }
 
-func TestObservedTerminalWorkerSuppressesOnlyItsOwnWake(t *testing.T) {
+func TestObservedTerminalWorkerRetainsItsWake(t *testing.T) {
 	for _, tool := range []string{"handoff", "list_workers", "inspect_worker_progress"} {
 		t.Run(tool, func(t *testing.T) {
 			f := newCollaborationFixture(t)
@@ -53,21 +53,16 @@ func TestObservedTerminalWorkerSuppressesOnlyItsOwnWake(t *testing.T) {
 			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", f.origin)
 			drainDomainEvents(f.ctx, f.a)
 			drainDomainEvents(f.ctx, f.a)
-			if tool == "handoff" {
-				job, _ := f.claim()
-				if job.Kind != "worker_receipt" || job.WorkerID != worker {
-					t.Fatal(job)
-				}
-				f.fact("SELECT 1 FROM bot_collaboration_turns WHERE worker_id=$1 HAVING count(*)=1", worker)
-			} else {
-				f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM bot_collaboration_turns WHERE worker_id=$1)", worker)
-				f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM worker_completion_listeners WHERE worker_id=$1)", worker)
+			job, _ := f.claim()
+			if job.Kind != "worker_receipt" || job.WorkerID != worker {
+				t.Fatal(job)
 			}
+			f.fact("SELECT 1 FROM bot_collaboration_turns WHERE worker_id=$1 HAVING count(*)=1", worker)
 		})
 	}
 }
 
-func TestTaskDetailConsumesOnlyReturnedDeviceResult(t *testing.T) {
+func TestTaskDetailBindsEvidenceWithoutAcknowledgingResult(t *testing.T) {
 	for _, ref := range []string{"task_code", "task_id"} {
 		t.Run(ref, func(t *testing.T) {
 			f := newCollaborationFixture(t)
@@ -92,7 +87,7 @@ func TestTaskDetailConsumesOnlyReturnedDeviceResult(t *testing.T) {
 				t.Fatal("device result was not returned", row)
 			}
 			drainDomainEvents(f.ctx, f.a)
-			f.fact("SELECT 1 WHERE NOT EXISTS (SELECT FROM bot_collaboration_turns WHERE worker_id=$1)", worker)
+			f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", worker)
 			f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", other)
 			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND queue_input->'memory_devices' ? $2", f.turn, worker)
 		})

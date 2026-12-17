@@ -5,7 +5,6 @@ const assert = require("node:assert/strict");
 const { mkdirSync, writeFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { resolveDesktopTestUserData, assertDesktopUserData } = require("../../desktop/test/auth-session-harness.cjs");
-const electronPath = require("../../desktop/node_modules/electron");
 const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:38132/";
 const out = process.env.SKIFF_QA_DIR || "/tmp/skiff-chat-queue-stage2-evidence/web";
 mkdirSync(out, { recursive: true });
@@ -66,8 +65,8 @@ async function review(page,theme,prefix) {
     if(scene==="multi"){
       await page.locator(".composer textarea").fill("按优先级排序");
       assert.equal(await page.locator(".composer .send-button").isEnabled(),true);
-      assert.equal(await page.locator(".stream-thinking i").count(),3);
-      assert.equal(await page.locator(".stream-thinking").innerText(),"");
+      assert.equal(await page.locator("[data-live-stream=true], .stream-thinking").count(),0);
+      await page.locator('.runtime-tabs [data-kind="reply"]').getByRole("button",{name:"停止思考"}).waitFor();
       assert.equal(await page.locator(".queued-turn").count(),1);
       if(wide){
         const mark=page.locator(".session-tab.active .session-status-ring.running");
@@ -84,11 +83,13 @@ async function review(page,theme,prefix) {
       const check=async()=>{
         const [top,bottom]=await Promise.all([panel.boundingBox(),page.locator(".composer").boundingBox()]);
         assert.equal(top.x,bottom.x);assert.equal(top.width,bottom.width);
-        assert.equal((await panel.locator(".runtime-stop svg").boundingBox()).width,14);
+        const stop=panel.locator(".runtime-stop > span");
+        if(await stop.count()) assert.equal(await stop.evaluate(el=>getComputedStyle(el,"::after").width),"8.5px");
       };
       await check();assert.equal(await page.locator(".user-message").count(),1);
       await capture("reply");
-      await tab("reply").click();await panel.waitFor({state:"detached"});
+      await tab("queue").click();await panel.waitFor({state:"detached"});
+      assert.equal(await tab("reply").isVisible(),true);
       for(const kind of ["device","collaboration"]){
         await tab(kind).click();await check();await capture(kind);
       }
@@ -201,6 +202,7 @@ async function flow(page,theme,lang,prefix) {
   }finally{await chrome.close();}
   }
   if(surface==="chrome")return;
+  const electronPath = require("../../desktop/node_modules/electron");
   for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
     const {userData,cleanup}=resolveDesktopTestUserData();
     let app;

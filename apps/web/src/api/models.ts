@@ -164,6 +164,7 @@ export type Message = {
   } | null;
   turn_id?: string | null;
   reply_to_message_id?: string | null;
+  retryable?: boolean | null;
   activity_turn_id?: string | null;
   interrupted?: boolean;
   content: string;

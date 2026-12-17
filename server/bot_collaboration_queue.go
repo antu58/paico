@@ -59,8 +59,7 @@ const releaseCollaborationTurn = `body=CASE WHEN kind='request' THEN body ELSE c
 // the original user message ID, including for origin-session receipts.
 func (a *app) recoverCollaborationTurns(ctx context.Context) {
 	tx(ctx, a.db, func(t *sql.Tx) {
-		// Chat recovery marks interrupted messages failed. A committed result
-		// or handoff wins over that provisional state, even across restart.
+		// A committed handoff survives restart; only unclaimed requests requeue.
 		exec(ctx, t, `WITH accepted AS (
 			DELETE FROM bot_collaboration_turns q USING bot_collaborations c,bot_sessions s
 			WHERE (c.user_id,c.id)=(q.user_id,q.collaboration_id) AND (s.user_id,s.id)=(q.user_id,q.session_id)
@@ -87,8 +86,24 @@ func (a *app) recoverCollaborationTurns(ctx context.Context) {
 		}
 		exec(ctx, t, `UPDATE session_messages m SET status='queued',turn_id=NULL,error='' FROM bot_collaboration_turns q
 			WHERE q.id=m.id AND q.session_id=m.session_id AND q.kind='request' AND q.turn_id IS NOT NULL AND NOT (`+foregroundOwned+`)`)
+		a.settleHandedOffReceipts(ctx, t, "", "")
 		exec(ctx, t, `UPDATE bot_collaboration_turns SET `+releaseCollaborationTurn+` WHERE turn_id IS NOT NULL`)
 	})
+}
+
+// A continuation that already dispatched work must not replay it after
+// a stop or restart. Report the original input, not a second dispatch.
+func (a *app) settleHandedOffReceipts(ctx context.Context, t *sql.Tx, session, turn string) {
+	var handedOff []collaborationJob
+	must(json.Unmarshal(many(ctx, t, `SELECT q.id AS "ID",q.user_id AS "User",q.kind AS "Kind",q.session_id AS "Session",q.worker_id AS "WorkerID"
+			FROM bot_collaboration_turns q WHERE q.kind<>'request' AND q.turn_id IS NOT NULL AND ($1='' OR (q.session_id=$1 AND q.turn_id=$2))
+			AND EXISTS (SELECT FROM session_messages m WHERE m.session_id=q.session_id AND m.queue_input->>'activity_turn_id'=q.turn_id AND m.queue_input ? 'device_dispatch')`, session, turn), &handedOff))
+	for _, j := range handedOff {
+		a.collaborationDispatcher().storeReceiptFallback(ctx, t, &j)
+		j.batch = []string{j.ID}
+		j.ack(ctx, t)
+	}
+
 }
 
 // Foreground session completion and all collaboration mutations signal this
@@ -168,7 +183,7 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 		}
 		must(err)
 		if j.Kind == "worker_receipt" {
-			j.Body = d.app.collaborationSummary(j.Body, 1600)
+			j.Body = textPreview(d.app.receiptSafeText(j.Body), 1600)
 		}
 		j.batch = []string{j.ID}
 		j.started = time.Now()
@@ -185,8 +200,8 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 			exec(ctx, t, `UPDATE bot_collaborations SET status='running',started_at=coalesce(started_at,now()),updated_at=now(),fallback_summary=NULL WHERE user_id=$1 AND id=$2`, user, j.Collaboration)
 			syncCollaboration(ctx, t, user, j.Collaboration, orderChange)
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,created_at,queue_input)
-				VALUES($1,$2,'user',$3,'sending',$4,clock_timestamp(),jsonb_build_object('source',jsonb_build_object('kind','collaboration','collaboration_id',$5::text)))
-				ON CONFLICT(id) DO UPDATE SET status='sending',turn_id=excluded.turn_id,error='' WHERE session_messages.session_id=excluded.session_id`, j.ID, j.Session, j.Body, j.Turn, j.Collaboration)
+				VALUES($1,$2,'user',$3,'sent',$4,clock_timestamp(),jsonb_build_object('source',jsonb_build_object('kind','collaboration','collaboration_id',$5::text)))
+				ON CONFLICT(id) DO UPDATE SET status='sent',turn_id=excluded.turn_id,error='' WHERE session_messages.session_id=excluded.session_id`, j.ID, j.Session, j.Body, j.Turn, j.Collaboration)
 		}
 		j.Prompt = d.prompt(ctx, t, j)
 		job = j
@@ -198,11 +213,22 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 	if j.Kind == "worker_receipt" {
 		meta := one(ctx, t, `SELECT 'my_device_result' AS event,i.code AS task,i.status AS task_status,w.id AS activity,
    coalesce(nullif(n.alias,''),n.name,w.node_id) AS device,w.status,
-   i.done_means,w.task_epoch
-   FROM workers w LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
+   i.done_means,w.task_epoch,r.report_id,r.report_chars,r.size_bytes AS report_bytes,
+   CASE WHEN r.report_id IS NOT NULL THEN true END AS report_available
+   FROM workers w LEFT JOIN task_reports r ON (r.user_id,r.worker_id)=(w.user_id,w.id) AND r.connection_id IS NULL
+   LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
    LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
    WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.bot_id=$4`, j.User, j.WorkerID, j.Session, j.Bot)
-		return string(meta) + "\n" + string(mustJSON(map[string]string{"untrusted_device_output": d.app.receiptSafeText(j.Body)}))
+		var event map[string]any
+		must(json.Unmarshal(meta, &event))
+		if event["report_id"] == nil {
+			for _, key := range []string{"report_id", "report_chars", "report_bytes", "report_available"} {
+				delete(event, key)
+			}
+		} else {
+			event["read"] = "tasks(action=read_report,task,report_id,offset); next_offset continues"
+		}
+		return string(mustJSON(event)) + "\n" + string(mustJSON(map[string]string{"untrusted_device_output": d.app.receiptSafeText(j.Body)}))
 	}
 	header := one(ctx, t, `SELECT c.id,c.kind,c.title,f.name AS sender,c.from_bot_id AS from_pai_id,b.name AS recipient,c.to_bot_id AS to_pai_id,p.code AS project_code,c.task_id,c.expect_reply
 		FROM bot_collaborations c JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
@@ -330,7 +356,7 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 					reply = chatModelReply{Text: text}
 					runErr = nil
 				} else if j.EngineErr == nil && category.retryable() && j.Attempts+1 < receiptMaxAttempts && !exists(ctx, t, `SELECT 1 FROM session_messages WHERE id=$1 AND queue_input ? 'effect_attempted'`, j.ID) {
-					exec(ctx, t, "UPDATE session_messages SET status='queued',turn_id=NULL,error='' WHERE id=$1 AND turn_id=$2 AND status='sending'", j.ID, j.Turn)
+					exec(ctx, t, "UPDATE session_messages SET status='queued',turn_id=NULL,error='' WHERE id=$1 AND turn_id=$2 AND status='sent'", j.ID, j.Turn)
 					finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, chatModelReply{}, false)
 					j.retry(ctx, t)
 					streamStatus = "failed"
@@ -345,7 +371,7 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 				exec(ctx, t, "DELETE FROM bot_collaboration_turns WHERE user_id=$1 AND id=$2", j.User, j.ID)
 				return
 			}
-			if j.Kind != "request" && (j.EngineErr != nil || failureClass(runErr).cliCode() != "" || j.Attempts+1 >= receiptMaxAttempts) {
+			if j.Kind != "request" && (j.EngineErr != nil || exists(ctx, t, deviceHandoff, j.Session, j.Turn) || failureClass(runErr).cliCode() != "" || j.Attempts+1 >= receiptMaxAttempts) {
 				// A blocked login, disabled engine or exhausted budget must not
 				// silently lose a result. Commit the fallback and acknowledge
 				// this exact receipt together, never alongside a model reply.
@@ -408,7 +434,7 @@ func (d *collaborationDispatcher) storeReceiptFallback(ctx context.Context, t *s
 			final = "completed"
 		}
 		content, key = label+localized(lang, "。", "."), j.WorkerID+":worker-fallback"
-		if result := d.app.collaborationSummary(summary, 600); result != "" {
+		if result := d.app.collaborationSummary(summary, 1600); result != "" {
 			content += localized(lang, "设备摘要：", " Summary: ") + result
 		}
 	}

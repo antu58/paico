@@ -162,7 +162,7 @@ func (a *app) inspectWorkerProgress(w http.ResponseWriter, ctx context.Context, 
 	lang := userLanguage(ctx, a.db, call.Actor.UserID)
 	row := a.workerProgressRow(ctx, call, worker)
 	if !row.active() {
-		a.consumeObservedWorkers(ctx, call, []string{worker})
+		a.observeWorkers(ctx, call, []string{worker})
 		jsonOut(w, 200, row)
 		return
 	}
@@ -199,7 +199,7 @@ func (a *app) inspectWorkerProgress(w http.ResponseWriter, ctx context.Context, 
 			row.LiveNote = localized(lang, "设备连接已变更，以下为最近记录", "Device connection changed. Showing the last update.")
 		}
 	} else {
-		a.consumeObservedWorkers(ctx, call, []string{worker})
+		a.observeWorkers(ctx, call, []string{worker})
 	}
 	jsonOut(w, 200, row)
 }

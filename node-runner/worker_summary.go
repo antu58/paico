@@ -10,10 +10,10 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-// Consume bounded JSONL locally. Unstructured stdout, stderr, tool payloads,
+// Consume JSONL locally. Unstructured stdout, stderr, tool payloads,
 // reasoning and provider errors are not eligible for a result summary.
 // Project location clues are part of the agent's final text, subject to the
-// same credential redaction and size bound; never infer them from tool logs.
+// same credential redaction as reports; never infer them from tool logs.
 const maxAgentEventBytes = 2 << 20
 
 type workerSummary struct {
@@ -28,6 +28,10 @@ type workerSummary struct {
 	line               []byte
 	dropping           bool
 	summary            string
+	report             *reportSpool
+	largeLine          *reportSpool
+	parts              map[string]*reportSpool
+	geminiText         reportSpool
 	blockedReason      string
 	failed             bool
 	question           *protocol.WorkerQuestionPayload
@@ -40,8 +44,8 @@ type workerSummary struct {
 }
 
 var (
-	credentialField = regexp.MustCompile(`(?i)(?:authorization\s*[:=]\s*(?:bearer|basic)\s+|bearer\s+|(?:api[ _-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|密码|密钥|令牌)["']?\s*[:=：]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;，；。]+)`)
-	credentialShape = regexp.MustCompile(`(?:eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:sk-|github_pat_|gh[pousr]_|AIza)[A-Za-z0-9_-]{12,})`)
+	credentialField = regexp.MustCompile(`(?i)(?:authorization\s*[:=]\s*(?:bearer|basic|oauth)\s+|(?:bearer|oauth)\s+|(?:cookie|authorization|oauth[_-]?token|api[ _-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|密码|密钥|令牌)["']?\s*[:=：]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;，；。]+)`)
+	credentialShape = regexp.MustCompile(`(?:eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:sk-|github_pat_|gh[pousr]_|AIza|ya29\.|xox[baprs]-)[A-Za-z0-9_-]{12,})`)
 	privateKey      = regexp.MustCompile(`(?s)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$)`)
 )
 
@@ -108,8 +112,18 @@ func (s *workerSummary) readQuestion(text string) *protocol.WorkerQuestionPayloa
 }
 
 func (s *workerSummary) set(text string) {
+	if len(s.parts) > 0 || len(text) > reportBuffer {
+		src := &reportSpool{}
+		s.appendCandidate(src, text)
+		if src.file != nil || src.err != nil {
+			s.setSpool(src)
+			return
+		}
+		text = src.buf.String()
+	}
+	s.report.reset()
 	s.question = s.readQuestion(text)
-	s.summary, s.blockedReason = "", ""
+	s.summary, s.report, s.blockedReason = "", nil, ""
 	switch {
 	case s.question != nil:
 		// Never include the raw protocol in a result, even on an error exit.
@@ -118,7 +132,16 @@ func (s *workerSummary) set(text string) {
 	case s.paths != nil && (incompleteWork.MatchString(text) || missingReport.MatchString(text)):
 		s.blockedReason = "执行受阻，未完成交付"
 	default:
-		s.summary = s.paths.repairSummaryPaths(protocol.BoundWorkerSummary(s.redact(text)))
+		// Scrub once before splitting: neither credentials nor virtual paths
+		// can straddle a transport boundary and escape redaction.
+		text = strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(text, "�"), "\x00", ""))
+		clean := s.paths.repairSummaryPaths(s.redact(text))
+		s.summary = protocol.BoundWorkerSummary(clean)
+		if clean != s.summary {
+			s.summary = reportAbstract(clean, clean)
+			s.report = &reportSpool{}
+			s.report.Write([]byte(clean))
+		}
 	}
 }
 
@@ -229,9 +252,17 @@ func (s *workerSummary) Write(p []byte) (int, error) {
 			chunk = p[:i]
 		}
 		if !s.dropping {
-			if len(s.line)+len(chunk) <= maxAgentEventBytes {
+			switch {
+			case s.largeLine != nil:
+				s.largeLine.Write(chunk)
+			case len(s.line)+len(chunk) <= maxAgentEventBytes:
 				s.line = append(s.line, chunk...)
-			} else {
+			case bytes.HasPrefix(bytes.TrimSpace(s.line), []byte("{")) || len(bytes.TrimSpace(s.line)) == 0 && bytes.HasPrefix(bytes.TrimSpace(chunk), []byte("{")):
+				s.largeLine = &reportSpool{}
+				s.largeLine.Write(s.line)
+				s.largeLine.Write(chunk)
+				s.line = nil
+			default:
 				s.line = nil
 				s.dropping = true
 			}
@@ -246,7 +277,16 @@ func (s *workerSummary) Write(p []byte) (int, error) {
 }
 
 func (s *workerSummary) flush() {
-	if !s.dropping && len(s.line) != 0 {
+	if s.largeLine != nil {
+		if err := s.largeEvent(); err != nil {
+			s.report.reset()
+			// An unreadable event is not proof of a final answer. Never
+			// upgrade noise or a previous candidate into a successful result.
+			s.report = nil
+			s.summary = ""
+			s.question = nil
+		}
+	} else if !s.dropping && len(s.line) != 0 {
 		s.event(s.line)
 	}
 	if s.dropping {
@@ -254,7 +294,11 @@ func (s *workerSummary) flush() {
 		s.summary = ""
 		s.question = nil
 	} // never reuse an earlier answer after an unreadable event
-	s.line = s.line[:0]
+	if cap(s.line) > maxAgentEventBytes {
+		s.line = nil
+	} else {
+		s.line = s.line[:0]
+	}
 	s.dropping = false
 }
 
@@ -280,13 +324,21 @@ func (s *workerSummary) event(line []byte) {
 		case "message":
 			if e.Role == "assistant" {
 				if !e.Delta {
-					s.summary = ""
+					s.geminiText.reset()
 				}
-				s.set(s.summary + e.Content)
+				s.appendCandidate(&s.geminiText, e.Content)
 				s.live.delta(e.Content)
 			}
 		case "result":
 			s.failed = e.Status != "success"
+			if !s.failed {
+				if s.geminiText.file != nil || s.geminiText.err != nil {
+					s.setSpool(&s.geminiText)
+				} else {
+					s.set(s.geminiText.buf.String())
+				}
+			}
+			s.geminiText.reset()
 		}
 		return
 	}

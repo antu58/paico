@@ -125,7 +125,7 @@ func TestLocalFileRefsAdmissionQueueRetryAndHistory(t *testing.T) {
 		t.Fatalf("failed to claim local-only turn: %v", job)
 	}
 	f.a.runBackgroundForeground(f.ctx, job)
-	f.fact(`SELECT 1 FROM session_messages WHERE id=$1 AND status='failed'`, messageID)
+	f.fact(`SELECT 1 FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed'`, messageID)
 	reply := api.call(f.a.retryChatSession, "POST", api.session, string(mustJSON(map[string]string{"message_id": messageID})), "", 200)
 	assertRefs(reply["messages"].([]any)[0].(map[string]any))
 	history := api.call(f.a.chatSessionMessages, "GET", api.session, "", "", 200)["items"].([]any)

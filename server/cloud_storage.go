@@ -27,7 +27,8 @@ const storageUsageSQL = `SELECT u.id user_id,u.subject,
  coalesce((SELECT file_bytes FROM cloud_storage_reports WHERE user_id=u.id AND source='bot'),0)::numeric
  + (SELECT coalesce(sum(octet_length(v.content)),0) FROM skill_versions v JOIN skills s ON (s.user_id,s.id)=(v.user_id,v.skill_id) WHERE s.user_id=u.id AND NOT s.builtin)
  + (SELECT coalesce(sum(size_bytes),0) FROM session_attachments WHERE user_id=u.id) bot,
- coalesce((SELECT file_bytes FROM cloud_storage_reports WHERE user_id=u.id AND source='worker'),0) worker) files`
+ coalesce((SELECT file_bytes FROM cloud_storage_reports WHERE user_id=u.id AND source='worker'),0)
+ + (SELECT coalesce(sum(reserved_bytes),0) FROM task_reports WHERE user_id=u.id) worker) files`
 
 func storageSnapshot(ctx context.Context, q querier, user string) cloudStorage {
 	var s cloudStorage

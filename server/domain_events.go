@@ -117,7 +117,7 @@ func (r DomainEventRouter) routeWorkerCompletion(ctx context.Context, t *sql.Tx,
 	// Match its exact terminal fact and current account/session scope.
 	// Preserve the existing cancellation and webhook ownership fences.
 	exec(ctx, t, `INSERT INTO bot_collaboration_turns(id,user_id,worker_id,session_id,kind,body,created_at)
-		SELECT md5(w.user_id||':'||w.id||':worker-wake'),w.user_id,w.id,s.id,'worker_receipt',left(w.log_summary,1200),$5
+		SELECT md5(w.user_id||':'||w.id||':worker-wake'),w.user_id,w.id,s.id,'worker_receipt',left(w.log_summary,1600),$5
 		FROM worker_completion_listeners l JOIN workers w ON (w.user_id,w.id)=(l.user_id,l.worker_id)
 		JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(l.user_id,l.bot_id,l.session_id)
 		WHERE l.user_id=$1 AND l.worker_id=$2 AND l.terminal_message_id=$3

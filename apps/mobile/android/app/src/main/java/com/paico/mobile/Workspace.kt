@@ -564,7 +564,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val worker_ids: List<String> = emptyList(), val workers: List<SessionWorker> = emptyList(),
                    val attachment_count: Int = attachments.size, val turnId: String? = null, val replyToMessageId: String? = null,
                    val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null,
-                   val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null) {
+                   val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null, val retryable: Boolean? = null) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
         role == "assistant" && !isApproval && question_card?.kind != "bot-collaboration" && activityTurnId == null &&
             (turnId == turn || (owner != null && replyToMessageId == owner) || id == messageId)
@@ -603,7 +603,10 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     }
     val managedByCollaboration get() = source?.kind == "collaboration"
     val canManageQueue get() = role == "user" && status == "queued" && !managedByCollaboration
-    val canRetryDelivery get() = status == "failed" && !managedByCollaboration
+    val replyFailed get() = role == "assistant" && status == "failed"
+    val canRetryDelivery get() = role == "user" && status == "failed" && !managedByCollaboration && retryable != false
+    val canRetryReply get() = replyFailed && retryable != false && !managedByCollaboration
+    val allowsRetry get() = canRetryDelivery || canRetryReply
     val isPendingCard get() = question_card?.kind != "bot-collaboration" &&
         (card_status == null || (card_status == "pending" && (question_card?.kind == "worker-decision" || question_card?.kind == "workspace-action"))) &&
         (execution_route != null || question_card != null || item_id != null)
@@ -618,7 +621,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         "execution_route" to execution_route, "created_project_id" to created_project_id, "created_group_id" to created_group_id, "item_id" to item_id, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
         "worker_ids" to worker_ids, "workers" to workers, "attachment_count" to attachment_count,
-        "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "local_files" to localFiles)
+        "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "retryable" to retryable, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "local_files" to localFiles)
     companion object {
         fun from(row: JsonObject) = Message(row.str("role"), row.str("content"), row.str("id"),
             row.obj("question_card")?.let(QuestionCard::from), row.obj("execution_route")?.decode<ExecutionRoute>(),
@@ -629,7 +632,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             row.str("attachment_count").toIntOrNull() ?: row.rows("attachments").size,
             row.str("turn_id").ifBlank { null }, row.str("reply_to_message_id").ifBlank { null },
             row.str("interrupted") == "true", row.obj("source")?.let(MessageSource::from), row.obj("engine_switch")?.decode<EngineSwitch>(),row.str("client_message_id").ifBlank { null }, row.rows("local_files").map(DeviceFileRef::from),
-            row.str("created_at"), row.str("activity_turn_id").ifBlank { null })
+            row.str("created_at"), row.str("activity_turn_id").ifBlank { null }, row.str("retryable").toBooleanStrictOrNull())
     }
 }
 

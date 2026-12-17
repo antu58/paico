@@ -38,21 +38,23 @@ export function allowedTools(grant){
     // and action hints; resolveCall always validates the exact branch too.
     const only=actions.length===1?actions[0]:null;
     const statuses=a=>catalog["tasks."+a].properties.status.enum;
-    const guide=only?only+"("+taskGuide[only]+"):"+statuses(only).join("|")+".":"list; create(title); update(task)";
-    const fields={action:choice(...actions)};
+    const guide=only?only+"("+taskGuide[only]+"):"+statuses(only).join("|")+".":"";
+    const reports=actions.includes("list")&&grant.permission==="plain_chat";
+    const fields={action:choice(...actions,...(reports?["read_report"]:[]))};
+    if(reports){fields.report_id=S;fields.offset={type:"integer"};fields.query=S}
     if(only!=="create")fields.task=S;
     if(only!=="list")fields.title=S;
     fields.status=choice(...new Set(actions.flatMap(statuses)));
     fields.project=S;
     add("tasks",guide,fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
   }
-  if(names.has("dispatch_worker"))add("use_device","Run",{device:S,goal:S,title:S,task:S,local_path:S},["goal"]);
-  if(names.has("send_to_bot"))add("ask_pai","Delegate",{pai:S,message:S,task:S,expect_reply:B,kind:choice("ask","delegate")},["pai","message"]);
+  if(names.has("dispatch_worker"))add("use_device","Async; auto-wake",{device:S,goal:S,title:S,task:S,local_path:S},["goal"]);
+  if(names.has("send_to_bot"))add("ask_pai","",{pai:S,message:S,task:S,expect_reply:B,kind:choice("ask","delegate")},["pai","message"]);
   const ops=memoryOps(grant,names);
-  if(ops.length)add("memory","",{...catalog.memory.properties,op:choice(...ops),rev:{type:"integer"},offset:{type:"integer"}},["op"]);
+  if(ops.length)add("memory","",{...catalog.memory.properties,op:choice(...ops)},["op"]);
   if(Object.values(catalog).some(op=>availableAction(grant,names,op))){
-    add("find_actions","Find tools",{query:S},["query"]);
-    add("use_action","Invoke",{action:S,input:{type:"object"}},["action","input"]);
+    add("find_actions","",{query:S},["query"]);
+    add("use_action","",{action:S,input:{type:"object"}},["action","input"]);
   }
   return tools;
 }
@@ -131,24 +133,27 @@ function invalid(s,v){
 }
 function resolveCall(grant,name,args){
   const deny={error:403,message:"HTTP 403: Action unavailable"};
-  const bad=msg=>({error:400,message:"HTTP 400: "+msg});
+  const bad=(msg,field)=>({error:400,message:"HTTP 400: "+msg,field});
   const tool=allowedTools(grant).find(t=>t.name===name);
   if(!tool)return deny;
   const error=invalid(tool.inputSchema,args);
-  if(error)return bad(error);
+  if(error)return bad(error,error.match(/^(?:Invalid|Missing) (\w+)$/)?.[1]);
   if(name==="find_actions")return {discovery:findActions(grant,args.query)};
   if(name==="memory"){
     const {op,text,topic,id,rev,query,old_text,section_id,offset}=args;
     const target=id!==undefined||section_id!==undefined;
     const problem=invalid(schema(grant,catalog.memory),args);
     if(problem)return bad(problem);
-    if(id===""||section_id===""||topic==="")return bad("Empty memory target");
+    if(id===""||section_id===""||topic==="")return bad("Non-empty target",id===""?"id":section_id===""?"section_id":"topic");
+    if(topic && op!=="find" && !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(topic))return bad("Lowercase topic slug, 1-48 characters","topic");
+    if(op!=="find" && text && (topic?Buffer.byteLength(text)>65536:!target&&[...text].length>400))
+      return bad(topic?"Topic including existing sections: 64 KiB":"Fact: 400 characters","text");
     if(op==="find"){
-      if([text,id,rev,old_text].some(v=>v!==undefined)||section_id&&!topic)return bad("Use topic + section_id or query");
+      if([text,id,rev,old_text].some(v=>v!==undefined)||section_id&&!topic)return bad("Use topic + section_id or query","topic");
     }else if(query!==undefined||offset!==undefined||target!==(rev!==undefined)||op==="add"&&target||
       old_text!==undefined&&(op!=="update"||!old_text)||op==="update"&&!target&&!old_text||
       (!text?.trim()&&!(op==="forget"&&target)&&!(old_text&&text===""&&(topic||target)))){
-      return bad("Use text; update with unique old_text or id + rev");
+      return bad("Use text; update with unique old_text or id + rev",target!== (rev!==undefined)?"rev":"text");
     }
     const backend=op!=="find"?"save_memory":topic?"read_memory_topic":query!==undefined?"read_memory_index":"list_memory_topics";
     return grantedNames(grant).has(backend)?{name:backend,action:"memory",args}:deny;
@@ -161,7 +166,7 @@ function resolveCall(grant,name,args){
       action="tasks."+action;
       input={...task};
       if(args.project!==undefined)input.project_code=args.project;
-      for(const k of ["title","status"])if(k in args)input[k]=args[k];
+      for(const k of ["title","status","report_id","offset","query"])if(k in args)input[k]=args[k];
       break;
     case "use_device":
       action="devices.use";input={...task,goal:args.goal};
@@ -291,14 +296,14 @@ async function responseText(response,clean,preserveProjectPaths=false,searchResp
 }
 
 const phases=new Set(["initialize","notifications/initialized","ping","tools/list","tools/call"]);
-export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl=10*60*1000,authorize=authorizeTool,paths=[],log=record=>console.error(JSON.stringify(record))}={}){
+export async function startSkiffMCP({handoffMs=12000,callback=process.env.SKIFF_CALLBACK_URL,ttl=10*60*1000,authorize=authorizeTool,paths=[],log=record=>console.error(JSON.stringify(record))}={}){
   const grants=new Map();
   const valid=grant=>!!grant&&!grant.revoked;
   const active=(grant,turn=grant?.activeTurn)=>valid(grant)&&!!turn&&grant.activeTurn===turn&&Date.now()<turn.expiresAt;
   function deactivateTurn(token){
     const grant=grants.get(token),turn=grant?.activeTurn;
     if(turn){
-      grant.activeTurn=null;clearTimeout(turn.timer);turn.controller.abort();
+      grant.activeTurn=null;clearTimeout(turn.timer);clearTimeout(turn.handoffTimer);turn.controller.abort();
     }
   }
   function revokeGrant(token){
@@ -342,6 +347,7 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
     return {mcpToolNames:allowedTools(grant).map(tool=>tool.name),correlationID:turn.correlationID,
       // CLI service trust permits transport, not an action. For adapters
       // without native item events the bridge itself owns the request ID.
+      onHandoffTimeout(expire){turn.expireHandoff=expire},
       requireReviews({mode,seconds},native,onExpired){
         if(!active(grant,turn))throw new Error("Invalid approval lease");
         turn.review={native,mode,seconds,onExpired};
@@ -386,14 +392,16 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
     if(method!=="tools/call"){category="unknown_method";json(res,200,rpcError(id,-32601,"Method not found"));return}
     const turn=admittedTurn;
     if(!active(grant,turn)){json(res,401,{error:"inactive MCP turn"});return}
-    const rejectTool=(status,message)=>{
+    const rejectTool=(status,message,field)=>{
+      if(tool==="memory")message=JSON.stringify({reason_code:status===403?"memory_forbidden":"invalid_memory_arguments",
+        field:field??"op",expected:message,retryable:false});
       category=status===403?"tool_forbidden":"invalid_arguments";
       toolStatus=status;
       return respond(toolResult(message,true));
     };
     const tool=params?.name,input=params?.arguments??{};
     const call=resolveCall(grant,tool,input);
-    if(call.error)return rejectTool(call.error,call.message);
+    if(call.error)return rejectTool(call.error,call.message,call.field);
     try{
       const {name,args,action}=call;
       if(authorize!==authorizeTool&&!await authorize({...grant,turnID:turn.turnID,serverCallbackToken:turn.serverCallbackToken,expiresAt:turn.expiresAt},tool,input))return rejectTool(403,"HTTP 403: Tool not permitted in this conversation");
@@ -404,6 +412,16 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
       const redact=(value,options)=>clean(turn.clean?turn.clean(value,options):value,options);
       if(memoryMutations.includes(name)&&Object.values(args).flat().some(v=>typeof v==="string"&&(v.includes("<!-- skiff:")||redact(v,{preserveEngineeringText:true})!==v)))
         return rejectTool(400,"HTTP 400: Never save credentials or private paths.");
+      // A grant may outlive a turn. Never throttle another turn or older work.
+      const fresh=turn.dispatched;
+      if(fresh&&["list_workers","inspect_worker_progress","list_project_tasks"].includes(name)&&action!=="tasks.read_report"){
+        const target=args.activity??args.task_id??args.task_code;
+        const match=target?fresh.find(d=>d.refs.includes(target)):fresh.at(-1);
+        if(match&&match.queries++>0){
+          category="async_handoff";toolStatus=202;
+          return respond(match.receipt);
+        }
+      }
       const headers={Authorization:"Bearer "+turn.serverCallbackToken,"Content-Type":"application/json"};
       const review=turn.review;
       const internal=internalAction(grant.workspaceWriteMode,action);
@@ -417,6 +435,7 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
           const item_digest=createHash("sha256").update(randomUUID()).digest("hex");
           const timeout=AbortSignal.timeout(review.seconds*1000+1500);
           try{
+            turn.pendingReviews=(turn.pendingReviews??0)+1;
             const response=await fetch(callback+"/internal/v1/approvals",{
               method:"POST",redirect:"error",headers,
               signal:AbortSignal.any([turn.controller.signal,timeout]),
@@ -428,7 +447,7 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
           }catch(error){
             if(timeout.aborted)return expired();
             throw error;
-          }
+          }finally{turn.pendingReviews--}
         }
         function expired(){
           expireApproval(token,grant,turn);
@@ -459,10 +478,25 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
         grant.permission==="plain_chat"&&grant.rootOrigin==="owner_workbench"&&!grant.external&&!grant.im&&!grant.project&&!grant.webhookPermission&&
         ["list_project_tasks","list_workers","list_collaborations"].includes(name));
       const result=await responseText(response,redact,preserveProjectPaths,name==="search_workspace",preserveMemory,preserveTaskPaths);
+      if(name==="dispatch_worker"&&response.status===202&&!result.isError){
+        const data=JSON.parse(result.content[0].text.replace(/^HTTP 202: /,""));
+        if(data.accepted===true && data.activity){
+          (turn.dispatched??=[]).push({refs:[args.task_id,args.task_code,data.task_id,data.activity].filter(Boolean),queries:0,receipt:result});
+          // First commit wins. Approval waits retain only their original lease.
+          const expire=()=>{
+            if(!active(grant,turn))return;
+            if(turn.pendingReviews||turn.expireHandoff?.()===false)turn.handoffTimer=setTimeout(expire,250).unref();
+          };
+          turn.handoffTimer??=setTimeout(expire,handoffMs).unref();
+        }
+      }
       if(action==="memory"){
         try{
           const data=JSON.parse(result.content[0].text.replace(/^HTTP \d+: /,""));
-          if(!response.ok)result.content[0].text=JSON.stringify({status:response.status===409?"conflict":"rejected",error:data.error,rev:data.current_revision});
+          if(!response.ok)result.content[0].text=JSON.stringify({status:response.status===409?"conflict":"rejected",
+            reason_code:data.reason_code??({400:"invalid_memory_arguments",403:"memory_forbidden",409:"memory_conflict"}[response.status]??"memory_unavailable"),
+            field:data.field??(response.status===409?"rev":"text"),expected:data.expected??data.error,retryable:response.status>=500,
+            error:data.error,rev:data.current_revision});
           else if(name==="save_memory")result.content[0].text=JSON.stringify({status:data.status,id:data.id,rev:data.rev,reason:data.status==="rejected"?data.summary:undefined});
           else {
             const rows=data.sections??data.entries;

@@ -669,16 +669,18 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
 
     func retry(_ state: AppState, sessionID: String, messageID: String, c: Int, m: Int) async throws {
         let previous = state.conversations[c].messages[m]
-        state.conversations[c].messages[m].status = "sending"
-        state.conversations[c].status = "running"
         do {
             let result: ChatResponse = try await state.repository.write(state.sessionPath(sessionID, suffix: "/retry"), "POST", ["message_id": messageID])
             for item in result.messages ?? [] where !item.user {
                 if let turn = item.turn_id, item.completes(turn) { state.liveChatStreams.retire(sessionID, turn: turn) }
             }
             if let current = state.conversations.firstIndex(where: { $0.id == sessionID }) {
-                var sent = previous; sent.status = "sent"; sent.error = nil
-                state.conversations[current].messages.upsert(sent)
+                if previous.replyFailed {
+                    state.conversations[current].messages.removeAll { $0.id == previous.id }
+                } else if previous.user {
+                    var sent = previous; sent.status = "sent"; sent.error = nil
+                    state.conversations[current].messages.upsert(sent)
+                }
                 for message in result.messages ?? [] { state.conversations[current].messages.upsert(message) }
                 if !state.conversations[current].foregroundBusy { state.conversations[current].status = state.hasBackgroundWork(sessionID) ? "running" : "idle" }
             }
@@ -690,11 +692,10 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         } catch SkiffError.http(409, "session was reset or deleted") {
             try? await state.reload(sessionIDs: [sessionID])
         } catch {
-            if let current = state.conversations.firstIndex(where: { $0.id == sessionID }) {
-                state.conversations[current].messages.upsert(previous)
-                if !state.conversations[current].foregroundBusy { state.conversations[current].status = state.hasBackgroundWork(sessionID) ? "running" : "idle" }
-            }
-            try? await state.reload()
+            // SSE may already have replaced this attempt. Never restore a
+            // stale failure over a successful answer on a lost HTTP response.
+            do { try await state.reload(sessionIDs: [sessionID]) }
+            catch { state.requestSync(workspace: true, transfers: false, sessionIDs: [sessionID]) }
             throw error
         }
     }

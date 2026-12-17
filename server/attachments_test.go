@@ -568,7 +568,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	var failedInfo struct {
 		MessageID string `json:"message_id"`
 	}
-	if json.Unmarshal(failed.Body.Bytes(), &failedInfo) != nil || failedInfo.MessageID == "" || !exists(ctx, db, `SELECT 1 FROM session_messages WHERE id=$1 AND status='failed' AND error<>''`, failedInfo.MessageID) {
+	if json.Unmarshal(failed.Body.Bytes(), &failedInfo) != nil || failedInfo.MessageID == "" || !exists(ctx, db, `SELECT 1 FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed' AND error<>''`, failedInfo.MessageID) {
 		t.Fatal("failed attachment turn not durable")
 	}
 	retryBody, _ := json.Marshal(map[string]string{"message_id": failedInfo.MessageID})
@@ -583,7 +583,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	}
 	// Text-only model requests likewise retry the original persisted message.
 	textFailed := chat(retrySession, bot, owner, "retry-text-only", nil, 503)
-	if json.Unmarshal(textFailed.Body.Bytes(), &failedInfo) != nil || failedInfo.MessageID == "" || !exists(ctx, db, `SELECT 1 FROM session_messages WHERE id=$1 AND status='failed'`, failedInfo.MessageID) {
+	if json.Unmarshal(textFailed.Body.Bytes(), &failedInfo) != nil || failedInfo.MessageID == "" || !exists(ctx, db, `SELECT 1 FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed'`, failedInfo.MessageID) {
 		t.Fatal("failed text message not marked")
 	}
 	textBody, _ := json.Marshal(map[string]string{"message_id": failedInfo.MessageID})

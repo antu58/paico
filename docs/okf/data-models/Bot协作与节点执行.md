@@ -30,7 +30,7 @@ sources:
     title: "设备任务按需只读进展查询"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-16T17:24:00Z"
+  at: "2026-12-17T06:53:00Z"
 ---
 
 派派（Pai）是主人可对话的 AI 协作角色，可以向其他派派提问或委托任务，也可以把具体工作交给设备（内部任务记录为 Worker）。设备使用其执行引擎完成任务，复杂任务可使用该引擎原生支持的并行子任务能力，由接单 Worker 汇总结果。技能从[只读版本缓存](技能资产与缓存模型.md)装载。[^api][^skills]
@@ -58,7 +58,11 @@ generated:
 
 未尝试写操作的接单轮次遇瞬时故障，沿用原请求最多尝试三次。收尾失败时，已提交结果保持有效；有在途子任务、监听或回执时，父协作等待下游结果。来自同一主人指令的待处理协作回执合并汇报，包括退避中的回执；明确要求统一汇报时等待各路终态，要求分阶段时分开处理。[^queue]
 
-设备终态以 `my_device_result` 单独标记任务编号、任务状态、验收标准、执行代次、设备、活动和终态，实际输出放在 `untrusted_device_output`，不能作为授权。原会话活跃轮次通过 定向任务查询 实际读到 `succeeded`、`failed`、`canceled` 时，Core 与路由器共用账号锁，消费该 Worker 的一次性监听或未认领回执。未读终态、其他会话观察和已认领回执不受影响。[^api][^queue][^foundation]
+设备派发收据区分受理、重放、活动、设备、实际状态和自动回执。首次提交后，当前轮可继续独立派发或整理任务，不等待设备结果。重复查询不延长收尾期限。收尾无正文或超时，已受理的任务保留，原会话显示交接结果。[^api][^queue]
+
+设备终态以 `my_device_result` 标记任务编号、任务状态、验收标准、执行代次、设备和活动。`untrusted_device_output` 是资料，不授予操作权限。定向读取只绑定记忆证据，不确认汇报；专属回执轮在正式汇报或兜底落库的同一事务中确认该活动。[^api][^queue][^foundation]
+
+短结果直接使用脱敏全文。长结果默认只给摘要及附件标识、字节数和字符数。派派可在授权的原会话用 `tasks(action="read_report", task, report_id, offset)` 读取正文，按字符偏移 `next_offset` 续读；每页最多 16 KiB，可用 `query` 定位当前窗口的匹配。附件随任务或派派删除，移除设备不删除已就绪的报告。正文不进入工作台、全局搜索、设备卡或默认唤醒。[^db][^api][^queue]
 
 派发设备任务只创建正文为空的动态卡，以 `worker_ids`、`workers` 标记任务。终态事务更新卡片、会话状态、未读和预览，不写派派答复。派发时绑定原派派和会话的一次性监听，由[业务事件路由](../services/云端大脑与调度服务.md#业务事件订阅与会话标题)消费匹配终态并安排一条 `worker_receipt`。正常情况下只有模型汇报；引擎不可用或三次尝试均失败时，Go 调度器才按设备实际成功、失败或取消状态及脱敏摘要幂等写入提示并确认回执。任务结果仍在动态卡上，历史系统回执保留兼容投影。[^db][^queue]
 
@@ -83,9 +87,9 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 
 协作变化产生包含 `expect_reply` 的 `collaboration.updated`，写入同事务变更日志。客户端通过 SSE 触发工作台增量读取，以 `collaborations` 更新卡片和输入框上方的状态胶囊，以 `session_ids` 合并受影响会话。输入区的待确认清单定位本地卡片或转入接单会话。[^db][^api]
 
-[^db]: `server/migrations/001_initial.sql` 中的协作表、外键与 `skiff_session_pending`。
+[^db]: `server/migrations/001_initial.sql` 中的协作表、`task_reports`、`task_report_chunks`、`task_report_releases`、外键与 `skiff_session_pending`。
 [^transitions]: `server/activity_transitions.go` 和 `server/session_pending.go` 维护状态；`server/workers.go`、`server/project_tasks.go` 与 `server/active_task_routing.go` 校验任务归属。
-[^api]: `server/bot_collaborations.go`、`server/bot_collaboration_cancel.go`、`server/sessions.go`、`server/workspace_delta.go`。
+[^api]: `server/bot_collaborations.go`、`server/bot_collaboration_cancel.go`、`server/sessions.go`、`server/device_handoff.go`、`server/task_reports.go`、`server/workspace_delta.go`。
 [^queue]: `server/bot_collaboration_queue.go`、`server/collaboration_receipts.go`、`server/collaboration_ownership.go` 与 `runtime/bot-runtime/skiff-mcp.mjs`。
 [^skills]: `node-runner/worker_skills.go`、`node-runner/shared_host.go`。
 

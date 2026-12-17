@@ -27,6 +27,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/gorilla/websocket"
@@ -658,6 +659,43 @@ func (c *connection) startWorkerCommand(id, commandID, decisionID string) error 
 	return nil
 }
 func (c *connection) finishWorker(id, status, summary string) {
+	c.finishWorkerReport(id, status, summary, nil)
+}
+
+func (c *connection) finishWorkerReport(id, status, summary string, report *reportSpool) {
+	// Release the write lock between chunks so heartbeats, cancellation and
+	// unrelated executions are never queued behind a large attachment.
+	var offset int64
+	digest := sha256.New()
+	if report != nil && status == "succeeded" && report.err == nil {
+		reader := bufio.NewReaderSize(report.section(0, report.size), protocol.MaxReportChunkBytes+1)
+		for offset < report.size {
+			buf, err := reader.Peek(int(min(report.size-offset, protocol.MaxReportChunkBytes+1)))
+			if err != nil {
+				report.err = err
+				break
+			}
+			end := min(len(buf), protocol.MaxReportChunkBytes)
+			for end < len(buf) && !utf8.RuneStart(buf[end]) {
+				end--
+			}
+			c.mu.Lock()
+			if c.canceledWorkers[id] {
+				c.mu.Unlock()
+				break
+			}
+			err = c.sendLocked(protocol.Message{Type: protocol.WorkerReportChunk, WorkerID: id, ReportBytes: report.size, ReportOffset: offset, ReportChunk: string(buf[:end])})
+			c.mu.Unlock()
+			if err != nil {
+				_ = c.ws.Close()
+				report.err = err
+				break
+			}
+			digest.Write(buf[:end])
+			reader.Discard(end)
+			offset += int64(end)
+		}
+	}
 	c.liveProgress.remove(id)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -665,6 +703,11 @@ func (c *connection) finishWorker(id, status, summary string) {
 		status = "canceled"
 	}
 	frame := protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: status, Log: summary}
+	if status == "succeeded" && report != nil {
+		frame.ReportBytes = offset
+		frame.ReportDigest = hex.EncodeToString(digest.Sum(nil))
+		frame.ReportUnavailable = report.err != nil || offset != report.size
+	}
 	if err := c.sendLocked(frame); err != nil {
 		if c.unsentWorkerFrames == nil {
 			c.unsentWorkerFrames = map[string]protocol.Message{}
@@ -755,11 +798,12 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 	}()
 	var approved string
+	var report *reportSpool
 	var workspace sharedWorkspace
 	paths := newCloudPathBoundary(c, workspace)
 	finish := func(status, reason string) bool {
 		terminal = true
-		conn.finishWorker(j.ID, status, protocol.BoundWorkerSummary(reason))
+		conn.finishWorkerReport(j.ID, status, protocol.BoundWorkerSummary(reason), report)
 		return status == "succeeded"
 	}
 	fail := func(reason string) {
@@ -992,6 +1036,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 	}
 	result := newWorkerSummary(j.Engine, agentEnv, cache.bearer())
+	defer result.closeReports()
 	result.paths = paths
 	if home != "" {
 		result.secrets = append(result.secrets, cliSecrets(home, j.Engine)...)
@@ -1175,6 +1220,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		fail("执行器未返回有效结果")
 		return
 	}
+	report = result.report
 	if finish("succeeded", summary) && c.shared == nil {
 		rememberApprovedPath(c.StateDir, project.dir, j.Engine)
 	}

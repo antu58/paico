@@ -301,6 +301,8 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	if n.userCLISupported {
 		a.cloudTools(ctx, p.UserID, true)
 	}
+	uploads := make(reportUploads)
+	defer uploads.close()
 	heartbeatDeadline := time.Now().Add(nodeHeartbeatTimeout)
 	for {
 		deadline := heartbeatDeadline
@@ -372,6 +374,8 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			if !a.reconcileWorkerCommands(ctx, p.UserID, nid, n, m.Reconcile) {
 				return
 			}
+		case protocol.WorkerReportChunk:
+			uploads.accept(ctx, a, p.UserID, nid, n.generation, m)
 		case protocol.WorkerQuestion:
 			if wire.Question == nil {
 				continue
@@ -399,12 +403,19 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 					summary = deviceFailure(userLanguage(ctx, a.db, p.UserID), summary)
 				}
 			}
+			verified := terminal && uploads.finish(m)
 			var preference nodePreference
 			var session sql.NullString
 
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
-				res, err := t.ExecContext(ctx, `UPDATE workers SET status=$4,log_summary=$5,updated_at=clock_timestamp() WHERE user_id=$1 AND node_id=$2 AND id=$3 AND status IN ('queued','running') AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$6)`, p.UserID, nid, m.WorkerID, status, a.collaborationSummary(summary, 1200), n.generation)
+				summary = protocol.BoundWorkerSummary(a.receiptSafeText(summary))
+				if status == "succeeded" && (m.ReportUnavailable || m.ReportBytes != 0 && (!verified || !commitReport(ctx, t, p.UserID, nid, n.generation, m, summary))) {
+					// An unavailable attachment must not rewrite the execution outcome.
+					note := localized(userLanguage(ctx, t, p.UserID), "完整报告未保存，请检查存储空间或设备连接。", "Full report not saved. Check storage or the device connection.")
+					summary = protocol.BoundWorkerSummary(note + "\n" + summary)
+				}
+				res, err := t.ExecContext(ctx, `UPDATE workers SET status=$4,log_summary=$5,updated_at=clock_timestamp() WHERE user_id=$1 AND node_id=$2 AND id=$3 AND status IN ('queued','running') AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$6)`, p.UserID, nid, m.WorkerID, status, summary, n.generation)
 				must(err)
 				count, err := res.RowsAffected()
 				must(err)
@@ -641,7 +652,11 @@ func (a *app) agents(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, a.agentList(r.Context(), who(r), ""))
 }
 
-type dispatchOrigin struct{ Session, Turn, Activity string }
+type dispatchOrigin struct {
+	Session, Turn, Activity string
+	handoff                 chan<- struct{}
+	replayed                *bool
+}
 
 func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permission, projectScope string, origins ...dispatchOrigin) protocol.Job {
 	require(permission == "full" || (permission == "plain_chat" && projectScope == "" && a.owner(ctx, a.db, p)), 403, "read-only context cannot submit tasks")
@@ -756,7 +771,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 					settleDecision(ctx, t, p.UserID, origin.Session, origin.Activity, "confirmed")
 				}
 			}
-			exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at) VALUES($1,$2,'assistant','',jsonb_build_object('activity_turn_id',$3::text,'allow_failure_lesson',$4::boolean),clock_timestamp())", message, origin.Session, origin.Turn, permission == "plain_chat" && allowFailureLesson(ctx, t, origin))
+			exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at) VALUES($1,$2,'assistant','',jsonb_build_object('activity_turn_id',$3::text,'device_dispatch',true,'allow_failure_lesson',$4::boolean),clock_timestamp())", message, origin.Session, origin.Turn, permission == "plain_chat" && allowFailureLesson(ctx, t, origin))
 			sessionID, messageID = origin.Session, message
 		}
 		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,auth_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16,''),$17)", p.UserID, job.ID, bot, p.Subject, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, job.AuthKind)
@@ -780,6 +795,18 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		receipt.save(ctx, t, job.ID)
 	})
+	if len(origins) == 1 {
+		o := origins[0]
+		if o.replayed != nil {
+			*o.replayed = replayed
+		}
+		if o.handoff != nil {
+			select {
+			case o.handoff <- struct{}{}:
+			default:
+			}
+		}
+	}
 	if replayed {
 		return job
 	}

@@ -98,6 +98,8 @@ func (a *app) validMemoryUpkeep(ctx context.Context, q querier, call callContext
 const upkeepSource = ` FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
 	JOIN session_messages origin ON origin.session_id=s.id AND origin.id=CASE WHEN m.role='user' THEN m.id ELSE m.reply_to_message_id END
 	WHERE s.user_id=$1 AND s.bot_id=$2 AND s.source_bot_id IS NULL AND s.connector_kind IS NULL AND s.deleting_at IS NULL
+	AND NOT EXISTS(SELECT FROM session_messages a WHERE a.session_id=s.id AND a.turn_id=origin.turn_id AND (a.status='failed' OR a.queue_input ? 'device_handoff'))
+	AND (s.active_turn_id IS NULL OR origin.turn_id IS DISTINCT FROM s.active_turn_id)
 	AND origin.role='user' AND NOT origin.webhook_origin AND origin.status='sent' AND NOT (origin.queue_input ? 'source')
 	AND origin.queue_input @> '{"owner_workbench":true}' AND m.role IN ('user','assistant') AND m.status='sent' AND m.question_card IS NULL AND NOT m.interrupted
 	AND NOT m.webhook_origin AND m.created_at>coalesce($3::timestamptz,'-infinity')`
@@ -275,7 +277,7 @@ func (a *app) claimMemoryUpkeep(ctx context.Context, c upkeepConfig, user, bot s
 		if daylight {
 			for _, point := range points {
 				if exists(ctx, t, `SELECT 1 FROM bot_sessions s WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND ($5 OR EXISTS
-					(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.turn_id=s.active_turn_id AND m.role='user' AND m.status='sending'))`,
+					(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.turn_id=s.active_turn_id AND m.role='user' AND (m.status='sending' OR m.status='sent' AND s.active_turn_expires_at IS NOT NULL)))`,
 					user, bot, point.SessionID, point.TurnID, point.WorkerReceipt) {
 					claim = upkeepBusy
 					return

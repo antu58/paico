@@ -96,7 +96,7 @@ export function applyActiveStreams(chats:LiveChats, before:LiveChats, snapshots:
 export function persistedTurn(session:Session|undefined, stream:LiveChat):boolean {
   if(!session)return false;
   const user=session.messages.find(m=>m.role==="user"&&m.turn_id===stream.turn_id);
-  return session.messages.some(m=>m.role==="assistant"&&m.question_card?.kind!=="bot-collaboration"&&
+  return session.messages.some(m=>m.role==="assistant"&&!m.activity_turn_id&&m.question_card?.kind!=="bot-collaboration"&&m.question_card?.kind!=="agent-approval"&&
     (m.turn_id===stream.turn_id||m.message_id===stream.message_id||!!user&&m.reply_to_message_id===user.message_id))
     ||user?.status==="failed";
 }

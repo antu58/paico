@@ -239,7 +239,7 @@ func (a *app) searchMessages(ctx context.Context, tx *sql.Tx, user string, o sea
 	rows, err := tx.QueryContext(ctx, `SELECT m.id,s.id,s.title,b.id,b.name,m.role,s.connector_kind,s.closed_at,`+searchable+`,m.created_at`+
 		searchSessionFrom+` JOIN session_messages m ON m.session_id=s.id
         LEFT JOIN items i ON i.user_id=s.user_id AND i.id=m.question_card->>'task_id'`+searchSessionFilter+
-		` AND m.role IN ('user','assistant')`+strings.ReplaceAll(searchTermPredicate, "%s", searchable)+` ORDER BY m.created_at DESC,m.id ASC`,
+		` AND m.role IN ('user','assistant') AND m.status<>'failed'`+strings.ReplaceAll(searchTermPredicate, "%s", searchable)+` ORDER BY m.created_at DESC,m.id ASC`,
 		user, o.bot, o.connector, pq.Array(terms))
 	must(err)
 	defer rows.Close()

@@ -85,7 +85,7 @@ func TestReceiptConsumesSiblingDevice(t *testing.T) {
 					}
 					drainDomainEvents(ctx, f.a)
 					f.fact(`SELECT FROM bot_collaboration_turns WHERE turn_id=$1 AND `+receiptInput+`->'memory_devices' ? $2
-						AND NOT EXISTS(SELECT FROM bot_collaboration_turns WHERE worker_id=$2)
+						AND EXISTS(SELECT FROM bot_collaboration_turns WHERE worker_id=$2 AND turn_id IS NULL)
 						AND NOT EXISTS(SELECT FROM worker_completion_listeners WHERE worker_id=$2)`, j.Turn, b)
 					states[b] = status
 				}
@@ -131,7 +131,12 @@ func TestReceiptBindingPreservesUntrustedText(t *testing.T) {
 			case "recovery":
 				f.a.recoverCollaborationTurns(ctx)
 			}
-			f.fact("SELECT FROM bot_collaboration_turns WHERE id=$1 AND turn_id IS NULL AND body=$2", j.ID, body)
+			// The follow-on device is committed. Preserve the original untrusted
+			// excerpt in one fallback rather than rerunning this dispatch.
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_collaboration_turns WHERE id=$1)", j.ID)
+			f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND position($2 IN content)>0 HAVING count(*)=1`, j.Session, body)
+			drainDomainEvents(ctx, f.a)
+			f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id IN ($1,$2) AND turn_id IS NULL HAVING count(*)=2", b, c)
 		})
 	}
 }

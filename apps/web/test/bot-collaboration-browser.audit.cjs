@@ -162,35 +162,18 @@ async function audit(browser,origin,v) {
 
     await openChat("stream-only");
     const bubble=page.locator("[data-live-stream=true]");
-    const thinking=bubble.locator(".stream-thinking");
     const author=bubble.locator(".message-author");
-    await thinking.waitFor();await bookmark.waitFor({state:"detached"});
-    await page.locator(".session-runtime").getByRole("button",{name:t("停止思考","Stop thinking"),exact:true}).waitFor();
-    assert.equal(await author.innerText(),t("艾拉","Ella"));
-    assert.equal(await author.locator("*").count(),0);
-    assert.equal(await thinking.innerText(),"");
-    const dots=thinking.locator("i");
-    assert.deepEqual(await dots.evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).animationName)),["none","none","none"]);
+    const thinking=page.locator(".runtime-tabs [data-kind=reply]");
+    await thinking.getByRole("button",{name:t("停止思考","Stop thinking"),exact:true}).waitFor();
+    await bookmark.waitFor({state:"detached"});
+    assert.equal(await bubble.count(),0);
     await bounds(thinking);await capture("thinking");
-    await page.emulateMedia({reducedMotion:"no-preference"});
-    // Sample the animated keyframes deterministically without timing sleeps.
-    const frames=await dots.evaluateAll(nodes=>{
-      const animations=nodes.map(n=>n.getAnimations()[0]);
-      animations.forEach(a=>a.pause());
-      return [100,750,1250,1600].map(time=>{
-        animations.forEach(a=>a.currentTime=time);
-        return [nodes.map(n=>getComputedStyle(n).opacity).join(""), Math.round(nodes[1].getBoundingClientRect().right)];
-      });
-    });
-    assert.ok(new Set(frames.map(([opacity])=>opacity)).size > 1);
-    assert.equal(new Set(frames.map(([,right])=>right)).size,1);
-    await page.emulateMedia({reducedMotion:"reduce"});
     const first=t("已整理发布清单。","The release checklist is ready.");
     const turn={session_id:"stream-only",bot_id:"author",turn_id:"foreground"};
     Object.assign(streams[0], {seq:1,text:first});
     changed("chat.stream.delta","stream-only",{...turn,seq:1,delta:first});
     await bubble.locator(".markdown").getByText(first,{exact:true}).waitFor();
-    await thinking.waitFor({state:"detached"});
+    assert.equal(await thinking.isVisible(),true);
     assert.equal(await author.innerText(),t("艾拉","Ella"));
     assert.equal(await author.locator("*").count(),0);
     const cursor=bubble.locator(".markdown p > .stream-cursor");
@@ -202,6 +185,11 @@ async function audit(browser,origin,v) {
       return [style.width,style.animationName,Math.abs(bounds.left-last.right)<1,Math.abs(bounds.top-last.top)<1];
     }),["2px","none",true,true]);
     await bookmark.waitFor({state:"detached"});await capture("first-token");
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    assert.equal(await cursor.evaluate(mark=>getComputedStyle(mark,"::after").animationName),"stream-breathe");
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await cursor.waitFor({state:"detached"});
+    assert.equal(await bubble.innerText().then(text=>text.includes(first)),true);
     const stream=state.sessions.find(s=>s.id==="stream-only");
     Object.assign(stream,{status:"idle",active_turn_id:null});
     stream.messages.push({id:"stream-reply",role:"assistant",content:first,turn_id:turn.turn_id,created_at:now()});

@@ -90,6 +90,7 @@ type actor struct {
 	Expires         time.Time
 }
 type callContext struct {
+	handoff                        chan<- struct{}
 	Tools                          *toolFacts
 	Actor                          actor
 	Bot, Permission, Project       string

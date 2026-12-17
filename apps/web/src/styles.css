@@ -1268,7 +1268,7 @@ code {
   align-items: center;
   gap: 4px;
 }
-.markdown, .stream-thinking {
+.markdown {
   line-height: 1.65;
   overflow-wrap: anywhere;
   font-size: 14px;
@@ -1555,20 +1555,6 @@ code {
   animation:stream-breathe 1.56s ease-in-out infinite;
 }
 @keyframes stream-breathe { 50% { opacity:.36; } }
-.stream-thinking {
-  display: inline-flex; gap: 4px; align-items: center; padding: 9px 11px;
-  background: var(--surface); border-radius: 16px; color: var(--muted);
-}
-.stream-thinking i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-@media (prefers-reduced-motion: no-preference) {
-  .stream-thinking i { animation: thinking-wave 1.2s ease-in-out infinite; }
-  .stream-thinking i:nth-child(2) { animation-delay: .15s; }
-  .stream-thinking i:last-child { animation-delay: .3s; }
-}
-@keyframes thinking-wave {
-  0%, 60%, 100% { transform: translateY(1px); opacity: .4; }
-  30% { transform: translateY(-2px); opacity: 1; }
-}
 @media (prefers-reduced-motion: reduce) { .stream-cursor::after { animation: none; } }
 .composer-wrap {
   padding: 8px var(--chat-gutter) 16px;
