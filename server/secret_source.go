@@ -87,8 +87,13 @@ func (a *app) protectSecretSource(ctx context.Context, c callContext, value, tok
 		evidence, ok := ownerMemoryEvidence(ctx, t, c)
 		require(ok, 409, "source message unavailable")
 		original := evidence.OwnerExcerpt
-		// Match the same evidence used to stage memory, never a redacted
-		// placeholder. An unverifiable hint closes the turn's copy queue.
+		// Redacting the first credential hides every later one in this message.
+		if g := c.sourceGuard; g != nil && c.IngressID == "" {
+			g.mu.Lock()
+			original = firstConfigured(g.original, original)
+			g.original = original
+			g.mu.Unlock()
+		}
 		if token != "" {
 			value = sourceTags{hint.Prefix: {hint}}.match([]byte(token), original)
 			if value == "" {
@@ -124,15 +129,20 @@ func (a *app) protectSecretSource(ctx context.Context, c callContext, value, tok
 // possible literal (the protocol minimum is six bytes) until this actual
 // runtime turn ends. Never speculate into files, revisions or the audit log.
 type sourceGuard struct {
-	mu      sync.Mutex
-	closed  bool
-	pending []input
+	mu       sync.Mutex
+	original string
+	closed   bool
+	pending  []input
 }
 
 func (g *sourceGuard) deferCopy(source string, i input) bool {
-	if g == nil || len(source) < 6 {
+	if g == nil {
 		return false
 	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	require(!g.closed, 409, "memory turn closed")
+	source = firstConfigured(g.original, source)
 	windows := map[string]bool{}
 	for n := 0; n+6 <= len(source); n++ {
 		windows[source[n:n+6]] = true
@@ -140,9 +150,7 @@ func (g *sourceGuard) deferCopy(source string, i input) bool {
 	for _, text := range []string{i.raw("note"), i.raw("topic"), i.raw("old_text"), i.raw("previous")} {
 		for n := 0; n+6 <= len(text); n++ {
 			if windows[text[n:n+6]] {
-				g.mu.Lock()
-				defer g.mu.Unlock()
-				require(!g.closed && len(g.pending) < 32, 409, "memory turn closed")
+				require(len(g.pending) < 32, 409, "memory queue full")
 				g.pending = append(g.pending, i)
 				return true
 			}
@@ -158,6 +166,7 @@ func (a *app) finishSourceGuard(ctx context.Context, c callContext, token string
 	}
 	g.mu.Lock()
 	g.closed = true
+	g.original = ""
 	pending := g.pending
 	g.pending = nil
 	g.mu.Unlock()

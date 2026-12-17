@@ -156,6 +156,48 @@ func TestLocallyRejectedSecretSource(t *testing.T) {
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM user_secrets WHERE user_id=$1)", f.p.UserID)
 }
 
+func TestOwnerTurnSecondSecretAfterRedaction(t *testing.T) {
+	t.Setenv("PAICO_SECRET_STORE", "local")
+	t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
+	for _, outcome := range []string{"saved", "invalid", "local-rejection"} {
+		t.Run(outcome, func(t *testing.T) {
+			f, dir, mid := personalFixture(t)
+			c := f.a.calls[f.sender]
+			c.SourceMessageID, c.sourceGuard = mid, &sourceGuard{}
+			f.a.calls[f.sender] = c
+			first, second := id()[:12], id()[:12]
+			const safe = "简报先写结论"
+			exec(f.ctx, f.a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, first+" 和 "+second+"；"+safe)
+			save := func(handle, target, value string, status int) {
+				f.tool(f.sender, "use_action", map[string]any{"action": "secrets.save", "input": map[string]string{"kind": "env", "handle": handle, "target_name": target, "value": value}}, status)
+			}
+			save("first", "FIRST", first, 201)
+			f.fact("SELECT FROM session_messages WHERE id=$1 AND strpos(content,$2)=0 AND queue_input ? 'sensitive'", mid, second)
+			for _, text := range []string{second, safe} {
+				add := map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": text}}
+				if f.tool(f.sender, "use_action", add, 200)["status"] != "pending" {
+					t.Fatal("copy published before second secret was processed")
+				}
+			}
+			switch outcome {
+			case "saved":
+				save("second", "SECOND", second, 201)
+			case "invalid":
+				save("second", "PATH", second, 400)
+			case "local-rejection":
+				f.tool(f.sender, "protect_secret_source", map[string]any{"tag": sourceTag([]byte(f.sender), second)}, 200)
+			}
+			f.a.finishSourceGuard(f.ctx, c, f.sender, true)
+			f.tool(f.sender, "save_memory", map[string]any{"note": second}, 400)
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM memory_revisions WHERE strpos(body,$1)>0)", second)
+			page := memoryContents(t, filepath.Join(dir, "MEMORY.md"))
+			if strings.Contains(page, second) || !strings.Contains(page, safe) {
+				t.Fatal("incorrect memory after secret review")
+			}
+		})
+	}
+}
+
 func TestSecretSourceCrossTurnProtection(t *testing.T) {
 	t.Setenv("PAICO_SECRET_STORE", "local")
 	t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
