@@ -40,9 +40,9 @@ func TestWorkerCodexDeliveryEvidence(t *testing.T) {
 		{"denied tool", `{"type":"item.completed","item":{"type":"mcp_tool_call","status":"denied"}}`, "", approvalFailure},
 		{"no approval card", denied + "\n" + question, "", approvalFailure},
 		{"stderr only", "", "private fixture: not supported in exec", approvalFailure},
-		{"failed summary", strings.Replace(final, "已完成", "执行失败。沙箱仍无法启动，未创建任何文件。", 1), "", "执行器报告任务失败，未完成交付"},
-		{"failed creation", strings.Replace(final, "已完成", "创建失败，文件未写入。", 1), "", "执行器报告任务失败，未完成交付"},
-		{"failed task", strings.Replace(final, "已完成", "任务失败。工作区沙箱无法启动。", 1), "", "执行器报告任务失败，未完成交付"},
+		{"failed summary", strings.Replace(final, "已完成", "执行失败。沙箱仍无法启动，未创建任何文件。", 1), "", "执行失败。沙箱仍无法启动，未创建任何文件。"},
+		{"failed creation", strings.Replace(final, "已完成", "创建失败，文件未写入。", 1), "", "创建失败，文件未写入。"},
+		{"failed task", strings.Replace(final, "已完成", "任务失败。工作区沙箱无法启动。", 1), "", "任务失败。工作区沙箱无法启动。"},
 		{"historical failure", strings.Replace(final, "已完成", "创建失败，重试成功，已核对文件。", 1), "", ""},
 		{"quote", strings.Replace(final, "已完成", "说明文档中的“任务失败”提示已更新。", 1), "", ""},
 	} {
@@ -64,6 +64,34 @@ func TestWorkerCodexDeliveryEvidence(t *testing.T) {
 				t.Fatalf("got %s %q", result.Status, result.Log)
 			}
 		})
+	}
+}
+
+func TestAgyTerminalFailureStatus(t *testing.T) {
+	s := newWorkerSummary("agy", nil, "")
+	s.event([]byte(`{"event":"result","result":{"conversation_id":"fixture-conversation","status":"SUCCESS","exit_code":5,"response":"output file missing"}}`))
+	if !s.failed || s.exitCode != 5 || s.summary != "output file missing" {
+		t.Fatal("structured failure lost")
+	}
+	s.event([]byte(`{"event":"result","result":{"conversation_id":"fixture-conversation","status":"SUCCESS","response":"**执行状态**：失败，退出码 1"}}`))
+	if protocol.WorkerSummaryFailure(s.summary) != s.summary || s.summary == "" {
+		t.Fatal("normal CLI turn hid business failure")
+	}
+}
+
+func TestWorkerTerminalExitEvidence(t *testing.T) {
+	for _, tc := range []struct{ event, expected string }{
+		{`{"type":"worker_result","exit_code":17,"summary":"**结果**：执行失败，目录不存在"}`, "Exit code: 17\n**结果**：执行失败，目录不存在"},
+		{`{"type":"worker_result","summary":"执行状态：失败，退出码 1，未找到文件"}`, "执行状态：失败，退出码 1，未找到文件"},
+	} {
+		c, j, _ := localFixture(t, "zcode", "printf '%s\\n' '"+tc.event+"'")
+		conn, frames := workerSocket(t)
+		runJob(t.Context(), c, &cache{}, conn, j)
+		requireFrame(t, frames, protocol.WorkerRunning, j.ID)
+		result := requireFrame(t, frames, protocol.WorkerResult, j.ID)
+		if result.Status != "failed" || result.Log != tc.expected {
+			t.Fatal("lost terminal evidence", result.Status, result.Log)
+		}
 	}
 }
 

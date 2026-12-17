@@ -26,7 +26,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
 
 var workerMCPPath = map[string]string{"copilot": ".copilot/mcp-config.json", "cursor": ".cursor/mcp.json", "kimi": ".kimi/mcp.json"}
 
-func installWorkerMCP(home, engine string, container, cloud bool) error {
+func installWorkerMCP(home, engine string, container, cloud, sealed bool) error {
 	node, err := exec.LookPath("node")
 	script := filepath.Join(home, ".paico", "mcp.cjs")
 	arg := script
@@ -36,10 +36,7 @@ func installWorkerMCP(home, engine string, container, cloud bool) error {
 	} else if err != nil || !filepath.IsAbs(node) {
 		return nil
 	}
-	rules := routerRules
-	if cloud {
-		rules = cloudRouterRules
-	}
+	rules := executionRules(cloud, sealed)
 	if err := writePrivateFile(home, script, []byte(workerMCP)); err != nil {
 		return err
 	}

@@ -457,6 +457,7 @@ func (a *app) appendPersonalMemoryTx(ctx context.Context, t *sql.Tx, user, bot, 
 	}
 	next := m.changes[0].next
 	a.checkMemoryContent(next.body, "")
+	a.checkSourceText(ctx, t, user, next.body)
 	a.checkQuota(ctx, t, user, int64(len(next.body)-len(old.body)))
 	onTransactionRollback(t, func() {
 		defer a.fileLocks.lock(user)()
@@ -623,7 +624,11 @@ func isMemoryTool(tool string) bool {
 
 // Revalidate provenance under the same account lock as the file publication.
 func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callContext, token string, i input) {
-	ctx, user, bot := r.Context(), call.Actor.UserID, call.Bot
+	jsonOut(w, 200, a.saveMemory(r.Context(), call, token, i))
+}
+
+func (a *app) saveMemory(ctx context.Context, call callContext, token string, i input) map[string]any {
+	user, bot := call.Actor.UserID, call.Bot
 	var point memorySavePoint
 	ctx, release := a.memoryWrite(ctx, user)
 	// Release the storage lease before the best-effort live broadcast.
@@ -639,6 +644,7 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 		point, ok = ownerMemoryEvidence(ctx, t, call)
 		require(ok && a.owner(ctx, t, call.Actor), 403, "仅主人可信工作流可提交个人记忆")
 		point.SessionID, point.TurnID, point.Action = call.Session, call.Turn, "remember"
+		a.checkSourceText(ctx, t, user, i.raw("note"), i.raw("topic"), i.raw("old_text"), i.raw("previous"))
 		scheduleFields(i, "note", "action", "topic", "previous", "entry_id", "section_id", "expected_revision", "old_text")
 		if raw, ok := i["old_text"]; ok {
 			require(json.Unmarshal(raw, &point.OldText) == nil && point.OldText != "" && len(point.OldText) <= memoryTopicBytes && a.safeMemoryText(point.OldText, token) == point.OldText, 400, "无效的原文")
@@ -660,6 +666,10 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 		if raw, ok := i["topic"]; ok {
 			require(json.Unmarshal(raw, &point.Topic) == nil, 400, "无效的主题名")
 			point.Topic = topicName(a.safeMemoryText(point.Topic, token))
+		}
+		if call.sourceGuard.deferCopy(point.OwnerExcerpt, i) {
+			status = "pending"
+			return
 		}
 		defer a.fileLocks.lock(user)()
 		root := openMemoryRoot(a.root, user, bot)
@@ -719,7 +729,9 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 		}
 		if point.Action == "rename" {
 			require(point.Topic != "" && !targeted, 400, "请指定原专题和新名称")
+			oldName := store.topicDisplay(point.Topic)
 			store.renameTopic(topics, point.Topic, point.Note)
+			m.renamePointer(point.Topic, oldName, store.topicDisplay(point.Topic))
 			m.action = "topic_update"
 			status, summary = "saved", "已重命名专题"
 		} else if targeted || point.OldText != "" {
@@ -775,6 +787,9 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 		exec(ctx, t, "UPDATE bot_memory_save_requests SET status=$2,result_summary=$3,result_entry_id=$4,result_revision=$5,updated_at=clock_timestamp() WHERE id=$1", point.SaveID, auditStatus, summary, resultID, resultRev)
 	})
 	release()
+	if status == "pending" {
+		return map[string]any{"queued": true, "saved": false, "status": "pending"}
+	}
 	a.publishMemorySaveStatus(context.WithoutCancel(ctx), memorySaveKey{user, bot}, call.Session, status, count, summary)
 	out := map[string]any{"queued": false, "async": false, "saved": status == "saved", "save_id": point.SaveID, "status": status, "topic": point.Topic, "summary": summary, "count": count}
 	if resultID != "" {
@@ -783,7 +798,7 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 	if status == "rejected" {
 		out["reason"] = "insufficient_evidence"
 	}
-	jsonOut(w, 200, out)
+	return out
 }
 
 // Flatten Markdown headings before clipping a topic into a homepage pointer.
@@ -795,6 +810,26 @@ func topicPreview(note string, limit int) string {
 }
 
 var memoryTopicSection = regexp.MustCompile(`(?m)^## [0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+
+// Rename only the exact generated label. A preview or user-written summary
+// referencing the same stable path is content, not the topic's display name.
+func (m *memoryEdit) renamePointer(key, oldName, name string) {
+	lines := append([]string(nil), m.idx.lines...)
+	for _, n := range m.idx.personal {
+		line := lines[n]
+		if !hasTopicReference(line, key) {
+			continue
+		}
+		for _, label := range []string{"专题：", "主题笔记：", "Topic: "} {
+			title := strings.TrimSpace(memoryTopicPointer.ReplaceAllString(factText(line), ""))
+			if title == label+oldName || title == label+key {
+				lines[n] = strings.Replace(line, title, label+name, 1)
+				break
+			}
+		}
+	}
+	m.index(strings.Join(lines, "\n"))
+}
 
 func (m *memoryEdit) savePoint(p memorySavePoint) (string, string) {
 	switch p.Action {
@@ -827,10 +862,12 @@ func (m *memoryEdit) savePoint(p memorySavePoint) (string, string) {
 }
 
 func (a *app) publishPersonalEdit(ctx context.Context, t *sql.Tx, root *os.Root, user, bot, token, request string, m *memoryEdit) {
+	tags := a.sourceTags(ctx, t, user)
 	var delta int64
 	for n := range m.changes {
 		c := &m.changes[n]
 		a.checkMemoryContent(c.next.body, token)
+		require(!tags.contains(a.sourceKey(user), c.next.body), 400, "记忆不能包含明文凭据或受管路径")
 		if strings.HasPrefix(c.name, "memory/") && c.next.exists {
 			c.next.body = a.safeMemoryText(c.next.body, token)
 			require(len(c.next.body) <= memoryTopicBytes, 400, "主题笔记已达 64 KiB")
@@ -870,10 +907,12 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 	upkeep := call.Permission == "memory_upkeep" && call.origin() == originMemory && call.Turn != "" &&
 		!call.External && !call.IM && !call.Collaboration && !call.Scheduled && call.Project == "" &&
 		call.Webhook.ID == "" && call.Webhook.Permission == ""
-	if write {
-		require(upkeep && call.UpkeepGuard != nil && a.validMemoryUpkeep(ctx, a.db, call), 403, "仅有效的后台整理轮次可写个人记忆")
+	if upkeep && call.UpkeepGuard != nil {
 		call.UpkeepGuard.mu.Lock()
 		defer call.UpkeepGuard.mu.Unlock()
+	}
+	if write {
+		require(upkeep && call.UpkeepGuard != nil && a.validMemoryUpkeep(ctx, a.db, call), 403, "仅有效的后台整理轮次可写个人记忆")
 		var release func()
 		ctx, release = a.memoryWrite(ctx, user)
 		defer release()
@@ -902,6 +941,9 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			}
 			if reservedMemoryTopic(topic) && !write {
 				fail(404, "归档不参与召回")
+			}
+			if write {
+				a.checkSourceText(ctx, t, user, topic)
 			}
 			topic = store.topicKey(topics, a.safeMemoryText(topic, token), tool == "remember_fact" || tool == "demote_fact")
 		}
@@ -953,7 +995,15 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			require(!reservedMemoryTopic(topic), 404, "归档不参与召回")
 			file := loadMemoryFile(topics, topic+".md", memoryTopicBytes)
 			require(file.exists, 404, "主题笔记不存在")
-			result = memorySections(store.current(topic, file.body), i)
+			rows := store.current(topic, file.body)
+			result = memorySections(rows, i)
+			if upkeep && call.UpkeepGuard != nil {
+				guard := call.UpkeepGuard
+				if guard.topics == nil {
+					guard.topics = map[string]string{}
+				}
+				guard.topics[topic] = topicRevisionDigest(rows)
+			}
 			return
 		}
 		defer a.fileLocks.lock(user)()
@@ -964,8 +1014,7 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 		if guard.expectedHash != idx.personalDigest() {
 			guard.stale = true
 		}
-		appendOnly := tool == "remember_fact" && !scheduleBool(i, "replace_topic", false)
-		require(!guard.stale || appendOnly, 409, "UPKEEP_MEMORY_CHANGED: 首页已由其他轮次更新，请结束本轮整理")
+		require(!guard.stale, 409, "UPKEEP_MEMORY_CHANGED: 首页已由其他轮次更新，请结束本轮整理")
 		m := memoryEdit{lang: userLanguage(ctx, t, user), core: core, idx: idx, topics: topics, date: time.Now().In(userZone(ctx, t, user)).Format("2006-01-02"), safeArchiveText: func(s string) string { return a.safeMemoryText(s, token) }}
 
 		scheduleString(i, "fact", &fact)
@@ -986,7 +1035,7 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			} else {
 				facts = []string{fact}
 			}
-			result = m.demote(facts, topic, scheduleBool(i, "keep_pointer", false))
+			result = m.demote(facts, topic, store.topicDisplay(topic), scheduleBool(i, "keep_pointer", false))
 		} else {
 			scheduleFields(i, "fact", "replacement", "topic", "delete_topic", "archive_to")
 			scheduleString(i, "replacement", &replacement)
@@ -1000,6 +1049,21 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			return
 		}
 		require(guard.removed+m.retired <= max(1, call.UpkeepBaselineFacts/4), 409, "UPKEEP_REMOVAL_LIMIT: 本轮已达退役上限，请优先降级原文或等下轮整理")
+		// Fence the actual write set, not just the homepage pointer. Import,
+		// lock and version changes all invalidate the earlier topic snapshot.
+		var changedTopics []string
+		for _, c := range m.changes {
+			if !strings.HasPrefix(c.name, "memory/") {
+				continue
+			}
+			key := strings.TrimSuffix(strings.TrimPrefix(c.name, "memory/"), ".md")
+			if reservedMemoryTopic(key) {
+				continue
+			}
+			expected, seen := guard.topics[key]
+			require(!seen && !c.old.exists || seen && expected == topicRevisionDigest(store.current(key, c.old.body)), 409, "UPKEEP_MEMORY_CHANGED: 专题已更新，请重新读取")
+			changedTopics = append(changedTopics, key)
+		}
 		nextHash := guard.expectedHash
 		for _, c := range m.changes {
 			if c.name == "MEMORY.md" {
@@ -1007,9 +1071,25 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			}
 		}
 		a.publishPersonalEdit(ctx, t, root, user, bot, token, call.Turn, &m)
+		nextTopics := map[string]string{}
+		for _, key := range changedTopics {
+			file := loadMemoryFile(topics, key+".md", memoryTopicBytes)
+			if file.exists {
+				nextTopics[key] = topicRevisionDigest(store.current(key, file.body))
+			}
+		}
 		a.recordMemoryEvent(ctx, t, user, bot, "", "upkeep", m.eventRefs())
 		onTransactionCommit(t, func() {
 			guard.expectedHash = nextHash
+			if guard.topics == nil {
+				guard.topics = map[string]string{}
+			}
+			for _, key := range changedTopics {
+				delete(guard.topics, key)
+				if hash := nextTopics[key]; hash != "" {
+					guard.topics[key] = hash
+				}
+			}
 			guard.removed += m.retired
 		})
 	})

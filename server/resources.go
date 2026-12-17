@@ -437,6 +437,7 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 			userLock(ctx, t, p.UserID)
 			require(a.botAccess(ctx, t, p, bot), 404, "Pai not found")
 			content = i.raw("content")
+			a.checkSourceText(ctx, t, p.UserID, content)
 			require(len(content) > 0 && len(content) < 1<<20, 400, "non-empty memory content required")
 			if r.Method == "POST" {
 				require(!strings.Contains(content, nodePreferencePrefix) && !strings.Contains(content, legacyNodePreferencePrefix) && !strings.Contains(content, devicePreferencePrefix) && !strings.Contains(content, devicePreferenceEnglish), 400, "受控记忆由服务端维护")

@@ -139,6 +139,17 @@ func consumeAdmission(ctx context.Context, t *sql.Tx, user, bot, task, goal, job
 	require(n == 1, 409, "admission expired or consumed")
 }
 
+// A completed ingress turn retains only its original, expiring publication
+// binding. The task is already closed, so executableIngress excludes it.
+func closeTaskAdmissions(ctx context.Context, t *sql.Tx, user, task, grant string) {
+	exec(ctx, t, `UPDATE admissions SET status='revoked',revoked_at=now()
+	 WHERE user_id=$1 AND task_id=$2 AND status IN ('pending','active') AND finalized_at IS NULL
+	 AND NOT (policy_version=2 AND status='active' AND id=$3)`, user, task, grant)
+	if grant != "" {
+		changed(ctx, t, `UPDATE admissions SET outcome='succeeded' WHERE user_id=$1 AND task_id=$2 AND id=$3 AND status='active' AND outcome IS DISTINCT FROM 'stopped'`, user, task, grant)
+	}
+}
+
 func (a *app) expireAdmissions(ctx context.Context) {
 	defer func() {
 		if recover() != nil {

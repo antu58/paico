@@ -81,7 +81,7 @@ func (i *secretInjection) prepare(box *userContainer) (string, error) {
 			i.items[k].Value = []byte(path)
 			kind = "credential file path"
 		}
-		fmt.Fprintf(&instructions, "\n%s: %s injected in $%s. Reference it directly; never print, log, or copy credentials.", c.Handle, kind, c.EnvVarName)
+		fmt.Fprintf(&instructions, "\n%s: %s $%s.", c.Handle, kind, c.EnvVarName)
 	}
 	return instructions.String(), nil
 }

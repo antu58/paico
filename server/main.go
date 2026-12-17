@@ -112,6 +112,7 @@ type callContext struct {
 	MemoryTitleSessions            map[string]bool
 	UpkeepBaselineFacts            int
 	UpkeepGuard                    *upkeepMemoryGuard
+	sourceGuard                    *sourceGuard
 }
 type input map[string]json.RawMessage
 

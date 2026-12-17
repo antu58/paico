@@ -1,6 +1,6 @@
 import http from "node:http";
 import { once } from "node:events";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { redactor } from "./cloud-agents.mjs";
 import { conversationScope, privateMemory } from "./bot-context.mjs";
 
@@ -13,6 +13,12 @@ const object=(properties,required=[])=>({type:"object",properties,required,addit
 const memoryRead=["list_memory_topics","read_memory_topic","read_memory_index"];
 const memoryMutations=["save_memory","remember_fact","forget_fact","demote_fact"];
 const taskActions=["list","create","update"];
+const cardTask="Existing T-123/32-hex ID; omit if none. Not a title.";
+const cardTargets={
+  owner:["task_id","task_code","expected_version","options","need_callback"],
+  pai:["task_id","task_code","project_code","title","target_task_id","target_activity","target_session_id","depends_on_id","need_callback","attachments"],
+  device:["task_id","task_code","project_id","project_code","title","local_path","attachments","need_callback","secret_refs"],
+};
 const taskGuide={list:"no title",create:"title required,no task",update:"task required"};
 
 // Only Core issues grants. Neither user text nor discovery confers authority.
@@ -51,17 +57,23 @@ export function allowedTools(grant){
     if(only!=="list")fields.title=S;
     fields.status=choice(...new Set(actions.flatMap(statuses)));
     fields.project=S;
-    add("tasks",guide,fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
+    add("tasks",[guide,reports?"read_report: task=source task + report_id; char offset=0/next_offset":""].filter(Boolean).join(" "),fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
   }
   if(availableAction(grant,names,catalog["cards.send"])){
-    const fields={to:S,description:S,task:S,need_callback:B,attachments:{type:"array",items:S}};
-    if(names.has("dispatch_worker"))fields.local_path=S;
-    if(names.has("list_secrets"))fields.secret_refs={type:"array",items:S};
-    const targets=[["owner","owner"],["pai:id","pai:name"],["device","device[:name]"]].filter(([to])=>cardBackend(names,to)).map(([,s])=>s);
-    add("send_card","to: "+targets.join("|"),fields,["to","description"]);
+    const fields={to:S,description:S,task:{...S,description:cardTask},need_callback:B};
+    const hints=[];
+    if(cardBackend(names,"owner"))hints.push("owner(reply,no files)");
+    if(names.has("send_to_bot"))hints.push("pai:name(files)");
+    if(names.has("dispatch_worker")){
+      fields.local_path=S;
+      if(names.has("list_secrets"))fields.secret_refs={type:"array",items:S};
+      hints.push("device[:name](files,local_path"+(fields.secret_refs?",secret_refs":"")+")");
+    }
+    if(fields.local_path||names.has("send_to_bot"))fields.attachments={type:"array",items:S};
+    add("send_card","description=work/question; to="+hints.join("|"),fields,["to","description"]);
   }
   const ops=memoryOps(grant,names);
-  if(ops.length)add("memory","",{...catalog.memory.properties,op:choice(...ops)},["op"]);
+  if(ops.length)add("memory",ops.includes("update")?catalog.memory.description:"",{...catalog.memory.properties,op:choice(...ops)},["op"]);
   if(Object.values(catalog).some(op=>availableAction(grant,names,op))){
     add("find_actions","",{query:S},["query"]);
     add("use_action","",{action:S,input:{type:"object"}},["action","input"]);
@@ -84,12 +96,22 @@ const aliases={
 };
 function schema(grant,op){
   const properties={...op.properties};
-  if(op.backend==="send_card"&&!grantedNames(grant).has("list_secrets"))delete properties.secret_refs;
+  let description=op.description;
+  if(op.backend==="send_card"){
+    const names=grantedNames(grant);
+    const targets=Object.keys(cardTargets).filter(k=>cardBackend(names,k==="pai"?"pai:name":k));
+    const allowed=new Set(["to","description",...targets.flatMap(k=>cardTargets[k])]);
+    if(!names.has("list_secrets"))allowed.delete("secret_refs");
+    for(const k of Object.keys(properties))if(!allowed.has(k))delete properties[k];
+    properties.to={...properties.to,pattern:"^("+targets.map(k=>({owner:"owner",pai:"pai:.+",device:"device(:.+)?"})[k]).join("|")+")$"};
+    description+=" "+
+      targets.map(k=>k+": "+cardTargets[k].filter(f=>allowed.has(f)&&!["task_id","task_code"].includes(f)).join(", ")+(k==="owner"?" (answer required)":"")).join("; ");
+  }
   if(grant.continuation&&op.backend==="update_project"){
     delete properties.name;delete properties.description;
   }
   const schema=object(properties,op.required);
-  if(op.description)schema.description=op.description;
+  if(description)schema.description=description;
   for(const group of ["anyOf","oneOf"])if(op[group])schema[group]=op[group].map(required=>({required}));
   if(op.timing)schema.oneOf=Object.entries({once:"run_at",cron:"cron_expr",interval:"interval_seconds"})
     .map(([kind,field])=>({properties:{schedule_kind:{const:kind}},required:[field]}));
@@ -123,23 +145,51 @@ export function findActions(grant,query){
 }
 
 const record=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
-function invalid(s,v){
+function invalid(s,v,path=""){
+  const expected=type=>(path||"input")+": expected "+type;
   if(s.type==="object"){
-    if(!record(v))return "Expected object";
+    if(!record(v))return expected("object");
     if(!s.properties)return;
     const keys=Object.keys(s.properties);
-    if(Object.keys(v).some(k=>!Object.hasOwn(s.properties,k)))return "Unexpected parameter. Allowed: "+keys.join(", ");
-    for(const key of s.required)if(!Object.hasOwn(v,key))return "Missing "+key;
-    for(const [k,value] of Object.entries(v))if(invalid(s.properties[k],value))return "Invalid "+k;
+    if(Object.keys(v).some(k=>!Object.hasOwn(s.properties,k)))return expected("only "+keys.join(", "));
+    for(const key of s.required)if(!Object.hasOwn(v,key))return path+ (path?".":"")+key+": required "+s.properties[key].type;
+    for(const [k,value] of Object.entries(v)){
+      const error=invalid(s.properties[k],value,path?path+"."+k:k);
+      if(error)return error;
+    }
     const matches=branch=>branch.required.every(k=>Object.hasOwn(v,k))&&
       (!branch.properties||v.schedule_kind===branch.properties.schedule_kind.const);
-    if(s.oneOf&&s.oneOf.filter(matches).length!==1||s.anyOf&&!s.anyOf.some(matches))return "Invalid parameter combination";
+    if(s.oneOf&&s.oneOf.filter(matches).length!==1||s.anyOf&&!s.anyOf.some(matches))
+      return expected((s.oneOf?"one of ":"at least one of ")+(s.oneOf||s.anyOf).map(b=>b.required.join("+")).join(", "));
     return;
   }
-  if(s.type==="array")return !Array.isArray(v)||v.length<s.minItems||v.length>s.maxItems||v.some(x=>invalid(s.items,x));
-  if(s.type==="integer")return !Number.isSafeInteger(v)||v<s.minimum||v>s.maximum;
-  return typeof v!==s.type||s.enum&&!s.enum.includes(v)||s.type==="string"&&
-    ([...v].length<s.minLength||[...v].length>s.maxLength||s.pattern&&!new RegExp(s.pattern).test(v));
+  if(s.type==="array"){
+    if(!Array.isArray(v)||v.length<s.minItems||v.length>s.maxItems)return expected("array ("+(s.minItems??0)+".."+(s.maxItems??"n")+")");
+    for(const [i,item] of v.entries()){
+      const error=invalid(s.items,item,path+"["+i+"]");
+      if(error)return error;
+    }
+    return;
+  }
+  if(s.type==="integer"){
+    if(!Number.isSafeInteger(v)||v<s.minimum||v>s.maximum)return expected("integer ("+(s.minimum??"-n")+".."+(s.maximum??"n")+")");
+    return;
+  }
+  if(typeof v!==s.type)return expected(s.type);
+  if(s.enum&&!s.enum.includes(v))return expected(s.enum.join("|"));
+  if(s.type==="string"){
+    if([...v].length<s.minLength||[...v].length>s.maxLength)return expected("string ("+(s.minLength??0)+".."+(s.maxLength??"n")+" characters)");
+    if(s.pattern&&!new RegExp(s.pattern).test(v))return expected("string matching "+s.pattern);
+  }
+}
+
+function cardInput(raw){
+  const input={...raw};
+  for(const key of ["task","task_id","task_code","local_path","attachments","secret_refs","options"]){
+    const v=input[key];
+    if(v==null||typeof v==="string"&&!v.trim()||["attachments","secret_refs","options"].includes(key)&&Array.isArray(v)&&!v.length)delete input[key];
+  }
+  return input;
 }
 function resolveCall(grant,name,args){
   const secretWrite=name==="use_action"&&["secrets.save","secrets.export_card"].includes(args?.action);
@@ -147,21 +197,24 @@ function resolveCall(grant,name,args){
   const bad=(msg,field)=>({error:400,message:"HTTP 400: "+msg,field});
   const tool=allowedTools(grant).find(t=>t.name===name);
   if(!tool)return deny;
-  // Some adapters fill the entire tasks union with null/blank fields or
-  // copy the catalog's task_code spelling. Normalize only report reads,
-  // before both schema checks; conflicting identifiers still fail closed.
-  if(name==="tasks"&&args?.action==="read_report"&&record(args)){
-    args={...args};
-    for(const key of ["offset","query","title","status","project","task","task_code"]){
+  // Normalize before validation and approval hashing. Never coerce false,
+  // accept conflicting aliases, or reflect an unknown field or value.
+  const report=name==="tasks"&&args?.action==="read_report";
+  if((report||name==="send_card")&&record(args)){
+    args=report?{...args}:cardInput(args);
+    if(report)for(const key of ["offset","query","title","status","project","task","task_code"]){
       if(args[key]==null||typeof args[key]==="string"&&!args[key].trim())delete args[key];
     }
-    if(typeof args.task_code==="string"&&/^[Tt]-[0-9]+$/.test(args.task_code)&&!("task" in args)){
-      args.task=args.task_code;
-      delete args.task_code;
+    if(Object.hasOwn(args,"task_code")){
+      if(typeof args.task_code!=="string"||!/^T-[0-9]+$/i.test(args.task_code))return bad("task_code: expected T-123","task_code");
+      if(args.task!==undefined&&args.task!==args.task_code)return bad("task: conflicts with task_code","task");
+      args.task=args.task_code;delete args.task_code;
     }
+    if(args.task!==undefined&&(typeof args.task!=="string"||!/^([Tt]-[0-9]+|[a-f0-9]{32})$/.test(args.task)))return bad("task: expected "+cardTask,"task");
+    if(report&&!args.task)return bad("task: expected report source task","task");
   }
   const error=invalid(tool.inputSchema,args);
-  if(error)return bad(error,error.match(/^(?:Invalid|Missing) (\w+)$/)?.[1]);
+  if(error)return bad(error,error.match(/^(\w+):/)?.[1]);
   if(name==="find_actions")return {discovery:findActions(grant,args.query)};
   if(name==="memory"){
     const {op,text,topic,id,rev,query,old_text,section_id,offset}=args;
@@ -189,7 +242,7 @@ function resolveCall(grant,name,args){
     return grantedNames(grant).has(backend)?{name:backend,action:"memory",args}:deny;
   }
   let {action,input}=args;
-  if(args.task!==undefined&&!args.task.trim())return bad("Invalid task");
+  if(args.task!==undefined&&!args.task.trim())return bad("task: expected "+cardTask,"task");
   const task=args.task?{[/^T-/i.test(args.task)?"task_code":"task_id"]:args.task}:{};
   switch(name){
     case "tasks":
@@ -205,16 +258,38 @@ function resolveCall(grant,name,args){
   if(!Object.hasOwn(catalog,action))return deny;
   const op=catalog[action];
   if(!availableAction(grant,grantedNames(grant),op))return deny;
-  const problem=invalid(schema(grant,op),input);
+  if(action==="cards.send"&&record(input)){
+    input=cardInput(input);
+    const prefix=name==="send_card"?"":"input.";
+    const target=typeof input.to==="string"?input.to.split(":")[0]:"";
+    if(!Object.hasOwn(cardTargets,target)||!new RegExp(op.properties.to.pattern).test(input.to)||input.to.includes(":")&&!input.to.slice(input.to.indexOf(":")+1).trim())return bad(prefix+"to: expected owner, pai:name or device[:name]","to");
+    if(!cardBackend(grantedNames(grant),input.to))return deny;
+    for(const k of Object.keys(input)){
+      if(Object.hasOwn(op.properties,k)&&!["to","description",...cardTargets[target]].includes(k))
+        return bad(prefix+k+": unsupported for "+target,k);
+    }
+    // Core resolves a pair of explicit IDs and rejects a mismatch.
+    if(typeof input.description==="string"){
+      const body=input.description.trim();
+      if(!body)return bad(prefix+"description: expected non-empty work or question","description");
+      if(target==="owner"&&[...body].length>4000)return bad(prefix+"description: owner question max 4000 characters","description");
+      if(target==="device"&&Buffer.byteLength(body)>32768)return bad(prefix+"description: device max 32768 UTF-8 bytes","description");
+    }
+    if(target==="owner"&&input.need_callback===false)return bad(prefix+"need_callback: owner requires true","need_callback");
+  }
+  const problem=invalid(schema(grant,op),input,name==="use_action"?"input":"");
   if(problem)return bad(problem);
   if(action==="secrets.save"){
-    if(Buffer.byteLength(input.value.trim())<6||Buffer.byteLength(input.value)>32768||input.value.includes("\0"))return bad("Invalid value");
+    if(Buffer.byteLength(input.value.trim())<6||Buffer.byteLength(input.value)>32768||input.value.includes("\0"))return bad("input.value: expected 6-32768 UTF-8 bytes, no NUL");
     const target=input.kind==="env"?/^[A-Za-z_][A-Za-z0-9_]{0,95}$/:/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,126}$/;
-    if(!target.test(input.target_name))return bad("Invalid target_name");
+    if(!target.test(input.target_name))return bad("input.target_name: expected env variable or file name");
+    if(input.kind==="file"?/^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)|\.$/i.test(input.target_name):
+      /^(?:(?:HOME|USERPROFILE|PATH|PATHEXT|COMSPEC|SYSTEMROOT|WINDIR|TMP|TEMP|TMPDIR|SHELL|BASH_ENV|ENV|IFS|CDPATH|PS4|PROMPT_COMMAND|ZDOTDIR|RUBYOPT|PERL5OPT|JAVA_TOOL_OPTIONS|GCONV_PATH|SSL_CERT_FILE|SSL_CERT_DIR|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|PAICO_SECRET_MASTER_KEY)$|LD_|DYLD_|NODE_|PYTHON|DOCKER_|XDG_|BASH_FUNC_|GIT_CONFIG|GIT_SSH|SKIFF_)/i.test(input.target_name))
+      return bad("input.target_name: expected non-reserved name");
   }
   const backend=op.backend==="send_card"?cardBackend(grantedNames(grant),input.to):op.backend;
   if(!backend)return deny;
-  if(action==="cards.send"&&backend!=="dispatch_worker"&&(input.secret_refs||input.local_path))return bad("Device target required");
+  if(action==="secrets.export_card"&&new Set(input.handles).size!==input.handles.length)return bad("input.handles: expected unique handles");
   return {name:backend,action,args:input};
 }
 export function authorizeTool(grant,name,args){return !resolveCall(grant,name,args).error}
@@ -439,8 +514,25 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     if(tool==="use_action"&&input.action==="secrets.save"&&typeof input.input?.value==="string"&&input.input.value)
       turn.protectSecret?.(input.input.value);
     const call=resolveCall(grant,tool,input);
-    if(call.error)return rejectTool(call.error,call.message,call.field);
     try{
+      // A rejected save never reaches the vault callback. Send only a
+      // turn-keyed match hint for the owner's already submitted message.
+      if(tool==="use_action"&&input.action==="secrets.save"&&typeof input.input?.value==="string"&&
+        grantedNames(grant).has("save_secret")&&(call.error||turn.approve||turn.review?.mode==="prompt")){
+        const bytes=Buffer.from(input.input.value.trim());
+        if(bytes.length>=6&&bytes.length<=32768){
+          const mac=b=>createHmac("sha256",turn.serverCallbackToken).update(b).digest("hex");
+          const tag={Prefix:mac(bytes.subarray(0,6)),Full:mac(bytes),Size:bytes.length};
+          bytes.fill(0);
+          const response=await fetch(callback+"/internal/tools/protect_secret_source",{
+            method:"POST",redirect:"error",headers:{Authorization:"Bearer "+turn.serverCallbackToken,"Content-Type":"application/json"},
+            body:JSON.stringify({tag}),signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(5000)])
+          });
+          await response.body?.cancel();
+          if(!response.ok)return rejectTool(403,"Source protection unavailable");
+        }
+      }
+      if(call.error)return rejectTool(call.error,call.message,call.field);
       const {name,args,action}=call;
       if(authorize!==authorizeTool&&!await authorize({...grant,turnID:turn.turnID,serverCallbackToken:turn.serverCallbackToken,expiresAt:turn.expiresAt},tool,input))return rejectTool(403,"HTTP 403: Tool not permitted in this conversation");
       if(!active(grant,turn)){json(res,401,{error:"inactive MCP turn"});return}

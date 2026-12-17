@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -19,21 +20,38 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func TestSealedWorkerRules(t *testing.T) {
+	if workerFailureClass(t.Context(), approvalFailure) != failureApproval {
+		t.Fatal("engine approval classification")
+	}
+	for _, cloud := range []bool{false, true} {
+		rules := executionRules(cloud, true)
+		if !strings.Contains(rules, "cannot suspend") || strings.Contains(rules, "device_question") || !strings.Contains(rules, "Only assigned bindings") || !strings.Contains(rules, "Stop for permission gaps") || strings.Contains(rules, "Never read or expose credentials") {
+			t.Fatal("contradictory rules")
+		}
+	}
+}
+
 func TestSecretInjectionAndBurn(t *testing.T) {
-	for _, mode := range []string{"normal", "report", "crash", "cancel", "timeout", "suspend"} {
+	for _, mode := range []string{"normal", "report", "crash", "cancel", "timeout", "suspend", "question", "exit", "codex-ok", "codex-approval", "codex-permission", "codex-question"} {
 		t.Run(mode, func(t *testing.T) {
-			script := `set -eu
+			const preflight = `set -eu
 test -f "$M4_FILE"
 test "$(cat "$M4_FILE")" = "$M4_EXPECT"
 printf '%s' "$M4_FILE" > file-location
 printf '%s\n' "$M4_ENV" >&2
-printf '{"type":"worker_result","summary":"complete %s %s"}\n' "$M4_ENV" "$(cat "$M4_FILE")"
+`
+			script := preflight + `printf '{"type":"worker_result","summary":"complete %s %s"}\n' "$M4_ENV" "$(cat "$M4_FILE")"
 `
 			switch mode {
 			case "report":
 				// Put the first three bytes before the transport boundary.
 				script += `printf '{"type":"worker_result","summary":"%0*d%s %s"}\n' ` +
 					strconv.Itoa(protocol.MaxReportChunkBytes-3) + ` 0 "$M4_ENV" "$(cat "$M4_FILE")"`
+			case "exit":
+				script += `printf '{"type":"worker_result","exit_code":7,"summary":"**结果**：执行失败，%s"}\n' "$M4_ENV"`
+			case "question":
+				script += `printf '%s\n' '{"type":"worker_result","summary":"{\"type\":\"device_question\",\"kind\":\"decision\",\"title\":\"test\",\"summary\":\"confirm\",\"options\":[{\"id\":\"retry\",\"label\":\"yes\"}]}"}'`
 			case "suspend":
 				script += `printf '%s\n' '{"type":"worker_result","failed":true,"summary":"Permission denied"}'`
 			case "crash":
@@ -41,7 +59,20 @@ printf '{"type":"worker_result","summary":"complete %s %s"}\n' "$M4_ENV" "$(cat 
 			case "cancel", "timeout":
 				script += "exec sleep 10"
 			}
-			c, j, _ := localFixture(t, "zcode", script)
+			engine := "zcode"
+			if strings.HasPrefix(mode, "codex-") {
+				engine = "codex"
+				// Exercise native envelopes with a real sealed job, not just
+				// the standalone event parser. No vendor CLI or login is used.
+				events := map[string]string{
+					"codex-ok":         `printf '{"type":"item.completed","item":{"type":"agent_message","text":"done %s %s"}}\n' "$M4_ENV" "$(cat "$M4_FILE")"`,
+					"codex-approval":   `printf '%s\n' '{"type":"item.completed","item":{"type":"mcp_tool_call","status":"denied"}}'`,
+					"codex-permission": `printf '%s\n' '{"type":"turn.failed","error":{"message":"Permission denied"}}'`,
+					"codex-question":   `printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"type\":\"device_question\",\"kind\":\"decision\",\"title\":\"test\",\"summary\":\"confirm\",\"options\":[{\"id\":\"retry\",\"label\":\"yes\"}]}"}}'`,
+				}
+				script = preflight + events[mode]
+			}
+			c, j, _ := localFixture(t, engine, script)
 			conn, frames := workerSocket(t)
 			key, err := ecdh.X25519().GenerateKey(rand.Reader)
 			if err != nil {
@@ -64,6 +95,9 @@ printf '{"type":"worker_result","summary":"complete %s %s"}\n' "$M4_ENV" "$(cat 
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), deadline)
 			defer cancel()
+			var diagnostics bytes.Buffer
+			defer log.SetOutput(log.Writer())
+			log.SetOutput(&diagnostics)
 			done := make(chan struct{})
 			go func() { defer close(done); runJobStarted(ctx, c, &cache{}, conn, j, false, sealed) }()
 			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
@@ -99,16 +133,25 @@ printf '{"type":"worker_result","summary":"complete %s %s"}\n' "$M4_ENV" "$(cat 
 				}
 			}
 			result := requireFrame(t, frames, protocol.WorkerResult, j.ID)
-			if mode == "normal" || mode == "report" {
+			if mode == "normal" || mode == "report" || mode == "codex-ok" {
 				if result.Status != "succeeded" || !strings.Contains(result.Log, "[REDACTED_SECRET:deploy]") || !strings.Contains(result.Log, "[REDACTED_SECRET:sign]") {
 					t.Fatal("missing masked summary")
 				}
 			} else if result.Status != "failed" {
 				t.Fatal("failed child reported success")
 			}
+			if mode == "exit" && (!strings.Contains(result.Log, "Exit code: 7") || !strings.Contains(result.Log, "[REDACTED_SECRET:deploy]")) {
+				t.Fatal("missing masked failure evidence")
+			}
+			if mode == "codex-approval" && (result.Log != approvalFailure || !strings.Contains(diagnostics.String(), "class="+failureApproval+" ")) {
+				t.Fatal("incorrect engine approval outcome")
+			}
+			if class := map[string]string{"suspend": failurePermission, "question": failureModelQuestion, "codex-permission": failurePermission, "codex-question": failureModelQuestion}[mode]; class != "" && (!strings.Contains(diagnostics.String(), "class="+class+" ") || result.Log != retryWithCredentials) {
+				t.Fatal("wrong sealed failure classification", mode)
+			}
 			live, _ := json.Marshal(conn.liveProgress.snapshot(j.ID))
 			for _, item := range items {
-				if bytes.Contains(live, item.Value) || strings.Contains(result.Log, string(item.Value)) || os.Getenv(item.EnvVarName) != "" {
+				if bytes.Contains(diagnostics.Bytes(), item.Value) || bytes.Contains(live, item.Value) || strings.Contains(result.Log, string(item.Value)) || os.Getenv(item.EnvVarName) != "" {
 					t.Fatal("credential escaped child")
 				}
 			}

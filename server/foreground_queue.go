@@ -164,7 +164,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			}
 			queued = true
 		} else if delivery == "queue" {
-			queued = state.ActiveTurn || exists(ctx, t, `SELECT 1 FROM session_messages m WHERE m.session_id=$1 AND `+foregroundRunnable+` UNION ALL SELECT 1`+runnableCollaborationTurns+` AND q.target_session_id=$1`, j.session)
+			queued = state.ActiveTurn || exists(ctx, t, `SELECT 1 FROM session_messages m WHERE m.session_id=$1 AND `+foregroundRunnable+` UNION ALL SELECT 1`+runnableCollaborationTurns+a.scheduleSlots()+` AND q.target_session_id=$1`, j.session)
 		}
 		// Check quota while the account is serialized. Attachments
 		// were charged on upload and are merely bound here.
@@ -303,9 +303,11 @@ func (a *app) foregroundDispatcher() *foregroundDispatcher {
 
 func (d *foregroundDispatcher) signal() { signalWebhook(d.wake) }
 
-const foregroundReady = ` FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
+func (a *app) foregroundReady() string {
+	return ` FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
 	JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id) JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL
-	WHERE ` + foregroundRunnable + ` AND s.active_turn_id IS NULL AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL AND NOT EXISTS(SELECT 1` + runnableCollaborationTurns + ` AND q.target_session_id=m.session_id AND (q.created_at,q.id)<(m.created_at,m.id))`
+	WHERE ` + foregroundRunnable + ` AND s.active_turn_id IS NULL AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL AND NOT EXISTS(SELECT 1` + runnableCollaborationTurns + a.scheduleSlots() + ` AND q.target_session_id=m.session_id AND (q.created_at,q.id)<(m.created_at,m.id))`
+}
 
 // Runtime serves ordinary foreground turns serially per account. Only one
 // such turn should take a dispatcher slot. Background dispatchers have their
@@ -320,7 +322,7 @@ func (d *foregroundDispatcher) claim(ctx context.Context) *foregroundJob {
 	d.cursorMu.Lock()
 	after := d.lastAccount
 	d.cursorMu.Unlock()
-	rows, err := d.app.db.QueryContext(ctx, `SELECT s.user_id`+foregroundReady+foregroundAccountFree+
+	rows, err := d.app.db.QueryContext(ctx, `SELECT s.user_id`+d.app.foregroundReady()+foregroundAccountFree+
 		` GROUP BY s.user_id ORDER BY (s.user_id<=$1),s.user_id LIMIT 16`, after)
 	must(err)
 	defer rows.Close()
@@ -352,7 +354,7 @@ func (d *foregroundDispatcher) claimAccount(ctx context.Context, user string) (j
 		}
 		j := &foregroundJob{p: actor{UserID: user}, turn: id(), readBound: true}
 		var options []byte
-		err := t.QueryRowContext(ctx, `SELECT s.id,s.bot_id,u.subject,m.id,m.content,m.attachment_count,m.queue_input`+foregroundReady+foregroundAccountFree+
+		err := t.QueryRowContext(ctx, `SELECT s.id,s.bot_id,u.subject,m.id,m.content,m.attachment_count,m.queue_input`+d.app.foregroundReady()+foregroundAccountFree+
 			` AND s.user_id=$1 ORDER BY m.created_at,m.id LIMIT 1 FOR UPDATE OF s,m`, user).
 			Scan(&j.session, &j.bot, &j.p.Subject, &j.messageID, &j.message, &j.expectedAttachments, &options)
 		if err == sql.ErrNoRows {

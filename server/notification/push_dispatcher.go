@@ -101,6 +101,7 @@ type pushCandidate struct {
 	eventType, id, user, resource, resourceID, decision string
 	revision                                            int64
 	occurred                                            time.Time
+	lease                                               *time.Time
 }
 
 // Redis and the durable catch-up path carry references only, not lock-screen text.
@@ -150,9 +151,9 @@ func resolvePush(ctx context.Context, db *sql.DB, c pushCandidate) (n pushNotice
    JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
    JOIN users u ON u.id=s.user_id LEFT JOIN user_profiles p ON p.user_id=u.id
    WHERE n.user_id=$1 AND s.id=$2 AND (($3='' AND n.notice_id=$4) OR n.decisions->>$3=$5)
-    AND n.due_at<=clock_timestamp() AND n.created_at>now()-interval '1 hour'
+    AND (($6::timestamptz IS NULL AND n.due_at<=clock_timestamp()) OR n.due_at=$6) AND n.created_at>now()-interval '1 hour'
     AND n.pushed_at IS NULL AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL AND u.deleted_at IS NULL
-   FOR UPDATE OF n SKIP LOCKED`, c.user, c.resourceID, c.decision, c.id, fmt.Sprint(c.revision)).Scan(&n.id, &n.bot, &n.session, &preferred, &name, &visible, &fallback, &desktop, &n.count, &message, &n.dedup)
+   FOR UPDATE OF n SKIP LOCKED`, c.user, c.resourceID, c.decision, c.id, fmt.Sprint(c.revision), c.lease).Scan(&n.id, &n.bot, &n.session, &preferred, &name, &visible, &fallback, &desktop, &n.count, &message, &n.dedup)
 	if err != nil {
 		return n, err
 	}
@@ -336,21 +337,46 @@ func (d *PushDispatcher) catchUp(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		rows, err := d.db.QueryContext(ctx, `SELECT user_id,notice_id,visible_session_id,created_at FROM notification_intents
- WHERE due_at<=now() AND created_at>now()-interval '1 hour' ORDER BY due_at LIMIT 128`)
-		if err != nil {
-			continue
-		}
-		for rows.Next() {
-			c := pushCandidate{eventType: "question.updated", resource: "session"}
-			if rows.Scan(&c.user, &c.id, &c.resourceID, &c.occurred) == nil {
-				select {
-				case d.queue <- c:
-				default:
-				}
+		d.sweep(ctx)
+	}
+}
+
+// Claim before queueing, not after a potentially slow subject lookup. due_at
+// doubles as a fencing token: a settled/replaced notice invalidates this wake.
+func (d *PushDispatcher) sweep(ctx context.Context) {
+	limit := min(128, cap(d.queue)-len(d.queue))
+	if limit == 0 {
+		return
+	}
+	rows, err := d.db.QueryContext(ctx, `WITH invalid AS (
+ SELECT n.notice_id FROM notification_intents n
+ WHERE n.due_at<=now() AND (n.created_at<=now()-interval '1 hour' OR n.pushed_at IS NOT NULL
+ OR NOT EXISTS(SELECT FROM bot_sessions s JOIN users u ON u.id=s.user_id JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
+ WHERE (s.user_id,s.id)=(n.user_id,n.visible_session_id) AND u.deleted_at IS NULL AND b.deleted_at IS NULL))
+ ORDER BY n.due_at LIMIT 128 FOR UPDATE OF n SKIP LOCKED
+), retired AS (
+ UPDATE notification_intents SET due_at=NULL FROM invalid WHERE notification_intents.notice_id=invalid.notice_id
+), ready AS (
+ SELECT n.notice_id FROM notification_intents n JOIN bot_sessions s ON (s.user_id,s.id)=(n.user_id,n.visible_session_id)
+ JOIN users u ON u.id=s.user_id JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
+ WHERE n.due_at<=now() AND n.created_at>now()-interval '1 hour' AND n.pushed_at IS NULL
+ AND u.deleted_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL AND s.deleting_at IS NULL
+ ORDER BY n.due_at,n.notice_id LIMIT $1 FOR UPDATE OF n SKIP LOCKED
+)
+ UPDATE notification_intents n SET due_at=clock_timestamp()+interval '15 seconds' FROM ready
+ WHERE n.notice_id=ready.notice_id RETURNING n.user_id,n.notice_id,n.visible_session_id,n.created_at,n.due_at`, limit)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		c := pushCandidate{eventType: "question.updated", resource: "session"}
+		if rows.Scan(&c.user, &c.id, &c.resourceID, &c.occurred, &c.lease) == nil {
+			select {
+			case d.queue <- c:
+			default:
 			}
 		}
-		rows.Close()
 	}
 }
 func (d *PushDispatcher) Enqueue(e eventbus.Event) {
@@ -393,14 +419,6 @@ func (d *PushDispatcher) dispatch(ctx context.Context, c pushCandidate) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	subject, err := d.subjects.subject(ctx, c.user)
-	if errors.Is(err, sql.ErrNoRows) {
-		return
-	}
-	if err != nil || subject == "" {
-		failure("recipient_lookup_failed")
-		return
-	}
 	n, err := d.resolve(ctx, c)
 	if errors.Is(err, sql.ErrNoRows) {
 		return
@@ -410,6 +428,18 @@ func (d *PushDispatcher) dispatch(ctx context.Context, c pushCandidate) {
 		return
 	}
 	if n.body == "" {
+		return
+	}
+	// resolve committed the desktop verdict and retry backoff independently.
+	subject, err := d.subjects.subject(ctx, c.user)
+	if errors.Is(err, sql.ErrNoRows) {
+		if d.db != nil {
+			_, _ = d.db.ExecContext(ctx, `UPDATE notification_intents SET due_at=NULL WHERE user_id=$1 AND notice_id=$2 AND NOT EXISTS(SELECT FROM users WHERE id=$1 AND deleted_at IS NULL)`, c.user, n.id)
+		}
+		return
+	}
+	if err != nil || subject == "" {
+		failure("recipient_lookup_failed")
 		return
 	}
 	req := pushRequest(c, n, subject)

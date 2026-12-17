@@ -35,6 +35,7 @@ type workerSummary struct {
 	geminiText         reportSpool
 	blockedReason      string
 	failed             bool
+	exitCode           int
 	question           *protocol.WorkerQuestionPayload
 	secrets            []string
 	profileHome        string
@@ -132,7 +133,7 @@ func (s *workerSummary) set(text string) {
 		// Never include the raw protocol in a result, even on an error exit.
 	case questionMarker.MatchString(text):
 		s.blockedReason = "执行器需要确认，但未返回有效选项。"
-	case s.paths != nil && (incompleteWork.MatchString(text) || missingReport.MatchString(text)):
+	case s.paths != nil && (incompleteWork.MatchString(text) || missingReport.MatchString(text)) && protocol.WorkerSummaryFailure(text) == "":
 		s.blockedReason = "执行受阻，未完成交付"
 	default:
 		// Scrub once before splitting: neither credentials nor virtual paths
@@ -525,7 +526,7 @@ func (s *workerSummary) event(line []byte) {
 			if s.failed {
 				s.failureDiagnostic = finalText
 			}
-			if !s.failed {
+			if !s.failed || finalText != "" && protocol.WorkerSummaryFailure(finalText) != "" {
 				s.set(finalText)
 			} else if s.paths != nil {
 				s.question = s.readQuestion(finalText)
@@ -550,10 +551,12 @@ func (s *workerSummary) event(line []byte) {
 		// answer; a plain stdout tail cannot be distinguished from tool output.
 		if event.Type == protocol.WorkerResult {
 			var terminal struct {
-				Failed bool `json:"failed"`
+				Failed   bool `json:"failed"`
+				ExitCode int  `json:"exit_code"`
 			}
 			_ = json.Unmarshal(line, &terminal)
-			s.failed = terminal.Failed
+			s.exitCode = terminal.ExitCode
+			s.failed = terminal.Failed || terminal.ExitCode != 0 || event.Status == "failed"
 			if s.failed {
 				s.failureDiagnostic = event.Summary
 			}
@@ -586,6 +589,7 @@ func (s *workerSummary) agyEvent(line []byte) {
 		Result                                  struct {
 			ConversationID string `json:"conversation_id"`
 			Status         string
+			ExitCode       int `json:"exit_code"`
 			Response       string
 			Error          string
 			Denied         any `json:"denied_actions"`
@@ -670,7 +674,8 @@ func (s *workerSummary) agyEvent(line []byte) {
 		ref := event.Result.ConversationID
 		s.summary = ""
 		s.question = nil
-		s.failed = event.Result.Status != "SUCCESS"
+		s.exitCode = event.Result.ExitCode
+		s.failed = event.Result.Status != "SUCCESS" || s.exitCode != 0
 
 		if sessionIDPattern.MatchString(ref) {
 			if s.sessionRef != "" && s.sessionRef != ref {
@@ -685,6 +690,9 @@ func (s *workerSummary) agyEvent(line []byte) {
 		}
 		if s.failed {
 			s.failureDiagnostic = event.Result.Error
+			if event.Result.Response != "" && (event.Result.Status == "SUCCESS" || protocol.WorkerSummaryFailure(event.Result.Response) != "") {
+				s.set(event.Result.Response)
+			}
 			return
 		}
 		s.set(event.Result.Response)

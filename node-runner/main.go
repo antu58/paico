@@ -530,7 +530,7 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 			preamble += fmt.Sprintf("Skill %s@%d (%s): %s; reference: %s\n", s.ID, s.Version, s.Name, s.Description, f)
 		} else {
 			binding := "$" + cloudSkillBinding(i)
-			reference := fmt.Sprintf("read the skill file via %q (use its containing directory for references)", binding)
+			reference := fmt.Sprintf("Skill file: %q. References relative to its directory.", binding)
 			preamble += fmt.Sprintf("Skill %s@%d (%s): %s; %s\n", s.ID, s.Version, paths.clean(s.Name), paths.clean(s.Description), reference)
 		}
 	}
@@ -761,10 +761,20 @@ func taskDirectoryContext(c config, routerDir, approved, projectDir string) stri
 	return fmt.Sprintf("\nAuthorized task directory: %s.", approved)
 }
 
+const (
+	retryWithCredentials = "请确认执行条件后重新提交，凭据不会保留"
+	failureModelQuestion = "model_question"
+	failurePermission    = "permission_diagnostic"
+	failureApproval      = "engine_approval"
+	failurePreflight     = "preflight"
+)
+
 func workerFailureClass(ctx context.Context, reason string) string {
 	switch {
 	case ctx.Err() != nil:
 		return "canceled_or_timeout"
+	case reason == approvalFailure:
+		return failureApproval
 	case reason == errStorageExceeded.Error():
 		return "quota_exceeded"
 	case reason == errCloudBusy.Error():
@@ -809,14 +819,13 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		conn.finishWorkerReport(j.ID, status, protocol.BoundWorkerSummary(reason), report)
 		return status == "succeeded"
 	}
-	fail := func(reason string) {
-		category := workerFailureClass(ctx, reason)
+	failAs := func(category, reason string) {
 		log.Printf("event=worker_failure class=%s worker_id=%s elapsed_ms=%d attempt=1", category, j.ID, time.Since(started).Milliseconds())
 		finish("failed", paths.clean(reason))
 	}
+	fail := func(reason string) { failAs(workerFailureClass(ctx, reason), reason) }
 	// A resumed native conversation could replay tool history without the
 	// one-shot matcher. Never publish or resume a credential-bearing session.
-	const retryWithCredentials = "请确认执行条件后重新提交，凭据不会保留"
 	var box *userContainer
 	if c.shared != nil {
 		box = c.shared.box
@@ -853,7 +862,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		fail("engine is not configured or unavailable")
 		return
 	}
-	routerDir, rules, err := routerContext(c)
+	routerDir, rules, err := routerContextFor(c, sealed != nil)
 	if err != nil {
 		fail("task memory preparation failed")
 		return
@@ -904,12 +913,12 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		// A tenant cannot select or authorize a different host directory.
 		// Cloud workspace setup failures are terminal, not local setup cards.
 		if c.shared != nil {
-			fail(err.Error())
+			failAs(failurePreflight, err.Error())
 			return
 		}
 		if errors.Is(err, os.ErrPermission) || os.IsNotExist(err) {
 			if sealed != nil {
-				fail(retryWithCredentials)
+				failAs(failurePreflight, retryWithCredentials)
 				return
 			}
 			// An invalid directory on a later decision cannot manufacture
@@ -961,7 +970,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			agentEnv = withCLIKeys(withEnv(localProcessEnv(agentEnv), "HOME", home), j.Engine)
 			agentEnv = withEnv(agentEnv, "USERPROFILE", home)
 		}
-		if err = installWorkerMCP(home, j.Engine, box != nil, c.shared != nil); err != nil {
+		if err = installWorkerMCP(home, j.Engine, box != nil, c.shared != nil, sealed != nil); err != nil {
 			fail("task MCP preparation failed")
 			return
 		}
@@ -1166,9 +1175,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
-	suspend := func(q *protocol.WorkerQuestionPayload) *protocol.WorkerQuestionPayload {
+	suspend := func(q *protocol.WorkerQuestionPayload, category string) *protocol.WorkerQuestionPayload {
 		if sealed != nil {
-			fail(retryWithCredentials)
+			failAs(category, retryWithCredentials)
 			return nil
 		}
 		if c.shared != nil {
@@ -1191,18 +1200,27 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			fail(reason)
 			return
 		}
-		if result.summary != "" && !result.failed {
-			if reason := protocol.WorkerSummaryFailure(result.summary); reason != "" {
-				fail(reason)
-				return
-			}
+		// Only the scrubbed final response is evidence, never raw diagnostics.
+		// Preserve structured process/adapter exits even on a normal CLI turn.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() > 0 && result.summary != "" {
+			fail(fmt.Sprintf("agent exited unsuccessfully (code %d)\n%s", exit.ExitCode(), result.summary))
+			return
+		}
+		if result.exitCode != 0 {
+			fail(strings.TrimSpace(fmt.Sprintf("Exit code: %d\n%s", result.exitCode, result.summary)))
+			return
+		}
+		if result.summary != "" && protocol.WorkerSummaryFailure(result.summary) != "" {
+			fail(result.summary)
+			return
 		}
 		if result.blockedReason != "" {
 			fail(result.blockedReason)
 			return
 		}
 		if q := result.question; q != nil {
-			return suspend(q)
+			return suspend(q, failureModelQuestion)
 		}
 		diagnostics := result.permissionDiagnostic()
 		if err != nil || result.failed {
@@ -1219,10 +1237,10 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 					dir = filepath.Dir(dir)
 				}
 				if safe, e := validateSafePath(c.StateDir, dir); e == nil {
-					return suspend(directoryDecision(safe))
+					return suspend(directoryDecision(safe), failurePermission)
 				}
 			}
-			return suspend(q)
+			return suspend(q, failurePermission)
 		}
 	}
 	if err != nil {
@@ -1242,7 +1260,11 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	if result.failed {
-		fail("agent reported unsuccessful completion")
+		if result.summary != "" {
+			fail(result.summary)
+		} else {
+			fail("agent reported unsuccessful completion")
+		}
 		return
 	}
 	summary := strings.TrimSpace(result.summary)

@@ -17,11 +17,47 @@ func TestModelProfileKeepsAuthoredNotes(t *testing.T) {
 		if profileNotes(seed.name, seed.summary, soul) != "" {
 			t.Fatal("duplicated default persona")
 		}
+		legacy := " I keep communication concise, clear, and focused on your goals."
+		if zh {
+			legacy = "沟通时我简洁自然，以主人的目标为先。"
+		}
+		old := botFiles(seed.name, seed.persona+legacy, "", seed.summary)["SOUL.md"]
+		if profileNotes(seed.name, seed.summary, old) != "" {
+			t.Fatal("legacy default persona injected")
+		}
+		for _, client := range []string{"web", "desktop", "ios", "android"} {
+			_, welcome := welcomeCopy(zh, client)
+			if welcomeContext(welcome, "ok") == welcome || welcomeContext(welcome, "quote the welcome") != welcome || welcomeContext(welcome, "刚才那段原文") != welcome {
+				t.Fatal("prior welcome projection")
+			}
+		}
 		const authored = "\n# My notes\n" + "只核对已确认的要求。\n\n"
 		custom := profileSoul("Ada", "自定义简介", authored)
 		if got := profileNotes("Ada", "自定义简介", custom); !strings.HasSuffix(got, authored) || !strings.Contains(got, "自定义简介") || strings.Contains(got, profileStart) {
 			t.Fatal(got)
 		}
+	}
+}
+
+func TestCardInputEmptyArraysAndTypes(t *testing.T) {
+	card := func(raw string) input { return input{"action": mustJSON("cards.send"), "input": json.RawMessage(raw)} }
+	backend, data := actionInput(card(`{"to":"owner","description":"ok?","task_code":"T-001","secret_refs":[],"attachments":[],"options":[]}`))
+	if backend != "ask_project_task" || len(data) != 2 || data.str("question") != "ok?" {
+		t.Fatal("untrimmed card")
+	}
+	for _, tc := range []struct{ raw, path string }{
+		{`{"to":"owner","description":"ok?","options":[7]}`, "options[0]"},
+		{`{"to":"device","description":"run","task_id":"private-title"}`, "task_id"},
+	} {
+		func() {
+			defer func() {
+				err, ok := recover().(apiError)
+				if !ok || !strings.Contains(err.message, tc.path) || strings.Contains(err.message, "private-title") {
+					t.Error("invalid field diagnostic")
+				}
+			}()
+			actionInput(card(tc.raw))
+		}()
 	}
 }
 

@@ -19,8 +19,15 @@ func memoryExcerpt(body, query string) string {
 	}
 	start := 0
 	if query != "" {
-		if i := strings.Index(strings.ToLower(body), strings.ToLower(query)); i > 0 {
-			start = max(0, i-256)
+		lower := strings.ToLower(body)
+		if i := strings.Index(lower, strings.ToLower(query)); i > 0 {
+			// Unicode simple lowercasing preserves rune count, not byte offsets.
+			at := 0
+			for range utf8.RuneCountInString(lower[:i]) {
+				_, size := utf8.DecodeRuneInString(body[at:])
+				at += size
+			}
+			start = max(0, at-256)
 			for start > 0 && !utf8.RuneStart(body[start]) {
 				start--
 			}

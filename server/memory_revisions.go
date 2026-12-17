@@ -85,6 +85,7 @@ func (s revisionStore) current(topic, body string) []memoryEntry {
 		for _, p := range parts {
 			rows = append(rows, newEntry(topic, p, false))
 		}
+		s.a.checkSourceText(s.ctx, s.t, s.user, body)
 		s.checkWithdrawals(rows, "markdown_import", "")
 		s.insert(rows, "markdown_import", "")
 		return rows

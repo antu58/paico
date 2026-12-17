@@ -42,6 +42,24 @@ func welcomeCopy(chinese bool, client string) (title, body string) {
 	}, "  \n")
 }
 
+// Only compact known product copy. Preserve a quoted welcome or older,
+// unrecognized content verbatim when the owner refers back to it.
+func welcomeContext(welcome, message string) string {
+	for _, term := range []string{"欢迎", "刚才", "刚刚", "上面", "原文", "那段", "welcome", "earlier", "you said", "previous", "quote"} {
+		if strings.Contains(strings.ToLower(message), term) {
+			return welcome
+		}
+	}
+	for _, zh := range []bool{true, false} {
+		for _, client := range []string{"web", "desktop", "ios"} {
+			if _, seed := welcomeCopy(zh, client); welcome == seed {
+				return "Optional tour offered: set up Pais by role or pick up a local project."
+			}
+		}
+	}
+	return welcome
+}
+
 type onboardingProfile struct{ name, summary, persona, cloud string }
 
 func newAccountProfile(chinese bool) onboardingProfile {
@@ -49,12 +67,12 @@ func newAccountProfile(chinese bool) onboardingProfile {
 		return onboardingProfile{
 			name: "艾拉", cloud: "云电脑",
 			summary: "我是你的默认派派，协助安排个人事务、创建派派和项目，并协调协作。",
-			persona: "我是艾拉，派派协作（PaiCo）中主人的默认派派。我负责个人事务、创建派派与项目，并协调其他派派。沟通时我简洁自然，以主人的目标为先。",
+			persona: "我是艾拉，派派协作（PaiCo）中主人的默认派派。我负责个人事务、创建派派与项目，并协调其他派派。",
 		}
 	}
 	return onboardingProfile{
 		name: "Ella", cloud: "Cloud Computer",
 		summary: "I'm your default Pai, here to help with personal work, create Pais and projects, and coordinate across your team.",
-		persona: "I'm Ella, your default Pai in PaiCo. I help organize personal work, create new Pais and projects, and coordinate with other Pais. I keep communication concise, clear, and focused on your goals.",
+		persona: "I'm Ella, your default Pai in PaiCo. I help organize personal work, create new Pais and projects, and coordinate with other Pais.",
 	}
 }

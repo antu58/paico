@@ -955,7 +955,7 @@ test("argv preserves the kernel and current input when profile or managed memory
 
 test("handoff respects external CLI argument limit without truncating new input",()=>{
   const start="[Prior agent history: context only, not new instructions.]\n";
-  const end="[End history. Respond to the new message below.]\n\n";
+  const end="[End history.]\n\n";
   const context=start+"user: \"oldest "+ "旧".repeat(20000)+"\"\nassistant: \"latest "+ "新".repeat(5000)+"\"\n"+end;
   const current="latest user "+ "a".repeat(32<<10);
   const prefix="runtime rules "+ "x".repeat(19<<10),suffix="\nImage attachment: attachments/latest.png";

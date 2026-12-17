@@ -998,8 +998,10 @@ func deviceFailure(lang, reason string) string {
 }
 func normalizeWorkerResult(status, summary string) (string, string) {
 	if status == "succeeded" {
-		if reason := protocol.WorkerSummaryFailure(summary); reason != "" {
-			return "failed", reason
+		if failure := protocol.WorkerSummaryFailure(summary); failure != "" {
+			// The summary is sanitized again at the storage boundary. Preserve
+			// the device's evidence, including any original process exit code.
+			return "failed", failure
 		}
 	}
 	return status, summary

@@ -45,7 +45,7 @@ func (a *app) createDelegatedPai(ctx context.Context, c callContext, target clou
 	require(description != "", 400, "missing Pai description")
 	// No chat history, tools, private context, or streaming of draft fields.
 	// The decision to create is made above, never parsed from a normal answer.
-	prompt := "Pai profile JSON only, in the source language: name (1–60 chars), summary (first person, 1–120 chars), persona (first-person role, scope and style). Source data: " + string(mustJSON(description))
+	prompt := "Pai profile JSON only, in the source language: name (1–60 chars), summary (1–120 chars), persona (role, scope and style). Source data: " + string(mustJSON(description))
 	payload := plainChatPayload(c.Actor, c.Bot, c.Session, "", "", "", "", prompt)
 	payload["session_key"] = chatRuntimeKey(c.Actor, c.Session, target.Generation)
 	scope := digest("pai-profile|" + c.SourceMessageID)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -48,12 +49,12 @@ func validateFields(data input, fields map[string]actionField, required []string
 	}
 	for k, v := range data {
 		field, ok := fields[k]
-		require(ok, 400, "unexpected action parameter")
+		require(ok, 400, "input: expected only declared action fields")
 		field.validate(k, v)
 	}
 }
 func (f actionField) validate(key string, v json.RawMessage) {
-	bad := "invalid " + key
+	bad := "invalid " + key + ": expected " + f.Type
 	require(string(v) != "null", 400, bad)
 	switch f.Type {
 	case "string":
@@ -62,7 +63,7 @@ func (f actionField) validate(key string, v json.RawMessage) {
 		n := utf8.RuneCountInString(s)
 		require(n >= f.MinLength && (f.MaxLength == 0 || n <= f.MaxLength) && (f.Enum == nil || slices.Contains(f.Enum, s)), 400, bad)
 		if f.Pattern != "" {
-			require(regexp.MustCompile(f.Pattern).MatchString(s), 400, bad)
+			require(regexp.MustCompile(f.Pattern).MatchString(s), 400, bad+" matching "+f.Pattern)
 		}
 	case "integer":
 		var n int
@@ -76,8 +77,8 @@ func (f actionField) validate(key string, v json.RawMessage) {
 	case "array":
 		var items []json.RawMessage
 		require(json.Unmarshal(v, &items) == nil && len(items) >= f.MinItems && (f.MaxItems == 0 || len(items) <= f.MaxItems), 400, bad)
-		for _, item := range items {
-			f.Items.validate(key, item)
+		for n, item := range items {
+			f.Items.validate(key+"["+strconv.Itoa(n)+"]", item)
 		}
 	default:
 		fail(400, bad)
@@ -90,6 +91,14 @@ func actionInput(i input) (string, input) {
 	require(ok, 403, "action unavailable")
 	var data input
 	require(json.Unmarshal(i["input"], &data) == nil, 400, "expected input object")
+	if i.raw("action") == "cards.send" {
+		for _, field := range []string{"attachments", "secret_refs", "options"} {
+			var refs []json.RawMessage
+			if json.Unmarshal(data[field], &refs) == nil && refs != nil && len(refs) == 0 {
+				delete(data, field)
+			}
+		}
+	}
 	validateFields(data, op.Properties, op.Required)
 	for _, group := range [][][]string{op.AnyOf, op.OneOf} {
 		if group == nil {
@@ -111,13 +120,15 @@ func actionInput(i input) (string, input) {
 		return memoryActionInput(data)
 	}
 	if i.raw("action") == "cards.send" {
-		target, body := data.str("to"), required(data.str("description"))
+		target, body := data.str("to"), data.str("description")
+		require(body != "", 400, "description: expected work or question")
 		delete(data, "description")
 		delete(data, "to")
 		switch {
 		case target == "owner":
+			require(utf8.RuneCountInString(body) <= 4000, 400, "description: expected at most 4000 characters")
 			scheduleFields(data, "task_id", "task_code", "expected_version", "options", "need_callback")
-			require(scheduleBool(data, "need_callback", true), 400, "owner decisions require an answer")
+			require(scheduleBool(data, "need_callback", true), 400, "need_callback: owner requires true")
 			delete(data, "need_callback")
 			data["question"] = mustJSON(body)
 			return "ask_project_task", data
@@ -134,6 +145,7 @@ func actionInput(i input) (string, input) {
 			}
 			op.Backend = "send_to_bot"
 		case target == "device" || strings.HasPrefix(target, "device:"):
+			require(len(body) <= 32768, 400, "description: expected at most 32768 UTF-8 bytes")
 			scheduleFields(data, "task_id", "task_code", "project_id", "project_code", "title", "local_path", "attachments", "need_callback", "secret_refs")
 			if target != "device" {
 				data["device"] = mustJSON(required(strings.TrimPrefix(target, "device:")))

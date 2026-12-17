@@ -147,11 +147,11 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 		t.Fatal("terminal Worker changed after completion")
 	}
 
-	for _, summary := range []string{"执行失败。沙箱仍无法启动，未创建任何文件。", "创建失败，文件未写入。", "**任务失败。** 权限审批未通过。"} {
+	for _, summary := range []string{"执行失败。沙箱仍无法启动，未创建任何文件。", "创建失败，文件未写入。", "**任务失败。** 权限审批未通过。", "**结果**：执行失败，退出码 1，未找到文件", "执行状态：失败，退出码 7"} {
 		rejected := newWorker(node)
 		write(protocol.Message{Type: protocol.WorkerResult, WorkerID: rejected, Status: "succeeded", Log: summary})
 		heartbeat(nil)
-		expect(rejected, "failed", "执行器报告任务失败，未完成交付")
+		expect(rejected, "failed", summary)
 	}
 
 	missing := newWorker(node)

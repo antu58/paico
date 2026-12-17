@@ -105,10 +105,10 @@ func TestUpkeepTierGuardsAndVerbatimDemotion(t *testing.T) {
 		t.Fatal("demotion not archived")
 	}
 	// A real owner mutation between callbacks takes the writer/user locks
-	// and changes the source. Only appends may rebase. A later destructive edit still needs a fresh baseline.
+	// and changes the source. Even an append needs a fresh baseline.
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
 	api.call(f.a.memory, "POST", f.bots[0], `{"content":"主人新增"}`, "", 200)
-	f.tool(token, "remember_fact", map[string]any{"fact": "其他"}, 200)
+	f.tool(token, "remember_fact", map[string]any{"fact": "其他"}, 409)
 	fresh := memoryContents(t, path)
 	for tool, args := range map[string]map[string]any{"demote_fact": {"fact": "决策", "topic": "notes"}, "forget_fact": {"fact": "规则", "replacement": "覆盖"}} {
 		if got := f.tool(token, tool, args, 409); got["code"] != "UPKEEP_MEMORY_CHANGED" {
@@ -154,6 +154,7 @@ func TestMonthlyArchiveRolloverAndPrompt(t *testing.T) {
 	body := strings.Repeat("界", memoryTopicBytes/3) + "x"
 	put("large", body)
 	token := personalUpkeepToken(f, "")
+	f.tool(token, "read_memory_topic", map[string]any{"topic": "large"}, 200)
 	f.tool(token, "forget_fact", map[string]any{"topic": "large", "archive_to": "archive"}, 200)
 	one := memoryContents(t, filepath.Join(base, month+"-2.md"))
 	two := memoryContents(t, filepath.Join(base, month+"-3.md"))

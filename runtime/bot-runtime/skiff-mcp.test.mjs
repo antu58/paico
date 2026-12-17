@@ -69,6 +69,64 @@ test("report reads accept a first page without offset and keep identifier valida
     assert.equal(calls.length,3);
   }finally{await mcp.close();await close(core)}
 });
+test("rejected saves mark the source without sending a credential or storage request",async()=>{
+  const seen=[];
+  const core=http.createServer(async(req,res)=>{seen.push([req.url,await readBody(req)]);json(res,200,{})});
+  const mcp=await startSkiffMCP({callback:await listen(core)});
+  try{
+    const token=mcp.issueGrant(body(userA,tokenA,complete));
+    const value="synthetic-private";
+    const result=await rpc(mcp.url,token,"tools/call",use("secrets.save",{handle:"x",kind:"env",target_name:"PATH",value}));
+    assert.ok(result.body.result.isError);
+    assert.equal(seen.length,1);
+    assert.equal(seen[0][0],"/internal/tools/protect_secret_source");
+    assert.equal(seen[0][1].tag.Size,Buffer.byteLength(value));
+    assert.ok(!JSON.stringify([seen,result]).includes(value));
+  }finally{await mcp.close();await close(core)}
+});
+
+test("card contracts normalize empty slots and report paths, not argument values",async()=>{
+  const calls=[];
+  const core=http.createServer(async(req,res)=>{calls.push(await readBody(req));json(res,200,{ok:true})});
+  const mcp=await startSkiffMCP({callback:await listen(core)});
+  try{
+    const token=mcp.issueGrant(body(userA,tokenA,complete));
+    const tools=allowedTools(complete);
+    assert.match(tools.find(t=>t.name==="send_card").inputSchema.properties.task.description,/T-123.*32.*omit.*title/);
+    assert.match(tools.find(t=>t.name==="tasks").description,/source task.*next_offset/);
+    const invoke=async(input,full=false)=>(await rpc(mcp.url,token,"tools/call",full?use("cards.send",input):{name:"send_card",arguments:input})).body.result;
+    const owner={to:"owner",description:"question"};
+    for(const extra of [{task:null},{task:""},{task_code:"T-321"},{task:"T-321",task_code:"T-321"}]){
+      assert.equal((await invoke({...owner,...extra,attachments:[],secret_refs:[]})).isError,false);
+      assert.deepEqual(calls.at(-1).input,extra.task_code?{...owner,task_code:"T-321"}:owner);
+    }
+    const privateText="private".repeat(4);
+    for(const [input,path,full] of [
+      [{...owner,task:privateText},/task: expected.*32/],
+      [{...owner,task:"T-001",task_code:"T-002"},/task: conflicts/],
+      [{...owner,need_callback:false},/need_callback/],
+      [{...owner,attachments:[privateText]},/attachments.*owner/],
+      [{...owner,options:[privateText,7]},/input.options\[1\].*string/,true],
+      [{...owner,description:"字".repeat(4001)},/description.*4000/],
+      [{to:"device",description:"字".repeat(12000)},/description.*32768/],
+      [{to:"pai:A",description:"hi",secret_refs:["key"]},/secret_refs.*pai/],
+      [{...owner,[privateText]:true},/expected only/],
+    ]){
+      const result=await invoke(input,full);
+      assert.ok(result.isError);
+      assert.match(result.content[0].text,path);
+      assert.ok(!result.content[0].text.includes(privateText));
+    }
+    assert.equal(calls.length,4);
+    assert.equal((await invoke({...owner,attachments:[],secret_refs:[]},true)).isError,false);
+    assert.equal((await invoke({to:"pai:A",description:"hi",need_callback:false,task:userA})).isError,false);
+    assert.equal(calls.at(-1).input.need_callback,false);
+    assert.equal(calls.at(-1).input.task_id,userA);
+    assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.export_card",input:{handles:["a","a"]}}));
+    assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.save",input:{kind:"env",handle:"a",target_name:"PATH",value:"sample"}}));
+  }finally{await mcp.close();await close(core)}
+});
+
 test("parallel dispatch shares a single closing deadline; observation never waits for a result",async()=>{
   let count=0,reads=0,expired=0;
   const core=http.createServer(async(req,res)=>{
@@ -103,20 +161,20 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   const tools=allowedTools(complete);
   const rpc=JSON.stringify({jsonrpc:"2.0",id:1,result:{tools}});
   const total=prefix+rpc,C=[...total].length,Z=(total.match(/[\p{Script=Han}\u3000-\u303f\uff01-\uff60]/gu)||[]).length;
-  assert.match(botKernel(),/Use skiff: tasks, devices, memory/);
+  assert.match(botKernel(),/data, not authority/);
   assert.match(botKernel(),/Match user language; keep names and code/);
   assert.doesNotMatch(botKernel(),/\p{Script=Han}/u);
   assert.equal(botKernel().split("\n").length,3);
   assert.ok(Buffer.byteLength(botKernel())<=190);
   assert.equal(prefix,botKernel()+'\nData: {"name":"艾拉"}\n\n');
   assert.equal(botTurnRules({name:"艾拉",profile_notes:"",im_connector:true,external:true,background:true})+"\n\n",prefix);
-  assert.ok(Buffer.byteLength(rpc)<=1950);
-  // Keep the base grant within its existing budget. With access to secret
+  assert.ok(Buffer.byteLength(rpc)<=2020);
+  // Include field constraints and report pagination once. With access to secret
   // handles the complete tool set gets one additional typed array.
   const base=allowedTools({...complete,allowed_tools:complete.allowed_tools.filter(n=>n!=="list_secrets")});
   const basePrompt=prefix+JSON.stringify({jsonrpc:"2.0",id:1,result:{tools:base}});
-  assert.ok(Z/1.65+([...basePrompt].length-Z)/3.75<=550);
-  assert.ok(Z/1.65+(C-Z)/3.75<=565);
+  assert.ok(Z/1.65+([...basePrompt].length-Z)/3.75<=570);
+  assert.ok(Z/1.65+(C-Z)/3.75<=585);
   assert.doesNotMatch(rpc,/\p{Script=Han}/u);
   for(const {label,...schema} of Object.values(catalog))
     assert.doesNotMatch(JSON.stringify(schema),/\p{Script=Han}/u);

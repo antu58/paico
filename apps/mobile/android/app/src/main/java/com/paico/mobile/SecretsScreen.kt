@@ -25,13 +25,49 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+
+// UI-thread confined. A transport can finish after cancellation; item IDs
+// are not request identities, even when the same card stays on screen.
+internal class SecretReadRequests {
+    private var generation = 0L
+    private var job: Job? = null
+
+    fun cancel() {
+        generation++
+        job?.cancel()
+        job = null
+    }
+
+    fun launch(scope: CoroutineScope, finished: () -> Unit, read: suspend CoroutineScope.(() -> Boolean) -> Unit) {
+        cancel()
+        val request = generation
+        val next = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                read { generation == request }
+            } finally {
+                if (generation == request) {
+                    job = null
+                    finished()
+                }
+            }
+        }
+        job = next
+        next.start()
+    }
+}
 
 @Composable
 internal fun SecretHandoff(model: AppModel, card: SecretExportCard) {
@@ -40,18 +76,33 @@ internal fun SecretHandoff(model: AppModel, card: SecretExportCard) {
     val account = model.workspace.account?.user_id
     var pending by remember(account, card) { mutableStateOf<String?>(null) }
     var revealed by remember(account, card) { mutableStateOf<Pair<String, String>?>(null) }
-    LaunchedEffect(model.foreground) {
-        if (!model.foreground) { revealed = null; pending = null }
+    val requests = remember(account, card) { SecretReadRequests() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(requests, lifecycle, model.foreground) {
+        fun clear() {
+            requests.cancel()
+            revealed = null
+            pending = null
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) clear()
+        }
+        lifecycle.addObserver(observer)
+        if (!model.foreground) clear()
+        onDispose {
+            lifecycle.removeObserver(observer)
+            clear()
+        }
     }
     fun read(item: SecretExportCard.Item, copy: Boolean) {
-        if (pending != null) return
+        if (pending != null || !model.foreground) return
         pending = item.id
-        scope.launch {
+        requests.launch(scope, { pending = null }) { current ->
             try {
                 check(!model.preview)
                 val value = model.secrets.reveal(item.id)
                 ensureActive()
-                if (account != model.workspace.account?.user_id || !model.foreground || pending != item.id) return@launch
+                if (account != model.workspace.account?.user_id || !model.foreground || !current()) return@launch
                 if (copy) {
                     val clip = ClipData.newPlainText(item.handle, value)
                     clip.description.extras = PersistableBundle().apply {
@@ -61,8 +112,10 @@ internal fun SecretHandoff(model: AppModel, card: SecretExportCard) {
                     model.showOperationToast("已复制", "Copied")
                 } else revealed = item.handle to value
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { model.showOperationToast("无法读取密钥", "Couldn’t read secret", error = true) }
-            finally { pending = null }
+            catch (_: Exception) {
+                if (current() && account == model.workspace.account?.user_id && model.foreground)
+                    model.showOperationToast("无法读取密钥", "Couldn’t read secret", error = true)
+            }
         }
     }
     Column(Modifier.fillMaxWidth().background(linear.panel, LinearTokens.md).padding(12.dp),

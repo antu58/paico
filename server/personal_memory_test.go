@@ -150,6 +150,7 @@ func TestPersonalMemoryFactsAndTopics(t *testing.T) {
 	forget("- 2000-01-01 使用 Go", map[string]any{"replacement": "使用 Rust"}, 200)
 	forget("会议邮件", nil, 200)
 	forget("历史普通行", nil, 200)
+	f.tool(token, "read_memory_topic", map[string]any{"topic": "meet"}, 200)
 	forget(want, map[string]any{"topic": "meet", "archive_to": "archive"}, 200)
 	if !strings.Contains(memoryContents(t, filepath.Join(dir, "memory", "archive-"+time.Now().In(memoryZone).Format("2006-01")+".md")), "合并后") {
 		t.Fatal("archive missing")
@@ -194,12 +195,16 @@ func TestPersonalMemoryLimitsAndProvenance(t *testing.T) {
 	for n, fixture := range []string{raw, "# Memory\n" + strings.Repeat("汉", memoryHotIndexBytes/3) + "\n"} {
 		writes["fact"] = fmt.Sprintf("新事实%d", n)
 		importTestIndex(f, path, fixture)
+		exec(f.ctx, f.a.db, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", f.p.UserID)
+		token = personalUpkeepToken(f, "")
 		f.tool(token, "remember_fact", writes, 200)
 		if !strings.Contains(memoryContents(t, path), "新事实") {
 			t.Fatal("over-target write lost")
 		}
 	}
 	importTestIndex(f, path, "# Memory\n")
+	exec(f.ctx, f.a.db, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", f.p.UserID)
+	token = personalUpkeepToken(f, "")
 	denyWrites := func(key string) {
 		for _, tool := range []string{"remember_fact", "forget_fact", "demote_fact"} {
 			f.tool(key, tool, writes, 403)
@@ -235,6 +240,7 @@ func TestPersonalMemoryLimitsAndProvenance(t *testing.T) {
 	f.tool(token, "remember_fact", map[string]any{"fact": "第65篇", "topic": "another", "detail": "note"}, 200)
 	exec(f.ctx, f.a.db, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", f.p.UserID)
 	token = personalUpkeepToken(f, "")
+	f.tool(token, "read_memory_topic", map[string]any{"topic": "topic0"}, 200)
 	f.tool(token, "forget_fact", map[string]any{"topic": "topic0", "archive_to": "archive"}, 200)
 	must(os.MkdirAll(notes, 0700))
 	outside := t.TempDir()

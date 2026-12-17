@@ -293,7 +293,7 @@ func TestCloudWorkspaceErrorFrame(t *testing.T) {
 	if question := runJob(context.Background(), c, &cache{}, conn, j); question != nil {
 		t.Fatalf("cloud workspace error became an approval card: %+v", question)
 	}
-	if !strings.Contains(output.String(), "class=execution_failed worker_id="+j.ID) || !strings.Contains(output.String(), "elapsed_ms=") || strings.Contains(output.String(), c.shared.root) || strings.Contains(output.String(), j.Task) || strings.Contains(output.String(), "fixture") {
+	if !strings.Contains(output.String(), "class=preflight worker_id="+j.ID) || !strings.Contains(output.String(), "elapsed_ms=") || strings.Contains(output.String(), c.shared.root) || strings.Contains(output.String(), j.Task) || strings.Contains(output.String(), "fixture") {
 		t.Fatal("missing or unsafe execution diagnostics")
 	}
 	requireFrame(t, frames, protocol.WorkerRunning, j.ID)

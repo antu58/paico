@@ -240,6 +240,17 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	i := readInput(w, r)
 	tool := r.PathValue("tool")
 	var approvedDestination string
+	// Privacy-only callback for saves rejected before use_action (including
+	// denied native confirmations). It cannot write a credential or grant.
+	if tool == "protect_secret_source" {
+		require(call.secretWriteAllowed(), 403, "owner required")
+		ctx = a.authorizeTool(ctx, call, "save_secret")
+		var hint secretTag
+		require(json.Unmarshal(i["tag"], &hint) == nil && hint.Size >= 6 && hint.Size <= 32768 && len(hint.Full) == 64 && len(hint.Prefix) == 64, 400, "invalid source marker")
+		a.protectSecretSource(ctx, call, "", token, hint)
+		jsonOut(w, 200, map[string]any{})
+		return
+	}
 	modelAction := tool == "use_action"
 	if call.workspaceMode() == "none" {
 		if tool == "dispatch_worker" || tool == "run_on_node" || modelAction && i.raw("action") == "cards.send" {
@@ -257,6 +268,11 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		if action == "secrets.save" || action == "secrets.export_card" {
 			defer clear(envelope["input"])
 			require(call.secretWriteAllowed(), 403, "owner approval required for secrets")
+			if action == "secrets.save" {
+				var args struct{ Value string }
+				_ = json.Unmarshal(i["input"], &args)
+				a.protectSecretSource(ctx, call, args.Value, "", secretTag{})
+			}
 		}
 		require(actionCatalog[action].Upkeep == (call.Permission == "memory_upkeep"), 403, "action unavailable")
 		tool, i = actionInput(i)

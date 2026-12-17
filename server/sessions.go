@@ -378,7 +378,10 @@ func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason st
 // one transaction, while regular conversations use the same message updates.
 func committedCard(ctx context.Context, q querier, session, turn string) bool {
 	return exists(ctx, q, `SELECT FROM decisions WHERE session_id=$1 AND turn_id=$2
- UNION ALL SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND queue_input->>'activity_turn_id'=$2`, session, turn)
+ UNION ALL SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND queue_input->>'activity_turn_id'=$2
+ UNION ALL SELECT FROM task_cards c JOIN admissions a ON (a.user_id,a.id)=(c.user_id,c.grant_ref)
+ JOIN items i ON (i.user_id,i.id,i.epoch)=(a.user_id,a.task_id,a.task_epoch)
+ WHERE c.target_session_id=$1 AND c.turn_id=$2 AND i.status='done' AND a.outcome='succeeded'`, session, turn)
 }
 
 func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) bool {
@@ -581,13 +584,13 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 			payload["owner_worker_receipt"] = true
 		}
 		if seq > previous && audience == originOwner {
-			notice = "[Name or bio updated. Current profile applies. Speak in first person.]\n"
+			notice = "[Profile updated. Current profile applies.]\n"
 			profileSeen = seq
 		}
 		// A cold default-audience handoff already includes the seeded row.
 		welcomeInHistory := historyAudience == "" && payload["external_session_id"] == nil
 		if welcome.Valid && !welcomeInHistory && !target.HandoffPending && (audience == originOwner || call.origin() == originBusinessEvent && !call.Scheduled && !call.External && !call.Collaboration) {
-			notice += "[Prior welcome (context only): " + memoryQuoted(welcome.String) + "]\n"
+			notice += "[Prior welcome (context only): " + memoryQuoted(welcomeContext(welcome.String, prompt)) + "]\n"
 		}
 		payload["search_restricted"] = audience != originOwner || !searchOwnerTurn(ctx, t, call)
 		evidence, canSave := ownerMemoryEvidence(ctx, t, call)
@@ -609,6 +612,9 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	})
 	if profileRequest != "" {
 		return a.createDelegatedPai(ctx, call, target, profileRequest)
+	}
+	if call.secretWriteAllowed() {
+		call.sourceGuard = &sourceGuard{}
 	}
 	call.issueTools(payload)
 	payload["message"] = notice + prompt
@@ -681,6 +687,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	if err == nil && (json.Unmarshal(result, &reply) != nil || reply.NeedFull || strings.TrimSpace(reply.Text) == "" && !committedCard(ctx, a.db, key, turn)) {
 		err = modelEmpty
 	}
+	a.finishSourceGuard(ctx, call, token, err == nil && ctx.Err() == nil)
 	reply.historyAudience = historyAudience
 	if err == nil && ctx.Err() == nil {
 		reply.memoryDelivery = delivery
@@ -695,6 +702,14 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	if im {
 		reply.Text = a.connectorText(reply.Text, token)
 		reply.Thinking = a.connectorText(reply.Thinking, token)
+	}
+	if call.sourceGuard != nil && err == nil && ctx.Err() == nil {
+		tags := a.sourceTags(ctx, a.db, p.UserID)
+		for _, field := range []*string{&reply.Text, &reply.Thinking} {
+			if tags.contains(a.sourceKey(p.UserID), *field) {
+				*field = "[redacted]"
+			}
+		}
 	}
 	reply.sanitize(target)
 	return reply, err

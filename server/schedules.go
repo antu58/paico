@@ -300,9 +300,10 @@ func (a *app) updateSchedule(ctx context.Context, p actor, key string, i input) 
 			if old.Status != "completed" || timingChanged {
 				s.Status = "paused"
 			}
-			// A pause cancels queued manual work, but not an executing turn.
+			// A manual occurrence already admitted to the card queue is independent.
 			exec(ctx, t, `DELETE FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, p.UserID, key)
 		}
+		withdrawQueuedSchedules(ctx, t, p.UserID, "", key)
 		exec(ctx, t, `UPDATE scheduled_tasks SET rule_revision=rule_revision+1,schedule_kind=$3,cron_expr=$4,interval_seconds=$5,timezone=$6,run_at=$7,content=$8,
 			enabled=$9,status=$10,next_run_at=$11,consecutive_failures=$12,last_error=$13,updated_at=now() WHERE user_id=$1 AND id=$2`,
 			p.UserID, key, s.Kind, s.Cron, s.Interval, s.Timezone, s.RunAt, s.Content, s.Enabled, s.Status, s.NextRunAt, s.ConsecutiveFailures, s.LastError)
@@ -330,6 +331,7 @@ func (a *app) deleteSchedule(ctx context.Context, p actor, key string) {
 		recheckWorkspaceTurn(ctx, t)
 		notificationLock(ctx, t, p.UserID)
 		require(a.owner(ctx, t, p), 403, "owner required")
+		withdrawQueuedSchedules(ctx, t, p.UserID, "", key)
 		changed(ctx, t, `DELETE FROM scheduled_tasks WHERE user_id=$1 AND id=$2`, p.UserID, key)
 		resolveScheduleNotifications(ctx, t, p.UserID, key)
 	})
@@ -378,6 +380,25 @@ func (a *app) requestScheduleRun(ctx context.Context, t *sql.Tx, user, key strin
 	}
 	exec(ctx, t, `INSERT INTO schedule_run_requests(user_id,schedule_id,retry,requested_at) VALUES($1,$2,$3,$4)`, user, key, retry, a.scheduler().now())
 }
+
+// The card cancellation trigger releases running_at. Never touch a running
+// turn, a parked parent, a device, or an admitted manual run on rule pause.
+func withdrawQueuedSchedules(ctx context.Context, t *sql.Tx, user, task, rule string) {
+	exec(ctx, t, `UPDATE task_cards SET status='canceled' WHERE user_id=$1 AND from_kind='schedule' AND status='pending'
+	AND (task_id=$2 OR (schedule_id=$3 AND scheduled_for_utc IS NOT NULL))`, user, task, rule)
+}
+
+// running_at is the occurrence identity, not a concurrency slot. Pre-upgrade
+// rows used the statement timestamp immediately after the card insert.
+const currentOccurrence = `(r.user_id,r.id,r.task_id,r.executor_bot_id,r.session_id)=(root.user_id,root.schedule_id,root.task_id,root.to_bot_id,root.target_session_id)
+ AND r.running_at>=root.created_at AND NOT EXISTS(SELECT FROM task_cards newer WHERE newer.user_id=root.user_id AND newer.schedule_id=root.schedule_id AND newer.created_seq>root.created_seq)
+ AND (root.scheduled_for_utc IS NOT NULL OR root.idempotency_key IS NOT NULL)`
+
+const readyOccurrence = `(q.from_kind<>'schedule' OR EXISTS(SELECT FROM task_cards root
+ JOIN scheduled_tasks r ON ` + currentOccurrence + `
+ JOIN items i ON (i.user_id,i.id,i.epoch)=(root.user_id,root.task_id,root.task_epoch)
+ WHERE root.user_id=q.user_id AND root.id=q.id AND i.status NOT IN ('done','canceled')
+ AND (root.scheduled_for_utc IS NULL OR (r.enabled AND r.status='active' AND r.rule_revision=root.rule_revision))))`
 
 // Schedules produce cards; they do not execute model turns.
 type scheduleDispatcher struct {
@@ -467,7 +488,7 @@ func (d *scheduleDispatcher) claim(ctx context.Context, c scheduleCandidate, cap
 			exec(ctx, t, "DELETE FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2", s.UserID, s.ID)
 			return
 		}
-		if !capacity || exists(ctx, t, `SELECT FROM scheduled_tasks WHERE running_at IS NOT NULL HAVING count(*)>=$2 OR count(*) FILTER(WHERE user_id=$1)>=$3`, c.UserID, d.config.global, d.config.perUser) {
+		if !capacity {
 			return
 		}
 		var request string
@@ -495,8 +516,8 @@ func (d *scheduleDispatcher) claim(ctx context.Context, c scheduleCandidate, cap
 		card := id()
 		changed(ctx, t, `INSERT INTO task_cards(user_id,id,root_id,task_id,purpose,from_kind,origin,to_bot_id,target_session_id,description,need_callback,schedule_id,rule_revision,scheduled_for_utc,idempotency_key)
             VALUES($1,$2,$2,$3,'schedule','schedule','schedule',$4,$5,$6,false,$7,$8,$9,nullif($10,''))`, s.UserID, card, s.TaskID, s.ExecutorBotID, s.SessionID, s.Content, s.ID, s.RuleRevision, occurrence, request)
-		changed(ctx, t, `UPDATE scheduled_tasks SET running_at=statement_timestamp(),last_run_at=statement_timestamp(),last_run_status='running',next_run_at=$3,updated_at=now()
-            WHERE user_id=$1 AND id=$2`, s.UserID, s.ID, next)
+		changed(ctx, t, `UPDATE scheduled_tasks SET running_at=(SELECT created_at FROM task_cards WHERE user_id=$1 AND id=$4),last_run_at=statement_timestamp(),last_run_status='running',next_run_at=$3,updated_at=now()
+            WHERE user_id=$1 AND id=$2`, s.UserID, s.ID, next, card)
 		exec(ctx, t, `DELETE FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, s.UserID, s.ID)
 		job = &scheduleJob{task: s, card: card}
 	})

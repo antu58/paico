@@ -492,6 +492,23 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	if exists(ctx, db, "SELECT 1 FROM session_messages WHERE session_id=$1 AND content LIKE '%fixture-analysis-secret%'", analysis.SessionID) {
 		t.Fatal("session leaked webhook secret")
 	}
+	for _, how := range []string{"done", "cancel", "rotate"} {
+		delivery := parseAccepted(inbound(analyze, body, sign(analyze, body, how)))
+		finishIngressFixture(t, a, ctx, p, delivery.TaskID, how)
+		if dispatcher.workCallback(ctx) != (how == "done") || dispatcher.workCallback(ctx) {
+			t.Fatalf("wrong callback count for %s", how)
+		}
+		if how == "done" {
+			select {
+			case cb := <-callbackResult:
+				if cb.TaskID != delivery.TaskID || cb.Status != "succeeded" || !strings.Contains(cb.Reply, "T-") {
+					t.Error("wrong explicit conclusion")
+				}
+			default:
+				t.Fatal("lost callback")
+			}
+		}
+	}
 	// A credential-free management projection contains at most ten deliveries.
 	if raw := manage("GET", base, "listBotWebhooks", p, nil, 200); bytes.Contains(raw, []byte(analyze.Secret)) {
 		t.Fatal("management leaked credential")

@@ -89,8 +89,12 @@ func (c callContext) ingressExecution() bool {
 	return c.workspaceMode() == "ingress" && (c.TrustMode == requireApproval || c.TrustMode == fullTrust)
 }
 
+// live_ingress validates the original binding for publication too. Execution
+// additionally requires an open task in the very same epoch.
+const executableIngress = `(SELECT g.* FROM live_ingress g JOIN items i ON (i.user_id,i.id,i.epoch)=(g.user_id,g.task_id,g.task_epoch) WHERE i.status NOT IN ('done','canceled'))`
+
 func ingressLive(ctx context.Context, q querier, c callContext) bool {
-	return c.IngressID != "" && exists(ctx, q, `SELECT FROM live_ingress a JOIN bot_sessions s ON s.user_id=a.user_id AND s.id=a.session_id
+	return c.IngressID != "" && exists(ctx, q, `SELECT FROM `+executableIngress+` a JOIN bot_sessions s ON s.user_id=a.user_id AND s.id=a.session_id
  WHERE (a.user_id,a.bot_id,a.session_id,a.grant_id,a.task_id,a.mode,s.active_turn_id)=($1,$2,$3,$4,$5,$6,$7)`,
 		c.Actor.UserID, c.Bot, c.Session, c.IngressID, c.SourceTaskID, c.TrustMode, c.Turn)
 }
@@ -110,7 +114,7 @@ func bindIngress(ctx context.Context, t *sql.Tx, c *callContext) bool {
 			return false
 		}
 	}
-	err = t.QueryRowContext(ctx, `SELECT a.mode,a.task_id,a.origin FROM live_ingress a
+	err = t.QueryRowContext(ctx, `SELECT a.mode,a.task_id,a.origin FROM `+executableIngress+` a
  WHERE (a.user_id,a.bot_id,a.session_id,a.grant_id)=($1,$2,$3,$4)`, c.Actor.UserID, c.Bot, c.Session, grant).Scan(&c.TrustMode, &c.TaskID, &c.RootOrigin)
 	require(err != sql.ErrNoRows, 403, "request no longer active")
 	must(err)
@@ -141,15 +145,21 @@ func ingressConclusion(lang, code string, failed bool) string {
 	return code + " · " + localized(lang, "请求已完成。", "The request is complete.")
 }
 
+const ingressBlocked = `EXISTS(SELECT FROM task_cards b WHERE b.user_id=r.user_id AND (b.grant_ref=g.id OR (b.task_id=r.task_id AND b.task_epoch=r.task_epoch)) AND b.status IN ('pending','running'))`
+const ingressStopped = `EXISTS(SELECT FROM task_cards b WHERE b.user_id=r.user_id AND b.grant_ref=g.id AND b.status='canceled')`
+
 func (a *app) settleIngress(ctx context.Context) {
 	var roots []struct{ User, ID string }
-	must(json.Unmarshal(many(ctx, a.db, `SELECT r.user_id AS "User",r.id AS "ID" FROM admissions r
+	must(json.Unmarshal(many(ctx, a.db, `WITH bound AS MATERIALIZED (SELECT user_id,id FROM bound_ingress WHERE finalized_at IS NULL)
+ SELECT r.user_id AS "User",r.id AS "ID" FROM admissions r
+ JOIN admissions g ON g.user_id=r.user_id AND (g.parent_admission_id=r.id OR (r.status<>'approved' AND g.id=r.id))
  WHERE r.policy_version=2 AND r.parent_admission_id IS NULL AND r.finalized_at IS NULL AND (
-  NOT EXISTS(SELECT FROM bound_ingress x WHERE x.user_id=r.user_id AND x.id=r.id)
+  NOT EXISTS(SELECT FROM bound x WHERE x.user_id=r.user_id AND x.id=r.id)
   OR r.status IN ('declined','revoked','expired')
-  OR EXISTS(SELECT FROM admissions g WHERE g.user_id=r.user_id AND (g.id=r.id OR g.parent_admission_id=r.id)
-    AND g.status='active' AND (g.outcome IS NOT NULL OR g.expires_at<=now())))
- ORDER BY r.created_at LIMIT 128`), &roots))
+  OR g.expires_at<=now() OR g.revoked_at IS NOT NULL
+  OR g.outcome='stopped' OR `+ingressStopped+`
+  OR (g.outcome IS NOT NULL AND NOT `+ingressBlocked+`))
+ ORDER BY r.created_at,r.id LIMIT 128`), &roots))
 	for _, r := range roots {
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, r.User)
@@ -160,8 +170,7 @@ func (a *app) settleIngress(ctx context.Context) {
      EXISTS(SELECT FROM bound_ingress x WHERE x.user_id=r.user_id AND x.id=r.id)
        AND (r.status='pending' OR EXISTS(SELECT FROM live_ingress x WHERE x.user_id=r.user_id AND x.grant_id=g.id)),
      EXISTS(SELECT FROM task_cards b WHERE b.user_id=r.user_id AND b.grant_ref=g.id AND b.status='failed'),
-     EXISTS(SELECT FROM task_cards b WHERE b.user_id=r.user_id AND (b.grant_ref=g.id OR (b.task_id=r.task_id AND b.task_epoch=r.task_epoch)) AND b.status IN ('pending','running')),
-     EXISTS(SELECT FROM task_cards b WHERE b.user_id=r.user_id AND b.grant_ref=g.id AND b.status='canceled')
+     `+ingressBlocked+`,`+ingressStopped+`
     FROM admissions r JOIN items i ON i.user_id=r.user_id AND i.id=r.task_id
     JOIN admissions g ON g.user_id=r.user_id AND (g.parent_admission_id=r.id OR (r.status<>'approved' AND g.id=r.id))
     WHERE r.user_id=$1 AND r.id=$2 AND r.finalized_at IS NULL FOR UPDATE OF r,g`, r.User, r.ID).Scan(&channel, &source, &session, &task, &code, &grant, &outcome, &valid, &failed, &blocked, &stopped)

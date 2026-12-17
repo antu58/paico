@@ -355,7 +355,7 @@ func (a *app) materializeChatAttachments(ctx context.Context, message string, se
 			prompt.Write(text)
 			prompt.WriteString("\n--- END USER FILE CONTENT ---")
 		} else {
-			prompt.WriteString(" The file is binary or not UTF-8 text; readable contents are unavailable. Only filename, MIME type and size are provided.")
+			prompt.WriteString(" Binary or non-UTF-8. Metadata only.")
 		}
 		metadata = append(metadata, meta.attachmentMetadata)
 	}

@@ -112,13 +112,25 @@ const runnableCollaborationTurns = ` FROM task_cards q
  AND b.deleting_at IS NULL AND b.deleted_at IS NULL
  AND NOT EXISTS(SELECT FROM task_cards dep WHERE dep.user_id=q.user_id AND dep.id=q.depends_on_id AND dep.status IN ('pending','running'))
  AND NOT EXISTS(SELECT FROM items i WHERE i.user_id=q.user_id AND i.id=q.task_id AND i.epoch<>q.task_epoch)
- AND (q.grant_ref IS NULL OR EXISTS(SELECT FROM live_ingress g WHERE g.user_id=q.user_id AND g.grant_id=q.grant_ref))`
-const collaborationReady = runnableCollaborationTurns + ` AND NOT EXISTS(SELECT FROM session_messages m WHERE m.session_id=q.target_session_id AND ` + foregroundRunnable + ` AND (m.created_at,m.id)<(q.created_at,q.id))`
+ AND (q.grant_ref IS NULL OR EXISTS(SELECT FROM ` + executableIngress + ` g WHERE g.user_id=q.user_id AND g.grant_id=q.grant_ref)) AND ` + readyOccurrence
+
+// Count only actual model leases, including resumed receipt turns. Apply
+// limits before FIFO selection so a saturated account cannot block others.
+func (a *app) scheduleSlots() string {
+	cfg := a.scheduler().config
+	return fmt.Sprintf(` AND (q.origin<>'schedule' OR NOT EXISTS(SELECT FROM task_cards busy
+ WHERE busy.origin='schedule' AND busy.to_kind='pai' AND busy.status='running' AND busy.turn_id IS NOT NULL
+ HAVING count(*)>=%d OR count(*) FILTER(WHERE busy.user_id=q.user_id)>=%d))`, cfg.global, cfg.perUser)
+}
+
+const noEarlierForeground = ` AND NOT EXISTS(SELECT FROM session_messages m WHERE m.session_id=q.target_session_id AND ` + foregroundRunnable + ` AND (m.created_at,m.id)<(q.created_at,q.id))`
 const oldestReadyTurn = " ORDER BY q.created_at,q.created_seq LIMIT 1"
 
 func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 	var user, session string
-	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.target_session_id"+collaborationReady+oldestReadyTurn).Scan(&user, &session)
+	var scheduled bool
+	collaborationReady := runnableCollaborationTurns + d.app.scheduleSlots() + noEarlierForeground
+	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.target_session_id,q.origin='schedule'"+collaborationReady+oldestReadyTurn).Scan(&user, &session, &scheduled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -126,6 +138,10 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 	var job *collaborationJob
 	d.app.cloudAgentTx(ctx, func(t *sql.Tx) {
 		userLock(ctx, t, user)
+		// Serialize the global count and claim across dispatcher instances.
+		if scheduled {
+			exec(ctx, t, "SELECT pg_advisory_xact_lock(hashtextextended('paico.schedule.slots', 17))")
+		}
 		// Recheck under the same account lock used by foreground admission.
 		// Only runnable entries compete for the oldest slot in this session.
 		j := &collaborationJob{User: user, Turn: id(), Actor: actor{UserID: user, Expires: time.Now().Add(11 * time.Minute)}}
@@ -133,7 +149,7 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
        q.target_task_id IS NOT NULL OR q.target_worker_id IS NOT NULL,coalesce(q.target_worker_id,''),coalesce(q.target_task_id,''),
        CASE WHEN q.from_kind='device' THEN q.reply_to_card_id ELSE '' END,q.attempts,coalesce(q.schedule_id,''),q.from_kind,coalesce(q.parent_id,''),coalesce(q.task_id,''),q.attachments::text,
        coalesce((SELECT status FROM task_cards original WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),'')
-       `+collaborationReady+" AND q.user_id=$1 AND q.target_session_id=$2"+oldestReadyTurn+" FOR UPDATE OF s,q", user, session).
+       `+collaborationReady+" AND q.user_id=$1 AND q.target_session_id=$2 AND (q.origin='schedule')=$3"+oldestReadyTurn+" FOR UPDATE OF s,q", user, session, scheduled).
 			Scan(&j.ID, &j.Collaboration, &j.Kind, &j.Body, &j.Session, &j.Bot, &j.Actor.Subject, &j.Name, &j.Persona, &j.Targeted, &j.TargetWorker, &j.TargetTask, &j.WorkerID, &j.Attempts, &j.Schedule, &j.From, &j.Parent, &j.Task, &j.Attachments, &j.ResultStatus)
 		if err == sql.ErrNoRows {
 			return
@@ -172,8 +188,6 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 			for _, key := range []string{"report_id", "report_chars", "report_bytes", "report_available"} {
 				delete(event, key)
 			}
-		} else {
-			event["read"] = "tasks(action=\"read_report\", task, report_id); optional offset=0, query; next_offset continues"
 		}
 		return string(mustJSON(event)) + "\n" + string(mustJSON(map[string]string{"untrusted_device_output": d.app.receiptSafeText(j.Body)}))
 	}
@@ -187,21 +201,17 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id) LEFT JOIN projects p ON (p.user_id,p.id)=(c.user_id,c.project_id)
 		WHERE c.user_id=$1 AND c.id=$2`, j.User, j.Collaboration)
 	var mode struct {
-		ExpectReply bool   `json:"expect_reply"`
-		Project     string `json:"project_code"`
-		Task        string `json:"task_id"`
+		Project string `json:"project_code"`
+		Task    string `json:"task_id"`
 	}
 	must(json.Unmarshal(header, &mode))
-	instruction := "Reply expected."
-	if !mode.ExpectReply {
-		instruction = "One way. No reply expected."
-	}
+
 	if mode.Project == "" {
 		// A projectless hand-off is scoped by the order. Never serialize
 		// member-wide work, project assets, memory or another session here.
 		target := firstConfigured(j.TargetTask, mode.Task)
 		task := many(ctx, t, `SELECT id,code,title,description,summary FROM items WHERE user_id=$1 AND id=$2 AND project_id IS NULL`, j.User, target)
-		return fmt.Sprintf("Collaboration · %s\nTask: %s\n%s\n%s", header, task, instruction, j.Body)
+		return fmt.Sprintf("Collaboration · %s\nTask: %s\n%s", header, task, j.Body)
 	}
 	if j.Targeted {
 		cards := d.app.projectActiveTasks(ctx, t, j.User, "", j.Bot, j.Session)
@@ -213,9 +223,9 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		if j.TargetTask != "" {
 			route += "\nProject task ID: " + j.TargetTask
 		}
-		return fmt.Sprintf("Project collaboration · %s%s\nActive device tasks: %s\nProject tasks: %s\n%s\n\n%s", header, route, modelEvent(cards), modelEvent(tasks), instruction, j.Body)
+		return fmt.Sprintf("Project collaboration · %s%s\nActive device tasks: %s\nProject tasks: %s\n\n%s", header, route, modelEvent(cards), modelEvent(tasks), j.Body)
 	}
-	return fmt.Sprintf("Collaboration · %s\n%s\n%s\n\n%s", header, instruction, d.app.memberActiveWork(ctx, t, j.User, j.Bot), j.Body)
+	return fmt.Sprintf("Collaboration · %s\n%s\n\n%s", header, d.app.memberActiveWork(ctx, t, j.User, j.Bot), j.Body)
 }
 
 func (a *app) memberActiveWork(ctx context.Context, q querier, user, bot string) string {
@@ -357,6 +367,14 @@ func settleCard(ctx context.Context, t *sql.Tx, user, key, status, summary strin
 		mustUnlessNoRows(err)
 		if err != nil {
 			return
+		}
+		// Receipt processing failures are terminal even if another branch
+		// finishes successfully later. Device business outcomes are separate.
+		var failures string
+		must(t.QueryRowContext(ctx, `SELECT coalesce(left(string_agg(coalesce(nullif(result_summary,''),'failed'),E'\n' ORDER BY created_seq),1200),'')
+		 FROM task_cards WHERE user_id=$1 AND parent_id=$2 AND kind='receipt' AND status='failed'`, user, key).Scan(&failures))
+		if failures != "" {
+			status, summary = "failed", failures
 		}
 		completeCollaboration(ctx, t, user, key, status, summary)
 		if schedule != "" {

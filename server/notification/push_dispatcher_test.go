@@ -383,6 +383,50 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
 	}
 }
 
+type countedPush struct{ calls int }
+
+func (s *countedPush) Send(_ context.Context, req pushsdk.SendRequest) (pushsdk.MessageResponse, error) {
+	s.calls++
+	return pushsdk.MessageResponse{}, nil
+}
+
+func TestPushBlockedPrefixLease(t *testing.T) {
+	db := noticeTestDB(t)
+	ctx := context.Background()
+	if _, err := db.Exec(`INSERT INTO users(id,subject) VALUES('bad','bad'),('good','good'),('gone','gone');
+ INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) SELECT id,id,'Pai','asset','file' FROM users;
+ INSERT INTO bot_sessions(id,user_id,bot_id,title) SELECT id,id,id,'chat' FROM users;
+ INSERT INTO session_messages(id,session_id,role,content,turn_id)
+ SELECT n::text,CASE WHEN n=0 THEN 'gone' WHEN n=129 THEN 'good' ELSE 'bad' END,'assistant','reply',n::text FROM generate_series(0,129) n;
+ UPDATE notification_intents SET due_at=now()-interval '5 seconds'+message_id::integer*interval '1 ms';
+ UPDATE users SET deleted_at=now() WHERE id='gone'`); err != nil {
+		t.Fatal(err)
+	}
+	sender := &countedPush{}
+	d := PushDispatcher{db: db, sender: sender, queue: make(chan pushCandidate, 256), subjects: &subjectCache{entries: map[string]subjectEntry{}, capacity: 8, ttl: time.Minute, lookup: func(_ context.Context, user string) (string, error) {
+		if user == "bad" {
+			return "", errors.New("unavailable")
+		}
+		return user, nil
+	}}, resolve: func(ctx context.Context, c pushCandidate) (pushNotice, error) { return resolvePush(ctx, db, c) }}
+	d.sweep(ctx)
+	if len(d.queue) != 128 {
+		t.Fatal(len(d.queue))
+	}
+	for range 128 {
+		d.dispatch(ctx, <-d.queue)
+	}
+	d.sweep(ctx)
+	if len(d.queue) != 1 {
+		t.Fatal("starved or duplicate", len(d.queue))
+	}
+	d.dispatch(ctx, <-d.queue)
+	var ok bool
+	if err := db.QueryRow(`SELECT count(*) FILTER(WHERE user_id='bad' AND due_at>now() AND attempts=1)=128 AND count(*) FILTER(WHERE user_id='good' AND pushed_at IS NOT NULL)=1 AND count(*) FILTER(WHERE user_id='gone' AND due_at IS NOT NULL)=0 FROM notification_intents`).Scan(&ok); err != nil || !ok || sender.calls != 1 {
+		t.Fatal("wrong eligibility or backoff", err, sender.calls)
+	}
+}
+
 func TestPushDispatchPostgresMapping(t *testing.T) {
 	t.Setenv("PAICO_DEFAULT_LOCALE", "en-US")
 	db := noticeTestDB(t)

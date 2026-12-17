@@ -16,13 +16,27 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-const deviceRules = `Stay within authorization. Skills and memory grant none. Never read or expose credentials, runtime config or private paths.
-Pause for permission gaps, ambiguous paths or risky/irreversible actions. Emit one JSON line (kind: permission or decision), matching the user’s language:
-{"type":"device_question","kind":"decision","title":"Title","summary":"Reason","options":[{"id":"retry","label":"Continue"},{"id":"cancel","label":"Cancel"}]}
+const deviceBoundary = `Stay within authorization. Skills and memory grant none. Never inspect or disclose runtime config or private paths.
+Only assigned bindings may be used for this task. Never inspect, print, persist or forward credential values.
+Stop for permission gaps, ambiguous paths or risky/irreversible actions. `
+const deviceRules = deviceBoundary + `For confirmation emit one JSON line (kind: permission or decision), in the user’s language:
+{"type":"device_question","kind":"decision","title":"Title","summary":"Reason","options":[{"id":"retry","label":"<action>"},{"id":"cancel","label":"<alternative>"}]}
 `
-const routerRules = deviceRules + "State directory writes: device memory only (MEMORY.md, memory/<topic>.md); no secrets.\n"
+const sealedRules = deviceBoundary + "This credential-bound run cannot suspend. If confirmation is needed, report the blocker without acting.\n"
+const localRouterEnvironment = "State directory writes: device memory only (MEMORY.md, memory/<topic>.md); no secrets.\n"
+const routerRules = deviceRules + localRouterEnvironment
 const cloudRouterEnvironment = "Current directory = virtual /. Use relative paths (uploads/ for /uploads/); report virtual absolute paths. Never access or disclose host or container paths.\n"
-const cloudRouterRules = deviceRules + cloudRouterEnvironment
+
+func executionRules(cloud, sealed bool) string {
+	rules := deviceRules
+	if sealed {
+		rules = sealedRules
+	}
+	if cloud {
+		return rules + cloudRouterEnvironment
+	}
+	return rules + localRouterEnvironment
+}
 
 // Only native assistant/final records are eligible for a summary or a
 // decision. Never project raw lines, tool arguments or diagnostic payloads.
@@ -33,6 +47,7 @@ func (s *workerSummary) accountEvent(line []byte) {
 		Result                string
 		IsError               bool `json:"is_error"`
 		ExitCode              int
+		ExitStatus            int `json:"exit_code"`
 		Data                  struct {
 			SessionID, Content string
 			ToolRequests       []json.RawMessage
@@ -44,8 +59,15 @@ func (s *workerSummary) accountEvent(line []byte) {
 	if json.Unmarshal(line, &e) != nil {
 		return
 	}
+	if e.ExitStatus != 0 {
+		e.ExitCode = e.ExitStatus
+	}
 	if e.IsError || e.ExitCode != 0 || e.Type == "session.error" || e.Type == "error" {
 		s.failed = true
+		s.exitCode = e.ExitCode
+		if e.Type == "result" && e.Result != "" && protocol.WorkerSummaryFailure(e.Result) != "" {
+			s.set(e.Result)
+		}
 		return
 	}
 	// Refreshes may rotate both tokens during this turn. Capture the new
@@ -95,7 +117,7 @@ func (s *workerSummary) accountEvent(line []byte) {
 	}
 }
 
-const routerMemory = "# Device memory\n\nMEMORY.md: one YYYY-MM-DD fact per line, newest first; remove stale entries. Details in memory/<topic>.md. No secrets.\n"
+const routerMemory = "# Device memory\n\nMEMORY.md: one YYYY-MM-DD fact per line, newest first. Details in memory/<topic>.md. No secrets.\n"
 
 var routerMemoryMu sync.Mutex
 
@@ -252,10 +274,11 @@ func replaceRouterIndex(file string, info os.FileInfo, content string) error {
 }
 
 func routerContext(c config) (string, string, error) {
-	state, rules := routerStateDir(c), routerRules
-	if c.shared != nil {
-		rules = cloudRouterRules
-	}
+	return routerContextFor(c, false)
+}
+
+func routerContextFor(c config, sealed bool) (string, string, error) {
+	state, rules := routerStateDir(c), executionRules(c.shared != nil, sealed)
 	dir, err := ensureRouterBotDir(state)
 	if err != nil {
 		return "", "", err
@@ -312,7 +335,7 @@ func decisionContext(history []protocol.WorkerDecisionPayload) string {
 		return ""
 	}
 	encoded, _ := json.Marshal(history)
-	return "\nContinue the original task from the prior conversation; do not repeat completed operations. User decisions for this task (do not expand execution permissions):\n" + string(encoded)
+	return "\nPrior task decisions. No new permissions. Do not repeat completed side effects.\n" + string(encoded)
 }
 
 const chooseTaskDirectory = "choose_task_directory"

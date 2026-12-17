@@ -90,8 +90,13 @@ func (idx personalIndex) olderCandidates() string {
 type upkeepMemoryGuard struct {
 	mu           sync.Mutex
 	expectedHash string
+	topics       map[string]string
 	removed      int
 	stale        bool
+}
+
+func topicRevisionDigest(rows []memoryEntry) string {
+	return digest(string(mustJSON(rows)))
 }
 
 var archiveVolume = regexp.MustCompile(`^archive-([0-9]{4}-(?:0[1-9]|1[0-2]))(?:-([0-9]+))?$`)
@@ -180,7 +185,7 @@ func (m *memoryEdit) archive(detail string) string {
 	return first
 }
 
-func (m *memoryEdit) demote(facts []string, topic string, keepPointer bool) map[string]any {
+func (m *memoryEdit) demote(facts []string, topic, display string, keepPointer bool) map[string]any {
 	memoryName(topic, false)
 	require(!reservedMemoryTopic(topic), 400, "降级目标须为普通主题")
 	require(len(facts) > 0, 400, "请指定要降级的原行")
@@ -227,10 +232,13 @@ func (m *memoryEdit) demote(facts []string, topic string, keepPointer bool) map[
 	}
 	var moved, kept []string
 	suffix := " " + topicReference(m.lang, topic)
-	pointerLine := localized(m.lang, "主题笔记：", "Topic: ") + topic + suffix
+	pointerLine := localized(m.lang, "主题笔记：", "Topic: ") + display + suffix
 	hasPointer, hasShort := false, false
 	for _, n := range m.idx.personal {
-		if !selected[n] && hasTopicReference(m.idx.lines[n], topic) {
+		if hasTopicReference(m.idx.lines[n], topic) {
+			// A projection already points at this topic. It is not another
+			// fact to append or archive, even in a mixed demotion batch.
+			delete(selected, n)
 			hasPointer = true
 			hasShort = hasShort || factText(m.idx.lines[n]) == pointerLine
 		}
@@ -241,6 +249,9 @@ func (m *memoryEdit) demote(facts []string, topic string, keepPointer bool) map[
 		} else {
 			kept = append(kept, line)
 		}
+	}
+	if len(moved) == 0 {
+		return map[string]any{"demoted": 0, "topic": topic}
 	}
 	old := loadMemoryFile(m.topics, topic+".md", memoryTopicBytes)
 	body := old.body
@@ -262,7 +273,7 @@ func (m *memoryEdit) demote(facts []string, topic string, keepPointer bool) map[
 
 // Bound both previews and the topic directory section injected into upkeep.
 // Enumerating the directory does not open every topic body.
-func (a *app) upkeepTopicContext(dir *os.Root, store revisionStore) string {
+func (a *app) upkeepTopicContext(dir *os.Root, store revisionStore, guard *upkeepMemoryGuard) string {
 	notes := memoryTopicFiles(dir)
 	var b strings.Builder
 	b.WriteString("Recent topics:\n")
@@ -277,7 +288,7 @@ func (a *app) upkeepTopicContext(dir *os.Root, store revisionStore) string {
 		}
 		file := loadMemoryFile(dir, note.Topic+".md", memoryTopicBytes)
 		// Validate imported sections before old disk bytes can enter upkeep.
-		store.current(note.Topic, file.body)
+		guard.topics[note.Topic] = topicRevisionDigest(store.current(note.Topic, file.body))
 		preview := topicPreview(a.upkeepText(file.body), 60)
 		fmt.Fprintf(&b, "%s：%s\n", a.upkeepText(store.topicDisplay(note.Topic)), preview)
 		shown++

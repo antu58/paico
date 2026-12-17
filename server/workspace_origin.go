@@ -90,7 +90,9 @@ func continuationSource(ctx context.Context, q querier, c callContext) (origin, 
     coalesce((SELECT i.id FROM items i WHERE i.user_id=s.user_id AND i.id=coalesce(j.target_task_id,j.task_id) AND i.bot_id=s.bot_id),'')
    FROM bot_sessions s JOIN task_cards j ON (j.user_id,j.to_bot_id,j.target_session_id,j.turn_id)=(s.user_id,s.bot_id,s.id,s.active_turn_id)
    `+base+` AND j.status='running' AND j.lease_until>now() AND j.grant_ref IS NULL
-    AND (j.origin<>'schedule' OR EXISTS(SELECT FROM task_cards root WHERE root.user_id=j.user_id AND root.id=j.root_id AND root.schedule_id IS NOT NULL))`, args...).Scan(&origin, &kind, &task)
+    AND (j.origin<>'schedule' OR EXISTS(SELECT FROM task_cards root JOIN scheduled_tasks r ON `+currentOccurrence+`
+     JOIN items i ON (i.user_id,i.id,i.epoch)=(root.user_id,root.task_id,root.task_epoch)
+     WHERE root.user_id=j.user_id AND root.id=j.root_id AND root.status='running' AND i.status NOT IN ('done','canceled')))`, args...).Scan(&origin, &kind, &task)
 	mustUnlessNoRows(err)
 	return
 }

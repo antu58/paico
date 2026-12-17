@@ -34,6 +34,7 @@ func (a *app) secretAction(ctx context.Context, w http.ResponseWriter, c callCon
 			} else {
 				m.EnvVarName = target
 			}
+			a.checkSourceText(ctx, t, user, m.Name, m.Handle, m.Description, target)
 			ref := secrets.Ref{UserID: user, ID: id()}
 			version := insertSecret(ctx, t, ref, value, m)
 			exec(ctx, t, "INSERT INTO user_secret_grants(user_id,secret_id,bot_id) VALUES($1,$2,$3)", user, ref.ID, c.Bot)
@@ -46,6 +47,7 @@ func (a *app) secretAction(ctx context.Context, w http.ResponseWriter, c callCon
 		// card to the model. A missing grant rejects the entire selection.
 		note := i.str("note")
 		require(a.searchRedact(note) == note, 400, "invalid note")
+		a.checkSourceText(ctx, t, user, note)
 		var handles []string
 		must(json.Unmarshal(i["handles"], &handles))
 		for k, h := range handles {

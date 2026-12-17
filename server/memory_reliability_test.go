@@ -279,10 +279,12 @@ func TestDaylightPersonalBaseline(t *testing.T) {
 	}
 	importTestIndex(f, path, updated+"\n- 2026-12-02 主人补充\n")
 	f.tool(token, "forget_fact", map[string]any{"fact": "周六发布"}, 409)
-	f.tool(token, "remember_fact", map[string]any{"fact": "新追加"}, 200)
+	f.tool(token, "remember_fact", map[string]any{"fact": "新追加"}, 409)
 	f.tool(token, "demote_fact", map[string]any{"fact": "周六发布", "topic": "notes"}, 409)
 	final := memoryContents(t, path)
-	if !strings.Contains(final, "主人补充") || !strings.Contains(final, "新追加") {
+	if !strings.Contains(final, "主人补充") || strings.Contains(final, "新追加") {
 		t.Fatal(final)
 	}
+	exec(f.ctx, f.a.db, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", f.p.UserID)
+	f.tool(personalUpkeepToken(f, f.origin), "remember_fact", map[string]any{"fact": "新追加"}, 200)
 }

@@ -105,7 +105,7 @@ func TestWorkspaceProfileProjectionAndNotice(t *testing.T) {
 			t.Fatal(payload)
 		}
 		prompt := payload["message"].(string)
-		if strings.Contains(prompt, "Name or bio updated") != (n == 0) || strings.Contains(prompt, "新名称") || strings.Contains(prompt, "最新简介") ||
+		if strings.Contains(prompt, "Profile updated") != (n == 0) || strings.Contains(prompt, "新名称") || strings.Contains(prompt, "最新简介") ||
 			payload["name"] != "新名称" || !strings.Contains(payload["profile_notes"].(string), "最新简介") {
 			t.Fatal(prompt)
 		}

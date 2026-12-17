@@ -37,7 +37,11 @@ func profileNotes(name, summary, soul string) string {
 		if summary == seed.summary {
 			summary = ""
 		}
-		if body == "\n"+seed.persona+"\n" {
+		legacy := " I keep communication concise, clear, and focused on your goals."
+		if zh {
+			legacy = "沟通时我简洁自然，以主人的目标为先。"
+		}
+		if body == "\n"+seed.persona+"\n" || body == "\n"+seed.persona+legacy+"\n" {
 			body = ""
 		}
 	}

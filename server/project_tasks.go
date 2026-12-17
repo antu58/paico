@@ -313,6 +313,10 @@ func (a *app) createTaskTool(ctx context.Context, call callContext, i input) jso
 }
 
 func (a *app) changeTask(ctx context.Context, t *sql.Tx, p actor, key, bot, status string, i input) json.RawMessage {
+	return a.changeTaskWithGrant(ctx, t, p, key, bot, status, i, "")
+}
+
+func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, bot, status string, i input, grant string) json.RawMessage {
 	user := p.UserID
 	var current, session, title, summary string
 	var version int64
@@ -393,7 +397,8 @@ func (a *app) changeTask(ctx context.Context, t *sql.Tx, p actor, key, bot, stat
 			settleDecision(ctx, t, user, d.Session, d.ID, "revoked")
 		}
 		if status == "done" || status == "canceled" {
-			exec(ctx, t, `UPDATE admissions SET status='revoked',revoked_at=now() WHERE user_id=$1 AND task_id=$2 AND status IN ('pending','active')`, user, key)
+			withdrawQueuedSchedules(ctx, t, user, key, "")
+			closeTaskAdmissions(ctx, t, user, key, grant)
 		}
 	}
 	if status == "needs-you" && session != "" && (current != "needs-you" || i["question"] != nil) {
@@ -437,7 +442,14 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 			i["project_id"] = mustJSON(project)
 		}
 		touchTask(ctx, t, call.Actor.UserID, key, call.Session)
-		result = a.changeTask(ctx, t, call.Actor, key, call.Bot, status, i)
+		grant := ""
+		if status == "done" && call.ingressExecution() && key == call.SourceTaskID && ingressLive(ctx, t, call) {
+			// An explicit conclusion cannot bypass outstanding decisions or executions.
+			require(!exists(ctx, t, `SELECT FROM task_cards WHERE user_id=$1 AND grant_ref=$2 AND status IN ('pending','running')
+			 AND (turn_id IS DISTINCT FROM $3 AND NOT (to_kind='pai' AND status='running' AND turn_id IS NULL))`, call.Actor.UserID, call.IngressID, call.Turn), 409, "pending downstream results")
+			grant = call.IngressID
+		}
+		result = a.changeTaskWithGrant(ctx, t, call.Actor, key, call.Bot, status, i, grant)
 		receipt.save(ctx, t, key)
 	})
 	return result
