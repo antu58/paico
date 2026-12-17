@@ -40,6 +40,16 @@ test("side effects forward a stable typed operation independent of the HTTP atte
   }finally{await mcp.close();await close(core)}
 });
 
+test("ingress memory projection is read-only unless an exclusive personal source is verified",()=>{
+  const scope={permission:"plain_chat",root_origin:"external_im",workspace_write_mode:"ingress",memory_audience:"owner_workbench",
+    allowed_tools:["read_memory_index","save_memory"]};
+  const ops=extra=>allowedTools({...scope,...extra}).find(t=>t.name==="memory")?.inputSchema.properties.op.enum;
+  assert.deepEqual(ops({ingress_mode:"bot_judged"}),["find"]);
+  assert.deepEqual(ops({ingress_mode:"require_approval"}),["find"]);
+  assert.deepEqual(ops({ingress_mode:"full_trust"}),["find","add","update","forget"]);
+  assert.equal(ops({ingress_mode:"unknown"}),undefined);
+  assert.equal(ops({ingress_mode:"bot_judged",external:true}),undefined);
+});
 const complete={permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",allowed_tools:[...Object.values(catalog).map(op=>op.backend),"save_memory"]};
 const use=(action,input={})=>({name:"use_action",arguments:{action,input}});
 test("report reads accept a first page without offset and keep identifier validation",async()=>{

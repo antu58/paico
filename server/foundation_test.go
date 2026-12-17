@@ -98,7 +98,7 @@ func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
 	}
 	f.fact(`SELECT FROM admissions WHERE parent_admission_id=$1 AND status='active' HAVING count(*)=1`, approval)
 	j := a.foregroundDispatcher().claimAccount(ctx, p.UserID)
-	if j == nil || j.session != session || !a.runAdmission(ctx, j) {
+	if j == nil || j.session != session || !a.runLegacyDeviceAdmission(ctx, j) {
 		t.Fatal("approved grant not dispatched")
 	}
 	f.fact(`SELECT FROM workers w JOIN decisions d ON w.id=d.result_ref WHERE w.task_id=$1 AND w.node_id='local-agy' AND w.engine='agy' AND w.root_origin='external_im' AND d.status='accepted'`, task)
@@ -156,26 +156,11 @@ func TestFoundationIMAdmissionScope(t *testing.T) {
 	im := newIMFixture(t)
 	event := im.external("feishu", "group")
 	_, session := im.submit(event, "请求设备执行")
-	job := im.a.imDispatcher().claim(im.ctx)
-	if job == nil {
-		t.Fatal("missing IM claim")
-	}
 	f := collaborationFixture{t: t, a: im.a, p: im.p, ctx: im.ctx}
-	token := f.cap(im.p, im.bot, session, job.turn)
-	call := im.a.calls[token]
-	call.External = true
-	call.IM = true
-	call.SourceMessageID = job.messageID
-	im.a.calls[token] = call
-	f.tool(token, "dispatch_worker", map[string]any{"task": "拒绝直达"}, 403)
-	f.tool(token, "read_memory_index", nil, 403)
-	args := map[string]any{"action": "admissions.request", "input": map[string]string{"goal": "查看公开发布信息"}}
-	for range 2 {
-		out := f.tool(token, "use_action", args, 202)
-		if len(out) != 1 || out["status"] != "pending" {
-			t.Fatal("private response")
-		}
+	if im.a.foregroundDispatcher().claim(im.ctx) != nil {
+		t.Fatal("pending request was executable")
 	}
+	f.fact("SELECT FROM admissions WHERE session_id<>$1 AND scope_json->>'thread'=$1", session)
 	f.fact(`SELECT FROM admissions WHERE user_id=$1 AND channel='im' AND actor=$2 AND status='pending' AND session_id<>$3 HAVING count(*)=1`, im.p.UserID, event.ConnectorID, session)
 	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM workers WHERE user_id=$1)`, im.p.UserID)
 	exec(im.ctx, im.a.db, "UPDATE admissions SET expires_at=now() WHERE user_id=$1", im.p.UserID)

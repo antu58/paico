@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity() {
         com.paico.networkbase.push.NotificationHelper.ensureNotificationChannels(this)
         if (savedInstanceState == null) handlePushIntent(intent)
         setContent {
+            LaunchedEffect(model.page, model.taskDetail, model.globalSearchOpen) { model.renewView() }
             LaunchedEffect(model.signedIn, model.preview) {
                 if (model.signedIn && !model.preview && Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -194,7 +195,14 @@ class MainActivity : ComponentActivity() {
         validated = manager.getNetworkCapabilities(lastNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         runCatching { manager.registerDefaultNetworkCallback(networkCallback) }.onSuccess { networkManager = manager }
     }
-    override fun onResume() { super.onResume(); if (::model.isInitialized) model.setActive(true) }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (::model.isInitialized) model.setWindowFocused(hasFocus)
+    }
+    override fun onResume() { super.onResume(); if (::model.isInitialized) {
+        model.setWindowFocused(hasWindowFocus())
+        model.setActive(true)
+    } }
     override fun onPause() { if (::model.isInitialized) model.setActive(false); super.onPause() }
     override fun onStop() {
         networkManager?.let { runCatching { it.unregisterNetworkCallback(networkCallback) } }

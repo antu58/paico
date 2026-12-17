@@ -115,6 +115,10 @@ func (a *app) routeToActiveTaskSession(ctx context.Context, call callContext, i 
 }
 
 func (a *app) forwardedTaskPrompt(ctx context.Context, user, bot, session, body string, source json.RawMessage) string {
+	var meta struct{ Kind string }
+	if json.Unmarshal(source, &meta) == nil && meta.Kind == "admission" {
+		return ingressPrompt(body)
+	}
 	if len(source) == 0 || backgroundSystemSource(source) {
 		return body
 	}

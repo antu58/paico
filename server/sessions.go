@@ -362,7 +362,7 @@ func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason st
 	res, err := t.ExecContext(ctx, `INSERT INTO session_messages(id,session_id,role,content,error,status,turn_id,created_at,webhook_origin,queue_input)
 		SELECT md5('reply-failure:'||m.id||':'||$2),$1,'assistant',$3,$3,'failed',$2,clock_timestamp(),m.webhook_origin,
 			jsonb_strip_nulls(jsonb_build_object('failed_source',m.id,'source',m.queue_input->'source','retryable',
-				NOT m.webhook_origin AND coalesce(m.queue_input->'source'->>'kind','') NOT IN ('schedule','collaboration')
+				NOT m.webhook_origin AND coalesce(m.queue_input->'source'->>'kind','') NOT IN ('schedule','collaboration','admission')
 				AND NOT EXISTS (SELECT FROM connector_inbox WHERE session_id=$1 AND turn_id=$2)
 				AND NOT EXISTS (SELECT FROM admissions WHERE id=m.id AND channel='internal')))
 		FROM session_messages m WHERE m.session_id=$1 AND m.turn_id=$2 AND m.role='user' AND m.status='sent'
@@ -380,6 +380,11 @@ func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason st
 
 // The scheduler can commit a reply and the schedule outcome/notification in
 // one transaction, while regular conversations use the same message updates.
+func committedCard(ctx context.Context, q querier, session, turn string) bool {
+	return exists(ctx, q, `SELECT FROM decisions WHERE session_id=$1 AND turn_id=$2
+ UNION ALL SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND queue_input->>'activity_turn_id'=$2`, session, turn)
+}
+
 func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) bool {
 	content, thinking, externalID := reply.Text, reply.Thinking, reply.ExternalSessionID
 	var sameGeneration bool
@@ -389,6 +394,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	}
 	must(err)
 	if !succeeded {
+		ingressOutcome(ctx, t, key, turn, "", "failed")
 		reason := systemMessage(userLanguage(ctx, t, p.UserID), firstConfigured(append(failureReason, "回复失败，请重试")...))
 		feedback := recordReplyFailure(ctx, t, key, turn, reason)
 		exec(ctx, t, `UPDATE bot_sessions SET status=`+sessionInactiveStatus+`,active_turn_id=NULL,active_turn_expires_at=NULL,updated_at=now(),
@@ -414,12 +420,17 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	// Deletion while a reply is in flight is final; never recreate the row.
 	if n != 0 {
 		exec(ctx, t, `UPDATE session_messages SET status='sent',error='',history_audience=$3 WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sent','sending')`, key, turn, reply.historyAudience)
-		// Only a pre-upgrade, unprocessed worker receipt can have an existing
-		// synthetic reply. Replace that row in place, never append a second bubble.
-		changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,question_card,reply_to_message_id,turn_id,created_at,history_audience) VALUES($1,$2,'assistant',$3,$4,$5,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$6),$6,clock_timestamp(),$7)
+		if strings.TrimSpace(content) != "" {
+			// Only a pre-upgrade, unprocessed worker receipt can have an existing
+			// synthetic reply. Replace that row in place, never append a second bubble.
+			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,question_card,reply_to_message_id,turn_id,created_at,history_audience) VALUES($1,$2,'assistant',$3,$4,$5,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$6),$6,clock_timestamp(),$7)
 			ON CONFLICT (id) DO UPDATE SET content=excluded.content,thinking=excluded.thinking,question_card=excluded.question_card,history_audience=excluded.history_audience,turn_id=excluded.turn_id,created_at=excluded.created_at
 			WHERE session_messages.session_id=$2 AND session_messages.role='assistant' AND session_messages.turn_id IS NULL AND EXISTS (
 				SELECT 1 FROM bot_collaboration_turns q WHERE q.session_id=$2 AND q.turn_id=$6 AND q.kind='worker_receipt' AND md5(q.worker_id||'worker-final')=$1)`, replyID, key, content, thinking, nil, turn, reply.historyAudience)
+		} else {
+			replyID = ""
+		}
+		ingressOutcome(ctx, t, key, turn, replyID, "succeeded")
 		if reply.memorySeen > 0 {
 			exec(ctx, t, "UPDATE bot_sessions SET memory_seen_seq=greatest(memory_seen_seq,$2) WHERE id=$1", key, reply.memorySeen)
 		}
@@ -553,6 +564,10 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		}
 		payload["root_origin"], payload["workspace_write_mode"] = call.origin(), call.workspaceMode()
 		payload["task_write_allowed"] = taskWriteAllowed(call)
+		if call.IngressID != "" {
+			payload["ingress_mode"] = call.TrustMode
+			payload["source_task_id"] = call.SourceTaskID
+		}
 		payload["is_secretary"] = isSecretary(ctx, t, p.UserID, bot)
 		runtimeToolHints(ctx, t, payload, p.UserID, bot, key, turn)
 		currentName, summary, soul, seq := a.syncSoulProfile(ctx, t, p.UserID, bot, false)
@@ -639,7 +654,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	// immediately when the original request is canceled.
 	stopRevoke := context.AfterFunc(ctx, func() { a.callsMu.Lock(); delete(a.calls, token); a.callsMu.Unlock() })
 	defer stopRevoke()
-	if call.workspaceMode() != "none" || call.origin() == originBusinessEvent {
+	if call.workspaceMode() != "none" && call.TrustMode != botJudged || call.origin() == originBusinessEvent {
 		payload["skills"] = many(ctx, a.db, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.scope IN ('bot','both') AND s.deleted_at IS NULL
    AND NOT(s.builtin AND (s.name='project-bootstrap' OR s.name='device-onboarding' AND NOT $3))`, p.UserID, bot, call.origin() == originBusinessEvent)
 	}
@@ -669,7 +684,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	go a.watchDeviceHandoff(runtimeCtx, stop, handoff, p, key, turn, target.Generation)
 	result, err := a.runtimeRequest(runtimeCtx, path, payload, stream)
 	var reply chatModelReply
-	if err == nil && (json.Unmarshal(result, &reply) != nil || strings.TrimSpace(reply.Text) == "") {
+	if err == nil && (json.Unmarshal(result, &reply) != nil || strings.TrimSpace(reply.Text) == "" && !committedCard(ctx, a.db, key, turn)) {
 		err = modelEmpty
 	}
 	reply.historyAudience = historyAudience

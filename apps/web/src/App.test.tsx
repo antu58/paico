@@ -996,7 +996,7 @@ describe("member connectors", () => {
       await typeText(field("名称"),name); await typeText(field(idField),"provider-id"); await typeText(field(secretField),"fixture-secret");
       await typeText(field("允许发送者（可选）"),"first, second\nfirst");
       await click(control(modal(),"创建"));
-      expect(create).toHaveBeenLastCalledWith("bot-orange", {kind,name,enabled:true,config:{
+      expect(create).toHaveBeenLastCalledWith("bot-orange", {kind,name,enabled:true,trust_mode:"require_approval",config:{
         [kind === "feishu" ? "app_id" : "bot_id"]:"provider-id",[kind === "feishu" ? "app_secret" : "secret"]:"fixture-secret",allowed_senders:["first","second"],
       }});
       await action(name,"编辑");

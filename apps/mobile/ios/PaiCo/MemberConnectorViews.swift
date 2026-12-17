@@ -16,11 +16,12 @@ private extension WebhookAdapter {
     }
 }
 
-private extension WebhookPermission {
+private extension ConnectorTrust {
     @MainActor func title(_ p: Preferences) -> String {
         switch self {
-        case .analyzeOnly: p.text("仅分析", "Analyze only")
-        case .autoDispatch: p.text("标为待处理", "Flag for review")
+        case .approval: p.text("需要审批", "Require approval")
+        case .judged: p.text("替我判断", "Let Pai decide")
+        case .full: p.text("完全信任", "Full trust")
         }
     }
 }
@@ -325,7 +326,32 @@ struct MemberConnectorEditor: View {
     }
 
     private var canSave: Bool {
-        draft.valid && !state.busy && !draft.fields(from: source).isEmpty
+        draft.valid && !state.busy && !draft.fields(from: source).isEmpty &&
+        (draft.trust != .full || source?.bound_sender != nil || !draft.bindingCode.isEmpty)
+    }
+
+    @ViewBuilder private var trustControl: some View {
+        if draft.kind != .webhook || draft.inbound {
+            menuRow(title: p.text("入口信任", "Incoming requests"), value: draft.trust.title(p)) {
+                Picker(p.text("入口信任", "Incoming requests"), selection: $draft.trust) {
+                    ForEach(ConnectorTrust.allCases.filter { $0 != .full || (draft.kind != .webhook && source != nil) }) {
+                        Text($0.title(p)).tag($0)
+                    }
+                }
+            }
+            if draft.trust == .judged {
+                Text(p.text("派派可读取记忆并直接处理请求。请只接入可信来源。", "Pai can read memory and handle requests directly. Use trusted sources only."))
+                    .font(.footnote).foregroundStyle(SkiffTheme.muted)
+            } else if draft.trust == .full {
+                Text(p.text("此私聊等同本人操作。", "This private chat acts as you.") + (source?.bound_sender ?? ""))
+                    .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                if source?.bound_sender == nil {
+                    SkiffInputFrame {
+                        SecureField(p.text("私聊发送 /bind 获取验证码", "Send /bind in private chat for a code"), text: $draft.bindingCode)
+                    }
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -348,6 +374,7 @@ struct MemberConnectorEditor: View {
                                             .accessibilityIdentifier("skiff-connector-name")
                                     }
                                 }
+                                trustControl
                                 Toggle(p.text("启用", "Enabled"), isOn: $draft.enabled)
                                     .font(.system(size: 14, weight: .medium))
                                     .foregroundStyle(SkiffTheme.ink)
@@ -459,12 +486,6 @@ struct MemberConnectorEditor: View {
                 menuRow(title: p.text("来源适配器", "Source adapter"), value: draft.adapter.title(p)) {
                     Picker(p.text("来源适配器", "Source adapter"), selection: $draft.adapter) {
                         ForEach(WebhookAdapter.allCases) { Text($0.title(p)).tag($0) }
-                    }
-                }
-                SkiffHairlineDivider()
-                menuRow(title: p.text("权限", "Permission"), value: draft.permission.title(p)) {
-                    Picker(p.text("权限", "Permission"), selection: $draft.permission) {
-                        ForEach(WebhookPermission.allCases) { Text($0.title(p)).tag($0) }
                     }
                 }
                 SkiffHairlineDivider()

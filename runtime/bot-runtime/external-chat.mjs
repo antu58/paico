@@ -666,7 +666,7 @@ export async function externalChat(body,control,ctx){
     if(ref&&clean(ref)!==ref||engine!=="zcode"&&!ref)throw unrecoverable();
     const text=cleanReply(result.text);
     if(!text&&result.denied.size)throw cliError("cli_action_denied");
-    if(!text.trim())throw Object.assign(new Error("模型未返回答复"),{publicCode:"empty_reply"});
+    if(!text.trim()&&!ctx.committedCard?.())throw Object.assign(new Error("模型未返回答复"),{publicCode:"empty_reply"});
     projection?.update(result.text,true);
     if(!streamed)onDelta?.(text);
     const reply={text,thinking:clean(result.thinking).trim(),external_session_id:ref};

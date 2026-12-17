@@ -61,6 +61,10 @@ final class AppState: ObservableObject {
     let deviceTools = DeviceToolsController()
 
     var notificationTask: Task<Void, Never>?
+    var viewLeaseTask: Task<Void, Never>?
+    var viewGeneration = ""
+    let viewScene = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    var viewSequence = 0
     var syncTask: Task<Void, Never>?
     var streamGeneration = 0
     var lastNotificationEventID: String?
@@ -139,6 +143,7 @@ final class AppState: ObservableObject {
     @Published var activeConversation: String? {
         didSet {
             if let oldValue, oldValue != activeConversation { clearMemorySaveHint(for: oldValue) }
+            renewViewLease()
         }
     }
     var conversationOwner: UUID?

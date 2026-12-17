@@ -73,42 +73,15 @@ export class SkiffPushPresence {
   }
 }
 
-// The business event stream remains the sole source of online reminders.
-export function eventPush(event: WorkspaceEvent, workspace: Workspace, english: boolean): LocalNotificationPayload | undefined {
-  const p = event.payload;
-  if (p.operation === "delete") return;
-  let text: [string,string] | undefined;
-  let session = typeof p.session_id === "string" ? p.session_id : event.resource_type === "session" ? event.resource_id : undefined;
-  let tag = event.event_id;
-  if (event.type === "message.created" && p.operation === "insert" && p.role === "assistant") {
-    const message=workspace.sessions.find(s=>s.session_id===session)?.messages.find(m=>m.message_id===event.resource_id);
-    if (!message || message.interrupted || (message.status && message.status!=="sent")) return;
-    if(message.question_card?.kind==="agent-approval"){
-      if(message.card_status)return;
-      text=["有一项权限申请需要你确认。","A permission request needs your decision."];
-      tag="approval:"+message.message_id;
-    }else text = ["收到一条新回复。","You have a new reply."];
-  } else if (event.type === "question.updated" && (p.needs_you === true || (event.resource_type === "item" && workspace.items.some(item=>item.item_id===event.resource_id && item.status==="needs-you")))) {
-    if(workspace.sessions.find(s=>s.session_id===session)?.messages.some(m=>m.question_card?.kind==="agent-approval"&&!m.card_status))return;
-    text = ["有一项操作需要你确认。","An action needs your confirmation."];
-  } else if (event.type === "notification.created" && p.status === "pending") {
-    text = ["有一项操作需要你处理。","An action needs your attention."];
-  } else if (event.type === "toast" && p.kind === "schedule.failed" && event.resource_type === "schedule") {
-    text = ["定时任务状态已更新。","A scheduled task has updated."];
-  } else if (event.type === "connector.updated" && p.status === "error") {
-    text = ["连接器需要检查。","A connector needs attention."];
-  } else if (event.type === "worker.updated" || event.type === "collaboration.updated") {
-    const record = event.type === "worker.updated" ? workspace.workers?.find(w=>w.worker_id===event.resource_id) : workspace.collaborations?.find(c=>c.id===event.resource_id);
-    const status = typeof p.status === "string" ? p.status : record?.status;
-    if (!status || !["waiting_user","succeeded","completed","failed"].includes(status)) return;
-    text = status === "waiting_user" ? ["任务需要你确认。","A task needs confirmation."] : status === "failed" ? ["任务执行失败。","A task failed."] : ["任务已完成。","A task completed."];
-    tag = event.type + ":" + event.resource_id + ":" + status;
-    if (!session && record) session = "origin_session_id" in record ? record.origin_session_id : workspace.sessions.find(s=>s.worker_ids?.includes(event.resource_id) || s.workers?.some(w=>w.id===event.resource_id))?.session_id;
-  }
-  if (!text) return;
-  const row = workspace.sessions.find(s=>s.session_id===session);
-  const bot = row?.bot_id || (typeof p.bot_id === "string" ? p.bot_id : undefined);
-  return {title:english?"PaiCo":"派派协作",body:text[english?1:0],deepLink:pushLink(bot,session),tag};
+// Only a server verdict is a local notification. No transcript lookup.
+export function eventPush(event: WorkspaceEvent, _workspace: Workspace, _english: boolean): LocalNotificationPayload | undefined {
+  const {notice_id,bot_id,session_id,title,body}=event.payload;
+  if(event.type!=="notice.ready"||event.resource_type!=="session"||event.resource_id!==session_id||
+    typeof notice_id!=="string"||!/^[a-f0-9]{32}$/.test(notice_id)||typeof bot_id!=="string"||
+    typeof title!=="string"||typeof body!=="string"||!body)return;
+  const deepLink=pushLink(bot_id,session_id);
+  if(deepLink==="skiff://home")return;
+  return {title,body,deepLink,tag:notice_id};
 }
 
 export const pageActive = () => document.visibilityState === "visible" && document.hasFocus();
@@ -122,7 +95,7 @@ export function createPushNotifications(options: PushClientOptions, bridge: Desk
     // Native click event comes back via the narrow preload IPC.
     const sdk = new ElectronPushClient({...options,suppressWhenFocused:false,host:{
       isSupported:()=>true,isWindowFocused:pageActive,focusWindow:()=>{},
-      createNotification:payload=>({on:()=>{},show:()=>{void bridge.notifyPush!({title:payload.title,body:payload.body,deepLink:payload.deepLink||"skiff://home",...(payload.tag?.startsWith("approval:")?{activityId:payload.tag.slice(9)}:{})}).catch(()=>{});}})
+      createNotification:payload=>({on:()=>{},show:()=>{void bridge.notifyPush!({title:payload.title,body:payload.body,deepLink:payload.deepLink||"skiff://home",...(payload.tag?{noticeId:payload.tag}:{})}).catch(()=>{});}})
     }});
     const dispose=bridge.onPushNavigate?.(navigate);
     return {notify:(payload:LocalNotificationPayload)=>sdk.notify(payload),dispose:()=>{dispose?.();void bridge.clearPushNotices?.().catch(()=>{});}};

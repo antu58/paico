@@ -393,24 +393,20 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 
 	var hook protocol.BotWebhookCredential
 	must(json.Unmarshal(call("POST", "/bots/"+bot+"/webhooks", "createBotWebhook", `{"name":"Agy fixture webhook"}`, 201).Body.Bytes(), &hook))
-	webhooks := a.webhookDispatcher()
 	runWebhook := func() protocol.BotWebhookAccepted {
 		t.Helper()
 		var accepted protocol.BotWebhookAccepted
 		must(json.Unmarshal(call("POST", "/bots/"+bot+"/webhooks/"+hook.Webhook.ID+"/test", "testBotWebhook", "", 202).Body.Bytes(), &accepted))
-		if !webhooks.work(ctx) {
-			t.Fatal("webhook delivery was not claimed")
+		if exists(ctx, a.db, "SELECT FROM admissions WHERE source_id=$1", accepted.TaskID) {
+			t.Fatal("sample invoked an engine")
 		}
 		return accepted
 	}
 	firstWebhook := runWebhook()
-	readCall("/scheduled-chat", map[string]any{"engine": "agy", "model": "beta", "thinking": "low", "external_session_id": nil, "webhook_permission": "analyze_only"})
-	assertState(firstWebhook.SessionID, "agy", "agy-context", "idle")
 	secondWebhook := runWebhook()
 	if secondWebhook.SessionID != firstWebhook.SessionID {
 		t.Fatal("webhook reuse opened another session")
 	}
-	readCall("/scheduled-chat", map[string]any{"engine": "agy", "external_session_id": "agy-context", "webhook_permission": "analyze_only"})
 
 	failTurn.Store(true)
 	failed = chat(empty, "retry fixture", 503)
@@ -437,10 +433,12 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	assertState(*s.SessionID, "agy", "agy-context", "idle")
 	thirdWebhook := runWebhook()
 	if thirdWebhook.SessionID != firstWebhook.SessionID ||
-		!exists(ctx, a.db, "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND status='failed' AND error_message LIKE '%平台默认%'", thirdWebhook.TaskID) {
+		!exists(ctx, a.db, "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND status='succeeded' AND is_sample", thirdWebhook.TaskID) {
 		t.Fatal("disabled webhook silently migrated")
 	}
-	assertState(firstWebhook.SessionID, "agy", "agy-context", "idle")
+	if countMessages(firstWebhook.SessionID) != 0 {
+		t.Fatal("diagnostic produced model history")
+	}
 	// A permanent engine failure is acknowledged by the receipt dispatcher
 	// without invoking a different engine or duplicating the terminal result.
 	fallbackWorker := id()

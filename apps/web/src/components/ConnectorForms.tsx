@@ -52,7 +52,8 @@ export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
   const [inbound, setInbound] = useState(original?.inbound_enabled ?? true);
   const [outbound, setOutbound] = useState(original?.outbound_enabled ?? false);
   const [adapter, setAdapter] = useState(original?.adapter || "standard");
-  const [permission, setPermission] = useState(original?.permission || "analyze_only");
+  const [trust, setTrust] = useState(base?.trust_mode || "require_approval");
+  const [proof,setProof]=useState("");
   const [sessionMode, setSessionMode] = useState(original?.session_mode || "reuse");
   const [rate, setRate] = useState(String(original?.rate_limit_per_hour ?? 60));
   const [target, setTarget] = useState(original?.target_url || "");
@@ -72,7 +73,7 @@ export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
     if (kind === "webhook") {
       config.inbound_enabled = inbound;
       config.outbound_enabled = outbound;
-      if (inbound) Object.assign(config, {adapter, permission, session_mode: sessionMode, rate_limit_per_hour: Number(rate)});
+      if (inbound) Object.assign(config, {adapter, session_mode: sessionMode, rate_limit_per_hour: Number(rate)});
       config.reply_callback = inbound && outbound && callback;
       if (outbound) {
         Object.assign(config, {target_url: target.trim(), http_method: method, signing_header: header.trim(), events: selected});
@@ -83,10 +84,12 @@ export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
       if (providerSecret.trim()) config[kind === "wechat" ? "secret" : "app_secret"] = providerSecret;
       config.allowed_senders = [...new Set(senders.split(/[,，\n]/).map(s => s.trim()).filter(Boolean))];
     }
-    const input = {kind, name: name.trim(), enabled, config};
+    const input = {kind, name: name.trim(), enabled, config, trust_mode:trust};
     const changed = Object.fromEntries(Object.entries(config).filter(([k, v]) =>
       JSON.stringify(v) !== JSON.stringify(original?.[k as keyof typeof original])));
     const patch = {
+      ...(trust !== (base?.trust_mode||"require_approval") ? {trust_mode: trust} : {}),
+      ...(trust==="full_trust"&&proof.trim()?{binding_code:proof.trim()}:{}),
       ...(Object.keys(changed).length ? {config: changed} : {}),
       ...(enabled !== base?.enabled ? {enabled} : {}),
       ...(input.name !== base?.name ? {name: input.name} : {}),
@@ -101,6 +104,18 @@ export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
     <fieldset disabled={busy} className="member-connector-fields">
       <Field label={t("名称", "Name")}><input autoFocus required maxLength={120} value={name} onChange={e => setName(e.target.value)}/></Field>
       <SwitchRow label={t("启用连接器", "Enable connector")} checked={enabled} change={setEnabled}/>
+      {(kind !== "webhook" || inbound) && <>
+        <Field label={t("入口信任","Incoming requests")}><select aria-label={t("入口信任","Incoming requests")} value={trust} onChange={e=>setTrust(e.target.value as typeof trust)}>
+          <option value="require_approval">{t("需要审批","Require approval")}</option>
+          <option value="bot_judged">{t("替我判断","Let Pai decide")}</option>
+          <option value="full_trust" disabled={kind==="webhook"||!base}>{t("完全信任","Full trust")}</option>
+        </select></Field>
+        {trust==="bot_judged"&&<small>{t("派派可读取记忆并直接处理请求。请只接入可信来源。","Pai can read memory and handle requests directly. Use trusted sources only.")}</small>}
+        {trust==="full_trust"&&<>
+          <small>{t("此私聊等同本人操作。","This private chat acts as you.")} {base?.bound_sender}</small>
+          {!base?.bound_sender&&<Field label={t("私聊发送 /bind 获取验证码","Send /bind in private chat for a code")}><input type="password" autoComplete="off" required value={proof} onChange={e=>setProof(e.target.value)}/></Field>}
+        </>}
+      </>}
       {kind !== "webhook" ? <>
         <Field label={kind === "wechat" ? t("智能机器人 ID", "WeCom bot ID") : "App ID"}>
           <input required={enabled} maxLength={256} value={providerId} onChange={e => setProviderId(e.target.value)}/></Field>
@@ -114,8 +129,6 @@ export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
           {inbound && <div className="connector-field-grid">
             <Field label={t("来源适配器", "Source adapter")}><select aria-label={t("来源适配器", "Source adapter")} value={adapter} onChange={e => setAdapter(e.target.value as WebhookAdapter)}>
               {Object.entries(adapters).map(([id, label]) => <option key={id} value={id}>{id === "standard" ? t("通用", "Generic") : label}</option>)}</select></Field>
-            <Field label={t("权限", "Permission")}><select aria-label={t("权限", "Permission")} value={permission} onChange={e => setPermission(e.target.value as typeof permission)}>
-              <option value="analyze_only">{t("仅分析", "Analyze only")}</option><option value="auto_dispatch">{t("标为待处理", "Flag for review")}</option></select></Field>
             <Field label={t("会话模式", "Conversation mode")}><select aria-label={t("会话模式", "Conversation mode")} value={sessionMode} onChange={e => setSessionMode(e.target.value as typeof sessionMode)}>
               <option value="reuse">{t("复用会话", "Reuse chat")}</option><option value="new_each">{t("每次新建", "New each time")}</option></select></Field>
             <Field label={t("每小时调用上限", "Calls per hour")}><input type="number" min={1} max={300} step={1} required value={rate} onChange={e => setRate(e.target.value)}/></Field>

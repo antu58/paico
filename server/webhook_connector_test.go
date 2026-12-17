@@ -89,7 +89,7 @@ func TestUnifiedWebhookDirectionsPostgres(t *testing.T) {
 		must(json.Unmarshal(b, &msg))
 		if ev, ok := msg["event"].(string); ok {
 			events <- ev
-		} else if msg["summary"] == "成员回复" && msg["reply"] == "成员回复" {
+		} else if msg["summary"] != "" && msg["summary"] == msg["reply"] && !strings.Contains(string(b), "private") {
 			events <- "reply"
 		} else {
 			t.Errorf("unexpected callback %v", msg)
@@ -112,10 +112,11 @@ func TestUnifiedWebhookDirectionsPostgres(t *testing.T) {
 		t.Fatal("missing real member session")
 	}
 	d := a.webhookDispatcher()
-	d.execute = func(context.Context, webhookJob) (chatModelReply, error) {
-		return chatModelReply{Text: "成员回复"}, nil
+	if d.workCallback(ctx) {
+		t.Fatal("early callback")
 	}
-	if !d.work(ctx) || !d.workCallback(ctx) {
+	approveAndFinish(t, a, ctx, job["task_id"].(string))
+	if !d.workCallback(ctx) || d.workCallback(ctx) {
 		t.Fatal("missing queued callback")
 	}
 	for _, status := range []string{"succeeded", "failed"} {
@@ -148,10 +149,8 @@ func TestUnifiedWebhookDirectionsPostgres(t *testing.T) {
 		t.Fatal("cross-member event")
 	}
 	// Turn off outbound after admission, before either queue is consumed.
-	inbound(rotated.InboundSecret, 202)
-	if !d.work(ctx) {
-		t.Fatal("missing second turn")
-	}
+	second := inbound(rotated.InboundSecret, 202)
+	approveAndFinish(t, a, ctx, second["task_id"].(string))
 	exec(ctx, a.db, "INSERT INTO connector_webhook_queue(user_id,connector_id,event,payload) VALUES($1,$2,'bot.send','{}')", user, v.ID)
 	manage("PATCH", path, "updateBotConnector", map[string]any{"outbound_enabled": false, "target_url": ""}, 200)
 	if !d.workCallback(ctx) || !a.workConnectorWebhook(ctx) || len(events) != 0 {

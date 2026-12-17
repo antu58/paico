@@ -243,7 +243,8 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
     var inbound by remember { mutableStateOf(config.str("inbound_enabled", "true").toBoolean()) }
     var outbound by remember { mutableStateOf(config.str("outbound_enabled").toBoolean()) }
     var adapter by remember { mutableStateOf(config.str("adapter", "standard")) }
-    var permission by remember { mutableStateOf(config.str("permission", "analyze_only")) }
+    var trust by remember { mutableStateOf(initial?.trust_mode ?: "require_approval") }
+    var bindingCode by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(config.str("session_mode", "reuse")) }
     var rate by remember { mutableStateOf(config.str("rate_limit_per_hour", "60")) }
     var target by remember { mutableStateOf(config.str("target_url")) }
@@ -274,7 +275,6 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
                 values.addProperty("reply_callback", inbound && outbound && reply)
                 if (inbound) {
                     values.addProperty("adapter", adapter)
-                    values.addProperty("permission", permission)
                     values.addProperty("session_mode", mode)
                     values.addProperty("rate_limit_per_hour", rate.toInt())
                 }
@@ -293,6 +293,8 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
             if (initial != null) values.keySet().removeAll { values[it] == config[it] }
             save(json("config" to values).apply {
                 if (creating) addProperty("kind", kind)
+                if (initial?.trust_mode != trust) addProperty("trust_mode", trust)
+                if (trust == "full_trust" && bindingCode.isNotBlank()) addProperty("binding_code", bindingCode.trim())
                 if (name.trim() != initial?.name) addProperty("name", name.trim())
                 if (enabled != initial?.enabled) addProperty("enabled", enabled)
             })
@@ -300,6 +302,21 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
     ) {
         Field(name, { name = it }, model.t("名称", "Name"), modifier = Modifier.fillMaxWidth().testTag("connector-name"))
         ToggleField(model.t("启用", "Enabled"), enabled, "form-enabled") { enabled = it }
+        if (!hook || inbound) {
+            Choice(model.t("入口信任", "Incoming requests"), trust, buildList {
+                add("require_approval" to model.t("需要审批", "Require approval"))
+                add("bot_judged" to model.t("替我判断", "Let Pai decide"))
+                if (!hook && !creating) add("full_trust" to model.t("完全信任", "Full trust"))
+            }, { trust = it })
+            if (trust == "bot_judged") Text(model.t("派派可读取记忆并直接处理请求。请只接入可信来源。",
+                "Pai can read memory and handle requests directly. Use trusted sources only."), style = MaterialTheme.typography.bodySmall)
+            if (trust == "full_trust") {
+                Text(model.t("此私聊等同本人操作。", "This private chat acts as you.") + initial?.bound_sender.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall)
+                if (initial?.bound_sender.isNullOrBlank()) Field(bindingCode, { bindingCode = it },
+                    model.t("私聊发送 /bind 获取验证码", "Send /bind in private chat for a code"), secret = true, keyboard = KeyboardType.Password)
+            }
+        }
         if (!hook) {
             Field(
                 account, { account = it }, if (wecom) model.t("智能机器人 ID", "Bot ID") else "App ID",
@@ -318,11 +335,6 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
                 Choice(model.t("来源", "Source"), adapter, WebhookAdapter.entries.map {
                     it.wire to if (it == WebhookAdapter.Standard) model.t("通用", "Generic") else it.label
                 }, { adapter = it })
-                Choice(
-                    model.t("权限", "Permission"), permission,
-                    listOf("analyze_only" to model.t("仅分析", "Analyze only"), "auto_dispatch" to model.t("标为待处理", "Flag for review")),
-                    { permission = it }
-                )
                 Choice(
                     model.t("会话模式", "Conversation"), mode,
                     listOf("reuse" to model.t("复用", "Reuse"), "new_each" to model.t("每次新建", "New each time")),

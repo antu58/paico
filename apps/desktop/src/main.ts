@@ -599,6 +599,14 @@ function installIpc() {
     },
     true,
   );
+  let locked=false, suspended=false;
+  const viewChanged=()=>{if(window&&!window.isDestroyed())window.webContents.send("skiff:view-change");};
+  powerMonitor.on("lock-screen",()=>{locked=true;viewChanged();});
+  powerMonitor.on("unlock-screen",()=>{locked=false;viewChanged();});
+  powerMonitor.on("suspend",()=>{suspended=true;viewChanged();});
+  powerMonitor.on("resume",()=>{suspended=false;viewChanged();});
+  handle("skiff:view-idle",()=>!locked&&!suspended&&window&&!window.isDestroyed()&&window.isVisible()&&window.isFocused()&&!window.isMinimized()
+    ?powerMonitor.getSystemIdleTime()*1000:60000);
   const pushNotices = new NativePushNotices(
     ({title,body})=>Notification.isSupported()?new Notification({title,body}):undefined,
     deepLink=>{

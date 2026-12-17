@@ -4,6 +4,8 @@ import "time"
 
 // BotWebhook is the credential-free management and workspace representation.
 type BotWebhook struct {
+	TrustMode          string               `json:"trust_mode"`
+	PolicyRevision     int64                `json:"policy_revision"`
 	ID                 string               `json:"id"`
 	BotID              string               `json:"bot_id"`
 	PublicID           string               `json:"public_id"`

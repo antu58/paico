@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -80,7 +79,7 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 			exec(f.ctx, f.a.db, "DELETE FROM bot_collaboration_turns WHERE worker_id=$1", worker) // receipt already handled in this fixture
 			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", target, busyTurn)
 			var submit func(text string) string
-			var work func(context.Context) bool
+
 			if channel == "webhook" {
 				t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("k", 32))
 				path := "/api/v1/bots/" + f.bot + "/webhooks"
@@ -98,72 +97,68 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 					}
 					return platformObject(t, response)["session_id"].(string)
 				}
-				work = f.a.webhookDispatcher().work
 			} else {
 				event := f.external(channel, "p2p")
 				submit = func(text string) string { _, session := f.submit(event, text); return session }
-				work = f.a.imDispatcher().workModel
 			}
 			runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var in map[string]any
-				must(json.NewDecoder(r.Body).Decode(&in))
-				prompt := in["message"].(string)
-				reply := "在当前会话答复"
-				if r.URL.Path == "/chat" {
-					if !strings.Contains(prompt, "本会话活动任务") || !strings.Contains(prompt, worker) || !strings.Contains(prompt, channel) {
-						t.Errorf("target context: %s", prompt)
-					}
-					reply = "已在原项目会话处理"
-				} else {
-					for _, field := range []string{target, task, "P-001", "检查登录页面", "核对页面", worker} {
-						if strings.Contains(prompt, field) {
-							t.Errorf("unexpected private field %s in connector task context", field)
-						}
-					}
-					if strings.Contains(prompt, "修改验收范围") {
-						// An external message cannot mint an owner turn by forwarding.
-						for name, args := range map[string]map[string]string{
-							"create_project_task": {"project_code": "P-001", "title": "Unauthorized"},
-							"update_project_task": {"task_id": task, "status": "done"},
-						} {
-							request := httptest.NewRequest("POST", "/internal/tools/"+name, bytes.NewReader(mustJSON(args)))
-							request.Header.Set("Authorization", "Bearer "+in["token"].(string))
-							denied := httptest.NewRecorder()
-							f.a.handler().ServeHTTP(denied, request)
-							if denied.Code != 403 {
-								t.Errorf("external %s returned %d: %s", name, denied.Code, denied.Body)
-							}
-						}
-						args := map[string]string{"target_task_id": task, "project_code": "P-001", "message": "请补充验收清单"}
-						req := httptest.NewRequest("POST", "/internal/tools/forward_to_session", bytes.NewReader(mustJSON(args)))
-						req.Header.Set("Authorization", "Bearer "+in["token"].(string))
-						response := httptest.NewRecorder()
-						f.a.handler().ServeHTTP(response, req)
-						if response.Code != 403 {
-							t.Errorf("forward returned %d: %s", response.Code, response.Body)
-						}
-						reply = "请主人在工作台决定"
-					}
-				}
-				jsonOut(w, 200, map[string]string{"text": reply})
+				t.Error("external request reached model before approval")
 			}))
 			defer runtime.Close()
 			f.a.runtimeURL = runtime.URL
 			source := submit("修改验收范围")
-			if !work(f.ctx) || f.a.foregroundDispatcher().claim(f.ctx) != nil {
-				t.Fatal("busy target was not serialized")
+			if f.a.foregroundDispatcher().claim(f.ctx) != nil {
+				t.Fatal("unapproved request queued a model turn")
 			}
 			cf.fact(`SELECT 1 WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND queue_input->'source'->>'kind'='forward')`, target)
-			cf.fact("SELECT 1 FROM session_messages WHERE session_id=$1 AND content='请主人在工作台决定' AND role='assistant'", source)
+			cf.fact("SELECT FROM admissions WHERE scope_json->>'thread'=$1 AND status='pending'", source)
 			cf.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", target, busyTurn)
-			if submit("普通问候") != source || !work(f.ctx) {
+			if submit("普通问候") != source {
 				t.Fatal("unrelated input changed the external session")
 			}
-			cf.fact("SELECT 1 FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='在当前会话答复'", source)
+			cf.fact("SELECT FROM admissions WHERE scope_json->>'thread'=$1 AND status='pending' HAVING count(distinct session_id)=2", source)
 			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", target)
 			if f.a.foregroundDispatcher().claim(f.ctx) != nil {
 				t.Fatal("unrelated input queued another forward")
 			}
+			// Each approval must produce its own real answer, not turn the
+			// original channel or the owner's busy project into a new grant.
+			approved := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var in map[string]any
+				must(json.NewDecoder(r.Body).Decode(&in))
+				prompt := in["message"].(string)
+				for _, field := range []string{target, task, "P-001", "检查登录页面", "核对页面", worker} {
+					if strings.Contains(prompt, field) {
+						t.Error("private project leaked into admitted turn")
+					}
+				}
+				token := in["token"].(string)
+				cf.tool(token, "create_project_task", map[string]any{"project_code": "P-001", "title": "Unauthorized"}, 403)
+				cf.tool(token, "update_project_task", map[string]any{"task_id": task, "status": "done"}, 403)
+				cf.tool(token, "forward_to_session", map[string]any{"target_task_id": task, "message": "transfer"}, 403)
+				reply := "在当前会话答复"
+				if strings.Contains(prompt, "修改验收范围") {
+					reply = "请主人在工作台决定"
+				}
+				jsonOut(w, 200, map[string]string{"text": reply})
+			}))
+			defer approved.Close()
+			f.a.runtimeURL = approved.URL
+			for _, pair := range [][2]string{{"修改验收范围", "请主人在工作台决定"}, {"普通问候", "在当前会话答复"}} {
+				var approval, session, bound, decision string
+				must(f.a.db.QueryRow(`SELECT id,session_id,task_id,decision_id FROM admissions WHERE scope_json->>'thread'=$1 AND strpos(scope_json->>'goal',$2)>0 AND status='pending'`, source, pair[0]).Scan(&approval, &session, &bound, &decision))
+				callPlatform(t, f.a, "POST", "/api/v1/sessions/"+session+"/approvals/"+approval, "answerApproval", string(mustJSON(map[string]string{"task_id": bound, "activity_id": decision, "decision": "allow"})), false, 200)
+				job := f.a.foregroundDispatcher().claimAccount(f.ctx, f.p.UserID)
+				if job == nil || job.session != session || session == target || session == source {
+					t.Fatal("wrong admitted session")
+				}
+				f.a.runBackgroundForeground(f.ctx, job)
+				f.a.settleIngress(f.ctx)
+				cf.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content=$2 AND question_card IS NULL HAVING count(*)=1", session, pair[1])
+			}
+			cf.fact("SELECT FROM items WHERE id=$1 AND status='doing'", task)
+			cf.fact(`SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND queue_input#>>'{source,kind}'='forward')`, target)
+			cf.fact(`SELECT FROM admissions WHERE scope_json->>'thread'=$1 AND finalized_at IS NOT NULL HAVING count(*) FILTER(WHERE parent_admission_id IS NULL)=2`, source)
 		})
 	}
 }

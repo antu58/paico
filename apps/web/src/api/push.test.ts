@@ -7,14 +7,13 @@ import type { DesktopBridge } from "../desktop";
 
 const flush = async () => { for(let i=0;i<10;i++)await Promise.resolve(); };
 describe("push integration",()=>{
-  it("distinguishes active approvals in the same session and ignores resolved cards",()=>{
-    const messages=["a","b"].map(message_id=>({message_id,role:"assistant",content:"private",question_card:{kind:"agent-approval",activity_id:message_id},card_status:null as string|null}));
-    const workspace={sessions:[{session_id:"s",bot_id:"b",messages}]} as unknown as Workspace;
-    const notice=(id:string)=>eventPush({event_id:id,type:"message.created",resource_type:"message",resource_id:id,user_id:"account",occurred_at:"",payload:{operation:"insert",role:"assistant",session_id:"s"}},workspace,true);
-    expect(notice("a")).toMatchObject({tag:"approval:a",body:"A permission request needs your decision."});
-    messages[0].card_status="allowed";
-    expect(notice("a")).toBeUndefined();
-    expect(notice("b")?.tag).toBe("approval:b");
+  it("routes only a server notice without relying on cached messages",()=>{
+    const event:WorkspaceEvent={event_id:"1",type:"notice.ready",resource_type:"session",resource_id:"s",user_id:"account",occurred_at:"",
+      payload:{notice_id:"a".repeat(32),session_id:"s",bot_id:"b",title:"PaiCo",body:"A decision needs your attention."}};
+    expect(eventPush(event,{} as Workspace,true)).toMatchObject({tag:"a".repeat(32),deepLink:"skiff://bot/b/session/s"});
+    expect(eventPush({...event,resource_id:"wrong"},{} as Workspace,true)).toBeUndefined();
+    for(const type of ["question.updated","worker.updated","toast","collaboration.updated","notification.created","connector.updated"])
+      expect(eventPush({...event,type},{} as Workspace,true)).toBeUndefined();
   });
   it("resolves uncached historical sessions from REST and refuses wrong ownership",async()=>{
     const workspace={account:{user_id:"account"},bots:[{bot_id:"bot1"}],sessions:[{session_id:"old",bot_id:"bot1"}]} as unknown as Workspace;
@@ -26,10 +25,10 @@ describe("push integration",()=>{
     expect(await resolvePushTarget("skiff://home","account",load)).toBeNull();
     expect(load).toHaveBeenCalledTimes(3);
   });
-  it("uses fixed notification text and routes a committed assistant reply, not transient streaming or user messages",()=>{
+  it("does not infer notices from raw messages or streaming",()=>{
     const workspace={sessions:[{session_id:"session1",bot_id:"bot1",messages:[{message_id:"message",role:"assistant",content:"private content",status:"sent"}]}]} as unknown as Workspace;
     const event={event_id:"event",type:"message.created",resource_type:"message",resource_id:"message",user_id:"account",occurred_at:"",payload:{operation:"insert",role:"assistant",session_id:"session1"}} satisfies WorkspaceEvent;
-    expect(eventPush(event,workspace,true)).toMatchObject({body:"You have a new reply.",deepLink:"skiff://bot/bot1/session/session1"});
+    expect(eventPush(event,workspace,true)).toBeUndefined();
     expect(eventPush({...event,type:"chat.stream.delta"},workspace,true)).toBeUndefined();
     expect(eventPush({...event,payload:{...event.payload,role:"user"}},workspace,true)).toBeUndefined();
   });

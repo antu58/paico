@@ -21,6 +21,16 @@ type toolRule struct {
 // Names are Core operations, not the grouped MCP display names. The runtime
 // only projects the resulting set. Resource and lease checks stay transactional.
 func policyMatrix(c callContext, f toolFacts) []toolRule {
+	if c.IngressID != "" {
+		execute := c.TrustMode == requireApproval || c.TrustMode == fullTrust
+		return []toolRule{
+			{f.private, false, []string{"list_memory_topics", "read_memory_topic", "read_memory_index"}},
+			{f.private && f.save && c.TrustMode == fullTrust, false, []string{"save_memory"}},
+			{true, true, []string{"ask_project_task"}},
+			{execute, false, []string{"lookup_nodes", "lookup_bots"}},
+			{execute, true, []string{"dispatch_worker", "send_to_bot", "update_project_task"}},
+		}
+	}
 	plain, full, ro := c.Permission == "plain_chat", c.Permission == "full", c.Permission == "read_only" && c.Project != ""
 	hook := c.Webhook.ID != "" || c.Webhook.Permission != ""
 	internal := !c.External && !c.IM && !hook && c.Project == ""
@@ -89,6 +99,9 @@ func (c *callContext) issueTools(payload map[string]any) {
 }
 
 func (a *app) authorizeTool(ctx context.Context, c callContext, name string) context.Context {
+	if c.IngressID != "" {
+		require(ingressLive(ctx, a.db, c), 403, "request no longer active")
+	}
 	// These verify a runtime lease, and are not callable MCP actions.
 	if name == "schedule_turn_valid" || name == "collaboration_turn_valid" {
 		return ctx

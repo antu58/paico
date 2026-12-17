@@ -17,6 +17,7 @@ import { api, nodeApi } from "./api";
 import { cloudEngineNames, cloudSetupOf, isCloudConflict, needsCloudSetup } from "./api/cloudAgents";
 import { CloudOnboarding, type CloudProjectionChange } from "./components/CloudModels";
 import { WindowControls } from "./components/WindowControls";
+import { displayChat, presentOnce, viewing } from "./api/visibility";
 import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageActive, resolvePushTarget, eventPush, shouldSuppress } from "./api/push";
 import type { WorkspaceEvent } from "./api/notifications";
 import { GlobalSearch } from "./components/GlobalSearch";
@@ -195,7 +196,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const pushNavigate = useRef<(url:string)=>void>(()=>{});
   const pushNavigationRevision=useRef(0);
   const visibleChatRef = useRef<string|null>(null);
-  visibleChatRef.current = page === "bots" ? sessionId : null;
   useEffect(()=>{
     if(api.mode!=="remote" || !state?.account || !authIdentity()) return;
     const identity=authIdentity();
@@ -529,24 +529,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       refreshing = false,
       retryDelay = 100;
     const domains=new Set<string>(),sessionIds=new Set<string>();
-    const reminderEvents=new Map<string,WorkspaceEvent>();
-    const deliverReminders=(next:Workspace,events:WorkspaceEvent[])=>{
-      const push=pushRef.current;
-      if(!push || next.offline)return;
-      for(const event of events){
-        if(event.type==="question.updated"&&typeof event.payload.activity_id==="string"&&event.payload.status!=="needs-you"){
-          void desktop?.clearPushNotices?.(event.payload.activity_id).catch(()=>{});
-        }
-        const notice=eventPush(event,next,lang==="en");
-        if(!notice || (notice.tag && push.seen.has(notice.tag)))continue;
-        if(notice.tag){
-          if(push.seen.size>=1024)push.seen.delete(push.seen.values().next().value!);
-          push.seen.add(notice.tag);
-        }
-        if(!shouldSuppress(notice,push.active(),visibleChatRef.current)) {
-          try { push.notices.notify(notice); } catch { /* Native permission or OS failure must not interrupt SSE. */ }
-        }
-      }
+    const deliverReminder=async(event:WorkspaceEvent)=>{
+      const push=pushRef.current, next=workspaceRef.current;
+      if(!push||!next)return;
+      const notice=eventPush(event,next,lang==="en");
+      if(!notice?.tag||push.seen.has(notice.tag))return;
+      if(push.seen.size>=1024)push.seen.delete(push.seen.values().next().value!);
+      push.seen.add(notice.tag);
+      if(shouldSuppress(notice,(await viewing())<60000,visibleChatRef.current))return;
+      await presentOnce(event.user_id+"."+notice.tag,()=>{if(push===pushRef.current)push.notices.notify(notice);});
     };
     const schedule = () => {
       pending = true;
@@ -571,8 +562,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const snapshot=new AbortController();snapshotController=snapshot;
       const requestedSessions=[...sessionIds],requestedDomains=[...domains],streamsBefore=liveChatsRef.current;
       if(requestedSessions.length>512)requestedDomains.push("sessions");
-      const requestedReminders=[...reminderEvents.values()];
-      domains.clear();sessionIds.clear();reminderEvents.clear();
+      domains.clear();sessionIds.clear();
       let applied=false;
       try {
         const epoch = revision.current;
@@ -593,14 +583,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             if(!next.offline)setCloudSuppressedUser(undefined);
           }
           updateLiveChats(settleLiveChats(liveChatsRef.current,streamsBefore,next));
-          deliverReminders(next,requestedReminders);
         } else pending = true;
       } catch {
         // Preserve visible state and retry transient snapshot failures.
         pending = true;
         if(!snapshot.signal.aborted)retryDelay = Math.min(Math.max(1000, retryDelay * 2), 15_000);
       } finally {
-        if(!applied){requestedReminders.forEach(e=>reminderEvents.set(e.event_id,e));requestedDomains.forEach(d=>domains.add(d));requestedSessions.forEach(id=>sessionIds.add(id));}
+        if(!applied){requestedDomains.forEach(d=>domains.add(d));requestedSessions.forEach(id=>sessionIds.add(id));}
         refreshing = false;
         if(immediatePending&&isCurrent()){immediatePending=false;retryDelay=100;void refresh();}
         else if (pending && isCurrent()) schedule();
@@ -692,9 +681,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       } else if(event.type==="memory.save.status"){
         memorySaveStore.applyEvent(event);
       } else {
-        if(pushRef.current && ["message.created","question.updated","worker.updated","collaboration.updated","notification.created","toast","connector.updated"].includes(event.type)) {
-          reminderEvents.set(event.event_id,event);
-          if(reminderEvents.size>512)reminderEvents.delete(reminderEvents.keys().next().value!);
+        if(event.type==="notice.ready"){void deliverReminder(event).catch(()=>{});return;}
+        if(event.type==="notice.closed"){
+          const tag=event.payload.notice_id;
+          if(typeof tag==="string"&&/^[a-f0-9]{32}$/.test(tag)){
+            pushRef.current?.seen.add(tag);
+            void desktop?.clearPushNotices?.(tag).catch(()=>{});
+          }
+          return;
         }
         if(event.resource_type==="node"||event.resource_type==="node_agent"||event.type.startsWith("node.")||event.type==="cloud_storage.updated")domains.add("nodes");
         if(event.type==="node.updated"&&event.resource_id==="cloud"&&workspaceRef.current?.cloud_setup!==undefined)domains.add("cloud_setup");
@@ -1313,6 +1307,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     }
   }
   const [chatTask,setChatTask]=useState<string>();
+  const viewedSession = page === "bots" && !searchOpen && !chatTask && !state?.offline && !(mobile && (drawer || panel))
+    ? session?.session_id ?? null : null;
+  visibleChatRef.current = viewedSession;
+  useEffect(()=>displayChat(viewedSession),[viewedSession,state?.account?.user_id]);
   useEffect(()=>setChatTask(undefined),[sessionId,page]);
   const taskDetail=chatTask&&[...state?.tasks??[],...state?.projects.flatMap(p=>p.tasks??[])??[]].find(t=>t.id===chatTask);
   const openTaskChat = async (owner: string, id: string, activity?:Partial<import("./api/models").ProjectActivity>) => {

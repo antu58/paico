@@ -133,7 +133,12 @@ extension AppState {
               let account = transportAccount else { return }
         let generation = streamGeneration
         let lastEventID = lastNotificationEventID
-        let stream = NotificationStream(gateway: gateway, transport: notificationTransport)
+        let stream = NotificationStream(gateway: gateway, transport: notificationTransport,
+            viewIdentity: viewInstallation + ":" + viewScene, onViewReady: { [weak self] value in
+                guard let self, self.streamGeneration == generation else { return }
+                self.viewGeneration = value
+                if self.activeConversation != nil { self.renewViewLease() }
+            })
         let service = auth
         notificationTask = Task { [weak self] in
             await stream.run(token: session.token, userID: account.user_id, expiresAt: session.expiresAt, lastEventID: lastEventID, auth: service) { [weak self] signal in
@@ -156,6 +161,8 @@ extension AppState {
             notificationReady = true
             requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: !freshCloud)
         case .disconnected:
+            viewGeneration = ""
+            viewLeaseTask?.cancel()
             firstHandshake = false
             initialCloudSnapshotAt = nil
             clearMemorySaveHints()
@@ -304,7 +311,30 @@ extension AppState {
                         refreshCloud: cloud, sessionIDs: Set(changedSession.map { [$0] } ?? []))
         }
     }
+    var viewInstallation: String {
+        String(SHA256.hash(data: Data(preferences.installationID.utf8)).map { String(format: "%02x", $0) }.joined().prefix(32))
+    }
+    func renewViewLease() {
+        viewLeaseTask?.cancel()
+        guard !viewGeneration.isEmpty, sceneActive, !preview else { return }
+        let generation = viewGeneration
+        viewLeaseTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.viewGeneration == generation, self.sceneActive else { return }
+                self.viewSequence += 1
+                let visible = UIApplication.shared.isProtectedDataAvailable && UIApplication.shared.applicationState == .active
+                    ? self.activeConversation ?? "" : ""
+                try? await self.repository.reportView(self.viewInstallation, scene: self.viewScene, generation: generation,
+                                                      sequence: self.viewSequence, session: visible)
+                guard !visible.isEmpty else { return }
+                do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            }
+        }
+    }
     func stopNotifications() {
+        viewGeneration = ""
+        viewLeaseTask?.cancel()
+        viewLeaseTask = nil
         if notificationTask != nil { firstHandshake = false }
         initialCloudSnapshotAt = nil
         streamGeneration += 1

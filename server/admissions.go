@@ -66,13 +66,14 @@ func (a *app) requestExternalAdmission(ctx context.Context, c callContext, i inp
 // Only this owner-only endpoint can mint the latter. No external text is
 // replayed as an owner instruction, even on a retry after a crash.
 func decideAdmission(ctx context.Context, t *sql.Tx, p actor, session, task, activity, approval, status string) {
-	var goal string
-	err := t.QueryRowContext(ctx, `SELECT a.scope_json->>'goal' FROM admissions a JOIN decisions d ON (d.user_id,d.id,d.task_id,d.session_id,d.task_epoch)=(a.user_id,a.decision_id,a.task_id,a.session_id,a.task_epoch)
+	var goal, origin string
+	var version int
+	err := t.QueryRowContext(ctx, `SELECT a.scope_json->>'goal',a.origin,a.policy_version FROM admissions a JOIN decisions d ON (d.user_id,d.id,d.task_id,d.session_id,d.task_epoch)=(a.user_id,a.decision_id,a.task_id,a.session_id,a.task_epoch)
  JOIN items i ON (i.user_id,i.id,i.epoch)=(a.user_id,a.task_id,a.task_epoch)
  WHERE a.user_id=$1 AND a.session_id=$2 AND a.task_id=$3 AND a.decision_id=$4 AND a.id=$5 AND a.status='pending' AND i.status='needs-you'
- AND a.expires_at>clock_timestamp() AND a.revoked_at IS NULL AND a.policy_version=1 AND d.kind='admission' AND d.status='pending'
+ AND a.expires_at>clock_timestamp() AND a.revoked_at IS NULL AND (a.policy_version=1 OR EXISTS(SELECT FROM bound_ingress r WHERE (r.user_id,r.id)=(a.user_id,a.id))) AND d.revision=1 AND d.kind='admission' AND d.status='pending'
  AND d.target_id=a.id AND d.payload_json->'proposal'=a.scope_json AND d.payload_json#>>'{card,description}'=a.scope_json->>'goal'
- AND (a.channel='shared' OR EXISTS(SELECT FROM connectors c WHERE c.user_id=a.user_id AND c.bot_id=a.bot_id AND c.id=a.actor AND c.enabled AND (a.channel<>'webhook' OR c.config @> '{"inbound_enabled":true}')) OR $6='denied') FOR UPDATE`, p.UserID, session, task, activity, approval, status).Scan(&goal)
+ AND (a.channel='shared' OR EXISTS(SELECT FROM connectors c WHERE (a.policy_version<>1 OR c.updated_at<=a.created_at) AND c.user_id=a.user_id AND c.bot_id=a.bot_id AND c.id=a.actor AND c.enabled AND (a.channel<>'webhook' OR c.config @> '{"inbound_enabled":true}')) OR $6='denied') FOR UPDATE`, p.UserID, session, task, activity, approval, status).Scan(&goal, &origin, &version)
 	require(err != sql.ErrNoRows, 409, "approval no longer active")
 	must(err)
 	settleDecision(ctx, t, p.UserID, session, activity, status)
@@ -83,17 +84,24 @@ func decideAdmission(ctx context.Context, t *sql.Tx, p actor, session, task, act
 		return
 	}
 	command := id()
-	changed(ctx, t, `INSERT INTO admissions(user_id,id,channel,origin,source_id,parent_admission_id,actor,audience,bot_id,session_id,task_id,task_epoch,decision_id,scope_json,status,expires_at)
- SELECT user_id,$3,'internal',origin,$3,id,actor,'internal',bot_id,session_id,task_id,task_epoch,decision_id,scope_json,'active',least(expires_at,now()+interval '1 hour')
+	changed(ctx, t, `INSERT INTO admissions(user_id,id,channel,origin,source_id,parent_admission_id,actor,audience,bot_id,session_id,task_id,task_epoch,decision_id,scope_json,status,expires_at,policy_version)
+ SELECT user_id,$3,'internal',origin,$3,id,actor,'internal',bot_id,session_id,task_id,task_epoch,decision_id,scope_json,'active',least(expires_at,now()+interval '1 hour'),policy_version
  FROM admissions WHERE user_id=$1 AND id=$2`, p.UserID, approval, command)
+	if version == 2 {
+		changed(ctx, t, "UPDATE decisions SET result_ref=$3 WHERE user_id=$1 AND id=$2 AND result_ref IS NULL", p.UserID, activity, command)
+		queueIngress(ctx, t, command, session, goal, origin, command, task)
+		return
+	}
 	exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,queue_input) VALUES($1,$2,'user',$3,'queued','{"source":{"kind":"admission"}}')`, command, session, goal)
 }
 
 type admissionCommand struct{ ID, Task, Goal, Origin string }
 
-func (a *app) runAdmission(ctx context.Context, j *foregroundJob) bool {
+// Keep pre-M1 devices.use proposals narrow. They cannot become task.execute
+// grants. New connector requests never enter this compatibility path.
+func (a *app) runLegacyDeviceAdmission(ctx context.Context, j *foregroundJob) bool {
 	var cmd admissionCommand
-	err := a.db.QueryRowContext(ctx, `SELECT id,task_id,scope_json->>'goal',origin,expires_at FROM admissions WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND id=$4 AND channel='internal'`, j.p.UserID, j.bot, j.session, j.messageID).Scan(&cmd.ID, &cmd.Task, &cmd.Goal, &cmd.Origin, &j.p.Expires)
+	err := a.db.QueryRowContext(ctx, `SELECT id,task_id,scope_json->>'goal',origin,expires_at FROM admissions WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND id=$4 AND channel='internal' AND policy_version=1 AND scope_json->>'action'='devices.use'`, j.p.UserID, j.bot, j.session, j.messageID).Scan(&cmd.ID, &cmd.Task, &cmd.Goal, &cmd.Origin, &j.p.Expires)
 	if err == sql.ErrNoRows {
 		return false
 	}
@@ -122,7 +130,7 @@ func consumeAdmission(ctx context.Context, t *sql.Tx, user, bot, task, goal, job
  WHERE (a.user_id,a.bot_id,a.session_id,a.id,a.task_id)=($1,$2,$3,$4,$5) AND a.scope_json->>'goal'=$6 AND a.scope_json->>'action'='devices.use'
  AND a.status='active' AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp() AND a.policy_version=1 AND i.status='doing'
  AND parent.status='approved' AND parent.revoked_at IS NULL AND parent.scope_json=a.scope_json AND parent.decision_id=a.decision_id
- AND (parent.channel='shared' OR EXISTS(SELECT FROM connectors c WHERE c.user_id=a.user_id AND c.bot_id=a.bot_id AND c.id=a.actor AND c.enabled AND (parent.channel<>'webhook' OR c.config @> '{"inbound_enabled":true}')))
+ AND (parent.channel='shared' OR EXISTS(SELECT FROM connectors c WHERE c.updated_at<=parent.created_at AND c.user_id=a.user_id AND c.bot_id=a.bot_id AND c.id=a.actor AND c.enabled AND (parent.channel<>'webhook' OR c.config @> '{"inbound_enabled":true}')))
  AND (d.user_id,d.id,d.task_id,d.task_epoch)=(a.user_id,a.decision_id,a.task_id,a.task_epoch) AND d.result_ref IS NULL AND d.status='accepted' AND d.payload_json->'proposal'=a.scope_json
  AND EXISTS(SELECT FROM bot_sessions s WHERE s.id=$3 AND s.active_turn_id=$8 AND s.deleting_at IS NULL)`, user, bot, origin.Session, cmd.ID, task, goal, job, origin.Turn)
 	must(err)
@@ -137,6 +145,7 @@ func (a *app) expireAdmissions(ctx context.Context) {
 			log.Print("admission expiration deferred")
 		}
 	}()
+	a.settleIngress(ctx)
 	var due []struct{ User, Session, Decision, Task string }
 	must(json.Unmarshal(many(ctx, a.db, `SELECT user_id AS "User",session_id AS "Session",decision_id AS "Decision",task_id AS "Task" FROM admissions WHERE status='pending' AND expires_at<=now() LIMIT 100`), &due))
 	for _, d := range due {

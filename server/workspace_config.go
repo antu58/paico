@@ -28,6 +28,9 @@ func (p workspaceAction) card(title string) map[string]any {
 }
 
 func workspaceSessionTurn(ctx context.Context, t *sql.Tx, call callContext) {
+	if call.IngressID != "" {
+		require(ingressLive(ctx, t, call), 403, "request no longer active")
+	}
 	if call.workspaceMode() == "continuation" {
 		require(liveContinuation(ctx, t, call), 403, "continuation expired")
 	}

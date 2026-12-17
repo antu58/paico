@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -360,7 +359,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 		parseAccepted(inbound(c, body, sign(c, body, "valid")))
 		var sample protocol.BotWebhookAccepted
 		must(json.Unmarshal(manage("POST", base+"/"+c.Webhook.ID+"/test", "testBotWebhook", p, nil, 202), &sample))
-		if !exists(ctx, db, "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND is_sample AND signature_valid AND status='accepted'", sample.TaskID) {
+		if !exists(ctx, db, "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND is_sample AND signature_valid AND status='succeeded' AND admission_id IS NULL AND callback_status=''", sample.TaskID) {
 			t.Fatalf("sample pipeline failed: %s", adapter)
 		}
 		if adapter == "standard" || adapter == "stripe" {
@@ -383,6 +382,20 @@ func TestBotWebhooksPostgres(t *testing.T) {
 		want(inbound(rotated, body, sign(rotated, body, "deleted")), 404)
 	}
 	remove(standard)
+	exec(ctx, db, "DELETE FROM bot_webhook_admissions WHERE user_id=$1", p.UserID)
+	judged := create(map[string]any{"trust_mode": botJudged})
+	patch(judged, map[string]any{"trust_mode": fullTrust}, 400)
+	automaticRequest := parseAccepted(inbound(judged, body, sign(judged, body, "strong")))
+	if !exists(ctx, db, "SELECT FROM admissions WHERE source_id=$1 AND status='active' AND decision_id IS NULL AND scope_json->>'mode'='bot_judged'", automaticRequest.TaskID) {
+		t.Fatal("signed unique event did not enter bounded judgment")
+	}
+	want(inbound(judged, eventBody, sign(judged, eventBody, "strong")), 409)
+	patch(judged, map[string]any{"trust_mode": requireApproval}, 200)
+	if exists(ctx, db, "SELECT FROM live_ingress g JOIN admissions r ON r.id=g.root_id WHERE r.source_id=$1", automaticRequest.TaskID) {
+		t.Fatal("stale webhook grant")
+	}
+	a.settleIngress(ctx)
+	remove(judged)
 	exec(ctx, db, "DELETE FROM bot_webhook_admissions WHERE user_id=$1", p.UserID)
 	limited := create(map[string]any{"rate_limit_per_hour": 2})
 	for _, delivery := range []string{"limit-1", "limit-2"} {
@@ -427,100 +440,19 @@ func TestBotWebhooksPostgres(t *testing.T) {
 		}
 	}
 
-	// Exercise the actual background model path, server-owned capability and
-	// callback signing using a deterministic Claude response. The fixture's work
-	// is an ordinary document summary, with a simulated decision card.
 	analyze := create(map[string]any{"secret": "fixture-analysis-secret", "callback_url": "https://8.8.8.8/webhook"})
-	auto := create(map[string]any{"permission": "auto_dispatch", "secret": "fixture-auto-secret", "session_mode": "new_each"})
-	failed := create(map[string]any{"session_mode": "new_each"})
-	var analysisAttempts atomic.Int32
-	dispatched := make(chan struct{}, 1)
-	gate := make(chan struct{})
-	var release sync.Once
-	defer release.Do(func() { close(gate) })
-	connectCloud, closeCloud := reauditSocket(t, a, p, "claude")
-	cloud := connectCloud("cloud")
-	defer closeCloud(cloud, "cloud")
-	seedPrivateMemory(a, p.UserID, bot)
-	assertTasks := seedPrivateTasks(t, a, p, bot)
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/scheduled-chat" {
-			w.WriteHeader(503)
-			return
+	auto := create(map[string]any{"permission": "auto_dispatch", "secret": "fixture-auto-secret"})
+	analysis := parseAccepted(inbound(analyze, body, sign(analyze, body, "async")))
+	automatic := parseAccepted(inbound(auto, body, sign(auto, body, "async")))
+	for _, d := range []protocol.BotWebhookAccepted{analysis, automatic} {
+		if !exists(ctx, db, `SELECT FROM admissions a JOIN decisions d ON d.id=a.decision_id JOIN bot_webhook_deliveries w ON w.admission_id=a.id WHERE a.source_id=$1 AND a.session_id<>$2 AND d.status='pending' AND w.status='waiting' AND w.completed_at IS NULL AND w.callback_status=''`, d.TaskID, d.SessionID) {
+			t.Fatal("legacy mode bypassed approval")
 		}
-		var payload map[string]any
-		if json.NewDecoder(r.Body).Decode(&payload) != nil {
-			w.WriteHeader(400)
-			return
-		}
-		assertExternalMemory(t, a, payload)
-		assertTasks(payload)
-		message, _ := payload["message"].(string)
-		token, _ := payload["token"].(string)
-		permission, _ := payload["webhook_permission"].(string)
-		if !strings.Contains(message, "Inbound webhook") || !strings.Contains(message, "Untrusted data") || strings.Contains(message, "never-store-this") {
-			t.Error("unsafe or missing webhook prompt boundary")
-		}
-		tool := func(name string, raw []byte) *httptest.ResponseRecorder {
-			req := httptest.NewRequest("POST", "/internal/tools/"+name, bytes.NewReader(raw))
-			req.Header.Set("Authorization", "Bearer "+token)
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-			return rec
-		}
-		if c := tool("schedule_turn_valid", []byte("{}")); c.Code != 204 {
-			t.Errorf("webhook turn validation: %d %s", c.Code, c.Body.String())
-		}
-		if strings.Contains(message, "simulated-failure") {
-			w.WriteHeader(503)
-			return
-		}
-		if c := tool("update_self_profile", []byte(`{"name":"not-authorized"}`)); c.Code != 403 {
-			t.Errorf("profile mutation permitted: %d", c.Code)
-		}
-		if permission == "analyze_only" {
-			switch analysisAttempts.Add(1) {
-			case 1:
-				jsonOut(w, 503, map[string]string{"code": "storage_busy"})
-				return
-			case 2:
-				jsonOut(w, 200, map[string]string{"text": " "})
-				return
-			}
-			if c := tool("route_to_active_task_session", mustJSON(map[string]string{"target_session_id": id(), "message": "转达"})); c.Code != 403 {
-				t.Errorf("analyze-only forward got %d", c.Code)
-			}
-			if c := tool("webhook_needs_attention", []byte("{}")); c.Code != 403 {
-				t.Errorf("attention tool got %d: %s", c.Code, c.Body.String())
-			}
-			select {
-			case dispatched <- struct{}{}:
-			default:
-			}
-			select {
-			case <-r.Context().Done():
-				return
-			case <-gate:
-			}
-			if c := tool("dispatch_worker", []byte(`{"task":"Summarize the fixture event","node_id":"cloud"}`)); c.Code != 403 {
-				t.Errorf("analyze-only dispatch got %d: %s", c.Code, c.Body.String())
-			}
-			jsonOut(w, 200, map[string]string{"text": "已分析，需用户确认。fixture-analysis-secret"})
-			return
-		}
-		if permission != "auto_dispatch" {
-			t.Errorf("missing webhook permission %q", permission)
-		}
-		for _, name := range []string{"dispatch_worker", "send_to_bot", "forward_to_session", "save_memory", "read_memory_index", "set_device_defaults"} {
-			if c := tool(name, []byte("{}")); c.Code != 403 {
-				t.Errorf("untrusted action %s: %d", name, c.Code)
-			}
-		}
-		// auto_dispatch is now an automatic review flag, even without an escalation call.
-		jsonOut(w, 200, map[string]string{"text": "等待主人决定"})
-	}))
-	defer runtime.Close()
-	a.runtimeURL = runtime.URL
+	}
+	want(inbound(auto, eventBody, sign(auto, eventBody, "async")), 409)
+	if a.foregroundDispatcher().claim(ctx) != nil {
+		t.Fatal("premature turn")
+	}
 	callbackResult := make(chan protocol.BotWebhookCallback, 2)
 	dispatcher := a.webhookDispatcher()
 	a.connectorHTTP.webhookClient = &http.Client{Transport: webhookRoundTrip(func(req *http.Request) (*http.Response, error) {
@@ -538,69 +470,20 @@ func TestBotWebhooksPostgres(t *testing.T) {
 		callbackResult <- cb
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
 	})}
-	queueCtx, stop := context.WithCancel(ctx)
-	queueDone := make(chan struct{})
-	go func() { defer close(queueDone); dispatcher.run(queueCtx) }()
-	defer func() { release.Do(func() { close(gate) }); stop(); <-queueDone }()
-	admissionDone := make(chan *httptest.ResponseRecorder, 1)
-	go func() { admissionDone <- inbound(analyze, body, sign(analyze, body, "async")) }()
-	var analysis protocol.BotWebhookAccepted
-	select {
-	case rec := <-admissionDone:
-		analysis = parseAccepted(rec)
-	case <-time.After(5 * time.Second):
-		t.Fatal("HTTP acceptance was blocked by model execution")
+	var session, taskID, decision, key string
+	must(db.QueryRow("SELECT session_id,task_id,decision_id,id FROM admissions WHERE source_id=$1", analysis.TaskID).Scan(&session, &taskID, &decision, &key))
+	manage("POST", "/api/v1/sessions/"+session+"/approvals/"+key, "answerApproval", p, map[string]any{"task_id": taskID, "activity_id": decision, "decision": "allow"}, 200)
+	j := a.foregroundDispatcher().claim(ctx)
+	if j == nil || !a.finishPlainChat(j.p, j.session, j.turn, "private result", "", true) {
+		t.Fatal("missing grant")
 	}
-	select {
-	case <-dispatched:
-	case <-time.After(8 * time.Second):
-		t.Fatal("background model was not invoked")
-	}
-	if !exists(ctx, db, "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND status='running'", analysis.TaskID) {
-		t.Fatal("expected in-flight job")
-	}
-	release.Do(func() { close(gate) })
-	automatic := parseAccepted(inbound(auto, body, sign(auto, body, "auto")))
-	failBody := []byte(`{"event":"simulated-failure"}`)
-	failure := parseAccepted(inbound(failed, failBody, sign(failed, failBody, "failed")))
-	waitFor := func(label, query string, args ...any) {
-		t.Helper()
-		deadline := time.Now().Add(12 * time.Second)
-		for time.Now().Before(deadline) {
-			if exists(ctx, db, query, args...) {
-				return
-			}
-			time.Sleep(25 * time.Millisecond)
-		}
-		t.Fatalf("timed out waiting for %s", label)
-	}
-	waitFor("analysis attention and callback", "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND status='needs_you' AND callback_status='succeeded'", analysis.TaskID)
-	if analysisAttempts.Load() != 3 || !exists(ctx, db, "SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant')=1", analysis.SessionID) {
-		t.Fatal("unsafe analysis retry")
-	}
-	if replay := parseAccepted(inbound(analyze, body, sign(analyze, body, "async"))); replay.TaskID != analysis.TaskID {
-		t.Fatal("duplicate delivery after retry")
-	}
-	waitFor("auto delivery terminal", "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND status='needs_you' AND needs_attention", automatic.TaskID)
-	waitFor("failure notification", "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND status='failed'", failure.TaskID)
-	if exists(ctx, db, "SELECT 1 FROM workers WHERE session_id IN ($1,$2)", analysis.SessionID, automatic.SessionID) {
-		t.Fatal("analyze_only created a worker")
-	}
-	for _, delivery := range []protocol.BotWebhookAccepted{analysis, automatic} {
-		if !exists(ctx, db, `SELECT FROM admissions a JOIN decisions d ON (d.user_id,d.id)=(a.user_id,a.decision_id) JOIN bot_sessions s ON (s.user_id,s.id)=(a.user_id,a.session_id)
-        WHERE a.source_id=$1 AND a.channel='webhook' AND a.status='pending' AND d.status='pending' AND s.needs_you AND s.id<>$2`, delivery.TaskID, delivery.SessionID) {
-			t.Fatal("missing owner-only external approval")
-		}
-	}
-	if exists(ctx, db, "SELECT FROM bot_sessions WHERE id=$1 AND needs_you", failure.SessionID) {
-		t.Fatal("failed delivery is not a pending decision")
-	}
-	if !exists(ctx, db, "SELECT 1 FROM user_notifications WHERE user_id=$1 AND kind='webhook.failed' AND resource_id=$2 AND status='pending'", p.UserID, failed.Webhook.ID) {
-		t.Fatal("missing durable failure notification")
+	a.settleIngress(ctx)
+	if !dispatcher.workCallback(ctx) || dispatcher.workCallback(ctx) {
+		t.Fatal("expected exactly one callback")
 	}
 	select {
 	case cb := <-callbackResult:
-		if cb.TaskID != analysis.TaskID || cb.WebhookID != analysis.WebhookID || cb.SessionID != analysis.SessionID || cb.Status != "needs_you" || cb.CompletedAt.IsZero() || cb.Summary == "" {
+		if cb.TaskID != analysis.TaskID || cb.WebhookID != analysis.WebhookID || cb.SessionID != analysis.SessionID || cb.Status != "succeeded" || strings.Contains(cb.Reply, "private") || cb.CompletedAt.IsZero() || cb.Summary == "" {
 			t.Errorf("incomplete callback: %+v", cb)
 		}
 	default:

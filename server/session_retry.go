@@ -68,7 +68,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 		require(!exists(ctx, t, "SELECT FROM admissions WHERE user_id=$1 AND id=$2 AND channel='internal'", p.UserID, messageID), 409, "请核对原任务结果")
 		require(!collaborationOrigin, 409, "请通过原协作单重新发送")
-		require(!exists(ctx, t, `SELECT FROM session_messages WHERE id=$1 AND (queue_input->'source'->>'kind'='schedule' OR queue_input ? 'effect_attempted')`, messageID), 409, "请核对原任务结果")
+		require(!exists(ctx, t, `SELECT FROM session_messages WHERE id=$1 AND (queue_input->'source'->>'kind' IN ('schedule','admission') OR queue_input ? 'effect_attempted')`, messageID), 409, "请核对原任务结果")
 		require(!exists(ctx, t, `SELECT 1 FROM connector_inbox WHERE session_id=$1 AND turn_id=$2`, key, oldTurn.String), 409, "请在原连接器对话重新发送消息")
 		require(!exists(ctx, t, deviceHandoff, key, oldTurn.String), 409, localized(userLanguage(ctx, t, p.UserID), "设备任务已提交，请查看任务卡。", "Device work already submitted. Check the task card."))
 		require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND status='queued' AND NOT(queue_input ? 'canceling') UNION ALL SELECT FROM bot_collaboration_turns WHERE session_id=$1 AND turn_id IS NULL`, key), 409, localized(userLanguage(ctx, t, p.UserID), "请在当前队列处理完后重试。", "Retry when the conversation queue is empty."))

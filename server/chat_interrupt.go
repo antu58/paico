@@ -22,6 +22,7 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 	if stopped.turn == "" {
 		return
 	}
+	ingressOutcome(ctx, t, session, stopped.turn, "", "stopped")
 	partial := ""
 	if stream := a.chatStreams.get(p.UserID, session, stopped.turn); stream != nil {
 		partial = stream.freeze()
@@ -244,6 +245,7 @@ func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 // remote deletion (or a lost HTTP response). The same DELETE may be retried
 // to finish releasing objects. Never roll back a completed remote DELETE.
 func markQueuedCancellation(ctx context.Context, t *sql.Tx, session, message string) {
+	exec(ctx, t, `UPDATE admissions SET outcome='stopped' WHERE session_id=$1 AND id=(SELECT queue_input#>>'{source,grant}' FROM session_messages WHERE id=$2 AND session_id=$1)`, session, message)
 	var status string
 	must(t.QueryRowContext(ctx, `SELECT CASE WHEN `+foregroundOwned+` THEN status ELSE 'collaboration' END FROM session_messages m WHERE session_id=$1 AND id=$2 AND role='user' FOR UPDATE`, session, message).Scan(&status))
 	require(status == "queued", 409, "message is no longer queued")

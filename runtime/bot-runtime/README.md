@@ -60,7 +60,7 @@ Codex 交互轮次仅预放行本地 `find_actions`。其余调用按同一线�
 
 Codex 仅在 `plain_chat`、`task_write_allowed=true` 且有 `turn_id` 时使用 `app-server --stdio`。默认 `CLOUD_CLI_APPROVAL_MODE=prompt`，`CLOUD_CLI_APPROVAL_SECONDS=150`（1–180）。命令、文件、权限和需确认的 MCP 请求交给主人单次允许或拒绝。传操作类别与目标枚举 `workspace/network/external/skiff`，本地工具还传精确动作键，不传命令、参数或路径。其余七种适配器声明 `interactive_approval:false`，不模拟暂停。
 
-没有原生调用事件的引擎由 MCP 桥为每次请求生成独立标识。CLI 对本地服务的信任只用于接入；已获授权的内部设备使用、记忆及任务动作免通用确认。外部执行请求经 `admissions.request` 在主人侧生成待批卡，不能借此获取内部权限。`prompt` 下其他需审批的动作按次请求确认。Core 按本轮、动作和两项摘要核销一次。`connectors.send` 在 `full_auto` 下也要确认实际目标，原文不随审批请求发送。
+没有原生调用事件的引擎由 MCP 桥为每次请求生成独立标识。CLI 对本地服务的信任只用于接入；已获授权的内部设备使用、记忆及任务动作免通用确认。IM 和 Webhook 由 Core 在调用模型前裁决准入。`ingress` 只消费 Core 签发的能力和受众；`bot_judged` 的记忆工具仅提供查阅。已落卡的轮次可返回空正文，未提交结果的空答复仍失败。`prompt` 下其他需审批的动作按次请求确认。Core 按本轮、动作和两项摘要核销一次。`connectors.send` 在 `full_auto` 下也要确认实际目标，原文不随审批请求发送。
 
 审批只在当前请求内有效。Core 建卡前的 HTTP 409 `code:"APPROVAL_EXPIRED"` 与建卡后的 `status:"expired"` 同样处理，其他 409 不视为超时。原生审批、非原生桥接审批与 `full_auto` 外发确认超时均终止当前轮次，返回 HTTP 409 `APPROVAL_EXPIRED`；已开始输出的 NDJSON 流在终止错误帧中携带相同状态和代码。超时、断连或子进程退出后须重新发起，不保留可续跑的授权。诊断只记录类别、结果、关联标识与耗时。
 

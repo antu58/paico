@@ -253,6 +253,16 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		approvedDestination = a.consumeApproval(ctx, call, envelope, r)
 		resolveActionTarget(ctx, a.db, call, i)
 	}
+	if call.IngressID != "" {
+		switch tool {
+		case "ask_project_task", "update_project_task", "dispatch_worker", "send_to_bot", "run_on_node":
+			require(i["task_id"] == nil || i.str("task_id") == call.SourceTaskID, 403, "request task mismatch")
+			for _, k := range []string{"task_code", "target_task_id", "target_session_id", "target_worker_id", "depends_on_id", "collaboration_id", "project_code", "project_id", "unlink_project"} {
+				require(i[k] == nil, 403, "request target mismatch")
+			}
+			i["task_id"] = mustJSON(call.SourceTaskID)
+		}
+	}
 	if call.SourceTaskID != "" && (tool == "dispatch_worker" || tool == "send_to_bot") && i["task_id"] == nil && i["task_code"] == nil && i["collaboration_id"] == nil && i["target_task_id"] == nil {
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}

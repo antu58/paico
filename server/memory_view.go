@@ -32,6 +32,12 @@ func admittedMemoryReceipt(ctx context.Context, q querier, c callContext) bool {
 }
 
 func (a *app) memoryAudience(ctx context.Context, q querier, c callContext) string {
+	if c.IngressID != "" {
+		if ingressLive(ctx, q, c) && a.owner(ctx, q, c.Actor) {
+			return originOwner
+		}
+		return externalMemoryAudience
+	}
 	if c.External || c.IM || c.Project != "" || c.Webhook.ID != "" || c.Webhook.Permission != "" {
 		return externalMemoryAudience
 	}
@@ -81,7 +87,9 @@ func (a *app) projectMemoryView(ctx context.Context, q querier, c callContext, p
 		must(q.QueryRowContext(ctx, `SELECT coalesce((SELECT extract(epoch from d.withdrawn_at)::text FROM memory_tombstones d
            JOIN memory_revisions r USING(user_id,bot_id,entry_id,revision)
            WHERE d.user_id=$1 AND d.bot_id=$2 AND r.status='retracted' ORDER BY d.withdrawn_at DESC LIMIT 1),'')`, c.Actor.UserID, c.Bot).Scan(&withdrawn))
-		if withdrawn != "" {
+		if c.IngressID != "" {
+			payload["audience_key"] = digest("ingress|" + c.IngressID + "|" + withdrawn)
+		} else if withdrawn != "" {
 			payload["audience_key"] = digest("owner-memory|" + withdrawn)
 		}
 	}

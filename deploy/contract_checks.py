@@ -27,6 +27,7 @@ def verify_connector_contract(contract):
         ("GET", root), ("POST", root), ("PATCH", item), ("DELETE", item),
         ("GET", item + "/status"), ("POST", item + "/test"),
         ("POST", item + "/rotate-secret"), ("POST", "/api/v1/sessions/{id}/close"),
+        ("POST", "/api/v1/notifications/visibility"),
     }
     oauth = {"alternatives": [{"requirements": [
         {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
@@ -35,7 +36,7 @@ def verify_connector_contract(contract):
                   for route in contract["business_routes"] if route["upstreams"] == ["http://skiff-server:8080"]
                   for op in route["operations"]}
     if any(operations.get(key) != oauth for key in secured):
-        raise SystemExit("Member connectors and session close must require skiff.access")
+        raise SystemExit("Member connectors, session close and visibility must require skiff.access")
     if operations.get(("POST", "/api/v1/webhooks/inbound/{publicId}")) != {"alternatives": [{"requirements": []}]}:
         raise SystemExit("Inbound Webhooks require public access with application signature verification")
     if any(path.endswith("/wechat/callback") for _, path in operations):

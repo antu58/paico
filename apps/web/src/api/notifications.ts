@@ -1,5 +1,6 @@
 import type { UserNotification, NotificationToast, Workspace } from "./models";
 import { authorizedFetch, getAuth, validAuth } from "./auth";
+import {viewStream} from "./visibility";
 import {desktop} from "../desktop";
 import type { Lang } from "../preferences";
 
@@ -142,6 +143,7 @@ export async function subscribeWorkspace(
       onChange();
       return;
     }
+    const view=viewStream(base);
     const attempt = new AbortController();
     const stop = () => attempt.abort();
     signal.addEventListener("abort", stop, {once: true});
@@ -154,7 +156,7 @@ export async function subscribeWorkspace(
     touched();
     try {
       const response = await authorizedFetch(base.replace(/\/$/, "") + "/notifications/stream", {
-        headers: { Accept: "text/event-stream", "X-Skiff-Notification-Features":"chat-stream-v1", ...(!desktop&&typeof navigator!=="undefined"?{"X-Skiff-Browser-Id":browserSessionId??=browserId(),"X-Skiff-Browser-Name":browserName(navigator.userAgent,navigator.maxTouchPoints).replace(" · "," / "),"X-Skiff-Browser-OS":browserOSVersion(navigator.userAgent,navigator.maxTouchPoints)}:{}) },
+        headers: { "X-Skiff-View":view.header, Accept: "text/event-stream", "X-Skiff-Notification-Features":"chat-stream-v1,notice-v1", ...(!desktop&&typeof navigator!=="undefined"?{"X-Skiff-Browser-Id":browserSessionId??=browserId(),"X-Skiff-Browser-Name":browserName(navigator.userAgent,navigator.maxTouchPoints).replace(" · "," / "),"X-Skiff-Browser-OS":browserOSVersion(navigator.userAgent,navigator.maxTouchPoints)}:{}) },
         signal: attempt.signal,
         cache: "no-store",
       });
@@ -179,6 +181,7 @@ export async function subscribeWorkspace(
             if (signal.aborted || attempt.signal.aborted || !getAuth()) return;
             if (type === "ready") {
               delay = 250;
+              view.ready();
               onReady?.();
               onChange(); // reconcile the durable cursor and active streams after subscribing
               return;
@@ -205,6 +208,7 @@ export async function subscribeWorkspace(
       // Brief disconnects are routine (service restarts, offline, token
       // revalidation). Reconnect with backoff, then synchronize from the cursor.
     } finally {
+      view.close();
       clearTimeout(watchdog!);
       signal.removeEventListener("abort", stop);
       attempt.abort();

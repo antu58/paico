@@ -256,6 +256,7 @@ final class PreviewRepository: WorkspaceRepository {
         var row = state.memberConnectors(botID).first { $0.id == baseline?.id } ?? Connector(
             id: UUID().uuidString, bot_id: botID, kind: draft.kind, name: draft.name,
             enabled: draft.enabled, configured: true, status: "configured", config: .init())
+        row.trust_mode = draft.trust.rawValue
         row.name = fields["name"] as? String ?? row.name
         row.enabled = fields["enabled"] as? Bool ?? row.enabled
         var config = try JSONSerialization.jsonObject(with: JSONEncoder().encode(row.config)) as? [String: Any] ?? [:]

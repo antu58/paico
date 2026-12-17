@@ -18,15 +18,6 @@ func refreshSessionNeedsYou(ctx context.Context, t *sql.Tx, user, session string
 		return
 	}
 	must(err)
-	if waiting {
-		exec(ctx, t, `INSERT INTO connector_inbox(user_id,bot_id,connector_id,session_id,external_chat_id,external_message_id,source_app_id,reply_id,sender_id,body,state,reply_text)
-		 SELECT c.user_id,c.bot_id,c.id,s.id,v.external_chat_id,'skiff.attention.'||gen_random_uuid(),c.app_id,'','','','reply',$3
-		 FROM connector_conversations v JOIN connectors c ON (c.user_id,c.id,c.bot_id)=(v.user_id,v.connector_id,v.bot_id)
-		 JOIN bot_sessions s ON s.id=v.session_id AND s.user_id=c.user_id
-		 WHERE s.user_id=$1 AND s.id=$2 AND c.enabled AND s.deleting_at IS NULL AND s.closed_at IS NULL
-		 AND v.last_activity_at>clock_timestamp()-interval '12 hours'
-		 AND NOT EXISTS(SELECT FROM connector_inbox i WHERE i.session_id=s.id AND i.state='running')`, user, session, imAttention(userLanguage(ctx, t, user)))
-	}
 	if order != "" {
 		changeOrderAttention(ctx, t, user, order, session, waiting)
 	}

@@ -606,6 +606,15 @@ func isMemoryTool(tool string) bool {
 // The active, same-account queue entry is the authorization. Optional dispatch
 // evidence refines success conditions; it isn't a second capability.
 func ownerMemoryEvidence(ctx context.Context, q querier, call callContext) (point memorySavePoint, ok bool) {
+	if call.IngressID != "" {
+		if call.TrustMode != fullTrust || call.Collaboration || !ingressLive(ctx, q, call) {
+			return
+		}
+		point.SourceMessageID = call.SourceMessageID
+		err := q.QueryRowContext(ctx, "SELECT content FROM session_messages WHERE id=$1 AND session_id=$2 AND turn_id=$3 AND role='user'", call.SourceMessageID, call.Session, call.Turn).Scan(&point.OwnerExcerpt)
+		mustUnlessNoRows(err)
+		return point, err == nil
+	}
 	if call.AdmittedMemoryReceipt && admittedMemoryReceipt(ctx, q, call) {
 		var worker string
 		must(q.QueryRowContext(ctx, `SELECT j.id,w.id,w.status,j.body FROM bot_collaboration_turns j

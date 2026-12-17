@@ -757,6 +757,27 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         notificationCenter = notificationCenter.update(row)
         retryingNotifications = retryingNotifications - id
     }
+    private var viewJob: Job? = null
+    private var windowFocused = false
+    internal fun setWindowFocused(value: Boolean) {
+        windowFocused = value
+        renewView()
+    }
+    internal fun renewView() {
+        viewJob?.cancel()
+        val stream = notifications ?: return
+        if (!notificationConnected || preview) return
+        viewJob = viewModelScope.launch {
+            do {
+                val locked = getApplication<Application>().getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != false
+                val session = if (foreground && windowFocused && !locked && page == Page.Bots &&
+                    !globalSearchOpen && taskDetail == null) viewedConversation else ""
+                try { stream.reportView(session) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                if (session.isEmpty()) return@launch
+                delay(12_000)
+            } while (notificationConnected)
+        }
+    }
     private var notificationJob: Job? = null
     private var notifications: WorkspaceNotifications? = null
     private var notificationConnected by mutableStateOf(false)
@@ -1052,7 +1073,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }, isForeground = { foreground }).also {
             it.reconcileRegistration(workspace.nodes)
         }
-        notifications = (endpoint as? AuthClient)?.let { WorkspaceNotifications(it, requireNotNull(workspace.account).user_id) }
+        notifications = (endpoint as? AuthClient)?.let { WorkspaceNotifications(it, requireNotNull(workspace.account).user_id).also { stream ->
+            stream.installation = installation.replace("-", "").lowercase()
+        } }
         nodeOperations?.start()
         signedIn = true
         if (!demo) runCatching { push.login(requireNotNull(workspace.account).user_id, false) }
@@ -1140,6 +1163,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     private fun stopRealtime() {
         realtimeGeneration++
+        viewJob?.cancel(); viewJob = null
         notificationJob?.cancel(); notificationJob = null
         refreshJob?.cancel(); refreshJob = null
         notificationConnected = false
@@ -1184,6 +1208,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     if (current()) {
                         if (!connected || !notificationConnected) clearMemorySaveHints()
                         notificationConnected = connected
+                        renewView()
                     }
                 },
                 onEvent = { event ->
@@ -1649,6 +1674,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             invalidateChatUpload()
         }
         viewedConversation = id
+        renewView()
         pendingConversationView = id.isNotBlank()
         loadViewedConversation()
     }

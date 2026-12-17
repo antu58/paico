@@ -350,60 +350,18 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	im := imFixture{a: a, p: p, bot: bot, ctx: ctx, t: t}
 	event := im.external("feishu", "p2p")
 	_, imSession := im.submit(event, "earlier IM history")
-	if !a.imDispatcher().workModel(ctx) {
-		t.Fatal("IM not claimed")
-	}
-	next("codex")
-	// A legacy owner turn in the same transcript must not be forwarded
-	// with the previous messages from this external audience.
-	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), imSession, privateHome)
 	patch("agy", "alpha", "high")
 	im.submit(event, "IM handoff input")
-	if !a.imDispatcher().workModel(ctx) {
-		t.Fatal("IM not claimed")
+	if a.foregroundDispatcher().claim(ctx) != nil || !exists(ctx, a.db, "SELECT FROM admissions WHERE scope_json->>'thread'=$1 AND status='pending' HAVING count(distinct session_id)=2", imSession) {
+		t.Fatal("engine switch bypassed approval")
 	}
-	verifyBackground(next("agy"), imSession, "/scheduled-chat", "earlier IM history", 1)
-	im.submit(event, "IM continuation")
-	if !a.imDispatcher().workModel(ctx) {
-		t.Fatal("IM not claimed")
-	}
-	if req := next("agy"); strings.Contains(req.Prompt, handoffStart) || req.Ref == "" {
-		t.Fatal(req)
-	}
-
-	exec(ctx, a.db, "UPDATE bot_sessions SET external_session_id='old-owner-ref',external_session_audience='' WHERE id=$1", imSession)
-	im.submit(event, "IM after legacy owner turn")
-	if !a.imDispatcher().workModel(ctx) {
-		t.Fatal("IM not claimed")
-	}
-	if req := next("agy"); req.Ref != "" || strings.Contains(req.Prompt, privateHome) {
-		t.Fatal("reused legacy native history", req)
-	}
-
 	var hook protocol.BotWebhookCredential
 	must(json.Unmarshal(callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/webhooks", "createBotWebhook", `{"name":"switch fixture"}`, false, 201).Body.Bytes(), &hook))
-	hookRun := func() protocol.BotWebhookAccepted {
-		t.Helper()
-		var accepted protocol.BotWebhookAccepted
-		must(json.Unmarshal(callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/webhooks/"+hook.Webhook.ID+"/test", "testBotWebhook", "", false, 202).Body.Bytes(), &accepted))
-		if !a.webhookDispatcher().work(ctx) {
-			t.Fatal("webhook not claimed")
-		}
-		return accepted
-	}
-	firstHook := hookRun()
-	next("agy")
-	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), firstHook.SessionID, privateQuote)
 	patch("codex", "alpha", "high")
-	if hookRun().SessionID != firstHook.SessionID {
-		t.Fatal("webhook session replaced")
+	callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/webhooks/"+hook.Webhook.ID+"/test", "testBotWebhook", "", false, 202)
+	if exists(ctx, a.db, "SELECT FROM admissions WHERE actor=$1", hook.Webhook.ID) {
+		t.Fatal("sample produced a grant")
 	}
-	verifyBackground(next("codex"), firstHook.SessionID, "/scheduled-chat", "reply agy", 1)
-	hookRun()
-	if req := next("codex"); strings.Contains(req.Prompt, handoffStart) || req.Ref == "" {
-		t.Fatal(req)
-	}
-
 	receiptSession := newSession()
 	originMessage := id()
 	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'user','earlier worker request')", originMessage, receiptSession)

@@ -22,7 +22,7 @@ function configure(row: MemberConnector, patch: MemberConnectorPatch): MemberCon
   let configured = false, firstInbound = false;
   if (row.kind === "webhook") {
     config.adapter ??= "standard";
-    config.permission ??= "analyze_only";
+    delete config.permission;
     config.session_mode ??= "reuse";
     config.rate_limit_per_hour ??= 60;
     config.http_method ??= "POST";
@@ -53,7 +53,7 @@ function configure(row: MemberConnector, patch: MemberConnectorPatch): MemberCon
     if (enabled && !configured) throw Error("provider credentials required");
   }
   const reset = !!app_secret || !!secret || outbound_secret !== undefined || JSON.stringify(config) !== JSON.stringify(row.config);
-  const updated: MemberConnector = {...row, config, enabled, name, configured,
+  const updated: MemberConnector = {...row, trust_mode:patch.trust_mode??row.trust_mode??"require_approval", config, enabled, name, configured,
     ...(reset && {last_test_ok:null, last_test_error:null, last_tested_at:null}),
     status: !enabled ? "disabled" : row.kind !== "webhook" || (!reset && row.last_test_ok) ? "connected" : "configured"};
   return firstInbound ? withSecret(updated) : updated;

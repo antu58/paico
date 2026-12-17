@@ -380,13 +380,14 @@ data class Worker(val id: String, val bot_id: String, val task: String, val stat
 data class Connector(val id: String, val name: String, val kind: String, val enabled: Boolean,
                      val configured: Boolean, val status: String, val config: JsonObject,
                      val last_tested_at: String?, val last_test_ok: Boolean?, val last_test_error: String?,
-                     val deliveries: List<BotWebhookDelivery>) {
+                     val deliveries: List<BotWebhookDelivery>, val trust_mode: String = "require_approval", val bound_sender: String = "") {
     companion object {
         fun from(row: JsonObject) = Connector(row.str("id"), row.str("name"), row.str("kind"),
             row.str("enabled").toBoolean(), row.str("configured").toBoolean(), row.str("status"),
             row.obj("config") ?: JsonObject(), row.str("last_tested_at").ifBlank { null },
             row.str("last_test_ok").toBooleanStrictOrNull(), row.str("last_test_error").ifBlank { null },
-            row.rows("deliveries").map(BotWebhookDelivery::from))
+            row.rows("deliveries").map(BotWebhookDelivery::from),
+            row.str("trust_mode").takeIf { it in listOf("bot_judged","full_trust") } ?: "require_approval", row.str("bound_sender"))
     }
 }
 

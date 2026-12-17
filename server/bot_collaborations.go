@@ -65,6 +65,9 @@ func (a *app) cancelCollaborationHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func collaborationCapability(ctx context.Context, q querier, call callContext) {
+	if call.IngressID != "" {
+		require(ingressLive(ctx, q, call), 403, "request no longer active")
+	}
 	if call.workspaceMode() == "continuation" {
 		require(liveContinuation(ctx, q, call), 403, "continuation expired")
 	}

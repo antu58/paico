@@ -90,6 +90,7 @@ type actor struct {
 	Expires         time.Time
 }
 type callContext struct {
+	IngressID, TrustMode           string
 	handoff                        chan<- struct{}
 	historyAudience                string // Trusted projection chosen before this turn's first call.
 	Tools                          *toolFacts
@@ -554,6 +555,7 @@ func (a *app) routes() []route {
 	add("POST", base+"/schedules/{id}/run", "runSchedule", a.runScheduleHTTP)
 	add("DELETE", base+"/schedules/{id}", "deleteSchedule", a.deleteScheduleHTTP)
 	add("GET", base+"/notifications", "listNotifications", a.listNotifications)
+	add("POST", base+"/notifications/visibility", "reportVisibility", a.reportVisibility)
 	add("POST", base+"/notifications/{id}/retry", "retryNotification", a.retryNotification)
 	add("POST", base+"/notifications/{id}/dismiss", "dismissNotification", a.dismissNotification)
 	add("POST", base+"/attachments", "uploadAttachment", a.uploadAttachment)

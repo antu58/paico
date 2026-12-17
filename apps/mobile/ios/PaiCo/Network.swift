@@ -902,6 +902,12 @@ struct Repository {
     func connectorsPath(_ botID: String, _ connectorID: String? = nil) -> String {
         Self.base + "/bots/" + HTTPClient.segment(botID) + "/connectors" + (connectorID.map { "/" + HTTPClient.segment($0) } ?? "")
     }
+    func reportView(_ installation: String, scene: String, generation: String, sequence: Int, session: String) async throws {
+        try await change(Self.base + "/notifications/visibility", "POST", [
+            "installation": installation, "scene": scene, "generation": generation, "seq": sequence,
+            "visible_session_id": session, "idle_ms": 0
+        ])
+    }
     func pendingNotifications() async throws -> NotificationPage {
         try await get(Self.base + "/notifications?status=pending")
     }

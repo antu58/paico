@@ -71,7 +71,9 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
       const name = channel.parentElement.querySelector("strong");
       const selector = channel.closest("header").querySelector(".session-select");
       return channel.clientWidth >= channel.scrollWidth && name.clientWidth >= name.scrollWidth
-        && selector.getBoundingClientRect().top + parseFloat(getComputedStyle(selector).paddingTop) >= name.getBoundingClientRect().bottom - 1;
+        && getComputedStyle(selector).color === "rgba(0, 0, 0, 0)"
+        && selector.getBoundingClientRect().top <= name.getBoundingClientRect().top
+        && selector.getBoundingClientRect().bottom >= name.getBoundingClientRect().bottom;
     });
     assert(readable, name + ": clipped member name or source in the chat header");
   }
@@ -81,6 +83,10 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
   await shot("member-info");
   for (const [channel,idLabel,secretLabel] of [[t("飞书","Feishu"),"App ID","App Secret"],[t("企业微信","WeCom"),t("智能机器人 ID","WeCom bot ID"),"Secret"]]) {
     await add(channel);
+    const trust = field(t("入口信任","Incoming requests"));
+    assert.equal(await trust.inputValue(), "require_approval");
+    await trust.selectOption("bot_judged");
+    await modal.getByText(t("派派可读取记忆并直接处理请求。请只接入可信来源。","Pai can read memory and handle requests directly. Use trusted sources only.")).waitFor();
     const label = t("产品协作", "Product team") + " · " + channel;
     await field(t("名称","Name")).fill(label);
     await field(idLabel).fill("team-bot");

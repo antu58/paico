@@ -23,7 +23,7 @@ function memoryOps(grant,names){
   const scope=grant.workspaceWriteMode===undefined?conversationScope(grant):grant;
   if(scope.permission==="memory_upkeep"||!privateMemory(scope))return [];
   const ops=memoryRead.some(name=>names.has(name))?["find"]:[];
-  if(names.has("save_memory"))ops.push("add",...(grant.continuation||scope.admittedReceipt||scope.workspaceWriteMode==="continuation"?[]:["update","forget"]));
+  if(names.has("save_memory")&&(!scope.ingress||scope.ingress==="full_trust"))ops.push("add",...(grant.continuation||scope.admittedReceipt||scope.workspaceWriteMode==="continuation"?[]:["update","forget"]));
   return ops;
 }
 function availableAction(grant,names,op){
@@ -223,7 +223,7 @@ export function approvalCall(body,tool,args){
   if(call.action)return {...approvalBinding(call),internal:internalAction(body.workspace_write_mode,call.action)};
 }
 function internalAction(mode,action){
-  return (mode==="direct"||mode==="continuation")&&catalog[action]?.internal===true;
+  return (mode==="direct"||mode==="continuation"||mode==="ingress")&&catalog[action]?.internal===true;
 }
 
 // Only the two opaque destination IDs are sent for Core's own target lookup.
@@ -357,7 +357,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     const grant=grants.get(token);
     if(!active(grant))throw new Error("Inactive MCP turn");
     const turn=grant.activeTurn;
-    return {mcpToolNames:allowedTools(grant).map(tool=>tool.name),correlationID:turn.correlationID,
+    return {committedCard:()=>turn.committedCard===true,mcpToolNames:allowedTools(grant).map(tool=>tool.name),correlationID:turn.correlationID,
       // CLI service trust permits transport, not an action. For adapters
       // without native item events the bridge itself owns the request ID.
       onHandoffTimeout(expire){turn.expireHandoff=expire},
@@ -491,6 +491,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         grant.permission==="plain_chat"&&grant.rootOrigin==="owner_workbench"&&!grant.external&&!grant.im&&!grant.project&&!grant.webhookPermission&&
         ["list_project_tasks","list_workers","list_collaborations"].includes(name));
       const result=await responseText(response,redact,preserveProjectPaths,name==="search_workspace",preserveMemory,preserveTaskPaths);
+      if(response.ok&&!result.isError&&["ask_project_task","send_to_bot","dispatch_worker"].includes(name))turn.committedCard=true;
       if(name==="dispatch_worker"&&response.status===202&&!result.isError){
         const data=JSON.parse(result.content[0].text.replace(/^HTTP 202: /,""));
         if(data.accepted===true && data.activity){

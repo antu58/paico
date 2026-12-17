@@ -815,7 +815,13 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	if replayed {
 		return job
 	}
-	if err := node.send(protocol.Message{Type: "dispatch", Job: &job}); err != nil {
+	var sendErr error
+	if c, ok := ctx.Value(workspaceCallContextKey{}).(callContext); ok && c.IngressID != "" && !ingressLive(ctx, a.db, c) {
+		sendErr = context.Canceled
+	} else {
+		sendErr = node.send(protocol.Message{Type: "dispatch", Job: &job})
+	}
+	if err := sendErr; err != nil {
 		log.Printf("event=worker_dispatch class=delivery_failed worker_id=%s elapsed_ms=%d attempt=1", job.ID, time.Since(started).Milliseconds())
 		failed := false
 		tx(context.WithoutCancel(ctx), a.db, func(t *sql.Tx) {

@@ -342,7 +342,7 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 			return
 		}
 		owner := turnCollaboration(ctx, t, j.User, j.Session, j.Turn)
-		if runErr == nil && strings.TrimSpace(reply.Text) == "" {
+		if runErr == nil && strings.TrimSpace(reply.Text) == "" && !committedCard(ctx, t, j.Session, j.Turn) {
 			runErr = modelEmpty
 		}
 		if runErr != nil {
@@ -354,11 +354,7 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 				terminal := exists(ctx, t, "SELECT 1 FROM bot_collaborations WHERE user_id=$1 AND id=$2 AND status IN ('completed','failed')", j.User, j.Collaboration)
 				blocked := collaborationBlocked(ctx, t, j.User, j.Collaboration, j.Session)
 				if terminal || blocked {
-					text := localized(userLanguage(ctx, t, j.User), "协作结果已提交。", "Collaboration result submitted.")
-					if !terminal {
-						text = localized(userLanguage(ctx, t, j.User), "已接收，等待后续结果。", "Received. Awaiting further results.")
-					}
-					reply = chatModelReply{Text: text}
+					reply = chatModelReply{}
 					runErr = nil
 				} else if j.EngineErr == nil && category.retryable() && j.Attempts+1 < receiptMaxAttempts && !exists(ctx, t, `SELECT 1 FROM session_messages WHERE id=$1 AND queue_input ? 'effect_attempted'`, j.ID) {
 					exec(ctx, t, "UPDATE session_messages SET status='queued',turn_id=NULL,error='' WHERE id=$1 AND turn_id=$2 AND status='sent'", j.ID, j.Turn)

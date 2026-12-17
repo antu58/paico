@@ -62,7 +62,9 @@ export interface DesktopBridge {
   clearAuthSession?():Promise<void>;
   onAuthSession?(listener:(value:AuthSession|null)=>void):()=>void;
   onWindowHidden?(listener:()=>void):()=>void;
-  notifyPush?(payload:{title:string;body:string;deepLink:string;activityId?:string}):Promise<void>;
+  viewIdle?():Promise<number>;
+  onViewChange?(listener:()=>void):()=>void;
+  notifyPush?(payload:{title:string;body:string;deepLink:string;noticeId?:string;activityId?:string}):Promise<void>;
   clearPushNotices?(activityId?:string):Promise<void>;
   onPushNavigate?(listener:(deepLink:string)=>void):()=>void;
   notifyTransfer?(message:string):Promise<void>;

@@ -75,7 +75,7 @@ func (a *app) consumeIdentityEvent(ctx context.Context, msg *nats.Msg) (err erro
 		exec(ctx, t, `DELETE FROM worker_completion_listeners WHERE user_id=$1`, user)
 		exec(ctx, t, `UPDATE node_agents SET ready=false WHERE user_id=$1 AND ready`, user)
 		exec(ctx, t, `UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL WHERE user_id=$1 AND active_turn_id IS NOT NULL`, user)
-		exec(ctx, t, `UPDATE decisions SET push_due_at=NULL WHERE user_id=$1 AND push_due_at IS NOT NULL`, user)
+		exec(ctx, t, `UPDATE notification_intents SET due_at=NULL WHERE user_id=$1 AND due_at IS NOT NULL`, user)
 		exec(ctx, t, `UPDATE agent_nodes SET online=false,connection_id='' WHERE user_id=$1 AND online`, user)
 	})
 	// A replay also retries post-commit teardown. Synchronize with the gap

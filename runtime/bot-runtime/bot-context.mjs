@@ -10,7 +10,7 @@ export function withoutCapability(body,value){
 
 export function conversationScope(body){
   return {
-    permission:body.permission,project:body.project||body.project_id||"",
+    ingress:body.ingress_mode,permission:body.permission,project:body.project||body.project_id||"",
     webhookPermission:body.webhook_permission,external:body.external===true,im:body.im_connector===true,
     background:body.background===true,rootOrigin:body.root_origin,workspaceWriteMode:body.workspace_write_mode,
     memoryAudience:body.memory_audience,admittedReceipt:body.memory_admitted===true&&body.memory_append_only===true,ownerReceipt:body.owner_worker_receipt===true,
@@ -18,6 +18,8 @@ export function conversationScope(body){
 }
 export function privateMemory(g){
   if(g.external||g.im||g.project||g.webhookPermission)return false;
+  if(g.workspaceWriteMode==="ingress")return g.permission==="plain_chat"&&g.memoryAudience==="owner_workbench"&&
+    ["external_im","external_webhook"].includes(g.rootOrigin)&&["require_approval","bot_judged","full_trust"].includes(g.ingress);
   if(g.background&&g.permission==="plain_chat"&&g.memoryAudience==="owner_workbench")
     return g.admittedReceipt&&g.workspaceWriteMode==="none"||g.workspaceWriteMode==="continuation"&&["owner_workbench","schedule"].includes(g.rootOrigin);
   if(g.permission==="memory_upkeep")
