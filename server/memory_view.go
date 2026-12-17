@@ -192,7 +192,8 @@ func (a *app) prepareMemorySync(ctx context.Context, q querier, c callContext, t
 // Called while the exact active turn is locked, in the reply transaction.
 // Never acknowledge a later edit made while the model was running.
 func (d *memoryDelivery) confirm(ctx context.Context, t *sql.Tx, session, turn string, r chatModelReply) {
-	if d == nil || d.session != session || d.turn != turn || r.MemoryAck != fmt.Sprint(d.current) || strings.TrimSpace(r.Text) == "" {
+	if d == nil || d.session != session || d.turn != turn || r.MemoryAck != fmt.Sprint(d.current) ||
+		strings.TrimSpace(r.Text) == "" && !committedCard(ctx, t, session, turn) {
 		return
 	}
 	exec(ctx, t, `UPDATE bot_sessions SET memory_seen_seq=$1 WHERE user_id=$2 AND bot_id=$3 AND id=$4 AND active_turn_id=$5
