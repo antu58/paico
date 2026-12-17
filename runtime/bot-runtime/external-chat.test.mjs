@@ -320,18 +320,19 @@ const emit=(text,thinking="fixture reasoning")=>{
       full+=text;
       if(engine==="codex")write({type:"item.updated",item:{id:"msg",type:"agent_message",text:full}});
       else if(engine==="claude")write({type:"stream_event",session_id:ref,event:{type:"content_block_delta",index:0,delta:{type:"text_delta",text}}});
-      else if(engine==="agy")write({event:"step_update",step_update:{step_index:1,step_type:"agent_response",text_delta:text}});
+      else if(engine==="agy")write({event:"step_update",step_index:1,step_type:full===text?"CORTEX_STEP_TYPE_AGENT_RESPONSE":undefined,step_update:{text_delta:text}});
     };
     if(engine==="agy")write({event:"step_update",step_update:{step_index:0,step_type:"CORTEX_STEP_TYPE_MCP_TOOL",text_delta:"private tool fragment"}});
-    delta("跨端 ");
+    // Item #565: do not give the first candidate a whitespace boundary.
+    delta("**跨端**我来检查MacBook上的目录。");
     // The test releases the CLI only after it observes a real partial frame.
     for(let i=0;!fs.existsSync(path.join(home,".fixture-release"));i++){
       if(i>300)throw Error("partial frame never arrived");
       await new Promise(resolve=>setTimeout(resolve,20));
     }
-    delta(engine+"-login-");await new Promise(resolve=>setTimeout(resolve,80));
-    delta("private ");await new Promise(resolve=>setTimeout(resolve,80));
-    delta("继续");emit(full);return;
+    delta(" "+engine+"-login-");await new Promise(resolve=>setTimeout(resolve,80));
+    delta("private aB9cDe0FgHi2");await new Promise(resolve=>setTimeout(resolve,80));
+    delta("JkLmN3pQrStUvWxYz 继续");emit(full);return;
   }
   if(prompt.includes("stream fixture")){
     emit("stream reply");setTimeout(()=>{},750);return;
@@ -901,14 +902,15 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
         const {value,done}=await reader.read();buffer+=decoder.decode(value,{stream:!done});
         let i;while((i=buffer.indexOf("\n"))>=0){frames.push(JSON.parse(buffer.slice(0,i)));buffer=buffer.slice(i+1)}
         if(!released&&frames.length){
-          assert.deepEqual(frames,[{type:"delta",delta:"跨端"}]);
+          assert.deepEqual(frames,[{type:"delta",delta:"**跨端**我来检查MacBook上的目录。"}]);
           assert.equal(leases,0);
           await put(join(await liveHome(),".fixture-release"),"continue");released=true;
         }
         if(done)break;
       }
       const final=frames.at(-1);
-      assert.equal(final.type,"result");assert.equal(final.body.text,"跨端 [redacted] 继续");assert.equal(final.body.external_session_id,ref);
+      assert.equal(final.type,"result");assert.equal(final.body.text,"**跨端**我来检查MacBook上的目录。 [redacted] [redacted] 继续");assert.equal(final.body.external_session_id,ref);
+      assert.doesNotMatch(JSON.stringify(frames),/aB9cDe0F|JkLmN3pQ/);
       assert.equal(frames.slice(0,-1).reduce((text,frame)=>frame.type==="snapshot"?frame.text:text+frame.delta,""),final.body.text);
       redacted(frames);assert.ok(!JSON.stringify(frames).includes(engine+"-login-"));assert.ok(!JSON.stringify(frames).includes("private tool fragment"));assert.ok(!JSON.stringify(frames).includes("private reasoning fragment"));
     }

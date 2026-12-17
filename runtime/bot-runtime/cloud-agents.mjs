@@ -206,8 +206,12 @@ export async function agentConfiguration(engine,location,env=process.env) {
   const unified=engine==="agy"?await readUnified(location,files,secrets):undefined;
   return {files,secrets,unified};
 }
+// The stream boundary and the final matcher must agree on which keys may
+// continue across a dot. JWT needs its own three-segment validation.
+export const providerKeyPrefix=/(?:sk-|github_pat_|id_pat_|gh[pousr]_|AIza|ya29\.|xox[baprs]-)/;
+const providerKey=new RegExp(providerKeyPrefix.source+"[A-Za-z0-9_.-]{12,}","g");
 export function redactor(secrets=[],paths=[]) {
-  const literals=[...new Set(secrets)].filter(v=>typeof v==="string"&&v.length>0).sort((a,b)=>b.length-a.length);
+  const literals=[...new Set(secrets)].filter(v=>typeof v==="string").map(v=>v.replaceAll("\0","")).filter(Boolean).sort((a,b)=>b.length-a.length);
   const locations=[...new Set(paths)].filter(v=>typeof v==="string"&&v.length>1).sort((a,b)=>b.length-a.length);
   return (value,{preserveProjectPaths=false,preserveEngineeringText=false}={})=>{
     let text=String(value??"").replaceAll("\0","");
@@ -220,10 +224,14 @@ export function redactor(secrets=[],paths=[]) {
     // engineering descriptions and user paths are not credential guesses.
     if(preserveEngineeringText)return text;
     // Also cover credentialed URLs not present in the configuration.
-    text=text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s"<>?#]+@/gi,"$1[redacted]@");
+    // Markdown emphasis can place '_' immediately before a scheme.
+    text=text.replace(/:\/\/[^/\s"<>?#]+@/g,"://[redacted]@");
     text=text.replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g,"[redacted]")
-      .replace(/(?:authorization\s*[:=]\s*(?:bearer|basic|oauth)\s+|(?:bearer|oauth)\s+|(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|oauth[ _-]?token|token|password|passwd|secret|BOT_RUNTIME_SECRET|密码|密钥|令牌)["']?\s*[:=：]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;，；。]+)/gi,"[redacted]")
-      .replace(/(?:eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:sk-|github_pat_|gh[pousr]_|AIza|ya29\.|xox[baprs]-)[A-Za-z0-9_.-]{12,})/g,"[redacted]");
+      // A quote may close many frames later. Redact through the current
+      // end of the value, including escaped quotes, from its first byte.
+      .replace(/(?:authorization\s*[:=]\s*(?:bearer|basic|oauth)\s+|(?:bearer|oauth)\s+|(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|oauth[ _-]?token|token|password|passwd|secret|BOT_RUNTIME_SECRET|密码|密钥|令牌)["']?\s*[:=：]\s*)(?:"(?:\\[\s\S]?|[^"\\])*"?|'(?:\\[\s\S]?|[^'\\])*'?|`(?:\\[\s\S]?|[^`\\])*`?|[^\s,;，；。]+)/gi,"[redacted]")
+      .replace(/(?:(?:AKIA|ASIA)[A-Z0-9]{16,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/g,"[redacted]")
+      .replace(providerKey,"[redacted]");
     // Only a trusted owner project context_note may opt out of generic
     // filesystem masking. Known private runtime paths and secrets above
     // remain redacted even for that field.

@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { agyAuthWatcher, agySession, agyUnified, hasAgyCredentials, agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, redactor, cachedAgyFamilies } from "./cloud-agents.mjs";
 import { botKernel, botTurnRules, syncBotContext, withoutCapability, preserveOwnerProjectPaths } from "./bot-context.mjs";
 import { argumentLimit, checkArgumentBudget, argumentsFor, copyHistory, mountNativeSkills, sandbox, sessionID, stageExecutable } from "./external-cli.mjs";
-import { redactedTextProjection } from "./chat-stream.mjs";
+import { redactReply, redactedTextProjection } from "./chat-stream.mjs";
 
 const maxOutput=2<<20;
 const missing=error=>error.code==="ENOENT";
@@ -678,8 +678,9 @@ export async function externalChat(body,control,ctx){
       control.external?.stop();
     });
     if(interactive)result.interactive={...approval,developer,bindApproval:ctx.bindApproval,expireApproval:ctx.expireApproval,grant:{allowed_tools:body.allowed_tools,workspace_write_mode:body.workspace_write_mode},model,thinking,prompt,cwd:workspace,token:body.token,callback:process.env.SKIFF_CALLBACK_URL,correlationID};
-    const cleanReply=value=>clean(value,{preserveProjectPaths:preserveOwnerProjectPaths(body)}).trim();
-    const projection=onFrame?redactedTextProjection(onFrame,cleanReply,()=>[...known,...paths]):null;
+    const cleanText=value=>clean(value,{preserveProjectPaths:preserveOwnerProjectPaths(body)}).trim();
+    const cleanReply=value=>redactReply(value,cleanText);
+    const projection=onFrame?redactedTextProjection(onFrame,cleanText,()=>[...known,...paths]):null;
     let streamed="";
     if(personal&&engine==="agy"&&!await currentAgyAccount(body.user_id,account))rejectAuth();
     await run(program,argv,env,workspace,control,checkAbort,timeout,result,async text=>{
@@ -695,7 +696,7 @@ export async function externalChat(body,control,ctx){
     if(!text.trim()&&!ctx.committedCard?.())throw Object.assign(new Error("模型未返回答复"),{publicCode:"empty_reply"});
     projection?.update(result.text,true);
     if(!streamed)onDelta?.(text);
-    const reply={text,thinking:clean(result.thinking).trim(),external_session_id:ref};
+    const reply={text,thinking:redactReply(result.thinking,clean).trim(),external_session_id:ref};
     await rm(next,{recursive:true,force:true});
     await mkdir(next,{mode:0o700});
     let retained=await copyHistory(engine,home,next,options);
