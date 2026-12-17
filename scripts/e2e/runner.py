@@ -9,7 +9,7 @@ import time
 from common import Check, Client, Fixture, Partial, ROOT, require, validate_options
 from suites import ingress, memory, secrets, tasks
 
-SUITES = {'memory': (memory, 'M', 9), 'tasks': (tasks, 'T', 8),
+SUITES = {'memory': (memory, 'M', 9), 'tasks': (tasks, 'T', 9),
           'ingress': (ingress, 'I', 5), 'secrets': (secrets, 'S', 3)}
 
 
@@ -62,7 +62,7 @@ def contracts():
     }.items():
         require(all((method, p) in routes for p in paths), '服务端路由契约已变化')
     require(all(fragment in source for fragment in (
-        '"bots"', 'add("POST", path, "create_"', 'add("GET", path+"/{id}", "get_"',
+        '"projects"', '"bots"', 'add("POST", path, "create_"', 'add("GET", path+"/{id}", "get_"',
         'add("DELETE", path+"/{id}", "delete_"', '"/notifications/stream"'))
         and 'event-subscriptions' not in source, '资源契约已变化')
 

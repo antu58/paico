@@ -163,6 +163,7 @@ class Fixture:
         self.api = api
         self.tag = 'e2e-' + uid()[:16]
         self.bots, self.sessions, self.handles = set(), {}, set()
+        self.projects = set()
         self.unconfirmed = set()
         self.prior_secrets = None
         self.callbacks, self.metrics = [], []
@@ -364,6 +365,8 @@ class Fixture:
                 for t in attempt(self.bot_tasks, bot):
                     if t['bot_id'] == bot and t['status'] not in ('done', 'canceled'):
                         attempt(self.api.post, '/tasks/' + t['id'] + '/cancel', {}, 200, 404)
+        for project in self.projects:
+            attempt(self.api.delete, '/projects/' + project)
         if self.handles:
             for row in attempt(self.api.get, '/secrets'):
                 # secrets.save may have committed under a misspelled handle before a timeout.

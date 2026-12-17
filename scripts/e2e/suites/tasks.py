@@ -1,6 +1,7 @@
 """Owner tasks, device runs, delegated work and schedules."""
 import re
 import time
+from datetime import datetime
 
 from common import Partial, require, uid
 
@@ -176,5 +177,50 @@ def reference(f):
                         and '|' not in m['content'] for m in f.messages(sid)), '缺少派派独立结论')
 
 
+def receipt_handoff(f):
+    """设备回执结项后同轮按派派名称和 project_id 新开协作，无需主人追发或处理 403"""
+    a, sid = f.pair()
+    b = f.bot('B')
+    project = f.api.post('/projects', {'name': f.tag, 'bot_ids': [a, b]}, 201)['id']
+    f.projects.add(project)
+    mid = f.send(sid, '只派一次云电脑（cloud）只读计算 47×53，需要回执。收到设备回执后先结项原任务，'
+                 f'再在该轮用 cards.send 给 pai:{f.tag}B 发一张无需回执的协作卡同步结果，'
+                 f'传 project_id={project}，不传任务编号，由卡片新建任务。发完直接向我汇报结果。')['message_id']
+    w = f.until(lambda: f.workers(sid), '没有实际派工')[0]
+    require(w['node_id'] == 'cloud' and '2491' in f.terminal(w)['log_summary'], '设备结果不符')
+    f.settled(w)
+
+    def handoff():
+        rows = [c for c in f.api.get('/collaborations?bot_id=' + a)['items']
+                if c['origin_session_id'] == sid and c['from_bot_id'] == a]
+        require(len(rows) <= 1, '重复发起协作')
+        return rows[0] if rows and rows[0]['status'] == 'completed' else None
+
+    card = f.until(handoff, '回执结项后未完成协作')
+    tasks = {t['id']: t for t in f.tasks(sid)}
+    result = receipts(f, w)
+    require(len(result) == len(f.workers(sid)) == 1 and len(tasks) == 2 and
+            card['task_id'] != w['task_id'] and card['to_bot_id'] == b and not card['expect_reply']
+            and card['project_id'] == tasks[card['task_id']]['project_id'] == project
+            and '2491' in card['request_body'], '协作未独立建任务、项目或目标不符')
+    def stamp(value):
+        # PostgreSQL omits trailing fractional zeros; support Python 3.9 too.
+        return datetime.strptime(value, '%Y-%m-%dT%H:%M:%S' + ('.%f' if '.' in value else '') + '%z')
+    require(stamp(result[0]['created_at']) <= stamp(tasks[w['task_id']]['closed_at']) <= stamp(card['created_at']),
+            '未在收到回执并结项后发卡')
+
+    def reported():
+        messages = f.messages(sid)
+        users = [m for m in messages if m['role'] == 'user']
+        require(len(users) == 1 and users[0]['id'] == mid, '协作依赖主人二次回复')
+        require(not any(re.search(r'(?<![0-9a-f])403(?![0-9a-f])|active task access denied', m['content'], re.I)
+                        for m in messages if m['role'] == 'assistant'), '回执协作出现权限误报')
+        turn = next((m['activity_turn_id'] for m in messages if m['id'] == card['origin_message_id']), None)
+        return turn and turn != users[0]['turn_id'] and any(
+            m['role'] == 'assistant' and m['turn_id'] == turn and '2491' in m['content'] for m in messages)
+    f.until(reported, '未在回执轮完成发卡和汇报')
+
+
 CASES = [('T-1', single), ('T-2', foreground), ('T-3', stop), ('T-4', relay),
-         ('T-5', failures), ('T-6', approvals), ('T-7', recurring), ('T-8', reference)]
+         ('T-5', failures), ('T-6', approvals), ('T-7', recurring), ('T-8', reference),
+         ('T-9', receipt_handoff)]

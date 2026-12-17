@@ -16,7 +16,7 @@ const taskActions=["list","create","update"];
 const cardTask="T-123/32 hex; omit if new; not title";
 const cardTargets={
   owner:["task_id","task_code","expected_version","options","need_callback"],
-  pai:["task_id","task_code","project_code","title","target_task_id","target_activity","target_session_id","depends_on_id","need_callback","attachments"],
+  pai:["task_id","task_code","project_id","project_code","title","target_task_id","target_activity","target_session_id","depends_on_id","need_callback","attachments"],
   device:["task_id","task_code","project_id","project_code","title","local_path","attachments","need_callback","secret_refs"],
 };
 const taskGuide={list:"no title",create:"title required,no task",update:"task required"};
@@ -67,9 +67,12 @@ export function allowedTools(grant){
     if(names.has("dispatch_worker")){
       fields.local_path=S;
       if(names.has("list_secrets"))fields.secret_refs={type:"array",items:S};
-      hints.push("device[:name](files,local_path"+(fields.secret_refs?",secret_refs":"")+")");
+      hints.push("device[:name](files)");
     }
-    if(fields.local_path||names.has("send_to_bot"))fields.attachments={type:"array",items:S};
+    if(fields.local_path||names.has("send_to_bot")){
+      fields.attachments={type:"array",items:S};
+      fields.project_id=S;
+    }
     add("send_card","to="+hints.join("|"),fields,["to","description"]);
   }
   const ops=memoryOps(grant,names);
@@ -266,7 +269,9 @@ function resolveCall(grant,name,args){
     const prefix=name==="send_card"?"":"input.";
     const target=typeof input.to==="string"?input.to.split(":")[0]:"";
     if(!Object.hasOwn(cardTargets,target)||!new RegExp(op.properties.to.pattern).test(input.to)||input.to.includes(":")&&!input.to.slice(input.to.indexOf(":")+1).trim())return bad(prefix+"to: expected owner, pai:name or device[:name]","to");
-    if(!cardBackend(grantedNames(grant),input.to))return deny;
+    const names=grantedNames(grant);
+    if(!cardBackend(names,input.to))return cardBackend(names,"owner")?
+      {error:403,message:'HTTP 403: Execution not authorized; cards.send(to="owner") requests owner approval'}:deny;
     for(const k of Object.keys(input)){
       if(Object.hasOwn(op.properties,k)&&!["to","description",...cardTargets[target]].includes(k))
         return bad(prefix+k+": unsupported for "+target,k);

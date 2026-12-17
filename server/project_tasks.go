@@ -546,9 +546,12 @@ func resolveTaskAttachment(ctx context.Context, t *sql.Tx, user, bot, project st
 	key := taskReference(ctx, t, user, i, false)
 	if key != "" {
 		var resolved, status string
-		err := t.QueryRowContext(ctx, `SELECT coalesce(project_id,''),status FROM items WHERE user_id=$1 AND id=$2 AND (bot_id='' OR bot_id=$3) AND status IN `+taskActive, user, key, bot).Scan(&resolved, &status)
-		require(err != sql.ErrNoRows, 403, "active task access denied")
+		var active bool
+		err := t.QueryRowContext(ctx, `SELECT coalesce(project_id,''),status,status IN `+taskActive+`
+			FROM items WHERE user_id=$1 AND id=$2 AND (bot_id='' OR bot_id=$3)`, user, key, bot).Scan(&resolved, &status, &active)
+		require(err != sql.ErrNoRows, 403, "task access denied")
 		must(err)
+		require(active, 409, "task already closed; omit task_id/task_code for a new task")
 		require(project == "" || project == resolved, 400, "task project mismatch")
 		requireDoing(status)
 		return key, resolved

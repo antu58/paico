@@ -122,6 +122,14 @@ test("card contracts normalize empty slots and report paths, not argument values
     assert.equal((await invoke({to:"pai:A",description:"hi",need_callback:false,task:userA})).isError,false);
     assert.equal(calls.at(-1).input.need_callback,false);
     assert.equal(calls.at(-1).input.task_id,userA);
+    const card={to:"pai:开发派派",description:"check",project_id:userA};
+    for(const full of [true,false]){
+      assert.equal((await invoke(card,full)).isError,false);
+      assert.deepEqual(calls.at(-1).input,card);
+    }
+    const restricted=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["ask_project_task"],ingress_mode:"bot_judged"}));
+    const blocked=await rpc(mcp.url,restricted,"tools/call",use("cards.send",{to:"device",description:"check"}));
+    assert.match(blocked.body.result.content[0].text,/403.*cards\.send.*owner/);
     assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.export_card",input:{handles:["a","a"]}}));
     assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.save",input:{kind:"env",handle:"a",target_name:"PATH",value:"sample"}}));
   }finally{await mcp.close();await close(core)}

@@ -112,9 +112,13 @@ func (c *callContext) issueTools(payload map[string]any) {
 	payload["allowed_tools"] = names
 }
 
+const executionApprovalRequired = "execution not authorized; cards.send(to=\"owner\") requests approval on an active request"
+
 func (a *app) authorizeTool(ctx context.Context, c callContext, name string) context.Context {
-	if c.IngressID != "" {
-		require(ingressLive(ctx, a.db, c), 403, "request no longer active")
+	execution := name == "dispatch_worker" || name == "run_on_node" || name == "send_to_bot"
+	if c.IngressID != "" && !ingressLive(ctx, a.db, c) {
+		require(!execution, 403, executionApprovalRequired)
+		fail(403, "request no longer active")
 	}
 	// These verify a runtime lease, and are not callable MCP actions.
 	if name == "schedule_turn_valid" || name == "collaboration_turn_valid" {
@@ -154,6 +158,9 @@ func (a *app) authorizeTool(ctx context.Context, c callContext, name string) con
 			}
 			return ctx
 		}
+	}
+	if execution && (c.IngressID != "" || c.IM || c.Webhook.ID != "" || c.Permission == "read_only") {
+		fail(403, executionApprovalRequired)
 	}
 	fail(403, "tool not permitted in this conversation")
 	return ctx

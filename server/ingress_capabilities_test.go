@@ -63,6 +63,12 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				}
 				return w.Body.Bytes()
 			}
+			deniedExecution := func(token string) {
+				result := callback(token, "use_action", dispatch, 403)
+				if !bytes.Contains(result, []byte("cards.send")) || !bytes.Contains(result, []byte("owner")) {
+					t.Error("missing owner approval signal")
+				}
+			}
 			save := map[string]any{"action": "secrets.save", "input": map[string]string{"handle": "admitted", "kind": "env", "target_name": "CI_TEST", "value": value}}
 			export := map[string]any{"action": "secrets.export_card", "input": map[string]any{"handles": []string{"admitted"}}}
 			if mode == requireApproval {
@@ -77,7 +83,7 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				a.callsMu.Lock()
 				a.calls[key] = stale
 				a.callsMu.Unlock()
-				callback(key, "use_action", dispatch, 403)
+				deniedExecution(key)
 				callback(key, "use_action", save, 403)
 				callback(key, "use_action", export, 403)
 				callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/approvals/"+grant, "answerApproval", string(mustJSON(map[string]string{"task_id": task, "activity_id": decision, "decision": "allow"})), false, 200)
@@ -120,7 +126,12 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				} else {
 					callback(in.Token, "ask_project_task", map[string]string{"question": "继续吗？"}, 200)
 				}
-				callback(in.Token, "use_action", dispatch, map[bool]int{true: 202, false: 403}[canExecute])
+				if canExecute {
+					callback(in.Token, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "pai:" + f.bot, "description": "check", "project_id": id()}}, 403)
+					callback(in.Token, "use_action", dispatch, 202)
+				} else {
+					deniedExecution(in.Token)
+				}
 				jsonOut(w, 200, map[string]string{"text": "", "memory_ack": in.Sync.Current, "external_session_id": "private-native"})
 			}))
 			defer model.Close()

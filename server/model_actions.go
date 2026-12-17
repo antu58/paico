@@ -133,7 +133,7 @@ func actionInput(i input) (string, input) {
 			data["question"] = mustJSON(body)
 			return "ask_project_task", data
 		case strings.HasPrefix(target, "pai:"):
-			scheduleFields(data, "task_id", "task_code", "project_code", "title", "target_task_id", "target_activity", "target_session_id", "depends_on_id", "need_callback", "attachments")
+			scheduleFields(data, "task_id", "task_code", "project_id", "project_code", "title", "target_task_id", "target_activity", "target_session_id", "depends_on_id", "need_callback", "attachments")
 			data["pai"] = mustJSON(required(strings.TrimPrefix(target, "pai:")))
 			data["body"], data["kind"] = mustJSON(body), mustJSON("delegate")
 			if data["title"] == nil {
@@ -271,7 +271,8 @@ func resolveActionTarget(ctx context.Context, q *sql.DB, c callContext, i input)
 		value := required(i.str(key))
 		query := `SELECT id FROM agent_nodes WHERE user_id=$1 AND (id=$2 OR lower(name)=lower($2) OR lower(alias)=lower($2))`
 		if key == "to_bot_id" {
-			query = `SELECT id FROM bots WHERE user_id=$1 AND deleted_at IS NULL AND deleting_at IS NULL AND (id=$2 OR lower(name)=lower($2))`
+			i[key] = mustJSON(resolvePaiTarget(ctx, q, c.Actor.UserID, value))
+			continue
 		}
 		rows, err := q.QueryContext(ctx, query+" ORDER BY (id=$2) DESC,id LIMIT 2", c.Actor.UserID, value)
 		must(err)
@@ -284,7 +285,7 @@ func resolveActionTarget(ctx context.Context, q *sql.DB, c callContext, i input)
 		}
 		must(rows.Err())
 		require(len(ids) > 0, 404, "target not found")
-		require(len(ids) == 1 || ids[0] == value, 409, "ambiguous name; select a device or Pai by id")
+		require(len(ids) == 1 || ids[0] == value, 409, "ambiguous name; select a device by id")
 		i[key] = mustJSON(ids[0])
 	}
 }

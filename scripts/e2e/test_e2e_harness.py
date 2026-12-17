@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import parse_qs
 
 import runner
-from common import API, Check, Client, Fixture, Partial, uid
+from common import API, Check, Client, Fixture, Partial, require, uid
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -132,7 +132,7 @@ class Harness(unittest.TestCase):
             code, output = self.cli('--list')
             self.assertEqual(code, 0)
             self.assertEqual(len(output.splitlines()), sum(len(m.CASES) for m, _, _ in runner.SUITES.values()))
-            for item in ('memory M-9', 'tasks T-8', 'ingress I-5', 'secrets S-3'):
+            for item in ('memory M-9', 'tasks T-8', 'tasks T-9', 'ingress I-5', 'secrets S-3'):
                 self.assertIn(item, output)
             code, output = self.cli('--suite', 'memory', '--case', 'M-3', '--list')
             self.assertEqual(code, 0)
@@ -208,13 +208,15 @@ class Harness(unittest.TestCase):
         f = Fixture(self.api)
         f.bots.add(s.bot)
         f.handles.add(s.tag)
+        project = uid()
+        f.projects.add(project)
         hook = '/bots/' + s.bot + '/webhooks/' + uid()
         f.defer(self.api.delete, hook)
         f.defer(self.api.get, '/failure')
         with self.assertRaises(Check):
             f.cleanup()
         self.assertEqual([p for m, p in s.calls if m == 'DELETE'],
-                         [hook, '/schedules/' + s.rule, '/secrets/' + s.key,
+                         [hook, '/schedules/' + s.rule, '/projects/' + project, '/secrets/' + s.key,
                           '/sessions/' + s.sid, '/bots/' + s.bot])
 
     def test_redirect_rejected_and_expected_error_code(self):
@@ -253,6 +255,42 @@ class Harness(unittest.TestCase):
                                        {'cards': [{'kind': 'request', 'id': w['id'], 'status': card}]}]
                 with self.assertRaisesRegex(Check, expected):
                     runner.tasks.failures(f)
+
+    def test_t9_requires_new_project_task_after_receipt_in_one_turn(self):
+        f = Mock(tag=uid(), projects=set())
+        a, b, sid, mid, turn, project, source, task, anchor = (uid() for _ in range(9))
+        f.pair.return_value = (a, sid)
+        f.bot.return_value = b
+        f.api.post.return_value = {'id': project}
+        f.send.return_value = {'message_id': mid}
+        f.workers.return_value = [{'id': uid(), 'node_id': 'cloud', 'task_id': source}]
+        f.terminal.return_value = {'log_summary': '2491'}
+        f.cards.return_value = [{'reply_to_card_id': f.workers.return_value[0]['id'],
+                                 'created_at': '2026-01-01T00:00:01+00:00'}]
+        f.tasks.return_value = [{'id': source, 'closed_at': '2026-01-01T00:00:02+00:00'},
+                                {'id': task, 'project_id': project}]
+        card = {'origin_session_id': sid, 'from_bot_id': a, 'to_bot_id': b, 'status': 'completed',
+                'origin_message_id': anchor, 'request_body': '2491', 'expect_reply': False,
+                'task_id': task, 'project_id': project, 'created_at': '2026-01-01T00:00:03.12+00:00'}
+        f.api.get.return_value = {'items': [card]}
+        reply = {'role': 'assistant', 'id': uid(), 'turn_id': turn, 'content': '2491'}
+        f.messages.return_value = [{'role': 'user', 'id': mid, 'turn_id': uid()}, reply,
+                                   {'role': 'assistant', 'id': anchor, 'activity_turn_id': turn,
+                                    'turn_id': None, 'content': ''}]
+        f.until.side_effect = lambda fn, label: fn() or require(False, label)
+        runner.tasks.receipt_handoff(f)
+        self.assertEqual(f.projects, {project})
+        f.send.assert_called_once()
+        for field in ('pai:' + f.tag + 'B', 'project_id=' + project):
+            self.assertIn(field, f.send.call_args.args[1])
+        for row, change in [(card, {'task_id': source}), (card, {'project_id': uid()}),
+                            (card, {'created_at': '2026-01-01T00:00:01+00:00'}),
+                            (reply, {'turn_id': uid()}), (reply, {'content': '403 2491'})]:
+            with patch.dict(row, change), self.assertRaises(Check):
+                runner.tasks.receipt_handoff(f)
+        f.messages.return_value.append({'role': 'user', 'id': uid()})
+        with self.assertRaisesRegex(Check, '二次回复'):
+            runner.tasks.receipt_handoff(f)
 
     def test_s2_requires_a_real_first_reply(self):
         s, mid = self.server, uid()

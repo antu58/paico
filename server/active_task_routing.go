@@ -24,18 +24,20 @@ func resolveActiveTaskTarget(ctx context.Context, t *sql.Tx, user, bot, sourceSe
 		}
 	}
 	if task != "" {
-		err := t.QueryRowContext(ctx, `SELECT s.id,coalesce(p.id,'') FROM items i
+		var active bool
+		err := t.QueryRowContext(ctx, `SELECT s.id,coalesce(p.id,''),i.status IN `+taskActive+` FROM items i
 		 JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(i.user_id,i.bot_id,i.session_id)
 		 JOIN bots b ON (b.user_id,b.id)=(i.user_id,i.bot_id)
 		 LEFT JOIN projects p ON (p.user_id,p.id)=(i.user_id,i.project_id)
 		 WHERE i.user_id=$1 AND i.id=$2 AND i.bot_id=$3 AND ($4='' OR s.id=$4)
 		 AND ($5='' OR p.id=$5) AND ($6='' OR p.code=$6)
-		 AND i.status IN `+taskActive+` AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL
+		 AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL
 		 AND ($7='' OR EXISTS(SELECT 1 FROM workers w WHERE w.user_id=i.user_id AND w.task_id=i.id AND w.id=$7 AND w.session_id=s.id))
-		 FOR SHARE OF i,s`, user, task, bot, target, project, strings.ToUpper(code), worker).Scan(&session, &projectID)
+		 FOR SHARE OF i,s`, user, task, bot, target, project, strings.ToUpper(code), worker).Scan(&session, &projectID, &active)
 		require(err != sql.ErrNoRows, 403, "target task session unavailable")
 		must(err)
 		require(session != sourceSession, 403, "cannot route to the current session")
+		require(active, 409, "target task already closed")
 		return session, projectID, worker
 	}
 	err := t.QueryRowContext(ctx, `SELECT s.id,coalesce(p.id,''),w.id FROM workers w

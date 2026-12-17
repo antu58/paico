@@ -294,8 +294,10 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 			}
 			i["task_id"] = mustJSON(call.SourceTaskID)
 		}
-	}
-	if call.SourceTaskID != "" && (tool == "dispatch_worker" || tool == "send_to_bot") && i["task_id"] == nil && i["task_code"] == nil && i["collaboration_id"] == nil && i["target_task_id"] == nil {
+	} else if call.SourceTaskID != "" && (tool == "dispatch_worker" || tool == "send_to_bot") &&
+		i["task_id"] == nil && i["task_code"] == nil && i["collaboration_id"] == nil && i["target_task_id"] == nil &&
+		exists(ctx, a.db, "SELECT FROM items WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND status IN "+taskActive, p.UserID, call.SourceTaskID, bot) {
+		// An internal receipt may close its source and start new work in the same turn.
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {

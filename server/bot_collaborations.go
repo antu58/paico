@@ -146,6 +146,21 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 	}
 }
 
+func resolvePaiTarget(ctx context.Context, q querier, user, to string) string {
+	if to == "" || validID.MatchString(to) {
+		return to
+	}
+	var count int
+	var key string
+	must(q.QueryRowContext(ctx, `SELECT count(*),coalesce(min(id),'') FROM (
+		SELECT id FROM bots WHERE user_id=$1 AND deleted_at IS NULL AND deleting_at IS NULL
+		AND lower(btrim(name))=lower(btrim($2)) LIMIT 2
+	) matches`, user, to).Scan(&count, &key))
+	require(count > 0, 404, "target Pai not found")
+	require(count == 1, 409, "ambiguous Pai name; specify the Pai ID")
+	return key
+}
+
 func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) map[string]any {
 	require(taskWriteAllowed(call), 403, "owner task turn required")
 	require(i["root_origin"] == nil, 403, "协作来源由平台维护")
@@ -176,6 +191,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			inFlight = many(ctx, t, collaborationSelect+` AND c.id<>$2 AND c.status IN `+cardActive+` AND (c.to_bot_id=$3 OR ($4<>'' AND c.project_id=$4)) ORDER BY c.created_at,c.id`, user, saved, to, project)
 			return
 		}
+		to = resolvePaiTarget(ctx, t, user, to)
 		targetTaskID := i.str("target_task_id")
 		if key != "" {
 			var originalBot, originalTask, originalSession string
@@ -195,7 +211,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 		}
 		if targetTask := i.str("target_task_id"); targetTask != "" {
 			var targetBot string
-			err := t.QueryRowContext(ctx, `SELECT bot_id FROM items WHERE user_id=$1 AND id=$2 AND status IN `+taskActive, user, safeID(targetTask)).Scan(&targetBot)
+			err := t.QueryRowContext(ctx, `SELECT bot_id FROM items WHERE user_id=$1 AND id=$2`, user, safeID(targetTask)).Scan(&targetBot)
 			require(err != sql.ErrNoRows, 403, "target task unavailable")
 			must(err)
 			require(to == "" || to == targetBot, 403, "target task Pai mismatch")
@@ -204,11 +220,16 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 		safeID(to)
 		require(to != call.Bot, 409, "cannot send a collaboration to yourself")
 		require(exists(ctx, t, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL", user, to), 403, "target Pai access denied")
-		project, depends, target := "", i.str("depends_on_id"), ""
+		project, depends, target := i.str("project_id"), i.str("depends_on_id"), ""
 		if code := i.str("project_code"); code != "" {
-			err := t.QueryRowContext(ctx, "SELECT id FROM projects WHERE user_id=$1 AND code=$2", user, strings.ToUpper(code)).Scan(&project)
+			var resolved string
+			err := t.QueryRowContext(ctx, "SELECT id FROM projects WHERE user_id=$1 AND code=$2", user, strings.ToUpper(code)).Scan(&resolved)
 			require(err != sql.ErrNoRows, 403, "project access denied")
 			must(err)
+			require(project == "" || project == resolved, 400, "project identity mismatch")
+			project = resolved
+		} else if project != "" {
+			require(a.projectAccess(ctx, t, call.Actor, safeID(project), ""), 403, "project access denied")
 		}
 		directed := i["target_session_id"] != nil || i["target_worker_id"] != nil || i["target_task_id"] != nil
 		selected, worker := "", ""

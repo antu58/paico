@@ -91,6 +91,67 @@ func TestSharedProjectMinimalProjection(t *testing.T) {
 	}
 }
 
+func TestDeviceReceiptTaskAttachment(t *testing.T) {
+	for _, status := range []string{"doing", "done", "canceled"} {
+		t.Run(status, func(t *testing.T) {
+			f, _, mid := personalFixture(t)
+			ctx, db := f.ctx, f.a.db
+			exec(ctx, db, "UPDATE bots SET name='  开发Pai  ' WHERE id=$1", f.bots[1])
+			exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, f.bots[0])
+			dispatch := memoryDeviceDispatcher(t, f, mid)
+			worker := dispatch("核对数据")
+			exec(ctx, db, "UPDATE workers SET status='succeeded',log_summary='核对完成' WHERE id=$1", worker)
+			exec(ctx, db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", f.origin)
+			j, _ := f.claim()
+			memoryContinuation(f, j.Bot, j.Session, j.Turn, j.ID, true)
+			if c := f.a.calls[f.sender]; j.WorkerID != worker || c.SourceTaskID != j.Task || j.Task == "" || c.IngressID != "" {
+				t.Fatal("missing owner receipt task")
+			}
+			use := func(action string, args map[string]any, code int) map[string]any {
+				t.Helper()
+				return f.tool(f.sender, "use_action", map[string]any{"action": action, "input": args}, code)
+			}
+			args := map[string]any{"to": "pai:开发pai", "description": "核对完成", "need_callback": false}
+			closed := status != "doing"
+			if closed {
+				task := use("tasks.update", map[string]any{"task_id": j.Task, "status": status}, 200)
+				for _, field := range []string{"task_id", "task_code"} {
+					args[field] = task[strings.TrimPrefix(field, "task_")]
+					out := use("cards.send", args, 409)
+					if !strings.Contains(out["error"].(string), "task_id/task_code") {
+						t.Fatal("missing closed task recovery hint")
+					}
+					delete(args, field)
+				}
+				args["project_id"] = f.project
+			}
+			use("cards.send", args, 202)
+			f.fact(`SELECT FROM task_cards c JOIN items i ON i.id=c.task_id
+				WHERE c.parent_id=$1 AND c.to_bot_id=$2 AND (i.id<>$3)=$4 AND i.status='doing'
+				AND i.project_id IS NOT DISTINCT FROM nullif($5,'') AND i.bot_id=$6`, j.ID, f.bots[1], j.Task, closed, args["project_id"], j.Bot)
+			next := dispatch("再次核对")
+			f.fact("SELECT FROM workers WHERE id=$1 AND (task_id<>$2)=$3", next, j.Task, closed)
+			f.fact("SELECT FROM items WHERE id=$1 AND status=$2", j.Task, status)
+		})
+	}
+}
+
+func TestCollaborationTargetScopeAndStatus(t *testing.T) {
+	f := newCollaborationFixture(t)
+	f.send(f.sender, "B", map[string]any{"project_id": f.project}, 202)
+	f.send(f.sender, "B", map[string]any{"project_id": id()}, 400)
+	f.send(f.sender, "B", map[string]any{"project_id": id(), "project_code": ""}, 403)
+	f.send(f.sender, "missing", nil, 404)
+	f.send(f.sender, id(), nil, 403)
+	f.send(f.sender, "B", map[string]any{"task_id": id()}, 403)
+	session := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[1], "Target")
+	key := id()
+	exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,bot_id,session_id,title,status,project_id) VALUES($1,$2,$3,$4,'target','done',$5)", f.p.UserID, key, f.bots[1], session, f.project)
+	f.send(f.sender, "B", map[string]any{"task_id": key}, 403)
+	f.send(f.sender, "C", map[string]any{"target_task_id": key}, 403)
+	f.send(f.sender, "B", map[string]any{"target_task_id": key}, 409)
+}
+
 func TestDirectedCollaborationMustStartParent(t *testing.T) {
 	f := newCollaborationFixture(t)
 	for _, status := range []string{"planned", "todo", "needs-you", "blocked"} {
