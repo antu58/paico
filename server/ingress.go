@@ -85,6 +85,10 @@ func queueIngress(ctx context.Context, t *sql.Tx, message, session, goal, origin
   VALUES($1,$2,'user',$3,'queued',jsonb_build_object('source',jsonb_build_object('kind','admission','root_origin',$4::text,'grant',$5::text,'task_id',$6::text)))`, message, session, goal, origin, grant, task)
 }
 
+func (c callContext) ingressExecution() bool {
+	return c.workspaceMode() == "ingress" && (c.TrustMode == requireApproval || c.TrustMode == fullTrust)
+}
+
 func ingressLive(ctx context.Context, q querier, c callContext) bool {
 	return c.IngressID != "" && exists(ctx, q, `SELECT FROM live_ingress a JOIN bot_sessions s ON s.user_id=a.user_id AND s.id=a.session_id
  WHERE (a.user_id,a.bot_id,a.session_id,a.grant_id,a.task_id,a.mode,s.active_turn_id)=($1,$2,$3,$4,$5,$6,$7)`,

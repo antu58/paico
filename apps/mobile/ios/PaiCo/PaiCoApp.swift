@@ -2095,6 +2095,14 @@ private struct PaiEngineCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("skiff-pai-engine")
+            ProfileSeparator(inset: 48)
+            NavigationLink { SecretsView() } label: {
+                SkiffSurfaceRow(title: p.text("密钥管理", "Secrets"), chevron: true, leading: {
+                    Image(systemName: "key").foregroundStyle(SkiffTheme.muted).frame(width: 22)
+                })
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("skiff-secrets")
         }
     }
 }

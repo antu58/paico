@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -617,6 +619,7 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 }
 
 type connection struct {
+	secretKey          *ecdh.PrivateKey
 	liveProgress       liveProgressStore
 	discovery          *agentDiscovery
 	progress           bool
@@ -776,9 +779,9 @@ func workerFailureClass(ctx context.Context, reason string) string {
 func runJob(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job) (question *protocol.WorkerQuestionPayload) {
 	conn.liveProgress.enqueue(j.ID, j.Engine, 1)
 	defer conn.liveProgress.remove(j.ID)
-	return runJobStarted(ctx, c, cache, conn, j, false)
+	return runJobStarted(ctx, c, cache, conn, j, false, nil)
 }
-func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job, alreadyStarted bool) (question *protocol.WorkerQuestionPayload) {
+func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job, alreadyStarted bool, sealed *protocol.SecretBox) (question *protocol.WorkerQuestionPayload) {
 	if j.UserID != c.UserID || j.NodeID != c.NodeID || !validID.MatchString(j.ID) {
 		return
 	}
@@ -811,6 +814,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		log.Printf("event=worker_failure class=%s worker_id=%s elapsed_ms=%d attempt=1", category, j.ID, time.Since(started).Milliseconds())
 		finish("failed", paths.clean(reason))
 	}
+	// A resumed native conversation could replay tool history without the
+	// one-shot matcher. Never publish or resume a credential-bearing session.
+	const retryWithCredentials = "请确认执行条件后重新提交，凭据不会保留"
 	var box *userContainer
 	if c.shared != nil {
 		box = c.shared.box
@@ -902,6 +908,10 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 		if errors.Is(err, os.ErrPermission) || os.IsNotExist(err) {
+			if sealed != nil {
+				fail(retryWithCredentials)
+				return
+			}
 			// An invalid directory on a later decision cannot manufacture
 			// a new pre-launch marker after a real session record was lost.
 			if sessionEngine && resume && (refErr != nil || saved.Engine == "" || saved.PreLaunch && !firstLaunch) {
@@ -986,6 +996,21 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			d = c.agyModels.executionDiscovery(e.Executable)
 		}
 	}
+	var injection secretInjection
+	if sealed != nil {
+		injection.items, err = sealed.Open(conn.secretKey, j)
+		if err != nil {
+			fail("凭据传递失败")
+			return
+		}
+		defer injection.close()
+		notice, prepareErr := injection.prepare(box)
+		if prepareErr != nil {
+			fail("凭据准备失败")
+			return
+		}
+		promptJob.Task += notice
+	}
 	args := executionArguments(promptJob, e, files, paths, d)
 	if c.shared != nil && j.AuthKind == "cli_login" && j.Engine == "zcode" {
 		if _, err := os.Stat(filepath.Join(home, ".zcode/v2/credentials.json")); err == nil {
@@ -1031,6 +1056,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	result := newWorkerSummary(j.Engine, agentEnv, cache.bearer())
 	defer result.closeReports()
 	result.paths = paths
+	result.injected = injection.matcher
 	if home != "" {
 		result.secrets = append(result.secrets, cliSecrets(home, j.Engine)...)
 	}
@@ -1045,13 +1071,16 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	var cmd *exec.Cmd
 	if box != nil {
-		cmd, err = box.command(ctx, c, promptJob, e.Executable, args, files, agentEnv)
+		cmd, err = box.command(ctx, c, promptJob, e.Executable, args, files, agentEnv, injection.items...)
 		if err != nil {
 			fail("云电脑执行环境启动失败")
 			return
 		}
 	} else {
 		if c.shared != nil {
+			for _, file := range injection.files {
+				files = append(files, file.f.Name())
+			}
 			cmd = sharedCommand(ctx, c, e.Executable, args, files, approved)
 		} else {
 			cmd = exec.CommandContext(ctx, e.Executable, args...)
@@ -1061,13 +1090,13 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		cmd.Env = agentEnv
 	}
 	cmd.WaitDelay = 5 * time.Second
-	result.live = &progressObserver{store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}
+	result.live = &progressObserver{injected: injection.matcher, store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}
 	if conn.progress {
 		result.firstOutput = func() { _ = conn.send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "output"}) }
 	}
 	diagnostic := &workerDiagnostic{}
 	stdoutDiagnostic := &workerDiagnostic{}
-	stderrProgress := &progressTextWriter{observer: &progressObserver{store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}}
+	stderrProgress := &progressTextWriter{observer: &progressObserver{injected: injection.matcher, store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}}
 	cmd.Stdout = io.MultiWriter(result, stdoutDiagnostic)
 	cmd.Stderr = io.MultiWriter(&result.outcome, diagnostic, stderrProgress)
 	if isolatedCLI(j.Engine) || c.shared != nil && j.AuthKind == "cli_login" {
@@ -1092,15 +1121,19 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		// Pre-launch rejection has no writer: let box.end clear the moved HOME.
 		box.uncertain = true
 	}
-	if err = cmd.Start(); err == nil {
-		conn.liveProgress.running(j.ID)
-		err = cmd.Wait()
+	err, cleanupErr := injection.run(cmd, box, func() { conn.liveProgress.running(j.ID) })
+	if cleanupErr != nil {
+		fail("凭据清理或输出处理失败")
+		return
 	}
 	if authOut.detected || authErr.detected {
 		fail("Agy 登录已失效，请重新登录")
 		return
 	}
 	result.flush()
+	if sealed != nil {
+		result.live.finishDelta()
+	}
 	stderrProgress.flush()
 	conn.liveProgress.phase(j.ID, "finishing", "正在整理执行结果")
 	if box != nil {
@@ -1127,13 +1160,17 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	if sessionRef == "" {
 		sessionRef = promptJob.SessionRef
 	}
-	if sessionEngine && sessionRef != "" {
+	if sealed == nil && sessionEngine && sessionRef != "" {
 		if err := saveSessionRef(c, j.ID, j.Engine, sessionRef); err != nil {
 			fail("task session persistence failed")
 			return
 		}
 	}
 	suspend := func(q *protocol.WorkerQuestionPayload) *protocol.WorkerQuestionPayload {
+		if sealed != nil {
+			fail(retryWithCredentials)
+			return nil
+		}
 		if c.shared != nil {
 			if box != nil || j.AuthKind == "cli_login" || isolatedCLI(j.Engine) || j.Engine == "agy" {
 				if err := removeProfile(c.StateDir, j.Engine); err != nil {
@@ -1301,6 +1338,11 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	sort.Strings(names)
 	registration.Type, registration.UserID, registration.NodeID, registration.Name = "register", c.UserID, c.NodeID, c.Name
 	registration.Engines, registration.Capabilities = names, c.capabilities()
+	conn.secretKey, err = ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return errors.New("credential channel unavailable")
+	}
+	registration.SecretPublicKey = conn.secretKey.PublicKey().Bytes()
 	registration.WorkerLiveProgressSupported = true
 	registration.ProbeAgentsSupported = c.shared == nil
 	registration.UserCLISupported = c.shared != nil
@@ -1502,7 +1544,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 				return err
 			}
 		} else {
-			queue.submit(j, key)
+			queue.submitDispatch(j, key, m.SecretBox)
 		}
 	}
 }

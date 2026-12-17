@@ -59,6 +59,7 @@ import { mergeChatReceipt, mergeSessionDelta } from "./workspaceSync";
 import { subscribeWorkspace } from "./notifications";
 import { cloudEngineNames, type CloudSetup } from "./cloudAgents";
 import type { MemberConnector, MemberConnectorResult, MemberConnectorStatus, ConnectorTestResult, ProbeNodeAgentsResult } from "./types";
+import { secretClient } from "./secrets";
 export class RemoteRequestError extends Error {
   constructor(message:string,readonly status:number,readonly message_id?:string,readonly code?:string,readonly responseStatus?:string){super(message);}
 }
@@ -144,7 +145,7 @@ export function createRemoteApi(base: string): SkiffApi {
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<T> {
-    const personalCloud = /^\/api\/v1\/nodes\/[^/]+\/tools(?:\/|$)/.test(path) || /^\/api\/v1\/cloud\/(?:agents(?:\/|\?|$)|preferences$)/.test(path);
+    const personalCloud = path.startsWith("/api/v1/secrets") || /^\/api\/v1\/nodes\/[^/]+\/tools(?:\/|$)/.test(path) || /^\/api\/v1\/cloud\/(?:agents(?:\/|\?|$)|preferences$)/.test(path);
     const r = await authorizedFetch(base.replace(/\/$/, "") + path, {
       method,
       signal,
@@ -747,6 +748,7 @@ export function createRemoteApi(base: string): SkiffApi {
   }
   return {
     mode: "remote",
+    secrets: secretClient(request),
     auth,
     load,
     sync,

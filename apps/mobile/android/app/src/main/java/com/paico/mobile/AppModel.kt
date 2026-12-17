@@ -179,6 +179,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             Language.system -> Locale.getDefault().toLanguageTag()
         }
     }
+    internal val secrets = SecretsApi(auth)
     internal var profileNickname by mutableStateOf("")
         private set
     internal var profileContact by mutableStateOf("")

@@ -22,12 +22,12 @@ type toolRule struct {
 // only projects the resulting set. Resource and lease checks stay transactional.
 func policyMatrix(c callContext, f toolFacts) []toolRule {
 	if c.IngressID != "" {
-		execute := c.TrustMode == requireApproval || c.TrustMode == fullTrust
+		execute := c.ingressExecution()
 		return []toolRule{
 			{f.private, false, []string{"list_memory_topics", "read_memory_topic", "read_memory_index"}},
 			{f.private && f.save && c.TrustMode == fullTrust, false, []string{"save_memory"}},
 			{true, true, []string{"ask_project_task"}},
-			{execute, false, []string{"lookup_nodes", "lookup_bots"}},
+			{execute, false, []string{"lookup_nodes", "lookup_bots", "list_secrets"}},
 			{execute, true, []string{"dispatch_worker", "send_to_bot", "update_project_task"}},
 		}
 	}
@@ -46,6 +46,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{self || ownerFull || ro, false, []string{"lookup_bots", "lookup_projects", "list_project_tasks"}},
 		{self || ownerFull, false, []string{"lookup_nodes"}},
 		{chat, true, []string{"dispatch_worker", "update_project"}},
+		{chat, false, []string{"list_secrets"}},
 		{chat, false, []string{"send_to_bot", "list_collaborations"}},
 		{chat && f.received, false, []string{"reply_collaboration"}},
 		{chat && f.connectors, false, []string{"list_connectors", "send_connector_message"}},

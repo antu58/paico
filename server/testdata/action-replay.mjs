@@ -38,6 +38,7 @@ try {
   await invoke("memory.demote",{topic:"notes",fact:"hello"},403);
   await invoke("memory.forget",{fact:"hello"},403);
   await invoke("devices.list");
+  assert.deepEqual(await invoke("secrets.list"),[]);
   await invoke("devices.use",{device:"missing",goal:"inspect"},404);
   await invoke("projects.list");
   await invoke("projects.create",{name:"Bridge project"},201);

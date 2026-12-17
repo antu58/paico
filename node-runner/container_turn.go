@@ -256,7 +256,7 @@ func (b *userContainer) verifiedOuterSandbox(ctx context.Context, c config, j pr
 	return len(expected) == 0
 }
 
-func (b *userContainer) command(ctx context.Context, c config, j protocol.Job, exe string, args, files, env []string) (*exec.Cmd, error) {
+func (b *userContainer) command(ctx context.Context, c config, j protocol.Job, exe string, args, files, env []string, credentials ...protocol.Credential) (*exec.Cmd, error) {
 	if err := b.transfer(c, false); err != nil {
 		return nil, err
 	}
@@ -264,6 +264,9 @@ func (b *userContainer) command(ctx context.Context, c config, j protocol.Job, e
 		exe = containerBin + "/" + filepath.ToSlash(rel)
 	}
 	opts := []string{"exec"}
+	for _, c := range credentials {
+		opts = append(opts, "--env", c.EnvVarName)
+	}
 	if len(files) > 0 {
 		skills := filepath.Join(c.turnDir, "skill-cache")
 		if err := os.Rename(skills, filepath.Join(b.dir, "skills", "current")); err != nil {

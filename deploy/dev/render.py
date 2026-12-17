@@ -14,7 +14,7 @@ from user_avatar_env import prepare_user_avatar_env, user_avatar_identity
 from contract_checks import verify_user_avatar_contract, verify_user_avatar_identity
 from event_env import prepare_event_env
 from push_env import prepare_push_env
-from contract_checks import verify_reset_credits_contract, verify_connector_contract, verify_chat_queue_contract, verify_project_active_tasks_contract, verify_search_contract, verify_session_engine_switch_contract, verify_memory_upkeep_contract, verify_cloud_chat_admin_gateway, push_admin_route, verify_push_gateway, verify_push_contract
+from contract_checks import verify_reset_credits_contract, verify_connector_contract, verify_chat_queue_contract, verify_project_active_tasks_contract, verify_search_contract, verify_secrets_contract, verify_session_engine_switch_contract, verify_memory_upkeep_contract, verify_cloud_chat_admin_gateway, push_admin_route, verify_push_gateway, verify_push_contract
 from contract_checks import verify_workspace_control_contract, verify_browser_session_gateway
 from urllib.parse import urlparse
 from public_config import public_origin, render_edge
@@ -109,6 +109,7 @@ if args.contract:
     verify_chat_queue_contract(contract)
     verify_project_active_tasks_contract(contract)
     verify_search_contract(contract)
+    verify_secrets_contract(contract)
     verify_memory_upkeep_contract(contract)
     verify_workspace_control_contract(contract)
     verify_session_engine_switch_contract(contract)
@@ -131,7 +132,7 @@ if not envfile.exists():
         raise SystemExit("Set IDENTITY_BOOTSTRAP_ADMIN_IDENTIFIER to an authorized administrator email or phone")
     if any(c in admin for c in "\r\n\x27\x22#&$"):
         raise SystemExit("Invalid administrator identifier")
-    keys = ["POSTGRES_PASSWORD", "IDENTITY_DB_PASSWORD", "SKIFF_DB_PASSWORD", "REDIS_PASSWORD", "IDENTITY_KEY", "PROVIDER_KEY", "GATEWAY_RESOURCE_SECRET", "BOT_RUNTIME_SECRET", "CLOUD_NODE_SECRET", "CONNECTOR_ENCRYPTION_KEY", "FILE_SEED_CLIENT_SECRET", "FILE_INTROSPECTION_CLIENT_SECRET", "FILE_AUTH_TOKEN"]
+    keys = ["POSTGRES_PASSWORD", "IDENTITY_DB_PASSWORD", "SKIFF_DB_PASSWORD", "REDIS_PASSWORD", "IDENTITY_KEY", "PROVIDER_KEY", "GATEWAY_RESOURCE_SECRET", "BOT_RUNTIME_SECRET", "CLOUD_NODE_SECRET", "CONNECTOR_ENCRYPTION_KEY", "PAICO_SECRET_MASTER_KEY", "FILE_SEED_CLIENT_SECRET", "FILE_INTROSPECTION_CLIENT_SECRET", "FILE_AUTH_TOKEN"]
     env = {k: secrets.token_hex(32) for k in keys}
     env.update(SKIFF_PUBLIC_ORIGIN=origin, SKIFF_SECRETS_DIR=str(private), NETWORK_BASE_DIR=str(network_base), IDENTITY_BOOTSTRAP_ADMIN_IDENTIFIER=admin)
     fd = os.open(envfile, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -144,7 +145,7 @@ else:
     persisted = dict(line.split("=",1) for line in envfile.read_text().splitlines() if "=" in line and not line.startswith("#"))
     if persisted.get("SKIFF_PUBLIC_ORIGIN") != origin or persisted.get("SKIFF_SECRETS_DIR") != str(private):
         raise SystemExit("Existing deployment origin or paths differ; migrate explicitly")
-    missing = [key for key in ("CLOUD_NODE_SECRET", "BOT_RUNTIME_SECRET") if not persisted.get(key)]
+    missing = [key for key in ("PAICO_SECRET_MASTER_KEY", "CLOUD_NODE_SECRET", "BOT_RUNTIME_SECRET") if not persisted.get(key)]
     if missing:
         with envfile.open("a") as f:
             f.write("\n" + "".join(f"{key}={secrets.token_hex(32)}\n" for key in missing))

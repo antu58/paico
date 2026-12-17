@@ -116,6 +116,15 @@ def verify_chat_queue_contract(contract):
     _verify_skiff_operations(contract, expected, "Chat queue and interruption operations must require skiff.access in the Core runtime contract")
 
 
+def verify_secrets_contract(contract):
+    _verify_skiff_operations(contract, {
+        ("GET", "/api/v1/secrets", "listSecrets"),
+        ("POST", "/api/v1/secrets", "createSecret"),
+        ("PATCH", "/api/v1/secrets/{id}", "updateSecret"),
+        ("DELETE", "/api/v1/secrets/{id}", "deleteSecret"),
+    }, "Secret management must require skiff.access in the Core runtime contract")
+
+
 def verify_search_contract(contract):
     error = "Workspace search must require skiff.access in the Core runtime contract"
     matching = [op for route in contract["business_routes"] for op in route["operations"]

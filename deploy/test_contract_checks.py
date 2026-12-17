@@ -66,6 +66,24 @@ class VisibilityContractTest(unittest.TestCase):
         verify_connector_contract(contract)
 
 
+class SecretsContractTest(unittest.TestCase):
+    def test_secret_routes_require_oauth(self):
+        from contract_checks import verify_secrets_contract
+        oauth = {"alternatives": [{"requirements": [
+            {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
+        ]}]}
+        ops = [dict(method=method, path_template="/api/v1/secrets" + suffix, operation_id=name, security=oauth)
+               for method, suffix, name in [("GET", "", "listSecrets"), ("POST", "", "createSecret"),
+                                            ("PATCH", "/{id}", "updateSecret"), ("DELETE", "/{id}", "deleteSecret")]]
+        contract = {"business_routes": [{"path_prefix": "/api", "upstreams": ["http://skiff-server:8080"], "operations": ops}]}
+        verify_secrets_contract(contract)
+        for op in ops:
+            op["security"] = {"alternatives": [{"requirements": []}]}
+            with self.assertRaises(SystemExit):
+                verify_secrets_contract(contract)
+            op["security"] = oauth
+
+
 class SearchContractTest(unittest.TestCase):
     def test_search_requires_exact_oauth_operation(self):
         from contract_checks import verify_search_contract

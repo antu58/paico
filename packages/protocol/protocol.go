@@ -416,6 +416,8 @@ type AgentProbeStatus struct {
 }
 
 type Message struct {
+	SecretPublicKey             []byte              `json:"secret_public_key,omitempty"`
+	SecretBox                   *SecretBox          `json:"secret_box,omitempty"`
 	UserCLISupported            bool                `json:"user_cli_supported,omitempty"`
 	WorkerLiveProgressSupported bool                `json:"worker_live_progress_supported,omitempty"`
 	ProbeAgentsSupported        bool                `json:"probe_agents_supported,omitempty"`

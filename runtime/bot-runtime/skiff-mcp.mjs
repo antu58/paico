@@ -48,7 +48,11 @@ export function allowedTools(grant){
     fields.project=S;
     add("tasks",guide,fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
   }
-  if(names.has("dispatch_worker"))add("use_device","Async; auto-wake",{device:S,goal:S,title:S,task:S,local_path:S},["goal"]);
+  if(names.has("dispatch_worker")){
+    const fields={device:S,goal:S,title:S,task:S,local_path:S};
+    if(names.has("list_secrets"))fields.secret_refs={type:"array",items:S};
+    add("use_device","Async; auto-wake",fields,["goal"]);
+  }
   if(names.has("send_to_bot"))add("ask_pai","",{pai:S,message:S,task:S,expect_reply:B,kind:choice("ask","delegate")},["pai","message"]);
   const ops=memoryOps(grant,names);
   if(ops.length)add("memory","",{...catalog.memory.properties,op:choice(...ops)},["op"]);
@@ -61,7 +65,7 @@ export function allowedTools(grant){
 
 const domains={
   memory:"记忆 笔记 长期 偏好 memory facts notes",tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",
-  devices:"设备 电脑 引擎 device agent engine",projects:"项目 project",pais:"派派 成员 pai",
+  secrets:"密钥 代号 凭据 secret credential handle",devices:"设备 电脑 引擎 device agent engine",projects:"项目 project",pais:"派派 成员 pai",
   collaborations:"协作 委托 回复 collaboration reply",schedules:"定时 日程 提醒 schedule timer reminder cron",
   event_subscriptions:"订阅 事件 上线 下线 event subscription",sessions:"会话 聊天 session chat",
   connectors:"连接器 渠道 飞书 企微 connector channel",search:"搜索 检索 历史 search history",
@@ -74,6 +78,7 @@ const aliases={
 };
 function schema(grant,op){
   const properties={...op.properties};
+  if(op.backend==="dispatch_worker"&&!grantedNames(grant).has("list_secrets"))delete properties.secret_refs;
   if(grant.continuation&&op.backend==="update_project"){
     delete properties.name;delete properties.description;
   }
@@ -125,7 +130,7 @@ function invalid(s,v){
     if(s.oneOf&&s.oneOf.filter(matches).length!==1||s.anyOf&&!s.anyOf.some(matches))return "Invalid parameter combination";
     return;
   }
-  if(s.type==="array")return !Array.isArray(v)||v.length<s.minItems||v.some(x=>invalid(s.items,x));
+  if(s.type==="array")return !Array.isArray(v)||v.length<s.minItems||v.length>s.maxItems||v.some(x=>invalid(s.items,x));
   if(s.type==="integer")return !Number.isSafeInteger(v)||v<s.minimum||v>s.maximum;
   return typeof v!==s.type||s.enum&&!s.enum.includes(v)||s.type==="string"&&
     ([...v].length<s.minLength||[...v].length>s.maxLength||s.pattern&&!new RegExp(s.pattern).test(v));
@@ -188,7 +193,7 @@ function resolveCall(grant,name,args){
       break;
     case "use_device":
       action="devices.use";input={...task,goal:args.goal};
-      for(const k of ["device","title","local_path"])if(k in args)input[k]=args[k];
+      for(const k of ["device","title","local_path","secret_refs"])if(k in args)input[k]=args[k];
       break;
     case "ask_pai":
       action="collaborations.send";input={...task,pai:args.pai,kind:args.kind??"ask",body:args.message,title:[...args.message].slice(0,120).join(""),expect_reply:args.expect_reply??true};
@@ -245,7 +250,7 @@ function approvalBinding({action,args}){
 // exec has no interactive approval bridge. A mixed write-capable grant must
 // not inherit a blanket approval for the generic action dispatcher.
 const execSafe=new Set(["lookup_bots","lookup_projects","list_project_tasks",
-  "lookup_nodes","list_schedules","read_memory_index","read_memory_topic","list_memory_topics","request_external_admission"]);
+  "lookup_nodes","list_secrets","list_schedules","read_memory_index","read_memory_topic","list_memory_topics","request_external_admission"]);
 const maintenance=new Set(["remember_fact","forget_fact","demote_fact","update_session_title"]);
 export function execAutoApproval(body,tool){
   const names=grantedNames(body);

@@ -511,6 +511,7 @@ export type SendMessage = ({
 export type WorkspaceSyncOptions = { signal?: AbortSignal; domains?: string[]; sessionIds?: string[] };
 export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: string; seq: number; text: string };
 export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceToolsApi {
+  secrets: import("./secrets").SecretClient;
   mode: "preview" | "remote";
   auth?: {
     beginLogin(): Promise<void>;

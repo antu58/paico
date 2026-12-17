@@ -43,7 +43,7 @@ type app struct {
 	platformSkillMu                                    sync.Mutex
 	root, issuer, gatewayIP, runtimeURL, runtimeSecret string
 	nodesMu, callsMu                                   sync.Mutex
-	fileLocks, reportLocks, toolLocks                  accountLocks
+	fileLocks, reportLocks, toolLocks, secretLocks     accountLocks
 	cliSettingsLocks                                   accountLocks
 	measureFiles                                       func(context.Context, string) (int64, error)
 	preferences                                        preferenceQueue
@@ -498,6 +498,10 @@ func (a *app) routes() []route {
 	add := func(method, path, op string, h http.HandlerFunc) { all = append(all, route{method, path, op, h}) }
 	add("GET", "/api/v1/me/memory-upkeep", "getMemoryUpkeep", a.memoryUpkeepSettings)
 	add("PATCH", "/api/v1/me/memory-upkeep", "updateMemoryUpkeep", a.memoryUpkeepSettings)
+	add("GET", "/api/v1/secrets", "listSecrets", a.secretsHTTP)
+	add("POST", "/api/v1/secrets", "createSecret", a.secretsHTTP)
+	add("PATCH", "/api/v1/secrets/{id}", "updateSecret", a.secretsHTTP)
+	add("DELETE", "/api/v1/secrets/{id}", "deleteSecret", a.secretsHTTP)
 	add("GET", "/api/v1/search", "searchWorkspace", a.searchWorkspace)
 	add("GET", "/api/v1/chat-resources", "listChatResources", a.chatResources)
 	add("PATCH", "/api/v1/bots/{id}/chat-defaults", "updateBotChatDefaults", a.botChatDefaults)

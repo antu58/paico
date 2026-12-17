@@ -111,7 +111,12 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   assert.equal(prefix,botKernel()+'\nData: {"name":"艾拉"}\n\n');
   assert.equal(botTurnRules({name:"艾拉",profile_notes:"",im_connector:true,external:true,background:true})+"\n\n",prefix);
   assert.ok(Buffer.byteLength(rpc)<=1950);
-  assert.ok(Z/1.65+(C-Z)/3.75<=550);
+  // Keep the base grant within its existing budget. With access to secret
+  // handles the complete tool set gets one additional typed array.
+  const base=allowedTools({...complete,allowed_tools:complete.allowed_tools.filter(n=>n!=="list_secrets")});
+  const basePrompt=prefix+JSON.stringify({jsonrpc:"2.0",id:1,result:{tools:base}});
+  assert.ok(Z/1.65+([...basePrompt].length-Z)/3.75<=550);
+  assert.ok(Z/1.65+(C-Z)/3.75<=565);
   assert.doesNotMatch(rpc,/\p{Script=Han}/u);
   for(const {label,...schema} of Object.values(catalog))
     assert.doesNotMatch(JSON.stringify(schema),/\p{Script=Han}/u);
@@ -145,8 +150,26 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   }
 });
 
+test("secret handles are discoverable only by grant and values cannot enter the device schema",()=>{
+  assert.equal(findActions(complete,"密钥").actions[0].action,"secrets.list");
+  assert.equal(authorizeTool(complete,"use_action",{action:"secrets.list",input:{}}),true);
+  assert.equal(authorizeTool({allowed_tools:["lookup_nodes"]},"use_action",{action:"secrets.list",input:{}}),false);
+  const dispatchOnly={allowed_tools:["dispatch_worker"]};
+  const goal={goal:"sign",secret_refs:["ci-signing"]};
+  assert.equal(authorizeTool(dispatchOnly,"use_device",goal),false);
+  assert.equal(authorizeTool(dispatchOnly,"use_action",{action:"devices.use",input:goal}),false);
+  assert.equal(authorizeTool(dispatchOnly,"use_device",{goal:"build"}),true);
+  for(const secret_refs of [[],["ci-signing"]]){
+    const input={goal:"sign",secret_refs};
+    assert.ok(authorizeTool(complete,"use_device",input));
+    assert.ok(authorizeTool(complete,"use_action",{action:"devices.use",input}));
+  }
+  for(const secret_refs of ["one",["../bad"],[{value:"x"}],Array(17).fill("k")])
+    assert.equal(authorizeTool(complete,"use_device",{goal:"sign",secret_refs}),false);
+});
+
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,34);
+  assert.equal(Object.keys(catalog).length,35);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend]};

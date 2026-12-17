@@ -3,6 +3,7 @@ import {
   MessageSquare,
   Box,
   ChevronRight,
+  KeyRound,
   Cpu,
   Folder,
   LogOut,
@@ -45,6 +46,7 @@ import {
 } from "./api/models";
 import { desktop } from "./desktop";
 import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
+import { SecretsDialog } from "./components/SecretsDialog";
 import { AccountCenter } from "./components/AccountCenter";
 import { isReadyAgent } from "./api/agentModels";
 import { SettingsDialog, ProfileHero, ProfilePreferences, ProfileAbout, type SettingsTab } from "./components/SettingsDialog";
@@ -158,13 +160,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const notificationLocks = useRef(new Set<string>());
   const [page, setPage] = useState<Page>("bots");
   const [cloudCatalogRevision,setCloudCatalogRevision] = useState(0);
+  const [secretsOpen,setSecretsOpen] = useState(false);
   const [engineOpen,setEngineOpen] = useState(false);
   const [cloudDeferredUser,setCloudDeferredUser] = useState<{user:string; workspace:boolean}>();
   const [cloudSuppressedUser,setCloudSuppressedUser] = useState<string>();
   const cloudUser = state?.account?.user_id;
   const cloudSuppressed = !!cloudUser && cloudSuppressedUser === cloudUser;
   const showCloudSetup = needsCloudSetup(state?.cloud_setup) && !cloudSuppressed && !(cloudDeferredUser && cloudDeferredUser.user === cloudUser && (cloudDeferredUser.workspace || engineOpen));
-  useEffect(()=>{setEngineOpen(false);setCloudDeferredUser(undefined);setCloudSuppressedUser(undefined);},[cloudUser]);
+  useEffect(()=>{setSecretsOpen(false);setEngineOpen(false);setCloudDeferredUser(undefined);setCloudSuppressedUser(undefined);},[cloudUser]);
   useEffect(()=>{if(state?.cloud_setup?.user_managed_models===false)setCloudSuppressedUser(undefined);},[state?.cloud_setup?.user_managed_models]);
   const [botId, setBotId] = useState("");
   // null means no default selection has been made; empty string is the session guide.
@@ -1754,14 +1757,18 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     ? [activeName, count && (lang==="zh" ? `已登录 ${count} 个` : `${count} signed in`)].filter(Boolean).join(" · ")
     : cloudNode?.agents.filter(isReadyAgent).map(agent=>agent.name).join(" / ");
   const engineTitle = lang==="zh" ? "派派引擎" : "Pai Engine";
-  const engineEntry = <button type="button" className="pai-engine-entry" onClick={()=>{
+  const engineEntry = <><button type="button" className="pai-engine-entry" onClick={()=>{
     setAccountPinned(false);
     setEngineOpen(true);
   }}>
     <Cpu size={18} aria-hidden="true"/>
     <span><strong>{engineTitle}</strong><small>{summary || (lang==="zh" ? "点击配置引擎" : "Set up Pai Engine")}</small></span>
     <ChevronRight size={16} aria-hidden="true"/>
-  </button>;
+  </button>
+  <button type="button" className="pai-engine-entry" onClick={()=>{setAccountPinned(false);setSecretsOpen(true);}}>
+    <KeyRound size={18} aria-hidden="true"/><span><strong>{lang==="zh"?"密钥管理":"Secrets"}</strong></span>
+    <ChevronRight size={16} aria-hidden="true"/>
+  </button></>;
   const accountOptions = (
     <>
       <div className="account-identity">
@@ -2225,7 +2232,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               <button className="secondary" onClick={()=>void load()}>{lang==="zh"?"重试":"Retry"}</button>
             </Empty>}
       </Modal>}
-      {settingsTab && !engineOpen && !accountCenterOpen && <SettingsDialog {...profileProps} engineEntry={engineEntry} key={settingsTab} initialTab={settingsTab}/>}
+      {secretsOpen && <SecretsDialog client={api.secrets} bots={state.bots} lang={lang} close={()=>setSecretsOpen(false)}/>}
+      {settingsTab && !engineOpen && !secretsOpen && !accountCenterOpen && <SettingsDialog {...profileProps} engineEntry={engineEntry} key={settingsTab} initialTab={settingsTab}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
   </>);

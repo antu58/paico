@@ -2251,3 +2251,35 @@ CREATE TRIGGER activate_session AFTER INSERT ON workers FOR EACH ROW EXECUTE FUN
 CREATE TRIGGER activate_session AFTER INSERT ON connector_inbox FOR EACH ROW EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT ON scheduled_tasks FOR EACH ROW EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT ON bot_webhook_event_sessions FOR EACH ROW EXECUTE FUNCTION activate_session();
+
+-- Only encrypted values are stored. Grants cannot cross accounts.
+CREATE TABLE user_secrets (
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id text NOT NULL,
+    handle text NOT NULL,
+    name text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('env','file')),
+    env_var_name text NOT NULL,
+    file_name text NOT NULL DEFAULT '',
+    description text NOT NULL DEFAULT '',
+    enabled boolean NOT NULL DEFAULT true,
+    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+    ciphertext bytea NOT NULL,
+    nonce bytea NOT NULL,
+    wrapped_dek bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
+    PRIMARY KEY (user_id,id),
+    UNIQUE (user_id,handle)
+);
+
+CREATE TABLE user_secret_grants (
+    user_id text NOT NULL,
+    secret_id text NOT NULL,
+    bot_id text NOT NULL,
+    PRIMARY KEY (user_id,secret_id,bot_id),
+    FOREIGN KEY (user_id,secret_id) REFERENCES user_secrets(user_id,id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
+);
+CREATE INDEX user_secret_grants_bot ON user_secret_grants (user_id,bot_id);

@@ -74,6 +74,8 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 
 | 动作 | 用途 |
 | --- | --- |
+| `secrets.list` | 列出当前派派获授权且启用的密钥代号、类型和用途。 |
+| `devices.use` | 异步设备执行；与 `use_device` 一样可用 `secret_refs` 指定[已授权代号](../services/密钥库与设备注入.md)。 |
 | `collaborations.send` | 传入目标派派、类型、标题、正文和可选活动目标、`expect_reply`，返回协作单与在途提醒。 |
 | `tasks.list` | 读取任务编号、状态、动态、派派和来源会话；用 `status=planned` 单查计划。 |
 | `collaborations.list` | 按发出或收到、项目、协作 ID 和活跃状态查询，读取进度、耗时及阻塞原因。 |

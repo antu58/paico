@@ -243,6 +243,16 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	tool := r.PathValue("tool")
 	var approvedDestination string
 	modelAction := tool == "use_action"
+	if call.workspaceMode() == "none" {
+		if tool == "dispatch_worker" || tool == "run_on_node" || modelAction && i.raw("action") == "devices.use" {
+			args := i
+			if modelAction {
+				args = nil
+				_ = json.Unmarshal(i["input"], &args)
+			}
+			require(args["secret_refs"] == nil, 403, "owner approval required to use secrets")
+		}
+	}
 	if modelAction {
 		envelope := i
 		action := i.raw("action")
@@ -502,6 +512,9 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		}
 	case "lookup_bots":
 		jsonOut(w, 200, a.lookupBots(ctx, a.db, p, bot, i.str("query"), i.str("role"), i.str("scope")))
+	case "list_secrets":
+		require(a.owner(ctx, a.db, p), 403, "owner required")
+		jsonOut(w, 200, many(ctx, a.db, "SELECT s.handle,s.kind,s.description"+grantedSecrets+" ORDER BY s.handle", p.UserID, bot))
 	case "lookup_nodes":
 		project := i.str("project_id")
 		if project == "" {
