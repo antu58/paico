@@ -2,6 +2,7 @@ import { applyMemoryDelta, memoryProjection } from "./memory-projection.mjs";
 import { execAutoApproval } from "./skiff-mcp.mjs";
 import { approvalConfig, codexSession } from "./codex-approval.mjs";
 import { currentAgyAccount, localAgent } from "./user-cli.mjs";
+import { isUtf8 } from "node:buffer";
 import { spawn } from "node:child_process";
 import { lstat, mkdir, realpath, rename, rm, writeFile, copyFile, readdir, readFile } from "node:fs/promises";
 import { constants, createReadStream } from "node:fs";
@@ -368,13 +369,13 @@ async function scrubHistory(dir,known,checkAbort,checkQuota){
     checkAbort();
     const info=await lstat(path);
     if(info.isDirectory()){
-      for(const name of await readdir(path))await walk(join(path,name));
-      return;
+      for(const name of await readdir(path))if(!await walk(join(path,name)))return false;
+      return true;
     }
     if(!info.isFile()||info.nlink!==1)throw failure();
     const name=path.split("/").at(-1);
     if(info.mode&0o111||/^(?:auth\.json|\.credentials\.json|credentials\.json|oauth_creds\.json|oauth\.json|hosts\.json|apps\.json|kimi-code\.json|antigravity-oauth-token(?:-unified(?:-session)?)?|jetski-standalone-oauth-token|mcp(?:[-_]config)?\.json|\.claude-mcp\.json)$/i.test(name)){
-      await rm(path,{force:true});return;
+      await rm(path,{force:true});return true;
     }
     let tail=Buffer.alloc(0),found=false;
     for await(const chunk of createReadStream(path)){
@@ -384,16 +385,19 @@ async function scrubHistory(dir,known,checkAbort,checkQuota){
       tail=overlap?data.subarray(Math.max(0,data.length-overlap)):Buffer.alloc(0);
     }
     if(found){
-      // Binary or exceptionally large history with credentials cannot be
-      // safely rewritten; fail closed rather than publish those bytes.
-      if(info.size>32<<20)throw failure();
-      let text=new TextDecoder("utf-8",{fatal:true}).decode(await readFile(path));
+      // Protobuf length fields cannot be rewritten as text even if the bytes
+      // happen to be valid UTF-8. Only discard history for unsafe formats.
+      if(info.size>32<<20||/\.pb$/i.test(name))return false;
+      const bytes=await readFile(path);
+      if(!isUtf8(bytes)||bytes.includes(0))return false;
+      let text=bytes.toString("utf8");
       for(const [value,replacement] of pairs)text=text.replaceAll(value,replacement);
       await checkQuota(Math.max(0,Buffer.byteLength(text)-info.size));checkAbort();
       await writeFile(path,text,{mode:0o600});
     }
+    return true;
   }
-  await walk(dir);
+  return walk(dir);
 }
 
 // Commit native history only after the final reply and quota check. A failed
@@ -504,7 +508,8 @@ export async function externalChat(body,control,ctx){
       }
       throw unrecoverable();
     }
-    if(state&&(!state.ref||!(await stat(history))?.isDirectory())){
+    if(state?.ref==="")state=null;
+    if(state&&!(await stat(history))?.isDirectory()){
       if(!body.memory_sync)throw unrecoverable();
       state=null;
     }
@@ -693,8 +698,14 @@ export async function externalChat(body,control,ctx){
     const reply={text,thinking:clean(result.thinking).trim(),external_session_id:ref};
     await rm(next,{recursive:true,force:true});
     await mkdir(next,{mode:0o700});
-    const retained=await copyHistory(engine,home,next,options);
-    await scrubHistory(next,known,checkAbort,checkQuota);
+    let retained=await copyHistory(engine,home,next,options);
+    if(retained&&!await scrubHistory(next,known,checkAbort,checkQuota)){
+      // Commit the sanitized answer, but never resume a partial transcript.
+      await rm(next,{recursive:true,force:true});
+      await mkdir(next,{mode:0o700});
+      retained=false;
+      ref=reply.external_session_id="";
+    }
     // A successful response records only the history and opaque session
     // reference; the isolated home and CLI credentials are never published.
     const nextState=statePath+".tmp",nextResult=resultFile&&resultFile+".tmp";

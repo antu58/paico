@@ -54,7 +54,7 @@ if(engine==="codex"||engine==="claude"){
 const upkeep=prompt.includes("upkeep fixture");
 const read=file=>fs.readFileSync(path.join(cwd,file),"utf8");
 const restricted=!read("MEMORY.md");
-const emit=text=>{
+const emit=(text,thinking="fixture reasoning")=>{
   if(engine==="codex"){
     console.log(JSON.stringify({type:"thread.started",thread_id:ref}));
     console.log(JSON.stringify({type:"item.completed",item:{type:"reasoning",text:"fixture reasoning"}}));
@@ -66,7 +66,7 @@ const emit=text=>{
     console.log(JSON.stringify({type:"result",result:text,session_id:ref}));
   }else if(engine==="agy"){
     console.log(JSON.stringify({event:"init",conversation_id:ref}));
-    console.log(JSON.stringify({event:"result",result:{status:"SUCCESS",conversation_id:ref,response:text,thinking:"fixture reasoning"}}));
+    console.log(JSON.stringify({event:"result",result:{status:"SUCCESS",conversation_id:ref,response:text,thinking}}));
   }else console.log(JSON.stringify({type:"result",session_id:ref,text,thinking:"fixture reasoning"}));
 };
 (async()=>{try{
@@ -231,6 +231,10 @@ const emit=text=>{
   }
   const history=path.join(home,histories[engine]);
   const resume=engine==="codex"?args[1]==="resume":args.includes("--resume");
+  if(prompt.includes("clean rebuild fixture")){
+    assert.ok(!resume&&!fs.existsSync(history));
+    assert.ok(prompt.includes("已隐藏密钥")&&!prompt.includes("vault fixture"));
+  }
   if(resume){
     assert.equal(engine==="codex"?args[2]:args[args.indexOf("--resume")+1],ref);
     assert.equal(fs.readFileSync(history,"utf8"),"native prior history");
@@ -240,6 +244,17 @@ const emit=text=>{
   if(prompt.includes("projection fixture")){
     const mode=prompt.includes('"memory_delta":')?"delta":prompt.includes('"memory":')?"full":"none";
     return emit(mode);
+  }
+  const vault=prompt.match(/vault fixture (pb|binary|large) ([a-f0-9]{47})/);
+  if(vault){
+    const [,format,value]=vault;
+    const input={handle:"sample",kind:"env",target_name:"SAMPLE",value};
+    const saved=await mcp("tools/call",{name:"use_action",arguments:{action:"secrets.save",input}});
+    assert.ok(!saved.isError);
+    const file=path.join(path.dirname(history),"native."+format);
+    fs.writeFileSync(file,format==="large"?value:Buffer.concat([Buffer.from([255]),Buffer.from(value)]));
+    if(format==="large")fs.appendFileSync(file,Buffer.alloc(32<<20,32));
+    return emit("saved "+value,"reason "+value);
   }
   if(prompt.includes("first fixture")&&engine==="claude"){
     const input={handle:"sample",kind:"env",target_name:"SAMPLE",value:"fixture-private-m4"+String.fromCharCode(10)+"two"};
@@ -646,7 +661,7 @@ test("only managed bin installations bypass copying and user quota",async t=>{
   assert.deepEqual(readOnly,[]);
 });
 
-test("member chat isolates native engines, bridges authorized tools, continues, streams, cancels and stages", {timeout:60000},async()=>{
+test("member chat isolates native engines, bridges authorized tools, continues, streams, cancels and stages", {timeout:60000},async t=>{
   const base=await realpath(await mkdtemp(join(tmpdir(),"skiff-external-chat-")));
   const root=join(base,"workspaces"),agents=join(base,"cloud-agents"),other=join(root,"d".repeat(32),"private.txt");
   const calls=[],quotaChecks=[],otherUser="e".repeat(32),markers=[];
@@ -760,6 +775,37 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal((await post("/chat",{...second,external_session_id:"mismatch"})).status,422);
       assert.equal(await exists(join(dir(key),"ext-home")),false);
     }
+    for(const format of ["pb","binary","large"])await t.test("Agy discards unsafe "+format+" history without losing the saved reply",async()=>{
+      const value=sha(crypto.randomUUID()).slice(0,47),session_key=sha(format);
+      const path=join(root,user,"bots",bot,"rpc",session_key);
+      const body=payload("agy","0","vault fixture "+format+" "+value,{session_key,
+        allowed_tools:["save_secret","dispatch_worker"],memory_audience:"owner_workbench",
+        memory_sync:{boot:"core",generation:0,current:"1",seen:"0"}});
+      const reply=await ok("/chat",body);
+      assert.ok(!JSON.stringify(reply).includes(value));
+      assert.equal(reply.text,"saved [redacted]");
+      assert.equal(reply.thinking,"reason [redacted]");
+      assert.equal(reply.external_session_id,"");
+      assert.ok(!("memory_ack" in reply));
+      const state=JSON.parse(await readFile(join(path,"external-chat.json"),"utf8"));
+      assert.equal(state.ref,"");
+      assert.ok(!("version" in state));
+      assert.deepEqual(await readdir(join(path,"external-history")),[]);
+      const checkDisk=async()=>{
+        for(const entry of await readdir(path,{recursive:true,withFileTypes:true}))
+          if(entry.isFile())assert.ok(!(await readFile(join(entry.parentPath,entry.name))).includes(value));
+      };
+      await checkDisk();
+      assert.deepEqual(await ok("/chat",body),reply);
+      const handoff="已隐藏密钥\n";
+      const next=await ok("/chat",{...body,message:handoff+"clean rebuild fixture",turn_id:"2".repeat(32),
+        external_session_id:reply.external_session_id,handoff_context_bytes:Buffer.byteLength(handoff)});
+      assert.match(next.text,/^first agy/);
+      assert.ok(!JSON.stringify(next).includes(value));
+      assert.equal(next.external_session_id,ref);
+      assert.equal(next.memory_ack,"1");
+      await checkDisk();
+    });
     for(const engine of ["codex","agy","claude"]){
       const session_key=sha(engine+"-projection");
       const file=join(root,user,"bots",bot,"rpc",session_key,"bot-workspace","MEMORY.md");

@@ -83,7 +83,7 @@ export function allowedTools(grant){
 
 const domains={
   memory:"记忆 笔记 长期 偏好 memory facts notes",tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",
-  secrets:"密钥 代号 凭据 secret credential handle",devices:"设备 电脑 引擎 device agent engine",projects:"项目 project",pais:"派派 成员 pai",
+  secrets:"密钥 密码 代号 凭据 交接 secret password credential handle",devices:"设备 电脑 引擎 device agent engine",projects:"项目 project",pais:"派派 成员 pai",
   cards:"协作 委托 回复 设备 提问 主人 collaboration reply decision device",schedules:"定时 日程 提醒 schedule timer reminder cron",
   sessions:"会话 聊天 session chat",
   connectors:"连接器 渠道 飞书 企微 connector channel",search:"搜索 检索 历史 search history",
@@ -123,12 +123,15 @@ export function findActions(grant,query){
   if(Buffer.byteLength(q)>96)return {error:"shorter_query_required"};
   const hits=[],available=new Set();
   const match=words=>words.split(" ").some(word=>word&&q.includes(word.toLowerCase()));
+  // An explicit handoff intent outranks a verb embedded in a handle like build-save-demo.
+  const handoff=/导出|交接|分享|\b(?:export|share|hand[ -]?(?:off|over)|reveal)\b/.test(q);
   for(const [action,op] of Object.entries(catalog)){
     if(!availableAction(grant,names,op))continue;
     const [domain,verb]=action.split(".");
     available.add(domain);
     const score=action===q?100:q===op.label||q===op.label_en.toLowerCase()?8:
-      (match(domain+" "+domains[domain])?4:0)+(match(verb+" "+(aliases[verb]??""))?2:0);
+      (match(domain+" "+domains[domain])?4:0)+
+      (action==="secrets.export_card"&&handoff?3:match(verb+" "+(aliases[verb]??""))?2:0);
     if(score)hits.push({score,action,inputSchema:schema(grant,op)});
   }
   if(!hits.length)return {domains:[...available]};

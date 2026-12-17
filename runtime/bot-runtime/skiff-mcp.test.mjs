@@ -226,6 +226,14 @@ test("secret handles are discoverable only by grant and values cannot enter the 
     assert.equal(authorizeTool(complete,"send_card",{to:"device",description:"sign",secret_refs}),false);
 });
 
+test("natural export and handoff queries select the owner reveal card only when granted",()=>{
+  for(const query of ["导出 密码","交接 密钥","分享凭据","把 build-save-demo 导出给我交接给同事","hand over secret","export secret","share credential","reveal card"]){
+    assert.equal(findActions(complete,query).actions[0].action,"secrets.export_card",query);
+    const read=findActions({allowed_tools:["list_secrets"]},query);
+    assert.ok(!read.actions?.some(op=>op.action==="secrets.export_card"));
+  }
+});
+
 test("secret writes and handoffs require their own grants and validated input",()=>{
   const save={handle:"build",kind:"file",target_name:"build.pem",value:"fixture"};
   for(const [action,input] of [["secrets.save",save],["secrets.export_card",{handles:["build"]}]]){

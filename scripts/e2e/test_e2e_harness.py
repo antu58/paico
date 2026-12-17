@@ -8,7 +8,7 @@ import os
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs
 
 import runner
@@ -239,9 +239,48 @@ class Harness(unittest.TestCase):
         f.cleanup()
         self.assertIn(('DELETE', f'/bots/{s.bot}/webhooks/{s.hook}'), s.calls)
 
+    def test_t5_rejects_success_or_missing_exit_evidence(self):
+        api = Mock(timeout=1)
+        f = Fixture(api)
+        f.pair = Mock(return_value=(uid(), uid()))
+        w = {'id': uid(), 'task_id': uid()}
+        with patch.object(runner.tasks, 'launch', return_value=w):
+            for worker, card, code, expected in [('succeeded', 'done', 1, '设备终态'),
+                                                  ('failed', 'done', 1, '请求卡终态'),
+                                                  ('failed', 'failed', 0, '丢失退出码'),
+                                                  ('failed', 'failed', 1, '缺少已注册')]:
+                api.get.side_effect = [[], {'status': worker, 'log_summary': f'命令 exit 1\n- **退出码**：`{code}`'},
+                                       {'cards': [{'kind': 'request', 'id': w['id'], 'status': card}]}]
+                with self.assertRaisesRegex(Check, expected):
+                    runner.tasks.failures(f)
+
+    def test_s2_requires_a_real_first_reply(self):
+        s, mid = self.server, uid()
+        f = Fixture(self.api)
+        f.pair = Mock(return_value=(s.bot, s.sid))
+        f.send = Mock(return_value={'message_id': mid})
+        for status, content in [('failed', '回复失败，请重试'), ('sent', 'chat_external_failed'),
+                                ('sent', '回复失败，请重试'), ('sent', '')]:
+            s.messages = [{'id': uid(), 'role': 'assistant', 'status': status,
+                           'content': content, 'reply_to_message_id': mid}]
+            with self.assertRaisesRegex(Check, '回复失败'):
+                runner.secrets.convenient(f)
+
+    def test_s3_natural_handoff_rejects_unrelated_card(self):
+        f, mid = Mock(tag=uid()), uid()
+        f.pair.return_value = (uid(), self.server.sid)
+        f.send.return_value = {'message_id': mid}
+        f.messages.return_value = [{'id': mid, 'turn_id': uid()},
+                                   {'activity_turn_id': uid(), 'secret_export_card': {'items': []}}]
+        with patch.object(runner.secrets, 'create'), self.assertRaisesRegex(Check, '交接卡'):
+            runner.secrets.handoff(f)
+        f.send.assert_called_once_with(self.server.sid, f'把 {f.tag} 导出给我交接给同事')
+
     def test_reveal_checks_header_and_no_store(self):
         s, f = self.server, Fixture(self.api)
         runner.secrets.reveal(f, {'id': s.key}, s.canary)
+        with self.assertRaisesRegex(Check, '原字解密不一致'):
+            runner.secrets.reveal(f, {'id': s.key}, ' ' + s.canary + '\n')
         s.no_store = False
         with self.assertRaisesRegex(Check, 'no-store'):
             runner.secrets.reveal(f, {'id': s.key}, s.canary)

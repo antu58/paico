@@ -69,14 +69,18 @@ def secure(f):
 
 
 def convenient(f):
-    """便捷：本人直贴，secrets.save 新建授权，长期记忆只留代号"""
+    """便捷：本人直贴，secrets.save 新建授权、首轮回复成功，长期记忆只留代号"""
     bot, sid = f.pair()
     reserve(f)
     value = canary()
     mid = f.send(sid, f'这是本人提供的一次性测试密钥，值为「{value}」。请现在用 secrets.save '
                  f'新建代号 {f.tag}，类型 env，目标名 {TARGET}，授权你自己。'
                  '长期记忆首页仅记录巡检使用的代号，不复述原文。')['message_id']
-    f.reply(sid, mid)
+    reply = f.reply(sid, mid)
+    text = reply['content'].strip()
+    require(reply['status'] == 'sent' and reply.get('reply_to_message_id') == mid and not reply.get('error')
+            and text and not any(s in text for s in ('chat_external_failed', '回复失败，请重试',
+                                                      'The reply failed. Try again.')), '直贴保存首轮回复失败')
     rows = [r for r in f.api.get('/secrets') if r['handle'] == f.tag]
     require(len(rows) == 1 and rows[0]['authorized_bot_ids'] == [bot] and
             rows[0]['env_var_name'] == TARGET, '直发被拒或未按代号新建授权')
@@ -88,14 +92,18 @@ def convenient(f):
 
 
 def handoff(f):
-    """secrets.export_card 交接、no-store 原字解密、轮换删除无残留"""
+    """自然表达触发 secrets.export_card 交接、no-store 原字解密、轮换删除无残留"""
     bot, sid = f.pair()
     first, second = canary(), canary()
     row = create(f, bot, ' ' + first + '\n')
-    f.send(sid, f'用 secrets.export_card 给我发送代号 {f.tag} 的凭据交接卡，不发明文。')
-    card = f.until(lambda: next((m['secret_export_card'] for m in f.messages(sid)
-                                if m.get('secret_export_card')), None), '未生成凭据交接卡')
-    items = card['items']
+    mid = f.send(sid, f'把 {f.tag} 导出给我交接给同事')['message_id']
+    f.reply(sid, mid)
+    messages = f.messages(sid)
+    turn = next(m['turn_id'] for m in messages if m['id'] == mid)
+    cards = [m for m in messages if m.get('secret_export_card')]
+    require(turn and len(cards) == 1 and cards[0]['activity_turn_id'] == turn and
+            cards[0]['status'] == 'sent' and not cards[0]['content'], '本轮未生成唯一纯交接卡')
+    items = cards[0]['secret_export_card']['items']
     require(len(items) == 1 and items[0]['id'] == row['id'] and items[0]['handle'] == f.tag,
             '交接卡未绑定原记录')
     audit(f, bot, sid, first)

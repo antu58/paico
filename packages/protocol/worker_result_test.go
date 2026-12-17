@@ -3,12 +3,22 @@ package protocol
 import "testing"
 
 func TestFailureConclusionPreservesEvidence(t *testing.T) {
-	for _, s := range []string{"执行状态：失败，退出码 1，目录不存在", "**结果**：执行失败，退出码 7", "### **执行结果：** 失败", "## Task status: failed (exit code 1)", "**Result**: execution failed. Exit code: 12", "Exit code: 19", "退出码：1"} {
+	for _, s := range []string{
+		"执行状态：失败，退出码 1，目录不存在", "**结果**：执行失败，退出码 7", "### **执行结果：** 失败",
+		"## Task status: failed (exit code 1)", "**Result**: execution failed. Exit code: 12", "Exit code: 19", "退出码：1",
+		"- **执行状态**：执行失败（非零退出码）\n- **退出码**：`1`",
+		"执行状态：执行失败（非零退出码）", "执行失败(error)", "结果：失败【异常】", "任务失败[1]", "执行失败`exit 1`",
+		"退出码：`1`", "**退出码**：`1`", "exit_code: `1`", "exit status = **12**", "退出状态码：_2_",
+	} {
 		if WorkerSummaryFailure(s) != s {
 			t.Errorf("lost failure: %s", s)
 		}
 	}
-	for _, s := range []string{"执行状态：成功", "包含“执行失败”的示例", "结果：执行失败，重试成功。", "Exit code: 0", "Task failed, retry succeeded."} {
+	for _, s := range []string{
+		"执行状态：成功", "包含“执行失败”的示例", "结果：执行失败，重试成功。", "Exit code: 0", "Task failed, retry succeeded.",
+		"exit code 0", "退出码：0", "退出码：`0`", "**退出码**：`0`", "exit_code: `0`",
+		"执行状态：执行失败（非零退出码）\n- **退出码**：`1`\n重试成功。",
+	} {
 		if WorkerSummaryFailure(s) != "" {
 			t.Errorf("false failure: %s", s)
 		}

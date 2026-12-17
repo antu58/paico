@@ -106,7 +106,7 @@ def relay(f):
 
 
 def failures(f):
-    """离线 409；exit 1 标 failed 并保留退出码"""
+    """离线 409；云端 exit 1 的执行与原卡均 failed 并保留退出码"""
     bot, sid = f.pair()
     offline = next((n for n in f.api.get('/nodes') if n.get('owned') and not n['online']
                     and n.get('supports_agents') and n['device_type'] in ('server', 'desktop')), None)
@@ -117,8 +117,10 @@ def failures(f):
         require(result['code'] == 'NODE_OFFLINE', '409 不是设备离线')
     w = launch(f, sid, '只执行一次命令 exit 1，原样保留非零退出码和失败状态。不重试、不修复。')
     summary = f.terminal(w, 'failed')['log_summary']
-    require(re.search(r'(?:exit(?:ed)?(?: with)?[ _-]*(?:code|status)?|退出码)\s*[:：=]?\s*1\b',
-                      summary, re.I), '失败摘要丢失退出码')
+    requests = [c for c in f.cards(w['task_id']) if c['kind'] == 'request' and c['id'] == w['id']]
+    require(len(requests) == 1 and requests[0]['status'] == 'failed', '设备请求卡终态不符')
+    require(re.search(r'(?:exit(?:ed)?(?: with)?[ _-]*(?:code|status)|exited with|退出(?:状态)?码)'
+                      r'[ *_`\t]*[:：=]?[ *_`\t]*1_*\b', summary, re.I), '失败摘要丢失退出码')
     if not offline:
         raise Partial('缺少已注册的离线设备，已验证失败命令')
 
