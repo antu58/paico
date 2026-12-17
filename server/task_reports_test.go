@@ -42,7 +42,11 @@ func TestAsyncDeviceReport(t *testing.T) {
 			report := ""
 			if long {
 				summary = protocol.BoundWorkerSummary(strings.Repeat("A", 1800))
-				report = strings.Repeat("A", 1800) + "\n" + strings.Repeat("Review ✓\n", 26000) + "end of document"
+				// The second marker straddles the 32 KiB frame boundary at SECRET:|e.
+				const mask = "[REDACTED_SECRET:e2e-demo-token]"
+				report = strings.Repeat("A", 1800) + "\n" + mask + "\n"
+				report += strings.Repeat("x", protocol.MaxReportChunkBytes-len(report)-len("[REDACTED_SECRET:"))
+				report += mask + "\n" + strings.Repeat("Review ✓\n", 26000) + mask + "\nend of document"
 				for pos := 0; pos < len(report); {
 					end := min(pos+protocol.MaxReportChunkBytes, len(report))
 					for end < len(report) && !utf8.RuneStart(report[end]) {
@@ -153,6 +157,53 @@ func TestAsyncDeviceReport(t *testing.T) {
 			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_report_chunks WHERE report_id=$1)", meta.ID)
 			if storageSnapshot(ctx, a.db, user).WorkerUsedBytes != before.WorkerUsedBytes {
 				t.Fatal("attachment not reclaimed")
+			}
+		})
+	}
+}
+
+func TestReportRedactionMarkers(t *testing.T) {
+	f := newCollaborationFixture(t)
+	a, ctx, user := f.a, f.ctx, f.p.UserID
+	task := f.tool(f.sender, "create_project_task", map[string]any{"title": "Report markers"}, 201)["id"].(string)
+	generation := id()
+	exec(ctx, a.db, "UPDATE agent_nodes SET connection_id=$2 WHERE user_id=$1 AND id='desk'", user, generation)
+	const mask = "[REDACTED_SECRET:e2e-demo-token]"
+	for _, tc := range []struct {
+		name, body string
+		clean      bool
+	}{
+		{"original size", strings.Repeat("a", 10359-2*len(mask)) + mask + mask, true},
+		{"max handle", "[REDACTED_SECRET:Z" + strings.Repeat("_.-", 21) + "]", true},
+		{"before", "secret:realvalue123" + mask, false},
+		{"after", mask + "secret:realvalue123", false},
+		{"case insensitive", mask + "SECRET=xyz", false},
+		{"token boundary", "text" + mask + "sk-" + strings.Repeat("a", 16), false},
+		{"unclosed", mask + "[REDACTED_SECRET:foo", false},
+		{"missing value", "[REDACTED_SECRET:", false},
+		{"nested", "[REDACTED_SECRET:" + mask + "]", false},
+		{"space", "[REDACTED_SECRET:bad value]", false},
+		{"leading punctuation", "[REDACTED_SECRET:-bad]", false},
+		{"too long", "[REDACTED_SECRET:" + strings.Repeat("a", 65) + "]", false},
+		{"wrong case", "[redacted_secret:foo]", false},
+		{"split secret", strings.Repeat("x", protocol.MaxReportChunkBytes-len(mask)-3) + mask + "secret:abc", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			worker := f.worker(f.origin, f.bots[0], "desk", "running")
+			exec(ctx, a.db, "UPDATE workers SET task_id=$2 WHERE id=$1", worker, task)
+			u := make(reportUploads)
+			defer u.close()
+			m := protocol.Message{WorkerID: worker, ReportBytes: int64(len(tc.body)), ReportDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(tc.body)))}
+			for pos := 0; pos < len(tc.body); pos += protocol.MaxReportChunkBytes {
+				m.ReportOffset = int64(pos)
+				m.ReportChunk = tc.body[pos:min(pos+protocol.MaxReportChunkBytes, len(tc.body))]
+				u.accept(ctx, a, user, "desk", generation, m)
+			}
+			if u[worker] == nil || u[worker].next != m.ReportBytes {
+				t.Fatal("report did not reach verifier in full")
+			}
+			if u.finish(m) != tc.clean {
+				t.Fatalf("expected clean=%t", tc.clean)
 			}
 		})
 	}

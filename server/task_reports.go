@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -43,6 +44,34 @@ func (u reportUploads) finish(m protocol.Message) bool {
 	return <-upload.clean && upload.next == upload.total && upload.total == m.ReportBytes && hex.EncodeToString(upload.sum.Sum(nil)) == m.ReportDigest
 }
 
+// Only the verifier sees this view. Keep '[' as a non-word separator so a
+// neighboring credential cannot lose its word boundary. Storage, offsets and
+// the digest always use the original bytes.
+type reportScanReader struct {
+	src       *bufio.Reader
+	malformed bool
+}
+
+func (r *reportScanReader) ReadRune() (rune, int, error) {
+	ch, n, err := r.src.ReadRune()
+	if ch != '[' {
+		return ch, n, err
+	}
+	// Peek across frames, bounded by the longest legal handle. At EOF Peek
+	// still returns the remaining bytes, possibly including a complete mask.
+	const prefix = "REDACTED_SECRET:"
+	tail, _ := r.src.Peek(len(prefix) + 64 + 1)
+	if rest, ok := bytes.CutPrefix(tail, []byte(prefix)); ok {
+		end := bytes.IndexByte(rest, ']')
+		if end < 0 || !protocol.ValidSecretHandle(string(rest[:end])) {
+			r.malformed = true
+		} else {
+			r.src.Discard(len(prefix) + end + 1)
+		}
+	}
+	return ch, n, err
+}
+
 func (u reportUploads) accept(ctx context.Context, a *app, user, node, generation string, m protocol.Message) {
 	if len(m.ReportChunk) == 0 || len(m.ReportChunk) > protocol.MaxReportChunkBytes || !validID.MatchString(m.WorkerID) || strings.IndexByte(m.ReportChunk, 0) >= 0 {
 		return
@@ -65,7 +94,8 @@ func (u reportUploads) accept(ctx context.Context, a *app, user, node, generatio
 		matcher := regexp.MustCompile(pattern)
 		go func(done chan<- bool) {
 			defer reader.Close()
-			clean := !matcher.MatchReader(bufio.NewReader(reader))
+			scan := reportScanReader{src: bufio.NewReader(reader)}
+			clean := !matcher.MatchReader(&scan) && !scan.malformed
 			io.Copy(io.Discard, reader)
 			done <- clean
 		}(buffer.clean)
