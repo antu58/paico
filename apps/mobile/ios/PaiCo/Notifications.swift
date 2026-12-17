@@ -255,6 +255,7 @@ struct LiveChatStreams: Equatable {
         var ended = false
         var messageID: String?
         var pending: [Int: String] = [:]
+        var showedBody = false
         var needsRecovery: Bool { !pending.isEmpty }
     }
     private(set) var entries: [String: Entry] = [:]
@@ -282,6 +283,7 @@ struct LiveChatStreams: Equatable {
             next.stream.seq = seq
         case "chat.stream.delta":
             guard let delta = p.delta, seq > next.stream.seq else { return false }
+            if seq == 1 && next.stream.seq < 0 { next.stream.seq = 0 }
             if next.pending[seq] == nil, next.pending.count < 256 { next.pending[seq] = delta }
         case "chat.stream.snapshot":
             guard let text = p.text, seq >= next.stream.seq else { return false }
@@ -303,6 +305,9 @@ struct LiveChatStreams: Equatable {
         while let delta = entry.pending.removeValue(forKey: entry.stream.seq + 1) {
             entry.stream.text += delta
             entry.stream.seq += 1
+        }
+        if !entry.showedBody && !entry.stream.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            entry.showedBody = true
         }
     }
 
@@ -357,6 +362,22 @@ struct LiveChatStreams: Equatable {
         }
         if retired.count > 256 { retired.removeFirst(retired.count - 256) }
     }
+    func foregroundTurn(in chat: Conversation) -> String? {
+        let entry = entries[chat.id]
+        guard let turn = entry?.ended == false ? entry?.stream.turn_id : chat.active_turn_id,
+              !turn.isEmpty, !isFinished(chat.id, turn: turn), !chat.messages.persistedTurn(turn) else { return nil }
+        return turn
+    }
+
+    func waitingRow(in chat: Conversation) -> ChatMessage? {
+        guard let turn = foregroundTurn(in: chat),
+              !chat.messages.contains(where: { $0.pendingCard && ($0.turn_id == turn || $0.activity_turn_id == turn) }),
+              !(entries[chat.id].map { $0.stream.turn_id == turn && $0.showedBody } ?? false) else { return nil }
+        var row = ChatMessage(id: "stream-" + turn, user: false, content: "")
+        row.turn_id = turn
+        return row
+    }
+
     func message(for session: String) -> ChatMessage? {
         guard let stream = entries[session]?.stream, !stream.text.isEmpty else { return nil }
         var message = ChatMessage(id: "stream-" + stream.turn_id, user: false, content: stream.text)

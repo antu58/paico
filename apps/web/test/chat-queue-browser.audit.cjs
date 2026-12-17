@@ -30,7 +30,7 @@ async function prepare(page, theme, lang) {
   assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
 }
 async function review(page,theme,prefix) {
-  for(const scene of ["multi","decision"]) {
+  for(const scene of ["idle","reply","multi","decision"]) {
     await page.evaluate(async scene=>{
       const {previewSeed}=await import("/src/api/seed.ts");
       const s=previewSeed("zh"), stamp=new Date().toISOString();
@@ -39,8 +39,9 @@ async function review(page,theme,prefix) {
       const reply=scene==="reply"||scene==="multi", device=scene==="device"||scene==="multi", collab=scene==="collab"||scene==="multi";
       const order={id:"review",kind:"delegate",status:"running",origin_session_id:"qa-queue",target_session_id:"receiver",
         title:"复核发布说明",from_bot_id:"bot-secretary",to_bot_id:"bot-orange",progress_note:"正在核对更新清单",expect_reply:true};
-      const messages=[{message_id:"ask",role:"user",content:({reply:"帮我梳理一下本周的工作重点。",device:"请帮我整理发布资料。",collab:"请帮我复核发布说明。",multi:"请帮我准备本周的发布。",decision:"请帮我整理项目报告。"})[scene],created_at:stamp,turn_id:reply?"turn":null}];
-      if(reply)messages.push({message_id:"next",role:"user",content:"再加上下一周的安排。",status:"queued",created_at:stamp});
+      const messages=[{message_id:"ask",role:"user",content:({idle:"请核对发布清单。",reply:"帮我梳理一下本周的工作重点。",device:"请帮我整理发布资料。",collab:"请帮我复核发布说明。",multi:"请帮我准备本周的发布。",decision:"请帮我整理项目报告。"})[scene],created_at:stamp,turn_id:reply?"turn":null}];
+      if(scene==="idle")messages.push({message_id:"answer",role:"assistant",content:"清单已经核对完毕。",created_at:stamp});
+      if(scene==="multi")messages.push({message_id:"next",role:"user",content:"再加上下一周的安排。",status:"queued",created_at:stamp});
       if(device)messages.push({message_id:"work",role:"assistant",content:"",worker_ids:[w.worker_id],created_at:stamp});
       if(collab)messages.push({message_id:"order",role:"assistant",content:"",question_card:{kind:"bot-collaboration",collaboration:order},created_at:stamp});
       if(scene==="decision"){
@@ -50,7 +51,7 @@ async function review(page,theme,prefix) {
         });
         messages.push({...decision,created_at:stamp});
       }
-      s.sessions=[{session_id:"qa-queue",bot_id:"bot-secretary",title:"本周发布准备",status:scene==="decision"?"idle":"running",
+      s.sessions=[{session_id:"qa-queue",bot_id:"bot-secretary",title:"本周发布准备",status:reply?"running":"idle",
         active_turn_id:reply?"turn":null,last_message_at:stamp,updated_at:stamp,needs_you:scene==="decision",messages}];
       s.collaborations=collab?[order]:[];
       Object.assign(w,{bot_id:"bot-secretary",title:"整理发布资料",detail:"正在生成任务结果",agent_id:"agent-mac-codex"});
@@ -62,11 +63,41 @@ async function review(page,theme,prefix) {
     await page.locator(".composer").waitFor();
     const wide=await page.evaluate(()=>innerWidth>=768);
     const capture=name=>page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
+    const stop=page.getByRole("button",{name:"停止回复",exact:true});
+    const input=page.locator(".composer textarea");
+    const dots=page.locator(".stream-thinking");
+    assert.equal(await page.locator('.runtime-tabs [data-kind="reply"]').count(),0);
+    if(scene==="idle" || scene==="reply"){
+      assert.equal(await page.locator(".session-runtime").count(),0);
+      if(scene==="idle"){
+        assert.equal(await page.locator(".send-button").isDisabled(),true);
+        await capture("idle");
+        await input.fill("请整理本周的工作重点。");
+        await input.press("Enter");
+        await page.locator(".stream-cursor").waitFor({state:"attached"});
+        await page.waitForFunction(()=>document.querySelector("[data-live-stream=true] .markdown")?.textContent.length>=20);
+        await stop.waitFor();
+        await capture("stream");
+        await stop.click();
+        await stop.waitFor({state:"detached"});
+        assert.equal(await dots.count(),0);
+      }else{
+        await stop.waitFor();
+        assert.equal(await dots.locator("i").count(),3);
+        await capture("reply");
+        await input.fill("按优先级排序");
+        assert.equal(await page.locator(".send-button").isEnabled(),true);
+        assert.equal(await stop.count(),0);
+        await page.locator(".composer-queue").waitFor();
+        await capture("typing");
+        await input.fill("");
+        await stop.waitFor();
+      }
+      continue;
+    }
     if(scene==="multi"){
-      await page.locator(".composer textarea").fill("按优先级排序");
-      assert.equal(await page.locator(".composer .send-button").isEnabled(),true);
-      assert.equal(await page.locator("[data-live-stream=true], .stream-thinking").count(),0);
-      await page.locator('.runtime-tabs [data-kind="reply"]').getByRole("button",{name:"停止思考"}).waitFor();
+      await stop.waitFor();
+      await dots.waitFor();
       assert.equal(await page.locator(".queued-turn").count(),1);
       if(wide){
         const mark=page.locator(".session-tab.active .session-status-ring.running");
@@ -80,6 +111,7 @@ async function review(page,theme,prefix) {
     if(scene==="multi"){
       const tab=kind=>page.locator(".runtime-tabs [data-kind="+kind+"]");
       const panel=page.locator(".runtime-panel");
+      assert.equal(await page.locator(".runtime-tabs .running-bookmark").count(),3);
       const check=async()=>{
         const [top,bottom]=await Promise.all([panel.boundingBox(),page.locator(".composer").boundingBox()]);
         assert.equal(top.x,bottom.x);assert.equal(top.width,bottom.width);
@@ -87,9 +119,9 @@ async function review(page,theme,prefix) {
         if(await stop.count()) assert.equal(await stop.evaluate(el=>getComputedStyle(el,"::after").width),"8.5px");
       };
       await check();assert.equal(await page.locator(".user-message").count(),1);
-      await capture("reply");
+      await capture("multi");
       await tab("queue").click();await panel.waitFor({state:"detached"});
-      assert.equal(await tab("reply").isVisible(),true);
+      assert.equal(await stop.isVisible(),true);
       for(const kind of ["device","collaboration"]){
         await tab(kind).click();await check();await capture(kind);
       }
@@ -114,7 +146,7 @@ async function flow(page,theme,lang,prefix) {
   const zh=lang==="zh", t=(a,b)=>zh?a:b;
   const input=page.locator(".composer textarea");
   const bar=page.locator(".composer-bar");
-  const stop=()=>page.locator('[data-kind="reply"] .runtime-stop');
+  const stop=()=>page.locator(".stop-response");
   const stopReply=async()=>{await stop().click();};
   const interrupt=()=>bar.getByRole("button",{name:t("打断并发送","Interrupt"),exact:true});
   const send=()=>bar.getByRole("button",{name:t("发送消息","Send message"),exact:true});
@@ -142,7 +174,7 @@ async function flow(page,theme,lang,prefix) {
   await input.fill(cancelText);
   assert.equal(await input.isEnabled(),true);assert.equal(await send().isEnabled(),true);assert.equal(await interrupt().count(),0);
   assert.equal(await bar.getByRole("button",{name:t("添加附件","Add attachment")}).isEnabled(),true);
-  await inside(page.locator(".session-runtime .runtime-stop"));await inside(send());await snap("active-compose");
+  await inside(bar.locator(".composer-queue"));await inside(send());await snap("active-compose");
   await input.press("Alt+Enter");
   await queued(cancelText).waitFor();
   if (prefix.startsWith("electron")) await page.locator(".composer-attach").click();
@@ -182,7 +214,7 @@ async function flow(page,theme,lang,prefix) {
   await stopped.nth(2).waitFor();
   assert.equal(await page.locator(".queued-turn").count(),0);
   await snap("steered");
-  await page.locator(".session-runtime .runtime-stop").click();
+  await stopReply();
   await stop().waitFor({state:"detached"});
   assert.equal((await current()).active_turn_id,null);
   assert.equal((await current()).messages.some(m=>m.status==="failed"),false);

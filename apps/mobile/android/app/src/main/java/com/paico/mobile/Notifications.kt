@@ -77,14 +77,14 @@ internal data class LiveChatStream(val sessionId: String, val botId: String, val
 }
 internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap(), private val retired: List<String> = emptyList()) {
     data class Entry(val stream: LiveChatStream, val ended: Boolean = false, val pending: Map<Int, String> = emptyMap(),
-                     val messageId: String? = null) {
+                     val messageId: String? = null, val showedBody: Boolean = false) {
         val needsRecovery get() = pending.isNotEmpty()
         fun drain(): Entry {
-            var sequence = stream.seq
+            var sequence = if (stream.seq < 0 && 1 in pending) 0 else stream.seq
             val text = StringBuilder(stream.text)
             val remaining = pending.filterKeys { it > sequence }.toMutableMap()
             while (remaining.containsKey(sequence + 1)) text.append(remaining.remove(++sequence))
-            return copy(stream = stream.copy(seq = sequence, text = text.toString()), pending = remaining)
+            return copy(stream = stream.copy(seq = sequence, text = text.toString()), pending = remaining, showedBody = showedBody || text.isNotBlank())
         }
     }
     fun accept(event: WorkspaceEvent): LiveChatStreams {
@@ -153,6 +153,19 @@ internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap()
     fun retire(id: String): LiveChatStreams {
         val old = entries[id] ?: return this
         return copy(entries = entries - id, retired = (retired + old.stream.turnId).takeLast(256))
+    }
+    fun foregroundTurn(chat: Conversation): String? {
+        val entry = entries[chat.id]
+        val turn = entry?.takeUnless { it.ended }?.stream?.turnId ?: chat.activeTurnId ?: return null
+        return turn.takeUnless { it.isBlank() || it in retired || (entry?.ended == true && entry.stream.turnId == it) ||
+            chat.messages.persistedTurn(it) }
+    }
+    fun waitingRow(chat: Conversation): Message? {
+        val turn = foregroundTurn(chat) ?: return null
+        val entry = entries[chat.id]
+        if (entry?.stream?.turnId == turn && entry.showedBody) return null
+        if (chat.messages.any { it.isPendingCard && (it.turnId == turn || it.activityTurnId == turn) }) return null
+        return Message("assistant", "", "stream-$turn", turnId = turn)
     }
     fun message(session: String): Message? = entries[session]?.stream?.takeIf { it.text.isNotEmpty() }
         ?.let { Message("assistant", it.text, "stream-${it.turnId}", turnId = it.turnId) }

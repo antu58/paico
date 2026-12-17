@@ -438,7 +438,7 @@ export function BotView({
   requestDeleteMember: (bot: Bot) => void;
   notificationEntry?: React.ReactNode;
   setPanel: (v: boolean) => void;
-  stream?: { session_id: string; turn_id?: string; ended?: boolean; reply: string };
+  stream?: { session_id: string; turn_id: string; ended?: boolean; showedBody?: boolean; reply: string };
   memorySave?: MemorySaveStatus;
   userAvatarUrl?: string | null;
 }) {
@@ -491,10 +491,15 @@ export function BotView({
   const running =
     stream?.session_id === session?.session_id ? stream : undefined;
   const hasTranscript = Boolean(session && (outbox.length || session.messages.some(m=>m.role!=="system" || !m.engine_switch) || running));
-  const activeTurn = running?.reply.trim() ? running.turn_id : undefined;
+  const turn = running?.ended ? undefined : running?.turn_id;
+  const waiting = turn && !running?.showedBody && !running?.reply.trim() && !session?.messages.some(m =>
+    (m.turn_id === turn || m.activity_turn_id === turn) && !m.card_status &&
+    (m.execution_route || (m.question_card && m.question_card.kind !== "bot-collaboration")));
+  const activeTurn = waiting || running?.reply.trim() ? running?.turn_id : undefined;
   const liveRow = useMemo<Message | undefined>(() => {
-    const parent = activeTurn && session?.messages.find(m=>m.role==="user" && m.turn_id===activeTurn);
-    return parent ? {message_id:"live:"+activeTurn,role:"assistant",reply_to_message_id:parent.message_id,content:"",created_at:""} : undefined;
+    if (!activeTurn) return;
+    const parent = session?.messages.find(m=>m.role==="user" && m.turn_id===activeTurn);
+    return {message_id:"live:"+activeTurn,role:"assistant",turn_id:activeTurn,reply_to_message_id:parent?.message_id,content:"",created_at:""};
   }, [session?.messages, activeTurn]);
   const history = useMemo(() => chatMessages(session?.messages ?? [],liveRow),[session?.messages,liveRow]);
   const queued = history.filter(m => m.role === "user" && m.status === "queued");
@@ -609,11 +614,7 @@ export function BotView({
     finally {chatPendingRef.current.delete(key);setChatPending(new Set(chatPendingRef.current));}
   }
   const activities: Activity[] = [];
-  const turn = session?.active_turn_id || (running?.ended ? undefined : running?.turn_id);
-  if (session && turn) {
-    activities.push({kind:"reply", id:turn,
-      stop:() => runChatAction(turn, {type:"session.stop", session_id:session.session_id, turn_id:turn})});
-  }
+  const stopLabel = zh ? "停止回复" : "Stop response";
   for (const worker of activeWorkers) {
     const record = state.workers.find(w => w.worker_id === worker.id);
     const node = state.nodes.find(n => n.node_id === record?.node_id || n.agents.some(a => a.agent_id === record?.agent_id));
@@ -632,7 +633,7 @@ export function BotView({
   const bridge=window.skiffDesktop;
   const desktop=Boolean(bridge?.isDesktop);
   const appleKeys=composerPlatform(navigator);
-  const queueKey=appleKeys?"⌘⏎":"Ctrl+Enter";
+  const queueKey=appleKeys?"⌥⏎":"Ctrl+Enter";
   const breakKey=appleKeys?"⇧⏎":"Shift+Enter";
   const localNode=desktop?state.nodes.find(node=>node.local):undefined;
   const localFiles=localFileDraft?.files??[];
@@ -697,13 +698,15 @@ export function BotView({
       : await send(content, selectedAgent, false, undefined, attachments, delivery);}
     finally {settle?.(ok);settleFiles?.(ok);}
   }
-  const liveBubble=running&&!!running.reply.trim()&&(
+  const liveBubble=running&&activeTurn&&(
     <>
       <div className="assistant-message" data-live-stream="true">
         <Avatar bot={bot} size={30} />
         <div className="message-content">
           <div className="message-author">{memberDisplayName(bot,lang)}</div>
-          <Markdown content={running.reply} streaming={!running.ended} />
+          {waiting ? <div className="stream-thinking" role="status" aria-label={zh?"正在思考":"Thinking"}>
+            <i/><i/><i/>
+          </div> : <Markdown content={running.reply} streaming={!running.ended} />}
         </div>
       </div>
     </>
@@ -963,7 +966,6 @@ export function BotView({
                 </div>
               </div>;
             })}
-            {!liveRow&&liveBubble}
           </div>
         </div>
         {session && <div className="composer-wrap">
@@ -972,8 +974,8 @@ export function BotView({
               openEntry={entry => {setFocusEntry({...entry}); if (entry.session !== session.session_id) selectSession(entry.session);}}/>}
             {memorySave && <MemorySaveHint status={memorySave} lang={lang} />}
           </div>}
-          {(activities.length > 0 || queued.length > 0 || (session.runtime_activity?.pending_receipts ?? 0) > 0) && <ActivityBar key={session.session_id}
-            items={activities} awaitingReceipt={!!session.runtime_activity?.pending_receipts} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
+          {(activities.length > 0 || queued.length > 0) && <ActivityBar key={session.session_id}
+            items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
               id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
               action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id})
             }))}/>}
@@ -1023,14 +1025,18 @@ export function BotView({
               {!desktop&&<input ref={fileInput} type="file" multiple hidden aria-label={lang==="zh"?"选择附件":"Choose attachments"} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void addFiles(files);}}/>}
               <button type="button" className="icon-button composer-attach" aria-label={lang==="zh"?"添加附件":"Add attachment"} title={lang==="zh"?"添加图片或文件":"Add image or file"} disabled={composerDisabled||selecting||Boolean(desktop&&!bridge?.pickChatFiles)||localFiles.length>=maxLocalFiles&&attachmentDrafts.length>=maxMessageAttachments} onClick={pickFiles}><Plus size={20}/></button>
               <div className="composer-actions">
-                {turn && <button type="button" className="composer-queue"
+                {turn && hasDraft && <button type="button" className="composer-queue"
                   title={mobile?undefined:zh?`Tab / ${queueKey} 排队，${breakKey} 换行`:`Tab / ${queueKey} to queue, ${breakKey} for a new line`}
                   disabled={!canSend} onClick={()=>void submit("queue")}>
                   {zh?"排队":"Queue"}{!mobile && " "+queueKey}
                 </button>}
-                <button type="submit" className="send-button" aria-label={zh?"发送消息":"Send message"} title={zh?"发送消息":"Send message"} disabled={!canSend}>
+                {turn && !hasDraft ? <button type="button" className="send-button stop-response" title={stopLabel}
+                  aria-label={stopLabel} disabled={composerDisabled || chatPending.has(turn)}
+                  onClick={()=>void runChatAction(turn,{type:"session.stop",session_id:session.session_id,turn_id:turn})}>
+                  <span aria-hidden/>
+                </button> : <button type="submit" className="send-button" aria-label={zh?"发送消息":"Send message"} title={zh?"发送消息":"Send message"} disabled={!canSend}>
                   <ArrowUp size={17} strokeWidth={1.8} />
-                </button>
+                </button>}
               </div>
             </div>
           </form>

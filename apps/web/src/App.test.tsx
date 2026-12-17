@@ -3317,7 +3317,7 @@ describe("active Worker cancellation from chat and activity bookmark", () => {
     expect(storedSessions().find(s=>s.session_id===session.session_id)).toMatchObject({status:"idle",needs_you:false});
   });
 
-  it("shows pending results above the composer without inventing a reply or a stop action", async () => {
+  it("keeps the composer clear when only a background report is pending", async () => {
     const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     const session = fixture.sessions.find(s=>s.session_id==="Secretary chat")!;
     session.status="running";
@@ -3325,7 +3325,7 @@ describe("active Worker cancellation from chat and activity bookmark", () => {
     localStorage.setItem("skiff.preview.v2",JSON.stringify(fixture));
     localStorage.setItem("skiff.language","en");
     await render();
-    expect(host.querySelector(".session-runtime [role=status]")?.textContent).toBe("Working");
+    expect(host.querySelector(".session-runtime,.stop-response")).toBeNull();
     expect(host.querySelector(".runtime-stop,.assistant-message[aria-hidden=true],[data-live-stream=true]")).toBeNull();
     expect(host.querySelector<HTMLTextAreaElement>(".composer textarea")?.disabled).toBe(false);
   });
@@ -3484,8 +3484,8 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     expect(host.querySelector(".running-bookmark")).toBeNull();
     await click(findSession("开发派派",streamID));
     expect(bubbles()).toHaveLength(1);expect(bubbles()[0].textContent).toContain("第一段");
-    expect(host.querySelector(".session-runtime")?.textContent).toContain("思考中");
-    expect(host.querySelector(".running-bookmark")).toBeTruthy();
+    expect(host.querySelector(".session-runtime")).toBeNull();
+    expect(host.querySelector(".stop-response")).toBeTruthy();
     const history=host.querySelector<HTMLDivElement>(".chat-scroll")!;
     Object.defineProperties(history,{scrollHeight:{value:1200,configurable:true},clientHeight:{value:500,configurable:true},scrollTop:{value:0,writable:true}});
     await act(async()=>history.dispatchEvent(new Event("scroll",{bubbles:true})));
@@ -3503,18 +3503,21 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await f.sendEvent(event("end",3,{status:"completed",message_id:"live-assistant"}),150);
     expect(host.querySelectorAll(".assistant-message")).toHaveLength(1);expect(f.load).toHaveBeenCalledTimes(1);
   });
-  it.each(["zh","en"] as const)("shows only the %s activity bar before the first token and keeps only the Pai name above streaming text",async lang=>{
+  it.each(["zh","en"] as const)("replaces the %s waiting dots in place with a streaming reply",async lang=>{
     localStorage.setItem("skiff.language",lang);
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
     const name=heading();
     f.revise({status:"running",active_turn_id:turn,messages:[userMessage()]});
     await f.sendEvent(event("start",0),150);
-    expect(bubbles()).toHaveLength(0);
-    expect(host.querySelector(".session-runtime")?.textContent).toContain(lang==="zh"?"思考中":"Thinking");
-    expect(host.querySelector(".runtime-panel")).toBeNull();
-    expect(host.querySelector('[data-kind="reply"] .runtime-stop')?.getAttribute("aria-label")).toBe(lang==="zh"?"停止思考":"Stop thinking");
+    expect(bubbles()).toHaveLength(1);
+    const waiting = bubbles()[0];
+    expect(waiting.querySelectorAll(".stream-thinking i")).toHaveLength(3);
+    expect(waiting.querySelector(".avatar")).toBeTruthy();
+    expect(host.querySelector(".session-runtime")).toBeNull();
+    expect(host.querySelector(".stop-response")?.getAttribute("aria-label")).toBe(lang==="zh"?"停止回复":"Stop response");
     await f.sendEvent(event("delta",1,{delta:"First token"}));
     const bubble=bubbles()[0];
+    expect(bubble).toBe(waiting);
     const author=bubble.querySelector(".message-author")!;
     expect(author.textContent).toBe(name);
     expect(author.childElementCount).toBe(0);
@@ -3525,6 +3528,10 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     expect(bubble.querySelector(".stream-cursor")).toBeNull();
     await f.sendEvent(event("delta",2,{delta:"\n\n- **More**"}));
     expect(bubble.querySelector("li strong > .stream-cursor")).toBeTruthy();
+    await f.sendEvent(event("snapshot",3,{text:""}));
+    expect(host.querySelector(".stream-thinking")).toBeNull();
+    await f.sendEvent(event("end",4,{status:"canceled"}));
+    expect(host.querySelector(".stop-response,.stream-thinking")).toBeNull();
     expect(author.textContent).toBe(name);
     expect(author.childElementCount).toBe(0);
   });
@@ -3696,7 +3703,7 @@ it("keeps compose and attachments interactive during a reply, queues real rows, 
   expect(queueTab()).toBeNull();
   expect(host.querySelector(".runtime-panel")).toBeNull();
   expect(host.querySelector(".user-message .queued-turn")).toBeNull();
-  await click(document.querySelector<HTMLButtonElement>('[data-kind="reply"] .runtime-stop')!);await advance(250);
+  await click(document.querySelector<HTMLButtonElement>('.stop-response')!);await advance(250);
   expect(stored().active_turn_id).toBeNull();expect(stored().status).toBe("running");
   expect(host.querySelector(".running-bookmark")).toBeTruthy();
   expect(host.querySelectorAll(".stopped-turn")).toHaveLength(2);
@@ -4674,8 +4681,8 @@ describe("unused chat drafts",()=>{
    expect(mutate.mock.calls.some(([a])=>a.type==="bot.create"||a.type==="session.create")).toBe(false);
    expect(storedSessions()).toHaveLength(count+1);
    expect(host.querySelector(".user-message")?.textContent).toContain(description);
-   expect(host.querySelector(".assistant-message[data-live-stream=true]")).toBeNull();
-   expect(host.querySelector(".session-runtime")?.textContent).toContain(zh?"思考中":"Thinking");
+   expect(host.querySelector(".assistant-message .stream-thinking")).toBeTruthy();
+   expect(host.querySelector(".session-runtime")).toBeNull();
    if(width<768)expect(document.querySelector("dialog.drawer-left[open]")).toBeNull();
    await act(async()=>vi.advanceTimersByTimeAsync(10_000));
    expect(host.querySelector(".assistant-message")?.textContent).toContain(zh?"设计助手":"Design Assistant");

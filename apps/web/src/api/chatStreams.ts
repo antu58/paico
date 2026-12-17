@@ -5,6 +5,7 @@ export type LiveChat = ActiveChatStream & {
   startedAt: string;
   ended?: boolean;
   closed?: boolean;
+  showedBody?: boolean;
   gap?: boolean;
   highestSeq?: number;
   message_id?: string;
@@ -37,6 +38,8 @@ function put(chats: LiveChats, next: LiveChat): LiveChats {
   const previous=chats.get(next.session_id);
   if(previous&&previous.turn_id!==next.turn_id)
     next={...next,retired:[...(previous.retired??[]),previous.turn_id].slice(-128)};
+  if (!next.closed && (next.text.trim() || (previous?.turn_id === next.turn_id && previous.showedBody)))
+    next = {...next, showedBody: true};
   const map=new Map(chats);
   map.delete(next.session_id);map.set(next.session_id,next);
   // Closed turns are short tombstones for late Pub/Sub fragments. They retain
@@ -93,10 +96,10 @@ export function applyActiveStreams(chats:LiveChats, before:LiveChats, snapshots:
   return next;
 }
 
-export function persistedTurn(session:Session|undefined, stream:LiveChat):boolean {
+export function persistedTurn(session:Session|undefined, stream:Pick<LiveChat,"turn_id"|"message_id">):boolean {
   if(!session)return false;
   const user=session.messages.find(m=>m.role==="user"&&m.turn_id===stream.turn_id);
-  return session.messages.some(m=>m.role==="assistant"&&!m.activity_turn_id&&m.question_card?.kind!=="bot-collaboration"&&m.question_card?.kind!=="agent-approval"&&
+  return session.messages.some(m=>m.role==="assistant"&&!m.task_card&&!m.activity_turn_id&&m.question_card?.kind!=="bot-collaboration"&&m.question_card?.kind!=="agent-approval"&&
     (m.turn_id===stream.turn_id||m.message_id===stream.message_id||!!user&&m.reply_to_message_id===user.message_id))
     ||user?.status==="failed";
 }
@@ -123,4 +126,18 @@ export function visibleChat(chats:LiveChats, session?:Session):LiveChat|undefine
   if(!session)return;
   const stream=chats.get(session.session_id);
   return stream&&!stream.closed&&!persistedTurn(session,stream)?stream:undefined;
+}
+
+// The session summary can precede the start frame or lag behind the end.
+export function conversationReply(chats: LiveChats, session?: Session) {
+  if (!session) return;
+  const stream = visibleChat(chats, session);
+  const active = session.active_turn_id;
+  if (stream && (!stream.ended || !active || active === stream.turn_id)) {
+    return {session_id: session.session_id, turn_id: stream.turn_id, ended: stream.ended,
+      reply: stream.text, showedBody: stream.showedBody};
+  }
+  const last = chats.get(session.session_id);
+  if (!active || last?.turn_id === active || last?.retired?.includes(active) || persistedTurn(session, {turn_id: active})) return;
+  return {session_id: session.session_id, turn_id: active, reply: ""};
 }

@@ -8639,13 +8639,19 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertTrue(SessionRingState.needsYou.showsInTab(active: true, sidebarRingVisible: true))
     }
 
+    func testComposerActionKeepsDraftAndAttachmentsSendableDuringReply() {
+        XCTAssertEqual(ComposerAction(turn: nil, text: " ", hasAttachments: false), .idle)
+        XCTAssertEqual(ComposerAction(turn: "t", text: " ", hasAttachments: false), .stop("t"))
+        XCTAssertEqual(ComposerAction(turn: "t", text: "继续", hasAttachments: false), .send)
+        XCTAssertEqual(ComposerAction(turn: "t", text: "", hasAttachments: true), .send)
+        XCTAssertEqual(ComposerAction(turn: nil, text: "", hasAttachments: true), .send)
+    }
+
     func testActivityControlRowsAreScopedToActionableWork() {
         var work = ConversationBackgroundWork()
-        XCTAssertTrue(ChatActivity.rows(turn: nil, work: work).isEmpty)
-        XCTAssertEqual(ChatActivity.rows(turn: "a", work: work).map(\.id), ["reply-a"])
+        XCTAssertTrue(ChatActivity.rows(work: work).isEmpty)
         work.workers = [.init(id: "b", status: "running")]
-        XCTAssertEqual(ChatActivity.rows(turn: "a", work: work).map(\.id), ["reply-a", "device-b"])
-        XCTAssertEqual(ChatActivity.rows(turn: nil, work: work).map(\.id), ["device-b"])
+        XCTAssertEqual(ChatActivity.rows(work: work).map(\.id), ["device-b"])
     }
 
     func testRuntimeActivitySessionEventAndLegacySession() throws {
@@ -8736,6 +8742,25 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertTrue(accepted.session?.foregroundBusy == true)
         let background = try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(["id": "s", "bot_id": "b", "status": "running"]))
         XCTAssertFalse(background.foregroundBusy)
+    }
+
+    func testFirstDeltaWithoutStartReplacesWaitingRow() throws {
+        var chat = Conversation(id: "s", botID: "b")
+        var streams = LiveChatStreams()
+        XCTAssertNil(streams.waitingRow(in: chat))
+        chat.active_turn_id = "turn"
+        let waiting = try XCTUnwrap(streams.waitingRow(in: chat))
+        XCTAssertFalse(waiting.user)
+        XCTAssertTrue(streams.event(try streamEvent("delta", 1, delta: "好")))
+        XCTAssertEqual(streams.message(for: "s")?.id, waiting.id)
+        XCTAssertEqual(streams.message(for: "s")?.content, "好")
+        XCTAssertEqual(streams.entries["s"]?.needsRecovery, false)
+        XCTAssertNil(streams.waitingRow(in: chat))
+        XCTAssertTrue(streams.event(try streamEvent("snapshot", 2, text: "")))
+        XCTAssertNil(streams.waitingRow(in: chat))
+        XCTAssertTrue(streams.event(try streamEvent("end", 3)))
+        XCTAssertNil(streams.foregroundTurn(in: chat))
+        XCTAssertNil(streams.waitingRow(in: chat))
     }
 
     func testStreamRecoverySequenceAndDurableReplacement() throws {

@@ -11,7 +11,7 @@ type BackgroundActivity = {
 export type Activity = {
   id: string;
   stop: () => Promise<unknown>;
-} & ({kind: "reply"} | BackgroundActivity);
+} & BackgroundActivity;
 
 type QueueEntry = {
   id: string;
@@ -21,15 +21,13 @@ type QueueEntry = {
   action?: (type: "session.queue.cancel" | "session.queue.interrupt") => void;
 };
 
-export function ActivityBar({items, queue, lang, disabled, awaitingReceipt}: {
-  awaitingReceipt?: boolean;
+export function ActivityBar({items, queue, lang, disabled}: {
   items: Activity[];
   queue: QueueEntry[];
   lang: "zh" | "en";
   disabled: boolean;
 }) {
   const zh = lang === "zh";
-  const reply = items.find(i => i.kind === "reply");
   const labels = {
     queue: zh ? "排队中" : "Queued",
     device: zh ? "设备运行中" : "Devices running",
@@ -39,7 +37,7 @@ export function ActivityBar({items, queue, lang, disabled, awaitingReceipt}: {
   const [active, select] = useState<Panel | null>(queue.length ? "queue" : null);
   const [pending, setPending] = useState(new Set<string>());
   const previous = useRef(new Set<string>());
-  const rows = items.filter((i): i is Activity & BackgroundActivity => i.kind === active);
+  const rows = items.filter(i => i.kind === active);
   const expanded = active === "queue" ? queue.length > 0 : rows.length > 0;
   useEffect(() => {
     if (queue.some(q => !previous.current.has(q.id))) select("queue");
@@ -49,8 +47,7 @@ export function ActivityBar({items, queue, lang, disabled, awaitingReceipt}: {
 
   function stop(item: Activity) {
     const id = item.kind + ":" + item.id;
-    const label = item.kind === "reply" ? (zh ? "停止思考" : "Stop thinking")
-      : item.kind === "device" ? (zh ? `停止 ${item.name} 执行` : `Stop ${item.name} execution`)
+    const label = item.kind === "device" ? (zh ? `停止 ${item.name} 执行` : `Stop ${item.name} execution`)
       : (zh ? `停止与${item.name}的协作` : `Stop collaboration with ${item.name}`);
     return <button type="button" className="runtime-stop" title={label} aria-label={label} disabled={disabled || pending.has(id)}
       onClick={async () => {
@@ -80,11 +77,6 @@ export function ActivityBar({items, queue, lang, disabled, awaitingReceipt}: {
       </div>)}
     </div>}
     <div className="runtime-tabs">
-      {awaitingReceipt && !items.length && <span className="running-bookmark" role="status">{zh ? "正在工作" : "Working"}</span>}
-      {reply && <span className="running-bookmark" data-kind="reply">
-        <LoaderCircle className="worker-decision-spinner" size={12} aria-hidden/>
-        {zh ? "思考中" : "Thinking"}{stop(reply)}
-      </span>}
       {(Object.keys(labels) as Panel[]).map(kind => {
         const count = kind === "queue" ? queue.length : items.filter(i => i.kind === kind).length;
         if (!count) return null;

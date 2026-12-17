@@ -135,7 +135,8 @@ class ProjectActiveTasksUiTest {
         val left = attention.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         running.assertDoesNotExist()
         assertEquals(frame.fetchSemanticsNode().boundsInRoot.center.x, left.center.x, 1f)
-        compose.onNodeWithTag("runtime-reply").assertIsDisplayed()
+        compose.onNodeWithTag("runtime-reply").assertDoesNotExist()
+        compose.onNodeWithTag("chat-thinking").assertDoesNotExist()
         compose.onNodeWithText(t("来自 项目协调员", "From Project lead")).assertIsDisplayed()
         compose.onNodeWithTag("queue-send-now-m-project-collab").assertDoesNotExist()
         compose.onNodeWithTag("queue-cancel-m-project-collab").assertDoesNotExist()

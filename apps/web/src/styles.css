@@ -1785,6 +1785,20 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   min-width: 44px;
 }
 .composer-actions .icon-button { width: 30px; height: 30px; }
+.stream-thinking {
+  display: inline-flex; gap: 4px; align-items: center; padding: 9px 11px;
+  background: var(--surface); border-radius: 16px; color: var(--muted);
+}
+.stream-thinking i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  .stream-thinking i { animation: thinking-wave 1.2s ease-in-out infinite; }
+  .stream-thinking i:nth-child(2) { animation-delay: .15s; }
+  .stream-thinking i:last-child { animation-delay: .3s; }
+}
+@keyframes thinking-wave {
+  0%, 60%, 100% { transform: translateY(1px); opacity: .4; }
+  30% { transform: translateY(-2px); opacity: 1; }
+}
 .send-button {
   justify-self: end;
   display: grid;
@@ -1800,6 +1814,13 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 .send-button:hover:not(:disabled) {
   background-color: var(--composer-send-hover);
 }
+.send-button.stop-response:enabled {
+  background-color: var(--text);
+  color: var(--composer-bg);
+  box-shadow: none;
+}
+.send-button.stop-response:hover:enabled { opacity: .86; }
+.stop-response > span { width: 11px; height: 11px; border-radius: 2px; background: currentColor; }
 .primary:hover:not(:disabled) {
   background: var(--accent-strong);
 }
@@ -3677,12 +3698,9 @@ button.runtime-title:hover { color:var(--text); }
 .session-runtime [data-kind=collaboration] .worker-decision-spinner { color:var(--accent-text); }
 .runtime-chevron { opacity:.7; }
 [aria-expanded=true] .runtime-chevron { transform:rotate(180deg); }
-.runtime-tabs .running-bookmark[data-kind=reply] { padding-right:4px; }
 .runtime-stop { display:grid; place-items:center; flex:none; width:24px; height:24px; border:0; padding:0; background:transparent; color:var(--chat-stop); }
 .runtime-stop > span { display:grid; place-items:center; width:24px; height:24px; border-radius:50%; }
 .runtime-stop > span::after { content:""; width:8.5px; height:8.5px; border-radius:1.8px; background:currentColor; }
-.runtime-tabs .runtime-stop, .runtime-tabs .runtime-stop > span { width:20px; height:20px; }
-.runtime-tabs .runtime-stop > span::after { width:8px; height:8px; border-radius:1.6px; }
 .runtime-stop:is(:hover,:focus-visible,:active) > span { background:var(--chat-stop-hover); color:var(--text); }
 .runtime-stop:active > span { background:var(--chat-stop-pressed); }
 .composer-actions .composer-queue { min-height:30px; color:var(--muted); font-size:12px; white-space:nowrap; padding:0 6px; }
@@ -3693,14 +3711,11 @@ button.runtime-title:hover { color:var(--text); }
   .runtime-tabs { padding-block:8px; }
   .runtime-tabs .running-bookmark { position:relative; flex:none; padding-inline:7px; }
   .runtime-tabs button.running-bookmark::before { content:""; position:absolute; inset:-8px 0; }
-  .runtime-tabs .running-bookmark[data-kind=reply] { padding-right:0; gap:4px; }
-  .runtime-tabs .runtime-stop { width:44px; margin-block:-8px; }
 }
-@media (max-width:480px) {
-  .runtime-tabs:has(:nth-child(4)) { gap:4px; }
-  .runtime-tabs:has(:nth-child(4)) .running-bookmark { padding-inline:4px; gap:2px; font-size:11px; }
-  .runtime-tabs:has(:nth-child(4)) [data-kind=reply] { padding-right:0; }
-  .runtime-tabs:has(:nth-child(4)) svg { width:10px; }
+@media (max-width:360px) {
+  .runtime-tabs:has(:nth-child(3)) { gap:4px; }
+  .runtime-tabs:has(:nth-child(3)) .running-bookmark { padding-inline:4px; gap:2px; font-size:11px; }
+  .runtime-tabs:has(:nth-child(3)) svg { width:10px; }
 }
 .activity-bookmarks {
   display: flex;

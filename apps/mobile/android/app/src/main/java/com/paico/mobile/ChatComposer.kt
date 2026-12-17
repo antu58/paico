@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.BorderStroke
@@ -103,6 +102,14 @@ internal fun Conversation.attentionMessages(workspace: Workspace): List<Message>
     }.distinctBy { it.activityId ?: it.id }
 }
 
+internal enum class ComposerAction { Idle, Send, Stop }
+
+internal fun composerAction(replying: Boolean, text: String, hasAttachments: Boolean) = when {
+    text.isNotBlank() || hasAttachments -> ComposerAction.Send
+    replying -> ComposerAction.Stop
+    else -> ComposerAction.Idle
+}
+
 internal enum class ComposerKey { Send, Queue, Newline }
 
 internal fun composerKey(key: Int, shift: Boolean, ctrl: Boolean, alt: Boolean, meta: Boolean,
@@ -129,13 +136,13 @@ internal fun ChatComposer(
     }
     val memoryHint = model.memorySaveHintFor(conversation.id)
     var showAttention by remember(conversation.id, model.pushNavigationVersion) { mutableStateOf(false) }
-    val hasContent = input.isNotBlank() || drafts.any { it.attachment != null || it.deviceFile != null }
     val draft = model.sessionDraft(Selection(conversation.botId, conversation.id))
     val submitting = draft != null && model.outbox.has(conversation.id)
     val preparing = draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
-    val replying = draft == null && (!conversation.activeTurnId.isNullOrBlank() ||
-        model.liveChatStreams.entries[conversation.id]?.ended == false)
-    val canSend = hasContent && !submitting && !preparing && model.canSendAttachments(conversation.id)
+    val turn = if (draft == null) model.liveChatStreams.foregroundTurn(conversation) else null
+    val replying = turn != null
+    val action = composerAction(replying, input, drafts.isNotEmpty())
+    val canSend = action == ComposerAction.Send && !submitting && !preparing && model.canSendAttachments(conversation.id)
     val target = Selection(conversation.botId, conversation.id)
     val focusRequester = remember(target) { FocusRequester() }
     val editorInteraction = remember(target) { MutableInteractionSource() }
@@ -261,11 +268,27 @@ internal fun ChatComposer(
                                 }
                             )
                         }
-                        if (replying) TextButton(onClick = { send(false) }, enabled = canSend,
+                        if (replying && action == ComposerAction.Send) TextButton(onClick = { send(false) }, enabled = canSend,
                             modifier = Modifier.testTag("composer-queue"), contentPadding = PaddingValues(4.dp)) {
                             Text(model.t("排队", "Queue"), color = linear.secondary, style = MaterialTheme.typography.labelMedium)
                         }
-                        IconButton(
+                        if (turn != null && action == ComposerAction.Stop) {
+                            val label = model.t("停止回复", "Stop response")
+                            TooltipBox(
+                                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                                tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()
+                            ) {
+                                IconButton(
+                                    onClick = { model.stopChat(conversation.id, turn) },
+                                    enabled = "stop:$turn" !in model.chatControlsInFlight,
+                                    modifier = Modifier.size(48.dp).testTag("stop-$turn").semantics { contentDescription = label }
+                                ) {
+                                    Box(Modifier.size(30.dp).background(linear.ink, CircleShape), contentAlignment = Alignment.Center) {
+                                        Box(Modifier.size(11.dp).background(linear.composerBg, RoundedCornerShape(2.dp)))
+                                    }
+                                }
+                            }
+                        } else IconButton(
                             onClick = { send(replying) },
                             enabled = canSend,
                             modifier = Modifier.size(48.dp).testTag("composer-send")
@@ -385,11 +408,8 @@ private fun ActivityPill(
 
 @Composable
 private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationBackgroundWork) {
-    val live = model.liveChatStreams.entries[chat.id]?.takeUnless { it.ended }?.stream
-    val turn = live?.turnId ?: chat.activeTurnId?.takeIf { it.isNotBlank() }
     val queue = chat.messages.filter { it.role == "user" && it.status == "queued" }
-    val awaitingReceipt = (chat.runtimeActivity?.pending_receipts ?: 0) > 0
-    if (turn == null && queue.isEmpty() && work.isEmpty() && !awaitingReceipt) return
+    if (queue.isEmpty() && work.isEmpty()) return
     val ids = queue.mapTo(mutableSetOf()) { it.id }
     var previous by remember(chat.id) { mutableStateOf(ids) }
     var active by remember(chat.id) { mutableStateOf(if (queue.isEmpty()) "" else "queue") }
@@ -460,30 +480,11 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
             }
         }
         val idle = if (dark) Color(0xFF1C2029) else Color(0xFFF1F2F6)
-        val compact = turn != null && queue.isNotEmpty() && work.workers.isNotEmpty() &&
+        val compact = queue.isNotEmpty() && work.workers.isNotEmpty() &&
             work.collaborations.isNotEmpty() && LocalConfiguration.current.screenWidthDp < 500
         val labelStyle = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            if (turn != null) {
-                Row(Modifier.testTag("runtime-reply").drawBehind {
-                    val height = 28.dp.toPx()
-                    drawRoundRect(idle, Offset(0f, (size.height - height) / 2), Size(size.width, height),
-                        CornerRadius(7.dp.toPx()))
-                }.padding(start = if (compact) 4.dp else 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ActivitySpinner(linear.secondary)
-                    Text(model.t("思考中", "Thinking"), Modifier.padding(start = if (compact) 2.dp else 5.dp), color = linear.secondary,
-                        style = labelStyle)
-                    StopControl(turn, model.t("停止思考", "Stop thinking"), true, "stop:$turn" !in model.chatControlsInFlight) {
-                        model.stopChat(chat.id, turn)
-                    }
-                }
-            }
-            if (awaitingReceipt && turn == null && work.isEmpty()) {
-                Text(model.t("正在工作", "Working"), Modifier.padding(vertical = 10.dp)
-                    .background(idle, RoundedCornerShape(7.dp)).heightIn(min = 28.dp).padding(horizontal = 9.dp)
-                    .wrapContentHeight(), color = linear.secondary, style = labelStyle)
-            }
             val tabs = buildMap {
                 if (queue.isNotEmpty()) put("queue", model.t("排队中", "Queued") + " · " + queue.size)
                 if (work.workers.isNotEmpty()) put("device", model.t("设备运行中", "Devices running") + " · " + work.workers.size)
@@ -551,12 +552,12 @@ private fun ControlRow(model: AppModel, item: ActivityControl) {
         }
         val label = if (device) model.t("停止 ${item.name} 执行", "Stop ${item.name} execution")
             else model.t("停止与${item.name}的协作", "Stop collaboration with ${item.name}")
-        StopControl(item.id, label, false, !item.pending, item.stop)
+        StopControl(item.id, label, !item.pending, item.stop)
     }
 }
 
 @Composable
-private fun StopControl(id: String, label: String, inTag: Boolean, enabled: Boolean, stop: () -> Unit) {
+private fun StopControl(id: String, label: String, enabled: Boolean, stop: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val hovered by interaction.collectIsHoveredAsState()
@@ -575,9 +576,9 @@ private fun StopControl(id: String, label: String, inTag: Boolean, enabled: Bool
         Box(Modifier.size(48.dp).testTag("stop-$id").semantics { contentDescription = label }
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = stop),
             contentAlignment = Alignment.Center) {
-            Box(Modifier.size(if (inTag) 20.dp else 24.dp).background(if (pressed || hovered) fill else Color.Transparent, CircleShape),
+            Box(Modifier.size(24.dp).background(if (pressed || hovered) fill else Color.Transparent, CircleShape),
                 contentAlignment = Alignment.Center) {
-                Box(Modifier.size(if (inTag) 8.dp else 8.5.dp).background(tint, RoundedCornerShape(if (inTag) 1.6.dp else 1.8.dp)))
+                Box(Modifier.size(8.5.dp).background(tint, RoundedCornerShape(1.8.dp)))
             }
         }
     }

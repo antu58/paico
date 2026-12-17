@@ -629,11 +629,11 @@ extension PreviewRepository {
         guard let bot = state.workspace.bots.first else { return }
         state.conversations = []
         seedPreviewWorkerDecisions(state)
-        for (scene, title) in [("reply","周报要点"), ("stream","本周总结"), ("queue","下周计划"), ("device","整理发布资料"), ("collab","复核发布说明"), ("multi","准备本周发布")] {
+        for (scene, title) in [("typing","梳理优先级"), ("reply","周报要点"), ("stream","本周总结"), ("queue","下周计划"), ("device","整理发布资料"), ("collab","复核发布说明"), ("multi","准备本周发布")] {
             let id = "controls-" + scene
             var chat = Conversation(id: id, botID: bot.id, title: title, status: "running", lastMessageAt: Conversation.now())
             var request = ChatMessage(id: "ask-" + scene, user: true, content: scene == "reply" ? "帮我梳理一下本周的工作重点。" : "请帮我" + title + "。")
-            let reply = ["reply", "queue", "stream", "multi"].contains(scene)
+            let reply = ["reply", "typing", "queue", "stream", "multi"].contains(scene)
             if reply { request.turn_id = id; chat.active_turn_id = id }
             chat.messages = [request]
             if scene == "stream" {
@@ -667,7 +667,7 @@ extension PreviewRepository {
             }
             state.conversations.append(chat)
         }
-        state.setDraftText("按优先级排序", sessionID: "controls-reply")
+        state.setDraftText("按优先级排序", sessionID: "controls-typing")
     }
     #endif
 

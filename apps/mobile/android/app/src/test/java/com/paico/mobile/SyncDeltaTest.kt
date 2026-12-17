@@ -90,6 +90,23 @@ class SyncDeltaTest {
         WorkspaceEvent("1", "chat.stream.$type", "s", json("session_id" to "s", "bot_id" to "b",
             "turn_id" to turn, "seq" to seq, "delta" to delta, "text" to text), "session")
 
+    @Test fun firstDeltaWithoutStartReplacesWaitingRow() {
+        val chat = Conversation("s", "b", activeTurnId = "t")
+        var state = LiveChatStreams()
+        val waiting = requireNotNull(state.waitingRow(chat))
+        assertEquals("assistant", waiting.role)
+        state = state.accept(event("delta", 1, "好"))
+        assertEquals(waiting.id, state.message("s")?.id)
+        assertEquals("好", state.message("s")?.text)
+        assertFalse(state.entries.getValue("s").needsRecovery)
+        assertNull(state.waitingRow(chat))
+        state = state.accept(event("snapshot", 2, text = ""))
+        assertNull(state.waitingRow(chat))
+        state = state.accept(event("end", 3))
+        assertNull(state.foregroundTurn(chat))
+        assertNull(state.waitingRow(chat))
+    }
+
     @Test fun streamRecoveryAndAuthoritativeReplacementAreOrderedAndDeduplicated() {
         var state = LiveChatStreams().accept(event("start", 0)).accept(event("delta", 2, "world"))
         assertTrue(state.entries.getValue("s").needsRecovery)

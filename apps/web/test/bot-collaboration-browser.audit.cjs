@@ -163,10 +163,12 @@ async function audit(browser,origin,v) {
     await openChat("stream-only");
     const bubble=page.locator("[data-live-stream=true]");
     const author=bubble.locator(".message-author");
-    const thinking=page.locator(".runtime-tabs [data-kind=reply]");
-    await thinking.getByRole("button",{name:t("停止思考","Stop thinking"),exact:true}).waitFor();
+    const thinking=page.getByRole("button",{name:t("停止回复","Stop response"),exact:true});
+    await thinking.waitFor();
     await bookmark.waitFor({state:"detached"});
-    assert.equal(await bubble.count(),0);
+    assert.equal(await bubble.locator(".stream-thinking i").count(),3);
+    assert.equal(await bubble.locator(".avatar").count(),1);
+    assert.equal(await page.locator(".session-runtime").count(),0);
     await bounds(thinking);await capture("thinking");
     const first=t("已整理发布清单。","The release checklist is ready.");
     const turn={session_id:"stream-only",bot_id:"author",turn_id:"foreground"};
@@ -174,6 +176,7 @@ async function audit(browser,origin,v) {
     changed("chat.stream.delta","stream-only",{...turn,seq:1,delta:first});
     await bubble.locator(".markdown").getByText(first,{exact:true}).waitFor();
     assert.equal(await thinking.isVisible(),true);
+    assert.equal(await bubble.locator(".stream-thinking").count(),0);
     assert.equal(await author.innerText(),t("艾拉","Ella"));
     assert.equal(await author.locator("*").count(),0);
     const cursor=bubble.locator(".markdown p > .stream-cursor");

@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {applyActiveStreams,applyStreamEvent,settleLiveChats,visibleChat,type LiveChats} from "./chatStreams";
+import {applyActiveStreams,applyStreamEvent,settleLiveChats,conversationReply,visibleChat,type LiveChats} from "./chatStreams";
 import {previewSeed} from "./seed";
 import {emptySession} from "./sessions";
 import type {WorkspaceEvent} from "./notifications";
@@ -10,6 +10,18 @@ const session={...emptySession("s","b"),status:"running" as const,active_turn_id
 const workspace={...previewSeed(),sessions:[session]};
 
 describe("cross-device streamed replies",()=>{
+  it("shows only a live foreground reply before its first frame and fences stale session summaries",()=>{
+    const chats:LiveChats=new Map();
+    expect(conversationReply(chats,session)).toMatchObject({turn_id:"turn",reply:""});
+    expect(conversationReply(chats,{...session,active_turn_id:null})).toBeUndefined();
+    const failed={...session,messages:[{message_id:"u",role:"user" as const,turn_id:"turn",status:"failed" as const,content:"question",created_at:startedAt}]};
+    expect(conversationReply(chats,failed)).toBeUndefined();
+    const started=applyStreamEvent(chats,piece("start",0));
+    const ended=applyStreamEvent(started,piece("end",1,{status:"canceled"}));
+    expect(conversationReply(ended,session)).toBeUndefined();
+    expect(conversationReply(ended,{...session,active_turn_id:"new"})).toMatchObject({turn_id:"new",reply:""});
+    expect(conversationReply(settleLiveChats(ended,ended,workspace),session)).toBeUndefined();
+  });
   it("appends each chunk exactly once, retains prefix on a gap, and repairs from an authenticated snapshot",()=>{
     let chats:LiveChats=new Map();
     chats=applyStreamEvent(chats,piece("start",0));

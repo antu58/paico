@@ -349,17 +349,36 @@ final class PaiCoUITests: XCTestCase {
             app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-activities", "--preview-zh", "--preview-" + theme,
                                    "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
             app.launch()
-            for scene in ["reply", "stream", "queue", "multi", "decision"] {
+            for scene in ["typing", "reply", "stream", "queue", "multi", "decision"] {
                 let id = scene == "decision" ? "preview-decision" : "controls-" + scene
                 let row = app.buttons["skiff-sidebar-session-" + id].firstMatch
                 if !row.waitForExistence(timeout: 3) { app.navigationBars.buttons.firstMatch.tap() }
                 XCTAssertTrue(row.waitForExistence(timeout: 10))
                 row.tap()
-                XCTAssertTrue(app.buttons["skiff-send-message"].firstMatch.waitForExistence(timeout: 5))
-                if scene == "reply" || scene == "stream" {
+                let send = app.buttons["skiff-send-message"]
+                let dots = app.descendants(matching: .any)["skiff-chat-thinking"]
+                let stopping = ["reply", "stream", "multi", "queue"].contains(scene)
+                XCTAssertTrue((stopping ? app.buttons["skiff-stop-reply-" + id] : send).waitForExistence(timeout: 5))
+                XCTAssertFalse(app.staticTexts["思考中"].exists)
+                XCTAssertEqual(dots.exists, ["reply", "typing", "queue", "multi"].contains(scene))
+                if scene == "typing" {
+                    XCTAssertTrue(send.isEnabled)
+                    XCTAssertTrue(app.buttons["skiff-queue-message"].exists)
+                    screenshot("controls-" + theme + "-" + scene)
+                } else if scene == "reply" || scene == "stream" {
                     screenshot("controls-" + theme + "-" + scene)
                     XCTAssertTrue(app.buttons["skiff-stop-reply-" + id].exists)
                     XCTAssertFalse(app.buttons["skiff-runtime-queue"].exists)
+                    if scene == "reply" {
+                        app.buttons["skiff-stop-reply-" + id].tap()
+                        XCTAssertTrue(send.waitForExistence(timeout: 4))
+                        XCTAssertFalse(send.isEnabled)
+                        XCTAssertFalse(dots.exists)
+                        if UIDevice.current.userInterfaceIdiom == .pad {
+                            XCTAssertTrue(app.buttons["skiff-tablet-tab-" + id].isSelected)
+                        }
+                        screenshot("controls-" + theme + "-idle")
+                    }
                 } else if scene == "queue" {
                     let queue = app.buttons["skiff-queue-interrupt-next"]
                     XCTAssertTrue(queue.waitForExistence(timeout: 5))
@@ -370,7 +389,7 @@ final class PaiCoUITests: XCTestCase {
                     let queueTab = app.buttons["skiff-runtime-queue"]
                     let queue = app.buttons["skiff-queue-interrupt-next"]
                     XCTAssertTrue(queue.waitForExistence(timeout: 5))
-                    XCTAssertTrue(app.buttons["skiff-queue-message"].exists)
+                    XCTAssertFalse(app.buttons["skiff-queue-message"].exists)
                     screenshot("controls-" + theme + "-multi")
                     queueTab.tap()
                     XCTAssertTrue(queue.waitForNonExistence(timeout: 3))
@@ -425,7 +444,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(stop.isHittable)
             screenshot("timeline-active-" + theme)
             XCTAssertTrue(hint.waitForNonExistence(timeout: 5))
-            XCTAssertTrue(app.buttons["skiff-send-message"].exists)
+            XCTAssertFalse(app.buttons["skiff-send-message"].exists)
             stop.tap()
             XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
             XCTAssertFalse(app.buttons["skiff-stop-generation"].exists)
@@ -1467,11 +1486,12 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(chat.waitForExistence(timeout: 8))
             chat.tap()
             let composer = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+            let replyStop = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-stop-reply-")).firstMatch
             let send = app.buttons["skiff-send-message"]
             let stop = app.buttons["skiff-queue-message"]
             let interrupt = app.buttons["skiff-interrupt-send"]
             let running = app.buttons["skiff-runtime-device"]
-            XCTAssertTrue(stop.waitForExistence(timeout: 5))
+            XCTAssertTrue(replyStop.waitForExistence(timeout: 5))
             XCTAssertTrue(composer.isEnabled)
             XCTAssertTrue(running.exists)
             screenshot("Chat queue replying " + suffix)
@@ -1501,7 +1521,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(promote.isEnabled)
             if !promote.isHittable { app.swipeUp() }
             promote.tap()
-            XCTAssertTrue(stop.waitForExistence(timeout: 5))
+            XCTAssertTrue(replyStop.waitForExistence(timeout: 5))
             XCTAssertEqual(cancel.count, 0)
             let stopped = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-stopped-"))
             XCTAssertTrue(stopped.firstMatch.waitForExistence(timeout: 5))
@@ -1510,7 +1530,6 @@ final class PaiCoUITests: XCTestCase {
             screenshot("Chat queue composer " + suffix)
             send.tap()
             XCTAssertFalse(sendNow.firstMatch.exists)
-            let replyStop = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-stop-reply-")).firstMatch
             XCTAssertTrue(replyStop.waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", zh ? "正在处理" : "Working on", "Interrupt draft")).firstMatch.waitForExistence(timeout: 5))
             screenshot("Chat queue steered " + suffix)
@@ -2714,12 +2733,13 @@ final class PaiCoUITests: XCTestCase {
             app.buttons["skiff-send-message"].tap()
             let stop = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-stop-reply-")).firstMatch
             XCTAssertTrue(stop.waitForExistence(timeout: 4))
-            XCTAssertTrue(app.staticTexts[en ? "Thinking" : "思考中"].exists)
-            XCTAssertFalse(app.descendants(matching: .any)["skiff-chat-thinking"].exists)
+            XCTAssertFalse(app.staticTexts[en ? "Thinking" : "思考中"].exists)
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-chat-thinking"].exists)
             XCTAssertFalse(app.staticTexts[en ? "Replying" : "回复中"].exists)
             XCTAssertTrue(running.exists)
             screenshot("Activity before first token " + suffix)
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", en ? "Working on" : "正在处理")).firstMatch.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.descendants(matching: .any)["skiff-chat-thinking"].exists)
             screenshot("First token " + suffix)
             app.terminate()
         }

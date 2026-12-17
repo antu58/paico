@@ -7,6 +7,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.CircleShape
@@ -584,8 +589,9 @@ private fun Chat(
     val tasksById = remember(model.workspace.workers) { model.workspace.workers.associateBy { it.id } }
     val workerRows = remember(conversation, tasksById) { conversation?.workerRows(tasksById).orEmpty() }
     val local = conversation?.let(model::localSends).orEmpty()
-    val messages = remember(conversation?.messages, live) {
-        chatTimeline(conversation?.messages.orEmpty(), live).filterNot { it.role == "user" && it.status == "queued" }
+    val waiting = if (live == null) conversation?.let(model.liveChatStreams::waitingRow) else null
+    val messages = remember(conversation?.messages, live, waiting) {
+        chatTimeline(conversation?.messages.orEmpty(), live ?: waiting).filterNot { it.role == "user" && it.status == "queued" }
     }
     val linkedWorkerIds = messages.flatMapTo(mutableSetOf()) { it.linkedWorkerIds }
     // A pending decision may already show this device and task. Keep rows with any extra progress or errors.
@@ -791,7 +797,8 @@ private fun Chat(
                                         style = MaterialTheme.typography.titleSmall,
                                         color = linear.ink
                                     )
-                                    if (!message.isApproval && message.text != message.question_card?.worker_decision?.summary && message.text.isNotBlank()) {
+                                    if (message.id == waiting?.id) ChatThinkingLabel(model.t("正在思考", "Thinking"))
+                                    else if (!message.isApproval && message.text != message.question_card?.worker_decision?.summary && message.text.isNotBlank()) {
                                         SharedMarkdown(message.text, streaming = message.id == live?.id &&
                                             model.liveChatStreams.entries[conversation.id]?.ended == false)
                                     }
@@ -1780,6 +1787,21 @@ private fun WorkStatusLabel(status: String, label: String) {
         else -> "•" to linear.secondary
     }
     Text("$symbol $label", color = color, style = MaterialTheme.typography.labelSmall)
+}
+
+@Composable
+private fun ChatThinkingLabel(title: String) {
+    val animation = rememberInfiniteTransition(label = "thinking")
+    val phase by animation.animateFloat(0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "dots")
+    val ink = linear.secondary
+    Canvas(Modifier.testTag("chat-thinking").clearAndSetSemantics { contentDescription = title }
+        .background(linear.panel, LinearTokens.lg).size(46.dp, 24.dp)) {
+        repeat(3) { index ->
+            val wave = if (!android.animation.ValueAnimator.areAnimatorsEnabled()) 0f else kotlin.math.sin((phase - index * .14f) * 2 * Math.PI).toFloat().coerceAtLeast(0f)
+            drawCircle(ink.copy(alpha = .45f + .55f * wave), 2.5.dp.toPx(),
+                Offset(center.x + (index - 1) * 9.dp.toPx(), center.y - wave * 3.dp.toPx()))
+        }
+    }
 }
 
 internal val Message.isWorkerOnly get() =

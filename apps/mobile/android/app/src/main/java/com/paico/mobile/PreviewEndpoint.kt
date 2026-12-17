@@ -1003,10 +1003,11 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
 
     internal fun seedActivityControls() {
         val sessions = mutableListOf<Conversation>()
-        for ((scene, title) in listOf("reply" to "周报要点", "stream" to "本周总结", "queue" to "下周计划", "device" to "整理发布资料", "collab" to "复核发布说明", "multi" to "准备本周发布")) {
+        for ((scene, title) in listOf("idle" to "检查清单", "typing" to "梳理优先级", "reply" to "周报要点", "stream" to "本周总结", "queue" to "下周计划", "device" to "整理发布资料", "collab" to "复核发布说明", "multi" to "准备本周发布")) {
             val id = "controls-$scene"
-            val turn = id.takeIf { scene in listOf("reply", "stream", "queue", "multi") }
+            val turn = id.takeIf { scene in listOf("reply", "typing", "stream", "queue", "multi") }
             val rows = mutableListOf(Message("user", if (scene == "reply") "帮我梳理一下本周的工作重点。" else "请帮我$title。", "ask-$scene", turnId = turn))
+            if (scene == "idle") rows += Message("assistant", "清单已经核对完毕。", "answer")
             if (scene == "queue" || scene == "multi") rows += Message("user", "再加上下一周的安排。", "next-$scene", status = "queued")
             val workers = mutableListOf<SessionWorker>()
             if (scene == "device" || scene == "multi") {
@@ -1022,7 +1023,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 rows += Message("assistant", "", order.id, QuestionCard("bot-collaboration", "", "", "", emptyList(), collaboration = order))
                 sessions += Conversation(order.target_session_id, order.to_bot_id, title)
             }
-            sessions += Conversation(id, "secretary", title, rows, status = "running", activeTurnId = turn,
+            sessions += Conversation(id, "secretary", title, rows, status = if (scene == "idle") "idle" else "running", activeTurnId = turn,
                 workers = workers, lastMessageAt = Instant.now().toString(),
                 runtimeActivity = RuntimeActivity(true, turn != null, workers.size, if (collab) 1 else 0, 0, 0))
         }

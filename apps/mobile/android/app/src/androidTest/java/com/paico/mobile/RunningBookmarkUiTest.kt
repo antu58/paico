@@ -93,8 +93,8 @@ class RunningBookmarkUiTest {
             seq.toString(), "chat.stream.$kind", "s-1", json("session_id" to "s-1", "bot_id" to "bot-1",
                 "turn_id" to "ux-turn", "seq" to seq, "delta" to text), "session")
         compose.runOnIdle { model.receiveLiveStream(event("start", 0)) }
-        compose.onNodeWithTag("chat-thinking").assertDoesNotExist()
-        compose.onNodeWithTag("runtime-reply").assertIsDisplayed()
+        compose.onNodeWithTag("chat-thinking").assertIsDisplayed()
+        compose.onNodeWithTag("runtime-reply").assertDoesNotExist()
         compose.onNodeWithTag("stop-ux-turn").assertIsDisplayed()
         bookmark.assertDoesNotExist()
         shot("thinking")

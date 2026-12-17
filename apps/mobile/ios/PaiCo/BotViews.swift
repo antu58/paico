@@ -263,6 +263,16 @@ private struct ChatTimelineInteraction: ViewModifier {
     }
 }
 
+enum ComposerAction: Equatable {
+    case idle, send, stop(String)
+
+    init(turn: String?, text: String, hasAttachments: Bool) {
+        if hasAttachments || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { self = .send }
+        else if let turn { self = .stop(turn) }
+        else { self = .idle }
+    }
+}
+
 struct BotChat: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -302,11 +312,14 @@ struct BotChat: View {
         return Binding(get: { state.draftText(for: sessionID) },
                        set: { value in if let sessionID { state.setDraftText(value, sessionID: sessionID) } })
     }
+    private var composerAction: ComposerAction {
+        ComposerAction(turn: current.flatMap { state.activeReply(in: $0) },
+                       text: draft.wrappedValue, hasAttachments: !drafts.isEmpty)
+    }
     var canSend: Bool {
         guard current != nil else { return false }
         return !preparing && !state.blocksFirstSend(selected) &&
-        !drafts.contains { $0.pending || $0.attachment?.deleting == true } &&
-        (!draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !drafts.isEmpty)
+        !drafts.contains { $0.pending || $0.attachment?.deleting == true } && composerAction == .send
     }
     private var headerTitle: String {
         [bot.displayName(chinese: p.chinese), current?.channelLabel(p)].compactMap { $0 }.joined(separator: " · ")
@@ -315,7 +328,7 @@ struct BotChat: View {
     var body: some View {
         VStack(spacing: 0) {
             if let current {
-                if !state.outbox(for: current).isEmpty || !current.realMessages.isEmpty || !runningWork.workers.isEmpty || current.foregroundBusy || state.liveChatStreams.message(for: current.id) != nil {
+                if !state.outbox(for: current).isEmpty || !current.realMessages.isEmpty || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
                     messageList(current).id(current.id)
                 } else {
                     CenteredPanel {
@@ -553,7 +566,8 @@ struct BotChat: View {
             row.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : row
         }
         let outbox = state.outbox(for: session)
-        let messages = session.messagesWithLiveReply(live).filter { !$0.user || $0.status != "queued" } + outbox.map(\.message)
+        let waiting = live == nil ? state.liveChatStreams.waitingRow(in: session) : nil
+        let messages = session.messagesWithLiveReply(live ?? waiting).filter { !$0.user || $0.status != "queued" } + outbox.map(\.message)
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
         let linked = Set(messages.flatMap { ($0.worker_ids ?? []) + ($0.workers ?? []).map(\.id) }).union(handedOff)
@@ -613,7 +627,9 @@ struct BotChat: View {
                                         }
                                         .padding(.top, message.user ? 0 : 4)
                                     }
-                                    if !message.isApproval && message.content != message.workerDecision?.summary && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    if message.id == waiting?.id {
+                                        ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
+                                    } else if !message.isApproval && message.content != message.workerDecision?.summary && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                         MarkdownText(content: message.content, streaming: message.id == live?.id && state.liveChatStreams.entries[session.id]?.ended == false)
                                             .font(.callout)
                                             .foregroundStyle(SkiffTheme.ink)
@@ -919,7 +935,7 @@ struct BotChat: View {
 
                     Spacer(minLength: 0)
 
-                    if replying {
+                    if replying && composerAction == .send {
                         Button { submit(queue: true) } label: {
                             Text(p.text("排队", "Queue")).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
                                 .frame(width: 54, height: 44).contentShape(Rectangle())
@@ -927,23 +943,37 @@ struct BotChat: View {
                         .buttonStyle(.plain).disabled(!canSend)
                         .accessibilityIdentifier("skiff-queue-message")
                     }
-                    Button { submit() } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(canSend ? SkiffTheme.composerSendFg : SkiffTheme.composerSendDisabledFg)
-                            .frame(width: 30, height: 30)
-                            .background {
-                                Circle()
-                                    .fill(canSend ? SkiffTheme.composerSendBg : SkiffTheme.composerSendDisabledBg)
-                                    .shadow(color: canSend ? SkiffTheme.composerSendShadow : .clear, radius: 3, y: 2)
-                            }
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                    if let session = current, case .stop(let turn) = composerAction {
+                        let label = p.text("停止回复", "Stop response")
+                        Button {
+                            Task { await state.stopChat(sessionID: session.id, turnID: turn) }
+                        } label: {
+                            RoundedRectangle(cornerRadius: 2).fill(SkiffTheme.composerBg)
+                                .frame(width: 11, height: 11)
+                                .frame(width: 30, height: 30).background(SkiffTheme.ink, in: Circle())
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).disabled(state.stoppingTurns.contains(turn))
+                        .help(label).accessibilityLabel(label).accessibilityIdentifier("skiff-stop-reply-" + turn)
+                    } else {
+                        Button { submit() } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(canSend ? SkiffTheme.composerSendFg : SkiffTheme.composerSendDisabledFg)
+                                .frame(width: 30, height: 30)
+                                .background {
+                                    Circle()
+                                        .fill(canSend ? SkiffTheme.composerSendBg : SkiffTheme.composerSendDisabledBg)
+                                        .shadow(color: canSend ? SkiffTheme.composerSendShadow : .clear, radius: 3, y: 2)
+                                }
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canSend)
+                        .accessibilityLabel(replying ? p.text("引导发送", "Steer reply") : p.text("发送", "Send"))
+                        .accessibilityIdentifier("skiff-send-message")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!canSend)
-                    .accessibilityLabel(replying ? p.text("引导发送", "Steer reply") : p.text("发送", "Send"))
-                    .accessibilityIdentifier("skiff-send-message")
                 }
             }
             .padding(4)
@@ -1142,15 +1172,53 @@ struct BotChat: View {
     }
 }
 
+private struct ChatThinkingLabel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var started = Date()
+    let title: String
+
+    var body: some View {
+        Group {
+            if reduceMotion {
+                label(dots: 3)
+            } else {
+                TimelineView(.periodic(from: started, by: 0.45)) { tick in
+                    label(dots: ChatThinking.dots(elapsed: tick.date.timeIntervalSince(started)))
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("skiff-chat-thinking")
+    }
+
+    private func label(dots: Int) -> some View {
+        HStack(spacing: 4) {
+            ForEach(1...3, id: \.self) { index in
+                Circle().frame(width: 5, height: 5)
+                    .offset(y: !reduceMotion && index == dots ? -2 : 0)
+                    .opacity(reduceMotion || index == dots ? 1 : 0.45)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: dots)
+        .foregroundStyle(SkiffTheme.muted)
+        .padding(.horizontal, 11).padding(.vertical, 9)
+        .background(SkiffTheme.card, in: Capsule())
+    }
+}
+
+enum ChatThinking {
+    static func dots(elapsed: TimeInterval) -> Int { Int(max(0, elapsed) / 0.45) % 3 + 1 }
+}
+
 private struct RuntimeStopStyle: ButtonStyle {
-    let inTag: Bool
     @State private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         let highlighted = hovered || configuration.isPressed
         let fill = LinearStyle.adaptive(dark: 0xFFFFFF, light: 0x0F172A,
             darkAlpha: configuration.isPressed ? 0.18 : 0.12, lightAlpha: configuration.isPressed ? 0.14 : 0.09)
-        let size: CGFloat = inTag ? 20 : 24
+        let size: CGFloat = 24
         configuration.label
             .foregroundStyle(highlighted ? SkiffTheme.ink : LinearStyle.adaptive(dark: 0x8D94A3, light: 0x6B7280))
             .frame(width: size, height: size)
@@ -1161,26 +1229,22 @@ private struct RuntimeStopStyle: ButtonStyle {
 }
 
 enum ChatActivity: Identifiable {
-    enum Kind: String, CaseIterable { case reply, queue, device, collaboration }
+    enum Kind: String, CaseIterable { case queue, device, collaboration }
     var kind: Kind {
         switch self {
-        case .reply: .reply
         case .device: .device
         case .collaboration: .collaboration
         }
     }
-    case reply(String), device(SessionWorker), collaboration(BotCollaboration)
+    case device(SessionWorker), collaboration(BotCollaboration)
     var id: String {
         switch self {
-        case .reply(let id): "reply-" + id
         case .device(let worker): "device-" + worker.id
         case .collaboration(let order): "collaboration-" + order.id
         }
     }
-    static func rows(turn: String?, work: ConversationBackgroundWork) -> [Self] {
-        var items: [Self] = []
-        if let turn, !turn.isEmpty { items.append(.reply(turn)) }
-        return items + work.workers.map(Self.device) + work.collaborations.map(Self.collaboration)
+    static func rows(work: ConversationBackgroundWork) -> [Self] {
+        work.workers.map(Self.device) + work.collaborations.map(Self.collaboration)
     }
 }
 
@@ -1196,7 +1260,6 @@ private struct ChatActivityBar: View {
 
     private func description(_ item: ChatActivity) -> (name: String, title: String) {
         switch item {
-        case .reply: return ("", p.text("思考中", "Thinking"))
         case .device(let worker):
             let record = state.workspace.workers.first { $0.id == worker.id }
             let device = state.workspace.nodes.first { $0.id == record?.node_id }
@@ -1212,25 +1275,22 @@ private struct ChatActivityBar: View {
     }
 
     private func stop(_ item: ChatActivity, name: String) -> some View {
-        let inTag = item.kind == .reply
         let label = switch item {
-        case .reply: p.text("停止思考", "Stop thinking")
         case .device: p.text("停止 \(name) 执行", "Stop \(name) execution")
         case .collaboration: p.text("停止与\(name)的协作", "Stop collaboration with \(name)")
         }
-        let side: CGFloat = inTag ? 8 : 8.5
+        let side: CGFloat = 8.5
         return Button {
             Task {
                 switch item {
-                case .reply(let turn): await state.stopChat(sessionID: session.id, turnID: turn)
                 case .device(let worker): _ = await state.cancelWorker(workerID: worker.id)
                 case .collaboration(let order): await state.cancelCollaboration(order)
                 }
             }
         } label: {
-            RoundedRectangle(cornerRadius: inTag ? 1.6 : 1.8).frame(width: side, height: side)
+            RoundedRectangle(cornerRadius: 1.8).frame(width: side, height: side)
         }
-        .buttonStyle(RuntimeStopStyle(inTag: inTag))
+        .buttonStyle(RuntimeStopStyle())
         .disabled(state.stoppingSessions.contains(session.id) || state.busy)
         .help(label).accessibilityLabel(label).accessibilityIdentifier("skiff-stop-" + item.id)
     }
@@ -1243,7 +1303,6 @@ private struct ChatActivityBar: View {
                 switch item {
                 case .device(let worker): select(worker.id, worker.task_id)
                 case .collaboration(let order): select(order.id, nil)
-                case .reply: break
                 }
             } label: {
                 Text("\(Text(details.name).bold()) · \(details.title)").lineLimit(1)
@@ -1282,7 +1341,6 @@ private struct ChatActivityBar: View {
         case .queue: p.text("排队中", "Queued")
         case .device: p.text("设备运行中", "Devices running")
         case .collaboration: p.text("协作中", "Collaborating")
-        case .reply: p.text("思考中", "Thinking")
         }
         let tint = kind == .device ? SkiffTheme.amber : kind == .collaboration ? SkiffTheme.accentText : SkiffTheme.ink
         let fill = switch kind {
@@ -1304,17 +1362,16 @@ private struct ChatActivityBar: View {
     }
 
     var body: some View {
-        let rows = ChatActivity.rows(turn: state.activeReply(in: session), work: work)
+        let rows = ChatActivity.rows(work: work)
         let queue = session.messages.filter { $0.user && $0.status == "queued" }
         let kinds = ChatActivity.Kind.allCases.filter { kind in
             kind == .queue ? !queue.isEmpty : rows.contains { $0.kind == kind }
         }
-        let compact = kinds.count == 4 && horizontalSizeClass == .compact
+        let compact = kinds.count == 3 && horizontalSizeClass == .compact
         let visible = rows.filter { $0.kind == active }
         let entries = active == .queue ? queue : []
         let ids = visible.map(\.id) + entries.map(\.id)
-        let awaitingReceipt = (session.runtime_activity?.pending_receipts ?? 0) > 0
-        if !kinds.isEmpty || awaitingReceipt {
+        if !kinds.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
                 if !ids.isEmpty {
                     ScrollView {
@@ -1328,19 +1385,7 @@ private struct ChatActivityBar: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: compact ? 4 : 6) {
-                        if let reply = rows.first(where: { $0.kind == .reply }) {
-                            HStack(spacing: 0) {
-                                ProgressView().controlSize(.mini).padding(.trailing, compact ? 2 : 5)
-                                Text(p.text("思考中", "Thinking"))
-                                stop(reply, name: "")
-                            }.padding(.leading, compact ? 5 : 9)
-                                .background { RoundedRectangle(cornerRadius: 7).fill(idle).frame(height: 28) }
-                        } else if awaitingReceipt && rows.isEmpty {
-                            Text(p.text("正在工作", "Working")).foregroundStyle(SkiffTheme.muted)
-                                .padding(.horizontal, 9).frame(height: 28)
-                                .background(idle, in: RoundedRectangle(cornerRadius: 7))
-                        }
-                        ForEach(kinds.filter { $0 != .reply }, id: \.self) { kind in
+                        ForEach(kinds, id: \.self) { kind in
                             tab(kind, count: kind == .queue ? queue.count : rows.filter { $0.kind == kind }.count, compact: compact)
                         }
                     }.font(.system(size: compact ? 11 : 12, weight: .medium))

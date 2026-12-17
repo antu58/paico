@@ -5,6 +5,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ComposerKeyTest {
+    @Test fun composerActionFollowsReplyAndDraft() {
+        assertEquals(ComposerAction.Idle, composerAction(false, " ", false))
+        assertEquals(ComposerAction.Stop, composerAction(true, " ", false))
+        assertEquals(ComposerAction.Send, composerAction(true, "继续", false))
+        assertEquals(ComposerAction.Send, composerAction(true, "", true))
+        assertEquals(ComposerAction.Send, composerAction(false, "", true))
+    }
+
     @Test fun hardwareShortcuts() {
         fun key(code: Int = KeyEvent.KEYCODE_ENTER, ctrl: Boolean = false, alt: Boolean = false,
             shift: Boolean = false, hardware: Boolean = true, ime: Boolean = false,

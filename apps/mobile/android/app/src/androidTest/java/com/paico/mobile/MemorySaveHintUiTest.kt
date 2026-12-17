@@ -27,7 +27,7 @@ class MemorySaveHintUiTest {
         compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(preview) } }
         compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
         for (theme in listOf(Appearance.light, Appearance.dark)) {
-            for (scene in listOf("reply", "stream", "queue", "multi", "decision")) {
+            for (scene in listOf("idle", "typing", "reply", "stream", "queue", "multi", "decision")) {
                 val decision = scene == "decision"
                 val id = if (decision) "s-worker-decision" else "controls-$scene"
                 compose.runOnIdle {
@@ -36,23 +36,27 @@ class MemorySaveHintUiTest {
                     model.page = Page.Bots
                     model.openChat(if (decision) "bot-3" else "secretary", id)
                     if (scene == "stream") preview.emitActivityText()
-                    if (scene == "reply") model.updateComposerText(Selection("secretary", id), "按优先级排序")
+                    if (scene == "typing") model.updateComposerText(Selection("secretary", id), "按优先级排序")
                 }
                 compose.waitUntil(8_000) { model.viewedConversation == id && !model.busy }
-                compose.onNodeWithTag("composer-send").assertIsDisplayed()
-                compose.onNodeWithTag("composer-stop").assertDoesNotExist()
-                if (scene == "reply") {
-                    compose.onNodeWithTag("composer-send").assertIsEnabled()
-                    compose.onNodeWithTag("chat-thinking").assertDoesNotExist()
-                    compose.onNodeWithTag("runtime-reply").assertIsDisplayed()
-                    compose.onNodeWithTag("runtime-queue").assertDoesNotExist()
+                compose.onNodeWithTag("runtime-reply").assertDoesNotExist()
+                if (scene in listOf("reply", "stream", "multi", "queue")) {
                     compose.onNodeWithTag("stop-$id").assertIsDisplayed()
+                    compose.onNodeWithTag("composer-send").assertDoesNotExist()
                 }
+                if (scene == "idle") compose.onNodeWithTag("composer-send").assertIsNotEnabled()
+                if (scene == "typing") {
+                    compose.onNodeWithTag("composer-send").assertIsEnabled()
+                    compose.onNodeWithTag("composer-queue").assertIsDisplayed()
+                }
+                if (scene in listOf("reply", "typing", "multi", "queue")) compose.onNodeWithTag("chat-thinking").assertIsDisplayed()
+                else compose.onNodeWithTag("chat-thinking").assertDoesNotExist()
                 if (scene == "stream") compose.onNodeWithText("接下来会逐项核对发布清单。").assertIsDisplayed()
                 if (scene == "queue") {
                     compose.onNodeWithTag("queued-next-queue").assertIsDisplayed()
                 }
-                if (!decision) compose.onNodeWithTag("session-runtime").assertIsDisplayed()
+                if (scene == "queue" || scene == "multi") compose.onNodeWithTag("session-runtime").assertIsDisplayed()
+                else if (!decision) compose.onNodeWithTag("session-runtime").assertDoesNotExist()
                 if (scene == "multi") {
                     compose.onNodeWithTag("queued-next-multi").assertIsDisplayed()
                     compose.onNodeWithTag("message-next-multi").assertDoesNotExist()
@@ -146,7 +150,7 @@ class MemorySaveHintUiTest {
                 compose.runOnIdle { preview.emitMemorySaveStatus("preview-timeline", "idle") }
             }
             compose.onNodeWithTag("stop-follow-up").performClick()
-            compose.waitUntil(6_000) { compose.onAllNodesWithTag("runtime-reply").fetchSemanticsNodes().isEmpty() }
+            compose.waitUntil(6_000) { compose.onAllNodesWithTag("stop-follow-up").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithTag("runtime-device").performClick()
             compose.onNodeWithTag("stop-timeline-running").performClick()
             compose.waitUntil(8_000) {

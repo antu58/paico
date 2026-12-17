@@ -3,8 +3,7 @@ import NetworkBasePush
 
 extension AppState {
     func activeReply(in conversation: Conversation) -> String? {
-        if let entry = liveChatStreams.entries[conversation.id], !entry.ended { return entry.stream.turn_id }
-        return conversation.active_turn_id
+        liveChatStreams.foregroundTurn(in: conversation)
     }
 
     func turnIsActive(in conversation: Conversation) -> Bool {
