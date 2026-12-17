@@ -67,7 +67,7 @@ export function Avatar({
   bot, size = 34, highResolution = false,
 }: {
   bot: Pick<Bot, "avatar" | "color" | "avatar_file_id" | "avatar_filename"> & {name?: string; kind?: Bot["kind"]};
-  size?: 16 | 18 | 19 | 24 | 30 | 32 | 34 | 46 | 54 | 62;
+  size?: 16 | 18 | 19 | 20 | 24 | 30 | 32 | 34 | 46 | 54 | 62;
   highResolution?: boolean;
 }) {
   const id = canonicalAvatarId(bot.avatar, bot.kind === "secretary");

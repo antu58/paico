@@ -301,7 +301,10 @@ struct BotChat: View {
     @State private var hasAppeared = false
     @State private var bottomScroll = ChatBottomScroll()
     @State private var scrollRequest = 0
-    @FocusState private var composerFocused: Bool
+    @State private var composerFocused = false
+    @State private var mention: ComposerMention?
+    @State private var highlighted = 0
+    @State private var composerRef = TabletComposer.Reference()
 
     var current: Conversation? { state.chatConversation(selected) }
     var sessions: [Conversation] { state.conversations(for: bot.id) }
@@ -606,15 +609,15 @@ struct BotChat: View {
                                 else if workerOnly { Color.clear.frame(width: 28, height: 1).accessibilityHidden(true) }
                                 else { MemberAvatar(bot: bot, size: 28) }
                                 VStack(alignment: .leading, spacing: workerOnly ? 5 : 7) {
-                                    if !workerOnly {
+                                    if !workerOnly && (!message.user || message.source?.label(p) != nil || message.interrupted == true) {
                                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                                             if let source = message.source?.label(p) {
                                                 Text(source)
                                                     .font(.footnote.weight(.medium))
                                                     .foregroundStyle(SkiffTheme.muted)
                                                     .accessibilityIdentifier("skiff-message-source-" + message.id)
-                                            } else {
-                                                Text(message.user ? p.text("你", "You") : bot.displayName(chinese: p.chinese))
+                                            } else if !message.user {
+                                                Text(bot.displayName(chinese: p.chinese))
                                                     .font(.footnote.weight(.medium))
                                                     .foregroundStyle(SkiffTheme.muted)
                                             }
@@ -707,7 +710,11 @@ struct BotChat: View {
                                 .animation(.easeInOut(duration: 0.16), value: message.status)
                                 .modifier(MessageTimestamp(message: message))
                                 .frame(maxWidth: message.user ? 560 : nil, alignment: .trailing)
-                                if !message.user { Spacer(minLength: 0) }
+                                if message.user {
+                                    let name = state.identityProfile?.name ?? state.workspace.account?.name ?? ""
+                                    UserAvatarView(size: 28, fallbackInitial: name.isEmpty ? p.text("我", "Me") : String(name.prefix(1)).uppercased(),
+                                                   identifierPrefix: "skiff-chat-avatar")
+                                } else { Spacer(minLength: 0) }
                             }
                             .background(highlightedMessage == message.id ? SkiffTheme.danger.opacity(0.12) : Color.clear,
                                         in: RoundedRectangle(cornerRadius: 8))
@@ -851,30 +858,86 @@ struct BotChat: View {
 
     private var replying: Bool { current.flatMap { state.activeReply(in: $0) } != nil }
 
-    private var composerField: some View {
-        let prompt = p.text("发送消息", "Message")
-        return Group {
-            if UIDevice.current.userInterfaceIdiom == .pad {
-                TabletComposer(text: draft, focused: $composerFocused, prompt: prompt, canQueue: replying && canSend) { submit(queue: $0) }
-                    .background(alignment: .topLeading) {
-                        if draft.wrappedValue.isEmpty {
-                            Text(prompt).font(.callout).foregroundStyle(SkiffTheme.weak).accessibilityHidden(true)
+    private var candidates: [Bot] {
+        guard composerFocused, let mention else { return [] }
+        return mention.matches(state.workspace.bots, current: bot.id, chinese: p.chinese)
+    }
+
+    private func insertMention(_ member: Bot) {
+        guard let mention, let editor = composerRef.editor else { return }
+        editor.replaceMention(mention, with: member.displayName(chinese: p.chinese))
+        self.mention = nil
+    }
+
+    private func mentionKey(_ key: String) {
+        let rows = candidates
+        guard !rows.isEmpty else { return }
+        switch key {
+        case UIKeyCommand.inputEscape: mention = nil
+        case UIKeyCommand.inputUpArrow: highlighted = (highlighted + rows.count - 1) % rows.count
+        case UIKeyCommand.inputDownArrow: highlighted = (highlighted + 1) % rows.count
+        default: insertMention(rows[min(highlighted, rows.count - 1)])
+        }
+    }
+
+    @ViewBuilder private var mentionPanel: some View {
+        let rows = candidates
+        if !rows.isEmpty {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows.indices, id: \.self) { index in
+                            let member = rows[index]
+                            Button { insertMention(member) } label: {
+                                HStack(spacing: 8) {
+                                    MemberAvatar(bot: member, size: 20)
+                                    Text(member.displayName(chinese: p.chinese))
+                                        .font(.system(size: 15, weight: .medium)).lineLimit(1)
+                                        .foregroundStyle(SkiffTheme.ink)
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .background(index == min(highlighted, rows.count - 1) ? LinearStyle.selectionBg : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 7))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(index == min(highlighted, rows.count - 1) ? .isSelected : [])
+                            .accessibilityIdentifier("skiff-mention-" + member.id)
+                            .id(index)
                         }
                     }
-            } else {
-                TextField(prompt, text: draft, prompt: Text(prompt).foregroundStyle(SkiffTheme.weak), axis: .vertical)
-                    .font(.callout)
-                    .foregroundStyle(SkiffTheme.ink)
-                    .tint(SkiffTheme.ink)
-                    .lineLimit(1...5)
-                    .textFieldStyle(.plain)
-                    .focused($composerFocused)
-                    .accessibilityIdentifier("skiff-chat-composer")
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: CGFloat(min(5, rows.count)) * 44)
+                .onChange(of: highlighted) { _, index in proxy.scrollTo(index) }
+                .onChange(of: mention) { _, _ in proxy.scrollTo(0) }
+            }
+            .padding(4)
+            .frame(maxWidth: 740)
+            .background(LinearStyle.adaptive(dark: 0x171A21, light: 0xF5F6F9), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.bottom, 6)
+        }
+    }
+
+    private var composerField: some View {
+        let prompt = p.text("发送消息", "Message")
+        return TabletComposer(text: draft, focused: $composerFocused, prompt: prompt, canQueue: replying && canSend,
+                              reference: composerRef, onMention: { token in
+            if token != mention {
+                highlighted = 0
+                mention = token
+            }
+        }, onMentionKey: candidates.isEmpty ? nil : mentionKey) { submit(queue: $0) }
+        .background(alignment: .topLeading) {
+            if draft.wrappedValue.isEmpty {
+                Text(prompt).font(.callout).foregroundStyle(SkiffTheme.weak).accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 12)
-        .padding(.leading, 46)
-        .padding(.trailing, replying ? 104 : 46)
+        .padding(.horizontal, 10)
+        .padding(.top, 9)
+        .padding(.bottom, 5)
+        .onChange(of: selected) { _, _ in mention = nil }
     }
 
     private var composer: some View {
@@ -886,10 +949,11 @@ struct BotChat: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
             if let current {
-                ChatActivityBar(session: current, work: runningWork, select: openActivity)
+                ChatActivityBar(session: current, work: runningWork, select: openActivity, mentioning: !candidates.isEmpty)
                     .id(current.id)
             }
-            ZStack(alignment: .bottom) {
+            mentionPanel
+            VStack(spacing: 0) {
                 composerField
                 HStack(alignment: .bottom, spacing: 2) {
                     Menu {
@@ -925,6 +989,8 @@ struct BotChat: View {
                             Image(systemName: "plus")
                                 .font(.system(size: 17, weight: .medium))
                                 .foregroundStyle(SkiffTheme.muted)
+                                .frame(width: 33, height: 33)
+                                .background(LinearStyle.adaptive(dark: 0x1E212A, light: 0xF1F2F6), in: Circle())
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
@@ -950,7 +1016,7 @@ struct BotChat: View {
                         } label: {
                             RoundedRectangle(cornerRadius: 2).fill(SkiffTheme.composerBg)
                                 .frame(width: 11, height: 11)
-                                .frame(width: 30, height: 30).background(SkiffTheme.ink, in: Circle())
+                                .frame(width: 33, height: 33).background(SkiffTheme.ink, in: Circle())
                                 .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).disabled(state.stoppingTurns.contains(turn))
@@ -960,7 +1026,7 @@ struct BotChat: View {
                             Image(systemName: "arrow.up")
                                 .font(.system(size: 14.5, weight: .semibold))
                                 .foregroundStyle(canSend ? SkiffTheme.composerSendFg : SkiffTheme.composerSendDisabledFg)
-                                .frame(width: 30, height: 30)
+                                .frame(width: 33, height: 33)
                                 .background {
                                     Circle()
                                         .fill(canSend ? SkiffTheme.composerSendBg : SkiffTheme.composerSendDisabledBg)
@@ -978,12 +1044,12 @@ struct BotChat: View {
             }
             .padding(4)
             .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 21, style: .continuous)
                     .fill(SkiffTheme.composerBg)
                     .shadow(color: SkiffTheme.composerShadow, radius: 5, y: 3)
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 21, style: .continuous)
                     .strokeBorder(composerFocused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: SkiffTheme.hairline)
                     .allowsHitTesting(false)
             }
@@ -1033,6 +1099,7 @@ struct BotChat: View {
         let attachments = drafts.compactMap { $0.attachment?.id }
         guard let send = state.beginSend(bot: member, conversation: id, message: text, dispatch: false,
                                          agent: nil, attachmentIDs: attachments, interrupt: replying && !queue) else { return }
+        mention = nil
         revealLatestReply()
         Task {
             await state.deliver(send)
@@ -1256,6 +1323,7 @@ private struct ChatActivityBar: View {
     let session: Conversation
     let work: ConversationBackgroundWork
     let select: (String, String?) -> Void
+    let mentioning: Bool
     private let idle = LinearStyle.adaptive(dark: 0x1C2029, light: 0xF1F2F6)
 
     private func description(_ item: ChatActivity) -> (name: String, title: String) {
@@ -1373,7 +1441,7 @@ private struct ChatActivityBar: View {
         let ids = visible.map(\.id) + entries.map(\.id)
         if !kinds.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
-                if !ids.isEmpty {
+                if !ids.isEmpty && !mentioning {
                     ScrollView {
                         VStack(spacing: 0) {
                             ForEach(visible) { item in control(item).modifier(RuntimeRow(first: item.id == ids.first)) }
@@ -3594,11 +3662,40 @@ enum ComposerKey: Equatable {
     }
 }
 
+struct ComposerMention: Equatable {
+    let range: NSRange
+    let query: String
+
+    init?(_ text: String, selection: NSRange) {
+        guard selection.length == 0, let cursor = Range(selection, in: text)?.lowerBound,
+              let at = text[..<cursor].lastIndex(of: "@") else { return nil }
+        if let before = text[..<at].last, !before.isWhitespace && !before.isPunctuation { return nil }
+        if text[..<at].last == "@" { return nil }
+        let value = text[text.index(after: at)..<cursor]
+        guard !value.contains(where: \.isWhitespace) else { return nil }
+        range = NSRange(at..<cursor, in: text)
+        query = String(value)
+    }
+
+    func matches(_ bots: [Bot], current: String, chinese: Bool) -> [Bot] {
+        bots.filter {
+            query.isEmpty || $0.displayName(chinese: chinese).localizedCaseInsensitiveContains(query)
+                || $0.name.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query)
+        }.sorted { $0.id != current && $1.id == current }
+    }
+}
+
 struct TabletComposer: UIViewRepresentable {
+    final class Reference {
+        weak var editor: Editor?
+    }
     @Binding var text: String
-    let focused: FocusState<Bool>.Binding
+    @Binding var focused: Bool
     let prompt: String
     let canQueue: Bool
+    let reference: Reference
+    let onMention: (ComposerMention?) -> Void
+    let onMentionKey: ((String) -> Void)?
     let submit: (Bool) -> Void
 
     final class Editor: UITextView, UITextViewDelegate {
@@ -3606,10 +3703,43 @@ struct TabletComposer: UIViewRepresentable {
         var onTextChange: ((String) -> Void)?
         var onFocusChange: ((Bool) -> Void)?
         var canQueue = false
+        var onMention: ((ComposerMention?) -> Void)?
+        var onMentionKey: ((String) -> Void)?
+        private var dismissedAt: Int?
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
+            dismissedAt = replacement.isEmpty && range.length > 0 ? range.location : nil
+            return true
+        }
+        var currentMention: ComposerMention? {
+            guard markedTextRange == nil, let token = ComposerMention(text, selection: selectedRange) else { return nil }
+            return token.query.isEmpty && dismissedAt == selectedRange.location ? nil : token
+        }
+        func replaceMention(_ token: ComposerMention, with name: String) {
+            guard currentMention == token else { return }
+            selectedRange = token.range
+            insertText("@" + name + " ")
+        }
+
+        // Handle hardware keys sent directly to the text view as well as menu commands.
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            if let onMentionKey, markedTextRange == nil, let key = presses.first?.key,
+               key.modifierFlags.intersection([.command, .control, .shift, .alternate]).isEmpty {
+                switch key.keyCode {
+                case .keyboardReturnOrEnter, .keyboardReturn, .keypadEnter: onMentionKey("\r"); return
+                case .keyboardTab: onMentionKey("\t"); return
+                default: break
+                }
+            }
+            super.pressesBegan(presses, with: event)
+        }
+
         override var keyCommands: [UIKeyCommand]? {
             guard markedTextRange == nil else { return super.keyCommands }
             var inputs: [(String, UIKeyModifierFlags)] = [("\r", []), ("\r", .alternate), ("\r", .command), ("\r", .shift), ("\r", .control)]
-            if canQueue { inputs.append(("\t", [])) }
+            if canQueue || onMentionKey != nil { inputs.append(("\t", [])) }
+            if onMentionKey != nil {
+                inputs += [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, UIKeyCommand.inputEscape].map { ($0, []) }
+            }
             return inputs.map { input, flags in
                 let key = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(handle(_:)))
                 key.wantsPriorityOverSystemBehavior = true
@@ -3618,6 +3748,11 @@ struct TabletComposer: UIViewRepresentable {
         }
 
         @objc private func handle(_ command: UIKeyCommand) {
+            if let onMentionKey, let input = command.input, markedTextRange == nil,
+               command.modifierFlags.intersection([.command, .control, .shift, .alternate]).isEmpty {
+                onMentionKey(input)
+                return
+            }
             switch ComposerKey.resolve(command.input ?? "", flags: command.modifierFlags, composing: markedTextRange != nil, canQueue: canQueue) {
             case .send: onSubmit?(false)
             case .queue: onSubmit?(true)
@@ -3628,15 +3763,24 @@ struct TabletComposer: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             onTextChange?(textView.text)
+            onMention?(currentMention)
             invalidateIntrinsicContentSize()
         }
 
-        func textViewDidBeginEditing(_ textView: UITextView) { onFocusChange?(true) }
-        func textViewDidEndEditing(_ textView: UITextView) { onFocusChange?(false) }
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            if isFirstResponder { onMention?(currentMention) }
+        }
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            dismissedAt = nil
+            onFocusChange?(true)
+            onMention?(currentMention)
+        }
+        func textViewDidEndEditing(_ textView: UITextView) { onFocusChange?(false); onMention?(nil) }
     }
 
     func makeUIView(context: Context) -> Editor {
         let editor = Editor()
+        reference.editor = editor
         editor.delegate = editor
         editor.font = .preferredFont(forTextStyle: .callout)
         editor.adjustsFontForContentSizeCategory = true
@@ -3648,15 +3792,24 @@ struct TabletComposer: UIViewRepresentable {
     }
 
     func updateUIView(_ editor: Editor, context: Context) {
+        if editor.canQueue != canQueue || (editor.onMentionKey == nil) != (onMentionKey == nil) {
+            UIMenuSystem.main.setNeedsRebuild()
+        }
         editor.canQueue = canQueue
+        editor.onMentionKey = onMentionKey
+        editor.onMention = onMention
         editor.onSubmit = submit
         editor.onTextChange = { text = $0 }
-        editor.onFocusChange = { focused.wrappedValue = $0 }
+        editor.onFocusChange = { focused = $0 }
         editor.textColor = UIColor(SkiffTheme.ink)
         editor.tintColor = editor.textColor
         editor.accessibilityLabel = prompt
-        if editor.text != text && editor.markedTextRange == nil { editor.text = text }
-        if focused.wrappedValue && !editor.isFirstResponder { editor.becomeFirstResponder() }
+        if editor.text != text && editor.markedTextRange == nil {
+            editor.delegate = nil
+            editor.text = text
+            editor.delegate = editor
+        }
+        if focused && !editor.isFirstResponder { editor.becomeFirstResponder() }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Editor, context: Context) -> CGSize? {

@@ -1934,6 +1934,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           stream={visibleStream}
           memorySave={visibleMemorySave}
           userAvatarUrl={userAvatarUrl}
+          userName={accountProfile?.name}
         />
       ) : (
         <Empty title={state.offline?(lang==="zh"?"派派暂不可用":"Pais unavailable"):(lang === "zh" ? "还没有派派" : "No Pais yet")}>

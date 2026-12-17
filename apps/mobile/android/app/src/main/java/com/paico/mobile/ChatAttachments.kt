@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.paico.mobile
 
+import androidx.compose.ui.graphics.Color
 import android.content.ClipData
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -71,7 +72,9 @@ internal fun AttachmentPicker(model: AppModel, enabled: Boolean) {
         else if (file.isNotBlank()) File(file).delete()
     }
 
-    Box {
+    Box(contentAlignment = Alignment.Center) {
+        Box(Modifier.size(33.dp).background(if (linear.dark) Color(0xFF1E212A) else Color(0xFFF1F2F6),
+            androidx.compose.foundation.shape.CircleShape))
         LinearIconAction(
             glyph = "+",
             description = model.t("添加附件", "Add attachments"),

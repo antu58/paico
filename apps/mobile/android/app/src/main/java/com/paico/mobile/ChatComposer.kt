@@ -102,6 +102,40 @@ internal fun Conversation.attentionMessages(workspace: Workspace): List<Message>
     }.distinctBy { it.activityId ?: it.id }
 }
 
+private val mentionBoundary = Regex("""\p{P}""")
+
+internal fun mentionQuery(text: String, cursor: Int): String? {
+    val at = text.lastIndexOf('@', cursor - 1)
+    if (at < 0) return null
+    if (at > 0) {
+        val prev = text[at - 1]
+        if (prev == '@' || (!prev.isWhitespace() && !mentionBoundary.matches(prev.toString()))) return null
+    }
+    return text.substring(at + 1, cursor).takeUnless { it.any(Char::isWhitespace) }
+}
+
+internal fun mentionMatches(bots: List<Bot>, current: String, query: String, english: Boolean) =
+    bots.filter { it.displayName(english).contains(query, true) || it.name.contains(query, true) || it.id.contains(query, true) }
+        .sortedBy { it.id == current }
+
+@Composable
+private fun MentionPanel(model: AppModel, rows: List<Bot>, choose: (Bot) -> Unit, modifier: Modifier) {
+    LazyColumn(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+        .background(if (linear.dark) Color(0xFF171A21) else Color(0xFFF5F6F9)).padding(4.dp)) {
+        items(rows, key = { it.id }) { member ->
+            val name = model.memberName(member)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(7.dp))
+                .background(if (member == rows.first()) linear.selectionBg else Color.Transparent)
+                .testTag("mention-" + member.id).clickable { choose(member) }.padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(model, name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 20.dp)
+                Text(name, color = linear.ink, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
 internal enum class ComposerAction { Idle, Send, Stop }
 
 internal fun composerAction(replying: Boolean, text: String, hasAttachments: Boolean) = when {
@@ -150,6 +184,26 @@ internal fun ChatComposer(
     val composerBorder by animateColorAsState(
         if (editorFocused) linear.strongBorder else linear.border, tween(150), label = "composer border"
     )
+    var editor by remember(target) { mutableStateOf(TextFieldValue(input, TextRange(input.length))) }
+    val value = if (editor.text == input) editor else TextFieldValue(input, TextRange(input.length))
+    var dismissed by remember(target) { mutableStateOf(false) }
+    fun change(next: TextFieldValue) {
+        if (value.text != next.text || value.selection != next.selection) {
+            dismissed = next.text.length < value.text.length && next.text.getOrNull(next.selection.start - 1) == '@'
+        }
+        editor = next
+        if (input != next.text) update(next.text)
+    }
+    val query = if (editorFocused && !dismissed && value.selection.collapsed)
+        mentionQuery(input, value.selection.start) else null
+    val candidates = query?.let { mentionMatches(workspace.bots, conversation.botId, it, model.display.english()) }.orEmpty()
+    fun choose(member: Bot) {
+        val end = value.selection.start
+        val start = end - (query ?: return).length - 1
+        val replacement = "@" + model.memberName(member) + " "
+        change(TextFieldValue(input.replaceRange(start, end, replacement), TextRange(start + replacement.length)))
+        focusRequester.requestFocus()
+    }
     val keyboard = LocalSoftwareKeyboardController.current
     val request = model.composerFocusRequest?.takeIf { it.target == target }
     LaunchedEffect(target, request?.token) {
@@ -171,6 +225,8 @@ internal fun ChatComposer(
         // Use the actual pane after IME and system insets. Long drafts scroll inside the field.
         val inputStyle = MaterialTheme.typography.bodyLarge
         val lineHeight = with(LocalDensity.current) { inputStyle.lineHeight.toDp() }
+        // Keep whole candidate rows visible above the keyboard, including on short wide screens.
+        val mentionRows = ((maxHeight * .52f - 8.dp) / 48.dp).toInt().coerceIn(1, 5)
         val maxDraftLines = ((maxHeight * 0.24f) / lineHeight).toInt().coerceIn(1, 5)
         Column(
             Modifier.widthIn(max = 756.dp).fillMaxWidth(),
@@ -200,13 +256,16 @@ internal fun ChatComposer(
                     }
                 }
             }
-            if (draft == null) ActivityBar(model, conversation, running)
+            if (draft == null) ActivityBar(model, conversation, running, candidates.isNotEmpty())
+            if (candidates.isNotEmpty()) {
+                MentionPanel(model, candidates, ::choose, Modifier.heightIn(max = (mentionRows * 48 + 8).dp))
+            }
             Surface(
                 Modifier.fillMaxWidth().testTag("composer-frame").shadow(
-                    3.dp, RoundedCornerShape(12.dp), clip = false,
+                    3.dp, RoundedCornerShape(21.dp), clip = false,
                     ambientColor = linear.composerShadow, spotColor = linear.composerShadow
                 ),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(21.dp),
                 color = linear.composerBg,
                 border = BorderStroke(1.dp, composerBorder),
                 tonalElevation = 0.dp
@@ -217,57 +276,58 @@ internal fun ChatComposer(
                             .testTag("chat-file-upload-error"), color = linear.danger, style = MaterialTheme.typography.bodySmall)
                     }
                     DraftAttachmentStrip(model, conversation.id, drafts)
+                    key(target) {
+                        BasicTextField(
+                            value = value, onValueChange = ::change,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp)
+                                .onPreviewKeyEvent { event ->
+                                    val key = event.nativeKeyEvent
+                                    if (key.action != HardwareKey.ACTION_DOWN) return@onPreviewKeyEvent false
+                                    if (candidates.isNotEmpty() && key.hasNoModifiers() && value.composition == null &&
+                                        key.deviceId >= 0 && key.flags and HardwareKey.FLAG_SOFT_KEYBOARD == 0 &&
+                                        key.keyCode in listOf(HardwareKey.KEYCODE_ENTER, HardwareKey.KEYCODE_NUMPAD_ENTER, HardwareKey.KEYCODE_TAB)) {
+                                        if (key.repeatCount == 0) choose(candidates.first())
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    val action = composerKey(key.keyCode, key.isShiftPressed, key.isCtrlPressed,
+                                        key.isAltPressed, key.isMetaPressed, key.deviceId >= 0 && key.flags and HardwareKey.FLAG_SOFT_KEYBOARD == 0,
+                                        value.composition != null, canSend, replying) ?: return@onPreviewKeyEvent false
+                                    if (key.repeatCount == 0) when (action) {
+                                        ComposerKey.Send -> send(replying)
+                                        ComposerKey.Queue -> send(false)
+                                        ComposerKey.Newline -> {
+                                            val pos = value.selection.min
+                                            change(TextFieldValue(input.replaceRange(pos, value.selection.max, "\n"), TextRange(pos + 1)))
+                                        }
+                                    }
+                                    true
+                                }
+                                .focusRequester(focusRequester).testTag("composer-input").semantics(mergeDescendants = true) {},
+                            interactionSource = editorInteraction,
+                            maxLines = maxDraftLines,
+                            textStyle = inputStyle.copy(color = linear.ink),
+                            cursorBrush = SolidColor(linear.ink),
+                            decorationBox = { field ->
+                                Box(Modifier.fillMaxWidth().padding(start = 11.dp, end = 11.dp, top = 9.dp), contentAlignment = Alignment.CenterStart) {
+                                    if (input.isBlank()) {
+                                        Text(
+                                            model.t("输入消息", "Message"),
+                                            color = linear.secondary,
+                                            style = inputStyle
+                                        )
+                                    }
+                                    field()
+                                }
+                            }
+                        )
+                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         AttachmentPicker(model, enabled = !submitting && !preparing && !model.busy)
-                        key(target) {
-                            var editor by remember { mutableStateOf(TextFieldValue(input, TextRange(input.length))) }
-                            val value = if (editor.text == input) editor else TextFieldValue(input, TextRange(input.length))
-                            fun change(next: TextFieldValue) {
-                                editor = next
-                                if (input != next.text) update(next.text)
-                            }
-                            BasicTextField(
-                                value = value, onValueChange = ::change,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                    .onPreviewKeyEvent { event ->
-                                        val key = event.nativeKeyEvent
-                                        if (key.action != HardwareKey.ACTION_DOWN) return@onPreviewKeyEvent false
-                                        val action = composerKey(key.keyCode, key.isShiftPressed, key.isCtrlPressed,
-                                            key.isAltPressed, key.isMetaPressed, key.deviceId >= 0 && key.flags and HardwareKey.FLAG_SOFT_KEYBOARD == 0,
-                                            value.composition != null, canSend, replying) ?: return@onPreviewKeyEvent false
-                                        if (key.repeatCount == 0) when (action) {
-                                            ComposerKey.Send -> send(replying)
-                                            ComposerKey.Queue -> send(false)
-                                            ComposerKey.Newline -> {
-                                                val pos = value.selection.min
-                                                change(TextFieldValue(input.replaceRange(pos, value.selection.max, "\n"), TextRange(pos + 1)))
-                                            }
-                                        }
-                                        true
-                                    }
-                                    .focusRequester(focusRequester).testTag("composer-input").semantics(mergeDescendants = true) {},
-                                interactionSource = editorInteraction,
-                                maxLines = maxDraftLines,
-                                textStyle = inputStyle.copy(color = linear.ink),
-                                cursorBrush = SolidColor(linear.ink),
-                                decorationBox = { field ->
-                                    Box(Modifier.fillMaxWidth().padding(vertical = 9.dp, horizontal = 2.dp), contentAlignment = Alignment.CenterStart) {
-                                        if (input.isBlank()) {
-                                            Text(
-                                                model.t("输入消息", "Message"),
-                                                color = linear.secondary,
-                                                style = inputStyle
-                                            )
-                                        }
-                                        field()
-                                    }
-                                }
-                            )
-                        }
+                        Spacer(Modifier.weight(1f))
                         if (replying && action == ComposerAction.Send) TextButton(onClick = { send(false) }, enabled = canSend,
                             modifier = Modifier.testTag("composer-queue"), contentPadding = PaddingValues(4.dp)) {
                             Text(model.t("排队", "Queue"), color = linear.secondary, style = MaterialTheme.typography.labelMedium)
@@ -283,7 +343,7 @@ internal fun ChatComposer(
                                     enabled = "stop:$turn" !in model.chatControlsInFlight,
                                     modifier = Modifier.size(48.dp).testTag("stop-$turn").semantics { contentDescription = label }
                                 ) {
-                                    Box(Modifier.size(30.dp).background(linear.ink, CircleShape), contentAlignment = Alignment.Center) {
+                                    Box(Modifier.size(33.dp).background(linear.ink, CircleShape), contentAlignment = Alignment.Center) {
                                         Box(Modifier.size(11.dp).background(linear.composerBg, RoundedCornerShape(2.dp)))
                                     }
                                 }
@@ -296,7 +356,7 @@ internal fun ChatComposer(
                         ) {
                             val tint = if (canSend) Color.White else linear.composerSendDisabledFg
                             Box(
-                                Modifier.size(30.dp)
+                                Modifier.size(33.dp)
                                     .shadow(
                                         if (canSend) 3.dp else 0.dp, CircleShape, clip = false,
                                         ambientColor = linear.composerSendShadow, spotColor = linear.composerSendShadow
@@ -407,7 +467,7 @@ private fun ActivityPill(
 }
 
 @Composable
-private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationBackgroundWork) {
+private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationBackgroundWork, mentioning: Boolean) {
     val queue = chat.messages.filter { it.role == "user" && it.status == "queued" }
     if (queue.isEmpty() && work.isEmpty()) return
     val ids = queue.mapTo(mutableSetOf()) { it.id }
@@ -444,7 +504,7 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
     }
     val dark = linear.dark
     Column(Modifier.fillMaxWidth().testTag("session-runtime"), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        if (rows.isNotEmpty() || queued.isNotEmpty()) {
+        if (!mentioning && (rows.isNotEmpty() || queued.isNotEmpty())) {
             Column(Modifier.fillMaxWidth().heightIn(max = 192.dp).clip(RoundedCornerShape(10.dp))
                 .background(if (dark) Color(0xFF171A21) else Color(0xFFF5F6F9))
                 .verticalScroll(rememberScrollState()).padding(start = 12.dp)) {

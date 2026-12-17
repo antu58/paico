@@ -5,6 +5,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ComposerKeyTest {
+    @Test fun mentionsUseCursorAndIgnoreEmail() {
+        fun query(text: String) = mentionQuery(text, text.length)
+        for (text in listOf("user@163.example.test", "foo@bar", "1@", "问@开", "@开 ", "@\n", "")) {
+            assertEquals(null, query(text))
+        }
+        assertEquals("", query("@"))
+        assertEquals("开", query("帮我问 @开"))
+        assertEquals("dE", mentionQuery("，@dE suffix", 4))
+        val bots = listOf(Bot("me", "自己"), Bot("Dev", "开发"))
+        assertEquals(bots.reversed(), mentionMatches(bots, "me", "", false))
+        for (term in listOf("开", "dE")) assertEquals(bots.drop(1), mentionMatches(bots, "me", term, false))
+    }
+
     @Test fun composerActionFollowsReplyAndDraft() {
         assertEquals(ComposerAction.Idle, composerAction(false, " ", false))
         assertEquals(ComposerAction.Stop, composerAction(true, " ", false))

@@ -2037,6 +2037,43 @@ describe("session close and history", () => {
 });
 
 describe("composer toolbar", () => {
+  it("filters mentions at the caret and lets selection consume Enter and Tab", async () => {
+    await render();
+    const field = host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    const choices = () => host.querySelectorAll(".mention-panel [role=option]");
+    const key = (key: string) => act(async () => {
+      const event = new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true});
+      field.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    });
+    const count = host.querySelectorAll(".user-message").length;
+    await act(async () => field.focus());
+    for (const value of ["user@163.example.test", "foo@bar", "问@开", "@开 ", "@\n", "@zzzzzz", ""]) {
+      await typeText(field, value);
+      expect(choices()).toHaveLength(0);
+    }
+    await typeText(field, "@开");
+    await typeText(field, "@");
+    expect(choices()).toHaveLength(0);
+    await typeText(field, "");
+    await typeText(field, "@");
+    expect(choices().length).toBeGreaterThan(1);
+    await key("ArrowDown");
+    expect(choices()[1].getAttribute("aria-selected")).toBe("true");
+    await key("ArrowUp");
+    await key("Escape");
+    expect(choices()).toHaveLength(0);
+    for (const [value, select] of [["先通知，@ORANGE","Tab"], ["帮我问 @开","Enter"]]) {
+      await typeText(field, value);
+      expect(choices()).toHaveLength(1);
+      await key(select);
+      expect(field.value).toBe(value.split("@")[0] + "@开发派派 ");
+      expect(field.selectionStart).toBe(field.value.length);
+      expect(choices()).toHaveLength(0);
+      expect(host.querySelectorAll(".user-message")).toHaveLength(count);
+    }
+  });
+
   it("exposes only attachment and send for both secretary and project members", async () => {
     const loadModels = vi.spyOn(api, "chatResources");
     await render();

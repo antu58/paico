@@ -56,7 +56,7 @@ async function review(page,theme,prefix) {
       s.collaborations=collab?[order]:[];
       Object.assign(w,{bot_id:"bot-secretary",title:"整理发布资料",detail:"正在生成任务结果",agent_id:"agent-mac-codex"});
       s.workers=s.workers.filter(row=>row.status==="waiting_user"||device&&row===w);
-      s.items=[];s.projects=[];s.tasks=[];s.notifications=[];s.schedules=[];
+      s.items=[];s.tasks=[];s.notifications=[];s.schedules=[];
       localStorage.setItem("skiff.preview.v2",JSON.stringify(s));
     },scene);
     await page.reload();
@@ -72,6 +72,41 @@ async function review(page,theme,prefix) {
       if(scene==="idle"){
         assert.equal(await page.locator(".send-button").isDisabled(),true);
         await capture("idle");
+        await input.fill("@");
+        const panel = page.locator(".mention-panel");
+        await panel.waitFor();
+        const box = await panel.boundingBox(), frame = await page.locator(".composer").boundingBox();
+        assert.equal(box.width, frame.width);
+        assert.equal(box.x, frame.x);
+        assert.ok(box.y >= 0 && box.y + box.height <= frame.y);
+        assert.equal((await panel.locator(".avatar").first().boundingBox()).width, 20);
+        await capture("mention");
+        await input.press("ArrowDown");
+        assert.equal(await input.getAttribute("aria-activedescendant"), "mention-1");
+        await input.press("ArrowUp");
+        await input.press("Escape");
+        await panel.waitFor({state:"hidden"});
+        await input.fill("@开");
+        await panel.waitFor();
+        await input.press("Backspace");
+        await panel.waitFor({state:"hidden"});
+        await input.fill("@开");
+        const option = panel.getByRole("option");
+        assert.equal(await option.count(), 1);
+        await capture("filter");
+        if (wide) await input.press("Enter"); else await option.tap();
+        await panel.waitFor({state:"hidden"});
+        assert.equal(await input.inputValue(), "@开发派派 ");
+        assert.equal(await input.evaluate(el=>el.selectionStart===el.value.length && document.activeElement===el), true);
+        assert.equal(await page.locator(".user-message").count(),1);
+        await capture("insert");
+        await input.fill("问 @OrAnGe 后续");
+        await input.evaluate(el=>el.setSelectionRange(9,9));
+        await panel.waitFor();
+        await input.press("Tab");
+        assert.equal(await input.inputValue(), "问 @开发派派  后续");
+        await input.fill("user@163.example.test");
+        assert.equal(await panel.count(),0);
         await input.fill("请整理本周的工作重点。");
         await input.press("Enter");
         await page.locator(".stream-cursor").waitFor({state:"attached"});
@@ -120,6 +155,19 @@ async function review(page,theme,prefix) {
       };
       await check();assert.equal(await page.locator(".user-message").count(),1);
       await capture("multi");
+      await input.fill("先通知，@开");
+      const mentions = page.locator(".mention-panel");
+      await mentions.waitFor();
+      assert.equal(await panel.isVisible(),false);
+      const [tabs,list,frame] = await Promise.all([page.locator(".runtime-tabs").boundingBox(),
+        mentions.boundingBox(),page.locator(".composer").boundingBox()]);
+      assert.ok(tabs.y + tabs.height <= list.y && list.y + list.height <= frame.y);
+      await capture("queued-mention");
+      await input.press("Tab");
+      assert.equal(await input.inputValue(),"先通知，@开发派派 ");
+      await panel.waitFor();
+      assert.equal(await page.locator(".queued-turn").count(),1);
+      await input.fill("");
       await tab("queue").click();await panel.waitFor({state:"detached"});
       assert.equal(await stop.isVisible(),true);
       for(const kind of ["device","collaboration"]){
@@ -228,7 +276,7 @@ async function flow(page,theme,lang,prefix) {
   const chrome=await chromium.launch({executablePath:process.env.CHROME_PATH||"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",headless:true});
   try{
     for(const theme of ["light","dark"])for(const lang of ["zh","en"])for(const width of [1440,390]){
-      const context=await chrome.newContext({viewport:{width,height:width<768?844:900},locale:lang==="zh"?"zh-CN":"en-US",colorScheme:theme,deviceScaleFactor:1,reducedMotion:"reduce"});
+      const context=await chrome.newContext({hasTouch:width < 768,viewport:{width,height:width<768?844:900},locale:lang==="zh"?"zh-CN":"en-US",colorScheme:theme,deviceScaleFactor:1,reducedMotion:"reduce"});
       try{await flow(await context.newPage(),theme,lang,`chrome-${theme}-${lang}-${width}`);}finally{await context.close();}
     }
   }finally{await chrome.close();}

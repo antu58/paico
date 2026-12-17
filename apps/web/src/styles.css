@@ -39,6 +39,7 @@
   --accent: #5e6ad2;
   --chat-panel: #171a21;
   --chat-tab: #1c2029;
+  --attach-bg: #1e212a;
   --chat-active: #272c38;
   --chat-device: #2d2214;
   --chat-collaboration: #20243d;
@@ -260,6 +261,7 @@
 :root[data-theme="light"] {
   --chat-panel: #f5f6f9;
   --chat-tab: #f1f2f6;
+  --attach-bg: #f1f2f6;
   --chat-active: #e2e5ee;
   --chat-device: #fcf1e3;
   --chat-collaboration: #ebeefe;
@@ -341,6 +343,7 @@
   :root[data-theme="system"] {
   --chat-panel: #f5f6f9;
   --chat-tab: #f1f2f6;
+  --attach-bg: #f1f2f6;
   --chat-active: #e2e5ee;
   --chat-device: #fcf1e3;
   --chat-collaboration: #ebeefe;
@@ -964,6 +967,7 @@ code {
 }
 /* The size set is shared by list rows, message authors and identity cards. */
 .avatar:not(.avatar-3d) { background:var(--pai-avatar-bg);border:none;border-radius:24%;overflow:hidden;padding:0; }
+.avatar-size-20 { --avatar-size: 20px; }
 .avatar-size-19 { --avatar-size: 19px; }
 .avatar-size-18 { --avatar-size: 18px; }
 .avatar-size-24 { --avatar-size: 24px; }
@@ -1209,8 +1213,8 @@ code {
   padding: 9px 14px;
 }
 .user-message > .user-avatar {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   font-size: 12px;
 }
 .assistant-message {
@@ -1603,9 +1607,41 @@ code {
   border-color: var(--line-strong);
   background: var(--hover);
 }
+.mention-panel {
+  margin: 0 auto 6px;
+  max-width: var(--reading-width);
+  max-height: min(208px, 35dvh);
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 10px;
+  background: var(--chat-panel);
+}
+.mention-panel button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  width: 100%;
+  min-height: 40px;
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+.mention-panel small { color: var(--muted); font-weight: 400; }
+.mention-panel button > :is(span:not(.avatar), small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mention-panel button[aria-selected=true] { background: var(--selection-bg); }
 .composer-bar .composer-attach {
-  width: 36px;
-  height: 36px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background-color: var(--attach-bg);
+  color: var(--text);
   grid-column: 1;
   justify-self: start;
 }
@@ -1744,6 +1780,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   display: block;
   resize: none;
   field-sizing: content;
+  width: 100%;
   min-height: 44px;
   padding: 4px 6px;
   font-size: 15px;
@@ -2838,14 +2875,16 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   .agent-picker {
     max-width: 75%;
   }
-  .send-button {
+  .composer-wrap { padding: 6px 11px 9px; }
+  .composer { padding: 4px; border-radius: 21px; }
+  .composer-bar .composer-attach, .composer-actions .send-button {
     width: 44px;
     height: 44px;
-    border: 4px solid transparent;
+    border: 5px solid transparent;
     background-clip: padding-box;
   }
-  .composer-wrap { padding: 6px 11px 9px; }
-  .composer { padding: 4px; }
+  .mention-panel { max-height: min(228px, var(--chat-height, 100dvh) * .35); }
+  .mention-panel button { min-height: 44px; }
   .composer textarea {
     font-size: 16px;
     min-height: 1lh;
@@ -2854,23 +2893,6 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
     padding: 0 8px;
     margin-block: 6px;
   }
-  /* Let the queue control size the trailing column without covering the draft. */
-  .composer {
-    display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) auto;
-    grid-template-rows: auto auto [draft] auto;
-    align-items: end;
-  }
-  .composer .composer-bar { display: contents; }
-  .composer > :is(.draft-attachments, .composer-file-status) { grid-column: 1 / -1; }
-  .composer textarea {
-    grid-column: 2;
-    grid-row: draft;
-    align-self: center;
-    margin-block: 4px;
-    padding-inline: 2px;
-  }
-  .composer .composer-bar > :is(.composer-attach, .composer-actions) { grid-row: draft; }
   .detail-scroll {
     padding: 22px 16px 38px;
   }
@@ -3704,6 +3726,7 @@ button.runtime-title:hover { color:var(--text); }
 .runtime-stop > span::after { content:""; width:8.5px; height:8.5px; border-radius:1.8px; background:currentColor; }
 .runtime-stop:is(:hover,:focus-visible,:active) > span { background:var(--chat-stop-hover); color:var(--text); }
 .runtime-stop:active > span { background:var(--chat-stop-pressed); }
+.composer-wrap:has(.mention-panel) .runtime-panel { display: none; }
 .composer-actions .composer-queue { min-height:30px; color:var(--muted); font-size:12px; white-space:nowrap; padding:0 6px; }
 .composer-queue:hover { color:var(--accent-text); }
 @media (max-width:768px), (pointer:coarse) {

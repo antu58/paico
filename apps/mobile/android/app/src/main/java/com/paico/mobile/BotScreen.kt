@@ -910,34 +910,39 @@ private fun MessageTimestamp(id: String, value: String) {
 @Composable
 private fun UserMessageBubble(model: AppModel, conversation: Conversation, message: Message, wide: Boolean,
                               highlighted: Boolean = false, pulse: Float = 1f, turn: LocalSend? = null) {
-    Column(
-        Modifier.widthIn(max = 756.dp).fillMaxWidth().padding(start = 16.dp),
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        message.source?.label(model.display.english())?.let { src ->
-            Text(src, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
-        }
-        Surface(
-            shape = LinearTokens.lg,
-            color = linear.userBubble,
-            border = if (highlighted) BorderStroke(1.5.dp, linear.link.copy(alpha = pulse))
-            else BorderStroke(1.dp, linear.hairline),
-            tonalElevation = 0.dp,
-            modifier = Modifier.widthIn(max = if (wide) 580.dp else 320.dp).testTag(if (highlighted) "search-message-highlight-${message.id}" else "message-${message.id}")
+    Row(Modifier.widthIn(max = 756.dp).fillMaxWidth().padding(start = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top) {
+        Column(
+            Modifier.weight(1f),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(
-                Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (message.text.isNotBlank()) SharedMarkdown(message.text)
-                MessageAttachments(model, conversation.id, message.attachments)
-                message.localFiles.forEach { DeviceFileChip(model, it) }
-                if (turn != null) LocalSendFooter(model, turn)
-                else MessageStatusFooter(model, conversation, message, user = true)
+            message.source?.label(model.display.english())?.let { src ->
+                Text(src, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
             }
+            Surface(
+                shape = LinearTokens.lg,
+                color = linear.userBubble,
+                border = if (highlighted) BorderStroke(1.5.dp, linear.link.copy(alpha = pulse))
+                else BorderStroke(1.dp, linear.hairline),
+                tonalElevation = 0.dp,
+                modifier = Modifier.widthIn(max = if (wide) 580.dp else 320.dp).testTag(if (highlighted) "search-message-highlight-${message.id}" else "message-${message.id}")
+            ) {
+                Column(
+                    Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (message.text.isNotBlank()) SharedMarkdown(message.text)
+                    MessageAttachments(model, conversation.id, message.attachments)
+                    message.localFiles.forEach { DeviceFileChip(model, it) }
+                    if (turn != null) LocalSendFooter(model, turn)
+                    else MessageStatusFooter(model, conversation, message, user = true)
+                }
+            }
+            MessageTimestamp(message.id, message.createdAt)
         }
-        MessageTimestamp(message.id, message.createdAt)
+        UserAvatar(model, size = 28.dp, fallbackInitial = model.profileNickname.firstOrNull()?.uppercase(),
+            tagPrefix = "chat-avatar")
     }
 }
 

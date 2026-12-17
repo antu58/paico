@@ -1,3 +1,4 @@
+import { useComposerMentions } from "./ComposerMentions";
 import { Handoff } from "./Handoff";
 import { SecretHandoff } from "./SecretHandoff";
 import { composerKey, composerPlatform } from "./composerKeys";
@@ -385,6 +386,7 @@ export function BotView({
   stream,
   memorySave,
   userAvatarUrl,
+  userName,
 }: {
   lang?: "zh" | "en";
   notificationsReady?: boolean;
@@ -441,6 +443,7 @@ export function BotView({
   stream?: { session_id: string; turn_id: string; ended?: boolean; showedBody?: boolean; reply: string };
   memorySave?: MemorySaveStatus;
   userAvatarUrl?: string | null;
+  userName?: string;
 }) {
   const mobile = useMediaQuery("(max-width: 767px)");
   const composerInput = useRef<HTMLTextAreaElement>(null);
@@ -453,6 +456,8 @@ export function BotView({
     finishComposerFocus?.(composerFocus);
   }, [composerFocus, composerDraft?.temporary, session?.session_id, finishComposerFocus]);
   const input=composerDraft?.text??"";
+  const mentions = useComposerMentions(composerInput, session?.session_id, input, state, bot.bot_id, lang,
+    text => composerDraft?.setText(text));
   const [sendingSessions, setSendingSessions] = useState<ReadonlySet<string>>(new Set());
   const sending = session && sendingSessions.has(session.session_id);
   function setSending(value: boolean) {
@@ -841,7 +846,7 @@ export function BotView({
                   {m.source ? (
                     <span className="user-avatar"><Forward size={14} aria-hidden="true"/></span>
                   ) : (
-                    <UserAvatar avatarUrl={userAvatarUrl} fallback={lang==="zh"?"我":"Me"} />
+                    <UserAvatar avatarUrl={userAvatarUrl} fallback={Array.from(userName || state.account?.name || (zh ? "我" : "Me"))[0].toUpperCase()} />
                   )}
                 </div>
               ) : (
@@ -979,6 +984,7 @@ export function BotView({
               id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
               action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id})
             }))}/>}
+          {mentions.panel}
           <form
             className={"composer"+(dragging?" composer-dragging":"")}
             onDragOver={e=>{if(e.dataTransfer.types.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect=composerDisabled?"none":"copy";if(!composerDisabled)setDragging(true);}}}
@@ -1000,7 +1006,11 @@ export function BotView({
               placeholder={lang==="zh"?"给 " + memberDisplayName(bot,lang) + " 发消息…":"Message " + memberDisplayName(bot,lang) + "…"}
               value={input}
               readOnly={composerDraft?.submitting}
-              onChange={(e) => composerDraft?.setText(e.target.value)}
+              {...mentions.props}
+              onChange={e => {
+                composerDraft?.setText(e.currentTarget.value);
+                mentions.track(e.currentTarget);
+              }}
               rows={2}
               onPaste={e=>{
                 const files=Array.from(e.clipboardData.items||[]).filter(item=>item.kind==="file"&&imageMimeTypes.has(item.type)).flatMap(item=>{const file=item.getAsFile();return file?[file]:[]});
@@ -1008,6 +1018,7 @@ export function BotView({
                 if(files.length){e.preventDefault();void addFiles(files);}
               }}
               onKeyDown={(e) => {
+                if (mentions.handleKey(e)) return;
                 const action=composerKey(e.nativeEvent,appleKeys,Boolean(turn),canSend);
                 if(action){
                   e.preventDefault();

@@ -353,6 +353,53 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testComposerMentions() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-activities", "--preview-zh", "--preview-" + theme,
+                                   "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            let row = app.buttons["skiff-sidebar-session-controls-reply"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            row.tap()
+            let stop = app.buttons["skiff-stop-reply-controls-reply"]
+            XCTAssertTrue(stop.waitForExistence(timeout: 5))
+            stop.tap()
+            XCTAssertTrue(app.buttons["skiff-send-message"].waitForExistence(timeout: 4))
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-chat-avatar-default"].firstMatch.exists)
+            XCTAssertFalse(app.staticTexts["你"].exists)
+            let field = app.textViews["skiff-chat-composer"].firstMatch
+            field.tap()
+            field.typeText("@")
+            let member = app.buttons["skiff-mention-preview-member"]
+            XCTAssertTrue(member.waitForExistence(timeout: 4))
+            let manager = app.buttons["skiff-mention-preview-manager"]
+            XCTAssertTrue(manager.exists)
+            screenshot("controls-" + theme + "-mention")
+            field.typeText("mem")
+            XCTAssertTrue(manager.waitForNonExistence(timeout: 3))
+            screenshot("controls-" + theme + "-filter")
+            member.tap()
+            XCTAssertTrue(member.waitForNonExistence(timeout: 3))
+            XCTAssertEqual(field.value as? String, "@开发助手 ")
+            screenshot("controls-" + theme + "-insert")
+            field.typeText("ok")
+            XCTAssertEqual(field.value as? String, "@开发助手 ok")
+            if UIDevice.current.userInterfaceIdiom == .pad && theme == "dark" {
+                field.typeText(" @")
+                XCTAssertTrue(manager.waitForExistence(timeout: 4))
+                field.typeKey(.downArrow, modifierFlags: [])
+                XCTAssertTrue(member.wait(for: \.isSelected, toEqual: true, timeout: 4))
+                field.typeKey(.tab, modifierFlags: [])
+                XCTAssertTrue(manager.waitForNonExistence(timeout: 4))
+                XCTAssertEqual(field.value as? String, "@开发助手 ok @开发助手 ")
+            }
+            app.terminate()
+        }
+    }
+
     @MainActor func testActivityControls() {
         continueAfterFailure = false
         let app = XCUIApplication()

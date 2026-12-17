@@ -6903,6 +6903,20 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(app.workspace.workers.first { $0.id == workerID }?.status, "canceled")
     }
 
+    func testComposerMention() throws {
+        func token(_ value: String) -> ComposerMention? {
+            ComposerMention(value, selection: NSRange(location: value.utf16.count, length: 0))
+        }
+        for value in ["user@163.example.test", "foo@bar", "1@", "问@开", "@开 ", "@\n", ""] {
+            XCTAssertNil(token(value))
+        }
+        let bots = [Bot(id: "me", name: "自己"), Bot(id: "Dev", name: "开发")]
+        XCTAssertEqual(token("@")?.matches(bots, current: "me", chinese: true).map(\.id), ["Dev", "me"])
+        for value in ["先通知，@dE", "帮我问 @开"] {
+            XCTAssertEqual(token(value)?.matches(bots, current: "me", chinese: true).map(\.id), ["Dev"])
+        }
+    }
+
     @MainActor func testTabletComposerReturnCommands() throws {
         let editor = TabletComposer.Editor()
         var actions: [Bool] = []
@@ -6922,6 +6936,23 @@ final class PaiCoTests: XCTestCase {
         try press("\r", .control)
         XCTAssertEqual(actions, [true, true, true, false])
         XCTAssertEqual(editor.text, "\n\n")
+        var picks: [String] = []
+        editor.onMentionKey = { picks.append($0) }
+        for key in [UIKeyCommand.inputDownArrow, UIKeyCommand.inputUpArrow, "\r", "\t", UIKeyCommand.inputEscape] {
+            try press(key)
+            XCTAssertEqual(picks.last, key)
+        }
+        for key in ["\r", "\t"] {
+            editor.delegate = editor
+            editor.text = "先问，@开后续"
+            editor.selectedRange = NSRange(location: 5, length: 0)
+            let token = try XCTUnwrap(editor.currentMention)
+            editor.onMentionKey = { [weak editor] _ in editor?.replaceMention(token, with: "开发助手") }
+            try press(key)
+            XCTAssertEqual(editor.text, "先问，@开发助手 后续")
+            XCTAssertEqual(editor.selectedRange, NSRange(location: 9, length: 0))
+        }
+        XCTAssertEqual(actions.count, 4)
     }
 
     @MainActor func testTextOnlyDecisionPreview() async throws {

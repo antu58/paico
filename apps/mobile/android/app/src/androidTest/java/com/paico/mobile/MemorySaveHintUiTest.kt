@@ -76,6 +76,28 @@ class MemorySaveHintUiTest {
                 }
                 compose.waitForIdle()
                 captureUxScreenshot("${theme.name}-$scene")
+                if (scene == "idle") {
+                    compose.onNodeWithTag("chat-avatar-default").assertIsDisplayed()
+                    val field = compose.onNodeWithTag("composer-input")
+                    field.performClick().performTextInput("@")
+                    compose.onNodeWithTag("mention-bot-1").assertIsDisplayed()
+                    compose.waitForIdle()
+                    captureUxScreenshot("$theme-mention")
+                    field.performTextInput("开")
+                    compose.onNodeWithTag("mention-bot-1").assertDoesNotExist()
+                    val dev = compose.onNodeWithTag("mention-bot-2").assertIsDisplayed()
+                    captureUxScreenshot("$theme-filter")
+                    dev.performClick()
+                    field.assertIsFocused().assertTextEquals("@开发助手 ")
+                    dev.assertDoesNotExist()
+                    captureUxScreenshot("$theme-insert")
+                    field.performTextReplacement("@开")
+                    compose.onNodeWithTag("mention-bot-2").assertIsDisplayed()
+                    field.performTextReplacement("@")
+                    compose.onNodeWithTag("mention-bot-2").assertDoesNotExist()
+                    field.performTextClearance()
+                    compose.runOnIdle { compose.activity.currentFocus?.clearFocus() }
+                }
                 if (scene == "reply" && compose.onAllNodesWithTag("tablet-member-details").fetchSemanticsNodes().isNotEmpty()) {
                     val tabRing = compose.onNode(hasTestTag("session-ring-$id") and
                         hasAnyAncestor(hasTestTag("session-tab-$id")), useUnmergedTree = true)
