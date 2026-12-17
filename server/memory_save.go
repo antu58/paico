@@ -25,20 +25,19 @@ type memorySavePoint struct {
 // Capability is fixed at admission. At publication check the same live input,
 // never infer permission from a user's wording or an unrelated device result.
 func ownerMemoryEvidence(ctx context.Context, q querier, c callContext) (p memorySavePoint, ok bool) {
-	if c.Permission != "plain_chat" || c.MemoryMode == "read_only" {
-		return
-	}
-	if c.IngressID != "" {
-		if c.TrustMode != fullTrust || c.Collaboration || !ingressLive(ctx, q, c) {
-			return
+	pass := c.pass()
+	switch pass.mode {
+	case "ingress":
+		if !pass.original || !ingressLive(ctx, q, c) {
+			return memorySavePoint{}, false
 		}
 		err := q.QueryRowContext(ctx, `SELECT id,content FROM session_messages
 		  WHERE id=$1 AND session_id=$2 AND turn_id=$3 AND role='user' AND status IN ('sending','sent')
 		    AND queue_input#>>'{source,grant}'=$4 UNION ALL SELECT id,description FROM task_cards WHERE id=$1 AND target_session_id=$2 AND turn_id=$3 AND grant_ref=$4 AND from_kind='admission' AND status='running'`, c.SourceMessageID, c.Session, c.Turn, c.IngressID).Scan(&p.SourceMessageID, &p.OwnerExcerpt)
 		mustUnlessNoRows(err)
 		return p, err == nil
-	}
-	if c.workspaceMode() == "continuation" && liveContinuation(ctx, q, c) {
+	case "continuation":
+		requireWorkspaceTurn(ctx, q, c)
 		p.SourceMessageID = c.SourceMessageID
 		if c.AllowOwnerWorkerMemorySave {
 			p.WorkerReceipt = true
@@ -53,18 +52,12 @@ func ownerMemoryEvidence(ctx context.Context, q querier, c callContext) (p memor
 			}
 		}
 		return p, p.SourceMessageID != ""
+	case "direct":
+		p.SourceMessageID, p.OwnerExcerpt = c.directInput(ctx, q)
+		p.directOwner = p.SourceMessageID != ""
+		return p, p.directOwner
 	}
-	if c.workspaceMode() != "direct" || !searchOwnerTurn(ctx, q, c) {
-		return
-	}
-	err := q.QueryRowContext(ctx, `SELECT m.id,m.content FROM bot_sessions s JOIN session_messages m
-    ON m.session_id=s.id AND m.turn_id=s.active_turn_id
-    WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND s.source_bot_id IS NULL
-    AND m.role='user' AND m.status IN ('sending','sent') AND NOT m.webhook_origin AND NOT m.queue_input ? 'source'
-    AND m.queue_input @> '{"owner_workbench":true}'`, c.Actor.UserID, c.Bot, c.Session, c.Turn).Scan(&p.SourceMessageID, &p.OwnerExcerpt)
-	mustUnlessNoRows(err)
-	p.directOwner = err == nil
-	return p, p.directOwner
+	return
 }
 
 // The dedupe key and terminal result share the publication transaction.

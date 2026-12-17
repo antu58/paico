@@ -191,7 +191,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 		t.Helper()
 		turn := id()
 		exec(ctx, db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", session, turn)
-		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: "plain_chat", Session: session, Turn: turn, Until: p.Expires}
+		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: session, Turn: turn, Until: p.Expires}
 		var card questionCard
 		must(json.Unmarshal([]byte(cb("propose_project_relation", body, 200)), &card))
 		if card.Relation == nil {
@@ -217,7 +217,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 		updateSession := a.createChatSession(ctx, db, p, bot, "更新项目")
 		turn := id()
 		exec(ctx, db, `UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1`, updateSession, turn)
-		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: "plain_chat", Session: updateSession, Turn: turn, Until: p.Expires}
+		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: updateSession, Turn: turn, Until: p.Expires}
 		defer func() { delete(a.calls, token); token = previousToken }()
 		for _, status := range statuses {
 			cb("update_project", body, status)

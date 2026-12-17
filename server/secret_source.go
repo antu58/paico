@@ -84,8 +84,7 @@ func (a *app) checkSourceText(ctx context.Context, q querier, user string, texts
 func (a *app) protectSecretSource(ctx context.Context, c callContext, value, token string, hint secretTag) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, c.Actor.UserID)
-		workspaceSessionTurn(ctx, t, c)
-		require(a.owner(ctx, t, c.Actor), 403, "owner required")
+		requireWorkspaceTurn(ctx, t, c)
 		label := localized(userLanguage(ctx, t, c.Actor.UserID), "已隐藏密钥", "Credential hidden")
 		if c.IngressID != "" {
 			// The private IM request lives on a card, not a workbench input.

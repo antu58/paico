@@ -211,7 +211,7 @@ func TestSchedulesPostgres(t *testing.T) {
 		}
 		call := callContext{Actor: actor, Permission: "plain_chat", Bot: s.ExecutorBotID, Session: session, Turn: turn, SourceMessageID: msg, Scheduled: true}
 		tx(ctx, db, func(t *sql.Tx) { admitWorkspaceOrigin(ctx, t, &call) })
-		if !taskWriteAllowed(call) || call.TaskID == "" {
+		if !call.pass().internal || call.TaskID == "" {
 			t.Error("untrusted schedule")
 			return chatModelReply{}, errors.New("no task")
 		}

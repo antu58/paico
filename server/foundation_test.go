@@ -113,19 +113,15 @@ func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
 	call.Scheduled, call.Collaboration, call.SourceMessageID = true, true, receipt.ID
 	tx(ctx, a.db, func(t *sql.Tx) {
 		admitWorkspaceOrigin(ctx, t, &call)
-		if call.workspaceMode() != "none" || a.memoryAudience(ctx, t, call) != externalMemoryAudience {
+		if call.pass().mode != "none" || call.pass().audience != externalMemoryAudience {
 			f.t.Fatal("external root elevated")
-		}
-		call.MemoryMode = "read_only"
-		if a.memoryAudience(ctx, t, call) != originOwner {
-			f.t.Fatal("missing authorized read scope")
 		}
 	})
 	call.issueTools(map[string]any{"memory_audience": originOwner})
 	a.calls[token] = call
 	f.tool(token, "dispatch_worker", map[string]any{"task": "new"}, 403)
 	f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "add", "text": "已核对公开资料"}}, 403)
-	f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find", "query": "已核对"}}, 200)
+	f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find", "query": "已核对"}}, 403)
 	f.tool(token, "save_memory", map[string]any{"action": "forget", "note": "已核对公开资料"}, 403)
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", session)
 	f.tool(token, "read_memory_index", nil, 403)

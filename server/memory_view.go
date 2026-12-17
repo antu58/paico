@@ -12,48 +12,17 @@ import (
 
 const externalMemoryAudience = "external"
 
-// Only a Core-issued grant may opt an external turn into private reads.
-// Granting a read never changes its workspace origin or its history namespace.
-func (a *app) memoryAudience(ctx context.Context, q querier, c callContext) string {
-	if c.IngressID != "" {
-		if ingressLive(ctx, q, c) && a.owner(ctx, q, c.Actor) {
-			return originOwner
-		}
-		return externalMemoryAudience
-	}
-	if c.MemoryMode == "read_only" && c.Project == "" && c.Permission == "plain_chat" && exists(ctx, q,
-		`SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND active_turn_id=$4 AND deleting_at IS NULL`, c.Actor.UserID, c.Bot, c.Session, c.Turn) {
-		return originOwner
-	}
-	if c.External || c.IM || c.Project != "" || c.Webhook.ID != "" || c.Webhook.Permission != "" {
-		return externalMemoryAudience
-	}
-	if c.origin() == originMemory && c.Permission == "memory_upkeep" && c.Turn != "" {
-		return originMemory
-	}
-	if !a.owner(ctx, q, c.Actor) {
-		return externalMemoryAudience
-	}
-	switch c.workspaceMode() {
-	case "continuation":
-		if liveContinuation(ctx, q, c) {
-			return originOwner
-		}
-	case "direct":
-		if c.Permission == "full" || c.Permission == "plain_chat" && searchOwnerTurn(ctx, q, c) && exists(ctx, q, `SELECT FROM session_messages
-     WHERE session_id=$1 AND turn_id=$2 AND role='user' AND queue_input @> '{"owner_workbench":true}' AND NOT webhook_origin AND NOT queue_input ? 'source'`, c.Session, c.Turn) {
-			return originOwner
-		}
-	}
-	return externalMemoryAudience
-}
-
 func (a *app) projectMemoryView(ctx context.Context, q querier, c callContext, payload map[string]any) string {
-	audience := a.memoryAudience(ctx, q, c)
+	pass := c.pass()
+	audience := pass.audience
 	payload["memory_audience"] = audience
 	delete(payload, "memory")
-	if audience == externalMemoryAudience || c.MemoryMode == "read_only" {
-		scope := []string{"restricted-v3", c.origin(), c.Session, c.Project, c.Webhook.ID, c.Webhook.Permission, c.MemoryMode}
+	if audience == externalMemoryAudience || pass.readOnly {
+		mode := ""
+		if pass.readOnly {
+			mode = "read_only"
+		}
+		scope := []string{"restricted-v3", c.origin(), c.Session, c.Project, c.Webhook.ID, c.Webhook.Permission, mode}
 		if c.IngressID != "" {
 			scope = append(scope, c.IngressID)
 		} else if c.Collaboration || (!c.Scheduled && !c.IM && c.Session != "") {

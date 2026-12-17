@@ -346,7 +346,7 @@ func TestPersonalMemoryUpkeep(t *testing.T) {
 		if !strings.Contains(msg, "Preserve unchanged fields") {
 			t.Error("nightly upkeep prompt lacks partial-correction preservation rule")
 		}
-		if !strings.Contains(msg, "用简体中文") || strings.Contains(msg, "EXCLUDED") || strings.Contains(msg, "fixture-sensitive-literal") {
+		if !strings.Contains(msg, "用简体中文") || !strings.Contains(msg, "协作会话直发") || strings.Contains(msg, "EXCLUDED") || strings.Contains(msg, "fixture-sensitive-literal") {
 			t.Error("wrong excerpt")
 		}
 		token := body["token"].(string)
@@ -373,17 +373,18 @@ func TestPersonalMemoryUpkeep(t *testing.T) {
 	for _, channel := range []string{"feishu", "wechat", "webhook", "collaboration"} {
 		sid, turn := id(), id()
 		var source, kind any = nil, channel
+		text, status := "EXCLUDED", 403
 		if channel == "collaboration" {
-			kind, source = nil, f.bots[1]
+			kind, source, text, status = nil, f.bots[1], "协作会话直发", 200
 		}
 		exec(ctx, a.db, `INSERT INTO bot_sessions(id,user_id,bot_id,source_bot_id,connector_kind,active_turn_id,status)
-			VALUES($1,$2,$3,$4,$5,$6,'running')`, sid, p.UserID, bot, source, kind, turn)
-		exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,queue_input) VALUES($1,$2,$3,'user','EXCLUDED','{"owner_workbench":true}')`, id(), sid, turn)
+            VALUES($1,$2,$3,$4,$5,$6,'running')`, sid, p.UserID, bot, source, kind, turn)
+		exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,queue_input) VALUES($1,$2,$3,'user',$4,'{"owner_workbench":true}')`, id(), sid, turn, text)
 		token := f.cap(p, bot, sid, turn)
 		for _, tool := range []string{"remember_fact", "forget_fact", "demote_fact"} {
 			f.tool(token, tool, map[string]any{"fact": "EXCLUDED"}, 403)
 		}
-		f.tool(token, "save_memory", map[string]any{"note": "EXCLUDED"}, 403)
+		f.tool(token, "save_memory", map[string]any{"note": text}, status)
 	}
 	c := memoryUpkeepConfig()
 	a.memoryUpkeepCycle(ctx, c)

@@ -29,10 +29,9 @@ func (s revisionStore) checkWithdrawals(entries []memoryEntry, source, ref strin
 	// publication transaction, not taken from model parameters.
 	var instruction string
 	if source == "owner_dialog" || source == "owner_pinned" {
-		must(s.t.QueryRowContext(s.ctx, `SELECT coalesce((SELECT m.content FROM session_messages m
-  JOIN bot_sessions b ON b.id=m.session_id AND b.user_id=$1 AND b.bot_id=$2 AND b.active_turn_id=m.turn_id
-  WHERE m.id=$3 AND m.role='user' AND m.status IN ('sending','sent') AND NOT m.webhook_origin
-  AND m.queue_input @> '{"owner_workbench":true}' AND NOT m.queue_input ? 'source'),'')`, s.user, s.bot, ref).Scan(&instruction))
+		must(s.t.QueryRowContext(s.ctx, `SELECT coalesce((SELECT origin.content FROM session_messages origin
+  JOIN bot_sessions s ON s.id=origin.session_id AND s.user_id=$1 AND s.bot_id=$2 AND s.active_turn_id=origin.turn_id
+  WHERE origin.id=$3 AND origin.status IN ('sending','sent') AND `+ownerInput+`),'')`, s.user, s.bot, ref).Scan(&instruction))
 	}
 	instruction = strings.TrimSpace(instruction)
 	if !restoreInstruction.MatchString(instruction) {

@@ -65,27 +65,8 @@ func (a *app) cancelCollaborationHTTP(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, a.cancelCollaboration(r.Context(), who(r), nil, safeID(r.PathValue("id"))))
 }
 
-func collaborationCapability(ctx context.Context, q querier, call callContext) {
-	if call.IngressID != "" {
-		require(ingressLive(ctx, q, call), 403, "request no longer active")
-	}
-	if call.workspaceMode() == "continuation" {
-		require(liveContinuation(ctx, q, call), 403, "continuation expired")
-	}
-	require(call.Permission == "plain_chat" && (!call.External || call.IM || call.Webhook.ID != "") && call.Project == "" && call.Session != "" && call.Turn != "", 403, "active owner conversation required")
-	if call.Webhook.ID != "" {
-		require(webhookTurnValid(ctx, q, call.Webhook, call.Actor, call.Bot, call.Session, call.Turn, true), 403, "writable webhook turn required")
-	}
-	require(exists(ctx, q, `SELECT 1 FROM bot_sessions s JOIN users u ON u.id=s.user_id JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
-		WHERE s.user_id=$1 AND u.subject=$2 AND s.id=$3 AND s.bot_id=$4 AND s.active_turn_id=$5 AND s.deleting_at IS NULL
-		AND b.deleted_at IS NULL AND b.deleting_at IS NULL
-		AND (NOT $6 OR EXISTS(SELECT 1 FROM connector_inbox i JOIN connectors c ON (c.user_id,c.id,c.bot_id,c.app_id)=(i.user_id,i.connector_id,i.bot_id,i.source_app_id)
-			WHERE i.session_id=s.id AND i.turn_id=s.active_turn_id AND i.state='running' AND c.enabled))`, call.Actor.UserID, call.Actor.Subject, call.Session, call.Bot, call.Turn, call.IM), 403, "conversation access expired")
-}
-
 func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool string, call callContext, i input) {
 	user := call.Actor.UserID
-	collaborationCapability(ctx, a.db, call)
 	switch tool {
 	case "send_to_bot":
 		jsonOut(w, http.StatusAccepted, a.sendCollaboration(ctx, call, i))
@@ -94,7 +75,7 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 	case "list_workers":
 		session, worker := i.str("session_id"), i.str("worker_id")
 		if session != "" {
-			require(session == call.Session || call.IM && exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3", user, call.Bot, session), 403, "task session access denied")
+			require(session == call.Session, 403, "task session access denied")
 		}
 		if worker != "" {
 			require(exists(ctx, a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND bot_id=$2 AND id=$3", user, call.Bot, safeID(worker)), 403, "task access denied")
@@ -122,7 +103,7 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 		var result json.RawMessage
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, user)
-			collaborationCapability(ctx, t, call)
+			requireWorkspaceTurn(ctx, t, call)
 			require(exists(ctx, t, `SELECT 1 FROM task_cards WHERE user_id=$1 AND id=$2 AND to_bot_id=$3 AND target_session_id=$4 AND turn_id=$5 AND kind='request' AND from_kind='pai'`, user, key, call.Bot, call.Session, call.Turn), 403, "only the receiving conversation can reply")
 			require(exists(ctx, t, "SELECT 1 FROM task_cards WHERE user_id=$1 AND id=$2 AND status='running'", user, key), 409, "collaboration is not running")
 			if tool == "reply_collaboration" {
@@ -162,7 +143,7 @@ func resolvePaiTarget(ctx context.Context, q querier, user, to string) string {
 }
 
 func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) map[string]any {
-	require(taskWriteAllowed(call), 403, "owner task turn required")
+	require(call.pass().execute, 403, "owner task turn required")
 	require(i["root_origin"] == nil, 403, "协作来源由平台维护")
 	user, to, key := call.Actor.UserID, i.str("to_bot_id"), i.str("collaboration_id")
 	title, body, kind := i.str("title"), i.str("body"), i.str("kind")
@@ -176,7 +157,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 	var result, inFlight json.RawMessage
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
-		collaborationCapability(ctx, t, call)
+		requireWorkspaceTurn(ctx, t, call)
 		receipt := toolIntent(ctx)
 		if saved := receipt.lookup(ctx, t); saved != "" {
 			var project string
@@ -254,7 +235,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 				WHERE user_id=$1 AND id=$2 AND from_bot_id=$3 AND origin_session_id=$4 AND to_bot_id=$5 FOR UPDATE`, user, safeID(key), call.Bot, call.Session, to).Scan(&target, &priorProject, &priorDepends, &priorKind, &callback, &priorOrigin, &priorTask)
 			require(err != sql.ErrNoRows, 403, "collaboration access denied")
 			must(err)
-			require(priorOrigin == call.downstreamOrigin(), 403, "不同来源的来信请新建协作，不得提升原始授权")
+			require(priorOrigin == call.origin(), 403, "不同来源的来信请新建协作，不得提升原始授权")
 			require((!directed || target == selected) && kind == priorKind && (project == "" || project == priorProject) && (depends == "" || depends == priorDepends), 409, "follow-up must keep original collaboration route")
 			project = priorProject
 			require(task == "" || task == priorTask, 409, "follow-up must keep original task")
@@ -267,7 +248,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 		{
 			key = id()
 			root, parent, depth := validateCollaborationParents(ctx, t, user, call.Session, call.Turn, to)
-			origin := call.downstreamOrigin()
+			origin := call.origin()
 			if root == "" {
 				root = key
 			} else {

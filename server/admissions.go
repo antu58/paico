@@ -52,11 +52,15 @@ func (a *app) requestExternalAdmission(ctx context.Context, c callContext, i inp
 			channel, source, actorID = "webhook", c.Webhook.DeliveryID, c.Webhook.ID
 			origin = originWebhook
 		case c.IM:
-			collaborationCapability(ctx, t, c)
 			channel = "im"
-			must(t.QueryRowContext(ctx, `SELECT connector_id FROM connector_inbox WHERE user_id=$1 AND session_id=$2 AND turn_id=$3 AND state='running'`, c.Actor.UserID, c.Session, c.Turn).Scan(&actorID))
+			err := t.QueryRowContext(ctx, `SELECT i.connector_id FROM connector_inbox i
+                JOIN connectors c ON (c.user_id,c.id,c.bot_id,c.app_id)=(i.user_id,i.connector_id,i.bot_id,i.source_app_id)
+                WHERE i.user_id=$1 AND i.bot_id=$2 AND i.session_id=$3 AND i.turn_id=$4 AND i.state='running' AND c.enabled
+                AND EXISTS(SELECT`+activeSession+`)`, c.liveArgs()...).Scan(&actorID)
+			require(err != sql.ErrNoRows, 403, "conversation access expired")
+			must(err)
 		default:
-			require(c.Permission == "read_only" && c.Project != "" && a.projectAccess(ctx, t, c.Actor, c.Project, c.Bot), 403, "shared context required")
+			require(c.pass().shared && a.projectAccess(ctx, t, c.Actor, c.Project, c.Bot), 403, "shared context required")
 		}
 		a.proposeAdmission(ctx, t, c.Actor.UserID, c.Bot, channel, source, origin, actorID, i.str("task"))
 	})
@@ -107,7 +111,6 @@ func (a *app) runLegacyDeviceAdmission(ctx context.Context, j *foregroundJob) bo
 	}
 	must(err)
 	ctx = context.WithValue(ctx, admissionCommand{}, cmd)
-	ctx = context.WithValue(ctx, workspaceOriginContextKey{}, cmd.Origin)
 	args := input{"task": mustJSON(cmd.Goal), "task_id": mustJSON(cmd.Task)}
 	route := a.resolveExecution(ctx, a.db, j.p, j.bot, "", "")
 	if route.Status != "ready" {
@@ -132,7 +135,7 @@ func consumeAdmission(ctx context.Context, t *sql.Tx, user, bot, task, goal, job
  AND parent.status='approved' AND parent.revoked_at IS NULL AND parent.scope_json=a.scope_json AND parent.decision_id=a.decision_id
  AND (parent.channel='shared' OR EXISTS(SELECT FROM connectors c WHERE c.updated_at<=parent.created_at AND c.user_id=a.user_id AND c.bot_id=a.bot_id AND c.id=a.actor AND c.enabled AND (parent.channel<>'webhook' OR c.config @> '{"inbound_enabled":true}')))
  AND (d.user_id,d.id,d.task_id,d.task_epoch)=(a.user_id,a.decision_id,a.task_id,a.task_epoch) AND d.result_ref IS NULL AND d.status='accepted' AND d.payload_json->'proposal'=a.scope_json
- AND EXISTS(SELECT FROM bot_sessions s WHERE s.id=$3 AND s.active_turn_id=$8 AND s.deleting_at IS NULL)`, user, bot, origin.Session, cmd.ID, task, goal, job, origin.Turn)
+ AND EXISTS(SELECT FROM bot_sessions s WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$8 AND s.deleting_at IS NULL AND s.active_turn_expires_at>clock_timestamp())`, user, bot, origin.Session, cmd.ID, task, goal, job, origin.Turn)
 	must(err)
 	n, err := res.RowsAffected()
 	must(err)

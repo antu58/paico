@@ -14,18 +14,9 @@ func isSecretary(ctx context.Context, q querier, user, bot string) bool {
 // Recheck the authenticated identity and the original turn under the same
 // account lock as insertion. Model arguments never determine either.
 func (a *app) authorizeCreatePai(ctx context.Context, t *sql.Tx, call callContext) {
-	p := call.Actor
-	require(a.owner(ctx, t, p) && isSecretary(ctx, t, p.UserID, call.Bot) &&
-		call.RootOrigin == originOwner && call.WorkspaceWriteMode == "direct" && call.workspaceMode() == "direct" &&
-		!call.External && !call.IM && !call.Scheduled && !call.Collaboration && call.Project == "" &&
-		call.Webhook == (webhookTurn{}) && call.Permission == "plain_chat",
+	mid, _ := call.directInput(ctx, t)
+	require(call.pass().direct && mid != "" && isSecretary(ctx, t, call.Actor.UserID, call.Bot),
 		403, "仅艾拉在主人工作台直发会话中可以创建派派")
-	workspaceSessionTurn(ctx, t, call)
-	require(call.Session != "" && call.Turn != "" && exists(ctx, t, `SELECT 1 FROM bot_sessions s
-		WHERE s.user_id=$1 AND s.id=$2 AND s.bot_id=$3 AND s.active_turn_id=$4 AND s.status='running'
-		AND EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.turn_id=s.active_turn_id
-			AND m.role='user' AND m.status IN ('sending','sent') AND NOT m.webhook_origin AND NOT (m.queue_input ? 'source'))`,
-		p.UserID, call.Session, call.Bot, call.Turn), 403, "需要当前主人直发轮次")
 }
 
 // Four clients submit the same localized, explicit delegation as the owner's

@@ -288,8 +288,8 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	for _, session := range []string{legacy, unmarked} {
 		chat(session, "switch silently", 200)
 		got := readCall("/chat", map[string]any{"engine": "agy", "model": "alpha", "thinking": "high", "external_session_id": nil})
-		if !strings.HasPrefix(got["message"].(string), handoffStart) {
-			t.Fatal("handoff missing")
+		if strings.HasPrefix(got["message"].(string), handoffStart) != (session == legacy) {
+			t.Fatal("handoff must carry only authenticated history")
 		}
 		assertState(session, "agy", "agy-context", "idle")
 	}

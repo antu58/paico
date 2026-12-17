@@ -149,12 +149,12 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		if clientMessageID != "" {
 			j.options["client_message_id"] = jsonString(clientMessageID)
 		}
-		// Keep positive, server-issued provenance even if a connector or
-		// collaborating member is later deleted.
-		if a.owner(ctx, t, p) && exists(ctx, t, "SELECT 1 FROM bot_sessions WHERE id=$1 AND connector_kind IS NULL AND source_bot_id IS NULL", j.session) {
+		active, workbench := lockCloudChatSession(ctx, t, p, j.session)
+		if workbench {
 			j.options["owner_workbench"] = mustJSON(true)
+		} else {
+			require(!i.yes("execute"), 403, "owner workbench conversation required")
 		}
-		state := lockCloudChatSession(ctx, t, p, j.session)
 		if newSessionID != "" || (personal || clientMessageID != "") && delivery == "queue" {
 			// Preserve atomic initial defaults on lazy creation. Existing
 			// conversations resolve and switch only when claimed.
@@ -164,7 +164,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			}
 			queued = true
 		} else if delivery == "queue" {
-			queued = state.ActiveTurn || exists(ctx, t, `SELECT 1 FROM session_messages m WHERE m.session_id=$1 AND `+foregroundRunnable+` UNION ALL SELECT 1`+runnableCollaborationTurns+a.scheduleSlots()+` AND q.target_session_id=$1`, j.session)
+			queued = active || exists(ctx, t, `SELECT 1 FROM session_messages m WHERE m.session_id=$1 AND `+foregroundRunnable+` UNION ALL SELECT 1`+runnableCollaborationTurns+a.scheduleSlots()+` AND q.target_session_id=$1`, j.session)
 		}
 		// Check quota while the account is serialized. Attachments
 		// were charged on upload and are merely bound here.
@@ -188,7 +188,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !queued {
-			if state.ActiveTurn {
+			if active {
 				stopped = a.stopChatTurnTx(ctx, t, p, j.session)
 			}
 			j.loadTarget(ctx, t, a)
@@ -230,11 +230,9 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (j *foregroundJob) loadTarget(ctx context.Context, t *sql.Tx, a *app) {
-	state := lockCloudChatSession(ctx, t, j.p, j.session)
-	j.pendingProposal = state.PendingProposal
 	j.target, j.engineErr = a.resolveCloudChatTarget(ctx, t, j.p.UserID, j.session, backgroundSystemSource(j.options["source"]))
 	j.externalID = j.target.ExternalSessionID
-	must(t.QueryRowContext(ctx, `SELECT name,persona FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, j.p.UserID, j.bot).Scan(&j.name, &j.persona))
+	must(t.QueryRowContext(ctx, `SELECT name,persona,EXISTS(SELECT FROM session_messages WHERE session_id=$3 AND decision_payload IS NOT NULL AND card_status IS NULL) FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, j.p.UserID, j.bot, j.session).Scan(&j.name, &j.persona, &j.pendingProposal))
 }
 
 func (a *app) runForegroundJob(ctx context.Context, w http.ResponseWriter, j *foregroundJob) {

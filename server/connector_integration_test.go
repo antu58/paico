@@ -97,7 +97,7 @@ func TestWeComMemberAPIAndLiveConversation(t *testing.T) {
 	must(a.db.QueryRow("SELECT session_id FROM connector_conversations WHERE user_id=$1 AND connector_id=$2 AND external_chat_id='room'", f.p.UserID, key).Scan(&destination))
 	caller := a.createChatSession(ctx, a.db, f.p, f.bot, "Workbench")
 	turn := id()
-	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$1 WHERE id=$2", turn, caller)
+	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$1 WHERE id=$2", turn, caller)
 	client := collaborationFixture{a: a, p: f.p, t: t}
 	token := client.cap(f.p, f.bot, caller, turn)
 	client.approveConnectorSend(token, map[string]any{"connector_id": key, "session_id": destination, "text": "主动推送"}, 200)

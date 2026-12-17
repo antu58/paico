@@ -170,8 +170,7 @@ func commitReport(ctx context.Context, t *sql.Tx, user, node, generation string,
 }
 
 func (a *app) readTaskReport(ctx context.Context, call callContext, i input) map[string]any {
-	require(call.Project == "" && !externalTaskOrigin(call) && taskWriteAllowed(call) && a.owner(ctx, a.db, call.Actor), 403, "private report access denied")
-	collaborationCapability(ctx, a.db, call)
+	require(call.pass().internal, 403, "private report access denied")
 	var offset int64
 	if raw := i["offset"]; raw != nil {
 		require(json.Unmarshal(raw, &offset) == nil && offset >= 0, 400, "invalid offset")

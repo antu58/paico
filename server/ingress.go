@@ -85,44 +85,37 @@ func queueIngress(ctx context.Context, t *sql.Tx, message, session, goal, origin
  SELECT user_id,$1,$6,$1,'admission',bot_id,id,$3,$4,$5,false FROM bot_sessions WHERE id=$2`, message, session, goal, origin, grant, task)
 }
 
-func (c callContext) ingressExecution() bool {
-	return c.workspaceMode() == "ingress" && (c.TrustMode == requireApproval || c.TrustMode == fullTrust)
-}
-
 // live_ingress validates the original binding for publication too. Execution
 // additionally requires an open task in the very same epoch.
 const executableIngress = `(SELECT g.* FROM live_ingress g JOIN items i ON (i.user_id,i.id,i.epoch)=(g.user_id,g.task_id,g.task_epoch) WHERE i.status NOT IN ('done','canceled'))`
 
+const ingressTurn = ` FROM ` + executableIngress + ` a
+ WHERE (a.user_id,a.bot_id,a.session_id,a.grant_id)=($1,$2,$3,$6)
+ AND EXISTS(SELECT` + activeSession + `)
+ AND (EXISTS(SELECT FROM task_cards j WHERE (j.user_id,j.target_session_id,j.turn_id,j.grant_ref,j.id)=($1,$3,$4,$6,$7)
+     AND j.status='running' AND j.lease_until>clock_timestamp())
+ OR EXISTS(SELECT FROM session_messages m WHERE (m.session_id,m.turn_id,m.id)=($3,$4,$7)
+     AND m.role='user' AND m.queue_input#>>'{source,grant}'=$6))`
+
 func ingressLive(ctx context.Context, q querier, c callContext) bool {
-	return c.IngressID != "" && exists(ctx, q, `SELECT FROM `+executableIngress+` a JOIN bot_sessions s ON s.user_id=a.user_id AND s.id=a.session_id
- WHERE (a.user_id,a.bot_id,a.session_id,a.grant_id,a.task_id,a.mode,s.active_turn_id)=($1,$2,$3,$4,$5,$6,$7)`,
-		c.Actor.UserID, c.Bot, c.Session, c.IngressID, c.SourceTaskID, c.TrustMode, c.Turn)
+	return exists(ctx, q, "SELECT"+ingressTurn+" AND (a.task_id,a.mode)=($8,$9)", append(c.liveArgs(), c.IngressID, c.SourceMessageID, c.SourceTaskID, c.TrustMode)...)
 }
 
 func bindIngress(ctx context.Context, t *sql.Tx, c *callContext) bool {
-	if c.Permission != "plain_chat" || c.IM || c.External || c.Project != "" {
+	var grant string
+	err := t.QueryRowContext(ctx, `SELECT grant_ref FROM task_cards
+        WHERE user_id=$1 AND target_session_id=$2 AND turn_id=$3 AND status='running' AND grant_ref IS NOT NULL AND from_kind<>'pai'
+        UNION ALL SELECT coalesce(queue_input#>>'{source,grant}','') FROM session_messages
+        WHERE session_id=$2 AND turn_id=$3 AND role='user' AND queue_input#>>'{source,kind}'='admission'`,
+		c.Actor.UserID, c.Session, c.Turn).Scan(&grant)
+	if err == sql.ErrNoRows {
 		return false
 	}
-	var grant string
-	err := t.QueryRowContext(ctx, `SELECT coalesce(m.queue_input#>>'{source,grant}','') FROM session_messages m
- WHERE m.session_id=$1 AND m.turn_id=$2 AND m.role='user' AND m.queue_input#>>'{source,kind}'='admission'`, c.Session, c.Turn).Scan(&grant)
-	mustUnlessNoRows(err)
-	if err == sql.ErrNoRows {
-		err = t.QueryRowContext(ctx, `SELECT grant_ref FROM task_cards WHERE user_id=$1 AND target_session_id=$2 AND turn_id=$3 AND status='running' AND grant_ref IS NOT NULL AND from_kind<>'pai'`, c.Actor.UserID, c.Session, c.Turn).Scan(&grant)
-		mustUnlessNoRows(err)
-		if err == sql.ErrNoRows {
-			return false
-		}
-	}
-	err = t.QueryRowContext(ctx, `SELECT a.mode,a.task_id,a.origin FROM `+executableIngress+` a
- WHERE (a.user_id,a.bot_id,a.session_id,a.grant_id)=($1,$2,$3,$4)`, c.Actor.UserID, c.Bot, c.Session, grant).Scan(&c.TrustMode, &c.TaskID, &c.RootOrigin)
+	must(err)
+	err = t.QueryRowContext(ctx, "SELECT a.mode,a.task_id,a.origin"+ingressTurn, append(c.liveArgs(), grant, c.SourceMessageID)...).Scan(&c.TrustMode, &c.TaskID, &c.RootOrigin)
 	require(err != sql.ErrNoRows, 403, "request no longer active")
 	must(err)
 	c.SourceTaskID, c.IngressID, c.WorkspaceWriteMode = c.TaskID, grant, "ingress"
-	if c.TrustMode != fullTrust || c.Collaboration && c.SourceMessageID != grant {
-		c.MemoryMode = "read_only"
-	}
-	require(ingressLive(ctx, t, *c), 403, "request no longer active")
 	return true
 }
 

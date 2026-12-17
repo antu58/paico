@@ -121,8 +121,10 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 		t.Fatal("terminal summary/session did not converge")
 	}
 	messages := invoke(a.chatSessionMessages, "GET", session, "", 200)
-	if !strings.Contains(string(mustJSON(messages)), "任务完成摘要") {
-		t.Fatal(messages)
+	// Chat carries the reference, never the raw device output.
+	transcript := string(mustJSON(messages))
+	if strings.Contains(transcript, "任务完成摘要") || !strings.Contains(transcript, `"reply_to_card_id":"`+worker+`"`) {
+		t.Fatal("device result must stay on the linked task card")
 	}
 	for _, typ := range []string{"worker.updated", "session.updated", "message.created"} {
 		if !exists(ctx, db, "SELECT 1 FROM event_outbox WHERE user_id=$1 AND type=$2", p.UserID, typ) {
@@ -229,7 +231,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	exec(ctx, db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", relationSession, turn)
 	var code string
 	must(db.QueryRow("SELECT code FROM projects WHERE id=$1", project).Scan(&code))
-	proposal := a.proposeProjectRelation(ctx, callContext{Actor: p, Bot: member, Permission: "plain_chat", Session: relationSession, Turn: turn}, input{"action": jsonString("unlink"), "code": jsonString(code)})
+	proposal := a.proposeProjectRelation(ctx, callContext{Actor: p, Bot: member, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: relationSession, Turn: turn}, input{"action": jsonString("unlink"), "code": jsonString(code)})
 	a.finishPlainChat(p, relationSession, turn, "请确认", "", true)
 	// Even after the worker exits, the unresolved item protects the project.
 	remove("projects", project, 409)

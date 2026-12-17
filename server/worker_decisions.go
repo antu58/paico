@@ -278,7 +278,7 @@ func (a *app) cancelMemberWorker(ctx context.Context, p actor, worker string, ca
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		if call != nil {
-			collaborationCapability(ctx, t, *call)
+			requireWorkspaceTurn(ctx, t, *call)
 			require(exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND bot_id=$2 AND id=$3", p.UserID, call.Bot, worker), 403, "task access denied")
 		}
 		err := t.QueryRowContext(ctx, `SELECT node_id,local_path,status,COALESCE(session_id,''),COALESCE(pending_question_id,'')

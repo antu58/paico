@@ -663,10 +663,14 @@ type dispatchOrigin struct {
 }
 
 func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permission, projectScope string, origins ...dispatchOrigin) protocol.Job {
-	require(permission == "full" || (permission == "plain_chat" && projectScope == "" && a.owner(ctx, a.db, p)), 403, "read-only context cannot submit tasks")
-	if permission == "plain_chat" {
-		require(len(origins) == 1 && origins[0].Session != "" && origins[0].Turn != "", 403, "active owner conversation required")
+	call, issued := ctx.Value(workspaceCallContextKey{}).(callContext)
+	legacy, approved := ctx.Value(admissionCommand{}).(admissionCommand)
+	pass := call.pass()
+	if issued {
+		require(pass.execute && call.Actor.UserID == p.UserID && call.Actor.Subject == p.Subject && call.Bot == bot &&
+			len(origins) == 1 && call.Session == origins[0].Session && call.Turn == origins[0].Turn, 403, "active owner conversation required")
 	}
+	require(permission == "full" || permission == "plain_chat" && projectScope == "" && (issued || approved && len(origins) == 1), 403, "read-only context cannot submit tasks")
 	require(p.Expires.After(time.Now()), 401, "expired initiating user")
 	started := time.Now()
 	job := protocol.Job{ID: id(), UserID: p.UserID, BotID: safeID(bot), Skills: []protocol.Skill{}}
@@ -677,16 +681,9 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
 	refs := secretReferences(i)
 	if len(refs) > 0 {
-		origin, _ := ctx.Value(workspaceOriginContextKey{}).(string)
-		call, ok := ctx.Value(workspaceCallContextKey{}).(callContext)
-		trusted := (origin == "" || origin == originOwner) && (permission == "full" || ok && call.workspaceMode() != "none")
-		if call.IngressID != "" {
-			// Keep the external root: recheckWorkspaceTurn verifies the live
-			// grant in the transaction, and we revalidate just before sending.
-			trusted = call.ingressExecution() && call.Actor.UserID == p.UserID && call.Bot == bot &&
-				len(origins) == 1 && call.Session == origins[0].Session && call.Turn == origins[0].Turn && call.SourceTaskID == i.str("task_id")
-		}
-		require(projectScope == "" && trusted && a.owner(ctx, a.db, p), 403, "owner approval required to use secrets")
+		trusted := permission == "full" || pass.internal && call.RootOrigin == originOwner ||
+			call.IngressID != "" && call.SourceTaskID == i.str("task_id")
+		require(projectScope == "" && trusted, 403, "owner approval required to use secrets")
 		defer a.secretLocks.lock(p.UserID)()
 	}
 	var keys []secrets.Ref
@@ -698,27 +695,18 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	// worker admission checks once more immediately before sending.
 	a.cloudAgentTx(ctx, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		require(activeUser(ctx, t, p.UserID), 403, "user access revoked")
-		recheckWorkspaceTurn(ctx, t)
-		if im, ok := ctx.Value(imDispatchContextKey{}).(callContext); ok {
-			collaborationCapability(ctx, t, im)
+		if issued {
+			requireWorkspaceTurn(ctx, t, call)
+		} else {
+			require(a.owner(ctx, t, p) && a.botAccess(ctx, t, p, bot), 403, "Pai access denied")
 		}
-		if scope, ok := ctx.Value(webhookTurnContextKey{}).(webhookTurn); ok {
-			require(len(origins) == 1 && webhookTurnValid(ctx, t, scope, p, bot, origins[0].Session, origins[0].Turn, true), 403, "webhook dispatch permission revoked")
-		}
-		require(a.botAccess(ctx, t, p, bot), 403, "Pai access denied")
 		keys = authorizedCredentials(ctx, t, job, refs)
-		if receipt.key != "" {
-			if receipt.session != "" {
-				require(len(origins) == 1 && exists(ctx, t, `SELECT 1 FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id) WHERE s.user_id=$1 AND s.id=$2 AND b.id=$3 AND b.deleting_at IS NULL AND s.deleting_at IS NULL AND s.active_turn_id=$4`, p.UserID, receipt.session, bot, origins[0].Turn), 403, "conversation access expired")
-			}
-			if saved := receipt.lookup(ctx, t); saved != "" {
-				must(t.QueryRowContext(ctx, `SELECT id,coalesce(project_id,''),coalesce(task_id,''),node_id,engine,local_path,model,thinking,auth_kind FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.ProjectID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking, &job.AuthKind))
-				require((projectScope == "" || job.ProjectID == projectScope) && ((job.ProjectID == "" && a.owner(ctx, t, p)) || (job.ProjectID != "" && a.projectAccess(ctx, t, p, job.ProjectID, bot))), 403, "project access denied")
-				must(json.Unmarshal(many(ctx, t, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest AS "references" FROM worker_skills ws JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version) JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=$1 AND ws.worker_id=$2 ORDER BY ws.skill_id,ws.version`, p.UserID, saved), &job.Skills))
-				replayed = true
-				return
-			}
+		if saved := receipt.lookup(ctx, t); saved != "" {
+			must(t.QueryRowContext(ctx, `SELECT id,coalesce(project_id,''),coalesce(task_id,''),node_id,engine,local_path,model,thinking,auth_kind FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.ProjectID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking, &job.AuthKind))
+			require((projectScope == "" || job.ProjectID == projectScope) && (job.ProjectID == "" || a.projectAccess(ctx, t, p, job.ProjectID, bot)), 403, "project access denied")
+			must(json.Unmarshal(many(ctx, t, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest AS "references" FROM worker_skills ws JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version) JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=$1 AND ws.worker_id=$2 ORDER BY ws.skill_id,ws.version`, p.UserID, saved), &job.Skills))
+			replayed = true
+			return
 		}
 		job.ProjectID = taskProjectID(ctx, t, p.UserID, i)
 		sourceSession := ""
@@ -747,8 +735,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		if job.ProjectID != "" {
 			safeID(job.ProjectID)
 			require(a.projectAccess(ctx, t, p, job.ProjectID, bot), 403, "Pai not in project")
-		} else {
-			require(a.owner(ctx, t, p), 403, "owner required")
 		}
 		if job.NodeID != "cloud" {
 			path := i.str("local_path")
@@ -806,11 +792,10 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 				must(t.QueryRowContext(ctx, "SELECT root_id FROM task_cards WHERE user_id=$1 AND id=$2", p.UserID, parent).Scan(&root))
 				requireCardBudget(ctx, t, p.UserID, root)
 			}
-			if root, ok := ctx.Value(workspaceOriginContextKey{}).(string); ok && validRootOrigin(root) {
-				source = root
-			}
-			if call, ok := ctx.Value(workspaceCallContextKey{}).(callContext); ok {
-				grant = call.IngressID
+			if approved {
+				source = legacy.Origin
+			} else if issued {
+				source, grant = call.origin(), call.IngressID
 				attachments = cardAttachments(ctx, t, call, i)
 			}
 		}
@@ -855,7 +840,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		return job
 	}
 	var sendErr error
-	if c, ok := ctx.Value(workspaceCallContextKey{}).(callContext); ok && c.IngressID != "" && !ingressLive(ctx, a.db, c) {
+	if call.IngressID != "" && !ingressLive(ctx, a.db, call) {
 		sendErr = context.Canceled
 	} else if !exists(ctx, a.db, `SELECT FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id) WHERE w.user_id=$1 AND w.id=$2 AND w.status='queued' AND n.online AND n.connection_id=$3`, p.UserID, job.ID, node.generation) {
 		sendErr = context.Canceled

@@ -623,10 +623,6 @@ func isMemoryTool(tool string) bool {
 }
 
 // Revalidate provenance under the same account lock as the file publication.
-func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callContext, token string, i input) {
-	jsonOut(w, 200, a.saveMemory(r.Context(), call, token, i))
-}
-
 func (a *app) saveMemory(ctx context.Context, call callContext, token string, i input) map[string]any {
 	user, bot := call.Actor.UserID, call.Bot
 	var point memorySavePoint
@@ -642,7 +638,7 @@ func (a *app) saveMemory(ctx context.Context, call callContext, token string, i 
 		userLock(ctx, t, user)
 		var ok bool
 		point, ok = ownerMemoryEvidence(ctx, t, call)
-		require(ok && a.owner(ctx, t, call.Actor), 403, "仅主人可信工作流可提交个人记忆")
+		require(ok, 403, "仅主人可信工作流可提交个人记忆")
 		point.SessionID, point.TurnID, point.Action = call.Session, call.Turn, "remember"
 		a.checkSourceText(ctx, t, user, i.raw("note"), i.raw("topic"), i.raw("old_text"), i.raw("previous"))
 		scheduleFields(i, "note", "action", "topic", "previous", "entry_id", "section_id", "expected_revision", "old_text")
@@ -724,7 +720,7 @@ func (a *app) saveMemory(ctx context.Context, call callContext, token string, i 
 		if point.directOwner && lockInstruction.MatchString(strings.TrimSpace(point.OwnerExcerpt)) && strings.Contains(point.OwnerExcerpt, point.Note) && point.Note != "" {
 			m.source = "owner_pinned"
 		}
-		if point.WorkerReceipt || call.workspaceMode() == "continuation" {
+		if call.pass().mode == "continuation" {
 			m.source = "device_receipt"
 		}
 		if point.Action == "rename" {
@@ -899,20 +895,18 @@ func (a *app) publishPersonalEdit(ctx context.Context, t *sql.Tx, root *os.Root,
 
 func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContext, tool, token string, i input) {
 	if tool == "save_memory" {
-		a.saveMemoryTool(w, r, call, token, i)
+		jsonOut(w, 200, a.saveMemory(r.Context(), call, token, i))
 		return
 	}
 	ctx, user, bot := r.Context(), call.Actor.UserID, call.Bot
 	write := tool == "remember_fact" || tool == "forget_fact" || tool == "demote_fact"
-	upkeep := call.Permission == "memory_upkeep" && call.origin() == originMemory && call.Turn != "" &&
-		!call.External && !call.IM && !call.Collaboration && !call.Scheduled && call.Project == "" &&
-		call.Webhook.ID == "" && call.Webhook.Permission == ""
-	if upkeep && call.UpkeepGuard != nil {
+	pass := call.pass()
+	if pass.upkeep && call.UpkeepGuard != nil {
 		call.UpkeepGuard.mu.Lock()
 		defer call.UpkeepGuard.mu.Unlock()
 	}
 	if write {
-		require(upkeep && call.UpkeepGuard != nil && a.validMemoryUpkeep(ctx, a.db, call), 403, "仅有效的后台整理轮次可写个人记忆")
+		require(pass.upkeep && call.UpkeepGuard != nil, 403, "仅有效的后台整理轮次可写个人记忆")
 		var release func()
 		ctx, release = a.memoryWrite(ctx, user)
 		defer release()
@@ -921,10 +915,15 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		require(a.botAccess(ctx, t, call.Actor, bot), 403, "派派访问已撤销")
-		if upkeep {
+		if pass.upkeep {
 			require(a.validMemoryUpkeep(ctx, t, call), 403, "后台整理授权已失效")
 		} else {
-			require(a.memoryAudience(ctx, t, call) == originOwner, 403, "当前对话不可读取个人记忆")
+			require(pass.audience == originOwner, 403, "当前对话不可读取个人记忆")
+			if pass.mode == "none" {
+				require(a.owner(ctx, t, call.Actor), 403, "owner required")
+			} else {
+				requireWorkspaceTurn(ctx, t, call)
+			}
 		}
 		root := openMemoryRoot(a.root, user, bot)
 		defer root.Close()
@@ -966,7 +965,7 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			end := min(start+32768, len(text))
 			page, next := memoryTopics(topics, memoryOffset(i, "offset"), store)
 			index := map[string]any{"path": "MEMORY.md", "content": string(text[start:end]), "topics": page}
-			if !upkeep && call.MemoryMode != "read_only" {
+			if !pass.upkeep && !pass.readOnly {
 				index["projects"] = a.projectNotes(ctx, t, user, bot)
 			}
 			if end < len(text) {
@@ -981,7 +980,7 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			scheduleFields(i, "offset")
 			page, next := memoryTopics(topics, memoryOffset(i, "offset"), store)
 			directory := map[string]any{"topics": page}
-			if !upkeep && call.MemoryMode != "read_only" && memoryOffset(i, "offset") == 0 {
+			if !pass.upkeep && !pass.readOnly && memoryOffset(i, "offset") == 0 {
 				directory["projects"] = a.projectNotes(ctx, t, user, bot)
 			}
 			if next != 0 {
@@ -997,7 +996,7 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			require(file.exists, 404, "主题笔记不存在")
 			rows := store.current(topic, file.body)
 			result = memorySections(rows, i)
-			if upkeep && call.UpkeepGuard != nil {
+			if pass.upkeep && call.UpkeepGuard != nil {
 				guard := call.UpkeepGuard
 				if guard.topics == nil {
 					guard.topics = map[string]string{}

@@ -60,7 +60,7 @@ func newCollaborationFixture(t *testing.T) *collaborationFixture {
 func (f *collaborationFixture) cap(p actor, bot, session, turn string) string {
 	token := id() + id()
 	f.a.callsMu.Lock()
-	f.a.calls[token] = callContext{Actor: p, Bot: bot, Session: session, Turn: turn, Permission: "plain_chat", Until: p.Expires}
+	f.a.calls[token] = callContext{Actor: p, Bot: bot, Session: session, Turn: turn, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Until: p.Expires}
 	f.a.callsMu.Unlock()
 	return token
 }

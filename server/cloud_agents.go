@@ -83,18 +83,10 @@ func chatFailureReason(err error, fallback string) string {
 	return fallback
 }
 
-type cloudChatSessionState struct {
-	Status                      string
-	ActiveTurn, PendingProposal bool
-}
-
-func lockCloudChatSession(ctx context.Context, q querier, p actor, key string) cloudChatSessionState {
-	var s cloudChatSessionState
-	must(q.QueryRowContext(ctx, `SELECT status,active_turn_id IS NOT NULL,
-        EXISTS(SELECT FROM session_messages m WHERE m.session_id=bot_sessions.id AND m.decision_payload IS NOT NULL AND m.card_status IS NULL)
-        FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 FOR UPDATE`, p.UserID, p.Subject, key).
-		Scan(&s.Status, &s.ActiveTurn, &s.PendingProposal))
-	return s
+func lockCloudChatSession(ctx context.Context, q querier, p actor, key string) (active, workbench bool) {
+	must(q.QueryRowContext(ctx, `SELECT active_turn_id IS NOT NULL,`+workbenchSession+`
+        FROM bot_sessions s WHERE `+chatSessionOwner+` AND id=$3 FOR UPDATE`, p.UserID, p.Subject, key).Scan(&active, &workbench))
+	return
 }
 
 // The runtime uses bounded, opaque CLI session references, never paths.

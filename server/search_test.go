@@ -314,8 +314,8 @@ func TestWorkspaceSearch(t *testing.T) {
 	turn := id()
 	exec(ctx, db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", manual, turn)
 	ownerInput := msg(manual, "user", "主人当前提问", recent)
-	exec(ctx, db, "UPDATE session_messages SET turn_id=$2 WHERE id=$1", ownerInput, turn)
-	call := callContext{Actor: owner, Bot: alice, Permission: "plain_chat", Session: manual, Turn: turn, Until: owner.Expires}
+	exec(ctx, db, `UPDATE session_messages SET turn_id=$2,queue_input='{"owner_workbench":true}' WHERE id=$1`, ownerInput, turn)
+	call := callContext{Actor: owner, Bot: alice, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: manual, Turn: turn, Until: owner.Expires}
 	tool := func(c callContext, args any, status int) searchResult {
 		t.Helper()
 		token := id() + id()
@@ -401,7 +401,9 @@ func TestWorkspaceSearch(t *testing.T) {
 		VALUES($1,$2,$3,$4,'chat','message','reply','sender',$5,'外部消息','running',$6)`, owner.UserID, connector, alice, externalSession, appID, externalTurn)
 	external := call
 	external.Session, external.Turn, external.External, external.IM = externalSession, externalTurn, true, true
-	collaborationCapability(ctx, db, external)
+	if external.pass().direct || !exists(ctx, db, "SELECT"+activeSession, external.liveArgs()...) {
+		t.Fatal("not a live external conversation")
+	}
 	tool(external, map[string]any{"query": "飞书"}, 403)
 	if r := q("connector-secret-marker", "all"); r.Counts["messages"]+r.Counts["sessions"]+r.Counts["projects"] != 0 {
 		t.Fatal(r)

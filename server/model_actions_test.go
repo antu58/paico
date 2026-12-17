@@ -163,7 +163,7 @@ func TestModelActionUntrustedAndIdempotent(t *testing.T) {
 	for _, origin := range []string{originIM, originWebhook, originSchedule, originBusinessEvent} {
 		call.RootOrigin = origin
 		call.WorkspaceWriteMode = "direct"
-		call.Tools = &toolFacts{private: true, save: true, secretary: true}
+		call.Tools = &toolFacts{save: true, secretary: true}
 		f.a.calls[f.sender] = call
 		for action, data := range map[string]map[string]any{
 			"memory": {"op": "find"}, "memory.index": {}, "memory.save": {"note": "untrusted"},
@@ -206,7 +206,7 @@ func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
 	execute := func(ctx context.Context, s scheduledTask, p actor, session, turn, msg, name, persona string, target cloudChatTarget, ext string) (chatModelReply, error) {
 		c := callContext{Actor: p, Bot: s.ExecutorBotID, Session: session, Turn: turn, SourceMessageID: msg, Permission: "plain_chat", Scheduled: true}
 		tx(ctx, f.a.db, func(t *sql.Tx) { admitWorkspaceOrigin(ctx, t, &c) })
-		if c.Bot != f.bots[1] || c.TaskID == "" || !liveContinuation(ctx, f.a.db, c) {
+		if c.Bot != f.bots[1] || c.TaskID == "" || c.pass().mode != "continuation" {
 			t.Error("missing scheduled executor authority")
 		}
 		token := f.cap(p, c.Bot, session, turn)
@@ -223,7 +223,7 @@ func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
 		r = r.WithContext(context.WithValue(r.Context(), contextKey{}, p))
 		f.a.cancelCollaboration(ctx, p, nil, msg)
 		f.a.taskHTTP(httptest.NewRecorder(), r, "canceled")
-		if liveContinuation(ctx, f.a.db, c) {
+		if origin, _, _ := continuationSource(ctx, f.a.db, c); origin != "" {
 			t.Error("canceled schedule retained authority")
 		}
 		return chatModelReply{Text: "late reply"}, nil

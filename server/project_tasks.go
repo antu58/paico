@@ -204,13 +204,13 @@ func (a *app) taskList(ctx context.Context, user, project, bot, session, status 
 }
 
 func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[string]any {
-	require(call.Permission == "plain_chat" || call.Permission == "full" || call.Permission == "read_only", 403, "task read access denied")
+	pass := call.pass()
+	require(pass.workspace || pass.shared, 403, "task read access denied")
 	scheduleFields(i, "project_code", "project_id", "bot_id", "status", "session_id", "current_session_only", "task_id", "task_code")
 	// A shared conversation is not an account directory. Resolve even paired
 	// identifiers inside the binding, without probing unrelated projects or tasks.
-	if call.Permission == "read_only" {
+	if pass.shared {
 		user, project := call.Actor.UserID, call.Project
-		require(project != "" && a.projectAccess(ctx, a.db, call.Actor, project, call.Bot), 403, "shared project required")
 		require((i.str("project_id") == "" || i.str("project_id") == project) && exists(ctx, a.db,
 			"SELECT FROM projects WHERE user_id=$1 AND id=$2 AND ($3='' OR code=upper($3))", user, project, i.str("project_code")), 403, "project scope mismatch")
 		require(i["session_id"] == nil && !scheduleBool(i, "current_session_only", false), 403, "session filter unavailable")
@@ -219,7 +219,6 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 			" ORDER BY i.code", user, project, i.str("task_id"), i.str("task_code"), i.str("bot_id"))
 		return map[string]any{"tasks": rows, "activities": []any{}}
 	}
-	require(!externalTaskOrigin(call), 403, "private task access denied")
 	project := taskProjectID(ctx, a.db, call.Actor.UserID, i)
 	var bot, status, session string
 	scheduleString(i, "bot_id", &bot)
@@ -230,42 +229,19 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 		require(session == "" || session == call.Session, 400, "task session mismatch")
 		session = call.Session
 	}
-	if call.Project != "" {
-		require(project == "" || project == call.Project, 403, "project scope mismatch")
-		project = call.Project
-		require(a.projectAccess(ctx, a.db, call.Actor, project, call.Bot), 403, "project access denied")
-	} else {
-		require(a.owner(ctx, a.db, call.Actor), 403, "owner conversation required")
-	}
-	if call.Project == "" && call.Collaboration {
-		require(bot == "" || bot == call.Bot, 403, "external conversation can only read this Pai's tasks")
+	if call.Collaboration {
+		require(bot == "" || bot == call.Bot, 403, "collaboration can only read this Pai's tasks")
 		bot = call.Bot
 	}
 	result := a.taskList(ctx, call.Actor.UserID, project, bot, session, status, i)
-	if call.Permission == "plain_chat" && call.Project == "" && (i["task_id"] != nil || i["task_code"] != nil) {
-		if taskWriteAllowed(call) {
-			result["reports"] = many(ctx, a.db, `SELECT r.report_id,r.worker_id AS activity,r.task_epoch,r.report_chars,r.size_bytes AS report_bytes,r.filename,r.created_at
+	if pass.internal && (i["task_id"] != nil || i["task_code"] != nil) {
+		result["reports"] = many(ctx, a.db, `SELECT r.report_id,r.worker_id AS activity,r.task_epoch,r.report_chars,r.size_bytes AS report_bytes,r.filename,r.created_at
 				FROM task_reports r JOIN items i ON (i.user_id,i.id)=(r.user_id,r.task_id)
 				WHERE r.user_id=$1 AND r.bot_id=$2 AND r.session_id=$3 AND r.connection_id IS NULL
 				AND ($4='' OR i.id=$4) AND ($5='' OR i.code=upper($5)) AND ($4<>'' OR $5<>'')
 				ORDER BY r.created_at DESC LIMIT 50`, call.Actor.UserID, call.Bot, call.Session, i.str("task_id"), i.str("task_code"))
-		}
 	}
 	return result
-}
-
-func externalTaskOrigin(call callContext) bool {
-	return call.External || call.IM || call.Webhook.ID != "" || call.Webhook.Permission != "" || call.origin() == originIM || call.origin() == originWebhook
-}
-
-func taskWriteAllowed(call callContext) bool {
-	// Owner-origin collaboration/worker receipts are controlled continuations.
-	// Forwarded external inputs, even into an owner session, are not grants.
-	return call.workspaceMode() != "none" && call.Permission == "plain_chat" && call.Session != "" && call.Turn != ""
-}
-func taskWriteCapability(ctx context.Context, t *sql.Tx, call callContext) {
-	require(taskWriteAllowed(call), 403, "owner task turn required")
-	collaborationCapability(ctx, t, call)
 }
 
 func taskText(a *app, i input, key string, limit int) string {
@@ -325,7 +301,7 @@ func (a *app) createTaskTool(ctx context.Context, call callContext, i input) jso
 	var result json.RawMessage
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)
-		taskWriteCapability(ctx, t, call)
+		requireWorkspaceTurn(ctx, t, call)
 		project := taskProjectID(ctx, t, call.Actor.UserID, i)
 		require(project == "" || a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "project access denied")
 		receipt := toolIntent(ctx)
@@ -445,7 +421,7 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 	var result json.RawMessage
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)
-		taskWriteCapability(ctx, t, call)
+		requireWorkspaceTurn(ctx, t, call)
 		receipt := toolIntent(ctx)
 		if saved := receipt.lookup(ctx, t); saved != "" {
 			require(exists(ctx, t, "SELECT FROM items WHERE user_id=$1 AND id=$2 AND bot_id=$3", call.Actor.UserID, saved, call.Bot), 403, "only task owner can update")
@@ -472,7 +448,7 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 		}
 		touchTask(ctx, t, call.Actor.UserID, key, call.Session)
 		grant := ""
-		if status == "done" && call.ingressExecution() && key == call.SourceTaskID && ingressLive(ctx, t, call) {
+		if status == "done" && call.IngressID != "" && call.pass().execute && key == call.SourceTaskID {
 			// An explicit conclusion cannot bypass outstanding decisions or executions.
 			require(!exists(ctx, t, `SELECT FROM task_cards WHERE user_id=$1 AND grant_ref=$2 AND status IN ('pending','running')
 			 AND (turn_id IS DISTINCT FROM $3 AND NOT (to_kind='pai' AND status='running' AND turn_id IS NULL))`, call.Actor.UserID, call.IngressID, call.Turn), 409, "pending downstream results")

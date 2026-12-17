@@ -96,7 +96,6 @@ type callContext struct {
 	Actor                          actor
 	Bot, Permission, Project       string
 	Session, Turn, SourceMessageID string
-	ScheduleOccurrence             string
 	TaskID                         string
 	SourceTaskID                   string // Immutable task attached to a trusted continuation.
 	Until                          time.Time
@@ -108,7 +107,6 @@ type callContext struct {
 	RootOrigin, WorkspaceWriteMode string
 	ChatEngine                     string
 	AllowOwnerWorkerMemorySave     bool
-	MemoryMode                     string // Optional trusted ingress cap: read_only. Never read from tool input.
 	MemoryTitleSessions            map[string]bool
 	UpkeepBaselineFacts            int
 	UpkeepGuard                    *upkeepMemoryGuard

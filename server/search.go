@@ -380,33 +380,17 @@ func (a *app) searchProjects(ctx context.Context, tx *sql.Tx, user string, o sea
 	return ranked.items(), ranked.count
 }
 
-// A manual session alone is insufficient: inbound IM/Webhook updates can
-// be forwarded into an already-running manual task. The active input must
-// be an actual owner message, not a forwarded, scheduled or collaboration
-// message. Use the persisted provenance, never the natural-language prompt.
-func searchOwnerTurn(ctx context.Context, q querier, call callContext) bool {
-	if call.Permission != "plain_chat" || call.External || call.IM || call.Project != "" ||
-		call.Webhook.ID != "" || call.Webhook.Permission != "" || call.Scheduled || call.Collaboration ||
-		call.Session == "" || call.Turn == "" {
-		return false
-	}
-	return exists(ctx, q, `SELECT 1 FROM bot_sessions s JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
-		WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND s.status='running'
-		AND s.deleting_at IS NULL AND s.connector_kind IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL
-		AND EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.turn_id=s.active_turn_id
-			AND m.role='user' AND NOT m.webhook_origin AND NOT (m.queue_input ? 'source'))`,
-		call.Actor.UserID, call.Bot, call.Session, call.Turn)
-}
-
 func (a *app) workspaceSearch(ctx context.Context, p actor, o searchOptions, call *callContext) searchResult {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	must(err)
 	defer tx.Rollback()
-	require(a.owner(ctx, tx, p), 403, "user access denied")
-	if call != nil {
-		require(searchOwnerTurn(ctx, tx, *call), 403, "active owner workbench conversation required")
+	if call == nil {
+		require(a.owner(ctx, tx, p), 403, "user access denied")
+	} else {
+		mid, _ := call.directInput(ctx, tx)
+		require(mid != "", 403, "active owner workbench conversation required")
 	}
 	result := searchResult{
 		Query: o.query, Terms: o.terms, Scope: o.scope,
@@ -448,9 +432,7 @@ func (a *app) searchWorkspace(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) searchWorkspaceTool(ctx context.Context, call callContext, i input) searchResult {
-	require(call.Permission == "plain_chat" && !call.External && !call.IM && call.Project == "" &&
-		call.Webhook.ID == "" && call.Webhook.Permission == "" && !call.Scheduled && !call.Collaboration &&
-		call.Session != "" && call.Turn != "", 403, "active owner workbench conversation required")
+	require(call.pass().direct, 403, "active owner workbench conversation required")
 	for k, v := range i {
 		switch k {
 		case "query", "scope", "bot_id":

@@ -167,7 +167,6 @@ func (a *app) recoverWebhooks(ctx context.Context) {
 
 // A server-owned scope, not a prompt instruction or caller-supplied field.
 type webhookTurn struct{ ID, DeliveryID, Permission string }
-type webhookTurnContextKey struct{}
 
 func webhookTurnValid(ctx context.Context, q querier, scope webhookTurn, p actor, bot, session, turn string, dispatch bool) bool {
 	// Neither persisted mode authorizes execution, including pre-upgrade deliveries.

@@ -98,12 +98,11 @@ func (a *app) validMemoryUpkeep(ctx context.Context, q querier, call callContext
 // replies with that input: a background reply in a mixed session stays excluded.
 const upkeepSource = ` FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
 	JOIN session_messages origin ON origin.session_id=s.id AND origin.id=CASE WHEN m.role='user' THEN m.id ELSE m.reply_to_message_id END
-	WHERE s.user_id=$1 AND s.bot_id=$2 AND s.source_bot_id IS NULL AND s.connector_kind IS NULL AND s.deleting_at IS NULL
+	WHERE s.user_id=$1 AND s.bot_id=$2 AND ` + workbenchSession + ` AND s.deleting_at IS NULL
 	AND NOT EXISTS(SELECT FROM session_messages a WHERE a.session_id=s.id AND a.turn_id=origin.turn_id AND (a.status='failed' OR a.queue_input ? 'device_handoff'))
 	AND (s.active_turn_id IS NULL OR origin.turn_id IS DISTINCT FROM s.active_turn_id)
 	AND NOT (origin.queue_input ? 'sensitive') AND NOT (m.queue_input ? 'upkeep_consumed')
-	AND origin.role='user' AND NOT origin.webhook_origin AND origin.status='sent' AND NOT (origin.queue_input ? 'source')
-	AND origin.queue_input @> '{"owner_workbench":true}' AND m.role IN ('user','assistant') AND m.status='sent' AND m.question_card IS NULL AND NOT m.interrupted
+	AND ` + ownerInput + ` AND origin.status='sent' AND origin.history_audience='' AND m.history_audience='' AND m.role IN ('user','assistant') AND m.status='sent' AND m.question_card IS NULL AND NOT m.interrupted
 	AND NOT m.webhook_origin AND m.created_at>coalesce($3::timestamptz,'-infinity')`
 
 func clipMemoryBytes(s string, n int) string {
@@ -199,10 +198,9 @@ func (a *app) upkeepClosures(ctx context.Context, q *sql.Tx, user, bot string, a
  JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(i.user_id,i.bot_id,i.session_id)
  WHERE i.user_id=$1 AND i.bot_id=$2 AND e.seq>$3 AND i.status IN ('done','canceled')
  AND (e.event_type='task.'||i.status OR e.event_type='task.created' AND e.summary=i.status)
- AND e.created_at>=clock_timestamp()-interval '30 days' AND s.connector_kind IS NULL AND s.deleting_at IS NULL
+ AND e.created_at>=clock_timestamp()-interval '30 days' AND `+workbenchSession+` AND s.deleting_at IS NULL
  AND NOT EXISTS(SELECT FROM admissions a WHERE (a.user_id,a.task_id)=(i.user_id,i.id))
- AND NOT EXISTS(SELECT FROM bot_webhook_event_sessions h WHERE h.session_id=s.id)
- AND NOT EXISTS(SELECT FROM bot_webhook_deliveries d WHERE d.user_id=s.user_id AND d.session_id=s.id)
+ AND NOT EXISTS(SELECT FROM task_cards c WHERE c.user_id=i.user_id AND c.task_id=i.id AND (c.grant_ref IS NOT NULL OR c.origin IN ('external_im','external_webhook')))
  AND NOT EXISTS(SELECT FROM session_messages m WHERE m.session_id=s.id AND m.turn_id=i.source_turn_id
      AND (m.webhook_origin OR m.queue_input ? 'sensitive' OR m.queue_input ? 'source' AND coalesce(m.queue_input->'source'->>'kind','') NOT IN ('schedule','collaboration')))
  ORDER BY e.seq LIMIT 16`, user, bot, after)

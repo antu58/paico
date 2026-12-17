@@ -175,6 +175,13 @@ func TestForegroundPersistenceRetryAndOnlineRecovery(t *testing.T) {
 	orphan := id()
 	expire(orphan)
 	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content,turn_id,status) VALUES($1,$2,'user','recover',$3,'sending')", id(), f.origin, orphan)
+	if ok, err := a.extendForegroundTurn(ctx, f.p.UserID, f.origin, orphan); err != nil || ok {
+		t.Fatal("expired turn renewed", err)
+	}
+	if a.finishPlainChat(f.p, f.origin, orphan, "late", "", true) {
+		t.Fatal("expired turn published a reply")
+	}
+	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_expires_at=now()+interval '1 minute' WHERE id=$1", f.origin)
 	if ok, err := a.extendForegroundTurn(ctx, f.p.UserID, f.origin, orphan); err != nil || !ok {
 		t.Fatal(err)
 	}

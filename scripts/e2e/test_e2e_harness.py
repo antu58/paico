@@ -132,7 +132,7 @@ class Harness(unittest.TestCase):
             code, output = self.cli('--list')
             self.assertEqual(code, 0)
             self.assertEqual(len(output.splitlines()), sum(len(m.CASES) for m, _, _ in runner.SUITES.values()))
-            for item in ('memory M-9', 'tasks T-8', 'tasks T-9', 'ingress I-5', 'secrets S-3'):
+            for item in ('memory M-10', 'tasks T-8', 'tasks T-9', 'ingress I-5', 'secrets S-3'):
                 self.assertIn(item, output)
             code, output = self.cli('--suite', 'memory', '--case', 'M-3', '--list')
             self.assertEqual(code, 0)
@@ -240,6 +240,29 @@ class Harness(unittest.TestCase):
         f.settled({'id': uid(), 'task_id': task['id'], 'session_id': s.sid})
         f.cleanup()
         self.assertIn(('DELETE', f'/bots/{s.bot}/webhooks/{s.hook}'), s.calls)
+
+    def test_m10_binds_the_collaboration_thread_and_requires_unsaved_context(self):
+        a, b, origin, sid, prior, saved, batch = (uid()[:8] for _ in range(7))
+        f = Mock(sessions={})
+        f.pair.return_value, f.bot.return_value = (a, origin), b
+        f.until.side_effect = lambda fn, _: fn()
+        link = dict(origin_session_id=origin, from_bot_id=a, to_bot_id=b,
+                    target_session_id=sid, status='completed')
+        for source, answer in [(a, batch + saved), (a, saved), (b, batch + saved)]:
+            f.api.get.side_effect = [{'items': [link]}, {'items': [dict(id=sid, source_bot_id=source)]}]
+            f.memory.side_effect = [prior, prior + saved]
+            f.chat.side_effect = [prior, answer]
+            with patch.object(runner.memory, 'uid', side_effect=[prior, saved, batch]):
+                if source != a or batch not in answer:
+                    with self.assertRaises(Check):
+                        runner.memory.collaboration(f)
+                else:
+                    runner.memory.collaboration(f)
+                    self.assertEqual(f.sessions, {sid: b})
+                    first, second = (c.args for c in f.chat.call_args_list)
+                    self.assertEqual((first[0], second[0]), (sid, sid))
+                    self.assertNotIn(prior, first[1])
+                    self.assertNotIn(batch, second[1])
 
     def test_t5_rejects_success_or_missing_exit_evidence(self):
         api = Mock(timeout=1)

@@ -276,9 +276,10 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 	if !i.yes("execute") {
 		return false, nil
 	}
-	if !exists(ctx, a.db, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot) {
-		return false, nil
-	}
+	call := callContext{Actor: p, Bot: bot, Session: key, Turn: turn, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct"}
+	mid, _ := call.directInput(ctx, a.db)
+	require(mid != "", 403, "owner workbench conversation required")
+	ctx = context.WithValue(ctx, workspaceCallContextKey{}, call)
 	explicit := i.str("node_id")
 	if explicit == "" {
 		var options []questionOption
@@ -293,7 +294,7 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 	content := route.Message
 	if route.Status == "ready" {
 		args := input{"task": mustJSON(message), "node_id": mustJSON(route.NodeID)}
-		job := a.dispatch(context.WithValue(ctx, workspaceOriginContextKey{}, originOwner), p, bot, args, "full", "", dispatchOrigin{Session: key, Turn: turn})
+		job := a.dispatch(ctx, p, bot, args, "full", "", dispatchOrigin{Session: key, Turn: turn})
 		return true, map[string]any{"session_id": key, "worker_id": job.ID, "worker_ids": []string{job.ID}, "text": localized(lang, "已提交任务，设备：", "Submitted to ") + route.NodeName + localized(lang, "。", ".")}
 	}
 	if route.Status != "select_node" || len(route.Options) == 0 {
@@ -304,10 +305,11 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 	var routeJSON json.RawMessage
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
+		requireWorkspaceTurn(ctx, t, call)
 		changed(ctx, t, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL,unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$4,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3", p.UserID, key, turn, content)
 		exec(ctx, t, "UPDATE session_messages SET status='sent' WHERE session_id=$1 AND turn_id=$2 AND status='sending'", key, turn)
 		card := map[string]any{"kind": "execution-route", "title": localized(lang, "确认执行设备", "Confirm device")}
-		task := a.decisionTask(ctx, t, callContext{Actor: p, Bot: bot, Session: key, Turn: turn}, localized(lang, "确认执行设备", "Confirm device"), card)
+		task := a.decisionTask(ctx, t, call, localized(lang, "确认执行设备", "Confirm device"), card)
 		routeJSON = insertDecision(ctx, t, p.UserID, key, turn, task, id(), content, card, state, route)
 	})
 	return true, map[string]any{"text": content, "session_id": key, "execution_route": json.RawMessage(routeJSON)}
@@ -352,7 +354,7 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 			}()
 			args := input{"task": jsonString(state.Task), "node_id": jsonString(route.NodeID), "local_path": jsonString(i.str("local_path"))}
 			args["task_id"] = i["task_id"]
-			job = a.dispatch(context.WithValue(ctx, workspaceOriginContextKey{}, originOwner), p, bot, args, "full", "", dispatchOrigin{Session: key, Turn: turn, Activity: i.str("activity_id")})
+			job = a.dispatch(ctx, p, bot, args, "full", "", dispatchOrigin{Session: key, Turn: turn, Activity: i.str("activity_id")})
 		}()
 	}
 	if route.Status != "ready" {

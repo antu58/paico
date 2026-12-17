@@ -27,22 +27,8 @@ func (p workspaceAction) card(title string) map[string]any {
 	}
 }
 
-func workspaceSessionTurn(ctx context.Context, t *sql.Tx, call callContext) {
-	if call.IngressID != "" {
-		require(ingressLive(ctx, t, call), 403, "request no longer active")
-	}
-	if call.workspaceMode() == "continuation" {
-		require(liveContinuation(ctx, t, call), 403, "continuation expired")
-	}
-	require(call.Permission == "plain_chat" && call.Session != "" && call.Turn != "" &&
-		exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND active_turn_id=$4 AND deleting_at IS NULL`,
-			call.Actor.UserID, call.Bot, call.Session, call.Turn), 403, "conversation access expired")
-	require(exists(ctx, t, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL", call.Actor.UserID, call.Bot), 403, "Pai access revoked")
-}
-
 func (a *app) proposeWorkspaceAction(ctx context.Context, t *sql.Tx, call callContext, p workspaceAction) map[string]any {
-	require(call.workspaceMode() == "direct" && call.Session != "" && call.Turn != "", 403, "需要在主人工作台当前会话确认")
-	workspaceSessionTurn(ctx, t, call)
+	require(call.pass().direct, 403, "需要在主人工作台当前会话确认")
 	require(exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND active_turn_id=$3 AND close_after_turn_id IS NULL`,
 		call.Actor.UserID, call.Session, call.Turn), 409, "请先处理当前待确认事项")
 	p.ID = id()
@@ -91,7 +77,6 @@ func skillEditFields(i input, create bool) {
 
 func (a *app) workspaceSkillTool(ctx context.Context, call callContext, tool string, i input) (any, int) {
 	p := call.Actor
-	require(call.workspaceMode() != "none" && a.owner(ctx, a.db, p), 403, "owner workbench conversation required")
 	switch tool {
 	case "list_skill_library":
 		scheduleFields(i, "query")
@@ -109,7 +94,7 @@ func (a *app) workspaceSkillTool(ctx context.Context, call callContext, tool str
 		var result any = map[string]any{"bot_id": call.Bot, "skill_id": key, "mounted": false}
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
-			workspaceSessionTurn(ctx, t, call)
+			requireWorkspaceTurn(ctx, t, call)
 			require(exists(ctx, t, "SELECT 1 FROM skills WHERE user_id=$1 AND id=$2 AND (NOT builtin OR builtin_mountable) AND deleted_at IS NULL", p.UserID, key), 404, "skill not found")
 			if tool == "mount_skill" {
 				exec(ctx, t, "INSERT INTO bot_skills(user_id,bot_id,skill_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", p.UserID, call.Bot, key)
@@ -133,7 +118,7 @@ func (a *app) workspaceSkillTool(ctx context.Context, call callContext, tool str
 	status := 200
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		workspaceSessionTurn(ctx, t, call)
+		requireWorkspaceTurn(ctx, t, call)
 		name, fp, mounts := skillState(ctx, t, p.UserID, key)
 		others := []string{}
 		for _, m := range mounts {
@@ -186,7 +171,7 @@ func (a *app) workspaceDeviceTool(ctx context.Context, call callContext, tool st
 	status := 200
 	a.cloudAgentTx(ctx, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		workspaceSessionTurn(ctx, t, call)
+		requireWorkspaceTurn(ctx, t, call)
 		require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, node, p.Subject), 404, "device not found")
 		switch tool {
 		case "rename_device":
@@ -255,7 +240,7 @@ func (a *app) workspaceSessionTool(ctx context.Context, call callContext, tool s
 	var status string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		workspaceSessionTurn(ctx, t, call)
+		requireWorkspaceTurn(ctx, t, call)
 		require(exists(ctx, t, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND deleting_at IS NULL", p.UserID, call.Bot, session), 403, "只能管理自己的会话")
 		if tool == "rename_session" {
 			scheduleFields(i, "session_id", "title")
@@ -309,7 +294,7 @@ func (a *app) workspaceProjectTool(ctx context.Context, call callContext, tool s
 		key := id()
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
-			workspaceSessionTurn(ctx, t, call)
+			requireWorkspaceTurn(ctx, t, call)
 			a.insertGroup(ctx, t, p, key, data)
 		})
 		return one(ctx, a.db, groupSelect+" AND g.id=$2", p.UserID, key), 201
@@ -319,7 +304,7 @@ func (a *app) workspaceProjectTool(ctx context.Context, call callContext, tool s
 	var result any
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		workspaceSessionTurn(ctx, t, call)
+		requireWorkspaceTurn(ctx, t, call)
 		project, _, group := resolveProjectCode(ctx, t, p.UserID, code)
 		require(!group && a.projectAccess(ctx, t, p, project, call.Bot), 403, "Pai project access required")
 		switch tool {
@@ -349,14 +334,10 @@ func (a *app) workspaceProjectTool(ctx context.Context, call callContext, tool s
 }
 
 func (a *app) workspaceConfigTool(ctx context.Context, w http.ResponseWriter, call callContext, tool string, i input) bool {
-
-	// Old handlers still serve the existing limited project/profile/schedule
-	// tools. None of the new tool methods accepts another member's identity.
 	switch tool {
 	case "list_skill_library", "mount_skill", "unmount_skill", "create_skill", "update_skill", "delete_skill",
 		"rename_device", "set_device_defaults", "disable_device_agent", "rename_session", "close_session",
 		"create_project_group", "move_project_to_group", "list_project_node_relations", "update_project_node_relation":
-		require(call.Project == "" && a.owner(ctx, a.db, call.Actor) && call.workspaceMode() != "none", 403, "owner workbench conversation required")
 		require(i["bot_id"] == nil && i["current_bot_id"] == nil && i["member_relations"] == nil, 403, "不能修改其他派派")
 	default:
 		return false

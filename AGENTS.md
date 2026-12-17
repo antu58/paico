@@ -1,5 +1,7 @@
 # 派派协作开发规范
 
+**极简最少代码原则**：开发和评审时逐行问：「删了这行，功能和安全边界还能成立吗？」如果能，就删掉；不堆砌局部特判，不套无用封装，不重复裁决。
+
 - 用户可见的软件名统一为派派协作（PaiCo），业务文案和提示词直接使用定稿品牌名，AI 协作角色统一称派派（Pai / Pais），设备执行引擎（Agent / Worker）及人类用户、账号、管理员称谓不变。开源仓库为 `antu58/paico`，Go 模块为 `github.com/antu58/paico`。容器与服务名、数据库表及字段、API 路由保留既有标识。
 - 工程包名为 `@paico/web`、`@paico/desktop`、`paico-bot-runtime`。macOS 输出 `apps/desktop/dist-app/派派协作.app`，保留已有 `userData`、Keychain 服务名、会话分区和 IPC 通道。
 - iOS 工程 `apps/mobile/ios/PaiCo.xcodeproj`，Scheme 与主模块 `PaiCo`，测试目标 `PaiCoTests`、`PaiCoUITests`。Android 工程 `PaiCo`，`namespace=com.paico.mobile`，源码位于 `apps/mobile/android/app/src/{main,test,androidTest}/java/com/paico/mobile/`。

@@ -12,8 +12,6 @@ import (
 	"github.com/antu58/paico/server/internal/connector"
 )
 
-type imDispatchContextKey struct{}
-
 const newIMConfirmation = "已为你开启新会话，请直接发消息。"
 
 func splitIMCommand(body string) (string, bool) {

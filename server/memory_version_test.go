@@ -211,19 +211,22 @@ func TestMemoryPreviewAndSensitiveWrites(t *testing.T) {
 }
 
 func TestMemoryReadOnlyIngressBoundToActiveTurn(t *testing.T) {
-	f, _, _ := personalFixture(t)
-	c := f.a.calls[f.sender]
-	c.External = true
-	c.MemoryMode = "read_only"
-	c.RootOrigin = originIM
-	c.WorkspaceWriteMode = "none"
-	key := id() + id()
+	im := newIMFixture(t)
+	f := collaborationFixture{t: t, ctx: im.ctx, a: im.a, p: im.p}
+	event := im.external("feishu", "group")
+	exec(f.ctx, f.a.db, "UPDATE connectors SET trust_mode='bot_judged' WHERE id=$1", event.ConnectorID)
+	im.submit(event, "查阅")
+	job, key := f.claim()
+	c := f.a.calls[key]
+	c.SourceMessageID = job.ID
+	tx(f.ctx, f.a.db, func(t *sql.Tx) { admitWorkspaceOrigin(f.ctx, t, &c) })
+	c.issueTools(map[string]any{"owner_memory_write": true})
 	f.a.calls[key] = c
 	got := f.tool(key, "read_memory_index", nil, 200)
 	if got["projects"] != nil {
 		t.Fatal("shared ingress received project notes")
 	}
 	f.tool(key, "save_memory", map[string]any{"note": "越权写入"}, 403)
-	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", f.origin)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", job.Session)
 	f.tool(key, "read_memory_index", nil, 403)
 }

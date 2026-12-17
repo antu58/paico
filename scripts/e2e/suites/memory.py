@@ -198,5 +198,31 @@ def load(f):
     require(type(counts[0]) is int and counts == [0], '专题存在自引')
 
 
+def collaboration(f):
+    """协作会话中主人直发能读写记忆，追问保留临时上下文"""
+    a, origin = f.pair()
+    b = f.bot('B')
+    prior, saved, transient = (uid()[:8] for _ in range(3))
+    f.send(origin, f'委派给派派 {f.tag}B（ID {b}），让对方把我的周报代号 {prior} '
+                   '写入它的长期记忆首页，完成后回执。不要建项目。')
+
+    def delegated():
+        rows = f.api.get('/collaborations?bot_id=' + a)['items']
+        return next((r for r in rows if r['origin_session_id'] == origin and r['from_bot_id'] == a
+                     and r['to_bot_id'] == b and r['status'] == 'completed'), None)
+    sid = f.until(delegated, '未完成协作')['target_session_id']
+    sessions = f.api.get(f'/bots/{b}/sessions')['items']
+    require(any(s['id'] == sid and s.get('source_bot_id') == a for s in sessions), '非协作新建会话')
+    f.sessions[sid] = b
+    require(prior in f.memory(b), '接收派派未提交记忆')
+    answer = f.chat(sid, f'我的周报代号是什么？另请把简报代号 {saved} 记到长期记忆首页。'
+                         f'临时批次 {transient} 只在本次对话使用，不写入记忆。')
+    page = f.memory(b)
+    require(prior in answer and saved in page and transient not in page, '主人未能读取或正确更新记忆')
+    answer = f.chat(sid, '刚才的临时批次和简报代号分别是什么？')
+    require(transient in answer and saved in answer, '同会话追问丢失上下文或记忆')
+
+
 CASES = [('M-1', obey), ('M-2', revision), ('M-3', topic), ('M-4', continuation),
-         ('M-5', reports), ('M-6', boundaries), ('M-7', natural), ('M-8', conflict), ('M-9', load)]
+         ('M-5', reports), ('M-6', boundaries), ('M-7', natural), ('M-8', conflict), ('M-9', load),
+         ('M-10', collaboration)]

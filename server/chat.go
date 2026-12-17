@@ -195,16 +195,15 @@ func (a *app) chatRun(ctx context.Context, p actor, bot, message, permission, pr
 		expiry = p.Expires
 	}
 	call := callContext{Actor: p, Bot: bot, Permission: permission, Project: project, SourceMessageID: id(), Until: expiry, External: len(external) > 0 && external[0]}
-	call.RootOrigin = call.origin()
-	call.WorkspaceWriteMode = call.workspaceMode()
-
+	pass := call.pass()
 	skills := json.RawMessage("[]")
-	if permission == "full" && a.owner(ctx, a.db, p) {
+	if pass.workspace {
+		require(a.owner(ctx, a.db, p), 403, "owner required")
 		skills = many(ctx, a.db, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND s.scope IN ('bot','both') AND NOT(s.builtin AND s.name IN ('project-bootstrap','device-onboarding'))`, p.UserID, bot)
 	}
 	payload := map[string]any{"user_id": p.UserID, "bot_id": bot, "name": name, "persona": persona, "engine": target.Engine, "model": target.Model, "thinking": target.Thinking, "message": message, "token": token, "permission": permission, "session_key": digest(key), "skills": skills}
 	target.apply(payload, "")
-	payload["root_origin"], payload["workspace_write_mode"] = call.origin(), call.workspaceMode()
+	payload["root_origin"], payload["workspace_write_mode"] = call.origin(), pass.mode
 	payload["external"], payload["project_id"] = call.External, call.Project
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
@@ -230,10 +229,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	a.callsMu.Unlock()
 	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
 	p, ctx, bot := call.Actor, r.Context(), call.Bot
-	require(activeUser(ctx, a.db, p.UserID) && a.botAccess(ctx, a.db, p, bot), 403, "Pai access revoked")
-	if call.Permission == "plain_chat" && call.Session != "" && call.Turn != "" {
-		require(exists(ctx, a.db, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND deleting_at IS NULL`, p.UserID, call.Session, bot, call.Turn), 403, "conversation access expired")
-	}
+	pass := call.pass()
 	if call.Project != "" {
 		require(a.projectAccess(ctx, a.db, p, call.Project, bot), 403, "project access revoked")
 	}
@@ -243,7 +239,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	// Privacy-only callback for saves rejected before use_action (including
 	// denied native confirmations). It cannot write a credential or grant.
 	if tool == "protect_secret_source" {
-		require(call.secretWriteAllowed(), 403, "owner required")
+		require(pass.original, 403, "owner required")
 		ctx = a.authorizeTool(ctx, call, "save_secret")
 		var hint secretTag
 		require(json.Unmarshal(i["tag"], &hint) == nil && hint.Size >= 6 && hint.Size <= 32768 && len(hint.Full) == 64 && len(hint.Prefix) == 64, 400, "invalid source marker")
@@ -252,22 +248,20 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	modelAction := tool == "use_action"
-	if call.workspaceMode() == "none" {
-		if tool == "dispatch_worker" || tool == "run_on_node" || modelAction && i.raw("action") == "cards.send" {
-			args := i
-			if modelAction {
-				args = nil
-				_ = json.Unmarshal(i["input"], &args)
-			}
-			require(args["secret_refs"] == nil, 403, "owner approval required to use secrets")
+	if pass.mode == "none" && (tool == "dispatch_worker" || tool == "run_on_node" || modelAction && i.raw("action") == "cards.send") {
+		args := i
+		if modelAction {
+			args = nil
+			_ = json.Unmarshal(i["input"], &args)
 		}
+		require(args["secret_refs"] == nil, 403, "owner approval required to use secrets")
 	}
 	if modelAction {
 		envelope := i
 		action := i.raw("action")
 		if action == "secrets.save" || action == "secrets.export_card" {
 			defer clear(envelope["input"])
-			require(call.secretWriteAllowed(), 403, "owner approval required for secrets")
+			require(pass.original, 403, "owner approval required for secrets")
 			if action == "secrets.save" {
 				var args struct{ Value string }
 				_ = json.Unmarshal(i["input"], &args)
@@ -276,7 +270,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		}
 		require(actionCatalog[action].Upkeep == (call.Permission == "memory_upkeep"), 403, "action unavailable")
 		tool, i = actionInput(i)
-		if action == "cards.send" && tool == "ask_project_task" && call.workspaceMode() == "none" {
+		if action == "cards.send" && tool == "ask_project_task" && pass.mode == "none" {
 			tool = "request_external_admission"
 			i = input{"task": i["question"]}
 		}
@@ -328,25 +322,14 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		require(isMemoryTool(tool), 403, "后台整理仅可使用个人记忆工具")
 	}
 
-	if call.IM {
-		collaborationCapability(ctx, a.db, call)
-		ctx = context.WithValue(ctx, imDispatchContextKey{}, call)
+	// A lost response must not replay an attempted side effect.
+	if (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {
+		changed(ctx, a.db, `UPDATE task_cards SET effect_attempted=true WHERE target_session_id=$1 AND turn_id=$2 AND user_id=$3 AND status='running' AND lease_until>clock_timestamp()`, call.Session, call.Turn, p.UserID)
 	}
-	if call.Collaboration || call.Scheduled || call.IngressID != "" {
-		collaborationCapability(ctx, a.db, call)
-		// A lost response after a mutation must never replay its business
-		// action. Fence before entering a potentially side-effecting tool.
-		if !readOnlyCollaborationTool(tool) {
-			changed(ctx, a.db, `UPDATE task_cards SET effect_attempted=true WHERE target_session_id=$1 AND turn_id=$2 AND user_id=$3 AND status='running' AND lease_until>now()`, call.Session, call.Turn, p.UserID)
-		}
-	}
-	if call.Webhook.ID != "" {
-		ctx = context.WithValue(ctx, webhookTurnContextKey{}, call.Webhook)
-		if tool == "webhook_needs_attention" {
-			exec(ctx, a.db, "UPDATE bot_webhook_deliveries SET needs_attention=true WHERE id=$1 AND status='running'", call.Webhook.DeliveryID)
-			w.WriteHeader(204)
-			return
-		}
+	if tool == "webhook_needs_attention" {
+		exec(ctx, a.db, "UPDATE bot_webhook_deliveries SET needs_attention=true WHERE id=$1 AND status='running'", call.Webhook.DeliveryID)
+		w.WriteHeader(204)
+		return
 	}
 	if tool == "request_external_admission" {
 		a.requestExternalAdmission(ctx, call, i)
@@ -417,7 +400,6 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		return
 	case "collaboration_turn_valid":
 		require(call.Collaboration, 403, "collaboration turn required")
-		collaborationCapability(ctx, a.db, call)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case "send_to_bot", "list_collaborations", "cancel_collaboration", "reply_collaboration", "update_collaboration_progress", "list_workers", "inspect_worker_progress":
@@ -430,11 +412,10 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tool == "list_recommended_skills" {
-		jsonOut(w, 200, a.recommendedToolList(ctx, p.UserID, i.str("query"), call.Permission == "read_only" || externalTaskOrigin(call)))
+		jsonOut(w, 200, a.recommendedToolList(ctx, p.UserID, i.str("query"), !pass.workspace))
 		return
 	}
 	if tool == "install_recommended_skill" {
-		require(!call.External && (call.Permission == "plain_chat" || call.Permission == "full") && call.Project == "" && a.owner(ctx, a.db, p), 403, "owner workbench conversation required")
 		key, slug := i.str("recommended_skill_id"), i.str("slug")
 		require((key != "") != (slug != ""), 400, "provide recommended_skill_id or slug")
 		if key != "" {
@@ -455,15 +436,11 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		tool = "dispatch_worker"
 	}
 	if tool == "schedule_turn_valid" {
-		if call.workspaceMode() == "continuation" {
-			require(liveContinuation(ctx, a.db, call), 409, "scheduled turn ended")
-		}
-		require(call.Scheduled && a.owner(ctx, a.db, p) && exists(ctx, a.db, `SELECT 1 FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id) WHERE s.user_id=$1 AND s.id=$2 AND s.bot_id=$3 AND s.active_turn_id=$4 AND s.status='running' AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL`, p.UserID, call.Session, bot, call.Turn), 409, "scheduled turn ended")
+		require(call.Scheduled, 409, "scheduled turn ended")
 		w.WriteHeader(204)
 		return
 	}
-	if call.Permission == "read_only" {
-		require(call.Project != "", 403, "read-only chat must specify shared project")
+	if pass.shared {
 		switch tool {
 		case "lookup_bots":
 			jsonOut(w, 200, a.lookupBoundProjectBots(ctx, a.db, p, bot, call.Project, i.str("query"), i.str("role")))
@@ -485,7 +462,6 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 
 	switch tool {
 	case "list_schedules", "create_schedule", "update_schedule", "delete_schedule":
-		require(call.Permission == "plain_chat" && call.Project == "" && a.owner(ctx, a.db, p), 403, "owner workbench conversation required")
 		switch tool {
 		case "list_schedules":
 			scheduleFields(i, "executor_bot_id", "include_completed")
@@ -509,7 +485,6 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	case "propose_project_relation":
 		jsonOut(w, 200, a.proposeProjectRelation(ctx, call, i))
 	case "lookup_projects", "create_project", "update_project", "update_self_profile":
-		require((call.Permission == "full" || call.Permission == "plain_chat") && call.Project == "" && a.owner(ctx, a.db, p), 403, "owner conversation required")
 		// Inference never owns the account writer. Acquire it only for
 		// the tool's filesystem transaction, never for read-only inspection.
 		if tool == "update_self_profile" {
@@ -517,12 +492,11 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		}
 		switch tool {
 		case "lookup_projects":
-			require(!externalTaskOrigin(call), 403, "private project access denied")
 			jsonOut(w, 200, a.lookupProjects(ctx, a.db, p, i.str("query"), i.str("code"), ""))
 		case "create_project":
 			jsonOut(w, 201, a.createProjectTool(ctx, p, bot, i))
 		case "update_project":
-			if call.workspaceMode() == "continuation" {
+			if pass.mode == "continuation" {
 				scheduleFields(i, "code", "project_id", "context_note", "append_context_note", "relation_description")
 			}
 			jsonOut(w, 200, a.updateProjectTool(ctx, p, bot, i))
@@ -558,25 +532,19 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	case "list_agents":
 		jsonOut(w, 200, a.agentList(ctx, p, bot))
 	case "dispatch_worker":
-		if call.Permission == "plain_chat" {
-			require(call.Session != "" && call.Turn != "", 403, "active owner conversation required")
-			ctx = context.WithValue(ctx, workspaceOriginContextKey{}, call.downstreamOrigin())
-			var replayed bool
-			job := a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, handoff: call.handoff, replayed: &replayed})
-			if modelAction {
-				var state string
-				var wake bool
-				must(a.db.QueryRowContext(ctx, `SELECT w.status,c.need_callback AND c.status<>'canceled' FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.user_id=$1 AND w.id=$2`, p.UserID, job.ID).Scan(&state, &wake))
-				message := "Async dispatch. No waiting or polling."
-				if wake {
-					message += " Completion starts a new turn automatically."
-				}
-				jsonOut(w, 202, map[string]any{"accepted": true, "replayed": replayed, "activity": job.ID, "device": job.NodeID, "task_id": job.TaskID, "status": state, "automatic_receipt": wake, "handoff": message})
-			} else {
-				jsonOut(w, 202, job)
+		var replayed bool
+		job := a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, handoff: call.handoff, replayed: &replayed})
+		if modelAction {
+			var state string
+			var wake bool
+			must(a.db.QueryRowContext(ctx, `SELECT w.status,c.need_callback AND c.status<>'canceled' FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.user_id=$1 AND w.id=$2`, p.UserID, job.ID).Scan(&state, &wake))
+			message := "Async dispatch. No waiting or polling."
+			if wake {
+				message += " Completion starts a new turn automatically."
 			}
+			jsonOut(w, 202, map[string]any{"accepted": true, "replayed": replayed, "activity": job.ID, "device": job.NodeID, "task_id": job.TaskID, "status": state, "automatic_receipt": wake, "handoff": message})
 		} else {
-			jsonOut(w, 202, a.dispatch(ctx, p, bot, i, call.Permission, call.Project))
+			jsonOut(w, 202, job)
 		}
 	case "update_item":
 		require(call.Permission == "full", 403, "read-only context cannot update item")

@@ -150,7 +150,7 @@ func TestWorkspaceOriginAdmission(t *testing.T) {
 			c.Permission = "plain_chat"
 		}
 		tx(f.ctx, f.a.db, func(t *sql.Tx) { admitWorkspaceOrigin(f.ctx, t, &c) })
-		if c.origin() != test.origin || c.workspaceMode() != "none" {
+		if c.origin() != test.origin || c.pass().mode != "none" {
 			t.Fatalf("bad admission %+v", c)
 		}
 	}
@@ -166,7 +166,7 @@ func TestWorkspaceOriginAdmission(t *testing.T) {
 		} else if channel == "session" {
 			want = originSchedule
 		}
-		if c.origin() != want || c.workspaceMode() != "none" {
+		if c.origin() != want || c.pass().mode != "none" {
 			t.Fatalf("forward %s promoted %+v", channel, c)
 		}
 	}
@@ -205,7 +205,7 @@ func TestWorkspaceRootOriginMultiHop(t *testing.T) {
 				if origin == originOwner {
 					wantMode, mountStatus = "continuation", 200
 				}
-				if call.workspaceMode() != wantMode {
+				if call.pass().mode != wantMode {
 					t.Fatal(call)
 				}
 				f.a.callsMu.Lock()

@@ -95,23 +95,25 @@ const (
 // A later interjection never becomes the source of the device request.
 func (a *app) handoffPrompt(ctx context.Context, call callContext, prompt, dispatchTurn string, cold bool) string {
 	rows, err := a.db.QueryContext(ctx, `SELECT m.role,m.content FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
-		LEFT JOIN session_messages u ON u.session_id=m.session_id AND u.role='user' AND u.id=coalesce(m.reply_to_message_id,m.id)
+		LEFT JOIN session_messages origin ON origin.session_id=m.session_id AND origin.role='user' AND origin.id=coalesce(m.reply_to_message_id,m.id)
 		WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND m.id<>$5 AND m.turn_id IS DISTINCT FROM $4
 		AND m.history_audience=$6 AND m.role IN ('user','assistant') AND m.status='sent' AND NOT m.interrupted AND btrim(m.content)<>''
 		AND m.question_card IS NULL AND NOT (m.queue_input ? 'failed_source')
-		AND NOT (m.queue_input ? 'sensitive') AND NOT coalesce(u.queue_input ? 'sensitive',false)
-		AND (m.reply_to_message_id IS NULL OR u.status='sent' AND u.history_audience=$6)
+		AND NOT (m.queue_input ? 'sensitive') AND NOT coalesce(origin.queue_input ? 'sensitive',false)
+		AND (m.reply_to_message_id IS NULL OR origin.status='sent' AND origin.history_audience=$6)
 		AND (m.role<>'user' OR m.turn_id IS NULL OR EXISTS (
 			SELECT FROM session_messages r WHERE r.session_id=m.session_id AND r.reply_to_message_id=m.id
 			AND r.turn_id=m.turn_id AND r.history_audience=$6 AND r.role='assistant'
 			AND r.status='sent' AND NOT r.interrupted AND r.question_card IS NULL AND btrim(r.content)<>'' AND NOT (r.queue_input ? 'failed_source')))
-		AND ($6<>'' OR NOT m.webhook_origin AND NOT coalesce(u.webhook_origin,false)
-			AND (u.queue_input->'source' IS NULL OR u.queue_input->'source'->>'kind'='schedule'))
+		AND ($6<>'' OR NOT m.webhook_origin AND NOT (m.queue_input ? 'source') AND (
+            (`+ownerInput+`) OR m.role='assistant' AND origin.id IS NULL AND (
+                m.turn_id IS NULL AND NOT (m.queue_input ? 'card_id') OR EXISTS (
+                    SELECT FROM task_cards c WHERE c.user_id=s.user_id AND c.target_session_id=s.id AND c.turn_id=m.turn_id
+                    AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done'))))
 		AND ($7='' OR EXISTS (
 			SELECT FROM session_messages origin WHERE origin.session_id=s.id AND origin.turn_id=$7
-			AND NOT (origin.queue_input ? 'sensitive') AND origin.history_audience=$6 AND origin.role='user' AND origin.status='sent'
-			AND origin.queue_input @> '{"owner_workbench":true}' AND NOT origin.webhook_origin AND NOT (origin.queue_input ? 'source')
-			AND (m.turn_id=$7 AND u.id=origin.id OR $8 AND m.created_at<origin.created_at)))
+            AND NOT (origin.queue_input ? 'sensitive') AND origin.history_audience=$6 AND origin.status='sent'
+            AND `+ownerInput+` AND (m.turn_id=$7 AND coalesce(m.reply_to_message_id,m.id)=origin.id OR $8 AND m.created_at<origin.created_at)))
 		ORDER BY m.created_at DESC,m.id DESC LIMIT $9`, call.Actor.UserID, call.Bot, call.Session, call.Turn,
 		call.SourceMessageID, call.historyAudience, dispatchTurn, cold, handoffMaxMessages+1)
 	must(err)

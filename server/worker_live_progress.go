@@ -180,7 +180,7 @@ func (a *app) inspectWorkerProgress(w http.ResponseWriter, ctx context.Context, 
 	// A cancellation/result, reconnect, or permission revocation can race
 	// the RPC. Reload authority after the wait and prefer the terminal row.
 	require(call.Until.After(time.Now()), 401, "callback capability expired")
-	collaborationCapability(ctx, a.db, call)
+	requireWorkspaceTurn(ctx, a.db, call)
 	row = a.workerProgressRow(ctx, call, worker)
 	if row.active() {
 		if progress != nil && row.online && row.generation == n.generation {

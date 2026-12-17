@@ -48,10 +48,7 @@ func withToolIntent(ctx context.Context, c callContext, tool, key string, args i
 	if c.SourceMessageID == "" && (c.Session == "" || c.Turn == "") {
 		return ctx
 	}
-	origin := firstConfigured(c.ScheduleOccurrence, c.SourceMessageID)
-	if origin == "" {
-		origin = c.Turn
-	}
+	origin := firstConfigured(c.SourceMessageID, c.Turn)
 	hash := digest(string(mustJSON([]any{tool, c.origin(), c.Project, args})))
 	return context.WithValue(ctx, toolIntentContext{}, intentReceipt{c.Actor.UserID, c.Bot, c.Session, "tool:" + origin, key, hash})
 }

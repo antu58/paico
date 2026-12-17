@@ -70,23 +70,14 @@ func checkCollaborationParent(ctx context.Context, t *sql.Tx, user, task string)
 // A forward is a normal durable input in the receiving session. Its trusted
 // provenance is stored separately from its text and preserved through retries.
 func (a *app) routeToActiveTaskSession(ctx context.Context, call callContext, i input, token string) map[string]string {
-	require(taskWriteAllowed(call), 403, "active Pai session required")
+	require(call.pass().internal, 403, "active Pai session required")
 	body := strings.TrimSpace(a.connectorText(i.def("message", i.str("summary")), token))
 	require(body != "" && len(body) <= 32<<10, 400, "message required (up to 32 KiB)")
 	user := call.Actor.UserID
 	var target, project, workerID, messageID, status string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
-		channel := "session"
-		if call.Webhook.ID != "" {
-			require(webhookTurnValid(ctx, t, call.Webhook, call.Actor, call.Bot, call.Session, call.Turn, true), 403, "writable webhook turn required")
-			channel = "webhook"
-		} else {
-			collaborationCapability(ctx, t, call)
-			if call.IM {
-				must(t.QueryRowContext(ctx, `SELECT connector_kind FROM bot_sessions WHERE user_id=$1 AND id=$2`, user, call.Session).Scan(&channel))
-			}
-		}
+		requireWorkspaceTurn(ctx, t, call)
 		receipt := toolIntent(ctx)
 		if saved := receipt.lookup(ctx, t); saved != "" {
 			messageID = saved
@@ -95,11 +86,11 @@ func (a *app) routeToActiveTaskSession(ctx context.Context, call callContext, i 
 				WHERE m.id=$1 AND s.user_id=$2 AND s.bot_id=$3 AND s.deleting_at IS NULL AND NOT (m.queue_input ? 'canceling')`, saved, user, call.Bot).Scan(&status, &target, &project)
 			require(err != sql.ErrNoRows, 409, "INTENT_CANCELED: forwarded message removed")
 			must(err)
-			require((project == "" && !externalTaskOrigin(call)) || a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
+			require(project == "" || a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
 			return
 		}
 		target, project, workerID = resolveActiveTaskTarget(ctx, t, user, call.Bot, call.Session, i, false)
-		require((project == "" && !externalTaskOrigin(call)) || a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
+		require(project == "" || a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
 		messageID = id()
 		a.checkQuota(ctx, t, user, int64(len(body)))
 		status = "queued"
@@ -107,7 +98,7 @@ func (a *app) routeToActiveTaskSession(ctx context.Context, call callContext, i 
 			SELECT $1,$2,'user',$3,'queued',jsonb_build_object('source',jsonb_build_object(
 			'kind','forward','channel',$4::text,'session_id',$5::text,'bot_id',b.id,'bot_name',b.name,
 			'project_id',$6::text,'worker_id',$7::text,'root_origin',$10::text,'target_task_id',$11::text)),clock_timestamp()
-			FROM bots b WHERE b.user_id=$8 AND b.id=$9`, messageID, target, body, channel, call.Session, project, workerID, user, call.Bot, call.downstreamOrigin(), i.str("target_task_id"))
+			FROM bots b WHERE b.user_id=$8 AND b.id=$9`, messageID, target, body, "session", call.Session, project, workerID, user, call.Bot, call.origin(), i.str("target_task_id"))
 		changed(ctx, t, `UPDATE bot_sessions SET last_message_at=clock_timestamp(),last_message_preview=$3,updated_at=now()
 			WHERE user_id=$1 AND id=$2`, user, target, textPreview(body, 160))
 		receipt.save(ctx, t, messageID)

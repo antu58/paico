@@ -251,8 +251,7 @@ func (a *app) chatRuntimePath(p actor, bot, key string, generations ...int) stri
 	return filepath.Join(a.root, p.UserID, "bots", bot, "rpc", chatRuntimeKey(p, key, generation))
 }
 
-// Each conversation has its own runtime namespace. The handler registers only
-// a scoped collaborator-lookup capability, never a task or mutation capability.
+// Each conversation has its own namespace. Tool grants are added only after admission.
 func plainChatPayload(p actor, bot, key, name, persona, model, thinking, message string) map[string]any {
 	return map[string]any{
 		"user_id": p.UserID, "bot_id": bot, "session_key": digest("plain-chat|" + p.Subject + "|" + key),
@@ -387,7 +386,7 @@ func committedCard(ctx context.Context, q querier, session, turn string) bool {
 func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) bool {
 	content, thinking, externalID := reply.Text, reply.Thinking, reply.ExternalSessionID
 	var sameGeneration bool
-	err := t.QueryRowContext(ctx, `SELECT coalesce(active_turn_engine=chat_engine AND active_turn_generation=engine_generation,false) FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4 FOR UPDATE`, p.UserID, p.Subject, key, turn).Scan(&sameGeneration)
+	err := t.QueryRowContext(ctx, `SELECT coalesce(active_turn_engine=chat_engine AND active_turn_generation=engine_generation,false) FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4 AND (NOT $5 OR active_turn_expires_at IS NULL OR active_turn_expires_at>clock_timestamp()) FOR UPDATE`, p.UserID, p.Subject, key, turn, succeeded).Scan(&sameGeneration)
 	if err == sql.ErrNoRows {
 		return false
 	}
@@ -524,9 +523,6 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	if len(images) > 0 {
 		payload["images"] = images
 	}
-	// Profile and project tools are scoped to this trusted actor and member.
-	// Task dispatch is scoped to this active owner conversation; item mutation
-	// still requires its dedicated pathway.
 	token := payload["token"].(string)
 	until := time.Now().Add(10 * time.Minute)
 	if p.Expires.Before(until) {
@@ -540,16 +536,16 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		payload["webhook_permission"] = call.Webhook.Permission
 		payload["external"] = true
 	}
-	// The MCP runtime hides global search outside a real owner input.
-	// The callback independently rechecks the persisted turn provenance.
+	var pass turnPass
 	var delivery *memoryDelivery
 	var profileSeen int64
 	var notice, historyAudience, profileRequest, dispatchTurn string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		admitWorkspaceOrigin(ctx, t, &call)
-		payload["root_origin"], payload["workspace_write_mode"] = call.origin(), call.workspaceMode()
-		payload["task_write_allowed"] = taskWriteAllowed(call)
+		ownerText := admitWorkspaceOrigin(ctx, t, &call)
+		pass = call.pass()
+		payload["root_origin"], payload["workspace_write_mode"] = call.origin(), pass.mode
+		payload["task_write_allowed"] = pass.execute
 		if call.IngressID != "" {
 			payload["ingress_mode"] = call.TrustMode
 			payload["source_task_id"] = call.SourceTaskID
@@ -580,9 +576,6 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		if historyAudience != "" {
 			payload["history_audience"] = historyAudience
 		}
-		if audience == originOwner && call.AllowOwnerWorkerMemorySave {
-			payload["owner_worker_receipt"] = true
-		}
 		if seq > previous && audience == originOwner {
 			notice = "[Profile updated. Current profile applies.]\n"
 			profileSeen = seq
@@ -592,18 +585,14 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		if welcome.Valid && !welcomeInHistory && !target.HandoffPending && (audience == originOwner || call.origin() == originBusinessEvent && !call.Scheduled && !call.External && !call.Collaboration) {
 			notice += "[Prior welcome (context only): " + memoryQuoted(welcomeContext(welcome.String, prompt)) + "]\n"
 		}
-		payload["search_restricted"] = audience != originOwner || !searchOwnerTurn(ctx, t, call)
-		evidence, canSave := ownerMemoryEvidence(ctx, t, call)
-		direct := audience == originOwner && canSave && !evidence.WorkerReceipt
-		payload["owner_memory_write"] = direct
-		if direct && evidence.directOwner && payload["is_secretary"] == true && evidence.SourceMessageID == messageID &&
-			(strings.HasPrefix(evidence.OwnerExcerpt, newPaiZH) || strings.HasPrefix(evidence.OwnerExcerpt, newPaiEN)) {
-			profileRequest = evidence.OwnerExcerpt
+		payload["search_restricted"] = !pass.direct
+		payload["owner_memory_write"] = pass.original || pass.internal && !call.AllowOwnerWorkerMemorySave
+		if pass.direct && payload["is_secretary"] == true && (strings.HasPrefix(ownerText, newPaiZH) || strings.HasPrefix(ownerText, newPaiEN)) {
+			profileRequest = ownerText
 		}
-		if canSave && evidence.WorkerReceipt {
-			payload["owner_worker_memory_save"] = true
-		}
-		if audience == originOwner && call.AllowOwnerWorkerMemorySave {
+		if call.AllowOwnerWorkerMemorySave {
+			evidence, ok := ownerMemoryEvidence(ctx, t, call)
+			payload["owner_worker_receipt"], payload["owner_worker_memory_save"] = true, ok
 			dispatchTurn = evidence.dispatchTurn
 		}
 		if audience == originOwner {
@@ -613,7 +602,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	if profileRequest != "" {
 		return a.createDelegatedPai(ctx, call, target, profileRequest)
 	}
-	if call.secretWriteAllowed() {
+	if pass.original {
 		call.sourceGuard = &sourceGuard{}
 	}
 	call.issueTools(payload)
@@ -643,7 +632,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	// immediately when the original request is canceled.
 	stopRevoke := context.AfterFunc(ctx, func() { a.callsMu.Lock(); delete(a.calls, token); a.callsMu.Unlock() })
 	defer stopRevoke()
-	if call.workspaceMode() != "none" && call.TrustMode != botJudged || call.origin() == originBusinessEvent {
+	if pass.execute || call.origin() == originBusinessEvent {
 		payload["skills"] = many(ctx, a.db, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.scope IN ('bot','both') AND s.deleted_at IS NULL
    AND NOT(s.builtin AND (s.name='project-bootstrap' OR s.name='device-onboarding' AND NOT $3))`, p.UserID, bot, call.origin() == originBusinessEvent)
 	}
@@ -678,7 +667,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	if err == nil && delivery != nil && json.Unmarshal(result, &reply) == nil && reply.NeedFull && reply.Text == "" && payload["memory"] == nil && ctx.Err() == nil {
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
-			require(a.memoryAudience(ctx, t, call) == originOwner, 403, "记忆权限已失效")
+			requireWorkspaceTurn(ctx, t, call)
 			delivery = a.prepareMemorySync(ctx, t, call, target, payload, true)
 		})
 		result, err = a.runtimeRequest(runtimeCtx, path, payload, stream)

@@ -20,7 +20,7 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	call, ok := a.calls[token]
 	a.callsMu.Unlock()
 	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
-	require(taskWriteAllowed(call) && call.TrustMode != botJudged, 403, "owner turn required")
+	require(call.pass().execute, 403, "owner turn required")
 	ctx := r.Context()
 	i := readInputLimit(w, r, 2048)
 	scheduleFields(i, "operation", "target", "timeout_seconds", "action", "args_digest", "item_digest", "connector_id", "session_id")
@@ -74,7 +74,7 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)
-		taskWriteCapability(ctx, t, call)
+		requireWorkspaceTurn(ctx, t, call)
 		require(deadline.After(time.Now()), 409, approvalExpiredCode+": approval expired")
 		if target == "skiff" {
 			require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND queue_input->>'approval_item'=$3`, call.Session, call.Turn, i.raw("item_digest")), 409, "duplicate approval item")

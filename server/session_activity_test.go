@@ -116,7 +116,7 @@ func TestStopSessionAllScopedAndIdempotent(t *testing.T) {
 	exec(f.ctx, f.a.db, "UPDATE workers SET status='succeeded' WHERE id=$1", finished)
 	drainDomainEvents(f.ctx, f.a)
 	otherTurn := id()
-	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", other, otherTurn)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", other, otherTurn)
 	f.tool(f.cap(f.p, f.bots[0], other, otherTurn), "inspect_worker_progress", map[string]any{"worker_id": finished}, 200)
 	f.fact("SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1", finished)
 	api.queued("cancel me", nil)

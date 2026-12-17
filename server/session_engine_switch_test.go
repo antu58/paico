@@ -374,7 +374,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	}
 	receiptSession := newSession()
 	originMessage := id()
-	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'user','earlier worker request')", originMessage, receiptSession)
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input) VALUES($1,$2,'user','earlier worker request','{"owner_workbench":true}')`, originMessage, receiptSession)
 	targetSession := a.createChatSession(ctx, a.db, p, foreignBot, "active collaboration")
 	collaboration := id()
 	exec(ctx, a.db, `INSERT INTO task_cards(user_id,id,purpose,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,root_id,depth,status,title,description)

@@ -14,7 +14,7 @@ func memoryContinuation(f *collaborationFixture, bot, session, turn, source stri
 	f.t.Helper()
 	c := callContext{Actor: f.p, Bot: bot, Session: session, Turn: turn, SourceMessageID: source, Permission: "plain_chat", Until: f.p.Expires, Scheduled: true, Collaboration: collaboration}
 	tx(f.ctx, f.a.db, func(t *sql.Tx) { admitWorkspaceOrigin(f.ctx, t, &c) })
-	if !liveContinuation(f.ctx, f.a.db, c) {
+	if c.pass().mode != "continuation" {
 		f.t.Fatal("not a live continuation")
 	}
 	f.sender = id() + id()

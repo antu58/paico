@@ -142,7 +142,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		session, turn, token := id(), id(), id()+id()
 		exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id,status,active_turn_id) VALUES($1,$2,$3,'running',$4)", session, user, bot, turn)
 		a.callsMu.Lock()
-		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: "plain_chat", Session: session, Turn: turn, Until: p.Expires}
+		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: session, Turn: turn, Until: p.Expires}
 		a.callsMu.Unlock()
 		return session, turn, token
 	}

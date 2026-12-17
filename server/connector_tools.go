@@ -63,7 +63,6 @@ func connectorDestination(ctx context.Context, q querier, c callContext, i input
 func (a *app) connectorTool(ctx context.Context, w http.ResponseWriter, tool string, call callContext, i input, token, approvedDestination string) {
 	user, bot := call.Actor.UserID, call.Bot
 	if tool == "list_connectors" {
-		collaborationCapability(ctx, a.db, call)
 		jsonOut(w, 200, map[string]any{"items": many(ctx, a.db, `SELECT c.id,c.name,c.kind,
    (c.kind='webhook' AND c.config @> '{"outbound_enabled":true}' AND c.config->'events' ? 'bot.send') AS outbound_webhook,
    COALESCE((SELECT json_agg(dest) FROM (SELECT v.session_id,s.title,v.chat_type,v.last_activity_at `+activeConnectorTarget+` ORDER BY v.last_activity_at DESC) dest),'[]') AS conversations
@@ -79,7 +78,7 @@ func (a *app) connectorTool(ctx context.Context, w http.ResponseWriter, tool str
 	session := i.str("session_id")
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
-		collaborationCapability(ctx, t, call)
+		requireWorkspaceTurn(ctx, t, call)
 		_, actual := connectorDestination(ctx, t, call, i)
 		require(approvedDestination == actual, 403, "destination approval required")
 		var kind, appID string

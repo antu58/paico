@@ -34,7 +34,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		var oldTurn sql.NullString
 		var expectedAttachments int
 		var webhookOrigin, collaborationOrigin bool
-		state := lockCloudChatSession(ctx, t, p, key)
+		active, _ := lockCloudChatSession(ctx, t, p, key)
 		// Keep the last consumed attempt key for replay, but never start the
 		// next attempt in response to a delayed click on an older failure.
 		requested := messageID
@@ -72,7 +72,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		require(!exists(ctx, t, `SELECT 1 FROM connector_inbox WHERE session_id=$1 AND turn_id=$2`, key, oldTurn.String), 409, "请在原连接器对话重新发送消息")
 		require(!exists(ctx, t, deviceHandoff, key, oldTurn.String), 409, localized(userLanguage(ctx, t, p.UserID), "设备任务已提交，请查看任务卡。", "Device work already submitted. Check the task card."))
 		require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND status='queued' AND NOT(queue_input ? 'canceling') UNION ALL SELECT FROM task_cards WHERE target_session_id=$1 AND status='pending'`, key), 409, localized(userLanguage(ctx, t, p.UserID), "请在当前队列处理完后重试。", "Retry when the conversation queue is empty."))
-		require((failure || messageStatus == "failed") && !state.ActiveTurn, 409, "当前回复仍在处理中")
+		require((failure || messageStatus == "failed") && !active, 409, "当前回复仍在处理中")
 		target, err = a.resolveCloudChatTarget(ctx, t, p.UserID, key, backgroundSystemSource(source))
 		must(err)
 		externalID = target.ExternalSessionID

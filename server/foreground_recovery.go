@@ -43,7 +43,7 @@ func (a *app) renewForegroundTurn(user, session, turn string) func() {
 
 func (a *app) extendForegroundTurn(ctx context.Context, user, session, turn string) (bool, error) {
 	r, err := a.db.ExecContext(ctx, `UPDATE bot_sessions SET active_turn_expires_at=clock_timestamp()+interval '90 seconds'
- WHERE user_id=$1 AND id=$2 AND active_turn_id=$3 AND active_turn_expires_at IS NOT NULL`, user, session, turn)
+ WHERE user_id=$1 AND id=$2 AND active_turn_id=$3 AND active_turn_expires_at>clock_timestamp()`, user, session, turn)
 	if err != nil {
 		return false, err
 	}

@@ -19,8 +19,7 @@ func (a *app) secretAction(ctx context.Context, w http.ResponseWriter, c callCon
 	defer a.secretLocks.lock(user)()
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
-		workspaceSessionTurn(ctx, t, c)
-		require(a.owner(ctx, t, c.Actor), 403, "owner required")
+		requireWorkspaceTurn(ctx, t, c)
 		if tool == "save_secret" {
 			value := []byte(i.raw("value"))
 			defer clear(value)

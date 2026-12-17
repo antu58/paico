@@ -23,13 +23,13 @@ func (a *app) cancelCollaboration(ctx context.Context, p actor, call *callContex
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		if call != nil {
-			collaborationCapability(ctx, t, *call)
+			requireWorkspaceTurn(ctx, t, *call)
 		}
 		var from, origin, targetBot, targetSession, status string
 		err := t.QueryRowContext(ctx, `SELECT coalesce(from_bot_id,''),coalesce(origin_session_id,''),to_bot_id,target_session_id,status FROM task_cards WHERE user_id=$1 AND id=$2 AND to_kind='pai' AND kind='request' FOR UPDATE`, p.UserID, key).Scan(&from, &origin, &targetBot, &targetSession, &status)
 		require(err != sql.ErrNoRows, 403, "collaboration access denied")
 		must(err)
-		require(call == nil || (call.Bot == from && (call.IM || call.Session == origin)) || (call.Bot == targetBot && (call.IM || call.Session == targetSession)), 403, "collaboration access denied")
+		require(call == nil || (call.Bot == from && call.Session == origin) || (call.Bot == targetBot && call.Session == targetSession), 403, "collaboration access denied")
 		if status == "canceled" {
 			result = one(ctx, t, "SELECT id,status FROM task_cards WHERE user_id=$1 AND id=$2", p.UserID, key)
 			return

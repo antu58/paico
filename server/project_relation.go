@@ -54,7 +54,7 @@ func resolveProjectCode(ctx context.Context, q querier, user, code string) (key,
 }
 
 func (a *app) proposeProjectRelation(ctx context.Context, call callContext, i input) questionCard {
-	require(call.Permission == "plain_chat" && call.Session != "" && call.Turn != "" && a.owner(ctx, a.db, call.Actor), 403, "项目关系确认需要个人工作台的当前会话；外部连接器无法代替用户确认")
+	require(call.pass().direct && a.owner(ctx, a.db, call.Actor), 403, "项目关系确认需要个人工作台的当前会话；外部连接器无法代替用户确认")
 	for k := range i {
 		require(k != "bot_id" && k != "current_bot_id" && k != "member_relations", 403, "只能修改自己的项目关系")
 		require(k == "action" || k == "code" || k == "name" || k == "description" || k == "relation_description" || k == "context_note" || k == "remember_skipped_location", 400, "unsupported proposal field")
@@ -92,7 +92,7 @@ func (a *app) proposeProjectRelation(ctx context.Context, call callContext, i in
 			require(p.Name != "", 400, "new project name required")
 			p.Code = ""
 		}
-		workspaceSessionTurn(ctx, t, call)
+		requireWorkspaceTurn(ctx, t, call)
 		content := localized(lang, "请确认以下项目关系。", "Confirm the project membership below.")
 		changed(ctx, t, `UPDATE bot_sessions SET updated_at=now(),last_message_at=now(),last_message_preview=$5,has_unread=true,unread_count=unread_count+1
 		 WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND status='running' AND close_after_turn_id IS NULL`, call.Actor.UserID, call.Session, call.Bot, call.Turn, content)
