@@ -36,50 +36,29 @@ extension Node {
     }
 }
 
-struct PersonalCloudStorage: View {
-    @EnvironmentObject private var p: Preferences
-    let node: Node
-    let usage: String
-    var compact = false
-    private var label: String {
-        if compact, let used = node.storage_used_bytes, let quota = node.storage_quota_bytes {
-            let format = ByteCountFormatStyle(style: .binary).locale(p.locale)
-            return p.text("个人云空间", "Personal Cloud Space") + " · " + used.formatted(format) + " / " + quota.formatted(format)
-        }
-        return p.text("个人云空间", "Personal Cloud Space") + " · " + usage
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label)
-                .font(.system(size: 12))
-                .monospacedDigit()
-                .foregroundStyle(SkiffTheme.muted)
-                .lineLimit(compact ? 1 : nil)
-                .minimumScaleFactor(compact ? 0.8 : 1)
-            if let fraction = node.personalStorageFraction {
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(SkiffTheme.line)
-                        Capsule()
-                            .fill(fraction >= 1 ? SkiffTheme.danger : fraction >= 0.85 ? SkiffTheme.amber : SkiffTheme.accent)
-                            .frame(width: max(0, min(1, fraction)) * geometry.size.width)
-                    }
-                }
-                .frame(height: 5)
-                .accessibilityLabel(p.text("个人云空间", "Personal Cloud Space"))
-            }
-        }
-    }
-}
-
 struct StorageBreakdown: View {
     @EnvironmentObject private var p: Preferences
-    let usage: CloudUsage
-    private let colors = [SkiffTheme.accent, Color(red: 80/255, green: 142/255, blue: 132/255), SkiffTheme.lineStrong]
+    let usage: CloudUsage?
+    private let colors = [
+        SkiffTheme.adaptive(dark: 0x7B86F2, light: 0x5E6AD2),
+        SkiffTheme.adaptive(dark: 0x4EB38B, light: 0x3B8F6E),
+        SkiffTheme.adaptive(dark: 0x262A34, light: 0xE5E7EE)
+    ]
+
     var body: some View {
+        if let usage, usage.quota_bytes > 0 {
+            breakdown(usage)
+        } else {
+            Text(p.text("云空间用量暂不可用", "Storage usage unavailable"))
+                .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func breakdown(_ usage: CloudUsage) -> some View {
         let labels = [p.text("派派", "Pais"), p.text("任务", "Tasks"), p.text("闲置", "Free")]
         let format = ByteCountFormatStyle(style: .binary).locale(p.locale)
-        VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 8) {
             GeometryReader { geometry in
                 HStack(spacing: 0) {
                     ForEach(Array(usage.widths(geometry.size.width).enumerated()), id: \.offset) { i, width in
@@ -91,13 +70,10 @@ struct StorageBreakdown: View {
             .frame(height: 6)
             .accessibilityHidden(true)
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { legend(labels, format) }
-                VStack(alignment: .leading, spacing: 5) { legend(labels, format) }
-            }
-            .font(.system(size: 12))
-            .monospacedDigit()
-            .foregroundStyle(SkiffTheme.muted)
+            WrappingRow(spacing: 9) { legend(usage, labels, format) }
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(SkiffTheme.muted)
 
             if usage.used_bytes >= usage.quota_bytes {
                 Text(p.text("空间已满", "Storage full")).foregroundStyle(SkiffTheme.danger).font(.system(size: 12))
@@ -106,10 +82,10 @@ struct StorageBreakdown: View {
             }
         }
     }
-    @ViewBuilder private func legend(_ labels: [String], _ format: ByteCountFormatStyle) -> some View {
+    @ViewBuilder private func legend(_ usage: CloudUsage, _ labels: [String], _ format: ByteCountFormatStyle) -> some View {
         ForEach(labels.indices, id: \.self) { i in
             HStack(spacing: 5) {
-                Circle().fill(colors[i]).frame(width: 7, height: 7)
+                Circle().fill(i == 2 ? SkiffTheme.adaptive(dark: 0x4C5260, light: 0xC7CCD6) : colors[i]).frame(width: 6, height: 6)
                 Text(labels[i] + " " + usage.amounts[i].formatted(format))
                     .accessibilityIdentifier("skiff-storage-category-\(i)")
             }.fixedSize()
@@ -449,13 +425,13 @@ struct NodeDetail: View {
                     // Device information section
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(node.isCloud ? p.text("个人云空间", "Personal Cloud Space") : p.text("设备信息", "Device information"))
-                        SkiffGroupedCard {
-                            if node.isCloud {
-                                if let usage = state.workspace.account?.cloud_storage {
-                                    StorageBreakdown(usage: usage)
-                                        .padding(14)
-                                }
-                            } else {
+                        if node.isCloud {
+                            ProfileGroup {
+                                StorageBreakdown(usage: state.workspace.account?.cloud_storage).padding(15)
+                                NodeTransferStatus(controller: state.transfers, nodeID: node.id, localID: state.localNodeID)
+                            }
+                        } else {
+                            SkiffGroupedCard {
                                 VStack(alignment: .leading, spacing: 10) {
                                     HStack(spacing: 8) {
                                         Circle()
@@ -489,13 +465,13 @@ struct NodeDetail: View {
                                     }
                                 }
                                 .padding(14)
+                                if node.hasDistinctAlias {
+                                    SkiffHairlineDivider()
+                                    SkiffLabeledValueRow(label: p.text("原名称", "Original name"), value: node.name)
+                                        .accessibilityIdentifier("skiff-node-original-name")
+                                }
+                                NodeTransferStatus(controller: state.transfers, nodeID: node.id, localID: state.localNodeID)
                             }
-                            if !node.isCloud && node.hasDistinctAlias {
-                                SkiffHairlineDivider()
-                                SkiffLabeledValueRow(label: p.text("原名称", "Original name"), value: node.name)
-                                    .accessibilityIdentifier("skiff-node-original-name")
-                            }
-                            NodeTransferStatus(controller: state.transfers, nodeID: node.id, localID: state.localNodeID)
                         }
                     }
 
@@ -580,7 +556,7 @@ struct NodeDetail: View {
                 }
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .background((node.isCloud ? ProfileStyle.canvas : SkiffTheme.canvas).ignoresSafeArea())
         .modifier(NodeManagement(node: node, importing: $importing, renaming: $renaming, confirmDeletion: $confirmDeletion, deleted: { dismiss() }))
         .navigationDestination(isPresented: $terminal) { TerminalView(node: node) }
         .sheet(item: $editingAgent) { agent in NodeAgentEditor(nodeID: node.id, agent: agent) }

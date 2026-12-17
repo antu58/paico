@@ -11,7 +11,6 @@ import { languageLabel } from "./LanguageOptions";
 import { PreventSleepSetting } from "./PreventSleepSetting";
 import { ReceiveDirectorySetting } from "./ReceiveDirectorySetting";
 import { UserAvatar } from "./UserAvatar";
-import { formatStorage, storageTone } from "../api/cloudStorage";
 import { SkillCacheSetting, useSkillCacheSetting } from "./SkillCacheSetting";
 import { FolderPermissionsSetting, useFolderPermissionsSetting } from "./FolderPermissionsSetting";
 
@@ -35,32 +34,22 @@ type Props = {
   openAccount?: () => void;
   avatarUrl?: string | null;
   engineEntry?: React.ReactNode;
+  secretsEntry?: React.ReactNode;
   nodes?:Node[];
   uploadTarget?:string;
   setUploadTarget?:(target:string)=>Promise<boolean>;
   offline?: boolean;
 };
 
-export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl, openAccount, nodes}: Props) {
+export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl, openAccount}: Props) {
   const contact = accountEmail ?? account?.email ?? "";
   const name = (accountName ?? account?.name)?.trim() || contact.split("@")[0] || account?.user_id || "";
-  const cloud = nodes?.find(node => node.type === "cloud");
-  const storage = cloud?.cloud_storage ?? (cloud?.storage_used_bytes != null && cloud.storage_quota_bytes ?
-    {used_bytes: cloud.storage_used_bytes, quota_bytes: cloud.storage_quota_bytes} : undefined);
-  const size = (bytes: number) => formatStorage(bytes).replace(".0 ", " ");
   return <div className="profile-card">
     <button className="profile-identity" onClick={openAccount} aria-label={lang === "zh" ? "账号中心" : "Account Center"}>
       <UserAvatar avatarUrl={avatarUrl} fallback={name.slice(0, 1).toUpperCase()} />
       <span className="profile-name"><strong>{name}</strong>{contact && <small>{contact}</small>}</span>
       <ChevronRight size={16} />
     </button>
-    {storage && storage.quota_bytes > 0 && <div className="profile-storage">
-      <span>{lang === "zh" ? "个人云空间" : "Personal Cloud Space"}</span>
-      <span>{size(storage.used_bytes)} / {size(storage.quota_bytes)}</span>
-      <div className={"profile-progress " + storageTone(storage.used_bytes, storage.quota_bytes)}>
-        <div style={{width: Math.min(100, Math.max(0, 100 * storage.used_bytes / storage.quota_bytes)) + "%"}} />
-      </div>
-    </div>}
   </div>;
 }
 
@@ -137,6 +126,10 @@ export function SettingsDialog(props: Props) {
         {tab === "general" && <>
           {account && <ProfileHero {...props}/>}
           {engineEntry}
+          {props.secretsEntry && <>
+            <h3 className="profile-label">{t("扩展", "Extensions")}</h3>
+            <div className="profile-card">{props.secretsEntry}</div>
+          </>}
           <h3 className="profile-label">{t("偏好设置", "Preferences")}</h3>
           <ProfilePreferences {...props}/>
         </>}

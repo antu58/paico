@@ -279,13 +279,12 @@ struct AccountCenterView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
     var sheet = false
-    var showsWorkspaceUsage = false
     @State private var model: AccountCenterModel?
 
     var body: some View {
         VStack(spacing: 0) {
             if let model {
-                AccountCenterForm(model: model, showsWorkspaceUsage: showsWorkspaceUsage)
+                AccountCenterForm(model: model)
             } else {
                 CenteredPanel { ProgressView().tint(SkiffTheme.muted) }
             }
@@ -318,7 +317,6 @@ private struct AccountCenterForm: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @ObservedObject var model: AccountCenterModel
-    let showsWorkspaceUsage: Bool
     @State private var revoke: PersonalAccessToken?
 
     var body: some View {
@@ -355,9 +353,6 @@ private struct AccountCenterForm: View {
                         contactRow("email", person.email, person.email_verified)
                         ProfileSeparator()
                         contactRow("phone", person.phone, person.phone_verified)
-                        if showsWorkspaceUsage, let cloud = state.workspace.nodes.first(where: \.isCloud) {
-                            ProfileStorage(node: cloud)
-                        }
                     }
 
                     VStack(alignment: .leading, spacing: 0) {

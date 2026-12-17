@@ -222,10 +222,15 @@ internal fun capabilityLabels(node: Node, english: Boolean): List<String> = buil
 }
 
 @Composable
-internal fun CloudStorageUsage(model: AppModel, node: Node) {
-    val usage = model.workspace.account?.cloud_storage ?: return
-    if (!node.isCloud || usage.quota_bytes <= 0) return
-    val colors = listOf(LinearTokens.accent, Color(0xFF508E84), linear.strongBorder)
+internal fun CloudStorageUsage(model: AppModel) {
+    val usage = model.workspace.account?.cloud_storage
+    if (usage == null || usage.quota_bytes <= 0) {
+        Text(model.t("云空间用量暂不可用", "Storage usage unavailable"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    val colors = if (linear.dark) listOf(Color(0xFF7B86F2), Color(0xFF4EB38B), Color(0xFF262A34))
+        else listOf(Color(0xFF5E6AD2), Color(0xFF3B8F6E), Color(0xFFE5E7EE))
+    val idle = if (linear.dark) Color(0xFF4C5260) else Color(0xFFC7CCD6)
     Column(Modifier.fillMaxWidth().testTag("storage-breakdown"), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Canvas(Modifier.fillMaxWidth().height(6.dp).clip(LinearTokens.pill)) {
             var x = 0f
@@ -242,7 +247,7 @@ internal fun CloudStorageUsage(model: AppModel, node: Node) {
                 model.t("共", "Total") to usage.quota_bytes
             ).forEachIndexed { i, (label, bytes) ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (i < 3) Canvas(Modifier.size(6.dp)) { drawCircle(colors[i]) }
+                    if (i < 3) Canvas(Modifier.size(6.dp)) { drawCircle(if (i == 2) idle else colors[i]) }
                     Text(
                         label + " " + cloudStorageBytes(bytes),
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),

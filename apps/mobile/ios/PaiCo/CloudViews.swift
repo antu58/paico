@@ -25,9 +25,9 @@ struct PlatformCloudModels: View {
 
     var body: some View {
         if setup.chat_selection != nil || setup.exec_selection != nil {
-            SkiffGroupedCard {
+            ProfileGroup {
                 if let chat = setup.chat_selection { row(.chat, chat) }
-                if setup.chat_selection != nil && setup.exec_selection != nil { Divider() }
+                if setup.chat_selection != nil && setup.exec_selection != nil { ProfileSeparator() }
                 if let exec = setup.exec_selection { row(.execution, exec) }
             }
             .accessibilityElement(children: .contain)
@@ -201,14 +201,14 @@ struct CloudPanel: View {
                         if !catalog.loggedIn.isEmpty { addAgent(catalog, prominent: false) }
                     }
                     if catalog.loggedIn.isEmpty {
-                        SkiffGroupedCard {
+                        ProfileGroup {
                             VStack(alignment: .leading, spacing: 10) {
                                 guidance(p.text("暂无已登录的智能体。", "No signed-in agents."))
                                 addAgent(catalog, prominent: true)
                             }.padding(14)
                         }
                     } else {
-                        SkiffGroupedCard {
+                        ProfileGroup {
                             ForEach(catalog.loggedIn) { agent in
                                 HStack(spacing: 10) {
                                     Label(agent.title, systemImage: "terminal")
@@ -229,7 +229,7 @@ struct CloudPanel: View {
                                     .disabled(working)
                                 }
                                 .padding(.leading, 12)
-                                if agent.id != catalog.loggedIn.last?.id { Divider() }
+                                if agent.id != catalog.loggedIn.last?.id { ProfileSeparator() }
                             }
                         }
                     }
@@ -449,7 +449,7 @@ private struct CloudModelFields: View {
 
     var body: some View {
         if onboarding { CloudFormCard { fields } }
-        else { SkiffGroupedCard { fields } }
+        else { ProfileGroup { fields } }
     }
 
     @ViewBuilder private var fields: some View {
@@ -462,7 +462,7 @@ private struct CloudModelFields: View {
                 Button(row.title) { if row.engine != agent?.engine, let next = catalog.selection(role, engine: row) { change(next) } }
             }
         }
-        if !onboarding { Divider() }
+        if !onboarding { ProfileSeparator() }
         if let agent {
             option(p.text("模型", "Model"), model.map { $0.name ?? $0.id }, id: prefix + "-model", loading: switching) {
                 ForEach(agent.models) { row in
@@ -473,7 +473,7 @@ private struct CloudModelFields: View {
             option(p.text("模型", "Model"), nil, id: prefix + "-model", adjustable: false) { EmptyView() }
         }
         if !levels.isEmpty, let selection {
-            if !onboarding { Divider() }
+            if !onboarding { ProfileSeparator() }
             option(p.text("思考强度", "Thinking"), levelLabel(selection.thinking, in: levels), id: prefix + "-thinking", loading: switching) {
                 ForEach(levels, id: \.self) { level in
                     Button(levelLabel(level, in: levels)) {
@@ -482,7 +482,7 @@ private struct CloudModelFields: View {
                 }
             }
         } else if !onboarding {
-            Divider()
+            ProfileSeparator()
             option(p.text("思考强度", "Thinking"), p.text("不可调节", "Not adjustable"),
                    id: prefix + "-thinking", loading: switching, adjustable: false) { EmptyView() }
         }

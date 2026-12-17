@@ -163,6 +163,38 @@ private struct SkiffFloatingModifier: ViewModifier {
 
 // MARK: - Cards & Rows
 
+struct WrappingRow: Layout {
+    var spacing: CGFloat = 6
+
+    private func rows(width: CGFloat, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, usedWidth: CGFloat = 0
+        var frames: [CGRect] = []
+        for view in subviews {
+            let natural = view.sizeThatFits(.unspecified)
+            let size = CGSize(width: min(natural.width, width), height: natural.height)
+            if x > 0 && x + size.width > width {
+                x = 0; y += rowHeight + spacing; rowHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            usedWidth = max(usedWidth, x + size.width)
+            x += size.width + spacing; rowHeight = max(rowHeight, size.height)
+        }
+        return (CGSize(width: usedWidth, height: y + rowHeight), frames)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        rows(width: proposal.width ?? .infinity, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = rows(width: bounds.width, subviews: subviews).frames
+        for (view, frame) in zip(subviews, frames) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+}
+
 struct SkiffCard<Content: View>: View {
     var fill: Color = SkiffTheme.card
     var padding: CGFloat = 14

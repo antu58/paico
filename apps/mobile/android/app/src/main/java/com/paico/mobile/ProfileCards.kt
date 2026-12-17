@@ -22,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 
 internal object ProfileStyle {
+    val shape = RoundedCornerShape(16.dp)
     val canvas @Composable get() = if (linear.dark) Color(0xFF0D0F13) else Color(0xFFF3F4F7)
     val card @Composable get() = if (linear.dark) Color(0xFF181B22) else Color.White
     val subtle @Composable get() = if (linear.dark) Color(0xFF232731) else Color(0xFFECEDF2)
@@ -34,7 +35,7 @@ internal object ProfileStyle {
 internal fun ProfileCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (title != null) Text(title, Modifier.padding(start = 12.dp), color = linear.secondary, fontSize = 12.sp)
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ProfileStyle.card), content = content)
+        Column(Modifier.fillMaxWidth().clip(ProfileStyle.shape).background(ProfileStyle.card), content = content)
     }
 }
 
@@ -68,23 +69,6 @@ internal fun ProfileHero(model: AppModel, open: () -> Unit) {
             UserAvatar(model, 52.dp, fallbackInitial = name.firstOrNull()?.uppercase(), tagPrefix = "me-avatar", profileStyle = true)
             ProfileName(name, email, Modifier.weight(1f))
             LinearChevronRight(color = linear.secondary, size = 14.dp)
-        }
-        val usage = account?.cloud_storage
-        if (usage != null && usage.quota_bytes > 0) {
-            val used = usage.used_bytes.toFloat() / usage.quota_bytes
-            Column(Modifier.padding(horizontal = 15.dp).testTag("storage-breakdown")) {
-                HorizontalDivider(color = ProfileStyle.separator)
-                Row(Modifier.padding(top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(model.t("个人云空间", "Personal Cloud Space"), Modifier.weight(1f), color = linear.secondary, fontSize = 12.5.sp)
-                    Text(cloudStorageBytes(usage.used_bytes) + " / " + cloudStorageBytes(usage.quota_bytes),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = linear.secondary)
-                }
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(LinearTokens.pill).background(ProfileStyle.subtle)) {
-                    Spacer(Modifier.fillMaxWidth(used.coerceIn(0f, 1f)).fillMaxHeight().clip(LinearTokens.pill)
-                        .background(if (used >= 1f) linear.danger else LinearTokens.accent))
-                }
-                Spacer(Modifier.height(13.dp))
-            }
         }
     }
 }

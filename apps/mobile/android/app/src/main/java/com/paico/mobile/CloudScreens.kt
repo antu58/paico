@@ -56,8 +56,8 @@ private fun AppModel.cloudError(code: CloudCode?) = code?.let { cliHint(it.wire,
 @Composable
 internal fun PlatformCloudModels(model: AppModel, setup: CloudSetup) {
     if (setup.chat == null && setup.exec == null) return
-    Surface(Modifier.fillMaxWidth().testTag("cloud-platform-models"), shape = LinearTokens.lg,
-        color = linear.panel, border = linearBorder) {
+    Surface(Modifier.fillMaxWidth().testTag("cloud-platform-models"), shape = ProfileStyle.shape,
+        color = ProfileStyle.card) {
         Column {
             @Composable fun row(role: CloudModelUse, selection: CloudSelection) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -67,7 +67,7 @@ internal fun PlatformCloudModels(model: AppModel, setup: CloudSetup) {
                 }
             }
             setup.chat?.let { row(CloudModelUse.Chat, it) }
-            if (setup.chat != null && setup.exec != null) HorizontalDivider(color = linear.border)
+            if (setup.chat != null && setup.exec != null) ProfileDivider()
             setup.exec?.let { row(CloudModelUse.Execution, it) }
         }
     }
@@ -346,10 +346,12 @@ private fun CloudManagement(model: AppModel, draft: CloudDraft, save: (CloudMode
                 Heading(model.t("已登录智能体", "Signed-in agents")) {
                     if (catalog.loggedIn.isNotEmpty()) CloudIcon("+", addLabel, "cloud-add-agent", canAdd) { draft.login = CloudDraft.LoginTarget() }
                 }
-                if (catalog.loggedIn.isEmpty()) Panel {
-                    Guidance(model.t("暂无已登录的智能体。", "No signed-in agents."))
-                    LinearSecondaryButton({ draft.login = CloudDraft.LoginTarget() }, Modifier.testTag("cloud-add-agent"), canAdd) { Text(addLabel) }
-                } else Surface(Modifier.fillMaxWidth(), shape = LinearTokens.lg, border = linearBorder, color = linear.panel) {
+                if (catalog.loggedIn.isEmpty()) ProfileCard {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Guidance(model.t("暂无已登录的智能体。", "No signed-in agents."))
+                        LinearSecondaryButton({ draft.login = CloudDraft.LoginTarget() }, Modifier.testTag("cloud-add-agent"), canAdd) { Text(addLabel) }
+                    }
+                } else Surface(Modifier.fillMaxWidth(), shape = ProfileStyle.shape, color = ProfileStyle.card) {
                     Column {
                         catalog.loggedIn.forEachIndexed { i, agent ->
                             Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -369,7 +371,7 @@ private fun CloudManagement(model: AppModel, draft: CloudDraft, save: (CloudMode
                                     }
                                 }
                             }
-                            if (i != catalog.loggedIn.lastIndex) HorizontalDivider(color = linear.border)
+                            if (i != catalog.loggedIn.lastIndex) ProfileDivider()
                         }
                     }
                 }
@@ -413,8 +415,8 @@ private fun ModelFields(model: AppModel, role: CloudModelUse, catalog: CloudCata
         ?: model.t("档位 ${levels.indexOf(value) + 1}", "Level ${levels.indexOf(value) + 1}")
     val loading = if (switching) model.t("加载中…", "Loading...") else null
     val card = if (onboarding) Modifier.testTag("cloud-model-card") else Modifier
-    Surface(card.fillMaxWidth(), shape = if (onboarding) RoundedCornerShape(14.dp) else LinearTokens.lg,
-        border = linearBorder, color = if (onboarding) linear.cloudCard else linear.panel,
+    Surface(card.fillMaxWidth(), shape = if (onboarding) RoundedCornerShape(14.dp) else ProfileStyle.shape,
+        border = if (onboarding) linearBorder else null, color = if (onboarding) linear.cloudCard else ProfileStyle.card,
         shadowElevation = if (onboarding) 2.dp else 0.dp) {
         Column(if (onboarding) Modifier.padding(20.dp) else Modifier,
             verticalArrangement = Arrangement.spacedBy(if (onboarding) 14.dp else 0.dp)) {
@@ -423,20 +425,20 @@ private fun ModelFields(model: AppModel, role: CloudModelUse, catalog: CloudCata
                 if (agent != catalog.selectable[index]) catalog.selection(role, catalog.selectable[index])?.let(change)
             }
             if (agent != null) {
-                if (!onboarding) HorizontalDivider(color = linear.border)
+                if (!onboarding) ProfileDivider()
                 ModelOption(model.t("模型", "Model"), variant?.name ?: model.t("请选择", "Select"), prefix + "-model", enabled, onboarding,
                     agent.models.map { it.name to (it.id == selection?.model) }, loading) { index -> change(agent.selection(agent.models[index], selection?.thinking)) }
             } else if (!onboarding) {
-                HorizontalDivider(color = linear.border)
+                ProfileDivider()
                 ModelOption(model.t("模型", "Model"), model.t("请选择", "Select"),
                     prefix + "-model", false, false, emptyList()) {}
             }
             if (levels.isNotEmpty() && selection != null) {
-                if (!onboarding) HorizontalDivider(color = linear.border)
+                if (!onboarding) ProfileDivider()
                 ModelOption(model.t("思考强度", "Thinking"), level(selection.thinking), prefix + "-thinking", enabled, onboarding,
                     levels.map { level(it) to (it == selection.thinking) }, loading) { index -> change(selection.copy(thinking = levels[index])) }
             } else if (!onboarding) {
-                HorizontalDivider(color = linear.border)
+                ProfileDivider()
                 ModelOption(model.t("思考强度", "Thinking"), model.t("不可调节", "Not adjustable"),
                     prefix + "-thinking", false, false, emptyList(), loading) {}
             }

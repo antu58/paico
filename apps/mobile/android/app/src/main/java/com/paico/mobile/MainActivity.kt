@@ -1188,9 +1188,8 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                     if (privacy) PrivacyPolicyContent(model)
                     else {
                         ProfileHero(model) { accountOpen = true }
-                        ProfileCard {
-                            PaiEngineEntry(model) { engineOpen = true }
-                            ProfileDivider(icon = true)
+                        PaiEngineEntry(model) { engineOpen = true }
+                        ProfileCard(model.t("扩展", "Extensions")) {
                             SecretsEntry(model) { secretsOpen = true }
                         }
                         ProfilePreferences(model, model.t("通用", "General"))
@@ -1266,6 +1265,17 @@ internal fun UploadTargetSetting(model: AppModel) {
 
 @Composable
 private fun PaiEngineEntry(model: AppModel, open: () -> Unit) {
+    ProfileCard {
+        Column(Modifier.fillMaxWidth().testTag("pai-engine").clickable(onClick = open)) {
+            PaiEngineHeader(model)
+            HorizontalDivider(Modifier.padding(horizontal = 15.dp), color = ProfileStyle.separator)
+            Box(Modifier.padding(horizontal = 15.dp, vertical = 12.dp)) { CloudStorageUsage(model) }
+        }
+    }
+}
+
+@Composable
+private fun PaiEngineHeader(model: AppModel) {
     val setup = model.workspace.cloudSetup
     val active = (setup?.chat ?: setup?.exec)?.engine?.let { CloudEngine.from(it)?.title }
     val count = setup?.loggedInCount ?: 0
@@ -1273,7 +1283,7 @@ private fun PaiEngineEntry(model: AppModel, open: () -> Unit) {
     val summary = if (setup != null) listOfNotNull(active, signedIn).joinToString(" · ")
         else model.workspace.nodes.firstOrNull { it.isCloud }?.engines.orEmpty()
             .joinToString(" / ") { CloudEngine.from(it)?.title ?: it }
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("pai-engine").clickable(onClick = open)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .padding(horizontal = 15.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val tint = linear.secondary
@@ -1327,20 +1337,15 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 ProfileHero(model) { accountOpen = true }
-                ProfileCard {
-                    PaiEngineEntry(model) { engineOpen = true }
-                    ProfileDivider(icon = true)
-                    SecretsEntry(model) { secretsOpen = true }
-                }
+                PaiEngineEntry(model) { engineOpen = true }
                 ProfileCard(model.t("扩展", "Extensions")) {
                     if (!wide) {
                         MeEntry(model, pageTitle(model, Page.Projects), Page.Projects)
                         ProfileDivider(icon = true)
                     }
                     MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
-                    if (!wide) {
-                        ProfileDivider(icon = true)
-                    }
+                    ProfileDivider(icon = true)
+                    SecretsEntry(model) { secretsOpen = true }
                 }
                 if (!wide) ProfilePreferences(model, model.t("偏好设置", "Preferences"))
                 ProfileCard(model.t("关于", "About")) {

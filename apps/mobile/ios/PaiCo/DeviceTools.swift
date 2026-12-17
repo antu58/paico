@@ -449,10 +449,10 @@ struct DeviceToolsSection: View {
                 .accessibilityIdentifier("device-tools-heading")
             if let tools = node.tools, !tools.isEmpty {
                 ForEach(Array(tools.enumerated()), id: \.offset) { _, tool in
-                    SkiffCard { row(tool) }
+                    toolCard { row(tool) }
                 }
             } else {
-                SkiffCard {
+                toolCard {
                     Text(p.text("暂时无法获取工具状态", "Tool status unavailable"))
                         .font(.system(size: 13)).foregroundStyle(SkiffTheme.muted)
                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -482,6 +482,14 @@ struct DeviceToolsSection: View {
                 .accessibilityIdentifier("device-tool-disconnect-confirm")
         } message: {
             Text(controller.failure?.message(p) ?? p.text("仅在此设备上退出 GitHub。", "This signs out of GitHub on this device only."))
+        }
+    }
+
+    @ViewBuilder private func toolCard<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
+        if node.isCloud {
+            ProfileGroup { content().padding(14) }
+        } else {
+            SkiffCard { content() }
         }
     }
 

@@ -184,7 +184,7 @@ struct SecretsView: View {
         }
         .scrollContentBackground(.hidden)
         .background(ProfileStyle.canvas)
-        .navigationTitle(p.text("密钥管理", "Secrets"))
+        .navigationTitle(p.text("密钥", "Secrets"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

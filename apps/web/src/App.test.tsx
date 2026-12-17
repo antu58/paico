@@ -1198,10 +1198,14 @@ describe("scheduled tasks", () => {
     const mobile = () => [...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")];
     expect(mobile().map(b=>b.textContent)).toEqual(["Chats","Tasks","Devices","Search","Me"]);
     await click(mobile()[4]);
-    expect([...host.querySelectorAll(".profile-link")].map(b=>b.textContent)).toEqual(["Projects","Skills"]);
+    expect([...host.querySelectorAll(".profile-link")].map(b=>b.textContent)).toEqual(["Projects","Skills","Secrets"]);
     expect(host.querySelector(".profile-identity")?.getAttribute("aria-label")).toBe("Account Center");
     expect(host.querySelector(".profile-page .user-avatar-trigger")).toBeNull();
-    expect(host.querySelector(".profile-storage")).toBeTruthy();
+    expect(host.querySelector(".profile-identity")?.parentElement?.querySelector(".cloud-storage")).toBeNull();
+    expect(host.querySelector(".pai-engine-entry .storage-legend")?.textContent).toMatch(/Pais .*Tasks .*Free .*Total /);
+    await click(host.querySelector<HTMLElement>(".pai-engine-entry .storage-legend")!);
+    expect(document.querySelector(".pai-engine-dialog .storage-legend")?.textContent).toBe(host.querySelector(".pai-engine-entry .storage-legend")?.textContent);
+    await click(document.querySelector<HTMLButtonElement>(".pai-engine-dialog .modal-title button")!);
     expect(host.querySelector(".profile-page > .profile-card:last-child")?.textContent).toBe("Sign out");
     await click(mobile()[1]);
  const link = [...host.querySelectorAll<HTMLButtonElement>(".task-filters button")].find(b=>b.textContent==="Schedules")!;
@@ -1820,7 +1824,7 @@ describe("workspace title bar", () => {
     expect(menu.querySelector(".account-identity strong")?.textContent).toBe("开发派派");
     expect(menu.querySelector(".account-identity small")?.textContent).toBe("preview@skiff.local");
     expect(menu.querySelector(".menu-divider")).toBeTruthy();
-    expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号中心","派派引擎Codex / Agy","密钥管理","设置","退出登录"]);
+    expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号中心",expect.stringMatching(/^派派引擎Codex \/ Agy派派 /),"密钥","设置","退出登录"]);
     await click([...menu.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="设置")!);
     const themeSelect=document.querySelector<HTMLSelectElement>('.settings-dialog select[aria-label="外观"]')!;
     await act(async()=>{themeSelect.value="light";themeSelect.dispatchEvent(new Event("change",{bubbles:true}));});

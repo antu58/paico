@@ -207,6 +207,12 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertFalse(app.buttons["skiff-node-row-preview-browser"].exists)
             capture("devices")
             showPaiSettings(app)
+            let engine = app.buttons["skiff-pai-engine"].firstMatch
+            let secrets = app.buttons["skiff-secrets"].firstMatch
+            XCTAssertTrue(secrets.waitForExistence(timeout: 5))
+            XCTAssertTrue(engine.label.contains("闲置"), engine.label)
+            XCTAssertTrue(secrets.label.contains("密钥"))
+            if phone { XCTAssertGreaterThan(secrets.frame.minY, app.buttons["skiff-profile-skills"].frame.minY) }
             capture("me")
             if phone { app.swipeUp() }
             XCTAssertTrue(app.buttons["skiff-upload-target-picker"].firstMatch.waitForExistence(timeout: 5))
@@ -217,9 +223,15 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(app.buttons["cloud-refresh-codex"].firstMatch.waitForExistence(timeout: 8))
             capture("engine")
             let refresh = app.buttons["cloud-refresh-codex"].firstMatch
-            if !refresh.isHittable { app.swipeUp() }
+            if phone { XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].exists) }
+            app.swipeUp()
             XCTAssertTrue(refresh.isHittable)
             capture("models")
+            app.navigationBars["派派引擎"].buttons.firstMatch.tap()
+            XCTAssertTrue(secrets.waitForExistence(timeout: 5))
+            secrets.tap()
+            XCTAssertTrue(app.navigationBars["密钥"].waitForExistence(timeout: 5))
+            capture("secrets")
             app.terminate()
             app.launchArguments = args + ["--preview-no-devices"]
             app.launch()
@@ -2792,7 +2804,7 @@ final class PaiCoUITests: XCTestCase {
                                    "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
-            let storage = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", zh ? "个人云空间" : "Personal Cloud Space")).firstMatch
+            let storage = app.buttons["skiff-pai-engine"].firstMatch
             if UIDevice.current.userInterfaceIdiom == .phone {
                 app.buttons["skiff-phone-tab-me"].tap()
                 XCTAssertTrue(storage.waitForExistence(timeout: 5))
@@ -2808,7 +2820,7 @@ final class PaiCoUITests: XCTestCase {
             let create = app.buttons["skiff-create-pat"]
             XCTAssertTrue(create.waitForExistence(timeout: 10))
             if UIDevice.current.userInterfaceIdiom == .phone { XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists) }
-            if UIDevice.current.userInterfaceIdiom != .phone { XCTAssertTrue(storage.waitForExistence(timeout: 5)) }
+            XCTAssertFalse(storage.exists)
             screenshot("Stage3 account native " + suffix)
             let email = app.buttons["skiff-account-email"]
             XCTAssertTrue(email.exists)

@@ -46,6 +46,7 @@ import {
 } from "./api/models";
 import { desktop } from "./desktop";
 import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
+import { CloudStorage } from "./components/CloudStorage";
 import { SecretsDialog } from "./components/SecretsDialog";
 import { AccountCenter } from "./components/AccountCenter";
 import { isReadyAgent } from "./api/agentModels";
@@ -1755,18 +1756,21 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     ? [activeName, count && (lang==="zh" ? `已登录 ${count} 个` : `${count} signed in`)].filter(Boolean).join(" · ")
     : cloudNode?.agents.filter(isReadyAgent).map(agent=>agent.name).join(" / ");
   const engineTitle = lang==="zh" ? "派派引擎" : "Pai Engine";
-  const engineEntry = <><button type="button" className="pai-engine-entry" onClick={()=>{
+  const engineEntry = <button type="button" className="pai-engine-entry" onClick={()=>{
     setAccountPinned(false);
     setEngineOpen(true);
   }}>
-    <Cpu size={18} aria-hidden="true"/>
-    <span><strong>{engineTitle}</strong><small>{summary || (lang==="zh" ? "点击配置引擎" : "Set up Pai Engine")}</small></span>
-    <ChevronRight size={16} aria-hidden="true"/>
-  </button>
-  <button type="button" className="pai-engine-entry" onClick={()=>{setAccountPinned(false);setSecretsOpen(true);}}>
-    <KeyRound size={18} aria-hidden="true"/><span><strong>{lang==="zh"?"密钥管理":"Secrets"}</strong></span>
-    <ChevronRight size={16} aria-hidden="true"/>
-  </button></>;
+    <span className="pai-engine-header">
+      <Cpu size={20} aria-hidden="true"/>
+      <span><strong>{engineTitle}</strong><small>{summary || (lang==="zh" ? "点击配置引擎" : "Set up Pai Engine")}</small></span>
+      <ChevronRight size={16} aria-hidden="true"/>
+    </span>
+    <CloudStorage node={cloudNode} lang={lang}/>
+  </button>;
+  const secretsEntry = <button type="button" className="profile-link profile-item" onClick={()=>{setAccountPinned(false);setSecretsOpen(true);}}>
+    <KeyRound size={20} aria-hidden="true"/>{lang==="zh"?"密钥":"Secrets"}
+    <ChevronRight size={17} aria-hidden="true"/>
+  </button>;
   const accountOptions = (
     <>
       <div className="account-identity">
@@ -1786,6 +1790,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           {lang==="zh"?"账号中心":"Account Center"}<ChevronRight size={14}/>
         </button>
         {engineEntry}
+        {secretsEntry}
         <button onClick={()=>openSettings()}>
           <Settings2 size={16} strokeWidth={1.5}/>
           {lang==="zh"?"设置":"Settings"}<ChevronRight size={14}/>
@@ -2016,6 +2021,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                 <ChevronRight size={17} />
               </button>
             ))}
+          {secretsEntry}
         </div>
         <h2 className="profile-label">{lang==="zh"?"偏好设置":"Preferences"}</h2>
         <ProfilePreferences {...profileProps}/>
@@ -2231,7 +2237,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             </Empty>}
       </Modal>}
       {secretsOpen && <SecretsDialog client={api.secrets} bots={state.bots} lang={lang} close={()=>setSecretsOpen(false)}/>}
-      {settingsTab && !engineOpen && !secretsOpen && !accountCenterOpen && <SettingsDialog {...profileProps} engineEntry={engineEntry} key={settingsTab} initialTab={settingsTab}/>}
+      {settingsTab && !engineOpen && !secretsOpen && !accountCenterOpen && <SettingsDialog {...profileProps} engineEntry={engineEntry} secretsEntry={secretsEntry} key={settingsTab} initialTab={settingsTab}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
   </>);

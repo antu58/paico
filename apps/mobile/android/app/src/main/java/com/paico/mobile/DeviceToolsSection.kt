@@ -31,15 +31,20 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
         model.attachDeviceTools(presentation, node.node_id)
         onDispose { controller.detach(presentation) }
     }
+    @Composable fun toolCard(content: @Composable () -> Unit) {
+        Surface(Modifier.fillMaxWidth(), shape = if (node.isCloud) ProfileStyle.shape else LinearTokens.lg,
+            color = if (node.isCloud) ProfileStyle.card else linear.panel,
+            border = if (node.isCloud) null else linearBorder, content = content)
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.testTag("device-tools-heading")) { Heading(model.t("第三方工具", "Third-Party Tools")) }
-        if (node.tools.isEmpty()) Surface(Modifier.fillMaxWidth(), shape = LinearTokens.lg, color = linear.panel, border = linearBorder) {
+        if (node.tools.isEmpty()) toolCard {
             Box(Modifier.heightIn(min = 64.dp).padding(12.dp), contentAlignment = Alignment.Center) {
                 Text(model.t("暂时无法获取工具状态", "Tool status unavailable"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
             }
         }
         node.tools.forEach { tool ->
-            Surface(Modifier.fillMaxWidth(), shape = LinearTokens.lg, color = linear.panel, border = linearBorder) {
+            toolCard {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PlugIcon()

@@ -82,7 +82,7 @@ async (page) => {
     if(width<768) await page.locator(".mobile-nav").getByRole("button",{name:"我的",exact:true}).click();
     else await page.locator(".account-button").click();
     await page.locator(".pai-engine-entry:visible").click();
-    const card=page.locator(".cloud-storage").first();await card.waitFor();
+    const card=page.locator(".pai-engine-dialog .cloud-storage");await card.waitFor();
     const cloud=(await snapshot()).nodes.find(n=>n.type==="cloud").cloud_storage;
     const format=bytes=>bytes>=1024**3?(bytes/1024**3).toFixed(1)+" GB":bytes>=1024**2?(bytes/1024**2).toFixed(1)+" MB":bytes>=1024?(bytes/1024).toFixed(1)+" KB":bytes.toFixed(0)+" B";
     const legend=(await card.innerText());

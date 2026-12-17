@@ -54,10 +54,15 @@ class NodeScreenUiTest {
             tag("node-row-cloud").assertDoesNotExist()
             tag("node-row-browser-preview").assertDoesNotExist()
             shot(theme, "devices")
-            compose.runOnIdle { model.page = Page.Me }
-            tag("pai-engine").assertIsDisplayed()
+            val wide = compose.onAllNodesWithTag("tablet-user-menu-trigger").fetchSemanticsNodes().isNotEmpty()
+            if (wide) {
+                tag("tablet-user-menu-trigger").performClick()
+                tag("tablet-user-Settings").performClick()
+            } else compose.runOnIdle { model.page = Page.Me }
+            tag("pai-engine").assertIsDisplayed().assertTextContains("闲置 ", substring = true)
+            tag("secrets-entry").assertTextContains("密钥")
             shot(theme, "me")
-            tag("upload-target-picker").performScrollTo().assertTextContains("个人云空间")
+            if (!wide) tag("upload-target-picker").performScrollTo().assertTextContains("个人云空间")
             shot(theme, "preferences")
             tag("pai-engine").performScrollTo().performClick()
             compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-add-agent").fetchSemanticsNodes().isNotEmpty() }
@@ -65,8 +70,15 @@ class NodeScreenUiTest {
             shot(theme, "engine")
             tag("cloud-add-agent").performScrollTo()
             tag("cloud-refresh-codex").performScrollTo()
+            tag("cloud-refresh-claude").performScrollTo().assertIsDisplayed()
             shot(theme, "models")
             compose.onNodeWithContentDescription("返回").performClick()
+            tag("secrets-entry").performScrollTo().performClick()
+            tag("secrets-screen").assertIsDisplayed()
+            compose.onNodeWithText("密钥").assertIsDisplayed()
+            shot(theme, "secrets")
+            compose.onNodeWithContentDescription("返回").performClick()
+            if (wide) compose.onNodeWithContentDescription("关闭设置").performClick()
         }
         empty.set(true)
         compose.runOnIdle { model.page = Page.Nodes; model.refresh() }
@@ -199,10 +211,9 @@ class NodeScreenUiTest {
             if (InstrumentationRegistry.getArguments().getString("viewport") != "tablet") {
                 compose.onNodeWithContentDescription(if (english) "Back" else "返回").performClick()
                 compose.runOnIdle { model.page = Page.Me }
-                compose.onNodeWithTag("storage-breakdown").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithTag("storage-breakdown")
-                    .assert(hasAnyDescendant(hasText(if (english) "Personal Cloud Space" else "个人云空间")))
-                compose.onNodeWithTag("storage-breakdown").assert(hasAnyDescendant(hasText(" / ", substring = true)))
+                compose.onNodeWithTag("pai-engine").performScrollTo().assertIsDisplayed()
+                    .assertTextContains(if (english) "Free " else "闲置 ", substring = true)
+                    .assertTextContains(if (english) "Total " else "共 ", substring = true)
                 captureUxScreenshot("profile-cloud-storage-${language.name}")
             }
         }

@@ -30,7 +30,7 @@ export function SecretsDialog({client,lang,bots,close}:Props) {
   const create=t("新建密钥","New secret");
   if(editing!==undefined) return <SecretEditor client={client} lang={lang} bots={bots} row={editing}
     close={()=>{edit(undefined);void load();}}/>;
-  return <Modal className="vault-dialog" title={t("密钥管理","Secrets")} close={close} closeLabel={t("关闭","Close")}
+  return <Modal className="vault-dialog" title={t("密钥","Secrets")} close={close} closeLabel={t("关闭","Close")}
     footer={<button className="primary" onClick={()=>edit(null)}><Plus size={16}/>{create}</button>}>
     {error && <div className="vault-empty" role="alert">{t("无法加载密钥","Unable to load secrets")}
       <button className="secondary" onClick={()=>void load()}>{t("重试","Retry")}</button></div>}

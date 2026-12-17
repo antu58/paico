@@ -152,7 +152,7 @@ internal fun SecretsEntry(model: AppModel, open: () -> Unit) {
             drawLine(ink, Offset(9*u, 11*u), Offset(2*u, 18*u), 1.6f*u)
             drawLine(ink, Offset(5*u, 15*u), Offset(7*u, 17*u), 1.6f*u)
         }
-        Text(model.t("密钥管理", "Secrets"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = linear.ink)
+        Text(model.t("密钥", "Secrets"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = linear.ink)
         LinearChevronRight(color = linear.secondary, size = 14.dp)
     }
 }
@@ -172,7 +172,7 @@ internal fun SecretsScreen(model: AppModel, back: () -> Unit) {
         catch (_: Exception) { failed = true }
     }
     Column(Modifier.fillMaxSize().background(ProfileStyle.canvas).testTag("secrets-screen")) {
-        PageTopBar(model, model.t("密钥管理", "Secrets"), back, containerColor = ProfileStyle.canvas) {
+        PageTopBar(model, model.t("密钥", "Secrets"), back, containerColor = ProfileStyle.canvas) {
             LinearIconAction("+", model.t("新建密钥", "New secret"), Modifier.testTag("secret-create")) {
                 editor = SecretMetadata("", "", "", "env", "", "", "", true, emptyList(), "")
             }

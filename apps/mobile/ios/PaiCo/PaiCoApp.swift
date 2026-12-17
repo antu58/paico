@@ -1569,7 +1569,8 @@ struct ProfileView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("skiff-profile-skills")
-
+                            ProfileSeparator(inset: 47)
+                            SecretsEntry()
                         }
                     }
 
@@ -1624,6 +1625,7 @@ struct ProfileView: View {
             }
         }
         .background(ProfileStyle.canvas.ignoresSafeArea())
+        .navigationDestination(for: SettingsRoute.self) { SettingsDestination(route: $0) }
         .navigationDestination(for: ProfileRoute.self) { route in
             Group {
                 switch route {
@@ -1681,48 +1683,11 @@ struct ProfileSeparator: View {
 }
 
 private struct ProfileCard<Link: View>: View {
-    @EnvironmentObject private var state: AppState
     @ViewBuilder let link: () -> Link
 
     var body: some View {
         ProfileGroup {
             link().buttonStyle(.plain).accessibilityIdentifier("skiff-account-center")
-            if let cloud = state.workspace.nodes.first(where: \.isCloud) {
-                ProfileStorage(node: cloud)
-            }
-        }
-    }
-}
-
-struct ProfileStorage: View {
-    @EnvironmentObject private var p: Preferences
-    let node: Node
-    var body: some View {
-        if let usage = node.storageUsageLabel(p) {
-            VStack(spacing: 8) {
-                HStack {
-                    Text(p.text("个人云空间", "Personal Cloud Space"))
-                    Spacer(minLength: 4)
-                    if let used = node.storage_used_bytes, let quota = node.storage_quota_bytes {
-                        let format = ByteCountFormatStyle(style: .binary).locale(p.locale)
-                        Text(used.formatted(format) + " / " + quota.formatted(format)).monospacedDigit()
-                    } else {
-                        Text(usage).monospacedDigit()
-                    }
-                }
-                .font(.system(size: 12.5)).foregroundStyle(SkiffTheme.muted)
-                if let fraction = node.personalStorageFraction {
-                    GeometryReader { proxy in
-                        Capsule().fill(ProfileStyle.subtle).overlay(alignment: .leading) {
-                            Capsule().fill(fraction >= 1 ? SkiffTheme.danger : fraction >= 0.85 ? SkiffTheme.amber : SkiffTheme.accent)
-                                .frame(width: max(0, min(1, fraction)) * proxy.size.width)
-                        }
-                    }.frame(height: 4)
-                }
-            }
-            .padding(.vertical, 12)
-            .overlay(alignment: .top) { ProfileStyle.separator.frame(height: 1) }
-            .padding(.horizontal, 15)
         }
     }
 }
@@ -1812,7 +1777,7 @@ struct TabletUserMenu: View {
         .sheet(item: $destination) { selected in
             switch selected {
             case .account:
-                AccountCenterView(sheet: true, showsWorkspaceUsage: true).skiffSheetNavigation()
+                AccountCenterView(sheet: true).skiffSheetNavigation()
                     .presentationDetents([.large])
             case .settings:
                 if #available(iOS 18, *) {
@@ -2043,6 +2008,30 @@ struct PhysicalDevicesEmptyState: View {
     }
 }
 
+private enum SettingsRoute: Hashable { case engine, secrets }
+
+private struct SettingsDestination: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let route: SettingsRoute
+
+    var body: some View {
+        switch route {
+        case .secrets: SecretsView()
+        case .engine:
+            if let node = state.workspace.nodes.first(where: \.isCloud) {
+                NodeDetail(node: node)
+            } else {
+                ContentUnavailableView {
+                    Label(p.text("派派引擎暂时不可用", "Pai Engine unavailable"), systemImage: "cpu")
+                } actions: {
+                    Button(p.text("重试", "Retry")) { state.requestSync(workspace: true, transfers: false, refreshNodes: true) }
+                }
+            }
+        }
+    }
+}
+
 private struct PaiEngineCard: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -2066,32 +2055,34 @@ private struct PaiEngineCard: View {
 
     var body: some View {
         ProfileGroup {
-            NavigationLink {
-                if let node {
-                    NodeDetail(node: node)
-                } else {
-                    ContentUnavailableView {
-                        Label(p.text("派派引擎暂时不可用", "Pai Engine unavailable"), systemImage: "cpu")
-                    } actions: {
-                        Button(p.text("重试", "Retry")) { state.requestSync(workspace: true, transfers: false, refreshNodes: true) }
-                    }
+            NavigationLink(value: SettingsRoute.engine) {
+                VStack(spacing: 0) {
+                    SkiffSurfaceRow(title: p.text("派派引擎", "Pai Engine"), subtitle: summary, chevron: true, leading: {
+                        Image(systemName: "cpu").foregroundStyle(SkiffTheme.muted).frame(width: 22)
+                    })
+                    ProfileSeparator().padding(.trailing, 15)
+                    StorageBreakdown(usage: state.workspace.account?.cloud_storage)
+                        .padding(.horizontal, 15).padding(.vertical, 12)
                 }
-            } label: {
-                SkiffSurfaceRow(title: p.text("派派引擎", "Pai Engine"), subtitle: summary, chevron: true, leading: {
-                    Image(systemName: "cpu").foregroundStyle(SkiffTheme.muted).frame(width: 22)
-                })
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("skiff-pai-engine")
-            ProfileSeparator(inset: 48)
-            NavigationLink { SecretsView() } label: {
-                SkiffSurfaceRow(title: p.text("密钥管理", "Secrets"), chevron: true, leading: {
-                    Image(systemName: "key").foregroundStyle(SkiffTheme.muted).frame(width: 22)
-                })
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("skiff-secrets")
         }
+    }
+}
+
+private struct SecretsEntry: View {
+    @EnvironmentObject private var p: Preferences
+
+    var body: some View {
+        NavigationLink(value: SettingsRoute.secrets) {
+            SkiffSurfaceRow(title: p.text("密钥", "Secrets"), chevron: true, leading: {
+                Image(systemName: "key").foregroundStyle(SkiffTheme.muted).frame(width: 22)
+            })
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("skiff-secrets")
     }
 }
 
@@ -2108,6 +2099,10 @@ struct TabletSettingsView: View {
                         NavigationLink { AccountCenterView() } label: { ProfileIdentityRow() }
                     }
                     PaiEngineCard()
+                    VStack(alignment: .leading, spacing: 8) {
+                        SkiffSectionHeader(p.text("扩展", "Extensions")).padding(.horizontal, 10)
+                        ProfileGroup { SecretsEntry() }
+                    }
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("通用", "General")).padding(.horizontal, 10)
                         PreferenceRows()
@@ -2139,6 +2134,7 @@ struct TabletSettingsView: View {
             }
         }
         .background(ProfileStyle.canvas.ignoresSafeArea())
+        .navigationDestination(for: SettingsRoute.self) { SettingsDestination(route: $0) }
         .navigationTitle(p.text("设置", "Settings"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

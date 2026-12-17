@@ -45,6 +45,7 @@ private fun Split(
     list: @Composable () -> Unit, detail: @Composable () -> Unit,
     detailTitle: String, page: Page, actions: @Composable RowScope.() -> Unit = {},
     listWidth: Dp = 264.dp,
+    groupedDetail: Boolean = false,
     emptyDetail: (@Composable () -> Unit)? = null
 ) {
     val fullDetail = !wide && selected
@@ -69,7 +70,7 @@ private fun Split(
             }
         }
     } else {
-        val background = if (!selected && page == Page.Nodes) ProfileStyle.canvas else linear.canvas
+        val background = if (groupedDetail || (!selected && page == Page.Nodes)) ProfileStyle.canvas else linear.canvas
         Column(Modifier.fillMaxSize().background(background)) {
             PageTopBar(
                 model, if (fullDetail) detailTitle else pageTitle(model, page),
@@ -590,9 +591,11 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                         nodeDetailSections(n).forEach { section ->
                             when (section) {
                                 NodeDetailSection.DeviceInfo -> {
-                                    Panel {
-                                        Heading(if (n.isCloud) model.t("个人云空间", "Personal Cloud Space") else model.t("设备信息", "Device Info"))
-                                        if (!n.isCloud && n.alias.isNotBlank() && n.displayName != n.name) {
+                                    if (n.isCloud) ProfileCard(model.t("个人云空间", "Personal Cloud Space")) {
+                                        Box(Modifier.padding(15.dp)) { CloudStorageUsage(model) }
+                                    } else Panel {
+                                        Heading(model.t("设备信息", "Device Info"))
+                                        if (n.alias.isNotBlank() && n.displayName != n.name) {
                                             Text(
                                                 model.t("原名称", "Original name") + " · " + n.name,
                                                 style = MaterialTheme.typography.bodySmall, color = linear.secondary,
@@ -600,25 +603,22 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        if (n.isCloud) CloudStorageUsage(model, n)
-                                        else {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                LinearStatus(
-                                                    if (n.online) model.t("设备在线", "Device online") else model.t("设备离线", "Device offline"),
-                                                    color = if (n.online) linear.success else linear.secondary, dot = true
-                                                )
-                                                n.osVersion?.takeIf { it.isNotBlank() }?.let {
-                                                    Text(it, style = MaterialTheme.typography.bodySmall, color = linear.ink)
-                                                }
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            LinearStatus(
+                                                if (n.online) model.t("设备在线", "Device online") else model.t("设备离线", "Device offline"),
+                                                color = if (n.online) linear.success else linear.secondary, dot = true
+                                            )
+                                            n.osVersion?.takeIf { it.isNotBlank() }?.let {
+                                                Text(it, style = MaterialTheme.typography.bodySmall, color = linear.ink)
                                             }
-                                            val parts = hardwareLine(n, model.display.english())?.parts.orEmpty()
-                                            if (parts.isNotEmpty()) FlowRow(
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                parts.forEach { part ->
-                                                    LinearStatus(part.text, color = if (part.high) linear.warning else linear.secondary)
-                                                }
+                                        }
+                                        val parts = hardwareLine(n, model.display.english())?.parts.orEmpty()
+                                        if (parts.isNotEmpty()) FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            parts.forEach { part ->
+                                                LinearStatus(part.text, color = if (part.high) linear.warning else linear.secondary)
                                             }
                                         }
                                     }
@@ -779,7 +779,7 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
         }
     }, detailTitle = node?.let(model::nodeDisplayName).orEmpty(), page = Page.Nodes, actions = {
         if (!wide && node != null && !node.isCloud) NodeMoreMenu(model, node, ops, Modifier.padding(end = 24.dp)) { selectAction(node, it) }
-    }, listWidth = 264.dp, emptyDetail = {
+    }, groupedDetail = node?.isCloud == true, emptyDetail = {
         if (model.workspace.nodes.none { it.isPhysical }) PhysicalDevicesEmptyState(model)
         else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
     })
