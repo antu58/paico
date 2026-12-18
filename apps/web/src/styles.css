@@ -753,7 +753,7 @@ code {
 }
 .account-options button { min-height: 35px; }
 .account-options button > svg:first-child { width: 16px; height: 16px; stroke-width: 1.5; flex: 0 0 16px; color: var(--muted); }
-.account-options button > svg:last-child:not(:first-child) { flex-shrink: 0; }
+.account-options button > svg:last-child:not(:first-child) { width: 14px; height: 14px; flex-shrink: 0; }
 .menu-divider { height: 1px; margin: 4px 0; background: var(--floating-divider); }
 .account-options button > span,
 .account-options button > svg:last-child:not(:first-child),
@@ -4983,23 +4983,20 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 }
 
 .device-empty-guide { text-wrap: balance; }
-button.pai-engine-entry {
+.profile-canvas > .pai-engine-entry {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   width: 100%;
   text-align: left;
   gap: 12px;
   color: var(--text);
+  padding: 12px 15px;
 }
 .pai-engine-header { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .pai-engine-header > span { display: grid; gap: 3px; flex: 1; min-width: 0; }
 .pai-engine-header small { font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pai-engine-header small, .pai-engine-header svg { color: var(--muted); }
 .pai-engine-entry .cloud-storage { border-top: 1px solid var(--profile-separator); padding-top: 11px; }
-.account-options .pai-engine-entry > span { margin: 0; color: inherit; }
-.account-options .pai-engine-header svg { width: 16px; }
-.account-options .pai-engine-header { gap: 11px; }
-.account-options .pai-engine-entry .cloud-storage { color: var(--muted); }
 .account-options .profile-item { min-height: 35px; padding: 7px 10px; font-size: 13px; border-radius: var(--floating-item-radius); }
 .pai-engine-dialog {
   --dialog-width: 760px;
@@ -5071,7 +5068,6 @@ button.pai-engine-entry {
   box-shadow: 0 1px 2px rgb(15 23 42 / 3%);
 }
 .profile-card + .profile-card, .profile-canvas > .pai-engine-entry { margin-top: 16px; }
-.profile-canvas > .pai-engine-entry { padding: 12px 15px; }
 .profile-canvas .pai-engine-header > svg:last-child { color: var(--profile-weak); display: block; flex: none; }
 .profile-canvas > .pai-engine-entry strong { font-size: 15px; font-weight: 550; }
 .profile-canvas .profile-label, .profile-dialog .account-content-heading h3 {

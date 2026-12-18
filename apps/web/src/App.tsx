@@ -1757,10 +1757,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     ? [activeName, count && (lang==="zh" ? `已登录 ${count} 个` : `${count} signed in`)].filter(Boolean).join(" · ")
     : cloudNode?.agents.filter(isReadyAgent).map(agent=>agent.name).join(" / ");
   const engineTitle = lang==="zh" ? "派派引擎" : "Pai Engine";
-  const engineEntry = <button type="button" className="pai-engine-entry" onClick={()=>{
+  function openEngine() {
     setAccountPinned(false);
     setEngineOpen(true);
-  }}>
+  }
+  const engineEntry = <button type="button" className="pai-engine-entry" onClick={openEngine}>
     <span className="pai-engine-header">
       <Cpu size={20} aria-hidden="true"/>
       <span><strong>{engineTitle}</strong><small>{summary || (lang==="zh" ? "点击配置引擎" : "Set up Pai Engine")}</small></span>
@@ -1790,7 +1791,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           <UserRound size={16} strokeWidth={1.5}/>
           {lang==="zh"?"账号中心":"Account Center"}<ChevronRight size={14}/>
         </button>
-        {engineEntry}
+        <button type="button" className="pai-engine-entry" onClick={openEngine}>
+          <Cpu size={16} strokeWidth={1.5} aria-hidden="true"/>
+          {engineTitle}<ChevronRight size={14} aria-hidden="true"/>
+        </button>
         {secretsEntry}
         <button onClick={()=>openSettings()}>
           <Settings2 size={16} strokeWidth={1.5}/>

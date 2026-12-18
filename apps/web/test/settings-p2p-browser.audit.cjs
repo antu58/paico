@@ -36,7 +36,7 @@ async function run() {
         if(desktop){
           // Menu, shortcut, all settings sections, compact navigation and overlay regression.
           await page.locator(".account-button").click();
-          assert.deepEqual(await page.locator(".account-options button").allTextContents(),[t("账号中心","Account Center"),t("设置","Settings"),t("退出登录","Sign out")]);
+          assert.deepEqual(await page.locator(".account-options button").allTextContents(),[t("账号中心","Account Center"),t("派派引擎","Pai Engine"),t("密钥","Secrets"),t("设置","Settings"),t("退出登录","Sign out")]);
           await screenshot("01-menu");
           await page.locator(".account-options").getByRole("button",{name:t("设置","Settings"),exact:true}).click();
           await dialog.waitFor();await page.keyboard.press("Control+,");assert.equal(await dialog.count(),1);
