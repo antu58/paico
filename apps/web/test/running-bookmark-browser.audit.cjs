@@ -47,13 +47,13 @@ async function inside(page, locator) {
   return rect;
 }
 
-async function checkPills(page, count) {
+async function checkPills(page) {
   const tabs = page.locator(".runtime-tabs button");
   const composer = await frame(page.locator(".composer"));
   const panel = await inside(page,page.locator(".runtime-panel"));
   assert.equal(panel.width,composer.width);
   assert.equal(panel.x,composer.x);
-  assert.equal(await page.locator(".attention-bookmark").count(),count - 1);
+  assert.equal(await page.locator(".attention-bookmark").count(),0);
   assert.ok(await tabs.count() > 0);
   for (const tab of await tabs.all()) {
     await inside(page, tab);
@@ -64,21 +64,6 @@ async function checkPills(page, count) {
     assert.deepEqual(style.slice(0,3),["7px","0px","none"]);
     assert.notEqual(style[3],"rgba(0, 0, 0, 0)");
   }
-}
-
-async function checkPopup(page, trigger, selector, capture) {
-  const button = page.locator(trigger);
-  await button.click();
-  const popup = page.locator(selector);
-  await popup.waitFor();
-  assert.equal(await button.getAttribute("aria-expanded"), "true");
-  const rect = await inside(page, popup);
-  const anchor = await frame(button);
-  assert.ok(rect.bottom <= anchor.y + 1 && rect.right > anchor.x && rect.x < anchor.right, "Popup anchored above the pill");
-  assert.ok(await popup.getByRole("button").count() > 0);
-  await capture();
-  await page.keyboard.press("Escape");
-  await popup.waitFor({ state: "detached" });
 }
 
 async function flow(page, platform, lang, theme, width) {
@@ -128,9 +113,8 @@ async function flow(page, platform, lang, theme, width) {
     await forward.scrollIntoViewIfNeeded();
     await inside(page, collaboration.locator(".message-source"));
     await inside(page, forward.locator(".message-source"));
-    await checkPills(page, 2);
+    await checkPills(page);
     await capture("conversation-dual");
-    await checkPopup(page, ".attention-bookmark", ".attention-popover", () => capture("needs-you"));
     await page.locator(".runtime-tabs [data-kind=device]").click();
     await page.locator(".runtime-panel .runtime-stop").first().waitFor();
     await capture("running");
@@ -139,7 +123,7 @@ async function flow(page, platform, lang, theme, width) {
     await card.locator(".project-card-open").click();
     await drawer.locator(worker).click();
     await page.locator(target).waitFor();
-    await checkPills(page, 1);
+    await checkPills(page);
     await capture("conversation-single");
     const running = page.locator(".runtime-tabs [data-kind=reply]");
     const pillColors = () => running.evaluate(el => {
@@ -149,7 +133,7 @@ async function flow(page, platform, lang, theme, width) {
     const unfocused = await pillColors();
     await page.locator(".composer textarea").focus();
     assert.deepEqual(await pillColors(), unfocused, "Composer focus preserves the independent pill colors");
-    await checkPills(page, 1);
+    await checkPills(page);
     await forward.getByRole("button", { name: lang === "zh" ? "取消排队" : "Cancel queued message", exact: true }).click();
     await forward.waitFor({ state: "detached" });
     assert.equal(await collaboration.evaluate(el=>el.classList.contains("queued-turn")),true);

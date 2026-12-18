@@ -202,12 +202,8 @@ async function audit(browser,origin,v) {
     await openOrigin();
 
     assert.equal(await bookmark.innerText(),label(2));
-    const attention=page.locator(".attention-bookmark");
-    assert.equal(await attention.innerText(),t("2 项待处理","2 awaiting action"));
-    await attention.click();const questions=page.locator(".attention-popover");await bounds(questions);
-    assert.equal(await questions.locator("button").count(),2);await capture("needs-you");
-    await questions.getByText(t("选择发布窗口","Choose a release window"),{exact:true}).click();
-    await page.locator("#message-local-decision.attention-highlight").waitFor();
+    assert.equal(await page.locator(".attention-bookmark").count(),0);
+    await page.locator("#message-local-decision .decision-option").first().waitFor();
     await bounds(bookmark);await bookmark.click();await bounds(pop);
     const workerRow=page.locator(".runtime-tabs [data-kind=device]");
     assert.equal(await workerRow.count(),1);
@@ -229,15 +225,15 @@ async function audit(browser,origin,v) {
     // must let the owner ask Bot1 for progress while its foreground turn is free.
     await page.locator(".composer textarea").fill("Progress?");assert.equal(await page.locator(".send-button").isEnabled(),true);
     await page.locator(".send-button").click();await page.getByText("Reply in the origin.",{exact:true}).waitFor();
-    // Both cards remain actionable after an unrelated reply. Resolving the
-    // local one leaves only the cross-Bot target. Resolving that hides the tab.
+    // Both original cards remain actionable after an unrelated reply.
     await page.locator("#message-local-decision .decision-option").first().click();
     await page.locator("#message-local-decision .primary").click();
-    await page.getByRole("button",{name:t("1 项待处理","1 awaiting action")}).click();
-    await page.locator(".attention-popover .running-session-item").click();await chat("target-2").waitFor();
-    await page.locator("#message-remote-decision.attention-highlight .decision-option").first().click();
+    await page.locator("#message-local-decision .primary").waitFor({state:"detached"});
+    await card("waiting_user").locator(".activity-toggle").click();
+    await card("waiting_user").locator(".collaboration-open").click();await chat("target-2").waitFor();
+    await page.locator("#message-remote-decision .decision-option").first().click();
     await page.locator("#message-remote-decision .primary").click();
-    await attention.waitFor({state:"detached"});await openOrigin();
+    await page.locator("#message-remote-decision .primary").waitFor({state:"detached"});await openOrigin();
     state.sessions[2].status="idle";state.collaborations[1].status="completed";state.collaborations[1].result_summary=t("平板排版已核对。","Tablet layout checked.");
     state.sessions[0].messages.push({id:"receipt",role:"assistant",content:t("排版检查已完成。","The layout review is complete."),created_at:now()});
     changed("collaboration.updated","order-1");

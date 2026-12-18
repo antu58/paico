@@ -75,9 +75,9 @@ async function verify(browser, width, height, theme) {
       await hit(expanded ? card : arrow);
       await find(".worker-card .activity-content").waitFor({state:"hidden"});
     }
-    await find(".attention-bookmark").tap();
-    await find(".attention-popover").waitFor();
-    await page.keyboard.press("Escape");
+    assert.deepEqual(await find(".runtime-tabs button").evaluateAll(tabs=>tabs.map(tab=>tab.dataset.kind)),["device","collaboration"]);
+    // Close the panel before switching sessions.
+    await find(".runtime-tabs [data-kind=collaboration]").tap();
     // UI-04. Both edges and the selected title remain visible after changing the sidebar.
     if (width>=768) {
       assert.ok(await find(".session-tab-title").evaluateAll(els=>els.length>=5 && els.every(el=>el.clientWidth>=Math.min(48,el.scrollWidth))));
@@ -90,6 +90,11 @@ async function verify(browser, width, height, theme) {
           return tab.x>=bar.x-1 && tab.right<=bar.right+1;
         });
       }
+      await find(".session-tab-select").filter({hasText:"技能清理"}).click();
+      await find(".workspace-action-card").waitFor();
+      await settle();
+      assert.equal(await find(".composer-overlay,.session-runtime,.attention-bookmark").count(),0);
+      await shot("pending");
       await find(".session-tab-select").filter({hasText:"发布与配置"}).click();
     }
     // UI-03. Title whitespace opens details and never stops execution.

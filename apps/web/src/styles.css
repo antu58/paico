@@ -3795,29 +3795,6 @@ button.runtime-title:hover { color:var(--text); }
   .memory-save-hint { transition: opacity 120ms linear; }
   .memory-save-hint.is-exiting { transform: none; }
 }
-.attention-bookmark {
-  pointer-events: auto;
-  flex: none;
-  position: relative;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: var(--running-bookmark-bg);
-  background-clip: padding-box;
-  color: var(--running-bookmark-text);
-  font-size: 12px;
-  white-space: nowrap;
-}
-.attention-bookmark { color: var(--danger); background-color: var(--danger-bg); }
-.attention-bookmark:hover, .attention-bookmark[aria-expanded="true"] { background-color: color-mix(in srgb,var(--danger) 13%,var(--surface)); }
-.attention-highlight { outline: 2px solid var(--status-attention); outline-offset: 3px; border-radius: 6px; }
-.attention-popover { width: min(340px, calc(100vw - 16px)); max-height: min(45dvh, 360px); transform-origin: bottom center; }
-.running-activity-icon { display: grid; place-items: center; flex: 0 0 24px; color: var(--muted); }
-.running-session-item { display: flex; align-items: center; text-align: left; gap: 9px; width: 100%; padding: 8px; border-radius: var(--floating-item-radius); color: var(--text); }
-.running-session-item:hover { background: var(--floating-hover); }
-.running-session-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.running-session-text strong { font-size: 13px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-.running-session-text small { color: var(--muted); font-size: 11px; }
 .send-button:disabled { background-color: var(--composer-send-disabled-bg); opacity: 1; color: var(--composer-send-disabled-fg); }
 
 /* The toolbar and left rail form a continuous frame; chat controls stay right

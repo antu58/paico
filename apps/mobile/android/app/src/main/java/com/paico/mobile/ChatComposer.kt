@@ -161,17 +161,13 @@ internal fun composerKey(key: Int, shift: Boolean, ctrl: Boolean, alt: Boolean, 
 @Composable
 internal fun ColumnScope.ChatComposer(
     model: AppModel, conversation: Conversation, input: String, update: (String) -> Unit,
-    drafts: List<AttachmentDraft>, history: @Composable () -> Unit, focusCard: (String) -> Unit, send: (Boolean) -> Unit
+    drafts: List<AttachmentDraft>, history: @Composable () -> Unit, send: (Boolean) -> Unit
 ) {
     val workspace = model.workspace
     val running = remember(conversation, workspace.collaborations, workspace.workers) {
         conversation.backgroundWork(workspace)
     }
-    val attention = remember(conversation, workspace.collaborations, workspace.items) {
-        conversation.attentionMessages(workspace)
-    }
     val memoryHint = model.memorySaveHintFor(conversation.id)
-    var showAttention by remember(conversation.id, model.pushNavigationVersion) { mutableStateOf(false) }
     val draft = model.sessionDraft(Selection(conversation.botId, conversation.id))
     val submitting = draft != null && model.outbox.has(conversation.id)
     val preparing = draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
@@ -227,29 +223,8 @@ internal fun ColumnScope.ChatComposer(
             Modifier.padding(horizontal = gutter).widthIn(max = 756.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (attention.isNotEmpty() || memoryHint != null) {
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (attention.isNotEmpty()) {
-                        val tint = linear.danger
-                        ActivityPill(
-                            model.t("${attention.size} 项待处理", "${attention.size} awaiting action"),
-                            "attention-bookmark", linear.dangerSurface, tint,
-                            onClick = { showAttention = true }
-                        ) {
-                            Canvas(Modifier.size(13.dp)) {
-                                drawArc(tint, -90f, 285f, false, style = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round))
-                            }
-                        }
-                    }
-                    if (memoryHint != null) {
-                        MemorySaveHintPill(model, memoryHint)
-                    }
-                }
+            if (memoryHint != null) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { MemorySaveHintPill(model, memoryHint) }
             }
             if (draft == null) ActivityBar(model, conversation, running, candidates.isNotEmpty())
             if (candidates.isNotEmpty()) {
@@ -397,83 +372,6 @@ internal fun ColumnScope.ChatComposer(
         }
     }
 
-    if (showAttention && attention.isNotEmpty()) {
-        ModalBottomSheet(
-            onDismissRequest = { showAttention = false },
-            containerColor = linear.floating,
-            tonalElevation = 0.dp,
-            dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle() }
-        ) {
-            ToastDialogHost()
-            LinearSheetTopBar(model, model.t("待处理项", "Needs your attention"), "attention-top-bar") { showAttention = false }
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LazyColumn(
-                    Modifier.fillMaxWidth().heightIn(max = 400.dp).testTag("attention-sheet"),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(attention, key = { it.id }) { message ->
-                        val c = message.question_card?.collaboration
-                        val title = when {
-                            c != null -> c.title
-                            message.question_card?.kind == "workspace-action" && message.question_card.workspace_action != null ->
-                                workspaceActionHeading(model, message.question_card, message.question_card.workspace_action)
-                            else -> message.question_card?.worker_decision?.title
-                                ?: message.question_card?.title?.takeIf { it.isNotBlank() }
-                                ?: model.workspace.items.firstOrNull { it.id == message.item_id }?.title
-                                ?: message.execution_route?.message ?: message.text
-                        }
-                        Surface(
-                            onClick = {
-                                showAttention = false
-                                if (c != null) model.openChat(c.to_bot_id, c.target_session_id) else focusCard(message.id)
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("attention-${message.id}"),
-                            shape = LinearTokens.md, color = linear.panel, border = linearBorder, tonalElevation = 0.dp
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(Modifier.size(7.dp).clip(CircleShape).background(linear.danger))
-                                Text(title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                                LinearChevronRight(color = linear.secondary, size = 14.dp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    LaunchedEffect(attention.isEmpty()) { if (attention.isEmpty()) showAttention = false }
-
-}
-
-@Composable
-private fun ActivityPill(
-    label: String, tag: String, surface: Color, ink: Color,
-    onClick: () -> Unit, icon: @Composable () -> Unit
-) {
-    Surface(
-        shape = CircleShape,
-        color = surface,
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp
-    ) {
-        Row(
-            Modifier.testTag(tag).clickable(onClick = onClick)
-                .heightIn(min = 48.dp).padding(horizontal = 11.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            icon()
-            Text(label, color = ink, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-        }
-    }
 }
 
 @Composable

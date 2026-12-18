@@ -101,14 +101,10 @@ class BotCollaborationUiTest {
             capture(stage)
         }
         val attention = compose.onNodeWithTag("attention-bookmark")
-        attention.assertTextContains(t("2 项待处理", "2 awaiting action")).performClick()
-        compose.onNodeWithTag("attention-local-card").performClick()
-        compose.onNodeWithText(decisionTitle).assertIsDisplayed()
-        attention.performClick()
-        compose.onNodeWithTag("attention-card").assertIsDisplayed()
-        compose.mainClock.advanceTimeBy(500)
-        capture("attention")
-        compose.onNodeWithTag("attention-card").performClick()
+        attention.assertDoesNotExist()
+        compose.onNodeWithText(decisionTitle).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("activity-toggle-c").performScrollTo().performClick()
+        compose.onNodeWithTag("collaboration-c").performScrollTo().performClick()
         compose.waitUntil(10000) { model.viewedConversation == "s-5" && !model.busy }
         assertEquals("bot-1", model.book.sessions.single { it.id == "s-5" }.sourceBotId)
         if (InstrumentationRegistry.getArguments().getString("viewport") == "tablet") {
@@ -145,7 +141,7 @@ class BotCollaborationUiTest {
         input.assertTextContains(inquiry)
         compose.onNodeWithTag("composer-send").assertIsEnabled().performClick()
         compose.waitUntil(10000) { asked && !model.busy && model.book.sessions.single { it.id == "s-1"}.messages.any { it.text == answer} }
-        attention.assertTextContains(t("2 项待处理", "2 awaiting action"))
+        attention.assertDoesNotExist()
         compose.runOnIdle { status = "completed"; workerDone = true; model.refresh() }
         compose.waitUntil(10000) { !model.busy && model.book.sessions.single { it.id == "s-1"}.messages.last().text == receipt }
         assertEquals("s-1", model.viewedConversation)

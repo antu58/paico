@@ -68,8 +68,6 @@ import { nodeDisplayName, nodeNameForId } from "../api/nodeNames";
 import type { MemorySaveStatus } from "../api/memorySaveStatus";
 import { MemorySaveHint } from "./MemorySaveHint";
 import { DeviceIcon } from "./NodeActions";
-import { AttentionBookmark } from "./AttentionBookmark";
-import { attentionEntries, type AttentionEntry } from "../api/attention";
 import { ActivityBar, type Activity } from "./ActivityBar";
 import { SessionChannel, sessionChannelLabel } from "./SessionChannel";
 import { AllSessions } from "./SessionList";
@@ -502,8 +500,7 @@ export function BotView({
       attachments:turn.attachments,local_files:turn.local_files,created_at:turn.startedAt});
   }
   const lastLocal = localRows.get(timeline.at(-1)?.message_id ?? "");
-  const attention = useMemo(() => attentionEntries(state, lang), [state, lang]);
-  const hasActivity = Boolean(attention.length || activeWorkers.length || activeCollaborations.length || queued.length);
+  const hasActivity = Boolean(activeWorkers.length || activeCollaborations.length || queued.length);
   const showOverlay = Boolean(session && (hasActivity || memorySave || mentions.panel));
   const pinned=useRef(true),lastScrollSession=useRef<string|undefined>(undefined);
   useLayoutEffect(() => {
@@ -580,18 +577,6 @@ export function BotView({
       viewport.removeEventListener("scroll", fit);
     };
   }, [Boolean(session)]);
-  const [focusEntry, setFocusEntry] = useState<AttentionEntry>();
-  useEffect(() => {
-    if (!focusEntry || focusEntry.session !== session?.session_id) return;
-    const target = (focusEntry.item && document.getElementById("item-" + focusEntry.item)) ||
-      (focusEntry.message && document.getElementById("message-" + focusEntry.message));
-    if (!target) return;
-    target.scrollIntoView?.({block:"center",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
-    target.focus({preventScroll:true});
-    target.classList.add("attention-highlight");
-    const timeout = setTimeout(() => setFocusEntry(undefined), 1500);
-    return () => {clearTimeout(timeout);target.classList.remove("attention-highlight");};
-  }, [focusEntry, session?.session_id]);
   const jumpMessagePresent = Boolean(messageJump && session?.session_id === messageJump.sessionId &&
     (session.messages.some(m => m.message_id === messageJump.messageId)||unlistedWorkers.some(w=>w.id===messageJump.messageId)));
   useEffect(() => {
@@ -989,10 +974,7 @@ export function BotView({
               items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
                 id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
                 action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id})
-              }))}>
-              {attention.length > 0 && <AttentionBookmark entries={attention} bots={state.bots} lang={lang}
-                openEntry={entry => {setFocusEntry({...entry}); if (entry.session !== session.session_id) selectSession(entry.session);}}/>}
-            </ActivityBar>}
+              }))}/>}
             {mentions.panel}
           </div>}
           <form

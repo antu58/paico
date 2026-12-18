@@ -287,7 +287,6 @@ struct BotChat: View {
     @State private var detailsSheet = false
     @State private var closingChannel: Conversation?
     @State private var runningTask: ProjectTask?
-    @State private var showingAttention = false
     @State private var highlightedMessage: String?
     @State private var searchHighlight: SearchMessageJump?
     @State private var showPhotos = false
@@ -957,7 +956,6 @@ struct BotChat: View {
 
     private var activityOverlay: some View {
         VStack(spacing: 0) {
-            if !attention.isEmpty { attentionBookmark }
             if let hint = currentMemorySaveHint {
                 memorySaveHintPill(hint)
                     .padding(.bottom, 8)
@@ -970,7 +968,6 @@ struct BotChat: View {
             mentionPanel
         }
         .animation(.easeInOut(duration: 0.18), value: currentMemorySaveHint)
-        .onChange(of: attention.isEmpty) { _, empty in if empty { showingAttention = false } }
         .padding(.horizontal, 14)
     }
 
@@ -1159,72 +1156,6 @@ struct BotChat: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityIdentifier(saving ? "skiff-memory-save-hint-saving" : saved ? "skiff-memory-save-hint-saved" : "skiff-memory-save-hint-info")
-    }
-
-    private var attention: [AttentionEntry] {
-        guard let current else { return [] }
-        return current.attentionEntries(collaborations: state.workspace.collaborations, items: state.workspace.items, chinese: p.chinese)
-    }
-
-    private var attentionBookmark: some View {
-        let count = attention.count
-        return Button { showingAttention = true } label: {
-            HStack(spacing: 6) {
-                SessionStatusRing(status: .needsYou)
-                    .accessibilityHidden(true)
-                Text(p.text("\(count) 项待处理", "\(count) awaiting action"))
-                    .font(.system(size: 12, weight: .medium))
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            .foregroundStyle(SkiffTheme.danger)
-            .background(SkiffTheme.dangerBg, in: Capsule())
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("skiff-attention-bookmark")
-        .popover(isPresented: $showingAttention, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-            VStack(spacing: 0) {
-                ScrollView {
-                    LazyVStack(spacing: 6) {
-                        ForEach(attention) { item in
-                            Button {
-                                showingAttention = false
-                                if let target = item.target {
-                                    state.navigationRequest = Destination(id: target.to_bot_id, conversation: target.target_session_id)
-                                } else { highlightedMessage = item.id }
-                            } label: {
-                                HStack(spacing: 10) {
-                                    SessionStatusRing(status: .needsYou)
-                                    Text(item.title.isEmpty ? p.text("待确认", "Needs review") : item.title)
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(SkiffTheme.ink)
-                                        .lineLimit(2)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .linearPanel(SkiffTheme.card, radius: 9)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("skiff-attention-" + item.id)
-                        }
-                    }
-                    .padding(12)
-                }
-            }
-            .navigationTitle(p.text("待处理", "Awaiting action"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    SkiffSheetButton(.close) { showingAttention = false }
-                }
-            }
-            .skiffSheetNavigation()
-            .frame(idealWidth: 320, idealHeight: min(360, 74 + 54 * CGFloat(count)))
-            .presentationDetents([.medium, .large])
-        }
     }
 
     private func openActivity(_ id: String, _ taskID: String?) {

@@ -2864,7 +2864,8 @@ describe("project activity and directed messages", () => {
     }
     expect(message("ordinary").querySelector(".message-source")).toBeNull();
     expect(message("ordinary").querySelectorAll(".queue-actions button")).toHaveLength(2);
-    expect(host.querySelector(".composer-overlay > .session-runtime .runtime-tabs .attention-bookmark")).not.toBeNull();
+    expect(host.querySelector(".attention-bookmark")).toBeNull();
+    expect(host.querySelector(".runtime-tabs [data-kind=queue]")).not.toBeNull();
     expect(host.querySelector(".composer-overlay + form.composer")).not.toBeNull();
   });
 

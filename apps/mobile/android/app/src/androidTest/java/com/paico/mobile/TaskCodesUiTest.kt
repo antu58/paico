@@ -62,6 +62,8 @@ class TaskCodesUiTest {
                 compose.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
             await("runtime-device")
+            tag("attention-bookmark").assertDoesNotExist()
+            shot("chat", theme)
             tag("runtime-device").performClick()
             await("running-worker-w-stage2-run")
             shot("running", theme)

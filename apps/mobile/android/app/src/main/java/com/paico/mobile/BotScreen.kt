@@ -863,16 +863,7 @@ private fun Chat(
                 }
             }
         }
-        ChatComposer(model, conversation, input, { updateDraft(conversation.id, it) }, drafts, history, focusCard = { messageId ->
-            val index = messages.indexOfFirst { it.id == messageId }
-            if (index >= 0) scope.launch {
-                followBottom = false
-                list.animateScrollToItem(index)
-                highlighted = messageId
-                delay(1400)
-                if (highlighted == messageId) highlighted = null
-            }
-        }) { interrupt ->
+        ChatComposer(model, conversation, input, { updateDraft(conversation.id, it) }, drafts, history) { interrupt ->
             followBottom = true
             submitDraft(conversation.id, input, interrupt)
         }

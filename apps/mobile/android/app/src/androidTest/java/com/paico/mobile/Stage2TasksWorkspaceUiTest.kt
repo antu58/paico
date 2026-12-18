@@ -73,6 +73,10 @@ class Stage2TasksWorkspaceUiTest {
             // 3. Cancel delete_skill card settles to 已取消 without deleting skill-2
             compose.runOnIdle { model.openChat("bot-1", "s-workspace-stage2-delete") }
             ready { model.viewedConversation == "s-workspace-stage2-delete" }
+            compose.onNodeWithTag("workspace-action-cancel-wa-preview-delete").assertIsEnabled()
+            compose.onNodeWithTag("attention-bookmark").assertDoesNotExist()
+            compose.onNodeWithTag("session-runtime").assertDoesNotExist()
+            shot(theme, "pending-only")
             compose.onNodeWithTag("workspace-action-cancel-wa-preview-delete").performClick()
             compose.waitUntil(10_000) {
                 compose.onAllNodesWithTag("workspace-action-confirm-wa-preview-delete").fetchSemanticsNodes().isEmpty()

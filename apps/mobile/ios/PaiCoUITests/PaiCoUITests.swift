@@ -49,6 +49,8 @@ final class PaiCoUITests: XCTestCase {
         let submit = app.buttons["提交决定"].firstMatch
         let choice = app.buttons["同意此计划"].firstMatch
         XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["skiff-attention-bookmark"].exists)
+        screenshot("Pending only")
         XCTAssertFalse(submit.isEnabled)
         choice.tap()
         XCTAssertTrue(submit.isEnabled)
@@ -126,6 +128,9 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(origin.label.contains(language == "zh" ? "检查导航" : "Review navigation"))
             capture("timeline")
             tap("task-source-worker-stage2-run")
+            XCTAssertTrue(app.buttons["skiff-runtime-device"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["skiff-attention-bookmark"].exists)
+            capture("chat")
             tap("skiff-runtime-device")
             capture("running")
             tap("skiff-activity-device-worker-stage2-run")
@@ -1615,23 +1620,8 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(app.buttons["skiff-queue-interrupt-feedback-forward"].isEnabled)
                 let attention = app.buttons["skiff-attention-bookmark"]
                 let running = app.buttons["skiff-runtime-device"]
-                func composerMidX() -> CGFloat {
-                    let left = app.buttons["skiff-composer-attachments"].frame.minX
-                    let right = app.buttons["skiff-send-message"].frame.maxX
-                    return (left + right) / 2
-                }
-                XCTAssertTrue(attention.isHittable)
-                XCTAssertTrue(attention.label.contains(zh ? "1 项待处理" : "1 awaiting action"))
-                XCTAssertGreaterThanOrEqual(attention.frame.height, 44)
-                XCTAssertFalse(running.exists)
-                XCTAssertEqual(attention.frame.midX, composerMidX(), accuracy: 2)
-                screenshot("Directed messages attention pill " + suffix)
-                attention.tap()
-                let row = app.buttons["skiff-attention-review-candidates"]
-                XCTAssertTrue(row.waitForExistence(timeout: 5))
-                XCTAssertTrue(app.frame.contains(row.frame))
-                screenshot("Attention list " + suffix)
-                app.buttons[zh ? "关闭" : "Close"].tap()
+                XCTAssertFalse(attention.exists)
+                screenshot("Directed messages " + suffix)
                 XCTAssertFalse(running.exists, "The research worker belongs to another conversation")
                 let details = app.buttons["skiff-pending-item-details-follow-up-list"]
                 XCTAssertTrue(details.isEnabled && details.isHittable)
@@ -3355,9 +3345,9 @@ final class PaiCoUITests: XCTestCase {
             origin.tap()
             let running = app.buttons["skiff-activity-collaboration-running"]
             let attention = app.buttons["skiff-attention-bookmark"]
-            XCTAssertTrue(attention.waitForExistence(timeout: 8))
             let review = app.buttons["activity-toggle-waiting_user"]
             XCTAssertTrue(review.waitForExistence(timeout: 8))
+            XCTAssertFalse(attention.exists)
             screenshot("Collaboration latest " + suffix)
             let scroll = app.scrollViews.containing(.button, identifier: "activity-toggle-waiting_user").firstMatch
             if !app.buttons["activity-toggle-queued"].isHittable { scroll.swipeDown() }
@@ -3368,23 +3358,12 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertFalse(app.buttons["skiff-activity-collaboration-queued"].exists, "The queued collaboration does not expect a reply")
             XCTAssertFalse(app.buttons["skiff-activity-collaboration-waiting_user"].exists)
             screenshot("Collaboration running " + suffix)
-            if language == "en" {
-                attention.tap()
-                let entry = app.buttons["skiff-attention-waiting_user"]
-                XCTAssertTrue(entry.waitForExistence(timeout: 8))
-                screenshot("Collaboration needs you " + suffix)
-                entry.tap()
-            } else {
-                if !review.isHittable { app.scrollViews.containing(.button, identifier: "activity-toggle-queued").firstMatch.swipeUp() }
-                review.tap()
-                app.buttons["skiff-collaboration-waiting_user"].tap()
-            }
+            app.buttons["skiff-runtime-collaboration"].tap()
+            if !review.isHittable { scroll.swipeUp() }
+            review.tap()
+            app.buttons["skiff-collaboration-waiting_user"].tap()
             let decision = app.buttons["skiff-worker-decision-option-delivery-format-pdf"]
             XCTAssertTrue(decision.waitForExistence(timeout: 8))
-            attention.tap()
-            let local = app.buttons["skiff-attention-delivery-question"]
-            XCTAssertTrue(local.waitForExistence(timeout: 8))
-            local.tap()
             screenshot("Collaboration recipient " + suffix)
             if language == "en" && theme == "light" {
                 let composer = app.descendants(matching: .any)["skiff-chat-composer"]
@@ -3392,12 +3371,11 @@ final class PaiCoUITests: XCTestCase {
                 let send = app.buttons["skiff-send-message"]
                 XCTAssertTrue(send.isEnabled)
                 send.tap()
-                XCTAssertTrue(attention.exists)
-                attention.tap(); local.tap()
+                if !decision.isHittable { app.swipeDown() }
             }
             decision.tap()
             app.buttons["skiff-worker-decision-submit-delivery-format"].tap()
-            XCTAssertTrue(attention.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(decision.waitForNonExistence(timeout: 8))
             screenshot("Collaboration confirmed " + suffix)
             app.terminate()
         }
@@ -5200,8 +5178,7 @@ final class Stage2TasksWorkspaceUITests: XCTestCase {
             // Verify WorkspaceActionCard in chat (update_skill with affected_members)
             let updateConfirm = app.buttons["skiff-workspace-action-confirm-workspace-stage2-update"].firstMatch
             XCTAssertTrue(updateConfirm.waitForExistence(timeout: 8))
-            // Also verify it is counted in "needs you" pill
-            XCTAssertTrue(app.buttons["skiff-attention-bookmark"].waitForExistence(timeout: 6))
+            XCTAssertFalse(app.buttons["skiff-attention-bookmark"].exists)
             snap("06_workspace_action_card_\(language)_\(theme)")
 
             // Confirm update_skill -> transitions to terminal Confirmed state

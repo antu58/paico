@@ -132,9 +132,8 @@ class ProjectActiveTasksUiTest {
         task("w-project-review").performClick()
         ready { model.viewedConversation == "s-project-review" }
         assertEquals("bot-3", model.selection.bot)
-        val left = attention.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        attention.assertDoesNotExist()
         running.assertDoesNotExist()
-        assertEquals(frame.fetchSemanticsNode().boundsInRoot.center.x, left.center.x, 1f)
         compose.onNodeWithTag("runtime-reply").assertDoesNotExist()
         compose.onNodeWithTag("chat-thinking").assertDoesNotExist()
         compose.onNodeWithText(t("来自 项目协调员", "From Project lead")).assertIsDisplayed()
@@ -144,11 +143,7 @@ class ProjectActiveTasksUiTest {
         compose.onNodeWithTag("queue-send-now-m-project-forward").assertIsEnabled()
         compose.onNodeWithTag("queue-cancel-m-project-forward").assertIsEnabled()
         shot("sources-double")
-        attention.performClick()
-        compose.onNodeWithTag("attention-m-project-question").assertIsDisplayed()
-        shot("attention-list")
-        compose.onNodeWithTag("attention-m-project-question").performClick()
-        compose.onNodeWithTag("worker-decision-q-project-review").assertIsDisplayed()
+        compose.onNodeWithTag("worker-decision-q-project-review").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("queue-cancel-m-project-forward").performClick()
         ready { model.book.sessions.single { it.id == "s-project-review" }.messages.none { it.id == "m-project-forward" } }
         compose.onNodeWithTag("queued-m-project-collab").assertIsDisplayed()
