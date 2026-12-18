@@ -96,6 +96,14 @@
 .ops-modal .modal-footer .text-button { margin-right: auto; }
 .storage-capacity { align-items: start; }
 .ops-modal small.danger-text { color: var(--danger); }
+.ops-modal .check-row { min-height: 44px; font-size: 13px; }
+.ops-modal .account-token { padding: 0 0 12px; font-size: 13px; }
+.ops-modal .account-token + .account-token { border-top: 1px solid var(--line); padding-top: 8px; }
+.ops-modal .account-token dl { display: grid; grid-template-columns: 1fr 1.6fr 1.6fr; gap: 8px; }
+@media (max-width: 520px) {
+  .ops-modal .account-token dl { grid-template-columns: 1fr; }
+  .ops-modal .account-token dl div { display: flex; justify-content: space-between; align-items: baseline; }
+}
 
 @media (max-width: 1120px) {
   .ops-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
