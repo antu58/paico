@@ -3049,7 +3049,7 @@ describe("composer activity bookmark", () => {
     expect(pill).toContain("border-radius:7px;");
     expect(pill).toContain("background:var(--chat-tab);");
     expect(pill).toContain("border:0;");
-    expect(pill).toContain("box-shadow:var(--chat-tab-shadow)");
+    expect(pill).not.toContain("box-shadow");
     const runtime = css.match(/\.runtime-panel\s*\{([^}]*)\}/)?.[1];
     expect(runtime).toContain("border-radius:10px;");
     expect(runtime).toContain("background:var(--chat-panel);");
@@ -4073,7 +4073,7 @@ describe("stage 2 projects and workspace configuration",()=>{
     await click(host.querySelector<HTMLButtonElement>('.rail button[aria-label="任务"]')!);
     const view=host.querySelector(".workspace-tasks")!;
     expect([...view.querySelectorAll(".task-group > .project-task-label")].map(el=>el.textContent))
-      .toEqual(["待你处理","进行中","待办","待规划"]);
+      .toEqual(["待你处理3","进行中2","待办1","待规划2"]);
     expect(card(view,"personal").querySelector(".task-project")).toBeNull();
     await click(button(view,"待你处理"));
     const blocked=card(view,"task-preview-api");

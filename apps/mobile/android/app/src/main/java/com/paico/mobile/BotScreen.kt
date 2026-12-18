@@ -768,8 +768,8 @@ private fun Chat(
                                         copyText = text.takeIf { message.id != live?.id && message.id != waiting?.id && message.isSettled }) {
                                         Text(
                                             model.memberName(member),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = linear.ink
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = linear.muted
                                         )
                                         message.task_card?.let { card ->
                                             HandoffRow(model, card, conversation.id) { id ->
@@ -850,7 +850,7 @@ private fun Chat(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 28.dp, variant = AvatarVariant.Circle)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Text(model.memberName(member), style = MaterialTheme.typography.titleSmall, color = linear.ink)
+                                Text(model.memberName(member), style = MaterialTheme.typography.labelMedium, color = linear.muted)
                                 WorkerProgressCard(model, worker)
                                 MessageTimestamp(model, "worker-${worker.id}", worker.updated_at)
                             }
@@ -1226,8 +1226,9 @@ private fun WorkspaceActionCard(
             }
         }
     }
-    Panel {
-        Column(Modifier.fillMaxWidth().testTag("workspace-action-${action.proposal_id}"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Surface(shape = LinearTokens.lg, color = linear.panel) {
+        Column(Modifier.fillMaxWidth().testTag("workspace-action-${action.proposal_id}").padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1261,21 +1262,21 @@ private fun WorkspaceActionCard(
             }
             if (settledStatus == null) {
                 val buttonsEnabled = canSubmit && !model.busy && !inFlight
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     LinearPrimaryButton(
                         onClick = { answer("confirm") },
                         enabled = buttonsEnabled,
-                        modifier = Modifier.testTag("workspace-action-confirm-${action.proposal_id}")
+                        modifier = Modifier.sizeIn(minWidth = 78.dp, minHeight = 48.dp).testTag("workspace-action-confirm-${action.proposal_id}")
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (pending == "confirm") CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.6.dp, color = Color.White)
                             Text(model.t("确认", "Confirm"))
                         }
                     }
-                    LinearSecondaryButton(style = SecondaryStyle.Ghost,
+                    LinearSecondaryButton(style = SecondaryStyle.Subtle,
                         onClick = { answer("cancel") },
                         enabled = buttonsEnabled,
-                        modifier = Modifier.testTag("workspace-action-cancel-${action.proposal_id}")
+                        modifier = Modifier.widthIn(min = 78.dp).testTag("workspace-action-cancel-${action.proposal_id}")
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (pending == "cancel") CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.6.dp, color = linear.secondary)
@@ -1648,17 +1649,17 @@ private fun ActivityDisclosure(
         "waiting_user" -> model.t("去确认", "Review")
         else -> statusText(model, status)
     }
-    Surface(Modifier.fillMaxWidth(), shape = LinearTokens.md, border = linearBorder, color = linear.panel) {
+    Surface(Modifier.fillMaxWidth(), shape = LinearTokens.md, border = if (device) null else linearBorder, color = linear.panel) {
         Column {
             Row(Modifier.fillMaxWidth().testTag("activity-toggle-$id")
                 .clickable(role = Role.Button, onClickLabel = if (expanded) model.t("收起", "Collapse") else model.t("展开", "Expand")) {
                     expanded = !expanded
-                }.heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                }.heightIn(min = if (device) 52.dp else 48.dp).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (device) NodeTypeIcon(node ?: Node("", "", false, emptyList(), "desktop"), Modifier.size(16.dp))
                 else Avatar(model, peer?.let(model::memberName) ?: model.t("派派", "Pai"), peer?.avatarId.orEmpty(),
                     peer?.avatar_file_id.orEmpty(), peer?.avatar_filename.orEmpty(), size = 16.dp)
-                Text(heading, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Text(heading, Modifier.weight(1f), maxLines = if (device) 2 else 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelLarge, color = linear.ink)
                 WorkStatusLabel(status, label)
                 Box(Modifier.rotate(if (expanded) 180f else 0f)) { LinearChevronDown() }

@@ -624,7 +624,7 @@ struct BotChat: View {
                                                     .accessibilityIdentifier("skiff-message-source-" + message.id)
                                             } else if !message.user {
                                                 Text(bot.displayName(chinese: p.chinese))
-                                                    .font(.footnote.weight(.medium))
+                                                    .font(.caption.weight(.medium))
                                                     .foregroundStyle(SkiffTheme.muted)
                                             }
                                             if message.interrupted == true {
@@ -734,7 +734,7 @@ struct BotChat: View {
                         HStack(alignment: .top, spacing: 10) {
                             MemberAvatar(bot: bot, size: 28, variant: .circle)
                             VStack(alignment: .leading, spacing: 7) {
-                                Text(bot.displayName(chinese: p.chinese)).font(.footnote.weight(.medium))
+                                Text(bot.displayName(chinese: p.chinese)).font(.caption.weight(.medium))
                                     .foregroundStyle(SkiffTheme.muted).padding(.top, 4)
                                 workerCard(worker)
                             }
@@ -1061,12 +1061,11 @@ struct BotChat: View {
         }
         .padding(4)
         .background {
-            RoundedRectangle(cornerRadius: 21, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(SkiffTheme.composerBg)
-                .shadow(color: SkiffTheme.composerShadow, radius: 5, y: 3)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 21, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(composerFocused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: SkiffTheme.hairline)
                 .allowsHitTesting(false)
         }
@@ -1270,8 +1269,8 @@ private struct ChatFloatingSurface: View {
         let ink = dark ? Color.black : Color(red: 15/255, green: 23/255, blue: 42/255)
         shape.fill(tab ?? LinearStyle.adaptive(dark: 0x1E2028, light: 0xFFFFFF))
             .overlay { shape.strokeBorder(dark ? .white.opacity(0.08) : ink.opacity(0.06), lineWidth: SkiffTheme.hairline) }
-            .shadow(color: ink.opacity(dark ? 0.28 : 0.05), radius: panel ? 3 : 1, y: 1)
-            .shadow(color: ink.opacity(dark ? 0.32 : 0.09), radius: panel ? 10 : 3, y: panel ? 6 : 2)
+            .shadow(color: ink.opacity(panel ? (dark ? 0.28 : 0.05) : 0), radius: 3, y: 1)
+            .shadow(color: ink.opacity(panel ? (dark ? 0.32 : 0.09) : 0), radius: 10, y: 6)
             .shadow(color: ink.opacity(panel ? (dark ? 0.20 : 0.05) : 0), radius: 18, y: 12)
     }
 }
@@ -1866,7 +1865,7 @@ struct WorkspaceActionCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             let verb = action.displayTitle(chinese: p.chinese)
             Text(targetDisplay.isEmpty ? verb : "\(verb) · \(targetDisplay)")
                 .font(.callout.weight(.semibold))
@@ -1903,6 +1902,7 @@ struct WorkspaceActionCard: View {
                             if pendingChoice == "confirm" { ProgressView().controlSize(.mini).tint(.white) }
                             Text(p.text("确认", "Confirm"))
                         }
+                        .frame(minWidth: 54, minHeight: 32)
                     }
                     .buttonStyle(MessageActionStyle(.primary))
                     .disabled(disabled || inFlight)
@@ -1915,12 +1915,13 @@ struct WorkspaceActionCard: View {
                             if pendingChoice == "cancel" { ProgressView().controlSize(.mini).tint(SkiffTheme.muted) }
                             Text(p.text("取消", "Cancel"))
                         }
+                        .frame(minWidth: 54, minHeight: 32)
                     }
-                    .buttonStyle(MessageActionStyle(.ghost))
+                    .buttonStyle(MessageActionStyle(.secondary))
                     .disabled(disabled || inFlight)
                     .accessibilityIdentifier("skiff-workspace-action-cancel-" + action.proposal_id)
                 }
-                .padding(.top, 2)
+                .padding(.top, 8)
 
                 if !errorText.isEmpty {
                     Text(errorText)
@@ -1931,9 +1932,9 @@ struct WorkspaceActionCard: View {
                 }
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: 520, alignment: .leading)
-        .linearPanel(SkiffTheme.card, radius: 12)
+        .linearPanel(SkiffTheme.card, radius: 14, border: .clear)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("skiff-workspace-action-" + action.proposal_id)
     }
@@ -2221,13 +2222,13 @@ private struct ActivityDisclosure<Detail: View>: View {
                 HStack(spacing: 6) {
                     if let peer { MemberAvatar(bot: peer, size: 16) }
                     else { Image(systemName: device ? "desktopcomputer" : "person.2").foregroundStyle(SkiffTheme.muted) }
-                    Text(heading).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(heading).lineLimit(device ? 2 : 1).frame(maxWidth: .infinity, alignment: .leading)
                     TaskStatusBadge(status: status, review: !device)
                     Image(systemName: "chevron.down").font(.caption2).foregroundStyle(SkiffTheme.muted)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                 }
                 .font(.system(size: 13, weight: .medium))
-                .frame(minHeight: 44).contentShape(Rectangle())
+                .frame(minHeight: device ? 52 : 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("activity-toggle-" + id)
@@ -2245,7 +2246,7 @@ private struct ActivityDisclosure<Detail: View>: View {
                 .padding(.bottom, 10).transition(.opacity)
             }
         }
-        .padding(.horizontal, 11).linearPanel(SkiffTheme.card, radius: 10)
+        .padding(.horizontal, 11).linearPanel(SkiffTheme.card, radius: 10, border: device ? .clear : SkiffTheme.line)
     }
 }
 

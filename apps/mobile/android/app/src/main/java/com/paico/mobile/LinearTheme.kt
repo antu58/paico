@@ -94,7 +94,6 @@ internal data class LinearPalette(
     val railActiveBg: Color,
     val railActiveFg: Color,
     val composerBg: Color,
-    val composerShadow: Color,
     val composerSendBg: Color,
     val composerSendShadow: Color,
     val composerSendDisabledBg: Color,
@@ -122,7 +121,7 @@ internal val LinearDark = LinearPalette(
     unreadDot = Color(0xFFE06364),
     surfaceHoverSoft = Color(0xFF181A1D), selectionBg = Color(0xFF242630),
     railActiveBg = Color(0xFF22242D), railActiveFg = Color(0xFFA4AAFF),
-    composerBg = Color(0xFF111215), composerShadow = Color(0x6B000000),
+    composerBg = Color(0xFF111215),
     composerSendBg = Color(0xFF636FE0), composerSendShadow = Color(0x57636FE0),
     composerSendDisabledBg = Color(0xFF23252A), composerSendDisabledFg = Color(0xFF62666D),
     dark = true
@@ -142,7 +141,7 @@ internal val LinearLight = LinearPalette(
     unreadDot = Color(0xFFC44249),
     surfaceHoverSoft = Color(0xFFEEF0F3), selectionBg = Color(0xFFDFE3EC),
     railActiveBg = Color(0xFFE2E5EE), railActiveFg = Color(0xFF5E6AD2),
-    composerBg = Color.White, composerShadow = Color(0x160F172A),
+    composerBg = Color.White,
     composerSendBg = Color(0xFF5E6AD2), composerSendShadow = Color(0x475E6AD2),
     composerSendDisabledBg = Color(0xFFE6E8EC), composerSendDisabledFg = Color(0xFF9AA0AA),
     dark = false

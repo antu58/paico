@@ -246,11 +246,8 @@ internal fun ColumnScope.ChatComposer(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
-                Modifier.fillMaxWidth().testTag("composer-frame").shadow(
-                    3.dp, RoundedCornerShape(21.dp), clip = false,
-                    ambientColor = linear.composerShadow, spotColor = linear.composerShadow
-                ),
-                shape = RoundedCornerShape(21.dp),
+                Modifier.fillMaxWidth().testTag("composer-frame"),
+                shape = RoundedCornerShape(16.dp),
                 color = linear.composerBg,
                 border = BorderStroke(1.dp, composerBorder),
                 tonalElevation = 0.dp
@@ -379,7 +376,7 @@ private fun Modifier.activitySurface(tab: Color? = null): Modifier {
     val dark = linear.dark
     val ink = if (dark) Color.Black else Color(0xFF0F172A)
     val shape = RoundedCornerShape(if (tab == null) 10.dp else 7.dp)
-    val shadows = if (tab != null) dropShadow(shape, Shadow(4.dp, ink.copy(alpha = if (dark) .28f else .07f), offset = DpOffset(0.dp, 1.dp)))
+    val shadows = if (tab != null) this
     else dropShadow(shape, Shadow(20.dp, ink.copy(alpha = if (dark) .26f else .06f), (-6).dp, DpOffset(0.dp, 10.dp)))
         .dropShadow(shape, Shadow(12.dp, ink.copy(alpha = if (dark) .36f else .11f), (-3).dp, DpOffset(0.dp, 5.dp)))
         .dropShadow(shape, Shadow(3.dp, ink.copy(alpha = if (dark) .26f else .05f), offset = DpOffset(0.dp, 1.dp)))

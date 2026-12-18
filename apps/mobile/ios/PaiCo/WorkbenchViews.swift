@@ -1131,17 +1131,18 @@ struct ProjectTaskCardView: View {
 
     private func code(_ text: String) -> some View {
         Text(text).font(.system(size: 11, weight: .medium, design: .monospaced))
-            .padding(.horizontal, 5).padding(.vertical, 3)
-            .background(SkiffTheme.muted.opacity(0.09), in: RoundedRectangle(cornerRadius: 5))
-            .fixedSize()
+            .lineLimit(1).layoutPriority(1)
     }
 
     private var meta: some View {
         HStack(spacing: 6) {
             if !detail { code(task.code) }
-            if let projectCode { code(projectCode) }
+            if let projectCode {
+                if !detail { Text("·") }
+                code(projectCode).foregroundStyle(SkiffTheme.inkMuted)
+            }
             if let bot = state.workspace.bots.first(where: { $0.id == task.bot_id }) {
-                MemberAvatar(bot: bot, size: 16)
+                MemberAvatar(bot: bot, size: 14)
             }
             Text(memberName).lineLimit(1)
             if task.status == "blocked" {
@@ -1154,7 +1155,7 @@ struct ProjectTaskCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 4) {
+            HStack(alignment: .center, spacing: 4) {
                 if detail {
                     Button { editing = true } label: {
                         HStack(spacing: 6) {
@@ -1176,7 +1177,7 @@ struct ProjectTaskCardView: View {
                     } label: {
                         HStack(alignment: .top, spacing: 8) {
                             ProjectTaskStatusIcon(status: task.status).padding(.top, 2)
-                            VStack(alignment: .leading, spacing: 7) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text(task.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                                     .multilineTextAlignment(.leading)
                                 meta
@@ -1249,13 +1250,13 @@ struct ProjectTaskCardView: View {
             }
 
             if detail {
-                Text(task.title).font(.title2.bold())
+                Text(task.title).font(.title2.bold()).padding(.top, 8)
                 if let id = task.project_id {
                     NavigationLink { WorkspaceDetail(area: .projects, id: id) } label: {
                         meta.frame(minHeight: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("task-project-" + task.id)
                 } else { meta }
-                if !task.description.isEmpty { Text(task.description).font(.body) }
+                if !task.description.isEmpty { Text(task.description).font(.body).lineSpacing(4) }
                 if !task.summary.isEmpty && task.description != task.summary {
                     Text(task.summary).font(.subheadline).foregroundStyle(SkiffTheme.muted)
                 }
@@ -1270,9 +1271,10 @@ struct ProjectTaskCardView: View {
                     .padding(.leading, 22)
             }
         }
-        .padding(10)
+        .padding(.horizontal, showProject ? 0 : 10)
+        .padding(.vertical, showProject ? 9 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .linearPanel(SkiffTheme.canvas, radius: 9, border: detail ? .clear : highlighted ? SkiffTheme.accentText : SkiffTheme.line)
+        .linearPanel(SkiffTheme.canvas, radius: 9, border: detail || showProject ? .clear : highlighted ? SkiffTheme.accentText : SkiffTheme.line)
         .sheet(isPresented: $editing) {
             ProjectTaskEditSheet(task: task)
         }
@@ -1586,13 +1588,17 @@ struct AllProjectTasksView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(filter == .open ? ProjectTaskFilter.active : [filter]) { group in
                             let items = rows.filter(group.includes)
                             if !items.isEmpty {
-                                SkiffSectionHeader(group.label(p))
+                                HStack(spacing: 7) {
+                                    Text(group.label(p)).font(.footnote.weight(.semibold)).foregroundStyle(SkiffTheme.inkMuted)
+                                    Text(items.count.formatted()).font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.muted)
+                                }.padding(.top, 14).padding(.bottom, 2)
                                 ForEach(items) { task in
                                     ProjectTaskCardView(task: task, showProject: true)
+                                    if task.id != items.last?.id { Divider().padding(.leading, 24) }
                                 }
                             }
                         }

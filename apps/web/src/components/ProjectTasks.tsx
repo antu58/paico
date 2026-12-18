@@ -285,7 +285,7 @@ function TaskGroups({tasks,compact,openProject,...props}:TaskViewProps & {tasks:
     if(key==="planned") rows.sort((a,b)=>a.created_at.localeCompare(b.created_at)||a.id.localeCompare(b.id));
     const label=statuses[key][props.lang];
     return <section className="task-group" key={key}>
-      {!compact&&<div className="project-task-label">{label}</div>}
+      {!compact&&<div className="project-task-label">{label}{props.showDetail&&<small>{rows.length}</small>}</div>}
       <ul className="structured-task-list" aria-label={label}>{rows.map(task=><TaskCard {...props} openProject={openProject} task={task} key={task.id}/>)}</ul>
     </section>;
   });

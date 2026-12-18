@@ -67,7 +67,9 @@ async function audit(page, platform, theme, app) {
   await button(nav,"任务").click();
   const list = page.locator(".workspace-tasks");
   await list.locator('[data-task-id="personal"]').waitFor();
-  assert.deepEqual(await list.locator(".task-group > .project-task-label").allTextContents(),["待你处理","进行中","待办","待规划"]);
+  const groups = list.locator(".task-group > .project-task-label");
+  assert.deepEqual(await groups.evaluateAll(labels=>labels.map(el=>el.firstChild.textContent)),["待你处理","进行中","待办","待规划"]);
+  assert.ok(await groups.evaluateAll(labels=>labels.every(el=>Number(el.querySelector("small").textContent)===el.nextElementSibling.children.length)));
   assert.equal(await list.locator('[data-status="blocked"].structured-task').count(),1);
   await shot("tasks");
   await list.locator(".task-project").first().click();

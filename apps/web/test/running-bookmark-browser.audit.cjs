@@ -125,7 +125,7 @@ async function flow(page, platform, lang, theme, width) {
     await page.locator(target).waitFor();
     await checkPills(page);
     await capture("conversation-single");
-    const running = page.locator(".runtime-tabs [data-kind=reply]");
+    const running = page.locator(".runtime-tabs [data-kind=device]");
     const pillColors = () => running.evaluate(el => {
       const style = getComputedStyle(el);
       return [style.backgroundColor, style.color];

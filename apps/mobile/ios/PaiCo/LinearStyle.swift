@@ -58,7 +58,6 @@ enum LinearStyle {
 
     // Chat composer
     static let composerBg = adaptive(dark: 0x111215, light: 0xFFFFFF)
-    static let composerShadow = adaptive(dark: 0x000000, light: 0x0F172A, darkAlpha: 0.28, lightAlpha: 0.05)
     static let composerSendBg = adaptive(dark: 0x636FE0, light: 0x5E6AD2)
     static let composerSendFg = Color.white
     static let composerSendShadow = adaptive(dark: 0x636FE0, light: 0x5E6AD2, darkAlpha: 0.34, lightAlpha: 0.28)

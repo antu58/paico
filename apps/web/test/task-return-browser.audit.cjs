@@ -36,10 +36,16 @@ async function verify(browser, width, height, theme) {
     await find(".task-search input").clear();
     await menu.selectOption("active");
     await shot("tasks");
+    const first = find('[data-task-code="T-002"]');
+    for (const target of [first.locator(".task-project"), first.locator(".task-more")]) {
+      assert.ok(await target.evaluate(el=>{
+        const {width,height,x,y}=el.getBoundingClientRect();
+        return width>=44 && height>=44 && el.contains(document.elementFromPoint(x+width/2,y+height/2));
+      }));
+    }
     const scroll = find(".projects-scroll");
     await scroll.evaluate(el=>{el.scrollTop = 64;});
-    const task = find('[data-task-code="T-002"]');
-    await task.locator(".structured-task-link").tap();
+    await first.locator(".structured-task-link").tap();
     for (const button of await find(".task-detail header .icon-button").all()) {
       const box = await button.boundingBox();
       assert.ok(box.height >= 44 && box.width >= 44);
@@ -56,6 +62,9 @@ async function verify(browser, width, height, theme) {
     const card = find(".worker-card .activity-toggle").filter({hasText:"发布前界面验收"});
     await card.waitFor();
     await shot("chat");
+    const actions=find(".workspace-action-card .worker-decision-actions button");
+    const [confirm,cancel]=await Promise.all([actions.first().boundingBox(),actions.last().boundingBox()]);
+    assert.ok(confirm.height>=44 && cancel.height>=44 && confirm.x+confirm.width+10<=cancel.x);
     // UI-01. Touch both the center and arrow with the collaboration panel closed and open.
     for (const expanded of [false,true]) {
       if (expanded) await find(".runtime-tabs [data-kind=collaboration]").tap();
@@ -113,6 +122,31 @@ async function verify(browser, width, height, theme) {
     await find(".task-detail header .icon-button").last().click();
     await tasks.tap();
     assert.equal(await scroll.evaluate(el=>el.scrollTop),top);
+    if (width===320) {
+      await page.evaluate(()=>{
+        const key="skiff.preview.v2", state=JSON.parse(localStorage.getItem(key));
+        const chat=state.sessions.find(s=>s.session_id==="session-workspace-stage2");
+        chat.messages.push({message_id:"next",role:"user",status:"queued",created_at:chat.updated_at,content:"再整理一份核对清单。"});
+        for (const task of [...state.tasks,...state.projects.flatMap(p=>p.tasks||[])]) {
+          if (task.code==="T-002") task.title="核对跨设备共享文档的发布范围和回滚方案，保留完整的原始操作记录与版本说明";
+        }
+        localStorage.setItem(key,JSON.stringify(state));
+      });
+      await page.reload();
+      await tasks.tap();
+      await first.waitFor();
+      assert.ok(await first.evaluate(el=>{
+        const title=el.querySelector("strong").getBoundingClientRect();
+        const project=el.querySelector(".task-project").getBoundingClientRect();
+        return el.scrollWidth<=el.clientWidth && title.height===44 && title.bottom<=project.top && project.bottom<=el.getBoundingClientRect().bottom;
+      }));
+      await shot("long");
+      await first.locator(".structured-task-link").tap();
+      await source.tap();
+      await find(".runtime-tabs [data-kind=queue]").waitFor();
+      assert.deepEqual(await find(".runtime-tabs button").evaluateAll(tabs=>tabs.map(tab=>tab.dataset.kind)),["queue","device","collaboration"]);
+      await shot("mixed");
+    }
     console.log("PASS",width,height,theme);
   } finally { await page.context().close(); }
 }

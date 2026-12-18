@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -257,8 +258,8 @@ private fun TaskTimeline(model: AppModel, task: ProjectTask, member: String) {
 }
 
 @Composable
-private fun TaskCodeBadge(value: String) {
-    Text(value, Modifier.background(linear.muted.copy(alpha=.1f), LinearTokens.xs).padding(horizontal = 5.dp, vertical = 2.dp),
+private fun TaskCode(value: String) {
+    Text(value,
         style = LinearTokens.mono.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize), color = linear.secondary, maxLines = 1)
 }
 
@@ -314,14 +315,14 @@ internal fun ProjectTaskCard(
         modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView).testTag("structured-task-${task.id}"),
         shape = LinearTokens.md,
         color = surfaceColor,
-        border = if (detail) null else if (highlighted) BorderStroke(1.dp, linear.link) else linearBorder,
+        border = if (detail || showProject) null else if (highlighted) BorderStroke(1.dp, linear.link) else linearBorder,
         tonalElevation = 0.dp
     ) {
         Column(Modifier.fillMaxWidth()) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                Modifier.fillMaxWidth().padding(vertical = 8.dp).then(if (showProject) Modifier else Modifier.padding(start = 10.dp, end = 4.dp)),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 val canOpen = !task.bot_id.isNullOrBlank() && !task.session_id.isNullOrBlank()
                 if (detail) {
@@ -343,18 +344,19 @@ internal fun ProjectTaskCard(
                         .clickable(role = Role.Button) { model.taskDetail = task }.padding(2.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.padding(top = 3.dp)) { TaskStatusGlyph(task.status) }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(task.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(task.title, style = MaterialTheme.typography.titleSmall, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                TaskCodeBadge(task.code)
+                                TaskCode(task.code)
                                 task.project_id?.let { id ->
                                     val project = model.workspace.projects.find { it.id == id }
-                                    Box(Modifier.then(if (showProject) Modifier.testTag("tasks-result-${task.id}").clickable { model.openTaskProject(task) } else Modifier)) {
-                                        TaskCodeBadge(project?.code ?: task.project_code ?: project?.name.orEmpty())
+                                    Text("·", color = linear.muted)
+                                    Box(Modifier.widthIn(max = 84.dp).then(if (showProject) Modifier.testTag("tasks-result-${task.id}").clickable { model.openTaskProject(task) } else Modifier)) {
+                                        TaskCode(project?.code ?: task.project_code ?: project?.name.orEmpty())
                                     }
                                 }
                                 model.workspace.bots.find { it.id == task.bot_id }?.let {
-                                    Avatar(model, it.name, it.avatarId, it.avatar_file_id, it.avatar_filename, size = 16.dp)
+                                    Avatar(model, it.name, it.avatarId, it.avatar_file_id, it.avatar_filename, size = 14.dp)
                                 }
                                 Text(member, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.labelSmall, color = linear.secondary)
@@ -446,7 +448,7 @@ internal fun ProjectTaskCard(
             }
             if (detail) {
                 Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(task.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(task.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         model.workspace.bots.find { it.id == task.bot_id }?.let {
                             Avatar(model, it.name, it.avatarId, it.avatar_file_id, it.avatar_filename, size = 16.dp)
@@ -832,15 +834,23 @@ internal fun AllProjectTasksScreen(model: AppModel) {
                 error -> LinearTextButton(onClick = { retries++ }) { Text(model.t("无法加载任务，重试", "Couldn't load tasks. Retry")) }
                 closed && remote == null -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 rows.isEmpty() -> EmptyState(model.t("未找到任务", "No tasks found"), Modifier.weight(1f))
-                else -> LazyColumn(Modifier.testTag("all-project-tasks"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                else -> LazyColumn(Modifier.testTag("all-project-tasks")) {
                     val groups = if (filter == TaskFilter.Open) TaskFilter.activeGroups else listOf(filter)
                     groups.forEach { group ->
                         val grouped = if (group == TaskFilter.Planned) rows.planQueue() else rows.filter(group::includes)
                         if (grouped.isNotEmpty() && filter == TaskFilter.Open) {
-                            item { TaskSectionLabel(model.t(group.zh, group.en)) }
+                            item {
+                                Row(Modifier.padding(top = 14.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Text(model.t(group.zh, group.en), style = MaterialTheme.typography.labelLarge,
+                                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = linear.secondary)
+                                    Text(grouped.size.toString(), style = MaterialTheme.typography.labelMedium, color = linear.muted)
+                                }
+                            }
                         }
                         items(grouped, key = { it.id }) { task ->
-                            ProjectTaskCard(model, task, linear.navigation, model::openSourceConversation, showProject = true)
+                            ProjectTaskCard(model, task, Color.Transparent, model::openSourceConversation, showProject = true)
+                            if (task.id != grouped.last().id) HorizontalDivider(Modifier.padding(start = 25.dp), color = linear.border)
                         }
                     }
                 }
