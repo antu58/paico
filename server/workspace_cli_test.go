@@ -19,8 +19,8 @@ func TestWorkspaceCLINonblocking(t *testing.T) {
 	t.Setenv("SKIFF_CLOUD_AUTH_MODE", "user_cli")
 	a.loadCloudPolicy(ctx)
 	user := a.initUser(ctx, "platform-owner")
-	d := &platformChatDefaults{Engine: "codex", Model: "balanced"}
-	prefs := cliPreferences{Completed: true, Chat: d, Exec: d, AuthKind: "cli_login"}
+	d := &platformChatDefaults{Engine: "agy", Model: "balanced"}
+	prefs := cliPreferences{Completed: true, Chat: d, Exec: d}
 	exec(ctx, a.db, `UPDATE users SET cloud_preferences=$2 WHERE id=$1`, user, string(mustJSON(prefs)))
 	var calls atomic.Int32
 	var unavailable, partial atomic.Bool
@@ -43,11 +43,11 @@ func TestWorkspaceCLINonblocking(t *testing.T) {
 			return
 		}
 		if partial.Load() {
-			jsonOut(w, 200, map[string]any{"available_engines": []cliEngine{}, "incomplete_engines": []string{d.Engine}})
+			jsonOut(w, 200, map[string]any{"incomplete": true})
 			return
 		}
 		p := protocol.AgentProbeStatus{Engine: d.Engine, Found: true, Available: true, Runnable: true, Models: []protocol.AgentModelCapability{{ID: d.Model}}}
-		jsonOut(w, 200, cliCatalog{Engines: []cliEngine{{AgentProbeStatus: p, LoggedIn: true}}})
+		jsonOut(w, 200, cliCatalog{Google: &cliEngine{AgentProbeStatus: p, LoggedIn: true}})
 	}))
 	defer runtime.Close()
 	defer unblock()
@@ -89,7 +89,7 @@ func TestWorkspaceCLINonblocking(t *testing.T) {
 		}
 		v := platformObject(t, w)
 		s, ok := v["cloud_setup"].(map[string]any)
-		if !ok || s["setup_required"] != false || s["onboarding_completed"] != true || s["chat_selection"] == nil || s["exec_selection"] == nil || s["logged_in_count"] == nil {
+		if !ok || s["setup_required"] != false || s["chat_selection"] != nil || s["exec_selection"] != nil || s["logged_in_count"] == nil {
 			t.Error("configured workspace lost setup or selections")
 		}
 		return v
@@ -139,8 +139,8 @@ func TestWorkspaceCLINonblocking(t *testing.T) {
 	}
 	// Settings require runtime validation. Dispatch only needs saved preferences.
 	unavailable.Store(true)
-	callPlatform(t, a, "GET", "/api/v1/cloud/agents", "listUserCloudAgents", "", false, 503)
-	body := string(mustJSON(map[string]any{"chat": d, "exec": d, "complete_onboarding": true}))
+	callPlatform(t, a, "GET", "/api/v1/cloud/agents", "listUserCloudAgents", "", false, 200)
+	body := string(mustJSON(map[string]any{"chat": publicChoice(d)}))
 	callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", body, false, 503)
 	if _, ok := a.cloudPreference(ctx, a.db, user); !ok || calls.Load() != 4 {
 		t.Fatal("dispatch probed or settings skipped validation")

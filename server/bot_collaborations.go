@@ -273,7 +273,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			target = selected
 			if !directed {
 				target = id()
-				d := a.platformChatDefaults()
+				d := a.initialChat(ctx, t, user, to)
 				exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,title,source_bot_id,collaboration_id,chat_engine,chat_model,chat_thinking) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, target, user, to, title, call.Bot, key, d.Engine, d.Model, d.Thinking)
 			}
 			if task == "" && targetTaskID != "" {

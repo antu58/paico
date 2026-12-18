@@ -19,6 +19,6 @@ docker run --name "$name-cc" --network none --cap-drop ALL --security-opt no-new
 docker cp "$name-cc:/tmp/probe" "$tmp/probe"
 mounts=(-v "$tmp/probe:/probe:ro" -v "$PWD/linux:/fixtures:ro")
 for file in *.test.mjs; do mounts+=(-v "$PWD/$file:/app/$file:ro"); done
-docker run --name "$name" --network none --init --pids-limit 256 --read-only --tmpfs /tmp:exec \
+docker run --name "$name" --network none --init --pids-limit 256 --read-only --tmpfs /tmp:exec --tmpfs /run/paico-pi:uid=1000,gid=1000,mode=0700,size=512m,noexec,nosuid,nodev \
   --cap-drop ALL --security-opt no-new-privileges "${mounts[@]}" "$name:runtime" \
   sh -c 'cp /probe /tmp/probe && node --test --test-concurrency=1 /fixtures/sandbox-linux.mjs /app/*.test.mjs'

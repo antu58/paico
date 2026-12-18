@@ -139,6 +139,14 @@ def verify_session_engine_switch_contract(contract):
         ("GET", "/api/v1/chat-resources", "listChatResources"),
         ("PATCH", "/api/v1/sessions/{id}/state", "updateChatSession"),
         ("GET", "/api/v1/cloud/agents", "listUserCloudAgents"),
+        ("POST", "/api/v1/cloud/agents", "createCloudAccount"),
+        ("PATCH", "/api/v1/cloud/agents/{engine}", "updateCloudAccount"),
+        ("DELETE", "/api/v1/cloud/agents/{engine}", "deleteUserCloudAgent"),
+        ("POST", "/api/v1/cloud/agents/{engine}/test", "testCloudAccount"),
+        ("POST", "/api/v1/cloud/agents/{engine}/login/start", "startCloudLogin"),
+        ("GET", "/api/v1/cloud/agents/login/{session_id}", "getCloudLogin"),
+        ("POST", "/api/v1/cloud/agents/login/{session_id}/callback", "submitCloudLogin"),
+        ("POST", "/api/v1/cloud/agents/login/{session_id}/cancel", "cancelCloudLogin"),
         ("PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences")
     }, "Chat resources and preference changes must require skiff.access in the Core runtime contract")
 

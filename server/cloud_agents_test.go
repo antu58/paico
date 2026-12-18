@@ -185,8 +185,8 @@ func TestCloudAgentsLifecycle(t *testing.T) {
 	}
 	admin("PATCH", "/agy", `{"enabled":true}`, 200)
 	catalogue := callUser("cloud-alice", "GET", "/api/v1/chat-resources", "listChatResources", "", 200)
-	if !strings.Contains(catalogue.Body.String(), `"engine":"agy"`) || !strings.Contains(catalogue.Body.String(), "group/alpha") {
-		t.Fatal(catalogue.Body)
+	if strings.Contains(catalogue.Body.String(), "group/alpha") || strings.Contains(catalogue.Body.String(), "engine") {
+		t.Fatal("worker metadata leaked into the chat directory")
 	}
 	if strings.Contains(catalogue.Body.String(), "shared_quota") || strings.Contains(catalogue.Body.String(), "token-plan") {
 		t.Fatal("operator quota attached to user resources", catalogue.Body)

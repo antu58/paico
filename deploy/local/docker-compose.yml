@@ -377,7 +377,7 @@ services:
       timeout: 3s
       retries: 30
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: [/tmp, "/run/paico-pi:uid=1000,gid=1000,mode=0700,size=512m,noexec,nosuid,nodev"]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 1024m

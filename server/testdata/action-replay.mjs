@@ -8,7 +8,7 @@ const {callback,token,project}=JSON.parse(readFileSync(0));
 const bridge=await startSkiffMCP({callback,log(){}});
 const grant=bridge.issueGrant({permission:"plain_chat",workspace_write_mode:"direct",root_origin:"owner_workbench",
   token,allowed_tools:[...Object.values(catalog).map(c=>c.backend),"save_memory","send_to_bot","ask_project_task","dispatch_worker"]});
-bridge.turnContext(grant).requireReviews({mode:"full_auto",seconds:3},false);
+bridge.turnContext(grant).requireReviews({mode:"full_auto",seconds:3});
 let seq=0;
 const seen=new Set(),failures=[],missing="0".repeat(32);
 async function invoke(action,input={},expected=200){

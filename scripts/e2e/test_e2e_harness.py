@@ -51,14 +51,14 @@ class Handler(BaseHTTPRequestHandler):
                                      'trust_mode': content['trust_mode']}
         elif path == f'/secrets/{state.key}/reveal':
             status, data = 200, {'value': state.canary}
-        elif path == '/cloud/agents' or path.startswith('/cloud/agents?'):
-            status, data = 200, {'chat_selection': state.old, 'exec_selection': state.old,
-                                 'user_managed_models': True, 'available_engines': [{
-                                     'engine': 'agy', 'logged_in': True, 'recommended_chat': state.new,
-                                     'recommended_exec': state.new}]}
+        elif path == '/cloud/agents':
+            status, data = 200, {'chat': state.changes[-1]['chat'] if state.changes else state.old,
+                                 'accounts': [{'id': 'oauth_google', 'status': 'ready'}]}
+        elif path == '/cloud/agents?account_id=oauth_google':
+            status, data = 200, {'id': 'oauth_google', 'models': [{'id': state.new['model']}]}
         elif path == '/cloud/preferences':
             state.changes.append(json.loads(body))
-            status, data = 200, {k + '_selection': v for k, v in state.changes[-1].items()}
+            status, data = 204, None
         elif path == '/bots' and self.command == 'POST':
             status, data = 201, {'id': state.bot}
         elif path.endswith('/event-subscriptions'):
@@ -110,7 +110,8 @@ class Harness(unittest.TestCase):
         s.bot, s.sid, s.rule, s.key, s.tag = uid(), uid(), uid(), uid(), uid()
         s.calls, s.changes, s.tasks = [], [], []
         s.hook, s.no_store = uid(), True
-        s.old, s.new = {'engine': 'codex'}, {'engine': 'agy'}
+        s.old = {'account_id': 'oauth_anthropic', 'model': 'old'}
+        s.new = {'account_id': 'oauth_google', 'model': 'new'}
         thread = threading.Thread(target=s.serve_forever, args=(0.01,), daemon=True)
         thread.start()
         self.addCleanup(s.server_close)
@@ -172,8 +173,8 @@ class Harness(unittest.TestCase):
         self.assertRegex(output, r'\| I-5 \| .* \| PASS \| \d+\.\d{3} \|')
         self.assertIn('PASS 1 · PARTIAL 0 · FAIL 0', output)
         self.assertEqual(s.calls.count(('POST', '/oauth2/token')), 1)
-        self.assertEqual(s.changes, [{'chat': val, 'exec': val} for val in (s.new, s.old)])
-        self.assertEqual(s.calls[-1], ('PATCH', '/cloud/preferences'))
+        self.assertEqual(s.changes, [{'chat': val} for val in (s.new, s.old)])
+        self.assertEqual(s.calls[-1], ('GET', '/cloud/agents'))
         self.assertIn(('DELETE', '/bots/' + s.bot), s.calls)
 
     def test_redacted_failure_partial_and_cleanup_callbacks(self):
@@ -436,7 +437,7 @@ class Harness(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             with self.api.preferences('agy'):
                 raise KeyboardInterrupt
-        self.assertEqual(self.server.changes[-1]['exec'], self.server.old)
+        self.assertEqual(self.server.changes[-1], {'chat': self.server.old})
 
 
 if __name__ == '__main__':

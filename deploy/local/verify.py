@@ -118,7 +118,9 @@ def main():
     member_api = "/bots/" + member["id"]
     sid = request(member_api + "/sessions", "POST", {"title": "本机验收"}, 201)["id"]
     catalog = request("/cloud/agents")
-    if catalog["user_managed_models"] and catalog["setup_required"]:
+    assert "accounts" in catalog and "chat" in catalog
+    setup = request("/workspace")["cloud_setup"]
+    if setup["user_managed_models"] and setup["setup_required"]:
         blocked = request(member_api + "/chat", "POST", {"session_id": sid, "message": "验证首登配置"}, 409)
         assert blocked["error"].startswith("CLOUD_AGENT_SETUP_REQUIRED:")
     with tempfile.TemporaryDirectory(prefix="skiff-audit-fixture-") as tmp:

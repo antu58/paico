@@ -36,7 +36,7 @@ var migrations embed.FS
 type app struct {
 	cloudPolicy                                        atomic.Pointer[cloudModelPolicy]
 	workspaceCLI                                       workspaceCLICache
-	completedLogins                                    sync.Map
+	modelLeases, modelTests                            sync.Map
 	db                                                 *sql.DB
 	leases                                             storageLeases
 	cloudUploadURL                                     string
@@ -433,9 +433,8 @@ func (a *app) account(ctx context.Context, sub string, firstRequest ...http.Head
 		profile := newAccountProfile(chinese)
 		exec(ctx, t, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,device_type) VALUES($1,'cloud',$2,$3,false,'cloud') ON CONFLICT DO NOTHING", user, sub, profile.cloud)
 		rootID := id()
-		defaults := a.platformChatDefaults()
 		avatar := a.avatarAsset(ellaAvatarID)
-		exec(ctx, t, "INSERT INTO bots(user_id,id,name,persona,kind,role_type,avatar,avatar_file_id,avatar_filename,summary,chat_engine,chat_model,chat_thinking) VALUES($1,$2,$3,$4,'secretary','secretary',$5,$6,$7,$8,$9,$10,$11)", user, rootID, profile.name, profile.persona, avatar.ID, avatar.FileID, avatar.Filename, profile.summary, defaults.Engine, defaults.Model, defaults.Thinking)
+		exec(ctx, t, "INSERT INTO bots(user_id,id,name,persona,kind,role_type,avatar,avatar_file_id,avatar_filename,summary) VALUES($1,$2,$3,$4,'secretary','secretary',$5,$6,$7,$8)", user, rootID, profile.name, profile.persona, avatar.ID, avatar.FileID, avatar.Filename, profile.summary)
 		title, message := welcomeCopy(chinese, protocol.ClientHint(headers))
 		session := a.createChatSession(ctx, t, actor{UserID: user, Subject: sub}, rootID, title)
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", welcomeMessageID(user), session, message)
@@ -510,7 +509,7 @@ func (a *app) routes() []route {
 	add("DELETE", "/api/v1/secrets/{id}", "deleteSecret", a.secretsHTTP)
 	add("POST", "/api/v1/secrets/{id}/reveal", "revealSecret", a.revealSecret)
 	add("GET", "/api/v1/search", "searchWorkspace", a.searchWorkspace)
-	add("GET", "/api/v1/chat-resources", "listChatResources", a.chatResources)
+	add("GET", "/api/v1/chat-resources", "listChatResources", a.userCloudAPI)
 	add("GET", "/api/v1/collaborations", "listCollaborations", a.listCollaborations)
 	add("POST", "/api/v1/collaborations/{id}/cancel", "cancelCollaboration", a.cancelCollaborationHTTP)
 	add("GET", "/api/v1/bots/{id}/sessions", "listChatSessions", a.chatSessions)
@@ -536,6 +535,9 @@ func (a *app) routes() []route {
 	add("GET", base+"/users/{userId}/avatar/{sha256}", "readUserAvatar", a.userAvatarContent)
 	add("HEAD", base+"/users/{userId}/avatar/{sha256}", "headUserAvatar", a.userAvatarContent)
 	add("GET", base+"/cloud/agents", "listUserCloudAgents", a.userCloudAPI)
+	add("POST", base+"/cloud/agents", "createCloudAccount", a.userCloudAPI)
+	add("PATCH", base+"/cloud/agents/{engine}", "updateCloudAccount", a.userCloudAPI)
+	add("POST", base+"/cloud/agents/{engine}/test", "testCloudAccount", a.userCloudAPI)
 	add("POST", base+"/cloud/agents/{engine}/login/start", "startCloudLogin", a.userCloudAPI)
 	add("GET", base+"/cloud/agents/login/{session_id}", "getCloudLogin", a.userCloudAPI)
 	add("POST", base+"/cloud/agents/login/{session_id}/callback", "submitCloudLogin", a.userCloudAPI)
@@ -668,6 +670,9 @@ func (a *app) handler() http.Handler {
 	m.HandleFunc("POST /internal/cloud-node/workers/{id}/admit", a.nodeAuth(a.admitCloudAgent, nil))
 	m.HandleFunc("POST /internal/v1/approvals", a.requestApproval)
 	m.HandleFunc("POST /internal/tools/{tool}", a.internalTool)
+	m.HandleFunc("POST /internal/v1/cloud-model/{op}", a.modelBridge)
+	m.HandleFunc("POST /internal/v1/cloud-proxy/chat/completions", a.forwardModel)
+	m.HandleFunc("POST /internal/v1/cloud-proxy/v1/messages", a.forwardModel)
 	m.HandleFunc("POST /internal/v1/device-tools/updated", a.runtimeToolsUpdated)
 	m.HandleFunc("POST /internal/v1/cloud-storage/check", a.runtimeQuota)
 	m.HandleFunc("POST /internal/v1/cloud-storage/lease", a.runtimeQuotaLease)

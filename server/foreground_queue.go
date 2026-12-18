@@ -110,7 +110,6 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	admit := func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		personal = a.userManaged()
-		a.checkCLI(ctx, t, p.UserID)
 		if newSessionID != "" {
 			j.session = newSessionID
 			receipt.session = j.session
@@ -148,6 +147,10 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		}
 		if clientMessageID != "" {
 			j.options["client_message_id"] = jsonString(clientMessageID)
+		}
+		if personal {
+			_, err := a.resolveBackgroundChatTarget(ctx, t, p.UserID, bot, j.session)
+			require(err == nil, 409, setupRequired)
 		}
 		active, workbench := lockCloudChatSession(ctx, t, p, j.session)
 		if workbench {
@@ -230,7 +233,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (j *foregroundJob) loadTarget(ctx context.Context, t *sql.Tx, a *app) {
-	j.target, j.engineErr = a.resolveCloudChatTarget(ctx, t, j.p.UserID, j.session, backgroundSystemSource(j.options["source"]))
+	j.target, j.engineErr = a.resolveCloudChatTarget(ctx, t, j.p.UserID, j.session)
 	j.externalID = j.target.ExternalSessionID
 	must(t.QueryRowContext(ctx, `SELECT name,persona,EXISTS(SELECT FROM decisions WHERE user_id=$1 AND session_id=$3 AND status='pending' AND payload_json->'proposal'<>'null'::jsonb) FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, j.p.UserID, j.bot, j.session).Scan(&j.name, &j.persona, &j.pendingProposal))
 }

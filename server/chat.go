@@ -40,6 +40,11 @@ func (a *app) runtimeRequest(ctx context.Context, path string, payload any, stre
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+a.runtimeSecret)
+	if data, ok := payload.(map[string]any); ok && data["engine"] == "pi" && path != "/chat/abort" {
+		lease := a.issueModelLease(&modelLease{User: data["user_id"].(string), Account: data["account_id"].(string), Binding: data["account_binding"].(string), Model: data["model"].(string)})
+		defer a.modelLeases.Delete(lease)
+		req.Header.Set("X-Model-Lease", lease)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	var stream *liveChatStream
 	if len(streams) > 0 {

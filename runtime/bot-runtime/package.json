@@ -1,5 +1,9 @@
 {
   "name": "paico-bot-runtime",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0"
+  }
 }

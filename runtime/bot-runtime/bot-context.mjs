@@ -56,7 +56,7 @@ export function botTurnRules(body,trustedChannel=false,projection={mode:"full"})
   const quote=record=>JSON.stringify(record,(_,v)=>typeof v==="string"?withoutCapability(body,v):v)
     .replace(/[<>\u2028\u2029]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0"));
   let quoted=Object.keys(data).length?quote(data):"";
-  if(Buffer.byteLength(quoted)>48<<10){
+  if(body.engine!=="pi"&&Buffer.byteLength(quoted)>48<<10){
     const snapshots=[data.profile&&"SOUL.md",data.memory&&"MEMORY.md"].filter(Boolean);
     quoted=quote({name:data.name,memory:data.memory,memory_delta:data.memory_delta,"read_only":snapshots.filter(s=>s!=="MEMORY.md")});
     if(!body.memory_sync&&Buffer.byteLength(quoted)>48<<10)quoted=quote({name:data.name,"read_only":snapshots});

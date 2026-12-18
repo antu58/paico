@@ -120,11 +120,14 @@ func (s *LocalEnvelopeStore) Get(ctx context.Context, ref Ref) ([]byte, int64, e
 	if err != nil {
 		return nil, 0, err
 	}
+	return s.unseal(ct, nonce, wrapped, aad(ref, m, version), version)
+}
+
+func (s *LocalEnvelopeStore) unseal(ct, nonce, wrapped, additional []byte, version int64) ([]byte, int64, error) {
 	n := s.master.NonceSize()
 	if len(wrapped) != n+32+s.master.Overhead() {
 		return nil, 0, ErrUnavailable
 	}
-	additional := aad(ref, m, version)
 	dek, err := s.master.Open(nil, wrapped[:n], wrapped[n:], additional)
 	if err != nil {
 		return nil, 0, ErrUnavailable
@@ -140,6 +143,36 @@ func (s *LocalEnvelopeStore) Get(ctx context.Context, ref Ref) ([]byte, int64, e
 	}
 	return plain, version, nil
 }
+
+// CloudModel is deliberately not a vault Ref. Neither delivery grants nor
+// vault export APIs can address credentials in this domain.
+type CloudModel struct {
+	Owner, ID, Provider, URL, Binding string
+	Version                           int64
+	Ciphertext, Nonce, Wrapped        []byte
+}
+
+func (m CloudModel) aad() []byte {
+	b, _ := json.Marshal([]any{"paico/cloud-model/v1", m.Owner, m.ID, m.Provider, m.URL, m.Binding, m.Version})
+	return b
+}
+func (m *CloudModel) Seal(store Store, value []byte) error {
+	s, ok := store.(*LocalEnvelopeStore)
+	if !ok || len(value) == 0 {
+		return ErrUnavailable
+	}
+	m.Ciphertext, m.Nonce, m.Wrapped = s.seal(value, m.aad())
+	return nil
+}
+func (m CloudModel) Open(store Store) ([]byte, error) {
+	s, ok := store.(*LocalEnvelopeStore)
+	if !ok {
+		return nil, ErrUnavailable
+	}
+	b, _, err := s.unseal(m.Ciphertext, m.Nonce, m.Wrapped, m.aad(), m.Version)
+	return b, err
+}
+
 func (s *LocalEnvelopeStore) Rotate(ctx context.Context, ref Ref, plain []byte) (int64, error) {
 	var m Meta
 	var version int64

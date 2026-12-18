@@ -11,7 +11,7 @@ import (
 
 const workspaceCLITTL = time.Minute
 
-// Display only. Admission uses saved preferences, never this cache. Entry
+// Only a confirmed Google logout for the same generation can veto admission. Entry
 // identity is the generation: an invalidated flight cannot publish into a
 // replacement, even after switching away and back to identical preferences.
 type workspaceCLICache struct {
@@ -23,7 +23,7 @@ type workspaceCLICache struct {
 type workspaceCLIEntry struct {
 	setup                        cloudSetup
 	updated, retryAfter, lastUse time.Time
-	inFlight                     bool
+	inFlight, googleLost         bool
 }
 
 func (a *app) setCloudPolicy(policy *cloudModelPolicy) {
@@ -58,27 +58,21 @@ func (c *workspaceCLICache) replace(user string, setup cloudSetup, now time.Time
 	return e
 }
 
-// Preferences and workspace projections hold the same transaction user lock.
-// Fence old flights before releasing it and reuse the strictly validated view.
-func (a *app) installWorkspaceCLI(t *sql.Tx, user string, setup cloudSetup) {
-	c := &a.workspaceCLI
-	c.mu.Lock()
-	now := time.Now()
-	c.replace(user, setup, now).updated = now
-	c.mu.Unlock()
-	onTransactionRollback(t, func() { c.invalidate(user) })
-}
-
 func (a *app) workspaceCloudSetup(ctx context.Context, t *sql.Tx, user string) cloudSetup {
 	if !a.userManaged() {
-		return a.platformView().cloudSetup
+		return a.platformView()
 	}
 	p := readCLI(ctx, t, user)
+	required := !p.configured()
+	if !required {
+		_, err := a.personalChat(ctx, t, user, p, *p.Chat)
+		required = err != nil
+	}
 	c := &a.workspaceCLI
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !a.userManaged() {
-		return a.platformView().cloudSetup
+		return a.platformView()
 	}
 	now := time.Now()
 	e := c.users[user]
@@ -86,13 +80,9 @@ func (a *app) workspaceCloudSetup(ctx context.Context, t *sql.Tx, user string) c
 		e = c.replace(user, cloudSetup{cliPreferences: p, UserManaged: true, Mode: "user_cli"}, now)
 	}
 	e.lastUse = now
-	if now.Sub(e.updated) >= workspaceCLITTL {
-		// Count is the last confirmed count (zero if unknown), never a login
-		// gate. Unknown availability does not undo completed onboarding.
-		e.setup.Required = !p.configured()
-		if !e.inFlight && !now.Before(e.retryAfter) {
-			onTransactionCommit(t, func() { a.refreshWorkspaceCLI(user, e) })
-		}
+	e.setup.Required = required
+	if now.Sub(e.updated) >= workspaceCLITTL && !e.inFlight && !now.Before(e.retryAfter) {
+		onTransactionCommit(t, func() { a.refreshWorkspaceCLI(user, e) })
 	}
 	return e.setup
 }
@@ -109,6 +99,10 @@ func (a *app) refreshWorkspaceCLI(user string, e *workspaceCLIEntry) {
 	go func() {
 		// The request can finish immediately. cliHTTP bounds the detached call.
 		catalog, ok := a.cliProbe(context.Background(), user, nil)
+		var count int
+		if ok {
+			ok = a.db.QueryRow("SELECT count(*) FROM cloud_model_accounts WHERE user_id=$1 AND enabled", user).Scan(&count) == nil
+		}
 		c.mu.Lock()
 		e.inFlight = false
 		if c.users[user] != e {
@@ -122,7 +116,17 @@ func (a *app) refreshWorkspaceCLI(user string, e *workspaceCLIEntry) {
 			c.mu.Unlock()
 			return
 		}
-		next := catalog.view(p).cloudSetup
+		next := e.setup
+		if len(catalog.incomplete) == 0 {
+			e.googleLost = !catalog.googleReady(p)
+			if !e.googleLost {
+				count++
+			}
+			if p.Chat != nil && p.Chat.Engine == googleID {
+				next.Required = !p.configured() || e.googleLost
+			}
+		}
+		next.Count = count
 		changed := next != e.setup // same immutable preference pointers
 		e.setup, e.updated = next, time.Now()
 		c.mu.Unlock()

@@ -158,7 +158,7 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 		}
 		must(err)
 		j.started = time.Now()
-		j.Target, j.EngineErr = d.app.resolveCloudChatTarget(ctx, t, user, j.Session, j.Schedule != "")
+		j.Target, j.EngineErr = d.app.resolveCloudChatTarget(ctx, t, user, j.Session)
 		j.ExternalID = j.Target.ExternalSessionID
 		changed(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$3,chat_engine=coalesce(chat_engine,$4),updated_at=now()
         WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL`, user, j.Session, j.Turn, j.Target.Engine)

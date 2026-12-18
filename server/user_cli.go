@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
-	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,67 +14,64 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-const setupRequired = "CLOUD_AGENT_SETUP_REQUIRED: 请先登录云电脑智能体，确认对话和执行模型"
-const cliUnavailable = "CLOUD_AGENT_UNAVAILABLE: 暂时无法连接云电脑智能体"
-const invalidSelection = "INVALID_CLOUD_SELECTION: 请选择已登录智能体的可用模型和思考强度"
+const setupRequired = "CLOUD_AGENT_SETUP_REQUIRED: 请先选择云端模型账号和模型"
+const cliUnavailable = "CLOUD_AGENT_UNAVAILABLE: 暂时无法连接云端模型"
+const invalidSelection = "INVALID_CLOUD_SELECTION: 请选择可用的账号、模型和思考强度"
+const managedMode = "CLOUD_MODE_PLATFORM_MANAGED: 当前由平台统一配置"
 
-// Never store provider material, session IDs or login URLs in this document.
+// Legacy execution preferences remain in the device engine namespace.
 type cliPreferences struct {
-	AuthKind  string                `json:"auth_kind,omitempty"`
-	Completed bool                  `json:"onboarding_completed"`
-	Chat      *platformChatDefaults `json:"chat_selection"`
-	Exec      *platformChatDefaults `json:"exec_selection"`
+	Completed     bool                  `json:"onboarding_completed"`
+	Chat          *platformChatDefaults `json:"chat_selection"`
+	Exec          *platformChatDefaults `json:"exec_selection"`
+	GoogleBinding string                `json:"google_binding,omitempty"`
+	GooglePending string                `json:"google_pending,omitempty"`
 }
 type cloudSetup struct {
-	cliPreferences
-	UserManaged bool   `json:"user_managed_models"`
-	Mode        string `json:"auth_mode"`
-	Required    bool   `json:"setup_required"`
-	Count       int    `json:"logged_in_count"`
+	cliPreferences `json:"-"`
+	UserManaged    bool   `json:"user_managed_models"`
+	Mode           string `json:"auth_mode"`
+	Required       bool   `json:"setup_required"`
+	Count          int    `json:"logged_in_count"`
 }
 type cliEngine struct {
 	protocol.AgentProbeStatus
-	Name     string                `json:"name"`
-	AuthKind string                `json:"auth_kind"`
-	LoggedIn bool                  `json:"logged_in"`
-	Chat     *platformChatDefaults `json:"recommended_chat"`
-	Exec     *platformChatDefaults `json:"recommended_exec"`
+	LoggedIn bool `json:"logged_in"`
 }
-
-func (e cliEngine) MarshalJSON() ([]byte, error) {
-	type wire cliEngine
-	if e.Models == nil {
-		e.Models = []protocol.AgentModelCapability{}
-	}
-	return json.Marshal(struct {
-		wire
-		Models []protocol.AgentModelCapability `json:"models"`
-	}{wire(e), e.Models})
-}
-
 type cliCatalog struct {
-	incomplete []string              // Internal only; a timeout is not a confirmed logout.
-	Engines    []cliEngine           `json:"available_engines"`
-	Chat       *platformChatDefaults `json:"recommended_chat"`
-	Exec       *platformChatDefaults `json:"recommended_exec"`
-}
-type cloudAgentsView struct {
-	cloudSetup
-	cliCatalog
+	Google     *cliEngine `json:"google"`
+	Binding    string     `json:"binding,omitempty"`
+	incomplete []string
 }
 type cliSession struct {
-	ID           string `json:"session_id"`
-	Engine       string `json:"engine"`
-	Status       string `json:"status"`
-	Flow         string `json:"flow,omitempty"`
-	URL          string `json:"auth_url,omitempty"`
-	Code         string `json:"user_code,omitempty"`
-	Instructions *struct {
-		ZH string `json:"zh"`
-		EN string `json:"en"`
-	} `json:"instructions,omitempty"`
-	Expires          time.Time `json:"expires_at"`
-	*cloudAgentsView `json:"agents,omitempty"`
+	ID      string    `json:"session_id"`
+	Status  string    `json:"status"`
+	Flow    string    `json:"flow,omitempty"`
+	URL     string    `json:"auth_url,omitempty"`
+	Code    string    `json:"user_code,omitempty"`
+	Expires time.Time `json:"expires_at"`
+}
+type chatChoice struct {
+	ID       string `json:"account_id"`
+	Model    string `json:"model"`
+	Thinking string `json:"thinking,omitempty"`
+}
+
+func publicChoice(d *platformChatDefaults) *chatChoice {
+	if d == nil {
+		return nil
+	}
+	key := d.Engine
+	if key == "agy" {
+		key = googleID
+	}
+	if !accountID(key) {
+		return nil
+	}
+	return &chatChoice{key, d.Model, d.Thinking}
+}
+func (d chatChoice) defaults() platformChatDefaults {
+	return platformChatDefaults{d.ID, d.Model, d.Thinking}
 }
 
 var cliHTTP = &http.Client{Timeout: 25 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -111,115 +107,44 @@ func (a *app) cliCall(ctx context.Context, user, method, path string, body map[s
 	}
 	return 503
 }
-func (c cliCatalog) engine(name string) *cliEngine {
-	for i := range c.Engines {
-		if c.Engines[i].Engine == name {
-			return &c.Engines[i]
-		}
-	}
-	return nil
-}
-func (e cliEngine) valid(d *platformChatDefaults) bool {
-	if !e.LoggedIn || d == nil || d.Engine != e.Engine {
-		return false
-	}
-	for _, m := range e.Models {
-		if m.ID == d.Model {
-			return len(m.SupportedThinkingLevels) == 0 && d.Thinking == "" || slices.Contains(m.SupportedThinkingLevels, d.Thinking)
-		}
-	}
-	return false
-}
-func (c cliCatalog) valid(d *platformChatDefaults) bool {
-	if d == nil {
-		return false
-	}
-	e := c.engine(d.Engine)
-	return e != nil && e.valid(d)
-}
-
-// A runtime recommendation is only a hint. Fall back within this account's
-// sanitized catalog, not a model that the operator or another account saw.
-func (e cliEngine) fallback(exec bool) *platformChatDefaults {
-	if !e.LoggedIn || len(e.Models) == 0 {
-		return nil
-	}
-	var chat, strong []string
-	switch e.Engine {
-	case "copilot":
-		chat = []string{"mini", "haiku", "flash", "sonnet", "auto"}
-		strong = []string{"opus", "codex", "pro", "sonnet"}
-	case "cursor":
-		chat = []string{"auto", "mini", "flash", "haiku"}
-		strong = []string{"opus", "codex", "pro", "sonnet", "composer"}
-	case "kimi":
-		chat = []string{"flash", "turbo", "lite"}
-		strong = []string{"thinking", "reason", "pro"}
-	default:
-		return nil
-	}
-	prefs := chat
-	if exec {
-		prefs = strong
-	}
-	best, score := e.Models[0], len(prefs)+2
-	for _, m := range e.Models {
-		rank := len(prefs) + 1
-		if m.IsDefault {
-			rank--
-		}
-		for i, part := range prefs {
-			if strings.Contains(strings.ToLower(m.ID), part) {
-				rank = i
-				break
-			}
-		}
-		if rank < score {
-			best, score = m, rank
-		}
-	}
-	return &platformChatDefaults{Engine: e.Engine, Model: best.ID}
-}
 
 func (a *app) cliProbe(ctx context.Context, user string, targets map[string]string) (cliCatalog, bool) {
 	var wire struct {
 		cliCatalog
-		Incomplete []string `json:"incomplete_engines"`
+		Incomplete bool `json:"incomplete"`
 	}
-	result := cliCatalog{Engines: []cliEngine{}}
-	if a.cliCall(ctx, user, "POST", "/probe", targets, &wire) != 200 || wire.Engines == nil {
-		return result, false
+	if a.cliCall(ctx, user, "POST", "/probe", targets, &wire) != 200 {
+		return cliCatalog{}, false
 	}
-	result.incomplete = wire.Incomplete
-	for _, e := range wire.Engines {
-		if !e.Found || !slices.Contains(cloudExternalEngines, e.Engine) || result.engine(e.Engine) != nil {
-			continue
-		}
-		e.AgentProbeStatus = a.cleanCloudProbe(e.AgentProbeStatus)
-		e.Name, e.AuthKind = externalAgentNames[e.Engine], "cli_login"
-		e.LoggedIn = e.LoggedIn && e.Available
-		if !e.LoggedIn {
-			e.Models = nil
-		}
-		if !e.valid(e.Chat) {
-			e.Chat = e.fallback(false)
-		}
-		if !e.valid(e.Exec) {
-			e.Exec = e.fallback(true)
-		}
-		if result.Chat == nil && e.Chat != nil && e.Exec != nil {
-			result.Chat, result.Exec = e.Chat, e.Exec
-		}
-		result.Engines = append(result.Engines, e)
+	if wire.Incomplete {
+		wire.incomplete = []string{"agy", googleID}
 	}
-	return result, true
+	if g := wire.Google; g != nil {
+		g.AgentProbeStatus = a.cleanCloudProbe(g.AgentProbeStatus)
+		g.LoggedIn = g.LoggedIn && g.Available && g.Engine == "agy"
+	}
+	return wire.cliCatalog, true
 }
 func readCLI(ctx context.Context, q querier, user string) cliPreferences {
 	var b []byte
 	var p cliPreferences
 	must(q.QueryRowContext(ctx, "SELECT cloud_preferences FROM users WHERE id=$1", user).Scan(&b))
 	must(json.Unmarshal(b, &p))
-	p.AuthKind = "cli_login"
+	if p.Chat != nil {
+		var v struct {
+			Chat chatChoice `json:"chat_selection"`
+		}
+		must(json.Unmarshal(b, &v))
+		if v.Chat.ID != "" {
+			p.Chat.Engine = v.Chat.ID
+		}
+		if p.Chat.Engine == "agy" {
+			p.Chat.Engine = googleID
+		}
+	}
+	if !p.googleAvailable() && p.Exec != nil && p.Exec.Engine == "agy" {
+		p.Exec = nil
+	}
 	return p
 }
 
@@ -228,195 +153,180 @@ const notifyCLISQL = `INSERT INTO event_outbox(type,user_id,resource_type,resour
 func notifyCLI(ctx context.Context, q querier, user string) {
 	exec(ctx, q, notifyCLISQL, user)
 }
-func saveCLI(ctx context.Context, t *sql.Tx, user string, p cliPreferences) {
-	exec(ctx, t, "UPDATE users SET cloud_preferences=$2::jsonb WHERE id=$1", user, string(mustJSON(p)))
-	notifyCLI(ctx, t, user)
+
+func (p cliPreferences) googleAvailable() bool {
+	return p.GoogleBinding != "disconnected" && p.GooglePending == ""
 }
-func (c cliCatalog) view(p cliPreferences) cloudAgentsView {
-	s := cloudSetup{cliPreferences: p, UserManaged: true, Mode: "user_cli"}
-	for _, e := range c.Engines {
-		if e.LoggedIn {
-			s.Count++
-		}
-	}
-	s.Required = !p.configured()
-	return cloudAgentsView{s, c}
+func (c cliCatalog) googleReady(p cliPreferences) bool {
+	return p.googleAvailable() && len(c.incomplete) == 0 && c.Binding == p.GoogleBinding && c.Google != nil && c.Google.LoggedIn
 }
 func (p cliPreferences) configured() bool {
-	return p.Completed && p.Chat != nil && p.Chat.Engine != "" && p.Exec != nil && p.Exec.Engine != ""
-}
-func (a *app) cloudView(ctx context.Context, q querier, user string, targets map[string]string) cloudAgentsView {
-	if !a.userManaged() {
-		return a.platformView()
-	}
-	p := readCLI(ctx, q, user)
-	c, ok := a.cliProbe(ctx, user, targets)
-	if !ok {
-		fail(503, cliUnavailable)
-	}
-	return c.view(p)
+	return p.Completed && p.Chat != nil && accountID(p.Chat.Engine) && p.Chat.Model != "" && !(p.Chat.Engine == googleID && !p.googleAvailable())
 }
 func (a *app) cloudPreference(ctx context.Context, q querier, user string) (cliPreferences, bool) {
 	p := readCLI(ctx, q, user)
-	return p, p.configured()
+	return p, p.Completed && p.Exec != nil && validChatEngine(p.Exec.Engine) && p.Exec.Model != ""
 }
-func (a *app) accountChat(ctx context.Context, q querier, user string) (cloudChatTarget, error) {
-	if !a.userManaged() {
-		return a.currentCloudChatTarget()
+
+func (a *app) chatChoice(ctx context.Context, user string, raw json.RawMessage) *chatChoice {
+	require(a.userManaged(), 409, managedMode)
+	if string(raw) == "null" {
+		return nil
 	}
-	p, ok := a.cloudPreference(ctx, q, user)
-	if !ok {
-		return cloudChatTarget{}, sessionEngineUnavailable{"cli_login"}
-	}
-	return cloudChatTarget{Engine: p.Chat.Engine, Model: p.Chat.Model, Thinking: p.Chat.Thinking, AuthKind: "cli_login"}, nil
+	d := new(chatChoice)
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	require(decoder.Decode(d) == nil && accountID(d.ID) && d.Model != "", 400, invalidSelection)
+	validateThinking(d.Thinking)
+	models := a.accountModels(ctx, user, d.ID)
+	require(slices.ContainsFunc(models, func(m modelOption) bool {
+		return m.ID == d.Model && (d.Thinking == "" || slices.Contains(m.Thinking, d.Thinking))
+	}), 400, invalidSelection)
+	return d
 }
-func (a *app) checkCLI(ctx context.Context, q querier, user string) {
-	if a.userManaged() {
-		_, ok := a.cloudPreference(ctx, q, user)
-		require(ok, 409, setupRequired)
+func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string) {
+	ctx := r.Context()
+	i := readInputLimit(w, r, 16384)
+	require(len(i) > 0, 400, invalidSelection)
+	patch := map[string]any{"onboarding_completed": true}
+	for k, raw := range i {
+		switch k {
+		case "chat":
+			d := a.chatChoice(ctx, user, raw)
+			require(d != nil, 400, invalidSelection)
+			patch["chat_selection"] = d
+		case "exec":
+			var e *platformChatDefaults
+			if d := a.chatChoice(ctx, user, raw); d != nil {
+				require(d.ID == googleID, 400, invalidSelection)
+				e = &platformChatDefaults{"agy", d.Model, d.Thinking}
+			}
+			patch["exec_selection"] = e
+		default:
+			fail(400, invalidSelection)
+		}
 	}
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, user)
+		if d, ok := patch["exec_selection"].(*platformChatDefaults); ok && d != nil {
+			require(readCLI(ctx, t, user).googleAvailable(), 409, invalidSelection)
+		}
+		exec(ctx, t, "UPDATE users SET cloud_preferences=cloud_preferences||$2::jsonb WHERE id=$1", user, string(mustJSON(patch)))
+		notifyCLI(ctx, t, user)
+	})
+	a.workspaceCLI.invalidate(user)
+	w.WriteHeader(204)
 }
+
 func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	a.requireOwner(r)
-	user, ctx := who(r).UserID, r.Context()
+	ctx, user, key := r.Context(), who(r).UserID, r.PathValue("engine")
 	a.cloudAgentSyncMu.RLock()
 	defer a.cloudAgentSyncMu.RUnlock()
 	if r.Method == "GET" && r.PathValue("session_id") == "" {
-		started := time.Now()
-		var targets map[string]string
-		if engines, ok := r.URL.Query()["engine"]; ok {
-			require(len(engines) == 1 && slices.Contains(cloudExternalEngines, engines[0]), 400, "invalid engine")
-			targets = map[string]string{"engine": engines[0]}
+		require(r.ContentLength == 0, 400, invalidSelection)
+		if r.URL.RawQuery != "" {
+			query := r.URL.Query()
+			key = query.Get("account_id")
+			require(r.URL.RawQuery == "account_id="+key, 400, invalidSelection)
+			require(accountID(key), 400, invalidSelection)
+			jsonOut(w, 200, map[string]any{"id": key, "models": a.accountModels(ctx, user, key)})
+			return
 		}
-		view := a.cloudView(ctx, a.db, user, targets)
-		projected := time.Now()
-		out := &sizedJSONWriter{ResponseWriter: w}
-		jsonOut(out, 200, view)
-		if cloudAgentsTiming.due(started) {
-			log.Printf("cloud_agents projection_ms=%d encode_write_ms=%d bytes=%d", projected.Sub(started).Milliseconds(), time.Since(projected).Milliseconds(), out.size)
+		p := a.platformView().cliPreferences
+		if a.userManaged() {
+			p = readCLI(ctx, a.db, user)
 		}
+		jsonOut(w, 200, struct {
+			Accounts []modelAccount `json:"accounts"`
+			Chat     *chatChoice    `json:"chat"`
+			Exec     *chatChoice    `json:"exec,omitempty"`
+		}{a.accounts(ctx, user), publicChoice(p.Chat), publicChoice(p.Exec)})
 		return
 	}
-	require(a.userManaged(), 409, "CLOUD_MODE_PLATFORM_MANAGED: 当前由平台统一配置")
-	engine := r.PathValue("engine")
-	if engine != "" {
-		require(slices.Contains(cloudExternalEngines, engine), 400, "invalid engine")
+	require(a.userManaged(), 409, managedMode)
+	require(r.URL.RawQuery == "" || r.Method == "DELETE" && r.URL.RawQuery == "confirm="+r.URL.Query().Get("confirm"), 400, invalidSelection)
+	if r.Method == "GET" || r.Method == "DELETE" || strings.HasSuffix(r.URL.Path, "/test") || strings.HasSuffix(r.URL.Path, "/cancel") {
+		require(r.ContentLength == 0, 400, invalidSelection)
 	}
-	if r.Method == "PATCH" || r.Method == "DELETE" {
-		var body struct {
-			Chat     *platformChatDefaults `json:"chat"`
-			Exec     *platformChatDefaults `json:"exec"`
-			Complete bool                  `json:"complete_onboarding"`
-		}
-		var targets map[string]string
-		if r.Method == "PATCH" {
-			readCLIInput(w, r, &body)
-			require(body.Chat != nil && body.Exec != nil && slices.Contains(cloudExternalEngines, body.Chat.Engine) && slices.Contains(cloudExternalEngines, body.Exec.Engine), 400, invalidSelection)
-			targets = map[string]string{"engine": body.Chat.Engine, "validate": "true"}
-			if body.Exec.Engine != body.Chat.Engine {
-				targets["exec_engine"] = body.Exec.Engine
-			}
-		}
-		// A slow target refresh must not hold the database admission lock.
-		defer a.cliSettingsLocks.lock(user)()
-		c, ok := a.cliProbe(ctx, user, targets)
-		require(ok, 503, cliUnavailable)
-		var result cloudAgentsView
-		tx(ctx, a.db, func(t *sql.Tx) {
-			userLock(ctx, t, user)
-			p := readCLI(ctx, t, user)
-			if r.Method == "PATCH" {
-				require(c.valid(body.Chat) && c.valid(body.Exec), 400, invalidSelection)
-				p.Chat, p.Exec = body.Chat, body.Exec
-				p.Completed = p.Completed || body.Complete
-			} else {
-				view := c.view(p)
-				e := c.engine(engine)
-				require(e != nil && e.LoggedIn, 404, "CLOUD_AGENT_NOT_FOUND: 智能体未登录")
-				require(view.Count > 1 || r.URL.Query().Get("confirm") == "true", 409, "LAST_CLOUD_AGENT_CONFIRM_REQUIRED: 删除后对话与云端执行功能将不可用")
-				require(a.cliCall(ctx, user, "DELETE", "/accounts/"+user+"/"+engine, nil, nil) == 200, 503, cliUnavailable)
-				a.workspaceCLI.invalidate(user) // External logout survives a DB rollback.
-				e.LoggedIn, e.Available, e.Runnable = false, false, false
-				e.Status = "unavailable"
-				e.DefaultModel, e.DefaultThinking = "", ""
-				e.Models = nil
-				e.Chat = nil
-				e.Exec = nil
-				c.Chat, c.Exec = nil, nil
-				for _, item := range c.Engines {
-					if item.LoggedIn && item.Chat != nil && item.Exec != nil {
-						c.Chat, c.Exec = item.Chat, item.Exec
-						break
-					}
-				}
-				if p.Chat != nil && p.Chat.Engine == engine {
-					p.Chat = c.Chat
-				}
-				if p.Exec != nil && p.Exec.Engine == engine {
-					p.Exec = c.Exec
-				}
-				if view.Count == 1 || p.Completed && (p.Chat == nil || p.Exec == nil) {
-					p = cliPreferences{AuthKind: "cli_login"}
-				}
-			}
-			saveCLI(ctx, t, user, p)
-			result = c.view(p)
-			a.installWorkspaceCLI(t, user, result.cloudSetup)
-		})
-		jsonOut(w, 200, result)
+	if strings.Contains(r.URL.Path, "/login/") {
+		a.loginAPI(w, r, user, key)
 		return
 	}
-	var s cliSession
+	defer a.cliSettingsLocks.lock(user)()
+	switch {
+	case r.Method == "DELETE":
+		a.deleteAccount(w, r, user, key)
+	case strings.HasSuffix(r.URL.Path, "/test"):
+		a.testModel(w, r, user, key)
+	case strings.HasSuffix(r.URL.Path, "/preferences"):
+		a.setPreferences(w, r, user)
+	default:
+		a.writeAccount(w, r, user, key)
+	}
+}
+
+func (a *app) loginAPI(w http.ResponseWriter, r *http.Request, user, key string) {
+	ctx := r.Context()
 	path := "/login/start"
-	body := map[string]string{"engine": engine}
-	if engine == "" {
-		id := safeID(r.PathValue("session_id"))
-		path = "/login/" + id
+	body := map[string]string{}
+	var lease string
+	if key != "" {
+		p := loginFor(key)
+		require(p.provider != "", 404, notFoundAccount)
+		var in struct {
+			Method string `json:"method"`
+		}
+		if r.ContentLength != 0 {
+			readCLIInput(w, r, &in)
+		}
+		if in.Method == "" && len(p.methods) == 1 {
+			in.Method = p.methods[0]
+		}
+		require(slices.Contains(p.methods, in.Method), 400, "invalid login method")
+		body["provider"], body["method"] = p.provider, in.Method
+		var binding string
+		if key == googleID {
+			binding = readCLI(ctx, a.db, user).GoogleBinding
+		} else {
+			require(cloudStoreAvailable(), 503, cliUnavailable)
+			rec, _ := loadAccount(ctx, a.db, user, key, false)
+			binding = rec.Binding
+		}
+		lease = a.issueModelLease(&modelLease{User: user, Account: key, Binding: binding, Login: true})
+		body["lease"] = lease
+		time.AfterFunc(5*time.Minute, func() { a.modelLeases.Delete(lease) })
+	} else {
+		path = "/login/" + safeID(r.PathValue("session_id"))
 		if r.Method == "POST" {
 			if strings.HasSuffix(r.URL.Path, "/callback") {
 				var cb struct {
 					Value string `json:"callback"`
 				}
 				readCLIInput(w, r, &cb)
-				require(len(cb.Value) > 0 && len(cb.Value) <= 8192, 400, "INVALID_CLI_CALLBACK: 请检查回调链接或授权码")
-				body = map[string]string{"callback": cb.Value}
+				require(len(cb.Value) > 0 && len(cb.Value) <= 8192, 400, "INVALID_CLI_CALLBACK")
+				body["callback"] = cb.Value
 				path += "/callback"
 			} else {
 				path += "/cancel"
 			}
 		}
 	}
+	var s struct {
+		cliSession
+		Provider string `json:"provider"`
+	}
 	code := a.cliCall(ctx, user, r.Method, path, body, &s)
-	if code == 400 {
-		fail(400, "INVALID_CLI_CALLBACK: 请检查回调链接或授权码")
+	if code != 200 && lease != "" {
+		a.modelLeases.Delete(lease)
 	}
-	if code == 404 {
-		fail(404, "CLI_LOGIN_NOT_FOUND: 登录会话或智能体不存在")
-	}
-	if code == 409 {
-		fail(409, "CLI_LOGIN_NOT_PENDING: 登录会话已结束或已提交")
-	}
-	require(code == 200, code, cliUnavailable)
-	require(validID.MatchString(s.ID) && slices.Contains(cloudExternalEngines, s.Engine) && slices.Contains([]string{"pending", "completed", "failed", "expired", "canceled"}, s.Status), 503, cliUnavailable)
+	require(code == 200, code, "CLOUD_LOGIN_FAILED: 登录请求失败")
+	require(validID.MatchString(s.ID) && (key == "" && s.ID == r.PathValue("session_id") || key == "oauth_"+s.Provider) && loginFor("oauth_"+s.Provider).provider != "" && slices.Contains([]string{"pending", "completed", "failed", "expired", "canceled"}, s.Status), 503, cliUnavailable)
 	if s.Status != "pending" {
-		s.Flow, s.URL, s.Code, s.Instructions = "", "", "", nil
-	} else if s.Instructions != nil {
-		s.Instructions.ZH = localized(userLanguage(ctx, a.db, user), s.Instructions.ZH, s.Instructions.EN)
+		s.Flow, s.URL, s.Code = "", "", ""
 	}
-	if s.Status == "canceled" || strings.HasSuffix(path, "/cancel") {
-		a.workspaceCLI.invalidate(user)
-	}
-	if s.Status == "completed" {
-		a.workspaceCLI.invalidate(user)
-		view := a.cloudView(ctx, a.db, user, nil)
-		s.cloudAgentsView = &view
-		if _, seen := a.completedLogins.LoadOrStore(s.ID, true); !seen {
-			notifyCLI(ctx, a.db, user)
-			time.AfterFunc(6*time.Minute, func() { a.completedLogins.Delete(s.ID) })
-		}
-	}
-	jsonOut(w, 200, s)
+	jsonOut(w, 200, s.cliSession)
 }
 func readCLIInput(w http.ResponseWriter, r *http.Request, out any) {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))

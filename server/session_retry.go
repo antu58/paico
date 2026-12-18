@@ -75,7 +75,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		require(!exists(ctx, t, deviceHandoff, key, oldTurn.String), 409, localized(userLanguage(ctx, t, p.UserID), "设备任务已提交，请查看任务卡。", "Device work already submitted. Check the task card."))
 		require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND status='queued' AND NOT(queue_input ? 'canceling') UNION ALL SELECT FROM task_cards WHERE target_session_id=$1 AND status='pending'`, key), 409, localized(userLanguage(ctx, t, p.UserID), "请在当前队列处理完后重试。", "Retry when the conversation queue is empty."))
 		require((failure || messageStatus == "failed") && !active, 409, "当前回复仍在处理中")
-		target, err = a.resolveCloudChatTarget(ctx, t, p.UserID, key, backgroundSystemSource(source))
+		target, err = a.resolveCloudChatTarget(ctx, t, p.UserID, key)
 		must(err)
 		externalID = target.ExternalSessionID
 		must(t.QueryRowContext(ctx, `SELECT name,persona FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL`, p.UserID, bot).Scan(&name, &persona))

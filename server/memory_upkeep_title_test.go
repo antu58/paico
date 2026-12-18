@@ -11,9 +11,10 @@ func TestMemoryUpkeepSourceModelAndTitleFence(t *testing.T) {
 	ctx, a, user, bot := f.ctx, f.a, f.p.UserID, f.bots[0]
 	second := a.createChatSession(ctx, a.db, f.p, bot, "你好")
 	unrelated := a.createChatSession(ctx, a.db, f.p, bot, "Other")
-	exec(ctx, a.db, "UPDATE bots SET chat_engine='claude',chat_model='fixture/one' WHERE user_id=$1 AND id=$2", user, bot)
+	a.loadCloudPolicy(ctx)
+	exec(ctx, a.db, "UPDATE bots SET chat_engine='oauth_google',chat_model='fixture/one' WHERE user_id=$1 AND id=$2", user, bot)
 	exec(ctx, a.db, "UPDATE bot_sessions SET title='你好',chat_model='fixture/one' WHERE id=$1", f.origin)
-	exec(ctx, a.db, "UPDATE bot_sessions SET chat_model='fixture/two' WHERE id=$1", second)
+	exec(ctx, a.db, `UPDATE bot_sessions SET chat_override='{"account_id":"oauth_google","model":"fixture/two"}' WHERE id=$1`, second)
 	c := memoryUpkeepConfig()
 	points := []memorySavePoint{{SessionID: f.origin, TurnID: f.turn, Note: "偏好一", OwnerExcerpt: "偏好一"}, {SessionID: second, TurnID: id(), Note: "偏好二", OwnerExcerpt: "偏好二"}}
 	attempt, claim := a.claimMemoryUpkeep(ctx, c, user, bot, points)
@@ -49,10 +50,10 @@ func TestMemoryUpkeepSourceModelAndTitleFence(t *testing.T) {
 	if err != nil || target.Model != "fixture/one" {
 		t.Fatal("missing source did not fall back to bot", target, err)
 	}
-	exec(ctx, a.db, "UPDATE bots SET chat_model='' WHERE user_id=$1 AND id=$2", user, bot)
-	a.chatDefaults = platformChatDefaults{Engine: "claude", Model: "fixture/two"}
+	exec(ctx, a.db, "UPDATE bots SET chat_engine='',chat_model='' WHERE user_id=$1 AND id=$2", user, bot)
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"chat_selection":{"account_id":"oauth_google","model":"fixture/two"},"onboarding_completed":true}' WHERE id=$1`, user)
 	target, err = a.resolveBackgroundChatTarget(ctx, a.db, user, bot, id())
 	if err != nil || target.Model != "fixture/two" {
-		t.Fatal("missing member target did not fall back to platform", target, err)
+		t.Fatal("missing member target did not fall back to account", target, err)
 	}
 }

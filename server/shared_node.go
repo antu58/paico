@@ -108,10 +108,15 @@ func (a *app) admitCloudAgent(w http.ResponseWriter, r *http.Request) {
 		if a.userManaged() {
 			require(readInput(w, r).str("auth_kind") == "cli_login", 409, setupRequired)
 			p, ok := a.cloudPreference(ctx, a.db, user)
-			require(ok && *p.Exec == d, 409, setupRequired)
+			require(ok && p.Exec != nil && *p.Exec == d && a.personalWorkerReady(ctx, a.db, user, d.Engine), 409, setupRequired)
+			if d.Engine == "agy" {
+				c, reachable := a.cliProbe(ctx, user, nil)
+				require(reachable && c.googleReady(p), 409, setupRequired)
+			}
 			jsonOut(w, 200, struct{}{})
 			return
 		}
+		require(d == a.execDefaults(), 409, "cloud account changed")
 	}
 	require(exists(r.Context(), a.db, "SELECT 1 FROM workers w JOIN node_agents a ON (a.user_id,a.node_id,a.engine)=(w.user_id,w.node_id,w.engine) JOIN platform_cloud_agents p ON p.engine=w.engine WHERE w.user_id=$1 AND w.id=$2 AND w.node_id='cloud' AND w.status IN ('queued','running') AND a.enabled AND a.ready AND p.enabled", who(r).UserID, safeID(r.PathValue("id"))), 409, "云电脑执行引擎未开放或不可用")
 	jsonOut(w, 200, struct{}{})

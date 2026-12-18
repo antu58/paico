@@ -4,40 +4,15 @@ import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm,
 import http from "node:http";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { agentConfiguration, agentEnv, engines, hasAgyCredentials, probe, proxyEnv, resolveAgent, validModel } from "./cloud-agents.mjs";
+import { agentConfiguration, agentEnv, googleBinding, hasAgyCredentials, probe, proxyEnv, resolveAgent } from "./cloud-agents.mjs";
+import { publishGoogle, piLogin, piCallback, piModels, serial } from "./pi-models.mjs";
 
-// No shell, PTY, provider selection, argv or arbitrary stdin from the client.
-// Gemini 0.73 gates manual OAuth on isInteractive(). --acp enables that
-// branch with pipes; the models subcommand exits before the ACP server or
-// prompt loop starts. Keep the ordinary catalog probe non-interactive.
-const commands = {
-  copilot:["login"],cursor:["login"],kimi:["login"],
-  codex: ["login", "--device-auth"], claude: ["auth", "login"],
-  gemini: ["--acp", "models", "list", "--output-format", "json"],
-  agy: ["login", "--no-browser"], zcode: ["login", "--no-browser"]
-};
-const domains = {
-  copilot:["github.com"],cursor:["cursor.com","www.cursor.com","authenticator.cursor.sh"],
-  kimi:["kimi.com","www.kimi.com","auth.kimi.com","kimi.moonshot.cn"],
-  codex: ["auth.openai.com", "chatgpt.com"], claude: ["claude.ai", "platform.claude.com", "console.anthropic.com"],
-  gemini: ["accounts.google.com"], agy: ["accounts.google.com", "antigravity.google"],
-  zcode: ["z.ai", "chat.z.ai", "zcode.z.ai", "open.bigmodel.cn", "bigmodel.cn"]
-};
-const instructions = {
-  device_code: {zh:"打开官方授权页，输入设备码，完成后返回。", en:"Open the official link, enter the device code and return."},
-  callback_url: {zh:"在官方页面登录，粘贴完整回调链接或一次性授权码。", en:"Sign in and paste the full redirect URL or one-time code."}
-};
+const domains={agy:["accounts.google.com","antigravity.google"]};
 const uid = /^[a-f0-9]{32}$/;
 const reject = (status=400)=>{throw Object.assign(new Error("Login unavailable"),{status})};
 const check = (user, engine)=>{
-  if(typeof user!=="string"||!uid.test(user)||!engines.includes(engine))reject();
+  if(typeof user!=="string"||!uid.test(user)||engine!=="agy")reject();
 };
-const locks = new Map();
-async function serial(key, task){
-  const next=(locks.get(key)||Promise.resolve()).catch(()=>{}).then(task);
-  locks.set(key,next);
-  try{return await next}finally{if(locks.get(key)===next)locks.delete(key)}
-}
 export async function privateDir(path){
   await mkdir(path,{mode:0o700}).catch(e=>{if(e.code!=="EEXIST")throw e});
   const info=await lstat(path);
@@ -60,34 +35,6 @@ export async function userLocation(user,engine,env=process.env){
 }
 export const personalEnv=proxyEnv;
 
-const preferences={
-  copilot:[[/mini|haiku|flash/i,/sonnet|^auto$/i],[/opus|codex|pro/i,/sonnet/i]],
-  cursor:[[/^auto$/i,/mini|flash|haiku/i],[/opus|codex|pro/i,/sonnet|composer/i]],
-  kimi:[[/flash|turbo|lite/i],[/thinking|reason|pro/i]],
-  codex:[[/\bsol\b/i,/mini/i,/balanced|chat/i],[/\bastra\b/i,/pro|codex|reason/i]],
-  claude:[[/sonnet/i,/haiku/i],[/opus/i,/sonnet/i]],
-  gemini:[[/flash(?!-lite)|balanced|standard/i,/flash/i],[/neon/i,/pro/i]],
-  zcode:[[/balanced|standard|flash/i],[/flagship|pro|max|ultra|plus/i]]
-};
-export function recommend(engine,models,exec=false){
-  if(!models.length)return null;
-  const patterns=preferences[engine==="agy"?"gemini":engine][exec?1:0];
-  const rank=m=>{
-    const i=patterns.findIndex(pattern=>pattern.test(m.id));
-    if(!exec&&engine==="zcode"&&m.is_default)return -1;
-    if(i!==-1)return i;
-    if(exec&&/mini|lite|flash|haiku|nano/i.test(m.id))return 100;
-    return patterns.length+(!exec&&!m.is_default?1:0);
-  };
-  const best=[...models].sort((a,b)=>rank(a)-rank(b)||b.id.localeCompare(a.id,"en",{numeric:true}))[0];
-  const scale=["off","minimal","low","medium","high","xhigh","max"];
-  const distance=level=>Math.abs(scale.indexOf(level)-(exec?4:3));
-  const levels=[...(best.supported_thinking_levels||[])].sort((a,b)=>distance(a)-distance(b)||scale.indexOf(b)-scale.indexOf(a));
-  return {engine,model:best.id,thinking:levels[0]||""};
-}
-
-// Only sanitized capability metadata may be cached. Re-read the credential
-// files on every lookup; a deleted/replaced account cannot hit an old entry.
 const catalogs=new Map();
 const loginTTL=60_000, modelTTL=30*60_000;
 export function personalAgent(user,engine,env=process.env,refresh=false){
@@ -122,7 +69,7 @@ export function currentAgyAccount(user,account,env=process.env){
 function describe(p){
   const logged_in=p.available;
   if(!logged_in){p.models=[];p.default_model=p.default_thinking=""}
-  return {...p,auth_kind:"cli_login",logged_in,recommended_chat:recommend(p.engine,p.models),recommended_exec:recommend(p.engine,p.models,true)};
+  return {...p,logged_in};
 }
 
 // Do not queue ordinary reads or chat behind a slow interactive discovery.
@@ -190,22 +137,11 @@ async function scanAgent(user,engine,env,refresh,stage,rechecking=false){
   if(!stage)cacheCatalog(home,entry);
   return {...result,location,executable,config,sourceEnv,entry,issue,key};
 }
-export async function probeUser(user,env=process.env,targets=[],refresh=false){
-  for(const target of targets)check(user,target);
-  const incomplete=[];
-  const entries=await Promise.all(engines.map(async engine=>{
-    if(targets.includes(engine))return personalAgent(user,engine,env,refresh);
-    try{return await localAgent(user,engine,env)}
-    catch{incomplete.push(engine);return null}
-  }));
-  const available_engines=entries.filter(Boolean).map(e=>e.agent);
-  const first=available_engines.find(e=>e.logged_in&&e.models.length);
-  // An unreachable CLI is not a confirmed logout. Only send engine IDs,
-  // never command output or account details, to the workspace projector.
-  for(const e of entries)if(e&&(e.issue==="probe_timeout"||e.issue==="version_failed"||
-    e.agent.logged_in&&!e.agent.models.length))incomplete.push(e.agent.engine);
-  return {available_engines,...(incomplete.length?{incomplete_engines:incomplete}:{}),logged_in_count:available_engines.filter(e=>e.logged_in).length,
-    recommended_chat:first?.recommended_chat??null,recommended_exec:first?.recommended_exec??null};
+export async function probeUser(user,env=process.env,refresh=false){
+  try{
+    const e=refresh?await personalAgent(user,"agy",env,true):await localAgent(user,"agy",env);
+    return {google:e?.agent,binding:e?await googleBinding(e.location.home):"",incomplete:["probe_timeout","version_failed"].includes(e?.issue)};
+  }catch{return {incomplete:true}}
 }
 
 // A redirect must be part of the provider request itself. Reject alternate
@@ -230,21 +166,11 @@ function parseLogin(engine,text){
     const url=URL.parse(match[0]);
     if(!url||url.username||url.password||url.port||url.hash||!domains[engine].includes(url.hostname)||url.href.length>8192)continue;
     if([...url.searchParams.keys()].some(k=>/token|secret|^code$|password/i.test(k)))continue;
-    if(engine==="copilot"&&url.pathname!=="/login/device")continue;
-    if(engine==="cursor"&&!/^\/(?:loginDeepControl|login|auth|cli|signin)(?:[/-]|$)/i.test(url.pathname))continue;
-    if(["copilot","cursor","kimi"].includes(engine)&&[...url.searchParams.keys()].some(k=>!/^(?:user_code|userCode|uuid|challenge|mode|redirectTarget|supportsSelectedTeamLogin|source|client_id|state|cli|device|type)$/i.test(k)))continue;
-    const device=["codex","zcode","copilot","kimi"].includes(engine)&&(
-      (url.searchParams.get("user_code")||url.searchParams.get("userCode"))?.match(/^[A-Z0-9]{3,8}-?[A-Z0-9]{3,8}$/)?.[0]||
-      text.match(/(?:[Uu]ser[_ ]?[Cc]ode|[Dd]evice [Cc]ode|[Oo]ne-time [Cc]ode|设备码)["\s:：=]+([A-Z0-9]{3,8}-?[A-Z0-9]{3,8})\b/)?.[1]||
-      text.match(/(?:^|\s)([A-Z0-9]{3,6}-[A-Z0-9]{3,6})(?=\s|$)/)?.[1]);
-    if(engine==="kimi"&&!device&&!/verif|authoriz|device/i.test(url.pathname))continue;
-    if((engine==="codex"||engine==="copilot")&&!device)continue;
     const uri=url.searchParams.get("redirect_uri");
     const redirect=loopback(uri||url.searchParams.get("redirect_url")||url.searchParams.get("redirect")||"");
     const endpoint=httpsCallback(engine,uri);
     const httpsRedirect=endpoint&&endpoint.origin+endpoint.pathname;
-    const flow=device||engine==="cursor"||engine==="kimi"||engine==="zcode"&&!redirect?"device_code":"callback_url";
-    return {redirect,httpsRedirect,state:url.searchParams.get("state"),public:{flow,auth_url:url.href,user_code:device||undefined,instructions:flow==="device_code"&&!device?{zh:"打开官方授权页，登录后返回。",en:"Open the official link, sign in and return."}:instructions[flow]}};
+    return {redirect,httpsRedirect,state:url.searchParams.get("state"),public:{flow:"callback_url",auth_url:url.href}};
   }
 }
 async function ownsListener(pid,port){
@@ -287,9 +213,6 @@ async function forward(s,value){
       validateCallbackFields(params);
       if(params.get("state")!==state)reject();
       value=params.get("code")||"";
-      // Agy accepts a full callback and can verify state itself. Preserve
-      // only validated OAuth fields; other CLIs expect just the decoded code.
-      if(s.engine!=="agy")input=value;
     }
     if(!code.test(value)||value.startsWith("/")||value.startsWith("-")||s.child.stdin.destroyed)reject();
     s.child.stdin.end(input+"\n");
@@ -330,79 +253,103 @@ export class LoginManager {
   constructor(env=process.env,ttl=300000){this.env=env;this.ttl=ttl}
   async finish(s,status){
     if(s.status!=="pending")return;
+    if(s.committed)status="completed";
+    s.controller.abort();
     clearTimeout(s.timer);clearTimeout(s.flush);
     if(s.child?.pid)try{process.kill(-s.child.pid,"SIGKILL")}catch{}
     s.child?.stdin.destroy();
     delete s.info;
-    let stage="probe_unavailable",reason;
-    if(status==="expired")warnLogin(s,"timeout","login_timeout");
-    if(status==="failed")warnLogin(s,"exit",s.issue||"cli_exit");
-    try{
-      if(status==="completed"){
-        if(s.engine==="zcode"&&validModel(s.loginModel)){
-          const models=[{id:s.loginModel,is_default:true,supported_thinking_levels:[]}];
-          await writeFile(join(s.stage.home,".paico-models.json"),JSON.stringify({models}),{mode:0o600,flag:"wx"});
+    if(s.engine==="agy"){
+      let stage="probe_unavailable",reason;
+      if(status==="expired")warnLogin(s,"timeout","login_timeout");
+      if(status==="failed")warnLogin(s,"exit",s.issue||"cli_exit");
+      try{
+        if(status==="completed"){
+          const account=await scanAgent(s.user,s.engine,this.env,true,s.stage);
+          if(!account?.agent.available){reason=s.issue||account?.issue||"probe_failed";reject()}
+          if(s.engine==="agy"&&!hasAgyCredentials(account.config.files,account.sourceEnv)){reason="no_token_file";reject()}
+          if(account.issue==="probe_timeout")warnLogin(s,"probe",account.issue);
+          stage="publish";
+          // Never publish a partially authorized or canceled login. Preserve
+          // the old account until the replacement has successfully signed in.
+          const {home}=await userLocation(s.user,s.engine,this.env);
+          catalogs.delete(home);
+          const previous=home+".previous";
+          if(Date.now()>=s.expires)reject();
+          if(s.lease)await writeFile(join(s.stage.home,".paico-binding"),s.id,{flag:"wx",mode:0o600});
+          let moved=false;
+          try{
+            if(s.lease)await publishGoogle(s.lease,s.id,"stage");
+            await rm(previous,{recursive:true,force:true});
+            await rename(home,previous);moved=true;
+            await rename(s.stage.home,home);
+            if(s.lease)await publishGoogle(s.lease,s.id,"login");
+          }catch(e){
+            // Never undo a committed rename on a lost ACK. An indeterminate
+            // outcome leaves both homes intact and the Core fence in charge.
+            const {committed}=s.lease?await publishGoogle(s.lease,s.id,"status"):{committed:false};
+            if(typeof committed!=="boolean")reject(503);
+            if(!committed){
+              if(moved){
+                await rm(home,{recursive:true,force:true});
+                await rename(previous,home);
+              }
+              if(s.lease)await publishGoogle(s.lease,s.id,"rollback");
+              throw e;
+            }
+          }
+          await rm(previous,{recursive:true,force:true}).catch(()=>{});
+          // Rename preserves the inode. Reuse the staged result only when
+          // credentials and executable still match, avoiding a second cold scan.
+          cacheCatalog(home,account.entry);
         }
-        const account=await scanAgent(s.user,s.engine,this.env,true,s.stage);
-        if(!account?.agent.available){reason=s.issue||account?.issue||"probe_failed";reject()}
-        if(s.engine==="agy"&&!hasAgyCredentials(account.config.files,account.sourceEnv)){reason="no_token_file";reject()}
-        if(account.issue==="probe_timeout")warnLogin(s,"probe",account.issue);
-        stage="publish";
-        // Never publish a partially authorized or canceled login. Preserve
-        // the old account until the replacement has successfully signed in.
-        const {home}=await userLocation(s.user,s.engine,this.env);
-        catalogs.delete(home);
-        await rm(home,{recursive:true,force:true});
-        await rename(s.stage.home,home);
-        // Rename preserves the inode. Reuse the staged result only when
-        // credentials and executable still match, avoiding a second cold scan.
-        cacheCatalog(home,account.entry);
+      }catch{
+        warnLogin(s,stage,reason||(stage==="publish"?"publish_failed":"probe_failed"));
+        status="failed";
       }
-    }catch{
-      warnLogin(s,stage,reason||(stage==="publish"?"publish_failed":"probe_failed"));
-      status="failed";
+      await rm(s.stage.home,{recursive:true,force:true}).catch(()=>{});
     }
-    await rm(s.stage.home,{recursive:true,force:true}).catch(()=>{});
     s.status=status;s.ready();
-    delete s.child;delete s.stage;delete s.loginModel;
+    delete s.child;delete s.stage;delete s.lease;
     setTimeout(()=>this.sessions.delete(s.id),300000).unref();
   }
   async stop(key){
     for(const s of this.sessions.values())if(s.key===key&&s.status==="pending")await this.finish(s,"canceled");
   }
-  async start(user,engine){
-    check(user,engine);
-    const key=user+":"+engine;
+  async start(user,provider,method,lease,signal){
+    const engine=provider==="google"?"agy":"pi";
+    const key=user+":"+(engine==="agy"?"agy":"oauth_"+provider);
     const s=await serial(key,async()=>{
       await this.stop(key);
       if(this.sessions.size>=2048||[...this.sessions.values()].filter(s=>s.status==="pending").length>=64)reject(429);
-      const location=await userLocation(user,engine,this.env);
-      const exe=await resolveAgent(engine,location);
-      if(!exe)reject(404);
       const id=randomBytes(16).toString("hex");
-      const home=await privateDir(location.home+".login");
-      await rm(home,{recursive:true,force:true});
-      await privateDir(home);
-      const env=agentEnv(engine,home,location.paths.join(delimiter),personalEnv(this.env));
-      Object.assign(env,{NO_BROWSER:"true",BROWSER:"false",TMPDIR:home});
-      // Copilot treats BROWSER itself as evidence that web auth is possible.
-      if(engine==="copilot")delete env.BROWSER;
-      if(engine==="zcode"){
-        const dir=await privateDir(join(await privateDir(join(home,".zcode")),"v2"));
-        env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE=join(dir,"selection.json");
-      }
-      if(engine==="gemini"){
-        env.GEMINI_FORCE_FILE_STORAGE="true";
-        await privateDir(join(home,".gemini"));
-        await writeFile(join(home,".gemini/settings.json"),JSON.stringify({security:{auth:{selectedType:"oauth-personal"}}}),{mode:0o600,flag:"wx"});
-      }
       const {promise,resolve:ready}=Promise.withResolvers();
-      const s={id,key,user,engine,stage:{...location,home},ready,promise,status:"pending",expires:Date.now()+this.ttl};
+      const s={id,key,user,provider,method,engine,lease,controller:new AbortController(),ready,promise,status:"pending",
+        deadline:expires=>{
+          clearTimeout(s.timer);s.expires=expires;
+          s.timer=setTimeout(()=>serial(key,()=>this.finish(s,"expired")),expires-Date.now()).unref();
+        }
+      };
+      if(engine==="pi"){
+        piLogin(s,lease).then(()=>serial(key,()=>this.finish(s,"completed")),()=>serial(key,()=>this.finish(s,"failed")));
+      }else{
+        const location=await userLocation(user,engine,this.env);
+        const exe=await resolveAgent(engine,location);
+        if(!exe)reject(404);
+        const home=await privateDir(location.home+".login");
+        await rm(home,{recursive:true,force:true});
+        await privateDir(home);
+        const env=agentEnv(engine,home,location.paths.join(delimiter),personalEnv(this.env));
+        Object.assign(env,{NO_BROWSER:"true",BROWSER:"false",TMPDIR:home});
+        s.stage={...location,home};
+        this.launch(s,exe.file,env,["login","--no-browser"]);
+      }
       this.sessions.set(id,s);
-      s.timer=setTimeout(()=>serial(key,()=>this.finish(s,"expired")),this.ttl).unref();
-      this.launch(s,exe.file,env,commands[engine]);
+      s.deadline(Date.now()+this.ttl);
       return s;
     });
+    const cancel=()=>serial(key,()=>this.finish(s,"canceled"));
+    if(signal?.aborted)await cancel();else signal?.addEventListener("abort",cancel,{once:true});
     await Promise.race([s.promise,new Promise(r=>setTimeout(r,8000).unref())]);
     return this.view(s);
   }
@@ -413,18 +360,9 @@ export class LoginManager {
     try{child=s.child=spawn(file,args,{cwd:s.stage.home,env,detached:true,stdio:"pipe"})}
     catch{s.issue="spawn_failed";done("failed");return}
     let text="";
-    let storagePrompt="";
     const collect=chunk=>{
       if(s.status!=="pending")return;
       s.issue||=loginIssue(chunk);
-      // The headless build may request confirmation after the device grant.
-      // Answer only the file-storage prompt, in the private staging HOME.
-      if(engine==="copilot"&&s.info&&!child.stdin.writableEnded){
-        storagePrompt=stripVTControlCharacters((storagePrompt+chunk).slice(-1024));
-        if(/(?:store|save)[^\r\n]{0,100}(?:token|credentials)[^\r\n]{0,100}plain\s*text[^\r\n]*\?/i.test(storagePrompt)){
-          child.stdin.end("y\n");storagePrompt="";
-        }
-      }
       if(s.info)return;
       if(text.length+chunk.length>65536){child.stdout.pause();child.stderr.pause();s.issue="output_limit";done("failed");return}
       text+=chunk;
@@ -435,61 +373,38 @@ export class LoginManager {
         if(s.info){text="";ready()}
       },80);
     };
-    let last="";
-    child.stdout.setEncoding("utf8").on("data",chunk=>{
-      if(engine==="zcode"){
-        const lines=(last+chunk).split(/\r?\n/);
-        last=lines.pop().slice(-256);
-        for(const line of lines){
-          const match=stripVTControlCharacters(line).match(/^Model: (\S+)$/);
-          if(match&&validModel(match[1]))s.loginModel=match[1];
-        }
-      }
-      collect(chunk);
-    });
+    child.stdout.setEncoding("utf8").on("data",collect);
     child.stderr.setEncoding("utf8").on("data",collect);
     child.stdin.on("error",()=>{});
     child.once("error",()=>{s.issue="spawn_failed";done("failed")});
     child.once("close",code=>{
       if(Date.now()>=s.expires)return done("expired");
-      // Older releases without --acp can authenticate on models list
-      // directly. Never retry after a URL was issued or a code submitted.
-      if(engine==="gemini"&&args[0]==="--acp"&&code>0&&!s.info&&!s.issue&&!parseLogin(engine,text)){
-        clearTimeout(s.flush);
-        return serial(s.key,()=>{if(s.status==="pending")this.launch(s,file,env,args.slice(1))});
-      }
       done(code===0?"completed":"failed");
     });
   }
   async view(s){
-    const result={session_id:s.id,engine:s.engine,status:s.status,expires_at:new Date(s.expires).toISOString()};
+    const result={session_id:s.id,provider:s.provider,status:s.status,expires_at:new Date(s.expires).toISOString()};
     if(s.status==="pending")Object.assign(result,s.info?.public);
-    if(s.status==="completed")Object.assign(result,await probeUser(s.user,this.env));
     return result;
   }
-  async handle(method,path,body){
+  async handle(method,path,body,signal){
     const user=body?.user_id;
     if(typeof user!=="string"||!uid.test(user))reject();
-    if(path==="/probe"&&method==="POST"){
-      const validate=body.validate==="true";
-      const targets=body.engine===undefined?[]:[body.engine];
-      if(body.exec_engine!==undefined){
-        if(!validate||!targets.length)reject();
-        targets.push(body.exec_engine);
-      }
-      return probeUser(user,this.env,targets,!validate);
-    }
-    if(path==="/login/start"&&method==="POST")return this.start(user,body.engine);
+    if(path==="/probe"&&method==="POST")return probeUser(user,this.env,body.validate==="true");
+    if(path==="/models"&&method==="POST")return piModels(user,body.provider,body.lease,signal);
+    if(path==="/login/start"&&method==="POST")return this.start(user,body.provider,body.method,body.lease,signal);
     const account=path.match(/^\/accounts\/([a-f0-9]{32})\/([a-z]+)$/);
     if(account&&method==="DELETE"&&account[1]===user){
       const engine=account[2],key=user+":"+engine;
       check(user,engine);
       await serial(key,async()=>{
-        await this.stop(key);
         const {home}=await userLocation(user,engine,this.env);
+        if(body.binding!==undefined&&await googleBinding(home)!==body.binding&&(await readdir(home)).length)reject(409);
+        await this.stop(key);
         catalogs.delete(home);
         await rm(home,{recursive:true,force:true});
         await rm(home+".login",{recursive:true,force:true});
+        await rm(home+".previous",{recursive:true,force:true});
       });
       return {deleted:true};
     }
@@ -502,9 +417,12 @@ export class LoginManager {
     await serial(s.key,async()=>{
       if(route[2]==="cancel")await this.finish(s,"canceled");
       if(route[2]==="callback"){
-        if(s.status!=="pending"||s.submitted||s.info?.public.flow!=="callback_url")reject(409);
+        if(s.status!=="pending"||s.submitted||!["callback_url","copy_code"].includes(s.info?.public.flow))reject(409);
         if(typeof body.callback!=="string"||!body.callback||body.callback.length>8192)reject();
-        await forward(s,body.callback);
+        if(s.engine==="pi"){
+          if(!s.manual||!piCallback(s.info,body.callback))reject();
+          s.manual(body.callback);
+        }else await forward(s,body.callback);
         s.submitted=true;
       }
     });

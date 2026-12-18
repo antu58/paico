@@ -22,28 +22,23 @@ type engineHandoff struct {
 	Started                   bool      `json:"started,omitempty"`
 }
 
-// Resolve and persist the effective platform target only when the next turn
+// Resolve and persist the effective account target only when the next turn
 // is admitted. Caller holds the session row and cloud projection gate.
-func (a *app) resolveCloudChatTarget(ctx context.Context, t *sql.Tx, user, session string, background ...bool) (cloudChatTarget, error) {
+func (a *app) resolveCloudChatTarget(ctx context.Context, t *sql.Tx, user, session string) (cloudChatTarget, error) {
 	var old cloudChatTarget
-	var bot, subject string
+	var bot string
 	var history, attempted, active bool
 	err := t.QueryRowContext(ctx, `SELECT coalesce(s.chat_engine,''),s.chat_model,s.chat_thinking,s.engine_generation,s.external_session_id,s.engine_handoff IS NOT NULL,
-		s.bot_id,u.subject,
+		s.bot_id,coalesce(s.chat_binding,''),
 		EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.role IN ('user','assistant') AND m.status='sent' AND NOT m.interrupted),
 		EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.turn_id IS NOT NULL),
 		s.active_turn_id IS NOT NULL
-		FROM bot_sessions s JOIN users u ON u.id=s.user_id WHERE s.user_id=$1 AND s.id=$2 FOR UPDATE OF s`, user, session).
-		Scan(&old.Engine, &old.Model, &old.Thinking, &old.Generation, &old.ExternalSessionID, &old.HandoffPending, &bot, &subject, &history, &attempted, &active)
+		FROM bot_sessions s WHERE s.user_id=$1 AND s.id=$2 FOR UPDATE OF s`, user, session).
+		Scan(&old.Engine, &old.Model, &old.Thinking, &old.Generation, &old.ExternalSessionID, &old.HandoffPending, &bot, &old.Binding, &history, &attempted, &active)
 	if err != nil {
 		return old, err
 	}
-	var target cloudChatTarget
-	if len(background) > 0 && background[0] {
-		target, err = a.resolveBackgroundChatTarget(ctx, t, user, bot, session)
-	} else {
-		target, err = a.accountChat(ctx, t, user)
-	}
+	target, err := a.resolveBackgroundChatTarget(ctx, t, user, bot, session)
 	if err != nil {
 		// Queued callers still claim a failed turn without changing its
 		// existing engine or native reference.
@@ -51,9 +46,10 @@ func (a *app) resolveCloudChatTarget(ctx context.Context, t *sql.Tx, user, sessi
 	}
 	require(!active, 409, "当前回复仍在处理中")
 	target.Generation, target.ExternalSessionID, target.HandoffPending = old.Generation, old.ExternalSessionID, old.HandoffPending
-	if old.Engine == target.Engine {
-		if old.Model != target.Model || old.Thinking != target.Thinking {
-			exec(ctx, t, `UPDATE bot_sessions SET memory_seen_seq=CASE WHEN chat_model=$2 THEN memory_seen_seq END,chat_model=$2,chat_thinking=$3,updated_at=now() WHERE id=$1`, session, target.Model, target.Thinking)
+	same := old.Engine == target.Engine || old.Engine == "agy" && target.Engine == googleID
+	if same && (old.Model == target.Model || !accountID(target.Engine) || target.Engine == googleID) && (old.Binding == target.Binding || old.Binding == "" && (target.AuthKind == "" || target.Engine == googleID && target.Binding == digest("personal:agy:"))) {
+		if old.Model != target.Model || old.Thinking != target.Thinking || old.Binding != target.Binding || old.Engine != target.Engine {
+			exec(ctx, t, `UPDATE bot_sessions SET chat_engine=$2,chat_thinking=$3,chat_binding=$4,memory_seen_seq=CASE WHEN chat_model=$5 THEN memory_seen_seq END,chat_model=$5,updated_at=now() WHERE id=$1`, session, target.Engine, target.Thinking, target.Binding, target.Model)
 		}
 		return target, nil
 	}
@@ -69,8 +65,8 @@ func (a *app) resolveCloudChatTarget(ctx context.Context, t *sql.Tx, user, sessi
 		pending = string(mustJSON(engineHandoff{FromEngine: old.Engine, ToEngine: target.Engine, ToModel: target.Model,
 			PreviousExternalSessionID: old.ExternalSessionID, PreviousEngineGeneration: old.Generation, SwitchedAt: time.Now().UTC()}))
 	}
-	exec(ctx, t, `UPDATE bot_sessions SET chat_engine=$2,chat_model=$3,chat_thinking=$4,memory_seen_seq=NULL,external_session_id='',external_session_audience='',engine_generation=$5,engine_handoff=$6,updated_at=now() WHERE id=$1`,
-		session, target.Engine, target.Model, target.Thinking, target.Generation, pending)
+	exec(ctx, t, `UPDATE bot_sessions SET chat_engine=$2,chat_model=$3,chat_thinking=$4,memory_seen_seq=NULL,external_session_id='',external_session_audience='',engine_generation=$5,engine_handoff=$6,chat_binding=$7,updated_at=now() WHERE id=$1`,
+		session, target.Engine, target.Model, target.Thinking, target.Generation, pending, target.Binding)
 	return target, nil
 }
 

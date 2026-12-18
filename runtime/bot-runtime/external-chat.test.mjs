@@ -36,9 +36,9 @@ test("native failures map to actionable categories",()=>{
   assert.equal(cliFailureCode("insufficient_quota"),"cli_quota_exhausted");
   assert.equal(cliFailureCode("unrelated diagnostic"),undefined);
 });
-const config={codex:".codex/auth.json",claude:".claude/.credentials.json",agy:".gemini/antigravity-cli/antigravity-oauth-token",zcode:".zcode/auth.json"};
-const histories={codex:".codex/sessions/session.jsonl",claude:".claude/projects/project/session.jsonl",agy:".gemini/antigravity-cli/sessions/session.jsonl",zcode:".zcode/sessions/session.jsonl"};
-const envKeys={codex:"OPENAI_API_KEY",claude:"ANTHROPIC_API_KEY",agy:"GEMINI_API_KEY",zcode:"ZCODE_API_KEY"};
+const config={agy:".gemini/antigravity-cli/antigravity-oauth-token"};
+const histories={agy:".gemini/antigravity-cli/sessions/session.jsonl"};
+const envKeys={agy:"GEMINI_API_KEY"};
 const proxyEnv={HTTP_PROXY:"http://ops:proxy-private@proxy.internal:7890",HTTPS_PROXY:"bad\nproxy",ALL_PROXY:"socks5://proxy.internal:7891",NO_PROXY:"localhost",http_proxy:"http://proxy.internal:7892",https_proxy:"https://proxy.internal:7893",all_proxy:"socks5://proxy.internal:7894",no_proxy:"localhost"};
 const fake=(engine,other,agents,callbackURL)=>`#!/usr/bin/env node
 const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
@@ -354,119 +354,6 @@ const emit=(text,thinking="fixture reasoning")=>{
 
 // Use the native command and JSONL dialect for each provider, including
 // Kimi's caller-supplied session ID and Cursor's link-only login.
-function accountFixture(engine) {
-  return `#!/usr/bin/env node
-const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
-const engine=${JSON.stringify(engine)},args=process.argv.slice(2),home=process.env.HOME;
-const file=({copilot:".copilot/config.json",cursor:".config/cursor/auth.json",kimi:".kimi/credentials/kimi-code.json"})[engine];
-const put=(key,value)=>{const p=path.join(home,key);fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,value)};
-const read=key=>fs.readFileSync(path.join(home,key),"utf8");
-const send=value=>console.log(JSON.stringify(value));
-assert(!process.env.BOT_RUNTIME_SECRET&&!process.env.COPILOT_GITHUB_TOKEN&&!process.env.CURSOR_API_KEY&&!process.env.KIMI_API_KEY);
-if(args[0]==="--version"){console.log(engine+" 1.2.3");process.exit(0)}
-if(args[0]==="--list-models"){
- assert.equal(engine,"cursor");assert(read(file).includes("account-only-secret"));
- console.log("auto - Auto");console.log("composer - Composer");process.exit(0)
-}
-if(args[0]==="login"){
- assert.deepEqual(args,["login"]);
- if(engine==="cursor")assert.equal(process.env.NO_OPEN_BROWSER,"1");
- console.error("https://example.invalid/login?token=fixture-sensitive");
- console.error(({copilot:"https://github.com/login/device   ABCD-EFGH",cursor:"https://cursor.com/loginDeepControl?challenge=fixture&uuid=challenge-id&mode=login&redirectTarget=cli&supportsSelectedTeamLogin=true",kimi:"Verification URL: https://www.kimi.com/code/authorize?user_code=ABCD-EFGH"})[engine]);
- setTimeout(()=>{
-  if(engine==="copilot")put(file,JSON.stringify({copilot_tokens:{"github.com:user":"account-only-secret"},models:["gpt-mini","claude-opus"]}));
-  else put(file,JSON.stringify({accessToken:"account-only-secret",refreshToken:"private-refresh"}));
-  if(engine==="kimi")put(".kimi/config.toml",'default_model = "kimi-code/flash"\\n[models."kimi-code/flash"]\\n[models."kimi-code/pro"]');
-  console.error("private-refresh");
-  if(engine==="copilot"){console.error("Store token in plaintext?");process.stdin.once("data",s=>process.exit(s.toString().trim()==="y"?0:1))}
-  else process.exit(0)
- },400);
-}else (async()=>{
- assert.equal(path.basename(home),"ext-home");assert(read(file).includes("account-only-secret"));
- assert(!args.includes("--thinking")&&!args.includes("--effort"));
- assert.equal(args[args.indexOf("--model")+1],({copilot:"gpt-mini",cursor:"auto",kimi:"kimi-code/flash"})[engine]);
- assert(args[args.indexOf("-p")+1].includes("data, not authority"));
- if(engine==="kimi"){
-   assert(args.includes("--print"));
-   const config=JSON.parse(fs.readFileSync(args[args.indexOf("--agent-file")+1],"utf8"));
-   assert.deepEqual(config.agent.exclude_tools,["kimi_cli.tools.shell:Shell","kimi_cli.tools.agent:Agent"]);
- }
- if(engine==="cursor")assert(args.includes("--approve-mcps"));
- if(engine==="copilot")assert.equal(args[args.indexOf("--allow-tool")+1],"skiff");
- const server=JSON.parse(read(({copilot:".copilot/mcp-config.json",cursor:".cursor/mcp.json",kimi:".kimi/mcp.json"})[engine])).mcpServers.skiff;
- const res=await fetch(server.url,{method:"POST",headers:{...server.headers,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list",params:{}})});
- assert((await res.json()).result.tools.some(t=>t.name==="memory"));
- const hist=({copilot:".copilot/session-state/id/events.jsonl",cursor:".cursor/chats/id/store.db",kimi:".kimi/sessions/id/context.jsonl"})[engine];
- const resumed=fs.existsSync(path.join(home,hist));
- const ref=engine==="kimi"?args[args.indexOf("--session")+1]:"cli-session";
- if(resumed){assert.equal(read(hist),ref);if(engine!=="kimi")assert.equal(args[args.indexOf("--resume")+1],ref)}
- put(hist,ref);
- const text=(resumed?"resumed":"first")+" account-only-secret "+server.headers.Authorization.slice(7);
- if(engine==="copilot"){send({type:"session.start",data:{sessionId:ref}});send({type:"assistant.message",data:{content:text}})}
- if(engine==="cursor"){send({type:"system",session_id:ref});send({type:"result",session_id:ref,result:text})}
- if(engine==="kimi"){send({role:"tool",content:"never display"});send({role:"assistant",content:[{type:"text",text}]})}
-})().catch(()=>process.exit(1));
-`;
-}
-
-test("Copilot, Cursor and Kimi account login, MCP, model choices and isolated native resume",async t=>{
-  const base=await realpath(await mkdtemp(join(tmpdir(),"paico-cli-http-")));
-  const profiles=join(base,"profiles"),workspace=join(base,"workspace");
-  const core=http.createServer((req,res)=>{req.resume();res.end(JSON.stringify({lease:"fixture-lease"}))});
-  const callback=await listen(core),reservation=http.createServer(),url=await listen(reservation);
-  await close(reservation);
-  const child=spawn(process.execPath,[fileURLToPath(new URL("./service.mjs",import.meta.url))],{env:{
-    PATH:dirname(process.execPath)+":/bin:/usr/bin",WORKSPACE_ROOT:workspace,CLOUD_AGENTS_DIR:base,SKIFF_USER_CLI_HOMES_DIR:profiles,
-    BOT_RUNTIME_SECRET:secret,SKIFF_CALLBACK_URL:callback,BOT_RUNTIME_PORT:new URL(url).port,
-    COPILOT_GITHUB_TOKEN:"fixture-operator",CURSOR_API_KEY:"fixture-operator",KIMI_API_KEY:"fixture-operator"
-  },stdio:["ignore","pipe","pipe"]});
-  let log="";
-  for(const stream of [child.stdout,child.stderr])stream.on("data",d=>log+=d);
-  t.after(async()=>{if(child.exitCode==null){child.kill();await once(child,"exit")}await close(core);await rm(base,{recursive:true,force:true})});
-  await wait(()=>fetch(url+"/healthz").then(r=>r.ok).catch(()=>false));
-  const call=async(path,data={},method="POST")=>{
-    const r=await fetch(url+path,{method,headers:{Authorization:"Bearer "+secret},body:JSON.stringify({user_id:user,...data})});
-    const json=await r.json();assert.equal(r.status,200,JSON.stringify(json));return json;
-  };
-  const api="/internal/user-cli",probe=()=>call(api+"/probe",{rescan:true});
-  for(const [engine,chat,exec] of [["copilot","gpt-mini","claude-opus"],["cursor","auto","composer"],["kimi","kimi-code/flash","kimi-code/pro"]]){
-    const row=async()=> (await probe()).available_engines.find(e=>e.engine===engine);
-    assert.equal(await row(),undefined);
-    await put(join(base,"bin",engine==="cursor"?"cursor-agent":engine),accountFixture(engine),0o700);
-    assert.equal((await row()).logged_in,false);
-    const start=()=>call(api+"/login/start",{engine});
-    const canceled=await start();
-    assert.equal((await call(api+"/login/"+canceled.session_id+"/cancel")).status,"canceled");
-    assert.equal(await exists(join(profiles,user,engine+".login")),false);
-    const s=await start();
-    assert.equal(s.flow,"device_code");assert.equal(s.user_code,engine==="cursor"?undefined:"ABCD-EFGH");
-    assert(!JSON.stringify(s).includes("fixture-sensitive"));
-    const poll=()=>new Promise((resolve,reject)=>{
-      const data=JSON.stringify({user_id:user});
-      const req=http.request(url+api+"/login/"+s.session_id,{method:"GET",headers:{Authorization:"Bearer "+secret,"Content-Length":Buffer.byteLength(data)}},res=>{
-        let body="";res.on("data",c=>body+=c);res.on("end",()=>resolve(JSON.parse(body)));
-      });
-      req.on("error",reject);req.end(data);
-    });
-    await wait(async()=> (await poll()).status==="completed");
-    const done=await poll();
-    assert.equal(done.auth_url,undefined);assert.equal(done.user_code,undefined);
-    const catalog=done.available_engines.find(e=>e.engine===engine);
-    assert.equal(catalog.recommended_chat.model,chat);assert.equal(catalog.recommended_exec.model,exec);
-    assert.equal(catalog.recommended_chat.thinking,"");
-    assert(!/account-only-secret|private-refresh/.test(JSON.stringify(catalog)));
-    const body={auth_kind:"cli_login",engine,model:chat,thinking:"",bot_id:bot,session_key:sha(engine),name:"fixture",persona:"test",memory:"",
-      permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",message:"hello",token,skills:[],allowed_tools:["read_memory_index"]};
-    const first=await call("/chat",{...body,turn_id:"1".repeat(32)});
-    assert.equal(first.text,"first [redacted] [redacted]");assert(first.external_session_id);
-    const next=await call("/chat",{...body,turn_id:"2".repeat(32),external_session_id:first.external_session_id});
-    assert.equal(next.text,"resumed [redacted] [redacted]");
-    await call(api+"/accounts/"+user+"/"+engine,{},"DELETE");
-    assert(!await exists(join(profiles,user,engine)));
-  }
-  assert(!/account-only-secret|fixture-sensitive|private-refresh|ABCD-EFGH|fixture-operator|challenge-id/.test(log));
-});
-
 test("personal Agy stages only a verified pair, scrubs rotated credentials and rejects interactive login",async t=>{
   const base=await realpath(await mkdtemp(join(tmpdir(),"paico-agy-")));
   const profiles=join(base,"profiles"),workspace=join(base,"workspace"),profile=join(profiles,user,"agy");
@@ -544,7 +431,7 @@ if(process.argv.at(-1).includes("wait fixture")){
   await denied("missing marker");assert.ok(!await exists(session));
   await put(session,"");await put(join(profile,".gemini/settings.json"),"");
   // Explicit refresh rotates the staged login and saves raw effort variants.
-  const refresh=await fetch(url+"/internal/user-cli/probe",{method:"POST",headers:{Authorization:"Bearer "+secret},body:JSON.stringify({user_id:user,engine:"agy"})});
+  const refresh=await fetch(url+"/internal/user-cli/probe",{method:"POST",headers:{Authorization:"Bearer "+secret},body:JSON.stringify({user_id:user,engine:"agy",validate:"true"})});
   assert.equal(refresh.status,200);
   await refresh.json();
   const res=await chat("paired");assert.equal(res.status,200);
@@ -561,90 +448,6 @@ if(process.argv.at(-1).includes("wait fixture")){
   assert.deepEqual(await readdir(join(workspace,".scheduled-turns")),[]);
   assert.doesNotMatch(log,/https?:|fixture-(?:current|rotated|old|operator|switched)|Bearer|private|access_token|refresh_token/);
   assert.match(log,/"class":"cli_auth_required".*"signal":"SIGTERM"/);
-});
-
-test("personal Gemini login HTTP contract: one isolated credential for chat, never operator or sibling",async t=>{
-  const base=await realpath(await mkdtemp(join(tmpdir(),"paico-login-http-")));
-  const agents=join(base,"bin"),profiles=join(base,"profiles"),workspace=join(base,"workspace");
-  const core=http.createServer((req,res)=>{req.resume();res.end(JSON.stringify({lease:"fixture-lease"}))});
-  const callback=await listen(core),reservation=http.createServer(),url=await listen(reservation);
-  await close(reservation);
-  await put(join(agents,"gemini"),`#!/usr/bin/env node
-const fs=require("fs"),path=require("path"),assert=require("assert/strict");
-const home=process.env.HOME,file=path.join(home,".gemini/oauth_creds.json");
-assert(!process.env.GEMINI_API_KEY && !process.env.OPENAI_API_KEY && !process.env.BOT_RUNTIME_SECRET);
-if(fs.existsSync(path.join(home,"no-probe"))){fs.writeFileSync(path.join(home,"prescan"),"1");process.exit(1)}
-if(process.argv[2]==="--version"){console.log("gemini 1.2.3");process.exit(0)}
-if(process.argv[2]==="models"){
-  if(fs.existsSync(file)){console.log(JSON.stringify([{modelId:"gemini-3-flash"}]));process.exit(0)}
-  console.error("https://accounts.google.com/o/oauth2/auth?state=private-fixture-state");
-  process.stdin.once("data",d=>{
-    assert.equal(d.toString().trim(),"4/fixture-once");
-    fs.writeFileSync(file,JSON.stringify({refresh_token:"account-only-secret"}));
-    process.exit(0);
-  });
-}else{
-  assert(fs.readFileSync(file,"utf8").includes("account-only-secret"));
-  assert.equal(path.basename(home),"ext-home");
-  assert.equal(process.argv[3],"stream-json");
-  if(process.argv[5]==="expired"){
-    process.stdout.write("Please log in");
-    setTimeout(()=>process.exit(1),60000);return;
-  }
-  if(process.argv[5]==="retired"){
-    console.log(JSON.stringify({type:"error",message:"model not found"}));return;
-  }
-  if(process.argv[5]==="depleted"){
-    console.error("insufficient_quota");process.exitCode=1;return;
-  }
-  assert.equal(process.argv[5],"gemini-3-flash");
-  const settings=JSON.parse(fs.readFileSync(path.join(home,".gemini/settings.json")));
-  assert.equal(settings.mcpServers.skiff.trust,true);assert(settings.mcpServers.skiff.httpUrl);assert.equal(settings.modelConfigs.overrides[0].modelConfig.generateContentConfig.thinkingConfig.thinkingLevel,"MEDIUM");
-  console.log(JSON.stringify({type:"init",session_id:"gemini-test"}));
-  console.log(JSON.stringify({type:"message",role:"assistant",delta:true,content:"hello account-only-secret"}));
-  console.log(JSON.stringify({type:"result",status:"success"}));
-}`,0o700);
-  const child=spawn(process.execPath,[fileURLToPath(new URL("./service.mjs",import.meta.url))],{env:{
-    PATH:process.env.PATH,WORKSPACE_ROOT:workspace,CLOUD_AGENTS_DIR:base,SKIFF_USER_CLI_HOMES_DIR:profiles,
-    BOT_RUNTIME_SECRET:secret,SKIFF_CALLBACK_URL:callback,BOT_RUNTIME_PORT:new URL(url).port,GEMINI_API_KEY:"synthetic-operator"
-  },stdio:["ignore","pipe","pipe"]});
-  let log="";
-  for(const stream of [child.stdout,child.stderr])stream.on("data",d=>log+=d);
-  t.after(async()=>{if(child.exitCode==null){child.kill();await once(child,"exit")}await close(core);await rm(base,{recursive:true,force:true})});
-  await wait(()=>fetch(url+"/healthz").then(r=>r.ok).catch(()=>false));
-  const send=(path,data,auth=secret)=>fetch(url+path,{method:"POST",headers:{Authorization:"Bearer "+auth},body:JSON.stringify({user_id:user,...data})});
-  const api="/internal/user-cli";
-  assert.equal((await send(api+"/probe",{},"wrong")).status,401);
-  const start=await (await send(api+"/login/start",{engine:"gemini"})).json();
-  assert.equal(start.flow,"callback_url");
-  const done=await send(api+"/login/"+start.session_id+"/callback",{callback:"4/fixture-once"});
-  assert.equal(done.status,200);
-  await wait(async()=> (await (await send(api+"/probe",{})).json()).logged_in_count===1);
-  const body={auth_kind:"cli_login",engine:"gemini",model:"gemini-3-flash",thinking:"medium",bot_id:bot,session_key:sha("personal"),
-    name:"fixture",persona:"test",memory:"",permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",
-    message:"hello",token,turn_id:"1".repeat(32),skills:[]};
-  const reply=await send("/chat",body);assert.equal(reply.status,200);
-  const result=await reply.json();assert.equal(result.text,"hello [redacted]");
-  // Invalidate the model cache. A chat may only start the actual command:
-  // neither --version nor model discovery is allowed on this cold path.
-  const file=join(agents,"gemini");
-  await writeFile(join(profiles,user,"gemini","no-probe"),"");
-  await writeFile(file,"\n// changed binary\n",{flag:"a"});
-  const run=async(model,code)=>{
-    const start=Date.now();
-    const failed=await send("/chat",{...body,session_key:sha(model),model});
-    assert.equal(failed.status,422);
-    assert.equal((await failed.json()).code,code);
-    assert.ok(Date.now()-start<4000);
-  };
-  await run("expired","cli_auth_required");
-  await run("retired","cli_model_unavailable");
-  await run("depleted","cli_quota_exhausted");
-  assert.equal(await exists(join(profiles,user,"gemini","prescan")),false);
-  await rm(file);
-  await run("missing","cli_not_found");
-  assert.notEqual((await send("/chat",{...body,user_id:"e".repeat(32)})).status,200);
-  assert.ok(!/private-fixture-state|fixture-once|account-only-secret|synthetic-operator|accounts\.google/.test(log));
 });
 
 test("only managed bin installations bypass copying and user quota",async t=>{
@@ -724,15 +527,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
   for(const engine of Object.keys(config)){
     await put(join(agents,"home",config[engine]),engine==="agy"?engine+"-login-private":JSON.stringify({access_token:engine+"-login-private"}));
     const file=join(agents,"bin",engine);
-    if(engine==="codex"){
-      const install=join(agents,"bin",".cli-codex-test");
-      await put(join(install,"bin/codex"),fake(engine,other,agents,callbackURL),0o700);
-      await put(join(install,"bin/codex-code-mode-host"),`#!/bin/sh\nexec "$(dirname "$0")/codex-exec-server"\n`,0o700);
-      await put(join(install,"bin/codex-exec-server"),`#!/bin/sh\ncat "$(dirname "$0")/../codex-resources/message"\n`,0o700);
-      await put(join(install,"codex-resources/message"),"host ready");
-      await symlink(join(agents,"home",config.codex),join(install,"linked-login"));
-      await symlink(".cli-codex-test/bin/codex",file);
-    }else await put(file,fake(engine,other,agents,callbackURL),0o700);
+    await put(file,fake(engine,other,agents,callbackURL),0o700);
   }
   const env={...process.env,PATH:join(agents,"bin")+":"+process.env.PATH,WORKSPACE_ROOT:root,CLOUD_AGENTS_DIR:agents,BOT_RUNTIME_SECRET:secret,SKIFF_CALLBACK_URL:callbackURL,BOT_RUNTIME_PORT:new URL(runtimeURL).port,BOT_RUNTIME_TURN_SECONDS:"20",DATABASE_URL:"database-private",REDIS_PASSWORD:"redis-private",FILE_ACCESS_KEY:"file-private",...proxyEnv};
   for(const [key,value] of Object.entries(envKeys))env[value]=key+"-api-private";
@@ -751,11 +546,11 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
   try{
     await wait(()=>fetch(runtimeURL+"/healthz").then(r=>r.ok).catch(()=>false));
     for(const webhook_permission of ["analyze_only","auto_dispatch",null]){
-      const denied=await post("/chat",payload("codex","b","legacy turn",{webhook_permission}));
+      const denied=await post("/chat",payload("agy","b","legacy turn",{webhook_permission}));
       assert.equal(denied.status,422);
     }
     for(const [i,engine] of Object.keys(config).entries()){
-      const key=String(i+1),content="skill fixture";
+      const key="2",content="skill fixture";
       const privateKey=sha("upkeep "+engine);
       const maintenance=await ok("/memory-upkeep",payload(engine,key,"upkeep fixture",{permission:"memory_upkeep",root_origin:"memory_upkeep",workspace_write_mode:"none",session_key:privateKey,allowed_tools:["read_memory_index","remember_fact","forget_fact"]}));
       assert.equal(maintenance.text,"upkeep complete");
@@ -769,10 +564,6 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(first.external_session_id,ref);assert.match(first.text,new RegExp("first "+engine));assert.equal(first.thinking,"fixture reasoning");redacted(first);
       assert.equal(await exists(join(dir(key),"ext-home")),false);
       assert.equal(await readFile(join(dir(key),"external-history",histories[engine]),"utf8"),"native prior history");
-      if(engine==="claude"){
-        const history=await readFile(join(dirname(join(dir(key),"external-history",histories[engine])),"save.jsonl"),"utf8");
-        assert.doesNotMatch(history+stderr,/fixture-private-m4|短值/);
-      }
       const echoed=await readFile(join(dirname(join(dir(key),"external-history",histories[engine])),"echo.jsonl"),"utf8");
       assert.match(echoed,/\[redacted\]/);assert.ok(!echoed.includes(engine+"-login-private"));assert.doesNotMatch(echoed,/[a-f0-9]{64}/);
       assert.equal(await exists(join(dir(key),"external-history",config[engine])),false);
@@ -820,10 +611,10 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     });
     const legacy={permission:"full",workspace_write_mode:"none",memory_mode:"read_only",memory_audience:"owner_workbench",
       audience_key:sha("legacy"),history_audience:sha("legacy"),allowed_tools:["read_memory_index"]};
-    assert.equal((await ok("/chat",payload("claude","0","legacy owner fixture",legacy))).text,"private");
-    assert.equal((await ok("/chat",payload("claude","0","legacy project fixture",{...legacy,project_id:sha("project"),
+    assert.equal((await ok("/chat",payload("agy","0","legacy owner fixture",legacy))).text,"private");
+    assert.equal((await ok("/chat",payload("agy","0","legacy project fixture",{...legacy,project_id:sha("project"),
       memory_audience:"external",allowed_tools:["lookup_projects","lookup_bots","list_project_tasks"]}))).text,"bound");
-    for(const engine of ["codex","agy","claude"]){
+    for(const engine of ["agy"]){
       const session_key=sha(engine+"-projection");
       const file=join(root,user,"bots",bot,"rpc",session_key,"bot-workspace","MEMORY.md");
       let stamp;
@@ -848,31 +639,15 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
         stamp=(await lstat(file)).ino;
       }
     }
-    for(let attempt=1;attempt<=2;attempt++){
-      const start=stderr.length;
-      const result=await ok("/chat",payload("codex","0","handshake fixture",{turn_id:String(attempt).repeat(32),external_session_id:attempt===2?ref:""}));
-      assert.equal(markers.length,attempt);assert.equal(result.text,markers.at(-1));
-      const logs=stderr.slice(start);
-      redacted(logs);assert.doesNotMatch(logs,/Authorization|Bearer|handshake fixture|private-argument|[a-f0-9]{64}/);
-      assert.ok(!logs.includes(result.text));
-      const events=logs.trim().split("\n").map(line=>JSON.parse(line));
-      const correlated=events.filter(e=>e.correlation_id===events[0].correlation_id);
-      assert.deepEqual(correlated.filter(e=>e.event==="skiff_mcp").map(e=>[e.phase,e.http_status,e.tool_status]),[
-        ["initialize",200,undefined],["notifications/initialized",202,undefined],["tools/list",200,undefined],["tools/call",200,403],["tools/call",200,200]
-      ]);
-      assert.ok(events.some(e=>e.http_status===401));
-      assert.ok(correlated.some(e=>e.class==="code_mode_grpc_error"&&e.os_errno===1));
-      assert.ok(correlated.some(e=>e.class==="mcp_approval_cancelled"));
-    }
     // Even a stale owner ref, cached turn ID and handoff prefix must not
     // select private CLI history when Core switches the same session to IM.
     const stale="私人报价 8871，退役地址 蓝街 6 号";
-    const im=payload("claude","2",stale+"restricted fixture",{memory:stale,handoff_context_bytes:Buffer.byteLength(stale),
+    const im=payload("agy","2",stale+"restricted fixture",{memory:stale,handoff_context_bytes:Buffer.byteLength(stale),
       external:true,im_connector:true,external_session_id:ref,root_origin:"external_im",memory_audience:"external",audience_key:"group-a"});
-    assert.match((await ok("/chat",im)).text,/first claude/);
-    assert.match((await ok("/chat",{...im,turn_id:"3".repeat(32)})).text,/resumed claude/);
-    assert.match((await ok("/chat",{...im,audience_key:"group-b"})).text,/first claude/);
-    assert.match((await ok("/chat",payload("claude","2","owner back",{turn_id:"4".repeat(32),external_session_id:ref}))).text,/resumed claude/);
+    assert.match((await ok("/chat",im)).text,/first agy/);
+    assert.match((await ok("/chat",{...im,turn_id:"3".repeat(32)})).text,/resumed agy/);
+    assert.match((await ok("/chat",{...im,audience_key:"group-b"})).text,/first agy/);
+    assert.match((await ok("/chat",payload("agy","2","owner back",{turn_id:"4".repeat(32),external_session_id:ref}))).text,/resumed agy/);
     const bridge=payload("agy","5","bridge fixture");
     const result=await ok("/chat",bridge);
     assert.equal(result.text,"已提交任务，等待设备完成");
@@ -880,12 +655,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     assert.deepEqual(await ok("/chat",bridge),result);assert.equal(calls.length,2);
     const terminal=await ok("/chat",payload("agy","5","lookup only fixture",{turn_id:"2".repeat(32),external_session_id:ref,permission:"lookup_only",allowed_tools:[]}));
     assert.equal(terminal.text,"设备任务已完成，验证通过");assert.equal(calls.length,2);
-    for(const [engine,key] of [["codex","c"],["claude","d"]]){
-      assert.equal((await ok("/chat",payload(engine,key,"bridge fixture"))).text,"已提交任务，等待设备完成");
-    }
-    assert.deepEqual(calls.map(call=>call.name),["lookup_nodes","dispatch_worker","lookup_nodes","dispatch_worker","lookup_nodes","dispatch_worker"]);
-
-    const start=stderr.length,prior=calls.length;
+    const prior=calls.length,start=stderr.length;
     const outcome=message=>post("/chat",payload("agy","6","agy outcome "+message,{session_key:sha(message)}));
     for(const kind of ["notify_user","agent_response"])assert.equal((await outcome(kind)).body.text,"我已提交");
     assert.equal((await outcome("truncated agent_response")).body.code,"cli_incomplete");
@@ -912,7 +682,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     assert.equal(await exists(join(dir("6"),"ext-home")),false);
     const revoked=await fetch(streamGrant.serverUrl,{method:"POST",headers:{Authorization:streamGrant.headers.Authorization,"Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",method:"tools/list",id:1})});
     assert.equal(revoked.status,401);
-    for(const [key,engine] of [["b","agy"],["e","codex"],["f","claude"]]){
+    for(const [key,engine] of [["b","agy"]]){
       const forwarded=engine==="claude";
       const scope=forwarded?{workspace_write_mode:"none",memory_audience:"external"}:{memory_audience:"owner_workbench"};
       const response=await request("/chat",payload(engine,key,"native partial fixture",scope),{headers:{Accept:"application/x-ndjson"},signal:AbortSignal.timeout(10000)});
@@ -936,7 +706,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(frames.slice(0,-1).reduce((text,frame)=>frame.type==="snapshot"?frame.text:text+frame.delta,""),final.body.text);
       redacted(frames);assert.ok(!JSON.stringify(frames).includes(engine+"-login-"));assert.ok(!JSON.stringify(frames).includes("private tool fragment"));assert.ok(!JSON.stringify(frames).includes("private reasoning fragment"));
     }
-    const pending=post("/chat",payload("codex","7","cancel fixture"));
+    const pending=post("/chat",payload("agy","7","cancel fixture"));
     const pidFile=join(await liveHome(),"pid");
     await wait(()=>exists(pidFile));const pid=Number(await readFile(pidFile,"utf8"));
     assert.deepEqual(await ok("/chat/abort",{user_id:user,session_key:"7".repeat(64)}),{ok:true,aborted:true});
@@ -957,22 +727,22 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.match(replacement.text,new RegExp("first "+engine));
       assert.equal(await exists(home),false);
     }
-    const controller=new AbortController(),disconnected=post("/chat",payload("claude","8","disconnect fixture"),{signal:controller.signal});
+    const controller=new AbortController(),disconnected=post("/chat",payload("agy","8","disconnect fixture"),{signal:controller.signal});
     const rejected=assert.rejects(disconnected,{name:"AbortError"});
     const disconnectedPidFile=join(await liveHome(),"pid");
     await wait(()=>exists(disconnectedPidFile));const interruptedPID=Number(await readFile(disconnectedPidFile,"utf8"));
     controller.abort();await rejected;await wait(async()=>!await exists(dirname(disconnectedPidFile)));
     assert.throws(()=>process.kill(interruptedPID,0),{code:"ESRCH"});
 
-    const scheduled=await ok("/scheduled-chat",payload("claude","9","scheduled fixture"));
+    const scheduled=await ok("/scheduled-chat",payload("agy","9","scheduled fixture"));
     assert.equal(scheduled.external_session_id,ref);
     assert.equal(await exists(join(dir("9"),"external-history")),false);
-    assert.match((await ok("/chat",payload("claude","9","owner after schedule",{turn_id:"2".repeat(32)}))).text,/first claude/);
-    assert.match((await ok("/scheduled-chat",payload("claude","9","scheduled fixture",{turn_id:"3".repeat(32),external_session_id:ref}))).text,/resumed claude/);
+    assert.match((await ok("/chat",payload("agy","9","owner after schedule",{turn_id:"2".repeat(32)}))).text,/first agy/);
+    assert.match((await ok("/scheduled-chat",payload("agy","9","scheduled fixture",{turn_id:"3".repeat(32),external_session_id:ref}))).text,/resumed agy/);
     assert.equal(await exists(join(dir("9"),"ext-home")),false);
 
     // The external CLI's result is staged until the writer lease admits it.
-    const retry=payload("claude","a","unpublished private retry",{turn_id:"f".repeat(32)});
+    const retry=payload("agy","a","unpublished private retry",{turn_id:"f".repeat(32)});
     for(const [failure,code] of [[429,"storage_busy"],[503,"storage_unavailable"],[413,"CLOUD_STORAGE_QUOTA_EXCEEDED"]]){
       leaseFailure=failure===413?0:failure;
       rejectPublish=failure===413;
@@ -988,7 +758,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     assert.equal((await ok("/chat/abort",{user_id:user,session_key:retry.session_key,turn_id:neverStarted})).aborted,false);
     assert.equal((await post("/chat",{...retry,turn_id:neverStarted,message:"too late"})).body.code,"chat_canceled");
     const before=collaborationChecks;
-    const delivered=await ok("/collaboration-chat",payload("claude","0","member collaboration",{session_key:sha("external collaboration")}));
+    const delivered=await ok("/collaboration-chat",payload("agy","0","member collaboration",{session_key:sha("external collaboration")}));
     assert.equal(delivered.external_session_id,ref);
     assert.equal(collaborationChecks-before,2,"one admission and one committed turn");
     assert.ok(quotaChecks.includes(3),"image bytes must be quota-accounted");
@@ -1009,7 +779,7 @@ test("argv preserves the kernel and current input when profile or managed memory
     const prompt=externalPrompt(input,botTurnRules(input)+"\n\n","");
     assert.ok(prompt.startsWith(botKernel(input))&&prompt.endsWith(message));
     assert.match(prompt,field==="persona"?/SOUL.md/:/MEMORY.md/);
-    for(const engine of ["gemini","codex","claude","zcode","kimi","cursor","copilot"]){
+    for(const engine of ["agy"]){
       const args=argumentsFor({engine},"",prompt,".");
       assert.ok(args.every(a=>Buffer.byteLength(a)<argumentLimit));
     }
@@ -1021,7 +791,7 @@ test("argv preserves the kernel and current input when profile or managed memory
   assert.equal(lines.length,4);
   assert.deepEqual(JSON.parse(lines[3].slice("Data: ".length)),{profile:injection,memory:injection});
   assert.ok(!botTurnRules(edited,true).includes(botKernel(body)));
-  assert.throws(()=>argumentsFor({engine:"gemini"},"","x".repeat(132<<10),"."),{publicCode:"cli_input_too_large"});
+  assert.throws(()=>argumentsFor({engine:"agy"},"","x".repeat(132<<10),"."),{publicCode:"cli_input_too_large"});
 });
 
 test("handoff respects external CLI argument limit without truncating new input",()=>{

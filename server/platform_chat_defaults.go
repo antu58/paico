@@ -129,38 +129,69 @@ func (a *app) currentCloudChatTarget() (cloudChatTarget, error) {
 	return target, nil
 }
 
-// Background work follows the source conversation's actual configured model.
-func explicitChatDefaults(d platformChatDefaults) bool {
-	return validChatEngine(d.Engine)
+// A new conversation has no session override and may predate onboarding.
+func (a *app) initialChat(ctx context.Context, q querier, user, bot string) platformChatDefaults {
+	if !a.userManaged() {
+		return a.platformChatDefaults()
+	}
+	target, err := a.resolveBackgroundChatTarget(ctx, q, user, bot, "")
+	if err != nil {
+		return platformChatDefaults{}
+	}
+	return platformChatDefaults{target.Engine, target.Model, target.Thinking}
 }
 
-func (a *app) backgroundChatDefaults(ctx context.Context, q querier, user, bot, session string) platformChatDefaults {
-	if session != "" {
-		var d platformChatDefaults
-		err := q.QueryRowContext(ctx, `SELECT coalesce(chat_engine,''),chat_model,chat_thinking FROM bot_sessions
-			WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND deleting_at IS NULL`, user, bot, session).Scan(&d.Engine, &d.Model, &d.Thinking)
-		mustUnlessNoRows(err)
-		if err == nil && explicitChatDefaults(d) {
-			return d.normalized(a.cloudAgentSnapshot())
-		}
-	}
-	var d platformChatDefaults
-	err := q.QueryRowContext(ctx, `SELECT chat_engine,chat_model,chat_thinking FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, user, bot).Scan(&d.Engine, &d.Model, &d.Thinking)
-	mustUnlessNoRows(err)
-	if err == nil && explicitChatDefaults(d) {
-		return d.normalized(a.cloudAgentSnapshot())
-	}
-	return a.platformChatDefaults()
-}
-
+// All callers (including retries and maintenance) resolve the same account.
 func (a *app) resolveBackgroundChatTarget(ctx context.Context, q querier, user, bot, session string) (cloudChatTarget, error) {
-	if a.cloudPolicy.Load() != nil {
-		return a.accountChat(ctx, q, user)
+	if !a.userManaged() {
+		target, err := a.currentCloudChatTarget()
+		target.Binding = digest("platform:" + target.Engine)
+		return target, err
 	}
-	d := a.backgroundChatDefaults(ctx, q, user, bot, session)
-	target, problem := d.resolve(a.cloudAgentSnapshot())
-	if problem != nil {
-		return target, sessionEngineUnavailable{d.Engine}
+	unavailable := sessionEngineUnavailable{"cli_login"}
+	prefs := readCLI(ctx, q, user)
+	var d platformChatDefaults
+	var override []byte
+	err := q.QueryRowContext(ctx, `SELECT b.chat_engine,b.chat_model,b.chat_thinking,s.chat_override
+ FROM bots b LEFT JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(b.user_id,b.id,$3) AND s.deleting_at IS NULL
+ WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, user, bot, session).Scan(&d.Engine, &d.Model, &d.Thinking, &override)
+	if err != nil {
+		return cloudChatTarget{}, err
+	}
+	if len(override) > 0 {
+		var v chatChoice
+		must(json.Unmarshal(override, &v))
+		d = v.defaults()
+	} else if !accountID(d.Engine) {
+		if !prefs.configured() {
+			return cloudChatTarget{}, unavailable
+		}
+		d = *prefs.Chat
+	}
+	return a.personalChat(ctx, q, user, prefs, d)
+}
+
+func (a *app) personalChat(ctx context.Context, q querier, user string, prefs cliPreferences, d platformChatDefaults) (cloudChatTarget, error) {
+	unavailable := sessionEngineUnavailable{"cli_login"}
+	target := cloudChatTarget{Engine: d.Engine, Model: d.Model, Thinking: d.Thinking, AuthKind: "cli_login"}
+	if d.Engine == googleID {
+		c := &a.workspaceCLI
+		c.mu.Lock()
+		e := c.users[user]
+		lost := e != nil && e.setup.GoogleBinding == prefs.GoogleBinding && e.googleLost
+		c.mu.Unlock()
+		if !prefs.googleAvailable() || lost {
+			return target, unavailable
+		}
+		target.AccountBinding = prefs.GoogleBinding
+		target.Binding = digest("personal:agy:" + prefs.GoogleBinding)
+	} else {
+		r, ok := loadAccount(ctx, q, user, d.Engine, false)
+		if !ok || !r.Enabled || !cloudStoreAvailable() || r.protocol() != "" && r.Model != d.Model {
+			return target, unavailable
+		}
+		target.AccountBinding = r.Binding
+		target.Binding = digest("personal:pi-v1:" + d.Engine + ":" + r.Binding)
 	}
 	return target, nil
 }
@@ -197,5 +228,5 @@ func (a *app) adminCloudChatDefaults(w http.ResponseWriter, r *http.Request) {
 	a.cloudAgentsMu.Lock()
 	a.chatDefaults = d
 	a.cloudAgentsMu.Unlock()
-	a.cloudAgentList(w)
+	a.cloudAgentList(ctx, w)
 }

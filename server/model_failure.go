@@ -16,23 +16,24 @@ type modelFailure string
 func (f modelFailure) Error() string { return string(f) }
 
 const (
-	modelTimeout        modelFailure = "model_timeout"
-	approvalExpired     modelFailure = "approval_expired"
-	approvalExpiredCode              = "APPROVAL_EXPIRED"
-	storageBusy         modelFailure = "storage_busy"
-	storageUnavailable  modelFailure = "storage_unavailable"
-	sessionUnavailable  modelFailure = "session_unavailable"
-	modelEmpty          modelFailure = "empty_reply"
-	runtimeUnavailable  modelFailure = "runtime_unavailable"
-	cliActionDenied     modelFailure = "cli_action_denied"
-	cliIncomplete       modelFailure = "cli_incomplete"
-	cliAuthRequired     modelFailure = "cli_auth_required"
-	cliNotFound         modelFailure = "cli_not_found"
-	cliModelUnavailable modelFailure = "cli_model_unavailable"
-	cliQuotaExhausted   modelFailure = "cli_quota_exhausted"
-	cliInputTooLarge    modelFailure = "cli_input_too_large"
-	modelRejected       modelFailure = "model_rejected"
-	modelQuota          modelFailure = "quota_exceeded"
+	modelTimeout          modelFailure = "model_timeout"
+	approvalExpired       modelFailure = "approval_expired"
+	approvalExpiredCode                = "APPROVAL_EXPIRED"
+	storageBusy           modelFailure = "storage_busy"
+	storageUnavailable    modelFailure = "storage_unavailable"
+	sessionUnavailable    modelFailure = "session_unavailable"
+	modelEmpty            modelFailure = "empty_reply"
+	runtimeUnavailable    modelFailure = "runtime_unavailable"
+	cliActionDenied       modelFailure = "cli_action_denied"
+	cliIncomplete         modelFailure = "cli_incomplete"
+	cliAuthRequired       modelFailure = "cli_auth_required"
+	cliNotFound           modelFailure = "cli_not_found"
+	cliModelUnavailable   modelFailure = "cli_model_unavailable"
+	cliQuotaExhausted     modelFailure = "cli_quota_exhausted"
+	cliInputTooLarge      modelFailure = "cli_input_too_large"
+	modelImageUnsupported modelFailure = "model_image_unsupported"
+	modelRejected         modelFailure = "model_rejected"
+	modelQuota            modelFailure = "quota_exceeded"
 )
 
 func runtimeFailure(status int, body []byte) modelFailure {
@@ -41,7 +42,7 @@ func runtimeFailure(status int, body []byte) modelFailure {
 	switch e.Code {
 	case approvalExpiredCode, approvalExpired:
 		return approvalExpired
-	case cliActionDenied, cliIncomplete, cliAuthRequired, cliNotFound, cliModelUnavailable, cliQuotaExhausted, cliInputTooLarge, storageBusy, storageUnavailable, modelTimeout, modelEmpty:
+	case cliActionDenied, cliIncomplete, cliAuthRequired, cliNotFound, cliModelUnavailable, cliQuotaExhausted, cliInputTooLarge, modelImageUnsupported, storageBusy, storageUnavailable, modelTimeout, modelEmpty:
 		return e.Code
 	case "chat_canceled", "chat_engine_unavailable", "chat_session_unrecoverable", sessionUnavailable:
 		return sessionUnavailable
@@ -77,7 +78,7 @@ func failureClass(err error) modelFailure {
 }
 func (f modelFailure) cliCode() string {
 	switch f {
-	case cliActionDenied, cliIncomplete, cliAuthRequired, cliNotFound, cliModelUnavailable, cliQuotaExhausted, cliInputTooLarge:
+	case cliActionDenied, cliIncomplete, cliAuthRequired, cliNotFound, cliModelUnavailable, cliQuotaExhausted, cliInputTooLarge, modelImageUnsupported:
 		return strings.ToUpper(string(f))
 	}
 	return ""
@@ -104,6 +105,8 @@ func (f modelFailure) reason() string {
 		return "当前模型不可用，请在云端模型设置中切换模型"
 	case cliQuotaExhausted:
 		return "当前模型额度不足，请检查账号额度或切换模型"
+	case modelImageUnsupported:
+		return "当前模型不支持图片，请切换模型"
 	case cliInputTooLarge:
 		return "单次输入过长，请分段发送"
 	case approvalExpired:

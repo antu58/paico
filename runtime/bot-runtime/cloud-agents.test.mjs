@@ -63,16 +63,16 @@ test("agent environment allows only the configured engine keys and eight valid p
     all_proxy:"socks5://proxy.internal:8002",
     no_proxy:".internal"
   };
-  const env={...allowed,OPENAI_API_KEY:"fixture-key",ANTHROPIC_API_KEY:"other-engine",
+  const env={...allowed,GEMINI_API_KEY:"fixture-key",ANTHROPIC_API_KEY:"other-engine",
     BOT_RUNTIME_SECRET:"runtime",SKIFF_CALLBACK_URL:"callback",DATABASE_URL:"db",REDIS_PASSWORD:"redis",
     CONNECTOR_ENCRYPTION_KEY:"connector",FILE_ACCESS_KEY:"file",CUSTOM_PROXY:"custom",http_proxy_extra:"extra"};
-  assert.deepEqual(agentEnv("codex","/home","/bin",env),{
+  assert.deepEqual(agentEnv("agy","/home","/bin",env),{
     HOME:"/home",PATH:"/bin",LANG:"C.UTF-8",LC_ALL:"C.UTF-8",TERM:"dumb",NO_COLOR:"1",
-    OPENAI_API_KEY:"fixture-key",...allowed
+    GEMINI_API_KEY:"fixture-key",...allowed
   });
   const invalid={HTTP_PROXY:"bad\nvalue",HTTPS_PROXY:"bad\rvalue",ALL_PROXY:"bad\0value",NO_PROXY:"",
     http_proxy:"bad\nvalue",https_proxy:"bad\rvalue",all_proxy:"bad\0value",no_proxy:" \t"};
-  assert.deepEqual(agentEnv("codex","/home","/bin",invalid),agentEnv("codex","/home","/bin",{}));
+  assert.deepEqual(agentEnv("agy","/home","/bin",invalid),agentEnv("agy","/home","/bin",{}));
 });
 
 test("proxy secrets include credentialed URLs and their encoded and decoded password fragments",async()=>{
@@ -81,7 +81,7 @@ test("proxy secrets include credentialed URLs and their encoded and decoded pass
     const HTTP_PROXY="http://ops:topsecret@proxy.internal:7890";
     const https_proxy="https://op%73:se%40cret@proxy.internal:7891";
     const all_proxy="socks5://login-only@proxy.internal:7892";
-    const {secrets}=await agentConfiguration("codex",{home},{HTTP_PROXY,https_proxy,all_proxy,NO_PROXY:"localhost,.internal"});
+    const {secrets}=await agentConfiguration("agy",{home},{HTTP_PROXY,https_proxy,all_proxy,NO_PROXY:"localhost,.internal"});
     const clean=redactor(secrets);
     for(const value of [HTTP_PROXY,https_proxy,all_proxy,"ops:topsecret","topsecret","ops:se@cret","se@cret","op%73:se%40cret","se%40cret","login-only"]){
       assert.ok(secrets.has(value));
@@ -92,51 +92,6 @@ test("proxy secrets include credentialed URLs and their encoded and decoded pass
     assert.equal(redactor()("https://o'ps:sec'ret@proxy.internal"),"https://[redacted]@proxy.internal");
     assert.equal(redactor()("https://host/path@name"),"https://host/path@name");
   }finally{await rm(home,{recursive:true,force:true})}
-});
-
-test("account probe checks generic Cursor identity and never advertises credentials as models",async t=>{
-  const home=await realpath(await mkdtemp(join(tmpdir(),"paico-account-probe-")));
-  t.after(()=>rm(home,{recursive:true,force:true}));
-  const location={home,paths:[home],personal:true};
-  const file=async(name,body)=>{
-    const path=join(home,name);
-    await mkdir(dirname(path),{recursive:true});
-    await writeFile(path,body,{mode:0o700});
-  };
-  await file("agent","#!/bin/sh\necho 'unrelated agent'\n");
-  assert.equal(await resolveAgent("cursor",location),null);
-  await file("agent",`#!/bin/sh
-case "$1" in
- --help) test -z "$CURSOR_API_KEY" && echo 'Cursor Agent CLI';;
- --version) echo 'Cursor 2026.12.13';;
- --list-models) echo 'auto - Auto';echo 'private-fixture - invalid';;
-esac`);
-  await file(".config/cursor/auth.json",JSON.stringify({accessToken:"private-fixture"}));
-  await file("copilot",`#!/bin/sh
-case "$1" in
- --help) echo '--model <model> Set a model (choices: "gpt-mini", "claude-opus")';;
- --version) echo 'Copilot 1.2.3';;
-esac`);
-  await file(".copilot/hosts.json",JSON.stringify({"github.com":{oauth_token:"private-fixture"}}));
-  await file("kimi","#!/bin/sh\necho 'Kimi 1.0.0'\n");
-  await file(".kimi/config.json",JSON.stringify({providers:{kimi:{oauth:{key:"oauth/kimi-code",storage:"file"}}}}));
-  const scan=async engine=>{
-    const cfg=await agentConfiguration(engine,location,{});
-    const {p}=await probe(engine,location,true,cfg,cfg.secrets,{});
-    assert(!JSON.stringify(p).includes("private-fixture"));
-    return p;
-  };
-  assert.deepEqual((await scan("cursor")).models.map(m=>m.id),["auto"]);
-  assert.deepEqual((await scan("copilot")).models.map(m=>m.id),["claude-opus","gpt-mini"]);
-  assert.equal((await scan("kimi")).available,false);
-  await file(".kimi-code/credentials.json",JSON.stringify({refresh_token:"private-fixture"}));
-  assert.equal((await scan("kimi")).default_model,"default");
-  await file("cursor-agent","#!/bin/sh\nexit 1\n");
-  assert.equal((await resolveAgent("cursor",location)).file,join(home,"cursor-agent"));
-  for(const engine of ["cursor","kimi","copilot"]){
-    const args=argumentsFor({engine,model:"chosen",thinking:"xhigh"},"session","prompt","/workspace");
-    assert(args.includes("chosen")&&args.includes("session")&&!args.includes("xhigh"));
-  }
 });
 
 test("external probe discovery, shared quota windows, cache and explicit rescan",async()=>{
@@ -154,9 +109,6 @@ test("external probe discovery, shared quota windows, cache and explicit rescan"
     Object.assign(process.env,{CLOUD_AGENTS_DIR:root,PATH:"/bin",BOT_RUNTIME_SECRET:"fixture-runtime-secret"});
     for(const key of ["OPENAI_API_KEY","ANTHROPIC_API_KEY","ANTHROPIC_AUTH_TOKEN","GEMINI_API_KEY","GOOGLE_API_KEY","ZCODE_API_KEY"])delete process.env[key];
     await mkdir(home,{recursive:true});
-    await executable(bin,"codex",'printf "codex 1.2.3\\n"\n');
-    await executable(local,"codex",'printf "codex 9.9.9\\n"\n');
-    await executable(local,"claude",'printf "claude 2.0.1\\n"\n');
     await executable(npm,"agy",`case "$1" in
 --version) echo "agy 1.5.25";;
 models) echo m >> "$HOME/models-count"; printf 'gemini-pro-high\\tGemini Pro (High) (default)\\ngemini-pro-LOW\\tGemini Pro (low)\\nclaude-fixture-max\\tClaude Fixture (MAX)\\ngemini-pro-orchestrator-high\\tOrchestrator (High)\\ngpt-fixture\\tGPT Test\\n/secret/path\\tBad\\ngpt-leak\\t${token}\\n';;
@@ -166,18 +118,9 @@ esac
     await put(join(home,".gemini","antigravity-cli","antigravity-oauth-token"),token);
     await put(join(home,".gemini","settings.json"),JSON.stringify({model:"gpt-fixture",thinking:"high"}));
     await put(join(home,".gemini","antigravity-cli","settings.json"),JSON.stringify({model:{name:"gemini-pro-high",effort:"low"}}));
-    await put(join(home,".codex","auth.json"),JSON.stringify({tokens:{access_token:token}}));
-    await put(join(home,".codex","config.toml"),'model = "gpt-test"\nmodel_reasoning_effort = "high"');
-    await put(join(home,".codex","models_cache.json"),JSON.stringify({models:[{slug:"gpt-test"},{slug:"gpt-other"}, {slug:token},{slug:"/data/cloud-agents"}]}));
-    const timestamp=new Date().toISOString();
-    await put(join(home,".codex","sessions","2026","fixture.jsonl"),JSON.stringify({timestamp,type:"event_msg",payload:{type:"token_count",rate_limits:{primary:{used_percent:33,window_minutes:300,resets_at:Math.floor(Date.now()/1000)+3600}}}})+"\n");
     const first=await probeCloudAgents(true);
-    assert.deepEqual(status(first),[["codex","available"],["claude","unavailable"],["agy","available"],["zcode","not_installed"]]);
-    assert.equal(first.probes[0].version,"1.2.3");
-    assert.equal(first.probes[0].default_model,"gpt-test");
-    assert.equal(first.probes[0].default_thinking,"high");
-    assert.deepEqual(first.probes[0].models.map(m=>m.id),["gpt-other","gpt-test"]);
-    const agy=first.probes[2];
+    assert.deepEqual(status(first),[["agy","available"]]);
+    const agy=first.probes[0];
     assert.equal(agy.default_model,"gemini-pro");
     assert.equal(agy.default_thinking,"high");
     assert.deepEqual(agy.models.find(m=>m.id==="gemini-pro"),{id:"gemini-pro",name:"Gemini Pro",is_default:true,supported_thinking_levels:["low","high"],default_thinking:"high"});
@@ -208,19 +151,12 @@ esac
     assert.equal(first.quotas.agy.windows[1].resets_at,undefined);
     const serialized=JSON.stringify(first);
     for(const sensitive of [root,token,"/secret/path","/data/cloud-agents",process.env.BOT_RUNTIME_SECRET])assert.ok(!serialized.includes(sensitive),sensitive);
-    await put(join(home,".claude",".credentials.json"),JSON.stringify({claudeAiOauth:{accessToken:"claude-secret-token"}}));
-    await put(join(home,".claude","settings.json"),JSON.stringify({model:"opus",effortLevel:"max"}));
-    await executable(bin,"zcode",'echo "zcode 3.2.1"\n');
-    await put(join(home,".zcode","config.json"),JSON.stringify({apiKey:"zcode-private",model:"z-model",thinking:"high",models:["z-model","z-other"]}));
     assert.deepEqual(await probeCloudAgents(),first);
     assert.equal(await readFile(join(home,"models-count"),"utf8"),"m\n");
     const second=await probeCloudAgents(true);
-    assert.deepEqual(status(second),[["codex","available"],["claude","available"],["agy","available"],["zcode","available"]]);
-    assert.equal(second.probes[1].default_model,"opus");
-    assert.equal(second.probes[3].default_thinking,"high");
+    assert.deepEqual(status(second),status(first));
     assert.equal(await readFile(join(home,"models-count"),"utf8"),"m\nm\n");
     assert.equal(await readFile(join(home,"usage-count"),"utf8"),"u\nu\n");
-    assert.ok(!JSON.stringify(second).includes("zcode-private"));
     // An ordinary refresh after one minute reuses the five-minute model
     // cache, but a credential fingerprint change refreshes it immediately.
     offset+=61000;
@@ -255,8 +191,6 @@ test("probes receive proxy variables but never expose credentials in metadata or
     Object.assign(process.env,{CLOUD_AGENTS_DIR:root,PATH:"/bin",HTTP_PROXY:proxy,https_proxy:https,HTTPS_PROXY:"invalid\nproxy",
       BOT_RUNTIME_SECRET:"fixture-runtime-secret",SKIFF_CALLBACK_URL:"private-callback",OPENAI_API_KEY:"fixture-openai-key",ANTHROPIC_API_KEY:"fixture-anthropic-key",GEMINI_API_KEY:"fixture-gemini-key"});
     await mkdir(home);await mkdir(bin);
-    await executable("codex",'echo "$https_proxy codex 2.3.4 $HTTP_PROXY"\n');
-    await executable("claude",': > "$HOME/probe-failed"; echo "$HTTP_PROXY"; echo "$https_proxy" >&2; exit 1\n');
     await executable("agy",[
       'case "$1" in',
       '--version) echo "agy 3.4.5";;',
@@ -266,13 +200,9 @@ test("probes receive proxy variables but never expose credentials in metadata or
     ].join("\n"));
     const scan=await probeCloudAgents(true);
     assert.equal(scan.probes[0].available,true);
-    assert.equal(scan.probes[0].version,"2.3.4");
-    assert.equal(scan.probes[1].available,false);
-    assert.equal(scan.probes[1].version,"");
-    assert.equal(await readFile(join(home,"probe-failed"),"utf8"),"");
-    assert.equal(scan.probes[2].available,true);
-    assert.ok(scan.probes[2].models.some(m=>m.id==="gpt-fixture"));
-    assert.equal(scan.probes[2].models.find(m=>m.id==="gpt-proxy").name,"gpt-proxy");
+    assert.equal(scan.probes[0].available,true);
+    assert.ok(scan.probes[0].models.some(m=>m.id==="gpt-fixture"));
+    assert.equal(scan.probes[0].models.find(m=>m.id==="gpt-proxy").name,"gpt-proxy");
     assert.equal(scan.quotas.agy,undefined);
     for(const sensitive of [proxy,https,"ops:topsecret","topsecret","ops:1.2.3","1.2.3"])
       assert.ok(!JSON.stringify(scan).includes(sensitive));

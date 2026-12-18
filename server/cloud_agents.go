@@ -55,11 +55,11 @@ func (a *app) cloudAgentSnapshot() cloudAgentSnapshot {
 }
 
 type cloudChatTarget struct {
-	AuthKind                string
-	Engine, Model, Thinking string
-	ExternalSessionID       string
-	Generation              int
-	HandoffPending          bool
+	AuthKind, Binding, AccountBinding string
+	Engine, Model, Thinking           string
+	ExternalSessionID                 string
+	Generation                        int
+	HandoffPending                    bool
 }
 
 type sessionEngineUnavailable struct{ engine string }
@@ -97,6 +97,14 @@ func (target cloudChatTarget) apply(payload map[string]any, externalID string) {
 		payload["auth_kind"] = target.AuthKind
 	}
 	payload["engine"], payload["model"], payload["thinking"] = target.Engine, target.Model, target.Thinking
+	if target.Engine == googleID {
+		payload["engine"] = "agy"
+		payload["account_binding"] = target.AccountBinding
+	} else if accountID(target.Engine) {
+		payload["engine"] = "pi"
+		payload["account_id"] = target.Engine
+		payload["account_binding"] = target.AccountBinding
+	}
 	if externalChatSessionID.MatchString(externalID) {
 		payload["external_session_id"] = externalID
 	}
@@ -353,50 +361,20 @@ type adminCloudAgent struct {
 	Quota           *protocol.AgentQuota            `json:"quota"`
 }
 
-func (a *app) cloudAgentList(w http.ResponseWriter) { jsonOut(w, 200, a.agentCatalog(false)) }
-func (a *app) chatResources(w http.ResponseWriter, r *http.Request) {
-	a.requireOwner(r)
-	w.Header().Set("Cache-Control", "no-store")
-	a.cloudAgentSyncMu.RLock()
-	defer a.cloudAgentSyncMu.RUnlock()
-	if a.userManaged() {
-		v := a.cloudView(r.Context(), a.db, who(r).UserID, nil)
-		agents := make([]adminCloudAgent, 0, len(v.Engines))
-		for _, e := range v.Engines {
-			if !e.LoggedIn {
-				continue
-			}
-			models := e.Models
-			if models == nil {
-				models = []protocol.AgentModelCapability{}
-			}
-			agents = append(agents, adminCloudAgent{Engine: e.Engine, Name: e.Name, Enabled: true, Found: e.Found, Runnable: e.Runnable, Available: e.Available,
-				Status: e.Status, Version: e.Version, DefaultModel: e.DefaultModel, DefaultThinking: e.DefaultThinking, ModelCount: len(models), Models: models})
-		}
-		var defaults *platformChatDefaultsView
-		if d := v.cliPreferences.Chat; d != nil {
-			defaults = &platformChatDefaultsView{platformChatDefaults: *d, Available: v.valid(d)}
-			if defaults.Available {
-				defaults.EffectiveEngine, defaults.EffectiveModel, defaults.EffectiveThinking = d.Engine, d.Model, d.Thinking
-			}
-		}
-		jsonOut(w, 200, map[string]any{"agents": agents, "chat_defaults": defaults, "user_managed_models": true})
-		return
-	}
-	catalog := a.agentCatalog(true)
-	jsonOut(w, 200, map[string]any{"agents": catalog["agents"], "chat_defaults": catalog["chat_defaults"], "user_managed_models": false})
-}
-func (a *app) agentCatalog(availableOnly bool) map[string]any {
+func (a *app) cloudAgentList(ctx context.Context, w http.ResponseWriter) {
+	workers := a.workerSnapshot(ctx)
 	s, defaults := a.chatDefaultsSnapshot()
 	agents := []adminCloudAgent{}
 	for _, engine := range cloudExternalEngines {
-		if availableOnly && !s.active(engine) && !(defaults.Engine == engine && s.chatReady(engine)) {
-			continue
-		}
 		p := s.probes[engine]
+		reachable := s.reachable
+		if engine != "agy" {
+			p = workers.probes[engine]
+			reachable = workers.reachable || s.reachable
+		}
 		if p.Status == "" {
 			p.Status = "not_installed"
-			if !s.reachable {
+			if !reachable {
 				p.Status = "unavailable"
 			}
 		}
@@ -405,7 +383,7 @@ func (a *app) agentCatalog(availableOnly bool) map[string]any {
 		}
 		agents = append(agents, adminCloudAgent{
 			Engine: engine, Name: externalAgentNames[engine], Enabled: s.enabled[engine],
-			Found: p.Found, Available: s.reachable && p.Available, Runnable: s.reachable && p.Runnable, Status: p.Status, Version: p.Version,
+			Found: p.Found, Available: reachable && p.Available, Runnable: reachable && p.Runnable, Status: p.Status, Version: p.Version,
 			DefaultModel: p.DefaultModel, DefaultThinking: p.DefaultThinking, ModelCount: len(p.Models), Models: p.Models,
 			Quota: cleanQuota(s.quotas[engine], "shared", time.Now()),
 		})
@@ -415,9 +393,9 @@ func (a *app) agentCatalog(availableOnly bool) map[string]any {
 		scannedAt = &s.scannedAt
 	}
 	execution := a.execDefaults()
-	detail := execution.describe(s)
-	detail.Available = validPlatformTarget(execution, s, true)
-	return map[string]any{"user_managed_models": a.userManaged(), "exec_defaults": detail, "scanned_at": scannedAt, "runtime_reachable": s.reachable, "agents": agents, "chat_defaults": defaults.describe(s)}
+	detail := execution.describe(workers)
+	detail.Available = validPlatformTarget(execution, workers, true)
+	jsonOut(w, 200, map[string]any{"user_managed_models": a.userManaged(), "exec_defaults": detail, "scanned_at": scannedAt, "runtime_reachable": s.reachable, "agents": agents, "chat_defaults": defaults.describe(s)})
 }
 
 func (a *app) adminCloudAgents(w http.ResponseWriter, r *http.Request) {
@@ -443,5 +421,5 @@ func (a *app) adminCloudAgents(w http.ResponseWriter, r *http.Request) {
 		require(!*enabled || s.reachable && p.Found && p.Available || exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE id='cloud' AND online AND agent_probes @> jsonb_build_array(jsonb_build_object('engine',$1::text,'available',true))", engine), 409, cloudAgentUnavailable)
 		a.commitCloudAgents(ctx, s, engine, *enabled)
 	}
-	a.cloudAgentList(w)
+	a.cloudAgentList(ctx, w)
 }

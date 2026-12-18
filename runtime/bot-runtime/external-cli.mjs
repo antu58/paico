@@ -2,18 +2,12 @@ import { mkdir, lstat, readdir, realpath, symlink, copyFile, chmod, rm, writeFil
 import { constants } from "node:fs";
 import { dirname, join, relative, isAbsolute, delimiter, basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, thinkingLevels, agyModelArguments, redactor } from "./cloud-agents.mjs";
+import { validModel, agyModelArguments } from "./cloud-agents.mjs";
 
 export const sessionID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export const historyPaths = {
-  codex:[".codex/sessions"],
-  claude:[".claude/projects"],
-  gemini:[".gemini/tmp"],
   agy:[".gemini/antigravity-cli/conversations",".gemini/antigravity-cli/sessions",".gemini/antigravity-cli/chats",".gemini/tmp"],
-  copilot:[".copilot/session-state"],
-  cursor:[".cursor/chats"],
-  kimi:[".kimi/sessions",".kimi/metadata.json"],
-  zcode:[".zcode/sessions"]
+  pi:["sessions"]
 };
 const pathInside=(root,file)=>{const rel=relative(root,file);return rel===""||!isAbsolute(rel)&&rel!==".."&&!rel.startsWith("../")};
 const missing = error=>error.code==="ENOENT";
@@ -127,16 +121,12 @@ export async function stageExecutable(executable,home,options){
 // Native clients discover linked directories but can skip linked SKILL.md
 // files. Only grant directory access after verifying its complete contents.
 export async function mountNativeSkills(engine,home,skills,files){
-  const configDir={codex:".codex",claude:".claude",gemini:".gemini",agy:".gemini"}[engine];
+  const configDir=".gemini";
   const allowed=[];
   for(const [i,file] of files.entries()){
     const skill=skills[i];
     const version=dirname(file);
     const names=new Set(["SKILL.md",...(skill.references||[]).map(ref=>ref.path)]);
-    if(!configDir){
-      allowed.push(...Array.from(names,name=>join(version,name)));
-      continue;
-    }
     for(const entry of await readdir(version,{recursive:true,withFileTypes:true})){
       const name=relative(version,join(entry.parentPath,entry.name));
       if(entry.isDirectory())continue;
@@ -158,54 +148,16 @@ export function argumentsFor(job,ref,prompt,workspace,agyFamilies,skillDirs=[]){
   checkArgumentBudget(["--prompt="+prompt]);
   const {engine}=job,model=job.model||"",thinking=job.thinking||"";
   if(model&&!validModel(model))throw new Error("Invalid external model");
-  let args=[];
-  switch(engine){
-    case "codex":{
-      args=ref?["exec","resume",ref,"--skip-git-repo-check","--json","-c",'sandbox_mode="workspace-write"']:["exec","--skip-git-repo-check","--sandbox","workspace-write","--json"];
-      if(model)args.push("-m",model);
-      const effort=thinking==="off"?"none":thinking==="max"?"xhigh":["minimal",...thinkingLevels.codex].includes(thinking)?thinking:"";
-      if(effort)args.push("-c","model_reasoning_effort="+JSON.stringify(effort));
-      break;
-    }
-    case "claude":
-      args=["--print","--output-format","stream-json","--verbose","--permission-mode","default"];
-      if(ref)args.push("--resume",ref);
-      if(model)args.push("--model",model);
-      if(thinkingLevels.claude.includes(thinking))args.push("--effort",thinking);
-      break;
-    case "gemini":
-      args=["--output-format","stream-json"];
-      if(ref)args.push("--resume",ref);
-      if(model)args.push("--model",model);
-      return [...args,"--prompt="+prompt];
-    case "agy": {
-      args=["--output-format","stream-json"];
-      if(ref)args.push("--resume",ref);
-      args.push("--add-dir",workspace);
-      // Only complete, immutable versions verified by mountNativeSkills.
-      for(const dir of skillDirs)args.push("--add-dir",dir);
-      const [raw,effort]=agyModelArguments(model,thinking,agyFamilies);
-      if(raw)args.push("--model",raw);
-      if(effort)args.push("--effort",effort);
-      return [...args,"--print="+prompt];
-    }
-    case "copilot":
-    case "cursor":
-    case "kimi":
-      if(engine==="kimi")args=["--print","--output-format","stream-json","--session",ref];
-      else {
-        args=engine==="cursor"?["--output-format","stream-json","--approve-mcps","--trust"]:["--output-format","json","--allow-tool","skiff"];
-        if(ref)args.push("--resume",ref);
-      }
-      if(model&&!(engine==="kimi"&&model==="default"))args.push("--model",model);
-      return [...args,"-p",prompt];
-    case "zcode":
-      args=["--print"];
-      if(model)args.push("--model",model);
-      if(thinkingLevels.zcode.includes(thinking))args.push("--thinking",thinking);
-      break;
-  }
-  return [...args,"--",prompt];
+  if(engine!=="agy")throw new Error("Unknown executor");
+  const args=["--output-format","stream-json"];
+  if(ref)args.push("--resume",ref);
+  args.push("--add-dir",workspace);
+  // Only complete, immutable versions verified by mountNativeSkills.
+  for(const dir of skillDirs)args.push("--add-dir",dir);
+  const [raw,effort]=agyModelArguments(model,thinking,agyFamilies);
+  if(raw)args.push("--model",raw);
+  if(effort)args.push("--effort",effort);
+  return [...args,"--print="+prompt];
 }
 export function sandbox(executable,args,{workspace,home,readOnly,workspaceReadOnly=false}){
   if(process.platform==="linux"){

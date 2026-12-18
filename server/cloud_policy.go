@@ -57,6 +57,25 @@ func (a *app) loadCloudPolicy(ctx context.Context) {
 	})
 	a.setCloudPolicy(&p)
 }
+
+// Platform execution uses the registered shared host, never a chat probe.
+// Each tenant connection reports the same host's installation.
+func (a *app) workerSnapshot(ctx context.Context) cloudAgentSnapshot {
+	s := cloudAgentSnapshot{enabled: a.cloudAgentSnapshot().enabled, probes: map[string]protocol.AgentProbeStatus{}}
+	var raw []byte
+	err := a.db.QueryRowContext(ctx, `SELECT agent_probes FROM agent_nodes WHERE id='cloud' AND online AND supports_agents ORDER BY last_seen DESC LIMIT 1`).Scan(&raw)
+	mustUnlessNoRows(err)
+	var probes []protocol.AgentProbeStatus
+	if err == nil && json.Unmarshal(raw, &probes) == nil {
+		s.reachable = true
+		for _, p := range probes {
+			if validChatEngine(p.Engine) {
+				s.probes[p.Engine] = a.cleanCloudProbe(p)
+			}
+		}
+	}
+	return s
+}
 func validPlatformTarget(d platformChatDefaults, s cloudAgentSnapshot, execution bool) bool {
 	target, problem := d.resolve(s)
 	if problem != nil || target.Model == "" {
@@ -69,7 +88,7 @@ func validPlatformTarget(d platformChatDefaults, s cloudAgentSnapshot, execution
 }
 func (a *app) usableDefaults(ctx context.Context, chat, execution platformChatDefaults) bool {
 	s := a.cloudAgentSnapshot()
-	return validPlatformTarget(chat, s, false) && validPlatformTarget(execution, s, true)
+	return validPlatformTarget(chat, s, false) && validPlatformTarget(execution, a.workerSnapshot(ctx), true)
 }
 func (a *app) adminModelPolicy(w http.ResponseWriter, r *http.Request, i input) {
 	ctx := r.Context()
@@ -91,7 +110,7 @@ func (a *app) adminModelPolicy(w http.ResponseWriter, r *http.Request, i input) 
 	tx(ctx, a.db, func(t *sql.Tx) {
 		exec(ctx, t, "SELECT pg_advisory_xact_lock(4075140)")
 		if execution != nil {
-			s := a.cloudAgentSnapshot()
+			s := a.workerSnapshot(ctx)
 			next.Exec = execution.normalized(s)
 			require(validPlatformTarget(next.Exec, s, true), 409, platformModelRequired)
 			putSetting(ctx, t, "platform_exec_defaults", string(mustJSON(next.Exec)))
@@ -107,15 +126,14 @@ func (a *app) adminModelPolicy(w http.ResponseWriter, r *http.Request, i input) 
 		notifyCLI(ctx, t, "")
 	})
 	a.setCloudPolicy(&next)
-	a.cloudAgentList(w)
+	a.cloudAgentList(ctx, w)
 }
-func (a *app) platformView() cloudAgentsView {
+func (a *app) platformView() cloudSetup {
 	s, d := a.chatDefaultsSnapshot()
-	selection := func(d platformChatDefaults) *platformChatDefaults {
-		target, _ := d.resolve(s)
-		return &platformChatDefaults{Engine: target.Engine, Model: target.Model, Thinking: target.Thinking}
-	}
-	return cloudAgentsView{cloudSetup: cloudSetup{Mode: "platform_managed", cliPreferences: cliPreferences{Completed: true, Chat: selection(d), Exec: selection(a.execDefaults())}}, cliCatalog: cliCatalog{Engines: []cliEngine{}}}
+	target, _ := d.resolve(s)
+	chat := platformChatDefaults{target.Engine, target.Model, target.Thinking}
+	execution := a.execDefaults()
+	return cloudSetup{Mode: "platform_managed", cliPreferences: cliPreferences{Completed: true, Chat: &chat, Exec: &execution}}
 }
 
 func (a *app) personalWorkerReady(ctx context.Context, q querier, user, engine string) bool {
@@ -142,7 +160,7 @@ func (a *app) projectSelection(ctx context.Context, q querier, user string, row 
 	row["default_worker_engine"] = json.RawMessage("null")
 	row["agents"] = json.RawMessage("[]")
 	row["engines"] = json.RawMessage("[]")
-	if !p.Completed || p.Exec == nil {
+	if !p.Completed || p.Exec == nil || !validChatEngine(p.Exec.Engine) || p.Exec.Model == "" {
 		return
 	}
 	d := p.Exec

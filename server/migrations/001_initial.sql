@@ -158,7 +158,7 @@ CREATE TABLE projects (
 );
 
 CREATE TABLE bots (
-    chat_engine text NOT NULL DEFAULT '' CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi')),
+    chat_engine text NOT NULL DEFAULT '' CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi') OR chat_engine ~ '^key_[0-9a-f]{32}$' OR chat_engine IN ('oauth_openai-codex','oauth_anthropic','oauth_github-copilot','oauth_kimi-coding','oauth_xai','oauth_openrouter','oauth_google')),
     chat_model text NOT NULL DEFAULT '',
     chat_thinking text NOT NULL DEFAULT '',
     user_id text NOT NULL,
@@ -315,10 +315,12 @@ CREATE TABLE bot_sessions (
     attachment_only boolean NOT NULL DEFAULT false,
     im_chat_type text,
     im_last_activity_at timestamptz,
+    chat_override jsonb,
+    chat_binding text,
     CONSTRAINT im_binding CHECK ((im_chat_type IS NULL)=(im_last_activity_at IS NULL)
         AND (im_chat_type IS NULL OR (im_chat_type IN ('group','p2p') AND connector_id IS NOT NULL
             AND connector_kind IS NOT NULL AND connector_kind IN ('feishu','wechat') AND external_chat_id IS NOT NULL))),
-    CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi')),
+    CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi') OR chat_engine ~ '^key_[0-9a-f]{32}$' OR chat_engine IN ('oauth_openai-codex','oauth_anthropic','oauth_github-copilot','oauth_kimi-coding','oauth_xai','oauth_openrouter','oauth_google')),
     CONSTRAINT bot_sessions_status_check CHECK ((status = ANY (ARRAY['idle'::text, 'running'::text]))),
     CONSTRAINT bot_sessions_unread_count_check CHECK ((unread_count >= 0)),
     CONSTRAINT bot_sessions_pkey PRIMARY KEY (id)
@@ -2006,6 +2008,25 @@ CREATE TRIGGER activate_session AFTER INSERT ON connector_inbox FOR EACH ROW EXE
 CREATE TRIGGER activate_session AFTER INSERT ON scheduled_tasks FOR EACH ROW EXECUTE FUNCTION activate_session();
 
 -- Only encrypted values are stored. Grants cannot cross accounts.
+CREATE TABLE cloud_model_accounts (
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id text NOT NULL,
+    provider text NOT NULL,
+    name text NOT NULL DEFAULT '',
+    base_url text NOT NULL DEFAULT '',
+    model text NOT NULL DEFAULT '',
+    enabled boolean NOT NULL DEFAULT true,
+    binding text NOT NULL,
+    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+    ciphertext bytea NOT NULL,
+    nonce bytea NOT NULL,
+    wrapped_dek bytea NOT NULL,
+    PRIMARY KEY (user_id,id),
+    CHECK (id ~ '^key_[0-9a-f]{32}$' OR
+        (id = 'oauth_' || provider AND provider IN
+          ('openai-codex','anthropic','github-copilot','kimi-coding','xai','openrouter')))
+);
+
 CREATE TABLE user_secrets (
     user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     id text NOT NULL,

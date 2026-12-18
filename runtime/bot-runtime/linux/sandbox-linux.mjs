@@ -57,7 +57,8 @@ test("exited orphans are reaped while the CLI is still active",{timeout:4000},as
   child.kill("SIGTERM");await closed;gone(pids);
 });
 
-for(const engine of ["codex","agy"])test("externalChat drains the entire tree on "+(engine==="agy"?"Agy auth wait":"Codex timeout"),{timeout:6000},async t=>{
+const engine="agy";
+test("externalChat drains the entire tree on Agy auth wait",{timeout:6000},async t=>{
   const dir=await mkdtemp("/tmp/turn-"),agents=join(dir,"agents");
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const ensureDescendant=async(...parts)=>{const path=join(...parts);await mkdir(path,{recursive:true});return path};

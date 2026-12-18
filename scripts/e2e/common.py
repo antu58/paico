@@ -2,6 +2,7 @@
 import base64
 import hmac
 import json
+import re
 import math
 import os
 import secrets
@@ -14,7 +15,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[2]
 API = '/api/v1'
-ENGINES = {'codex', 'claude', 'gemini', 'agy', 'zcode', 'copilot', 'cursor', 'kimi'}
+ACCOUNT = re.compile(r'key_[a-f0-9]{32}|oauth_(?:openai-codex|anthropic|github-copilot|kimi-coding|xai|openrouter|google)')
 ACTIVE = {'queued', 'running', 'waiting_user'}
 
 
@@ -43,7 +44,7 @@ def external(name):
 
 def validate_options():
     engine = os.getenv('PAICO_E2E_ENGINE')
-    require(engine is None or engine in ENGINES, '引擎参数无效')
+    require(engine in (None, 'agy') or ACCOUNT.fullmatch(engine), '模型账号参数无效')
     timeout = int(os.getenv('PAICO_E2E_TIMEOUT', '180'))
     require(1 <= timeout <= 3600, '超时参数无效')
     base = os.getenv('PAICO_E2E_BASE_URL', '').rstrip('/')
@@ -132,21 +133,24 @@ class Client:
     @contextmanager
     def preferences(self, engine):
         view = self.get('/cloud/agents')
-        old = {k: view[k + '_selection'] for k in ('chat', 'exec')}
-        require(all(old.values()), '请先完成隔离账号的双引擎配置')
-        if not engine or all(v['engine'] == engine for v in old.values()):
+        old = view['chat']
+        require(old, '请先配置隔离账号的对话模型')
+        account = 'oauth_google' if engine == 'agy' else engine
+        if not account or old['account_id'] == account:
             yield
             return
-        require(view['user_managed_models'], '平台统一模式不切换引擎')
-        available = self.get('/cloud/agents?engine=' + engine)['available_engines']
-        selected = next((x for x in available if x['engine'] == engine and x['logged_in']), None)
-        require(selected, '隔离账号未登录指定引擎')
-        new = {k: selected['recommended_' + k] for k in old}
-        require(all(v and v['engine'] == engine for v in new.values()), '缺少推荐模型')
+        selected = next((x for x in view['accounts'] if x['id'] == account), None)
+        require(selected and selected['status'] == 'ready', '隔离账号未登录或不可用')
+        models = self.get('/cloud/agents?account_id=' + account)['models']
+        model = os.getenv('PAICO_E2E_MODEL') or selected.get('model')
+        if not model and len(models) == 1:
+            model = models[0]['id']
+        require(any(x['id'] == model for x in models), '请明确指定可用的 PAICO_E2E_MODEL')
+        new = {'account_id': account, 'model': model}
 
-        def apply(prefs):
-            result = self.call('PATCH', '/cloud/preferences', prefs)
-            require(all(result[k + '_selection'] == v for k, v in prefs.items()), '偏好回读不一致')
+        def apply(chat):
+            self.call('PATCH', '/cloud/preferences', {'chat': chat}, (204,))
+            require(self.get('/cloud/agents')['chat'] == chat, '偏好回读不一致')
 
         try:
             apply(new)

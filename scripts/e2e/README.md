@@ -24,7 +24,8 @@ python3 -m unittest discover -s scripts/e2e -v
 | `PAICO_E2E_BASE_URL` | 必填。隔离 HTTPS 网关源站，不含路径、查询参数或用户信息。使用系统证书验证，拒绝重定向。 |
 | `PAICO_E2E_AUTH_FILE` | 必填。仓库外、仅运行者可读的 UTF-8 JSON 文件路径。对象字段 `personal_access_token` 为隔离账号的个人访问令牌。 |
 | `PAICO_E2E_ISOLATED` | 核对以上目标后显式设为 `1` 才允许实跑。 |
-| `PAICO_E2E_ENGINE` | 可选，如 `agy`。省略则沿用现有偏好。个人模式使用已登录引擎的推荐模型；平台模式不改配置。 |
+| `PAICO_E2E_ENGINE` | 可选，指定已连接的对话账号 ID（`agy` 兼容 `oauth_google`）。省略则沿用现有偏好，不改执行选择。 |
+| `PAICO_E2E_MODEL` | 切换到多个模型可选的登录账号时指定精确模型 ID。Key 默认用配置的模型。 |
 | `PAICO_E2E_TIMEOUT` | 可选。单次请求及单个等待条件的超时秒数，默认 180，范围 1–3600。不是整套时间上限。 |
 | `PAICO_E2E_EVIDENCE_FILE` | 可选。仓库外只读计数文件，见下文。 |
 
@@ -38,7 +39,7 @@ python3 -m unittest discover -s scripts/e2e -v
 ./scripts/e2e/run.sh --suite all > "$PAICO_E2E_REPORT_FILE"
 ```
 
-入口通过 `/oauth2/token` 换取 `skiff.access`，到期前续换，只在内存中持有票据。测前读取对话和执行偏好，仅在需要切换时改动并在 `finally` 恢复。每条用例独立创建带随机标记的派派；退出时清理本例的 Webhook、周期规则、密钥和会话，停止活动、取消未结任务并删除临时派派。强制杀进程、断网或权限失效可能中断清理；遇到清理或恢复失败，先在隔离账号核对临时资源及双引擎偏好，不要批量删除其他资源。
+入口通过 `/oauth2/token` 换取 `skiff.access`，到期前续换，只在内存中持有票据。测前读取对话偏好，仅在需要切换时改动并在 `finally` 恢复。每条用例独立创建带随机标记的派派；退出时清理本例的 Webhook、周期规则、密钥和会话，停止活动、取消未结任务并删除临时派派。强制杀进程、断网或权限失效可能中断清理；遇到清理或恢复失败，先在隔离账号核对临时资源及双引擎偏好，不要批量删除其他资源。
 
 ## 怎样读成绩单
 

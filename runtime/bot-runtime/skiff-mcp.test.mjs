@@ -19,9 +19,9 @@ const body=(user=userA,token=tokenA,extra={})=>({user_id:user,bot_id:bot,session
 
 const json=(res,status,value)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(value))};
 const readBody=async req=>{const chunks=[];for await(const chunk of req)chunks.push(chunk);return chunks.length?JSON.parse(Buffer.concat(chunks)):{}};
-async function rpc(url,token,method,params={},notification=false){
+async function rpc(url,token,method,params={},notification=false,id=1){
   const response=await fetch(url,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json",Accept:"application/json,text/event-stream"},
-    body:JSON.stringify({jsonrpc:"2.0",...(!notification?{id:1}:{}),method,params})});
+    body:JSON.stringify({jsonrpc:"2.0",...(!notification?{id}:{}),method,params})});
   return {status:response.status,body:response.status===202?null:await response.json()};
 }
 
@@ -394,20 +394,23 @@ test("pais.create requires a granted action and a single review even in full_aut
   });
   const mcp=await startSkiffMCP({callback:await listen(core),log(){}});
   t.after(async()=>{await mcp.close();await close(core)});
-  for(const mode of ["prompt","full_auto"]){
-    const grant=mcp.issueGrant(body(userA,tokenA,complete));
-    const ctx=mcp.turnContext(grant);
-    ctx.requireReviews({mode,seconds:3},false);
-    const run=async args=>(await rpc(mcp.url,grant,"tools/call",use(action,args))).body.result;
+  for(const engine of ["pi","agy"])for(const mode of ["prompt","full_auto"]){
+    const grant=mcp.issueGrant(body(userA,tokenA,{...complete,engine}));
+    mcp.turnContext(grant).requireReviews({mode,seconds:3});
+    let seq=0;
+    const run=async (args,id=++seq)=>(await rpc(mcp.url,grant,"tools/call",use(action,args),false,id)).body.result;
+    const before=reviews.length;
     for(const secret of [tokenA,grant,"password=private-example","whsec_"+"ab12".repeat(8)]){
       for(const field of ["name","summary","persona"]){
         const unsafe={...input,[field]:secret};
-        assert.equal(ctx.approvalCall("use_action",{action,input:unsafe}),undefined);
         assert.ok((await run(unsafe)).isError);
+        assert.equal(reviews.length,before);
       }
     }
     assert.match((await run(input)).content[0].text,/403: Approval denied/);
     assert.equal((await run(input)).isError,false);
+    if(engine==="pi")assert.ok((await run(input,seq)).isError);
+    assert.equal(reviews.length,before+2);
     const {item_digest,...preview}=reviews.at(-1);
     assert.deepEqual(preview,{operation:"tool",target:"skiff",action,name:input.name,summary:input.summary,args_digest:approvalDigest(action,input),timeout_seconds:3});
     const {data,headers}=calls.at(-1);
@@ -416,8 +419,8 @@ test("pais.create requires a granted action and a single review even in full_aut
     assert.equal(headers["x-skiff-approval"],bot);
     assert.match(headers["x-skiff-tool-operation"],/^[a-f0-9]{64}$/);
   }
-  assert.equal(reviews.length,4);
-  assert.equal(calls.length,2);
+  assert.equal(reviews.length,8);
+  assert.equal(calls.length,4);
 });
 
 test("internal task operations skip generic review; outbound always requires review",async()=>{
@@ -436,7 +439,7 @@ test("internal task operations skip generic review; outbound always requires rev
   try{
     for(const mode of ["prompt","full_auto"]){
       const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["list_project_tasks","update_project_task","send_connector_message","dispatch_worker","lookup_nodes","save_memory","ask_project_task"]}));
-      mcp.turnContext(grant).requireReviews({mode,seconds:3},false);
+      mcp.turnContext(grant).requireReviews({mode,seconds:3});
       const run=async(action,args)=> (await rpc(mcp.url,grant,"tools/call",action==="memory"?{name:action,arguments:args}:use(action,args))).body.result;
       assert.ok(!(await run("tasks.list",{})).isError);
       for(const [key,data] of [["devices.list",{}],["cards.send",{to:"device",description:"inspect"}],["cards.send",{to:"owner",task_code:"T-001",description:"format?"}],["memory",{op:"add",text:"concise"}],["memory",{op:"forget",text:"concise"}]]){

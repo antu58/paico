@@ -10,9 +10,9 @@ Core 通过 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，�
 
 `skiff-bot-runtime` 与 `skiff-cloud-node` 共用外部 CLI 安装卷和按用户隔离的登录目录，详见[运行时](../../runtime/bot-runtime/README.md)。未安装 CLI 时仍可启动和接入设备。用 `docker compose -p skiff-local --env-file deploy/local/.env -f deploy/local/docker-compose.yml ps` 查看健康状态。
 
-云端 CLI 需要出站代理时，启动前导出 `SKIFF_OUTBOUND_PROXY`，使用运行时和用户容器均可访问的地址。未设置时分别沿用 `HTTP_PROXY`、`HTTPS_PROXY`；`ALL_PROXY` 独立透传。默认绕过内部服务和回环地址；如用 `SKIFF_OUTBOUND_NO_PROXY` 覆盖，请保留 `skiff-server` 和回环地址。代理配置对任务进程可见，请勿包含凭据。
+Google 与设备 CLI 需要出站代理时，启动前导出 `SKIFF_OUTBOUND_PROXY`，使用运行时和用户容器均可访问的地址。未设置时分别沿用 `HTTP_PROXY`、`HTTPS_PROXY`；`ALL_PROXY` 独立透传。默认绕过内部服务和回环地址；如用 `SKIFF_OUTBOUND_NO_PROXY` 覆盖，请保留 `skiff-server` 和回环地址。代理配置对任务进程可见，请勿包含凭据。
 
-数据库新库由 `skiff-migrate` 应用单一校验基线；既有库先核对基线摘要。云端 Codex 默认 `CLOUD_CLI_APPROVAL_MODE=prompt`、`CLOUD_CLI_APPROVAL_SECONDS=150`；切换 `full_auto` 后重建 Runtime 容器。引擎审批不替代业务确认，过期请求须重新发起。见[交互审批](../../runtime/bot-runtime/README.md#交互审批)。
+数据库新库由 `skiff-migrate` 应用单一校验基线；既有库先核对基线摘要。云端对话审批默认 `CLOUD_CLI_APPROVAL_MODE=prompt`、`CLOUD_CLI_APPROVAL_SECONDS=150`；切换 `full_auto` 后重建 Runtime 容器。引擎审批不替代业务确认，过期请求须重新发起。见[交互审批](../../runtime/bot-runtime/README.md#交互审批)。
 
 ## 业务事实与 JetStream
 
@@ -27,7 +27,7 @@ python3 deploy/events/verify.py --race
 
 ## 连发排队、停止与打断验收
 
-仅在隔离的本机 Compose 项目和测试账号上执行。会话、附件和队列验收使用 [chat-cli-fixture.cjs](chat-cli-fixture.cjs) 作为测试 Codex：在专用空白 `cloud-agents` 卷的 `bin/codex` 放置此可执行文件，`home/.codex/auth.json` 使用测试标记 `{"fixture":true}`，`home/.codex/config.toml` 指定 `model = "fixture-model"`。不要复用真实 CLI 配置。管理员重新扫描、开放 Codex，将对话和执行目标都设为该模型后切换到平台模式。独立模拟设备通过真实 WebSocket 报告任务状态。
+仅在隔离的本机 Compose 项目和测试账号上执行。云端对话需配置支持测试响应的隔离模型；[chat-cli-fixture.cjs](chat-cli-fixture.cjs) 仅用于模拟设备 Codex，不能充当派派对话入口。运行时协议、授权子集、续跑、取消和文件隔离使用 `bash runtime/bot-runtime/test-linux.sh` 离线验证。
 
 - `SKIFF_COMPOSE_PROJECT=<测试项目> python3 deploy/local/verify_chat_queue.py`：真实网关 REST、附件、部分回复、队列状态与双 SSE 订阅验证。
 - 按 Web README 启动连接该网关的远程模式前端后，设置 `SKIFF_WEB_URL` 为前端地址，重跑上述命令即可驱动两个隔离的真实 Chrome 上下文验证同一会话。可设置 `SKIFF_GATEWAY_ELECTRON=1`，将第二个 Chrome 上下文替换为已构建的本机 Electron（独立测试用户目录）。浏览器脚本使用可解析的 `playwright` 包（可通过 `NODE_PATH` 指向其安装目录）及本机 Chrome，截图写入 `SKIFF_TEST_SCREENSHOT_DIR` 指定目录。

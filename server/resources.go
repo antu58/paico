@@ -19,7 +19,7 @@ func (a *app) me(w http.ResponseWriter, r *http.Request) {
 const projectMembers = `COALESCE((SELECT json_agg(json_build_object('bot_id',b.id,'name',b.name,'summary',b.summary,'relation_description',pb.relation_description,'updated_at',pb.updated_at) ORDER BY b.name,b.id) FROM project_bots pb JOIN bots b ON (b.user_id,b.id)=(pb.user_id,pb.bot_id) WHERE pb.user_id=x.user_id AND pb.project_id=x.id AND b.deleted_at IS NULL),'[]')`
 const projectNodeRelationProjection = `COALESCE((SELECT json_agg(json_build_object('project_id',pn.project_id,'node_id',pn.node_id,'node_name',coalesce(nullif(n.alias,''),n.name),'relation_description',pn.relation_description) ORDER BY pn.node_id) FROM project_nodes pn JOIN agent_nodes n ON (n.user_id,n.id)=(pn.user_id,pn.node_id) WHERE pn.user_id=x.user_id AND pn.project_id=x.id),'[]')`
 const projectSelect = `SELECT x.*,COALESCE((SELECT json_agg(b.bot_id ORDER BY b.bot_id) FROM project_bots b WHERE b.user_id=x.user_id AND b.project_id=x.id),'[]') AS bot_ids,` + projectMembers + ` AS members,` + projectNodeRelationProjection + ` AS node_relations FROM projects x WHERE x.user_id=$1`
-const botColumns = `x.chat_engine,x.chat_model,x.chat_thinking,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
+const botColumns = `CASE WHEN x.chat_engine ~ '^(oauth|key)_' THEN jsonb_strip_nulls(jsonb_build_object('account_id',x.chat_engine,'model',x.chat_model,'thinking',nullif(x.chat_thinking,''))) END AS chat,x.chat_engine,x.chat_model,x.chat_thinking,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
  x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.deleting_at,x.last_memory_upkeep_at`
 const botSelect = "SELECT " + botColumns + "," + botProjectRelations + " AS project_relations FROM bots x WHERE x.user_id=$1"
 const botProjectRelations = `COALESCE((SELECT json_agg(r ORDER BY r.code) FROM (SELECT p.id AS entity_id,'project'::text AS kind,p.id AS project_id,NULL::text AS group_id,p.code,p.name,pb.relation_description,pb.updated_at FROM project_bots pb JOIN projects p ON (p.user_id,p.id)=(pb.user_id,pb.project_id) WHERE pb.user_id=x.user_id AND pb.bot_id=x.id UNION ALL SELECT g.id,'project_group',NULL::text,g.id,g.code,g.name,gb.relation_description,gb.updated_at FROM project_bots gb JOIN project_groups g ON (g.user_id,g.id)=(gb.user_id,gb.group_id) WHERE gb.user_id=x.user_id AND gb.bot_id=x.id) r),'[]')`
@@ -141,8 +141,7 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key, project st
 	avatar := a.projectAvatar(ctx, t, p.UserID, "", requestedAvatar)
 	asset := a.avatarAsset(avatar)
 	a.checkQuota(ctx, t, p.UserID, botFileBytes(name, persona, "", summary))
-	d := a.platformChatDefaults()
-	exec(ctx, t, `INSERT INTO bots(user_id,id,name,persona,role_type,avatar,avatar_file_id,avatar_filename,summary,chat_engine,chat_model,chat_thinking) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, p.UserID, key, name, persona, roleType, asset.ID, asset.FileID, asset.Filename, summary, d.Engine, d.Model, d.Thinking)
+	exec(ctx, t, `INSERT INTO bots(user_id,id,name,persona,role_type,avatar,avatar_file_id,avatar_filename,summary) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, p.UserID, key, name, persona, roleType, asset.ID, asset.FileID, asset.Filename, summary)
 	a.mountRecommended(ctx, t, p.UserID, key, roleType, name+" "+persona)
 	onTransactionRollback(t, func() { _ = os.RemoveAll(filepath.Join(a.root, p.UserID, "bots", key)) })
 	a.ensureBotFiles(p.UserID, key, name, persona, "", summary)
@@ -182,6 +181,18 @@ func validateThinking(v string) {
 }
 func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 	p, i, ctx, key := who(r), readInput(w, r), r.Context(), safeID(r.PathValue("id"))
+	var choice *chatChoice
+	if t == "bots" && i["chat"] != nil {
+		for k := range i {
+			require(k == "chat" || k == "name" || k == "persona" || k == "summary" || k == "avatar", 400, "invalid bot configuration")
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		a.requireOwner(r)
+		a.cloudAgentSyncMu.RLock()
+		defer a.cloudAgentSyncMu.RUnlock()
+		defer a.cliSettingsLocks.lock(p.UserID)()
+		choice = a.chatChoice(ctx, p.UserID, i["chat"])
+	}
 	if t == "bots" || t == "skills" {
 		defer a.quotaWriteLock(ctx, p.UserID)()
 	}
@@ -193,6 +204,17 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 		tx(ctx, a.db, func(tx *sql.Tx) {
 			userLock(ctx, tx, p.UserID)
 			require(exists(ctx, tx, "SELECT 1 FROM "+t+" WHERE user_id=$1 AND id=$2", p.UserID, key), 404, "not found")
+			if i["chat"] != nil {
+				var d platformChatDefaults
+				if choice != nil {
+					d = choice.defaults()
+				}
+				changed(ctx, tx, `UPDATE bots SET chat_engine=$3,chat_model=$4,chat_thinking=$5 WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, p.UserID, key, d.Engine, d.Model, d.Thinking)
+				delete(i, "chat")
+				if len(i) == 0 {
+					return
+				}
+			}
 			a.updateBotProfileTx(ctx, tx, p, key, i)
 		})
 	}

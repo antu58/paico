@@ -204,7 +204,10 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 		}
 		if job.NodeID == "cloud" && a.cloudPolicy.Load() != nil {
 			require((job.AuthKind == "cli_login") == a.userManaged(), 409, "cloud account changed")
-			a.checkCLI(ctx, t, p.UserID)
+			if a.userManaged() {
+				pref, ok := a.cloudPreference(ctx, t, p.UserID)
+				require(ok && pref.Exec != nil && pref.Exec.Engine == job.Engine && pref.Exec.Model == job.Model && pref.Exec.Thinking == job.Thinking, 409, setupRequired)
+			}
 		}
 		require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
 		job.ResumeHistory = append(job.ResumeHistory, decision)

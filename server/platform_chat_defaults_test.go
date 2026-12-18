@@ -146,14 +146,14 @@ func TestPlatformChatDefaultsAdminContract(t *testing.T) {
 	}
 	user := a.initUser(ctx, "platform-owner")
 	var bot string
-	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary' AND chat_engine='agy' AND chat_model='beta'", user).Scan(&bot))
+	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary' AND chat_engine='' AND chat_model=''", user).Scan(&bot))
 	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
 	// Older member/session snapshots normalize on reads and background target
 	// resolution, without modifying the stored history or switching engines.
 	exec(ctx, a.db, "UPDATE bots SET chat_engine='agy',chat_model='gemini-4-neon-high',chat_thinking='' WHERE id=$1", bot)
 	legacy := a.createBackgroundChatSession(ctx, a.db, p, bot, "Legacy Agy")
 	exec(ctx, a.db, "UPDATE bot_sessions SET chat_model='gemini-4-neon-high',chat_thinking='high' WHERE id=$1", legacy)
-	if target, err := a.resolveBackgroundChatTarget(ctx, a.db, user, bot, legacy); err != nil || target.Model != "gemini-4-neon" || target.Thinking != "high" {
+	if target, err := a.resolveBackgroundChatTarget(ctx, a.db, user, bot, legacy); err != nil || target.Model != "beta" || target.Thinking != "low" {
 		t.Fatal(target, err)
 	}
 	for _, table := range []string{"bots", "bot_sessions"} {
@@ -180,11 +180,11 @@ func TestPlatformChatDefaultsAdminContract(t *testing.T) {
 		t.Fatal("session did not snapshot platform defaults")
 	}
 	newBot := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"name":"New Bot"}`, false, 201))["id"]
-	if !exists(ctx, a.db, "SELECT 1 FROM bots WHERE id=$1 AND chat_engine='agy' AND chat_model='beta'", newBot) {
-		t.Fatal("new member did not snapshot platform defaults")
+	if !exists(ctx, a.db, "SELECT 1 FROM bots WHERE id=$1 AND chat_engine='' AND chat_model=''", newBot) {
+		t.Fatal("new member must inherit platform defaults")
 	}
 	resources := platformObject(t, callPlatform(t, a, "GET", "/api/v1/chat-resources", "listChatResources", "", false, 200))
-	if resources["agents"] == nil || resources["chat_defaults"].(map[string]any)["engine"] != "agy" {
+	if resources["accounts"] == nil || resources["chat"].(map[string]any)["account_id"] != googleID {
 		t.Fatal(resources)
 	}
 }

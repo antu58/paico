@@ -87,15 +87,15 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 定期复盘以最近一次已到达的每日指定小时为窗口起点。派派最近复盘早于窗口（或从未复盘）且存在未消费的可信主人对话或最近 30 天的结项、取消摘要时，空闲巡检自动认领并补跑；个人区达到压力阈值且冷却期结束也可提前整理。同一压力指纹没有新资料时不重复整理。任一前台活动轮次或按需记忆保存占用该派派时延后检查。任务事件按代次取最多 16 条、4 KiB 摘要，成功时推进独立游标，不写日志文件。对话只采样可靠主人直发的已发送消息及对应回复，热页与摘录合计目标为 48 KiB，受管区较大时仍保留对话证据空间，按时间从最早未处理的消息开始，时间戳相同的消息同组处理，仅推进实际纳入的游标。后台回复不进入会话；复盘成功推进 `last_memory_upkeep_at` 与 `last_memory_upkeep_message_at`，调用失败后退避。定期复盘按实际纳入摘录的最新主人消息所属会话选择模型，无有效来源配置时依次使用派派和平台默认。后台整理可顺手优化关联会话的泛化标题；`PATCH /api/v1/sessions/{id}`（兼容 `/state`）手动改名在事务内设置 `title_customized=true`，后台工具仅能修改认领时列出的当前账户和派派的未删除会话，并在写入时再次确认未手动改名与租约有效。自动改名不改变标记，经现有 session.updated/SSE 增量同步。旧基线无法追溯是否手动改名，升级保护已有使用或编辑历史的标题，仅原始空壳和升级后未手动改名的会话参与优化。定期复盘不新增会话消息；按需保存的状态见下文 [SSE 事件契约](#派派个人记忆保存轻提示)。
 
-Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BOT_RUNTIME_SECRET` 调用独立的派派运行时。每轮指定外部 CLI，模型能力来自对应探针。
+Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BOT_RUNTIME_SECRET` 调用独立的派派运行时。每轮按已锁定的模型账号和受众执行。
 
 ## 云端模型与受控登录
 
-开源默认 `user_managed_models=true`（`user_cli`）。工作台全量和增量的 `cloud_setup` 决定是否引导。主人通过 `GET /api/v1/cloud/agents` 读取服务器已安装的 CLI，受控登录后按个人目录一次提交 `PATCH /api/v1/cloud/preferences` 的 `chat`、`exec` 和 `complete_onboarding:true`。普通查询只读登录文件和缓存；`?engine=codex` 等参数只刷新目标引擎，保存只校验所选引擎。入库和执行不预扫 CLI；未完成引导或任一引擎缺失时聊天与云电脑派工返回 409 `CLOUD_AGENT_SETUP_REQUIRED`。删除最后一个登录须显式确认；个人登录不依赖平台开放策略，保留云空间计量与配额。完整路径、字段、状态、错误和跨端同步见[云端模型与受控登录](../docs/okf/services/云端模型与受控登录.md)。
+开源默认 `user_managed_models=true`。`GET /api/v1/cloud/agents` 投影七个授权入口和本人的 Key；按 `account_id` 读取目录。`PATCH /api/v1/cloud/preferences` 保存 `chat:{account_id,model,thinking?}`，无需配置 `exec` 即可对话。详见[云端模型与受控登录](../docs/okf/services/云端模型与受控登录.md)。
 
 `SKIFF_CLOUD_AUTH_MODE` 仅初始化未配置的部署，默认 `user_cli`。首次启动指定 `platform_managed` 但模型不可用时保持个人模式；之后以 `platform_settings` 的持久开关和双模型为准。关闭用户自管前须同时有可用的对话、执行目标。统一模式保护正在使用的模型与云端智能体，拒绝切空（409 `PLATFORM_MODEL_REQUIRED`），普通用户无需引导。
 
-新库使用 `migrations/001_initial.sql`。运行服务前校验基线摘要。`users.cloud_preferences` 只存偏好与确认标记，`workers.auth_kind` 固定任务来源。登录材料仅保存在[专用卷](../runtime/bot-runtime/README.md#用户登录目录与安装)。
+新库使用 `migrations/001_initial.sql`。运行服务前校验基线摘要。`users.cloud_preferences` 只存偏好与确认标记，`workers.auth_kind` 固定任务来源。`cloud_model_accounts` 使用独立 AAD 保存密文；Google 登录保留[专用卷](../runtime/bot-runtime/README.md#用户登录目录与安装)。
 
 ## 云电脑外部智能体
 
@@ -124,16 +124,14 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 | 接口 | 契约 |
 | --- | --- |
 | `GET /api/v1/admin/cloud-agents`、`POST /api/v1/admin/cloud-agents/rescan`、`PATCH /api/v1/admin/cloud-agents/{engine}` | 顶层新增 `chat_defaults:{engine,model,thinking,effective_engine,effective_model,effective_thinking,available}`，展示当前配置值（Agy 变体按目录规范化）和实际生效值。 |
-| `PATCH /api/v1/admin/cloud-chat-defaults` | 管理员 `admin:write`；独立提交 `{"user_managed_models":true}`、`{"exec":{"engine":"codex","model":"","thinking":""}}` 或对话配置  `{"engine":"codex","model":"","thinking":""}`，engine 为 codex/claude/gemini/agy/zcode/copilot/cursor/kimi，省略或空模型/思考强度表示跟随默认。返回 200 与完整云端智能体目录；未认证 401、非管理员/缺写作用域 403、非法引擎/模型/思考 400、未就绪 409。 |
-| `GET /api/v1/chat-resources` | 两种模式都返回 `agents` 数组、`user_managed_models` 和只读 `chat_defaults`，个人未选时默认配置为 null。 |
-| `PATCH /api/v1/bots/{id}/chat-defaults` | 已认证用户固定返回 409 `CHAT_DEFAULTS_PLATFORM_MANAGED`（对话引擎与模型已由平台管理控制台统一配置）。 |
+| `PATCH /api/v1/admin/cloud-chat-defaults` | 管理员 `admin:write`；独立提交 `{"user_managed_models":true}`、`{"exec":{"engine":"codex","model":"","thinking":""}}` 或对话配置 `{"engine":"agy","model":"","thinking":""}`，执行项以共享节点实际探测为准，省略或空模型/思考强度表示跟随默认。返回 200 与完整云端智能体目录；未认证 401、非管理员/缺写作用域 403、非法引擎/模型/思考 400、未就绪 409。 |
+| `GET /api/v1/chat-resources` | 与 `GET /api/v1/cloud/agents` 共用账号目录。 |
+| `PATCH /api/v1/bots/{id}`、`PATCH /api/v1/sessions/{id}/state` | 个人模式可写 `chat`，设为 null 恢复继承。 |
 | `GET /api/v1/workspace`、`GET /api/v1/bots/{id}` | 保留 `Bot` 和会话的 chat_* 快照字段；各轮按当前模式解析对话目标。物理节点仍使用 default_worker_engine 与 agents[].model、thinking 配置设备任务。 |
 
 外部引擎须运行时可达、已安装且就绪，空 model 跟随探针默认模型；空 thinking 使用探针默认值或模型支持的默认档位。显式模型须命中已上报的模型清单（外部引擎没有清单时允许指定），显式思考强度须为所选模型支持的档位。当前配置失效时返回 `SESSION_ENGINE_UNAVAILABLE`，不改选其他引擎、不暴露运行时诊断。
 
-新派派、新会话保存配置快照；实际认领工作台、FIFO、重试、连接器 IM、跨派派协作或 Webhook 对话时，在会话行锁内重新解析有效目标。同引擎更新模型与思考强度，只复用当前受众的原生会话标识。跨引擎在原会话静默写入新引擎与模型，清空原生会话标识，有历史时递增代数并记录待交接（`DividerMessageID` 为空），空白会话无需交接。第一次实际生成前置同一受众最近 200 条已完成、脱敏的真实消息（背景段最多 96 KiB UTF-8；CLI 参数预算可进一步截断），成功落库后消费交接，失败或停止保留。管理员保存不修改任何在途轮次；下一次认领才切换，旧回复按认领时的代数完成，不污染新引擎。后台个人记忆整理优先从来源会话解析目标，临时轮次不修改来源会话、不参与会话交接。定时任务与业务事件的新会话继承执行派派配置（未设时用平台默认），已有定时会话沿用实际配置和原生历史。
-
-静默切换随会话状态提交产生既有 `session.updated`；不写入 `role=system` / `engine_switch` 分割线消息。既有历史系统消息仍可读取，四端按现有 SSE 工作台增量替换会话，不需要轮询。四端派派信息和输入区分别保留派派资料及对话操作，隐藏派派模型设置、输入框模型标识及历史系统分割线；设备执行设置独立保留。
+个人对话按会话、派派、本人默认依次解析，平台统一时只用平台目标。前台、重试、定时、协作、连接器和记忆整理共用解析规则，不改在途轮次。切换登录身份、模式或不兼容模型后，下一轮按新代次启动，交接同受众最多 200 条、96 KiB 的脱敏历史，成功后消费交接。沿用 `session.updated`，不插入系统分割线。
 
 ## 定时任务
 
@@ -236,7 +234,7 @@ IM 和 Webhook 统一使用 [入口信任](../docs/okf/integrations/连接器与
 
 [activity_transitions.go](activity_transitions.go) 在账号锁与业务事务内同步执行、协作、原消息和会话待办；[session_pending.go](session_pending.go) 逐卡登记、锁定与结算。`session_messages` 只锚定时间线。`decisions` 保存原卡、公开执行路线和私有提议，结算一次写入状态与答案。客户端只读公开卡片、路线和结果，不能获取私有参数。同一会话可有多张同类卡。独立决策可创建 `decision_only` 任务，满足条件时随卡关闭；单次执行、协作或决策不能自动关闭已有父任务。
 
-带 `turn_id` 且 `task_write_allowed=true` 的 Codex `plain_chat` 轮次走 `app-server --stdio`。内部设备执行、记忆和任务动作免通用审批，仍受 Core 授权校验。中间决策卡不占正式回复槽。已提交的卡片可作为完整答复，正文可空。默认 `prompt` 下，需审批的操作由 Runtime 用本轮能力调用 `POST /internal/v1/approvals`，本地工具须另传 `action`、`args_digest` 和 `item_digest`。Core 绑定原轮次和卡片，按规范参数摘要原子消费一次；不在卡片或日志中复制完整参数。创建派派另附名称与简介，建档时校验预览。外发另附连接器和目标会话 ID，展示目标名称，发送前复查绑定。其他引擎的可写工作台轮由 MCP 桥按实际动作发起审批。非本地工具审批仅传 `operation`（`command/file/permissions/tool`）、`target`（`workspace/network/external/skiff`）和等待秒数。`agent-approval` 卡保留原始枚举，`engine_name` 取本轮引擎。`full_auto` 不扩大 Core 业务权限。见 [Runtime 配置](../runtime/bot-runtime/README.md#交互审批)。
+需要确认的派派对话操作由 MCP 桥发起单次审批。内部设备执行、记忆和任务动作免通用审批，仍受 Core 授权校验。中间决策卡不占正式回复槽。已提交的卡片可作为完整答复，正文可空。默认 `prompt` 下，需审批的操作由 Runtime 用本轮能力调用 `POST /internal/v1/approvals`，本地工具须另传 `action`、`args_digest` 和 `item_digest`。Core 绑定原轮次和卡片，按规范参数摘要原子消费一次；不在卡片或日志中复制完整参数。创建派派另附名称与简介，建档时校验预览。外发另附连接器和目标会话 ID，展示目标名称，发送前复查绑定。非本地工具审批仅传 `operation`（`command/file/permissions/tool`）、`target`（`workspace/network/external/skiff`）和等待秒数。`agent-approval` 卡保留原始枚举，`engine_name` 取本轮引擎。`full_auto` 不扩大 Core 业务权限。见 [Runtime 配置](../runtime/bot-runtime/README.md#交互审批)。
 
 主人通过 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。Core 校验账号、活跃轮次、有效期和卡片，提交后唤醒原请求；重复或失效提交返回 409。有效期默认 150 秒且不超过轮次授权期限。若等锁跨过截止时间，Core 不建卡，直接向 Runtime 返回 HTTP 409 `APPROVAL_EXPIRED`；已建卡后超时则返回 `status:"expired"`。两种超时均终止轮次并撤销授权，原消息记录失败，同步对话返回 HTTP 409 `APPROVAL_EXPIRED`，已打开的 NDJSON 流用终止错误帧携带同一状态和代码。断连、停止或重启后不得续用审批。
 

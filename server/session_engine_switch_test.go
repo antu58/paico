@@ -349,11 +349,12 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	firstSchedule := next("agy")
 	patch("codex", "alpha", "high")
 	scheduleRun()
-	if req := next("agy"); req.Path != "/scheduled-chat" || req.Key != firstSchedule.Key || req.Ref == "" || strings.Contains(req.Prompt, handoffStart) {
-		t.Fatal("bound schedule lost its conversation model/history", req)
+	switched := next("codex")
+	if switched.Path != "/scheduled-chat" || switched.Key == firstSchedule.Key || switched.Ref != "" || strings.Contains(switched.Prompt, privateQuote) {
+		t.Fatal("schedule bypassed inherited platform switch", switched)
 	}
 	scheduleRun()
-	if req := next("agy"); req.Key != firstSchedule.Key || req.Ref == "" || strings.Contains(req.Prompt, handoffStart) {
+	if req := next("codex"); req.Key != switched.Key || req.Ref == "" || strings.Contains(req.Prompt, handoffStart) {
 		t.Fatal(req)
 	}
 

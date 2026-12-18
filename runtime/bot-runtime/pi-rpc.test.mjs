@@ -1,0 +1,204 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { Readable } from "node:stream";
+import { join } from "node:path";
+import { readFile, rm, writeFile, readdir } from "node:fs/promises";
+import { piModels, piHome, piInteraction, piCallback } from "./pi-models.mjs";
+import { piFrames, piRPC, piHistory } from "./pi-rpc.mjs";
+import { LoginManager } from "./user-cli.mjs";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { startSkiffMCP } from "./skiff-mcp.mjs";
+
+const user="e".repeat(32),account="key_"+user;
+test("locked model catalogs need no provider or ambient login",async()=>{
+  for(const pkg of ["pi-ai","pi-coding-agent"])
+    assert.equal(JSON.parse(await readFile(new URL("./node_modules/@earendil-works/"+pkg+"/package.json",import.meta.url))).version,"1.10.0");
+  for(const provider of ["openai-codex","anthropic","github-copilot","kimi-coding","xai","openrouter","deepseek","minimax","google","openai"]){
+    const {models}=await piModels(user,provider);
+    assert.ok(models.length,provider);
+    for(const model of models)assert.ok(model.id&&(!model.thinking||model.thinking.length));
+  }
+  await assert.rejects(piModels(user,"arbitrary"));
+});
+
+test("Pi callbacks require the exact provider, state, loopback port/path and unique code",async()=>{
+  const state="example";
+  const cases=[
+    ["openai-codex","browser","auth.openai.com","http://localhost:1455/auth/callback"],
+    ["anthropic","browser","claude.ai","http://localhost:53692/callback"],
+    ["anthropic","copy_code","claude.ai","https://platform.claude.com/oauth/code/callback"],
+    ["openrouter","browser","openrouter.ai","http://127.0.0.1:30125/oauth/callback/464912f0-56f1-4e43-8550-229cef7f0111"]
+  ];
+  for(const [provider,method,host,redirect] of cases){
+    const s={provider,method,controller:new AbortController(),ready(){}};
+    const io=piInteraction(s);
+    const router=provider==="openrouter";
+    const url="https://"+host+"/auth?"+(router?"callback_url=":"state="+state+"&redirect_uri=")+encodeURIComponent(redirect);
+    assert.throws(()=>io.notify({type:"auth_url",url:url.replace(host,host+".invalid")}));
+    io.notify({type:"auth_url",url});
+    const callback=method==="copy_code"?"test#example":redirect+"?code=test"+(router?"":"&state=example");
+    assert.ok(piCallback(s.info,callback));
+    for(const bad of [callback+"&code=other",callback+"#",callback.replace("test",""),callback.replace("example","wrong").replace("30125","30126"),"test"])
+      assert.ok(!piCallback(s.info,bad));
+    const prompt=io.prompt({type:"manual_code"});
+    s.controller.abort();
+    await assert.rejects(prompt);
+  }
+  for(const [provider,host] of [["openai-codex","auth.openai.com"],["github-copilot","github.com"],["kimi-coding","auth.kimi.com"],["xai","auth.x.ai"]]){
+    const s={provider,method:"device_code",controller:new AbortController(),ready(){}};
+    const io=piInteraction(s);
+    assert.equal(await io.prompt({type:"select",options:[{id:"device_code"}]}),"device_code");
+    await assert.rejects(io.prompt({type:"secret"}));
+    io.notify({type:"device_code",verificationUri:"https://"+host+"/device",userCode:"SAMPLE"});
+    assert.equal(s.info.public.user_code,"SAMPLE");
+  }
+});
+
+test("ModelRuntime OpenRouter: manual loopback, one-shot sealed commit and isolated catalog",async t=>{
+  const token="synthetic-login-canary",secret="synthetic-runtime".repeat(3),lease="b".repeat(64);
+  const original=[process.env.BOT_RUNTIME_SECRET,process.env.SKIFF_CALLBACK_URL];
+  const reset=(name,v)=>{if(v===undefined)delete process.env[name];else process.env[name]=v};
+  t.after(()=>{reset("BOT_RUNTIME_SECRET",original[0]);reset("SKIFF_CALLBACK_URL",original[1])});
+  process.env.BOT_RUNTIME_SECRET=secret;
+  process.env.SKIFF_CALLBACK_URL="http://core.invalid";
+  let commits=0,unexpected=false,saved;
+  t.mock.method(globalThis,"fetch",async(url,options)=>{
+    if(String(url)==="https://openrouter.ai/api/v1/auth/keys")return Response.json({key:token});
+    if(String(url)==="http://core.invalid/internal/v1/cloud-model/login"){
+      const packet=Buffer.from(JSON.parse(options.body),"base64");
+      assert.ok(!options.body.includes(token));
+      const key=createHash("sha256").update("paico/runtime/v1:login:"+lease+":"+secret).digest();
+      const box=createDecipheriv("aes-256-gcm",key,packet.subarray(0,12));box.setAuthTag(packet.subarray(-16));
+      saved=Buffer.concat([box.update(packet.subarray(12,-16)),box.final()]);
+      assert.equal(JSON.parse(saved).access,token);
+      commits++;
+      return Response.json({});
+    }
+    if(String(url)==="http://core.invalid/internal/v1/cloud-model/material"){
+      const key=createHash("sha256").update("paico/runtime/v1:material:"+options.headers["X-Model-Lease"]+":"+secret).digest();
+      const nonce=randomBytes(12),box=createCipheriv("aes-256-gcm",key,nonce);
+      const sealed=Buffer.concat([nonce,box.update(saved),box.final(),box.getAuthTag()]).toString("base64");
+      return Response.json({version:1,provider:"openrouter",sealed});
+    }
+    unexpected=true;throw new Error("Unexpected network");
+  });
+  const manager=new LoginManager();
+  const call=(method,path,body={})=>manager.handle(method,path,{user_id:user,...body});
+  const start=()=>call("POST","/login/start",{provider:"openrouter",method:"browser",lease});
+  const pending=await start();
+  assert.equal(pending.flow,"callback_url");
+  const path="/login/"+pending.session_id;
+  const callback=new URL(pending.auth_url).searchParams.get("callback_url")+"?code=synthetic";
+  await assert.rejects(call("POST",path+"/callback",{callback:callback+"&code=second"}));
+  await assert.rejects(call("GET",path,{user_id:"1".repeat(32)}));
+  await call("POST",path+"/callback",{callback});
+  await assert.rejects(call("POST",path+"/callback",{callback}));
+  for(let n=0;n<100&&(await call("GET",path)).status==="pending";n++)await delay(10);
+  const completed=await call("GET",path);
+  assert.equal(completed.status,"completed");
+  assert.ok(!completed.auth_url&&!JSON.stringify(completed).includes(token));
+  const result=await piModels(user,"openrouter","a".repeat(64),AbortSignal.timeout(2000));
+  assert.ok(result.models.length&&!JSON.stringify(result).includes(token));
+  const replacement=await start();
+  const canceled=await call("POST","/login/"+replacement.session_id+"/cancel");
+  assert.equal(canceled.status,"canceled");
+  assert.equal(commits,1);assert.equal(unexpected,false);
+});
+
+test("locked Pi: tool-free Anthropic stream, refusal of images, and prompt cancellation", {timeout:15000},async t=>{
+  const previous=process.env.SKIFF_CALLBACK_URL;
+  const model="exact-model",key="synthetic-proxy-ticket";
+  const home=await piHome(user,account);
+  const {promise,resolve}=Promise.withResolvers();
+  let calls=0;
+  const server=createServer(async(req,res)=>{
+    let raw="";for await(const chunk of req)raw+=chunk;
+    if(++calls===2){resolve();return}
+    assert.equal(req.url,"/internal/v1/cloud-proxy/v1/messages?beta=true");
+    assert.equal(req.headers["x-api-key"],key);
+    const input=JSON.parse(raw);
+    assert.ok(input.stream&&!input.tools?.length&&input.model===model);
+    res.writeHead(200,{"Content-Type":"text/event-stream"});
+    const emit=(type,data={})=>res.write("event: "+type+"\ndata: "+JSON.stringify({type,...data})+"\n\n");
+    emit("message_start",{message:{id:"msg",model,role:"assistant",content:[],usage:{input_tokens:4,output_tokens:0}}});
+    emit("content_block_start",{index:0,content_block:{type:"text",text:""}});
+    emit("content_block_delta",{index:0,delta:{type:"text_delta",text:"OK"}});
+    emit("content_block_stop",{index:0});
+    emit("message_delta",{delta:{stop_reason:"end_turn"},usage:{output_tokens:1}});
+    emit("message_stop");res.end();
+  });
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  process.env.SKIFF_CALLBACK_URL="http://127.0.0.1:"+server.address().port;
+  t.after(async()=>{
+    if(previous===undefined)delete process.env.SKIFF_CALLBACK_URL;else process.env.SKIFF_CALLBACK_URL=previous;
+    server.closeAllConnections();server.close();await rm(home,{recursive:true,force:true});
+  });
+  const control=new AbortController();
+  const run=(ref,images=[])=>piRPC({home,ref,model,prompt:"Reply OK.",images,control,ctx:{timeout:8000,mcpToolNames:[]},
+    account:{provider:"paico",protocol:"anthropic-messages",apiKey:key,thinking:"off"}});
+  await assert.rejects(run(null,[{}]),{publicCode:"model_image_unsupported"});
+  const reply=await run();
+  assert.equal(reply.text,"OK");
+  await rm(join(home,"agent"),{recursive:true,force:true});
+  const pending=assert.rejects(run(reply.ref));
+  await promise;control.abort();await pending;
+  assert.equal(calls,2);
+});
+
+test("LF framing does not split UTF-8 or Unicode separators",async()=>{
+  const raw=Buffer.from('{"text":"派\u2028派"}\r\n{"ok":true}\n');
+  const input=Readable.from([...raw].map(n=>Buffer.from([n])));
+  assert.deepEqual(await Array.fromAsync(piFrames(input)),[{text:"派\u2028派"},{ok:true}]);
+  await assert.rejects(Array.fromAsync(piFrames(Readable.from([Buffer.from("{}")]))));
+});
+
+test("real Pi RPC: isolated direct MCP subset, exact resume, no credentials in history", {timeout:30000},async t=>{
+  const previous=process.env.SKIFF_CALLBACK_URL;
+  const requests=[];
+  const server=createServer(async(req,res)=>{
+    let raw="";for await(const chunk of req)raw+=chunk;
+    requests.push({url:req.url,body:JSON.parse(raw)});
+    res.writeHead(200,{"Content-Type":"text/event-stream"});
+    res.end('data: {"choices":[{"index":0,"delta":{"content":"你好\\u2028Pi"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+  });
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  process.env.SKIFF_CALLBACK_URL="http://127.0.0.1:"+server.address().port;
+  const mcp=await startSkiffMCP({callback:process.env.SKIFF_CALLBACK_URL,log(){}});
+  const home=await piHome(user,account);
+  t.after(async()=>{
+    if(previous===undefined)delete process.env.SKIFF_CALLBACK_URL;else process.env.SKIFF_CALLBACK_URL=previous;
+    await mcp.close();server.closeAllConnections();server.close();
+    await rm(home,{recursive:true,force:true});
+  });
+  const model="exact-model",key="synthetic-pi-canary";
+  async function run(ref){
+    const mcpToken=mcp.issueGrant({engine:"pi",turn_id:"turn",allowed_tools:["lookup_nodes"]});
+    const ctx={...mcp.turnContext(mcpToken),mcpURL:mcp.url,mcpToken,timeout:12000};
+    const controller=new AbortController();
+    try{
+      const reply=await piRPC({home,ref,model,prompt:"Reply OK.",images:[],control:controller,ctx,
+        account:{provider:"paico",protocol:"openai-completions",apiKey:key,thinking:"off"}});
+      assert.equal(reply.text,"你好\u2028Pi");
+      const request=requests.at(-1);
+      assert.equal(request.url,"/internal/v1/cloud-proxy/chat/completions");
+      assert.equal(request.body.model,model);
+      assert.ok(ctx.mcpToolNames.length);
+      assert.deepEqual(request.body.tools.map(t=>t.function.name).sort(),ctx.mcpToolNames.map(n=>"mcp__skiff__"+n).sort());
+      const data=await readFile(await piHistory(home,reply.ref),"utf8");
+      assert.ok(!data.includes(mcpToken)&&!data.includes(key));
+      return reply.ref;
+    }finally{mcp.revokeGrant(mcpToken);await rm(join(home,"agent"),{recursive:true,force:true})}
+  }
+  const ref=await run();
+  assert.equal(await run(ref),ref);
+  assert.equal(requests.length,2);
+  await assert.rejects(run("00000000-0000-4000-9000-000000000000"));
+  assert.equal(requests.length,2);
+  const path=await piHistory(home,ref);
+  await writeFile(path,'{"type":"session","id":"'+ref+'","cwd":"/wrong"}\n');
+  await assert.rejects(run(ref));
+  assert.equal((await readdir(join(home,"sessions"))).length,1);
+});

@@ -37,12 +37,12 @@ sources:
     title: "上传偏好和云节点内部访问"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-14T16:50:02Z"
+  at: "2026-12-18T12:07:26Z"
 ---
 
 # 部署形态与路由
 
-开源默认使用[云端模型与受控登录](../services/云端模型与受控登录.md)。Runtime 与云节点分别以读写、只读方式挂载 `user-cli-homes` 到 `/data/user-cli-homes`（UID 1000、0700），两边保持一致的受控 CLI 版本。单独备份和保护该卷，禁止作为共享工作区或日志导出。[^dev]
+开源默认使用[云端模型与受控登录](../services/云端模型与受控登录.md)。Runtime 与云节点分别以读写、只读方式挂载 `user-cli-homes` 到 `/data/user-cli-homes`（UID 1000、0700），保留 Google 登录和设备执行材料。Pi 1.10.0 只安装在 Runtime 镜像中，`/run/paico-pi` 挂载 UID 1000、0700 的私有 tmpfs。数据库、受控登录卷和仅 Core 可用的主密钥须分别备份，禁止导出到工作区或日志。[^dev]
 
 独立 Compose 项目 `skiff-dev` 面向 `linux/amd64`。示例入口为 [https://paico.example.com/](https://paico.example.com/)。`render.py` 和 `register_user.py` 优先读取 `SKIFF_PUBLIC_ORIGIN`，其次读取仓库根目录 `skiff.local.json` 的 `deploy_public_origin`。使用自己的 HTTPS 源站与匹配的 TLS 证书，已有部署不自动更换 issuer。[^dev]
 

@@ -16,7 +16,8 @@ import { join, dirname, relative, basename } from "node:path";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { validatedImages, promptBytes, maxMessageBody, maxChatBody } from "./attachments.mjs";
 import { readChecked, pinnedDirectory } from "./files.mjs";
-import { engines as externalEngines, probeCloudAgents } from "./cloud-agents.mjs";
+import { probeCloudAgents } from "./cloud-agents.mjs";
+import { testModel } from "./pi-rpc.mjs";
 import { chatStreamResponse } from "./chat-stream.mjs";
 import { externalChat, publishExternalHistory } from "./external-chat.mjs";
 import { conversationScope, privateMemory } from "./bot-context.mjs";
@@ -447,9 +448,14 @@ const server=http.createServer(async(req,res)=>{
   if(req.url.startsWith("/internal/user-cli/")){
     try{
       const {body}=await readBody(req,16384,true);
+      const controller=new AbortController();
+      res.on("close",()=>{if(!res.writableEnded)controller.abort()});
+      if(req.method==="POST"&&req.url==="/internal/user-cli/test"){
+        output(res,200,await testModel(body,controller.signal));return;
+      }
       if(req.method==="POST"&&req.url==="/internal/user-cli/device-tools")output(res,200,await deviceTools.handle(body));
-      else output(res,200,await userCLI.handle(req.method,req.url.slice("/internal/user-cli".length),body));
-    }catch(e){output(res,e.status||400,{error:"Login unavailable"})}
+      else output(res,200,await userCLI.handle(req.method,req.url.slice("/internal/user-cli".length),body,controller.signal));
+    }catch(e){output(res,[400,404,409,429].includes(e.status)?e.status:503,{error:"Login unavailable"})}
     return;
   }
   const upkeep=req.url==="/memory-upkeep";
@@ -496,13 +502,14 @@ const server=http.createServer(async(req,res)=>{
         const turnID=body.turn_id==null?null:assertID(body.turn_id);
         if(body.message_id!=null)assertID(body.message_id);
         // Login probes, platform scans and chat dispatch share one registry.
-        if(!externalEngines.includes(body.engine))throw publicError("chat_engine_unavailable","不支持的云端智能体");
+        const lease=req.headers["x-model-lease"];
+        if(body.engine!=="agy"&&!(body.engine==="pi"&&body.auth_kind==="cli_login"&&/^[0-9a-f]{64}$/.test(lease)))throw publicError("chat_engine_unavailable","不支持的云端智能体");
         if(wasCanceled(key,turnID))throw chatCanceled();
         const previous=runningChats.get(key);
         if(previous&&!previous.signal.aborted)throw new Error("Chat session busy");
         let finish;
         const abortController=new AbortController();
-        control={turnID,explicitCanceled:false,transportAborted:disconnected,started:false,abortController,signal:abortController.signal,done:new Promise(resolve=>{finish=resolve})};
+        control={turnID,lease,explicitCanceled:false,transportAborted:disconnected,started:false,abortController,signal:abortController.signal,done:new Promise(resolve=>{finish=resolve})};
         runningChats.set(key,control);
         // Delayed redaction timers or CLI output cannot emit an old fragment
         // once abort has marked its exact control canceled.
@@ -524,7 +531,7 @@ const server=http.createServer(async(req,res)=>{
             checkChatAbort(control);
             return reply;
           };
-          return await (background?execute():serializeUser(userID,execute));
+          return await (background||body.engine==="pi"?execute():serializeUser(userID,execute));
         }catch(error){
           checkChatAbort(control);
           if(error.publicCode||error.quota)throw error;
@@ -546,7 +553,7 @@ const server=http.createServer(async(req,res)=>{
   } catch(error) {
     if(conversation){
       const category=error.quota?"quota_exceeded":error.name==="TimeoutError"?"model_timeout":
-        ["storage_busy","storage_unavailable","model_timeout","empty_reply","cli_action_denied","cli_incomplete","session_unavailable","chat_canceled","chat_external_failed","cli_auth_required","cli_not_found","cli_model_unavailable","cli_quota_exhausted","cli_input_too_large","approval_expired"].includes(error.publicCode)?error.publicCode:"runtime_failed";
+        ["storage_busy","storage_unavailable","model_timeout","empty_reply","cli_action_denied","cli_incomplete","session_unavailable","chat_canceled","chat_external_failed","cli_auth_required","cli_not_found","cli_model_unavailable","cli_quota_exhausted","cli_input_too_large","model_image_unsupported","approval_expired"].includes(error.publicCode)?error.publicCode:"runtime_failed";
       console.error(JSON.stringify({event:"chat_failure",class:category,correlation_id:control?.correlationID??randomUUID(),elapsed_ms:Date.now()-started,attempt:1}));
     }
     if(res.destroyed)return;

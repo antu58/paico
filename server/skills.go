@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,15 +75,43 @@ func (a *app) readSkillReference(w http.ResponseWriter, r *http.Request) {
 
 func publicIP(ip netip.Addr) bool {
 	ip = ip.Unmap()
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+	if ip.Is6() && !netip.MustParsePrefix("2000::/3").Contains(ip) || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 		return false
 	}
-	for _, prefix := range []string{"100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001:db8::/32", "64:ff9b::/96", "2002::/16"} {
+	for _, prefix := range []string{"100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001:db8::/32", "64:ff9b::/96", "2002::/16", "192.88.99.0/24", "168.63.129.16/32", "2001::/23", "3fff::/20"} {
 		if netip.MustParsePrefix(prefix).Contains(ip) {
 			return false
 		}
 	}
 	return true
+}
+func publicAddresses(ctx context.Context, host string) ([]netip.Addr, error) {
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil || len(ips) == 0 || slices.ContainsFunc(ips, func(ip netip.Addr) bool { return !publicIP(ip) }) {
+		return nil, &net.AddrError{Err: "non-public destination", Addr: host}
+	}
+	return ips, nil
+}
+func publicTransport() *http.Transport {
+	return &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		ips, err := publicAddresses(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		dial := net.Dialer{Timeout: 5 * time.Second}
+		for _, ip := range ips {
+			c, e := dial.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if e == nil {
+				return c, nil
+			}
+			err = e
+		}
+		return nil, err
+	}, TLSHandshakeTimeout: 5 * time.Second}
 }
 func fetchSkill(ctx context.Context, ref string) string {
 	b := fetchSkillBytes(ctx, ref, maxSkill)
@@ -93,33 +122,7 @@ func fetchSkill(ctx context.Context, ref string) string {
 func fetchSkillBytes(ctx context.Context, ref string, limit int64) []byte {
 	u, err := url.Parse(ref)
 	require(err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && (u.Port() == "" || u.Port() == "443") && u.Fragment == "", 400, "public HTTPS URL required")
-	transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
-		}
-		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		if err != nil {
-			return nil, err
-		}
-		for _, ip := range ips {
-			if !publicIP(ip) {
-				return nil, &net.AddrError{Err: "non-public destination", Addr: host}
-			}
-		}
-		dial := net.Dialer{Timeout: 5 * time.Second}
-		for _, ip := range ips {
-			c, e := dial.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-			if e == nil {
-				return c, nil
-			}
-			err = e
-		}
-		if err == nil {
-			err = &net.AddrError{Err: "no destination", Addr: host}
-		}
-		return nil, err
-	}, TLSHandshakeTimeout: 5 * time.Second}
+	transport := publicTransport()
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Timeout: 12 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, "GET", ref, nil)
