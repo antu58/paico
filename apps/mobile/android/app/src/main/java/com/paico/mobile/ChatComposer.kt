@@ -41,6 +41,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -120,8 +123,7 @@ internal fun mentionMatches(bots: List<Bot>, current: String, query: String, eng
 
 @Composable
 private fun MentionPanel(model: AppModel, rows: List<Bot>, choose: (Bot) -> Unit, modifier: Modifier) {
-    LazyColumn(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-        .background(if (linear.dark) Color(0xFF171A21) else Color(0xFFF5F6F9)).padding(4.dp)) {
+    LazyColumn(modifier.fillMaxWidth().activitySurface().clip(RoundedCornerShape(10.dp)).padding(4.dp)) {
         items(rows, key = { it.id }) { member ->
             val name = model.memberName(member)
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(7.dp))
@@ -157,9 +159,9 @@ internal fun composerKey(key: Int, shift: Boolean, ctrl: Boolean, alt: Boolean, 
 }
 
 @Composable
-internal fun ChatComposer(
+internal fun ColumnScope.ChatComposer(
     model: AppModel, conversation: Conversation, input: String, update: (String) -> Unit,
-    drafts: List<AttachmentDraft>, focusCard: (String) -> Unit, send: (Boolean) -> Unit
+    drafts: List<AttachmentDraft>, history: @Composable () -> Unit, focusCard: (String) -> Unit, send: (Boolean) -> Unit
 ) {
     val workspace = model.workspace
     val running = remember(conversation, workspace.collaborations, workspace.workers) {
@@ -217,19 +219,12 @@ internal fun ChatComposer(
         }
     }
 
-    BoxWithConstraints(
-        Modifier.fillMaxWidth().background(linear.canvas).testTag("chat-composer")
-            .imePadding().padding(horizontal = if (LocalWide.current) 24.dp else 14.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        // Use the actual pane after IME and system insets. Long drafts scroll inside the field.
-        val inputStyle = MaterialTheme.typography.bodyLarge
-        val lineHeight = with(LocalDensity.current) { inputStyle.lineHeight.toDp() }
-        // Keep whole candidate rows visible above the keyboard, including on short wide screens.
-        val mentionRows = ((maxHeight * .52f - 8.dp) / 48.dp).toInt().coerceIn(1, 5)
-        val maxDraftLines = ((maxHeight * 0.24f) / lineHeight).toInt().coerceIn(1, 5)
+    val gutter = if (LocalWide.current) 24.dp else 14.dp
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+        history()
+        val mentionRows = ((maxHeight - 8.dp) / 48.dp).toInt().coerceIn(1, 5)
         Column(
-            Modifier.widthIn(max = 756.dp).fillMaxWidth(),
+            Modifier.padding(horizontal = gutter).widthIn(max = 756.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (attention.isNotEmpty() || memoryHint != null) {
@@ -260,6 +255,21 @@ internal fun ChatComposer(
             if (candidates.isNotEmpty()) {
                 MentionPanel(model, candidates, ::choose, Modifier.heightIn(max = (mentionRows * 48 + 8).dp))
             }
+        }
+    }
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().background(linear.canvas).testTag("chat-composer")
+            .imePadding().padding(horizontal = gutter, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        // Use the actual pane after IME and system insets. Long drafts scroll inside the field.
+        val inputStyle = MaterialTheme.typography.bodyLarge
+        val lineHeight = with(LocalDensity.current) { inputStyle.lineHeight.toDp() }
+        val maxDraftLines = ((maxHeight * 0.24f) / lineHeight).toInt().coerceIn(1, 5)
+        Column(
+            Modifier.widthIn(max = 756.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Surface(
                 Modifier.fillMaxWidth().testTag("composer-frame").shadow(
                     3.dp, RoundedCornerShape(21.dp), clip = false,
@@ -467,8 +477,21 @@ private fun ActivityPill(
 }
 
 @Composable
+private fun Modifier.activitySurface(tab: Color? = null): Modifier {
+    val dark = linear.dark
+    val ink = if (dark) Color.Black else Color(0xFF0F172A)
+    val shape = RoundedCornerShape(if (tab == null) 10.dp else 7.dp)
+    val shadows = if (tab != null) dropShadow(shape, Shadow(4.dp, ink.copy(alpha = if (dark) .28f else .07f), offset = DpOffset(0.dp, 1.dp)))
+    else dropShadow(shape, Shadow(20.dp, ink.copy(alpha = if (dark) .26f else .06f), (-6).dp, DpOffset(0.dp, 10.dp)))
+        .dropShadow(shape, Shadow(12.dp, ink.copy(alpha = if (dark) .36f else .11f), (-3).dp, DpOffset(0.dp, 5.dp)))
+        .dropShadow(shape, Shadow(3.dp, ink.copy(alpha = if (dark) .26f else .05f), offset = DpOffset(0.dp, 1.dp)))
+    return shadows.background(tab ?: if (dark) Color(0xFF1E2028) else Color.White, shape)
+        .border(.5.dp, if (dark) Color.White.copy(alpha = .08f) else ink.copy(alpha = .06f), shape)
+}
+
+@Composable
 private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationBackgroundWork, mentioning: Boolean) {
-    val queue = chat.messages.filter { it.role == "user" && it.status == "queued" }
+    val queue = chat.waitingQueue
     if (queue.isEmpty() && work.isEmpty()) return
     val ids = queue.mapTo(mutableSetOf()) { it.id }
     var previous by remember(chat.id) { mutableStateOf(ids) }
@@ -505,8 +528,7 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
     val dark = linear.dark
     Column(Modifier.fillMaxWidth().testTag("session-runtime"), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         if (!mentioning && (rows.isNotEmpty() || queued.isNotEmpty())) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 192.dp).clip(RoundedCornerShape(10.dp))
-                .background(if (dark) Color(0xFF171A21) else Color(0xFFF5F6F9))
+            Column(Modifier.fillMaxWidth().heightIn(max = 192.dp).activitySurface().clip(RoundedCornerShape(10.dp))
                 .verticalScroll(rememberScrollState()).padding(start = 12.dp)) {
                 val line = if (dark) Color.White.copy(alpha = .075f) else Color(0xFF0F172A).copy(alpha = .07f)
                 rows.forEachIndexed { index, item ->
@@ -565,7 +587,7 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
                     else -> if (dark) Color(0xFF272C38) else Color(0xFFE2E5EE)
                 }
                 Row(Modifier.testTag("runtime-$kind").semantics { this.selected = selected }.clickable(role = Role.Button) { active = if (selected) "" else kind }
-                    .padding(vertical = 10.dp).background(fill, RoundedCornerShape(7.dp)).heightIn(min = 28.dp).padding(horizontal = if (compact) 4.dp else 8.dp),
+                    .padding(vertical = 10.dp).activitySurface(fill).heightIn(min = 28.dp).padding(horizontal = if (compact) 4.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 5.dp)) {
                     if (kind != "queue") ActivitySpinner(tint)
                     Text(title, color = color, style = labelStyle)

@@ -132,13 +132,18 @@ export function isActiveWorker(status: WorkerSummary["status"] | Worker["status"
   return status === "queued" || status === "running";
 }
 
+export function deviceRequestId(message: Message): string | undefined {
+  const card = message.task_card;
+  return card?.kind === "request" && card.to_kind === "device" ? card.id : undefined;
+}
+
 /** Resolve only workers linked to this conversation, including decision-only references.
  * The workspace worker record is authoritative when present; embedded summaries
  * also support sessions without a matching workspace record.
  */
 export function sessionWorkers(session: Session, workers: readonly Worker[]): WorkerSummary[] {
   const summaries = new Map<string, WorkerSummary>();
-  const ids = new Set(session.worker_ids || []);
+  const ids = new Set<string>();
   for (const source of [...session.messages, session]) {
     source.worker_ids?.forEach(id => ids.add(id));
     source.workers?.forEach(worker => {
@@ -147,15 +152,22 @@ export function sessionWorkers(session: Session, workers: readonly Worker[]): Wo
     });
   }
   for (const message of session.messages) {
-    const workerId = message.question_card?.kind === "worker-decision" ? message.question_card.worker_decision?.worker_id : undefined;
+    const workerId = deviceRequestId(message) ??
+      (message.question_card?.kind === "worker-decision" ? message.question_card.worker_decision?.worker_id : undefined);
     if (workerId) ids.add(workerId);
   }
-  return [...ids].flatMap(id => {
-    const worker = workers.find(w => w.worker_id === id);
-    const summary = summaries.get(id);
-    if (worker) return [{...summary, id, ...(worker.task_id?{task_id:worker.task_id}:{}), status: worker.status === "completed" ? "succeeded" as const : worker.status}];
-    return summary ? [summary] : [];
-  });
+  for (const worker of workers) {
+    const id = worker.worker_id;
+    if (worker.session_id && worker.session_id !== session.session_id) {
+      ids.delete(id);
+      continue;
+    }
+    if (!worker.session_id && !ids.has(id)) continue;
+    ids.add(id);
+    summaries.set(id, {...summaries.get(id), id, ...(worker.task_id ? {task_id:worker.task_id} : {}),
+      status: worker.status === "completed" ? "succeeded" : worker.status});
+  }
+  return [...ids].flatMap(id => summaries.get(id) ?? []);
 }
 
 /** The composer only tracks outgoing work that will report back to this chat. */

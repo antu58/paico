@@ -39,6 +39,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -576,7 +577,6 @@ private fun Chat(
     val hasDraft = model.hasDraftContent(model.selection)
     val pending = model.activeSessionDraft != null || model.pendingNewChat(member.id) == model.selection
     val drafts = model.drafts(conversation?.id.orEmpty())
-    val list = key(conversation?.id) { rememberLazyListState() }
     val scope = rememberCoroutineScope()
     var highlighted by remember(conversation?.id) { mutableStateOf<String?>(null) }
     val highlightPulse = remember(conversation?.id) { Animatable(1f) }
@@ -590,10 +590,13 @@ private fun Chat(
     val live = conversation?.id?.let(model.liveChatStreams::message)?.takeIf { it.text.isNotBlank() }
     val tasksById = remember(model.workspace.workers) { model.workspace.workers.associateBy { it.id } }
     val workerRows = remember(conversation, tasksById) { conversation?.workerRows(tasksById).orEmpty() }
-    val local = conversation?.let(model::localSends).orEmpty()
+    val local = conversation?.let(model::localSends).orEmpty().filter {
+        it.failed || it.interrupt || conversation?.activeTurnId.isNullOrBlank()
+    }
     val waiting = if (live == null) conversation?.let(model.liveChatStreams::waitingRow) else null
-    val messages = remember(conversation?.messages, live, waiting) {
-        chatTimeline(conversation?.messages.orEmpty(), live ?: waiting).filterNot { it.role == "user" && it.status == "queued" }
+    val messages = remember(conversation?.messages, conversation?.activeTurnId, live, waiting) {
+        val queued = conversation?.waitingQueue.orEmpty().mapTo(mutableSetOf()) { it.id }
+        chatTimeline(conversation?.messages.orEmpty(), live ?: waiting).filterNot { it.id in queued }
     }
     val linkedWorkerIds = messages.flatMapTo(mutableSetOf()) { it.linkedWorkerIds }
     // A pending decision may already show this device and task. Keep rows with any extra progress or errors.
@@ -609,6 +612,7 @@ private fun Chat(
     val unlinkedWorkers = workerRows.values.filterNot { it.id in linkedWorkerIds }
     val bottomIndex = messages.size + unlinkedWorkers.size + local.size
     val searchTarget = model.searchMessageTarget?.takeIf { it.sessionId == conversation?.id }
+    val list = key(conversation?.id) { rememberLazyListState(if (searchTarget == null) bottomIndex else 0) }
     val searchIndex = searchTarget?.let { target ->
         messages.indexOfFirst { it.id == target.messageId }.takeIf { it >= 0 }
             ?: unlinkedWorkers.indexOfFirst { it.id == target.messageId }.takeIf { it >= 0 }?.plus(messages.size)
@@ -635,19 +639,14 @@ private fun Chat(
     LaunchedEffect(list, conversation?.id) {
         snapshotFlow { list.canScrollForward }.collect { if (!it && model.searchMessageTarget == null) followBottom = true }
     }
-    val latestBottomIndex by rememberUpdatedState(bottomIndex)
     val latestContent by rememberUpdatedState(live?.text to local)
     LaunchedEffect(list, conversation?.id) {
-        // A keyboard resize and a burst of stream events can land together.
-        // Merge them without restarting the window on every token.
-        snapshotFlow { Triple(latestBottomIndex, latestContent, list.layoutInfo.viewportSize) }
-            .conflate().collect {
-                delay(100)
-                val lastIndex = latestBottomIndex
-                if (followBottom && lastIndex > 0 && list.canScrollForward &&
-                    list.layoutInfo.totalItemsCount == lastIndex + 1 &&
+        // Follow measured changes without waiting for a timer or scrolling on an overlay toggle.
+        snapshotFlow { Triple(list.layoutInfo.totalItemsCount, latestContent, list.layoutInfo.viewportSize) }
+            .conflate().collect { (count, _, _) ->
+                if (followBottom && count > 1 && list.canScrollForward &&
                     model.searchMessageTarget?.sessionId != conversation?.id) {
-                    list.requestScrollToItem(lastIndex)
+                    list.requestScrollToItem(count - 1)
                 }
             }
     }
@@ -707,157 +706,159 @@ private fun Chat(
             }
             return@Column
         }
-        if (messages.isEmpty() && unlinkedWorkers.isEmpty() && local.isEmpty()) {
-            EmptyState(model.t("开启新对话", "Start a conversation"), Modifier.weight(1f).testTag("chat-history-empty"))
-        } else {
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth().testTag("chat-history"),
-                state = list,
-                contentPadding = PaddingValues(
-                    horizontal = if (wide) 24.dp else 14.dp,
-                    vertical = if (wide) 20.dp else 16.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                itemsIndexed(messages, key = { index, message ->
-                    message.clientMessageId?.takeIf { message.role == "user" && it.isNotBlank() }?.let { "intent:$it" }
-                        ?: message.id.ifBlank { "local-$index" }
-                }) { _, message ->
-                    Box(Modifier.widthIn(max = 756.dp).fillMaxWidth()) {
-                        if (message.role == "system") {
-                            Row(
-                                Modifier.fillMaxWidth().testTag("system-message"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                HorizontalDivider(Modifier.weight(1f), color = linear.border)
-                                Text(
-                                    message.text, color = linear.secondary,
-                                    style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center
-                                )
-                                HorizontalDivider(Modifier.weight(1f), color = linear.border)
-                            }
-                            return@Box
-                        }
-                        val user = message.role == "user"
-                        val active = conversation.pendingConfirmation(message)
-                        val messageTag = if (highlighted == message.id) "search-message-highlight-${message.id}" else "message-${message.id}"
-                        if (user) {
-                            UserMessageBubble(model, conversation, message, wide,
-                                highlighted = highlighted == message.id, pulse = highlightPulse.value)
-                        } else {
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .then(
-                                        if (highlighted == message.id) Modifier.clip(LinearTokens.md)
-                                            .border(1.5.dp, linear.link.copy(alpha = highlightPulse.value), LinearTokens.md)
-                                            .padding(8.dp)
-                                        else Modifier
-                                    )
-                                    .testTag(messageTag),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 26.dp)
-                                AssistantMessageContent(message, Modifier.weight(1f)) {
+        val history = @Composable {
+            if (messages.isEmpty() && unlinkedWorkers.isEmpty() && local.isEmpty()) {
+                EmptyState(model.t("开启新对话", "Start a conversation"), Modifier.fillMaxSize().testTag("chat-history-empty"))
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize().testTag("chat-history"),
+                    state = list,
+                    contentPadding = PaddingValues(
+                        start = if (wide) 24.dp else 14.dp, end = if (wide) 24.dp else 14.dp,
+                        top = if (wide) 20.dp else 16.dp, bottom = 34.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    itemsIndexed(messages, key = { index, message ->
+                        message.clientMessageId?.takeIf { message.role == "user" && it.isNotBlank() }?.let { "intent:$it" }
+                            ?: message.id.ifBlank { "local-$index" }
+                    }) { _, message ->
+                        Box(Modifier.widthIn(max = 756.dp).fillMaxWidth()) {
+                            if (message.role == "system") {
+                                Row(
+                                    Modifier.fillMaxWidth().testTag("system-message"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    HorizontalDivider(Modifier.weight(1f), color = linear.border)
                                     Text(
-                                        model.memberName(member),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = linear.ink
+                                        message.text, color = linear.secondary,
+                                        style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center
                                     )
-                                    message.task_card?.let { card ->
-                                        HandoffRow(model, card, conversation.id) { id ->
-                                            val index = messages.indexOfFirst { it.id == id }
-                                            if (index >= 0) scope.launch {
-                                                followBottom = false
-                                                list.animateScrollToItem(index)
-                                                highlighted = id
-                                                delay(1400)
-                                                if (highlighted == id) highlighted = null
+                                    HorizontalDivider(Modifier.weight(1f), color = linear.border)
+                                }
+                                return@Box
+                            }
+                            val user = message.role == "user"
+                            val active = conversation.pendingConfirmation(message)
+                            val messageTag = if (highlighted == message.id) "search-message-highlight-${message.id}" else "message-${message.id}"
+                            if (user) {
+                                UserMessageBubble(model, conversation, message, wide,
+                                    highlighted = highlighted == message.id, pulse = highlightPulse.value)
+                            } else {
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .then(
+                                            if (highlighted == message.id) Modifier.clip(LinearTokens.md)
+                                                .border(1.5.dp, linear.link.copy(alpha = highlightPulse.value), LinearTokens.md)
+                                                .padding(8.dp)
+                                            else Modifier
+                                        )
+                                        .testTag(messageTag),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 26.dp)
+                                    AssistantMessageContent(message, Modifier.weight(1f)) {
+                                        Text(
+                                            model.memberName(member),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = linear.ink
+                                        )
+                                        message.task_card?.let { card ->
+                                            HandoffRow(model, card, conversation.id) { id ->
+                                                val index = messages.indexOfFirst { it.id == id }
+                                                if (index >= 0) scope.launch {
+                                                    followBottom = false
+                                                    list.animateScrollToItem(index)
+                                                    highlighted = id
+                                                    delay(1400)
+                                                    if (highlighted == id) highlighted = null
+                                                }
+                                            }
+                                            return@AssistantMessageContent
+                                        }
+                                        message.question_card?.collaboration?.let { embedded ->
+                                            CollaborationCard(model, model.workspace.collaborations.firstOrNull { it.id == embedded.id } ?: embedded)
+                                            return@AssistantMessageContent
+                                        }
+                                        if (message.id == waiting?.id) ChatThinkingLabel(model.t("正在思考", "Thinking"))
+                                        else if (!message.isApproval && message.text != message.question_card?.worker_decision?.summary && message.text.isNotBlank()) {
+                                            SharedMarkdown(message.text, streaming = message.id == live?.id &&
+                                                model.liveChatStreams.entries[conversation.id]?.ended == false)
+                                        }
+                                        MessageAttachments(model, conversation.id, message.attachments)
+                                        message.localFiles.forEach { DeviceFileChip(model, it) }
+                                        MessageStatusFooter(model, conversation, message, user = false)
+                                        message.secret_export_card?.let { SecretHandoff(model, it) }
+                                        message.question_card?.let { card ->
+                                            when {
+                                                message.isApproval -> ApprovalCard(model, conversation.id, message, card)
+                                                card.kind == "workspace-action" && card.workspace_action != null -> WorkspaceActionCard(
+                                                    model = model,
+                                                    sessionId = conversation.id,
+                                                    message = message,
+                                                    card = card,
+                                                    action = card.workspace_action,
+                                                    canSubmit = message.pendingWorkspaceAction && !model.isGenerating(conversation),
+                                                    status = message.card_status
+                                                )
+                                                card.kind == "worker-decision" -> card.worker_decision?.let { decision ->
+                                                    WorkerDecisionCard(model, conversation.id, message, decision, message.pendingWorkerDecision, message.card_status)
+                                                } ?: LinearStatus(cardStatusText(model, "expired"))
+                                                card.kind == "project-relation" -> ProjectRelationCard(
+                                                    model, conversation.id, card, active, message.card_status, message
+                                                )
+                                                else -> LegacyProjectCard(model, conversation.id, message, card, active, message.card_status)
                                             }
                                         }
-                                        return@AssistantMessageContent
-                                    }
-                                    message.question_card?.collaboration?.let { embedded ->
-                                        CollaborationCard(model, model.workspace.collaborations.firstOrNull { it.id == embedded.id } ?: embedded)
-                                        return@AssistantMessageContent
-                                    }
-                                    if (message.id == waiting?.id) ChatThinkingLabel(model.t("正在思考", "Thinking"))
-                                    else if (!message.isApproval && message.text != message.question_card?.worker_decision?.summary && message.text.isNotBlank()) {
-                                        SharedMarkdown(message.text, streaming = message.id == live?.id &&
-                                            model.liveChatStreams.entries[conversation.id]?.ended == false)
-                                    }
-                                    MessageAttachments(model, conversation.id, message.attachments)
-                                    message.localFiles.forEach { DeviceFileChip(model, it) }
-                                    MessageStatusFooter(model, conversation, message, user = false)
-                                    message.secret_export_card?.let { SecretHandoff(model, it) }
-                                    message.question_card?.let { card ->
-                                        when {
-                                            message.isApproval -> ApprovalCard(model, conversation.id, message, card)
-                                            card.kind == "workspace-action" && card.workspace_action != null -> WorkspaceActionCard(
-                                                model = model,
-                                                sessionId = conversation.id,
-                                                message = message,
-                                                card = card,
-                                                action = card.workspace_action,
-                                                canSubmit = message.pendingWorkspaceAction && !model.isGenerating(conversation),
-                                                status = message.card_status
-                                            )
-                                            card.kind == "worker-decision" -> card.worker_decision?.let { decision ->
-                                                WorkerDecisionCard(model, conversation.id, message, decision, message.pendingWorkerDecision, message.card_status)
-                                            } ?: LinearStatus(cardStatusText(model, "expired"))
-                                            card.kind == "project-relation" -> ProjectRelationCard(
-                                                model, conversation.id, card, active, message.card_status, message
-                                            )
-                                            else -> LegacyProjectCard(model, conversation.id, message, card, active, message.card_status)
+                                        message.execution_route?.let { route ->
+                                            ConversationExecutionCard(model, conversation.id, message, route, active, message.card_status)
                                         }
-                                    }
-                                    message.execution_route?.let { route ->
-                                        ConversationExecutionCard(model, conversation.id, message, route, active, message.card_status)
-                                    }
-                                    message.item_id?.let { itemId ->
-                                        val item = model.workspace.items.find { it.id == itemId }
-                                        if (item != null) DecisionCard(model, item, message, conversation.botId, conversation.pendingItem(message, item), message.card_status)
-                                        else LinearStatus(cardStatusText(model, message.card_status ?: "expired"))
-                                    }
-                                    message.linkedWorkerIds.mapNotNull(workerRows::get).forEach { worker ->
-                                        WorkerProgressCard(model, worker)
-                                    }
-                                    message.created_project_id?.takeIf { id -> model.workspace.projects.any { it.id == id } }?.let { id ->
-                                        LinearSecondaryButton(onClick = { model.openProject(id, "project") }) {
-                                            Text(model.t("打开项目", "Open project"))
+                                        message.item_id?.let { itemId ->
+                                            val item = model.workspace.items.find { it.id == itemId }
+                                            if (item != null) DecisionCard(model, item, message, conversation.botId, conversation.pendingItem(message, item), message.card_status)
+                                            else LinearStatus(cardStatusText(model, message.card_status ?: "expired"))
                                         }
-                                    }
-                                    message.created_group_id?.takeIf { id -> model.workspace.groups.any { it.id == id } }?.let { id ->
-                                        LinearSecondaryButton(onClick = { model.openProject(id, "project_group") }) {
-                                            Text(model.t("打开项目组", "Open project group"))
+                                        message.linkedWorkerIds.mapNotNull(workerRows::get).forEach { worker ->
+                                            WorkerProgressCard(model, worker)
+                                        }
+                                        message.created_project_id?.takeIf { id -> model.workspace.projects.any { it.id == id } }?.let { id ->
+                                            LinearSecondaryButton(onClick = { model.openProject(id, "project") }) {
+                                                Text(model.t("打开项目", "Open project"))
+                                            }
+                                        }
+                                        message.created_group_id?.takeIf { id -> model.workspace.groups.any { it.id == id } }?.let { id ->
+                                            LinearSecondaryButton(onClick = { model.openProject(id, "project_group") }) {
+                                                Text(model.t("打开项目组", "Open project group"))
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                items(unlinkedWorkers, key = { "worker-${it.id}" }) { worker ->
-                    Row(Modifier.widthIn(max = 756.dp).fillMaxWidth()
-                        .then(if (highlighted == worker.id) Modifier.border(1.dp, linear.link.copy(alpha = highlightPulse.value), LinearTokens.md) else Modifier),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 26.dp)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Text(model.memberName(member), style = MaterialTheme.typography.titleSmall, color = linear.ink)
-                            WorkerProgressCard(model, worker)
-                            MessageTimestamp("worker-${worker.id}", worker.updated_at)
+                    items(unlinkedWorkers, key = { "worker-${it.id}" }) { worker ->
+                        Row(Modifier.widthIn(max = 756.dp).fillMaxWidth()
+                            .then(if (highlighted == worker.id) Modifier.border(1.dp, linear.link.copy(alpha = highlightPulse.value), LinearTokens.md) else Modifier),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 26.dp)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Text(model.memberName(member), style = MaterialTheme.typography.titleSmall, color = linear.ink)
+                                WorkerProgressCard(model, worker)
+                                MessageTimestamp("worker-${worker.id}", worker.updated_at)
+                            }
                         }
                     }
+                    items(local, key = { "intent:${it.key}" }) { turn ->
+                        UserMessageBubble(model, conversation, turn.bubble, wide, turn = turn)
+                    }
+                    item(key = "chat-bottom") { Spacer(Modifier.height(2.dp)) }
                 }
-                items(local, key = { "intent:${it.key}" }) { turn ->
-                    UserMessageBubble(model, conversation, turn.bubble, wide, turn = turn)
-                }
-                item(key = "chat-bottom") { Spacer(Modifier.height(2.dp)) }
             }
         }
-        ChatComposer(model, conversation, input, { updateDraft(conversation.id, it) }, drafts, focusCard = { messageId ->
+        ChatComposer(model, conversation, input, { updateDraft(conversation.id, it) }, drafts, history, focusCard = { messageId ->
             val index = messages.indexOfFirst { it.id == messageId }
             if (index >= 0) scope.launch {
                 followBottom = false
@@ -891,9 +892,9 @@ internal fun messageTime(value: String, zone: ZoneId = ZoneId.systemDefault()): 
 }
 
 @Composable
-private fun MessageTimestamp(id: String, value: String) {
+private fun MessageTimestamp(id: String, value: String, modifier: Modifier = Modifier) {
     val time = remember(value) { messageTime(value) } ?: return
-    Text(time, Modifier.testTag("message-time-$id"), color = linear.weak, maxLines = 1,
+    Text(time, modifier.testTag("message-time-$id"), color = linear.weak, maxLines = 1,
         style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum"))
 }
 
@@ -925,11 +926,13 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                     if (message.text.isNotBlank()) SharedMarkdown(message.text)
                     MessageAttachments(model, conversation.id, message.attachments)
                     message.localFiles.forEach { DeviceFileChip(model, it) }
-                    if (turn != null) LocalSendFooter(model, turn)
+                    if (turn?.failed == true) LocalSendFooter(model, turn)
                     else MessageStatusFooter(model, conversation, message, user = true)
                 }
             }
-            MessageTimestamp(message.id, message.createdAt)
+            val sending = turn?.failed == false || message.status == "queued" || (message.status == "sending" && message.turnId.isNullOrBlank())
+            MessageTimestamp(message.id, message.createdAt, if (sending) Modifier.testTag("local-sending")
+                .semantics { stateDescription = model.t("发送中", "Sending") } else Modifier)
         }
         UserAvatar(model, size = 28.dp, fallbackInitial = model.profileNickname.firstOrNull()?.uppercase(),
             tagPrefix = "chat-avatar")
@@ -938,19 +941,14 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
 
 @Composable
 private fun LocalSendFooter(model: AppModel, turn: LocalSend) {
-    if (!turn.failed) {
-        Text(model.t("发送中", "Sending"), Modifier.testTag("local-sending"), color = linear.secondary,
-            style = MaterialTheme.typography.labelMedium)
-    } else {
-        Text(model.t("发送失败", "Send failed"), Modifier.testTag("local-failed"), color = linear.danger,
-            style = MaterialTheme.typography.labelMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            LinearSecondaryButton({ model.retrySend(turn.key) }, Modifier.testTag("local-retry")) {
-                Text(model.t("重试", "Retry"))
-            }
-            LinearTextButton({ model.discardSend(turn.key) }, Modifier.testTag("local-delete")) {
-                Text(model.t("删除", "Delete"), color = linear.danger)
-            }
+    Text(model.t("发送失败", "Send failed"), Modifier.testTag("local-failed"), color = linear.danger,
+        style = MaterialTheme.typography.labelMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LinearSecondaryButton({ model.retrySend(turn.key) }, Modifier.testTag("local-retry")) {
+            Text(model.t("重试", "Retry"))
+        }
+        LinearTextButton({ model.discardSend(turn.key) }, Modifier.testTag("local-delete")) {
+            Text(model.t("删除", "Delete"), color = linear.danger)
         }
     }
 }
@@ -969,7 +967,7 @@ private fun MessageStatusFooter(model: AppModel, conversation: Conversation, mes
                 ) { Text(model.t("重试", "Retry")) }
             }
         }
-    } else if (message.status == "sending" && message.turnId.isNullOrBlank()) {
+    } else if (!user && message.status == "sending" && message.turnId.isNullOrBlank()) {
         Text(model.t("发送中", "Sending"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
     }
     if (!user && message.interrupted) {

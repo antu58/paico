@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, LoaderCircle, X } from "lucide-react";
 
 type BackgroundActivity = {
@@ -39,7 +39,7 @@ export function ActivityBar({items, queue, lang, disabled}: {
   const previous = useRef(new Set<string>());
   const rows = items.filter(i => i.kind === active);
   const expanded = active === "queue" ? queue.length > 0 : rows.length > 0;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (queue.some(q => !previous.current.has(q.id))) select("queue");
     else if (active && !expanded) select(null);
     previous.current = new Set(queue.map(q => q.id));

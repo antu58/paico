@@ -268,7 +268,7 @@ it("posts worker decisions with only the agreed fields, and reloads the handled 
   const ref={task_id:"task",activity_id:"card"};
   const question = {...seed.messages[1].question_card!,...ref};
   const message = {id:"card",role:"assistant",content:"",question_card:question,card_status:null as string|null};
-  const snapshot = {bots:[{id:"bot",kind:"project",name:"Member"},{id:"router",kind:"router",name:"Internal route"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[{id:"worker",bot_id:"bot",status:"waiting_user"}],connectors:[],
+  const snapshot = {bots:[{id:"bot",kind:"project",name:"Member"},{id:"router",kind:"router",name:"Internal route"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[{id:"worker",bot_id:"bot",session_id:"session",status:"waiting_user"}],connectors:[],
     sessions:[{id:"session",bot_id:"bot",messages:[message],needs_you:true},{id:"router-session",bot_id:"router",messages:[],needs_you:false}]};
   const writes: unknown[] = [];
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
@@ -285,7 +285,7 @@ it("posts worker decisions with only the agreed fields, and reloads the handled 
   expect(loaded.bots.map(b=>b.bot_id)).toEqual(["bot"]);
   expect(loaded.sessions.map(s=>s.session_id)).toEqual(["session"]);
   expect(loaded.sessions[0].messages[0].question_card).toEqual(question);
-  expect(loaded.workers[0].status).toBe("waiting_user");
+  expect(loaded.workers[0]).toMatchObject({session_id:"session",status:"waiting_user"});
   const action = {...ref,type:"worker.decision" as const,session_id:"session",worker_id:"worker",question_id:"question",option_id:"merge"};
   await expect(api.mutate({...action,activity_id:""})).rejects.toMatchObject({status:409});
   await expect(api.mutate({...action,task_id:" "})).rejects.toMatchObject({status:409});

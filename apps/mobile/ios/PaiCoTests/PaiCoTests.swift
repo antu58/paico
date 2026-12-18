@@ -8751,6 +8751,22 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertTrue(SessionRingState.needsYou.showsInTab(active: true, sidebarRingVisible: true))
     }
 
+    func testIdleReceiptKeepsBubbleUntilClaimWithoutOpeningQueue() {
+        var chat = Conversation(id: "s", botID: "b", title: "")
+        var message = ChatMessage(id: "first", user: true, content: "Hello")
+        message.client_message_id = "client"
+        message.status = "queued"
+        chat.messages = [message]
+        XCTAssertTrue(chat.waitingQueue.isEmpty)
+        var next = message
+        next.id = "next"
+        next.client_message_id = "other"
+        chat.messages.append(next)
+        XCTAssertEqual(chat.waitingQueue.map(\.id), ["next"])
+        chat.active_turn_id = "busy"
+        XCTAssertEqual(chat.waitingQueue.map(\.id), ["first", "next"])
+    }
+
     func testComposerActionKeepsDraftAndAttachmentsSendableDuringReply() {
         XCTAssertEqual(ComposerAction(turn: nil, text: " ", hasAttachments: false), .idle)
         XCTAssertEqual(ComposerAction(turn: "t", text: " ", hasAttachments: false), .stop("t"))

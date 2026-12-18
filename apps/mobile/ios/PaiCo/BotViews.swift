@@ -330,21 +330,26 @@ struct BotChat: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let current {
-                if !state.outbox(for: current).isEmpty || !current.realMessages.isEmpty || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
-                    messageList(current).id(current.id)
-                } else {
-                    CenteredPanel {
-                        VStack(spacing: 14) {
-                            MemberAvatar(bot: bot, size: 56)
-                            Text(p.text("开始一段新对话", "Start a conversation"))
-                                .font(.headline)
-                                .foregroundStyle(SkiffTheme.ink)
+            Group {
+                if let current {
+                    if !state.outbox(for: current).isEmpty || !current.realMessages.isEmpty || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
+                        messageList(current).id(current.id)
+                    } else {
+                        CenteredPanel {
+                            VStack(spacing: 14) {
+                                MemberAvatar(bot: bot, size: 56)
+                                Text(p.text("开始一段新对话", "Start a conversation"))
+                                    .font(.headline)
+                                    .foregroundStyle(SkiffTheme.ink)
+                            }
                         }
                     }
+                } else {
+                    ChatEmptyGuide(bot: bot, canCreate: !state.busy && !preparing, create: createConversation)
                 }
-            } else {
-                ChatEmptyGuide(bot: bot, canCreate: !state.busy && !preparing, create: createConversation)
+            }
+            .overlay(alignment: .bottom) {
+                if Self.showsComposer(for: current) { activityOverlay }
             }
             if Self.showsComposer(for: current) {
                 if let uploadError = state.fileUploadError(selected) {
@@ -570,7 +575,9 @@ struct BotChat: View {
         }
         let outbox = state.outbox(for: session)
         let waiting = live == nil ? state.liveChatStreams.waitingRow(in: session) : nil
-        let messages = session.messagesWithLiveReply(live ?? waiting).filter { !$0.user || $0.status != "queued" } + outbox.map(\.message)
+        let queued = Set(session.waitingQueue.map(\.id))
+        let messages = session.messagesWithLiveReply(live ?? waiting).filter { !queued.contains($0.id) } +
+            outbox.filter { $0.failed || $0.interrupt || !session.foregroundBusy }.map(\.message)
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
         let linked = Set(messages.flatMap { ($0.worker_ids ?? []) + ($0.workers ?? []).map(\.id) }).union(handedOff)
@@ -676,7 +683,7 @@ struct BotChat: View {
                                     ForEach(message.task_card == nil ? message.linkedWorkers(in: session, workspaceWorkers: state.workspace.workers) : []) { worker in
                                         workerCard(worker)
                                     }
-                                    if let local = outbox.first(where: { $0.message.id == message.id }) {
+                                    if let local = outbox.first(where: { $0.failed && $0.message.id == message.id }) {
                                         LocalSendActions(send: local)
                                     } else if message.replyFailed {
                                         FailedMessageActions(sessionID: session.id, message: message, disabled: session.foregroundBusy)
@@ -705,8 +712,7 @@ struct BotChat: View {
                                             .allowsHitTesting(false)
                                     }
                                 }
-                                .animation(.easeInOut(duration: 0.16), value: message.status)
-                                .modifier(MessageTimestamp(message: message))
+                                .modifier(MessageTimestamp(message: message, sending: outbox.contains { !$0.failed && $0.message.id == message.id } || message.status == "queued"))
                                 .frame(maxWidth: message.user ? 560 : nil, alignment: .trailing)
                                 if message.user {
                                     let name = state.identityProfile?.name ?? state.workspace.account?.name ?? ""
@@ -735,7 +741,7 @@ struct BotChat: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 20)
+                .padding(.top, 20).padding(.bottom, 48)
                 .frame(maxWidth: 772, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .overlay(alignment: .bottom) {
@@ -920,7 +926,7 @@ struct BotChat: View {
             }
             .padding(4)
             .frame(maxWidth: 740)
-            .background(LinearStyle.adaptive(dark: 0x171A21, light: 0xF5F6F9), in: RoundedRectangle(cornerRadius: 10))
+            .background { ChatFloatingSurface() }
             .padding(.bottom, 6)
         }
     }
@@ -945,8 +951,8 @@ struct BotChat: View {
         .onChange(of: selected) { _, _ in mention = nil }
     }
 
-    private var composer: some View {
-        return VStack(spacing: 0) {
+    private var activityOverlay: some View {
+        VStack(spacing: 0) {
             if !attention.isEmpty { attentionBookmark }
             if let hint = currentMemorySaveHint {
                 memorySaveHintPill(hint)
@@ -958,111 +964,113 @@ struct BotChat: View {
                     .id(current.id)
             }
             mentionPanel
-            VStack(spacing: 0) {
-                composerField
-                HStack(alignment: .bottom, spacing: 2) {
-                    Menu {
-                        Button(p.text("相册选图", "Choose photos"), systemImage: "photo.on.rectangle") {
-                            pickerScope = state.captureUpload(botID: bot.id, sessionID: selected)
-                            showPhotos = pickerScope != nil
-                        }
-                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                            Button(p.text("拍照", "Take photo"), systemImage: "camera") {
-                                pickerScope = state.captureUpload(botID: bot.id, sessionID: selected)
-                                camera = pickerScope != nil
-                            }
-                        }
-                        Button(p.text("选取文件", "Choose files"), systemImage: "document") { chooseFiles() }
-                        Button(p.text("粘贴图片", "Paste image"), systemImage: "doc.on.clipboard") {
-                            guard let picked = state.captureUpload(botID: bot.id, sessionID: selected) else { return }
-                            Task {
-                                let images = UIPasteboard.general.images ?? []
-                                guard !images.isEmpty else { return }
-                                guard images.count <= 5 else {
-                                    state.showUploadError(p.message(SkiffError.http(413, "ATTACHMENT_COUNT_EXCEEDED")), picked: picked); return
-                                }
-                                let files = images.enumerated().compactMap { index, image in
-                                    image.pngData().map { AppState.UploadInput(bytes: $0, filename: "Clipboard-\(index + 1).png", mime: "image/png") }
-                                }
-                                await add(files, picked: picked)
-                            }
-                        }
-                    } label: {
-                        if preparing {
-                            ProgressView().frame(width: 44, height: 44)
-                        } else {
-                            Image(systemName: "plus")
-                                .font(.system(size: 17, weight: .medium))
-                                .foregroundStyle(SkiffTheme.muted)
-                                .frame(width: 33, height: 33)
-                                .background(SkiffTheme.composerControlBg, in: Circle())
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                    }
-                    .disabled(state.busy || preparing || state.pickingChatFiles || state.blocksFirstSend(selected))
-                    .accessibilityLabel(p.text("添加附件", "Add attachments"))
-                    .accessibilityIdentifier("skiff-composer-attachments")
-
-                    Spacer(minLength: 0)
-
-                    if replying && composerAction == .send {
-                        Button { submit(queue: true) } label: {
-                            Text(p.text("排队", "Queue")).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
-                                .frame(width: 54, height: 44).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).disabled(!canSend)
-                        .accessibilityIdentifier("skiff-queue-message")
-                    }
-                    if let session = current, case .stop(let turn) = composerAction {
-                        let label = p.text("停止回复", "Stop response")
-                        Button {
-                            Task { await state.stopChat(sessionID: session.id, turnID: turn) }
-                        } label: {
-                            RoundedRectangle(cornerRadius: 2).fill(SkiffTheme.ink)
-                                .frame(width: 10, height: 10)
-                                .frame(width: 33, height: 33).background(SkiffTheme.composerControlBg, in: Circle())
-                                .frame(width: 44, height: 44).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).disabled(state.stoppingTurns.contains(turn))
-                        .help(label).accessibilityLabel(label).accessibilityIdentifier("skiff-stop-reply-" + turn)
-                    } else {
-                        Button { submit() } label: {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 14.5, weight: .semibold))
-                                .foregroundStyle(canSend ? SkiffTheme.composerSendFg : SkiffTheme.composerSendDisabledFg)
-                                .frame(width: 33, height: 33)
-                                .background {
-                                    Circle()
-                                        .fill(canSend ? SkiffTheme.composerSendBg : SkiffTheme.composerSendDisabledBg)
-                                        .shadow(color: canSend ? SkiffTheme.composerSendShadow : .clear, radius: 3, y: 2)
-                                }
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canSend)
-                        .accessibilityLabel(replying ? p.text("引导发送", "Steer reply") : p.text("发送", "Send"))
-                        .accessibilityIdentifier("skiff-send-message")
-                    }
-                }
-            }
-            .padding(4)
-            .background {
-                RoundedRectangle(cornerRadius: 21, style: .continuous)
-                    .fill(SkiffTheme.composerBg)
-                    .shadow(color: SkiffTheme.composerShadow, radius: 5, y: 3)
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 21, style: .continuous)
-                    .strokeBorder(composerFocused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: SkiffTheme.hairline)
-                    .allowsHitTesting(false)
-            }
-            .animation(.easeInOut(duration: 0.15), value: composerFocused)
-            .frame(maxWidth: 740)
         }
         .animation(.easeInOut(duration: 0.18), value: currentMemorySaveHint)
         .onChange(of: attention.isEmpty) { _, empty in if empty { showingAttention = false } }
+        .padding(.horizontal, 14)
+    }
+
+    private var composer: some View {
+        VStack(spacing: 0) {
+            composerField
+            HStack(alignment: .bottom, spacing: 2) {
+                Menu {
+                    Button(p.text("相册选图", "Choose photos"), systemImage: "photo.on.rectangle") {
+                        pickerScope = state.captureUpload(botID: bot.id, sessionID: selected)
+                        showPhotos = pickerScope != nil
+                    }
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button(p.text("拍照", "Take photo"), systemImage: "camera") {
+                            pickerScope = state.captureUpload(botID: bot.id, sessionID: selected)
+                            camera = pickerScope != nil
+                        }
+                    }
+                    Button(p.text("选取文件", "Choose files"), systemImage: "document") { chooseFiles() }
+                    Button(p.text("粘贴图片", "Paste image"), systemImage: "doc.on.clipboard") {
+                        guard let picked = state.captureUpload(botID: bot.id, sessionID: selected) else { return }
+                        Task {
+                            let images = UIPasteboard.general.images ?? []
+                            guard !images.isEmpty else { return }
+                            guard images.count <= 5 else {
+                                state.showUploadError(p.message(SkiffError.http(413, "ATTACHMENT_COUNT_EXCEEDED")), picked: picked); return
+                            }
+                            let files = images.enumerated().compactMap { index, image in
+                                image.pngData().map { AppState.UploadInput(bytes: $0, filename: "Clipboard-\(index + 1).png", mime: "image/png") }
+                            }
+                            await add(files, picked: picked)
+                        }
+                    }
+                } label: {
+                    if preparing {
+                        ProgressView().frame(width: 44, height: 44)
+                    } else {
+                        Image(systemName: "plus")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(SkiffTheme.muted)
+                            .frame(width: 33, height: 33)
+                            .background(SkiffTheme.composerControlBg, in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                }
+                .disabled(state.busy || preparing || state.pickingChatFiles || state.blocksFirstSend(selected))
+                .accessibilityLabel(p.text("添加附件", "Add attachments"))
+                .accessibilityIdentifier("skiff-composer-attachments")
+                Spacer(minLength: 0)
+                if replying && composerAction == .send {
+                    Button { submit(queue: true) } label: {
+                        Text(p.text("排队", "Queue")).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
+                            .frame(width: 54, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).disabled(!canSend)
+                    .accessibilityIdentifier("skiff-queue-message")
+                }
+                if let session = current, case .stop(let turn) = composerAction {
+                    let label = p.text("停止回复", "Stop response")
+                    Button {
+                        Task { await state.stopChat(sessionID: session.id, turnID: turn) }
+                    } label: {
+                        RoundedRectangle(cornerRadius: 2).fill(SkiffTheme.ink)
+                            .frame(width: 10, height: 10)
+                            .frame(width: 33, height: 33).background(SkiffTheme.composerControlBg, in: Circle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).disabled(state.stoppingTurns.contains(turn))
+                    .help(label).accessibilityLabel(label).accessibilityIdentifier("skiff-stop-reply-" + turn)
+                } else {
+                    Button { submit() } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(canSend ? SkiffTheme.composerSendFg : SkiffTheme.composerSendDisabledFg)
+                            .frame(width: 33, height: 33)
+                            .background {
+                                Circle()
+                                    .fill(canSend ? SkiffTheme.composerSendBg : SkiffTheme.composerSendDisabledBg)
+                                    .shadow(color: canSend ? SkiffTheme.composerSendShadow : .clear, radius: 3, y: 2)
+                            }
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSend)
+                    .accessibilityLabel(replying ? p.text("引导发送", "Steer reply") : p.text("发送", "Send"))
+                    .accessibilityIdentifier("skiff-send-message")
+                }
+            }
+        }
+        .padding(4)
+        .background {
+            RoundedRectangle(cornerRadius: 21, style: .continuous)
+                .fill(SkiffTheme.composerBg)
+                .shadow(color: SkiffTheme.composerShadow, radius: 5, y: 3)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 21, style: .continuous)
+                .strokeBorder(composerFocused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: SkiffTheme.hairline)
+                .allowsHitTesting(false)
+        }
+        .animation(.easeInOut(duration: 0.15), value: composerFocused)
+        .frame(maxWidth: 740)
         .padding(.horizontal, 14)
         .padding(.top, 6)
         .padding(.bottom, composerFocused ? 8 : 12)
@@ -1316,6 +1324,23 @@ enum ChatActivity: Identifiable {
     }
 }
 
+private struct ChatFloatingSurface: View {
+    @Environment(\.colorScheme) private var scheme
+    var tab: Color?
+
+    var body: some View {
+        let dark = scheme == .dark
+        let panel = tab == nil
+        let shape = RoundedRectangle(cornerRadius: panel ? 10 : 7)
+        let ink = dark ? Color.black : Color(red: 15/255, green: 23/255, blue: 42/255)
+        shape.fill(tab ?? LinearStyle.adaptive(dark: 0x1E2028, light: 0xFFFFFF))
+            .overlay { shape.strokeBorder(dark ? .white.opacity(0.08) : ink.opacity(0.06), lineWidth: SkiffTheme.hairline) }
+            .shadow(color: ink.opacity(dark ? 0.28 : 0.05), radius: panel ? 3 : 1, y: 1)
+            .shadow(color: ink.opacity(dark ? 0.32 : 0.09), radius: panel ? 10 : 3, y: panel ? 6 : 2)
+            .shadow(color: ink.opacity(panel ? (dark ? 0.20 : 0.05) : 0), radius: 18, y: 12)
+    }
+}
+
 private struct ChatActivityBar: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -1424,7 +1449,7 @@ private struct ChatActivityBar: View {
                 Image(systemName: selected ? "chevron.up" : "chevron.down").font(.system(size: 9)).opacity(0.7)
             }.foregroundStyle(selected ? tint : SkiffTheme.inkMuted)
                 .padding(.horizontal, compact ? 4 : 8).frame(height: 28)
-                .background(selected ? fill : idle, in: RoundedRectangle(cornerRadius: 7))
+                .background { ChatFloatingSurface(tab: selected ? fill : idle) }
                 .frame(height: 44).contentShape(Rectangle())
         }.accessibilityIdentifier("skiff-runtime-" + kind.rawValue)
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -1432,7 +1457,7 @@ private struct ChatActivityBar: View {
 
     var body: some View {
         let rows = ChatActivity.rows(work: work)
-        let queue = session.messages.filter { $0.user && $0.status == "queued" }
+        let queue = session.waitingQueue
         let kinds = ChatActivity.Kind.allCases.filter { kind in
             kind == .queue ? !queue.isEmpty : rows.contains { $0.kind == kind }
         }
@@ -1450,15 +1475,17 @@ private struct ChatActivityBar: View {
                         }
                     }.scrollBounceBehavior(.basedOnSize)
                         .frame(height: CGFloat(min(ids.count, 4) * 44))
-                        .background(LinearStyle.adaptive(dark: 0x171A21, light: 0xF5F6F9), in: RoundedRectangle(cornerRadius: 10))
+                        .background { ChatFloatingSurface() }
                 }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: compact ? 4 : 6) {
-                        ForEach(kinds, id: \.self) { kind in
-                            tab(kind, count: kind == .queue ? queue.count : rows.filter { $0.kind == kind }.count, compact: compact)
-                        }
-                    }.font(.system(size: compact ? 11 : 12, weight: .medium))
-                }
+                let tabs = HStack(spacing: compact ? 4 : 6) {
+                    ForEach(kinds, id: \.self) { kind in
+                        tab(kind, count: kind == .queue ? queue.count : rows.filter { $0.kind == kind }.count, compact: compact)
+                    }
+                }.font(.system(size: compact ? 11 : 12, weight: .medium))
+                ViewThatFits(in: .horizontal) {
+                    tabs.fixedSize()
+                    ScrollView(.horizontal, showsIndicators: false) { tabs }.scrollClipDisabled()
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }
             .onChange(of: Set(queue.map(\.id)), initial: true) { old, next in
                 if !next.isEmpty && (old == next || !next.isSubset(of: old)) { active = .queue }
@@ -2505,6 +2532,7 @@ private struct MessageTimestamp: ViewModifier {
     @EnvironmentObject private var p: Preferences
     @Environment(\.locale) private var locale
     let message: ChatMessage
+    let sending: Bool
 
     func body(content: Content) -> some View {
         VStack(alignment: message.user ? .trailing : .leading, spacing: 4) {
@@ -2524,6 +2552,7 @@ private struct MessageTimestamp: ViewModifier {
                     .foregroundStyle(SkiffTheme.weak)
                     .lineLimit(1)
                     .fixedSize()
+                    .accessibilityValue(sending ? p.text("发送中", "Sending") : "")
                     .accessibilityIdentifier("skiff-message-time-" + message.id)
             }
         }
@@ -2577,18 +2606,13 @@ private struct LocalSendActions: View {
     let send: AppState.LocalSend
 
     var body: some View {
-        if send.failed {
-            Label(p.text("发送失败", "Send failed"), systemImage: "exclamationmark.circle")
-                .font(.caption).foregroundStyle(SkiffTheme.danger)
-            MessageActions {
-                Button(p.text("重试", "Retry")) { Task { await state.retrySend(send.id) } }
-                    .buttonStyle(MessageActionStyle(.secondary))
-                Button(p.text("删除", "Delete")) { state.discardSend(send.id) }
-                    .buttonStyle(MessageActionStyle(.destructive))
-            }
-        } else {
-            Label(p.text("发送中", "Sending"), systemImage: "clock")
-                .font(.caption).foregroundStyle(SkiffTheme.muted)
+        Label(p.text("发送失败", "Send failed"), systemImage: "exclamationmark.circle")
+            .font(.caption).foregroundStyle(SkiffTheme.danger)
+        MessageActions {
+            Button(p.text("重试", "Retry")) { Task { await state.retrySend(send.id) } }
+                .buttonStyle(MessageActionStyle(.secondary))
+            Button(p.text("删除", "Delete")) { state.discardSend(send.id) }
+                .buttonStyle(MessageActionStyle(.destructive))
         }
     }
 }

@@ -2852,7 +2852,8 @@ describe("project activity and directed messages", () => {
     }
     expect(message("ordinary").querySelector(".message-source")).toBeNull();
     expect(message("ordinary").querySelectorAll(".queue-actions button")).toHaveLength(2);
-    expect(host.querySelector(".activity-bookmarks + .session-runtime + form.composer")).not.toBeNull();
+    expect(host.querySelector(".composer-overlay > .activity-bookmarks + .session-runtime")).not.toBeNull();
+    expect(host.querySelector(".composer-overlay + form.composer")).not.toBeNull();
   });
 
   it("retains the failure status but offers retry only for forwarded and ordinary input", async () => {
@@ -2949,6 +2950,27 @@ describe("composer activity bookmark", () => {
     expect(popover()).toBeNull();
   });
 
+  it("counts a device request once, honors workspace ownership and jumps to the existing card", async () => {
+    const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    const chat = fixture.sessions.find(s => s.session_id === "Secretary chat")!;
+    const worker = {worker_id:"run", session_id:chat.session_id, bot_id:chat.bot_id, status:"running" as const,
+      title:"整理发布资料", agent_id:"agent", progress:0, detail:""};
+    fixture.workers = [worker, {...worker,worker_id:"other",session_id:"Dev running"}];
+    chat.worker_ids = [];
+    chat.workers = [{id:"other",status:"running"}];
+    chat.messages = [{message_id:"anchor",role:"assistant",content:"",created_at:chat.updated_at,
+      task_card:{kind:"request",id:"run",from_kind:"pai",to_kind:"device",status:"running",phase:"running",
+        created_seq:1,created_at:chat.updated_at,description:"",need_callback:true}}];
+    localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
+    await render();
+    expect(host.querySelector(".composer-overlay [data-kind=device]")?.textContent).toBe("设备运行中 · 1");
+    expect(host.querySelectorAll(".chat-scroll .handoff-card")).toHaveLength(1);
+    expect(host.querySelector(".chat-scroll .worker-card, #message-run, #message-other")).toBeNull();
+    await click(bookmark()!);
+    await click(popover()!.querySelector<HTMLButtonElement>(".runtime-title")!);
+    expect(host.querySelector("#message-anchor.search-message-highlight")).toBeTruthy();
+  });
+
   it("returns unbound work to its standalone execution card and clears the highlight", async () => {
     const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     const origin = fixture.sessions.find(s=>s.session_id==="Secretary chat")!;
@@ -3014,11 +3036,12 @@ describe("composer activity bookmark", () => {
     expect(pill).toContain("border-radius:7px;");
     expect(pill).toContain("background:var(--chat-tab);");
     expect(pill).toContain("border:0;");
-    expect(pill).not.toContain("box-shadow:");
+    expect(pill).toContain("box-shadow:var(--chat-tab-shadow)");
     const runtime = css.match(/\.runtime-panel\s*\{([^}]*)\}/)?.[1];
     expect(runtime).toContain("border-radius:10px;");
     expect(runtime).toContain("background:var(--chat-panel);");
-    expect(runtime).not.toContain("box-shadow:");
+    expect(css).toMatch(/\.composer-overlay\s*\{[^}]*position: absolute;[^}]*pointer-events: none;/);
+    expect(css).toContain("box-shadow: var(--chat-panel-shadow)");
   });
 });
 
@@ -3585,7 +3608,13 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await typeText(input,"本端问题");await click(host.querySelector<HTMLButtonElement>(".send-button")!);
     expect(send).toHaveBeenCalledOnce();expect(bubbles()).toHaveLength(0);expect(host.querySelectorAll(".user-message")).toHaveLength(1);
     expect(host.querySelector('[data-local-send="sending"] [role=status]')?.textContent).toBe("发送中");
+    const bubble = host.querySelector(".user-bubble");
+    expect(bubble?.querySelector(".send-feedback")).toBeNull();
     const admitted={...userMessage(),client_message_id:send.mock.calls[0][0].client_message_id,content:"本端问题"};
+    f.revise({status:"idle",active_turn_id:null,messages:[{...admitted,status:"queued",turn_id:null}]});
+    await f.sendEvent(undefined,150);
+    expect(host.querySelector(".user-bubble")).toBe(bubble);
+    expect(host.querySelector(".composer-overlay,.stream-thinking")).toBeNull();
     f.revise({status:"running",active_turn_id:turn,messages:[admitted]});
     f.activeStreams.mockResolvedValue([{session_id:streamID,bot_id:"bot-orange",turn_id:turn,seq:3,text:"第一段"}]);
     await f.sendEvent(undefined,150);

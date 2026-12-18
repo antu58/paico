@@ -15,13 +15,12 @@ import {
 import { cleanClientError } from "../api/clientErrors";
 import { AgentApproval } from "./AgentApproval";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   MoreHorizontal,
   Square,
   PanelLeftOpen,
-  Clock3,
   Forward,
   ListTodo,
   PanelRightClose,
@@ -58,7 +57,7 @@ import {
   Section,
   Thinking,
 } from "./ui";
-import { activeOutgoingCollaborations, chatMessages, decisionRef, isActiveWorker, sessionWorkers, sessionDisplayTitle } from "../api/sessions";
+import { activeOutgoingCollaborations, chatMessages, decisionRef, deviceRequestId, isActiveWorker, sessionWorkers, sessionDisplayTitle } from "../api/sessions";
 import { Popover } from "./overlays";
 
 import { cardStatus, CollaborationCard, ActivityDisclosure } from "./CollaborationCard";
@@ -90,11 +89,15 @@ const messageClocks = {
   en: new Intl.DateTimeFormat("en-US", {hour: "2-digit", minute: "2-digit"}),
 };
 
-function MessageTimestamp({value, lang}: {value?: string; lang: "zh" | "en"}) {
+function MessageTimestamp({value, lang, sending}: {value?: string; sending?: boolean; lang: "zh" | "en"}) {
   if (!value || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return null;
-  return <time className="message-time" dateTime={value}>{messageClocks[lang].format(date)}</time>;
+  const pending = sending ? (lang === "zh" ? "发送中" : "Sending") : undefined;
+  return <time className="message-time" dateTime={value} title={pending}>
+    {pending && <span className="sr-only" role="status">{pending}</span>}
+    {messageClocks[lang].format(date)}
+  </time>;
 }
 
 function MessageSource({source, lang}: {source: NonNullable<Message["source"]>; lang: "zh" | "en"}) {
@@ -457,7 +460,7 @@ export function BotView({
   };
   const summaryById = new Map(linkedWorkers.map(worker => [worker.id, worker]));
   const cardWorkerIds = new Set(session?.messages.filter(m => m.role === "assistant").flatMap(m =>
-    [...(m.worker_ids || []), ...(m.workers || []).map(w => w.id)]) || []);
+    [deviceRequestId(m), ...(m.worker_ids || []), ...(m.workers || []).map(w => w.id)]) || []);
   const unlistedWorkers = linkedWorkers.filter(w => !cardWorkerIds.has(w.id) &&
     (isActiveWorker(w.status) || ((w.status === "canceled" || w.status === "cancelled") &&
       !session?.messages.some(m => m.card_status === "canceled" && m.question_card?.worker_decision?.worker_id === w.id))));
@@ -477,22 +480,25 @@ export function BotView({
   }, [session?.messages, activeTurn]);
   const history = useMemo(() => chatMessages(session?.messages ?? [],liveRow),[session?.messages,liveRow]);
   const queued = history.filter(m => m.role === "user" && m.status === "queued");
-  const timeline = history.filter(m => m.role !== "user" || m.status !== "queued");
+  // The idle head gets a queued receipt before its turn is claimed.
+  const head = !session?.active_turn_id && queued[0]?.client_message_id && !queued[0].source ? queued.shift() : undefined;
+  const timeline = history.filter(m => m === head || m.role !== "user" || m.status !== "queued");
   const localRows = new Map<string,LocalTurn>();
   for(const turn of outbox) {
+    if (!turn.failed && turn.delivery === "queue" && session?.active_turn_id) continue;
     const message_id="local:"+turn.clientMessageId;
     localRows.set(message_id,turn);
     timeline.push({message_id,client_message_id:turn.clientMessageId,role:"user",content:turn.content,
       attachments:turn.attachments,local_files:turn.local_files,created_at:turn.startedAt});
   }
-  const lastLocal = outbox.at(-1);
+  const lastLocal = localRows.get(timeline.at(-1)?.message_id ?? "");
   const pinned=useRef(true),lastScrollSession=useRef<string|undefined>(undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const switched=lastScrollSession.current!==session?.session_id;
     lastScrollSession.current=session?.session_id;
     if(switched)pinned.current=true;
     if(pinned.current)scroll.current?.scrollTo({top:scroll.current.scrollHeight,behavior:"instant"});
-  }, [session?.session_id,session?.messages.length,running?.reply,lastLocal?.clientMessageId,lastLocal?.failed]);
+  }, [session?.session_id,timeline.length,running?.reply,lastLocal?.clientMessageId,lastLocal?.failed]);
   // Keep the tail visible as the keyboard, a wrapped draft or a side panel
   // changes the space for messages. Respect a reader browsing older turns.
   useEffect(() => {
@@ -797,16 +803,14 @@ export function BotView({
                       <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                       <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                       {m.content&&<Markdown content={m.content} />}
-                      {local&&<div className="send-feedback">
-                        {local.failed ? <>
-                          <span role="status">{zh?"发送失败":"Send failed"}</span>
-                          <button type="button" onClick={()=>retryLocal(local)}>{zh?"重试":"Retry"}</button>
-                          <button type="button" onClick={()=>discardLocal(local)}>{zh?"删除":"Delete"}</button>
-                        </> : <span role="status"><Clock3 size={12} aria-hidden/>{zh?"发送中":"Sending"}</span>}
+                      {local?.failed && <div className="send-feedback">
+                        <span role="status">{zh?"发送失败":"Send failed"}</span>
+                        <button type="button" onClick={()=>retryLocal(local)}>{zh?"重试":"Retry"}</button>
+                        <button type="button" onClick={()=>discardLocal(local)}>{zh?"删除":"Delete"}</button>
                       </div>}
 
                     </div>
-                    <MessageTimestamp value={m.created_at} lang={lang}/>
+                    <MessageTimestamp value={m.created_at} lang={lang} sending={m === head || local?.failed === false}/>
                   </div>
                   {m.source ? (
                     <span className="user-avatar"><Forward size={14} aria-hidden="true"/></span>
@@ -942,17 +946,20 @@ export function BotView({
           </div>
         </div>
         {session && <div className="composer-wrap">
-          {(attention.length > 0 || memorySave) && <div className="activity-bookmarks">
-            {attention.length > 0 && <AttentionBookmark entries={attention} bots={state.bots} lang={lang}
-              openEntry={entry => {setFocusEntry({...entry}); if (entry.session !== session.session_id) selectSession(entry.session);}}/>}
-            {memorySave && <MemorySaveHint status={memorySave} lang={lang} />}
-          </div>}
-          {(activities.length > 0 || queued.length > 0) && <ActivityBar key={session.session_id}
-            items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
-              id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
-              action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id})
-            }))}/>}
-          {mentions.panel}
+          {(attention.length > 0 || memorySave || activities.length > 0 || queued.length > 0 || mentions.panel) &&
+            <div className="composer-overlay">
+              {(attention.length > 0 || memorySave) && <div className="activity-bookmarks">
+                {attention.length > 0 && <AttentionBookmark entries={attention} bots={state.bots} lang={lang}
+                  openEntry={entry => {setFocusEntry({...entry}); if (entry.session !== session.session_id) selectSession(entry.session);}}/>}
+                {memorySave && <MemorySaveHint status={memorySave} lang={lang} />}
+              </div>}
+              {(activities.length > 0 || queued.length > 0) && <ActivityBar key={session.session_id}
+                items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
+                  id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
+                  action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id})
+                }))}/>}
+              {mentions.panel}
+            </div>}
           <form
             className={"composer"+(dragging?" composer-dragging":"")}
             onDragOver={e=>{if(e.dataTransfer.types.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect=composerDisabled?"none":"copy";if(!composerDisabled)setDragging(true);}}}

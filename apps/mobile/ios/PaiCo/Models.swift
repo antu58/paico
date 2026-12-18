@@ -1891,6 +1891,15 @@ struct Conversation: Codable, Identifiable, Equatable {
         if let status { self.status = status }
         if let needsYou { needs_you = needsYou }
     }
+    // An idle direct send is persisted as queued before its first turn is claimed.
+    var waitingQueue: [ChatMessage] {
+        var rows = messages.filter { $0.user && $0.status == "queued" }
+        if !foregroundBusy, let head = rows.first, head.source == nil, head.client_message_id?.isEmpty == false {
+            rows.removeFirst()
+        }
+        return rows
+    }
+
     func messagesWithLiveReply(_ live: ChatMessage?) -> [ChatMessage] {
         // Sort once per row, not once per comparison. Swift's sort is stable.
         var seen = Set<String>()

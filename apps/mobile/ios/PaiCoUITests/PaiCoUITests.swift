@@ -507,13 +507,23 @@ final class PaiCoUITests: XCTestCase {
                     let queue = app.buttons["skiff-queue-interrupt-next"]
                     XCTAssertTrue(queue.waitForExistence(timeout: 5))
                     XCTAssertFalse(app.buttons["skiff-queue-message"].exists)
+                    let history = app.scrollViews["skiff-chat-message-list"].firstMatch
+                    history.swipeDown(velocity: .slow)
+                    let viewport = history.frame
+                    guard let anchor = history.staticTexts.allElementsBoundByIndex.first(where: { viewport.contains($0.frame) }) else { return XCTFail("No visible message") }
+                    let y = anchor.frame.minY
                     screenshot("controls-" + theme + "-multi")
                     queueTab.tap()
                     XCTAssertTrue(queue.waitForNonExistence(timeout: 3))
+                    XCTAssertEqual(history.frame, viewport)
+                    XCTAssertEqual(anchor.frame.minY, y, accuracy: 1)
+                    screenshot("controls-" + theme + "-tabs")
                     for kind in ["device", "collaboration"] {
                         app.buttons["skiff-runtime-" + kind].tap()
                         let stop = kind == "device" ? "device-work" : "collaboration-order"
                         XCTAssertTrue(app.buttons["skiff-stop-" + stop + "-controls-multi"].waitForExistence(timeout: 4))
+                        XCTAssertEqual(history.frame, viewport)
+                        XCTAssertEqual(anchor.frame.minY, y, accuracy: 1)
                         screenshot("controls-" + theme + "-" + kind)
                     }
                     app.buttons["skiff-stop-collaboration-order-controls-multi"].tap()

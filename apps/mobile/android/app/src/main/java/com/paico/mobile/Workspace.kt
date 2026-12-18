@@ -685,6 +685,14 @@ internal fun List<Message>.persistedTurn(turn: String, messageId: String? = null
 }
 
 /** Keep stable chronology except where a turn crossed the next queued user. */
+// A direct send on an idle chat is persisted as queued before its turn is claimed.
+internal val Conversation.waitingQueue: List<Message>
+    get() {
+        val rows = messages.filter { it.role == "user" && it.status == "queued" }
+        val head = rows.firstOrNull() ?: return rows
+        return if (activeTurnId.isNullOrBlank() && head.source == null && !head.clientMessageId.isNullOrBlank()) rows.drop(1) else rows
+    }
+
 internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message> {
     val rows = messages.uniqueMessages().filterNot { it.role == "system" && it.engineSwitch != null }
         .map { it to runCatching { Instant.parse(it.createdAt).truncatedTo(java.time.temporal.ChronoUnit.MICROS) }.getOrDefault(Instant.EPOCH) }

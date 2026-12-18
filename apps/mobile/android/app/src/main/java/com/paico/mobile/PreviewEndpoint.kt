@@ -1007,6 +1007,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             val id = "controls-$scene"
             val turn = id.takeIf { scene in listOf("reply", "typing", "stream", "queue", "multi") }
             val rows = mutableListOf(Message("user", if (scene == "reply") "帮我梳理一下本周的工作重点。" else "请帮我$title。", "ask-$scene", turnId = turn))
+            if (scene == "multi") repeat(12) {
+                rows.add(0, Message("assistant", "已核对更新记录和安装说明，移动端与桌面端的验收结果也已补进清单。", "answer-$it"))
+                rows.add(0, Message("user", "第 ${12 - it} 项的发布说明核对好了吗？", "ask-$it"))
+            }
             if (scene == "idle") rows += Message("assistant", "清单已经核对完毕。", "answer")
             if (scene == "queue" || scene == "multi") rows += Message("user", "再加上下一周的安排。", "next-$scene", status = "queued")
             val workers = mutableListOf<SessionWorker>()

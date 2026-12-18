@@ -3,6 +3,8 @@ import type { Collaboration } from "./models";
 import {
   activeOutgoingCollaborations,
   defaultSession,
+  emptySession,
+  sessionWorkers,
   sidebarSessionStatus,
   chatMessages,
   needsDeleteConfirmation,
@@ -256,4 +258,13 @@ describe("sidebar-only status priority", () => {
     expect(sidebarSessionStatus(unread)).toBe("complete-unread");
     expect(sidebarSessionStatus(read)).toBe("complete-read");
   });
+});
+
+it("links a workspace worker before the card arrives and replaces stale summaries by ID", () => {
+  const chat = emptySession("here", "bot");
+  const row = {worker_id:"run",bot_id:"bot",session_id:"here",status:"running" as const,title:"",agent_id:"",progress:0,detail:""};
+  expect(sessionWorkers(chat, [row])).toEqual([{id:"run",status:"running"}]);
+  chat.workers = [{id:"run",status:"running"}];
+  expect(sessionWorkers(chat, [{...row,status:"completed"}])).toEqual([{id:"run",status:"succeeded"}]);
+  expect(sessionWorkers(chat, [{...row,session_id:"elsewhere"}])).toEqual([]);
 });

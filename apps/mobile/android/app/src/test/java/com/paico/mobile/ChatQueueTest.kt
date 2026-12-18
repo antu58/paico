@@ -7,6 +7,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatQueueTest {
+    @Test fun idleReceiptKeepsBubbleUntilClaimWithoutOpeningQueue() {
+        val head = Message("user", "Hello", "first", status = "queued", clientMessageId = "client")
+        val chat = Conversation("s", "b", messages = listOf(head))
+        assertTrue(chat.waitingQueue.isEmpty())
+        val next = head.copy(id = "next", clientMessageId = "other")
+        assertEquals(listOf(next), chat.copy(messages = listOf(head, next)).waitingQueue)
+        assertEquals(listOf(head), chat.copy(activeTurnId = "turn").waitingQueue)
+        assertEquals(1, chat.copy(messages = listOf(head.copy(clientMessageId = null))).waitingQueue.size)
+    }
+
     @Test fun tabOnlyOmitsVisibleActiveRunningRing() {
         assertFalse(SessionRingState.Running.showsInTab(active = true, sidebarRingVisible = true))
         assertTrue(SessionRingState.Running.showsInTab(active = true, sidebarRingVisible = false))

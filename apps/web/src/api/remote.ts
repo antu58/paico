@@ -476,6 +476,7 @@ export function createRemoteApi(base: string): SkiffApi {
       })) : snapshot.sessions ? previous.items.map(i=>({...i,bot_id:sessions.find(s=>s.messages.some(m=>m.item_ids?.includes(i.item_id)))?.bot_id||""})) : previous.items,
       workers: workers ? workers.map((w) => ({
         worker_id: w.id,
+        session_id: w.session_id,
         task_id: w.task_id,
         node_id: w.node_id,
         bot_id: w.bot_id,

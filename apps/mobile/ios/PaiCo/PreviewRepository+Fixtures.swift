@@ -685,7 +685,13 @@ extension PreviewRepository {
             var request = ChatMessage(id: "ask-" + scene, user: true, content: scene == "reply" ? "帮我梳理一下本周的工作重点。" : "请帮我" + title + "。")
             let reply = ["reply", "typing", "queue", "stream", "multi"].contains(scene)
             if reply { request.turn_id = id; chat.active_turn_id = id }
-            chat.messages = [request]
+            if scene == "multi" {
+                for index in 0..<12 {
+                    chat.messages.append(ChatMessage(user: true, content: "第\(index + 1) 项的发布说明核对好了吗？"))
+                    chat.messages.append(ChatMessage(user: false, content: "已核对更新记录和安装说明，移动端与桌面端的验收结果也已补进清单。"))
+                }
+            }
+            chat.messages.append(request)
             if scene == "stream" {
                 state.liveChatStreams.restore([LiveChatStream(session_id: id, bot_id: bot.id, turn_id: id, seq: 1,
                     text: "已整理好本周的工作重点。\n\n接下来会逐项核对**发布清单**。")], previous: [:])
