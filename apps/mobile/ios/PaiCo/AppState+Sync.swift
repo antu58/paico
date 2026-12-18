@@ -51,7 +51,7 @@ extension AppState {
         startAuthRefresh()
     }
     func startAuthRefresh() {
-        guard authRefreshTask == nil, !preview, let identity = session else { return }
+        guard sceneActive, authRefreshTask == nil, !preview, let identity = session else { return }
         let service = auth
         authRefreshTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -81,6 +81,7 @@ extension AppState {
         scene.active = active
         deviceTools.setForeground(active)
         if !active {
+            authRefreshTask?.cancel(); authRefreshTask = nil
             stopNotifications()
             pushRetryTask?.cancel(); pushRetryTask = nil
             if stopTransfers { transfers.stopConnection() }

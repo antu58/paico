@@ -10,7 +10,9 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
@@ -424,9 +426,10 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     }
     internal suspend fun notificationToken(): String = active().token
     internal suspend fun renewRejectedToken(token: String): String = active(token).token
-    internal suspend fun maintain() {
+    internal suspend fun maintain(foreground: Flow<Boolean>) = foreground.collectLatest { visible ->
+        if (!visible) return@collectLatest
         while (true) {
-            val current = sessions.value ?: return
+            val current = sessions.value ?: return@collectLatest
             delay(if (current.canRefresh()) (current.expiresAt - System.currentTimeMillis() - 120_000).coerceAtLeast(1_000)
                 else (current.expiresAt - System.currentTimeMillis()).coerceAtLeast(1_000))
             try { active() }

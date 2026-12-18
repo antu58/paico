@@ -13,6 +13,7 @@ const restoreTimeout=4_000;
 // persisted; an access token is obtained anew after application restart.
 export class AuthSessionStore {
  private current:Session|null=null;
+ private disposed=false;
  private refreshQueue:Promise<unknown>=Promise.resolve();
  private account:AccountToken|null=null;
  private timer?:ReturnType<typeof setTimeout>;
@@ -49,7 +50,7 @@ export class AuthSessionStore {
  private resetRetry(){this.retryAttempt=0;this.lastError="";}
  private schedule(delay?:number){
   this.cancelTimer();
-  if(this.current?.refreshToken)this.timer=setTimeout(()=>{this.timer=undefined;void this.refresh().catch(()=>{});},delay??Math.max(1000,this.current.expiresAt-Date.now()-advance));
+  if(!this.disposed&&this.current?.refreshToken)this.timer=setTimeout(()=>{this.timer=undefined;void this.refresh().catch(()=>{});},delay??Math.max(1000,this.current.expiresAt-Date.now()-advance));
   this.timer?.unref();
  }
  private retryAfterFailure(){
@@ -90,7 +91,7 @@ export class AuthSessionStore {
  // entering the queue, and ignore work from a login that has since ended.
  private withRefreshLock<T>(work:()=>Promise<T|null>):Promise<T|null>{
   const epoch=this.epoch;
-  const result=this.refreshQueue.then(()=>this.epoch===epoch?work():null);
+  const result=this.refreshQueue.then(()=>!this.disposed&&this.epoch===epoch?work():null);
   this.refreshQueue=result.catch(()=>undefined);
   return result;
  }
@@ -162,5 +163,6 @@ export class AuthSessionStore {
   });
  }
  clear(){this.epoch++;this.cancelTimer();this.resetRetry();this.current=null;this.account=null;if(this.file){rmSync(this.file,{force:true});rmSync(this.file+".tmp",{force:true});}this.changed(null);this.notifyState();}
- dispose(){this.cancelTimer();}
+ // Don't invalidate the in-flight exchange: the server may already have rotated.
+ dispose(){this.disposed=true;this.cancelTimer();return this.refreshQueue;}
 }

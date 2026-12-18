@@ -255,6 +255,29 @@ test("logout while an initial restore is in flight prevents later retries",async
  t.mock.timers.tick(60_000);await settleTimers();assert.equal(requests,1);
 });
 
+for(const first of ["business","account"])test(`quit waits for the active ${first} rotation and skips queued refreshes`,async t=>{
+ const started=deferred(),reply=deferred();
+ let requests=0;
+ const {store,initial,persisted}=accountFixture(t,()=>{
+  requests++;
+  started.resolve();
+  return reply.promise;
+ });
+ const active=first==="business"?store.refresh(initial.token):store.accountToken();
+ await started.promise;
+ const queued=first==="business"?store.accountToken():store.refresh(initial.token);
+ let finished=false;
+ const quit=store.dispose().then(()=>{finished=true;});
+ await settleTimers();
+ assert.equal(finished,false);
+ reply.resolve(Response.json({access_token:"new",refresh_token:"refresh-1",expires_in:900}));
+ await quit;
+ persisted("refresh-1");
+ assert.ok(await active);
+ assert.equal(await queued,null);
+ assert.equal(requests,1);
+});
+
 for(const first of ["business","account"])test(`business and account renewal share one rolling refresh queue (${first} first)`,async t=>{
  const gates=[deferred(),deferred()],started=[deferred(),deferred()],requests=[];
  let active=0,maxActive=0;

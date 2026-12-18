@@ -5143,6 +5143,83 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(app.workspace.nodes.first { $0.id == node.id }?.registeredAgents.first { $0.id == agent.id }?.thinking, "xhigh")
     }
 
+    @MainActor func testAutomaticRefreshFollowsSceneActivity() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "old", email: "fixture@example.test", expiresAt: Date().addingTimeInterval(60),
+                              origin: gateway.origin, refreshToken: "r0", clientID: gateway.clientID)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway, store: store,
+                           transport: MockProtocol.session(), storage: storage)
+        app.session = try await app.auth.restore()
+        app.busy = true // Only the scheduled renewal can refresh, not a workspace request.
+        app.startAuthRefresh()
+        let previous = try XCTUnwrap(app.authRefreshTask)
+        await app.setSceneActive(false)
+        XCTAssertTrue(previous.isCancelled)
+        app.startAuthRefresh()
+        XCTAssertNil(app.authRefreshTask)
+
+        let renewed = expectation(description: "foreground rotation")
+        await app.auth.onRenewal { _ in renewed.fulfill() }
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.url?.path, "/oauth2/token")
+            return (200, MockProtocol.json(["access_token": "new", "refresh_token": "r1"]))
+        }
+        await app.setSceneActive(true)
+        XCTAssertNotNil(app.authRefreshTask)
+        await fulfillment(of: [renewed], timeout: 2)
+        XCTAssertEqual(store.session?.refreshToken, "r1")
+        await app.setSceneActive(false)
+    }
+
+    @MainActor func testRefreshBackgroundTimeCoversBothRotationsAndEndsOnce() async throws {
+        final class Tasks: RefreshBackgroundTasks {
+            let store = MemoryStore()
+            var expiration: (@MainActor @Sendable () -> Void)?
+            var ended: [String?] = []
+            func beginBackgroundTask(expirationHandler handler: (@MainActor @Sendable () -> Void)?) -> UIBackgroundTaskIdentifier {
+                XCTAssertNil(expiration)
+                expiration = handler
+                return .init(rawValue: 1)
+            }
+            func endBackgroundTask(_ id: UIBackgroundTaskIdentifier) {
+                XCTAssertEqual(id.rawValue, 1)
+                expiration = nil
+                ended.append(store.session?.refreshToken)
+            }
+        }
+        let tasks = Tasks()
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        tasks.store.session = .init(token: "old", email: "fixture@example.test", expiresAt: .distantPast,
+                                    origin: gateway.origin, refreshToken: "r0", clientID: gateway.clientID)
+        let auth = AuthService(gateway: gateway, store: tasks.store, transport: MockProtocol.session(), backgroundTasks: tasks)
+        _ = try await auth.restore()
+        let caller = Task { try await auth.validSession() }
+        defer { MockProtocol.hold = nil }
+        MockProtocol.hold = { _, deliver in
+            Task { @MainActor in
+                XCTAssertNotNil(tasks.expiration)
+                if tasks.ended.isEmpty { caller.cancel() }
+                if tasks.ended.count == 2 { tasks.expiration?() }
+                deliver()
+            }
+            return true
+        }
+        MockProtocol.respond = { request in
+            let account = request.url?.path.hasPrefix("/identity-api") == true
+            return (200, MockProtocol.json(["access_token": "new", "refresh_token": account ? "r2" : "r1"]))
+        }
+        _ = try await caller.value
+        XCTAssertTrue(caller.isCancelled)
+        _ = try await auth.accountToken()
+        XCTAssertEqual(tasks.ended, ["r1", "r2"])
+        MockProtocol.respond = { _ in (503, Data()) }
+        _ = try? await auth.validSession(rejectedToken: "new")
+        XCTAssertEqual(tasks.ended, ["r1", "r2", "r2"])
+        XCTAssertNil(tasks.expiration)
+    }
+
     func testRefreshRotationSingleFlightAnd401Retry() async throws {
         let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
         let store = KeychainStore(service: "app.skiff.refresh." + UUID().uuidString)

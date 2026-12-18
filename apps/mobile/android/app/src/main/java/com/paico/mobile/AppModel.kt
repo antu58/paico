@@ -1083,7 +1083,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         consumePushLink()
         authJob?.cancel()
         if (!demo) authJob = viewModelScope.launch {
-            try { auth.maintain() }
+            try { auth.maintain(snapshotFlow { foreground }) }
             catch (e: SessionExpired) { resetWorkspace(); error = e }
         }
         retryRestore = false

@@ -32,6 +32,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { hostname, tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import { localOSVersion } from "./os-version";
 import { createInterface } from "node:readline";
 import { patchDesktopSettings, receiveDirectory, revealableFile } from "./desktop-settings";
@@ -871,7 +872,8 @@ app.on("before-quit", (event) => {
         powerMonitor.removeListener("resume",recoverAuthOnWake);
         powerMonitor.removeListener("unlock-screen",recoverAuthOnWake);
       }
-      authStore?.dispose();
+      // Allow a pending rotation to persist, but don't trap Quit behind a stalled connection.
+      await Promise.race([authStore?.dispose(), delay(10_000)]);
       authWindow?.close();
       for (const channel of ipcChannels) ipcMain.removeHandler(channel);
       pageServer.close();

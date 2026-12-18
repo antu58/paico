@@ -1,6 +1,7 @@
 package com.paico.mobile
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
@@ -83,6 +84,37 @@ class AuthRenewalTest {
         state = 2
         assertTrue(runCatching { auth.renewRejectedToken("old") }.exceptionOrNull() is SessionExpired)
         assertNull(store.value)
+    }
+
+    @Test fun maintenancePausesInBackgroundButFinishesAnInFlightRotation() = runBlocking {
+        val store = MemorySessionStore().apply { value = saved(expires = System.currentTimeMillis() + 60_000) }
+        val started = CompletableDeferred<Unit>()
+        val reply = CompletableDeferred<Unit>()
+        var requests = 0
+        val auth = AuthClient(gateway, store, Transport { _, _, _, _ ->
+            if (++requests == 1) throw IOException("offline during restore")
+            started.complete(Unit)
+            reply.await()
+            HttpReply(json("access_token" to "new", "refresh_token" to "r1", "expires_in" to 900))
+        })
+        auth.restore()
+        val foreground = MutableStateFlow(true)
+        val job = launch { auth.maintain(foreground) }
+        try {
+            delay(100)
+            foreground.value = false
+            delay(1100)
+            assertEquals(1, requests)
+            foreground.value = true
+            withTimeout(3000) { started.await() }
+            foreground.value = false
+            delay(100)
+        } finally {
+            reply.complete(Unit)
+            job.cancelAndJoin()
+        }
+        assertEquals("r1", store.value?.refresh)
+        assertEquals(2, requests)
     }
 
     @Test fun restRetriesOnlyOnceAndLogoutRevokesThenClears() = runBlocking {

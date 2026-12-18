@@ -381,7 +381,14 @@ struct PKCE {
         try .init(verifier: random(64), state: random(24), nonce: random(24))
     }
 }
+@MainActor protocol RefreshBackgroundTasks {
+    func beginBackgroundTask(expirationHandler handler: (@MainActor @Sendable () -> Void)?) -> UIBackgroundTaskIdentifier
+    func endBackgroundTask(_ identifier: UIBackgroundTaskIdentifier)
+}
+extension UIApplication: RefreshBackgroundTasks {}
+
 actor AuthService {
+    private let backgroundTasks: RefreshBackgroundTasks?
     let http: HTTPClient
     private let store: SessionStore
     private var session: AuthSession?
@@ -396,8 +403,10 @@ actor AuthService {
     }
     func onRenewal(_ handler: (@Sendable (AuthSession) async -> Void)?) { renewal = handler }
     init(gateway: Gateway, store: SessionStore = SkiffStorage.current.makeSessionStore(), transport: URLSession? = nil,
+         backgroundTasks: RefreshBackgroundTasks? = nil,
          acceptLanguage: @escaping @MainActor @Sendable () -> String = { Locale.autoupdatingCurrent.identifier(.bcp47) },
          isForeground: @escaping @MainActor @Sendable () -> Bool = { UIApplication.shared.applicationState == .active }) {
+        self.backgroundTasks = backgroundTasks
         http = HTTPClient(gateway: gateway, transport: transport, acceptLanguage: acceptLanguage, isForeground: isForeground)
         self.store = store
     }
@@ -467,6 +476,21 @@ actor AuthService {
         try clear()
         if let previous { _ = try? await http.request("/api/logout", method: "POST", token: previous.token) }
     }
+    // Cancelling a caller must not interrupt rotation between the POST and Keychain write.
+    private func refreshTask<T>(_ exchange: @escaping () async throws -> T) -> Task<T, Error> {
+        Task { @MainActor [backgroundTasks] in
+            let app = backgroundTasks ?? (SkiffStorage.current.isIsolated ? nil : UIApplication.shared)
+            var id = UIBackgroundTaskIdentifier.invalid
+            @MainActor func finish() {
+                guard id != .invalid else { return }
+                app?.endBackgroundTask(id)
+                id = .invalid
+            }
+            id = app?.beginBackgroundTask { finish() } ?? .invalid
+            defer { finish() }
+            return try await exchange()
+        }
+    }
     func validSession(rejectedToken: String? = nil) async throws -> AuthSession {
         let epoch = generation
         while let flight = accountRefreshFlight {
@@ -489,8 +513,9 @@ actor AuthService {
             if rejectedToken == nil, value.valid { return value }
             try clear(); throw SkiffError.expired
         }
+        try Task.checkCancellation() // The scene may have paused while waiting for the account exchange.
         let g = http.gateway
-        let task = Task<AuthSession, Error> {
+        let task = refreshTask { [self] in
             defer { if generation == epoch { refreshFlight = nil } }
             let form = HTTPClient.form(["grant_type": "refresh_token", "refresh_token": refreshToken,
                                        "client_id": g.clientID, "resource": g.resource])
@@ -538,7 +563,7 @@ actor AuthService {
         guard let value = session else { throw SkiffError.expired }
         guard let refresh = value.refreshToken, !refresh.isEmpty else { throw SkiffError.invalidInput }
         let g = http.gateway
-        let task = Task<String, Error> {
+        let task = refreshTask { [self] in
             defer { if generation == epoch { accountRefreshFlight = nil } }
             let form = HTTPClient.form(["grant_type": "refresh_token", "refresh_token": refresh,
                                         "client_id": g.clientID, "resource": g.origin + "/api/me",
