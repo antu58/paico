@@ -89,7 +89,7 @@ export class AppUpdater {
     if (!this.state.release) this.set({ beta, status: "checking" });
     try {
       const origin = gateway();
-      const response = await request(`${origin}/release/v1/public/apps/skiff/check?${query}`, { ...options, signal: AbortSignal.timeout(15000) });
+      const response = await request(`${origin}/release/v1/public/apps/paico/check?${query}`, { ...options, signal: AbortSignal.timeout(15000) });
       if (!response.ok || response.redirected) return;
       const { has_update, force_update, latest } = await response.json() as ReleaseCheck;
       if (generation !== this.generation || origin !== gateway()) return;

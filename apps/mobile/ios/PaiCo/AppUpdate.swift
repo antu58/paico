@@ -57,7 +57,7 @@ extension AppState {
         let defaults = preferences.defaults
         let query = HTTPClient.form(["platform": "ios", "arch": "universal", "channel": beta ? "beta" : "stable",
                                      "current_version": AppUpdate.version, "current_build": AppUpdate.build])
-        guard let data = try? await auth.http.request("/release/v1/public/apps/skiff/check?" + query),
+        guard let data = try? await auth.http.request("/release/v1/public/apps/paico/check?" + query),
               let result = try? JSONDecoder().decode(AppUpdate.self, from: data),
               !Task.isCancelled, preferences.betaUpdates == beta else { return }
         appUpdate = result.visible(beta: beta, dismissed: defaults.string(forKey: "dismissedUpdate")) ? result : nil

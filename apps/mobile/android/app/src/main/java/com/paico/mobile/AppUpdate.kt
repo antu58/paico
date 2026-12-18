@@ -50,7 +50,7 @@ internal suspend fun AppModel.watchUpdates() {
 
 private suspend fun AppModel.checkUpdate() {
     val channel = if (betaUpdates) "beta" else "stable"
-    val path = "/release/v1/public/apps/skiff/check?platform=android&arch=universal&channel=$channel" +
+    val path = "/release/v1/public/apps/paico/check?platform=android&arch=universal&channel=$channel" +
         "&current_version=${enc(BuildConfig.VERSION_NAME)}&current_build=${BuildConfig.VERSION_CODE}"
     val prefs = storage.settings()
     val next = runCatching {

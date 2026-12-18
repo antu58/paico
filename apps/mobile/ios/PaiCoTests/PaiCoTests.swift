@@ -50,7 +50,7 @@ final class AppUpdateTests: XCTestCase {
         MockProtocol.respond = { request in
             called = true
             XCTAssertEqual(request.url?.host, "gateway.example.org")
-            XCTAssertEqual(request.url?.path, "/release/v1/public/apps/skiff/check")
+            XCTAssertEqual(request.url?.path, "/release/v1/public/apps/paico/check")
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
             XCTAssertEqual(query(request.url?.query ?? ""), ["platform":"ios", "arch":"universal", "channel":"beta",
                                                             "current_version":version, "current_build":build])

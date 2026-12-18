@@ -55,7 +55,7 @@ test("compares versions numerically and allows 1.0.2 (8) -> 1.0.2 (12) only in t
 test("check sends this platform's version and integer build; dismissed releases reappear on channel switch, banners do not", async t => {
   const { updater, config, notices } = setup(t, async (url, init) => {
     const parsed = new URL(url);
-    assert.equal(parsed.origin + parsed.pathname, gateway + "/release/v1/public/apps/skiff/check");
+    assert.equal(parsed.origin + parsed.pathname, gateway + "/release/v1/public/apps/paico/check");
     assert.equal(init.credentials, "omit");
     const channel = parsed.searchParams.get("channel");
     assert.deepEqual(Object.fromEntries(parsed.searchParams), {platform:"macos", arch:"arm64", channel, current_version:"1.0.2", current_build:"8"});
