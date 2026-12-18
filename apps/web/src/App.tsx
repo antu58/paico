@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createRef, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   MessageSquare,
   Box,
@@ -101,7 +101,7 @@ import {
 } from "./components/WorkspaceDialogs";
 
 import { Drawer as TaskDrawer } from "./components/overlays";
-import { TaskCard, WorkspaceTasks } from "./components/ProjectTasks";
+import { TaskCard, WorkspaceTasks, type TaskListPosition } from "./components/ProjectTasks";
 
 function NavTasks({size=24}: {size?:number|string}) {
   return <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -161,6 +161,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const completedBotOperations = useRef(new Map<string, number>());
   const notificationLocks = useRef(new Set<string>());
   const [page, setPage] = useState<Page>("bots");
+  const taskPosition = useMemo(() => createRef<TaskListPosition>(), [state?.account?.user_id]);
   const [cloudCatalogRevision,setCloudCatalogRevision] = useState(0);
   const [secretsOpen,setSecretsOpen] = useState(false);
   const [engineOpen,setEngineOpen] = useState(false);
@@ -1951,7 +1952,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     ) : page === "projects" || page === "tasks" ? (
       <>
         {page === "tasks" ?
-          <WorkspaceTasks schedules={()=>switchPage("schedules")} historyRevision={projectHistoryRevision} listWorkspaceTasks={api.listWorkspaceTasks}
+          <WorkspaceTasks position={taskPosition} schedules={()=>switchPage("schedules")} historyRevision={projectHistoryRevision} listWorkspaceTasks={api.listWorkspaceTasks}
             mutate={mutate} openTask={openTaskChat} state={state} lang={lang}
             openProject={id=>setSelected(s=>({...s,projects:id}))}/> :
           <ProjectsGrid back={mobile ? ()=>switchPage("profile") : undefined} state={state} lang={lang} notificationEntry={mobileNotification} openGroup={selectGroup} openProject={id=>select("projects",id)} newGroup={()=>setCreation("group")} newProject={()=>{setCreationGroup("");setCreation("project")}}/>}

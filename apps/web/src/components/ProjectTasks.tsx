@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Circle, CircleAlert, Contrast, CircleHelp, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Monitor, Users, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search, Folder } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Circle, CircleAlert, Contrast, CircleHelp, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Monitor, Users, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search, Folder, History } from "lucide-react";
 import type { Project, ProjectActivity, ProjectTask, SkiffApi, Workspace } from "../api/models";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
@@ -140,7 +140,11 @@ function Timeline({task,state,lang,openTask}:{task:ProjectTask;state:Workspace;l
             <span><strong>{memberName(state,a.bot_id,null,lang)||name}</strong> {action}
               {!(waiting&&a.activity_type==="needs_you")&&<> · <span>{badge}</span></>}
             </span>
-            <time title={a.updated_at}>{taskTime(a.updated_at,lang,true)}</time>
+            <span className="timeline-end">
+              {link && waiting && <span>{zh?"去处理":"Review"}</span>}
+              <time title={a.updated_at}>{taskTime(a.updated_at,lang,true)}</time>
+              {link && <ChevronRight size={13} aria-hidden/>}
+            </span>
           </TimelineRow>
         </li>;
       })}
@@ -287,15 +291,26 @@ function TaskGroups({tasks,compact,openProject,...props}:TaskViewProps & {tasks:
   });
 }
 
-export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision, schedules, ...props}:TaskViewProps & {
-  schedules?:()=>void; openProject:(id:string)=>void; listWorkspaceTasks:SkiffApi["listWorkspaceTasks"]; historyRevision:number;
+export type TaskListPosition = {query:string; filter:"active"|typeof groups[number]; top:number};
+
+export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision, schedules, position, ...props}:TaskViewProps & {
+  position:React.RefObject<TaskListPosition | null>; schedules:()=>void; openProject:(id:string)=>void; listWorkspaceTasks:SkiffApi["listWorkspaceTasks"]; historyRevision:number;
 }){
   const zh = props.lang === "zh";
-  const [query,setQuery] = useState(""), [filter,setFilter] = useState<"active"|typeof groups[number]>("active");
+  const [query,setQuery] = useState(position.current?.query ?? "");
+  const [filter,setFilter] = useState<TaskListPosition["filter"]>(position.current?.filter ?? "active");
+  const list = useRef<HTMLDivElement>(null);
   const historical = filter==="done" || filter==="canceled";
   const [history,setHistory] = useState<ProjectTask[]>(), [failed,setFailed] = useState(false);
   const [retry,setRetry] = useState(0);
   const {tasks:current, projects} = props.state;
+  const loading = historical && !history && !failed;
+  useLayoutEffect(() => {
+    const el = list.current!, saved = position.current;
+    const top = saved?.query === query && saved.filter === filter ? saved.top : 0;
+    if (!loading) el.scrollTop = top;
+    return () => { position.current = {query, filter, top: loading ? top : el.scrollTop}; };
+  }, [position, query, filter, loading]);
   useEffect(() => {
     if (!historical) return;
     const controller = new AbortController();
@@ -323,10 +338,17 @@ export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision
       <h1 className="workspace-page-title">{zh?"任务":"Tasks"}</h1>
       <div className="actions"><NewPlan projects={projects} lang={props.lang} mutate={props.mutate}/></div>
     </header>
-    <div className="projects-scroll">
+    <div className="projects-scroll" ref={list}>
     <div className="workspace-tasks structured-tasks">
     <div className="task-toolbar">
       <div className="task-filters">
+        <label className="task-filter-menu">
+          {filter==="active"?(zh?"未完成":"Open"):statuses[filter][props.lang]}<ChevronDown size={14}/>
+          <select aria-label={zh?"筛选任务":"Filter tasks"} value={filter} onChange={e=>setFilter(e.target.value as TaskListPosition["filter"])}>
+            <option value="active">{zh?"未完成":"Open"}</option>
+            {groups.map(key=><option key={key} value={key}>{statuses[key][props.lang]}</option>)}
+          </select>
+        </label>
         <button aria-pressed={filter==="active"} onClick={()=>setFilter("active")}>{zh?"未完成":"Open"}</button>
         {groups.map(key=>{
           const Icon=statuses[key].icon;
@@ -334,7 +356,7 @@ export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision
             <Icon className="project-task-mark" size={14}/>{statuses[key][props.lang]}
           </button>;
         })}
-        {schedules&&<button aria-pressed="false" onClick={schedules}>{zh?"周期":"Schedules"}</button>}
+        <button className="task-schedules" onClick={schedules}><History size={15}/>{zh?"定时任务":"Schedules"}</button>
       </div>
       <label className="task-search"><Search size={15}/><input type="search" aria-label={placeholder} placeholder={placeholder} value={query} onChange={e=>setQuery(e.target.value)}/></label>
     </div>

@@ -985,7 +985,10 @@ private struct TimelineEntry<Header: View>: View {
                         text.lineLimit(nil).hidden().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
                     }
             }
-        }.contentShape(Rectangle()).accessibilityElement(children: .combine)
+        }
+        .padding(.vertical, 13)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle()).accessibilityElement(children: .combine)
         VStack(alignment: .leading, spacing: 0) {
             if let jump, let item {
                 Button(action: jump) { content }.buttonStyle(.plain)
@@ -1051,15 +1054,20 @@ private struct TaskTimeline: View {
                 Text("\(Text(name).fontWeight(.semibold).foregroundStyle(SkiffTheme.ink)) \(title)\(suffix)")
                     .foregroundStyle(waiting ? SkiffTheme.amber : SkiffTheme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if jump != nil && waiting {
+                    Text(p.text("去处理", "Review")).font(.caption).foregroundStyle(SkiffTheme.amber).fixedSize()
+                }
                 Text(shortTaskTime(item?.updated_at ?? task.created_at, p, clock: true))
                     .font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.weak).fixedSize()
+                if jump != nil {
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
+                }
             }
         }
         .font(.subheadline)
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.leading, 27).padding(.vertical, 13)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+        .padding(.leading, 27)
         .background(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
                 if !last {
@@ -1605,10 +1613,6 @@ struct AllProjectTasksView: View {
             }
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
-                    NavigationLink { SchedulesView() } label: {
-                        Label(p.text("周期", "Schedules"), systemImage: "clock")
-                    }
-                    .accessibilityIdentifier("skiff-task-schedules")
                     ForEach(ProjectTaskFilter.allCases) { selection in
                         Button {
                             if selection != filter { remote = nil; failed = false; filter = selection }
@@ -1616,6 +1620,11 @@ struct AllProjectTasksView: View {
                             Label(selection.label(p), systemImage: selection.symbol)
                         }
                     }
+                    Divider()
+                    NavigationLink { SchedulesView() } label: {
+                        Label(p.text("定时任务", "Schedules"), systemImage: "clock.arrow.circlepath")
+                    }
+                    .accessibilityIdentifier("skiff-task-schedules")
                 } label: {
                     Label(filter.label(p), systemImage: filter.symbol)
                 }

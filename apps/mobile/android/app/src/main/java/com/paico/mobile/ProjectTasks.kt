@@ -206,8 +206,9 @@ private fun TaskTimeline(model: AppModel, task: ProjectTask, member: String) {
                 }
                 else -> if (waiting) model.t("等待你的确认", "requested confirmation") else model.t("收到你的决定", "received your decision")
             }
-            val source = if (item != null && !item.session_id.isNullOrBlank() && !item.bot_id.isNullOrBlank() &&
-                (item.activity_type != "needs_you" || item.id != task.id)) {
+            val linked = item != null && !item.session_id.isNullOrBlank() && !item.bot_id.isNullOrBlank() &&
+                (item.activity_type != "needs_you" || item.id != task.id)
+            val source = if (linked) {
                 Modifier.testTag("project-activity-${item.activity_type}-${item.id}")
                     .clickable(role = Role.Button, onClickLabel = model.t("查看原消息", "View original message")) {
                         model.openActivity(item)
@@ -220,7 +221,7 @@ private fun TaskTimeline(model: AppModel, task: ProjectTask, member: String) {
                 if (index != rows.lastIndex) drawLine(line, Offset(center.x, center.y + gap), Offset(center.x, size.height), 1.dp.toPx())
                 drawCircle(ring, 4.25.dp.toPx(), center, style = Stroke(1.5.dp.toPx()))
             }.padding(start = 27.dp, top = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     val actor = SpanStyle(color = linear.ink, fontWeight = FontWeight.SemiBold)
                     Text(buildAnnotatedString {
                         withStyle(actor) { append(member.ifBlank { model.t("你", "You") }) }
@@ -228,8 +229,13 @@ private fun TaskTimeline(model: AppModel, task: ProjectTask, member: String) {
                         if (item != null && !(waiting && item.activity_type == "needs_you")) append(" · $badge")
                     }, Modifier.weight(1f).alignByBaseline(), style = MaterialTheme.typography.bodyMedium,
                         color = if (waiting) linear.warning else linear.secondary)
+                    if (linked && waiting) {
+                        Text(model.t("去处理", "Review"), Modifier.alignByBaseline(),
+                            style = MaterialTheme.typography.bodySmall, color = linear.warning)
+                    }
                     Text(messageTime(item?.updated_at ?: task.created_at).orEmpty(), Modifier.alignByBaseline(),
                         style = MaterialTheme.typography.bodySmall, color = linear.weak, softWrap = false)
+                    if (linked) LinearChevronRight(size = 12.dp)
                 }
                 if (item != null && item.summary.isNotBlank() && item.summary != item.action_title) {
                     key(task.id, item.activity_type, item.id) {
@@ -809,15 +815,17 @@ internal fun AllProjectTasksScreen(model: AppModel) {
                     LinearChevronDown(size = 12.dp)
                 }
                 LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    LinearDropdownItem(text = model.t("周期", "Schedules"), modifier = Modifier.testTag("tasks-filter-periodic"), onClick = {
-                        menu = false
-                        model.page = Page.Schedules
-                    })
                     TaskFilter.entries.forEach { option ->
                         LinearDropdownItem(text = model.t(option.zh, option.en), modifier = Modifier.testTag("tasks-filter-${option.wire}"),
                             leadingIcon = { if (option != TaskFilter.Open) TaskStatusGlyph(option.wire) },
                             onClick = { filter = option; menu = false })
                     }
+                    HorizontalDivider(color = linear.border)
+                    LinearDropdownItem(text = pageTitle(model, Page.Schedules), modifier = Modifier.testTag("tasks-filter-periodic"),
+                        leadingIcon = { PageGlyph(Page.Schedules) }, onClick = {
+                            menu = false
+                            model.page = Page.Schedules
+                        })
                 }
             }
             when {

@@ -1165,6 +1165,7 @@ code {
   }
 }
 .chat-scroll {
+  scroll-padding-bottom: var(--overlay-height, 0px);
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -1183,6 +1184,7 @@ code {
   flex-direction: column;
   padding: 0;
 }
+.chat-scroll .chat-inner:not(:has(> .empty:only-child)) { padding-bottom: max(44px, calc(var(--overlay-height, 0px) + 8px)); }
 .chat-inner > .empty { gap: 8px; }
 .chat-inner > .empty > .avatar { order: -1; margin-bottom: 8px; }
 .chat-inner > .empty h3 { font-size: 20px; line-height: 1.35; text-wrap: balance; }
@@ -1496,6 +1498,9 @@ code {
 .activity-card .activity-toggle:focus-visible { outline-offset:-3px; }
 .activity-card .activity-toggle:hover { background:var(--surface-hover-soft); text-decoration:none; }
 .activity-heading { flex:1; min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+@media (max-width: 375px) {
+  .worker-card .activity-heading { white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-height:17px; }
+}
 .activity-toggle > svg { color:var(--muted); flex:none; }
 .activity-toggle[aria-expanded=true] > svg:last-child { transform:rotate(180deg); }
 .activity-content { display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:4px 12px 10px; color:var(--muted); font-size:13px; line-height:1.55; }
@@ -3570,7 +3575,7 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .workspace-brand:hover { background: var(--hover); }
 .workspace-titlebar .icon-button { width: var(--titlebar-action-size); height: var(--titlebar-action-size); }
 .workspace-titlebar-actions { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
-.session-tabs { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-behavior: smooth; }
+.session-tabs { scroll-padding-inline: 16px; display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-behavior: smooth; }
 .session-tabs::-webkit-scrollbar { display: none; }
 @supports (container-type: scroll-state) {
   /* Fade the clipped edge only while more tabs can scroll into view. */
@@ -3590,7 +3595,7 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
     .session-tabs::after { content: ""; right: 0; margin-left: -16px; background: linear-gradient(to left, var(--sidebar) 4px, transparent); }
   }
 }
-.session-tab { display: flex; align-items: center; position: relative; min-width: 104px; max-width: 212px; flex: 0 1 auto; height: var(--titlebar-tab-height); padding: 0 3px 0 9px; gap: 3px; border-radius: var(--titlebar-tab-radius); color: var(--muted); font-weight: 400; }
+.session-tab { display: flex; align-items: center; position: relative; min-width: 104px; flex: none; height: var(--titlebar-tab-height); padding: 0 3px 0 9px; gap: 3px; border-radius: var(--titlebar-tab-radius); color: var(--muted); font-weight: 400; }
 .session-tab + .session-tab { margin-inline-start: 4px; }
 .session-tab:not(.active, :hover) + .session-tab:not(.active, :hover)::before { content: ""; position: absolute; top: 7px; bottom: 7px; inset-inline-start: -2px; width: 1px; background: var(--session-tab-divider); }
 .session-tab:not(.active):hover {
@@ -3603,7 +3608,7 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
   font-weight: 550;
 }
 .session-tab :focus-visible { outline-offset: -2px; border-radius: 5px; }
-.session-tab-select { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; height: 100%; text-align: left; }
+.session-tab-select { display: flex; align-items: center; gap: 6px; min-width: 0; flex: auto; height: 100%; text-align: left; }
 
 /* Keep the completed state available to screen readers without marking every read tab. */
 .session-tab-select .session-status-ring.complete-read {
@@ -3612,7 +3617,7 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
   height: 1px;
   clip-path: inset(50%);
 }
-.session-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: 12px; }
+.session-tab-title { max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: 12px; }
 .session-tab-close { display: grid; place-items: center; width: var(--titlebar-tab-close-size); height: var(--titlebar-tab-close-size); border-radius: 5px; flex: none; color: var(--muted); transition: opacity 120ms ease; }
 @media (hover: hover) and (pointer: fine) {
   .session-tab:not(.active, :hover, :focus-within) .session-tab-close { opacity: 0; }
@@ -3691,9 +3696,9 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .runtime-panel > div + div { border-top:1px solid var(--chat-hairline); }
 .runtime-title { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; text-align:left; padding:0; color:var(--ink-muted); }
 button.runtime-title:hover { color:var(--text); }
-.runtime-tabs { display:flex; gap:6px; padding:6px; margin:-6px; overflow:auto; scrollbar-width:none; }
+.runtime-tabs { display:flex; align-items:center; gap:6px; padding:6px; margin:-6px; overflow:auto; scrollbar-width:none; }
 .runtime-panel + .runtime-tabs { margin-top:7px; }
-.runtime-tabs .running-bookmark { box-shadow:var(--chat-tab-shadow); border:0; display:flex; align-items:center; gap:6px; white-space:nowrap; font-size:12.5px; font-weight:500; min-height:28px; padding:0 9px; background:var(--chat-tab); color:var(--ink-muted); border-radius:7px; }
+.runtime-tabs .running-bookmark { flex:none; box-shadow:var(--chat-tab-shadow); border:0; display:flex; align-items:center; gap:6px; white-space:nowrap; font-size:12.5px; font-weight:500; min-height:28px; padding:0 9px; background:var(--chat-tab); color:var(--ink-muted); border-radius:7px; }
 .runtime-tabs .running-bookmark[aria-expanded=true] { background:var(--chat-active); color:var(--text); }
 .runtime-tabs [data-kind=device][aria-expanded=true] { color:var(--amber); background:var(--chat-device); }
 .runtime-tabs [data-kind=collaboration][aria-expanded=true] { color:var(--accent-text); background:var(--chat-collaboration); }
@@ -3712,9 +3717,12 @@ button.runtime-title:hover { color:var(--text); }
 @media (max-width:768px), (pointer:coarse) {
   .runtime-panel > div { min-height:44px; }
   .runtime-stop, .runtime-panel .queue-actions button, .composer-actions .composer-queue { width:44px; min-height:44px; }
+  .running-worker-row { position:relative; }
+  .running-worker-row button.runtime-title { min-height:44px; }
+  .running-worker-row button.runtime-title::before { content:""; position:absolute; inset:0 44px 0 0; }
   .runtime-tabs { padding-block:8px; margin-block:0; }
-  .runtime-tabs .running-bookmark { position:relative; flex:none; padding-inline:7px; }
-  .runtime-tabs button.running-bookmark::before { content:""; position:absolute; inset:-8px 0; }
+  .runtime-tabs .running-bookmark { position:relative; padding-inline:7px; }
+  .runtime-tabs button::before { content:""; position:absolute; inset:-8px 0; }
 }
 @media (max-width:360px) {
   .runtime-tabs:has(:nth-child(3)) { gap:4px; }
@@ -3788,6 +3796,8 @@ button.runtime-title:hover { color:var(--text); }
   .memory-save-hint.is-exiting { transform: none; }
 }
 .attention-bookmark {
+  pointer-events: auto;
+  flex: none;
   position: relative;
   height: 28px;
   padding: 0 10px;
@@ -3801,11 +3811,6 @@ button.runtime-title:hover { color:var(--text); }
 .attention-bookmark { color: var(--danger); background-color: var(--danger-bg); }
 .attention-bookmark:hover, .attention-bookmark[aria-expanded="true"] { background-color: color-mix(in srgb,var(--danger) 13%,var(--surface)); }
 .attention-highlight { outline: 2px solid var(--status-attention); outline-offset: 3px; border-radius: 6px; }
-@media (pointer: coarse), (max-width: 767px) {
-  .attention-bookmark { height: 32px; }
-  /* Extend the hit area into the surrounding gap, keeping the composer clear. */
-  .activity-bookmarks > button::before { content: ""; position: absolute; inset: -7px 0; }
-}
 .attention-popover { width: min(340px, calc(100vw - 16px)); max-height: min(45dvh, 360px); transform-origin: bottom center; }
 .running-activity-icon { display: grid; place-items: center; flex: 0 0 24px; color: var(--muted); }
 .running-session-item { display: flex; align-items: center; text-align: left; gap: 9px; width: 100%; padding: 8px; border-radius: var(--floating-item-radius); color: var(--text); }
@@ -4520,7 +4525,7 @@ button.structured-task-link:hover { background:var(--hover); }
 .structured-task .task-project { max-width:30%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .structured-task .task-start:hover,.structured-task .task-project:hover { background:var(--selected); color:var(--text); }
 .structured-task-list + .project-task-label { margin-top:6px; }
-.workspace-tasks { max-width:900px; margin:auto; }
+.workspace-tasks { max-width:900px; margin:auto; container-type:inline-size; }
 .workspace-tasks .structured-task-list { gap: 9px; }
 .workspace-tasks .structured-task { background: var(--bg); }
 .workspace-tasks .structured-task-head { padding: 10px; align-items: baseline; }
@@ -4537,7 +4542,24 @@ button.structured-task-link:hover { background:var(--hover); }
 .workspace-tasks button.project-activity-row:hover strong { color: var(--accent-text); }
 .task-group + .task-group { margin-top: 12px; }
 .task-group > .project-task-label { margin-bottom: 7px; }
-.workspace-tasks .task-filters { flex-wrap:wrap; }
+.task-filter-menu { display:none; position:relative; align-items:center; gap:4px; padding:0 8px; font-size:13px; white-space:nowrap; }
+.task-filter-menu select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.task-filter-menu:focus-within { outline:2px solid var(--accent); border-radius:6px; }
+.task-schedules::before { content:""; height:16px; border-left:1px solid var(--line); margin-right:6px; }
+@container (max-width: 739px) {
+  .workspace-tasks .task-filters button[aria-pressed]:not([data-status=needs-you]),
+  .workspace-tasks .task-filters button[aria-pressed=true] { display:none; }
+  .task-filter-menu { display:flex; }
+}
+@container (max-width: 355px) {
+  .workspace-tasks .task-filters { gap:0; font-size:12px; }
+  .workspace-tasks .task-filters :is(button,.task-filter-menu) { font-size:inherit; padding-inline:3px; gap:3px; }
+  .workspace-tasks .task-filters [data-status] svg { display:none; }
+}
+@media (pointer:coarse), (max-width:767px) {
+  .task-detail header button, .task-more.icon-button, .workspace-tasks .task-filters button,
+  .task-filter-menu { min-width:44px; min-height:44px; }
+}
 .workspace-tasks .task-filters button { display:inline-flex; gap:5px; align-items:center; justify-content:center; white-space:nowrap; }
 .task-filters .project-task-mark { margin:0; }
 .task-filters [data-status=doing] .project-task-mark { color:var(--status-running); }
@@ -4565,13 +4587,14 @@ button.structured-task-link:hover { background:var(--hover); }
 @media(max-width:767px) {
   .task-search, .task-search input[type="search"] { width:100%; }
   .task-search input[type="search"] { font-size: 16px; height: 44px; }
-  .projects-top button, .structured-task .task-start, .structured-task .task-more,
+  .projects-top button, .structured-task .task-start,
   .structured-tasks button.structured-task-link, .structured-tasks button.project-activity-row { min-width: 44px; min-height: 44px; }
   button.project-task-overflow, .project-task-overflow button, .project-task-history {
     width: 100%; min-height: 44px; text-align: left; font-size: 13px;
   }
   .workspace-tasks .task-filters { width: 100%; }
-  .workspace-tasks .task-filters button { min-width:44px; font-size:12px; padding-inline:3px; white-space:normal; }
+  .workspace-tasks .task-filters button { flex:none; }
+  .workspace-tasks .task-schedules { margin-left:auto; }
   .project-detail-switch .secondary { min-height:44px; }
   .task-filters button { flex: 1 1 auto; min-height: 44px; padding: 5px; }
   .structured-task .task-start { justify-content: center; }
@@ -4952,6 +4975,8 @@ button.structured-task-link:hover { background:var(--hover); }
 .timeline-body[data-expanded=false] { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
 .timeline-toggle { margin:-12px 0 0 27px; min-width:44px; min-height:44px; text-align:left; color:var(--ink-muted); font-size:12px; }
 .timeline-toggle:hover { text-decoration:underline; }
+.timeline-end { display:inline-flex; align-items:center; gap:4px; font-size:12px; white-space:nowrap; }
+.timeline-end > span { color:var(--amber); margin-right:4px; }
 .timeline-row time { font-variant-numeric:tabular-nums; }
 button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text); text-decoration:underline; text-underline-offset:3px; }
 .macro-row b { font-weight:500; font-size:12px; color:var(--ring); background:color-mix(in srgb,var(--ring) 10%,transparent); border-radius:4px; padding:2px 5px; white-space:nowrap; }
@@ -4982,6 +5007,12 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
   .macro-row .project-task-meta { padding-top:0; min-height:44px; }
 }
 
+@media(max-width:375px) {
+  .task-detail[data-status=planned] header { gap:3px; margin-inline:-6px; }
+  .task-detail header button { white-space:nowrap; }
+  .task-detail .task-start svg { display:none; }
+  .task-detail .task-state { gap:3px; padding-inline:4px; }
+}
 .device-empty-guide { text-wrap: balance; }
 .profile-canvas > .pai-engine-entry {
   display: grid;

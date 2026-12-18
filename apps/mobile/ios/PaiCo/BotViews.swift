@@ -2010,7 +2010,7 @@ struct WorkspaceActionCard: View {
 
 private struct DecisionOptionRow: View {
     @EnvironmentObject private var p: Preferences
-    let index: Int
+    let index: Int?
     let label: String
     let detail: String?
     let recommended: Bool?
@@ -2023,7 +2023,8 @@ private struct DecisionOptionRow: View {
                 ZStack {
                     Circle().fill(selected ? SkiffTheme.accent : SkiffTheme.hover)
                     if selected { Image(systemName: "checkmark").foregroundStyle(.white) }
-                    else { Text(String(index + 1)).foregroundStyle(SkiffTheme.muted) }
+                    else if let index { Text(String(index + 1)).foregroundStyle(SkiffTheme.muted) }
+                    else { Circle().strokeBorder(SkiffTheme.weak, lineWidth: 1.5) }
                 }.frame(width: 20, height: 20).font(.caption)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(label).foregroundStyle(SkiffTheme.ink)
@@ -2732,6 +2733,7 @@ private struct PendingItemCard: View {
 
     var body: some View {
         let pending = status == nil && ["needs-you", "blocked"].contains(item.status)
+        let implicitChoice = item.options == nil && (item.question_card?.fields.isEmpty ?? true)
         let done = item.status == "done"
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -2754,19 +2756,24 @@ private struct PendingItemCard: View {
                     ForEach(Array(field.options.enumerated()), id: \.element.id) { index, option in
                         let ids = selected(field)
                         let checked = ids.contains(option.id)
-                        DecisionOptionRow(index: index, label: option.label, detail: option.reason, recommended: option.recommended, selected: checked) {
+                        DecisionOptionRow(index: implicitChoice ? nil : index,
+                                          label: implicitChoice ? p.text("同意此计划", "Agree to this plan") : option.label,
+                                          detail: option.reason, recommended: option.recommended, selected: checked) {
                             selections[field.id] = checked ? ids.filter { $0 != option.id } : field.mode == "multiple" ? ids + [option.id] : [option.id]
                         }.disabled(option.online == false)
                     }
                 }
                 SkiffInputFrame(minHeight: 44, fill: SkiffTheme.canvas) {
-                    TextField(p.text("补充说明，或直接输入你的决定（可选）…", "Add a note or enter your own decision…"), text: $note)
+                    TextField(implicitChoice ? (selections["item"]?.isEmpty != false
+                              ? p.text("或输入其他决定", "Or enter another decision")
+                              : p.text("补充说明（可选）", "Add a note (optional)"))
+                              : p.text("补充说明，或直接输入你的决定（可选）…", "Add a note or enter your own decision…"), text: $note)
                         .font(.system(size: 13.5)).textFieldStyle(.plain)
                 }
                 HStack {
                     Button(p.text("取消任务", "Cancel task")) { submit(true) }.buttonStyle(.plain).foregroundStyle(SkiffTheme.muted)
                     Spacer()
-                    Button(p.text("确认提交", "Confirm")) { submit(false) }.buttonStyle(MessageActionStyle(.primary)).disabled(answer.isEmpty)
+                    Button(implicitChoice ? p.text("提交决定", "Submit decision") : p.text("确认提交", "Confirm")) { submit(false) }.buttonStyle(MessageActionStyle(.primary)).disabled(answer.isEmpty)
                 }.font(.subheadline)
             } else if !item.decision.isEmpty {
                 Text(item.decision).font(.subheadline)

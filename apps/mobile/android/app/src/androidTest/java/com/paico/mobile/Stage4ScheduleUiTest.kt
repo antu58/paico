@@ -30,7 +30,7 @@ class Stage4ScheduleUiTest {
         fun openSchedules() {
             node(if (wide) "rail-Tasks" else "nav-Tasks").assertIsDisplayed().performClick()
             node("tasks-filter").performClick()
-            node("tasks-filter-periodic").performClick()
+            node("tasks-filter-periodic").performScrollTo().performClick()
             node("schedule-screen").assertIsDisplayed()
         }
         ready()
@@ -56,6 +56,15 @@ class Stage4ScheduleUiTest {
                 compose.onNodeWithText(t("扩展", "Extensions")).assertIsDisplayed()
                 shot("me")
             }
+            node(if (wide) "rail-Tasks" else "nav-Tasks").performClick()
+            node("tasks-filter").performClick()
+            node("tasks-filter-planned").performClick()
+            node("tasks-query").performTextReplacement("T-")
+            node("tasks-query").performImeAction()
+            openSchedules()
+            Espresso.pressBack()
+            node("tasks-query").assertTextContains("T-")
+            node("tasks-filter").assertTextContains(t("待规划", "Backlog"))
             openSchedules()
             compose.onAllNodesWithTag("page-top-bar").assertCountEquals(1)
             node("primary-bottom-nav").assertDoesNotExist()

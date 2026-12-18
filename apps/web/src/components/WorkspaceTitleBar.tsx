@@ -41,7 +41,15 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
   } as CSSProperties;
   const activeTab = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    activeTab.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    const tab = activeTab.current;
+    if (!tab) return;
+    const reveal = () => tab.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(tab.parentElement!);
+    observer.observe(tab);
+    return () => observer.disconnect();
   }, [activeSessionId, tabs.length]);
   const panelToggle = <IconButton label={panelOpen ? (zh ? "收起派派详情" : "Collapse Pai Details") : (zh ? "展开派派详情" : "Expand Pai Details")} onClick={togglePanel}>{panelOpen ? <PanelRightClose size={18} strokeWidth={1.6} /> : <PanelRightOpen size={18} strokeWidth={1.6} />}</IconButton>;
   return (

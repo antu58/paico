@@ -367,7 +367,9 @@ fun AppShell(model: AppModel) {
             if (wide && current == Page.Search) model.page = Page.Bots
         }
         var userDialog by rememberSaveable(model.pushNavigationVersion) { mutableStateOf<TabletUserAction?>(null) }
-        BackHandler(current !in (if (wide) railPages else primaryPages)) { model.page = Page.Me }
+        BackHandler(current !in (if (wide) railPages else primaryPages)) {
+            model.page = if (current == Page.Schedules) Page.Tasks else Page.Me
+        }
         val showBottomNav = model.taskDetail == null && showBottomNavigation(wide, current, detail)
         Scaffold(
             containerColor = linear.canvas,

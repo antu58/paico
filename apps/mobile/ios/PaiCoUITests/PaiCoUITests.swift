@@ -37,6 +37,54 @@ import UIKit
 }
 
 final class PaiCoUITests: XCTestCase {
+    @MainActor func testDefaultDecisionRequiresExplicitSubmission() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-light"]
+        app.launch()
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-sidebar-session-")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 12))
+        row.tap()
+        let submit = app.buttons["提交决定"].firstMatch
+        let choice = app.buttons["同意此计划"].firstMatch
+        XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        XCTAssertFalse(submit.isEnabled)
+        choice.tap()
+        XCTAssertTrue(submit.isEnabled)
+        choice.tap()
+        XCTAssertFalse(submit.isEnabled)
+        let note = app.textFields["或输入其他决定"].firstMatch
+        note.tap()
+        note.typeText("Later")
+        XCTAssertTrue(submit.isEnabled)
+    }
+
+    @MainActor func testSchedulesReturnToFilteredTasks() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        app.launchArguments = ["--preview", "--preview-stage2", "--preview-task-tabs", "--ui-testing-fresh", "--preview-zh"]
+        app.launch()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let tasks = app.buttons[phone ? "skiff-phone-tab-tasks" : "skiff-rail-tasks"].firstMatch
+        XCTAssertTrue(tasks.waitForExistence(timeout: 12))
+        tasks.tap()
+        let filter = app.buttons["skiff-project-task-filter"].firstMatch
+        filter.tap()
+        app.buttons["待规划"].firstMatch.tap()
+        let query = app.textFields["skiff-project-task-query"].firstMatch
+        query.tap()
+        query.typeText("T-006\n")
+        filter.tap()
+        app.buttons["skiff-task-schedules"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-schedule-count"].firstMatch.waitForExistence(timeout: 8))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(query.waitForExistence(timeout: 5))
+        XCTAssertEqual(query.value as? String, "T-006")
+        XCTAssertTrue(filter.label.contains("待规划"))
+    }
+
     @MainActor func testTaskActivityLoop() {
         continueAfterFailure = false
         let phone = UIDevice.current.userInterfaceIdiom == .phone

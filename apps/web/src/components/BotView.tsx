@@ -455,6 +455,7 @@ export function BotView({
   const [dragging,setDragging]=useState(false);
   const fileInput=useRef<HTMLInputElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
   const collaborationById = new Map(state.collaborations?.map(c => [c.id, c]));
   const linkedWorkers = session ? sessionWorkers(session, state.workers) : [];
   const activeWorkers = linkedWorkers.filter(w => isActiveWorker(w.status));
@@ -501,7 +502,26 @@ export function BotView({
       attachments:turn.attachments,local_files:turn.local_files,created_at:turn.startedAt});
   }
   const lastLocal = localRows.get(timeline.at(-1)?.message_id ?? "");
+  const attention = useMemo(() => attentionEntries(state, lang), [state, lang]);
+  const hasActivity = Boolean(attention.length || activeWorkers.length || activeCollaborations.length || queued.length);
+  const showOverlay = Boolean(session && (hasActivity || memorySave || mentions.panel));
   const pinned=useRef(true),lastScrollSession=useRef<string|undefined>(undefined);
+  useLayoutEffect(() => {
+    const view = scroll.current, bar = overlay.current;
+    if (!view || !bar) return;
+    const measure = () => {
+      const atEnd = view.scrollHeight - view.clientHeight - view.scrollTop < 2;
+      view.style.setProperty("--overlay-height", bar.offsetHeight + "px");
+      if (atEnd) view.scrollTop = view.scrollHeight;
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(bar);
+    return () => {
+      observer?.disconnect();
+      view.style.removeProperty("--overlay-height");
+    };
+  }, [showOverlay]);
   useLayoutEffect(() => {
     const switched=lastScrollSession.current!==session?.session_id;
     lastScrollSession.current=session?.session_id;
@@ -560,7 +580,6 @@ export function BotView({
       viewport.removeEventListener("scroll", fit);
     };
   }, [Boolean(session)]);
-  const attention = useMemo(() => attentionEntries(state, lang), [state, lang]);
   const [focusEntry, setFocusEntry] = useState<AttentionEntry>();
   useEffect(() => {
     if (!focusEntry || focusEntry.session !== session?.session_id) return;
@@ -964,20 +983,18 @@ export function BotView({
           </div>
         </div>
         {session && <div className="composer-wrap">
-          {(attention.length > 0 || memorySave || activities.length > 0 || queued.length > 0 || mentions.panel) &&
-            <div className="composer-overlay">
-              {(attention.length > 0 || memorySave) && <div className="activity-bookmarks">
-                {attention.length > 0 && <AttentionBookmark entries={attention} bots={state.bots} lang={lang}
-                  openEntry={entry => {setFocusEntry({...entry}); if (entry.session !== session.session_id) selectSession(entry.session);}}/>}
-                {memorySave && <MemorySaveHint status={memorySave} lang={lang} />}
-              </div>}
-              {(activities.length > 0 || queued.length > 0) && <ActivityBar key={session.session_id}
-                items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
-                  id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
-                  action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id})
-                }))}/>}
-              {mentions.panel}
-            </div>}
+          {showOverlay && <div className="composer-overlay" ref={overlay}>
+            {memorySave && <div className="activity-bookmarks"><MemorySaveHint status={memorySave} lang={lang} /></div>}
+            {hasActivity && <ActivityBar key={session.session_id}
+              items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
+                id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
+                action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id})
+              }))}>
+              {attention.length > 0 && <AttentionBookmark entries={attention} bots={state.bots} lang={lang}
+                openEntry={entry => {setFocusEntry({...entry}); if (entry.session !== session.session_id) selectSession(entry.session);}}/>}
+            </ActivityBar>}
+            {mentions.panel}
+          </div>}
           <form
             className={"composer"+(dragging?" composer-dragging":"")}
             onDragOver={e=>{if(e.dataTransfer.types.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect=composerDisabled?"none":"copy";if(!composerDisabled)setDragging(true);}}}

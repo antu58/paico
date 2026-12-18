@@ -1093,8 +1093,18 @@ describe("scheduled tasks", () => {
   const row = (id: string) => host.querySelector<HTMLElement>(`[data-schedule-id="${id}"]`)!;
   const action = (id: string, label: string) => [...row(id).querySelectorAll<HTMLButtonElement>(".schedule-action")].find(b => b.textContent === label)!;
   const toggle = (id: string) => row(id).querySelector<HTMLButtonElement>('[role="switch"]')!;
-  const go = async () => {await click(titleButton("任务"));await click([...host.querySelectorAll<HTMLButtonElement>(".task-filters button")].find(b=>b.textContent==="周期")!);};
+  const go = async () => {await click(titleButton("任务"));await click([...host.querySelectorAll<HTMLButtonElement>(".task-filters button")].find(b=>b.textContent==="定时任务")!);};
   const modalButton = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("dialog .modal-footer button")].find(b=>b.textContent===name)!;
+  it("keeps task filters and search on the return from schedules", async () => {
+    await render();
+    await click(titleButton("任务"));
+    await click(host.querySelector<HTMLButtonElement>(".task-filters [data-status=planned]")!);
+    await typeText(host.querySelector<HTMLInputElement>(".task-search input")!, "T-006");
+    await click(host.querySelector<HTMLButtonElement>(".task-schedules")!);
+    await click(titleButton("返回任务"));
+    expect(host.querySelector<HTMLSelectElement>(".task-filter-menu select")?.value).toBe("planned");
+    expect(host.querySelector<HTMLInputElement>(".task-search input")?.value).toBe("T-006");
+  });
   it("shows quota, all four facts and statuses; toggles, runs and finishes through preview events", async () => {
     await render();
     await go();
@@ -2854,7 +2864,7 @@ describe("project activity and directed messages", () => {
     }
     expect(message("ordinary").querySelector(".message-source")).toBeNull();
     expect(message("ordinary").querySelectorAll(".queue-actions button")).toHaveLength(2);
-    expect(host.querySelector(".composer-overlay > .activity-bookmarks + .session-runtime")).not.toBeNull();
+    expect(host.querySelector(".composer-overlay > .session-runtime .runtime-tabs .attention-bookmark")).not.toBeNull();
     expect(host.querySelector(".composer-overlay + form.composer")).not.toBeNull();
   });
 
@@ -3000,7 +3010,7 @@ describe("composer activity bookmark", () => {
     fixture.collaborations = [order,{...order,id:"one-way",title:"One-way notice",expect_reply:false}];
     localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
     await render();
-    expect(host.querySelectorAll(".runtime-tabs button")).toHaveLength(2);
+    expect(host.querySelectorAll(".runtime-tabs button[data-kind]")).toHaveLength(2);
     expect(bookmark()?.textContent).toBe("设备运行中 · 1");
     expect(bookmark()?.querySelector("svg")).not.toBeNull();
     await click(host.querySelector<HTMLButtonElement>('.runtime-tabs [data-kind="collaboration"]')!);
@@ -4135,6 +4145,8 @@ describe("stage 2 projects and workspace configuration",()=>{
       undefined,run.summary,collab.summary,"检查完成","确认继续？","未连上设备",
     ]);
     expect(rows.map(r=>!!r.querySelector("button"))).toEqual([false,true,true,true,false,false]);
+    expect(rows.map(r=>!!r.querySelector(".timeline-end svg"))).toEqual([false,true,true,true,false,false]);
+    expect(rows[4].textContent).not.toContain("去处理");
     expect(rows[1].querySelector("button time")).not.toBeNull();
     expect(rows[1].querySelector("button")?.textContent).toContain(run.summary);
     expect(rows[1].textContent).not.toContain("查看对话");

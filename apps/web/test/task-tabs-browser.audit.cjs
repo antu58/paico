@@ -62,7 +62,7 @@ async function audit(page, platform, theme, app) {
   const nav = page.locator(phone?".mobile-nav":".rail");
   const labels = phone ? await nav.locator("button").allTextContents()
     : await nav.locator(".rail-button:not(.search-rail-button)").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("aria-label")));
-  assert.deepEqual(labels,phone?["对话","任务","设备","搜索","我的"]:["对话","任务","项目","技能","设备","定时任务"]);
+  assert.deepEqual(labels,phone?["对话","任务","设备","搜索","我的"]:["对话","任务","项目","技能","设备"]);
   const button = (scope,name) => scope.getByRole("button",{name,exact:true});
   await button(nav,"任务").click();
   const list = page.locator(".workspace-tasks");
@@ -105,8 +105,13 @@ async function audit(page, platform, theme, app) {
   await shot("source");
   assert.equal(await page.locator(".task-detail").count(),0);
   await button(nav,"任务").click();
+  const filter = async label => {
+    const menu = list.locator(".task-filter-menu select");
+    if (await menu.isVisible()) await menu.selectOption({label});
+    else await button(list,label).click();
+  };
   for (const [scene,label] of [["doing","进行中"],["todo","待办"],["backlog","待规划"],["done","已完成"],["canceled","已取消"]]) {
-    await button(list,label).click();
+    await filter(label);
     await list.locator(".structured-task").first().waitFor();
     if (!app) await shot(scene);
   }
@@ -117,7 +122,7 @@ async function audit(page, platform, theme, app) {
   await form.locator("select").last().selectOption("project-web");
   if (!app) await shot("create");
   await button(form,"创建").click();
-  await button(list,"待办").click();
+  await filter("待办");
   await list.locator(".structured-task").filter({hasText:"核对周报"}).locator(".task-project").waitFor();
   if(phone) {
     await button(nav,"我的").click();

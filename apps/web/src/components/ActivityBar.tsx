@@ -21,7 +21,8 @@ type QueueEntry = {
   action?: (type: "session.queue.cancel" | "session.queue.interrupt") => void;
 };
 
-export function ActivityBar({items, queue, lang, disabled}: {
+export function ActivityBar({items, queue, lang, disabled, children}: {
+  children?: React.ReactNode;
   items: Activity[];
   queue: QueueEntry[];
   lang: "zh" | "en";
@@ -77,6 +78,7 @@ export function ActivityBar({items, queue, lang, disabled}: {
       </div>)}
     </div>}
     <div className="runtime-tabs">
+      {children}
       {(Object.keys(labels) as Panel[]).map(kind => {
         const count = kind === "queue" ? queue.length : items.filter(i => i.kind === kind).length;
         if (!count) return null;

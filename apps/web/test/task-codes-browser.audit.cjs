@@ -44,7 +44,12 @@ async function audit(browser, width, height, theme, lang) {
     await button(page.locator(width<768?".mobile-nav":".rail"),zh?"任务":"Tasks").click();
     await global.locator('[data-task-code="T-006"][data-status="doing"]').waitFor();
     await shot("open");
-    await button(global,zh?"待规划":"Backlog").click();
+    const filter = async (key,label) => {
+      const menu = global.locator(".task-filter-menu select");
+      if (await menu.isVisible()) await menu.selectOption(key);
+      else await button(global,label).click();
+    };
+    await filter("planned",zh?"待规划":"Backlog");
     const search=global.locator("input[type=search]");
     await search.fill("t-007");
     assert.equal(await global.locator(".task-code").count(),1);
@@ -58,7 +63,7 @@ async function audit(browser, width, height, theme, lang) {
     await button(page.locator("dialog.modal[open]"),cancel).click();
     await card(global,7).waitFor({state:"hidden"});
     await page.waitForFunction(()=>JSON.parse(localStorage.getItem("skiff.preview.v2"))?.closed_project_tasks.some(t=>t.code==="T-007"&&t.status==="canceled"));
-    await button(global,zh?"已取消":"Canceled").click();
+    await filter("canceled",zh?"已取消":"Canceled");
     await card(global,7).waitFor();
     await shot("history");
     await page.keyboard.press(process.platform==="darwin"?"Meta+k":"Control+k");

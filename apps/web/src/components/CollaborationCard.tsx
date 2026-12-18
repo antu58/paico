@@ -56,7 +56,9 @@ export function ActivityDisclosure({icon, heading, status, lang, children, devic
   }
   useLayoutEffect(()=>{
     const el = card.current;
-    if (!el || before.current == null || !el.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!el || before.current == null) return;
+    if (expanded) el.scrollIntoView?.({block:"nearest",behavior:"instant"});
+    if (!el.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const motion = el.animate([{height:before.current+"px"},{height:el.offsetHeight+"px"}],{duration:180,easing:"ease-out"});
     before.current = null;
     return ()=>motion.cancel();
