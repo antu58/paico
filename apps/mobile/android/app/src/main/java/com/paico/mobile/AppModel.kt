@@ -715,6 +715,20 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal var notificationCenter by mutableStateOf(NotificationCenterState())
         private set
     internal var notificationOpen by mutableStateOf(false)
+    internal var appUpdate by mutableStateOf<AppUpdate?>(null)
+    internal var betaUpdates by mutableStateOf(settings.getBoolean("betaUpdates", false))
+        private set
+    internal val releaseTransport = transport
+    internal fun changeBetaUpdates(enabled: Boolean) {
+        settings.edit().putBoolean("betaUpdates", enabled).remove("dismissedUpdate").apply()
+        appUpdate = null
+        betaUpdates = enabled
+    }
+    internal fun dismissUpdate() {
+        val update = appUpdate?.takeUnless { it.forced } ?: return
+        settings.edit().putString("dismissedUpdate", update.id).apply()
+        appUpdate = null
+    }
     internal var retryingNotifications by mutableStateOf(emptySet<String>())
         private set
     private var notificationRevision = 0L

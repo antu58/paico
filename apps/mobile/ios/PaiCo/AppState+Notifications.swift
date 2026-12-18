@@ -15,7 +15,7 @@ extension AppState {
         workspace.notifications.filter(\.pending).sorted { ($0.updated_at, $0.id) > ($1.updated_at, $1.id) }
     }
     var currentOperationToast: OperationToast? { operationToasts.first }
-    var hasPendingNotifications: Bool { !pendingNotifications.isEmpty }
+    var hasPendingNotifications: Bool { appUpdate != nil || !pendingNotifications.isEmpty }
 
     func applyNotification(_ notice: UserNotification) {
         notificationRevision += 1; revision += 1

@@ -77,6 +77,7 @@ import { nodeListName, WorkspaceSidebar, type Page } from "./components/Workspac
 import { useVisibleIndicator } from "./components/useVisibleIndicator";
 import { WorkspaceTitleBar } from "./components/WorkspaceTitleBar";
 import { attentionEntries } from "./api/attention";
+import { version as webVersion } from "../package.json";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { applyNotificationEvent, notificationCopy, updatePendingNotifications } from "./api/notifications";
 import { DeleteMemberDialog } from "./components/DeleteMemberDialog";
@@ -208,7 +209,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     try {
       options={
         baseUrl:(import.meta.env.VITE_API_BASE||"").replace(/\/$/,"")+"/push",appId:"skiff",
-        deviceId:stablePushDeviceId(localStorage,platform),appVersion:desktop?.appVersion||"0.1.0",locale:navigator.language,
+        deviceId:stablePushDeviceId(localStorage,platform),appVersion:desktop?.appVersion||webVersion,locale:navigator.language,
         authTokenProvider:async()=>{const value=await validAuth();if(!value||authIdentity()!==identity)throw Error("Account changed");return value.token;},
         fetchImpl:(input:RequestInfo|URL,init?:RequestInit)=>fetch(input,{...init,redirect:"error",signal:AbortSignal.timeout(5000)})
       };

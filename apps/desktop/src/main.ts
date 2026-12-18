@@ -1,3 +1,5 @@
+import { AppUpdater } from "./app-updater";
+import type { UpdateState } from "../../web/src/update-state";
 import { NativePushNotices } from "./push-notifications";
 import {
   app,
@@ -51,6 +53,7 @@ import { PowerSaveManager, preventSleepMenuItem } from "./power-save";
 import { credentialStorage, desktopProfile, localizedAppName, nativeMenuLabel, trayLabels, trayMenuTemplate, windowBackgroundColor } from "./branding";
 import { applyWindowChromeTheme, getWindowChrome, windowChromeOptions, type TitleBarTheme } from "./window-chrome";
 import {
+  loadBuildConfig,
   loadServerSettings,
   resolveProxy,
   toElectronProxyRules,
@@ -59,6 +62,7 @@ import {
 } from "./server-settings";
 
 
+const desktopBuild = require("../package.json");
 const webRoot = app.isPackaged
   ? join(process.resourcesPath, "web")
   : resolve(__dirname, "../../web/dist");
@@ -608,6 +612,51 @@ function installIpc() {
   powerMonitor.on("resume",()=>{suspended=false;viewChanged();});
   handle("skiff:view-idle",()=>!locked&&!suspended&&window&&!window.isDestroyed()&&window.isVisible()&&window.isFocused()&&!window.isMinimized()
     ?powerMonitor.getSystemIdleTime()*1000:60000);
+  if (process.platform === "darwin" || process.platform === "win32") {
+    const publish = (state: UpdateState, open = false) => {
+      if (window && !window.isDestroyed() && new URL(window.webContents.getURL() || "about:blank").origin === trustedOrigin)
+        window.webContents.send("skiff:update-state", state, open);
+    };
+    const updater = new AppUpdater({
+      gateway: gateway(), settings: desktopSettingsPath(), platform: process.platform === "darwin" ? "macos" : "windows",
+      arch: process.arch, current: desktopBuild,
+      target: { packaged: app.isPackaged, exe: process.execPath, bundleId: loadBuildConfig(app.isPackaged).apple_bundle_id },
+      request: (url, options) => desktopSession().fetch(url, options),
+      publish,
+      notify: (release, beta) => {
+        if (!Notification.isSupported()) return false;
+        const zh = /^zh(?:[-_]|$)/i.test(systemLocale());
+        const title = (zh ? "发现新版本 " + release.label : "Version " + release.label + " available")
+          + (beta ? zh ? " · 测试版" : " · Beta" : "");
+        const note = new Notification({ title, body: release.notes || localizedAppName(systemLocale()) });
+        note.on("click", () => {
+          showWindow();
+          publish(updater.state, true);
+        });
+        note.show();
+        return true;
+      },
+      quit: () => app.quit(),
+    });
+    let started = false;
+    handle("skiff:update-state", () => {
+      if (!started) {
+        started = true;
+        const check = () => {
+          if (!quitting) void updater.check();
+          setTimeout(check, 4 * 60 * 60_000).unref();
+        };
+        setTimeout(check, 4000).unref();
+      }
+      return updater.state;
+    }, false, true);
+    handle("skiff:update-beta", beta => updater.setBeta(beta), false, true);
+    handle("skiff:update-install", id => updater.install(id), false, true);
+    handle("skiff:update-dismiss", id => updater.dismiss(id), false, true);
+    handle("skiff:update-reveal", () => {
+      if (updater.state.error === "readonly" && updater.verifiedZip) shell.showItemInFolder(updater.verifiedZip);
+    }, false, true);
+  }
   const pushNotices = new NativePushNotices(
     ({title,body})=>Notification.isSupported()?new Notification({title,body}):undefined,
     deepLink=>{
@@ -655,7 +704,7 @@ async function createWindow() {
     webPreferences: {
       session: desktopSession(),
       preload: join(__dirname, "preload.js"),
-      additionalArguments: ["--skiff-window-chrome=" + JSON.stringify(chrome), "--skiff-app-version=" + app.getVersion()],
+      additionalArguments: ["--skiff-window-chrome=" + JSON.stringify(chrome), "--skiff-app-version=" + desktopBuild.version, "--skiff-app-build=" + desktopBuild.build_number],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

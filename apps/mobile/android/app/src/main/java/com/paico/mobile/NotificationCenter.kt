@@ -154,7 +154,7 @@ internal fun NotificationBell(model: AppModel, compact: Boolean = false) {
                 drawPath(path, color, style = Stroke(1.65f * s, join = StrokeJoin.Round, cap = StrokeCap.Round))
                 drawLine(color, Offset(10 * s, 20.2f * s), Offset(14 * s, 20.2f * s), 1.65f * s, StrokeCap.Round)
             }
-            if (model.notificationCenter.hasPending) {
+            if (model.notificationCenter.hasPending || model.appUpdate != null) {
                 Box(
                     Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp)
                         .size(7.dp).clip(CircleShape)
@@ -187,12 +187,29 @@ internal fun NotificationSheet(model: AppModel) {
         ) {
             ErrorBanner(model)
             val rows = model.notificationCenter.pending
-            if (rows.isEmpty()) EmptyState(model.t("暂无待处理通知", "No pending notifications"), Modifier.height(130.dp))
+            val update = model.appUpdate
+            if (rows.isEmpty() && update == null) EmptyState(model.t("暂无待处理通知", "No pending notifications"), Modifier.height(130.dp))
             else LazyColumn(
                 Modifier.heightIn(max = 430.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 18.dp)
             ) {
+                if (update != null) item {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(update.title(model.display.english()), style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold, color = linear.ink)
+                        if (update.notes.isNotBlank()) Text(update.notes, style = MaterialTheme.typography.bodySmall,
+                            maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = linear.secondary)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            if (!update.forced) LinearTextButton(onClick = model::dismissUpdate) { Text(model.t("忽略", "Dismiss")) }
+                            update.url?.let { url ->
+                                LinearSecondaryButton(onClick = { model.openUpdate(url) }, modifier = Modifier.height(48.dp)) {
+                                    Text(model.t("前往更新", "Update"))
+                                }
+                            }
+                        }
+                    }
+                }
                 items(rows, key = { it.id }) { row ->
                     Surface(
                         shape = LinearTokens.md, border = linearBorder, color = linear.panel, tonalElevation = 0.dp,

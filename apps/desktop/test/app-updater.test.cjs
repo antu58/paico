@@ -1,0 +1,188 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
+const { execFileSync, spawnSync } = require("node:child_process");
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { join, dirname } = require("node:path");
+const { tmpdir } = require("node:os");
+const { AppUpdater, newer, download, downloadURL } = require("../dist/app-updater");
+const { installArchive, macHelper, windowsHelper, windowsSource } = require("../dist/app-install");
+
+const gateway = "https://gateway.example.org";
+const current = { version: "1.0.2", build_number: 8 };
+const build = { ...current, build_number: 12 };
+const fixture = Buffer.from("archive bytes");
+const artifact = { filename: "PaiCo.zip", arch: "arm64", size_bytes: fixture.length,
+  sha256: createHash("sha256").update(fixture).digest("hex"), download_url: gateway + "/download" };
+const release = (channel = "stable", force_update = false) => ({ has_update: true, force_update, latest: {
+  ...build, channel, release_id: "r12", release_notes: "Faster startup", artifacts: [{ ...artifact, arch: "x64", download_url: "invalid" }, artifact],
+} });
+
+function temporary(t) {
+  const root = mkdtempSync(join(tmpdir(), "paico update 'test'-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+function setup(t, request) {
+  const notices = [], states = [];
+  const config = { settings: join(temporary(t), "settings.json"), current, platform: "macos", arch: "arm64", gateway,
+    target: { packaged: false }, request, notify: item => { notices.push(item); return true; }, publish: state => states.push(state),
+    quit: () => assert.fail("unexpected quit") };
+  return { updater: new AppUpdater(config), config, notices, states };
+}
+
+test("rejects off-origin, non-TLS, credentialed, ambiguous or redirected downloads", async t => {
+  assert.equal(downloadURL("/download", gateway), artifact.download_url);
+  for (const value of ["http://gateway.example.org/app", "https://gateway.example.org:8443/app", "//other.example.org/",
+    "https://gateway.example.org.evil.example/app", "https://user@gateway.example.org/app", "file:///tmp/app", "/\\other.example.org", "", null])
+    assert.throws(() => downloadURL(value, gateway));
+  await assert.rejects(download(artifact, gateway, async (_, init) => {
+    assert.equal(init.redirect, "error");
+    return Response.redirect("https://other.example.org");
+  }, join(temporary(t), "file"), () => {}), /download/);
+});
+
+test("compares versions numerically and allows 1.0.2 (8) -> 1.0.2 (12) only in the forward direction", () => {
+  assert.ok(newer(current, build));
+  assert.ok(!newer(build, current));
+  assert.ok(!newer(current, current));
+  assert.ok(newer(build, {version:"1.0.10", build_number:1}));
+  assert.ok(!newer(current, {version:"1.0.1", build_number:100}));
+  assert.ok(!newer(current, {version:"bad", build_number:100}));
+});
+
+test("check sends this platform's version and integer build; dismissed releases reappear on channel switch, banners do not", async t => {
+  const { updater, config, notices } = setup(t, async (url, init) => {
+    const parsed = new URL(url);
+    assert.equal(parsed.origin + parsed.pathname, gateway + "/release/v1/public/apps/skiff/check");
+    assert.equal(init.credentials, "omit");
+    const channel = parsed.searchParams.get("channel");
+    assert.deepEqual(Object.fromEntries(parsed.searchParams), {platform:"macos", arch:"arm64", channel, current_version:"1.0.2", current_build:"8"});
+    return Response.json(release(channel));
+  });
+  assert.equal(updater.state.beta, false);
+  await updater.check();
+  await updater.check();
+  assert.deepEqual(notices.map(n => n.label), ["1.0.2 (12)"]);
+  updater.dismiss("r12");
+  await updater.check();
+  assert.equal(updater.state.status, "idle");
+  updater.setBeta(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(updater.state.status, "available");
+  const restored = new AppUpdater(config);
+  assert.equal(restored.state.beta, true);
+  await restored.check();
+  assert.equal(restored.state.release.label, "1.0.2 (12)");
+  assert.equal(notices.length, 1);
+  config.request = async () => Response.json(release("beta", true));
+  await restored.check();
+  restored.dismiss("r12");
+  assert.equal(restored.state.release.forced, true);
+});
+
+test("optional service failures are silent and a stale stable check cannot replace beta", async t => {
+  const { updater, config, notices } = setup(t, async () => new Response(null, {status:404}));
+  await updater.check();
+  assert.equal(updater.state.status, "idle");
+  config.request = async () => { throw Error("offline"); };
+  await updater.check();
+  assert.equal(updater.state.status, "idle");
+  assert.deepEqual(notices, []);
+  let resolve;
+  config.request = () => new Promise(done => { resolve = done; });
+  const old = updater.check();
+  config.request = async () => Response.json(release("beta"));
+  updater.setBeta(true);
+  resolve(Response.json(release()));
+  await old;
+  await new Promise(done => setImmediate(done));
+  assert.equal(updater.state.release.label, "1.0.2 (12)");
+  assert.ok(updater.state.beta);
+});
+
+test("streams SHA-256, deletes tampered or truncated files, and never installs an unverified zip", async t => {
+  const zip = join(temporary(t), "package.zip");
+  const progress = [];
+  for (const bad of ["Archive bytes", "archive", "archive bytes!"]) {
+    await assert.rejects(download(artifact, gateway, async () => new Response(bad), zip, () => {}), /checksum/);
+    assert.ok(!existsSync(zip));
+  }
+  await download(artifact, gateway, async () => new Response(fixture), zip, n => progress.push(n));
+  assert.deepEqual(readFileSync(zip), fixture);
+  assert.equal(progress.at(-1), 100);
+  const { updater } = setup(t, async url => url === artifact.download_url ? new Response("Archive bytes") : Response.json(release()));
+  await updater.check();
+  await updater.install("stale");
+  assert.equal(updater.state.status, "available");
+  await updater.install("r12");
+  assert.equal(updater.state.error, "checksum");
+});
+
+test("a translocated macOS app only reveals the verified download", { skip: process.platform !== "darwin" }, async t => {
+  const { updater, config } = setup(t, async url => url === artifact.download_url ? new Response(fixture) : Response.json(release()));
+  config.target = {packaged:true, exe:"/AppTranslocation/PaiCo.app/Contents/MacOS/PaiCo"};
+  await updater.check();
+  await updater.install("r12");
+  assert.equal(updater.state.error, "readonly");
+  const zip = updater.verifiedZip;
+  t.after(() => rmSync(dirname(zip), {recursive:true, force:true}));
+  assert.deepEqual(readFileSync(zip), fixture);
+});
+
+for (const mode of ["success", "move failure", "launch failure"]) {
+  test(`macOS helper: 1.0.2 (8) -> (12), ${mode}`, { skip: process.platform === "win32" }, t => {
+    const root = temporary(t), stage = join(root, "stage"), download = join(root, "download");
+    const target = join(root, "派派协作.app"), source = join(stage, "new.app");
+    for (const dir of [stage, target, download]) mkdirSync(dir);
+    writeFileSync(join(target, "version"), JSON.stringify(current));
+    if (mode !== "move failure") {
+      mkdirSync(source);
+      writeFileSync(join(source, "version"), JSON.stringify(build));
+    }
+    writeFileSync(join(root, "open"), `#!/bin/sh\n[ "$1" = -n ] && [ "$2" = "$TARGET" ] && [ "$FAIL" != yes ]\n`, {mode:0o700});
+    const result = spawnSync("/bin/sh", ["-c", macHelper, "update", "99999999", target, source, stage, download], {
+      env: { PATH: root + ":/usr/bin:/bin", TARGET: target, FAIL: mode === "launch failure" ? "yes" : "no" },
+    });
+    const ok = mode === "success";
+    assert.equal(result.status === 0, ok, result.stderr.toString());
+    assert.deepEqual(JSON.parse(readFileSync(join(target, "version"))), ok ? build : current);
+    assert.ok(!existsSync(stage) && !existsSync(download));
+  });
+}
+
+test("development verifies a real signed zip and its build before refusing to replace the source", { skip: process.platform !== "darwin" }, async t => {
+  const root = temporary(t), app = join(root, "fixture.app"), contents = join(app, "Contents"), zip = join(root, "fixture.zip");
+  mkdirSync(join(contents, "MacOS"), { recursive:true });
+  const target = { packaged:false, exe:join(root, "source", "main"), bundleId:"org.example.fixture" };
+  writeFileSync(join(contents, "Info.plist"), JSON.stringify({ CFBundlePackageType:"APPL", CFBundleIdentifier:target.bundleId,
+    CFBundleExecutable:"fixture", CFBundleVersion:"12", CFBundleShortVersionString:"1.0.2" }));
+  execFileSync("plutil", ["-convert", "xml1", join(contents, "Info.plist")]);
+  execFileSync("clang", ["-x", "c", "-", "-o", join(contents, "MacOS/fixture")], { input:"int main(){return 0;}" });
+  execFileSync("codesign", ["-f", "-s", "-", app]);
+  execFileSync("ditto", ["-c", "-k", "--keepParent", app, zip]);
+  await assert.rejects(installArchive(zip, current, target), /identity/);
+  await assert.rejects(installArchive(zip, build, { ...target, bundleId:"org.example.other" }), /identity/);
+  await assert.rejects(installArchive(zip, build, target), /development/);
+  assert.ok(existsSync(app));
+});
+
+test("Windows accepts flat or wrapped programs with the correct runner and version; helper rolls back just program entries", async t => {
+  for (const wrapped of [true, false]) {
+    const stage = temporary(t), source = wrapped ? join(stage, "PaiCo") : stage;
+    mkdirSync(join(source, "resources/app"), { recursive:true });
+    writeFileSync(join(source, "resources/app/package.json"), JSON.stringify({...build, name:"@paico/desktop"}));
+    writeFileSync(join(source, "PaiCo.exe"), "");
+    await assert.rejects(windowsSource(stage, build));
+    writeFileSync(join(source, "resources/node-runner.exe"), "");
+    await assert.rejects(windowsSource(stage, current));
+    assert.equal(await windowsSource(stage, build), source);
+    writeFileSync(join(source, "personal.txt"), "leave alone");
+    await assert.rejects(windowsSource(stage, build), /identity/);
+  }
+  assert.match(windowsHelper, /Get-Process -Id/);
+  assert.match(windowsHelper, /\$_\.Path -eq \$runner/);
+  assert.match(windowsHelper, /catch \{[\s\S]*\$backup -Force \| Move-Item -Destination \$target/);
+  assert.doesNotMatch(windowsHelper, /APPDATA|Remove-Item -LiteralPath \$target/i);
+});

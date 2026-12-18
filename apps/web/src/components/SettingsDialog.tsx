@@ -8,6 +8,7 @@ import { nodeDisplayName } from "../api/nodeNames";
 import type { Account, Node } from "../api/models";
 import { Modal } from "./ui";
 import { languageLabel } from "./LanguageOptions";
+import { BetaUpdatesSetting } from "./AppUpdate";
 import { PreventSleepSetting } from "./PreventSleepSetting";
 import { ReceiveDirectorySetting } from "./ReceiveDirectorySetting";
 import { UserAvatar } from "./UserAvatar";
@@ -91,6 +92,7 @@ export function ProfilePreferences({lang, language, setLanguage, timezone="", de
         </select>
       </label>
     </>}
+    <BetaUpdatesSetting zh={lang === "zh"}/>
   </div>;
 }
 
@@ -98,7 +100,7 @@ export function ProfileAbout({lang}: Pick<Props, "lang">) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [privacy, setPrivacy] = useState(false);
   return <div className="profile-card">
-    <div className="profile-item"><Info/><strong>{t("应用版本", "App version")}</strong><div className="account-row-actions"><span className="muted">{desktop?.isDesktop ? desktop.appVersion || "—" : "Web"}</span></div></div>
+    <div className="profile-item"><Info/><strong>{t("应用版本", "App version")}</strong><div className="account-row-actions"><span className="muted">{desktop?.isDesktop ? desktop.appVersion || "—" : "Web"}{desktop?.appBuild != null && ` (${desktop.appBuild})`}</span></div></div>
     <button className="profile-item settings-policy-row" onClick={()=>setPrivacy(true)}><ShieldCheck/><strong>{t("隐私政策", "Privacy Policy")}</strong><ChevronRight size={16}/></button>
     {privacy && <PrivacyPolicy lang={lang} close={()=>setPrivacy(false)}/>}
   </div>;

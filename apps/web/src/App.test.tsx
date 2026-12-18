@@ -5195,7 +5195,7 @@ describe("desktop local file references", () => {
 
 it("About exposes the installed desktop version", async () => {
   bridge.desktop = {
-    isDesktop: true, hostname: "Local", appVersion: "1.2.3",
+    isDesktop: true, hostname: "Local", appVersion: "1.2.3", appBuild: 12,
     runnerStatus: async () => ({ running: false, configured: false }),
   } as unknown as DesktopBridge;
   const workspace = previewSeed();
@@ -5209,5 +5209,5 @@ it("About exposes the installed desktop version", async () => {
   const settings = document.querySelector(".settings-dialog")!;
   expect(settings).not.toBeNull();
   await click([...settings.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "关于")!);
-  expect(settings.textContent).toContain("1.2.3");
+  expect(settings.textContent).toContain("1.2.3 (12)");
 });

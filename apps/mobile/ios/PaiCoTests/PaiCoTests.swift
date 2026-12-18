@@ -6,6 +6,90 @@ import CryptoKit
 import ImageIO
 @testable import PaiCo
 
+final class AppUpdateTests: XCTestCase {
+    private func update(_ link: String, forced: Bool = false) throws -> AppUpdate {
+        try JSONDecoder().decode(AppUpdate.self, from: Data("""
+        {"has_update":true,"force_update":\(forced),"latest":{"release_id":"r12","version":"1.0.2","build_number":12,
+        "channel":"beta","release_notes":"Faster startup","external_url":"\(link)"}}
+        """.utf8))
+    }
+
+    @MainActor func testStoreURLAndNotifications() throws {
+        let url = "https://example.org/app?ref=test"
+        let result = try update(url)
+        XCTAssertEqual(result.latest?.storeURL?.absoluteString, url)
+        XCTAssertEqual(result.latest?.title(chinese: true), "发现新版本 1.0.2 (12) · 测试版")
+        for invalid in ["", "http://example.org", "https://user@example.org", "skiff://app", "https:///app"] {
+            XCTAssertNil(try update(invalid).latest?.storeURL)
+        }
+        let (p, state) = PaiCoApp.makeDependencies(storage: SkiffStorage(mode: .isolatedFresh))
+        XCTAssertFalse(p.betaUpdates)
+        state.changeBetaUpdates(true)
+        XCTAssertTrue(Preferences(defaults: p.defaults).betaUpdates)
+        state.appUpdate = result
+        XCTAssertTrue(state.hasPendingNotifications)
+        state.dismissUpdate()
+        XCTAssertFalse(state.hasPendingNotifications)
+        let dismissed = p.defaults.string(forKey: "dismissedUpdate")
+        XCTAssertFalse(result.visible(beta: true, dismissed: dismissed))
+        XCTAssertFalse(result.visible(beta: false, dismissed: nil))
+        XCTAssertTrue(try update(url, forced: true).visible(beta: true, dismissed: dismissed))
+        state.changeBetaUpdates(false)
+        XCTAssertNil(p.defaults.string(forKey: "dismissedUpdate"))
+    }
+
+    @MainActor func testUnauthenticatedReleaseCheckAndMissingService() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let gateway = try Gateway("https://gateway.example.org")
+        let app = AppState(preferences: prefs, gateway: gateway, transport: MockProtocol.session(), storage: storage)
+        app.changeBetaUpdates(true)
+        let version = AppUpdate.version, build = AppUpdate.build
+        XCTAssertNotNil(Int(build))
+        var called = false
+        MockProtocol.respond = { request in
+            called = true
+            XCTAssertEqual(request.url?.host, "gateway.example.org")
+            XCTAssertEqual(request.url?.path, "/release/v1/public/apps/skiff/check")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertEqual(query(request.url?.query ?? ""), ["platform":"ios", "arch":"universal", "channel":"beta",
+                                                            "current_version":version, "current_build":build])
+            return (404, Data())
+        }
+        defer { MockProtocol.respond = nil }
+        await app.checkUpdate()
+        XCTAssertTrue(called)
+        XCTAssertNil(app.appUpdate)
+        XCTAssertNil(app.error)
+    }
+
+    @MainActor func testUpdateViews() async throws {
+        let (p, state) = PaiCoApp.makeDependencies(storage: SkiffStorage(mode: .isolatedFresh))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        p.betaUpdates = true
+        state.appUpdate = try update("https://example.org/app")
+        for lang in [Language.zh, .en] {
+            p.language = lang
+            window.overrideUserInterfaceStyle = lang == .zh ? .light : .dark
+            let content = VStack(spacing: 24) { UpdateCard(); PreferenceRows() }
+                .padding().environmentObject(p).environmentObject(state)
+            window.rootViewController = UIHostingController(rootView: content)
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(250))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+            }
+            let shot = XCTAttachment(image: image)
+            shot.name = "updates-\(lang.rawValue)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+}
+
 final class ChatCardSummaryTests: XCTestCase {
     @MainActor func testReferenceReceipts() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)

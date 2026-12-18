@@ -1,6 +1,6 @@
 {
   "name": "@paico/web",
-  "version": "0.1.0",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "imports": { "#network-base/push-client": "./src/vendor/network-base-push/index.ts" },

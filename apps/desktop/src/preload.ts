@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { ChatFileSelection, PickedImage } from "./chat-files";
 import type { AccountToken,DesktopAuthState,PublicSession,Session } from "./auth-session";
+import type { UpdateState } from "../../web/src/update-state";
 import type { PowerSaveState } from "./power-save";
 import type { TitleBarTheme, WindowChrome } from "./window-chrome";
 import type { SkillCacheStats, SkillCacheResult } from "./skill-cache";
@@ -25,6 +26,7 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
     return ipcRenderer.invoke("skiff:inspect-local-paths", files.slice(0, 16).map(file => webUtils.getPathForFile(file)));
   },
   revealLocalFile: (path: string, nodeId: string): Promise<void> => ipcRenderer.invoke("skiff:reveal-local-file", path, nodeId),
+  appBuild: Number(process.argv.find(arg => arg.startsWith("--skiff-app-build="))?.slice("--skiff-app-build=".length)),
   appVersion: process.argv.find(arg => arg.startsWith("--skiff-app-version="))?.slice("--skiff-app-version=".length) || "",
   windowChrome,
   setTitleBarTheme: (theme: TitleBarTheme) => ipcRenderer.invoke("skiff:set-titlebar-theme", theme),
@@ -53,6 +55,16 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
   folderPermissionCheck: (id: string): Promise<FolderPermissionsResult> => ipcRenderer.invoke("skiff:folder-permission-check", id),
   folderPermissionsAuthorizeAll: (): Promise<FolderPermissionsResult> => ipcRenderer.invoke("skiff:folder-permissions-authorize-all"),
   openSystemPrivacySettings: (target: SystemPrivacyTarget): Promise<void> => ipcRenderer.invoke("skiff:open-system-privacy-settings", target),
+  updateState: (): Promise<UpdateState> => ipcRenderer.invoke("skiff:update-state"),
+  setBetaUpdates: (enabled: boolean) => ipcRenderer.invoke("skiff:update-beta", enabled),
+  installUpdate: (id: string) => ipcRenderer.invoke("skiff:update-install", id),
+  dismissUpdate: (id: string) => ipcRenderer.invoke("skiff:update-dismiss", id),
+  revealUpdate: () => ipcRenderer.invoke("skiff:update-reveal"),
+  onUpdate: (listener: (state: UpdateState, open?: boolean) => void) => {
+    const receive = (_event: Electron.IpcRendererEvent, state: UpdateState, open?: boolean) => listener(state, open);
+    ipcRenderer.on("skiff:update-state", receive);
+    return () => ipcRenderer.removeListener("skiff:update-state", receive);
+  },
   powerSettings: () => ipcRenderer.invoke("skiff:power-settings"),
   setPreventSleep: (value: boolean) =>
     ipcRenderer.invoke("skiff:set-prevent-sleep", value),

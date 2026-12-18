@@ -3663,6 +3663,12 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .notification-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .notification-actions button { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; font-size: 12px; }
 .notification-actions .secondary { padding: 3px 10px; }
+.app-update p:not([role]) { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.app-update p[role="alert"] { color: var(--danger); }
+.app-update .notification-actions { flex-wrap: wrap; }
+.update-progress { display: flex; align-items: center; gap: 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.update-progress progress { flex: 1; min-width: 0; margin: 0; }
+@media (pointer: coarse) { .app-update .notification-actions button { min-height: 44px; } }
 .notification-spinner { animation: session-ring-spin 1s linear infinite; }
 .window-controls { display: flex; align-items: center; flex: none; gap: 2px; -webkit-app-region: no-drag; }
 .window-controls-divider { height: 19px; width: 1px; background: var(--hairline); margin: 0 5px 0 3px; }

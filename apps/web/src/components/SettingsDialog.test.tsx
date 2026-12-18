@@ -55,6 +55,25 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
+it("synchronizes the beta channel switch with the native preference", async () => {
+  mock();
+  const setBeta = vi.fn(async () => {});
+  let publish!: Parameters<NonNullable<DesktopBridge["onUpdate"]>>[0];
+  bridge.desktop!.updateState = async () => ({ beta: false, status: "idle" });
+  bridge.desktop!.onUpdate = listener => { publish = listener; return () => {}; };
+  bridge.desktop!.setBetaUpdates = setBeta;
+  await render("zh", false, "general");
+  const toggle = button("接收测试版更新", document);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await click(toggle);
+  expect(setBeta).toHaveBeenCalledWith(true);
+  act(() => publish({ beta: true, status: "checking" }));
+  await render("en", false, "general");
+  expect(button("Receive beta updates", document).getAttribute("aria-checked")).toBe("true");
+  act(() => publish({ beta: true, status: "downloading" }));
+  expect(toggle.disabled).toBe(true);
+});
+
 it("loads the macOS directory list only on the device tab, without probing or opening System Settings", async () => {
   const calls = mock();
   await render("zh", false, "general");

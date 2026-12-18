@@ -83,7 +83,9 @@ async function main() {
     python(["-m", "zipfile", "-e", zip, app]);
     renameSync(join(app, "electron.exe"), join(app, "PaiCo.exe"));
     rmSync(join(resources, "default_app.asar"), { force: true });
-    writeFileSync(join(resources, "skiff-build-config.json"), JSON.stringify(config));
+    writeFileSync(join(resources, "skiff-build-config.json"), JSON.stringify({
+      ...config, version: pkg.version, build_number: pkg.build_number,
+    }));
     mkdirSync(appRoot);
     for (const file of ["package.json", "package-lock.json", "dist", "assets"])
       cpSync(join(desktop, file), join(appRoot, file), { recursive: true });

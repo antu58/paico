@@ -51,7 +51,7 @@ try {
     CFBundleIdentifier: bundleId,
     CFBundleExecutable: executable,
     CFBundleShortVersionString: pkg.version,
-    CFBundleVersion: pkg.version,
+    CFBundleVersion: String(pkg.build_number),
     LSApplicationCategoryType: "public.app-category.productivity",
   })) set(plist, key, value);
   run("/usr/bin/plutil", ["-remove", "ElectronAsarIntegrity", plist]);
@@ -104,7 +104,11 @@ try {
   // Publish only after successful build and validation.
   rmSync(destination, { recursive: true, force: true });
   renameSync(app, destination);
-  console.log("打包完成：" + destination);
+  const release = resolve(process.env.PAICO_RELEASE_DIR || join(desktop, "release"));
+  mkdirSync(release, { recursive: true });
+  const archive = join(release, `PaiCo-${pkg.version}-macOS-${process.arch}.zip`);
+  run("/usr/bin/ditto", ["-c", "-k", "--keepParent", destination, archive]);
+  console.log("打包完成：" + archive);
   console.log("启动：open " + JSON.stringify(destination));
 } finally {
   rmSync(stage, { recursive: true, force: true });

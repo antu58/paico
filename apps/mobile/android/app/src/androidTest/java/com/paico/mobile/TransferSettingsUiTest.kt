@@ -22,6 +22,36 @@ class TransferSettingsUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun updateNotificationsAndBetaPreference() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        val wide = compose.onAllNodesWithTag("tablet-user-menu-trigger").fetchSemanticsNodes().isNotEmpty()
+        for ((theme, lang) in listOf(Appearance.light to Language.en, Appearance.dark to Language.zh)) {
+            compose.runOnIdle {
+                model.changeAppearance(theme)
+                model.changeLanguage(lang)
+                model.page = Page.Nodes
+                model.appUpdate = AppUpdate("r12", "1.0.2", 12, true, "Faster startup", false, "https://example.org/app")
+            }
+            compose.onNodeWithTag("notification-bell").performClick()
+            compose.onNodeWithText("1.0.2 (12)", substring = true).assertIsDisplayed()
+            captureUxScreenshot("app-update-$lang")
+            compose.onNodeWithText(model.t("忽略", "Dismiss")).performClick()
+            compose.runOnIdle { assertNull(model.appUpdate); model.notificationOpen = false }
+            if (wide) {
+                compose.onNodeWithTag("tablet-user-menu-trigger").performClick()
+                compose.onNodeWithTag("tablet-user-Settings").performClick()
+            } else compose.onNodeWithTag("nav-Me").performClick()
+            val toggle = compose.onNodeWithContentDescription(model.t("接收测试版更新", "Receive beta updates"))
+            toggle.performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(lang == Language.en, model.betaUpdates) }
+            captureUxScreenshot("update-settings-$lang")
+            if (wide) androidx.test.espresso.Espresso.pressBack()
+        }
+    }
+
     @Test fun regionPreferences() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         assertEquals(EXPECTED_UI_TEST_APP_ID, InstrumentationRegistry.getInstrumentation().targetContext.packageName)

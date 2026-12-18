@@ -525,12 +525,13 @@ struct NotificationCenterSheet: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(spacing: 0) {
-            if state.pendingNotifications.isEmpty {
+            if !state.hasPendingNotifications {
                 SkiffEmptyState(title: p.text("暂无待处理通知", "No pending notifications"), symbol: "bell")
                     .accessibilityIdentifier("skiff-notifications-empty")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 10) {
+                        UpdateCard()
                         ForEach(state.pendingNotifications) { notice in
                             SkiffCard {
                                 VStack(alignment: .leading, spacing: 8) {

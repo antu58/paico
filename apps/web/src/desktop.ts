@@ -1,3 +1,4 @@
+import type { UpdateState } from "./update-state";
 import type { AuthSession } from "./api/auth";
 import type { Transfer } from "./api/nodeCapabilities";
 import type { AgentKind, AgentCapability, LocalFileRef } from "./api/models";
@@ -44,6 +45,7 @@ export interface DesktopBridge {
   inspectLocalPaths?(files: File[]): Promise<ChatFileSelection<number>>;
   revealLocalFile?(path: string, nodeId: string): Promise<void>;
   readonly appVersion?: string;
+  readonly appBuild?: number;
   readonly windowChrome?: { platform: string; immersive: boolean; titleBarHeight: number; controlsSide: "left" | "right" | "none"; customWindowControls?: boolean; insetLeft: number; insetRight: number };
   minimizeWindow?(): Promise<void>;
   toggleMaximizeWindow?(): Promise<boolean>;
@@ -79,6 +81,12 @@ export interface DesktopBridge {
   folderPermissionCheck?(id: string): Promise<FolderPermissionsResult>;
   folderPermissionsAuthorizeAll?(): Promise<FolderPermissionsResult>;
   openSystemPrivacySettings?(target: SystemPrivacyTarget): Promise<void>;
+  updateState?(): Promise<UpdateState>;
+  setBetaUpdates?(enabled: boolean): Promise<void>;
+  installUpdate?(id: string): Promise<void>;
+  dismissUpdate?(id: string): Promise<void>;
+  revealUpdate?(): Promise<void>;
+  onUpdate?(listener: (state: UpdateState, open?: boolean) => void): () => void;
   powerSettings?(): Promise<PowerSaveState>;
   setPreventSleep?(value: boolean): Promise<PowerSaveState>;
   onPowerSettingsChanged?(listener: (state: PowerSaveState) => void): () => void;

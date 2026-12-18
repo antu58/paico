@@ -126,7 +126,15 @@ class MainActivity : ComponentActivity() {
             }
             LinearTheme(dark) {
                 NotificationToastHost(this@MainActivity, model) { AuthStateContent(model) }
-                // The isolated instrumented app must not contact the live release service.
+                if (model.signedIn && !model.preview && !BuildConfig.UI_TEST_STORAGE) {
+                    var initial by remember { mutableStateOf(true) }
+                    LaunchedEffect(model.betaUpdates) {
+                        val startup = initial
+                        initial = false
+                        if (startup) kotlinx.coroutines.delay(4000)
+                        model.watchUpdates()
+                    }
+                }
             }
         }
     }
@@ -138,6 +146,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handlePushIntent(intent: android.content.Intent?) {
+        if (intent?.action == UPDATE_ACTION) {
+            model.notificationOpen = true
+            return
+        }
         val payload = com.paico.networkbase.push.NotificationHelper.parseIntent(intent)
         val link = payload?.deepLink?.takeIf { it.isNotBlank() }
             ?: intent?.getStringExtra("deepLink")?.takeIf { it.isNotBlank() }
@@ -1050,6 +1062,19 @@ private fun ProfilePreferences(model: AppModel, title: String) {
         ), model::changeAppearance) { AppearanceGlyph() }
         ProfileDivider(icon = true)
         UploadTargetSetting(model)
+        ProfileDivider(icon = true)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+            val label = model.t("接收测试版更新", "Receive beta updates")
+            val tint = linear.secondary
+            Canvas(Modifier.size(20.dp)) {
+                val u = size.width / 20
+                drawCircle(tint, 8*u, style = Stroke(1.5f*u))
+                drawLine(tint, Offset(10*u, 6*u), Offset(10*u, 14*u), 1.5f*u, StrokeCap.Round)
+                for (x in listOf(7, 13)) drawLine(tint, Offset(x*u, 11*u), Offset(10*u, 14*u), 1.5f*u, StrokeCap.Round)
+            }
+            Text(label, Modifier.weight(1f).padding(start = 12.dp), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
+            LinearSwitch(model.betaUpdates, model::changeBetaUpdates, Modifier.size(48.dp).semantics { contentDescription = label })
+        }
     }
 }
 
@@ -1225,7 +1250,7 @@ private fun AppVersionRow(model: AppModel) {
         }
         Spacer(Modifier.width(12.dp))
         Text(model.t("版本", "Version"), Modifier.weight(1f), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
-        Text(BuildConfig.VERSION_NAME, color = linear.secondary, style = LinearTokens.mono)
+        Text("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = linear.secondary, style = LinearTokens.mono)
     }
 }
 

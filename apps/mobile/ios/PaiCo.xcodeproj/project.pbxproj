@@ -64,6 +64,8 @@
         "BB0000000000000000000020" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000019"; };
         "BB0000000000000000000017" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "MemberConnectorViews.swift"; "sourceTree" = "<group>"; };
         "BB0000000000000000000018" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000017"; };
+        "AA0587000000000000000001" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "AppUpdate.swift"; "sourceTree" = "<group>"; };
+        "AA0587000000000000000002" = { "isa" = "PBXBuildFile"; "fileRef" = "AA0587000000000000000001"; };
         "BB0000000000000000000011" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "Notifications.swift"; "sourceTree" = "<group>"; };
         "BB0000000000000000000012" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000011"; };
         "BB0000000000000000000009" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "BotAvatarCache.swift"; "sourceTree" = "<group>"; };
@@ -228,6 +230,7 @@
                 DD3900000000000000000001,
                 "BB0000000000000000000007",
                 "BB0000000000000000000009",
+                "AA0587000000000000000001",
                 "BB0000000000000000000011",
                 "BB0000000000000000000013",
                 "BB0000000000000000000023",
@@ -369,7 +372,7 @@
                 APS_ENVIRONMENT = development;
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
 				"GENERATE_INFOPLIST_FILE" = "NO";
-				"MARKETING_VERSION" = "1.0";
+				"MARKETING_VERSION" = "1.0.2";
 				"CURRENT_PROJECT_VERSION" = "1";
 				"LD_RUNPATH_SEARCH_PATHS" = (
 					"$(inherited)",
@@ -399,7 +402,7 @@
                 APS_ENVIRONMENT = production;
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
 				"GENERATE_INFOPLIST_FILE" = "NO";
-				"MARKETING_VERSION" = "1.0";
+				"MARKETING_VERSION" = "1.0.2";
 				"CURRENT_PROJECT_VERSION" = "1";
 				"LD_RUNPATH_SEARCH_PATHS" = (
 					"$(inherited)",
@@ -495,6 +498,7 @@
                 "BA1600000000000000000002",
                 "BB0000000000000000000008",
                 "BB0000000000000000000010",
+                "AA0587000000000000000002",
                 "BB0000000000000000000012",
                 "BB0000000000000000000014",
                 "BB0000000000000000000024",

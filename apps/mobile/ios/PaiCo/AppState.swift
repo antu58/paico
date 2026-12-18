@@ -164,6 +164,7 @@ final class AppState: ObservableObject {
     @Published var deletingBotIDs: Set<String> = []
     @Published var operationToasts: [OperationToast] = []
     @Published var showsNotificationCenter = false
+    @Published var appUpdate: AppUpdate?
     var notificationRevision = 0
     var deletedBotIDs: Set<String> = []
     var toastTask: Task<Void, Never>?

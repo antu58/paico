@@ -1,0 +1,163 @@
+import { createHash } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { pipeline } from "node:stream/promises";
+import { patchDesktopSettings, readDesktopSettings } from "./desktop-settings";
+import { installArchive, type Build, type InstallTarget } from "./app-install";
+import type { UpdateState } from "../../web/src/update-state";
+
+type Artifact = { filename: string; arch: string; size_bytes: number; sha256: string; download_url: string };
+type Latest = Build & { release_id: string; channel: string; release_notes?: string; artifacts: Artifact[] };
+type ReleaseCheck = { has_update: boolean; force_update: boolean; latest?: Latest };
+type Request = (url: string, init: RequestInit) => Promise<Response>;
+const options = { redirect: "error", credentials: "omit", cache: "no-store" } as const;
+
+export function newer(current: Build, next: Build) {
+  if (!Number.isSafeInteger(next.build_number) || next.build_number < 0 || typeof next.version !== "string" ||
+      !/^\d+\.\d+\.\d+$/.test(next.version)) return false;
+  const installed = current.version.split(".").map(Number);
+  for (const [index, part] of next.version.split(".").entries()) {
+    if (+part !== installed[index]) return +part > installed[index];
+  }
+  return next.build_number > current.build_number;
+}
+
+export function downloadURL(raw: string, gateway: string) {
+  if (typeof raw !== "string" || !/^(?:https:\/\/|\/(?!\/))/i.test(raw) || /[\\\s]/.test(raw)) throw Error("download");
+  const url = new URL(raw, gateway);
+  if (url.protocol !== "https:" || url.origin !== new URL(gateway).origin || url.username || url.password || url.hash)
+    throw Error("download");
+  return url.href;
+}
+
+export async function download(artifact: Artifact, gateway: string, request: Request, zip: string, progress: (percent: number) => void) {
+  const url = downloadURL(artifact.download_url, gateway);
+  if (!/^[a-f0-9]{64}$/i.test(artifact.sha256) || !Number.isSafeInteger(artifact.size_bytes) || artifact.size_bytes <= 0)
+    throw Error("checksum");
+  const response = await request(url, { ...options, signal: AbortSignal.timeout(30 * 60_000) });
+  if (response.status !== 200 || !response.body || response.redirected) throw Error("download");
+  const hash = createHash("sha256");
+  let bytes = 0, last = 0;
+  try {
+    await pipeline(response.body, async function* (chunks) {
+      for await (const chunk of chunks) {
+        bytes += chunk.length;
+        if (bytes > artifact.size_bytes) throw Error("checksum");
+        hash.update(chunk);
+        const percent = Math.floor(bytes * 100 / artifact.size_bytes);
+        if (percent !== last) progress(last = percent);
+        yield chunk;
+      }
+    }, createWriteStream(zip, { flags: "wx", mode: 0o600 }));
+    if (bytes !== artifact.size_bytes || hash.digest("hex") !== artifact.sha256.toLowerCase()) throw Error("checksum");
+  } catch (error) {
+    await rm(zip, { force: true });
+    throw error;
+  }
+}
+
+export class AppUpdater {
+  state: UpdateState;
+  private candidate?: { build: Build; artifact: Artifact };
+  private generation = 0;
+  verifiedZip?: string;
+
+  constructor(private config: {
+    gateway: string; settings: string; platform: "macos" | "windows"; arch: string; current: Build;
+    target: InstallTarget; request: Request; publish: (state: UpdateState) => void;
+    notify: (release: NonNullable<UpdateState["release"]>, beta: boolean) => boolean; quit: () => void;
+  }) {
+    this.state = { status: "idle", beta: readDesktopSettings(config.settings).betaUpdates === true };
+  }
+
+  private set(state: UpdateState) {
+    this.state = state;
+    this.config.publish(state);
+  }
+
+  private get busy() { return ["downloading", "verifying", "installing"].includes(this.state.status); }
+
+  async check() {
+    if (this.busy) return;
+    const generation = ++this.generation;
+    const { current, gateway, platform, arch, request, settings, notify } = this.config;
+    const { beta } = this.state;
+    const channel = beta ? "beta" : "stable";
+    const query = new URLSearchParams({ platform, arch, channel, current_version: current.version, current_build: String(current.build_number) });
+    if (!this.state.release) this.set({ beta, status: "checking" });
+    try {
+      const response = await request(`${gateway}/release/v1/public/apps/skiff/check?${query}`, { ...options, signal: AbortSignal.timeout(15000) });
+      if (!response.ok || response.redirected) return;
+      const { has_update, force_update, latest } = await response.json() as ReleaseCheck;
+      if (generation !== this.generation) return;
+      const prefs = readDesktopSettings(settings);
+      if (has_update !== true || !latest || latest.channel !== channel || !latest.release_id || !newer(current, latest) ||
+          (prefs.dismissedUpdate === latest.release_id && !force_update)) {
+        this.candidate = undefined;
+        this.set({ beta, status: "idle" });
+        return;
+      }
+      const files = latest.artifacts.filter(file => /\.zip$/i.test(file.filename));
+      const artifact = files.find(file => file.arch === arch) ?? files.find(file => file.arch === "universal");
+      if (!artifact) return;
+      downloadURL(artifact.download_url, gateway);
+      const release = { id: latest.release_id, label: `${latest.version} (${latest.build_number})`, forced: force_update === true,
+        notes: latest.release_notes?.trim().slice(0, 240) || "" };
+      this.candidate = { build: latest, artifact };
+      this.set({ beta, release, status: "available" });
+      const notified = Array.isArray(prefs.notifiedUpdates) ? prefs.notifiedUpdates : [];
+      if (!notified.includes(release.id) && notify(release, beta))
+        patchDesktopSettings(settings, { notifiedUpdates: [...notified, release.id] });
+    } catch { /* The release service is optional on self-hosted gateways. */ }
+    finally {
+      if (generation === this.generation && this.state.status === "checking") this.set({ beta, status: "idle" });
+    }
+  }
+
+  setBeta(beta: boolean) {
+    if (typeof beta !== "boolean" || beta === this.state.beta || this.busy) return;
+    patchDesktopSettings(this.config.settings, { betaUpdates: beta, dismissedUpdate: undefined });
+    this.candidate = undefined;
+    this.set({ beta, status: "idle" });
+    void this.check();
+  }
+
+  dismiss(id: string) {
+    if (this.busy || !this.state.release || id !== this.state.release.id || this.state.release.forced) return;
+    patchDesktopSettings(this.config.settings, { dismissedUpdate: id });
+    this.generation++;
+    this.candidate = undefined;
+    this.set({ beta: this.state.beta, status: "idle" });
+  }
+
+  async install(id: string) {
+    if (this.busy || !this.candidate || id !== this.state.release?.id) return;
+    this.generation++;
+    const { beta, release } = this.state;
+    const { artifact, build } = this.candidate;
+    const { gateway, request, target, quit } = this.config;
+    const progress = (percent: number) => this.set({ beta, release, status: "downloading", progress: percent });
+    progress(0);
+    let folder: string | undefined;
+    try {
+      if (this.verifiedZip) await rm(dirname(this.verifiedZip), { recursive: true, force: true });
+      this.verifiedZip = undefined;
+      folder = await mkdtemp(join(tmpdir(), "paico-update-"));
+      const zip = join(folder, "PaiCo.zip");
+      await download(artifact, gateway, request, zip, progress);
+      this.set({ beta, release, status: "verifying" });
+      await installArchive(zip, build, target);
+      this.set({ beta, release, status: "installing" });
+      quit();
+    } catch (err) {
+      const reason = (err as Error).message;
+      const error = reason === "checksum" || reason === "readonly" || reason === "development" || reason === "identity"
+        ? reason : this.state.status === "downloading" ? "download" : "install";
+      if (folder && error === "readonly") this.verifiedZip = join(folder, "PaiCo.zip");
+      else if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});
+      this.set({ beta, release, status: "error", error });
+    }
+  }
+}

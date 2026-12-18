@@ -54,6 +54,7 @@ enum SkiffPushLink: Equatable {
 final class SkiffNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     @MainActor weak var state: AppState?
     @MainActor private var pendingLink: String?
+    @MainActor private var pendingUpdate = false
     @MainActor private var token: Data?
     @MainActor private var permissionInProgress = false
     @MainActor private var askedForPermission = false
@@ -80,6 +81,10 @@ final class SkiffNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNo
     }
     @MainActor func attach(_ state: AppState) async {
         self.state = state
+        if pendingUpdate && state.signedIn {
+            pendingUpdate = false
+            state.showsNotificationCenter = true
+        }
         if let pendingLink {
             self.pendingLink = nil
             await state.navigatePush(pendingLink)
@@ -98,6 +103,10 @@ final class SkiffNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNo
     // both UIKit/SwiftUI state and Apple's completion on the main queue.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                            withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
+        if notification.request.identifier == AppUpdate.notificationID && notification.request.trigger == nil {
+            completionHandler([.banner, .list])
+            return
+        }
         let info = notification.request.content.userInfo
         let payload = PushNotificationPayload.parse(userInfo: info)
         let link = SkiffPushLink(SkiffPushLink.payloadURL(info))
@@ -119,6 +128,15 @@ final class SkiffNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNo
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                            withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
+        if response.notification.request.identifier == AppUpdate.notificationID,
+           response.notification.request.trigger == nil, response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            DispatchQueue.main.async { [weak self] in
+                if self?.state?.signedIn == true { self?.state?.showsNotificationCenter = true }
+                else { self?.pendingUpdate = true }
+                completionHandler()
+            }
+            return
+        }
         completeNotificationClick(userInfo: response.notification.request.content.userInfo,
                                   actionIdentifier: response.actionIdentifier, completionHandler: completionHandler)
     }
@@ -136,6 +154,7 @@ final class SkiffNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNo
 @main
 struct PaiCoApp: App {
     @UIApplicationDelegateAdaptor(SkiffNotificationDelegate.self) private var notifications
+    @State private var firstUpdateCheck = true
     @StateObject private var preferences: Preferences
     @StateObject private var state: AppState
     @Environment(\.scenePhase) private var phase
@@ -188,6 +207,17 @@ struct PaiCoApp: App {
                 #if DEBUG
                 if !state.signedIn && ProcessInfo.processInfo.arguments.contains("--preview") { await state.startPreview() }
                 #endif
+            }
+            .task(id: state.signedIn ? preferences.betaUpdates : nil) {
+                guard state.signedIn, !state.preview, !state.storage.isIsolated else { return }
+                if firstUpdateCheck {
+                    firstUpdateCheck = false
+                    try? await Task.sleep(for: .seconds(4))
+                }
+                while !Task.isCancelled {
+                    await state.checkUpdate()
+                    try? await Task.sleep(for: .seconds(4 * 60 * 60))
+                }
             }
             .task(id: state.transportAccount?.user_id) {
                 // Populate the bell independently on a slow first snapshot.
@@ -1805,7 +1835,7 @@ private struct AppVersionRow: View {
                 .foregroundStyle(SkiffTheme.muted)
                 .frame(width: 22)
         }, trailing: {
-            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+            Text("\(AppUpdate.version) (\(AppUpdate.build))")
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(SkiffTheme.muted)
         })
@@ -1856,7 +1886,7 @@ private struct RegionTimeZoneRow: View {
     }
 }
 
-private struct PreferenceRows: View {
+struct PreferenceRows: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
 
@@ -1925,6 +1955,13 @@ private struct PreferenceRows: View {
             .buttonStyle(.plain)
             ProfileSeparator(inset: 47)
             UploadTargetSetting()
+            ProfileSeparator(inset: 47)
+            SkiffSurfaceRow(title: p.text("接收测试版更新", "Receive beta updates"), leading: {
+                Image(systemName: "arrow.down.circle").foregroundStyle(SkiffTheme.muted).frame(width: 22)
+            }, trailing: {
+                Toggle(p.text("接收测试版更新", "Receive beta updates"),
+                       isOn: Binding(get: { p.betaUpdates }, set: state.changeBetaUpdates)).labelsHidden()
+            })
         }
     }
 }
