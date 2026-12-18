@@ -77,6 +77,13 @@ internal fun authUiState(loading: Boolean, signedIn: Boolean, retryRestore: Bool
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 internal fun AuthStateContent(model: AppModel) {
+    if (model.updateRequired) {
+        Box(Modifier.fillMaxSize().background(linear.canvas).safeDrawingPadding().verticalScroll(rememberScrollState()),
+            contentAlignment = Alignment.Center) {
+            UpdateCard(model, Modifier.widthIn(max = 420.dp).padding(16.dp))
+        }
+        return
+    }
     Box(
         Modifier.fillMaxSize().dismissKeyboardOnBlankTap().testTag(authUiState(model.loading, model.signedIn, model.retryRestore).tag)
             .semantics { testTagsAsResourceId = true }
@@ -126,14 +133,8 @@ class MainActivity : ComponentActivity() {
             }
             LinearTheme(dark) {
                 NotificationToastHost(this@MainActivity, model) { AuthStateContent(model) }
-                if (model.signedIn && !model.preview && !BuildConfig.UI_TEST_STORAGE) {
-                    var initial by remember { mutableStateOf(true) }
-                    LaunchedEffect(model.betaUpdates) {
-                        val startup = initial
-                        initial = false
-                        if (startup) kotlinx.coroutines.delay(4000)
-                        model.watchUpdates()
-                    }
+                if (!model.preview && !BuildConfig.UI_TEST_STORAGE) {
+                    LaunchedEffect(model.betaUpdates) { model.watchUpdates() }
                 }
             }
         }
@@ -688,6 +689,7 @@ fun LoginScreen(model: AppModel) {
                         BrandIcon(Modifier.size(56.dp))
                         Text(model.t("派派协作", "PaiCo"), style = MaterialTheme.typography.headlineLarge, color = linear.ink)
                     }
+                    if (model.appUpdate != null) UpdateCard(model)
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         if (model.retryRestore) {
                             LinearPrimaryButton(model::restore, enabled = !model.busy, modifier = Modifier.fillMaxWidth()) {

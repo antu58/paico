@@ -57,6 +57,8 @@ test("check sends this platform's version and integer build; dismissed releases 
     const parsed = new URL(url);
     assert.equal(parsed.origin + parsed.pathname, gateway + "/release/v1/public/apps/paico/check");
     assert.equal(init.credentials, "omit");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.cache, "no-store");
     const channel = parsed.searchParams.get("channel");
     assert.deepEqual(Object.fromEntries(parsed.searchParams), {platform:"macos", arch:"arm64", channel, current_version:"1.0.2", current_build:"8"});
     return Response.json(release(channel));
@@ -80,6 +82,36 @@ test("check sends this platform's version and integer build; dismissed releases 
   await restored.check();
   restored.dismiss("r12");
   assert.equal(restored.state.release.forced, true);
+});
+
+test("426 and newer forced releases gate even without a usable archive", async t => {
+  const { updater, config } = setup(t, async () => new Response(null, {status:426}));
+  await updater.check();
+  assert.equal(updater.state.required, true);
+  assert.equal(updater.state.origin, gateway);
+  config.request = async () => Response.json({has_update:false});
+  await updater.check();
+  assert.equal(updater.state.required, true);
+  let origin = "https://other.example.org";
+  config.gateway = () => origin;
+  const reply = release("stable", true);
+  delete reply.latest.artifacts;
+  reply.latest.build_number = current.build_number;
+  config.request = async () => Response.json(reply);
+  await updater.check();
+  assert.equal(updater.state.required, false);
+  reply.latest.build_number++;
+  await updater.check();
+  assert.equal(updater.state.required, true);
+  assert.equal(updater.state.release, undefined);
+  updater.setBeta(true);
+  assert.equal(updater.state.beta, false);
+  origin = "http://localhost";
+  let requested = false;
+  config.request = async () => { requested = true; return Response.json(reply); };
+  await updater.check();
+  assert.equal(requested, false);
+  assert.equal(updater.state.required, false);
 });
 
 test("gateway changes invalidate in-flight checks and never retarget a relative download", async t => {

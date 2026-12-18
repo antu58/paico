@@ -4,6 +4,10 @@
 <dict>
 	<key>PaiCoGatewayOrigin</key>
 	<string>$(SKIFF_GATEWAY_ORIGIN)</string>
+	<key>PaiCoAppStoreID</key>
+	<string>$(PAICO_APP_STORE_ID)</string>
+	<key>PaiCoTestFlightInviteCode</key>
+	<string>$(PAICO_TESTFLIGHT_INVITE_CODE)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

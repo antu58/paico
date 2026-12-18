@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { ArrowDownCircle } from "lucide-react";
 import type { UpdateState } from "../update-state";
 import { desktop } from "../desktop";
 import { useToast } from "./Toast";
+import { WindowBar } from "./WindowControls";
 
 export function useAppUpdate(open?: (value: boolean) => void) {
   const [state, setState] = useState<UpdateState>();
@@ -18,6 +19,27 @@ export function useAppUpdate(open?: (value: boolean) => void) {
     return () => { initial = false; unsubscribe(); };
   }, [open]);
   return state;
+}
+
+const UpdateContext = createContext<UpdateState | undefined>(undefined);
+
+export function UpdateGate({zh, children}: {zh: boolean; children: ReactNode}) {
+  const state = useAppUpdate();
+  if (state?.required || state?.release?.forced) return <main className="login-screen" style={{padding:0}}>
+    <WindowBar bridge={desktop} lang={zh ? "zh" : "en"}/>
+    <div className="login-main" style={{paddingInline:16}}>
+      <div className="login-card">
+        <h2>{zh ? "当前版本过旧，请先更新" : "Update required to continue"}</h2>
+        <UpdateCard state={state} zh={zh}/>
+      </div>
+    </div>
+  </main>;
+  return <UpdateContext.Provider value={state}>{children}</UpdateContext.Provider>;
+}
+
+export function LoginUpdate({zh}: {zh: boolean}) {
+  const state = useContext(UpdateContext);
+  return state?.release ? <UpdateCard state={state} zh={zh}/> : null;
 }
 
 const busy = (state: UpdateState) => ["downloading", "verifying", "installing"].includes(state.status);
@@ -37,7 +59,9 @@ export function BetaUpdatesSetting({zh}: {zh: boolean}) {
 export function UpdateCard({state, zh}: {state: UpdateState; zh: boolean}) {
   const {release, beta, status, progress, error} = state;
   const {show} = useToast();
-  if (!release) return null;
+  const required = state.required || release?.forced;
+  const origin = state.origin;
+  const download = (required || error) && origin?.startsWith("https://") && URL.canParse(origin) && new URL(origin).origin === origin;
   const failed = () => show(zh ? "操作失败，请重试。" : "Action failed. Try again.", {tone:"error"});
   const message = {
     download: zh ? "下载失败，请检查网络后重试。" : "Download failed. Check your connection and try again.",
@@ -48,20 +72,23 @@ export function UpdateCard({state, zh}: {state: UpdateState; zh: boolean}) {
     install: zh ? "无法安装更新，请检查可用空间后重试。" : "Could not install the update. Check available space and try again.",
   };
   return <article className="notification-item app-update">
-    <strong>{zh ? `发现新版本 ${release.label}` : `Version ${release.label} available`}{beta && (zh ? " · 测试版" : " · Beta")}</strong>
-    {release.notes && <p>{release.notes}</p>}
+    {release && <strong>{zh ? `发现新版本 ${release.label}` : `Version ${release.label} available`}{beta && (zh ? " · 测试版" : " · Beta")}</strong>}
+    {release?.notes && <p>{release.notes}</p>}
     {status === "downloading" && <div className="update-progress">
       <progress className="progress" aria-label={zh ? "下载进度" : "Download progress"} value={progress} max={100}/>{progress}%
     </div>}
     {status === "verifying" && <p role="status">{zh ? "正在验证更新…" : "Verifying update…"}</p>}
     {status === "installing" && <p role="status">{zh ? "正在替换并重启…" : "Installing and restarting…"}</p>}
     {error && <p role="alert">{message[error]}</p>}
-    {!busy(state) && <div className="notification-actions">
-      <button className="secondary" onClick={() => void desktop?.installUpdate?.(release.id).catch(failed)}>
+    {(!busy(state) || download) && <div className="notification-actions">
+      {release && !busy(state) && <button className="secondary" onClick={() => void desktop?.installUpdate?.(release.id).catch(failed)}>
         {error ? zh ? "重试" : "Retry" : zh ? "更新并重启" : "Update and restart"}
-      </button>
+      </button>}
+      {download && <button className={release ? "text-button" : "primary"} onClick={() => window.open(origin + "/download", "_blank", "noopener,noreferrer")}>
+        {zh ? "打开官网下载页" : "Open download page"}
+      </button>}
       {error === "readonly" && <button className="text-button" onClick={() => void desktop?.revealUpdate?.().catch(failed)}>{zh ? "显示下载文件" : "Show download"}</button>}
-      {!release.forced && <button className="text-button" onClick={() => void desktop?.dismissUpdate?.(release.id).catch(failed)}>{zh ? "忽略" : "Dismiss"}</button>}
+      {release && !required && <button className="text-button" onClick={() => void desktop?.dismissUpdate?.(release.id).catch(failed)}>{zh ? "忽略" : "Dismiss"}</button>}
     </div>}
   </article>;
 }

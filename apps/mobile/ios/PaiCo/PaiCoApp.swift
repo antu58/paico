@@ -6,6 +6,7 @@ enum AuthScreenState: String, CaseIterable {
     case loading = "loading"
     case signedIn = "signed-in"
     case signedOut = "signed-out"
+    case updateRequired = "update-required"
 
     var accessibilityIdentifier: String { "skiff-auth-state-" + rawValue }
     var isolatedAccessibilityIdentifier: String { accessibilityIdentifier + "-isolated" }
@@ -154,7 +155,6 @@ final class SkiffNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNo
 @main
 struct PaiCoApp: App {
     @UIApplicationDelegateAdaptor(SkiffNotificationDelegate.self) private var notifications
-    @State private var firstUpdateCheck = true
     @StateObject private var preferences: Preferences
     @StateObject private var state: AppState
     @Environment(\.scenePhase) private var phase
@@ -171,6 +171,8 @@ struct PaiCoApp: App {
         WindowGroup {
             Group {
                 switch state.authScreenState {
+                case .updateRequired:
+                    UpdateGateView()
                 case .loading, .signedIn:
                     Group {
                         if state.workspace.cloudSetup?.needsSetup == true {
@@ -208,12 +210,8 @@ struct PaiCoApp: App {
                 if !state.signedIn && ProcessInfo.processInfo.arguments.contains("--preview") { await state.startPreview() }
                 #endif
             }
-            .task(id: state.signedIn ? preferences.betaUpdates : nil) {
-                guard state.signedIn, !state.preview, !state.storage.isIsolated else { return }
-                if firstUpdateCheck {
-                    firstUpdateCheck = false
-                    try? await Task.sleep(for: .seconds(4))
-                }
+            .task(id: preferences.betaUpdates) {
+                guard !state.storage.isIsolated, !ProcessInfo.processInfo.arguments.contains("--preview") else { return }
                 while !Task.isCancelled {
                     await state.checkUpdate()
                     try? await Task.sleep(for: .seconds(4 * 60 * 60))
@@ -240,7 +238,7 @@ struct PaiCoApp: App {
             }
             .background { ToastWindowHost(state: state, preferences: preferences) }
             .alert(preferences.text("提示", "Notice"), isPresented: Binding(
-                get: { state.error != nil }, set: { if !$0 { state.error = nil } }
+                get: { !state.updateRequired && state.error != nil }, set: { if !$0 { state.error = nil } }
             )) {
                 Button(preferences.text("知道了", "OK"), role: .cancel) { state.error = nil }
             } message: {
@@ -400,6 +398,7 @@ struct LoginView: View {
                             signInBrand
 
                             VStack(alignment: .leading, spacing: compactPhoneForm ? 12 : 18) {
+                                if state.appUpdate != nil { UpdateCard() }
                                 signInAddress
 
                                 VStack(alignment: .leading, spacing: 7) {

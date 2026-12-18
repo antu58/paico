@@ -22,6 +22,34 @@ class TransferSettingsUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun preloginUpdateGate() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        for ((theme, lang) in listOf(Appearance.light to Language.en, Appearance.dark to Language.zh)) {
+            compose.runOnIdle {
+                model.changeAppearance(theme)
+                model.changeLanguage(lang)
+                val link = if (lang == Language.en) "https://play.google.com/store/apps/details?id=${BuildConfig.BASE_APPLICATION_ID}"
+                    else "https://example.org/app"
+                model.appUpdate = AppUpdate("r12", "1.0.2", 12, false, "Faster startup", false, link)
+            }
+            val dismiss = compose.onNodeWithText(model.t("忽略", "Dismiss"))
+            dismiss.assertIsDisplayed()
+            val update = compose.onNodeWithText(model.t("前往更新", "Update"))
+            update.assertIsDisplayed()
+            captureUxScreenshot("login-update-$lang")
+            compose.runOnIdle {
+                model.appUpdate = model.appUpdate!!.copy(forced = true)
+                model.dismissUpdate()
+            }
+            dismiss.assertDoesNotExist()
+            if (lang == Language.en) update.assertIsDisplayed() else update.assertDoesNotExist()
+            compose.onNodeWithTag(AuthUiState.SignedOut.tag).assertDoesNotExist()
+            compose.onNodeWithText(model.t("打开官网下载页", "Open download page")).assertIsDisplayed()
+            captureUxScreenshot("forced-update-$lang")
+        }
+    }
+
     @Test fun updateNotificationsAndBetaPreference() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }

@@ -60,6 +60,7 @@ struct Gateway: Equatable {
     static let localClientID = "skiff-local-cli"
     let origin: String
     let clientID: String
+    var downloadPage: URL? { origin.hasPrefix("https://") ? URL(string: origin + "/download", encodingInvalidCharacters: false) : nil }
     var redirect: String { origin + "/skiff/callback" }
     var resource: String { origin + "/api/skiff" }
 
@@ -245,7 +246,14 @@ enum MobileConnectionFailure {
     }
 }
 
+@MainActor @Observable final class UpgradeGate {
+    nonisolated init() {}
+    private(set) var required = false
+    func requireUpdate() { required = true }
+}
+
 struct HTTPClient {
+    let upgrade = UpgradeGate()
     let gateway: Gateway
     let transport: URLSession
     let acceptLanguage: @MainActor @Sendable () -> String
@@ -285,7 +293,8 @@ struct HTTPClient {
         let pathParts = path.split(separator: "/")
         let deviceTools = pathParts.count >= 5 && pathParts[0] == "api" && pathParts[1] == "v1" && pathParts[2] == "nodes" && pathParts[4] == "tools"
         var req = URLRequest(url: url)
-        if deviceTools || models {
+        let release = url.path == "/release/v1/public/apps/paico/check"
+        if deviceTools || models || release {
             if deviceTools && (url.query != nil || url.fragment != nil) { throw SkiffError.invalidResponse }
             req.cachePolicy = .reloadIgnoringLocalCacheData
             req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
@@ -309,9 +318,9 @@ struct HTTPClient {
         if path == "/api/logout" { req.timeoutInterval = 5 }
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await transport.data(for: req, delegate: models || deviceTools || cloudUpload ? NoRedirect() : nil)
+            (data, response) = try await transport.data(for: req, delegate: models || deviceTools || cloudUpload || release ? NoRedirect() : nil)
         } catch {
-            let idempotent = !models && !deviceTools && (method == "GET" ||
+            let idempotent = !models && !deviceTools && !release && (method == "GET" ||
                 (method == "POST" && url.path.hasPrefix("/api/v1/sessions/") && url.path.hasSuffix("/read")))
             guard idempotent, MobileConnectionFailure.canReplay(error), !Task.isCancelled, await isForeground() else { throw error }
             try await Task.sleep(for: .milliseconds(250))
@@ -320,6 +329,7 @@ struct HTTPClient {
             (data, response) = try await transport.data(for: req)
         }
         guard let http = response as? HTTPURLResponse else { throw SkiffError.invalidResponse }
+        if http.statusCode == 426 { await upgrade.requireUpdate() }
         guard (200..<300).contains(http.statusCode) else {
             struct Failure: Decodable { var error: String?; var error_description: String?; var code: String?; var status: String?; var bots: [NamedRef]?; var execution_route: ExecutionRoute?; var session_id: String?; var message_id: String? }
             let failure = try? JSONDecoder().decode(Failure.self, from: data)

@@ -3660,6 +3660,8 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .notification-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .notification-actions button { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; font-size: 12px; }
 .notification-actions .secondary { padding: 3px 10px; }
+.login-card .app-update { margin-top: 16px; padding: 12px; background: var(--surface); border-radius: 10px; }
+.login-card .app-update button { min-height: 44px; }
 .app-update p:not([role]) { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .app-update p[role="alert"] { color: var(--danger); }
 .app-update .notification-actions { flex-wrap: wrap; }

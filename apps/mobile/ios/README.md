@@ -10,7 +10,11 @@
 2. **首次导入**：`python3 apps/mobile/ios/scripts/import-local-config.py`。脚本只创建一次 `apps/mobile/ios/Config/Local.xcconfig`，不会覆盖它。以后直接编辑该文件，地址写成 `SKIFF_GATEWAY_ORIGIN = https:/$()/gateway.example.org`，然后重新构建。
 3. **启动**：`open apps/mobile/ios/PaiCo.xcodeproj`。选择 **PaiCo** 和已有模拟器，按 ⌘R，用管理员已开通的账号登录。只看示例数据时，可跳过前两步，在 Debug Scheme 的启动参数中加入 `--preview`。
 
+发布构建可在 `Config/Local.xcconfig` 或构建参数中设置 `PAICO_APP_STORE_ID`（纯数字）和 `PAICO_TESTFLIGHT_INVITE_CODE`（区分大小写）。未配置或不匹配对应标识的更新链接只走网关下载页。
+
 ## 常用功能
+
+- 启动时匿名检查更新。登录前可直接前往商店或下载页，登录后可在通知中心查看。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
 
 - 搜索消息并回到原会话，连续发送消息或停止生成。
 - 在任务页新建个人任务或项目任务，关联、更换或解除项目；查看动态并在原会话逐卡确认。

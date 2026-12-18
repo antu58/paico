@@ -17,7 +17,7 @@ import {
 import { api, nodeApi } from "./api";
 import { isCloudConflict, needsCloudSetup } from "./api/cloudAgents";
 import { CloudOnboarding, type CloudProjectionChange } from "./components/CloudModels";
-import { WindowControls } from "./components/WindowControls";
+import { WindowBar } from "./components/WindowControls";
 import { displayChat, presentOnce, viewing } from "./api/visibility";
 import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageActive, resolvePushTarget, eventPush, shouldSuppress } from "./api/push";
 import type { WorkspaceEvent } from "./api/notifications";
@@ -77,6 +77,7 @@ import { useVisibleIndicator } from "./components/useVisibleIndicator";
 import { WorkspaceTitleBar } from "./components/WorkspaceTitleBar";
 import { attentionEntries } from "./api/attention";
 import { version as webVersion } from "../package.json";
+import { UpdateGate } from "./components/AppUpdate";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { applyNotificationEvent, notificationCopy, updatePendingNotifications } from "./api/notifications";
 import { DeleteMemberDialog } from "./components/DeleteMemberDialog";
@@ -123,7 +124,7 @@ const pageName = (page: Page, lang: Lang) =>
   nav.find((n) => n.id === page)?.[lang] || (lang === "zh" ? "我的" : "Me");
 function App() {
   const language = useLanguagePreference();
-  return <ToastProvider lang={language[2]}><WorkspaceApp languagePreference={language}/></ToastProvider>;
+  return <ToastProvider lang={language[2]}><UpdateGate zh={language[2] === "zh"}><WorkspaceApp languagePreference={language}/></UpdateGate></ToastProvider>;
 }
 
 function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<typeof useLanguagePreference>}) {
@@ -1839,9 +1840,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     <CloudOnboarding key={cloudUser} theme={resolvedTheme} client={api} lang={lang} setup={state.cloud_setup} revision={cloudCatalogRevision} offline={state.offline}
       onDefer={!desktop && cloudUser ? ()=>setCloudDeferredUser({user:cloudUser,workspace:true}) : undefined}
       onProjection={applyCloudProjection} onModeChange={cloudModeChanged} onSignOut={()=>void mutate({type:"account.logout"})}
-      chrome={desktop?.windowChrome?.immersive && <header className="cloud-window-bar" style={{height:desktop.windowChrome.titleBarHeight,paddingLeft:desktop.windowChrome.insetLeft,paddingRight:desktop.windowChrome.insetRight}}>
-        <span>{lang==="zh"?"派派协作":"PaiCo"}</span><WindowControls bridge={desktop} lang={lang}/>
-      </header>}/>
+      chrome={<WindowBar bridge={desktop} lang={lang}/>}/>
   </>;
   const notificationCenter = (profile=false) => <NotificationCenter profile={profile} decisions={attentionEntries(state,lang)} openDecision={entry=>{
     closeProject();selectSession(entry.session,entry.bot);

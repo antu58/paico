@@ -228,6 +228,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
                             val raw = it.body?.string().orEmpty()
                             val value = if (raw.isBlank()) JsonObject() else runCatching { JsonParser.parseString(raw) }.getOrDefault(JsonObject())
                             if (!it.isSuccessful) {
+                                if (it.code == 426) throw ApiFailure(426)
                                 if (toolRequest && it.code != 401) {
                                     val error = value.takeIf { json -> json.isJsonObject }?.asJsonObject
                                     val code = listOf("code", "error").firstNotNullOfOrNull { field ->
@@ -265,8 +266,10 @@ interface Endpoint {
 
 class AuthClient(val gateway: Gateway, private val store: SessionStore, transport: Transport = HttpTransport(gateway),
                  internal val acceptLanguage: () -> String = { java.util.Locale.getDefault().toLanguageTag() }) : Endpoint {
+    internal val upgradeRequired = androidx.compose.runtime.mutableStateOf(false)
+    internal val publicTransport = transport.withUpgradeGate { upgradeRequired.value = true }
     private val http = Transport { path, method, body, headers ->
-        transport.send(path, method, body, headers + mapOf("Accept-Language" to acceptLanguage(), "X-Skiff-Client" to "android"))
+        publicTransport.send(path, method, body, headers + mapOf("Accept-Language" to acceptLanguage(), "X-Skiff-Client" to "android"))
     }
     private val attachmentHttp = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
@@ -480,6 +483,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         }
     private val cloudUploadHttp by lazy { attachmentHttp.newBuilder().retryOnConnectionFailure(false).build() }
     private fun attachmentFailure(response: okhttp3.Response): ApiFailure {
+        if (response.code == 426) upgradeRequired.value = true
         val body = runCatching { JsonParser.parseString(response.body?.string().orEmpty()).asJsonObject }.getOrDefault(JsonObject())
         return ApiFailure(response.code, body)
     }

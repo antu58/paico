@@ -14,14 +14,50 @@ final class AppUpdateTests: XCTestCase {
         """.utf8))
     }
 
-    @MainActor func testStoreURLAndNotifications() throws {
-        let url = "https://example.org/app?ref=test"
-        let result = try update(url)
-        XCTAssertEqual(result.latest?.storeURL?.absoluteString, url)
-        XCTAssertEqual(result.latest?.title(chinese: true), "发现新版本 1.0.2 (12) · 测试版")
-        for invalid in ["", "http://example.org", "https://user@example.org", "skiff://app", "https:///app"] {
-            XCTAssertNil(try update(invalid).latest?.storeURL)
+    func testUnconfiguredStoreLinksUseFixedDownload() throws {
+        let gateway = try Gateway("https://gateway.example.org")
+        XCTAssertEqual(gateway.downloadPage?.absoluteString, "https://gateway.example.org/download")
+        for forced in [false, true] {
+            for url in ["https://apps.apple.com/app/id1234567890", "https://testflight.apple.com/join/aB3dE6gH"] {
+                let release = try XCTUnwrap(update(url, forced: forced).latest)
+                XCTAssertNil(release.storeURL(info: [:]), url)
+                // The forced page has its own fixed download link; the card must not add another.
+                XCTAssertEqual(release.updateURL(gateway: gateway, required: forced, info: [:]),
+                               forced ? nil : gateway.downloadPage, url)
+            }
         }
+    }
+
+    func testOnlyStoreDetailsOrFixedDownload() throws {
+        let gateway = try Gateway("https://gateway.example.org")
+        let info = ["PaiCoAppStoreID": "1234567890", "PaiCoTestFlightInviteCode": "aB3dE6gH"]
+        for forced in [false, true] {
+            for valid in ["https://apps.apple.com/app/id1234567890", "https://apps.apple.com:443/cn/app/paico/id1234567890",
+                          "https://apps.apple.com/cn/app/%E6%B4%BE/id1234567890", "https://testflight.apple.com/join/aB3dE6gH"] {
+                let release = try XCTUnwrap(update(valid, forced: forced).latest)
+                XCTAssertEqual(release.updateURL(gateway: gateway, required: forced, info: info)?.absoluteString, valid)
+            }
+            for bad in ["", "https://other.example.org/update", "https://apps.apple.com.example.org/app/id1234567890",
+                        "http://apps.apple.com/app/id1234567890", "https://user@apps.apple.com/app/id1234567890",
+                        "https://apps.apple.com:8443/app/id1234567890", "https://apps.apple.com:99999999999999999999999/app/id1234567890",
+                        "https://apps.apple.com/app/id1234567890%2F", "https://apps.apple.com/app/id0",
+                        "https://apps.apple.com/app/idabc", "https://apps.apple.com/app/id1234567890?redirect=bad",
+                        "https://apps.apple.com/app/id1234567891", "https://testflight.apple.com/join/aB3dE6gJ",
+                        "https://testflight.apple.com/join/AB3dE6gH", "https://testflight.apple.com/join/bad",
+                        "https://testflight.apple.com.example.org/join/aB3dE6gH",
+                        "https://gateway.example.org/download", "https://gateway.example.org/download?next=bad"] {
+                let release = try XCTUnwrap(update(bad, forced: forced).latest)
+                XCTAssertNil(release.storeURL(info: info), bad)
+                XCTAssertEqual(release.updateURL(gateway: gateway, required: forced, info: info),
+                               forced ? nil : gateway.downloadPage, bad)
+            }
+        }
+    }
+
+    @MainActor func testUpdateNotifications() throws {
+        let url = "https://apps.apple.com/app/id1234567890"
+        let result = try update(url)
+        XCTAssertEqual(result.latest?.title(chinese: true), "发现新版本 1.0.2 (12) · 测试版")
         let (p, state) = PaiCoApp.makeDependencies(storage: SkiffStorage(mode: .isolatedFresh))
         XCTAssertFalse(p.betaUpdates)
         state.changeBetaUpdates(true)
@@ -51,6 +87,8 @@ final class AppUpdateTests: XCTestCase {
             called = true
             XCTAssertEqual(request.url?.host, "gateway.example.org")
             XCTAssertEqual(request.url?.path, "/release/v1/public/apps/paico/check")
+            XCTAssertFalse(request.httpShouldHandleCookies)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-store")
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
             XCTAssertEqual(query(request.url?.query ?? ""), ["platform":"ios", "arch":"universal", "channel":"beta",
                                                             "current_version":version, "current_build":build])
@@ -61,6 +99,47 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertTrue(called)
         XCTAssertNil(app.appUpdate)
         XCTAssertNil(app.error)
+        XCTAssertEqual(gateway.downloadPage?.absoluteString, "https://gateway.example.org/download")
+        XCTAssertNil(try Gateway(Gateway.local).downloadPage)
+        XCTAssertThrowsError(try Gateway("https://user@example.org"))
+        MockProtocol.respond = { _ in (426, Data()) }
+        _ = try? await app.auth.http.request("/identity-api/login")
+        XCTAssertEqual(app.authScreenState, .updateRequired)
+        MockProtocol.respond = { _ in (200, Data(#"{"has_update":false,"force_update":false}"#.utf8)) }
+        await app.checkUpdate()
+        XCTAssertEqual(app.authScreenState, .updateRequired)
+    }
+
+    @MainActor func testInvalidRechecksCannotUnlockForcedUpdate() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: try Gateway("https://gateway.example.org"),
+                           transport: MockProtocol.session(), storage: storage)
+        defer { MockProtocol.respond = nil }
+        for (channel, version) in [("stable", "9.0.0"), ("beta", "9.1.0"), ("stable", AppUpdate.version), ("stable", "0.1.0")] {
+            MockProtocol.respond = { _ in (200, Data("""
+            {"has_update":true,"force_update":true,"latest":{"channel":"\(channel)","release_id":"r","version":"\(version)","build_number":1}}
+            """.utf8)) }
+            await app.checkUpdate()
+            XCTAssertEqual(app.authScreenState, .updateRequired)
+            XCTAssertEqual(app.appUpdate?.latest?.version, "9.0.0")
+        }
+    }
+
+    @MainActor func testForcedUpdateReplacesLoginAndWorkspace() async throws {
+        let (prefs, app) = PaiCoApp.makeDependencies(storage: SkiffStorage(mode: .isolatedFresh))
+        app.loading = false
+        prefs.betaUpdates = true
+        let forced = try update("https://example.org", forced: true)
+        XCTAssertTrue(forced.visible(beta: true, dismissed: "r12"))
+        let stale = AppUpdate(has_update: true, force_update: true, latest: .init(release_id: "old", version: AppUpdate.version,
+            build_number: Int(AppUpdate.build)!, channel: "beta", release_notes: nil, external_url: nil))
+        XCTAssertFalse(stale.visible(beta: true, dismissed: nil))
+        app.appUpdate = forced
+        app.dismissUpdate()
+        XCTAssertEqual(app.authScreenState, .updateRequired)
+        await app.startPreview()
+        XCTAssertTrue(app.signedIn)
+        XCTAssertEqual(app.authScreenState, .updateRequired)
     }
 
     @MainActor func testUpdateViews() async throws {
@@ -70,12 +149,14 @@ final class AppUpdateTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true; previous?.makeKeyAndVisible() }
         p.betaUpdates = true
-        state.appUpdate = try update("https://example.org/app")
-        for lang in [Language.zh, .en] {
+        for (lang, forced) in [(Language.zh, false), (.en, false), (.zh, true), (.en, true)] {
+            let url = lang == .zh ? "https://testflight.apple.com/join/aB3dE6gH" : "https://apps.apple.com/app/id1234567890"
+            state.appUpdate = try update(url, forced: forced)
             p.language = lang
             window.overrideUserInterfaceStyle = lang == .zh ? .light : .dark
-            let content = VStack(spacing: 24) { UpdateCard(); PreferenceRows() }
-                .padding().environmentObject(p).environmentObject(state)
+            let content = Group {
+                if state.updateRequired { UpdateGateView() } else { LoginView() }
+            }.environmentObject(p).environmentObject(state)
             window.rootViewController = UIHostingController(rootView: content)
             window.makeKeyAndVisible()
             try await Task.sleep(for: .milliseconds(250))
@@ -83,7 +164,7 @@ final class AppUpdateTests: XCTestCase {
                 XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
             }
             let shot = XCTAttachment(image: image)
-            shot.name = "updates-\(lang.rawValue)"
+            shot.name = "updates-\(lang.rawValue)-\(forced)"
             shot.lifetime = .keepAlways
             add(shot)
         }

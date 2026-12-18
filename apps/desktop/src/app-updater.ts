@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { createWriteStream } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -40,6 +39,7 @@ export async function download(artifact: Artifact, gateway: string, request: Req
   if (response.status !== 200 || !response.body || response.redirected) throw Error("download");
   const hash = createHash("sha256");
   let bytes = 0, last = 0;
+  const file = await open(zip, "wx", 0o600);
   try {
     await pipeline(response.body, async function* (chunks) {
       for await (const chunk of chunks) {
@@ -50,7 +50,7 @@ export async function download(artifact: Artifact, gateway: string, request: Req
         if (percent !== last) progress(last = percent);
         yield chunk;
       }
-    }, createWriteStream(zip, { flags: "wx", mode: 0o600 }));
+    }, file.createWriteStream());
     if (bytes !== artifact.size_bytes || hash.digest("hex") !== artifact.sha256.toLowerCase()) throw Error("checksum");
   } catch (error) {
     await rm(zip, { force: true });
@@ -73,8 +73,12 @@ export class AppUpdater {
   }
 
   private set(state: UpdateState) {
-    this.state = state;
-    this.config.publish(state);
+    this.state = { origin: this.state.origin, required: this.state.required, ...state };
+    this.config.publish(this.state);
+  }
+
+  requireUpdate() {
+    if (!this.state.required) this.set({ ...this.state, required: true });
   }
 
   private get busy() { return ["downloading", "verifying", "installing"].includes(this.state.status); }
@@ -86,21 +90,31 @@ export class AppUpdater {
     const { beta } = this.state;
     const channel = beta ? "beta" : "stable";
     const query = new URLSearchParams({ platform, arch, channel, current_version: current.version, current_build: String(current.build_number) });
-    if (!this.state.release) this.set({ beta, status: "checking" });
+    const origin = gateway();
+    if (origin !== this.state.origin) {
+      this.candidate = undefined;
+      this.set({ origin, required: false, beta, status: "checking" });
+    } else if (!this.state.release) this.set({ beta, status: "checking" });
     try {
-      const origin = gateway();
+      if (!origin.startsWith("https://") || new URL(origin).origin !== origin) return;
       const response = await request(`${origin}/release/v1/public/apps/paico/check?${query}`, { ...options, signal: AbortSignal.timeout(15000) });
-      if (!response.ok || response.redirected) return;
+      if (response.redirected || generation !== this.generation || origin !== gateway()) return;
+      if (response.status === 426) return this.requireUpdate();
+      if (!response.ok) return;
       const { has_update, force_update, latest } = await response.json() as ReleaseCheck;
       if (generation !== this.generation || origin !== gateway()) return;
       const prefs = readDesktopSettings(settings);
       if (has_update !== true || !latest || latest.channel !== channel || !latest.release_id || !newer(current, latest) ||
-          (prefs.dismissedUpdate === latest.release_id && !force_update)) {
+          (prefs.dismissedUpdate === latest.release_id && !force_update && !this.state.required)) {
         this.candidate = undefined;
         this.set({ beta, status: "idle" });
         return;
       }
-      const files = latest.artifacts.filter(file => /\.zip$/i.test(file.filename));
+      if (force_update === true) {
+        this.candidate = undefined;
+        this.set({ beta, required: true, status: "checking" });
+      }
+      const files = (Array.isArray(latest.artifacts) ? latest.artifacts : []).filter(file => /\.zip$/i.test(file.filename));
       const artifact = files.find(file => file.arch === arch) ?? files.find(file => file.arch === "universal");
       if (!artifact) return;
       const download_url = downloadURL(artifact.download_url, origin);
@@ -118,7 +132,7 @@ export class AppUpdater {
   }
 
   setBeta(beta: boolean) {
-    if (typeof beta !== "boolean" || beta === this.state.beta || this.busy) return;
+    if (typeof beta !== "boolean" || beta === this.state.beta || this.busy || this.state.required) return;
     patchDesktopSettings(this.config.settings, { betaUpdates: beta, dismissedUpdate: undefined });
     this.candidate = undefined;
     this.set({ beta, status: "idle" });
@@ -126,7 +140,7 @@ export class AppUpdater {
   }
 
   dismiss(id: string) {
-    if (this.busy || !this.state.release || id !== this.state.release.id || this.state.release.forced) return;
+    if (this.busy || this.state.required || !this.state.release || id !== this.state.release.id) return;
     patchDesktopSettings(this.config.settings, { dismissedUpdate: id });
     this.generation++;
     this.candidate = undefined;

@@ -274,6 +274,7 @@ internal class WorkspaceNotifications(
             } catch (e: CancellationException) { throw e }
             catch (e: SessionExpired) { onUnauthorized(); return }
             catch (e: ApiFailure) {
+                if (e.status == 426) { auth.upgradeRequired.value = true; return }
                 if (e.status == 401 && token != null && !retried) {
                     rejected = token
                     retried = true

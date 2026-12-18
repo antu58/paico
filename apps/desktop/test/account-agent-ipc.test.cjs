@@ -10,6 +10,7 @@ test("real Electron bridges account token renewal and private local agent capabi
   const { userData: profile, cleanup } = resolveDesktopTestUserData();
   const exchanges = [], profileRequests = [];
   const gateway = createServer(async (request, response) => {
+    if (request.url === "/api/obsolete") return response.writeHead(426).end();
     if (request.url === "/oauth2/token" && request.method === "POST") {
       let form = "";
       for await (const chunk of request) form += chunk;

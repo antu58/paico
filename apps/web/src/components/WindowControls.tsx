@@ -2,7 +2,17 @@ import { useEffect, useState } from "react";
 import { Minus, Square, X } from "lucide-react";
 import type { DesktopBridge } from "../desktop";
 
-export function WindowControls({bridge, lang}: {bridge?: DesktopBridge; lang: "zh" | "en"}) {
+type Props = {bridge?: DesktopBridge; lang: "zh" | "en"};
+
+export function WindowBar({bridge, lang}: Props) {
+  const chrome = bridge?.windowChrome;
+  if (!chrome?.immersive) return null;
+  return <header className="cloud-window-bar" style={{height:chrome.titleBarHeight,paddingLeft:chrome.insetLeft,paddingRight:chrome.insetRight}}>
+    <span>{lang === "zh" ? "派派协作" : "PaiCo"}</span><WindowControls bridge={bridge} lang={lang}/>
+  </header>;
+}
+
+export function WindowControls({bridge, lang}: Props) {
   const [maximized, setMaximized] = useState(false);
   const custom = bridge?.windowChrome?.platform === "win32" && bridge.windowChrome.customWindowControls === true;
   useEffect(() => {

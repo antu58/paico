@@ -2,6 +2,8 @@
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UpdateGate } from "./AppUpdate";
+import type { UpdateState } from "../update-state";
 import { LoginScreen } from "./WorkspaceDialogs";
 import { AuthRequestError } from "../api/auth";
 import { useLanguagePreference } from "../preferences";
@@ -52,6 +54,50 @@ const input = (select: string, value: string) => act(async () => {
   const el = host.querySelector<HTMLInputElement>(select)!;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
+it("updates before login and replaces sign-in on forced releases or HTTP 426", async () => {
+  const origin = "https://gateway.example.org:8443";
+  const release = {id:"r12", label:"1.0.2 (12)", forced:false, notes:""};
+  const available: UpdateState = {origin, beta:false, status:"available", release};
+  let publish!: (state: UpdateState) => void;
+  const installUpdate = vi.fn(async () => {}), dismissUpdate = vi.fn(async () => {});
+  const minimizeWindow = vi.fn(async () => {}), closeWindow = vi.fn(async () => {});
+  mock.desktop = {installUpdate, dismissUpdate, minimizeWindow, closeWindow, updateState: async () => available,
+    windowChrome: {platform:"win32", immersive:true, customWindowControls:true, titleBarHeight:42, insetLeft:0, insetRight:0},
+    onUpdate: (listener: typeof publish) => { publish = listener; return () => {}; }};
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  await act(async () => root.render(<UpdateGate zh>
+    <LoginScreen login={mock.login} callbackError={null} lang="zh" language="zh" setLanguage={vi.fn()}/>
+  </UpdateGate>));
+  expect(host.querySelector("form")).not.toBeNull();
+  await click("更新并重启");
+  await click("忽略");
+  expect(installUpdate).toHaveBeenCalledWith("r12");
+  expect(dismissUpdate).toHaveBeenCalledWith("r12");
+  for (const error of ["readonly", "identity", "download", "install"] as const) {
+    act(() => publish({...available, status:"error", error}));
+    await click("打开官网下载页");
+    expect(open).toHaveBeenCalledWith(origin + "/download", "_blank", "noopener,noreferrer");
+  }
+  act(() => publish({...available, release:{...release, forced:true}}));
+  expect(host.querySelector("form")).toBeNull();
+  expect(button("忽略")).toBeUndefined();
+  expect(button("更新并重启")).toBeDefined();
+  expect(button("打开官网下载页")).toBeDefined();
+  const blocked: UpdateState = {origin, beta:false, status:"idle", required:true};
+  act(() => publish(blocked));
+  expect(host.querySelectorAll(".login-card button")).toHaveLength(1);
+  expect(host.querySelector(".cloud-window-bar")?.childElementCount).toBe(2);
+  for (const label of ["最小化", "关闭窗口"]) host.querySelector<HTMLButtonElement>(`.window-controls [aria-label="${label}"]`)!.click();
+  expect(minimizeWindow).toHaveBeenCalledOnce();
+  expect(closeWindow).toHaveBeenCalledOnce();
+  expect(host.querySelector("form")).toBeNull();
+  await click("打开官网下载页");
+  for (const bad of ["http://host", "https://user@host", "https://host/path", "https://", "javascript:alert(1)"]) {
+    act(() => publish({...blocked, origin:bad}));
+    expect(button("打开官网下载页")).toBeUndefined();
+  }
 });
 
 describe("standalone sign-in link", () => {

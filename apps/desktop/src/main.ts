@@ -614,6 +614,7 @@ function installIpc() {
     ?powerMonitor.getSystemIdleTime()*1000:60000);
   if (process.platform === "darwin" || process.platform === "win32") {
     const publish = (state: UpdateState, open = false) => {
+      if (state.required) authWindow?.close();
       if (window && !window.isDestroyed() && new URL(window.webContents.getURL() || "about:blank").origin === trustedOrigin)
         window.webContents.send("skiff:update-state", state, open);
     };
@@ -650,18 +651,16 @@ function installIpc() {
       },
       quit: () => app.quit(),
     });
-    let started = false;
-    handle("skiff:update-state", () => {
-      if (!started) {
-        started = true;
-        const check = () => {
-          if (!quitting) void updater.check();
-          setTimeout(check, 4 * 60 * 60_000).unref();
-        };
-        setTimeout(check, 4000).unref();
-      }
-      return updater.state;
-    }, false, true);
+    for (const client of [desktopSession(), session.fromPartition(storagePolicy.ssoPartition)]) {
+      client.webRequest.onResponseStarted(({ statusCode, url }) => {
+        if (statusCode !== 426) return;
+        const origin = new URL(url).origin;
+        if (origin === gateway() || origin === trustedOrigin) updater.requireUpdate();
+      });
+    }
+    void updater.check();
+    setInterval(() => { if (!quitting) void updater.check(); }, 4 * 60 * 60_000).unref();
+    handle("skiff:update-state", () => updater.state, false, true);
     handle("skiff:update-beta", beta => updater.setBeta(beta), false, true);
     handle("skiff:update-install", id => updater.install(id), false, true);
     handle("skiff:update-dismiss", id => updater.dismiss(id), false, true);

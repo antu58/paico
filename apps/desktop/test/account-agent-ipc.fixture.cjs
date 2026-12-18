@@ -6,6 +6,10 @@ const childProcess = require("node:child_process");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { assertIsolatedDesktopUserData, assertDesktopUserData } = require("./auth-session-harness.cjs");
+const { AppUpdater } = require("../dist/app-updater");
+const checkUpdate = AppUpdater.prototype.check;
+let checks = 0;
+AppUpdater.prototype.check = function () { checks++; return checkUpdate.call(this); };
 const authPrototype=require("../dist/auth-session").AuthSessionStore.prototype;
 
 const profile = process.argv.find(arg => arg.startsWith("--user-data-dir="))?.slice("--user-data-dir=".length);
@@ -36,6 +40,11 @@ async function check(window) {
   await assertDesktopUserData({ evaluate: fn => fn({ app }) }, profile);
   const execute = script => window.webContents.executeJavaScript(script);
   const invoke = (method, ...args) => execute(`window.skiffDesktop.${method}(${args.map(arg => JSON.stringify(arg)).join(",")})`);
+  if (["darwin", "win32"].includes(process.platform)) {
+    assert.equal(checks, 1, "checks before login without a renderer subscription");
+    assert.equal(await execute('fetch("/api/obsolete").then(r => r.status)'), 426);
+    assert.equal((await invoke("updateState")).required, true);
+  }
   assert.equal(await invoke("accountAuthToken"), null);
   assert.deepEqual(await invoke("authState"),{status:"signed_out",session:null});
   assert.deepEqual(await invoke("retryAuthRestore"),{status:"signed_out",session:null});

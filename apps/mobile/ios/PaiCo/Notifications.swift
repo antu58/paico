@@ -441,6 +441,7 @@ struct NotificationStream {
                 let (bytes, response) = try await client.bytes(for: streamRequest)
                 defer { bytes.task.cancel() }
                 guard let http = response as? HTTPURLResponse else { throw SkiffError.invalidResponse }
+                if http.statusCode == 426 { await auth?.http.upgrade.requireUpdate(); return }
                 if http.statusCode == 401 {
                     if auth == nil { if !Task.isCancelled { await signal(.expired) }; return }
                     if !retried { rejected = current; retried = true; continue }

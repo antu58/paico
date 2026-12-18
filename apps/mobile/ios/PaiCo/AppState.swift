@@ -211,7 +211,11 @@ final class AppState: ObservableObject {
         for task in avatarPulseTasks.values { task.cancel() }
     }
     var signedIn: Bool { session != nil || preview }
-    var authScreenState: AuthScreenState { loading ? .loading : (signedIn ? .signedIn : .signedOut) }
+    var updateRequired: Bool { auth.http.upgrade.required || appUpdate?.force_update == true }
+    var authScreenState: AuthScreenState {
+        if updateRequired { return .updateRequired }
+        return loading ? .loading : (signedIn ? .signedIn : .signedOut)
+    }
     var repository: Repository { Repository(auth: auth) }
 
     func path(_ resource: String, _ id: String? = nil) throws -> String {
