@@ -626,10 +626,7 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                                 }
                                 NodeDetailSection.ThirdPartyTools -> DeviceToolsSection(model, n)
                                 NodeDetailSection.Agents -> if (n.isCloud && model.workspace.cloudSetup != null) {
-                                    model.workspace.cloudSetup?.let { setup ->
-                                        if (setup.userManagedModels) CloudPanel(model, onboarding = false)
-                                        else PlatformCloudModels(model, setup)
-                                    }
+                                    CloudPanel(model, onboarding = false)
                                 } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Heading(model.t("智能体", "Agents")) {
                                         if (n.canManageExternalAgents()) ManageAgentsAction(model.display.english()) { manageAgents = true }

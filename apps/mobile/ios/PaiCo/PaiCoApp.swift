@@ -2075,14 +2075,7 @@ private struct PaiEngineCard: View {
     private var node: Node? { state.workspace.nodes.first(where: \.isCloud) }
     private var summary: String {
         let setup = state.workspace.cloudSetup
-        let engines = [setup?.chat_selection?.engine, setup?.exec_selection?.engine].compactMap { $0 }.filter { !$0.isEmpty }
-        if let engine = engines.first {
-            let title = CloudEngine(rawValue: engine).title
-            if let count = setup?.logged_in_count, count > 0 {
-                return title + p.text(" · 已登录 \(count) 个", " · \(count) signed in")
-            }
-            return title
-        }
+        if setup?.user_managed_models == false { return p.text("平台统一配置", "Managed by the platform") }
         if let count = setup?.logged_in_count, count > 0 { return p.text("已登录 \(count) 个", "\(count) signed in") }
         if setup == nil, let node, !node.engines.isEmpty {
             return node.engines.map { CloudEngine(rawValue: $0).title }.joined(separator: " / ")

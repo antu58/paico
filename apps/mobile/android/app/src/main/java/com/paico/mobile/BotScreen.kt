@@ -1054,6 +1054,14 @@ private fun MemberDetails(
                 } else {
                     MemberProfileFields(model, member, deleteMember)
                     HorizontalDivider(color = linear.border)
+                    if (model.workspace.cloudSetup?.userManagedModels == true) {
+                        Heading(model.t("对话模型", "Chat model"))
+                        CloudChoice(model, model.t("此派派", "This Pai"), member.chat, bot = member.id)
+                        model.book.sessions.firstOrNull { it.id == model.selection.conversation && it.botId == member.id }?.let { row ->
+                            CloudChoice(model, model.t("当前会话", "This chat"), row.chat, session = row.id)
+                        }
+                        HorizontalDivider(color = linear.border)
+                    }
                     MemberConnectors(model, member)
                     HorizontalDivider(color = linear.border)
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

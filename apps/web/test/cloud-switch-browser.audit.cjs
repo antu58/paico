@@ -15,7 +15,7 @@ async function check(page, surface, theme, lang) {
   const zh = lang === "zh";
   const mobile = surface === "mobile";
   const name = surface + "-" + theme;
-  const shot = state => page.screenshot({path:join(out,name+"-"+state+".png")});
+  const shot = state => page.screenshot({path:join(out,name+"-"+state+".png"),animations:"disabled"});
   page.setDefaultTimeout(10000);
   await page.addInitScript(({theme,lang})=>{
     localStorage.setItem("skiff.theme",theme);
@@ -23,133 +23,42 @@ async function check(page, surface, theme, lang) {
   },{theme,lang});
   await page.goto(new URL("?previewCloud=personal", surface==="electron" ? page.url() : base).href);
   await page.locator('[data-auth-state="signed-in"]').waitFor();
-  // Only the in-memory Preview API is patched. Resolve each PATCH from the test.
   await page.evaluate(async()=>{
     const entry = performance.getEntriesByType("resource").find(item=>new URL(item.name).pathname==="/src/api/index.ts");
     const {api} = await import(entry?.name ?? "/src/api/index.ts");
     if (api.mode !== "preview") throw Error("Expected Preview");
-    const login = await api.startCloudLogin("claude");
-    await api.submitCloudLogin(login.session_id,"preview-code");
-    await api.getCloudLogin(login.session_id);
-    let invalidated = false;
-    const list = api.listCloudAgents.bind(api);
-    api.listCloudAgents = async (signal,engine) => {
-      const catalog = await list(signal,engine);
-      // The invalidation also applies to background reads until PATCH succeeds.
-      if (engine === "codex") invalidated = true;
-      if (invalidated) {
-        return {...catalog,chat_selection:null,exec_selection:null};
-      }
-      return catalog;
-    };
-    const original = api.updateCloudPreferences.bind(api);
-    window.writes = [];
-    api.updateCloudPreferences = async value => {
-      window.writes.push(value);
-      await new Promise((resolve,reject)=>{
-        window.releaseWrite = ok => ok ? resolve() : reject(Error("offline"));
-      });
-      const result = await original(value);
-      invalidated = false;
-      return result;
-    };
+    const save=api.updateCloudPreferences;
+    window.writes=[];
+    api.updateCloudPreferences=async value=>{window.writes.push(value);await save(value);};
   });
-  const release = ok => page.evaluate(ok=>window.releaseWrite(ok),ok);
   if (mobile) await page.locator(".mobile-nav").getByRole("button",{name:zh?"我的":"Me",exact:true}).click();
   else await page.locator(".account-button").click();
   await page.locator(".pai-engine-entry:visible").click();
-  const cards = page.locator(".cloud-model-card");
-  const chat = cards.first().locator("select"), exec = cards.last().locator("select");
-  await exec.nth(2).waitFor();
-  await page.locator(".cloud-model-cards").scrollIntoViewIfNeeded();
-  const geometry = () => cards.locator("select").evaluateAll(rows=>rows.map(row=>{
-    const {x,y,width,height}=row.getBoundingClientRect();
-    const css = getComputedStyle(row);
-    if (!["left","start"].includes(css.textAlign)) throw Error("Expected left-aligned text");
-    const textX = x + parseFloat(css.borderLeftWidth) + parseFloat(css.paddingLeft);
-    return [textX,y,width,height];
-  }));
-  const values = group => group.evaluateAll(rows=>rows.map(row=>[row.value,row.disabled]));
-  const baseline = await geometry(), other = await values(exec);
-  assert.equal(baseline.length,6);
-  await shot("before");
-  await chat.first().selectOption("claude");
-  const loading = zh?"加载中…":"Loading...";
-  assert.deepEqual(await values(chat),[["claude",true],[loading,true],[loading,true]]);
-  assert.equal(await cards.first().locator(".cloud-spinner").count(),2);
-  assert.equal(await chat.nth(1).getByText("Codex Mini").count(),0);
-  assert.deepEqual(await values(exec),other);
-  assert.deepEqual(await geometry(),baseline);
-  await shot("loading");
-  await release(true);
-  await cards.first().locator("[aria-busy]").first().waitFor({state:"hidden"});
-  const ready = [["claude",false],["claude-sonnet",false],["medium",false]];
-  assert.deepEqual(await values(chat),ready);
-  assert.deepEqual(await geometry(),baseline);
-  await page.locator(".toast-close").first().click();
-  await shot("ready");
-  await chat.first().selectOption("codex");
-  await release(false);
-  const toast = page.locator('.toast-copy[role="alert"]');
-  await toast.waitFor();
-  await toast.evaluate(node=>Promise.all(node.parentElement.getAnimations().map(animation=>animation.finished)));
-  assert.match(await toast.innerText(), /模型保存失败|Couldn’t save the model/);
-  assert((await toast.boundingBox()).y < 160);
-  assert.deepEqual(await values(chat),ready);
-  assert.deepEqual(await values(exec),other);
-  assert.deepEqual(await geometry(),baseline);
-  await shot("rollback");
-  // Overlapping edits must issue ordered writes with the first receipt preserved.
-  await exec.first().selectOption("claude");
-  assert.deepEqual(await values(chat),ready);
-  await chat.first().selectOption("codex");
-  assert.equal(await page.evaluate(()=>window.writes.length),3);
-  await release(true);
-  await page.waitForFunction(()=>window.writes.length===4);
-  assert.equal(await page.evaluate(()=>window.writes[3].exec.model),"claude-opus");
-  await release(true);
-  await cards.locator("[aria-busy]").first().waitFor({state:"hidden"});
-  assert.equal(await exec.nth(1).inputValue(),"claude-opus");
-  await chat.nth(1).selectOption("codex-fast");
-  await release(true);
-  await cards.first().locator("select:enabled").first().waitFor();
-  assert.deepEqual((await values(chat))[2],[zh?"不可调节":"Not adjustable",true]);
-  assert.deepEqual(await geometry(),baseline);
-  // The second card must also survive a failure of the first queued change.
-  await chat.first().selectOption("claude");
-  await exec.first().selectOption("codex");
-  await release(false);
-  await page.waitForFunction(()=>window.writes.length===7);
-  assert.equal(await page.evaluate(()=>window.writes[6].chat.model),"codex-fast");
-  await release(true);
-  await cards.locator("[aria-busy]").first().waitFor({state:"hidden"});
-  assert.equal(await chat.nth(1).inputValue(),"codex-fast");
-  assert.deepEqual(await values(exec),other);
-  await page.getByRole("button",{name:zh?"刷新 Codex":"Refresh Codex",exact:true}).click();
-  await page.waitForFunction(()=>document.querySelectorAll(".cloud-model-card").length===2 && [...document.querySelectorAll(".cloud-model-card")].every(card=>card.querySelector("select").value===""));
-  await chat.first().selectOption("claude");
-  assert.equal(await page.evaluate(()=>window.writes.length),7);
-  assert.deepEqual(await values(chat),ready);
-  await exec.first().selectOption("codex");
-  await page.waitForFunction(()=>window.writes.length===8);
-  assert.equal(await page.evaluate(()=>window.writes[7].chat.model),"claude-sonnet");
-  await release(false);
-  await cards.locator("[aria-busy]").first().waitFor({state:"hidden"});
-  assert.deepEqual(await values(chat),ready);
-  assert.equal(await exec.first().inputValue(),"");
-  await exec.first().selectOption("codex");
-  // An edit on the first card while the pair is being repaired must queue.
-  await chat.first().selectOption("codex");
-  assert.equal(await page.evaluate(()=>window.writes.length),9);
-  await release(true);
-  await page.waitForFunction(()=>window.writes.length===10);
-  assert.equal(await page.evaluate(()=>window.writes[9].exec.model),"codex-max");
-  await release(true);
-  await cards.locator("[aria-busy]").first().waitFor({state:"hidden"});
-  assert.equal(await chat.nth(1).inputValue(),"codex-mini");
-  assert.deepEqual(await values(exec),other);
-  assert.deepEqual(await geometry(),baseline);
-  console.log(name, "passed [textX,y,width,height]", JSON.stringify(baseline));
+  const panel=page.locator(".cloud-accounts");
+  await panel.locator(".cloud-account-row").first().waitFor();
+  await shot("accounts");
+  assert.equal(await panel.locator(".cloud-account-row").count(),7);
+  const modal=page.locator("dialog.cloud-modal");
+  await panel.locator(".cloud-choice").first().click();
+  await modal.locator("select").nth(1).selectOption("gemini-fast");
+  assert.equal(await modal.locator("select").count(),2);
+  await shot("chat");
+  await modal.getByRole("button",{name:zh?"保存":"Save",exact:true}).click();
+  await modal.waitFor({state:"hidden"});
+  assert.deepEqual(await page.evaluate(()=>window.writes),[{chat:{account_id:"oauth_google",model:"gemini-fast"}}]);
+  await panel.locator(".cloud-choice").nth(1).click();
+  await modal.locator("select").first().selectOption("oauth_google");
+  await modal.locator("select").nth(1).selectOption("gemini-pro");
+  await modal.locator("select").nth(2).selectOption("low");
+  await shot("exec");
+  await modal.getByRole("button",{name:zh?"保存":"Save",exact:true}).click();
+  await modal.waitFor({state:"hidden"});
+  assert.deepEqual(await page.evaluate(()=>window.writes[1]),{exec:{account_id:"oauth_google",model:"gemini-pro",thinking:"low"}});
+  await panel.getByRole("button",{name:zh?"添加 API Key":"Add API key"}).click();
+  await modal.locator('input[type=password]').waitFor();
+  await shot("key");
+  await modal.getByRole("button",{name:zh?"取消":"Cancel",exact:true}).click();
+  console.log(name+": passed");
 }
 
 async function run() {

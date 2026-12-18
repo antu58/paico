@@ -791,7 +791,7 @@ final class PreviewRepository: WorkspaceRepository {
 
     func prepareDraft(_ state: AppState, conversation: String, bot: Bot) -> Bool {
         var row = Conversation(id: conversation, botID: bot.id)
-        row.chatEngine = state.workspace.cloudSetup?.chat_selection?.engine ?? "codex"
+        row.chatEngine = state.workspace.cloudSetup == nil ? "codex" : nil
         state.promoteNewChat(row, admittedMessage: false)
         return true
     }
@@ -803,7 +803,7 @@ final class PreviewRepository: WorkspaceRepository {
         let localFiles = userMessage.local_files ?? []
         let attachments = userMessage.attachments ?? []
         var userMessage = userMessage
-        state.conversations[index].chatEngine = state.workspace.cloudSetup?.chat_selection?.engine ?? "codex"
+        state.conversations[index].chatEngine = state.workspace.cloudSetup == nil ? "codex" : nil
         state.conversations[index].chat_model = nil
         state.conversations[index].chat_thinking = nil
         state.conversations[index].last_message_at = Conversation.now()
@@ -982,9 +982,9 @@ final class PreviewRepository: WorkspaceRepository {
     }
     private func previewRoute(_ state: AppState, bot: Bot, nodeID: String?) -> ExecutionRoute {
         let nodes = state.workspace.nodes.filter(\.supportsAgents)
-        let cloudSelection = state.workspace.cloudSetup?.exec_selection
+        let cloudSelection = previewCloud?.catalog.exec
         func target(_ node: Node) -> String? {
-            if node.isCloud && state.workspace.cloudSetup != nil { return cloudSelection?.engine }
+            if node.isCloud && state.workspace.cloudSetup != nil { return cloudSelection?.account_id == "oauth_google" ? "agy" : nil }
             return node.readyWorkerEngine
         }
         func available(_ node: Node) -> [NodeAgent] {

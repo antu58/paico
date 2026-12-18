@@ -46,7 +46,6 @@ struct CloudUsage: Codable, Equatable {
         return amounts.map { $0 > 0 ? minimum + (width - minimum * count) * CGFloat($0) / total : 0 }
     }
 }
-struct ChatResources: Codable, Equatable { var agents: [AgentProbe] }
 struct AgentModelCatalog {
     struct Model: Codable, Identifiable, Equatable {
         var id: String
@@ -112,6 +111,7 @@ struct Bot: Codable, Identifiable, Equatable {
     var chat_engine: String? = nil
     var chat_model: String? = nil
     var chat_thinking: String? = nil
+    var chat: CloudSelection? = nil
     var protected: Bool { kind == "secretary" }
     var isDefaultElla: Bool { protected && ["艾拉", "小秘书", "Ella", "Secretary"].contains(name) }
     func displayName(chinese: Bool) -> String {
@@ -1685,6 +1685,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     var chatEngine: String? = nil
     var chat_model: String? = nil
     var chat_thinking: String? = nil
+    var chat: CloudSelection? = nil
     var created_at: String?
     var updated_at: String?
     var messages: [ChatMessage] = []
@@ -1775,7 +1776,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     }
     enum CodingKeys: String, CodingKey {
         case id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments
-        case chat_model, chat_thinking
+        case chat_model, chat_thinking, chat
         case chatEngine = "chat_engine"
     }
     init(from decoder: Decoder) throws {
@@ -1799,6 +1800,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         last_message_at = try c.decodeIfPresent(String.self, forKey: .last_message_at)
         last_message_preview = try c.decodeIfPresent(String.self, forKey: .last_message_preview)
         chat_model = try c.decodeIfPresent(String.self, forKey: .chat_model)
+        chat = try c.decodeIfPresent(CloudSelection.self, forKey: .chat)
         chat_thinking = try c.decodeIfPresent(String.self, forKey: .chat_thinking)
         chatEngine = try c.decodeIfPresent(String.self, forKey: .chatEngine)
         created_at = try c.decodeIfPresent(String.self, forKey: .created_at)

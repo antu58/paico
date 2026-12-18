@@ -480,9 +480,8 @@ struct NodeDetail: View {
                             .id([account.user_id, account.subject, node.id])
                     }
 
-                    if node.isCloud, let setup = state.workspace.cloudSetup {
-                        if setup.user_managed_models { CloudPanel(onboarding: false) }
-                        else { PlatformCloudModels(setup: setup) }
+                    if node.isCloud, state.workspace.cloudSetup != nil {
+                        CloudPanel(onboarding: false)
                     } else if node.supportsAgents {
                         VStack(alignment: .leading, spacing: 10) {
                             SkiffSectionHeader(p.text("智能体", "Agents")) {

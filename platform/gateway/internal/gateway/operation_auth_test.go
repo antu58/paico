@@ -1,7 +1,10 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +13,57 @@ import (
 
 	"github.com/antu58/paico/platform/gateway/internal/config"
 )
+
+func TestCloudOperationNoStoreAndPrivateAccessLog(t *testing.T) {
+	const path = "/api/v1/cloud/agents/login/{session_id}/callback"
+	const code = "callback-fixture"
+	const session = "login-reference-fixture"
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || !bytes.Contains(body, []byte(code)) || r.Header.Get("Authorization") != "" ||
+			r.Header.Get("X-Gateway-Operation-ID") != "submitCloudLogin" {
+			t.Error("wrong callback forwarding")
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer backend.Close()
+	identity := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeTestJSON(w, map[string]any{"active": true, "sub": "owner", "aud": "https://api.example.com/skiff",
+			"scope": "skiff.access", "exp": 4102444800})
+	}))
+	defer identity.Close()
+	t.Setenv("TEST_MODEL_RESOURCE_SECRET", strings.Repeat("x", 24))
+	cfg := testConfig(identity.URL, backend.URL, config.AuthRequired)
+	cfg.Identity.ResourceServerClientID = "gateway-data-plane"
+	cfg.Identity.ResourceServerClientSecretEnv = "TEST_MODEL_RESOURCE_SECRET"
+	cfg.SystemRoutes[0].ResourceURI = "https://api.example.com/skiff"
+	cfg.SystemRoutes[0].Operations = []config.OperationConfig{{Method: "POST", PathTemplate: path, OperationID: "submitCloudLogin",
+		Security: config.OperationSecurityConfig{Alternatives: []config.SecurityAlternativeConfig{{Requirements: []config.SecurityRequirementConfig{
+			{Scheme: "oauth2", Type: "oauth2", Scopes: []string{"skiff.access"}},
+		}}}}}}
+	var log bytes.Buffer
+	handler, err := New(cfg, newTestLimiter(), slog.New(slog.NewTextHandler(&log, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []int{401, 204} {
+		req := httptest.NewRequest("POST", "http://orders.api.test"+strings.Replace(path, "{session_id}", session, 1),
+			strings.NewReader(`{"callback":"`+code+`"}`))
+		if status == 204 {
+			req.Header.Set("Authorization", "Bearer fixture-access")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != status || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("expected uncached %d, got %d", status, rec.Code)
+		}
+	}
+	if !strings.Contains(log.String(), path) || strings.Contains(log.String(), session) ||
+		strings.Contains(log.String(), code) || strings.Contains(log.String(), "fixture-access") {
+		t.Fatal("access log must include the operation template only")
+	}
+}
 
 func TestGatewayEnforcesPublishedOperationAudienceAndScope(t *testing.T) {
 	const secret = "resource-server-test-secret"

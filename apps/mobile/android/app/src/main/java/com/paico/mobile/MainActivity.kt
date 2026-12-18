@@ -1304,12 +1304,9 @@ private fun PaiEngineEntry(model: AppModel, open: () -> Unit) {
 @Composable
 private fun PaiEngineHeader(model: AppModel) {
     val setup = model.workspace.cloudSetup
-    val active = (setup?.chat ?: setup?.exec)?.engine?.let { CloudEngine.from(it)?.title }
     val count = setup?.loggedInCount ?: 0
     val signedIn = if (count > 0) model.t("已登录 ${count} 个", "$count signed in") else null
-    val summary = if (setup != null) listOfNotNull(active, signedIn).joinToString(" · ")
-        else model.workspace.nodes.firstOrNull { it.isCloud }?.engines.orEmpty()
-            .joinToString(" / ") { CloudEngine.from(it)?.title ?: it }
+    val summary = if (setup?.userManagedModels == false) model.t("平台统一配置", "Managed by the platform") else signedIn.orEmpty()
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .padding(horizontal = 15.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

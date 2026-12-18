@@ -1,4 +1,4 @@
-import { cloudEngineNames, cloudSetupOf, signedInCloudAgents, validCloudSelection, type CloudAgent, type CloudAgentsApi, type CloudCatalog, type CloudEngine, type CloudLoginSession, type CloudModel, type CloudSelection } from "./cloudAgents";
+import {loginBrands, type CloudAccount, type CloudAgentsApi, type CloudLoginSession, type CloudSelection, type LoginMethod} from "./cloudAgents";
 import { RemoteRequestError } from "./remote";
 
 export type PreviewCloudScenario = "onboarding" | "personal" | "platform" | "empty";
@@ -7,114 +7,98 @@ export function previewCloudScenario(): PreviewCloudScenario | undefined {
   if (scenario === "onboarding" || scenario === "personal" || scenario === "platform" || scenario === "empty") return scenario;
 }
 
-const model = (id: string, name: string, supported_thinking_levels?: string[], default_thinking?: string): CloudModel => ({id,name,supported_thinking_levels,default_thinking});
-const fixtures: Record<CloudEngine, CloudModel[]> = {
-  codex: [model("codex-mini","Codex Mini",["low","medium"],"medium"),model("codex-max","Codex Max",["medium","high"],"high"),model("codex-fast","Codex Fast")],
-  claude: [model("claude-sonnet","Sonnet",["low","medium","high"],"medium"),model("claude-opus","Opus",["medium","high"],"high")],
-  gemini: [model("gemini-flash","Flash"),model("gemini-pro","Pro",["low","high"],"high")],
-  agy: [model("agy-standard","Standard"),model("agy-pro","Pro")],
-  zcode: [model("zcode-main","ZCode")],
-  copilot: [model("gpt-mini","GPT Mini"),model("claude-opus","Claude Opus")],
-  cursor: [model("auto","Auto"),model("composer","Composer")],
-  kimi: [model("kimi-code/flash","Kimi Flash"),model("kimi-code/thinking","Kimi Thinking")],
-};
-function mockAgent(engine: CloudEngine, ready: boolean): CloudAgent {
-  const models = ready ? fixtures[engine] : [];
-  const select = (value?: CloudModel) => value ? {engine,model:value.id,thinking:value.default_thinking ?? ""} : null;
-  return {engine,name:cloudEngineNames[engine],auth_kind:"cli_login",found:true,logged_in:ready,available:ready,runnable:ready,
-    status:ready?"available":"unavailable",version:"1.2.3",models,recommended_chat:select(models[0]),recommended_exec:select(models[1] ?? models[0])};
-}
-
-// Complete offline fixture. No catalog, session, or authorization payload is persisted.
 export function createPreviewCloud(scenario: PreviewCloudScenario | undefined, changed: () => void) {
-  const platform = scenario === "platform" || !scenario;
-  const engines = scenario === "empty" || platform ? [] : Object.keys(fixtures) as CloudEngine[];
-  const signedIn = new Set<CloudEngine>(scenario === "personal" ? ["codex"] : []);
-  let completed = platform || scenario === "personal";
-  let chat: CloudSelection | null = platform ? {engine:"codex",model:"codex/standard",thinking:"medium"} : mockAgent("codex",completed).recommended_chat;
-  let exec: CloudSelection | null = platform ? {engine:"agy",model:"agy/standard",thinking:"medium"} : mockAgent("codex",completed).recommended_exec;
-  const sessions = new Map<string, {session: CloudLoginSession; reads: number; submitted: boolean}>();
-  const fail = (code: string, status = 409) => new RemoteRequestError(code,status,undefined,code);
-  function catalog(): CloudCatalog {
-    const agents = engines.map(engine => mockAgent(engine,signedIn.has(engine)));
-    const preferred = agents.find(agent => agent.logged_in);
-    return {
-      auth_mode:platform ? "platform_managed" : "user_cli",user_managed_models:!platform,...(!platform?{auth_kind:"cli_login" as const}:{}),
-      setup_required:!platform && (!completed || !chat || !exec || signedIn.size === 0),onboarding_completed:completed,logged_in_count:signedIn.size,
-      chat_selection:chat,exec_selection:exec,available_engines:agents,recommended_chat:preferred?.recommended_chat ?? null,recommended_exec:preferred?.recommended_exec ?? null,
-    };
+  const platform = scenario==="platform" || !scenario;
+  const personal = scenario==="personal";
+  const google = "oauth_google";
+  const accounts:CloudAccount[] = Object.keys(loginBrands).filter(p=>!platform||p==="google").map(provider=>{
+    const methods:LoginMethod[] = provider==="openai-codex" ? ["browser","device_code"] : provider==="anthropic" ? ["browser","copy_code"]
+      : ["google","openrouter"].includes(provider) ? ["browser"] : ["device_code"];
+    return {provider,revision:"preview",id:"oauth_"+provider,status:provider==="google"&&(platform||personal)?"ready":"disconnected",...(!platform&&{methods})};
+  });
+  let chat:CloudSelection|null = platform||personal ? {account_id:google,model:"gemini-pro",thinking:"medium"} : null;
+  let exec:CloudSelection|undefined;
+  const fail = (code:string,status=409)=>new RemoteRequestError(code,status,undefined,code);
+  function writable(){
+    if(platform)throw fail("CLOUD_MODE_PLATFORM_MANAGED");
   }
-  function personal() { if (platform) throw fail("CLOUD_MODE_PLATFORM_MANAGED"); }
-  function finish(id: string, status: CloudLoginSession["status"]) {
-    const row = sessions.get(id)!;
-    const {session_id,engine,expires_at} = row.session;
-    row.session = {session_id,engine,expires_at,status};
-    if (status === "completed") { signedIn.add(engine); changed(); }
+  function account(id:string){
+    const a=accounts.find(a=>a.id===id);
+    if(!a)throw fail("CLOUD_ACCOUNT_NOT_FOUND",404);
+    return a;
   }
-  function get(id: string) {
-    personal();
-    const row = sessions.get(id);
-    if (!row) throw fail("CLI_LOGIN_NOT_FOUND",404);
-    if (row.session.status === "pending" && Date.parse(row.session.expires_at) <= Date.now()) finish(id,"expired");
+  const sessions=new Map<string,{account:string;login:CloudLoginSession;reads:number}>();
+  function finish(id:string,status:CloudLoginSession["status"]){
+    const row=sessions.get(id)!;
+    row.login={session_id:id,status,expires_at:row.login.expires_at};
+    if(status==="completed"){account(row.account).status="ready";changed();}
+    return row.login;
+  }
+  function pending(id:string) {
+    writable();
+    const row=sessions.get(id);
+    if(!row)throw fail("CLOUD_LOGIN_FAILED",404);
+    if(row.login.status==="pending"&&Date.parse(row.login.expires_at)<=Date.now())finish(id,"expired");
     return row;
   }
-  const api: CloudAgentsApi = {
-    async listCloudAgents(signal) { signal?.throwIfAborted(); return catalog(); },
-    async startCloudLogin(engine) {
-      personal();
-      if (!engines.includes(engine)) throw fail("CLOUD_AGENT_NOT_FOUND",404);
-      for (const [id,row] of sessions) {
-        if (row.session.engine === engine) sessions.delete(id);
-      }
-      const session_id = crypto.randomUUID().replaceAll("-", "");
-      const device = ["codex","agy","copilot","cursor","kimi"].includes(engine);
-      const session: CloudLoginSession = {session_id,engine,status:"pending",expires_at:new Date(Date.now()+300_000).toISOString(),
-        flow:device?"device_code":"callback_url",auth_url:"https://example.invalid/preview-authorization",...(device&&engine!=="cursor"?{user_code:"DEMO-CODE"}:{}),
-        instructions:engine==="cursor"?{zh:"打开 Cursor 授权页，登录后返回。",en:"Sign in on Cursor’s authorization page, then return."}:device?{zh:"复制设备码，打开授权页并完成登录。",en:"Copy the device code, then open the authorization page to sign in."}:
-          {zh:"打开授权页，完成后粘贴回调链接或授权码。预览可使用 preview-code。",en:"Open the authorization page, then paste the callback link or code. Use preview-code in this preview."},
-      };
-      sessions.set(session_id,{session,reads:0,submitted:false});
-      return session;
-    },
-    async getCloudLogin(id,signal) {
+  const api:CloudAgentsApi={
+    async listCloudAgents(signal){signal?.throwIfAborted();return {accounts:accounts.map(a=>({...a})),chat,exec};},
+    async cloudModels(id,signal){
       signal?.throwIfAborted();
-      const row = get(id);
-      if (row.session.status === "pending" && ++row.reads >= 3 && (row.session.flow === "device_code" || row.submitted)) finish(id,"completed");
-      return row.session.status === "completed" ? {...row.session,agents:catalog()} : row.session;
+      const a=account(id);
+      if(a.status!=="ready")throw fail("INVALID_CLOUD_SELECTION");
+      const prefix=id===google?"gemini":a.provider;
+      return {id,models:a.model?[{id:a.model}]:[{id:prefix+"-pro",thinking:["medium","low","high"]},{id:prefix+"-fast"}]};
     },
-    async submitCloudLogin(id,callback,signal) {
+    async startCloudLogin(id,method){
+      writable();
+      if(!account(id).methods?.includes(method))throw fail("INVALID_LOGIN_METHOD",400);
+      for(const [sid,s] of sessions)if(s.account===id)sessions.delete(sid);
+      const session_id=crypto.randomUUID().replaceAll("-","");
+      const login:CloudLoginSession={session_id,status:"pending",expires_at:new Date(Date.now()+300000).toISOString(),
+        flow:method==="browser"?"callback_url":method,auth_url:"https://example.invalid/authorization",...(method==="device_code"&&{user_code:"DEMO-CODE"})};
+      sessions.set(session_id,{account:id,login,reads:0});
+      return login;
+    },
+    async getCloudLogin(id,signal){
       signal?.throwIfAborted();
-      const row = get(id);
-      if (row.session.status !== "pending" || row.submitted) throw fail("CLI_LOGIN_NOT_PENDING");
-      if (row.session.flow !== "callback_url" || callback !== "preview-code") throw fail("INVALID_CLI_CALLBACK",400);
-      row.reads = 2; row.submitted = true;
-      return row.session;
+      const row=pending(id);
+      if(row.login.status==="pending"&&row.login.flow==="device_code"&&++row.reads>=3)return finish(id,"completed");
+      return row.login;
     },
-    async cancelCloudLogin(id) {
-      const row = get(id);
-      if (row.session.status === "pending") finish(id,"canceled");
-      return row.session;
+    async submitCloudLogin(id,callback,signal){
+      signal?.throwIfAborted();
+      const row=pending(id);
+      if(row.login.status!=="pending"||row.login.flow==="device_code"||!callback.trim())throw fail("INVALID_CLI_CALLBACK",400);
+      return finish(id,"completed");
     },
-    async updateCloudPreferences(value) {
-      personal();
-      const valid = (selection: CloudSelection) => validCloudSelection(catalog(),selection)?.thinking === selection.thinking;
-      if (!valid(value.chat) || !valid(value.exec)) throw fail("INVALID_CLOUD_SELECTION",400);
-      chat = value.chat; exec = value.exec; completed ||= value.complete_onboarding === true;
+    async cancelCloudLogin(id){const row=pending(id);return row.login.status==="pending"?finish(id,"canceled"):row.login;},
+    async createCloudAccount({name,provider,model,base_url}){
+      writable();
+      const id="key_"+crypto.randomUUID().replaceAll("-","");
+      accounts.push({id,revision:"preview",name,provider,model,base_url,status:"ready"});changed();return {id};
+    },
+    async updateCloudAccount(id,{api_key:_,enabled,...patch}){
+      writable();
+      Object.assign(account(id),patch,enabled===undefined?{}:{status:enabled?"ready":"disabled"});changed();
+    },
+    async testCloudAccount(id){writable();if(account(id).status!=="ready")throw fail("CLOUD_TEST_FAILED");},
+    async updateCloudPreferences(value){
+      writable();
+      const d="chat" in value?value.chat:value.exec;
+      if(d&&!(await api.cloudModels(d.account_id)).models.some(m=>m.id===d.model&&(!d.thinking||m.thinking?.includes(d.thinking))))throw fail("INVALID_CLOUD_SELECTION");
+      if("chat" in value)chat=value.chat;else exec=value.exec??undefined;
       changed();
-      return catalog();
     },
-    async deleteCloudAgent(engine,confirm) {
-      personal();
-      if (!signedIn.has(engine)) throw fail("CLOUD_AGENT_NOT_FOUND",404);
-      if (signedIn.size === 1 && !confirm) throw fail("LAST_CLOUD_AGENT_CONFIRM_REQUIRED");
-      signedIn.delete(engine);
-      const next = signedInCloudAgents(catalog())[0];
-      if (chat?.engine === engine) chat = next?.recommended_chat ?? null;
-      if (exec?.engine === engine) exec = next?.recommended_exec ?? null;
-      if (!signedIn.size) completed = false;
+    async deleteCloudAgent(id,confirm){
+      writable();
+      const a=account(id);
+      if(confirm!==undefined&&confirm!==a.revision)throw fail("CLOUD_ACCOUNT_CHANGED");
+      if(!confirm&&(accounts.filter(a=>a.status==="ready").length<=1||chat?.account_id===id||exec?.account_id===id))throw fail("LAST_CLOUD_AGENT_CONFIRM_REQUIRED");
+      if(a.methods)a.status="disconnected";else accounts.splice(accounts.indexOf(a),1);
       changed();
-      return catalog();
     },
   };
-  return {api,setup: () => scenario ? cloudSetupOf(catalog()) : undefined};
+  return {api,setup:()=>scenario?{user_managed_models:!platform,auth_mode:platform?"platform_managed" as const:"user_cli" as const,
+    setup_required:!platform&&!accounts.some(a=>a.id===chat?.account_id&&a.status==="ready"),logged_in_count:accounts.filter(a=>a.status==="ready").length}:undefined};
 }

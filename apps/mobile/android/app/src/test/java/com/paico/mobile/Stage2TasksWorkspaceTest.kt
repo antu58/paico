@@ -7,6 +7,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class Stage2TasksWorkspaceTest {
+    @Test fun ui07PreviewDeviceRunLinksToOriginalConversationAndTask() = runBlocking {
+        val state = Repository(PreviewEndpoint(true), "preview@test").load()
+        val chat = state.sessions.single { it.id == "session-workspace-stage2" }
+        assertEquals("task-preview-release", chat.backgroundWork(state).workers.single { it.id == "w-stage2-run" }.task_id)
+    }
+
     @Test fun workspaceActionContractConfirmCancelExpiredAndActiveWorkerConflict() = runBlocking {
         val preview = PreviewEndpoint(true)
         val requests = mutableListOf<Pair<String, String>>()

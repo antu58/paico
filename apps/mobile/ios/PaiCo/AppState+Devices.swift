@@ -29,13 +29,6 @@ extension AppState {
 
     var cloudClient: any CloudClient { endpoint.cloud(self) }
 
-    func applyCloudReceipt(_ setup: CloudSetup, account: String) {
-        guard workspace.account?.user_id == account else { return }
-        revision += 1
-        workspace.cloudSetup = setup
-        refreshCloudWorkspace()
-    }
-
     func refreshCloudWorkspace() {
         requestSync(workspace: true, transfers: false, immediate: true, refreshCloud: true)
     }

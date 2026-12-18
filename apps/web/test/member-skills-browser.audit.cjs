@@ -39,7 +39,7 @@ async function audit(page, scene, width, theme, lang) {
       case "/api/me": return send({user_id:"fixture", subject:"fixture"});
       case "/api/v1/workspace": return send(state);
       case "/api/v1/workspace/streams": return send({streams:[]});
-      case "/api/v1/chat-resources": return send({agents:[]});
+      case "/api/v1/chat-resources": return send({accounts:[],chat:null});
       case "/api/v1/bots/member": return send(Object.assign(bot, request.postDataJSON()));
       case "/api/v1/bots/member/skills": {
         writes.push(request.postDataJSON().skill_id);

@@ -240,13 +240,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
 
     internal fun refreshCloudWorkspace() = requestWorkspaceSync(refreshCloud = true)
 
-    internal suspend fun applyCloudReceipt(repo: Repository, setup: CloudSetup) {
-        snapshotLock.withLock {
-            if (repository === repo) workspace = workspace.copy(cloudSetup = setup)
-        }
-        if (repository === repo) refreshCloudWorkspace()
-    }
-
     internal fun openExistingCloudWelcome() {
         val ella = workspace.secretary ?: return
         val titles = setOf("欢迎使用派派协作", "Welcome to PaiCo")
@@ -1238,7 +1231,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             event.invalidatesWorkspace() -> requestWorkspaceSync(
                                 refreshNodes = event.refreshesNodes(), refreshProjects = event.refreshesProjects(), refreshProfile = event.refreshesProfile(), recoverStreams = event == null,
                                 refreshIdentity = event == null || event.type == "cloud_storage.updated" || event.type == "attachment.updated",
-                                refreshCloud = event == null,
+                                refreshCloud = event == null || (event.type == "node.updated" && event.resourceId == "cloud"),
                                 sessionIds = setOfNotNull(event?.takeIf { it.type == "session.updated" || (it.type == "question.updated" && it.resourceType == "session") }?.resourceId
                                     ?: event?.payload?.str("session_id")?.takeIf(String::isNotBlank)))
                         }

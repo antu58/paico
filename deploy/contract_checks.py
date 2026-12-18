@@ -137,6 +137,7 @@ def verify_search_contract(contract):
 def verify_session_engine_switch_contract(contract):
     _verify_skiff_operations(contract, {
         ("GET", "/api/v1/chat-resources", "listChatResources"),
+        ("PATCH", "/api/v1/bots/{id}", "update_bots"),
         ("PATCH", "/api/v1/sessions/{id}/state", "updateChatSession"),
         ("GET", "/api/v1/cloud/agents", "listUserCloudAgents"),
         ("POST", "/api/v1/cloud/agents", "createCloudAccount"),

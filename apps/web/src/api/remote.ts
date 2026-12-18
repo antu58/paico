@@ -56,7 +56,8 @@ import { cleanClientError, type RunnerNotice } from "./clientErrors";
 import { recentSessions } from "./sessions";
 import { mergeChatReceipt, mergeSessionDelta } from "./workspaceSync";
 import { subscribeWorkspace } from "./notifications";
-import { cloudEngineNames, type CloudSetup } from "./cloudAgents";
+import type { CloudSetup } from "./cloudAgents";
+import { deviceEngineNames } from "./agentModels";
 import type { MemberConnector, MemberConnectorResult, MemberConnectorStatus, ConnectorTestResult, ProbeNodeAgentsResult } from "./types";
 import { secretClient } from "./secrets";
 export class RemoteRequestError extends Error {
@@ -75,7 +76,7 @@ type WorkspaceSnapshot = {
   cursor?: string; session_ids?: string[]; resync_required?: boolean;
 };
 const mapMessage = (m: Row): Message => ({client_message_id:m.client_message_id??undefined,message_id:m.id,task_card:m.task_card??undefined,secret_export_card:m.secret_export_card??undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:m.content,attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card?.kind==="project-bootstrap"?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
-const mapSession = (row: Row): Session => ({session_id:row.id,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
+const mapSession = (row: Row): Session => ({session_id:row.id,chat:row.chat,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
 const publicModels = (rows: unknown): AgentModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
 const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,...(typeof p.interactive_approval==="boolean"?{interactive_approval:p.interactive_approval}:{}),found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,status:["available","unavailable","not_installed"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
 // The skill write endpoints may return skill_id while snapshots use id.
@@ -125,7 +126,8 @@ export function createRemoteApi(base: string): SkiffApi {
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<T> {
-    const personalCloud = path.startsWith("/api/v1/secrets") || /^\/api\/v1\/nodes\/[^/]+\/tools(?:\/|$)/.test(path) || /^\/api\/v1\/cloud\/(?:agents(?:\/|\?|$)|preferences$)/.test(path);
+    const modelRequest = path==="/api/v1/chat-resources" || (!!body && typeof body==="object" && "chat" in body) || /^\/api\/v1\/cloud\/(?:agents(?:\/|\?|$)|preferences$)/.test(path);
+    const personalCloud = modelRequest || path.startsWith("/api/v1/secrets") || /^\/api\/v1\/nodes\/[^/]+\/tools(?:\/|$)/.test(path);
     const r = await authorizedFetch(base.replace(/\/$/, "") + path, {
       method,
       signal,
@@ -136,7 +138,7 @@ export function createRemoteApi(base: string): SkiffApi {
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    }, !modelRequest || method==="GET");
     if (r.status === 401) {
       throw new RemoteRequestError(copy("登录已过期，请重新登录", "Your session expired. Sign in again."),401);
     }
@@ -212,7 +214,7 @@ export function createRemoteApi(base: string): SkiffApi {
         const session=getAuth();
         if(!session)return;
         await bridge.configureRunner({
-          server:gateway,user_id:uid,token:session.token,agents:agents.filter(a=>Object.hasOwn(cloudEngineNames,a.engine)).map(a=>({kind:a.engine,enabled:a.enabled})),
+          server:gateway,user_id:uid,token:session.token,agents:agents.filter(a=>Object.hasOwn(deviceEngineNames,a.engine)).map(a=>({kind:a.engine,enabled:a.enabled})),
         });
         if(!current())return;
         const started=await bridge.startRunner();
@@ -396,7 +398,7 @@ export function createRemoteApi(base: string): SkiffApi {
     }
     const mappedBots:Bot[]=bots?bots.map(b=>({
       connectors: Array.isArray(b.connectors) ? b.connectors as MemberConnector[] : [],
-      bot_id:b.id,chat_engine:b.chat_engine,chat_model:b.chat_model,chat_thinking:b.chat_thinking,kind:b.kind,project_relations:b.project_relations||[],last_node_id:b.last_node_id,last_engine:b.last_engine||null,role_type:b.role_type,deleting_at:b.deleting_at??null,
+      bot_id:b.id,chat:b.chat,chat_engine:b.chat_engine,chat_model:b.chat_model,chat_thinking:b.chat_thinking,kind:b.kind,project_relations:b.project_relations||[],last_node_id:b.last_node_id,last_engine:b.last_engine||null,role_type:b.role_type,deleting_at:b.deleting_at??null,
       name:b.name,summary:b.summary||"",avatar:b.avatar,avatar_file_id:b.avatar_file_id,avatar_filename:b.avatar_filename,color:"teal",soul:b.persona,memory:b.memory??"",skill_ids:b.skill_ids||[],
     })):previous.bots;
     const mappedProjects: Project[] = projects?await Promise.all(
@@ -646,7 +648,7 @@ export function createRemoteApi(base: string): SkiffApi {
           server: gateway,
           user_id: userId,
           token: getAuth()!.token,
-          agents: a.node.agents.filter(x=>Object.hasOwn(cloudEngineNames,x.kind)).map((x) => ({
+          agents: a.node.agents.filter(x=>Object.hasOwn(deviceEngineNames,x.kind)).map((x) => ({
             kind: x.kind,
             enabled: x.enabled,
           })),
@@ -693,7 +695,7 @@ export function createRemoteApi(base: string): SkiffApi {
   async function syncLocalAgents(nodeId: string) {
     if (!desktop || !cache.nodes.find(n=>n.node_id===nodeId)?.local) return;
     const agents=await get("/nodes/"+encodeURIComponent(nodeId)+"/agents");
-    await desktop.configureRunner({server:gateway,user_id:userId,token:getAuth()!.token,agents:agents.filter(a=>Object.hasOwn(cloudEngineNames,a.engine)).map(a=>({kind:a.engine,enabled:a.enabled}))});
+    await desktop.configureRunner({server:gateway,user_id:userId,token:getAuth()!.token,agents:agents.filter(a=>Object.hasOwn(deviceEngineNames,a.engine)).map(a=>({kind:a.engine,enabled:a.enabled}))});
   }
   return {
     mode: "remote",
@@ -788,13 +790,17 @@ export function createRemoteApi(base: string): SkiffApi {
     getDeviceToolLogin: (node,id,signal) => request(toolPath(node)+"/login/"+encodeURIComponent(id),"GET",undefined,signal),
     cancelDeviceToolLogin: (node,id) => request(toolPath(node)+"/login/"+encodeURIComponent(id)+"/cancel","POST"),
     logoutDeviceTool: (node,tool) => request(toolPath(node)+"/"+encodeURIComponent(tool),"DELETE"),
-    listCloudAgents: (signal,engine) => request("/api/v1/cloud/agents"+(engine?"?engine="+encodeURIComponent(engine):""),"GET",undefined,signal),
-    startCloudLogin: engine => request(`/api/v1/cloud/agents/${encodeURIComponent(engine)}/login/start`,"POST"),
+    listCloudAgents: signal => request("/api/v1/cloud/agents","GET",undefined,signal),
+    cloudModels: (id,signal) => request("/api/v1/cloud/agents?account_id="+encodeURIComponent(id),"GET",undefined,signal),
+    startCloudLogin: (id,method) => request("/api/v1/cloud/agents/"+encodeURIComponent(id)+"/login/start","POST",{method}),
+    createCloudAccount: input => request("/api/v1/cloud/agents","POST",input),
+    updateCloudAccount: (id,input) => request("/api/v1/cloud/agents/"+encodeURIComponent(id),"PATCH",input),
+    testCloudAccount: id => request("/api/v1/cloud/agents/"+encodeURIComponent(id)+"/test","POST"),
     getCloudLogin: (id,signal) => request(`/api/v1/cloud/agents/login/${encodeURIComponent(id)}`,"GET",undefined,signal),
     submitCloudLogin: (id,callback,signal) => request(`/api/v1/cloud/agents/login/${encodeURIComponent(id)}/callback`,"POST",{callback},signal),
     cancelCloudLogin: id => request(`/api/v1/cloud/agents/login/${encodeURIComponent(id)}/cancel`,"POST"),
     updateCloudPreferences: value => request("/api/v1/cloud/preferences","PATCH",value),
-    deleteCloudAgent: (engine,confirm) => request(`/api/v1/cloud/agents/${encodeURIComponent(engine)}${confirm ? "?confirm=true" : ""}`,"DELETE"),
+    deleteCloudAgent: (id,confirm) => request(`/api/v1/cloud/agents/${encodeURIComponent(id)}${confirm===undefined ? "" : "?confirm="+encodeURIComponent(confirm)}`,"DELETE"),
     chatResources: signal => request("/api/v1/chat-resources","GET",undefined,signal),
     async probeNodeAgents(nodeId) {
       const identity=authIdentity();

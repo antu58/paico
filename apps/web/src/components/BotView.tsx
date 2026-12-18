@@ -5,6 +5,8 @@ import { composerKey, composerPlatform } from "./composerKeys";
 import { useToast } from "./Toast";
 import { WorkspaceActionQuestion } from "./WorkspaceActionQuestion";
 import { UserAvatar } from "./UserAvatar";
+import { api } from "../api";
+import { ChatOverride } from "./CloudModels";
 import { memberDisplayName } from "../api/memberNames";
 import {
   TaskQuestion,
@@ -170,10 +172,11 @@ export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSumm
     {detail || (lang==="zh"?"暂无执行说明":"No execution details")}
   </ActivityDisclosure>;
 }
-export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,connectorSyncVersion=0,openConnectorSession}: {
+export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,cloudRevision=0,connectorSyncVersion=0,openConnectorSession}: {
   bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];draftPreviews?:ReadonlyMap<string, string>;localRows?:Session[];
-  connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; openConnectorSession?: (id: string) => Promise<boolean>;
+  connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; cloudRevision?: number; openConnectorSession?: (id: string) => Promise<boolean>;
 }) {
+  const currentChat = sessions.find(s=>s.session_id===selectedSession);
   const zh=lang==="zh",[tab,setTab]=useState<"sessions"|"info">("sessions"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
   const [menuOpen,setMenuOpen]=useState(false), menuAnchor=useRef<HTMLButtonElement>(null);
   const [editing,setEditing]=useState<"name"|"summary">(),[value,setValue]=useState(""),[editError,setEditError]=useState(""),[saving,setSaving]=useState(false);
@@ -249,6 +252,14 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
         {editError&&<p className="member-save-error" role="alert">{editError}</p>}
       </Modal>}
       {avatarOpen&&<Modal title={zh?"选择派派头像":"Choose avatar"} close={()=>setAvatarOpen(false)}><AvatarPicker ella={bot.kind==="secretary"} lang={lang} value={bot.avatar} pool={state.avatar_pool} onChange={async avatar=>{const asset=state.avatar_pool.find(a=>a.id===avatar);if(await saveBot(current=>({...current,avatar,avatar_file_id:asset?.file_id,avatar_filename:asset?.filename}),"avatar"))setAvatarOpen(false);}}/></Modal>}
+      {state.cloud_setup?.user_managed_models&&<Section title={zh?"对话模型":"Chat model"}>
+        <ChatOverride key={bot.bot_id} title={zh?"此派派":"This Pai"} value={bot.chat} client={api} lang={lang} disabled={state.offline}
+          revision={cloudRevision} save={chat=>mutate({type:"bot.profile",bot_id:bot.bot_id,patch:{chat}})}/>
+        {selectedSession&&currentChat&&
+          <ChatOverride key={selectedSession} title={zh?"当前会话":"This chat"} value={currentChat.chat}
+            client={api} lang={lang} disabled={state.offline} revision={cloudRevision}
+            save={chat=>mutate({type:"session.state",session_id:selectedSession,patch:{chat}})}/>}
+      </Section>}
       <Section title={zh?"技能":"Skills"} action={<IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/></IconButton>}>
         {!state.skills.some(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id))&&<p className="section-empty">{zh?"暂无技能":"No skills"}</p>}
         {state.skills.filter(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id)).map(s=><div className="compact-row" key={s.skill_id}><span>{s.name}</span><button type="button" className="text-button" onClick={()=>void saveBot(current=>({...current,skill_ids:current.skill_ids.filter(id=>id!==s.skill_id)}))}>{zh?"移除":"Remove"}</button></div>)}
@@ -285,6 +296,7 @@ export function BotView({
   attachmentApi,
   connectorApi,
   connectorSyncVersion,
+  cloudRevision,
   openConnectorSession,
   attachmentDrafts,
   draftSessionIds,
@@ -341,7 +353,7 @@ export function BotView({
   chatOperation: (action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) => Promise<boolean>;
   attachmentApi: Pick<SkiffApi,"attachmentContent"|"taskReport"|"taskCards"|"secrets">;
   connectorApi?: MemberConnectorApi;
-  connectorSyncVersion?: number;
+  connectorSyncVersion?: number; cloudRevision?: number;
   openConnectorSession?: (id: string) => Promise<boolean>;
   attachmentDrafts: AttachmentDraft[];
   draftSessionIds: string[];
@@ -663,6 +675,7 @@ export function BotView({
       openGroup={openGroup}
       connectorApi={connectorApi}
       connectorSyncVersion={connectorSyncVersion}
+      cloudRevision={cloudRevision}
       openConnectorSession={openConnectorSession}
     />
   );

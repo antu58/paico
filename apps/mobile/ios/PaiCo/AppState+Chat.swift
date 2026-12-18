@@ -286,6 +286,7 @@ extension AppState {
         var next = summary
         next.messages = local.messages
         // Admission can arrive from a prior engine after a settings receipt.
+        next.chat = local.chat
         next.chatEngine = local.chatEngine ?? summary.chatEngine
         next.chat_model = local.chat_model ?? summary.chat_model
         next.chat_thinking = local.chat_thinking ?? summary.chat_thinking

@@ -22,7 +22,7 @@ data class Bot(val id: String, val name: String, val persona: String = "",
                val avatar: String = "", val avatar_file_id: String = "", val avatar_filename: String = "",
                val last_engine: String? = null, val last_node_id: String? = null,
                val summary: String = "", val project_relations: List<ProjectRelation> = emptyList(),
-               val connectors: List<Connector> = emptyList(), val chat_engine:String = "", val chat_model:String = "", val chat_thinking:String = "", val deletingAt:String = "") {
+               val connectors: List<Connector> = emptyList(), val chat_engine:String = "", val chat_model:String = "", val chat_thinking:String = "", val deletingAt:String = "", val chat: CloudSelection? = null) {
     val avatarId get() = if (protected && avatar.isBlank()) SoftAvatarCatalog.ELLA_ID else avatar
     val protected get() = kind == "secretary"
     fun displayName(english: Boolean): String =
@@ -37,7 +37,7 @@ data class Bot(val id: String, val name: String, val persona: String = "",
             avatar = row.str("avatar"), avatar_file_id = row.str("avatar_file_id"), avatar_filename = row.str("avatar_filename"),
             last_engine = row.str("last_engine").ifBlank { null }, last_node_id = row.str("last_node_id").ifBlank { null },
             summary = row.str("summary"), project_relations = row.rows("project_relations").map(ProjectRelation::from),
-            chat_engine = row.str("chat_engine"), chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"),
+            chat_engine = row.str("chat_engine"), chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"), chat = row.obj("chat")?.let(CloudSelection::from),
             connectors = row.rows("connectors").map(Connector::from), deletingAt = row.str("deleting_at"))
     }
 }
@@ -750,7 +750,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
                         val sourceBotId: String? = null, val collaborationId: String? = null,
                         val connectorKind: String = "", val closedAt: String = "",
                         val connectorId: String = "", val externalChatId: String = "", val deletingAt: String = "",
-                        val runtimeActivity: RuntimeActivity? = null) {
+                        val runtimeActivity: RuntimeActivity? = null, val chat: CloudSelection? = null) {
     val realMessages get() = messages.filter { it.role != "system" }
     val unread get() = unreadCount > 0
     val needsCloseConfirmation get() = status == "running" || unread || needsYou
@@ -764,7 +764,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
     fun wire() = json("id" to id, "bot_id" to botId, "title" to title, "status" to status,
         "unread_count" to unreadCount, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
         "updated_at" to updatedAt, "last_message_preview" to preview, "messages" to messages.map { it.wire() },
-        "draft_attachments" to draft_attachments, "active_turn_id" to activeTurnId, "chat_engine" to chatEngine, "chat_model" to chat_model, "chat_thinking" to chat_thinking,
+        "draft_attachments" to draft_attachments, "active_turn_id" to activeTurnId, "chat_engine" to chatEngine, "chat_model" to chat_model, "chat_thinking" to chat_thinking, "chat" to chat?.wire(),
         "source_bot_id" to sourceBotId, "collaboration_id" to collaborationId, "connector_kind" to connectorKind, "closed_at" to closedAt,
         "connector_id" to connectorId, "external_chat_id" to externalChatId, "runtime_activity" to runtimeActivity)
     companion object {
@@ -774,7 +774,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
             needsYou = row.str("needs_you") == "true", lastMessageAt = row.str("last_message_at"),
             updatedAt = row.str("updated_at"), preview = row.str("last_message_preview"),
             draft_attachments = row.rows("draft_attachments").map { it.decode<Attachment>() },
-            chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"),
+            chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"), chat = row.obj("chat")?.let(CloudSelection::from),
             activeTurnId = row.str("active_turn_id").ifBlank { null }, chatEngine = row.str("chat_engine").ifBlank { null },
             sourceBotId = row.str("source_bot_id").ifBlank { null }, collaborationId = row.str("collaboration_id").ifBlank { null },
             connectorKind = row.str("connector_kind"), closedAt = row.str("closed_at"),
@@ -878,9 +878,12 @@ class Repository(
     private suspend fun objectAt(part: String, method: String = "GET", body: JsonObject? = null) =
         request(part, method, body).asJsonObject
     private suspend fun cloudObject(path: String, method: String = "GET", body: JsonObject? = null): JsonObject =
-        try { objectAt(path, method, body) }
+        try { endpoint.request("/api/v1$path", method, body).asJsonObject }
         catch (e: SessionExpired) { throw e }
-        catch (e: ApiFailure) { throw CloudFailure(CloudCode.from(e) ?: CloudCode.Unavailable) }
+        catch (e: ApiFailure) {
+            if (e.status == 404 && path.startsWith("/cloud/agents/login/")) throw CloudFailure(CloudCode.LoginMissing)
+            throw CloudFailure(CloudCode.from(e) ?: CloudCode.Unavailable)
+        }
 
     internal suspend fun deviceToolsClient(): DeviceToolsClient = when (val source = endpoint) {
         is PreviewEndpoint -> source.deviceToolsClient
@@ -888,10 +891,14 @@ class Repository(
         else -> throw DeviceToolsException(DeviceToolFailure.Unavailable)
     }
 
-    internal suspend fun cloudAgents(engine: CloudEngine? = null) =
-        CloudCatalog.from(cloudObject("/cloud/agents" + (engine?.let { "?engine=" + enc(it.wire) } ?: "")))
-    internal suspend fun startCloudLogin(engine: CloudEngine) =
-        CloudLoginSession.from(cloudObject("/cloud/agents/${engine.wire}/login/start", "POST"))
+    internal suspend fun cloudAgents() = CloudCatalog.from(cloudObject("/cloud/agents"))
+    internal suspend fun cloudModels(id: String): List<CloudModel> {
+        val result = cloudObject("/cloud/agents?account_id=" + enc(id))
+        if (result.str("id") != id) throw CloudFailure(CloudCode.InvalidSelection)
+        return result.rows("models").map { CloudModel(it.str("id"), it.strings("thinking")) }
+    }
+    internal suspend fun startCloudLogin(id: String, method: String) =
+        CloudLoginSession.from(cloudObject("/cloud/agents/${enc(id)}/login/start", "POST", json("method" to method)))
     private fun cloudLoginPath(id: String): String {
         if (!cloudSessionId.matches(id)) throw CloudFailure(CloudCode.LoginMissing)
         return "/cloud/agents/login/$id"
@@ -903,13 +910,20 @@ class Repository(
     }
     internal suspend fun cancelCloudLogin(id: String) =
         CloudLoginSession.from(cloudObject(cloudLoginPath(id) + "/cancel", "POST"))
-    internal suspend fun saveCloudPreferences(chat: CloudSelection, exec: CloudSelection, complete: Boolean): CloudCatalog {
-        val body = json("chat" to chat.wire(), "exec" to exec.wire())
-        if (complete) body.addProperty("complete_onboarding", true)
-        return CloudCatalog.from(cloudObject("/cloud/preferences", "PATCH", body))
+    internal suspend fun saveCloud(value: CloudSelection?, bot: String? = null, session: String? = null, exec: Boolean = false) {
+        val path = when {
+            session != null -> "/sessions/${enc(session)}/state"
+            bot != null -> "/bots/${enc(bot)}"
+            else -> "/cloud/preferences"
+        }
+        cloudObject(path, "PATCH", json((if (exec) "exec" else "chat") to value?.wire()))
     }
-    internal suspend fun removeCloudAgent(engine: CloudEngine, confirm: Boolean) = CloudCatalog.from(
-        cloudObject("/cloud/agents/${engine.wire}" + if (confirm) "?confirm=true" else "", "DELETE"))
+    internal suspend fun saveKey(id: String?, fields: JsonObject) =
+        if (id == null) cloudObject("/cloud/agents", "POST", fields)
+        else cloudObject("/cloud/agents/${enc(id)}", "PATCH", fields)
+    internal suspend fun testKey(id: String) = cloudObject("/cloud/agents/${enc(id)}/test", "POST")
+    internal suspend fun removeCloudAgent(id: String, confirm: String?) =
+        cloudObject("/cloud/agents/${enc(id)}" + if (confirm != null) "?confirm=${enc(confirm)}" else "", "DELETE")
 
     private suspend fun rows(part: String) = request(part).asJsonArray.map { it.asJsonObject }
     internal suspend fun search(options: SearchOptions) = SearchResponse.from(objectAt(options.path()))
@@ -1027,7 +1041,7 @@ class Repository(
             throw e
         }
     }
-    suspend fun chatResources() = objectAt("/chat-resources").rows("agents").map(AgentProbe::from)
+    internal suspend fun chatResources() = CloudCatalog.from(cloudObject("/chat-resources"))
     private fun resetCreditsPath(node: String, agent: String) = "/nodes/${enc(node)}/agents/${enc(agent)}/reset-credits"
     suspend fun resetCredits(node: String, agent: String): CodexResetCredits =
         CodexResetCredits.from(objectAt(resetCreditsPath(node, agent)))

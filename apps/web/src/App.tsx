@@ -15,7 +15,7 @@ import {
   Search,
 } from "lucide-react";
 import { api, nodeApi } from "./api";
-import { cloudEngineNames, cloudSetupOf, isCloudConflict, needsCloudSetup } from "./api/cloudAgents";
+import { isCloudConflict, needsCloudSetup } from "./api/cloudAgents";
 import { CloudOnboarding, type CloudProjectionChange } from "./components/CloudModels";
 import { WindowControls } from "./components/WindowControls";
 import { displayChat, presentOnce, viewing } from "./api/visibility";
@@ -49,7 +49,6 @@ import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
 import { CloudStorage } from "./components/CloudStorage";
 import { SecretsDialog } from "./components/SecretsDialog";
 import { AccountCenter } from "./components/AccountCenter";
-import { isReadyAgent } from "./api/agentModels";
 import { SettingsDialog, ProfileHero, ProfilePreferences, ProfileAbout, type SettingsTab } from "./components/SettingsDialog";
 import { UserAvatar, useUserAvatar } from "./components/UserAvatar";
 import { clearUserAvatarCache, prepareUserAvatarUpload } from "./api/userAvatar";
@@ -359,13 +358,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     setCloudSuppressedUser(workspaceRef.current?.account?.user_id);
     void refreshCloudSetup();
   }
-  const applyCloudProjection: CloudProjectionChange = (catalog,reason) => {
+  const applyCloudProjection: CloudProjectionChange = reason => {
     const user = workspaceRef.current?.account?.user_id;
     if (!user || cloudUser !== user) return;
-    const projection = cloudSetupOf(catalog);
-    if (reason === "removed" && projection.setup_required) setCloudDeferredUser({user,workspace:false});
-    revision.current++;
-    setState(prev=>prev?.account?.user_id===user?reconcileWorkspace(prev,{...prev,cloud_setup:projection}):prev);
+    if (reason === "removed") setCloudDeferredUser({user,workspace:false});
     if (reason === "onboarding") {
       // Reuse the existing default Ella chat. No message or session write.
       setPage("bots");setDrawer(false);setBotId("");setSessionId(null);
@@ -1736,12 +1732,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   );
   const cloudNode = state?.nodes.find(node => node.type === "cloud");
   const setup = state?.cloud_setup;
-  const activeEngine = setup?.chat_selection?.engine || setup?.exec_selection?.engine;
-  const activeName = activeEngine ? cloudEngineNames[activeEngine] : "";
-  const count = setup?.logged_in_count || 0;
-  const summary = setup
-    ? [activeName, count && (lang==="zh" ? `已登录 ${count} 个` : `${count} signed in`)].filter(Boolean).join(" · ")
-    : cloudNode?.agents.filter(isReadyAgent).map(agent=>agent.name).join(" / ");
+  const summary = setup?.user_managed_models === false ? (lang==="zh"?"平台统一配置":"Managed by the platform") : setup?.logged_in_count
+    ? (lang==="zh" ? `已连接 ${setup.logged_in_count} 个账号` : `${setup.logged_in_count} connected`) : "";
   const engineTitle = lang==="zh" ? "派派引擎" : "Pai Engine";
   function openEngine() {
     setAccountPinned(false);
@@ -1893,6 +1885,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           attachmentApi={api}
           connectorApi={api}
           connectorSyncVersion={connectorSyncVersion}
+          cloudRevision={cloudCatalogRevision}
           openConnectorSession={openConnectorSession}
           attachmentDrafts={attachmentDrafts.forScope(state.account&&session?{user_id:state.account.user_id,bot_id:bot.bot_id,session_id:session.session_id}:undefined).filter(d=>!session||!localTurns.reservedAttachments(session.session_id).has(d.attachment?.id||""))}
           draftSessionIds={[
@@ -1974,7 +1967,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           cloudSuppressed={cloudSuppressed}
           onCloudProjection={applyCloudProjection}
           onCloudModeChange={cloudModeChanged}
-          onCloudConfigure={()=>setCloudDeferredUser(undefined)}
           openList={() => setDrawer(true)}
         />
       ) : (
@@ -2222,8 +2214,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {engineOpen && <Modal className="pai-engine-dialog" title={engineTitle} close={()=>setEngineOpen(false)} closeLabel={lang==="zh"?"关闭":"Close"}>
         {cloudNode ? <NodeView key={cloudNode.node_id} node={cloudNode} state={state} lang={lang} titledDialog
           mutate={mutate} openList={()=>setEngineOpen(false)} cloudRevision={cloudCatalogRevision}
-          cloudSuppressed={cloudSuppressed} onCloudProjection={applyCloudProjection} onCloudModeChange={cloudModeChanged}
-          onCloudConfigure={()=>setCloudDeferredUser(undefined)}/>
+          cloudSuppressed={cloudSuppressed} onCloudProjection={applyCloudProjection} onCloudModeChange={cloudModeChanged}/>
           : <Empty title={lang==="zh"?"派派引擎暂时不可用":"Pai Engine unavailable"}>
               <button className="secondary" onClick={()=>void load()}>{lang==="zh"?"重试":"Retry"}</button>
             </Empty>}

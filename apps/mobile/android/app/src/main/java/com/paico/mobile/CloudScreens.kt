@@ -7,9 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PersistableBundle
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -20,9 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -42,446 +37,228 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.util.UUID
 
-private fun AppModel.cloudTitle(role: CloudModelUse) = if (role == CloudModelUse.Chat) t("对话模型", "Chat model") else t("执行模型", "Execution model")
-
 private fun AppModel.cloudError(code: CloudCode?) = code?.let { cliHint(it.wire, display.english()) } ?: when (code) {
     CloudCode.InvalidCallback -> t("请检查回调链接或授权码，然后重试。", "Check the callback link or authorization code, then try again.")
     CloudCode.InvalidSelection -> t("可用模型已变化，请重新选择。", "Available models changed. Choose again.")
     CloudCode.LoginMissing -> t("登录已过期，请重试。", "Sign-in expired. Try again.")
-    CloudCode.AgentMissing -> t("此智能体已退出登录。", "This agent is already signed out.")
+    CloudCode.AgentMissing -> t("账号已移除。", "Account removed.")
+    CloudCode.TestLimit -> t("请稍后再测试。", "Wait a moment before testing again.")
+    CloudCode.TestFailed -> t("连接失败，请检查账号和模型。", "Connection failed. Check the account and model.")
     CloudCode.SetupRequired -> t("请先完成派派引擎设置。", "Finish setting up Pai Engine first.")
     else -> t("暂时无法连接派派引擎，请重试。", "Pai Engine isn’t reachable right now. Try again.")
 }
 
 @Composable
-internal fun PlatformCloudModels(model: AppModel, setup: CloudSetup) {
-    if (setup.chat == null && setup.exec == null) return
-    Surface(Modifier.fillMaxWidth().testTag("cloud-platform-models"), shape = ProfileStyle.shape,
-        color = ProfileStyle.card) {
-        Column {
-            @Composable fun row(role: CloudModelUse, selection: CloudSelection) {
-                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(model.cloudTitle(role), Modifier.weight(1f), color = linear.muted)
-                    Text(selection.model, color = linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            setup.chat?.let { row(CloudModelUse.Chat, it) }
-            if (setup.chat != null && setup.exec != null) ProfileDivider()
-            setup.exec?.let { row(CloudModelUse.Execution, it) }
-        }
-    }
-}
-
-private class CloudDraft {
-    var catalog by mutableStateOf<CloudCatalog?>(null)
-    var step by mutableIntStateOf(1)
-    var preferred by mutableStateOf<CloudEngine?>(null)
-    var chat by mutableStateOf<CloudSelection?>(null)
-    var exec by mutableStateOf<CloudSelection?>(null)
-    var saving by mutableStateOf(false)
-    var error by mutableStateOf<String?>(null)
-    var login by mutableStateOf<LoginTarget?>(null)
-    var confirm by mutableStateOf<CloudEngine?>(null)
-    var refresh by mutableIntStateOf(0)
-    var mutation = 0
-    var target by mutableStateOf<CloudEngine?>(null)
-    val pending = mutableStateMapOf<CloudModelUse, CloudSelection>()
-
-    class LoginTarget(val engine: CloudEngine? = null, val reauthorizing: Boolean = false)
-
-    fun apply(next: CloudCatalog, onboarding: Boolean, resetChoices: Boolean = false) {
-        catalog = next
-        fun choice(role: CloudModelUse, draft: CloudSelection?, saved: CloudSelection?) = if (onboarding) {
-            next.validated(draft.takeUnless { resetChoices }) ?: next.recommended(role, preferred) ?: next.validated(saved)
-        } else next.validated(saved)
-        chat = choice(CloudModelUse.Chat, chat, next.setup.chat)
-        exec = choice(CloudModelUse.Execution, exec, next.setup.exec)
-        if (step > 1 && next.loggedIn.isEmpty()) step = 1
-    }
-}
-
-@Composable
 internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
     val repo = model.cloudRepository ?: return
-    val draft = remember(repo, onboarding) { CloudDraft() }
-    fun active() = model.cloudRepository === repo
-    // Each write replaces both roles. Rebase the queued card on the receipt
-    // (or the original selection after failure), never on an optimistic draft.
-    fun save(role: CloudModelUse, selection: CloudSelection) {
-        if (!active() || draft.target != null || role in draft.pending || (draft.saving && draft.pending.isEmpty())) return
-        if (selection == (if (role == CloudModelUse.Chat) draft.chat else draft.exec)) return
-        // Keep the first explicit choice local until both roles are valid.
-        fun stageIfIncomplete(key: CloudModelUse, choice: CloudSelection): Boolean {
-            if ((if (key == CloudModelUse.Chat) draft.exec else draft.chat) != null) return false
-            if (key == CloudModelUse.Chat) draft.chat = choice else draft.exec = choice
-            return true
-        }
-        if (!draft.saving && stageIfIncomplete(role, selection)) return
-        draft.pending[role] = selection
-        if (draft.saving) return
-        draft.saving = true
-        draft.error = null
-        val version = ++draft.mutation
-        model.cloudScope.launch {
-            try {
-                while (draft.pending.isNotEmpty()) {
-                    val (key, choice) = draft.pending.entries.first()
-                    try {
-                        if (stageIfIncomplete(key, choice)) continue
-                        val catalog = draft.catalog ?: return@launch
-                        val chat = catalog.validated(if (key == CloudModelUse.Chat) choice else draft.chat)
-                        val exec = catalog.validated(if (key == CloudModelUse.Execution) choice else draft.exec)
-                        if (chat == null || exec == null) throw CloudFailure(CloudCode.InvalidSelection)
-                        val next = repo.saveCloudPreferences(chat, exec, false)
-                        if (!active() || version != draft.mutation) return@launch
-                        draft.apply(next, false)
-                        model.applyCloudReceipt(repo, next.setup)
-                        if (!next.setup.userManagedModels || next.setup.needsSetup) return@launch
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: SessionExpired) { model.cloudSessionExpired(repo); return@launch }
-                    catch (e: Exception) {
-                        if (!active() || version != draft.mutation) return@launch
-                        val code = CloudCode.from(e)
-                        val reason = code?.let { model.cloudError(it) }
-                        model.showOperationToast(reason ?: "模型保存失败，请重试。",
-                            reason ?: "Couldn’t save the model. Try again.", error = true)
-                        when (code) {
-                            CloudCode.PlatformManaged, CloudCode.SetupRequired -> { model.refreshCloudWorkspace(); return@launch }
-                            CloudCode.InvalidSelection, CloudCode.AgentMissing -> draft.refresh++
-                            else -> Unit
-                        }
-                    } finally { draft.pending.remove(key) }
-                }
-            } finally { draft.pending.clear(); draft.saving = false; draft.mutation++ }
+    val personal = model.workspace.cloudSetup?.userManagedModels == true
+    val scope = rememberCoroutineScope()
+    var catalog by remember(repo, personal) { mutableStateOf<CloudCatalog?>(null) }
+    var revision by remember { mutableIntStateOf(0) }
+    var message by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var login by remember(personal) { mutableStateOf<CloudAccount?>(null) }
+    var confirm by remember(personal) { mutableStateOf<CloudAccount?>(null) }
+    var testing by remember(personal) { mutableStateOf<CloudAccount?>(null) }
+    var editing by remember(personal) { mutableStateOf<CloudAccount?>(null) }
+    var keyForm by remember(personal) { mutableStateOf(false) }
+    fun changed() {
+        message = ""; revision++
+        model.refreshCloudWorkspace()
+    }
+    fun failed(e: Exception) {
+        if (e is CancellationException) throw e
+        if (e is SessionExpired) { model.cloudSessionExpired(repo); return }
+        if (CloudCode.from(e) == CloudCode.PlatformManaged) model.refreshCloudWorkspace()
+        message = model.cloudError(CloudCode.from(e))
+    }
+    fun act(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true; message = ""
+        scope.launch {
+            try { block() } catch (e: Exception) { failed(e) } finally { busy = false }
         }
     }
-    fun mutate(complete: Boolean = false,
-               remove: CloudEngine? = null, confirmed: Boolean = false) {
-        if (draft.saving || !active()) return
-        val catalog = draft.catalog ?: return
-        val selectedChat = catalog.validated(draft.chat)
-        val selectedExec = catalog.validated(draft.exec)
-        if (remove == null && (selectedChat == null || selectedExec == null)) return
-        draft.confirm = null
-        draft.saving = true; draft.error = null; draft.mutation++
-        model.cloudScope.launch {
-            try {
-                val next = if (remove != null) repo.removeCloudAgent(remove, confirmed)
-                    else repo.saveCloudPreferences(requireNotNull(selectedChat), requireNotNull(selectedExec), complete)
-                if (!active()) return@launch
-                draft.apply(next, onboarding)
-                model.applyCloudReceipt(repo, next.setup)
-                if (complete) {
-                    if (next.setup.needsSetup) draft.error = model.t("设置尚未完成，请检查模型后重试。",
-                        "Setup isn’t complete. Check the models and try again.")
-                    else if (next.setup.userManagedModels) model.openExistingCloudWelcome()
-                }
-            } catch (e: CancellationException) { throw e }
-            catch (_: SessionExpired) { model.cloudSessionExpired(repo) }
-            catch (e: Exception) {
-                if (!active()) return@launch
-                val code = CloudCode.from(e)
-                when (code) {
-                    CloudCode.ConfirmLast -> draft.confirm = remove
-                    CloudCode.PlatformManaged, CloudCode.SetupRequired -> {
-                        draft.login = null
-                        model.refreshCloudWorkspace()
-                        draft.refresh++
-                    }
-                    CloudCode.InvalidSelection, CloudCode.AgentMissing -> {
-                        draft.error = model.cloudError(code)
-                        draft.refresh++
-                    }
-                    else -> draft.error = model.cloudError(code)
-                }
-            } finally { draft.saving = false; draft.mutation++ }
-        }
+    fun remove(account: CloudAccount, confirmed: Boolean = false) = act {
+        try { repo.removeCloudAgent(account.id, if (confirmed) account.revision else null); changed() }
+        catch (e: CloudFailure) { if (e.code == CloudCode.ConfirmLast) confirm = account else throw e }
     }
-
-    LaunchedEffect(repo, draft.refresh, model.cloudRefresh, model.workspace.cloudSetup) {
-        if (draft.saving) return@LaunchedEffect
-        val version = draft.mutation
-        val target = draft.target
-        if (target != null) { draft.saving = true; draft.error = null }
-        try {
-            val next = repo.cloudAgents(target)
-            if (!active() || draft.mutation != version) return@LaunchedEffect
-            if (draft.catalog == null) draft.error = null
-            draft.apply(next, onboarding)
-            if (!next.setup.userManagedModels) {
-                draft.login = null; draft.confirm = null
-                model.applyCloudReceipt(repo, next.setup)
-            }
-        } catch (e: CancellationException) { throw e }
-        catch (_: SessionExpired) { model.cloudSessionExpired(repo) }
-        catch (e: Exception) {
-            if (!active() || draft.mutation != version) return@LaunchedEffect
-            val code = CloudCode.from(e)
-            if (code == CloudCode.PlatformManaged) model.refreshCloudWorkspace()
-            else draft.error = model.cloudError(code)
-        } finally {
-            if (target != null) { draft.target = null; draft.saving = false }
-        }
+    LaunchedEffect(repo, personal, revision, model.cloudRefresh) {
+        try { catalog = repo.cloudAgents() } catch (e: Exception) { failed(e) }
     }
-    if (onboarding) CloudWizard(model, draft) { mutate(complete = true) }
-    else CloudManagement(model, draft,
-        save = ::save,
-        remove = { engine ->
-            if (draft.catalog?.needsRemoveConfirmation(engine) == true) draft.confirm = engine else mutate(remove = engine)
-        })
-
-    draft.login?.let { target ->
-        val catalog = draft.catalog ?: return@let
-        key(target) {
-            CloudLoginDialog(model, repo, catalog, target.engine, target.reauthorizing,
-                dismiss = { draft.login = null }, modeChanged = {
-                    draft.login = null
-                    model.refreshCloudWorkspace()
-                    draft.refresh++
-                }) { engine, next ->
-                if (!active()) return@CloudLoginDialog
-                draft.mutation++
-                draft.error = null
-                draft.preferred = engine
-                draft.login = null
-                if (next != null) {
-                    draft.apply(next, onboarding, resetChoices = onboarding && draft.step == 1)
-                    model.cloudScope.launch { model.applyCloudReceipt(repo, next.setup) }
-                } else {
-                    draft.refresh++
-                    model.refreshCloudWorkspace()
-                }
-            }
-        }
-    }
-    draft.confirm?.let { engine ->
-        LinearDialog(onDismissRequest = { draft.confirm = null },
-            title = { Text(model.t("删除最后一个智能体？", "Remove the last agent?")) },
-            text = { Text(model.t("删除最后一个智能体后，派派对话和云端执行功能将暂时不可用，需要重新登录智能体才能恢复使用。",
-                "After removing the last agent, chat with Pai and cloud execution will be unavailable until you sign in to an agent again.")) },
-            dismissButton = { LinearTextButton({ draft.confirm = null }) { Text(model.t("取消", "Cancel")) } },
-            confirmButton = { LinearDangerButton({ mutate(remove = engine, confirmed = true) }, Modifier.testTag("cloud-confirm-remove")) {
-                Text(model.t("删除", "Remove"))
-            } })
-    }
-}
-
-@Composable
-private fun CloudWizard(model: AppModel, draft: CloudDraft, complete: () -> Unit) {
-    val step = draft.step
-    val catalog = draft.catalog
-    val canAdvance = when (step) {
-        1 -> catalog?.selectable?.isNotEmpty() == true
-        2 -> catalog?.validated(draft.chat) != null
-        else -> catalog?.validated(draft.chat) != null && catalog.validated(draft.exec) != null
-    }
-    CloudWizardFrame(model, step, catalog?.installed?.size ?: 0, canAdvance, draft.saving,
-        back = { if (step == 1) model.logout() else draft.step-- },
-        next = { if (step < 3) draft.step++ else complete() }) { layout ->
-        if (catalog == null) CloudLoading(model, draft)
-        else if (step == 1) {
-            if (catalog.installed.isEmpty()) {
-                Guidance(model.t("暂没有可登录的智能体。", "No agents are available to sign in."))
-                CloudRetry(model, draft)
+    val surface = if (onboarding) Modifier.fillMaxSize().background(linear.panel).safeDrawingPadding()
+        .verticalScroll(rememberScrollState()).padding(18.dp).testTag("cloud-onboarding") else Modifier.fillMaxWidth()
+    Column(surface, horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.widthIn(max = 520.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (onboarding) Text(model.t("云端模型账号", "Cloud model accounts"), color = linear.ink,
+                fontSize = 21.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 10.dp))
+            if (message.isNotBlank()) Text(message, color = linear.secondary)
+            val data = catalog
+            if (data == null) {
+                if (message.isBlank()) CircularProgressIndicator(Modifier.size(20.dp), color = linear.muted)
+                else LinearTextButton({ revision++ }) { Text(model.t("重试", "Retry")) }
+            } else if (!personal) {
+                Heading(model.t("平台统一配置", "Managed by the platform"))
+                Text(data.chat?.model ?: "—", Modifier.testTag("cloud-platform-models"), color = linear.ink)
+                data.exec?.let { Text(model.t("云电脑执行", "Cloud execution") + " · " + it.model, color = linear.muted) }
             } else {
-                CloudAgentTiles(model, catalog.installed, layout) { agent ->
-                    draft.preferred = agent.engine
-                    if (agent.loggedIn) draft.apply(catalog, onboarding = true, resetChoices = true)
-                    else draft.login = CloudDraft.LoginTarget(agent.engine)
-                }
-            }
-        } else {
-            val role = if (step == 2) CloudModelUse.Chat else CloudModelUse.Execution
-            ModelFields(model, role, catalog, if (step == 2) draft.chat else draft.exec, !draft.saving, onboarding = true) {
-                if (step == 2) draft.chat = it else draft.exec = it
-            }
-        }
-        if (catalog != null && catalog.loggedIn.isNotEmpty() && catalog.selectable.isEmpty()) {
-            Guidance(model.t("已登录的智能体暂无可用模型。", "Signed-in agents don’t have any available models yet."))
-        }
-        catalog?.loggedIn?.forEach { RefreshAgent(model, draft, it, named = true) }
-        CloudError(draft.error)
-    }
-}
-
-@Composable
-private fun RefreshAgent(model: AppModel, draft: CloudDraft, agent: CloudAgent, named: Boolean = false) {
-    val title = model.t("刷新 ${agent.name}", "Refresh ${agent.name}")
-    LinearTextButton({
-        draft.target = agent.engine
-        draft.refresh++
-    }, Modifier.testTag("cloud-refresh-${agent.engine.wire}").semantics { contentDescription = title },
-        enabled = !draft.saving && draft.target == null) {
-        Text(if (draft.target == agent.engine) model.t("刷新中", "Refreshing") else if (named) title else model.t("刷新", "Refresh"))
-    }
-}
-
-@Composable
-private fun CloudManagement(model: AppModel, draft: CloudDraft, save: (CloudModelUse, CloudSelection) -> Unit, remove: (CloudEngine) -> Unit) {
-    Column(Modifier.fillMaxWidth().testTag("cloud-management"), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        val catalog = draft.catalog
-        if (catalog == null) CloudLoading(model, draft)
-        else if (catalog.setup.userManagedModels) {
-            if (catalog.selectable.isNotEmpty()) BoxWithConstraints {
-                @Composable fun card(role: CloudModelUse, modifier: Modifier = Modifier) {
-                    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Heading(model.cloudTitle(role))
-                        val saved = if (role == CloudModelUse.Chat) draft.chat else draft.exec
-                        val target = draft.pending[role]
-                        ModelFields(model, role, catalog, target ?: saved,
-                            enabled = target == null && (!draft.saving || draft.pending.isNotEmpty()),
-                            switching = target != null && target.engine != saved?.engine) { save(role, it) }
+                CloudChoice(model, model.t("默认对话", "Default chat"), data.chat, changed = ::changed)
+                if (!onboarding && (data.exec != null || data.accounts.any { it.id == "oauth_google" && it.ready }))
+                    CloudChoice(model, model.t("云电脑执行", "Cloud execution"), data.exec, exec = true, changed = ::changed)
+                Heading(model.t("账号登录", "Account sign-in"))
+                Column(Modifier.fillMaxWidth().background(linear.floating, LinearTokens.md)) {
+                    data.accounts.filterNot { it.key }.forEachIndexed { index, a ->
+                        if (index > 0) HorizontalDivider(color = linear.border)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f).testTag("cloud-login-${a.provider}").heightIn(min = 48.dp)
+                                .clickable(!busy && a.methods.isNotEmpty()) { login = a }.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(model.t("登录 ${a.title} 账号", "Sign in to ${a.title}"), Modifier.weight(1f), color = linear.ink, fontSize = 14.sp)
+                                Text(when { a.ready -> "✓"; a.status == "reauth" -> "!"; else -> "›" }, color = linear.muted)
+                            }
+                            if (a.status != "disconnected") LinearTextButton({ remove(a) }) { Text(model.t("移除", "Remove")) }
+                        }
                     }
                 }
-                if (maxWidth >= 620.dp) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    card(CloudModelUse.Chat, Modifier.weight(1f)); card(CloudModelUse.Execution, Modifier.weight(1f))
-                } else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    card(CloudModelUse.Chat); card(CloudModelUse.Execution)
+                Heading("API Key") {
+                    LinearTextButton({ editing = null; keyForm = true }, Modifier.testTag("cloud-key-add")) { Text(model.t("添加", "Add")) }
                 }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val addLabel = model.t("添加可用 Agent", "Add an agent")
-                val canAdd = !draft.saving && catalog.installed.any { !it.loggedIn }
-                Heading(model.t("已登录智能体", "Signed-in agents")) {
-                    if (catalog.loggedIn.isNotEmpty()) CloudIcon("+", addLabel, "cloud-add-agent", canAdd) { draft.login = CloudDraft.LoginTarget() }
-                }
-                if (catalog.loggedIn.isEmpty()) ProfileCard {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Guidance(model.t("暂无已登录的智能体。", "No signed-in agents."))
-                        LinearSecondaryButton({ draft.login = CloudDraft.LoginTarget() }, Modifier.testTag("cloud-add-agent"), canAdd) { Text(addLabel) }
-                    }
-                } else Surface(Modifier.fillMaxWidth(), shape = ProfileStyle.shape, color = ProfileStyle.card) {
-                    Column {
-                        catalog.loggedIn.forEachIndexed { i, agent ->
-                            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(agent.name, Modifier.weight(1f), fontWeight = FontWeight.Medium, color = linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                RefreshAgent(model, draft, agent)
-                                var expanded by remember(agent.engine) { mutableStateOf(false) }
-                                Box {
-                                    CloudIcon("···", model.t("操作：${agent.name}", "Actions for ${agent.name}"),
-                                        "cloud-actions-${agent.engine.wire}", !draft.saving) { expanded = true }
-                                    LinearDropdownMenu(expanded, { expanded = false }) {
-                                        LinearDropdownItem(model.t("重新登录", "Sign in again"), {
-                                            expanded = false
-                                            draft.login = CloudDraft.LoginTarget(agent.engine, reauthorizing = true)
-                                        })
-                                        LinearDropdownItem(model.t("删除", "Remove"), { expanded = false; remove(agent.engine) },
-                                            Modifier.testTag("cloud-remove-${agent.engine.wire}"), danger = true)
-                                    }
+                data.accounts.filter { it.key }.forEach { a ->
+                    key(a.id) {
+                        var menu by remember { mutableStateOf(false) }
+                        Row(Modifier.fillMaxWidth().background(linear.floating, LinearTokens.md), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).clickable { editing = a; keyForm = true }.padding(12.dp)) {
+                                Text(a.title, color = linear.ink)
+                                Text(a.model, color = linear.muted, fontSize = 12.sp)
+                            }
+                            Box {
+                                LinearIconAction("⋯", model.t("管理", "Manage"), onClick = { menu = true })
+                                LinearDropdownMenu(menu, { menu = false }) {
+                                    if (a.ready) LinearDropdownItem(model.t("测试连接", "Test connection"), { menu = false; testing = a })
+                                    LinearDropdownItem(if (a.status == "disabled") model.t("启用", "Enable") else model.t("停用", "Disable"), {
+                                        menu = false
+                                        act { repo.saveKey(a.id, json("enabled" to (a.status == "disabled"))); changed() }
+                                    })
+                                    LinearDropdownItem(model.t("移除", "Remove"), { menu = false; remove(a) }, danger = true)
                                 }
                             }
-                            if (i != catalog.loggedIn.lastIndex) ProfileDivider()
                         }
                     }
                 }
             }
+            if (onboarding) LinearSecondaryButton({ model.logout() }, Modifier.testTag("cloud-sign-out")) { Text(model.t("退出登录", "Sign out")) }
         }
-        CloudError(draft.error)
     }
-}
-
-@Composable private fun CloudIcon(symbol: String, label: String, tag: String, enabled: Boolean = true, click: () -> Unit) {
-    IconButton(click, Modifier.size(44.dp).testTag(tag).semantics { contentDescription = label }, enabled = enabled) {
-        Text(symbol, fontWeight = FontWeight.SemiBold, color = if (enabled) linear.ink else linear.weak)
+    login?.let { a ->
+        CloudLoginDialog(model, repo, a, { login = null }, { login = null; model.refreshCloudWorkspace() }, { login = null; changed() })
     }
-}
-
-@Composable private fun Guidance(text: String) { Text(text, color = linear.muted, style = MaterialTheme.typography.bodySmall) }
-
-@Composable private fun CloudError(text: String?) {
-    if (text != null) Text(text, Modifier.testTag("cloud-error"), color = linear.danger, style = MaterialTheme.typography.bodySmall)
-}
-
-@Composable private fun CloudRetry(model: AppModel, draft: CloudDraft) {
-    LinearSecondaryButton({ draft.error = null; draft.refresh++ }) { Text(model.t("重试", "Retry")) }
-}
-
-@Composable private fun CloudLoading(model: AppModel, draft: CloudDraft) {
-    if (draft.error != null) CloudRetry(model, draft)
-    else Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(Modifier.size(20.dp), color = linear.muted, strokeWidth = 2.dp)
+    if (keyForm) CloudKeyForm(model, repo, editing, { keyForm = false }, ::changed)
+    val action = confirm ?: testing
+    if (action != null) {
+        val deleting = confirm != null
+        fun close() { confirm = null; testing = null }
+        LinearDialog(::close, title = { Text(action.title) }, text = {
+            Text(if (deleting) model.t("相关对话或任务需要重新配置。", "Affected chats or tasks will need to be reconfigured.")
+            else model.t("将请求一次模型，可能产生费用。", "A model request may incur charges."))
+        }, confirmButton = {
+            if (deleting) LinearDangerButton({ close(); remove(action, true) }) { Text(model.t("确认移除", "Remove")) }
+            else LinearPrimaryButton({ close(); act { repo.testKey(action.id); message = model.t("连接成功", "Connected") } }) {
+                Text(model.t("测试", "Test"))
+            }
+        }, dismissButton = { LinearTextButton(::close) { Text(model.t("取消", "Cancel")) } })
     }
 }
 
 @Composable
-private fun ModelFields(model: AppModel, role: CloudModelUse, catalog: CloudCatalog, selection: CloudSelection?,
-                        enabled: Boolean, onboarding: Boolean = false, switching: Boolean = false, change: (CloudSelection) -> Unit) {
-    val agent = catalog.selectable.firstOrNull { it.engine.wire == selection?.engine }
-    val variant = agent?.models?.firstOrNull { it.id == selection?.model }
-    val levels = variant?.supported_thinking_levels.orEmpty()
-    val prefix = if (role == CloudModelUse.Chat) "cloud-chat" else "cloud-exec"
-    fun level(value: String): String = thinkingLabel(value, model.display.english()).takeIf { it != "—" }
-        ?: model.t("档位 ${levels.indexOf(value) + 1}", "Level ${levels.indexOf(value) + 1}")
-    val loading = if (switching) model.t("加载中…", "Loading...") else null
-    val card = if (onboarding) Modifier.testTag("cloud-model-card") else Modifier
-    Surface(card.fillMaxWidth(), shape = if (onboarding) RoundedCornerShape(14.dp) else ProfileStyle.shape,
-        border = if (onboarding) linearBorder else null, color = if (onboarding) linear.cloudCard else ProfileStyle.card,
-        shadowElevation = if (onboarding) 2.dp else 0.dp) {
-        Column(if (onboarding) Modifier.padding(20.dp) else Modifier,
-            verticalArrangement = Arrangement.spacedBy(if (onboarding) 14.dp else 0.dp)) {
-            ModelOption(model.t("智能体", "Agent"), agent?.name ?: model.t("请选择", "Select"), prefix + "-engine", enabled, onboarding,
-                catalog.selectable.map { it.name to (it.engine.wire == selection?.engine) }) { index ->
-                if (agent != catalog.selectable[index]) catalog.selection(role, catalog.selectable[index])?.let(change)
-            }
-            if (agent != null) {
-                if (!onboarding) ProfileDivider()
-                ModelOption(model.t("模型", "Model"), variant?.name ?: model.t("请选择", "Select"), prefix + "-model", enabled, onboarding,
-                    agent.models.map { it.name to (it.id == selection?.model) }, loading) { index -> change(agent.selection(agent.models[index], selection?.thinking)) }
-            } else if (!onboarding) {
-                ProfileDivider()
-                ModelOption(model.t("模型", "Model"), model.t("请选择", "Select"),
-                    prefix + "-model", false, false, emptyList()) {}
-            }
-            if (levels.isNotEmpty() && selection != null) {
-                if (!onboarding) ProfileDivider()
-                ModelOption(model.t("思考强度", "Thinking"), level(selection.thinking), prefix + "-thinking", enabled, onboarding,
-                    levels.map { level(it) to (it == selection.thinking) }, loading) { index -> change(selection.copy(thinking = levels[index])) }
-            } else if (!onboarding) {
-                ProfileDivider()
-                ModelOption(model.t("思考强度", "Thinking"), model.t("不可调节", "Not adjustable"),
-                    prefix + "-thinking", false, false, emptyList(), loading) {}
-            }
+internal fun CloudChoice(model: AppModel, title: String, current: CloudSelection?, bot: String? = null, session: String? = null,
+                         exec: Boolean = false, changed: (() -> Unit)? = null) {
+    val repo = model.cloudRepository ?: return
+    val override = bot != null || session != null
+    var open by remember(repo, bot, session) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().background(linear.floating, LinearTokens.md).heightIn(min = 48.dp)
+        .testTag(when { override -> "cloud-override"; exec -> "cloud-exec"; else -> "cloud-chat" })
+        .clickable { open = true }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = linear.ink, fontSize = 14.sp)
+        Spacer(Modifier.weight(1f))
+        Text(current?.model ?: if (override) model.t("继承", "Inherit") else model.t("选择模型", "Choose model"),
+            color = linear.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("  ›", color = linear.muted)
+    }
+    if (!open) return
+    var value by remember { mutableStateOf(current) }
+    var accounts by remember { mutableStateOf(emptyList<CloudAccount>()) }
+    var models by remember { mutableStateOf(emptyList<CloudModel>()) }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val account = accounts.find { it.id == value?.account_id }
+    val option = models.find { it.id == value?.model }
+    fun supported(row: CloudModel) = row.id == value?.model && (value?.thinking.isNullOrEmpty() || value?.thinking in row.thinking)
+    val valid = if (value == null) override || exec else account != null && models.any(::supported)
+    fun failed(e: Exception) {
+        if (e is CancellationException) throw e
+        if (e is SessionExpired) model.cloudSessionExpired(repo)
+        else if (CloudCode.from(e) == CloudCode.PlatformManaged) model.refreshCloudWorkspace()
+        error = model.cloudError(CloudCode.from(e))
+    }
+    LaunchedEffect(repo, model.cloudRefresh, retry) {
+        try {
+            error = ""
+            accounts = repo.cloudAgents().accounts.filter { it.ready && (!exec || it.id == "oauth_google") }
+            if (value != null && accounts.none { it.id == value?.account_id }) error = model.cloudError(CloudCode.InvalidSelection)
+            else if (accounts.isEmpty()) error = model.t("暂无已连接账号", "No accounts connected")
+        } catch (e: Exception) { failed(e) }
+    }
+    LaunchedEffect(account?.id, model.cloudRefresh, retry) {
+        models = emptyList()
+        if (account != null) try {
+            val rows = repo.cloudModels(account.id)
+            currentCoroutineContext().ensureActive()
+            models = rows
+            if (rows.isEmpty() || (!value?.model.isNullOrBlank() && rows.none(::supported)))
+                error = model.cloudError(CloudCode.InvalidSelection)
+        } catch (e: Exception) { failed(e) }
+    }
+    fun save() {
+        busy = true
+        scope.launch {
+            try {
+                repo.saveCloud(value, bot, session, exec)
+                if (!override && !exec && model.workspace.cloudSetup?.needsSetup == true) model.openExistingCloudWelcome()
+                if (changed != null) changed() else model.refreshCloudWorkspace()
+                open = false
+            } catch (e: Exception) { failed(e) } finally { busy = false }
         }
     }
-}
-
-@Composable
-private fun ModelOption(label: String, value: String, tag: String, enabled: Boolean, onboarding: Boolean,
-                        options: List<Pair<String, Boolean>>, loading: String? = null, choose: (Int) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (onboarding) Text(label, color = linear.muted, fontSize = 12.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
-        val field = if (onboarding) Modifier.background(linear.panel, LinearTokens.md).border(linearBorder, LinearTokens.md) else Modifier
-        Row(Modifier.fillMaxWidth().heightIn(min = if (onboarding) 40.dp else 48.dp).testTag(tag).then(field)
-            .semantics { if (onboarding) contentDescription = label }
-            .clickable(enabled = enabled, role = Role.Button) { expanded = true }.padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (!onboarding) Text(label, color = linear.muted, style = MaterialTheme.typography.bodySmall)
-            if (loading != null) {
-                Spacer(Modifier.weight(1f))
-                CircularProgressIndicator(Modifier.size(14.dp), color = linear.muted, strokeWidth = 1.5.dp)
-                Text(loading, color = linear.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-            } else {
-                Text(value, Modifier.weight(1f), color = if (options.isEmpty()) linear.muted else linear.ink, style = MaterialTheme.typography.bodySmall,
-                    fontSize = if (onboarding) 13.5.sp else MaterialTheme.typography.bodySmall.fontSize,
-                    textAlign = if (onboarding) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (onboarding) LineIcon("M6 9L12 15L18 9", 14.dp, linear.secondary, 2f)
-                else if (options.isNotEmpty()) Text("⌄", color = linear.muted)
+    CloudForm(model, title, { open = false }, valid, busy, ::save) {
+        CloudMenu(model.t("账号", "Account"), account?.title, "cloud-account", accounts.map { it.title }) {
+            if (accounts[it].id != account?.id) {
+                models = emptyList(); error = ""; value = CloudSelection(accounts[it].id, "")
             }
         }
-        LinearDropdownMenu(expanded && enabled, { expanded = false }) {
-            options.forEachIndexed { i, (title, selected) ->
-                LinearDropdownItem(title, { expanded = false; choose(i) }, selected = selected)
+        if (account != null) CloudMenu(model.t("模型", "Model"), option?.id, "cloud-model", models.map { it.id }) {
+            error = ""; value = CloudSelection(account.id, models[it].id)
+        }
+        if (option != null && option.thinking.isNotEmpty()) {
+            val levels = listOf(model.t("默认", "Default")) + option.thinking
+            CloudMenu(model.t("思考深度", "Thinking"), value?.thinking?.ifBlank { levels[0] }, "cloud-thinking", levels) {
+                value = value?.copy(thinking = if (it == 0) "" else levels[it])
             }
+        }
+        if (override || exec) LinearTextButton({ value = null; error = "" }) {
+            Text(if (exec) model.t("清除", "Clear") else model.t("恢复继承", "Inherit"))
+        }
+        if (error.isNotBlank()) {
+            Text(error, color = linear.danger)
+            LinearTextButton({ retry++ }) { Text(model.t("重试", "Retry")) }
         }
     }
 }
 
 internal class CloudLoginState(private val repo: Repository, private val scope: CoroutineScope, private val active: () -> Boolean) {
     enum class Issue { Failed, Expired, Canceled, Callback, Network }
-    var engine by mutableStateOf<CloudEngine?>(null)
+    var method by mutableStateOf<String?>(null)
         private set
     var session by mutableStateOf<CloudLoginSession?>(null)
         private set
@@ -496,15 +273,15 @@ internal class CloudLoginState(private val repo: Repository, private val scope: 
     private var polls = 0
     private var networkFailures = 0
 
-    fun start(engine: CloudEngine, accept: suspend (CloudLoginSession) -> Unit, modeChanged: () -> Unit, expired: () -> Unit) {
+    fun start(id: String, method: String, accept: suspend (CloudLoginSession) -> Unit, modeChanged: () -> Unit, expired: () -> Unit) {
         if (closed || busy || session != null || !active()) return
-        this.engine = engine
+        this.method = method
         pollingStarted = false
         busy = true; submitted = false; issue = null; session = null; polls = 0; networkFailures = 0
         // If the dialog leaves during POST, retrieve its session ID so it can still be canceled.
         scope.launch {
             try {
-                val next = repo.startCloudLogin(engine)
+                val next = repo.startCloudLogin(id, method)
                 if (closed || !active()) {
                     if (active()) next.pendingId?.let { id -> cancel(id) }
                 } else accept(next)
@@ -518,13 +295,13 @@ internal class CloudLoginState(private val repo: Repository, private val scope: 
         }
     }
 
-    fun accept(next: CloudLoginSession, completed: (CloudEngine, CloudCatalog?) -> Unit) {
-        if (!usable() || next.engine != engine || (session != null && session?.id != next.id)) return
+    fun accept(next: CloudLoginSession, completed: () -> Unit) {
+        if (!usable() || (session != null && session?.id != next.id)) return
         networkFailures = 0
         session = next.takeIf { it.status == CloudLoginSession.Status.Pending }
         if (next.status == CloudLoginSession.Status.Completed) {
             closed = true
-            completed(next.engine, next.agents)
+            completed()
             return
         }
         issue = when (next.status) {
@@ -535,14 +312,6 @@ internal class CloudLoginState(private val repo: Repository, private val scope: 
         }
     }
 
-    // A foreground or SSE refresh can observe the new login before the session GET.
-    fun reconcile(catalog: CloudCatalog, completed: (CloudEngine, CloudCatalog?) -> Unit) {
-        val pending = session ?: return
-        if (!usable() || busy || catalog.loggedIn.none { it.engine == pending.engine }) return
-        closed = true
-        session = null
-        completed(pending.engine, catalog)
-    }
     fun usable() = !closed && active()
 
     suspend fun poll(accept: suspend (CloudLoginSession) -> Unit, modeChanged: () -> Unit, expired: () -> Unit) {
@@ -584,7 +353,7 @@ internal class CloudLoginState(private val repo: Repository, private val scope: 
 
     fun submit(callback: String, accept: suspend (CloudLoginSession) -> Unit, modeChanged: () -> Unit, expired: () -> Unit) {
         val id = session?.pendingId ?: return
-        if (!usable() || busy || submitted || session?.flow != CloudLoginSession.Flow.CallbackUrl) return
+        if (!usable() || busy || submitted || session?.flow !in listOf(CloudLoginSession.Flow.CallbackUrl, CloudLoginSession.Flow.CopyCode)) return
         if (!CloudLoginSession.validCallback(callback)) { issue = Issue.Callback; return }
         busy = true; issue = null
         scope.launch {
@@ -620,14 +389,13 @@ internal class CloudLoginState(private val repo: Repository, private val scope: 
 }
 
 @Composable
-private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCatalog, initialEngine: CloudEngine?, reauthorizing: Boolean,
-                             dismiss: () -> Unit, modeChanged: () -> Unit, completed: (CloudEngine, CloudCatalog?) -> Unit) {
-    val agents = catalog.installed.filterNot { it.loggedIn }
+private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAccount,
+                             dismiss: () -> Unit, modeChanged: () -> Unit, completed: () -> Unit) {
     val state = remember(repo) { CloudLoginState(repo, model.cloudScope) { model.cloudRepository === repo } }
     val context = LocalContext.current
     val clipboard = remember(context) { context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
     val clipLabel = remember { UUID.randomUUID().toString() }
-    var callback by remember { mutableStateOf("") }
+    var callback by remember(state.session?.pendingId) { mutableStateOf("") }
     var copied by remember { mutableStateOf(false) }
     fun clearClip() {
         if (copied && !model.preview && clipboard.primaryClipDescription?.label == clipLabel && android.os.Build.VERSION.SDK_INT >= 28)
@@ -637,21 +405,17 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCa
     val expired = { model.cloudSessionExpired(repo) }
     suspend fun accept(next: CloudLoginSession) {
         if (!state.usable()) return
-        if (next.status != CloudLoginSession.Status.Pending || next.flow != CloudLoginSession.Flow.CallbackUrl) callback = ""
         if (next.deviceCode == null) clearClip()
         state.accept(next, completed)
     }
-    fun start(engine: CloudEngine) {
+    fun start(method: String) {
         callback = ""; clearClip()
-        state.start(engine, ::accept, modeChanged, expired)
+        state.start(account.id, method, ::accept, modeChanged, expired)
     }
     DisposableEffect(state) { onDispose { callback = ""; clearClip(); state.close() } }
-    LaunchedEffect(state) { initialEngine?.let(::start) }
+    LaunchedEffect(state) { account.methods.singleOrNull()?.let(::start) }
     LaunchedEffect(state, state.session?.pendingId, model.foreground) {
         if (model.foreground) state.poll(::accept, modeChanged, expired)
-    }
-    LaunchedEffect(catalog, state.session?.pendingId, state.busy, model.foreground) {
-        if (model.foreground && !reauthorizing) state.reconcile(catalog, completed)
     }
     LaunchedEffect(copied) { if (copied) { delay(60_000); clearClip() } }
     fun cancel() { state.close(); dismiss() }
@@ -663,7 +427,7 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCa
             Column {
                 LinearTopBar(
                     tag = "cloud-login-top-bar",
-                    title = { Text(state.engine?.title ?: model.t("添加可用 Agent", "Add an agent")) },
+                    title = { Text(account.title) },
                     containerColor = linear.floating,
                     navigationIcon = {
                         LinearIconAction("×", model.t("取消", "Cancel"), modifier = Modifier.testTag("cloud-cancel-login"), onClick = ::cancel)
@@ -674,9 +438,16 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCa
                     val session = state.session
                     val browser = session?.browserUrl
                     when {
-                        state.engine == null -> CloudAgentTiles(model, agents, CloudWizardLayout(0.dp, agents.size)) { start(it.engine) }
+                        state.method == null -> account.methods.forEach { method ->
+                            LinearSecondaryButton({ start(method) }, Modifier.fillMaxWidth().testTag("cloud-method-$method")) {
+                                Text(when (method) {
+                                    "copy_code" -> model.t("复制授权码", "Copy authorization code")
+                                    "device_code" -> model.t("使用设备码", "Use device code")
+                                    else -> model.t("浏览器登录", "Browser sign-in")
+                                })
+                            }
+                        }
                         session != null && browser != null -> {
-                            session.instructions?.let { Guidance(model.t(it.zh, it.en)) }
                             val code = session.deviceCode
                             if (code != null) Surface(shape = LinearTokens.md, color = linear.raised) {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -693,9 +464,9 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCa
                             }
                             LinearPrimaryButton({ if (!model.preview) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(browser))) } },
                                 Modifier.testTag("cloud-browser")) { Text(model.t("在浏览器中授权", "Authorize in browser")) }
-                            if (session.flow == CloudLoginSession.Flow.CallbackUrl && !state.submitted) {
+                            if (session.flow != CloudLoginSession.Flow.DeviceCode && !state.submitted) {
                                 LinearInput(callback, { if (it.length <= 8192) callback = it }, Modifier.fillMaxWidth().testTag("cloud-callback"),
-                                    singleLine = true, placeholder = { Text(model.t("回调链接或授权码", "Callback link or authorization code")) },
+                                    singleLine = true, placeholder = { Text(if (session.flow == CloudLoginSession.Flow.CopyCode) model.t("授权码 code#state", "Code#state") else model.t("回跳链接", "Redirect URL")) },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                                     visualTransformation = PasswordVisualTransformation())
                                 LinearSecondaryButton({ val value = callback.trim(); callback = ""; state.submit(value, ::accept, modeChanged, expired) },
@@ -703,7 +474,7 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCa
                                     Text(model.t("提交", "Submit"))
                                 }
                             }
-                            if (session.flow != CloudLoginSession.Flow.CallbackUrl || state.submitted || state.busy)
+                            if (session.flow == CloudLoginSession.Flow.DeviceCode || state.submitted || state.busy)
                                 LoginStatus(model.t("等待授权…", "Waiting for authorization…"))
                         }
                         session != null || state.busy -> LoginStatus(model.t("正在准备授权页…", "Preparing the authorization page…"))
@@ -717,8 +488,8 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCa
                             CloudLoginState.Issue.Network -> model.cloudError(CloudCode.Unavailable)
                         }
                         Text(message, Modifier.testTag("cloud-login-error"), color = linear.danger, style = MaterialTheme.typography.bodySmall)
-                        val engine = state.engine
-                        if (session == null && engine != null) LinearSecondaryButton({ start(engine) }, Modifier.testTag("cloud-retry-login"), enabled = !state.busy) {
+                        val method = state.method
+                        if (session == null && method != null) LinearSecondaryButton({ start(method) }, Modifier.testTag("cloud-retry-login"), enabled = !state.busy) {
                             Text(model.t("重试", "Retry"))
                         }
                     }
@@ -731,6 +502,6 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCa
 @Composable private fun LoginStatus(text: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = linear.muted)
-        Guidance(text)
+        Text(text, color = linear.muted, style = MaterialTheme.typography.bodySmall)
     }
 }

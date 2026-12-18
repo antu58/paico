@@ -36,13 +36,10 @@ const fixture=http.createServer(async(req,res)=>{
   if(url.pathname==='/api/v1/bot-avatars'){json(res,[]);return;}
   if(url.pathname==='/api/v1/chat-resources'){
     chatResourceReads++;
-    json(res,{chat_defaults:{engine:'codex',model:'',thinking:'',effective_engine:'codex',effective_model:'codex-model',effective_thinking:'off',available:true},agents:[
-      {engine:'codex',available:true,models:[{id:'codex-model',name:'Codex Fixture'}],default_model:'codex-model'},
-      {engine:'agy',available:true,models:[{id:'gemini',name:'Gemini Fixture',supported_thinking_levels:['high']}],default_model:'gemini'},
-    ]});return;
+    json(res,{accounts:[{id:'oauth_google',provider:'google',status:'ready'}],chat:{account_id:'oauth_google',model:'gemini'}});return;
   }
   if(url.pathname==='/notifications/stream'){
-    assert.equal(req.headers['x-skiff-notification-features'],'chat-stream-v1');
+    assert.equal(req.headers['x-skiff-notification-features'],'chat-stream-v1,notice-v1');
     res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','x-accel-buffering':'no'});
     clients.add(res);res.write('event: ready\ndata: {"protocol_version":1,"requires_snapshot":true}\n\n');res.on('close',()=>clients.delete(res));return;
   }
@@ -57,6 +54,7 @@ const fixture=http.createServer(async(req,res)=>{
     recent.filter(c=>c.session).forEach(c=>ids.add(c.session));
     const result={cursor:String(revision)};
     if(ids.size){result.session_ids=[...ids];result.sessions=state.sessions.filter(s=>ids.has(s.id));}
+    if(ids.has('chat-live'))result.collaborations=state.collaborations??[];
     if(domains.includes('nodes')||recent.some(c=>c.node))result.nodes=state.nodes;
     if(recent.some(c=>c.project))result.projects=state.projects;
     reads.push({token,kind:'delta',fields:Object.keys(result)});json(res,result);return;
@@ -88,7 +86,10 @@ const fixture=http.createServer(async(req,res)=>{
     }
     assert.equal(data.session_id,'chat-live');
     const user={id:'message-user',client_message_id:data.client_message_id,turn_id:turn,role:'user',content:data.message,status:'sending',created_at:stamp()};
-    updateSession({status:'running',chat_engine:'agy',active_turn_id:turn,last_message_at:stamp(),last_message_preview:data.message,messages:[user]});
+    // Cross-chat navigation is via a pending decision, not the current chat's activity bar.
+    state.collaborations=[{id:'ask',kind:'ask',from_bot_id:'other',to_bot_id:'member',origin_session_id:'source',
+      target_session_id:'chat-live',title:'实时同步会话',status:'waiting_user'}];
+    updateSession({status:'running',needs_you:true,active_turn_id:turn,last_message_at:stamp(),last_message_preview:data.message,messages:[user]});
     active={session_id:'chat-live',bot_id:'member',turn_id:turn,seq:0,text:''};pendingReply=res;stream('start',{seq:0});return;
   }
   if(url.pathname==='/api/v1/bots/member/sessions'&&req.method==='POST'){shellWrites++;json(res,{error:'unexpected shell creation'},409);return;}
@@ -131,8 +132,8 @@ async function audit(browser,origin,variants){
     await a.page.locator('.composer textarea').fill('同账号另一端发送的真实请求');await a.page.locator('.send-button').click();
     await eventually(()=>!!pendingReply);
     active.seq=1;active.text='跨端实时生成第一段。';stream('delta',{seq:1,delta:active.text});
-    await b.page.locator('.running-bookmark').waitFor();assert.equal(await draft.inputValue(),'draft preserved');
-    await b.page.locator('.running-bookmark').click();const pop=b.page.locator('.running-sessions-popover');await pop.waitFor();
+    await b.page.locator('.attention-bookmark').waitFor();assert.equal(await draft.inputValue(),'draft preserved');
+    await b.page.locator('.attention-bookmark').click();const pop=b.page.locator('.attention-popover');await pop.waitFor();
     const bounds=await pop.boundingBox();assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=b.options.width+.5&&bounds.y+bounds.height<=820.5,'bookmark popover overflow');
     await b.page.screenshot({path:join(out,`${b.options.name}-running-list.png`),animations:'disabled'});
     await pop.locator('.running-session-item').click();
@@ -155,7 +156,8 @@ async function audit(browser,origin,variants){
       await v.page.screenshot({path:join(out,`${v.options.name}-stream.png`),animations:'disabled'});
     }
     const fullText=active.text,assistant={id:'message-assistant',role:'assistant',turn_id:turn,reply_to_message_id:'message-user',content:fullText,created_at:stamp()};
-    updateSession({status:'idle',active_turn_id:null,last_message_at:stamp(),last_message_preview:fullText,messages:[{...state.sessions[0].messages[0],status:'sent'},assistant]});
+    state.collaborations=[];
+    updateSession({status:'idle',needs_you:false,active_turn_id:null,last_message_at:stamp(),last_message_preview:fullText,messages:[{...state.sessions[0].messages[0],status:'sent'},assistant]});
     active=undefined;stream('end',{seq:3,status:'completed',message_id:'message-assistant'});json(pendingReply,{text:fullText});pendingReply=undefined;
     for(const v of [a,b]){
       await v.page.locator('.assistant-message').getByText(fullText,{exact:true}).waitFor();await live(v.page).waitFor({state:'detached'});
@@ -286,7 +288,8 @@ async function auditProjectTasks(browser, origin) {
     await eventually(() => clients.size === 2 && reads.filter(r => r.kind === "delta").length >= 2);
     const initial = reads.filter(r => r.kind === "full").length;
     await list.page.getByRole("navigation").getByRole("button", { name: "Projects", exact: true }).click();
-    await detail.page.getByRole("navigation").getByRole("button", { name: "项目", exact: true }).click();
+    await detail.page.locator(".mobile-nav").getByRole("button", { name: "我的", exact: true }).click();
+    await detail.page.locator(".profile-page").getByRole("button", { name: "项目", exact: true }).click();
     await detail.page.locator(".project-card-open").click();
     const listCard = list.page.locator(".projects-grid .project-summary [data-status]");
     const detailCard = detail.page.locator(".project-drawer [data-worker-id=notes]");

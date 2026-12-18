@@ -88,10 +88,11 @@ it("rescans a remote server with the user bearer, caches only public probe field
 it("preserves optional chat snapshots in workspace and session mutation snapshots", async () => {
   const mem = new Map([["skiff.auth.session", JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
-  const catalog = {agents:[{engine:"codex",available:true},{engine:"agy",available:true,default_model:"agy/new",models:[{id:"agy/new"}]}]};
-  const row = {id:"locked",bot_id:"bot",connector_kind:"wechat",connector_id:"a",external_chat_id:"external",closed_at:null,title:"Chat",chat_engine:"agy" as unknown,chat_model:"agy/old",chat_thinking:"low",messages:[{id:"marker",role:"system",content:"old switch",engine_switch:{from_engine:"codex",to_engine:"agy",to_model:"agy/old"}}]};
-  const snapshot = {bots:[{id:"bot",name:"Member",kind:"project"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[
-    row, {...row,id:"legacy",chat_engine:undefined}, {...row,id:"blank",chat_engine:""}, {...row,id:"invalid",chat_engine:42},
+  const chat={account_id:"oauth_google",model:"gemini-pro"};
+  const catalog={accounts:[{id:chat.account_id,provider:"google",status:"ready"}],chat};
+  const row = {id:"locked",chat,bot_id:"bot",connector_kind:"wechat",connector_id:"a",external_chat_id:"external",closed_at:null,title:"Chat",chat_engine:"agy" as unknown,chat_model:"agy/old",chat_thinking:"low",messages:[{id:"marker",role:"system",content:"old switch",engine_switch:{from_engine:"codex",to_engine:"agy",to_model:"agy/old"}}]};
+  const snapshot = {bots:[{id:"bot",chat,name:"Member",kind:"project"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[
+    row, {...row,id:"legacy",chat:null,chat_engine:undefined}, {...row,id:"blank",chat_engine:""}, {...row,id:"invalid",chat_engine:42},
   ]};
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
@@ -115,6 +116,9 @@ it("preserves optional chat snapshots in workspace and session mutation snapshot
   });
   const {createRemoteApi} = await import("./remote"), api = createRemoteApi("");
   const load = await api.load();
+  expect(load.bots[0].chat).toEqual(chat);
+  expect(load.sessions.find(s=>s.session_id==="locked")?.chat).toEqual(chat);
+  expect(load.sessions.find(s=>s.session_id==="legacy")?.chat).toBeNull();
   expect(Object.fromEntries(load.sessions.map(s=>[s.session_id,s.chat_engine])))
     .toEqual({locked:"agy",legacy:null,blank:null,invalid:null});
   expect(load.sessions.find(s=>s.session_id==="locked")?.messages[0].engine_switch).toEqual({from_engine:"codex",to_engine:"agy",to_model:"agy/old"});

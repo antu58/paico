@@ -212,6 +212,7 @@ func (g *Gateway) serveRoute(writer http.ResponseWriter, request *http.Request, 
 		return
 	}
 	if operation != nil {
+		request.Pattern = operation.PathTemplate
 		headers, authError := g.authorizeOperation(request.Context(), request, route, *operation)
 		if authError != nil {
 			if authError.Header != "" {
@@ -319,7 +320,8 @@ func (g *Gateway) logAccess(request *http.Request, clientIP, service string, sta
 		"client_ip", clientIP,
 		"method", request.Method,
 		"host", normalizeRequestHost(request.Host),
-		"path", request.URL.Path,
+		// Only a published template is safe to log. Paths may contain login session IDs.
+		"path", request.Pattern,
 		"service", service,
 		"status", status,
 		"bytes", bytes,
@@ -357,6 +359,7 @@ func (r *responseRecorder) Unwrap() http.ResponseWriter {
 }
 
 func writeJSONError(writer http.ResponseWriter, status int, code, message, requestID string) {
+	writer.Header().Set("Cache-Control", "no-store")
 	writeJSON(writer, status, map[string]any{
 		"error":      code,
 		"message":    message,

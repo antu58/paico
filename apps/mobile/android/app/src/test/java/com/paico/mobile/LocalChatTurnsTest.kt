@@ -121,14 +121,14 @@ class LocalChatTurnsTest {
                     return json()
                 }
                 assertEquals("GET", method)
-                return json("user_managed_models" to true, "onboarding_completed" to true, "setup_required" to false,
-                    "logged_in_count" to 0, "available_engines" to emptyList<Any>())
+                return if (path.contains('?')) json("id" to "oauth_google", "models" to emptyList<Any>())
+                    else json("accounts" to emptyList<Any>())
             }
         }, "fixture")
         repo.retryMessage("session", "real")
-        assertFalse(repo.cloudAgents().setup.needsSetup)
-        assertFalse(repo.cloudAgents(CloudEngine.Codex).setup.needsSetup)
-        assertEquals(listOf("/api/v1/sessions/session/retry", "/api/v1/cloud/agents", "/api/v1/cloud/agents?engine=codex"), paths)
+        assertTrue(repo.cloudAgents().accounts.isEmpty())
+        assertTrue(repo.cloudModels("oauth_google").isEmpty())
+        assertEquals(listOf("/api/v1/sessions/session/retry", "/api/v1/cloud/agents", "/api/v1/cloud/agents?account_id=oauth_google"), paths)
         for (code in listOf("CLI_AUTH_REQUIRED", "CLI_NOT_FOUND", "CLI_MODEL_UNAVAILABLE", "CLI_QUOTA_EXHAUSTED")) {
             assertEquals(code, CloudCode.from(ApiFailure(409, json("code" to code)))?.wire)
             assertNotNull(cliHint(code, true))

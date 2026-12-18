@@ -2,41 +2,30 @@ import SwiftUI
 import UIKit
 
 private extension Preferences {
-    func cloudTitle(_ role: CloudModelUse) -> String {
-        role == .chat ? text("对话模型", "Chat model") : text("执行模型", "Execution model")
-    }
-
     func cloudError(_ error: Error) -> String {
         switch error as? CloudFailure {
         case .authRequired, .notFound, .modelUnavailable, .quotaExhausted: message(SkiffError.http(400, (error as? CloudFailure)?.rawValue ?? ""))
         case .invalidCallback: text("请检查回调链接或授权码，然后重试。", "Check the callback link or authorization code, then try again.")
         case .invalidSelection: text("可用模型已变化，请重新选择。", "Available models changed. Choose again.")
         case .loginMissing: text("登录已过期，请重试。", "Sign-in expired. Try again.")
-        case .agentMissing: text("此智能体已退出登录。", "This agent is already signed out.")
+        case .agentMissing: text("账号已移除。", "Account removed.")
+        case .testLimit: text("请稍后再测试。", "Wait a moment before testing again.")
+        case .testFailed: text("连接失败，请检查账号和模型。", "Connection failed. Check the account and model.")
         case .setupRequired: text("请先完成派派引擎设置。", "Finish setting up Pai Engine first.")
         default: text("暂时无法连接派派引擎，请重试。", "Pai Engine isn’t reachable right now. Try again.")
         }
     }
 }
 
-struct PlatformCloudModels: View {
-    @EnvironmentObject private var p: Preferences
-    let setup: CloudSetup
-
-    var body: some View {
-        if setup.chat_selection != nil || setup.exec_selection != nil {
-            ProfileGroup {
-                if let chat = setup.chat_selection { row(.chat, chat) }
-                if setup.chat_selection != nil && setup.exec_selection != nil { ProfileSeparator() }
-                if let exec = setup.exec_selection { row(.execution, exec) }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("cloud-platform-models")
+extension AppState {
+    func cloudChanged() {
+        #if DEBUG
+        if let fixture = cloudClient as? PreviewCloudClient {
+            workspace.cloudSetup = fixture.setup
+            return
         }
-    }
-
-    private func row(_ role: CloudModelUse, _ selection: CloudSelection) -> some View {
-        SkiffLabeledValueRow(label: p.cloudTitle(role), value: selection.model)
+        #endif
+        refreshCloudWorkspace()
     }
 }
 
@@ -45,494 +34,297 @@ struct CloudPanel: View {
     @EnvironmentObject private var p: Preferences
     let onboarding: Bool
     @State private var catalog: CloudCatalog?
-    @State private var step = 1
-    @State private var preferred: CloudEngine?
-    @State private var chat: CloudSelection?
-    @State private var exec: CloudSelection?
-    @State private var working = false
-    @State private var refreshing: CloudEngine?
-    @State private var error: String?
-    @State private var login: LoginTarget?
-    @State private var confirm: CloudEngine?
-    @State private var refresh = 0
-    @State private var mutation = 0
-    @State private var pending: [CloudModelUse: CloudSelection] = [:]
-
-    private struct LoginTarget: Identifiable {
-        let id = UUID()
-        var engine: CloudEngine?
-        var reauthorizing = false
-    }
+    @State private var login: CloudAccount?
+    @State private var edit: CloudAccount?
+    @State private var keyForm = false
+    @State private var confirm: CloudAccount?
+    @State private var test: CloudAccount?
+    @State private var message: String?
+    @State private var busy = false
+    @State private var revision = 0
+    private var personal: Bool { state.workspace.cloudSetup?.user_managed_models == true }
 
     var body: some View {
         Group {
             if onboarding {
-                CloudWizardFrame(step: step, agentCount: catalog?.installed.count ?? 0) { layout in
-                    wizardContent(layout)
-                } actions: { wizardActions }
-            } else { management }
+                ScrollView {
+                    VStack(spacing: 20) {
+                        Text(p.text("云端模型账号", "Cloud model accounts")).font(.title2.bold())
+                        content
+                        Button(p.text("退出登录", "Sign out")) { Task { await state.signOut() } }
+                            .frame(minHeight: 44).accessibilityIdentifier("cloud-sign-out")
+                    }.frame(maxWidth: 520).padding(20).frame(maxWidth: .infinity)
+                }.background(SkiffTheme.canvas)
+            } else { content }
         }
-        .task(id: state.cloudRefresh + refresh) { await load() }
-        .onChange(of: state.workspace.cloudSetup) { _, setup in
-            if setup?.user_managed_models != true { login = nil; confirm = nil }
-            refresh += 1
+        .task(id: revision + state.cloudRefresh) {
+            do {
+                let result = try await state.cloudClient.cloudAgents()
+                if !Task.isCancelled { catalog = result }
+            } catch { if !Task.isCancelled { failure(error) } }
         }
-        .sheet(item: $login) { target in
-            if let catalog, let account = state.workspace.account?.user_id {
-                CloudLoginSheet(client: state.cloudClient, catalog: catalog,
-                    initialEngine: target.engine, reauthorizing: target.reauthorizing, preview: state.preview,
-                    canUseClient: { state.workspace.account?.user_id == account },
-                    expiredIdentity: { state.cloudSessionExpired() },
-                    completed: { engine, next in
-                        guard state.workspace.account?.user_id == account else { return }
-                        preferred = engine
-                        mutation += 1
-                        error = nil
-                        login = nil
-                        if let next {
-                            apply(next, resetChoices: step == 1 && onboarding)
-                            state.applyCloudReceipt(next.setup, account: account)
-                        } else {
-                            refresh += 1
-                            state.refreshCloudWorkspace()
-                        }
-                    }, modeChanged: {
-                        login = nil
-                        state.refreshCloudWorkspace()
-                        refresh += 1
-                    })
-                    .presentationDragIndicator(.visible)
+        .onChange(of: personal) { _, value in
+            if !value { login = nil; keyForm = false; test = nil; confirm = nil }
+        }
+        .sheet(item: $login) { account in
+            let owner = state.workspace.account?.user_id
+            NavigationStack {
+                CloudLoginSheet(client: state.cloudClient, account: account, preview: state.preview,
+                    canUseClient: { state.workspace.account?.user_id == owner },
+                    expiredIdentity: state.cloudSessionExpired, completed: { login = nil; changed() },
+                    modeChanged: { login = nil; state.refreshCloudWorkspace() })
             }
         }
-        .alert(p.text("删除最后一个智能体？", "Remove the last agent?"), isPresented: Binding(
-            get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
-            if let engine = confirm {
-                Button(p.text("删除", "Remove"), role: .destructive) { mutate(remove: engine, confirmed: true) }
+        .sheet(isPresented: $keyForm) { CloudKeyForm(account: edit, saved: changed) }
+        .alert(p.text("移除账号？", "Remove account?"), isPresented: shown($confirm), presenting: confirm) { account in
+            Button(p.text("移除", "Remove"), role: .destructive) { remove(account, confirm: true) }
+            Button(p.text("取消", "Cancel"), role: .cancel) {}
+        } message: { _ in Text(p.text("相关对话或任务需要重新配置。", "Affected chats or tasks will need to be reconfigured.")) }
+        .alert(p.text("测试连接？", "Test connection?"), isPresented: shown($test), presenting: test) { account in
+            Button(p.text("测试", "Test")) {
+                perform {
+                    try await state.cloudClient.testKey(account.id)
+                    message = p.text("连接成功", "Connected")
+                }
             }
-            Button(p.text("取消", "Cancel"), role: .cancel) { confirm = nil }
-        } message: {
-            Text(p.text("删除最后一个智能体后，派派对话和云端执行功能将暂时不可用，需要重新登录智能体才能恢复使用。",
-                        "After removing the last agent, chat with Pai and cloud execution will be unavailable until you sign in to an agent again."))
-        }
+            Button(p.text("取消", "Cancel"), role: .cancel) {}
+        } message: { _ in Text(p.text("将请求一次模型，可能产生费用。", "A model request may incur charges.")) }
     }
 
-    private func wizardContent(_ layout: CloudWizardLayout) -> some View {
-        VStack(spacing: 12) {
+    private func shown(_ value: Binding<CloudAccount?>) -> Binding<Bool> {
+        Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let message { Text(message).font(.footnote).foregroundStyle(SkiffTheme.muted) }
             if let catalog {
-                if step == 1 {
-                    if catalog.installed.isEmpty {
-                        guidance(p.text("暂没有可登录的智能体。", "No agents are available to sign in."))
-                        retry
-                    } else {
-                        CloudAgentTiles(agents: catalog.installed, layout: layout) { agent in
-                            preferred = agent.engine
-                            if agent.logged_in { apply(catalog, resetChoices: true) }
-                            else { login = LoginTarget(engine: agent.engine) }
+                if personal {
+                    CloudChoice(target: .chat, value: catalog.chat, title: p.text("默认对话", "Default chat"), changed: changed)
+                    if !onboarding && (catalog.exec != nil || catalog.accounts.contains { $0.id == "oauth_google" && $0.ready }) {
+                        CloudChoice(target: .exec, value: catalog.exec, title: p.text("云电脑执行", "Cloud execution"), changed: changed)
+                    }
+                    SkiffSectionHeader(p.text("账号登录", "Account sign-in"))
+                    ProfileGroup {
+                        ForEach(catalog.accounts.filter { !$0.key }) { a in
+                            if a.id != catalog.accounts.first?.id { ProfileSeparator() }
+                            HStack {
+                                Button {
+                                    login = a
+                                } label: {
+                                    HStack {
+                                        Text(p.text("登录 " + a.title + " 账号", "Sign in to " + a.title))
+                                        Spacer()
+                                        if a.ready { Image(systemName: "checkmark.circle").foregroundStyle(SkiffTheme.success) }
+                                        else if a.status == "reauth" { Image(systemName: "exclamationmark.circle") }
+                                        else { Image(systemName: "chevron.right").foregroundStyle(SkiffTheme.muted) }
+                                    }.frame(minHeight: 48).contentShape(Rectangle())
+                                }.disabled(a.methods?.isEmpty != false).accessibilityIdentifier("cloud-login-" + a.provider)
+                                if a.status != "disconnected" { trash(a) }
+                            }.padding(.horizontal, 14)
+                        }
+                    }
+                    SkiffSectionHeader("API Key") {
+                        Button(p.text("添加", "Add")) { edit = nil; keyForm = true }.accessibilityIdentifier("cloud-key-add")
+                    }
+                    ForEach(catalog.accounts.filter(\.key)) { a in
+                        ProfileGroup {
+                            HStack {
+                                Button { edit = a; keyForm = true } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(a.title)
+                                        Text(a.model ?? "").font(.caption).foregroundStyle(SkiffTheme.muted)
+                                    }
+                                }
+                                Spacer()
+                                Menu {
+                                    if a.ready { Button(p.text("测试连接", "Test connection")) { test = a } }
+                                    Button(a.status == "disabled" ? p.text("启用", "Enable") : p.text("停用", "Disable")) {
+                                        perform {
+                                            try await state.cloudClient.saveKey(a.id, fields: ["enabled": a.status == "disabled"])
+                                            changed()
+                                        }
+                                    }
+                                    Button(p.text("移除", "Remove"), role: .destructive) { remove(a) }
+                                } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+                            }.padding(.horizontal, 14).padding(.vertical, 6)
                         }
                     }
                 } else {
-                    let role: CloudModelUse = step == 2 ? .chat : .execution
-                    CloudModelFields(role: role, catalog: catalog, selection: role == .chat ? chat : exec, onboarding: true) {
-                        if role == .chat { chat = $0 } else { exec = $0 }
-                    }
+                    SkiffSectionHeader(p.text("平台统一配置", "Managed by the platform"))
+                    ProfileGroup {
+                        SkiffLabeledValueRow(label: p.text("对话模型", "Chat model"), value: catalog.chat?.model ?? "—")
+                        if let exec = catalog.exec { SkiffLabeledValueRow(label: p.text("云电脑执行", "Cloud execution"), value: exec.model) }
+                    }.accessibilityIdentifier("cloud-platform-models")
                 }
-                if !catalog.loggedIn.isEmpty && catalog.selectable.isEmpty {
-                    guidance(p.text("已登录的智能体暂无可用模型。", "Signed-in agents don’t have any available models yet."))
-                }
-                ForEach(catalog.loggedIn) { agent in refreshButton(agent, named: true) }
-            } else { loading }
-            failure
+            } else if message == nil { ProgressView() }
+            else { Button(p.text("重试", "Retry")) { message = nil; revision += 1 } }
+        }.foregroundStyle(SkiffTheme.ink).disabled(busy).font(.subheadline)
+    }
+
+    private func trash(_ a: CloudAccount) -> some View {
+        SkiffIconButton(symbol: "trash", label: p.text("移除", "Remove")) { remove(a) }
+    }
+    private func remove(_ a: CloudAccount, confirm: Bool = false) {
+        perform {
+            do { try await state.cloudClient.removeCloudAgent(a.id, confirm: confirm ? a.revision ?? "" : nil); changed() }
+            catch CloudFailure.confirmLast { self.confirm = a }
         }
     }
-
-    private var wizardActions: some View {
-        GeometryReader { proxy in
-            let spacing: CGFloat = 12
-            HStack(spacing: spacing) {
-                Button {
-                    if step == 1 { Task { await state.signOut() } }
-                    else { step -= 1 }
-                } label: {
-                    Text(step == 1 ? p.text("退出登录", "Sign out") : p.text("上一步", "Back"))
-                        .frame(minHeight: 48)
-                }
-                .buttonStyle(CloudActionStyle(primary: false))
-                .frame(width: max(0, proxy.size.width - spacing) / 2.38)
-                .disabled(working)
-                .accessibilityIdentifier(step == 1 ? "cloud-sign-out" : "cloud-back")
-
-                Button {
-                    if step < 3 { step += 1 } else { mutate(complete: true) }
-                } label: {
-                    HStack(spacing: 8) {
-                        if working { ProgressView().tint(.white).controlSize(.small) }
-                        Text(step == 3 ? p.text("开始使用", "Get Started") : p.text("下一步", "Next"))
-                    }
-                    .frame(minHeight: 48)
-                }
-                .buttonStyle(CloudActionStyle(primary: true))
-                .disabled(working || !canAdvance)
-                .accessibilityIdentifier("cloud-next")
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-        }
-        .frame(height: 48)
-    }
-
-    private var canAdvance: Bool {
-        if step == 1 { return catalog?.selectable.isEmpty == false }
-        let hasChat = catalog?.validated(chat) != nil
-        return hasChat && (step == 2 || catalog?.validated(exec) != nil)
-    }
-
-    private var management: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if let catalog, catalog.setup.user_managed_models {
-                if !catalog.selectable.isEmpty {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .top, spacing: 12) { modelCard(.chat, catalog); modelCard(.execution, catalog) }
-                            .frame(minWidth: 620)
-                        VStack(spacing: 12) { modelCard(.chat, catalog); modelCard(.execution, catalog) }
-                    }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    SkiffSectionHeader(p.text("已登录智能体", "Signed-in agents")) {
-                        if !catalog.loggedIn.isEmpty { addAgent(catalog, prominent: false) }
-                    }
-                    if catalog.loggedIn.isEmpty {
-                        ProfileGroup {
-                            VStack(alignment: .leading, spacing: 10) {
-                                guidance(p.text("暂无已登录的智能体。", "No signed-in agents."))
-                                addAgent(catalog, prominent: true)
-                            }.padding(14)
-                        }
-                    } else {
-                        ProfileGroup {
-                            ForEach(catalog.loggedIn) { agent in
-                                HStack(spacing: 10) {
-                                    Label(agent.title, systemImage: "terminal")
-                                        .font(.system(size: 14, weight: .medium)).lineLimit(1)
-                                    Spacer(minLength: 0)
-                                    refreshButton(agent)
-                                    Menu {
-                                        Button(p.text("重新登录", "Sign in again")) { login = LoginTarget(engine: agent.engine, reauthorizing: true) }
-                                        Button(p.text("删除", "Remove"), role: .destructive) {
-                                            if catalog.needsRemoveConfirmation(agent.engine) { confirm = agent.engine }
-                                            else { mutate(remove: agent.engine) }
-                                        }.accessibilityIdentifier("cloud-remove-\(agent.engine.rawValue)")
-                                    } label: {
-                                        Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
-                                    }
-                                    .accessibilityLabel(p.text("\(agent.title) 的操作", "Actions for \(agent.title)"))
-                                    .accessibilityIdentifier("cloud-actions-\(agent.engine.rawValue)")
-                                    .disabled(working)
-                                }
-                                .padding(.leading, 12)
-                                if agent.id != catalog.loggedIn.last?.id { ProfileSeparator() }
-                            }
-                        }
-                    }
-                }
-            } else if catalog == nil { loading }
-            failure
-        }
-        .foregroundStyle(SkiffTheme.ink)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("cloud-management")
-    }
-
-    private func modelCard(_ role: CloudModelUse, _ catalog: CloudCatalog) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SkiffSectionHeader(p.cloudTitle(role))
-            let saved = role == .chat ? chat : exec
-            let target = pending[role]
-            CloudModelFields(role: role, catalog: catalog, selection: target ?? saved,
-                             switching: target != nil && target?.engine != saved?.engine) {
-                save(role, $0)
-            }.disabled(target != nil || (working && pending.isEmpty))
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder private func addAgent(_ catalog: CloudCatalog, prominent: Bool) -> some View {
-        let title = p.text("添加可用 Agent", "Add an agent")
-        let action = { login = LoginTarget() }
-        Group {
-            if prominent { SkiffSecondaryButton(title: title, action: action) }
-            else { SkiffIconButton(symbol: "plus", label: title, action: action) }
-        }
-        .disabled(working || catalog.installed.allSatisfy(\.logged_in))
-        .accessibilityIdentifier("cloud-add-agent")
-    }
-
-    private func guidance(_ value: String) -> some View {
-        Text(value).font(.subheadline).foregroundStyle(SkiffTheme.muted).fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var retry: some View {
-        SkiffSecondaryButton(title: p.text("重试", "Retry"), compact: true) { refresh += 1 }
-    }
-
-    @ViewBuilder private var loading: some View {
-        if error == nil { ProgressView().tint(SkiffTheme.muted).frame(maxWidth: .infinity, minHeight: 48) }
-        else { retry }
-    }
-
-    @ViewBuilder private var failure: some View {
-        if let error {
-            Text(error).font(.footnote).foregroundStyle(SkiffTheme.danger)
-                .accessibilityIdentifier("cloud-error")
-        }
-    }
-
-    private func apply(_ next: CloudCatalog, resetChoices: Bool = false) {
-        catalog = next
-        func choose(_ role: CloudModelUse, draft: CloudSelection?, saved: CloudSelection?) -> CloudSelection? {
-            if onboarding {
-                return (resetChoices ? nil : next.validated(draft)) ?? next.recommended(role, preferred: preferred) ?? next.validated(saved)
-            }
-            return next.validated(saved)
-        }
-        chat = choose(.chat, draft: chat, saved: next.setup.chat_selection)
-        exec = choose(.execution, draft: exec, saved: next.setup.exec_selection)
-        if step > 1 && next.loggedIn.isEmpty { step = 1 }
-    }
-
-    private func refreshButton(_ agent: CloudAgent, named: Bool = false) -> some View {
-        let label = p.text("刷新 \(agent.title)", "Refresh \(agent.title)")
-        return Button { Task { await load(agent.engine) } } label: {
-            Group {
-                if refreshing == agent.engine { ProgressView().controlSize(.small) }
-                else { Text(named ? label : p.text("刷新", "Refresh")) }
-            }
-            .font(.footnote.weight(.medium))
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-            .buttonStyle(.plain)
-            .accessibilityLabel(label)
-            .accessibilityIdentifier("cloud-refresh-" + agent.engine.rawValue)
-            .disabled(working)
-    }
-
-    @MainActor private func load(_ engine: CloudEngine? = nil) async {
-        guard !working, let account = state.workspace.account?.user_id else { return }
-        if engine != nil { refreshing = engine; working = true; mutation += 1; error = nil }
-        defer { if engine != nil { working = false; refreshing = nil } }
-        let version = mutation
-        do {
-            let next = try await state.cloudClient.cloudAgents(engine: engine)
-            guard !Task.isCancelled, account == state.workspace.account?.user_id, version == mutation else { return }
-            if catalog == nil { error = nil }
-            apply(next)
-            if !next.setup.user_managed_models {
-                login = nil
-                state.applyCloudReceipt(next.setup, account: account)
-            }
-        } catch SkiffError.expired {
-            if account == state.workspace.account?.user_id { state.cloudSessionExpired() }
-        } catch {
-            guard !Task.isCancelled, account == state.workspace.account?.user_id, version == mutation else { return }
-            if error as? CloudFailure == .platformManaged { state.refreshCloudWorkspace() }
-            else { self.error = p.cloudError(error) }
-        }
-    }
-
-    // The endpoint replaces both roles. Queue the other card's edit and pair it
-    // with the last confirmed selection only after the first write settles.
-    private func save(_ role: CloudModelUse, _ selection: CloudSelection) {
-        guard let account = state.workspace.account?.user_id, pending[role] == nil,
-              !working || !pending.isEmpty, selection != (role == .chat ? chat : exec) else { return }
-        // An invalidated pair needs two explicit choices before the first PATCH.
-        func stageIfIncomplete(_ key: CloudModelUse, _ choice: CloudSelection) -> Bool {
-            guard (key == .chat ? exec : chat) == nil else { return false }
-            if key == .chat { chat = choice } else { exec = choice }
-            return true
-        }
-        if !working && stageIfIncomplete(role, selection) { return }
-        pending[role] = selection
-        guard !working else { return }
-        working = true
-        error = nil
-        mutation += 1
-        let version = mutation
-        let client = state.cloudClient
-        Task { @MainActor in
-            defer { pending.removeAll(); working = false; mutation += 1 }
-            while let (key, choice) = pending.first {
-                defer { pending[key] = nil }
-                if stageIfIncomplete(key, choice) { continue }
-                do {
-                    guard let chat = catalog?.validated(key == .chat ? choice : chat),
-                          let exec = catalog?.validated(key == .execution ? choice : exec)
-                    else { throw CloudFailure.invalidSelection }
-                    let next = try await client.saveCloudPreferences(chat: chat, exec: exec, complete: false)
-                    guard account == state.workspace.account?.user_id, mutation == version else { return }
-                    apply(next)
-                    state.applyCloudReceipt(next.setup, account: account)
-                    if !next.setup.user_managed_models || next.setup.needsSetup { return }
-                } catch SkiffError.expired {
-                    if account == state.workspace.account?.user_id { state.cloudSessionExpired() }
-                    return
-                } catch {
-                    guard account == state.workspace.account?.user_id, mutation == version else { return }
-                    let reason = (error as? CloudFailure).map { p.cloudError($0) }
-                    state.showLocalToast(zh: reason ?? "模型保存失败，请重试。",
-                                         en: reason ?? "Couldn’t save the model. Try again.",
-                                         resourceType: "device", resourceID: "cloud", error: true)
-                    switch error as? CloudFailure {
-                    case .platformManaged, .setupRequired: state.refreshCloudWorkspace(); return
-                    case .invalidSelection, .agentMissing: refresh += 1
-                    default: break
-                    }
-                }
-            }
-        }
-    }
-
-    private func mutate(complete: Bool = false, remove: CloudEngine? = nil, confirmed: Bool = false) {
-        guard !working, let account = state.workspace.account?.user_id, let catalog else { return }
-        if confirmed && (confirm != nil) { confirm = nil }
-        let client = state.cloudClient
-        let selectedChat = chat
-        let selectedExec = exec
-        guard remove != nil || (catalog.validated(selectedChat) != nil && catalog.validated(selectedExec) != nil) else { return }
-        working = true
-        error = nil
-        mutation += 1
+    private func perform(_ operation: @escaping @MainActor () async throws -> Void) {
+        busy = true; message = nil
         Task {
-            defer { working = false; mutation += 1 }
-            do {
-                let next: CloudCatalog
-                if let remove { next = try await client.removeCloudAgent(remove, confirm: confirmed) }
-                else if let selectedChat, let selectedExec {
-                    next = try await client.saveCloudPreferences(chat: selectedChat, exec: selectedExec, complete: complete)
-                } else { return }
-                guard account == state.workspace.account?.user_id else { return }
-                apply(next)
-                state.applyCloudReceipt(next.setup, account: account)
-                if complete {
-                    if next.setup.needsSetup {
-                        error = p.text("设置尚未完成，请检查模型后重试。", "Setup isn’t complete. Check the models and try again.")
-                    } else if next.setup.user_managed_models {
-                        state.openExistingCloudWelcome()
-                    }
-                }
-            } catch SkiffError.expired {
-                if account == state.workspace.account?.user_id { state.cloudSessionExpired() }
-            } catch {
-                guard account == state.workspace.account?.user_id else { return }
-                switch error as? CloudFailure {
-                case .confirmLast: confirm = remove
-                case .platformManaged, .setupRequired:
-                    login = nil
-                    state.refreshCloudWorkspace()
-                    refresh += 1
-                case .invalidSelection, .agentMissing:
-                    self.error = p.cloudError(error)
-                    refresh += 1
-                default: self.error = p.cloudError(error)
-                }
-            }
+            defer { busy = false }
+            do { try await operation() } catch { failure(error) }
         }
+    }
+    private func failure(_ error: Error) {
+        if case SkiffError.expired = error { state.cloudSessionExpired(); return }
+        if error as? CloudFailure == .platformManaged { state.refreshCloudWorkspace() }
+        message = p.cloudError(error)
+    }
+    private func changed() {
+        message = nil; revision += 1
+        state.cloudChanged()
     }
 }
 
-private struct CloudModelFields: View {
+struct CloudChoice: View {
     @EnvironmentObject private var p: Preferences
-    let role: CloudModelUse
-    let catalog: CloudCatalog
-    let selection: CloudSelection?
-    var onboarding = false
-    var switching = false
-    let change: (CloudSelection) -> Void
+    @EnvironmentObject private var state: AppState
+    let target: CloudTarget
+    let value: CloudSelection?
+    let title: String
+    var changed: (() -> Void)?
+    @State private var open = false
 
     var body: some View {
-        if onboarding { CloudFormCard { fields } }
-        else { ProfileGroup { fields } }
+        Button { open = true } label: {
+            ProfileGroup {
+                HStack {
+                    Text(title)
+                    Spacer()
+                    Text(value?.model ?? (target == .chat || target == .exec ? p.text("选择模型", "Choose model") : p.text("继承", "Inherit")))
+                        .foregroundStyle(SkiffTheme.muted).lineLimit(1)
+                    Image(systemName: "chevron.right").foregroundStyle(SkiffTheme.muted)
+                }.frame(minHeight: 48).padding(.horizontal, 14)
+            }
+        }.buttonStyle(.plain).accessibilityIdentifier(target == .chat ? "cloud-chat" : "cloud-choice")
+        .sheet(isPresented: $open) {
+            CloudPicker(target: target, title: title, changed: changed, value: value)
+        }
+        .onChange(of: state.workspace.cloudSetup?.user_managed_models) { _, _ in open = false }
+    }
+}
+
+private struct CloudPicker: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    @Environment(\.dismiss) private var dismiss
+    let target: CloudTarget
+    let title: String
+    let changed: (() -> Void)?
+    @State var value: CloudSelection?
+    @State private var accounts: [CloudAccount] = []
+    @State private var models: [CloudModel] = []
+    @State private var error: String?
+    @State private var busy = false
+    @State private var retry = 0
+    private var account: CloudAccount? { accounts.first { $0.id == value?.account_id } }
+    private var model: CloudModel? { models.first { $0.id == value?.model } }
+    private var valid: Bool {
+        guard let value else { return target != .chat }
+        guard account != nil, let model else { return false }
+        return value.thinking.map { model.thinking?.contains($0) == true } ?? true
     }
 
-    @ViewBuilder private var fields: some View {
-        let agent = catalog.selectable.first { $0.engine.rawValue == selection?.engine }
-        let model = agent?.models.first { $0.id == selection?.model }
-        let levels = model?.supported_thinking_levels ?? []
-        let prefix = role == .chat ? "cloud-chat" : "cloud-exec"
-        option(p.text("智能体", "Agent"), agent?.title, id: prefix + "-engine") {
-            ForEach(catalog.selectable) { row in
-                Button(row.title) { if row.engine != agent?.engine, let next = catalog.selection(role, engine: row) { change(next) } }
-            }
-        }
-        if !onboarding { ProfileSeparator() }
-        if let agent {
-            option(p.text("模型", "Model"), model.map { $0.name ?? $0.id }, id: prefix + "-model", loading: switching) {
-                ForEach(agent.models) { row in
-                    Button(row.name ?? row.id) { change(agent.selection(for: row, keeping: selection?.thinking)) }
-                }
-            }
-        } else if !onboarding {
-            option(p.text("模型", "Model"), nil, id: prefix + "-model", adjustable: false) { EmptyView() }
-        }
-        if !levels.isEmpty, let selection {
-            if !onboarding { ProfileSeparator() }
-            option(p.text("思考强度", "Thinking"), levelLabel(selection.thinking, in: levels), id: prefix + "-thinking", loading: switching) {
-                ForEach(levels, id: \.self) { level in
-                    Button(levelLabel(level, in: levels)) {
-                        var next = selection; next.thinking = level; change(next)
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker(p.text("账号", "Account"), selection: Binding(get: { account?.id ?? "" }, set: { id in
+                    guard id != account?.id else { return }
+                    models = []; error = nil
+                    value = id.isEmpty ? nil : .init(account_id: id, model: "")
+                })) {
+                    Text(p.text("选择账号", "Choose account")).tag("")
+                    ForEach(accounts) { a in Text(a.title).tag(a.id) }
+                }.accessibilityIdentifier("cloud-account")
+                if account != nil {
+                    Picker(p.text("模型", "Model"), selection: Binding(get: { model?.id ?? "" }, set: { id in
+                        value?.model = id; value?.thinking = nil
+                    })) {
+                        Text(p.text("选择模型", "Choose model")).tag("")
+                        ForEach(models) { Text($0.id).tag($0.id) }
+                    }.accessibilityIdentifier("cloud-model")
+                    if let levels = model?.thinking, !levels.isEmpty {
+                        Picker(p.text("思考深度", "Thinking"), selection: Binding(get: { value?.thinking ?? "" }, set: { value?.thinking = $0.isEmpty ? nil : $0 })) {
+                            Text(p.text("默认", "Default")).tag("")
+                            ForEach(levels, id: \.self) { Text($0).tag($0) }
+                        }.accessibilityIdentifier("cloud-thinking")
                     }
                 }
+                if target != .chat {
+                    Button(target == .exec ? p.text("清除", "Clear") : p.text("恢复继承", "Inherit")) { value = nil; error = nil }
+                }
+                if let error {
+                    Text(error).foregroundStyle(SkiffTheme.danger)
+                    Button(p.text("重试", "Retry")) { retry += 1 }
+                }
             }
-        } else if !onboarding {
-            ProfileSeparator()
-            option(p.text("思考强度", "Thinking"), p.text("不可调节", "Not adjustable"),
-                   id: prefix + "-thinking", loading: switching, adjustable: false) { EmptyView() }
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(p.text("取消", "Cancel")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(p.text("保存", "Save"), action: save).disabled(!valid || busy).accessibilityIdentifier("cloud-save")
+                }
+            }
+            .disabled(busy).interactiveDismissDisabled(busy)
+            .task(id: state.cloudRefresh + retry) {
+                do {
+                    let catalog = try await state.cloudClient.cloudAgents()
+                    guard !Task.isCancelled else { return }
+                    accounts = catalog.accounts.filter { $0.ready && (target != .exec || $0.id == "oauth_google") }
+                    if value != nil && account == nil { error = p.cloudError(CloudFailure.invalidSelection) }
+                    else if accounts.isEmpty { error = p.text("暂无已连接账号", "No accounts connected") }
+                    else { error = nil }
+                } catch { if !Task.isCancelled { self.error = p.cloudError(error) } }
+            }
+            .task(id: [account?.id ?? "", String(state.cloudRefresh + retry)]) {
+                guard let account else { return }
+                error = nil; models = []
+                do {
+                    let items = try await state.cloudClient.cloudModels(account.id)
+                    guard !Task.isCancelled else { return }
+                    models = items
+                    if items.isEmpty || (value?.model.isEmpty == false && !valid) { error = p.cloudError(CloudFailure.invalidSelection) }
+                } catch { if !Task.isCancelled { self.error = p.cloudError(error) } }
+            }
         }
     }
-
-    private func levelLabel(_ level: String, in levels: [String]) -> String {
-        let label = p.thinking(level)
-        if !label.isEmpty { return label }
-        let index = (levels.firstIndex(of: level) ?? 0) + 1
-        return p.text("档位 \(index)", "Level \(index)")
-    }
-
-    private func option<Options: View>(_ label: String, _ value: String?, id: String,
-                                       loading: Bool = false, adjustable: Bool = true,
-                                       @ViewBuilder options: () -> Options) -> some View {
-        let display = loading ? p.text("加载中…", "Loading...") : value ?? p.text("请选择", "Select")
-        return Menu(content: options) {
-            VStack(alignment: .leading, spacing: 6) {
-                if onboarding {
-                    Text(label).font(.system(size: 12.5, weight: .medium)).foregroundStyle(SkiffTheme.inkMuted)
+    private func save() {
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await state.cloudClient.saveCloud(target, value)
+                if target == .chat && state.workspace.cloudSetup?.needsSetup == true { state.openExistingCloudWelcome() }
+                if let changed { changed() } else { state.refreshCloudWorkspace() }
+                if state.preview {
+                    if case .bot(let id) = target, let i = state.workspace.bots.firstIndex(where: { $0.id == id }) { state.workspace.bots[i].chat = value }
+                    if case .session(let id) = target, let i = state.conversations.firstIndex(where: { $0.id == id }) { state.conversations[i].chat = value }
                 }
-                HStack(spacing: 10) {
-                    if !onboarding {
-                        Text(label).foregroundStyle(SkiffTheme.muted).fixedSize()
-                        Spacer(minLength: 0)
-                    }
-                    if loading { ProgressView().controlSize(.small).tint(SkiffTheme.muted) }
-                    Text(display).foregroundStyle(loading || !adjustable ? SkiffTheme.muted : SkiffTheme.ink).lineLimit(1)
-                    if onboarding { Spacer(minLength: 0) }
-                    if !loading && adjustable {
-                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(SkiffTheme.muted)
-                    }
-                }
-                .font(.system(size: 14)).padding(.horizontal, 12).frame(minHeight: onboarding ? 40 : 44)
-                .background {
-                    if onboarding {
-                        RoundedRectangle(cornerRadius: 8).fill(SkiffTheme.card)
-                            .strokeBorder(SkiffTheme.line, lineWidth: 1)
-                    }
-                }
-            }.contentShape(Rectangle())
+                dismiss()
+            } catch {
+                if error as? CloudFailure == .platformManaged { state.refreshCloudWorkspace() }
+                self.error = p.cloudError(error)
+            }
         }
-        .disabled(loading || !adjustable)
-        .accessibilityLabel(label).accessibilityValue(display).accessibilityIdentifier(id)
     }
 }
 
 @MainActor final class CloudLoginState: ObservableObject {
     enum Issue { case failed, expired, canceled, callback, network }
-    @Published private(set) var engine: CloudEngine?
+    @Published private(set) var method: String?
     @Published private(set) var session: CloudLoginSession?
     @Published private(set) var busy = false
     @Published private(set) var submitted = false
@@ -543,17 +335,17 @@ private struct CloudModelFields: View {
     private var polls = 0
     private var networkFailures = 0
 
-    func start(_ engine: CloudEngine, client: any CloudClient, usable: @escaping () -> Bool,
+    func start(_ id: String, method: String, client: any CloudClient, usable: @escaping () -> Bool,
                accept: @escaping (CloudLoginSession) async -> Void, modeChanged: @escaping () -> Void, expiredIdentity: @escaping () -> Void) {
         guard !closed, !busy, session == nil, usable() else { return }
-        self.engine = engine
+        self.method = method
         pollingStarted = false
         issue = nil; session = nil; busy = true; submitted = false; polls = 0; networkFailures = 0
         // Let an in-flight start return its ID even if the sheet is closed before the reply.
         Task {
             defer { busy = false }
             do {
-                let next = try await client.startCloudLogin(engine)
+                let next = try await client.startCloudLogin(id, method: method)
                 if closed || !usable() {
                     if usable(), let id = next.pendingID { _ = try? await client.cancelCloudLogin(id) }
                     return
@@ -568,28 +360,19 @@ private struct CloudModelFields: View {
         }
     }
 
-    func accept(_ next: CloudLoginSession, completed: (CloudEngine, CloudCatalog?) -> Void) {
-        guard !closed, next.engine == engine, session == nil || session?.session_id == next.session_id else { return }
+    func accept(_ next: CloudLoginSession, completed: () -> Void) {
+        guard !closed, session == nil || session?.session_id == next.session_id else { return }
         networkFailures = 0
         session = next.status == .pending ? next : nil
         switch next.status {
         case .pending: break
         case .completed:
             closed = true
-            completed(next.engine, next.agents)
+            completed()
         case .expired: issue = .expired
         case .canceled: issue = .canceled
         case .failed: issue = .failed
         }
-    }
-
-    // The workspace may refresh before the login GET returns (e.g. after Safari).
-    func reconcile(_ catalog: CloudCatalog, completed: (CloudEngine, CloudCatalog?) -> Void) {
-        guard !closed, !busy, let pending = session,
-              catalog.loggedIn.contains(where: { $0.engine == pending.engine }) else { return }
-        closed = true
-        session = nil
-        completed(pending.engine, catalog)
     }
 
     func poll(client: any CloudClient, usable: () -> Bool, accept: (CloudLoginSession) async -> Void, modeChanged: () -> Void, expiredIdentity: () -> Void) async {
@@ -631,7 +414,7 @@ private struct CloudModelFields: View {
 
     func submit(_ callback: String, client: any CloudClient, usable: @escaping () -> Bool,
                 accept: @escaping (CloudLoginSession) async -> Void, modeChanged: @escaping () -> Void, expiredIdentity: @escaping () -> Void) {
-        guard !closed, !busy, !submitted, usable(), session?.flow == .callback_url, let id = session?.pendingID else { return }
+        guard !closed, !busy, !submitted, usable(), session?.flow == .callback_url || session?.flow == .copy_code, let id = session?.pendingID else { return }
         guard CloudLoginSession.validCallback(callback) else { issue = .callback; return }
         busy = true; issue = nil
         Task {
@@ -675,27 +458,26 @@ private struct CloudLoginSheet: View {
     @FocusState private var callbackFocused: Bool
     @State private var copied = false
     let client: any CloudClient
-    let catalog: CloudCatalog
-    let initialEngine: CloudEngine?
-    let reauthorizing: Bool
+    let account: CloudAccount
     let preview: Bool
     let canUseClient: () -> Bool
     let expiredIdentity: () -> Void
-    let completed: (CloudEngine, CloudCatalog?) -> Void
+    let completed: () -> Void
     let modeChanged: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if flow.engine == nil {
-                        let installed = catalog.installed.filter { !$0.logged_in }
-                        CloudAgentTiles(agents: installed, layout: .init(width: 0, agentCount: installed.count)) { start($0.engine) }
+                    if flow.method == nil {
+                        ForEach(account.methods ?? [], id: \.self) { method in
+                            SkiffSecondaryButton(title: method == "browser" ? p.text("浏览器登录", "Browser sign-in") :
+                                method == "copy_code" ? p.text("复制授权码", "Copy authorization code") : p.text("使用设备码", "Use device code")) {
+                                start(method)
+                            }.accessibilityIdentifier("cloud-method-" + method)
+                        }
                     } else if let session = flow.session {
                         if let url = session.browserURL {
-                            if let guidance = session.instructions {
-                                Text(p.text(guidance.zh, guidance.en)).font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                            }
                             if let code = session.deviceCode {
                                 SkiffGroupedCard {
                                     HStack {
@@ -715,7 +497,7 @@ private struct CloudLoginSheet: View {
                             SkiffPrimaryButton(title: p.text("在浏览器中授权", "Authorize in browser")) {
                                 if !preview { openURL(url) }
                             }.accessibilityIdentifier("cloud-browser")
-                            if session.flow == .callback_url && !flow.submitted {
+                            if session.flow != .device_code && !flow.submitted {
                                 if UIDevice.current.userInterfaceIdiom == .pad {
                                     HStack(spacing: 8) { callbackField; callbackButton }
                                 } else {
@@ -731,8 +513,8 @@ private struct CloudLoginSheet: View {
                     if let issue = flow.issue {
                         Text(message(issue)).font(.subheadline).foregroundStyle(SkiffTheme.danger)
                             .accessibilityIdentifier("cloud-login-error")
-                        if flow.session == nil, let engine = flow.engine {
-                            SkiffSecondaryButton(title: p.text("重试", "Retry")) { start(engine) }.disabled(flow.busy)
+                        if flow.session == nil, let method = flow.method {
+                            SkiffSecondaryButton(title: p.text("重试", "Retry")) { start(method) }.disabled(flow.busy)
                                 .accessibilityIdentifier("cloud-retry-login")
                         }
                     }
@@ -741,7 +523,7 @@ private struct CloudLoginSheet: View {
             .scrollDismissesKeyboard(.never)
         }
         .foregroundStyle(SkiffTheme.ink)
-        .navigationTitle(flow.engine?.title ?? p.text("添加可用 Agent", "Add an agent"))
+        .navigationTitle(account.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -754,18 +536,16 @@ private struct CloudLoginSheet: View {
         }
         .skiffSheetNavigation()
         .overlay { if phase != .active { SkiffTheme.canvas.ignoresSafeArea() } }
-        .task { if let initialEngine, flow.engine == nil { start(initialEngine) } }
+        .task { if flow.method == nil, account.methods?.count == 1, let method = account.methods?.first { start(method) } }
         .task(id: phase == .active ? flow.session?.pendingID : nil) {
             if phase == .active { await flow.poll(client: client, usable: canUseClient, accept: accept, modeChanged: modeChanged, expiredIdentity: expiredIdentity) }
         }
-        .onChange(of: phase == .active && !flow.busy && catalog.loggedIn.contains { $0.engine == flow.session?.engine }) { _, signedIn in
-            if signedIn && !reauthorizing && canUseClient() { flow.reconcile(catalog, completed: completed) }
-        }
+        .onChange(of: flow.session?.pendingID) { _, _ in callback = "" }
         .onDisappear { callback = ""; flow.close(client: client, usable: canUseClient) }
     }
 
     private var callbackField: some View {
-        SecureField(p.text("回调链接或授权码", "Callback link or authorization code"), text: $callback)
+        SecureField(flow.session?.flow == .copy_code ? p.text("授权码 code#state", "Code#state") : p.text("回跳链接", "Redirect URL"), text: $callback)
             .focused($callbackFocused)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .submitLabel(.go)
@@ -793,14 +573,13 @@ private struct CloudLoginSheet: View {
             .foregroundStyle(SkiffTheme.muted)
     }
 
-    private func start(_ engine: CloudEngine) {
+    private func start(_ method: String) {
         callback = ""; copied = false
-        flow.start(engine, client: client, usable: canUseClient, accept: accept, modeChanged: modeChanged, expiredIdentity: expiredIdentity)
+        flow.start(account.id, method: method, client: client, usable: canUseClient, accept: accept, modeChanged: modeChanged, expiredIdentity: expiredIdentity)
     }
 
     private func accept(_ next: CloudLoginSession) async {
         guard flow.isOpen, canUseClient() else { return }
-        if next.status != .pending || next.flow != .callback_url { callback = "" }
         flow.accept(next, completed: completed)
     }
 

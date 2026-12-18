@@ -634,375 +634,58 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
-    @MainActor func testCodexSheetDismissesAfterForegroundReturn() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        defer { app.terminate() }
-        for (language, theme) in [("en", "light"), ("zh", "dark")] {
-            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-\(language)", "--preview-\(theme)", "--preview-cloud-onboarding"]
-            app.launch()
-            let codex = app.buttons["cloud-engine-codex"]
-            XCTAssertTrue(codex.waitForExistence(timeout: 10))
-            codex.tap()
-            let browser = app.buttons["cloud-browser"]
-            XCTAssertTrue(browser.waitForExistence(timeout: 5))
-            screenshot("Codex pending " + theme)
-            XCUIDevice.shared.press(.home)
-            app.activate()
-            XCTAssertTrue(browser.waitForNonExistence(timeout: 10))
-            XCTAssertTrue(app.buttons["cloud-next"].isEnabled)
-            screenshot("Codex signed in " + theme)
-            app.terminate()
-        }
-    }
-
-    @MainActor func testSingleAgentRefresh() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        defer { app.terminate() }
-        for (language, theme) in [("en", "dark"), ("zh", "light")] {
-            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-\(language)", "--preview-\(theme)", "--preview-cloud-managed"]
-            app.launch()
-            openPaiEngine(app)
-            let target = app.buttons["cloud-refresh-codex"].firstMatch
-            XCTAssertTrue(target.waitForExistence(timeout: 8))
-            if !target.isHittable { app.swipeUp() }
-            target.tap()
-            XCTAssertTrue(app.buttons["cloud-refresh-claude"].firstMatch.exists)
-            XCTAssertTrue(target.isHittable)
-            screenshot("SingleAgent-" + theme)
-            app.terminate()
-        }
-    }
-
-    @MainActor func testCloudAgentSwitch() {
-        continueAfterFailure = false
-        let phone = UIDevice.current.userInterfaceIdiom == .phone
-        let app = XCUIApplication()
-        defer { app.terminate() }
-        func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
-        func row(_ field: String) -> XCUIElement { button("cloud-chat-" + field) }
-        func heights() -> [CGFloat] { ["engine", "model", "thinking"].map { row($0).frame.height } }
-        func choose(_ engine: String) {
-            row("engine").tap()
-            button(engine).tap()
-        }
-        func waitForModel(_ value: String) {
-            let predicate = NSPredicate(format: "value == %@", value)
-            let ready = XCTNSPredicateExpectation(predicate: predicate, object: row("model"))
-            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
-        }
-        for theme in ["light", "dark"] {
-            func capture(_ state: String) {
-                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-                shot.name = (phone ? "iphone-" : "ipad-") + theme + "-" + state
-                shot.lifetime = .keepAlways
-                add(shot)
-            }
-            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme,
-                                   "--preview-cloud-managed", "--preview-cloud-switch", "-AppleLanguages", "(zh-Hans)"]
-            app.launch()
-            openPaiEngine(app)
-            waitForModel("Swift")
-            let baseline = heights()
-            let other = button("cloud-exec-model")
-            XCTAssertEqual(other.value as? String, "Pro")
-            capture("before")
-            choose("Claude Code")
-            waitForModel("加载中…")
-            capture("loading")
-            XCTAssertEqual(row("engine").value as? String, "Claude Code")
-            XCTAssertEqual(row("thinking").value as? String, "加载中…")
-            for field in ["engine", "model", "thinking"] { XCTAssertFalse(row(field).isEnabled) }
-            XCTAssertTrue(other.isEnabled)
-            XCTAssertEqual(other.value as? String, "Pro")
-            XCTAssertEqual(heights(), baseline)
-            waitForModel("Sonnet")
-            let level = row("thinking").value as? String
-            XCTAssertTrue(row("thinking").isEnabled && row("model").isEnabled)
-            XCTAssertEqual(heights(), baseline)
-            capture("ready")
-            choose("Codex")
-            waitForModel("加载中…")
-            waitForModel("Sonnet")
-            XCTAssertTrue(app.descendants(matching: .any)["skiff-operation-toast"].firstMatch.waitForExistence(timeout: 2))
-            XCTAssertEqual(row("engine").value as? String, "Claude Code")
-            XCTAssertEqual(row("thinking").value as? String, level)
-            XCTAssertTrue(row("engine").isEnabled && row("model").isEnabled && row("thinking").isEnabled)
-            capture("rollback")
-            app.terminate()
-        }
-    }
-
     @MainActor func testCloudOnboardingAndManagementMatrix() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        let phone = UIDevice.current.userInterfaceIdiom == .phone
-        let original = XCUIDevice.shared.orientation
-        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
-        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
-
+        defer { app.terminate() }
         func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
-        func element(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
-        func openCloud() { openPaiEngine(app) }
-        for (language, theme) in [("en", "light"), ("zh", "dark"), ("en", "dark"), ("zh", "light")] {
-            let suffix = "\(language)-\(theme)"
+        for (language, theme) in [("en", "light"), ("zh", "dark")] {
             app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-\(language)", "--preview-\(theme)", "--preview-cloud-onboarding"]
             app.launch()
-            let zh = language == "zh"
-            let title = app.staticTexts[zh ? "登录你要使用的智能体" : "Sign in to the agent you want to use"].firstMatch
-            let subtitle = app.staticTexts[zh ? "与派派对话或者云端执行任务时使用" : "Used for chatting with Pai and running cloud tasks."].firstMatch
-            let next = button("cloud-next")
-            func assertActions(step: Int, row: String) {
-                let cardRow = element(row)
-                XCTAssertTrue(cardRow.waitForExistence(timeout: 5))
-                XCTAssertFalse(app.staticTexts["cloud-step"].exists)
-                XCTAssertFalse(button(step == 1 ? "cloud-back" : "cloud-sign-out").exists)
-                let secondary = button(step == 1 ? "cloud-sign-out" : "cloud-back")
-                XCTAssertEqual(secondary.label, step == 1 ? (zh ? "退出登录" : "Sign out") : (zh ? "上一步" : "Back"))
-                XCTAssertTrue(secondary.isEnabled)
-                XCTAssertEqual(next.label, step == 3 ? (zh ? "开始使用" : "Get Started") : (zh ? "下一步" : "Next"))
-                let left = secondary.frame, right = next.frame, card = cardRow.frame
-                XCTAssertGreaterThanOrEqual(left.height, 48)
-                XCTAssertEqual(left.height, right.height, accuracy: 1)
-                XCTAssertEqual(left.midY, right.midY, accuracy: 1)
-                XCTAssertGreaterThan(left.minY, card.maxY)
-                let edge = step == 1 ? button("cloud-engine-claude").frame : card
-                let wide = app.frame.width >= 600
-                if step > 1 && wide {
-                    let viewport = app.scrollViews["cloud-agent-scroll"].firstMatch.frame
-                    XCTAssertTrue(viewport.contains(element("cloud-model-card").frame))
-                }
-                let inset: CGFloat = step == 1 ? (wide ? 70 : 0) : -20
-                XCTAssertEqual(left.minX, card.minX + inset, accuracy: 1)
-                XCTAssertEqual(right.maxX, edge.maxX - inset, accuracy: 1)
-                if wide { XCTAssertEqual(right.maxX - left.minX, step == 1 ? 420 : 440, accuracy: 1) }
-                if step == 1 {
-                    XCTAssertTrue(secondary.isHittable)
-                    XCTAssertLessThanOrEqual(next.frame.maxY, app.frame.maxY)
-                    XCTAssertGreaterThanOrEqual(title.frame.minY, app.frame.minY)
-                    XCTAssertLessThanOrEqual(subtitle.frame.maxY, card.minY)
-                    if app.frame.width >= 600 {
-                        XCTAssertEqual(card.midY, edge.midY, accuracy: 1)
-                        XCTAssertEqual(card.width, edge.width, accuracy: 1)
-                        XCTAssertEqual(card.width, 275, accuracy: 1)
-                        XCTAssertEqual(edge.minX - card.maxX, 10, accuracy: 1)
-                        XCTAssertEqual(card.height, 54, accuracy: 1)
-                        XCTAssertTrue(button("cloud-engine-kimi").isHittable)
-                    } else {
-                        XCTAssertEqual(edge.minY - card.maxY, 8, accuracy: 1)
-                        XCTAssertEqual(card.height, 52, accuracy: 1)
-                    }
-                }
-                XCTAssertEqual(right.minX - left.maxX, 12, accuracy: 1)
-                XCTAssertEqual(right.width, 1.38 * left.width, accuracy: 2)
+            XCTAssertTrue(button("cloud-chat").waitForExistence(timeout: 12))
+            for provider in ["openai-codex", "anthropic", "github-copilot", "kimi-coding", "xai", "openrouter", "google"] {
+                XCTAssertTrue(button("cloud-login-" + provider).exists)
             }
-            XCTAssertTrue(title.waitForExistence(timeout: 10))
-            XCTAssertTrue(subtitle.exists)
-            XCTAssertFalse(next.isEnabled)
-            XCTAssertTrue(button("cloud-engine-codex").waitForExistence(timeout: 5))
-            for id in ["claude", "gemini", "agy", "zcode", "copilot", "cursor", "kimi"] {
-                XCTAssertTrue(button("cloud-engine-" + id).exists)
-            }
-            assertActions(step: 1, row: "cloud-engine-codex")
-            screenshot("Cloud step 1 " + suffix)
-            let checkShortScreen = phone && suffix == "en-light"
-            let list = app.scrollViews["cloud-agent-scroll"].firstMatch
-            if checkShortScreen {
-                XCUIDevice.shared.orientation = .landscapeLeft
-                XCTAssertTrue(list.waitForExistence(timeout: 5))
-                list.swipeUp()
-                XCTAssertTrue(button("cloud-engine-kimi").isHittable)
-                XCTAssertTrue(button("cloud-sign-out").isHittable)
-                XCTAssertTrue(title.isHittable)
-                screenshot("Cloud scrolled " + suffix)
-                list.swipeDown()
-                XCUIDevice.shared.orientation = .portrait
-                XCTAssertTrue(list.waitForExistence(timeout: 5))
-                XCTAssertTrue(button("cloud-engine-codex").waitForExistence(timeout: 5))
-            }
-            if suffix == "en-light" {
-                button("cloud-engine-codex").coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
-                XCTAssertTrue(element("cloud-device-code").waitForExistence(timeout: 5))
-                screenshot("Pai Engine code " + suffix)
-                button("cloud-cancel-login").tap()
-                XCTAssertFalse(next.isEnabled)
-            }
-            button("cloud-engine-claude").tap()
-            let callback = app.secureTextFields["cloud-callback"].firstMatch
-            XCTAssertTrue(callback.waitForExistence(timeout: 5))
-            screenshot("Cloud callback " + suffix)
-            // Exercise callback submission once on iPad; use device authorization for
-            // the remaining appearances rather than relaunching its secure keyboard.
-            if suffix == "zh-light" || (!phone && suffix != "en-light") {
-                button("cloud-cancel-login").tap()
-                button("cloud-engine-codex").tap()
-                XCTAssertTrue(element("cloud-device-code").waitForExistence(timeout: 5))
-            } else {
-                callback.tap()
-                callback.typeText("demo")
-                button("cloud-submit-callback").tap()
-            }
-            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true AND enabled == true"), object: next)
-            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
-            XCTAssertTrue(subtitle.exists)
-            let signed = button(suffix == "zh-light" || (!phone && suffix != "en-light") ? "cloud-engine-codex" : "cloud-engine-claude")
-            XCTAssertTrue(signed.isSelected)
-            XCTAssertTrue(signed.label.contains(zh ? "已登录" : "Signed in"))
-            screenshot("Cloud signed " + suffix)
-            let actionY = next.frame.minY
-            next.tap()
-            assertActions(step: 2, row: "cloud-chat-model")
-            XCTAssertEqual(next.frame.minY, actionY, accuracy: 1)
-            XCTAssertEqual(element("cloud-chat-model").value as? String, "Swift")
-            screenshot("Cloud step 2 " + suffix)
-            next.tap()
-            assertActions(step: 3, row: "cloud-exec-model")
-            XCTAssertEqual(next.frame.minY, actionY, accuracy: 1)
-            XCTAssertEqual(element("cloud-exec-model").value as? String, "Pro")
-            screenshot("Cloud step 3 " + suffix)
-            if suffix == "en-light" {
-                button("cloud-back").tap()
-                XCTAssertTrue(button("cloud-chat-model").exists)
-                button("cloud-back").tap()
-                XCTAssertTrue(subtitle.exists)
-                XCTAssertTrue(button("cloud-sign-out").exists)
-                next.tap()
-                next.tap()
-            }
-            next.tap()
-            let greeting = language == "zh" ? "你好，我是艾拉。" : "Hi, I’m Ella."
-            XCTAssertTrue(app.staticTexts[greeting].firstMatch.waitForExistence(timeout: 10))
-            if phone { app.navigationBars.buttons.firstMatch.tap() }
-            openCloud()
-            XCTAssertTrue(element("cloud-chat-model").waitForExistence(timeout: 8))
-            screenshot("Cloud management " + suffix)
-            if suffix == "en-light" {
-                let add = button("cloud-add-agent")
-                if !add.isHittable { app.swipeUp() }
-                add.tap()
-                XCTAssertTrue(button("cloud-engine-gemini").waitForExistence(timeout: 5))
-                XCTAssertFalse(button("cloud-engine-claude").exists)
-                button("cloud-cancel-login").tap()
-                let model = button("cloud-chat-model")
-                model.tap()
-                button("Mini").tap()
-                let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Mini"), object: model)
-                XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 8), .completed)
-                XCTAssertFalse(element("cloud-chat-thinking").isEnabled)
-                let menu = button("cloud-actions-claude")
-                if !menu.isHittable { app.swipeUp() }
-                menu.tap()
-                button("cloud-remove-claude").tap()
-                let alert = app.alerts.firstMatch
-                XCTAssertTrue(alert.waitForExistence(timeout: 5))
-                screenshot("Cloud last removal " + suffix)
-                alert.buttons["Cancel"].tap()
-                XCTAssertTrue(menu.exists)
-                menu.tap()
-                button("cloud-remove-claude").tap()
-                alert.buttons["Remove"].tap()
-                XCTAssertTrue(title.waitForExistence(timeout: 8))
-                XCTAssertTrue(button("cloud-sign-out").exists)
-            }
-            app.terminate()
-        }
-
-        for count in [3, 4] {
-            app.launchEnvironment["SKIFF_PREVIEW_AGENT_COUNT"] = String(count)
-            app.launch()
-            let first = button("cloud-engine-codex")
-            XCTAssertTrue(first.waitForExistence(timeout: 10))
-            let second = button("cloud-engine-claude")
-            let grid = !phone && count == 4
-            XCTAssertEqual(button("cloud-engine-agy").exists, count == 4)
-            XCTAssertEqual(first.frame.midY == second.frame.midY, grid)
-            if !phone { XCTAssertEqual(first.frame.width, grid ? 275 : 440, accuracy: 1) }
-            if !grid { XCTAssertEqual(first.frame.minX, button("cloud-sign-out").frame.minX, accuracy: 1) }
-            app.terminate()
-        }
-        app.launchEnvironment.removeValue(forKey: "SKIFF_PREVIEW_AGENT_COUNT")
-        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-light", "--preview-cloud-platform"]
-        app.launch()
-        openCloud()
-        XCTAssertTrue(element("cloud-platform-models").waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["preview-fast"].exists)
-        XCTAssertTrue(app.staticTexts["preview-pro"].exists)
-        XCTAssertFalse(button("cloud-add-agent").exists)
-        XCTAssertFalse(element("cloud-chat-model").exists)
-        screenshot("Cloud platform en-light")
-    }
-
-    @MainActor func testNativeCliLoginRetryAndCrossEngineChoices() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        let phone = UIDevice.current.userInterfaceIdiom == .phone
-        let original = XCUIDevice.shared.orientation
-        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
-        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
-        func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
-        func wait(_ id: String, value: String) {
-            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: button(id))
-            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed)
-        }
-        func login(_ engine: String, code: Bool) {
-            let row = button("cloud-engine-" + engine)
-            XCTAssertTrue(row.waitForExistence(timeout: 6))
-            row.tap()
+            screenshot("Cloud accounts " + theme)
+            button("cloud-login-openai-codex").tap()
+            XCTAssertTrue(button("cloud-method-device_code").waitForExistence(timeout: 5))
+            button("cloud-method-device_code").tap()
             XCTAssertTrue(button("cloud-browser").waitForExistence(timeout: 5))
-            XCTAssertEqual(app.staticTexts["cloud-device-code"].exists, code)
-            XCTAssertEqual(button("cloud-copy-code").exists, code)
-            XCTAssertFalse(app.secureTextFields["cloud-callback"].exists)
-            XCTAssertFalse(button("cloud-submit-callback").exists)
-            screenshot("Cloud sign in " + engine)
+            screenshot("Cloud device " + theme)
+            button("cloud-cancel-login").tap()
+            XCTAssertTrue(button("cloud-browser").waitForNonExistence(timeout: 5))
+            button("cloud-login-anthropic").tap()
+            button("cloud-method-copy_code").tap()
+            XCTAssertTrue(app.secureTextFields["cloud-callback"].waitForExistence(timeout: 5))
+            screenshot("Cloud callback " + theme)
+            let code = app.secureTextFields["cloud-callback"]
+            code.tap()
+            code.typeText("fixture")
+            XCUIDevice.shared.press(.home)
+            app.activate()
+            let submit = button("cloud-submit-callback")
+            XCTAssertTrue(submit.waitForExistence(timeout: 5))
+            XCTAssertTrue(submit.isEnabled)
+            submit.tap()
+            XCTAssertTrue(submit.waitForNonExistence(timeout: 5))
+            button("cloud-chat").tap()
+            button("cloud-account").tap()
+            app.buttons["Claude"].firstMatch.tap()
+            button("cloud-model").tap()
+            app.buttons["anthropic-pro"].firstMatch.tap()
+            XCTAssertTrue(button("cloud-thinking").exists)
+            button("cloud-model").tap()
+            app.buttons["anthropic-fast"].firstMatch.tap()
+            XCTAssertFalse(button("cloud-thinking").exists)
+            screenshot("Cloud model " + theme)
+            app.buttons[language == "en" ? "Cancel" : "取消"].firstMatch.tap()
+            let add = button("cloud-key-add")
+            if !add.isHittable { app.swipeUp() }
+            add.tap()
+            XCTAssertTrue(app.secureTextFields["cloud-key"].waitForExistence(timeout: 5))
+            screenshot("Cloud key " + theme)
+            app.terminate()
         }
-        func finished() {
-            XCTAssertTrue(button("cloud-browser").waitForNonExistence(timeout: 12))
-            XCTAssertFalse(app.staticTexts["cloud-login-error"].exists)
-        }
-        func choose(_ role: String, engine: String, model: String) {
-            let prefix = "cloud-" + role
-            button(prefix + "-engine").tap()
-            button(engine).tap()
-            wait(prefix + "-engine", value: engine)
-            wait(prefix + "-model", value: model)
-            if button(prefix + "-thinking").exists { XCTAssertFalse(button(prefix + "-thinking").isEnabled) }
-        }
-        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-dark",
-                               "--preview-cloud-onboarding", "--preview-expire-login"]
-        app.launch()
-        XCTAssertTrue(button("cloud-engine-cursor").waitForExistence(timeout: 10))
-        button("cloud-engine-cursor").tap()
-        XCTAssertTrue(button("cloud-retry-login").waitForExistence(timeout: 8))
-        screenshot("Cloud expired en-dark")
-        button("cloud-retry-login").tap()
-        XCTAssertTrue(button("cloud-browser").waitForExistence(timeout: 5))
-        XCTAssertFalse(button("cloud-copy-code").exists)
-        XCTAssertFalse(app.secureTextFields["cloud-callback"].exists)
-        screenshot("Cloud sign in cursor")
-        finished()
-        login("copilot", code: true)
-        button("cloud-cancel-login").tap()
-        finished()
-        login("kimi", code: true)
-        finished()
-        button("cloud-next").tap()
-        wait("cloud-chat-model", value: "default")
-        choose("chat", engine: "Cursor CLI", model: "auto")
-        screenshot("Cloud auto en-dark")
-        button("cloud-next").tap()
-        wait("cloud-exec-model", value: "default")
-        XCTAssertFalse(button("cloud-exec-thinking").exists)
-        button("cloud-next").tap()
-        XCTAssertTrue(app.staticTexts["Hi, I’m Ella."].firstMatch.waitForExistence(timeout: 10))
-        if phone { app.navigationBars.buttons.firstMatch.tap() }
-        openPaiEngine(app)
-        wait("cloud-chat-model", value: "auto")
-        wait("cloud-exec-model", value: "default")
-        XCTAssertFalse(button("cloud-actions-copilot").exists)
-        choose("chat", engine: "Kimi Code CLI", model: "default")
-        choose("exec", engine: "Cursor CLI", model: "auto")
-        screenshot("Cloud cross engine en-dark")
     }
 
     @MainActor func testDisplaySettingsWithoutAppIconPicker() {

@@ -4916,8 +4916,7 @@ button.structured-task-link:hover { background:var(--hover); }
 
 @media (pointer: coarse), (max-width: 767px) {
   button.secondary, .code-block button,
-  .notification-actions .text-button, .structured-task .task-start, .question-option,
-  .cloud-agent-list .secondary, .cloud-add.secondary, .cloud-wizard .cloud-login-card .secondary {
+  .notification-actions .text-button, .structured-task .task-start, .question-option {
     min-height: 44px;
     min-width: 44px;
   }
@@ -5058,39 +5057,15 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .pai-engine-dialog .node-detail-scroll { padding: 0 clamp(15px, 3vw, 28px) 24px; }
 .pai-engine-dialog .node-detail-main > .section { border: 0; padding: 0; margin: 0 0 16px; }
 .pai-engine-dialog .node-detail-main > .section .section-heading { margin: 0 10px 8px; }
-.pai-engine-dialog :is(.cloud-storage, .device-tool, .cloud-model-fields, .cloud-readonly, .cloud-unavailable, .cloud-signed-in-list, .agent-compact-row) {
+.pai-engine-dialog :is(.cloud-storage, .device-tool, .cloud-accounts > .section, .agent-compact-row) {
   border: 0;
   border-radius: 16px;
   background: var(--profile-card);
   padding: 14px 15px;
 }
-.pai-engine-dialog .cloud-model-cards { gap: 16px; margin: 0 0 16px; }
-.pai-engine-dialog .cloud-model-card { padding: 8px 0 0; }
-.pai-engine-dialog .cloud-model-card legend { padding: 0 10px; }
-.pai-engine-dialog .cloud-model-fields select { border: 0; background-color: var(--profile-bg); }
-@media (max-width: 560px) {
-  .pai-engine-dialog .cloud-model-card .cloud-model-fields {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-    padding-block: 0;
-  }
-  .pai-engine-dialog .cloud-model-fields .field {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-  }
-  .pai-engine-dialog .cloud-model-fields .field + .field { border-top: 1px solid var(--profile-separator); }
-  .pai-engine-dialog .cloud-model-fields select {
-    min-width: 0;
-    min-height: 44px;
-    background-color: transparent;
-    text-align: right;
-    text-overflow: ellipsis;
-  }
-}
-.pai-engine-dialog .cloud-signed-in-list { padding-block: 0; }
-.pai-engine-dialog .cloud-signed-in-list li { padding-inline: 0; }
-.pai-engine-dialog .cloud-signed-in-list li + li { border-color: var(--profile-separator); }
+.pai-engine-dialog .cloud-accounts { margin-bottom: 16px; }
+.pai-engine-dialog .cloud-accounts > .section { padding-block: 12px; margin: 0; }
+.pai-engine-dialog .cloud-accounts .section-heading { margin-bottom: 4px; }
 
 /* Shared inset surfaces for profile pages and the compact device list. */
 .profile-canvas, .device-sidebar, .device-list-page, .pai-engine-dialog, .account-options {

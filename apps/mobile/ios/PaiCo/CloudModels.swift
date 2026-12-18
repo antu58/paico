@@ -29,32 +29,21 @@ struct CloudEngine: RawRepresentable, Codable, Hashable {
 }
 
 struct CloudSelection: Codable, Equatable {
-    var engine: String
+    var account_id: String
     var model: String
-    var thinking: String
-
-    var fields: [String: String] { ["engine": engine, "model": model, "thinking": thinking] }
-}
-
-extension CloudSelection {
-    init(from decoder: Decoder) throws {
-        let wire = try decoder.container(keyedBy: CodingKeys.self)
-        engine = try wire.decode(String.self, forKey: .engine)
-        model = try wire.decode(String.self, forKey: .model)
-        thinking = try wire.decodeIfPresent(String.self, forKey: .thinking) ?? ""
+    var thinking: String?
+    var fields: [String: String] {
+        var result = ["account_id": account_id, "model": model]
+        result["thinking"] = thinking
+        return result
     }
 }
 
 struct CloudSetup: Codable, Equatable {
     var auth_mode: String
     var user_managed_models: Bool
-    var auth_kind: String?
     var setup_required: Bool
-    var onboarding_completed: Bool
     var logged_in_count: Int
-    var chat_selection: CloudSelection?
-    var exec_selection: CloudSelection?
-
     var needsSetup: Bool { user_managed_models && setup_required }
 }
 
@@ -82,119 +71,62 @@ extension KeyedDecodingContainer {
     }
 }
 
-enum CloudModelUse { case chat, execution }
-
-struct CloudAgent: Decodable, Identifiable {
-    var engine: CloudEngine
-    var name: String
-    var auth_kind: String
-    var found: Bool
-    var logged_in: Bool
-    var available: Bool
-    var runnable: Bool
-    var status: String?
-    var version: String?
-    var default_model: String?
-    var default_thinking: String?
-    var models: [AgentModelCatalog.Model]
-    var recommended_chat: CloudSelection?
-    var recommended_exec: CloudSelection?
-
-    var id: CloudEngine { engine }
-    var title: String { CloudEngine.standard.contains(engine) || name.isEmpty ? engine.title : name }
-
-    func selection(for model: AgentModelCatalog.Model, keeping thinking: String? = nil) -> CloudSelection {
-        let levels = model.supported_thinking_levels ?? []
-        let resolved = [thinking, model.default_thinking, default_thinking].compactMap { $0 }
-            .first(where: levels.contains) ?? levels.first ?? ""
-        return .init(engine: engine.rawValue, model: model.id, thinking: resolved)
+struct CloudAccount: Decodable, Identifiable {
+    static let logins = [("openai-codex", "ChatGPT"), ("anthropic", "Claude"), ("github-copilot", "GitHub Copilot"),
+                         ("kimi-coding", "Kimi Code"), ("xai", "xAI"), ("openrouter", "OpenRouter"), ("google", "Google")]
+    static let providers = [("deepseek", "DeepSeek"), ("qwen", "Qwen"), ("zai", "Z.AI"), ("minimax", "MiniMax"),
+                            ("google", "Google Gemini"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter"),
+                            ("openai-completions", "OpenAI · Completions"), ("anthropic-messages", "Anthropic · Messages")]
+    let id: String
+    var provider: String
+    var status: String
+    var methods: [String]?
+    var name: String?
+    var model: String?
+    var base_url: String?
+    var revision: String?
+    var ready: Bool { status == "ready" }
+    var key: Bool { id.hasPrefix("key_") }
+    var title: String {
+        if !key { return Self.logins.first { $0.0 == provider }?.1 ?? "—" }
+        return [name, Self.providers.first { $0.0 == provider }?.1].compactMap { $0 }.joined(separator: " · ")
     }
 }
-
 struct CloudCatalog: Decodable {
-    var setup: CloudSetup
-    var available_engines: [CloudAgent]
-    var recommended_chat: CloudSelection?
-    var recommended_exec: CloudSelection?
+    var accounts: [CloudAccount]
+    var chat: CloudSelection?
+    var exec: CloudSelection?
+}
+struct CloudModel: Decodable, Identifiable {
+    let id: String
+    var thinking: [String]?
+}
+enum CloudTarget: Equatable {
+    case chat, exec, bot(String), session(String)
 
-    private enum CodingKeys: String, CodingKey { case available_engines, recommended_chat, recommended_exec }
-
-    init(from decoder: Decoder) throws {
-        setup = try CloudSetup(from: decoder)
-        let wire = try decoder.container(keyedBy: CodingKeys.self)
-        available_engines = try wire.decodeIfPresent([CloudAgent].self, forKey: .available_engines) ?? []
-        recommended_chat = try wire.decodeIfPresent(CloudSelection.self, forKey: .recommended_chat)
-        recommended_exec = try wire.decodeIfPresent(CloudSelection.self, forKey: .recommended_exec)
-    }
-
-    init(setup: CloudSetup, engines: [CloudAgent], chat: CloudSelection?, exec: CloudSelection?) {
-        self.setup = setup
-        available_engines = engines
-        recommended_chat = chat
-        recommended_exec = exec
-    }
-
-    var installed: [CloudAgent] { setup.user_managed_models ? available_engines.filter(\.found) : [] }
-    var loggedIn: [CloudAgent] { installed.filter(\.logged_in) }
-    var selectable: [CloudAgent] { loggedIn.filter { !$0.models.isEmpty } }
-
-    func validated(_ selection: CloudSelection?) -> CloudSelection? {
-        guard let selection, let agent = selectable.first(where: { $0.engine.rawValue == selection.engine }),
-              let model = agent.models.first(where: { $0.id == selection.model }) else { return nil }
-        let levels = model.supported_thinking_levels ?? []
-        guard levels.isEmpty ? selection.thinking.isEmpty : levels.contains(selection.thinking) else { return nil }
-        return selection
-    }
-
-    func recommended(_ role: CloudModelUse, preferred: CloudEngine? = nil) -> CloudSelection? {
-        if let agent = selectable.first(where: { $0.engine == preferred }) {
-            return selection(role, engine: agent)
+    var path: String {
+        switch self {
+        case .chat, .exec: "/cloud/preferences"
+        case .bot(let id): "/bots/" + HTTPClient.segment(id)
+        case .session(let id): "/sessions/" + HTTPClient.segment(id) + "/state"
         }
-        return validated(role == .chat ? recommended_chat : recommended_exec)
-            ?? selectable.first.flatMap { selection(role, engine: $0) }
-    }
-
-    func selection(_ role: CloudModelUse, engine: CloudAgent) -> CloudSelection? {
-        let suggestion = role == .chat ? engine.recommended_chat : engine.recommended_exec
-        if let valid = validated(suggestion), valid.engine == engine.engine.rawValue { return valid }
-        let model = engine.models.first { $0.id == engine.default_model }
-            ?? engine.models.first { $0.is_default == true } ?? engine.models.first
-        return model.map { engine.selection(for: $0) }
-    }
-
-    func needsRemoveConfirmation(_ engine: CloudEngine) -> Bool {
-        setup.logged_in_count <= 1 && loggedIn.contains(where: { $0.engine == engine })
     }
 }
-
 struct CloudLoginSession: Decodable, CustomStringConvertible {
     // Keep session IDs, links, codes and instructions out of diagnostic interpolation.
     var description: String { "CloudLoginSession(\(status.rawValue))" }
 
     enum Status: String, Decodable {
         case pending, completed, failed, expired, canceled
-
-        init(from decoder: Decoder) throws {
-            let value = try decoder.singleValueContainer()
-            let raw = try value.decode(String.self)
-            guard let status = Self(rawValue: raw == "succeeded" ? "completed" : raw) else {
-                throw DecodingError.dataCorruptedError(in: value, debugDescription: "Unknown login status")
-            }
-            self = status
-        }
     }
-    enum Flow: String, Decodable { case device_code, callback_url }
-    struct Instructions: Decodable { let zh: String; let en: String }
+    enum Flow: String, Decodable { case device_code, callback_url, copy_code }
 
     let session_id: String
-    let engine: CloudEngine
     var status: Status
     let expires_at: String
     var flow: Flow? = nil
     var auth_url: String? = nil
     var user_code: String? = nil
-    var instructions: Instructions? = nil
-    var agents: CloudCatalog? = nil
 
     var deadline: Date? {
         let format = ISO8601DateFormatter()
@@ -231,18 +163,23 @@ enum CloudFailure: String, Error {
     case invalidSelection = "INVALID_CLOUD_SELECTION"
     case loginMissing = "CLI_LOGIN_NOT_FOUND"
     case loginNotPending = "CLI_LOGIN_NOT_PENDING"
-    case agentMissing = "CLOUD_AGENT_NOT_FOUND"
+    case agentMissing = "CLOUD_ACCOUNT_NOT_FOUND"
+    case testLimit = "CLOUD_TEST_LIMIT"
+    case testFailed = "CLOUD_TEST_FAILED"
     case unavailable = "CLOUD_AGENT_UNAVAILABLE"
 }
 
 @MainActor protocol CloudClient {
-    func cloudAgents(engine: CloudEngine?) async throws -> CloudCatalog
-    func startCloudLogin(_ engine: CloudEngine) async throws -> CloudLoginSession
+    func cloudAgents() async throws -> CloudCatalog
+    func cloudModels(_ id: String) async throws -> [CloudModel]
+    func startCloudLogin(_ id: String, method: String) async throws -> CloudLoginSession
     func cloudLogin(_ id: String) async throws -> CloudLoginSession
     func submitCloudCallback(_ id: String, callback: String) async throws -> CloudLoginSession
     func cancelCloudLogin(_ id: String) async throws -> CloudLoginSession
-    func saveCloudPreferences(chat: CloudSelection, exec: CloudSelection, complete: Bool) async throws -> CloudCatalog
-    func removeCloudAgent(_ engine: CloudEngine, confirm: Bool) async throws -> CloudCatalog
+    func saveCloud(_ target: CloudTarget, _ value: CloudSelection?) async throws
+    func saveKey(_ id: String?, fields: [String: Any]) async throws
+    func testKey(_ id: String) async throws
+    func removeCloudAgent(_ id: String, confirm: String?) async throws
 }
 
 extension Repository: CloudClient {
@@ -251,11 +188,15 @@ extension Repository: CloudClient {
         guard id.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else { throw CloudFailure.loginMissing }
         return Self.cloudPath + "/login/" + id
     }
-    func cloudAgents(engine: CloudEngine? = nil) async throws -> CloudCatalog {
-        try await get(Self.cloudPath + (engine.map { "?engine=" + HTTPClient.segment($0.rawValue) } ?? ""))
+    func cloudAgents() async throws -> CloudCatalog { try await get(Self.cloudPath) }
+    func cloudModels(_ id: String) async throws -> [CloudModel] {
+        struct Result: Decodable { let id: String; let models: [CloudModel] }
+        let result: Result = try await get(Self.cloudPath + "?" + HTTPClient.form(["account_id": id]))
+        guard result.id == id else { throw CloudFailure.invalidSelection }
+        return result.models
     }
-    func startCloudLogin(_ engine: CloudEngine) async throws -> CloudLoginSession {
-        try await write(Self.cloudPath + "/" + HTTPClient.segment(engine.rawValue) + "/login/start", "POST")
+    func startCloudLogin(_ id: String, method: String) async throws -> CloudLoginSession {
+        try await write(Self.cloudPath + "/" + HTTPClient.segment(id) + "/login/start", "POST", ["method": method])
     }
     func cloudLogin(_ id: String) async throws -> CloudLoginSession { try await get(cloudLoginPath(id)) }
     func submitCloudCallback(_ id: String, callback: String) async throws -> CloudLoginSession {
@@ -265,139 +206,116 @@ extension Repository: CloudClient {
     func cancelCloudLogin(_ id: String) async throws -> CloudLoginSession {
         try await write(cloudLoginPath(id) + "/cancel", "POST")
     }
-    func saveCloudPreferences(chat: CloudSelection, exec: CloudSelection, complete: Bool) async throws -> CloudCatalog {
-        var fields: [String: Any] = ["chat": chat.fields, "exec": exec.fields]
-        if complete { fields["complete_onboarding"] = true }
-        return try await write(Self.base + "/cloud/preferences", "PATCH", fields)
+    func saveCloud(_ target: CloudTarget, _ value: CloudSelection?) async throws {
+        let fields: Any = value.map { $0.fields as Any } ?? NSNull()
+        try await change(Self.base + target.path, "PATCH", [target == .exec ? "exec" : "chat": fields])
     }
-    func removeCloudAgent(_ engine: CloudEngine, confirm: Bool) async throws -> CloudCatalog {
-        try await write(Self.cloudPath + "/" + HTTPClient.segment(engine.rawValue) + (confirm ? "?confirm=true" : ""), "DELETE")
+    func saveKey(_ id: String?, fields: [String: Any]) async throws {
+        try await change(Self.cloudPath + (id.map { "/" + HTTPClient.segment($0) } ?? ""), id == nil ? "POST" : "PATCH", fields)
+    }
+    func testKey(_ id: String) async throws {
+        try await change(Self.cloudPath + "/" + HTTPClient.segment(id) + "/test", "POST")
+    }
+    func removeCloudAgent(_ id: String, confirm: String?) async throws {
+        try await change(Self.cloudPath + "/" + HTTPClient.segment(id) + (confirm.map { "?confirm=" + HTTPClient.segment($0) } ?? ""), "DELETE")
     }
 }
 
 #if DEBUG
-// Only synthetic authorization sessions; the browser never opens in Preview.
 @MainActor final class PreviewCloudClient: CloudClient {
     enum Mode { case onboarding, managed, platform }
     private let mode: Mode
-    private var loggedIn: Set<CloudEngine>
-    private var chat: CloudSelection?
-    private var exec: CloudSelection?
-    private var completed = false
+    private(set) var catalog: CloudCatalog
     private var session: CloudLoginSession?
+    private var account = ""
     private var reads = 0
     private var expireNextLogin: Bool
 
     init(_ mode: Mode, expireNextLogin: Bool = false) {
         self.mode = mode
         self.expireNextLogin = expireNextLogin
-        loggedIn = mode == .managed ? [.codex, .claude] : []
-        if mode == .managed {
-            chat = .init(engine: "codex", model: "preview-fast", thinking: "low")
-            exec = .init(engine: "claude", model: "preview-pro", thinking: "high")
-            completed = true
-        }
-    }
-
-    var catalog: CloudCatalog {
-        let platform = mode == .platform
-        let platformChat = CloudSelection(engine: "codex", model: "preview-fast", thinking: "low")
-        let platformExec = CloudSelection(engine: "agy", model: "preview-pro", thinking: "high")
-        let previewCount = ProcessInfo.processInfo.environment["SKIFF_PREVIEW_AGENT_COUNT"].flatMap(Int.init) ?? CloudEngine.standard.count
-        let agents: [CloudAgent] = platform ? [] : CloudEngine.standard.prefix(max(0, previewCount)).map { engine in
-            let logged = loggedIn.contains(engine)
-            func recommendation(_ model: String, _ thinking: String) -> CloudSelection? {
-                logged ? .init(engine: engine.rawValue, model: model, thinking: thinking) : nil
+        let accounts = CloudAccount.logins.compactMap { provider, _ -> CloudAccount? in
+            if mode == .platform && provider != "google" { return nil }
+            let methods: [String] = switch provider {
+            case "openai-codex": ["browser", "device_code"]
+            case "anthropic": ["browser", "copy_code"]
+            case "openrouter", "google": ["browser"]
+            default: ["device_code"]
             }
-            let native = engine.previewNativeModel
-            let models: [AgentModelCatalog.Model] = native.map { [.init(id: $0, is_default: true)] } ?? [
-                .init(id: "preview-fast", name: mode == .managed && engine == .claude ? "Sonnet" : "Swift", is_default: true, supported_thinking_levels: ["low", "medium"], default_thinking: "low"),
-                .init(id: "preview-pro", name: "Pro", supported_thinking_levels: ["high"], default_thinking: "high"),
-                .init(id: "preview-simple", name: "Mini")
-            ]
-            return CloudAgent(engine: engine, name: engine.title, auth_kind: "cli_login", found: true,
-                logged_in: logged, available: logged, runnable: logged, status: logged ? "available" : "unavailable",
-                models: logged ? models : [], recommended_chat: recommendation(native ?? "preview-fast", native == nil ? "low" : ""),
-                recommended_exec: recommendation(native ?? "preview-pro", native == nil ? "high" : ""))
+            return .init(id: "oauth_" + provider, provider: provider, status: mode != .onboarding && provider == "google" ? "ready" : "disconnected", methods: mode == .platform ? nil : methods, revision: "preview")
         }
-        return CloudCatalog(setup: .init(auth_mode: platform ? "platform_managed" : "user_cli", user_managed_models: !platform,
-            auth_kind: platform ? nil : "cli_login", setup_required: !platform && (!completed || chat == nil || exec == nil),
-            onboarding_completed: platform || completed, logged_in_count: loggedIn.count,
-            chat_selection: platform ? platformChat : chat, exec_selection: platform ? platformExec : exec),
-            engines: agents, chat: agents.compactMap(\.recommended_chat).first, exec: agents.compactMap(\.recommended_exec).first)
+        catalog = .init(accounts: accounts, chat: mode == .onboarding ? nil : .init(account_id: "oauth_google", model: "gemini-pro"))
     }
-
-    func cloudAgents(engine: CloudEngine? = nil) async throws -> CloudCatalog { catalog }
-    func startCloudLogin(_ engine: CloudEngine) async throws -> CloudLoginSession {
-        guard mode != .platform else { throw CloudFailure.platformManaged }
-        guard catalog.installed.contains(where: { $0.engine == engine }) else { throw CloudFailure.agentMissing }
-        let flow: CloudLoginSession.Flow = [.claude, .gemini, .agy].contains(engine) ? .callback_url : .device_code
-        let code = [CloudEngine.codex, .copilot, .kimi].contains(engine) ? "DEMO-CODE" : nil
-        let help: CloudLoginSession.Instructions
-        if flow == .callback_url {
-            help = .init(zh: "在浏览器中授权后，粘贴回调链接或授权码。", en: "Authorize in the browser, then paste the callback link or code.")
-        } else if code != nil {
-            help = .init(zh: "在浏览器中输入设备码，然后返回。", en: "Enter the device code in the browser, then return.")
-        } else {
-            help = .init(zh: "在浏览器中授权后返回。", en: "Authorize in the browser, then return.")
-        }
-        let next = CloudLoginSession(session_id: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(), engine: engine,
-            status: .pending, expires_at: ISO8601DateFormatter().string(from: .now.addingTimeInterval(300)),
-            flow: flow, auth_url: "https://example.invalid/authorize", user_code: code, instructions: help)
+    var setup: CloudSetup {
+        let ready = catalog.accounts.filter(\.ready)
+        return .init(auth_mode: mode == .platform ? "platform_managed" : "user_cli", user_managed_models: mode != .platform,
+                     setup_required: mode != .platform && !ready.contains { $0.id == catalog.chat?.account_id }, logged_in_count: ready.count)
+    }
+    func cloudAgents() async throws -> CloudCatalog { catalog }
+    func cloudModels(_ id: String) async throws -> [CloudModel] {
+        guard let a = catalog.accounts.first(where: { $0.id == id && $0.ready }) else { throw CloudFailure.invalidSelection }
+        if let model = a.model { return [.init(id: model)] }
+        let prefix = a.provider == "google" ? "gemini" : a.provider
+        return [.init(id: prefix + "-pro", thinking: ["low", "medium", "high"]), .init(id: prefix + "-fast")]
+    }
+    func startCloudLogin(_ id: String, method: String) async throws -> CloudLoginSession {
+        guard mode != .platform, catalog.accounts.contains(where: { $0.id == id && $0.methods?.contains(method) == true }) else { throw CloudFailure.platformManaged }
+        account = id
         reads = 0
-        session = next
-        return next
+        let device = method == "device_code"
+        let login = CloudLoginSession(session_id: UUID().uuidString, status: .pending,
+            expires_at: ISO8601DateFormatter().string(from: Date().addingTimeInterval(300)),
+            flow: device ? .device_code : method == "copy_code" ? .copy_code : .callback_url,
+            auth_url: "https://example.invalid/", user_code: device ? "DEMO-CODE" : nil)
+        session = login
+        return login
     }
-    private func checked(_ id: String) throws -> CloudLoginSession {
-        guard let session, session.session_id == id else { throw CloudFailure.loginMissing }
-        return session
-    }
-    private func terminate(_ old: CloudLoginSession, _ status: CloudLoginSession.Status) -> CloudLoginSession {
-        if status == .completed { loggedIn.insert(old.engine) }
-        let next = CloudLoginSession(session_id: old.session_id, engine: old.engine, status: status,
-            expires_at: old.expires_at, agents: status == .completed ? catalog : nil)
-        session = next
-        return next
+    private func finish(_ id: String, _ status: CloudLoginSession.Status) throws -> CloudLoginSession {
+        guard var login = session, login.pendingID == id else { throw CloudFailure.loginMissing }
+        login.status = status
+        login.auth_url = nil
+        login.user_code = nil
+        session = login
+        if status == .completed, let i = catalog.accounts.firstIndex(where: { $0.id == account }) { catalog.accounts[i].status = "ready" }
+        return login
     }
     func cloudLogin(_ id: String) async throws -> CloudLoginSession {
-        let existing = try checked(id)
-        if existing.status == .pending && expireNextLogin {
-            expireNextLogin = false
-            return terminate(existing, .expired)
-        }
+        guard let session, session.session_id == id else { throw CloudFailure.loginMissing }
+        if expireNextLogin { expireNextLogin = false; return try finish(id, .expired) }
         reads += 1
-        return existing.status == .pending && existing.flow == .device_code && reads >= 3 ? terminate(existing, .completed) : existing
+        return session.deviceCode != nil && reads >= 3 ? try finish(id, .completed) : session
     }
     func submitCloudCallback(_ id: String, callback: String) async throws -> CloudLoginSession {
-        let existing = try checked(id)
-        guard existing.status == .pending else { throw CloudFailure.loginNotPending }
-        guard existing.flow == .callback_url, callback == "demo" else { throw CloudFailure.invalidCallback }
-        return terminate(existing, .completed)
+        guard CloudLoginSession.validCallback(callback), callback != "bad", session?.deviceCode == nil else { throw CloudFailure.invalidCallback }
+        return try finish(id, .completed)
     }
-    func cancelCloudLogin(_ id: String) async throws -> CloudLoginSession {
-        let existing = try checked(id)
-        return existing.status == .pending ? terminate(existing, .canceled) : existing
-    }
-    func saveCloudPreferences(chat: CloudSelection, exec: CloudSelection, complete: Bool) async throws -> CloudCatalog {
+    func cancelCloudLogin(_ id: String) async throws -> CloudLoginSession { try finish(id, .canceled) }
+    func saveCloud(_ target: CloudTarget, _ value: CloudSelection?) async throws {
         guard mode != .platform else { throw CloudFailure.platformManaged }
-        guard catalog.validated(chat) != nil, catalog.validated(exec) != nil else { throw CloudFailure.invalidSelection }
-        if ProcessInfo.processInfo.arguments.contains("--preview-cloud-switch") {
-            try await Task.sleep(for: .seconds(5))
-            if chat.engine == "codex" { throw URLError(.notConnectedToInternet) }
-        }
-        self.chat = chat; self.exec = exec
-        completed = completed || complete
-        return catalog
+        if target == .chat { catalog.chat = value }
+        if target == .exec { catalog.exec = value }
     }
-    func removeCloudAgent(_ engine: CloudEngine, confirm: Bool) async throws -> CloudCatalog {
+    func saveKey(_ id: String?, fields: [String: Any]) async throws {
         guard mode != .platform else { throw CloudFailure.platformManaged }
-        guard loggedIn.contains(engine) else { throw CloudFailure.agentMissing }
-        if catalog.needsRemoveConfirmation(engine) && !confirm { throw CloudFailure.confirmLast }
-        loggedIn.remove(engine)
-        if chat?.engine == engine.rawValue { chat = catalog.recommended(.chat) }
-        if exec?.engine == engine.rawValue { exec = catalog.recommended(.execution) }
-        if loggedIn.isEmpty { completed = false }
-        return catalog
+        let key = id ?? "key_" + UUID().uuidString
+        if id == nil { catalog.accounts.append(.init(id: key, provider: "", status: "ready", revision: "preview")) }
+        guard let i = catalog.accounts.firstIndex(where: { $0.id == key }) else { throw CloudFailure.agentMissing }
+        var a = catalog.accounts[i]
+        a.name = fields["name"] as? String ?? a.name
+        a.provider = fields["provider"] as? String ?? a.provider
+        a.model = fields["model"] as? String ?? a.model
+        a.base_url = fields["base_url"] as? String ?? a.base_url
+        if let enabled = fields["enabled"] as? Bool { a.status = enabled ? "ready" : "disabled" }
+        catalog.accounts[i] = a
+    }
+    func testKey(_ id: String) async throws {
+        guard mode != .platform && catalog.accounts.contains(where: { $0.id == id && $0.ready && $0.key }) else { throw CloudFailure.unavailable }
+    }
+    func removeCloudAgent(_ id: String, confirm: String?) async throws {
+        guard mode != .platform, let i = catalog.accounts.firstIndex(where: { $0.id == id }) else { throw CloudFailure.agentMissing }
+        if let confirm, confirm != catalog.accounts[i].revision { throw CloudFailure.unavailable }
+        if confirm == nil && (setup.logged_in_count <= 1 || catalog.chat?.account_id == id || catalog.exec?.account_id == id) { throw CloudFailure.confirmLast }
+        if catalog.accounts[i].key { catalog.accounts.remove(at: i) } else { catalog.accounts[i].status = "disconnected" }
     }
 }
 #endif

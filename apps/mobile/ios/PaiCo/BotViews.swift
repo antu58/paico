@@ -2957,7 +2957,7 @@ struct BotPanel: View {
             .accessibilityIdentifier("skiff-member-details-tabs")
 
             if information {
-                MemberInformation(bot: current, requestDeletion: requestDeletion, chooseConversation: { id in
+                MemberInformation(bot: current, selectedSession: selectedSession, requestDeletion: requestDeletion, chooseConversation: { id in
                     choose(id)
                     information = false
                 }).id(bot.id)
@@ -3231,6 +3231,7 @@ struct MemberInformation: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var connectorPresentation = MemberConnectorPresentation()
     let initialBot: Bot
+    var selectedSession: String?
     var requestDeletion: ((Bot) -> Void)?
     var chooseConversation: (String) -> Void
     @State private var avatarSheet = false
@@ -3240,8 +3241,9 @@ struct MemberInformation: View {
         case name, summary
         var id: String { rawValue }
     }
-    init(bot: Bot, requestDeletion: ((Bot) -> Void)? = nil, chooseConversation: @escaping (String) -> Void = { _ in }) {
+    init(bot: Bot, selectedSession: String? = nil, requestDeletion: ((Bot) -> Void)? = nil, chooseConversation: @escaping (String) -> Void = { _ in }) {
         initialBot = bot
+        self.selectedSession = selectedSession
         self.requestDeletion = requestDeletion
         self.chooseConversation = chooseConversation
     }
@@ -3310,6 +3312,13 @@ struct MemberInformation: View {
                 // Connectors
                 MemberConnectorSection(presentation: connectorPresentation, botID: bot.id)
 
+                if state.workspace.cloudSetup?.user_managed_models == true {
+                    SkiffSectionHeader(p.text("对话模型", "Chat model"))
+                    CloudChoice(target: .bot(bot.id), value: bot.chat, title: p.text("此派派", "This Pai"))
+                    if let row = state.conversations.first(where: { $0.id == selectedSession && $0.botID == bot.id }) {
+                        CloudChoice(target: .session(row.id), value: row.chat, title: p.text("当前会话", "This chat"))
+                    }
+                }
                 // Skills
                 VStack(alignment: .leading, spacing: 8) {
                     SkiffSectionHeader(p.text("技能", "Skills")) {

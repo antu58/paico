@@ -30,117 +30,59 @@ internal value class CloudEngine private constructor(val wire: String) {
     }
 }
 
-internal data class CloudSelection(val engine: String, val model: String, val thinking: String) {
-    fun wire() = json("engine" to engine, "model" to model, "thinking" to thinking)
+data class CloudSelection(val account_id: String, val model: String, val thinking: String = "") {
+    fun wire() = json("account_id" to account_id, "model" to model).apply {
+        if (thinking.isNotBlank()) addProperty("thinking", thinking)
+    }
     companion object {
-        fun from(row: JsonObject) = CloudSelection(row.str("engine"), row.str("model"), row.str("thinking"))
+        fun from(row: JsonObject) = CloudSelection(row.str("account_id"), row.str("model"), row.str("thinking"))
     }
 }
 
-@ConsistentCopyVisibility
-data class CloudSetup internal constructor(
-    val authMode: String, val userManagedModels: Boolean, val authKind: String?, val setupRequired: Boolean,
-    val onboardingCompleted: Boolean, val loggedInCount: Int,
-    internal val chat: CloudSelection?, internal val exec: CloudSelection?
-) {
+data class CloudSetup(val authMode: String, val userManagedModels: Boolean, val setupRequired: Boolean, val loggedInCount: Int) {
     val needsSetup get() = userManagedModels && setupRequired
     internal fun wire() = json("auth_mode" to authMode, "user_managed_models" to userManagedModels,
-        "auth_kind" to authKind, "setup_required" to setupRequired, "onboarding_completed" to onboardingCompleted,
-        "logged_in_count" to loggedInCount, "chat_selection" to chat?.wire(), "exec_selection" to exec?.wire())
+        "setup_required" to setupRequired, "logged_in_count" to loggedInCount)
 
     companion object {
         internal fun from(row: JsonObject) = CloudSetup(row.str("auth_mode"), row.str("user_managed_models") == "true",
-            row.str("auth_kind").ifBlank { null }, row.str("setup_required") == "true", row.str("onboarding_completed") == "true",
-            row.str("logged_in_count").toIntOrNull() ?: 0, row.obj("chat_selection")?.let(CloudSelection::from),
-            row.obj("exec_selection")?.let(CloudSelection::from))
+            row.str("setup_required") == "true", row.str("logged_in_count").toIntOrNull() ?: 0)
     }
 }
 
-internal enum class CloudModelUse { Chat, Execution }
+internal val loginProviders = mapOf("openai-codex" to "ChatGPT", "anthropic" to "Claude", "github-copilot" to "GitHub Copilot",
+    "kimi-coding" to "Kimi Code", "xai" to "xAI", "openrouter" to "OpenRouter", "google" to "Google")
+internal val keyProviders = mapOf("deepseek" to "DeepSeek", "qwen" to "Qwen", "zai" to "Z.AI", "minimax" to "MiniMax",
+    "google" to "Google Gemini", "openai" to "OpenAI", "anthropic" to "Anthropic", "openrouter" to "OpenRouter",
+    "openai-completions" to "OpenAI · Completions", "anthropic-messages" to "Anthropic · Messages")
 
-internal data class CloudAgent(
-    val engine: CloudEngine, val name: String, val authKind: String, val found: Boolean, val loggedIn: Boolean,
-    val available: Boolean, val runnable: Boolean, val status: String, val version: String?,
-    val defaultModel: String?, val defaultThinking: String?, val models: List<ModelCapability>,
-    val recommendedChat: CloudSelection?, val recommendedExec: CloudSelection?
-) {
-    fun selection(model: ModelCapability, thinking: String? = null): CloudSelection {
-        val levels = model.supported_thinking_levels
-        val resolved = listOfNotNull(thinking, model.default_thinking, defaultThinking).firstOrNull(levels::contains)
-            ?: levels.firstOrNull().orEmpty()
-        return CloudSelection(engine.wire, model.id, resolved)
-    }
-
-    fun wire() = json("engine" to engine.wire, "name" to name, "auth_kind" to authKind, "found" to found,
-        "logged_in" to loggedIn, "available" to available, "runnable" to runnable, "status" to status, "version" to version,
-        "default_model" to defaultModel, "default_thinking" to defaultThinking, "models" to models,
-        "recommended_chat" to recommendedChat?.wire(), "recommended_exec" to recommendedExec?.wire())
+internal data class CloudAccount(val id: String, val provider: String, val status: String, val methods: List<String>,
+                                val name: String = "", val model: String = "", val base_url: String = "", val revision: String = "") {
+    val ready get() = status == "ready"
+    val key get() = id.startsWith("key_")
+    val title get() = if (key) listOfNotNull(name, keyProviders[provider]).joinToString(" · ") else loginProviders[provider] ?: "—"
 
     companion object {
-        fun from(row: JsonObject): CloudAgent? {
-            val engine = CloudEngine.from(row.str("engine")) ?: return null
-            val name = if (engine in CloudEngine.standard) engine.title else row.str("name").ifBlank { engine.title }
-            return CloudAgent(engine, name, row.str("auth_kind"),
-                row.str("found") == "true", row.str("logged_in") == "true", row.str("available") == "true", row.str("runnable") == "true",
-                row.str("status"), row.str("version").ifBlank { null }, row.str("default_model").ifBlank { null },
-                row.str("default_thinking").ifBlank { null }, row.rows("models").map(ModelCapability::from),
-                row.obj("recommended_chat")?.let(CloudSelection::from), row.obj("recommended_exec")?.let(CloudSelection::from))
-        }
+        fun from(row: JsonObject) = CloudAccount(row.str("id"), row.str("provider"), row.str("status"), row.strings("methods"),
+            row.str("name"), row.str("model"), row.str("base_url"), row.str("revision"))
     }
 }
-
-internal data class CloudCatalog(
-    val setup: CloudSetup, val engines: List<CloudAgent>, val recommendedChat: CloudSelection?, val recommendedExec: CloudSelection?
-) {
-    val installed get() = if (setup.userManagedModels) engines.filter { it.found } else emptyList()
-    val loggedIn get() = installed.filter { it.loggedIn }
-    val selectable get() = loggedIn.filter { it.models.isNotEmpty() }
-
-    fun validated(selection: CloudSelection?): CloudSelection? {
-        selection ?: return null
-        val model = selectable.firstOrNull { it.engine.wire == selection.engine }?.models?.firstOrNull { it.id == selection.model }
-            ?: return null
-        val levels = model.supported_thinking_levels
-        return selection.takeIf { if (levels.isEmpty()) it.thinking.isEmpty() else it.thinking in levels }
-    }
-
-    private fun recommendation(role: CloudModelUse, agent: CloudAgent) =
-        validated(if (role == CloudModelUse.Chat) agent.recommendedChat else agent.recommendedExec)?.takeIf { it.engine == agent.engine.wire }
-
-    fun recommended(role: CloudModelUse, preferred: CloudEngine? = null): CloudSelection? =
-        selectable.firstOrNull { it.engine == preferred }?.let { selection(role, it) }
-            ?: validated(if (role == CloudModelUse.Chat) recommendedChat else recommendedExec)
-            ?: selectable.firstOrNull()?.let { selection(role, it) }
-
-    fun selection(role: CloudModelUse, agent: CloudAgent): CloudSelection? = recommendation(role, agent)
-        ?: (agent.models.firstOrNull { it.id == agent.defaultModel } ?: agent.models.firstOrNull { it.is_default }
-            ?: agent.models.firstOrNull())?.let { agent.selection(it) }
-
-    fun needsRemoveConfirmation(engine: CloudEngine) = setup.loggedInCount <= 1 && loggedIn.any { it.engine == engine }
-
-    fun wire() = setup.wire().apply {
-        add("available_engines", json("list" to engines.map(CloudAgent::wire)).get("list"))
-        add("recommended_chat", recommendedChat?.wire())
-        add("recommended_exec", recommendedExec?.wire())
-    }
-
+internal data class CloudModel(val id: String, val thinking: List<String>)
+internal data class CloudCatalog(val accounts: List<CloudAccount>, val chat: CloudSelection?, val exec: CloudSelection?) {
     companion object {
-        fun from(row: JsonObject) = CloudCatalog(CloudSetup.from(row), row.rows("available_engines").mapNotNull(CloudAgent::from),
-            row.obj("recommended_chat")?.let(CloudSelection::from), row.obj("recommended_exec")?.let(CloudSelection::from))
+        fun from(row: JsonObject) = CloudCatalog(row.rows("accounts").map(CloudAccount::from),
+            row.obj("chat")?.let(CloudSelection::from), row.obj("exec")?.let(CloudSelection::from))
     }
 }
 
-// Deliberately not a data class: its printable representation never contains authorization material.
 internal class CloudLoginSession(
-    val id: String, val engine: CloudEngine, val status: Status, val expiresAt: Instant,
+    val id: String, val status: Status, val expiresAt: Instant,
     val flow: Flow? = null, val authUrl: String? = null, val userCode: String? = null,
-    val instructions: Instructions? = null, val agents: CloudCatalog? = null
 ) {
     enum class Status(val wire: String) {
         Pending("pending"), Completed("completed"), Failed("failed"), Expired("expired"), Canceled("canceled")
     }
-    enum class Flow(val wire: String) { DeviceCode("device_code"), CallbackUrl("callback_url") }
-    class Instructions(val zh: String, val en: String)
+    enum class Flow(val wire: String) { DeviceCode("device_code"), CallbackUrl("callback_url"), CopyCode("copy_code") }
     val deviceCode get() = userCode?.trim()?.takeIf { status == Status.Pending && flow == Flow.DeviceCode && it.isNotEmpty() }
     val pendingId get() = id.takeIf { status == Status.Pending }
     val browserUrl: String? get() {
@@ -149,9 +91,8 @@ internal class CloudLoginSession(
         return authUrl.takeIf { uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrEmpty() && uri.userInfo == null }
     }
 
-    fun wire() = json("session_id" to id, "engine" to engine.wire, "status" to status.wire, "expires_at" to expiresAt.toString(),
-        "flow" to flow?.wire, "auth_url" to authUrl, "user_code" to userCode,
-        "instructions" to instructions?.let { json("zh" to it.zh, "en" to it.en) }, "agents" to agents?.wire())
+    fun wire() = json("session_id" to id, "status" to status.wire, "expires_at" to expiresAt.toString(),
+        "flow" to flow?.wire, "auth_url" to authUrl, "user_code" to userCode)
 
     companion object {
         fun validCallback(text: String) = text.isNotEmpty() && text.toByteArray(Charsets.UTF_8).size <= 8192
@@ -159,13 +100,11 @@ internal class CloudLoginSession(
             val raw = row.str("status")
             val status = if (raw == "succeeded") Status.Completed
                 else Status.entries.firstOrNull { it.wire == raw } ?: throw CloudFailure(CloudCode.Unavailable)
-            val engine = CloudEngine.from(row.str("engine")) ?: throw CloudFailure(CloudCode.Unavailable)
             val deadline = runCatching { Instant.parse(row.str("expires_at")) }.getOrNull() ?: throw CloudFailure(CloudCode.Unavailable)
             val id = row.str("session_id").takeIf(cloudSessionId::matches) ?: throw CloudFailure(CloudCode.Unavailable)
-            return CloudLoginSession(id, engine, status, deadline,
+            return CloudLoginSession(id, status, deadline,
                 Flow.entries.firstOrNull { it.wire == row.str("flow") }, row.str("auth_url").ifBlank { null },
-                row.str("user_code").ifBlank { null }, row.obj("instructions")?.let { Instructions(it.str("zh"), it.str("en")) },
-                row.obj("agents")?.let(CloudCatalog::from))
+                row.str("user_code").ifBlank { null })
         }
     }
 }
@@ -189,7 +128,8 @@ internal enum class CloudCode(val wire: String) {
     SetupRequired("CLOUD_AGENT_SETUP_REQUIRED"), ConfirmLast("LAST_CLOUD_AGENT_CONFIRM_REQUIRED"),
     PlatformManaged("CLOUD_MODE_PLATFORM_MANAGED"), InvalidCallback("INVALID_CLI_CALLBACK"),
     InvalidSelection("INVALID_CLOUD_SELECTION"), LoginMissing("CLI_LOGIN_NOT_FOUND"),
-    LoginNotPending("CLI_LOGIN_NOT_PENDING"), AgentMissing("CLOUD_AGENT_NOT_FOUND"), Unavailable("CLOUD_AGENT_UNAVAILABLE");
+    LoginNotPending("CLI_LOGIN_NOT_PENDING"), AgentMissing("CLOUD_ACCOUNT_NOT_FOUND"),
+    TestLimit("CLOUD_TEST_LIMIT"), TestFailed("CLOUD_TEST_FAILED"), Unavailable("CLOUD_AGENT_UNAVAILABLE");
 
     companion object {
         fun from(error: Throwable): CloudCode? = when (error) {
@@ -210,93 +150,100 @@ internal val CloudEngine.previewNativeModel get() = when (this) {
     else -> null
 }
 
-internal class PreviewCloud(private val mode: CloudPreviewMode, var expireNextLogin: Boolean = false,
-                            private val agentCount: Int = CloudEngine.standard.size) {
-    private val logged = if (mode == CloudPreviewMode.Managed) mutableSetOf(CloudEngine.Codex, CloudEngine.Claude) else mutableSetOf()
-    private var chat = if (logged.isNotEmpty()) CloudSelection("codex", "preview-fast", "low") else null
-    private var exec = if (logged.isNotEmpty()) CloudSelection("claude", "preview-pro", "high") else null
-    private var completed = mode == CloudPreviewMode.Managed
+internal class PreviewCloud(mode: CloudPreviewMode, var expireNextLogin: Boolean = false) {
+    private val platform = mode == CloudPreviewMode.Platform
+    private var chat = if (mode == CloudPreviewMode.Onboarding) null else CloudSelection("oauth_google", "gemini-pro")
+    private var exec: CloudSelection? = null
+    private val accounts = loginProviders.keys.filter { !platform || it == "google" }.map { p ->
+        val methods = when (p) {
+            "openai-codex" -> listOf("browser", "device_code")
+            "anthropic" -> listOf("browser", "copy_code")
+            "google", "openrouter" -> listOf("browser")
+            else -> listOf("device_code")
+        }
+        CloudAccount("oauth_$p", p, if (chat?.account_id == "oauth_$p") "ready" else "disconnected",
+            if (platform) emptyList() else methods, revision = "preview")
+    }.toMutableList()
     private var login: CloudLoginSession? = null
+    private var target = ""
     private var reads = 0
 
-    fun catalog(): CloudCatalog {
-        val platform = mode == CloudPreviewMode.Platform
-        val platformChat = CloudSelection("codex", "preview-fast", "low")
-        val platformExec = CloudSelection("agy", "preview-pro", "high")
-        val engines = if (platform) emptyList() else CloudEngine.standard.take(agentCount).map { engine ->
-            val signedIn = engine in logged
-            val native = engine.previewNativeModel
-            val models = if (native != null) listOf(ModelCapability(native, is_default = true)) else listOf(
-                ModelCapability("preview-fast", if (mode == CloudPreviewMode.Managed && engine == CloudEngine.Claude) "Sonnet" else "Swift", true, listOf("low", "medium"), "low"),
-                ModelCapability("preview-pro", "Pro", false, listOf("high"), "high"),
-                ModelCapability("preview-simple", "Mini")
-            )
-            CloudAgent(engine, engine.title, "cli_login", true, signedIn, signedIn, signedIn,
-                if (signedIn) "available" else "unavailable", null, null, null, if (signedIn) models else emptyList(),
-                CloudSelection(engine.wire, native ?: "preview-fast", if (native == null) "low" else "").takeIf { signedIn },
-                CloudSelection(engine.wire, native ?: "preview-pro", if (native == null) "high" else "").takeIf { signedIn })
-        }
-        val setup = CloudSetup(if (platform) "platform_managed" else "user_cli", !platform,
-            "cli_login".takeUnless { platform }, !platform && (!completed || chat == null || exec == null),
-            platform || completed, logged.size, if (platform) platformChat else chat, if (platform) platformExec else exec)
-        return CloudCatalog(setup, engines, engines.firstNotNullOfOrNull { it.recommendedChat }, engines.firstNotNullOfOrNull { it.recommendedExec })
-    }
-
+    fun catalog() = CloudCatalog(accounts.toList(), chat, exec)
+    fun setup() = CloudSetup(if (platform) "platform_managed" else "user_cli", !platform,
+        !platform && accounts.none { it.ready && it.id == chat?.account_id }, accounts.count { it.ready })
     private fun fail(code: CloudCode): Nothing = throw ApiFailure(409, json("code" to code.wire))
-
+    private fun account(id: String) = accounts.firstOrNull { it.id == id } ?: fail(CloudCode.AgentMissing)
+    private fun finish(current: CloudLoginSession, status: CloudLoginSession.Status): JsonObject {
+        if (status == CloudLoginSession.Status.Completed) {
+            val a = account(target)
+            accounts[accounts.indexOf(a)] = a.copy(status = "ready")
+        }
+        return CloudLoginSession(current.id, status, current.expiresAt).also { login = it }.wire()
+    }
     fun request(path: String, method: String, body: JsonObject?): JsonObject {
-        if (path.substringBefore('?') == "/api/v1/cloud/agents" && method == "GET") return catalog().wire()
-        if (mode == CloudPreviewMode.Platform) fail(CloudCode.PlatformManaged)
+        val base = "/api/v1/cloud/agents"
+        if (path == base && method == "GET") return json("accounts" to accounts, "chat" to chat?.wire(), "exec" to exec?.wire())
+        if (path.startsWith("$base?account_id=")) {
+            val a = account(path.substringAfter('='))
+            if (!a.ready) fail(CloudCode.InvalidSelection)
+            val prefix = if (a.provider == "google") "gemini" else a.provider
+            return json("id" to a.id, "models" to if (a.key) listOf(json("id" to a.model)) else
+                listOf(json("id" to "$prefix-pro", "thinking" to listOf("low", "medium", "high")), json("id" to "$prefix-fast")))
+        }
+        if (platform) fail(CloudCode.PlatformManaged)
         if (path == "/api/v1/cloud/preferences" && method == "PATCH") {
-            val nextChat = catalog().validated(body?.obj("chat")?.let(CloudSelection::from)) ?: fail(CloudCode.InvalidSelection)
-            val nextExec = catalog().validated(body?.obj("exec")?.let(CloudSelection::from)) ?: fail(CloudCode.InvalidSelection)
-            chat = nextChat; exec = nextExec
-            completed = completed || body?.str("complete_onboarding") == "true"
-            return catalog().wire()
+            if (body?.has("chat") == true) chat = body.obj("chat")?.let(CloudSelection::from)
+            if (body?.has("exec") == true) exec = body.obj("exec")?.let(CloudSelection::from)
+            return JsonObject()
         }
-        val parts = path.substringBefore('?').removePrefix("/api/v1/cloud/agents/").split('/')
-        if (method == "DELETE" && parts.size == 1) {
-            val engine = CloudEngine.from(parts[0]) ?: fail(CloudCode.AgentMissing)
-            if (engine !in logged) fail(CloudCode.AgentMissing)
-            if (catalog().needsRemoveConfirmation(engine) && !path.endsWith("?confirm=true")) fail(CloudCode.ConfirmLast)
-            logged.remove(engine)
-            if (chat?.engine == engine.wire) chat = catalog().recommended(CloudModelUse.Chat)
-            if (exec?.engine == engine.wire) exec = catalog().recommended(CloudModelUse.Execution)
-            if (logged.isEmpty()) completed = false
-            return catalog().wire()
+        if (path == base && method == "POST" && body != null) {
+            val id = "key_" + UUID.randomUUID().toString().replace("-", "")
+            accounts += CloudAccount(id, body.str("provider"), "ready", emptyList(), body.str("name"), body.str("model"), body.str("base_url"), "preview")
+            return json("id" to id)
         }
-        if (method == "POST" && parts.drop(1) == listOf("login", "start")) {
-            val engine = catalog().installed.firstOrNull { it.engine.wire == parts[0] }?.engine ?: fail(CloudCode.AgentMissing)
-            val flow = if (engine in listOf(CloudEngine.Claude, CloudEngine.Gemini, CloudEngine.Agy))
-                CloudLoginSession.Flow.CallbackUrl else CloudLoginSession.Flow.DeviceCode
-            val code = "DEMO-CODE".takeIf { engine in listOf(CloudEngine.Codex, CloudEngine.Copilot, CloudEngine.Kimi) }
-            val help = when {
-                flow == CloudLoginSession.Flow.CallbackUrl -> CloudLoginSession.Instructions(
-                    "在浏览器中授权后，粘贴回调链接或授权码。", "Authorize in the browser, then paste the callback link or code.")
-                code != null -> CloudLoginSession.Instructions("在浏览器中输入设备码，然后返回。", "Enter the device code in the browser, then return.")
-                else -> CloudLoginSession.Instructions("在浏览器中授权后返回。", "Authorize in the browser, then return.")
+        val parts = path.substringBefore('?').removePrefix("$base/").split('/')
+        if (parts.first() == "login") {
+            val current = login?.takeIf { it.id == parts[1] } ?: fail(CloudCode.LoginMissing)
+            if (current.pendingId == null) return current.wire()
+            return when (parts.getOrNull(2)) {
+                "cancel" -> finish(current, CloudLoginSession.Status.Canceled)
+                "callback" -> {
+                    if (body?.str("callback").isNullOrBlank() || current.deviceCode != null) fail(CloudCode.InvalidCallback)
+                    finish(current, CloudLoginSession.Status.Completed)
+                }
+                else -> when {
+                    expireNextLogin -> { expireNextLogin = false; finish(current, CloudLoginSession.Status.Expired) }
+                    current.deviceCode != null && ++reads >= 3 -> finish(current, CloudLoginSession.Status.Completed)
+                    else -> current.wire()
+                }
             }
-            return CloudLoginSession(UUID.randomUUID().toString().replace("-", ""), engine, CloudLoginSession.Status.Pending,
-                Instant.now().plusSeconds(300), flow, "https://example.invalid/authorize", code, help)
-                .also { login = it; reads = 0 }.wire()
         }
-        val current = login?.takeIf { parts.firstOrNull() == "login" && parts.getOrNull(1) == it.id } ?: fail(CloudCode.LoginMissing)
-        if (current.status != CloudLoginSession.Status.Pending) return current.wire()
-        val status = when {
-            method == "POST" && parts.getOrNull(2) == "callback" -> {
-                if (current.flow != CloudLoginSession.Flow.CallbackUrl || body?.str("callback") != "demo") fail(CloudCode.InvalidCallback)
-                CloudLoginSession.Status.Completed
+        val a = account(parts.first())
+        val i = accounts.indexOf(a)
+        when {
+            method == "DELETE" -> {
+                if ((setup().loggedInCount <= 1 || a.id == chat?.account_id || a.id == exec?.account_id) &&
+                    !path.endsWith("?confirm=${a.revision}")) fail(CloudCode.ConfirmLast)
+                if (a.key) accounts.removeAt(i) else accounts[i] = a.copy(status = "disconnected")
             }
-            method == "POST" && parts.getOrNull(2) == "cancel" -> CloudLoginSession.Status.Canceled
-            method == "GET" && expireNextLogin -> {
-                expireNextLogin = false
-                CloudLoginSession.Status.Expired
+            method == "PATCH" && body != null -> accounts[i] = a.copy(name = body.str("name", a.name),
+                model = body.str("model", a.model), provider = body.str("provider", a.provider), base_url = body.str("base_url", a.base_url),
+                status = when (body.str("enabled")) { "true" -> "ready"; "false" -> "disabled"; else -> a.status })
+            path.endsWith("/test") && a.key && a.ready -> Unit
+            path.endsWith("/login/start") -> {
+                val option = body?.str("method")?.takeIf { it in a.methods } ?: fail(CloudCode.InvalidSelection)
+                target = a.id; reads = 0
+                val flow = when (option) {
+                    "device_code" -> CloudLoginSession.Flow.DeviceCode
+                    "copy_code" -> CloudLoginSession.Flow.CopyCode
+                    else -> CloudLoginSession.Flow.CallbackUrl
+                }
+                return CloudLoginSession(UUID.randomUUID().toString().replace("-", ""), CloudLoginSession.Status.Pending,
+                    Instant.now().plusSeconds(300), flow, "https://example.invalid/", "DEMO-CODE".takeIf { option == "device_code" })
+                    .also { login = it }.wire()
             }
-            method == "GET" && ++reads >= 3 && current.flow == CloudLoginSession.Flow.DeviceCode -> CloudLoginSession.Status.Completed
-            else -> return current.wire()
+            else -> fail(CloudCode.Unavailable)
         }
-        if (status == CloudLoginSession.Status.Completed) logged.add(current.engine)
-        return CloudLoginSession(current.id, current.engine, status, current.expiresAt,
-            agents = catalog().takeIf { status == CloudLoginSession.Status.Completed }).also { login = it }.wire()
+        return JsonObject()
     }
 }

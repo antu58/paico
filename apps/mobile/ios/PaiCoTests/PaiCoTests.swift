@@ -384,102 +384,11 @@ final class ChatDeviceFilesTests: XCTestCase {
 }
 
 final class CloudPreferencesTests: XCTestCase {
-    @MainActor private func pendingLogin(_ engine: CloudEngine, client: PreviewCloudClient) async throws -> CloudLoginState {
-        let flow = CloudLoginState()
-        flow.start(engine, client: client, usable: { true }, accept: { value in
-            flow.accept(value) { _, _ in XCTFail("Unexpected completion") }
-        }, modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
-        while flow.busy { await Task.yield() }
-        XCTAssertNotNil(flow.session)
-        return flow
-    }
-
-    @MainActor func testCodexResumeReadsImmediatelyAndCompletesOnceWithCatalog() async throws {
-        let client = PreviewCloudClient(.onboarding)
-        let flow = try await pendingLogin(.codex, client: client)
-        let pending = try XCTUnwrap(flow.session)
-        let started = expectation(description: "Polling in foreground")
-        let initial = Task {
-            await flow.poll(client: client, usable: { started.fulfill(); return true }, accept: { _ in XCTFail() },
-                            modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
-        }
-        await fulfillment(of: [started], timeout: 1)
-        initial.cancel()
-        await initial.value
-        // The next read observes authorization completed while the app was inactive.
-        for _ in 0..<2 { _ = try await client.cloudLogin(pending.session_id) }
-        var receipts = 0
-        func complete(_ engine: CloudEngine, _ catalog: CloudCatalog?) {
-            XCTAssertEqual(engine, .codex)
-            XCTAssertEqual(catalog?.loggedIn.map(\.engine), [.codex])
-            receipts += 1
-        }
-        let start = ContinuousClock.now
-        await flow.poll(client: client, usable: { true }, accept: { flow.accept($0, completed: complete) },
-                        modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
-        XCTAssertLessThan(start.duration(to: .now), .seconds(1))
-        XCTAssertFalse(flow.isOpen)
-        XCTAssertNil(flow.session)
-        flow.reconcile(client.catalog, completed: complete)
-        XCTAssertEqual(receipts, 1)
-    }
-
-    @MainActor func testCloudLoginReconcilesOnlyPendingEngineAndAcceptsSucceeded() async throws {
-        let client = PreviewCloudClient(.onboarding)
-        let flow = try await pendingLogin(.codex, client: client)
-        let id = try XCTUnwrap(flow.session?.session_id)
-        flow.reconcile(client.catalog) { _, _ in XCTFail() }
-        let wire = MockProtocol.json(["session_id": id, "engine": "codex", "status": "succeeded", "expires_at": ""])
-        let success = try JSONDecoder().decode(CloudLoginSession.self, from: wire)
-        var refresh = false
-        flow.accept(success) { engine, catalog in refresh = engine == .codex && catalog == nil }
-        XCTAssertTrue(refresh)
-        XCTAssertFalse(flow.isOpen)
-
-        let resumed = try await pendingLogin(.codex, client: client)
-        let pending = try XCTUnwrap(resumed.session)
-        for _ in 0..<3 { _ = try await client.cloudLogin(pending.session_id) }
-        var signedIn: [CloudEngine] = []
-        resumed.reconcile(client.catalog) { _, catalog in signedIn = catalog?.loggedIn.map(\.engine) ?? [] }
-        XCTAssertEqual(signedIn, [.codex])
-        XCTAssertFalse(resumed.isOpen)
-        resumed.accept(pending) { _, _ in XCTFail() }
-        XCTAssertNil(resumed.session)
-    }
-
-    @MainActor func testAgyCallbackAndNonSuccessLoginStates() async throws {
-        let client = PreviewCloudClient(.onboarding)
-        let flow = try await pendingLogin(.agy, client: client)
-        var signedIn = false
-        flow.submit("demo", client: client, usable: { true }, accept: { value in
-            flow.accept(value) { engine, catalog in signedIn = catalog?.loggedIn.first?.engine == engine && engine == .agy }
-        }, modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
-        while flow.busy { await Task.yield() }
-        XCTAssertTrue(signedIn)
-        XCTAssertFalse(flow.isOpen)
-        for status in [CloudLoginSession.Status.failed, .expired, .canceled] {
-            let attempt = try await pendingLogin(.codex, client: client)
-            attempt.reconcile(client.catalog) { _, _ in XCTFail("Agy is not Codex") }
-            var next = try XCTUnwrap(attempt.session)
-            next.status = status
-            attempt.accept(next) { _, _ in XCTFail() }
-            XCTAssertTrue(attempt.isOpen)
-            XCTAssertNotNil(attempt.issue)
-            XCTAssertNil(attempt.session)
-        }
-        let canceled = try await pendingLogin(.codex, client: client)
-        var late = try XCTUnwrap(canceled.session)
-        canceled.close(client: client, usable: { true })
-        late.status = .completed
-        canceled.accept(late) { _, _ in XCTFail() }
-    }
-
     func testFutureLoginIsDecodedWithoutExposingAuthorizationMaterial() throws {
-        let wire = MockProtocol.json(["session_id": "private-session", "engine": "next-cli", "status": "pending",
+        let wire = MockProtocol.json(["session_id": "private-session", "status": "pending",
             "expires_at": "2027-01-01T00:00:00Z", "flow": "device_code", "auth_url": "https://example.invalid/authorize",
             "user_code": "  "])
         let session = try JSONDecoder().decode(CloudLoginSession.self, from: wire)
-        XCTAssertEqual(session.engine.rawValue, "next-cli")
         XCTAssertNotNil(session.browserURL)
         XCTAssertNil(session.deviceCode)
         XCTAssertEqual(String(describing: session), "CloudLoginSession(pending)")
@@ -502,61 +411,6 @@ final class CloudPreferencesTests: XCTestCase {
             XCTAssertEqual(result?.thinking, "")
             XCTAssertEqual(result?.model, agent.model)
         }
-    }
-
-    func testOpenEngineIDsAndPreferredRowFallback() throws {
-        let standard = CloudEngine.standard
-        XCTAssertEqual(standard.map(\.title), ["Codex", "Claude Code", "Gemini CLI", "Agy", "ZCode",
-                                            "GitHub Copilot CLI", "Cursor CLI", "Kimi Code CLI"])
-        let ids = standard.map(\.rawValue) + ["next-cli"]
-        let rows: [[String: Any]] = ids.map { id in
-            ["engine": id, "name": "Server label", "auth_kind": "cli_login", "found": id != "zcode",
-             "logged_in": id != "agy", "available": true, "runnable": true,
-             "default_model": "second", "models": [["id": "first", "is_default": true], ["id": "second", "supported_thinking_levels": []]],
-             "recommended_chat": ["engine": "codex", "model": "first", "thinking": ""],
-             "recommended_exec": ["engine": id, "model": "missing", "thinking": "high"]]
-        }
-        let wire: [String: Any] = ["auth_mode": "user_cli", "user_managed_models": true, "setup_required": true,
-            "onboarding_completed": false, "logged_in_count": 7, "available_engines": rows,
-            "recommended_chat": ["engine": "kimi", "model": "first", "thinking": ""]]
-        let catalog = try JSONDecoder().decode(CloudCatalog.self, from: JSONSerialization.data(withJSONObject: wire))
-        XCTAssertEqual(catalog.available_engines.map { $0.engine.rawValue }, ids)
-        XCTAssertEqual(catalog.available_engines.first?.title, "Codex")
-        XCTAssertEqual(catalog.installed.last?.title, "Server label")
-        XCTAssertFalse(catalog.installed.contains { $0.engine == .zcode })
-        XCTAssertFalse(catalog.selectable.contains { $0.engine == .agy })
-        XCTAssertEqual(catalog.recommended(.chat)?.engine, "kimi")
-        XCTAssertEqual(catalog.recommended(.chat, preferred: .cursor), .init(engine: "cursor", model: "second", thinking: ""))
-        XCTAssertEqual(catalog.recommended(.execution, preferred: .copilot), .init(engine: "copilot", model: "second", thinking: ""))
-        XCTAssertNil(catalog.validated(.init(engine: "kimi", model: "default", thinking: "")))
-    }
-
-    @MainActor func testNativeModelsAcrossEnginesAndExpiredRetry() async throws {
-        let fixture = PreviewCloudClient(.onboarding, expireNextLogin: true)
-        let first = try await fixture.startCloudLogin(.cursor)
-        let expired = try await fixture.cloudLogin(first.session_id)
-        XCTAssertEqual(expired.status, .expired)
-        XCTAssertNil(expired.browserURL)
-        for engine in [CloudEngine.cursor, .copilot, .kimi] {
-            var login = try await fixture.startCloudLogin(engine)
-            XCTAssertNotEqual(first.session_id, login.session_id)
-            XCTAssertEqual(login.flow, .device_code)
-            XCTAssertNotNil(login.browserURL)
-            XCTAssertEqual(login.deviceCode == nil, engine == .cursor)
-            login.flow = .callback_url
-            XCTAssertNil(login.deviceCode)
-            for _ in 0..<3 { login = try await fixture.cloudLogin(login.session_id) }
-            let catalog = try XCTUnwrap(login.agents)
-            let expected = CloudSelection(engine: engine.rawValue, model: engine == .kimi ? "default" : "auto", thinking: "")
-            XCTAssertEqual(catalog.recommended(.chat, preferred: engine), expected)
-            XCTAssertEqual(catalog.recommended(.execution, preferred: engine), expected)
-        }
-        let chat = try XCTUnwrap(fixture.catalog.recommended(.chat, preferred: .cursor))
-        let exec = try XCTUnwrap(fixture.catalog.recommended(.execution, preferred: .kimi))
-        let result = try await fixture.saveCloudPreferences(chat: chat, exec: exec, complete: true)
-        XCTAssertFalse(result.setup.setup_required)
-        XCTAssertEqual(result.setup.chat_selection, chat)
-        XCTAssertEqual(result.setup.exec_selection, exec)
     }
 
     func testCloudNodeDecodesLegacyExecutionSelection() throws {
@@ -589,17 +443,8 @@ final class CloudPreferencesTests: XCTestCase {
         XCTAssertThrowsError(try decoder.decode(NodeAgent.self, from: Data(#"{"ready":"true"}"#.utf8)))
     }
 
-    func testCloudSelectionWithoutThinkingLevel() throws {
-        for json in [#"{"engine":"cursor","model":"auto"}"#,
-                     #"{"engine":"cursor","model":"auto","thinking":null}"#,
-                     #"{"engine":"cursor","model":"auto","thinking":""}"#] {
-            let selection = try JSONDecoder().decode(CloudSelection.self, from: Data(json.utf8))
-            XCTAssertEqual(selection, CloudSelection(engine: "cursor", model: "auto", thinking: ""))
-        }
-    }
-
     func testWorkspaceCloudProjectionPreservesMissingAndClearsExplicitNull() throws {
-        let data = Data(#"{"cloud_setup":{"auth_mode":"user_cli","user_managed_models":true,"auth_kind":"cli_login","setup_required":true,"onboarding_completed":false,"logged_in_count":0,"chat_selection":null,"exec_selection":null}}"#.utf8)
+        let data = Data(#"{"cloud_setup":{"auth_mode":"user_cli","user_managed_models":true,"setup_required":true,"logged_in_count":0}}"#.utf8)
         let decoder = JSONDecoder()
         let initial = try decoder.decode(Repository.Snapshot.self, from: data).applying(to: Workspace())
         XCTAssertEqual(initial.cloudSetup?.needsSetup, true)
@@ -609,57 +454,29 @@ final class CloudPreferencesTests: XCTestCase {
         XCTAssertNil(cleared.cloudSetup)
     }
 
-    @MainActor func testSetupUsesRoleRecommendationsAndConcreteThinking() async throws {
-        let fixture = PreviewCloudClient(.onboarding)
-        let login = try await fixture.startCloudLogin(.claude)
-        let completed = try await fixture.submitCloudCallback(login.session_id, callback: "demo")
-        let catalog = try XCTUnwrap(completed.agents)
-        let chat = try XCTUnwrap(catalog.recommended(.chat, preferred: .claude))
-        let exec = try XCTUnwrap(catalog.recommended(.execution, preferred: .claude))
-        XCTAssertEqual(chat, .init(engine: "claude", model: "preview-fast", thinking: "low"))
-        XCTAssertEqual(exec, .init(engine: "claude", model: "preview-pro", thinking: "high"))
-        XCTAssertTrue(catalog.setup.needsSetup)
-        let agent = try XCTUnwrap(catalog.selectable.first)
-        let noThinking = try XCTUnwrap(agent.models.first { $0.id == "preview-simple" })
-        let selection = agent.selection(for: noThinking, keeping: "high")
-        XCTAssertEqual(selection.thinking, "")
-        XCTAssertEqual(catalog.validated(selection), selection)
-        XCTAssertNil(catalog.validated(.init(engine: "codex", model: chat.model, thinking: chat.thinking)))
-        let saved = try await fixture.saveCloudPreferences(chat: chat, exec: exec, complete: true)
-        XCTAssertFalse(saved.setup.needsSetup)
-        XCTAssertEqual(saved.setup.chat_selection, chat)
-        XCTAssertEqual(saved.setup.exec_selection, exec)
-    }
-
-    @MainActor func testLoginFlowRemainsPendingUntilCompletionAndCancels() async throws {
-        let fixture = PreviewCloudClient(.onboarding)
-        let initial = try await fixture.startCloudLogin(.claude)
-        XCTAssertEqual(initial.status, .pending)
-        XCTAssertEqual(initial.flow, .callback_url)
-        XCTAssertNotNil(initial.browserURL)
-        XCTAssertNotNil(initial.deadline)
-        do {
-            _ = try await fixture.submitCloudCallback(initial.session_id, callback: "bad")
-            XCTFail("Invalid callback was accepted")
-        } catch CloudFailure.invalidCallback {}
-        let stillPending = try await fixture.cloudLogin(initial.session_id)
-        XCTAssertEqual(stillPending.status, .pending)
-        let canceled = try await fixture.cancelCloudLogin(initial.session_id)
-        XCTAssertEqual(canceled.status, .canceled)
-        XCTAssertNil(canceled.browserURL)
-        XCTAssertNil(canceled.pendingID)
-        XCTAssertFalse(CloudLoginSession.validCallback(String(repeating: "好", count: 3000)))
-        let device = try await fixture.startCloudLogin(.codex)
-        XCTAssertEqual(device.flow, .device_code)
-        XCTAssertNotNil(device.user_code)
-        for _ in 0..<2 {
-            let waiting = try await fixture.cloudLogin(device.session_id)
-            XCTAssertEqual(waiting.status, .pending)
-        }
-        let finished = try await fixture.cloudLogin(device.session_id)
-        XCTAssertEqual(finished.status, .completed)
-        XCTAssertNil(finished.user_code)
-        XCTAssertNil(finished.auth_url)
+    @MainActor func testChatOnlyAndIndependentExecution() async throws {
+        let client = PreviewCloudClient(.onboarding)
+        XCTAssertEqual(client.catalog.accounts.map(\.title), ["ChatGPT","Claude","GitHub Copilot","Kimi Code","xAI","OpenRouter","Google"])
+        let pending = try await client.startCloudLogin("oauth_anthropic", method: "copy_code")
+        XCTAssertEqual(pending.flow, .copy_code)
+        let completed = try await client.submitCloudCallback(pending.session_id, callback: "code#state")
+        XCTAssertNil(completed.auth_url)
+        XCTAssertTrue(client.setup.needsSetup)
+        try await client.saveKey(nil, fields: ["provider":"google", "name":"Fixture", "model":"one", "api_key":"synthetic"])
+        let key = try XCTUnwrap(client.catalog.accounts.last)
+        let models = try await client.cloudModels(key.id)
+        XCTAssertNil(models.first?.thinking)
+        try await client.saveCloud(.chat, .init(account_id: key.id, model: "one"))
+        XCTAssertFalse(client.setup.needsSetup)
+        XCTAssertNil(client.catalog.exec)
+        do { try await client.removeCloudAgent(key.id, confirm: nil); XCTFail() } catch CloudFailure.confirmLast {}
+        do { try await client.removeCloudAgent(key.id, confirm: "stale"); XCTFail() } catch CloudFailure.unavailable {}
+        try await client.removeCloudAgent(key.id, confirm: key.revision)
+        XCTAssertTrue(client.setup.needsSetup)
+        let device = try await client.startCloudLogin("oauth_xai", method: "device_code")
+        XCTAssertNotNil(device.deviceCode)
+        let canceled = try await client.cancelCloudLogin(device.session_id)
+        XCTAssertNil(canceled.deviceCode)
     }
 
     @MainActor func testOwnerAPIPathsBodiesAndRedactedErrors() async throws {
@@ -673,81 +490,52 @@ final class CloudPreferencesTests: XCTestCase {
         let repo = Repository(auth: auth)
         let sessionID = String(repeating: "a", count: 32)
         let sessionPath = "/api/v1/cloud/agents/login/" + sessionID
-        let match: [(String, String)] = [
-            ("GET", "/api/v1/cloud/agents"), ("GET", "/api/v1/cloud/agents"), ("POST", "/api/v1/cloud/agents/claude/login/start"),
-            ("GET", sessionPath), ("POST", sessionPath + "/callback"),
-            ("POST", sessionPath + "/cancel"), ("PATCH", "/api/v1/cloud/preferences"),
-            ("DELETE", "/api/v1/cloud/agents/claude")
-        ]
-        let catalog = try JSONEncoder().encode(PreviewCloudClient(.onboarding).catalog.setup)
-        var call = 0
+        let root = "/api/v1/cloud/agents"
+        let routes = [root, root, root + "/oauth_anthropic/login/start", sessionPath + "/callback",
+                      sessionPath + "/cancel", "/api/v1/cloud/preferences", "/api/v1/bots/one",
+                      "/api/v1/sessions/two/state", root, root + "/key_one", root + "/key_one/test", root + "/key_one"]
+        var count = 0
         MockProtocol.respond = { request in
-            guard call < match.count else { return (500, Data()) }
-            let route = match[call]
-            call += 1
-            XCTAssertEqual(request.httpMethod, route.0)
-            XCTAssertEqual(request.url?.path, route.1)
-            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic-owner")
-            if request.url?.path == sessionPath + "/callback" {
-                let payload = try? JSONSerialization.jsonObject(with: body(request))
-                XCTAssertEqual(payload as? [String: String], ["callback": "demo"])
-                return (400, MockProtocol.json(["code": "INVALID_CLI_CALLBACK", "error": "synthetic untrusted diagnostics"]))
+            defer { count += 1 }
+            XCTAssertEqual(request.url?.path, routes[count])
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+            XCTAssertFalse(request.httpShouldHandleCookies)
+            let fields = (try? JSONSerialization.jsonObject(with: body(request))) as? [String: Any]
+            switch count {
+            case 0: return (200, MockProtocol.json(["accounts": []]))
+            case 1:
+                XCTAssertEqual(request.url?.query, "account_id=oauth_google")
+                return (200, MockProtocol.json(["id":"oauth_google","models":[["id":"one"]]]))
+            case 2,4:
+                if count == 2 { XCTAssertEqual(fields?["method"] as? String, "copy_code") }
+                return (200, MockProtocol.json(["session_id":sessionID, "status": count == 2 ? "pending" : "canceled", "expires_at":"2028-01-01T00:00:00Z"]))
+            case 3:
+                XCTAssertEqual(fields?["callback"] as? String, "demo")
+                return (400, MockProtocol.json(["code":"INVALID_CLI_CALLBACK","error":"untrusted"]))
+            case 5:
+                XCTAssertEqual(fields?.count, 1)
+                XCTAssertEqual(fields?["chat"] as? [String:String], ["account_id":"oauth_google","model":"one"])
+            case 6,7: XCTAssertTrue(fields?["chat"] is NSNull)
+            case 8: XCTAssertEqual(fields?["api_key"] as? String, "fixture")
+            case 9: XCTAssertNil(fields?["api_key"])
+            case 11: XCTAssertEqual(request.url?.query, "confirm=revision2")
+            default: break
             }
-            if request.httpMethod == "PATCH" {
-                let payload = (try? JSONSerialization.jsonObject(with: body(request))) as? [String: Any]
-                XCTAssertEqual(Set(payload?.keys.map { $0 } ?? []), ["chat", "exec", "complete_onboarding"])
-                XCTAssertEqual(payload?["complete_onboarding"] as? Bool, true)
-                XCTAssertEqual((payload?["exec"] as? [String: String])?["thinking"], "")
-                return (200, catalog)
-            }
-            XCTAssertTrue(body(request).isEmpty)
-            XCTAssertEqual(request.url?.query, call == 2 ? "engine=codex" : request.httpMethod == "DELETE" ? "confirm=true" : nil)
-            if request.url?.path == "/api/v1/cloud/agents" || request.httpMethod == "DELETE" {
-                return (200, catalog)
-            }
-            return (200, MockProtocol.json(["session_id": sessionID, "engine": "claude",
-                "status": request.url?.path == sessionPath + "/cancel" ? "canceled" : "pending",
-                "expires_at": "2026-12-13T00:00:00.123Z"]))
+            return (204, Data())
         }
         _ = try await repo.cloudAgents()
-        _ = try await repo.cloudAgents(engine: .codex)
-        let start = try await repo.startCloudLogin(.claude)
-        XCTAssertEqual(start.session_id, sessionID)
-        XCTAssertNotNil(start.deadline)
-        _ = try await repo.cloudLogin(sessionID)
-        do {
-            _ = try await repo.submitCloudCallback(sessionID, callback: "demo")
-            XCTFail("Invalid callback was not mapped")
-        } catch CloudFailure.invalidCallback {}
+        _ = try await repo.cloudModels("oauth_google")
+        _ = try await repo.startCloudLogin("oauth_anthropic", method: "copy_code")
+        do { _ = try await repo.submitCloudCallback(sessionID, callback: "demo"); XCTFail() } catch CloudFailure.invalidCallback {}
         _ = try await repo.cancelCloudLogin(sessionID)
-        let selection = CloudSelection(engine: "claude", model: "demo", thinking: "")
-        _ = try await repo.saveCloudPreferences(chat: selection, exec: selection, complete: true)
-        _ = try await repo.removeCloudAgent(.claude, confirm: true)
-        XCTAssertEqual(call, match.count)
-    }
-
-    @MainActor func testPlatformHiddenAndLastRemovalRequiresConfirmation() async throws {
-        let platform = PreviewCloudClient(.platform).catalog
-        XCTAssertFalse(platform.setup.needsSetup)
-        XCTAssertFalse(platform.setup.user_managed_models)
-        XCTAssertTrue(platform.installed.isEmpty)
-        XCTAssertEqual(platform.setup.chat_selection, .init(engine: "codex", model: "preview-fast", thinking: "low"))
-        XCTAssertEqual(platform.setup.exec_selection, .init(engine: "agy", model: "preview-pro", thinking: "high"))
-        let fixture = PreviewCloudClient(.managed)
-        let one = try await fixture.removeCloudAgent(.codex, confirm: false)
-        XCTAssertFalse(one.setup.needsSetup)
-        XCTAssertTrue(one.needsRemoveConfirmation(.claude))
-        XCTAssertEqual(one.setup.chat_selection?.engine, "claude")
-        do {
-            _ = try await fixture.removeCloudAgent(.claude, confirm: false)
-            XCTFail("Last removal did not require confirmation")
-        } catch CloudFailure.confirmLast {}
-        let none = try await fixture.removeCloudAgent(.claude, confirm: true)
-        XCTAssertTrue(none.setup.needsSetup)
-        XCTAssertFalse(none.setup.onboarding_completed)
-        XCTAssertTrue(none.loggedIn.isEmpty)
-        XCTAssertNil(none.setup.chat_selection)
-        XCTAssertNil(none.setup.exec_selection)
+        try await repo.saveCloud(.chat, .init(account_id: "oauth_google", model: "one"))
+        try await repo.saveCloud(.bot("one"), nil)
+        try await repo.saveCloud(.session("two"), nil)
+        try await repo.saveKey(nil, fields: ["api_key":"fixture"])
+        try await repo.saveKey("key_one", fields: ["name":"New"])
+        try await repo.testKey("key_one")
+        try await repo.removeCloudAgent("key_one", confirm: "revision2")
+        XCTAssertEqual(count, routes.count)
     }
 }
 
@@ -1560,6 +1348,7 @@ final class PaiCoTests: XCTestCase {
             let cloud = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
             await cloud.startPreview()
             (cloud.endpoint as? PreviewRepository)?.previewCloud = PreviewCloudClient(.managed)
+            cloud.cloudChanged()
             show(ScrollView { CloudPanel(onboarding: false).padding(16) }
                 .navigationTitle(prefs.text("云端模型", "Cloud models")).navigationBarTitleDisplayMode(.inline), app: cloud)
             try await capture(sceneName + "-Cloud")
@@ -7591,7 +7380,6 @@ final class PlatformChatDefaultsTests: XCTestCase {
         var chat = Conversation(id: "chat", botID: bot.id); chat.chatEngine = "agy"
         chat.messages = [.init(user: false, content: "Previous message")]
         var cloud = cloud; cloud.agents?[1].enabled = false
-        let fixtureResources = ChatResources(agents:[.init(engine:"codex", found:true, runnable:true, available:true, models:catalog.models)])
         let lock = NSLock()
         var requests = 0
 
@@ -7604,7 +7392,7 @@ final class PlatformChatDefaultsTests: XCTestCase {
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/chat-resources":
                 lock.withLock { requests += 1 }
-                return (200, try JSONEncoder().encode(fixtureResources))
+                return (200, MockProtocol.json(["accounts": []]))
             case "/api/v1/workspace":
                 var snapshot: [String: Any] = ["nodes": try raw([cloud, Node(node_id: localID, name: "Local", online: true, engines: [])]), "bots": try raw([bot]), "sessions": try raw([chat])]
                 for key in ["tasks", "projects", "groups", "skills", "workers", "connectors"] { snapshot[key] = [] }
@@ -7637,25 +7425,6 @@ final class PlatformChatDefaultsTests: XCTestCase {
 }
 
 final class NodeQuotaTests: XCTestCase {
-    func testCloudWizardLayoutAndAgentMarks() {
-        for (width, count, columns) in [(599, 8, 1), (600, 3, 1), (600, 4, 2), (1024, 8, 2)] {
-            let layout = CloudWizardLayout(width: CGFloat(width), agentCount: count)
-            XCTAssertEqual(layout.columns, columns)
-            XCTAssertEqual(layout.tileHeight, width < 600 ? 52 : 54)
-            XCTAssertEqual(layout.gap, width < 600 ? 8 : 10)
-            if width >= 600 {
-                XCTAssertEqual(layout.contentWidth, columns == 2 ? 560 : 440)
-                XCTAssertEqual(layout.actionWidth, columns == 2 ? 420 : 440)
-            }
-        }
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let traits = UITraitCollection(userInterfaceStyle: style)
-            let colors = CloudEngine.standard.map { UIColor($0.markTint).resolvedColor(with: traits) }
-            XCTAssertEqual(Set(colors).count, 8)
-            XCTAssertFalse(colors.contains(UIColor(CloudEngine(rawValue: "future").markTint).resolvedColor(with: traits)))
-        }
-    }
-
     @MainActor func testCloudPreviewPreferencesAndSharedGroups() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), storage: storage)
@@ -8255,8 +8024,8 @@ final class LiveGatewayTests: XCTestCase {
         let cloud = try XCTUnwrap(initial.nodes.first { $0.isCloud })
         XCTAssertTrue(cloud.visibleAgents.allSatisfy { AgentProbe.supportedEngines.contains($0.engine) })
         let base = Repository.base
-        let resources: ChatResources = try await repo.get(base + "/chat-resources")
-        XCTAssertTrue(resources.agents.allSatisfy { AgentProbe.supportedEngines.contains($0.engine) })
+        let resources: CloudCatalog = try await repo.get(base + "/chat-resources")
+        XCTAssertTrue(resources.accounts.allSatisfy { !$0.id.isEmpty })
         let secretary = try XCTUnwrap(initial.secretary)
         XCTAssertTrue(secretary.protected)
         let avatars: [AvatarAsset] = try await repo.get(base + "/bot-avatars")

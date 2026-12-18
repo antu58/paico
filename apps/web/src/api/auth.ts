@@ -354,7 +354,7 @@ export async function validAuth():Promise<AuthSession|null>{
  if((current.refreshToken||desktop?.refreshAuthSession)&&current.expiresAt<=Date.now()+advance){try{return await refreshAccessToken();}catch(e){if(current.expiresAt>Date.now())return current;throw e;}}
  return current;
 }
-export async function authorizedFetch(url:string,init:RequestInit={}):Promise<Response>{
+export async function authorizedFetch(url:string,init:RequestInit={},allowRetry=true):Promise<Response>{
  const identity=authIdentity();
  const current=await validAuth();if(!current)throw Error("登录已过期，请重新登录");
  const check=()=>{if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");};
@@ -367,7 +367,7 @@ export async function authorizedFetch(url:string,init:RequestInit={}):Promise<Re
    return fetch(url,{...init,headers:{...Object.fromEntries(headers),Authorization:"Bearer "+token}});
  };
  let response=await send(current.token);check();
- if(response.status===401&&!init.signal?.aborted){const next=await refreshAccessToken(current.token);check();if(next)response=await send(next.token);check();}
+ if(allowRetry&&response.status===401&&!init.signal?.aborted){const next=await refreshAccessToken(current.token);check();if(next)response=await send(next.token);check();}
  return response;
 }
 export function wasSignedOut() {

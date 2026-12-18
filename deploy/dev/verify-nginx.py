@@ -42,12 +42,12 @@ def port(container, inner):
     return int(command("docker", "port", container, f"{inner}/tcp").rsplit(":", 1)[1])
 
 
-def request(port_number, host, path, method="GET", tls=False, role="guest", accept="*/*"):
+def request(port_number, host, path, method="GET", tls=False, role="guest", accept="*/*", payload=None):
     conn = (http.client.HTTPSConnection("127.0.0.1", port_number,
                                        context=ssl._create_unverified_context(), timeout=5)
             if tls else http.client.HTTPConnection("127.0.0.1", port_number, timeout=5))
     try:
-        conn.request(method, path, headers={"Host": host, "Accept": accept, "Cookie": "fixture=" + role})
+        conn.request(method, path, body=payload, headers={"Host": host, "Accept": accept, "Cookie": "fixture=" + role})
         response = conn.getresponse()
         assert "/" not in response.getheader("Server", "")
         body = response.read()
@@ -72,6 +72,11 @@ def check_paths(port_number, host, tls):
         assert request(port_number, host, path, method="HEAD", tls=tls) == (404, None, b"", "no-store")
     assert request(port_number, host, "/api/missing", tls=tls, accept="text/html") == MISSING
     assert request(port_number, host, "/api/missing", tls=tls)[:3] == (404, None, b"{}")
+    cloud = "/api/v1/cloud/agents"
+    login = cloud + "/login/private-session-fixture/callback"
+    assert request(port_number, host, login, "POST", tls, payload=b"x" * 16384) == (200, None, b"identity fixture", "no-store")
+    status, _, _, cache = request(port_number, host, login, "POST", tls, payload=b"x" * 16385)
+    assert (status, cache) == (413, "no-store")
     for prefix in ("/operations", "/skiff/operations"):
         for suffix in ("", "/", "/nested/asset.js", "/?code=fixture"):
             for role in ("guest", "user"):
@@ -118,7 +123,7 @@ def verify(directory, dev, extra=False):
     identity = identity.replace("listen 80;", "listen 8180;")
     config = config.rstrip().rsplit("}", 1)[0] + f"""
     {identity}
-    server {{ listen 8181;
+    server {{ listen 8181; access_log off;
         location ~ ^/(?:nonexistent|api/missing|extra-demo/|(?:identity-api/)?internal/admin-session$) {{
             default_type application/json;
             return 404 "{{}}";
@@ -170,6 +175,7 @@ def verify(directory, dev, extra=False):
                         assert request(edge_port, HOST, path, tls=True) == MISSING
                     for path in ("/?x=1", "/login/", "/callback", "/skiff/callback", "/api/me"):
                         assert request(edge_port, HOST, path, tls=True)[:2] == (302, f"https://{public_host}{path}")
+                    assert request(edge_port, HOST, "/api/v1/cloud/agents", "POST", tls=True) == MISSING
                     other = "extra.example.com:8443"
                     assert request(edge_port, other, "/extra-demo", tls=True)[:2] == (308, "/extra-demo/")
                     assert request(edge_port, other, "/extra-demo/", tls=True)[2] == b"demo fixture"
@@ -177,6 +183,8 @@ def verify(directory, dev, extra=False):
                     assert request(edge_port, other, "/login/", tls=True)[0] == 404
                 else:
                     assert request(edge_port, "extra.example.com", "/extra-demo/", tls=True)[0] == 404
+        logs = subprocess.check_output(["docker", "logs", container], stderr=subprocess.STDOUT)
+        assert b"private-session-fixture" not in logs
         print("PASS:", public_host if dev else "local edge", "+ static server")
     finally:
         subprocess.run(["docker", "rm", "-f", container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -6,7 +6,6 @@ import App from "./App";
 import { AllSessions } from "./components/SessionList";
 import { api } from "./api";
 import { createPreviewApi, previewStage2 } from "./api/preview";
-import { cloudSetupOf } from "./api/cloudAgents";
 import { previewProjectTasks, previewSeed } from "./api/seed";
 import { memberDisplayName } from "./api/memberNames";
 import { emptySession } from "./api/sessions";
@@ -262,7 +261,6 @@ describe("personal Pai Engine", () => {
     expect(result, text).toBeTruthy();
     return result!;
   }
-  function signIn(engine: string) { return click(document.querySelector<HTMLButtonElement>(`[aria-label="Sign in to ${engine}"]`)!); }
   function change(select: HTMLSelectElement, value: string) {
     return act(async()=>{ select.value=value;select.dispatchEvent(new Event("change",{bubbles:true})); });
   }
@@ -273,327 +271,74 @@ describe("personal Pai Engine", () => {
   function advance(ms: number) { return act(async()=>{ await vi.advanceTimersByTimeAsync(ms); }); }
   beforeEach(()=>{ localStorage.clear();localStorage.setItem("skiff.language","en"); });
 
-  function wizardActions() {
-    return [...host.querySelectorAll(".cloud-wizard-footer > button")].map(el=>el.textContent);
-  }
-
-  it.each([1,2,3,4,5,8])("lays out %i installed agents based on the visible onboarding rows",async count=>{
-    const fixture = useCloudFixture("onboarding");
-    const catalog = await fixture.listCloudAgents();
-    vi.spyOn(fixture,"listCloudAgents").mockResolvedValue({
-      ...catalog,available_engines:catalog.available_engines.map((agent,i)=>({...agent,found:i<count})),
-    });
+  async function signIn(name:string) {await click(button("Sign in to "+name));}
+  it("offers seven accounts and saves chat without touching execution",async()=>{
+    const api=useCloudFixture("onboarding"),save=vi.spyOn(api,"updateCloudPreferences");
     await render();
-    const list = host.querySelector(".cloud-wizard .cloud-agent-tiles")!;
-    expect(list.children).toHaveLength(count);
-    expect([...list.querySelectorAll("strong")].map(el=>el.textContent)).toEqual(
-      catalog.available_engines.slice(0,count).map(agent=>agent.name),
-    );
-    expect(list.classList.contains("cloud-agent-tiles--grid")).toBe(count >= 4);
-    const buttons = [...list.querySelectorAll<HTMLButtonElement>("li > button.cloud-agent-tile")];
-    expect(buttons).toHaveLength(count);
-    const badges = [...list.querySelectorAll(".cloud-agent-mark svg")];
-    expect(badges).toHaveLength(count);
-    expect(new Set(badges.map(badge => badge.innerHTML)).size).toBe(count);
-    expect(list.querySelector(".lucide-terminal")).toBeNull();
-    buttons.forEach((button,i) => {
-      expect(button.type).toBe("button");
-      expect(button.getAttribute("aria-label")).toBe(`Sign in to ${catalog.available_engines[i].name}`);
-      expect(button.querySelector(".cloud-tile-action")?.textContent).toBe("Sign in");
-      expect(button.querySelector("button")).toBeNull();
-    });
-  });
-
-  it("uses the terminal badge for a newly installed engine", async()=>{
-    const fixture = useCloudFixture("onboarding");
-    const catalog = await fixture.listCloudAgents();
-    const agent = catalog.available_engines[0];
-    vi.spyOn(fixture,"listCloudAgents").mockResolvedValue({
-      ...catalog, available_engines:[{...agent,engine:"future" as typeof agent.engine,name:"Future Agent"}],
-    });
-    await render();
-    expect(host.querySelector('[aria-label="Sign in to Future Agent"] .cloud-agent-mark .lucide-terminal')).not.toBeNull();
-  });
-
-  it("starts with agent sign-in and keeps the Web workspace shortcut below the two actions",async()=>{
-    localStorage.setItem("skiff.language","zh");
-    useCloudFixture("onboarding");
-    await render();
-    const wizard = host.querySelector(".cloud-wizard")!;
-    expect(wizard.firstElementChild).toBe(wizard.querySelector("img.app-icon"));
-    expect(wizard.querySelector("button.cloud-agent-tile[aria-label='登录 Codex'] strong")?.textContent).toBe("Codex");
-    expect(wizard.querySelector("h1")?.textContent).toBe("登录你要使用的智能体");
-    expect(wizard.querySelector(".cloud-wizard-intro")?.textContent).toBe("与派派对话或者云端执行任务时使用");
-    expect(wizard.textContent).not.toMatch(/派派引擎设置|[123]\/3/);
-    expect(wizardActions()).toEqual(["退出登录","下一步"]);
-    expect(button("退出登录").disabled).toBe(false);
-    expect(button("下一步").disabled).toBe(true);
-    expect(wizard.querySelector(".cloud-wizard-footer + button")).toBe(button("进入工作台"));
-    await click(button("进入工作台"));
-    expect(host.querySelector(".cloud-wizard")).toBeNull();
-    expect(host.querySelector(".app-shell")).not.toBeNull();
-  });
-
-  it("gates chat, runs both login flows, recommends the last agent, and opens the original Ella welcome without sending",async()=>{
-    const fixture = useCloudFixture("onboarding");
-    const save = vi.spyOn(fixture,"updateCloudPreferences"), send = vi.spyOn(fixture,"send"), startChat = vi.spyOn(fixture,"prepareSession");
-    const initialWelcome = (await fixture.load()).sessions.find(s=>s.session_id==="session-preview-welcome")!;
-    const clipboard = vi.fn(async()=>{});
-    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:clipboard}});
-    await render();
-    expect(host.querySelector(".app-shell")).toBeNull();
-    expect(host.querySelector(".cloud-wizard-intro")?.textContent).toBe("Used for chatting with Pai and running cloud tasks.");
-    expect(wizardActions()).toEqual(["Sign out","Next"]);
-    expect(button("Next").disabled).toBe(true);
-    await signIn("Codex");
-    expect(host.querySelector("code")?.textContent).toBe("DEMO-CODE");
-    expect(host.querySelector(".cloud-login-card h3 .cloud-agent-mark svg")).not.toBeNull();
-    expect(host.querySelector(".cloud-login-actions [role=status]")?.textContent).toBe("Waiting for authorization…");
-    expect(host.querySelector("a.cloud-auth-link")).toMatchObject({target:"_blank",rel:"noopener noreferrer"});
-    await click(button("Copy code"));
-    expect(clipboard).toHaveBeenCalledWith("DEMO-CODE");
-    await advance(3200);
-    expect(host.querySelector("code")).toBeNull();
-    expect(button("Next").disabled).toBe(false);
-    expect(host.querySelector(".cloud-agent-tile.is-signed strong")?.textContent).toBe("Codex");
-    expect(host.querySelector(".cloud-connected")?.textContent).toBe("Signed in");
-    expect(host.querySelector('[aria-label="Sign in to Codex"]')).toBeNull();
-    await signIn("Claude Code");
-    expect(button("Sign out").disabled).toBe(true);
-    expect(button("Next").disabled).toBe(true);
-    expect(button("Go to workspace").disabled).toBe(true);
-    const input = host.querySelector<HTMLInputElement>(".cloud-callback-input")!;
-    await typeText(input,"wrong-demo-code");
+    expect([...document.querySelectorAll(".cloud-account-row span")].map(b=>b.textContent)).toEqual(
+      ["ChatGPT","Claude","GitHub Copilot","Kimi Code","xAI","OpenRouter","Google"].map(x=>"Sign in to "+x));
+    await signIn("Claude");await click(button("Copy authorization code"));
+    await typeText(document.querySelector(".cloud-callback-input")!,"fixture#state");
     await click(button("Submit"));
-    expect(host.querySelector("[role=alert]")?.textContent).toContain("Check the callback link");
-    await typeText(input,"preview-code");
-    await click(button("Submit"));
-    expect(host.querySelector(".cloud-callback-input")).toBeNull();
-    await advance(650);
-    expect(host.querySelectorAll(".cloud-connected")).toHaveLength(2);
-    await click(button("Next"));
-    const selects = () => [...host.querySelectorAll("select")].map(select=>select.value);
-    expect(wizardActions()).toEqual(["Back","Next"]);
-    expect(host.querySelector(".cloud-wizard-defer")).toBeNull();
-    expect(selects()).toEqual(["claude","claude-sonnet","medium"]);
-    await change(host.querySelector("select")!,"codex");
-    await change(host.querySelectorAll("select")[1],"codex-fast");
-    expect(selects()).toEqual(["codex","codex-fast"]);
-    await click(button("Next"));
-    expect(wizardActions()).toEqual(["Back","Get Started"]);
-    expect(selects()).toEqual(["claude","claude-opus","high"]);
-    await click(button("Back"));
-    expect(selects()).toEqual(["codex","codex-fast"]);
-    await click(button("Next"));
-    await click(button("Get Started"));
-    expect(save).toHaveBeenCalledExactlyOnceWith({chat:{engine:"codex",model:"codex-fast",thinking:""},exec:{engine:"claude",model:"claude-opus",thinking:"high"},complete_onboarding:true});
-    expect(selected()).toBe(initialWelcome.session_id);
-    expect(send).not.toHaveBeenCalled();expect(startChat).not.toHaveBeenCalled();
-    expect((await fixture.load()).sessions.find(s=>s.session_id===initialWelcome.session_id)?.messages).toEqual(initialWelcome.messages);
-    expect(localStorage.getItem("skiff.preview.v2.onboarding")).toContain("session-preview-welcome");
-    expect(localStorage.getItem("skiff.preview.v2.onboarding")).not.toMatch(/DEMO-CODE|preview-code|example\.invalid|available_engines/);
-    expect(location.href).not.toMatch(/DEMO-CODE|preview-code|example\.invalid/);
-    Reflect.deleteProperty(navigator,"clipboard");
+    await click(document.querySelector<HTMLButtonElement>(".cloud-choice")!);
+    await change(document.querySelector('[aria-label="Account"]')!,"oauth_anthropic");
+    await change(document.querySelector('[aria-label="Model"]')!,"anthropic-pro");
+    await change(document.querySelector('[aria-label="Thinking"]')!,"low");
+    await change(document.querySelector('[aria-label="Model"]')!,"anthropic-fast");
+    expect(document.querySelector('[aria-label="Thinking"]')).toBeNull();
+    await click(button("Save"));
+    expect(save).toHaveBeenCalledExactlyOnceWith({chat:{account_id:"oauth_anthropic",model:"anthropic-fast"}});
+    expect(document.querySelector(".composer")).not.toBeNull();
   });
-
-  it("replaces a stalled Codex read once on browser return and applies the success receipt",async()=>{
-    const fixture = useCloudFixture("onboarding");
-    const get = fixture.getCloudLogin.bind(fixture);
-    const read = vi.spyOn(fixture,"getCloudLogin")
-      .mockImplementationOnce(()=>new Promise(()=>{}))
-      .mockImplementationOnce(async id=>{
-        await get(id); await get(id);
-        return {...await get(id),status:"succeeded"};
-      });
-    const cancel = vi.spyOn(fixture,"cancelCloudLogin");
-    await render(); await signIn("Codex"); await advance(610);
-    const stale = read.mock.calls[0][1];
-    await act(async()=>{
-      document.dispatchEvent(new Event("visibilitychange"));
-      window.dispatchEvent(new Event("focus"));
-    });
-    await advance(1);
-    expect(stale?.aborted).toBe(true);
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(host.querySelector(".cloud-login-card")).toBeNull();
-    expect(host.querySelector(".cloud-agent-tile.is-signed strong")?.textContent).toBe("Codex");
-    expect(button("Next").disabled).toBe(false);
-    await act(async()=>{window.dispatchEvent(new Event("focus"));});
-    await advance(5000);
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(cancel).not.toHaveBeenCalled();
+  it("expires a device login and cancels a late start response",async()=>{
+    const api=useCloudFixture("onboarding"),cancel=vi.spyOn(api,"cancelCloudLogin");
+    const login=await api.startCloudLogin("oauth_openai-codex","device_code");
+    const start=vi.spyOn(api,"startCloudLogin").mockResolvedValueOnce({...login,expires_at:new Date(Date.now()+100).toISOString()});
+    await render();await signIn("ChatGPT");await click(button("Use device code"));
+    expect(document.body.textContent).toContain("DEMO-CODE");
+    await advance(101);
+    expect(document.body.textContent).not.toContain("DEMO-CODE");
+    let finish!:()=>void;
+    start.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({...login,session_id:"late"});}));
+    await click(button("Retry"));await click(button("Cancel"));
+    await act(async()=>finish());
+    expect(cancel).toHaveBeenCalledWith("late");
   });
-
-  it("keeps the Agy callback field on return and accepts the submission receipt",async()=>{
-    const fixture = useCloudFixture("onboarding");
-    const start = fixture.startCloudLogin.bind(fixture), get = fixture.getCloudLogin.bind(fixture);
-    // Unlike the generic web preview, the runtime offers Agy a callback flow.
-    vi.spyOn(fixture,"startCloudLogin").mockImplementation(async engine=>({...await start(engine),flow:"callback_url"}));
-    vi.spyOn(fixture,"getCloudLogin").mockImplementation(async id=>({...await get(id),flow:"callback_url"}));
-    const submit = vi.spyOn(fixture,"submitCloudLogin").mockImplementation(async id=>{
-      await get(id);
-      return {...await get(id),status:"succeeded"};
-    });
-    await render(); await signIn("Agy");
-    await act(async()=>{window.dispatchEvent(new Event("focus"));});
-    await advance(1);
-    await typeText(host.querySelector<HTMLInputElement>(".cloud-callback-input")!,"preview-code");
-    await click(button("Submit"));
-    expect(submit).toHaveBeenCalledOnce();
-    expect(host.querySelector(".cloud-login-card")).toBeNull();
-    expect(host.querySelector(".cloud-agent-tile.is-signed strong")?.textContent).toBe("Agy");
-  });
-
-  it("closes Add agent when the refreshed catalog confirms the pending engine",async()=>{
-    const fixture = useCloudFixture("personal");
-    const get = fixture.getCloudLogin.bind(fixture);
-    const read = vi.spyOn(fixture,"getCloudLogin").mockImplementation(()=>new Promise(()=>{}));
-    const cancel = vi.spyOn(fixture,"cancelCloudLogin");
-    const start = vi.spyOn(fixture,"startCloudLogin");
-    await render(); await cloudDevice(); await click(button("Add agent")); await signIn("Cursor CLI");
-    await advance(610);
-    expect(read).toHaveBeenCalledOnce();
-    const {session_id} = await start.mock.results[0].value;
-    await act(async()=>{
-      await get(session_id); await get(session_id); await get(session_id);
-      window.dispatchEvent(new Event("focus"));
-    });
-    await advance(1);
-    expect(read.mock.calls[0][1]?.aborted).toBe(true);
-    expect(document.querySelector(".cloud-modal")).toBeNull();
-    expect(document.querySelector(".cloud-signed-in-list")?.textContent).toContain("Cursor CLI");
-    expect(cancel).not.toHaveBeenCalled();
-  });
-
-  it.each(["failed","expired","canceled"] as const)("keeps a %s login open for retry on return",async status=>{
-    const fixture = useCloudFixture("onboarding");
-    const get = fixture.getCloudLogin.bind(fixture);
-    vi.spyOn(fixture,"getCloudLogin").mockImplementation(async id=>({...await get(id),status}));
-    await render(); await signIn("Codex");
-    await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));});
-    await advance(1);
-    expect(button("Retry")).toBeTruthy();
-    expect(button("Next").disabled).toBe(true);
-    expect(host.querySelector(".cloud-device-code")).toBeNull();
-  });
-
-  it("cancels active login, stops reads on leaving, and cancels a late start response",async()=>{
-    const fixture = useCloudFixture("onboarding");
-    const cancel = vi.spyOn(fixture,"cancelCloudLogin"), read = vi.spyOn(fixture,"getCloudLogin");
-    await render();await signIn("Claude Code");await advance(610);
-    expect(read).toHaveBeenCalledTimes(1);
-    await click(button("Cancel sign-in"));
-    expect(cancel).toHaveBeenCalledOnce();
-    await advance(4000);
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(host.querySelector(".cloud-callback-input")).toBeNull();
-    const start = fixture.startCloudLogin.bind(fixture);
-    let release!: () => void;
-    vi.spyOn(fixture,"startCloudLogin").mockImplementation(async engine=>{
-      const value=await start(engine);await new Promise<void>(resolve=>{release=resolve;});return value;
-    });
-    await signIn("Codex");
-    await act(async()=>window.dispatchEvent(new Event("pagehide")));
-    expect(host.querySelector(".cloud-login-card")).toBeNull();
-    await act(async()=>release());
-    expect(cancel).toHaveBeenCalledTimes(2);
-    await advance(4000);expect(read).toHaveBeenCalledOnce();
-  });
-
-  it("expires a pending login even if a status read stalls, clears its code, and offers a new session",async()=>{
-    const fixture=useCloudFixture("onboarding");
-    const start=fixture.startCloudLogin.bind(fixture);
-    const startSpy=vi.spyOn(fixture,"startCloudLogin").mockImplementation(async engine=>({...await start(engine),expires_at:new Date(Date.now()+700).toISOString()}));
-    vi.spyOn(fixture,"getCloudLogin").mockImplementation(()=>new Promise(()=>{}));
-    const cancel=vi.spyOn(fixture,"cancelCloudLogin");
-    await render();await signIn("Codex");await advance(800);
-    expect(cancel).toHaveBeenCalledOnce();expect(host.querySelector("code,.cloud-auth-link")).toBeNull();
-    expect(host.textContent).toContain("Authorization expired");
-    await click(button("Retry"));
-    expect(startSpy).toHaveBeenCalledTimes(2);expect(host.querySelector("code")).not.toBeNull();
-  });
-
-  it("reports an empty installed directory, with refresh and no login or model choices",async()=>{
-    const fixture=useCloudFixture("empty"), list=vi.spyOn(fixture,"listCloudAgents");
-    await render();
-    expect(host.textContent).toContain("No agents are installed");
-    expect(host.querySelector('[aria-label^="Sign in to"]')).toBeNull();
-    expect(button("Next").disabled).toBe(true);
-    const before=list.mock.calls.length;
-    await click(button("Refresh"));
-    expect(list.mock.calls.length).toBe(before+1);
-    const save=vi.spyOn(fixture,"updateCloudPreferences");
-    await click(button("Go to workspace"));
-    expect(host.querySelector(".cloud-wizard")).toBeNull();
-    expect(titleButton("用户菜单")).toBeTruthy();
-    expect(save).not.toHaveBeenCalled();
-  });
-
-  it("does not mistake existing credentials for successful reauthorization",async()=>{
+  it("writes Pai and chat overrides independently and clears them with explicit null",async()=>{
     const fixture=useCloudFixture("personal");
-    const start=vi.spyOn(fixture,"startCloudLogin");
-    await render();await cloudDevice();await click(button("Add agent"));
-    await signIn("Codex again");
-    expect(start).toHaveBeenCalledWith("codex");
-    expect(document.querySelector("dialog code")).not.toBeNull();
-  });
-  it("refreshes only the chosen cloud agent",async()=>{
-    const list=vi.spyOn(useCloudFixture("personal"),"listCloudAgents");
-    await render();await cloudDevice();await click(titleButton("Refresh Codex"));
-    expect(list.mock.calls.at(-1)?.[1]).toBe("codex");
-  });
-  it("saves chat and execution independently, adds another agent, and defers the gate after a confirmed last removal",async()=>{
-    const fixture=useCloudFixture("personal"), save=vi.spyOn(fixture,"updateCloudPreferences"), remove=vi.spyOn(fixture,"deleteCloudAgent");
-    await render();await cloudDevice();
-    const cards=()=>[...document.querySelectorAll("fieldset.cloud-model-card")];
-    await change(cards()[0].querySelectorAll("select")[1],"codex-fast");
-    expect(save).toHaveBeenLastCalledWith({chat:{engine:"codex",model:"codex-fast",thinking:""},exec:{engine:"codex",model:"codex-max",thinking:"high"}});
-    await click(button("Add agent"));
-    expect(document.querySelectorAll(".cloud-modal .cloud-agent-list li").length).toBeGreaterThan(4);
-    expect(document.querySelector(".cloud-agent-tiles")).toBeNull();
-    await signIn("Claude Code");
-    await typeText(document.querySelector("dialog input")!,"preview-code");await click(button("Submit"));await advance(650);
-    expect(document.querySelector(".cloud-modal")).toBeNull();
-    await change(cards()[1].querySelector("select")!,"claude");
-    expect(save).toHaveBeenLastCalledWith({chat:{engine:"codex",model:"codex-fast",thinking:""},exec:{engine:"claude",model:"claude-opus",thinking:"high"}});
-    await click(titleButton("Remove Codex"));await click(button("Remove agent"));
-    expect(remove).toHaveBeenLastCalledWith("codex",undefined);
-    expect(cards()[0].querySelector("select")?.value).toBe("claude");
-    await click(titleButton("Remove Claude Code"));
-    expect(document.body.textContent).toContain("until you sign in to an agent again");
-    expect(button("Remove agent").disabled).toBe(true);expect(remove).toHaveBeenCalledOnce();
-    await typeText(document.querySelector("dialog input")!,"Remove Claude Code");
-    await click(button("Remove agent"));
-    expect(remove).toHaveBeenLastCalledWith("claude",true);
-    expect(document.body.textContent).toContain("Chat and Pai Engine tasks are unavailable");
-    await click(button("Set up now"));
-    expect(host.querySelector(".cloud-wizard h1")?.textContent).toBe("Sign in to the agent you want to use");
+    const updates=vi.spyOn(fixture,"mutate");
+    await render();
+    const panel=await openDetails("en");
+    await click(button("Info",panel));
+    const choice=(index:number)=>panel.querySelectorAll<HTMLButtonElement>(".cloud-choice")[index];
+    for(const index of [0,1]){
+      await click(choice(index));
+      await change(document.querySelector('dialog [aria-label="Account"]')!,"oauth_google");
+      await change(document.querySelector('dialog [aria-label="Model"]')!,"gemini-fast");
+      await click(button("Save"));
+      expect(choice(index).textContent).toContain("gemini-fast");
+      await click(choice(index));
+      await change(document.querySelector('dialog [aria-label="Account"]')!,"");
+      await click(button("Save"));
+      expect(choice(index).textContent).toContain("Inherit");
+    }
+    const chat={account_id:"oauth_google",model:"gemini-fast"};
+    expect(updates.mock.calls.flatMap(([action])=>action.type==="bot.profile"||action.type==="session.state"?[[action.type,action.patch]]:[]))
+      .toEqual([["bot.profile",{chat}],["bot.profile",{chat:null}],["session.state",{chat}],["session.state",{chat:null}]]);
   });
 
-  it("holds an unconfirmed removal on a last-agent conflict and retries only after strong confirmation",async()=>{
-    const fixture=useCloudFixture("personal");
-    const relog=await fixture.startCloudLogin("agy");
-    for(let i=0;i<3;i++)await fixture.getCloudLogin(relog.session_id);
-    const remove=vi.spyOn(fixture,"deleteCloudAgent").mockRejectedValueOnce(new RemoteRequestError("conflict",409,undefined,"LAST_CLOUD_AGENT_CONFIRM_REQUIRED"));
-    await render();await cloudDevice();await click(titleButton("Remove Codex"));
-    expect(document.querySelector("dialog input")).toBeNull();
-    await click(button("Remove agent"));
-    expect(remove).toHaveBeenCalledExactlyOnceWith("codex",undefined);
-    expect(button("Remove agent").disabled).toBe(true);
-    await click(button("Cancel"));
-    expect(remove).toHaveBeenCalledOnce();
+  it("requires a second action on in-use deletion",async()=>{
+    const api=useCloudFixture("personal"),drop=vi.spyOn(api,"deleteCloudAgent");
+    await render();await cloudDevice();await click(titleButton("Remove Google"));
+    expect(drop).toHaveBeenCalledExactlyOnceWith("oauth_google",undefined);
+    await click(button("Remove"));
+    expect(drop).toHaveBeenLastCalledWith("oauth_google","preview");
   });
-
-  it("does not request a personal catalog or expose edits in platform mode",async()=>{
-    const fixture=useCloudFixture("platform"), list=vi.spyOn(fixture,"listCloudAgents");
-    await render();await cloudDevice();
+  it("shows platform defaults without login or API key actions",async()=>{
+    useCloudFixture("platform");await render();await cloudDevice();
     expect(document.body.textContent).toContain("Managed by the platform");
-    expect(document.querySelector(".cloud-model-fields,.cloud-add,.cloud-signed-in-list")).toBeNull();
-    expect(list).not.toHaveBeenCalled();
-    await click(document.querySelector<HTMLButtonElement>(".pai-engine-dialog .modal-title button")!);
-    await click(titleButton("Devices"));
-    await click([...host.querySelectorAll<HTMLButtonElement>(".device-node-card")].find(el=>el.textContent?.includes("Dev Mac"))!);
-    expect(host.querySelector(".node-add-agent")).not.toBeNull();
+    expect(document.querySelector(".cloud-account-row")).toBeNull();
+    expect(document.body.textContent).not.toContain("Add API key");
   });
 
   it("reopens the wizard after a rejected chat without replaying or losing the draft",async()=>{
@@ -609,9 +354,9 @@ describe("personal Pai Engine", () => {
     await click(host.querySelector<HTMLButtonElement>(".send-button")!);
     expect(fixture.sync).toHaveBeenCalledWith({domains:["cloud_setup"]});
     expect(document.querySelector(".toast [role=alert]")?.textContent).toBe("Set up your Pai Engine models, then try again.");
-    await click(button("Next"));await click(button("Next"));
+    await click(document.querySelector<HTMLButtonElement>(".cloud-choice")!);
     needsSetup=false;
-    await click(button("Get Started"));
+    await click(button("Save"));
     expect(send).toHaveBeenCalledOnce();
     expect(host.querySelector<HTMLTextAreaElement>(".composer textarea")?.value).toBe("Keep this unsent draft");
   });
@@ -633,23 +378,23 @@ describe("personal Pai Engine", () => {
   });
 
   it("closes the personal modal and fetches the workspace when a request reports platform management",async()=>{
-    const fixture=useCloudFixture("personal"), platform=cloudSetupOf(await createPreviewApi(storage,0,"platform").listCloudAgents());
+    const fixture=useCloudFixture("personal"), platform=(await createPreviewApi(storage,0,"platform").load()).cloud_setup;
     const sync=vi.fn(async()=>({...await fixture.load(),cloud_setup:platform}));
     fixture.sync=sync;
     const start=vi.spyOn(fixture,"startCloudLogin").mockRejectedValueOnce(new RemoteRequestError("platform",409,undefined,"CLOUD_MODE_PLATFORM_MANAGED"));
-    await render();await cloudDevice();await click(button("Add agent"));await signIn("Claude Code");
-    expect(start).toHaveBeenCalledExactlyOnceWith("claude");
+    await render();await cloudDevice();await signIn("Claude");await click(button("Browser sign-in"));
+    expect(start).toHaveBeenCalledExactlyOnceWith("oauth_anthropic","browser");
     expect(sync).toHaveBeenCalledWith({domains:["cloud_setup"]});
     expect(document.querySelector(".cloud-modal")).toBeNull();
     expect(document.body.textContent).toContain("Managed by the platform");
   });
 
   it("cancels an open login when SSE reports platform management",async()=>{
-    const fixture=useCloudFixture("personal"), platform=cloudSetupOf(await createPreviewApi(storage,0,"platform").listCloudAgents());
+    const fixture=useCloudFixture("personal"), platform=(await createPreviewApi(storage,0,"platform").load()).cloud_setup;
     const cancel=vi.spyOn(fixture,"cancelCloudLogin");
     let emit!: (event?:WorkspaceEvent)=>void;
     fixture.subscribe=vi.fn<NonNullable<SkiffApi["subscribe"]>>(async(_user,_signal,onChange)=>{ emit=onChange; });
-    await render();await cloudDevice();await click(button("Add agent"));await signIn("Claude Code");
+    await render();await cloudDevice();await signIn("Claude");await click(button("Browser sign-in"));
     const workspace=await fixture.load();
     fixture.sync=vi.fn(async()=>({...workspace,cloud_setup:platform}));
     await act(async()=>emit({event_id:"mode-change",type:"node.updated",resource_type:"node",resource_id:"cloud",user_id:workspace.account!.user_id,payload:{},occurred_at:new Date().toISOString()}));

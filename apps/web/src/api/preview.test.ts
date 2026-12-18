@@ -5,7 +5,7 @@ import { matchesSkillQuery, parseSkillTags } from "./skillSearch";
 import { onlineAgents } from "./models";
 import { previewRoute } from "./bootstrap";
 import { publicWorkspace } from "./publicWorkspace";
-import { decisionRef, emptySession } from "./sessions";
+import { decisionRef, emptySession, sessionWorkers } from "./sessions";
 import { paiCreationMessage } from "./paiCreation";
 import { previewAgentProbes } from "./agentModels";
 
@@ -815,6 +815,12 @@ it("rejects stale and mismatched approvals without resolving a parallel card",as
   expect(active.needs_you).toBe(true);
   expect(active.messages.map(m=>m.card_status)).toEqual([undefined,"denied"]);
   await expect(api.mutate(answer)).rejects.toMatchObject({status:409});
+});
+
+it("UI-07: links the preview device run to its original conversation and task",async()=>{
+  const {previewStage2}=await import("./preview"),seed=previewStage2("en");
+  const chat=seed.sessions.find(s=>s.session_id==="session-workspace-stage2")!;
+  expect(sessionWorkers(chat,seed.workers)).toEqual([expect.objectContaining({id:"worker-stage2",task_id:"task-preview-release"})]);
 });
 
 it("previews parallel durable tasks, explicitly owned activity, owner operations and device purposes",async()=>{

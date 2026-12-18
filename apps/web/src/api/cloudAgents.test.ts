@@ -1,31 +1,26 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createPreviewCloud } from "./previewCloud";
-import { modelSelection, needsCloudSetup, recommendedCloudSelection, signedInCloudAgents, type PersonalCloudSelection } from "./cloudAgents";
+import { modelSelection, needsCloudSetup, accountName } from "./cloudAgents";
 
 afterEach(()=>{vi.unstubAllGlobals();vi.resetModules();});
-it.each(["copilot","cursor","kimi"] as const)("completes %s without a callback and keeps both role recommendations",async engine=>{
-  const {api}=createPreviewCloud("onboarding",()=>{});
-  const session=await api.startCloudLogin(engine);
-  expect(session.flow).toBe("device_code");
-  expect(Boolean(session.user_code)).toBe(engine!=="cursor");
-  for(let i=0;i<2;i++)expect((await api.getCloudLogin(session.session_id)).status).toBe("pending");
-  const done=await api.getCloudLogin(session.session_id);
-  expect(done.auth_url).toBeUndefined();
-  const chat=recommendedCloudSelection(done.agents!,"chat",engine)!;
-  const exec=recommendedCloudSelection(done.agents!,"exec",engine)!;
-  expect(chat).toMatchObject({engine,thinking:""});
-  expect(exec.model).not.toBe(chat.model);
-  expect((await api.updateCloudPreferences({chat,exec,complete_onboarding:true})).setup_required).toBe(false);
-});
-
-it("ignores a recommendation for another engine when switching agents",async()=>{
-  const {api} = createPreviewCloud("personal",()=>{});
-  const login = await api.startCloudLogin("claude");
-  await api.submitCloudLogin(login.session_id,"preview-code");
-  const catalog = (await api.getCloudLogin(login.session_id)).agents!;
-  const claude = signedInCloudAgents(catalog).find(agent=>agent.engine==="claude")!;
-  claude.recommended_chat = catalog.chat_selection;
-  expect(recommendedCloudSelection(catalog,"chat","claude")).toMatchObject({engine:"claude",model:"claude-sonnet"});
+it("keeps credentials out of the catalog and execution independent",async()=>{
+  const {api,setup}=createPreviewCloud("onboarding",()=>{});
+  expect(needsCloudSetup(setup())).toBe(true);
+  const login=await api.startCloudLogin("oauth_google","browser");
+  const result=await api.submitCloudLogin(login.session_id,"fixture#state");
+  expect(result.auth_url).toBeUndefined();
+  const exec={account_id:"oauth_google",model:"gemini-pro"};
+  await api.updateCloudPreferences({exec});
+  const {id}=await api.createCloudAccount({provider:"google",name:"Second",model:"one",api_key:"fixture-only"});
+  await api.updateCloudPreferences({chat:modelSelection(id,{id:"one"},"high")});
+  const catalog=await api.listCloudAgents();
+  expect(catalog.exec).toEqual(exec);
+  expect(catalog.chat).toEqual({account_id:id,model:"one"});
+  expect(accountName(catalog.accounts.at(-1)!)).toBe("Second · Google Gemini");
+  expect(JSON.stringify(catalog)).not.toMatch(/fixture|api_key|#state/);
+  expect(needsCloudSetup(setup())).toBe(false);
+  await expect(api.deleteCloudAgent(id)).rejects.toMatchObject({status:409});
+  await expect(api.deleteCloudAgent(id,"stale")).rejects.toMatchObject({status:409});
 });
 
 function authenticate() {
@@ -33,13 +28,14 @@ function authenticate() {
   vi.stubGlobal("sessionStorage",{getItem:(key:string)=>memory.get(key)??null,setItem:(key:string,value:string)=>memory.set(key,value),removeItem:(key:string)=>memory.delete(key)});
 }
 
-it("sends all seven owner requests with exact methods, bodies and no-store handling",async()=>{
+it("sends cloud account requests with exact methods, bodies and no-store handling",async()=>{
   authenticate();
   const id = "1".repeat(32);
   const fixture = createPreviewCloud("personal",()=>{});
   const catalog = await fixture.api.listCloudAgents();
-  const preferences = {chat:catalog.recommended_chat!,exec:catalog.recommended_exec!,complete_onboarding:true};
-  const session = {session_id:id,engine:"codex",expires_at:new Date().toISOString(),status:"pending"};
+  const preferences = {chat:catalog.chat!};
+  const input={provider:"deepseek",model:"one",name:"Example",api_key:"fixture"};
+  const session = {session_id:id,expires_at:new Date().toISOString(),status:"pending"};
   const requests: [string,string,unknown][] = [];
   const fetcher = vi.fn(async (path:string,init:RequestInit) => {
     requests.push([init.method!,path,init.body ? JSON.parse(String(init.body)) : undefined]);
@@ -57,20 +53,36 @@ it("sends all seven owner requests with exact methods, bodies and no-store handl
   const api = createRemoteApi("");
   const agents = "/api/v1/cloud/agents", login = `${agents}/login/${id}`;
   expect(await api.listCloudAgents()).toEqual(catalog);
-  expect(await api.listCloudAgents(undefined,"codex")).toEqual(catalog);
-  expect(await api.startCloudLogin("codex")).toEqual(session);
+  await api.cloudModels("oauth_google");
+  await api.createCloudAccount(input);
+  await api.updateCloudAccount("key_one",{name:"Two"});
+  await api.testCloudAccount("key_one");
+  await api.chatResources();
+  expect(await api.startCloudLogin("oauth_google","browser")).toEqual(session);
   await api.getCloudLogin(id);
   await api.submitCloudLogin(id,"synthetic-code");
   await api.cancelCloudLogin(id);
   await api.updateCloudPreferences(preferences);
-  await api.deleteCloudAgent("codex");
-  await api.deleteCloudAgent("codex",true);
+  await api.deleteCloudAgent("oauth_google");
+  await api.deleteCloudAgent("oauth_google","revision2");
   expect(requests).toEqual([
-    ["GET",agents,undefined],["GET",`${agents}?engine=codex`,undefined],["POST",`${agents}/codex/login/start`,undefined],["GET",login,undefined],
+    ["GET",agents,undefined],["GET",`${agents}?account_id=oauth_google`,undefined],
+    ["POST",agents,input],["PATCH",`${agents}/key_one`,{name:"Two"}],["POST",`${agents}/key_one/test`,undefined],
+    ["GET","/api/v1/chat-resources",undefined],["POST",`${agents}/oauth_google/login/start`,{method:"browser"}],["GET",login,undefined],
     ["POST",`${login}/callback`,{callback:"synthetic-code"}],["POST",`${login}/cancel`,undefined],
-    ["PATCH","/api/v1/cloud/preferences",preferences],["DELETE",`${agents}/codex`,undefined],["DELETE",`${agents}/codex?confirm=true`,undefined],
+    ["PATCH","/api/v1/cloud/preferences",preferences],["DELETE",`${agents}/oauth_google`,undefined],["DELETE",`${agents}/oauth_google?confirm=revision2`,undefined],
   ]);
   await expect(api.submitCloudLogin(id,"rejected-demo")).rejects.toMatchObject({status:400,code:"INVALID_CLI_CALLBACK",message:"Cloud agent request failed"});
+});
+
+it("does not replay credential writes or pass through diagnostics on rejection",async()=>{
+  authenticate();
+  const fetcher=vi.fn(async()=>Response.json({error:"untrusted-upstream"},{status:401}));
+  vi.stubGlobal("fetch",fetcher);
+  const {createRemoteApi}=await import("./remote");
+  const api=createRemoteApi("");
+  await expect(api.updateCloudAccount("key_fixture",{api_key:"fixture"})).rejects.toMatchObject({status:401});
+  expect(fetcher).toHaveBeenCalledOnce();
 });
 
 it("distinguishes omitted cloud_setup on a delta from an explicit clear and handles older snapshots",async()=>{
@@ -94,17 +106,4 @@ it("distinguishes omitted cloud_setup on a delta from an explicit clear and hand
   expect((await sync()).cloud_setup).toEqual(platform);
   expect((await sync()).cloud_setup).toBeNull();
   expect((await api.load()).cloud_setup).toBeUndefined();
-});
-
-it("filters to actual signed-in models, favors engine recommendations and normalizes to supported thinking",async()=>{
-  const fixture = createPreviewCloud("personal",()=>{});
-  const catalog = await fixture.api.listCloudAgents();
-  expect(signedInCloudAgents(catalog).map(agent=>agent.engine)).toEqual(["codex"]);
-  expect(recommendedCloudSelection(catalog,"chat")).toEqual(catalog.recommended_chat);
-  expect(recommendedCloudSelection(catalog,"exec","claude")).toBeNull();
-  const codex = signedInCloudAgents(catalog)[0];
-  expect(modelSelection(codex,codex.models[1],"low").thinking).toBe("high");
-  expect(modelSelection(codex,codex.models[2],"high")).toEqual<PersonalCloudSelection>({engine:"codex",model:"codex-fast",thinking:""});
-  expect(needsCloudSetup({...catalog,user_managed_models:false,setup_required:true})).toBe(false);
-  expect(needsCloudSetup(null)).toBe(false);
 });

@@ -119,7 +119,7 @@ func newReverseProxy(route *runtimeRoute, forwardAccessKey bool, backendRootCAs 
 			code = "request_body_too_large"
 			message = "request body exceeds gateway limit"
 		}
-		logger.Warn("proxy request failed", "request_id", requestID, "service", route.config.Service, "error", err)
+		logger.Warn("proxy request failed", "request_id", requestID, "service", route.config.Service, "code", code)
 		writeJSONError(writer, status, code, message, requestID)
 	}
 	return proxy

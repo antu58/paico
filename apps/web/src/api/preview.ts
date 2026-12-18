@@ -26,7 +26,7 @@ import { quotaErrorMessage, quotaExceededCode } from "./cloudStorage";
 import { adjustPreviewStorage, previewAttachmentIds, previewBlobStore, releasePreviewAttachments, type PreviewWorkspace } from "./previewAttachments";
 import { attachmentErrorMessage, imageMimeTypes, maxAttachmentBytes, maxMessageAttachments, maxMessageImageBytes } from "./attachments";
 import {canonicalAvatarId, ellaAvatarId, unusedAvatar} from "./avatars";
-import {previewChatResources, previewAgentProbes, isReadyAgent, supportedAgents, supportedLevels} from "./agentModels";
+import {previewAgentProbes, isReadyAgent, supportedAgents, supportedLevels} from "./agentModels";
 import { previewSeed, previewRecommendedSkills, previewReferenceContent, nextPreviewRun } from "./seed";
 import { canHideEmptyChat, decisionRef, emptySession, isActiveWorker, matchesDecision, matchesWorkspaceAction, sessionWorkers } from "./sessions";
 import type { WorkspaceEvent } from "./notifications";
@@ -149,7 +149,7 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
     {task_id:"task-preview-api",activity_id:"activity-unlinked",id:"activity-unlinked",kind:"delegate",from_bot_id:bot_id,to_bot_id:"bot-server",origin_session_id:session_id,target_session_id:"session-stage2-summary",title:summaryActivity.summary,status:"queued"}
   ];
   const collaborationSessions=collaborations.map(c=>({...emptySession(c.target_session_id,c.to_bot_id,c.title),collaboration_id:c.id,source_bot_id:bot_id,updated_at:at,last_message_at:at,last_message_preview:c.title}));
-  const ownerWorker={worker_id:run.id,node_id:node.node_id,bot_id,title:webTasks[0].title,agent_id:"agent-mac-codex",status:"running" as const,progress:0,progress_known:false,detail:run.summary};
+  const ownerWorker={worker_id:run.id,session_id,task_id:webTasks[0].id,node_id:node.node_id,bot_id,title:webTasks[0].title,agent_id:"agent-mac-codex",status:"running" as const,progress:0,progress_known:false,detail:run.summary};
   const layoutWorker=activity("worker-web","device_run",t("梳理前端工作台结构","Review the workspace layout"),"running",{task_id:"task-preview-docs",activity_id:"worker-web",session_id:"session-launch",node_id:"node-cloud",node_name:t("派派引擎","Pai Engine")});
   webTasks[2].activities.push(layoutWorker);
   return {...s,task_code_next:11,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks:[...webTasks,...serverTasks],
@@ -586,7 +586,7 @@ export function createPreviewApi(
   // Preview history or storage until an attachment or message commits.
   const prepared = new Map<string,{account:string;session:Session}>();
   const validChatID = (id:string)=>/^[0-9a-f]{32}$/.test(id);
-  const createShell = (id:string,bot:string):Session=>({...emptySession(id,bot),chat_engine:"codex",chat_model:"",chat_thinking:""});
+  const createShell = (id:string,bot:string):Session=>({...emptySession(id,bot),chat_engine:scenario?null:"codex",chat_model:"",chat_thinking:""});
   function reserved(state:Workspace,id:string) {
     const shell=prepared.get(id);
     return shell?.account===state.account?.user_id?shell?.session:undefined;
@@ -798,7 +798,7 @@ export function createPreviewApi(
   }
   function claim(state:PreviewWorkspace,session:Session,message:Message) {
     const turn=uid("turn");
-    const updated:Session={...session,chat_engine:"codex",chat_model:"",chat_thinking:"",active_turn_id:turn,status:"running",updated_at:now(),
+    const updated:Session={...session,chat_engine:scenario?null:"codex",chat_model:"",chat_thinking:"",active_turn_id:turn,status:"running",updated_at:now(),
       messages:session.messages.map(m=>m.message_id===message.message_id?{...m,status:"sending",turn_id:turn}:m)};
     const next=publishSession(state,updated);
     return {next,session:updated,turn};
@@ -962,7 +962,7 @@ export function createPreviewApi(
       const stamp = now();
       const previous = state.sessions.find(s => s.bot_id === botId && s.connector_id === connectorId && s.external_chat_id === externalChatId && !s.closed_at);
       const expired = previous && Date.parse(stamp) - Date.parse(previous.last_message_at) >= 12*60*60*1000;
-      const session = previous && !expired ? previous : {...emptySession(uid("session"),botId,text.slice(0,48)),chat_engine:"codex",chat_model:"",chat_thinking:""};
+      const session = previous && !expired ? previous : {...emptySession(uid("session"),botId,text.slice(0,48)),chat_engine:scenario?null:"codex",chat_model:"",chat_thinking:""};
       const updated: Session = {...session, connector_id:connectorId, connector_kind:channel.kind, external_chat_id:externalChatId,
         updated_at:stamp, last_message_at:stamp, last_message_preview:text, unread_count:session.unread_count+1,
         messages:[...session.messages,{message_id:uid("msg"),role:"user",content:text,created_at:stamp}]};
@@ -1035,7 +1035,7 @@ export function createPreviewApi(
       if (!project) throw new RemoteRequestError("Project not found", 404);
       return project.active_tasks ?? [];
     },
-    async chatResources() { return previewChatResources; },
+    chatResources: cloud.api.listCloudAgents,
     async probeNodeAgents(nodeId) {
       const state=load(),node=state.nodes.find(n=>n.node_id===nodeId);
       const zh=currentLanguage()==="zh";

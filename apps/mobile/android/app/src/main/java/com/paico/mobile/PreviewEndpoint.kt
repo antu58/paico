@@ -14,9 +14,9 @@ import kotlinx.coroutines.launch
 /** In-memory preview endpoint. It never contacts a gateway or executes a task. */
 class PreviewEndpoint(private val english: Boolean, private val storageBaseline: Long = 120L * 1024 * 1024,
                       private val chatDelayMillis: Long = 4_000, cloudMode: CloudPreviewMode? = null,
-                      expireNextLogin: Boolean = false, previewAgentCount: Int = CloudEngine.standard.size) : Endpoint {
+                      expireNextLogin: Boolean = false) : Endpoint {
     internal var beforeCloudSave: (suspend () -> Unit)? = null
-    private val cloud = cloudMode?.let { PreviewCloud(it, expireNextLogin, previewAgentCount) }
+    private val cloud = cloudMode?.let { PreviewCloud(it, expireNextLogin) }
     private fun t(zh: String, en: String) = if (english) en else zh
     private fun gib(value: Long) = value * 1024 * 1024 * 1024
     private fun resetIn(hours: Long, minutes: Long = 0) =
@@ -403,10 +403,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val stage2At = old(1)
         val stage2SessionId = "session-workspace-stage2"
         val stage2WorkerId = "w-stage2-run"
-        val stage2Worker = SessionWorker(stage2WorkerId, "running",
-            t("检查导航和响应式布局", "Review navigation and responsive layouts"), updated_at = stage2At)
-        seed("workers", Worker(stage2WorkerId, "bot-1", t("发布前界面验收", "Release UI review"), "running", "demo-mac", "codex", stage2Worker.summary))
-        list("workers").first { it.str("id") == stage2WorkerId }.addProperty("task_id", "task-preview-release")
+        seed("workers", Worker(stage2WorkerId, "bot-1", t("发布前界面验收", "Release UI review"), "running", "demo-mac", "codex",
+            t("检查导航和响应式布局", "Review navigation and responsive layouts"), session_id = stage2SessionId, task_id = "task-preview-release"))
         taskWorkerMap.getOrPut("task-preview-release") { mutableSetOf() }.add(stage2WorkerId)
 
         val stage2Collab = BotCollaboration(
@@ -618,18 +616,12 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     }
     private fun sessionWire(session: Conversation) = session.projectRuntime().copy(draft_attachments = drafts(session.id),
         messages = session.messages.map { it.previewBinding() }).wire()
-    private val previewChatEngine get() = cloud?.catalog()?.setup?.chat?.engine ?: "codex"
+    private val previewChatEngine get() = "codex".takeIf { cloud == null }
     private fun chatCodexProbe() = AgentProbe("codex", true, true, models = listOf(
         ModelCapability("codex/standard", is_default = true,
             supported_thinking_levels = listOf("off", "low", "medium", "high"), default_thinking = "medium"),
         ModelCapability("codex/reasoning", supported_thinking_levels = listOf("medium", "high", "xhigh"),
             default_thinking = "high")), default_model = "codex/standard")
-    private fun chatAgents(): List<AgentProbe> {
-        val agy = AgentProbe("agy",true,true,models=listOf(
-            ModelCapability("gemini-3",supported_thinking_levels=listOf("low","high"),default_thinking="high"),
-            ModelCapability("claude-sonnet-4.6",supported_thinking_levels=listOf("medium","high"),default_thinking="medium")),default_model="gemini-3")
-        return listOf(chatCodexProbe(), agy, AgentProbe("claude", true, false))
-    }
     private fun pendingDecision(session: String, input: JsonObject, kind: String): Message =
         previewSession(session).messages.singleOrNull { row ->
             val card = row.previewBinding()
@@ -847,7 +839,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val bot = list("bots").first { it.str("id") == botId }
         val nodes = agents.filter { (it.isCloud || it.supports_agents) && !it.isTemporary && it.device_type !in setOf("ios", "android") }
         fun ready(n: Node) = n.detailAgents.filter { n.online && it.ready && it.engine in n.engines }
-        fun target(n: Node): String? = if (n.isCloud && cloud != null) cloud.catalog().setup.exec?.engine else n.readyWorkerEngine
+        fun target(n: Node): String? = if (n.isCloud && cloud != null) "agy".takeIf { cloud.catalog().exec?.account_id == "oauth_google" } else n.readyWorkerEngine
         val options = nodes.filter { n -> ready(n).any { it.engine == target(n) } }
             .map { RouteOption(it.node_id, it.displayName, it.online, ready(it).map(NodeAgent::engine)) }
         val node = (if (nodeId.isNotBlank()) nodes.firstOrNull { it.node_id == nodeId }
@@ -855,7 +847,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             ?: return ExecutionRoute("select_node", t("请选择本次设备。", "Choose the device."),
                 options = options)
         val target = target(node)
-        val selection = cloud?.catalog()?.setup?.exec?.takeIf { node.isCloud }
+        val selection = cloud?.catalog()?.exec?.takeIf { node.isCloud }
         val configured = node.agents.find { it.engine == target }
         val route = ExecutionRoute("ready", t("已选设备", "Selected device") + " ${node.displayName}",
             node.node_id, node.displayName, target, model = selection?.model ?: configured?.model, thinking = selection?.thinking ?: configured?.thinking)
@@ -923,7 +915,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         "notifications" to list("notifications").filter { it.str("status") == "pending" },
         "schedules" to list("schedules"), "schedule_limits" to scheduleLimits,
         "profile" to previewProfile, "default_upload_node_id" to uploadTarget).apply {
-        cloud?.let { add("cloud_setup", it.catalog().setup.wire()) }
+        cloud?.let { add("cloud_setup", it.setup().wire()) }
     }
     // The offline UI uses the same independent message and turn identities as
     // the gateway. Unit-only fixtures can leave the live clock disconnected.
@@ -1330,7 +1322,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             }
             return json("default_upload_node_id" to uploadTarget)
         }
-        if (path == "/api/v1/chat-resources") return json("agents" to chatAgents())
+        if (path == "/api/v1/chat-resources") return (cloud ?: PreviewCloud(CloudPreviewMode.Platform)).request("/api/v1/cloud/agents", "GET", null)
         if (path == "/api/me") return json("subject" to "preview", "user_id" to "preview",
             "cloud_storage" to agents.first { it.isCloud }.let {
                 val used = it.storage_used_bytes ?: 0
@@ -1415,8 +1407,11 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             if (parts[0] == "nodes" && sub == "agents" && parts.getOrNull(4) == "reset-credits") {
                 return resetCredits(id, parts[3], method, parts.getOrNull(5), input)
             }
-            if (parts[0] == "bots" && sub == "chat-defaults" && method == "PATCH")
-                throw ApiFailure(409, json("code" to "CHAT_DEFAULTS_PLATFORM_MANAGED"))
+            if (parts[0] == "bots" && sub.isBlank() && method == "PATCH" && input.has("chat")) {
+                val bot = list("bots").first { it.str("id") == id }
+                bot.add("chat", input.get("chat"))
+                return bot
+            }
             if (parts[0] == "bots" && sub == "sessions") {
                 if (method == "POST") {
                     if (list("bots").none { it.str("id") == id }) throw ApiFailure(404)
@@ -1741,6 +1736,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 else if (sub == "state" && method == "PATCH") {
                     conversations = conversations.copy(sessions = conversations.sessions.map { s ->
                         if (s.id != id) s else s.copy(status = input.str("status", s.status),
+                            chat = if (input.has("chat")) input.obj("chat")?.let(CloudSelection::from) else s.chat,
                             needsYou = if (input.has("needs_you")) input.str("needs_you") == "true" else s.needsYou,
                             unreadCount = when (input.str("has_unread")) { "true" -> maxOf(s.unreadCount, 1); "false" -> 0; else -> s.unreadCount },
                             title = input.str("title", s.title))

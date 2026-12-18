@@ -439,10 +439,10 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             if (sessions.value == current) delay(15_000)
         }
     }
-    internal suspend fun <T> authorized(send: suspend (String) -> T): T {
+    internal suspend fun <T> authorized(replay: Boolean = true, send: suspend (String) -> T): T {
         val current = active()
         return try { send(current.token) } catch (e: ApiFailure) {
-            if (e.status != 401) throw e
+            if (e.status != 401 || !replay) throw e
             send(active(current.token).token)
         }
     }
@@ -555,7 +555,12 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     }
     override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
         require(path.startsWith("/api/") && !path.contains(".."))
-        return authorized { token -> http.send(path, method, body?.toString(),
-            mapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")).value }
+        val cloud = path.startsWith("/api/v1/cloud/agents") || path == "/api/v1/cloud/preferences" ||
+            path == "/api/v1/chat-resources" || (method == "PATCH" && body?.has("chat") == true)
+        return authorized(replay = !cloud || method == "GET") { token ->
+            val headers = mutableMapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")
+            if (cloud) headers["Cache-Control"] = "no-store"
+            http.send(path, method, body?.toString(), headers).value
+        }
     }
 }

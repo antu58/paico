@@ -279,12 +279,14 @@ struct HTTPClient {
                   headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("/"), !path.hasPrefix("//"),
               let url = URL(string: gateway.origin + path) else { throw SkiffError.invalidResponse }
+        let models = url.path.hasPrefix("/api/v1/cloud/agents") || url.path == "/api/v1/cloud/preferences" || url.path == "/api/v1/chat-resources" ||
+            (method == "PATCH" && (url.path.hasPrefix("/api/v1/bots/") || url.path.hasSuffix("/state")))
         let cloudUpload = url.path == "/api/v1/cloud/uploads"
         let pathParts = path.split(separator: "/")
         let deviceTools = pathParts.count >= 5 && pathParts[0] == "api" && pathParts[1] == "v1" && pathParts[2] == "nodes" && pathParts[4] == "tools"
         var req = URLRequest(url: url)
-        if deviceTools {
-            guard url.query == nil, url.fragment == nil else { throw SkiffError.invalidResponse }
+        if deviceTools || models {
+            if deviceTools && (url.query != nil || url.fragment != nil) { throw SkiffError.invalidResponse }
             req.cachePolicy = .reloadIgnoringLocalCacheData
             req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
             req.httpShouldHandleCookies = false
@@ -307,9 +309,9 @@ struct HTTPClient {
         if path == "/api/logout" { req.timeoutInterval = 5 }
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await transport.data(for: req, delegate: deviceTools || cloudUpload ? NoRedirect() : nil)
+            (data, response) = try await transport.data(for: req, delegate: models || deviceTools || cloudUpload ? NoRedirect() : nil)
         } catch {
-            let idempotent = !deviceTools && (method == "GET" ||
+            let idempotent = !models && !deviceTools && (method == "GET" ||
                 (method == "POST" && url.path.hasPrefix("/api/v1/sessions/") && url.path.hasSuffix("/read")))
             guard idempotent, MobileConnectionFailure.canReplay(error), !Task.isCancelled, await isForeground() else { throw error }
             try await Task.sleep(for: .milliseconds(250))
@@ -326,7 +328,9 @@ struct HTTPClient {
                 if http.statusCode == 404 && path.hasSuffix("/cancel") { throw DeviceToolFailure.loginNotFound }
                 throw DeviceToolFailure.http(http.statusCode, code: failure?.code ?? failure?.error)
             }
+            if models && http.statusCode == 401 { throw SkiffError.http(401, "") }
             if url.path.hasPrefix("/api/v1/cloud/"), !cloudUpload, http.statusCode != 401 {
+                if http.statusCode == 404 && url.path.contains("/agents/login/") { throw CloudFailure.loginMissing }
                 // Never pass login endpoint diagnostics or user input into a presentable error.
                 throw failure?.code.flatMap(CloudFailure.init(rawValue:)) ?? CloudFailure.unavailable
             }
@@ -612,7 +616,7 @@ actor AuthService {
         return result
     }
 
-    private func authorized<T>(_ operation: (String) async throws -> T) async throws -> T {
+    private func authorized<T>(replay: Bool = true, _ operation: (String) async throws -> T) async throws -> T {
         let current = generation
         let value = try await validSession()
         do {
@@ -620,6 +624,7 @@ actor AuthService {
             guard generation == current else { throw SkiffError.expired }
             return result
         } catch SkiffError.http(401, _) {
+            guard replay else { throw SkiffError.expired }
             guard generation == current else { throw SkiffError.expired }
             let renewed = try await validSession(rejectedToken: value.token)
             let result = try await operation(renewed.token)
@@ -668,7 +673,8 @@ actor AuthService {
     }
     func request(_ path: String, method: String = "GET", fields: [String: Any]? = nil) async throws -> Data {
         guard path.hasPrefix("/api/") else { throw SkiffError.invalidResponse }
-        return try await authorized { token in
+        let replay = method == "GET" || (!path.hasPrefix("/api/v1/cloud/") && fields?["chat"] == nil)
+        return try await authorized(replay: replay) { token in
             if let fields { return try await http.json(path, method: method, fields: fields, token: token) }
             return try await http.request(path, method: method, token: token)
         }

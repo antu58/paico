@@ -1,11 +1,11 @@
 import type { DeviceTool, DeviceToolsApi } from "./deviceTools";
 export type { DeviceTool, ToolLogin } from "./deviceTools";
-import type { CloudAgentsApi, CloudEngine, CloudSetup } from "./cloudAgents";
+import type { CloudAgentsApi, CloudSelection, CloudCatalog, CloudSetup } from "./cloudAgents";
 import type { SearchOptions, SearchResult } from "./search";
 import { nodeDisplayName } from "./nodeNames";
 import type { ConnectorKind, MemberConnector, MemberConnectorApi } from "./types";
 export type * from "./types";
-export type AgentKind = CloudEngine | "custom";
+export type AgentKind = "codex" | "claude" | "gemini" | "agy" | "zcode" | "copilot" | "cursor" | "kimi" | "custom";
 export type TelemetryScope = "shared" | "user";
 export type NodeMetrics = {
   cpu_percent?: number; gpu_percent?: number; gpu_name?: string;
@@ -28,12 +28,7 @@ export type ResetCreditResult = Partial<ResetCredits> & {outcome:ResetCreditOutc
 export type AgentModel = { id: string; name?: string; owned_by?: string; is_default?: boolean; supported_thinking_levels?: string[]; default_thinking?: string };
 export type AgentModelList = { data: AgentModel[]; default_model?: string; default_thinking?: string };
 export type CloudUsage = {bot_used_bytes:number; worker_used_bytes:number; free_bytes:number; quota_bytes:number; used_bytes:number};
-export type ChatDefaults = {chat_engine?:string | null; chat_model?:string | null; chat_thinking?:string | null};
-export type PlatformChatDefaults = {
-  engine: string; model: string; thinking: string;
-  effective_engine: string; effective_model: string; effective_thinking: string; available: boolean;
-};
-export type ChatResources = {agents: AgentCapability[]; chat_defaults?: PlatformChatDefaults|null; user_managed_models?:boolean};
+export type ChatDefaults = {chat?:CloudSelection|null; chat_engine?:string | null; chat_model?:string | null; chat_thinking?:string | null};
 export type AgentCapability = {engine: AgentKind; interactive_approval?:boolean; found: boolean; runnable: boolean; available?: boolean; status?: "available"|"unavailable"|"not_installed"; version?: string; default_model?: string; default_thinking?: string; models?: AgentModel[]};
 export type Agent = { agent_id: string; record_id?: string; kind: AgentKind; enabled: boolean; name?: string; command?: string;auth_status?:"authenticated"|"unauthenticated"|"not_required";ready?:boolean;quota?:AgentQuota; model?: string | null; thinking?: string | null; runnable?:boolean; reason?:string };
 export type DeviceType = "cloud" | "desktop" | "server" | "ios" | "android" | "browser";
@@ -414,14 +409,14 @@ export type Workspace = {
 };
 export type AvatarAsset={id:string;file_id:string;filename:string;protected:boolean;exclusive_to?:string};
 export type SessionPatch = Partial<
-  Pick<Session, "status" | "needs_you" | "title">
+  Pick<Session, "status" | "needs_you" | "title" | "chat">
 > & {has_unread?:boolean};
 export type Action =
   | { type: "account.upload-target"; node_id: string }
   | {type:"bot.create";description:string}
   | {type:"project.create";data:ProjectInput}
   | {type:"group.create";data:GroupInput}
-  | { type: "bot.profile"; bot_id:string; patch: {name:string} | {summary:string} }
+  | { type: "bot.profile"; bot_id:string; patch: {name:string} | {summary:string} | {chat:CloudSelection|null} }
   | { type: "bot.save"; bot: Bot }
   | { type: "bot.delete"; bot_id: string }
   | { type: "session.create"; session: Session }
@@ -504,7 +499,7 @@ export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceTool
   installRecommendedSkill(id: string): Promise<Skill>;
   /** Current reference text, or null for a binary file. */
   skillReferenceContent?(skillId: string, path: string, signal?: AbortSignal): Promise<string | null>;
-  chatResources(signal?: AbortSignal): Promise<ChatResources>;
+  chatResources(signal?: AbortSignal): Promise<CloudCatalog>;
   probeNodeAgents(nodeId: string): Promise<AgentCapability[]>;
   resetCredits(nodeId:string,agentId:string,signal?:AbortSignal):Promise<ResetCredits>;
   consumeResetCredit(nodeId:string,agentId:string,creditId:string|null,idempotencyKey:string):Promise<ResetCreditResult>;

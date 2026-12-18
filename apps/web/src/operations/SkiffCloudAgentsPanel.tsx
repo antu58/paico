@@ -131,7 +131,7 @@ function safeError(cause: unknown, message: string) {
 }
 
 const thinkingNames: Record<string, string> = { off: t("关闭", "Off"), minimal: t("极低", "Minimal"), low: t("低", "Low"), medium: t("中", "Medium"), high: t("高", "High"), xhigh: t("极高", "Extra high"), max: t("最高", "Max") };
-const engineName = (agent?: CloudAgentEntry) => agent?.name || "—";
+const engineName = (agent?: CloudAgentEntry) => agent?.engine === "agy" ? "Google" : agent?.name || "—";
 const chatReady = (agent?: CloudAgentEntry) => !!agent?.found && agent.available;
 function chatUnavailableReason(agent: CloudAgentEntry) {
   return agent.found ? t("未就绪", "Not ready") : t("未安装", "Not installed");
@@ -144,8 +144,9 @@ function ChatDefaultsForm({ data, busy, save, execution, children }: { children:
   const [draft, setDraft] = useState<ChatDefaults>(config);
   const { engine, model, thinking } = config;
   useEffect(() => setDraft({ engine, model, thinking }), [engine, model, thinking]);
-  const active = data.agents.find(agent => agent.engine === config.effective_engine);
-  const selected = data.agents.find(agent => agent.engine === draft.engine);
+  const choices = data.agents.filter(agent => execution ? agent.enabled || agent.engine === draft.engine : agent.engine === "agy");
+  const active = choices.find(agent => agent.engine === config.effective_engine);
+  const selected = choices.find(agent => agent.engine === draft.engine);
   const models = selected?.models || [];
   const selectedModel = models.find(model => model.id === (draft.model || selected?.default_model));
   const levels = selectedModel?.supported_thinking_levels || [];
@@ -166,8 +167,8 @@ function ChatDefaultsForm({ data, busy, save, execution, children }: { children:
     <div className="cloud-chat-defaults-form">
       <Field label={execution ? t("默认执行引擎", "Execution engine") : t("默认对话引擎", "Chat engine")}>
         <select value={draft.engine} disabled={busy} onChange={event => setDraft({ engine: event.target.value, model: "", thinking: "" })}>
-          {!draft.engine && <option value="" disabled>{t("选择智能体", "Select an agent")}</option>}
-          {data.agents.filter(agent => !execution || agent.enabled || agent.engine === draft.engine).map(agent => <option key={agent.engine} value={agent.engine} disabled={!chatReady(agent)}>
+          {!selected && <option value={draft.engine} disabled>{t("请选择", "Choose")}</option>}
+          {choices.map(agent => <option key={agent.engine} value={agent.engine} disabled={!chatReady(agent)}>
             {engineName(agent)}{chatReady(agent) ? "" : ` · ${chatUnavailableReason(agent)}`}
           </option>)}
         </select>
@@ -179,13 +180,13 @@ function ChatDefaultsForm({ data, busy, save, execution, children }: { children:
           {missingModel ? <option value={draft.model} disabled={models.length > 0}>{draft.model}{models.length ? t(" · 不可用", " · Unavailable") : ""}</option> : null}
         </select>
       </Field>
-      <Field label={t("思考强度", "Reasoning effort")}>
+      {(levels.length > 0 || missingThinking) && <Field label={t("思考强度", "Reasoning effort")}>
         <select value={draft.thinking} disabled={busy || !ready || (!levels.length && !missingThinking)} onChange={event => setDraft({ ...draft, thinking: event.target.value })}>
           <option value="">{levels.length ? (thinkingNames[selectedModel?.default_thinking || ""] || t("选择思考强度", "Select effort")) : t("不可调节", "Not adjustable")}</option>
           {levels.map(level => <option key={level} value={level}>{thinkingNames[level] || level}</option>)}
           {missingThinking ? <option value={draft.thinking} disabled>{thinkingNames[draft.thinking] || draft.thinking}{t(" · 不可用", " · Unavailable")}</option> : null}
         </select>
-      </Field>
+      </Field>}
       <Button appearance="primary" disabled={blocked} onClick={() => save({ engine: draft.engine, model: draft.model, thinking: draft.thinking })}>{t("保存默认配置", "Save defaults")}</Button>
     </div>
   </section>;
@@ -288,7 +289,7 @@ export function SkiffCloudAgentsPanel({ client, notify, onError }: PanelProps) {
       {rows.map(agent => {
         return <tr key={agent.engine}>
           <td data-label={t("智能体", "Agent")}><div className="cloud-agent-cell">
-            <span className="ops-strong">{agent.name}</span>
+            <span className="ops-strong">{engineName(agent)}</span>
             </div></td>
           <td data-label={t("状态", "Status")}><AgentStatus agent={agent} /></td>
           <td data-label={t("版本", "Version")}>{agent.version || "—"}</td>
@@ -297,7 +298,7 @@ export function SkiffCloudAgentsPanel({ client, notify, onError }: PanelProps) {
             {agent.default_model ? <span className="cloud-agent-secondary">{agent.default_model}</span> : null}
           </div></td>
           <td data-label={t("共享剩余用量", "Shared quota remaining")}><SharedQuota agent={agent} now={now} /></td>
-          <td data-label={t("对用户开放", "Enabled")}><Switch checked={agent.enabled} disabled={busy || (!agent.enabled && !agent.available)} aria-label={`${t("对用户开放", "Enable")} ${agent.name}`} onChange={enabled => void toggle(agent, enabled)} /></td>
+          <td data-label={t("对用户开放", "Enabled")}><Switch checked={agent.enabled} disabled={busy || (!agent.enabled && !agent.available)} aria-label={`${t("对用户开放", "Enable")} ${engineName(agent)}`} onChange={enabled => void toggle(agent, enabled)} /></td>
         </tr>;
       })}
     </ResponsiveTable></>}

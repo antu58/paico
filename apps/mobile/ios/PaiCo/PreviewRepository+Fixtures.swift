@@ -106,7 +106,7 @@ extension PreviewRepository {
         if cloudArgs.contains("--preview-cloud-onboarding") { previewCloud = PreviewCloudClient(.onboarding, expireNextLogin: cloudArgs.contains("--preview-expire-login")) }
         else if cloudArgs.contains("--preview-cloud-managed") { previewCloud = PreviewCloudClient(.managed) }
         else if cloudArgs.contains("--preview-cloud-platform") { previewCloud = PreviewCloudClient(.platform) }
-        initialWorkspace.cloudSetup = previewCloud?.catalog.setup
+        initialWorkspace.cloudSetup = previewCloud?.setup
         if cloudArgs.contains("--preview-no-devices") {
             initialWorkspace.nodes.removeAll { !$0.isCloud }
         }
@@ -308,7 +308,7 @@ extension PreviewRepository {
             state.conversations = []
         }
         for index in state.conversations.indices where state.conversations[index].hasHistory {
-            state.conversations[index].chatEngine = state.workspace.cloudSetup?.chat_selection?.engine ?? "codex"
+            state.conversations[index].chatEngine = state.workspace.cloudSetup == nil ? "codex" : nil
         }
         state.ensureConversations()
         syncPreviewRelations(state)
@@ -559,7 +559,7 @@ extension PreviewRepository {
         }
 
         // Running worker linked to task-preview-release (and running on preview-codex -> triggers 409 ACTIVE_WORKERS_EXIST for disable_device_agent!)
-        let stage2Worker = Worker(id: runActivity.id, bot_id: botID, task: independentTasks[0].title,
+        let stage2Worker = Worker(task_id: runActivity.task_id, id: runActivity.id, bot_id: botID, task: independentTasks[0].title,
                                   status: "running", node_id: "preview-mac", engine: "codex",
                                   log_summary: runActivity.summary, session_id: sharedSessionID)
         state.workspace.workers.upsert(stage2Worker)

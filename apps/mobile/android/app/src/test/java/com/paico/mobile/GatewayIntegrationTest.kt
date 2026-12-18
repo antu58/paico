@@ -191,7 +191,7 @@ class GatewayIntegrationTest {
         assertTrue(initial.account!!.user_id.isNotBlank())
         val engines = externalAgents.map { it.first }.toSet()
         assertTrue(initial.nodes.single { it.isCloud }.agents.all { it.engine in engines })
-        assertTrue(repository.chatResources().all { it.engine in engines })
+        assertTrue(repository.chatResources().accounts.all { it.id.isNotBlank() })
         val local = device.id(initial.account!!.subject)
         val registered = initial.nodes.single { it.node_id == local }
         assertTrue(registered.canTransfer)

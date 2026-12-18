@@ -23,7 +23,7 @@ import { AgentQuotaLine, DeviceRuntime } from "./NodeTelemetry";
 import { DetailHeader } from "./DetailHeader";
 import { cleanClientError } from "../api/clientErrors";
 import { ResetCardsDialog } from "./ResetCardsDialog";
-import { CloudModelReadOnly, CloudModelSettings, type CloudProjectionChange } from "./CloudModels";
+import { CloudModelSettings, type CloudProjectionChange } from "./CloudModels";
 export function NodeView({
   node,
   state,
@@ -36,7 +36,6 @@ export function NodeView({
   cloudSuppressed = false,
   onCloudProjection = () => {},
   onCloudModeChange = () => {},
-  onCloudConfigure = () => {},
   mobile = false,
   titledDialog = false,
 }: {
@@ -51,7 +50,6 @@ export function NodeView({
   cloudSuppressed?: boolean;
   onCloudProjection?: CloudProjectionChange;
   onCloudModeChange?: () => void;
-  onCloudConfigure?: () => void;
   mobile?: boolean;
   titledDialog?: boolean;
 }) {
@@ -140,10 +138,8 @@ export function NodeView({
               {cloudSuppressed && modernCloud && <Section title={t("模型","Models")}>
                 <button type="button" className="secondary" disabled={state.offline} onClick={onCloudModeChange}>{t("刷新派派引擎设置","Refresh Pai Engine settings")}</button>
               </Section>}
-              {modernCloud && !cloudSuppressed && cloudSetup && (cloudSetup.user_managed_models
-                ? <CloudModelSettings key={state.account?.user_id} client={api} setup={cloudSetup} lang={lang} revision={cloudRevision} offline={state.offline}
-                  onProjection={onCloudProjection} onModeChange={onCloudModeChange} onConfigure={onCloudConfigure}/>
-                : <CloudModelReadOnly setup={cloudSetup} lang={lang}/>)}
+              {modernCloud && !cloudSuppressed && cloudSetup && <CloudModelSettings key={state.account?.user_id} client={api} setup={cloudSetup} lang={lang} revision={cloudRevision} offline={state.offline}
+                  onProjection={onCloudProjection} onModeChange={onCloudModeChange}/>}
               {!modernCloud && node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={manageable&&<button type="button" className="icon-button node-add-agent" title={t("管理智能体","Manage agents")} aria-label={t("管理智能体","Manage agents")} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}>
                 {visibleAgents.map(a=>{
                   const quota=resetQuota?.agents===node.agents&&resetQuota.agentId===a.agent_id&&Date.parse(resetQuota.quota.updated_at||"")>=(Date.parse(a.quota?.updated_at||"")||0)?resetQuota.quota:a.quota;
