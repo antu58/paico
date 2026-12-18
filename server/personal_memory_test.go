@@ -31,7 +31,7 @@ func personalUpkeepToken(f *collaborationFixture, source string) string {
 	exec(f.ctx, f.a.db, `INSERT INTO bot_memory_upkeep_leases(user_id,bot_id,turn_id,expires_at) VALUES($1,$2,$3,$4)`, f.p.UserID, f.bots[0], turn, f.p.Expires)
 	f.a.callsMu.Lock()
 	body := memoryContents(f.t, filepath.Join(f.a.root, f.p.UserID, "bots", f.bots[0], "MEMORY.md"))
-	f.a.calls[token] = callContext{Actor: f.p, Bot: f.bots[0], Permission: "memory_upkeep", Turn: turn, Until: f.p.Expires, UpkeepGuard: &upkeepMemoryGuard{expectedHash: parsePersonalIndex(body).personalDigest()}, UpkeepBaselineFacts: len(parsePersonalIndex(body).personal)}
+	f.a.calls[token] = callContext{Actor: f.p, Bot: f.bots[0], Permission: "memory_upkeep", Turn: turn, Until: f.p.Expires, UpkeepGuard: &upkeepMemoryGuard{expectedHash: parsePersonalIndex(body).personalDigest(), version: (revisionStore{f.ctx, f.a.db, f.p.UserID, f.bots[0], f.a}).version()}, UpkeepBaselineFacts: len(parsePersonalIndex(body).personal)}
 	f.a.callsMu.Unlock()
 	return token
 }
@@ -55,7 +55,7 @@ func TestLegacyMemoryReplacementPreservesManagedOrder(t *testing.T) {
 	}
 }
 
-func TestPersonalMemoryFactsAndTopics(t *testing.T) {
+func TestPersonalMemoryFacts(t *testing.T) {
 	f, dir, _ := personalFixture(t)
 	path := filepath.Join(dir, "MEMORY.md")
 	managed := projectMemoryStart + "- [P-001] 项目简介\n" + projectMemoryEnd + "\n" + nodePreferencePrefix + devicePreferencePrefix + "desk；Agent：claude\n- 2026-01-01 暂不关联的项目位置：" + memoryQuoted("开发目录") + "\n"
@@ -77,31 +77,13 @@ func TestPersonalMemoryFactsAndTopics(t *testing.T) {
 	}
 	remember("- 2000-01-01 使用   Go", nil, 200)
 	before := memoryContents(t, path)
-	if !strings.Contains(before, "- 2000-01-01 使用 Go") {
+	if !strings.Contains(before, "- 2000-01-01 使用   Go") {
 		t.Fatal("lost supplied date")
 	}
 	if remember("使用\ngo", nil, 200)["deduplicated"] != true || memoryContents(t, path) != before {
 		t.Fatal("duplicate changed index")
 	}
-	remember("会议简短", map[string]any{"topic": "meet", "detail": "列明结论"}, 200)
-	want := "- " + time.Now().In(memoryZone).Format("2006-01-02") + " 会议简短 (详见 " + testTopicPath(f, "meet") + ")"
-	if !strings.HasPrefix(memoryContents(t, path), "# Memory\n"+want+"\n") {
-		t.Fatal(memoryContents(t, path))
-	}
-	if got := f.tool(token, "read_memory_topic", map[string]any{"topic": testTopicPath(f, "meet"), "query": "列明结论"}, 200); !strings.Contains(string(mustJSON(got["sections"])), "列明结论") {
-		t.Fatal(got)
-	}
-	remember("会议简短", map[string]any{"topic": "meet", "detail": "补充议程"}, 200)
-	remember("会议简短", map[string]any{"topic": "meet", "detail": "合并后", "replace_topic": true}, 200)
-	body := memoryContents(t, filepath.Join(dir, testTopicPath(f, "meet")))
-	if strings.Contains(body, "补充议程") || !strings.Contains(body, "合并后") {
-		t.Fatal(body)
-	}
-	archives, err := filepath.Glob(filepath.Join(dir, "memory", "archive-*.md"))
-	must(err)
-	if len(archives) != 1 || !strings.Contains(memoryContents(t, archives[0]), "补充议程") {
-		t.Fatal("previous topic was not archived")
-	}
+	remember("会议简短", nil, 200)
 	// Imported duplicates retain their individual dates. A full dated match
 	// removes one row, while a partial match still asks for clarification.
 	old := memoryContents(t, path) + "- 2020-01-01 重复偏好\n- 2021-01-01 重复偏好\n"
@@ -117,7 +99,7 @@ func TestPersonalMemoryFactsAndTopics(t *testing.T) {
 	}
 	remember("会议邮件", nil, 200)
 	before = memoryContents(t, path)
-	if got := forget("会议", nil, 200); got["matched"] != float64(2) || memoryContents(t, path) != before {
+	if got := forget("会议", nil, 200); got["matched"] != float64(0) || memoryContents(t, path) != before {
 		t.Fatal(got)
 	}
 	if got := forget("不存在的词句", nil, 200); got["matched"] != float64(0) {
@@ -128,11 +110,10 @@ func TestPersonalMemoryFactsAndTopics(t *testing.T) {
 	}
 	for _, s := range []string{"bad\x00text", "<!-- skiff:managed -->", f.a.root + "/private.txt", f.a.runtimeSecret, token} {
 		remember(s, nil, 400)
-		remember("普通事实", map[string]any{"topic": "meet", "detail": s}, 400)
 		forget("会议邮件", map[string]any{"replacement": s}, 400)
 	}
 	remember("普通事实", map[string]any{"detail": "缺少主题"}, 400)
-	remember(strings.Repeat("字", 401), nil, 400)
+	remember(strings.Repeat("字", 4001), nil, 400)
 	if memoryContents(t, path) != before {
 		t.Fatal("rejected write changed files")
 	}
@@ -147,23 +128,17 @@ func TestPersonalMemoryFactsAndTopics(t *testing.T) {
 	if memoryContents(t, path) != before {
 		t.Fatal("partial or wrong-date match changed memory")
 	}
-	forget("- 2000-01-01 使用 Go", map[string]any{"replacement": "使用 Rust"}, 200)
+	forget("- 2000-01-01 使用   Go", map[string]any{"replacement": "使用 Rust"}, 200)
 	forget("会议邮件", nil, 200)
 	forget("历史普通行", nil, 200)
-	f.tool(token, "read_memory_topic", map[string]any{"topic": "meet"}, 200)
-	forget(want, map[string]any{"topic": "meet", "archive_to": "archive"}, 200)
-	if !strings.Contains(memoryContents(t, filepath.Join(dir, "memory", "archive-"+time.Now().In(memoryZone).Format("2006-01")+".md")), "合并后") {
-		t.Fatal("archive missing")
-	}
-	f.tool(token, "read_memory_topic", map[string]any{"topic": "meet"}, 404)
-	f.tool(token, "forget_fact", map[string]any{"topic": "archive", "delete_topic": true}, 400)
+	forget("会议简短", nil, 200)
 	if s := memoryContents(t, path); !strings.Contains(s, managed) || !strings.Contains(s, "使用 Rust") || strings.Contains(s, "会议") || strings.Contains(s, "历史普通行") {
 		t.Fatal(s)
 	}
 	base := f.a.cloudStorage(f.ctx, f.a.db, f.p.UserID)
 	exec(f.ctx, f.a.db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", f.p.UserID, base.UsedBytes)
 	before = memoryContents(t, path)
-	remember("需要更多空间", map[string]any{"topic": "new", "detail": "更多"}, 413)
+	remember("需要更多空间", nil, 413)
 	if memoryContents(t, path) != before {
 		t.Fatal("quota partially applied")
 	}
@@ -171,7 +146,7 @@ func TestPersonalMemoryFactsAndTopics(t *testing.T) {
 	if !exists(f.ctx, f.a.db, "SELECT 1 FROM event_outbox WHERE type='cloud_storage.updated' AND user_id=$1", f.p.UserID) {
 		t.Fatal("missing storage event")
 	}
-	remember("清理成员", map[string]any{"topic": "cleanup", "detail": "note"}, 200)
+	remember("清理成员", nil, 200)
 	f.a.deleteMember(f.ctx, f.p, f.bots[0], nil)
 	if _, err := os.Lstat(dir); !os.IsNotExist(err) || exists(f.ctx, f.a.db, "SELECT 1 FROM bot_memory_events WHERE bot_id=$1", f.bots[0]) {
 		t.Fatal("member deletion left memory")
@@ -182,7 +157,12 @@ func TestPersonalMemoryFactsAndTopics(t *testing.T) {
 func importTestIndex(f *collaborationFixture, path, next string) {
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
 		userLock(f.ctx, t, f.p.UserID)
-		(revisionStore{f.ctx, t, f.p.UserID, f.bots[0], f.a}).apply(memoryChange{"MEMORY.md", memoryFile{body: memoryContents(f.t, path)}, memoryFile{body: next}}, "markdown_import", "", false, "")
+		store := revisionStore{f.ctx, t, f.p.UserID, f.bots[0], f.a}
+		old := parsePersonalIndex(memoryContents(f.t, path))
+		store.ensure(old)
+		if exists(f.ctx, t, "SELECT FROM memory_revisions WHERE bot_id=$1", f.bots[0]) {
+			next = store.replacePage(old, parsePersonalIndex(next))
+		}
 		must(os.WriteFile(path, []byte(next), 0600))
 	})
 }
@@ -192,7 +172,7 @@ func TestPersonalMemoryLimitsAndProvenance(t *testing.T) {
 	path := filepath.Join(dir, "MEMORY.md")
 	raw := "# Memory\n" + strings.Repeat("- 2020-01-01 历史\n", memoryHotFactLimit+1)
 	writes := map[string]any{"fact": "新事实"}
-	for n, fixture := range []string{raw, "# Memory\n" + strings.Repeat("汉", memoryHotIndexBytes/3) + "\n"} {
+	for n, fixture := range []string{raw, "# Memory\n" + strings.Repeat("汉", 400) + "\n"} {
 		writes["fact"] = fmt.Sprintf("新事实%d", n)
 		importTestIndex(f, path, fixture)
 		exec(f.ctx, f.a.db, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", f.p.UserID)
@@ -206,7 +186,7 @@ func TestPersonalMemoryLimitsAndProvenance(t *testing.T) {
 	exec(f.ctx, f.a.db, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", f.p.UserID)
 	token = personalUpkeepToken(f, "")
 	denyWrites := func(key string) {
-		for _, tool := range []string{"remember_fact", "forget_fact", "demote_fact"} {
+		for _, tool := range []string{"remember_fact", "forget_fact"} {
 			f.tool(key, tool, writes, 403)
 		}
 		f.tool(key, "save_memory", map[string]any{"note": "新事实"}, 403)
@@ -228,30 +208,13 @@ func TestPersonalMemoryLimitsAndProvenance(t *testing.T) {
 	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input='{"owner_workbench":true}',webhook_origin=true WHERE id=$1`, mid)
 	denyWrites(f.sender)
 	exec(f.ctx, f.a.db, `UPDATE session_messages SET webhook_origin=false WHERE id=$1`, mid)
-	for _, name := range []string{"..", "../x", "/test", "a/b", ".dot", `a\b`, "memory/../file.md"} {
-		f.tool(f.sender, "read_memory_topic", map[string]any{"topic": name}, 400)
-		f.tool(token, "remember_fact", map[string]any{"fact": "a", "topic": name, "detail": "b"}, 400)
-	}
-	notes := filepath.Join(dir, "memory")
-	f.tool(token, "remember_fact", map[string]any{"fact": "不能超长", "topic": "large", "detail": strings.Repeat("x", memoryTopicBytes)}, 400)
-	for i := 0; i < 64; i++ {
-		must(os.WriteFile(filepath.Join(notes, fmt.Sprintf("topic%d.md", i)), []byte("note"), 0600))
-	}
-	f.tool(token, "remember_fact", map[string]any{"fact": "第65篇", "topic": "another", "detail": "note"}, 200)
-	exec(f.ctx, f.a.db, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", f.p.UserID)
-	token = personalUpkeepToken(f, "")
-	f.tool(token, "read_memory_topic", map[string]any{"topic": "topic0"}, 200)
-	f.tool(token, "forget_fact", map[string]any{"topic": "topic0", "archive_to": "archive"}, 200)
-	must(os.MkdirAll(notes, 0700))
 	outside := t.TempDir()
 	target := filepath.Join(outside, "target.md")
 	must(os.WriteFile(target, []byte("untouched"), 0600))
-	must(os.Symlink(target, filepath.Join(notes, "test.md")))
-	f.tool(f.sender, "read_memory_topic", map[string]any{"topic": "test"}, 400)
-	f.tool(token, "remember_fact", map[string]any{"fact": "bad", "topic": "test", "detail": "x"}, 400)
-	must(os.RemoveAll(notes))
-	must(os.Symlink(outside, notes))
-	f.tool(f.sender, "read_memory_topic", map[string]any{"topic": "target"}, 400)
+	must(os.Remove(path))
+	must(os.Symlink(target, path))
+	f.tool(f.sender, "read_memory_index", nil, 400)
+	f.tool(token, "remember_fact", map[string]any{"fact": "bad"}, 400)
 	if memoryContents(t, target) != "untouched" {
 		t.Fatal("symlink target modified")
 	}
@@ -265,7 +228,7 @@ func TestSaveMemoryValidationAndDirectWriteBoundary(t *testing.T) {
 	before := memoryContents(t, filepath.Join(dir, "MEMORY.md"))
 	for _, args := range []map[string]any{
 		{}, {"note": 123}, {"note": nil}, {"note": ""}, {"note": " \t\n"},
-		{"note": strings.Repeat("🙂", 401)}, {"note": "事实", "action": "delete"},
+		{"note": strings.Repeat("🙂", 4001)}, {"note": "事实", "action": "delete"},
 		{"note": "事实", "action": nil}, {"note": "事实", "action": ""},
 		{"note": "事实", "topic": nil}, {"note": "事实", "topic": ""},
 		{"note": "事实", "topic": "../topic"},
@@ -288,7 +251,7 @@ func TestSaveMemoryValidationAndDirectWriteBoundary(t *testing.T) {
 	f.tool(f.sender, "save_memory", map[string]any{"note": "事实"}, 200)
 	t.Setenv("MEMORY_UPKEEP_ENABLED", "true")
 	for _, args := range []map[string]any{
-		{"note": strings.Repeat("🙂", 400)},
+		{"note": strings.Repeat("🙂", 4000)},
 		{"note": "忘记旧偏好", "action": "forget"},
 		{"note": `跨工程 /Users/alice/work ~/demo D:\Projects\demo /api/v1/tasks api_key=环境变量 token 有效期 12 小时`},
 	} {
@@ -353,8 +316,8 @@ func TestPersonalMemoryUpkeep(t *testing.T) {
 		for _, name := range []string{"dispatch_worker", "send_to_bot", "send_connector_message", "create_schedule", "update_project"} {
 			f.tool(token, name, nil, 403)
 		}
-		f.tool(token, "remember_fact", map[string]any{"fact": "整理偏好", "topic": "preferences", "detail": "用简体中文"}, 200)
-		f.tool(token, "forget_fact", map[string]any{"fact": "整理偏好 (详见 " + testTopicPath(f, "preferences") + ")", "replacement": "统一简体中文", "topic": "preferences", "archive_to": "archive"}, 200)
+		f.tool(token, "remember_fact", map[string]any{"fact": "整理偏好"}, 200)
+		f.tool(token, "forget_fact", map[string]any{"fact": "整理偏好", "replacement": "统一简体中文"}, 200)
 		jsonOut(w, 200, map[string]string{"text": "完成"})
 	}))
 	defer model.Close()
@@ -381,7 +344,7 @@ func TestPersonalMemoryUpkeep(t *testing.T) {
             VALUES($1,$2,$3,$4,$5,$6,'running')`, sid, p.UserID, bot, source, kind, turn)
 		exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,queue_input) VALUES($1,$2,$3,'user',$4,'{"owner_workbench":true}')`, id(), sid, turn, text)
 		token := f.cap(p, bot, sid, turn)
-		for _, tool := range []string{"remember_fact", "forget_fact", "demote_fact"} {
+		for _, tool := range []string{"remember_fact", "forget_fact"} {
 			f.tool(token, tool, map[string]any{"fact": "EXCLUDED"}, 403)
 		}
 		f.tool(token, "save_memory", map[string]any{"note": text}, status)
@@ -420,13 +383,13 @@ func TestPersonalMemoryUpkeep(t *testing.T) {
 
 func TestMemoryEventRetentionAndConcurrentCallback(t *testing.T) {
 	f, dir, _ := personalFixture(t)
-	token := personalUpkeepToken(f, f.origin)
 	a, ctx, bot := f.a, f.ctx, f.bots[0]
 	other := a.createChatSession(ctx, a.db, f.p, bot, "previous")
 	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'user','already visited')", id(), other)
 	for i := 0; i < 100; i++ {
 		exec(ctx, a.db, "INSERT INTO bot_memory_events(user_id,bot_id,action) VALUES($1,$2,'remember')", f.p.UserID, bot)
 	}
+	token := personalUpkeepToken(f, f.origin)
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -508,11 +471,11 @@ func TestEngineeringMemoryTextAndUpkeep(t *testing.T) {
 		if got := f.a.upkeepText(fact); got != fact {
 			t.Fatalf("upkeep changed engineering text: %q", got)
 		}
-		f.tool(token, "remember_fact", map[string]any{"fact": fact, "topic": "engineering", "detail": fact}, 200)
+		f.tool(token, "remember_fact", map[string]any{"fact": fact}, 200)
 		if got := memoryContents(t, filepath.Join(dir, "MEMORY.md")); !strings.Contains(got, fact) {
 			t.Fatalf("core lost fact %q: %s", fact, got)
 		}
-		if got := f.tool(token, "read_memory_topic", map[string]any{"topic": "engineering", "query": fact}, 200); !strings.Contains(got["sections"].([]any)[0].(map[string]any)["body"].(string), fact) {
+		if got := f.tool(token, "read_memory_index", map[string]any{"query": fact}, 200); !strings.Contains(got["entries"].([]any)[0].(map[string]any)["body"].(string), fact) {
 			t.Fatal(got)
 		}
 	}

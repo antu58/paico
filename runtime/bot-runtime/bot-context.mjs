@@ -33,9 +33,10 @@ export function privateMemory(g){
 
 // Only a trusted owner-root workbench response may retain ordinary device
 // project paths. External and restricted turns keep their own scrubbers.
-export function preserveOwnerProjectPaths(body){
-  return body.permission==="plain_chat"&&body.root_origin==="owner_workbench"&&
-    !body.external&&!body.im_connector&&!body.project_id&&!body.webhook_permission;
+export function preserveOwnerProjectPaths(scope){
+  return scope.permission==="plain_chat"&&scope.rootOrigin==="owner_workbench"&&scope.memoryAudience==="owner_workbench"&&
+    ["direct","continuation"].includes(scope.workspaceWriteMode)&&scope.memoryMode!=="read_only"&&
+    !scope.external&&!scope.im&&!scope.project&&!scope.webhookPermission&&!scope.ingress;
 }
 
 // The developer channel is invariant, even for a valid-looking display name.

@@ -57,26 +57,18 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 ## 派派个人记忆
 
-主人工作台与后台整理加载派派自己的只读 `MEMORY.md`。普通对话和兼容工具对话共用同一记忆视图。主人长期偏好和派派经验写在个人索引，项目共享事实写入 `projects.context_note`。项目按成员关系即时查询，最近设备和跳过位置行由 Core 维护。主题正文按需读取。
+个人记忆的权威来源是 `memory_revisions`。新增每条最多 4,000 个 Unicode 码点且不超过 16 KiB，超限旧文按 ID 和版本原地修订时不可继续扩大。Core 先选主人置顶条目，再按最新修订时间生成 24 KiB 的 `MEMORY.md`；超过 400 码点的条目展示首行摘要与 ID。热页外的条目仍可全文检索。设备偏好只认平台标记，同名前缀的普通事实可正常撤回。整页替换先核对磁盘哈希及数据库投影的内容和顺序。项目名称、说明、共享笔记和关系说明校验已知凭据、受管路径和账号来源标签，普通主人原话可直接保存。记忆、项目查询、协作和整理在投给模型前复核来源标签。
 
 | Core 记忆接口 | 契约 |
 | --- | --- |
-| `save_memory` | 内部授权轮次提交记忆要点：`note` 必填，首页事实最多 400 个 Unicode 码点，专题每篇最多 64 KiB；`action` 为 `remember`（默认）、`update`、`forget` 或 `rename`；`topic` 可用自然名称或旧文件键，`old_text` 在专题内精确替换。同步返回 `{saved,async:false,queued:false,save_id,status,topic,count,summary,id?,rev?}`，重放相同写入返回原 ID 与 `noop`，不重复变更。 |
-| `remember_fact` | `fact` 必填。保留传入的有效日期，缺省按个人时区（回退部署时区）当日将单行事实置顶，忽略日期、空白及英文大小写去重，无变化返回 `deduplicated:true`。可用 `topic,detail` 追加日期小节，后台 `replace_topic:true` 仅适用于原稿不超过 400 码点且未锁定的短主题，覆盖前写入月度归档。新主题省略正文时使用事实本身。索引自动关联主题。 |
-| `demote_fact` | `fact` 或非空 `facts` 数组精确匹配个人原行或去日期文本，批量无损移入 `topic`，保留原日期；任一行无匹配或不唯一则整批不改。目标不能是 `archive` 或 `archive-*`。无现有指针时自动添加；`keep_pointer:true` 可保留一条简短指针。 |
-| `forget_fact` | `fact` 精确匹配整行或完整去日期文本，子串只用于多条候选提示。`matched:0` 表示未命中，多条返回 `matched,candidates` 等待选择。后台整理退役与 `replacement` 更正写入冷归档；与主人主动 `save_memory` 撤回分开。传 `topic` 和 `delete_topic:true` 或 `archive_to:"archive"` 退役主题（均留档），并移除或改写相关索引指针。归档卷只读。 |
-| `list_memory_topics` | 按更新时间倒序返回 `topics`，`offset` 分页，归档除外。 |
-| `update_session_title` | 仅后台整理且来源会话符合当轮列表时开放；参数 `session_id,title`，标题 1–60 字，建议 6–18 字简洁概括主题。 |
-| `read_memory_index` | 默认返回 `MEMORY.md` 热索引和专题目录；`scope=all_current` 或 `query` 按 `offset` 查询全部有效条目，每页 20 项；受当前轮次的私人记忆权限约束 |
-| `read_memory_topic` | `topic` 单独使用返回小节目录；`query` 返回命中摘录，`section_id` 取单节。每页最多 12 节，按 `next_offset` 续查，快照与版本不一致返回 409。 |
+| `read_memory_index` | 默认返回有效条目摘要与当前工作台派派的聚焦项目；`query` 搜索全部有效条目，按 `next_offset` 每页最多 20 条；`id` 读取单条全文。 |
+| `save_memory` | `remember` 用 `note` 新增，`update` 用 `entry_id,expected_revision,note` 原地更正，`forget` 按 ID 或唯一完整文本撤回。返回 `status,id?,rev?,save_id`，重放不重复写入，版本冲突返回 409 和当前修订号。 |
+| `remember_fact`、`forget_fact` | 后台按 `fact` 补漏、去重或退役；提供 `replacement` 时更正或合并。 |
+| `update_session_title` | 仅在本次整理的来源会话范围内开放；`session_id,title`，标题 1–60 字。 |
 
-个人热页按整行加载，总预算 24 KiB，150 条为整理目标。专题展示名按 NFC 规整，最多 96 个码点；新文件使用独立的 `t-<id>` 安全键，重命名不搬文件。按个人时区合并同日日期标题，各条追加独立修订。归档卷只读，不参与普通召回。配额不足返回 HTTP 413。已知凭据、高置信密钥、私钥、受管路径及伪造平台标记拒绝写入。
+主人工作台、主人内部协作和有效定时轮次可读写；设备回执仅限成功结果追加。外部默认无私人记忆，替我判断和一般审批的 `read_only` 仅能读取，只有经校验的本人独占入口可按本人请求长期写入。后台整理校验租约、首页摘要和版本，不能改写主人锁定条目；每轮退役上限为 `max(1, floor(启动时热页条数/4))`。
 
-主人工作台、主人内部协作和有效定时轮次可读写；设备回执仅限成功结果追加。外部默认无私人记忆，替我判断和一般审批的 `read_only` 仅能读取，只有经校验的本人独占入口可按本人请求长期写入。后台整理单独校验租约。常驻 `memory` 支持 `find/add/update/forget/rename`。
-
-按需保存由 Core 在用户写锁和存储租约内执行。事实按日期置顶；有 `topic` 时先写主题正文，再维护首页短索引。`update` 用 `previous` 精确匹配完整旧事实，`forget` 用 `note` 精确匹配旧事实。专题局部替换允许单条内的唯一 `old_text` 匹配。按版本更正或撤回使用 `read_memory_topic` 返回的 `section_id` 或 `entry_id` 和 `expected_revision`，冲突返回 409 及当前修订号。`memory_revisions` 按条目保留单一 current 版本，被替换或撤回的旧内容登记规范化指纹，重新记入要求更晚的主人明确原话。逻辑遗忘不删除既有审计和备份。普通直发不自动锁定，明确锁定的条目不可由后台改动。主动保存与后台整理开关独立。`bot_memory_save_requests` 同事务记录来源、去重键与终态，只有实际变更写入 `bot_memory_events`。保存不进入队列，不调用第二个模型。
-
-定期整理校验个人正文摘要。受管区单独变化不影响整理。个人正文已更新时，允许重新去重后追加，拒绝更正、删除、降级和整篇覆盖。每轮退役上限为 `max(1, floor(启动个人条数/4))`。先同步归档及主题，再原子替换首页，最后移除旧主题。提交确认丢失时核对变更记录再决定是否恢复文件，加载缺失主题时显示暂不可用。
+按需保存不依赖后台整理开关。Core 在用户锁和短写租约内核对配额、来源与版本，同步登记幂等结果，原子替换热页；事务失败恢复原文件。拒写凭据、受管路径及伪造平台标记。更正和撤回登记旧值指纹，只有更新的主人明确原话可重新记入；审计与备份保留。
 
 `bot_memory_events` 每派派保留最近 100 条。`memory_seen_seq` 初始为空，0 是有效版本。首次、换引擎或模型、上下文丢失和版本缺口发送最新热页。同版不发正文，有变更时合并到最新可见行；遗忘不强制更换会话代次。运行时确认的水位随成功回复同事务提交。详见[运行时](../runtime/bot-runtime/README.md#个人记忆)。
 
@@ -93,7 +85,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 | `MEMORY_UPKEEP_COOLDOWN` | 6h | 模型失败退避与容量压力提前整理的冷却期。 |
 | `MEMORY_UPKEEP_PRESSURE_RATIO` | 0.85 | 个人区条数或字节压力阈值。 |
 
-定期复盘以最近一次已到达的每日指定小时为窗口起点。派派最近复盘早于窗口（或从未复盘）且存在未消费的可信主人对话或最近 30 天的结项、取消摘要时，空闲巡检自动认领并补跑；个人区达到压力阈值且冷却期结束也可提前整理。同一压力指纹没有新资料时不重复整理。任一前台活动轮次或按需记忆保存占用该派派时延后检查。任务事件按代次取最多 16 条、4 KiB 摘要，成功时推进独立游标，不写日志文件。对话只采样可靠主人直发的已发送消息及对应回复，热索引、主题预览与摘录合计目标为 48 KiB，受管区较大时仍保留对话证据空间，按时间从最早未处理的消息开始，时间戳相同的消息同组处理，仅推进实际纳入的游标。后台回复不进入会话；复盘成功推进 `last_memory_upkeep_at` 与 `last_memory_upkeep_message_at`，调用失败后退避。定期复盘按实际纳入摘录的最新主人消息所属会话选择模型，无有效来源配置时依次使用派派和平台默认。后台整理可顺手优化关联会话的泛化标题；`PATCH /api/v1/sessions/{id}`（兼容 `/state`）手动改名在事务内设置 `title_customized=true`，后台工具仅能修改认领时列出的当前账户和派派的未删除会话，并在写入时再次确认未手动改名与租约有效。自动改名不改变标记，经现有 session.updated/SSE 增量同步。旧基线无法追溯是否手动改名，升级保护已有使用或编辑历史的标题，仅原始空壳和升级后未手动改名的会话参与优化。定期复盘不新增会话消息；按需保存的状态见下文 [SSE 事件契约](#派派个人记忆保存轻提示)。
+定期复盘以最近一次已到达的每日指定小时为窗口起点。派派最近复盘早于窗口（或从未复盘）且存在未消费的可信主人对话或最近 30 天的结项、取消摘要时，空闲巡检自动认领并补跑；个人区达到压力阈值且冷却期结束也可提前整理。同一压力指纹没有新资料时不重复整理。任一前台活动轮次或按需记忆保存占用该派派时延后检查。任务事件按代次取最多 16 条、4 KiB 摘要，成功时推进独立游标，不写日志文件。对话只采样可靠主人直发的已发送消息及对应回复，热页与摘录合计目标为 48 KiB，受管区较大时仍保留对话证据空间，按时间从最早未处理的消息开始，时间戳相同的消息同组处理，仅推进实际纳入的游标。后台回复不进入会话；复盘成功推进 `last_memory_upkeep_at` 与 `last_memory_upkeep_message_at`，调用失败后退避。定期复盘按实际纳入摘录的最新主人消息所属会话选择模型，无有效来源配置时依次使用派派和平台默认。后台整理可顺手优化关联会话的泛化标题；`PATCH /api/v1/sessions/{id}`（兼容 `/state`）手动改名在事务内设置 `title_customized=true`，后台工具仅能修改认领时列出的当前账户和派派的未删除会话，并在写入时再次确认未手动改名与租约有效。自动改名不改变标记，经现有 session.updated/SSE 增量同步。旧基线无法追溯是否手动改名，升级保护已有使用或编辑历史的标题，仅原始空壳和升级后未手动改名的会话参与优化。定期复盘不新增会话消息；按需保存的状态见下文 [SSE 事件契约](#派派个人记忆保存轻提示)。
 
 Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BOT_RUNTIME_SECRET` 调用独立的派派运行时。每轮指定外部 CLI，模型能力来自对应探针。
 
@@ -176,7 +168,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 | POST /projects | `{name,description?,context_note?,group_id?,bot_ids?,member_relations?}`；201 Project，名称必填，不生成派派 |
 | POST /projects/bootstrap | 同建项参数；返回 Project 及 `project_id,bot_id,session_id,text` |
 | PATCH /projects/{id} | `{name?,description?,context_note?,group_id?,bot_ids?,link_bot_ids?,unlink_bot_ids?,member_relations?}`；200 Project |
-| DELETE /projects/{id} | 204，标记关联派派记忆中的编号已删除，保留派派与会话；有活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；有未完成任务（含计划中）返回 409，需先完成或取消。删除项目后已关闭任务解除关联，保留编号和历史 |
+| DELETE /projects/{id} | 204，从派派的项目聚焦列表移除，保留派派与会话；有活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；有未完成任务（含计划中）返回 409，需先完成或取消。删除项目后已关闭任务解除关联，保留编号和历史 |
 | GET /projects/{id}/nodes | 用途备注数组 `[{project_id,node_id,node_name,relation_description}]`；不参与设备路由 |
 | PATCH /projects/{id}/nodes/{nodeId} | `{relation_description:"一句话"}`；200 返回备注行，空字符串清空备注，未有关系时 upsert |
 | POST/DELETE /projects/{id}/nodes[/nodeId] | 410 PROJECT_NODES_REMOVED；不提供设备绑定/解绑式路由 |
@@ -189,7 +181,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 | POST /bots | `{description}` 生成名称、简介和初始工作方式；也支持 `{name,summary?,persona?,avatar?,role_type?,project_id?}`；201 `Bot` |
 | PATCH /bots/{id} | `{name?,summary?,persona?,avatar?}`；200 `Bot` |
 | DELETE /bots/{id} | 204；艾拉受保护；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；未完成的任务须先完成或取消，否则 409；清理派派会话及关系，项目保留 |
-| GET /bots/{id}/memory | `{content,content_hash}` |
+| GET /bots/{id}/memory | 默认 `{content,content_hash}`；主人按 `?entry_id=…` 读取该派派有效条目的 `entries:[{entry_id,revision,body,owner_locked}]`，未命中或已撤回返回空数组 |
 | POST /bots/{id}/memory | `{content}`；追加记忆并返回内容/哈希 |
 | PUT /bots/{id}/memory | `{content,content_hash,confirm:true}`；当前哈希匹配后创建备份 |
 | GET /bots/{id}/collaborators?query=&role=&scope= | `{resolved_scope,items:[{bot_id,name,summary,kind,project_codes[]}]}` |
@@ -202,12 +194,12 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 | `create_pai` | `name`（1..60 字）、`summary`（1..120 字）、`persona`（非空第一人称正文）、`role_type?`、`avatar?`、`project_id?`；仅艾拉的主人工作台直发写轮次，201 Bot |
 | `lookup_projects` | `query?` 或 `code?`，项目及组的编号、名称、描述、共享信息、归属组与关联派派（含关系描述） |
 | `create_project` | `name`（1..80 字）、`description?`、`context_note?`、`group_code?`、`link_self?`（默认 true）、`relation_description?` |
-| `update_project` | `code` 或 `project_id`、`name?`、`description?`、`context_note?`、`relation_description?`（自身已有关系）；仅可编辑已关联项目，直接加入/离开返回 409 PROJECT_RELATION_CONFIRMATION_REQUIRED，提示调用 propose_project_relation |
+| `update_project` | `code` 或 `project_id`、`name?`、`description?`、`context_note?`、`relation_description?`（自身已有关系）；直接加入/离开返回 409 PROJECT_RELATION_CONFIRMATION_REQUIRED，提示调用 propose_project_relation |
 | `propose_project_relation` | `action:link_existing/create_and_link/unlink`、`code?`、`name?`、`description?`、`context_note?`、`relation_description?`；只存当前会话提议，确认后执行 |
 
 `POST /api/v1/sessions/{id}/project-relation`：`{task_id,activity_id,proposal_id,choice}`，choice 为 `link_existing`,`create_and_link`,`unlink`,`skip`，仅处理当前用户当前待确认会话提议；成功返回 `{session_id,code,entity_id,text}`，choice=skip/cancel 或 confirm:false 可取消；重复或过期确认 409。目标项目删除时确认自动失效并重算 needs_you，返回 409 PROJECT_RELATION_EXPIRED。消息 `question_card.kind=project-relation`，`relation={proposal_id,action,code?,existing_name?,name?,description?,context_note?,relation_description}`，`fields[0].options` 为允许选项。
 
-项目变更按成员关系查询，解绑或删除后不再投影，不改写个人文件。事务事件通知所有客户端。
+内部派派可查本账号全部项目，更新项目说明、建任务和派工不要求成员身份。`is_member` 标记直接关联或项目组继承，决定默认聚焦，不改写个人文件。项目协作卡附编号、名称和描述；共享只读会话限定绑定项目，外部准入限定原任务。事务事件通知所有客户端。
 
 ## 项目任务（Task）与动态（Activity）
 
@@ -263,7 +255,7 @@ Core 签发 `root_origin`、`workspace_write_mode`（`direct/continuation/ingres
 | 来源 | 可用工作台写操作（Core 独立复核，越权 403；MCP 同步隐藏） |
 | --- | --- |
 | `owner_workbench` 主人直发 | 任务、记忆、设备执行、协作、项目查询与维护、定时任务、搜索、连接器；危险操作由主人确认 |
-| 主人来源的设备、跨派派协作或有效定时执行 | 管理自己的任务、核实与追加记忆、更新参与项目笔记 |
+| 主人来源的设备、跨派派协作或有效定时执行 | 管理自己的任务、核实与追加记忆、更新本账号项目描述和笔记 |
 | `external_im/external_webhook/memory_upkeep/business_event` 及派生链 | 无工作台配置写权限 |
 | 转达、无有效认领的定时来源 | 不授予工作台写权限 |
 
@@ -279,7 +271,7 @@ Core 签发 `root_origin`、`workspace_write_mode`（`direct/continuation/ingres
 | `disable_device_agent` | `node_id,engine`；有 queued/running/waiting_user 任务返回 409，管理员管控拒绝；否则 202 确认卡，确认时再校验 |
 | `rename_session/close_session` | `session_id?`（省略为当前会话）、改名需 `title`；仅当前派派的单条会话。关闭有在途任务、待确认、排队输入或其他正在生成的会话返回 409；当前轮请求关闭时仅在答复成功并重新确认空闲后设置 closed_at |
 | `create_project_group/move_project_to_group` | 创建：`name,description?,context_note?`；移动：`project_code,group_code?`，省略/空组编号移出项目组 |
-| `list_project_node_relations/update_project_node_relation` | `project_code` 查询；写入需 `node_id,relation_description`；200 Unicode 码点内、单行、拒绝凭据。项目必须为当前派派已关联项目（艾拉沿用账户项目访问范围） |
+| `list_project_node_relations/update_project_node_relation` | `project_code` 查询；写入需 `node_id,relation_description`；200 Unicode 码点内、单行、拒绝凭据。项目须属当前账号 |
 
 资料、技能挂载、设备配置和会话管理由客户端维护。模型工具不提供账号安全操作或后台整理开关。
 

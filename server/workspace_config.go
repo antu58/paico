@@ -306,7 +306,7 @@ func (a *app) workspaceProjectTool(ctx context.Context, call callContext, tool s
 		userLock(ctx, t, p.UserID)
 		requireWorkspaceTurn(ctx, t, call)
 		project, _, group := resolveProjectCode(ctx, t, p.UserID, code)
-		require(!group && a.projectAccess(ctx, t, p, project, call.Bot), 403, "Pai project access required")
+		require(!group && a.projectAccess(ctx, t, p, project), 403, "project access denied")
 		switch tool {
 		case "move_project_to_group":
 			scheduleFields(i, "project_code", "group_code")

@@ -1,4 +1,4 @@
-import { providerKeyPrefix } from "./cloud-agents.mjs";
+import { pathStart, providerKeyPrefix } from "./cloud-agents.mjs";
 
 const dottedCredential=new RegExp("eyJ|"+providerKeyPrefix.source);
 
@@ -17,6 +17,13 @@ function wordStart(text,end){
 function safeBoundary(text,literals){
   let cut=text.length;
   if(/[\uD800-\uDBFF]/.test(text[cut-1]))cut--;
+  // Hold the entire candidate: brackets may enclose a managed path segment.
+  let start=cut;
+  while(start&&!/[\n\r\x60"'<>,;，。、；：（）【】“”‘’！？《》]/.test(text[start-1]))start--;
+  const tail=text.slice(start,cut);
+  const path=pathStart.exec(tail);
+  if(path)cut=start+path.index+path[1].length;
+  else if(/(?:^|[^a-z])(?:[a-z]|file):\/{0,2}$/i.test(tail))cut=start+tail.lastIndexOf(":");
   let moved;
   do{
     cut=wordStart(text,cut);

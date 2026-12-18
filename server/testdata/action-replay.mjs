@@ -25,17 +25,14 @@ try {
   assert.equal(saved.status,"saved");assert.equal(saved.rev,1);
   const search=await invoke("memory",{op:"find",query:"fixture memory"});
   assert.equal(search.entries[0].id,saved.id);
-  const {entries}=await invoke("memory",{op:"find",topic:"notes",query:"fixture"});
-  const patch={op:"update",topic:"notes",id:entries[0].id,rev:1,old_text:"fixture",text:"edited"};
+  const {entries}=await invoke("memory",{op:"find",id:saved.id});
+  const patch={op:"update",id:entries[0].id,rev:1,text:"edited"};
   assert.equal((await invoke("memory",patch)).rev,2);
   assert.equal((await invoke("memory",{...patch,text:"racing"})).status,"conflict");
-  assert.equal((await invoke("memory",{op:"forget",id:saved.id,rev:1})).status,"saved");
-  await invoke("memory.list_topics",{},403);
+  assert.equal((await invoke("memory",{op:"forget",id:saved.id})).status,"saved");
   await invoke("memory.index",{},403);
-  await invoke("memory.read_topic",{topic:"notes"},403);
   // Upkeep-only actions, unavailable on an ordinary owner turn.
   await invoke("memory.remember",{fact:"hello"},403);
-  await invoke("memory.demote",{topic:"notes",fact:"hello"},403);
   await invoke("memory.forget",{fact:"hello"},403);
   await invoke("devices.list");
   assert.deepEqual(await invoke("secrets.list"),[]);

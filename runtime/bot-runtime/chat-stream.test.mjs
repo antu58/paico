@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { redactedTextProjection } from "./chat-stream.mjs";
+import { conversationScope, preserveOwnerProjectPaths } from "./bot-context.mjs";
 import { redactor } from "./cloud-agents.mjs";
 
 test("stream redaction holds split credentials and replaces sanitized prefixes",()=>{
@@ -16,14 +17,14 @@ test("stream redaction holds split credentials and replaces sanitized prefixes",
   assert.equal(final,"你好 [redacted] [redacted] https://[redacted]@host 后续");
 });
 
-function replay(input,size,{secrets=[],paths=[],check=()=>{}}={}){
+function replay(input,size,{secrets=[],paths=[],scope,check=()=>{}}={}){
   const clean=redactor(secrets,paths);
   let visible="",frames=0,seed=565;
   const projection=redactedTextProjection(frame=>{
     visible=frame.type==="snapshot"?frame.text:visible+frame.delta;
     frames++;
     check(visible,frame);
-  },text=>clean(text).trim(),()=>[...secrets,...paths]);
+  },text=>clean(text,{preserveProjectPaths:scope&&preserveOwnerProjectPaths(conversationScope(scope))}).trim(),()=>[...secrets,...paths]);
   for(let i=0;i<input.length;){
     seed=(Math.imul(seed,1664525)+1013904223)>>>0;
     i+=size||1+seed%3;
@@ -100,4 +101,60 @@ test("an empty pending word cannot clear text; real replacements and refreshed l
   secrets.push("MacBook");
   projection.update("MacBook状态。",true);
   assert.deepEqual(frames.at(-1),{type:"snapshot",text:"[redacted]状态。"});
+});
+
+test("chunked Chinese prose survives generic and private path masking",()=>{
+  for(const size of [1,3,0]){
+    const {visible}=replay("`skiff`/轻舟、Macbook：/src/main.go修改后，检查 /work/dist。运行目录 /internal/pai/cli",size,{paths:["/internal/pai"]});
+    assert.equal(visible,"`skiff`/轻舟、Macbook：[redacted-path]修改后，检查 [redacted-path]。运行目录 [redacted-path]");
+  }
+});
+
+test("forwarded owner origin grants no path access in live or final text",()=>{
+  const owner={permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",memory_audience:"owner_workbench"};
+  for(const size of [1,3,0])for(const [extra,visible] of [[{},true],[{workspace_write_mode:"continuation"},true],
+    [{workspace_write_mode:"none",memory_audience:"external"},false],[{workspace_write_mode:undefined},false],
+    [{memory_audience:undefined},false],[{memory_audience:"external"},false],[{memory_mode:"read_only"},false]]){
+    const input="路径/etc/passwd，路径为/root/.ssh/id_rsa。/Users/张三/My Work/repo检查；C:\\Users\\张三\\repo，/中文目录/abc。/private/pai/bin执行。";
+    const expected=visible?input.replace("/private/pai/bin","[redacted-path]"):"路径[redacted-path]，路径为[redacted-path]。[redacted-path]检查；[redacted-path]，[redacted-path]。[redacted-path]执行。";
+    const result=replay(input,size,{paths:["/private/pai"],scope:{...owner,...extra},check:text=>assert.ok(expected.startsWith(text),text)});
+    assert.equal(result.visible,expected);
+    assert.equal(result.partial.visible,expected);
+  }
+});
+
+test("Markdown, Unicode filenames, spaced segments and consecutive paths stay safe in every frame",()=>{
+  for(const [path,expected,kept=path.includes("/sandbox/runtime/")?expected:path] of [
+    ["**/etc/passwd**、**/root/.ssh/id_rsa**","**[redacted-path]**、**[redacted-path]**"],
+    ["__/etc/passwd__","__[redacted-path]__"],
+    ["/Users/张三/abc工资表.xlsx","[redacted-path]"],
+    ["/Users/abc机密/财务.xlsx核对完成","[redacted-path]核对完成"],
+    ["/sandbox/runtime/temp机密/二/样本.txt","[redacted-path]"],
+    ["/sandbox/runtime/abc机密文件.txt","[redacted-path]"],
+    ["/sandbox/runtime/sub (copy)/work/list.txt","[redacted-path]"],
+    ["C:\\Users\\张三\\My Documents\\Private File.xlsx","[redacted-path]"],
+    ["/work/src后检查/etc/passwd","[redacted-path]后检查[redacted-path]"],
+    ["/sandbox/runtime/app/[team]/page.tsx","[redacted-path]"],
+    ["/sandbox/runtime/pages/[id]/finance/report.xlsx","[redacted-path]"],
+    ["/sandbox/runtime/reports/复核表[1].xlsx","[redacted-path]"],
+    ["看[说明](/sandbox/runtime/app/[team]/page.tsx)继续","看[说明]([redacted-path])继续"],
+    ["[/sandbox/runtime/pages/[id]/finance/report.xlsx](docs.md)","[[redacted-path]](docs.md)"],
+    ["进入/sandbox/runtime/app/[team]后继续","进入[redacted-path]后继续"],
+    ["请查/sandbox/runtime/reports/复核表[1].xlsx核对完成","请查[redacted-path]核对完成"],
+    ["/sandbox/runtime/config.json-backup","[redacted-path]"],
+    ["/sandbox/runtime/archived/2026-12-18.bak-财务","[redacted-path]"],
+    ["/root/.ssh/id_rsa.pub-new","[redacted-path]"],
+    ["/work/app后端/资料.txt","[redacted-path]"],
+    ["/work/app后端/secret/report.txt","[redacted-path]"],
+    ["/work/src后检查/sandbox/runtime/config.json-backup","[redacted-path]后检查[redacted-path]","/work/src后检查[redacted-path]"],
+    ["项目为 /work/src 如有问题见 docs.md。","项目为 [redacted-path] 如有问题见 docs.md。"]
+  ])for(const size of [1,3,0]){
+    const owner={permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",memory_audience:"owner_workbench"};
+    for(const scope of [undefined,owner]){
+      const want=(scope?kept:expected)+"，复核。";
+      const {visible,partial}=replay(path+"，复核。",size,{scope,paths:["/sandbox/runtime"],check:text=>assert.ok(want.startsWith(text),text)});
+      assert.equal(partial.visible,want);
+      assert.equal(visible,want);
+    }
+  }
 });

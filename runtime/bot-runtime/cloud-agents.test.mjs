@@ -288,3 +288,19 @@ test("quota parsers reject invalid and expired windows",()=>{
   assert.equal(parseAgyQuota("g\tWeekly Limit Remaining\t101%\t2099-01-01T00:00:00Z",now),null);
   assert.equal(parseAgyQuota("g\tFive Hour Limit Remaining\t10%\t2026-12-07T00:00:00Z",now),null);
 });
+
+test("Chinese separators and trailing prose survive path redaction",()=>{
+  const clean=redactor([],["/private/pai"]);
+  const mixed="`skiff`/轻舟、Macbook 'pai'/派派 \"v1\"/版本";
+  assert.equal(clean(mixed),mixed);
+  for(const end of "，。、；：（）【】“”‘’！？《》后")
+    for(const path of ["/work/demo","C:\\work\\demo","file:///work/demo"])
+      assert.equal(clean(path+end+"继续说明"),"[redacted-path]"+end+"继续说明");
+  for(const path of ["/etc/passwd","/root/.ssh/id_rsa","/Users/张三/repo","C:\\Users\\张三\\repo","/中文目录/abc","/Users/张 三/My Work/repo"]){
+    assert.equal(clean("路径为"+path+"核对完成，继续。"),"路径为[redacted-path]核对完成，继续。");
+    assert.equal(clean(path,{preserveProjectPaths:true}),path);
+  }
+  assert.equal(clean("目录/private/pai/登录 目录/bin完成，继续",{preserveProjectPaths:true}),"目录[redacted-path]完成，继续");
+  assert.equal(clean("目录：`/work/demo`/轻舟"),"目录：`[redacted-path]`/轻舟");
+  assert.equal(clean("/private/pai/cli/auth.json",{preserveProjectPaths:true}),"[redacted-path]");
+});

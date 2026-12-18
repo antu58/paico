@@ -14,7 +14,7 @@ import (
 )
 
 func TestMemoryVersionsColdSilentDeltaAndGap(t *testing.T) {
-	f, dir, _ := personalFixture(t)
+	f, dir, mid := personalFixture(t)
 	ctx, a, bot := f.ctx, f.a, f.bots[0]
 	c := f.a.calls[f.sender]
 	path := filepath.Join(dir, "MEMORY.md")
@@ -51,11 +51,18 @@ func TestMemoryVersionsColdSilentDeltaAndGap(t *testing.T) {
 	if p, _ := project(true); p["memory"] != first["memory"] {
 		t.Fatal("lost runtime context not restored")
 	}
-	store := func(note string) { f.tool(f.sender, "save_memory", map[string]any{"note": note}, 200) }
-	store("临时偏好")
+	store := func(note string) map[string]any {
+		return f.tool(f.sender, "save_memory", map[string]any{"note": note}, 200)
+	}
+	tmp := store("最近成功执行任务的设备：临时偏好")
+	api := foregroundTestAPI{t, a, f.p, bot, f.origin}
+	get := func() string { return api.call(a.memory, "GET", bot, "", "", 200)["content"].(string) }
 	exec(ctx, a.db, `INSERT INTO bot_memory_events(user_id,bot_id,action) VALUES($1,$2,'remember')`, f.p.UserID, f.bots[1])
 	store("另一条新事实")
-	f.tool(f.sender, "save_memory", map[string]any{"action": "update", "previous": "临时偏好", "note": "最终偏好"}, 200)
+	if strings.Count(get(), "临时偏好") != 1 {
+		t.Fatal("unmarked preference duplicated")
+	}
+	f.tool(f.sender, "save_memory", map[string]any{"action": "update", "entry_id": tmp["id"], "expected_revision": tmp["rev"], "note": "- Last successful device: 最终偏好"}, 200)
 	p, next := project(false)
 	if p["memory"] != nil || strings.Contains(string(mustJSON(p)), "临时偏好") {
 		t.Fatal("replayed an intermediate value")
@@ -72,12 +79,23 @@ func TestMemoryVersionsColdSilentDeltaAndGap(t *testing.T) {
 		t.Fatal("delta missed visible changes")
 	}
 	// A concurrent withdrawal cannot be acknowledged by the earlier response.
-	f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "note": "最终偏好"}, 200)
+	f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "entry_id": tmp["id"]}, 200)
 	ack(next, fmt.Sprint(next.current))
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND memory_seen_seq=$2 AND external_session_id='thread' AND engine_generation=0", f.origin, next.current)
 	p, removed := project(false)
 	if strings.Contains(string(mustJSON(p)), "最终偏好") || apply(page, p["memory_delta"]) != parsePersonalIndex(memoryContents(t, path)).hotView() {
 		t.Fatal("withdrawal patch leaked or missed the old line")
+	}
+	snapshot, _ := project(true)
+	for _, text := range []string{"临时偏好", "最终偏好"} {
+		if strings.Contains(get()+snapshot["memory"].(string), text) {
+			t.Fatal("withdrawn device-like note still visible")
+		}
+		for _, target := range []map[string]any{{"query": text}, {"id": tmp["id"]}} {
+			if len(f.tool(f.sender, "read_memory_index", target, 200)["entries"].([]any)) != 0 {
+				t.Fatal("withdrawn note searchable")
+			}
+		}
 	}
 	exec(ctx, a.db, "UPDATE bot_sessions SET chat_model='beta' WHERE id=$1", f.origin)
 	ack(removed, fmt.Sprint(removed.current))
@@ -85,6 +103,29 @@ func TestMemoryVersionsColdSilentDeltaAndGap(t *testing.T) {
 	exec(ctx, a.db, `DELETE FROM bot_memory_events WHERE bot_id=$1 AND id=$2`, bot, next.current)
 	if p, _ := project(false); p["memory"] == nil {
 		t.Fatal("lost anchor requires cold page")
+	}
+
+	// The first response races an account-wide classification, not a page edit.
+	exec(ctx, a.db, "UPDATE bot_sessions SET memory_seen_seq=NULL,chat_model='alpha' WHERE id=$1", f.origin)
+	first, d = project(false)
+	if d.seen != nil || !strings.Contains(first["memory"].(string), "初始约定") {
+		t.Fatal("missing initial snapshot")
+	}
+	exec(ctx, a.db, "UPDATE session_messages SET content='保存 初始约定' WHERE id=$1", mid)
+	a.protectSecretSource(ctx, c, "初始约定", "", secretTag{})
+	ack(d, fmt.Sprint(d.current))
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND memory_seen_seq=$2", f.origin, d.current)
+	f.nextWorkspaceTurn()
+	c = a.calls[f.sender]
+	p, next = project(false)
+	if next.current <= d.current || p["memory_delta"] != nil || !strings.Contains(p["memory"].(string), "[redacted]") || strings.Contains(p["memory"].(string), "初始约定") {
+		t.Fatal("late ACK suppressed filtered snapshot")
+	}
+	ack(next, fmt.Sprint(next.current))
+	f.nextWorkspaceTurn()
+	c = a.calls[f.sender]
+	if p, _ := project(false); p["memory"] != nil || p["memory_delta"] != nil {
+		t.Fatal("filtered snapshot retransmitted")
 	}
 }
 
@@ -139,46 +180,6 @@ func TestMemoryOpenSessionSeesWithdrawalWithoutRotation(t *testing.T) {
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND engine_generation=0 AND memory_seen_seq=(SELECT max(id) FROM bot_memory_events WHERE bot_id=$2)", other, bot)
 }
 
-func TestMemoryTopicNaturalNameAndSameDayEntries(t *testing.T) {
-	f, dir, _ := personalFixture(t)
-	call := func(args map[string]any, status int) map[string]any {
-		t.Helper()
-		return f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": args}, status)
-	}
-	const name = "会议 Café"
-	first := call(map[string]any{"op": "add", "topic": "  会议 Cafe\u0301  ", "text": "初版约定\n### 子标题\n原文"}, 200)
-	rel := testTopicPath(f, name)
-	if !strings.HasPrefix(rel, "memory/t-") || strings.Contains(rel, name) {
-		t.Fatal("display name became a filename")
-	}
-	path := filepath.Join(dir, rel)
-	heading, _, _ := strings.Cut(memoryContents(t, path), "\n")
-	second := call(map[string]any{"op": "add", "topic": name, "text": heading + "\n\n" + heading + "\n第二次追加"}, 200)
-	body := memoryContents(t, path)
-	if strings.Count(body, heading) != 1 || !strings.Contains(body, "### 子标题") || first["id"] == second["id"] {
-		t.Fatal("date grouping changed the logical entries")
-	}
-	call(map[string]any{"op": "rename", "topic": name, "text": "新中文专题"}, 200)
-	if testTopicPath(f, "新中文专题") != rel || memoryContents(t, path) != body {
-		t.Fatal("rename moved or rewrote the topic")
-	}
-	for _, topic := range []string{rel, "新中文专题"} {
-		got := call(map[string]any{"op": "find", "topic": topic}, 200)["sections"].([]any)
-		if len(got) != 2 || got[1].(map[string]any)["entry_id"] != second["id"] {
-			t.Fatal("lost logical entry")
-		}
-	}
-	call(map[string]any{"op": "update", "topic": "新中文专题", "old_text": "初版约定\n### 子标题", "text": "终版约定\n### 子标题"}, 200)
-	call(map[string]any{"op": "forget", "id": first["id"], "rev": 2}, 200)
-	f.fact(`SELECT FROM memory_revisions WHERE entry_id=$1 AND status='current'`, second["id"])
-	if got := memoryContents(t, path); strings.Contains(got, "终版约定") || !strings.Contains(got, "第二次追加") {
-		t.Fatal("wrong entry removed")
-	}
-	for _, name := range []string{"../失效", "a\\b", ".hidden", "archive-2026-01", "名\n称"} {
-		call(map[string]any{"op": "add", "topic": name, "text": "不可写"}, 400)
-	}
-}
-
 func TestMemoryPreviewAndSensitiveWrites(t *testing.T) {
 	for _, n := range []int{95, 96, 97} {
 		v := strings.Repeat("👩🏽‍💻", n)
@@ -200,14 +201,12 @@ func TestMemoryPreviewAndSensitiveWrites(t *testing.T) {
 	path := filepath.Join(dir, "MEMORY.md")
 	before := memoryContents(t, path)
 	for _, text := range []string{"sk-" + strings.Repeat("x", 22), "-----BEGIN " + "RSA PRIVATE KEY-----", "~/.ssh/id_fixture", "/data/user-cli-homes/example", "token=" + strings.Repeat("a", 24)} {
-		for _, args := range []map[string]any{{"note": text}, {"topic": "样例", "note": text}, {"topic": text, "note": "普通"}} {
-			f.tool(f.sender, "save_memory", args, 400)
-		}
+		f.tool(f.sender, "save_memory", map[string]any{"note": text}, 400)
 	}
 	if memoryContents(t, path) != before {
 		t.Fatal("rejected input reached disk")
 	}
-	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT FROM bot_memory_save_requests) AND NOT EXISTS(SELECT FROM memory_topic_names)`)
+	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT FROM bot_memory_save_requests)`)
 }
 
 func TestMemoryReadOnlyIngressBoundToActiveTurn(t *testing.T) {

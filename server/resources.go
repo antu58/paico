@@ -100,7 +100,7 @@ func botFileBytes(name, persona, background string, summaries ...string) int64 {
 }
 func (a *app) ensureBotFiles(user, bot, name, persona, background string, summaries ...string) {
 	path := filepath.Join(a.root, user, "bots", bot)
-	must(os.MkdirAll(filepath.Join(path, "memory"), 0700))
+	must(os.MkdirAll(path, 0700))
 	for file, content := range botFiles(name, persona, background, summaries...) {
 		f, err := os.OpenFile(filepath.Join(path, file), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if os.IsExist(err) {
@@ -114,7 +114,7 @@ func (a *app) ensureBotFiles(user, bot, name, persona, background string, summar
 }
 func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key, project string, i input) {
 	if project != "" {
-		require(a.projectAccess(ctx, t, p, safeID(project), ""), 404, "project not found")
+		require(a.projectAccess(ctx, t, p, safeID(project)), 404, "project not found")
 	}
 	name, persona := i.str("name"), i.raw("persona")
 	if persona == "" {
@@ -310,20 +310,6 @@ func (a *app) removeMemberDirectory(t *sql.Tx, user, dir string) {
 		require(err == nil, 500, "STORAGE_CLEANUP_FAILED: 本地文件清理失败，请重试")
 		files[name] = body
 	}
-	// Retain bounded regular topic notes as well if recursive deletion fails.
-	if info, err := os.Lstat(filepath.Join(dir, "memory")); err == nil && info.IsDir() {
-		notes, err := os.OpenRoot(filepath.Join(dir, "memory"))
-		must(err)
-		defer notes.Close()
-		entries, err := os.ReadDir(filepath.Join(dir, "memory"))
-		must(err)
-		for _, entry := range entries {
-			slug, ok := strings.CutSuffix(entry.Name(), ".md")
-			if ok && topicSlug.MatchString(slug) && entry.Type().IsRegular() {
-				files[topicPath(slug)] = []byte(loadMemoryFile(notes, entry.Name(), memoryTopicBytes).body)
-			}
-		}
-	}
 	onTransactionRollback(t, func() {
 		defer a.fileLocks.lock(user)()
 		for name, body := range files {
@@ -370,7 +356,7 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 		userLock(ctx, tx, p.UserID)
 		switch t {
 		case "projects":
-			require(a.projectAccess(ctx, tx, p, key, ""), 404, "project not found")
+			require(a.projectAccess(ctx, tx, p, key), 404, "project not found")
 			require(!exists(ctx, tx, "SELECT 1 FROM workers WHERE user_id=$1 AND project_id=$2 AND status IN ('queued','running','waiting_user')", p.UserID, key), 409, activeWorkersError)
 			require(!exists(ctx, tx, "SELECT 1 FROM items WHERE user_id=$1 AND project_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
 			exec(ctx, tx, "UPDATE workers SET project_id=NULL WHERE user_id=$1 AND project_id=$2", p.UserID, key)
@@ -401,7 +387,7 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 }
 func (a *app) projectNodes(w http.ResponseWriter, r *http.Request) {
 	p, ctx, project := who(r), r.Context(), safeID(r.PathValue("id"))
-	require(a.projectAccess(ctx, a.db, p, project, ""), 404, "project not found")
+	require(a.projectAccess(ctx, a.db, p, project), 404, "project not found")
 	if r.Method == "GET" {
 		jsonOut(w, 200, many(ctx, a.db, projectNodeRelations+" ORDER BY pn.node_id", p.UserID, project))
 		return
@@ -426,6 +412,11 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
 	require(a.botAccess(ctx, a.db, p, bot), 404, "Pai not found")
+	if entry := r.URL.Query().Get("entry_id"); r.Method == "GET" && entry != "" {
+		store := revisionStore{ctx, a.db, p.UserID, bot, a}
+		jsonOut(w, 200, store.search(input{"id": mustJSON(safeID(entry))}, ""))
+		return
+	}
 	root := openMemoryRoot(a.root, p.UserID, bot)
 	defer root.Close()
 	if r.Method != "GET" {
@@ -439,16 +430,21 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 			content = i.raw("content")
 			a.checkSourceText(ctx, t, p.UserID, content)
 			require(len(content) > 0 && len(content) < 1<<20, 400, "non-empty memory content required")
+			defer a.fileLocks.lock(p.UserID)()
+			old := loadMemoryFile(root)
+			require(old.exists, 409, "核心记忆文件缺失")
+			store := revisionStore{ctx, t, p.UserID, bot, a}
+			idx := parsePersonalIndex(old.body)
+			store.ensure(idx)
 			if r.Method == "POST" {
-				require(!strings.Contains(content, nodePreferencePrefix) && !strings.Contains(content, legacyNodePreferencePrefix) && !strings.Contains(content, devicePreferencePrefix) && !strings.Contains(content, devicePreferenceEnglish), 400, "受控记忆由服务端维护")
-				content = a.appendPersonalMemoryTx(ctx, t, p.UserID, bot, "", func(m *memoryEdit) {
-					m.remember(a.safeMemoryText(content, ""), "", "", false)
-				})
+				point := memorySavePoint{Action: "remember", Note: a.memoryNote(content, "")}
+				content = old.body
+				if changed, _ := store.change(&point, "", "owner"); changed {
+					content, _ = store.page(idx)
+					a.publishPage(ctx, t, root, p.UserID, bot, "", "remember", old, content)
+				}
 				return
 			}
-			defer a.fileLocks.lock(p.UserID)()
-			old := loadMemoryFile(root, "MEMORY.md", 0)
-			require(old.exists, 409, "核心记忆文件缺失")
 			b := old.body
 			a.checkMemoryContent(b, "")
 			require(i.yes("confirm") && i.str("content_hash") == digest(string(b)), 409, "explicit confirmation and current content hash required")
@@ -462,7 +458,7 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 			must(t.QueryRowContext(ctx, "SELECT COALESCE(last_node_id,''),COALESCE(last_engine,'') FROM bots WHERE user_id=$1 AND id=$2", p.UserID, bot).Scan(&node, &engine))
 			content = replaceNodePreference(content, node, engine)
 			content = a.checkedMemoryReplacement(string(b), content)
-			(revisionStore{ctx, t, p.UserID, bot, a}).apply(memoryChange{"MEMORY.md", memoryFile{body: string(b), exists: true}, memoryFile{body: content, exists: true}}, "owner", "", false, "")
+			content = store.replacePage(idx, parsePersonalIndex(content))
 			a.checkMemoryContent(content, "")
 			if b == content {
 				return
@@ -485,7 +481,8 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer a.fileLocks.lock(p.UserID)()
-	b := loadMemoryFile(root, "MEMORY.md", 0).body
+	b := loadMemoryFile(root).body
+	(revisionStore{ctx, a.db, p.UserID, bot, a}).verify(parsePersonalIndex(b))
 	a.checkMemoryContent(b, "")
 	jsonOut(w, 200, map[string]string{"content": string(b), "content_hash": digest(string(b))})
 }

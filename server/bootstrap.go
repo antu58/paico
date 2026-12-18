@@ -76,9 +76,7 @@ func (a *app) insertProject(ctx context.Context, t *sql.Tx, p actor, key string,
 	if data.GroupID != "" {
 		require(exists(ctx, t, "SELECT 1 FROM project_groups WHERE user_id=$1 AND id=$2", p.UserID, safeID(data.GroupID)), 404, "group not found")
 	}
-	for _, value := range []string{data.Name, data.Description, data.ContextNote} {
-		a.safeMemoryText(value, "")
-	}
+	a.checkProjectText(ctx, t, p.UserID, data.Name, data.Description, data.ContextNote)
 	exec(ctx, t, "INSERT INTO projects(user_id,id,name,description,group_id,context_note) VALUES($1,$2,$3,$4,NULLIF($5,''),$6)", p.UserID, key, data.Name, data.Description, data.GroupID, data.ContextNote)
 	b, err := json.Marshal(data.BotIDs)
 	must(err)

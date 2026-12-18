@@ -168,7 +168,7 @@ func taskProjectID(ctx context.Context, q querier, user string, i input) string 
 func (a *app) listProjectActiveTasks(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	ctx, p, project := r.Context(), who(r), safeID(r.PathValue("id"))
-	require(a.projectAccess(ctx, a.db, p, project, ""), 404, "project not found")
+	require(a.projectAccess(ctx, a.db, p, project), 404, "project not found")
 	jsonOut(w, 200, map[string]any{"active_tasks": a.projectActiveTasks(ctx, a.db, p.UserID, project, "", "")})
 }
 

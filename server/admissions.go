@@ -60,7 +60,7 @@ func (a *app) requestExternalAdmission(ctx context.Context, c callContext, i inp
 			require(err != sql.ErrNoRows, 403, "conversation access expired")
 			must(err)
 		default:
-			require(c.pass().shared && a.projectAccess(ctx, t, c.Actor, c.Project, c.Bot), 403, "shared context required")
+			require(c.pass().shared && a.sharedProjectAccess(ctx, t, c.Actor, c.Project, c.Bot), 403, "shared context required")
 		}
 		a.proposeAdmission(ctx, t, c.Actor.UserID, c.Bot, channel, source, origin, actorID, i.str("task"))
 	})
@@ -142,6 +142,27 @@ func consumeAdmission(ctx context.Context, t *sql.Tx, user, bot, task, goal, job
 	require(n == 1, 409, "admission expired or consumed")
 }
 
+// Bind pending decisions to the original grant, not merely its reusable task.
+func (a *app) expireGrantDecisions(ctx context.Context, t *sql.Tx, user, task, grant string) {
+	var pending []struct{ ID, Session, Worker, Node, Path, Question string }
+	must(json.Unmarshal(many(ctx, t, `SELECT DISTINCT d.id,d.session_id AS session,w.id AS worker,w.node_id AS node,w.local_path AS path,w.pending_question_id AS question FROM decisions d
+ JOIN admissions g ON (g.user_id,g.task_id,g.task_epoch)=(d.user_id,d.task_id,d.task_epoch)
+ LEFT JOIN workers w ON d.kind='worker-decision' AND w.status='waiting_user'
+ AND (w.user_id,w.id,w.task_id,w.task_epoch,w.session_id,w.pending_question_id)=
+     (d.user_id,d.target_id,d.task_id,d.task_epoch,d.session_id,d.payload_json#>>'{card,worker_decision,question_id}')
+ WHERE g.user_id=$1 AND g.task_id=$2 AND ($3='' OR g.id=$3) AND g.finalized_at IS NULL AND d.status='pending'
+ AND (d.id=g.decision_id OR EXISTS(SELECT FROM task_cards c WHERE (c.user_id,c.id,c.grant_ref)=(d.user_id,d.id,g.id)))`, user, task, grant), &pending))
+	for _, d := range pending {
+		settleDecision(ctx, t, user, d.Session, d.ID, "expired")
+		if d.Worker != "" {
+			var job workerJob
+			job.UserID, job.ID, job.NodeID, job.Path = user, d.Worker, d.Node, d.Path
+			cancelWorkerTx(ctx, t, job, "", d.Question)
+			onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), user, d.Node) })
+		}
+	}
+}
+
 // A completed ingress turn retains only its original, expiring publication
 // binding. The task is already closed, so executableIngress excludes it.
 func closeTaskAdmissions(ctx context.Context, t *sql.Tx, user, task, grant string) {
@@ -160,8 +181,8 @@ func (a *app) expireAdmissions(ctx context.Context) {
 		}
 	}()
 	a.settleIngress(ctx)
-	var due []struct{ User, Session, Decision, Task string }
-	must(json.Unmarshal(many(ctx, a.db, `SELECT user_id AS "User",session_id AS "Session",decision_id AS "Decision",task_id AS "Task" FROM admissions WHERE status='pending' AND expires_at<=now() LIMIT 100`), &due))
+	var due []struct{ User, Session, Decision string }
+	must(json.Unmarshal(many(ctx, a.db, `SELECT user_id AS "User",session_id AS "Session",decision_id AS "Decision" FROM admissions WHERE status='pending' AND expires_at<=now() LIMIT 100`), &due))
 	for _, d := range due {
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, d.User)
@@ -170,7 +191,9 @@ func (a *app) expireAdmissions(ctx context.Context) {
 			}
 			settleDecision(ctx, t, d.User, d.Session, d.Decision, "expired")
 			exec(ctx, t, `UPDATE admissions SET status='expired' WHERE user_id=$1 AND decision_id=$2`, d.User, d.Decision)
-			exec(ctx, t, `UPDATE items SET status='canceled',cancel_reason=$3 WHERE user_id=$1 AND id=$2 AND status='needs-you'`, d.User, d.Task, localized(userLanguage(ctx, t, d.User), "请求已过期", "Request expired"))
+			exec(ctx, t, `UPDATE items i SET status='canceled',cancel_reason=$3 FROM admissions g
+ WHERE g.user_id=$1 AND g.decision_id=$2 AND (i.user_id,i.id,i.epoch)=(g.user_id,g.task_id,g.task_epoch)
+ AND i.project_id IS NULL AND i.status='needs-you'`, d.User, d.Decision, localized(userLanguage(ctx, t, d.User), "请求已过期", "Request expired"))
 		})
 	}
 }

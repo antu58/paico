@@ -210,6 +210,23 @@ export async function agentConfiguration(engine,location,env=process.env) {
 // continue across a dot. JWT needs its own three-segment validation.
 export const providerKeyPrefix=/(?:sk-|github_pat_|id_pat_|gh[pousr]_|AIza|ya29\.|xox[baprs]-)/;
 const providerKey=new RegExp(providerKeyPrefix.source+"[A-Za-z0-9_.-]{12,}","g");
+// Consume the whole leaf. A space can join its next word only when
+// that word itself carries an extension, never a later word in prose.
+function pathBody(managed=false){
+  const atom=/(?:[^\s\/\\\x60"'<>*(),;\[\]，。、；：（）【】“”‘’！？《》]|\([^()\/\\\r\n]*\))/.source;
+  const part=managed?"(?:"+atom+"|\\[(?:"+atom+"| )*\\])+":atom+"+";
+  return "(?:"+part+"(?: +"+part+")*[/\\\\])*(?:"+part+"(?: +(?=[\\p{L}\\p{N}_-]+\\.)"+part+")?)?";
+}
+const managedBody=pathBody(true);
+export const pathStart=/(^|[\s*_"'\x60=:(\[，。、；：（）【】“”‘’！？《》\p{Script=Han}])(file:\/\/\/|\/(?!\/)|[a-z]:[\\/])/iu;
+const absolutePath=new RegExp(pathStart.source+"("+pathBody()+")","giu");
+function maskPath(body,managed=false){
+  let masked="[redacted-path]";
+  // Keep prose only before an unambiguous second root, never inside a managed path.
+  if(!managed)for(const [,prose] of body.matchAll(/[a-z0-9_](\p{Script=Han}+)(?=\/(?:etc|root|home|Users|var|tmp|work)\/)/giu))masked+=prose+"[redacted-path]";
+  return masked+(body.match(/(?<=[a-z0-9_\]])\p{Script=Han}+$/iu)?.[0]??"");
+}
+
 export function redactor(secrets=[],paths=[]) {
   const literals=[...new Set(secrets)].filter(v=>typeof v==="string").map(v=>v.replaceAll("\0","")).filter(Boolean).sort((a,b)=>b.length-a.length);
   const locations=[...new Set(paths)].filter(v=>typeof v==="string"&&v.length>1).sort((a,b)=>b.length-a.length);
@@ -218,7 +235,7 @@ export function redactor(secrets=[],paths=[]) {
     for(const item of literals)text=text.replaceAll(item,"[redacted]");
     for(const path of locations){
       const pattern=path.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
-      text=text.replace(new RegExp(pattern+"(?:[/\\\\][^\\s\"'`<>),;]*)?","g"),"[redacted-path]");
+      text=text.replace(new RegExp(pattern+"(?:[/\\\\]("+managedBody+"))?","gu"),(_,body)=>maskPath(body??"",true));
     }
     // Personal memory tools use exact runtime protection. Ordinary
     // engineering descriptions and user paths are not credential guesses.
@@ -232,14 +249,12 @@ export function redactor(secrets=[],paths=[]) {
       .replace(/(?:authorization\s*[:=]\s*(?:bearer|basic|oauth)\s+|(?:bearer|oauth)\s+|(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|oauth[ _-]?token|token|password|passwd|secret|BOT_RUNTIME_SECRET|密码|密钥|令牌)["']?\s*[:=：]\s*)(?:"(?:\\[\s\S]?|[^"\\])*"?|'(?:\\[\s\S]?|[^'\\])*'?|`(?:\\[\s\S]?|[^`\\])*`?|[^\s,;，；。]+)/gi,"[redacted]")
       .replace(/(?:(?:AKIA|ASIA)[A-Z0-9]{16,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/g,"[redacted]")
       .replace(providerKey,"[redacted]");
-    // Only a trusted owner project context_note may opt out of generic
-    // filesystem masking. Known private runtime paths and secrets above
-    // remain redacted even for that field.
+    // Trusted engineering paths never bypass the private locations or credentials above.
     if(preserveProjectPaths)return text;
-    return text
-      // Remove absolute filesystem paths, not provider/model IDs or URLs.
-      .replace(/file:\/\/\/[^\s"'`<>),;]+/gi,"[redacted-path]")
-      .replace(/(^|[\s"'=`:(\[])(?:\/(?!\/)[^\s"'`<>),;\]]+|[A-Za-z]:[\\/][^\s"'<>),;\]]+)/g,"$1[redacted-path]");
+    return text.replace(absolutePath,(all,before,root,body)=>{
+      if(!body||root==="/"&&/["'\x60\p{Script=Han}]/u.test(before)&&/^\p{Script=Han}/u.test(body)&&!/[./]/.test(body))return all;
+      return before+maskPath(body)+(before==="_"?body.match(/_+$/)?.[0]??"":"");
+    });
   };
 }
 function agyToken(raw) {

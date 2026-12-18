@@ -160,10 +160,13 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 		userLock(ctx, t, user)
 		requireWorkspaceTurn(ctx, t, call)
 		projectResult := func(key, project string) {
-			result = map[string]any{"collaboration": collaborationRow(ctx, t, user, key)}
-			if pass.internal {
-				result["in_flight"] = many(ctx, t, collaborationSelect+` AND c.id<>$2 AND c.status IN `+cardActive+` AND (c.to_bot_id=$3 OR ($4<>'' AND c.project_id=$4)) ORDER BY c.created_at,c.id`, user, key, to, project)
+			if !pass.internal {
+				result = map[string]any{"collaboration": one(ctx, t, `SELECT id,task_id,description AS request_body,status FROM task_cards
+ WHERE user_id=$1 AND id=$2 AND grant_ref=$3 AND task_id=$4 AND project_id IS NULL`, user, key, call.IngressID, call.SourceTaskID)}
+				return
 			}
+			result = map[string]any{"collaboration": collaborationRow(ctx, t, user, key)}
+			result["in_flight"] = many(ctx, t, collaborationSelect+` AND c.id<>$2 AND c.status IN `+cardActive+` AND (c.to_bot_id=$3 OR ($4<>'' AND c.project_id=$4)) ORDER BY c.created_at,c.id`, user, key, to, project)
 		}
 		receipt := toolIntent(ctx)
 		if saved := receipt.lookup(ctx, t); saved != "" {
@@ -172,9 +175,6 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
               WHERE c.user_id=$1 AND c.id=$2 AND c.from_bot_id=$3 AND c.origin_session_id=$4 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, user, saved, call.Bot, call.Session).Scan(&project, &to)
 			require(err != sql.ErrNoRows, 403, "collaboration access denied")
 			must(err)
-			if project != "" && (i.str("task_id") != "" || i.str("task_code") != "" || i.str("target_task_id") != "") {
-				require(a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
-			}
 			projectResult(saved, project)
 			return
 		}
@@ -216,7 +216,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			require(project == "" || project == resolved, 400, "project identity mismatch")
 			project = resolved
 		} else if project != "" {
-			require(a.projectAccess(ctx, t, call.Actor, safeID(project), ""), 403, "project access denied")
+			require(a.projectAccess(ctx, t, call.Actor, safeID(project)), 403, "project access denied")
 		}
 		directed := i["target_session_id"] != nil || i["target_worker_id"] != nil || i["target_task_id"] != nil
 		selected, worker := "", ""
@@ -228,9 +228,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 		}
 		var task string
 		task, project = resolveTaskAttachment(ctx, t, user, call.Bot, project, i)
-		if project != "" && (task != "" || i.str("target_task_id") != "") {
-			require(a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
-		}
+		call.checkIngressTarget(task, project)
 		if depends != "" {
 			require(exists(ctx, t, "SELECT 1 FROM task_cards WHERE user_id=$1 AND id=$2", user, safeID(depends)), 403, "dependency access denied")
 		}

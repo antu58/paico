@@ -163,7 +163,7 @@ func (a *app) listTasks(w http.ResponseWriter, r *http.Request) {
 	ctx, p, q := r.Context(), who(r), r.URL.Query()
 	project := firstConfigured(r.PathValue("id"), q.Get("project_id"))
 	if project != "" {
-		require(a.projectAccess(ctx, a.db, p, safeID(project), ""), 404, "project not found")
+		require(a.projectAccess(ctx, a.db, p, safeID(project)), 404, "project not found")
 	}
 	i := input{}
 	for _, key := range []string{"task_id", "task_code"} {
@@ -275,7 +275,7 @@ func (a *app) createOwnerTask(w http.ResponseWriter, r *http.Request) {
 	var result json.RawMessage
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		require(project == "" || a.projectAccess(ctx, t, p, safeID(project), ""), 404, "project not found")
+		require(project == "" || a.projectAccess(ctx, t, p, safeID(project)), 404, "project not found")
 		exec(ctx, t, "SELECT set_config('paico.task_actor',$1,true)", "owner:"+p.UserID)
 		if requestID != "" {
 			var previous, task string
@@ -303,7 +303,6 @@ func (a *app) createTaskTool(ctx context.Context, call callContext, i input) jso
 		userLock(ctx, t, call.Actor.UserID)
 		requireWorkspaceTurn(ctx, t, call)
 		project := taskProjectID(ctx, t, call.Actor.UserID, i)
-		require(project == "" || a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "project access denied")
 		receipt := toolIntent(ctx)
 		if saved := receipt.lookup(ctx, t); saved != "" {
 			result = a.taskRow(ctx, t, call.Actor.UserID, saved)
@@ -366,7 +365,11 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 	}
 	if i["project_id"] != nil {
 		project := i.str("project_id")
-		require(project == "" || a.projectAccess(ctx, t, p, safeID(project), bot), 404, "project not found")
+		require(project == "" || a.projectAccess(ctx, t, p, safeID(project)), 404, "project not found")
+		if project != "" {
+			a.expireGrantDecisions(ctx, t, user, key, "")
+			closeTaskAdmissions(ctx, t, user, key, "")
+		}
 		set("project_id", i.nullable("project_id"))
 	}
 	for _, field := range []string{"title", "description", "summary", "done_means", "completion_note", "cancel_reason", "decision"} {
@@ -425,6 +428,7 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 		receipt := toolIntent(ctx)
 		if saved := receipt.lookup(ctx, t); saved != "" {
 			require(exists(ctx, t, "SELECT FROM items WHERE user_id=$1 AND id=$2 AND bot_id=$3", call.Actor.UserID, saved, call.Bot), 403, "only task owner can update")
+			call.checkIngressTarget(saved, "")
 			result = a.taskRow(ctx, t, call.Actor.UserID, saved)
 			return
 		}
@@ -437,13 +441,14 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 			}
 		}
 		required(key)
+		call.checkIngressTarget(key, i.str("project_code"))
 		require(exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND id=$2 AND bot_id=$3", call.Actor.UserID, key, call.Bot), 403, "only task owner can update")
 		var status string
 		scheduleString(i, "status", &status)
 		if _, link := i["project_code"]; link || scheduleBool(i, "unlink_project", false) {
 			require(link != scheduleBool(i, "unlink_project", false), 400, "choose link or unlink")
 			project := taskProjectID(ctx, t, call.Actor.UserID, i)
-			require(!link || project != "" && a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "project access denied")
+			require(!link || project != "", 403, "project access denied")
 			i["project_id"] = mustJSON(project)
 		}
 		touchTask(ctx, t, call.Actor.UserID, key, call.Session)
@@ -457,6 +462,11 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 		result = a.changeTaskWithGrant(ctx, t, call.Actor, key, call.Bot, status, i, grant)
 		receipt.save(ctx, t, key)
 	})
+	if call.IngressID != "" {
+		var row map[string]json.RawMessage
+		must(json.Unmarshal(result, &row))
+		result = mustJSON(map[string]json.RawMessage{"id": row["id"], "code": row["code"], "status": row["status"], "version": row["version"]})
+	}
 	return result
 }
 
@@ -497,9 +507,8 @@ func (a *app) taskHTTP(w http.ResponseWriter, r *http.Request, status string) {
 			var project string
 			if string(raw) != "null" {
 				scheduleString(i, "project_id", &project)
-				require(a.projectAccess(ctx, t, p, safeID(project), ""), 404, "project not found")
+				require(a.projectAccess(ctx, t, p, safeID(project)), 404, "project not found")
 			}
-
 		}
 		result = a.changeTask(ctx, t, p, key, "", status, i)
 		running = exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND task_id=$2 AND status IN "+collaborationActive, p.UserID, key)

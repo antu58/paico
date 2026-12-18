@@ -26,12 +26,10 @@ func memoryContinuation(f *collaborationFixture, bot, session, turn, source stri
 func checkDeviceSave(f *collaborationFixture, note string) {
 	f.t.Helper()
 	c := f.a.calls[f.sender]
-	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": note, "topic": "releases"}}, 200)
+	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": note}}, 200)
 	f.fact(`SELECT FROM bot_memory_save_requests WHERE id=$1 AND source_message_id=$2 AND turn_id=$3 AND status='saved'`, out["save_id"], c.SourceMessageID, c.Turn)
-	var topic string
-	must(f.a.db.QueryRow("SELECT topic FROM memory_topic_names WHERE bot_id=$1 AND name='releases'", c.Bot).Scan(&topic))
 	dir := filepath.Join(f.a.root, f.p.UserID, "bots", c.Bot)
-	if !strings.Contains(memoryContents(f.t, filepath.Join(dir, "MEMORY.md")), note) || !strings.Contains(memoryContents(f.t, filepath.Join(dir, topicPath(topic))), note) {
+	if !strings.Contains(memoryContents(f.t, filepath.Join(dir, "MEMORY.md")), note) {
 		f.t.Fatal("missing durable fact")
 	}
 }

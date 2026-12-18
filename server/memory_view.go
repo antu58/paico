@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 )
@@ -50,12 +49,29 @@ func (a *app) projectMemoryView(ctx context.Context, q querier, c callContext, p
 func (a *app) hotPage(ctx context.Context, q querier, c callContext) string {
 	root := openMemoryRoot(a.root, c.Actor.UserID, c.Bot)
 	defer root.Close()
-	core := loadMemoryFile(root, "MEMORY.md", 0)
+	core := loadMemoryFile(root)
 	require(core.exists, 409, "核心记忆文件缺失")
 	idx := parsePersonalIndex(core.body)
-	verifyWithdrawnIndex(ctx, q, c.Actor.UserID, c.Bot, idx)
-	view := projectHotMemory(root, idx)
-	a.checkMemoryContent(view, "")
+	store := revisionStore{ctx, q, c.Actor.UserID, c.Bot, a}
+	return store.modelPage(idx, a.sourceMask(ctx, q, c.Actor.UserID))
+}
+
+func (s revisionStore) modelPage(idx personalIndex, mask sourceMask) string {
+	s.verify(idx)
+	if mask != nil {
+		idx.lines = slices.Clone(idx.lines)
+		// A summary can end halfway through a tagged value. Check the full fact.
+		for i, r := range s.rows(hotOrder+" LIMIT $3", len(idx.personal)) {
+			if mask(r.Body) {
+				idx.lines[idx.personal[i]] = "[redacted]"
+			}
+		}
+		for i, line := range idx.lines {
+			idx.lines[i] = mask.text(line)
+		}
+	}
+	view := idx.hotView()
+	s.a.checkMemoryContent(view, "")
 	return view
 }
 
@@ -169,33 +185,4 @@ func (d *memoryDelivery) confirm(ctx context.Context, t *sql.Tx, session, turn s
  AND engine_generation=$6 AND chat_model=$7 AND external_session_id=$8 AND external_session_audience=$9
  AND memory_seen_seq IS NOT DISTINCT FROM $10 AND deleting_at IS NULL`,
 		d.current, d.user, d.bot, d.session, d.turn, d.generation, d.model, d.ref, d.audience, d.seen)
-}
-
-// Check only pointers visible this turn, never enumerate the archive. An
-// interrupted import or a missing topic cannot invalidate the whole index.
-func projectHotMemory(root *os.Root, idx personalIndex) string {
-	view := idx.hotView()
-	if !strings.Contains(view, " memory/") {
-		return view
-	}
-	lines := strings.Split(view, "\n")
-	dir := topicDirectory(root, false)
-	if dir != nil {
-		defer dir.Close()
-	}
-	for n, line := range lines {
-		ref := memoryTopicPointer.FindString(line)
-		if ref == "" {
-			continue
-		}
-		name := memoryTopicPointer.FindStringSubmatch(ref)[1]
-		if dir != nil {
-			info, err := dir.Lstat(name)
-			if err == nil && info.Mode().IsRegular() {
-				continue
-			}
-		}
-		lines[n] = strings.TrimSuffix(line, ref) + " (topic unavailable)"
-	}
-	return strings.Join(lines, "\n")
 }

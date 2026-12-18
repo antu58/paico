@@ -130,7 +130,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',async 
    if(scenario==='stream')write({method:'item/agentMessage/delta',params:{threadId,turnId,itemId:'a',delta:'partial '.repeat(2000)}});
    if(['direct','collaboration','receipt','ingress'].includes(scenario)){
      const url=JSON.parse(process.argv.find(x=>x.startsWith('mcp_servers.skiff.url=')).split('=')[1]);
-     for(const args of [{op:'find',query:'fixture'},{op:'add',text:'sample'},{op:'update',old_text:'sample',text:'new'}]){
+     for(const args of [{op:'find',query:'fixture'},{op:'add',text:'sample'},{op:'update',id:'entry',rev:1,text:'new'}]){
        const item={type:'mcpToolCall',server:'skiff',id:args.op,tool:'memory',arguments:args};
        write({method:'item/started',params:{threadId,turnId,item}});
        const invoke=async()=>{

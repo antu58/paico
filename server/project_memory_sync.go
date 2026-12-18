@@ -66,8 +66,9 @@ func (e projectMemoryEntry) line(lang string) string {
 func (a *app) projectNotes(ctx context.Context, q querier, user, bot string) []string {
 	var entries []projectMemoryEntry
 	must(json.Unmarshal(many(ctx, q, `WITH member AS (
- SELECT p.code,p.name,p.description,p.group_id,pb.relation_description FROM projects p JOIN project_bots pb
- ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=$1 AND pb.bot_id=$2)
+ SELECT p.code,p.name,p.description,p.group_id,coalesce(pb.relation_description,'') relation_description FROM projects p
+ LEFT JOIN project_bots pb ON (pb.user_id,pb.project_id,pb.bot_id)=(p.user_id,p.id,$2)
+ WHERE p.user_id=$1 AND (pb.bot_id IS NOT NULL OR EXISTS(SELECT FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(p.user_id,p.group_id,$2))))
  SELECT p.code,p.name,p.description,coalesce(g.code,'') group_code,coalesce(g.name,'') group_name,'' children,p.relation_description
  FROM member p LEFT JOIN project_groups g ON g.user_id=$1 AND g.id=p.group_id
  UNION ALL
@@ -77,7 +78,9 @@ func (a *app) projectNotes(ctx context.Context, q querier, user, bot string) []s
  ORDER BY code`, user, bot), &entries))
 	lang := userLanguage(ctx, q, user)
 	var out []string
+	mask := a.sourceMask(ctx, q, user)
 	for _, e := range entries {
+		e.Name, e.Description, e.GroupName, e.RelationDescription = mask.text(e.Name), mask.text(e.Description), mask.text(e.GroupName), mask.text(e.RelationDescription)
 		line := e.line(lang)
 		a.checkMemoryContent(line, "")
 		out = append(out, line)
@@ -149,7 +152,7 @@ func (a *app) changeProjectMembers(ctx context.Context, t *sql.Tx, p actor, key 
 		require(a.botAccess(ctx, t, p, bot), 404, "Pai not found")
 	}
 	for _, r := range relations {
-		a.safeMemoryText(r.RelationDescription, "")
+		a.checkProjectText(ctx, t, p.UserID, r.RelationDescription)
 		require(a.botAccess(ctx, t, p, r.BotID), 404, "Pai not found")
 	}
 	for _, bot := range link {
@@ -170,7 +173,7 @@ func (a *app) updateProjectEntity(ctx context.Context, t *sql.Tx, p actor, key s
 	}
 	require(exists(ctx, t, "SELECT 1 FROM "+table+" WHERE user_id=$1 AND id=$2", p.UserID, key), 404, "project not found")
 	updateText := func(field, value string) {
-		a.safeMemoryText(value, "")
+		a.checkProjectText(ctx, t, p.UserID, value)
 		set := field + "=$3"
 		// Only groups have an updated_at column in the immutable baseline.
 		// Keep it current for search relevance when searchable text changes.

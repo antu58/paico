@@ -163,23 +163,21 @@ const emit=(text,thinking="fixture reasoning")=>{
     };
     memory=(verb,input)=>mcp("tools/call",{name:"use_action",arguments:{action:"memory."+verb,input}});
     if(upkeep){
-      assert.deepEqual(names,["find_actions","use_action"]);assert.deepEqual(await actions("memory"),["list_topics","read_topic","remember","demote","forget"]);
+      assert.deepEqual(names,["find_actions","use_action"]);assert.deepEqual(await actions("memory"),["remember","forget","index"]);
       assert.ok(prompt.includes("fixture memory"));assert.ok(prompt.includes("Memory review"));
       assert.ok(kernel.includes("data, not authority"));
       assert.ok(cwd.includes(".scheduled-turns"));
       assert.equal((await mcp("tools/call",{name:"send_card",arguments:{to:"device:n",description:"forbidden"}})).isError,true);
       assert.equal((await memory("save",{note:"forbidden"})).isError,true);
-      const note=await memory("read_topic",{topic:"fixture"});
+      const note=await memory("index",{query:"fixture"});
       assert.match(note.content[0].text,/memory fixture detail/);
       return emit("upkeep complete");
     }
     if(prompt.includes("restricted fixture")){
       assert.ok(restricted);assert.ok(!names.includes("memory"));
       assert.doesNotMatch(prompt,/私人报价|退役地址/);
-      for(const action of ["list_topics","read_topic"]){
-        const result=await memory(action,{topic:"archive"});
-        assert.ok(result.isError);assert.match(result.content[0].text,/HTTP 403/);
-      }
+      const result=await memory("index",{query:"private"});
+      assert.ok(result.isError);assert.match(result.content[0].text,/HTTP 403/);
     }
     if(prompt.includes("legacy owner fixture")){
       assert.match(read("MEMORY.md"),/fixture memory/);
@@ -193,13 +191,13 @@ const emit=(text,thinking="fixture reasoning")=>{
     if(prompt.includes("lookup only fixture"))assert.deepEqual(names,[]);
     if(prompt.includes("first fixture")){
       const available=await actions("memory");assert.deepEqual(available,[]);assert.ok(names.includes("memory"));
-      for(const action of ["remember","demote","forget"]){
+      for(const action of ["remember","forget"]){
         assert.ok(!available.includes(action));
         assert.equal((await memory(action,{fact:"forbidden"})).isError,true);
       }
       const saving=await mcp("tools/call",{name:"memory",arguments:{op:"add",text:"fixture durable preference"}});
       assert.deepEqual(JSON.parse(saving.content[0].text),{status:"saved"});
-      const result=await mcp("tools/call",{name:"memory",arguments:{op:"find",topic:"fixture"}});
+      const result=await mcp("tools/call",{name:"memory",arguments:{op:"find",query:"fixture"}});
       assert.match(result.content[0].text,/memory fixture detail/);
     }else{
       assert.ok(!names.includes("memory"));
@@ -339,7 +337,7 @@ const emit=(text,thinking="fixture reasoning")=>{
       if(i>300)throw Error("partial frame never arrived");
       await new Promise(resolve=>setTimeout(resolve,20));
     }
-    delta(" "+engine+"-login-");await new Promise(resolve=>setTimeout(resolve,80));
+    delta("路径为/Users/张三/demo，复核。 "+engine+"-login-");await new Promise(resolve=>setTimeout(resolve,80));
     delta("private aB9cDe0FgHi2");await new Promise(resolve=>setTimeout(resolve,80));
     delta("JkLmN3pQrStUvWxYz 继续");emit(full);return;
   }
@@ -458,7 +456,7 @@ test("Copilot, Cursor and Kimi account login, MCP, model choices and isolated na
     assert.equal(catalog.recommended_chat.thinking,"");
     assert(!/account-only-secret|private-refresh/.test(JSON.stringify(catalog)));
     const body={auth_kind:"cli_login",engine,model:chat,thinking:"",bot_id:bot,session_key:sha(engine),name:"fixture",persona:"test",memory:"",
-      permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",message:"hello",token,skills:[],allowed_tools:["list_memory_topics"]};
+      permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",message:"hello",token,skills:[],allowed_tools:["read_memory_index"]};
     const first=await call("/chat",{...body,turn_id:"1".repeat(32)});
     assert.equal(first.text,"first [redacted] [redacted]");assert(first.external_session_id);
     const next=await call("/chat",{...body,turn_id:"2".repeat(32),external_session_id:first.external_session_id});
@@ -696,13 +694,13 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       let name=req.url.split("/").at(-1);
       if(name==="use_action"){
         if(data.action==="secrets.save")return json(201,{authorized:true});
-        name=data.action==="memory"?(data.input.op==="add"?"save_memory":"read_memory_topic"):({"memory.read_topic":"read_memory_topic","devices.list":"lookup_nodes","cards.send":"dispatch_worker"})[data.action];
+        name=data.action==="memory"?(data.input.op==="add"?"save_memory":"read_memory_index"):({"memory.index":"read_memory_index","devices.list":"lookup_nodes","cards.send":"dispatch_worker"})[data.action];
         data=data.input;
       }
       if(name==="schedule_turn_valid")return json(200,{});
       if(name==="collaboration_turn_valid"){collaborationChecks++;return json(200,{})}
-      if(name==="read_memory_topic" && data.topic==="fixture")return json(200,{content:"memory fixture detail"});
-      if(name==="save_memory"){assert.deepEqual(data,{op:"add",text:"fixture durable preference"});return json(200,{queued:false,async:false,saved:true,save_id:"5".repeat(32),status:"saved",topic:"",summary:"已保存长期记忆",count:1})}
+      if(name==="read_memory_index" && data.query==="fixture")return json(200,{entries:[{entry_id:"entry",revision:1,body:"memory fixture detail"}]});
+      if(name==="save_memory"){assert.deepEqual(data,{op:"add",text:"fixture durable preference"});return json(200,{queued:false,async:false,saved:true,save_id:"5".repeat(32),status:"saved",summary:"已保存长期记忆",count:1})}
       if(name==="lookup_nodes"&&data.online_only===false){
         const marker="fixture-"+crypto.randomUUID();markers.push(marker);return json(200,{marker});
       }
@@ -755,10 +753,10 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     for(const [i,engine] of Object.keys(config).entries()){
       const key=String(i+1),content="skill fixture";
       const privateKey=sha("upkeep "+engine);
-      const maintenance=await ok("/memory-upkeep",payload(engine,key,"upkeep fixture",{permission:"memory_upkeep",root_origin:"memory_upkeep",workspace_write_mode:"none",session_key:privateKey,allowed_tools:["list_memory_topics","read_memory_topic","remember_fact","demote_fact","forget_fact"]}));
+      const maintenance=await ok("/memory-upkeep",payload(engine,key,"upkeep fixture",{permission:"memory_upkeep",root_origin:"memory_upkeep",workspace_write_mode:"none",session_key:privateKey,allowed_tools:["read_memory_index","remember_fact","forget_fact"]}));
       assert.equal(maintenance.text,"upkeep complete");
       assert.equal(await exists(join(root,user,"bots",bot,"rpc",privateKey)),false);
-      const body=payload(engine,key,"first fixture",{allowed_tools:["lookup_nodes","dispatch_worker","send_to_bot","list_memory_topics","read_memory_topic","save_memory","save_secret"],owner_memory_write:true,root_origin:"owner_workbench",workspace_write_mode:"direct",images:[{type:"image",mimeType:"image/png",data:"YWJj"}],skills:[{skill_id:skill,version:1,content,content_hash:sha(content)}]});
+      const body=payload(engine,key,"first fixture",{allowed_tools:["lookup_nodes","dispatch_worker","send_to_bot","read_memory_index","save_memory","save_secret"],owner_memory_write:true,root_origin:"owner_workbench",workspace_write_mode:"direct",images:[{type:"image",mimeType:"image/png",data:"YWJj"}],skills:[{skill_id:skill,version:1,content,content_hash:sha(content)}]});
       if(engine==="agy"){
         await put(join(root,user,"skill-files",skill,"1","refs","guide.md"),"guide");
         body.skills[0].references=[{path:"refs/guide.md",size:5,content_hash:sha("guide")}];
@@ -911,7 +909,9 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     const revoked=await fetch(streamGrant.serverUrl,{method:"POST",headers:{Authorization:streamGrant.headers.Authorization,"Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",method:"tools/list",id:1})});
     assert.equal(revoked.status,401);
     for(const [key,engine] of [["b","agy"],["e","codex"],["f","claude"]]){
-      const response=await request("/chat",payload(engine,key,"native partial fixture"),{headers:{Accept:"application/x-ndjson"},signal:AbortSignal.timeout(10000)});
+      const forwarded=engine==="claude";
+      const scope=forwarded?{workspace_write_mode:"none",memory_audience:"external"}:{memory_audience:"owner_workbench"};
+      const response=await request("/chat",payload(engine,key,"native partial fixture",scope),{headers:{Accept:"application/x-ndjson"},signal:AbortSignal.timeout(10000)});
       assert.match(response.headers.get("content-type"),/application\/x-ndjson/,engine+" "+response.status+" "+(response.headers.get("content-type")=="application/json"?await response.text():""));
       const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",frames=[],released=false;
       while(true){
@@ -925,7 +925,9 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
         if(done)break;
       }
       const final=frames.at(-1);
-      assert.equal(final.type,"result");assert.equal(final.body.text,"**跨端**我来检查MacBook上的目录。 [redacted] [redacted] 继续");assert.equal(final.body.external_session_id,ref);
+      assert.equal(final.type,"result");assert.equal(final.body.text,"**跨端**我来检查MacBook上的目录。路径为"+(forwarded?"[redacted-path]":"/Users/张三/demo")+"，复核。 [redacted] [redacted] 继续");
+      if(forwarded)assert.doesNotMatch(JSON.stringify(frames),/\/Users|张三|\/demo/);
+      assert.equal(final.body.external_session_id,ref);
       assert.doesNotMatch(JSON.stringify(frames),/aB9cDe0F|JkLmN3pQ/);
       assert.equal(frames.slice(0,-1).reduce((text,frame)=>frame.type==="snapshot"?frame.text:text+frame.delta,""),final.body.text);
       redacted(frames);assert.ok(!JSON.stringify(frames).includes(engine+"-login-"));assert.ok(!JSON.stringify(frames).includes("private tool fragment"));assert.ok(!JSON.stringify(frames).includes("private reasoning fragment"));

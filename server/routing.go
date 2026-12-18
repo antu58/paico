@@ -107,7 +107,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 	var last sql.NullString
 	must(q.QueryRowContext(ctx, "SELECT last_node_id FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot).Scan(&last))
 	if project != "" {
-		require(a.projectAccess(ctx, q, p, project, bot), 403, "project access denied")
+		require(a.projectAccess(ctx, q, p, project), 403, "project access denied")
 	}
 	var nodes []executionNode
 	must(json.Unmarshal(many(ctx, q, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.online,(n.id='cloud') AS recommended,COALESCE((SELECT json_agg(a.engine ORDER BY a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') AS engines FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') ORDER BY (n.id='cloud') DESC,n.name,n.id`, p.UserID), &nodes))

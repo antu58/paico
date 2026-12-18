@@ -2,362 +2,335 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"fmt"
-	"os"
-	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/rivo/uniseg"
 )
 
-// One current row per personal line or logical topic entry. The managed block,
-// headings of the index and cold archives are not personal facts. Keep line
-// endings in section bodies so editing one never reformats its neighbours.
 type memoryEntry struct {
 	ID       string `json:"entry_id"`
-	Section  string `json:"section_id,omitempty"`
-	Topic    string `json:"topic"`
 	Revision int64  `json:"revision"`
 	Body     string `json:"body"`
 	Locked   bool   `json:"owner_locked"`
 }
 
-var sectionStart = regexp.MustCompile(`(?m)^#{1,6}[ \t]+`)
-
-func memoryParts(topic, body string) []string {
-	var parts []string
-	if topic == "" {
-		idx := parsePersonalIndex(body)
-		for _, n := range idx.personal {
-			parts = append(parts, idx.lines[n])
-		}
-		return parts
-	}
-	start := 0
-	for _, p := range sectionStart.FindAllStringIndex(body, -1) {
-		if p[0] > start {
-			parts = append(parts, body[start:p[0]])
-		}
-		start = p[0]
-	}
-	if start < len(body) {
-		parts = append(parts, body[start:])
-	}
-	return parts
-}
-
 type revisionStore struct {
 	ctx       context.Context
-	t         *sql.Tx
+	t         querier
 	user, bot string
 	a         *app
 }
 
-func (s revisionStore) insert(rows []memoryEntry, source, ref string) {
-	if len(rows) == 0 {
+const memoryInlineChars = 400
+const currentMemory = ` FROM memory_revisions WHERE user_id=$1 AND bot_id=$2 AND status='current'`
+const hotOrder = " ORDER BY owner_locked DESC, created_at DESC, entry_id"
+
+func (s revisionStore) rows(where string, args ...any) []memoryEntry {
+	var rows []memoryEntry
+	must(json.Unmarshal(many(s.ctx, s.t, "SELECT entry_id,revision,body,owner_locked"+currentMemory+where, append([]any{s.user, s.bot}, args...)...), &rows))
+	return rows
+}
+
+// Import the personal lines of an unversioned workspace once. Even after the
+// last withdrawal the database, not a restored file, remains authoritative.
+func (s revisionStore) ensure(idx personalIndex) {
+	if len(idx.personal) == 0 || exists(s.ctx, s.t, "SELECT FROM memory_revisions WHERE user_id=$1 AND bot_id=$2", s.user, s.bot) {
 		return
 	}
-	exec(s.ctx, s.t, `INSERT INTO memory_revisions(user_id,bot_id,entry_id,section_id,topic,revision,position,body,owner_locked,source_kind,evidence_ref,status)
- SELECT $1,$2,x->>'entry_id',coalesce(x->>'section_id',''),x->>'topic',(x->>'revision')::bigint,n-1,x->>'body',(x->>'owner_locked')::boolean,$4,$5,'current'
- FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY a(x,n) WHERE x->>'entry_id'<>''`, s.user, s.bot, string(mustJSON(rows)), source, ref)
+	var entries []memoryEntry
+	for _, n := range slices.Backward(idx.personal) {
+		line := idx.lines[n]
+		s.a.checkMemoryContent(line, "")
+		require(!memoryProjection.MatchString(line), 409, "不能导入记忆投影")
+		entries = append(entries, memoryEntry{id(), 1, line, false})
+	}
+	s.a.checkSourceText(s.ctx, s.t, s.user, strings.Join(idx.lines, "\n"))
+	s.insert(entries, "markdown_import", "")
 }
-func newEntry(topic, body string, locked bool) memoryEntry {
-	r := memoryEntry{ID: id(), Topic: topic, Revision: 1, Body: body, Locked: locked}
-	if topic != "" {
-		r.Section = id()
+
+func (s revisionStore) insert(rows []memoryEntry, source, ref string) {
+	s.checkWithdrawals(rows, source, ref)
+	exec(s.ctx, s.t, `INSERT INTO memory_revisions(user_id,bot_id,entry_id,revision,body,owner_locked,source_kind,evidence_ref,status)
+ SELECT $1,$2,x->>'entry_id',(x->>'revision')::bigint,x->>'body',(x->>'owner_locked')::boolean,$4,$5,'current'
+ FROM jsonb_array_elements($3::jsonb) x`, s.user, s.bot, string(mustJSON(rows)), source, ref)
+}
+
+func (s revisionStore) retire(r memoryEntry, next string) {
+	status, reason := "retracted", "removed"
+	if next != "" {
+		status, reason = "superseded", "updated"
+	}
+	s.withdraw(r, next)
+	changed(s.ctx, s.t, `UPDATE memory_revisions SET status=$4,retract_reason=$5 WHERE user_id=$1 AND bot_id=$2 AND entry_id=$3 AND status='current'`, s.user, s.bot, r.ID, status, reason)
+}
+
+func (s revisionStore) target(p *memorySavePoint) memoryEntry {
+	rows := s.rows(" AND entry_id=$3", p.Entry)
+	require(len(rows) == 1, 409, "MEMORY_ENTRY_CHANGED: 目标已撤回或不存在")
+	r := rows[0]
+	if p.Revision != 0 && p.Revision != r.Revision {
+		panic(versionConflict{"revision", r.Revision})
+	}
+	if p.Action == "update" {
+		checkMemorySize(p.Note, r.Body)
 	}
 	return r
 }
 
-// Lazy import under userLock. Once imported, a stale file is never silently
-// re-imported (including after the last current entry was retracted).
-func (s revisionStore) current(topic, body string) []memoryEntry {
-	s.a.checkMemoryContent(body, "")
+// The account lock covers lookup, CAS, tombstones and hot-page publication.
+func (s revisionStore) change(p *memorySavePoint, old, source string) (changed bool, matched int) {
+	pin := source == "owner_pinned"
 	var rows []memoryEntry
-	must(json.Unmarshal(many(s.ctx, s.t, `SELECT entry_id,section_id,topic,revision,body,owner_locked FROM memory_revisions WHERE user_id=$1 AND bot_id=$2 AND topic=$3 AND status='current' ORDER BY position`, s.user, s.bot, topic), &rows))
-	if topic != "" && len(rows) > 0 {
-		require(strings.Join(entryBodies(rows), "") == body, 409, "MEMORY_SNAPSHOT_CHANGED: 记忆快照与版本不一致")
-		return rows
-	}
-	parts := memoryParts(topic, body)
-	if len(rows) == 0 && len(parts) > 0 && !exists(s.ctx, s.t, `SELECT 1 FROM memory_revisions WHERE user_id=$1 AND bot_id=$2 AND topic=$3`, s.user, s.bot, topic) {
-		for _, p := range parts {
-			rows = append(rows, newEntry(topic, p, false))
+	switch {
+	case p.Action == "remember":
+		rows = s.rows(` AND lower(regexp_replace(btrim(regexp_replace(body,'[[:space:]　]+',' ','g')), $4, ''))=lower($3) LIMIT 2`, factText(p.Note), memoryPrefix.String())
+		if len(rows) == 0 {
+			p.resultID, p.resultRev = id(), 1
+			s.insert([]memoryEntry{{p.resultID, 1, p.Note, pin}}, source, p.SourceMessageID)
+			return true, 0
 		}
-		s.a.checkSourceText(s.ctx, s.t, s.user, body)
-		s.checkWithdrawals(rows, "markdown_import", "")
-		s.insert(rows, "markdown_import", "")
-		return rows
+		p.resultID, p.resultRev = rows[0].ID, rows[0].Revision
+		if !pin || rows[0].Locked {
+			return false, len(rows)
+		}
+		require(len(rows) == 1, 409, "匹配不唯一，请指定 id 和 rev")
+		p.Note = rows[0].Body
+	case p.Entry != "":
+		rows = []memoryEntry{s.target(p)}
+	default:
+		rows = s.rows(` AND (btrim(body,E' \t\r\n\f\013　')=$3 OR regexp_replace(btrim(body,E' \t\r\n\f\013　'), $4, '')=$3) LIMIT 2`, old, memoryPrefix.String())
+		if len(rows) != 1 {
+			return false, len(rows)
+		}
 	}
-	require(len(rows) == len(parts), 409, "MEMORY_SNAPSHOT_CHANGED: 记忆快照与版本不一致")
-	for n, r := range rows {
-		require(r.Body == parts[n], 409, "MEMORY_SNAPSHOT_CHANGED: 记忆快照与版本不一致")
+	r := rows[0]
+	require(!r.Locked || source == "owner" || source == "owner_dialog" || pin, 403, "主人约定不可由后台或设备改写")
+	if source == "upkeep" && p.Action == "update" && exists(s.ctx, s.t, "SELECT"+currentMemory+" AND entry_id<>$3 AND body=$4", s.user, s.bot, r.ID, p.Note) {
+		p.Action = "forget"
 	}
-	return rows
+	if p.Action == "forget" {
+		s.retire(r, "")
+		return true, 1
+	}
+	p.resultID, p.resultRev = r.ID, r.Revision
+	if r.Body == p.Note && (!pin || r.Locked) {
+		return false, 1
+	}
+	s.retire(r, p.Note)
+	p.resultRev++
+	s.insert([]memoryEntry{{r.ID, p.resultRev, p.Note, r.Locked || pin}}, source, p.SourceMessageID)
+	return true, 1
 }
 
-func entryBodies(rows []memoryEntry) []string {
-	parts := make([]string, len(rows))
-	for j, r := range rows {
-		parts[j] = r.Body
-	}
-	return parts
-}
-
-// Match unchanged entries before assigning IDs to edits. Insertion at the
-// front changes display positions only, never every existing revision.
-func (s revisionStore) apply(c memoryChange, source, ref string, forget bool, target string, logical ...[]string) string {
-	topic := ""
-	if c.name != "MEMORY.md" {
-		topic = memoryName(c.name, true)
-		if reservedMemoryTopic(topic) {
-			return ""
-		}
-	}
-	old := s.current(topic, c.old.body)
-	parts := memoryParts(topic, c.next.body)
-	if topic != "" {
-		switch {
-		case len(logical) > 0 && logical[0] != nil:
-			parts = logical[0]
-		case strings.HasPrefix(c.next.body, c.old.body) && len(c.next.body) > len(c.old.body):
-			parts = append(entryBodies(old), c.next.body[len(c.old.body):])
-		}
-		require(strings.Join(parts, "") == c.next.body, 409, "记忆条目边界冲突")
-	}
-	// A shared date belongs to the group, not to the withdrawn entry.
-	// Preserve the successor's identity and lock when its wrapper moves.
-	if forget && topic != "" && len(parts)+1 == len(old) {
-		for n := 0; n < len(parts); n++ {
-			if old[n].ID != target {
-				continue
-			}
-			head, _, _ := strings.Cut(old[n].Body, "\n")
-			r := old[n+1]
-			if memoryTopicSection.MatchString(head) && parts[n] == head+"\n"+r.Body {
-				changed(s.ctx, s.t, "UPDATE memory_revisions SET status='superseded',retract_reason='regrouped' WHERE user_id=$1 AND bot_id=$2 AND entry_id=$3 AND status='current'", s.user, s.bot, r.ID)
-				r.Body = parts[n]
-				r.Revision++
-				updated := make([]memoryEntry, n+2)
-				updated[n+1] = r
-				s.insert(updated, source, ref)
-				old[n+1] = r
-			}
-			break
-		}
-	}
-	byBody := map[string][]int{}
-	for n, r := range old {
-		if target == "" || r.ID != target {
-			byBody[r.Body] = append(byBody[r.Body], n)
-		}
-	}
-	used := make([]bool, len(old))
-	added := make([]memoryEntry, len(parts))
-	var unmatched []int
-	positions := map[string]int{}
-	for n, p := range parts {
-		indices := byBody[p]
-		if len(indices) == 0 {
-			unmatched = append(unmatched, n)
-			continue
-		}
-		k := indices[0]
-		byBody[p] = indices[1:]
-		used[k] = true
-		if n != k {
-			positions[old[k].ID] = n
-		}
-	}
-	if len(positions) > 0 {
-		exec(s.ctx, s.t, `UPDATE memory_revisions m SET position=p.value::int FROM jsonb_each_text($3::jsonb) p WHERE m.user_id=$1 AND m.bot_id=$2 AND m.entry_id=p.key AND m.status='current'`, s.user, s.bot, string(mustJSON(positions)))
-	}
-	var retired []int
-	for n := range old {
-		if !used[n] {
-			retired = append(retired, n)
-		}
-	}
-	var marker string
-	for j, n := range retired {
-		r := old[n]
-		original := r
-		// Old direct saves were accidentally locked solely because of their
-		// provenance. Only a verbatim tier move can bypass such a legacy lock.
-		legacyMove := source == "demote" && topic == "" && r.Locked && exists(s.ctx, s.t, `SELECT 1 FROM memory_revisions r
-        JOIN bot_memory_save_requests q ON (q.user_id,q.bot_id,q.source_message_id)=(r.user_id,r.bot_id,r.evidence_ref)
-        WHERE r.user_id=$1 AND r.bot_id=$2 AND r.entry_id=$3 AND r.status='current' AND r.source_kind='owner'`, s.user, s.bot, r.ID)
-		owner := source == "owner" || source == "owner_dialog" || source == "owner_pinned"
-		require(!r.Locked || owner || legacyMove, 403, "主人约定不可由后台或设备改写")
-		next := ""
-		state, reason := "retracted", "removed"
-		if source == "demote" && topic == "" {
-			state, reason = "superseded", "demoted"
-		} else if !forget && (len(retired) == len(unmatched) || (j < len(unmatched) && strings.TrimRight(r.Body, "\n") == strings.TrimRight(parts[unmatched[j]], "\n"))) {
-			state, reason = "superseded", "updated"
-			k := unmatched[j]
-			r.Body = parts[k]
-			r.Revision++
-			next = r.Body
-			r.Locked = r.Locked || source == "owner_pinned"
-			added[k] = r
-		}
-		if reason != "demoted" {
-			s.withdraw(original, next)
-		}
-		changed(s.ctx, s.t, `UPDATE memory_revisions SET status=$4,retract_reason=$5 WHERE user_id=$1 AND bot_id=$2 AND entry_id=$3 AND status='current'`, s.user, s.bot, r.ID, state, reason)
-		if marker == "" {
-			marker = fmt.Sprintf("%s entry_id=%s topic=%s revision=%d", state, r.ID, topic, r.Revision)
-		}
-	}
-	for _, n := range unmatched {
-		if added[n].ID == "" {
-			added[n] = newEntry(topic, parts[n], source == "owner_pinned")
-		}
-	}
-	if len(unmatched) > 0 {
-		s.checkWithdrawals(added, source, ref)
-	}
-	s.insert(added, source, ref)
-	return marker
-}
-
-func (s revisionStore) search(root, dir *os.Root, query string, offset int) map[string]any {
-	s.current("", loadMemoryFile(root, "MEMORY.md", 0).body)
-	// Once a file is imported the database supplies its current version.
-	// Do not reopen every topic or rehydrate an old retracted file on every page.
-	var topics []struct{ Topic string }
-	must(json.Unmarshal(many(s.ctx, s.t, "SELECT DISTINCT topic FROM memory_revisions WHERE user_id=$1 AND bot_id=$2", s.user, s.bot), &topics))
-	known := make(map[string]bool, len(topics))
-	for _, r := range topics {
-		known[r.Topic] = true
-	}
-	for _, note := range memoryTopicFiles(dir) {
-		if !known[note.Topic] && !reservedMemoryTopic(note.Topic) {
-			s.current(note.Topic, loadMemoryFile(dir, note.Topic+".md", memoryTopicBytes).body)
-		}
-	}
-	var entries []memoryEntry
-	must(json.Unmarshal(many(s.ctx, s.t, `SELECT entry_id,section_id,topic,revision,body,owner_locked FROM memory_revisions WHERE user_id=$1 AND bot_id=$2 AND status='current' AND strpos(lower(body),lower($3))>0 ORDER BY topic,position,entry_id OFFSET $4 LIMIT 21`, s.user, s.bot, query, offset), &entries))
+func (s revisionStore) search(i input, token string) map[string]any {
+	scheduleFields(i, "query", "id", "offset")
+	var key, query string
+	scheduleString(i, "id", &key)
+	scheduleString(i, "query", &query)
+	require(i["id"] == nil || key != "" && i["query"] == nil && i["offset"] == nil, 400, "invalid memory target")
+	offset := memoryOffset(i, "offset")
+	entries := s.rows(" AND ($3='' OR entry_id=$3) AND strpos(lower(body),lower($4))>0"+hotOrder+" OFFSET $5 LIMIT 21", key, query, offset)
 	result := map[string]any{}
 	if len(entries) > 20 {
 		entries = entries[:20]
 		result["next_offset"] = offset + 20
 	}
-	for j := range entries {
-		s.a.checkMemoryContent(entries[j].Body, "")
-		entries[j].Body = memoryExcerpt(entries[j].Body, query)
-		if entries[j].Topic != "" {
-			entries[j].Topic = s.topicDisplay(entries[j].Topic)
+	texts := make([]string, len(entries))
+	for j, r := range entries {
+		texts[j] = r.Body
+		s.a.checkMemoryContent(r.Body, token)
+		if key == "" {
+			if query != "" {
+				entries[j].Body = memoryExcerpt(r.Body, query)
+			} else {
+				entries[j].Body = r.summary()
+			}
 		}
 	}
+	s.a.checkSourceText(s.ctx, s.t, s.user, texts...)
 	result["entries"] = entries
 	return result
 }
 
-// A caller can replace or withdraw exactly one previously observed entry.
-// A display name or a short summary alone never authorizes replacement.
-func (s revisionStore) patch(m *memoryEdit, p memorySavePoint, i input) (string, string) {
-	body := m.core.body
-	var file memoryFile
-	if p.Topic != "" {
-		file = loadMemoryFile(m.topics, p.Topic+".md", memoryTopicBytes)
-		body = file.body
+func (r memoryEntry) summary() string {
+	if utf8.RuneCountInString(r.Body) <= memoryInlineChars {
+		return r.Body
 	}
-	rows := s.current(p.Topic, body)
-	if p.OldText != "" && p.Entry == "" && p.Section == "" {
-		uniqueMemoryAnchor(body, p.OldText)
-		for _, row := range rows {
-			if strings.Contains(row.Body, p.OldText) {
-				p.Entry = row.ID
-				break
-			}
-		}
-		require(p.Entry != "", 409, "MEMORY_ANCHOR: 不能跨节修改")
+	first, _, _ := strings.Cut(strings.TrimSpace(r.Body), "\n")
+	if preview := memoryPreview(first, 96); preview != "" {
+		return preview
 	}
-	for n, r := range rows {
-		if p.Entry != "" && p.Entry != r.ID || p.Section != "" && p.Section != r.Section {
+	return clipMemoryBytes(first, 288) + "…"
+}
+
+func memoryLine(line string) string {
+	if strings.HasPrefix(line, "- ") {
+		return line
+	}
+	return "- " + line
+}
+
+// The index is a projection, never input to a subsequent revision. Leave
+// room for managed preferences and headings, and never split an entry.
+func (s revisionStore) page(idx personalIndex) (string, []memoryEntry) {
+	keep := make([]string, 0, len(idx.lines))
+	for n, line := range idx.lines {
+		if len(idx.personal) > 0 && idx.personal[0] == n {
+			idx.personal = idx.personal[1:]
 			continue
 		}
-		if i["expected_revision"] != nil {
-			checkExpected(i, "expected_revision", r.Revision)
-		}
-		m.target = r.ID
-		if p.Topic == "" {
-			// Address the selected occurrence even if imported lines repeat.
-			lines := slices.Clone(m.idx.lines)
-			at := m.idx.personal[n]
-			if p.Action == "forget" {
-				lines = slices.Delete(lines, at, at+1)
-				m.action = "forget"
-			} else {
-				lines[at] = datedFact(p.Note, m.date)
-				m.action = "replace"
-			}
-			m.index(strings.Join(lines, "\n"))
-		} else {
-			parts := entryBodies(rows)
-			var pointer string
-			if p.Action == "forget" {
-				parts = slices.Delete(parts, n, n+1)
-				// If a date was shared by several logical entries, keep it
-				// with the first survivor instead of losing the whole group.
-				if n < len(parts) && strings.HasPrefix(parts[n], "\n") {
-					head, _, _ := strings.Cut(r.Body, "\n")
-					if memoryTopicSection.MatchString(head) {
-						parts[n] = head + "\n" + parts[n]
-					}
-				}
-			} else if p.OldText != "" {
-				uniqueMemoryAnchor(parts[n], p.OldText)
-				parts[n] = strings.Replace(parts[n], p.OldText, p.Note, 1)
-				require(strings.TrimSpace(parts[n]) != "", 409, "MEMORY_ANCHOR: 条目不能为空")
-			} else {
-				old := parts[n]
-				heading, _, _ := strings.Cut(old, "\n")
-				prefix := ""
-				if sectionStart.MatchString(heading) {
-					prefix = heading + "\n"
-				}
-				text := p.Note
-				if strings.HasPrefix(text, prefix) && prefix != "" {
-					text = strings.TrimPrefix(text, prefix)
-				}
-				parts[n] = prefix + text + old[len(strings.TrimRight(old, "\r\n")):]
-			}
-			next := strings.Join(parts, "")
-			m.topicParts = parts
-			if next == body {
-				return "noop", "主题内容未变化"
-			}
-			m.change(topicPath(p.Topic), file, next, next != "")
-			m.action = "topic_update"
-			// A projected preview can itself contain the old value. Replace the
-			// pointer with neutral metadata, not a stale preview or an archive link.
-			suffix := " " + topicReference(m.lang, p.Topic)
-			var lines []string
-			for j, line := range m.idx.lines {
-				if hasTopicReference(line, p.Topic) && slices.Contains(m.idx.personal, j) {
-					continue
-				}
-				lines = append(lines, line)
-			}
-			if next != "" {
-				pointer = datedFact(localized(m.lang, "专题：", "Topic: ")+s.topicDisplay(p.Topic), m.date) + suffix
-			}
-			idx := parsePersonalIndex(strings.Join(lines, "\n"))
-			if pointer != "" {
-				m.index(idx.prepend(pointer))
-			} else {
-				m.index(strings.Join(lines, "\n"))
-			}
-		}
-		if len(m.changes) == 0 {
-			return "noop", "记忆未变化"
-		}
-		return "saved", "记忆版本已更新"
+		keep = append(keep, line)
 	}
-	fail(409, "MEMORY_ENTRY_CHANGED: 目标已撤回或不存在")
-	return "", ""
+	base := strings.Join(keep, "\n")
+	left := memoryHotIndexBytes - len(base)
+	require(left >= 0, 409, "受管记忆超出热页预算")
+	var visible []memoryEntry
+	var lines []string
+batch:
+	for {
+		rows := s.rows(hotOrder+" OFFSET $3 LIMIT 128", len(visible))
+		for _, r := range rows {
+			line := memoryLine(strings.ReplaceAll(strings.ReplaceAll(r.summary(), "\r", " "), "\n", " "))
+			if utf8.RuneCountInString(r.Body) > memoryInlineChars {
+				line += " [id=" + r.ID + "]"
+			}
+			if len(line)+1 > left {
+				break batch
+			}
+			left -= len(line) + 1
+			lines = append(lines, line)
+			visible = append(visible, r)
+		}
+		if len(rows) < 128 {
+			break
+		}
+	}
+	if len(lines) == 0 {
+		return base, visible
+	}
+	at := 0
+	if len(keep) > 0 && strings.HasPrefix(keep[0], "#") {
+		at = 1
+	}
+	for at < len(keep) && skippedLocation(factText(keep[at])) {
+		at++
+	}
+	page := strings.Join(slices.Insert(keep, at, lines...), "\n")
+	require(len(parsePersonalIndex(page).personal) == len(visible), 409, "受管记忆由平台维护")
+	return page, visible
+}
+
+func (s revisionStore) verify(idx personalIndex) {
+	if exists(s.ctx, s.t, "SELECT FROM memory_tombstones WHERE user_id=$1 AND bot_id=$2", s.user, s.bot) {
+		page, _ := s.page(idx)
+		require(parsePersonalIndex(page).personalDigest() == idx.personalDigest(), 409, "MEMORY_SNAPSHOT_CHANGED: 记忆快照与版本不一致")
+	}
+}
+
+// A confirmed owner edit covers only visible lines. An abbreviated line
+// cannot stand in for the original text, even in a bulk replacement.
+func (s revisionStore) replacePage(before, after personalIndex) string {
+	page, visible := s.page(before)
+	current := parsePersonalIndex(page)
+	require(slices.EqualFunc(before.personal, current.personal, func(i, j int) bool { return memoryLine(before.lines[i]) == current.lines[j] }), 409, "MEMORY_SNAPSHOT_CHANGED: 记忆快照与版本不一致")
+	keep := map[string]int{}
+	for _, n := range after.personal {
+		keep[memoryLine(after.lines[n])]++
+	}
+	for j, n := range current.personal {
+		line := current.lines[n]
+		if keep[line] > 0 {
+			keep[line]--
+			continue
+		}
+		r := visible[j]
+		require(utf8.RuneCountInString(r.Body) <= memoryInlineChars, 409, "请按条目修改长记忆")
+		s.retire(r, "")
+	}
+	var titles []memoryEntry
+	for _, line := range after.lines {
+		if v := strings.TrimSpace(line); strings.HasPrefix(v, "#") {
+			require(!memoryProjection.MatchString(v), 400, "标题不能包含记忆投影")
+			titles = append(titles, memoryEntry{Body: strings.TrimLeft(v, "#")})
+		}
+	}
+	s.checkWithdrawals(titles, "owner", "")
+	var added []memoryEntry
+	for _, n := range slices.Backward(after.personal) {
+		line := memoryLine(after.lines[n])
+		if keep[line] > 0 {
+			added = append(added, memoryEntry{id(), 1, s.a.memoryNote(after.lines[n], ""), false})
+			keep[line]--
+		}
+	}
+	if len(added) > 0 {
+		s.insert(added, "owner", "")
+	}
+	next, _ := s.page(after)
+	return next
+}
+
+// Return the original bytes around a match, never edit the excerpt itself.
+func memoryExcerpt(body, query string) string {
+	const limit = 1536
+	if len(body) <= limit {
+		return body
+	}
+	start := 0
+	if query != "" {
+		lower := strings.ToLower(body)
+		if i := strings.Index(lower, strings.ToLower(query)); i > 0 {
+			// Unicode simple lowercasing preserves rune count, not byte offsets.
+			at := 0
+			for range utf8.RuneCountInString(lower[:i]) {
+				_, size := utf8.DecodeRuneInString(body[at:])
+				at += size
+			}
+			start = max(0, at-256)
+			for start > 0 && !utf8.RuneStart(body[start]) {
+				start--
+			}
+		}
+	}
+	return clipMemoryBytes(body[start:], limit)
+}
+
+func memoryPreview(text string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	pairs := map[string]string{"(": ")", "（": "）", "[": "]", "【": "】", "{": "}", "《": "》", "「": "」", "“": "”", "‘": "’", "`": "`"}
+	var stack []string
+	it := uniseg.NewGraphemes(text)
+	end, safe, count := 0, 0, 0
+	for it.Next() {
+		count++
+		if count > limit {
+			break
+		}
+		v := it.Str()
+		if len(stack) > 0 && stack[len(stack)-1] == v {
+			stack = stack[:len(stack)-1]
+		} else if close := pairs[v]; close != "" {
+			stack = append(stack, close)
+		}
+		_, end = it.Positions()
+		if count < limit && len(stack) == 0 {
+			safe = end
+		}
+	}
+	if count <= limit && len(stack) == 0 {
+		return text
+	}
+	prefix := strings.TrimSpace(text[:safe])
+	if pos := strings.LastIndex(text[:end], "http"); pos >= 0 && pos < len(prefix) && !strings.ContainsAny(prefix[pos:], " \t") {
+		prefix = strings.TrimSpace(prefix[:pos])
+	}
+	if prefix == "" {
+		return ""
+	}
+	return prefix + "…"
 }

@@ -17,10 +17,7 @@ const privateQuote = "虚构内部报价30451"
 
 func seedPrivateMemory(a *app, user, bot string) {
 	dir := filepath.Join(a.root, user, "bots", bot)
-	must(os.MkdirAll(filepath.Join(dir, "memory"), 0700))
-	must(os.WriteFile(filepath.Join(dir, "memory", "archive-2026-12.md"), []byte(privateQuote), 0600))
-	must(os.WriteFile(filepath.Join(dir, "memory", "notes.md"), []byte(privateHome), 0600))
-	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("# Memory\n- 2026-12-12 "+privateHome+" (详见 memory/notes.md)\n"+strings.Repeat("- 2026-12-11 保留在热层\n", 1050)+"- 2026-12-10 超出热层\n"), 0600))
+	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("# Memory\n- 2026-12-12 "+privateHome+"\n"+privateQuote+"\n"+strings.Repeat("- 2026-12-11 保留在热层\n", 1050)+"- 2026-12-10 超出热层\n"), 0600))
 }
 func assertExternalMemory(t *testing.T, a *app, payload map[string]any) {
 	t.Helper()
@@ -28,7 +25,7 @@ func assertExternalMemory(t *testing.T, a *app, payload map[string]any) {
 	if payload["memory"] != nil && payload["memory"] != "" || payload["memory_audience"] != "external" || payload["external_session_id"] != nil || strings.Contains(body, privateHome) || strings.Contains(body, privateQuote) {
 		t.Error("external payload includes private memory or history")
 	}
-	for _, c := range []struct{ name, args string }{{"list_memory_topics", "{}"}, {"read_memory_topic", `{"topic":"notes"}`}, {"read_memory_topic", `{"topic":"archive-2026-12"}`}} {
+	for _, c := range []struct{ name, args string }{{"read_memory_index", "{}"}, {"read_memory_index", `{"query":"虚构"}`}} {
 		req := httptest.NewRequest("POST", "/internal/tools/"+c.name, strings.NewReader(c.args))
 		req.Header.Set("Authorization", "Bearer "+payload["token"].(string))
 		w := httptest.NewRecorder()
@@ -71,15 +68,13 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	configureTestCLI(a)
 	token := personalUpkeepToken(f, f.origin)
 	for _, cap := range []string{f.sender, token} {
-		f.tool(cap, "read_memory_topic", map[string]any{"topic": "archive-2026-12"}, 404)
-		for topic, want := range map[string]string{"notes": privateHome} {
-			if got := f.tool(cap, "read_memory_topic", map[string]any{"topic": topic}, 200); got["content"] != nil || got["sections"].([]any)[0].(map[string]any)["body"] != want {
-				t.Fatal("private view unavailable", got)
-			}
+		got := f.tool(cap, "read_memory_index", map[string]any{"query": privateHome}, 200)
+		if len(got["entries"].([]any)) != 1 {
+			t.Fatal("unavailable")
 		}
 	}
 	exec(f.ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','前一轮')", id(), f.origin)
-	f.tool(token, "remember_fact", map[string]any{"topic": "notes", "fact": privateHome, "detail": "更新主题正文"}, 200)
+	f.tool(token, "remember_fact", map[string]any{"fact": "新增偏好"}, 200)
 	views := make(chan map[string]any, 2)
 	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload map[string]any
@@ -104,7 +99,7 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	if compat["memory"] != memory || !strings.Contains(memory, privateHome) || strings.Contains(memory, "超出热层") || len(memory) > memoryHotIndexBytes {
 		t.Fatal("inconsistent hot view")
 	}
-	if reply.memoryDelivery == nil || reply.memoryDelivery.current == 0 || normal["memory_sync"] == nil || strings.Contains(normal["message"].(string), "topic=notes") {
+	if reply.memoryDelivery == nil || reply.memoryDelivery.current == 0 || normal["memory_sync"] == nil {
 		t.Fatal("missing snapshot cursor or redundant notice", normal["message"])
 	}
 	check := func(want any) {
@@ -140,7 +135,7 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 }
 
 func TestMemoryWithdrawnIndexAcrossSessions(t *testing.T) {
-	for _, change := range []string{"topic", "forget"} {
+	for _, change := range []string{"update", "forget"} {
 		t.Run(change, func(t *testing.T) {
 			f, dir, _ := personalFixture(t)
 			bot := f.bots[0]
@@ -155,12 +150,8 @@ func TestMemoryWithdrawnIndexAcrossSessions(t *testing.T) {
 				backup = memoryContents(t, path)
 				f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "note": third}, 200)
 			} else {
-				for _, input := range []map[string]any{
-					{"op": "add", "topic": "review", "text": "合成样式旧版"},
-					{"op": "update", "topic": "review", "old_text": "旧版", "text": "新版"},
-				} {
-					f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": input}, 200)
-				}
+				row := f.tool(f.sender, "save_memory", map[string]any{"note": "合成样式旧版"}, 200)
+				f.tool(f.sender, "save_memory", map[string]any{"action": "update", "entry_id": row["id"], "expected_revision": 1, "note": "合成样式新版"}, 200)
 			}
 			f.fact("SELECT FROM memory_tombstones WHERE user_id=$1 AND bot_id=$2", f.p.UserID, bot)
 			f.tool(f.sender, "read_memory_index", nil, 200)
@@ -181,7 +172,7 @@ func TestMemoryWithdrawnIndexAcrossSessions(t *testing.T) {
 				api.send("核对当前约定", "queue", nil, 200)
 				f.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='核对成功' AND status='sent'", session)
 				view := <-views
-				if !strings.Contains(view, first) || !strings.Contains(view, second) || strings.Contains(view, third) != (change == "topic") {
+				if !strings.Contains(view, first) || !strings.Contains(view, second) || strings.Contains(view, third) != (change == "update") {
 					t.Fatal("hot memory does not reflect current facts")
 				}
 			}
@@ -197,42 +188,6 @@ func TestMemoryWithdrawnIndexAcrossSessions(t *testing.T) {
 	}
 }
 
-func TestMemoryPublicationAndMissingPointer(t *testing.T) {
-	root, err := os.OpenRoot(t.TempDir())
-	must(err)
-	defer root.Close()
-	core := memoryFile{body: "# Memory\n", exists: true}
-	must(writeMemoryFile(root, "MEMORY.md", core))
-	m := memoryEdit{core: core, idx: parsePersonalIndex(core.body), date: "2026-12-12"}
-	m.remember("新的内容", "notes", "正文", false)
-	publish := func(want ...string) {
-		t.Helper()
-		orderMemoryChanges(m.changes)
-		if len(want) != len(m.changes) {
-			t.Fatal(m.changes)
-		}
-		for i, c := range m.changes {
-			if c.name != want[i] {
-				t.Fatalf("step %d got %s", i, c.name)
-			}
-			must(writeMemoryFile(root, c.name, c.next))
-			index := parsePersonalIndex(loadMemoryFile(root, "MEMORY.md", 0).body)
-			if strings.Contains(projectHotMemory(root, index), "topic unavailable") {
-				t.Fatal("dangling pointer after", c.name)
-			}
-		}
-	}
-	publish("memory/notes.md", "MEMORY.md")
-	core = loadMemoryFile(root, "MEMORY.md", 0)
-	dir := topicDirectory(root, false)
-	defer dir.Close()
-	m = memoryEdit{core: core, idx: parsePersonalIndex(core.body), topics: dir, date: "2026-12-12", safeArchiveText: func(s string) string { return s }}
-	m.forget("", "", "notes", "archive", false)
-	publish("memory/archive-2026-12.md", "MEMORY.md", "memory/notes.md")
-	if !strings.Contains(projectHotMemory(root, m.idx), "topic unavailable") {
-		t.Fatal("missing topic not detected")
-	}
-}
 func TestMemoryCommitAcknowledgementLost(t *testing.T) {
 	f, _, _ := personalFixture(t)
 	for _, commit := range []bool{true, false} {
@@ -280,7 +235,6 @@ func TestDaylightPersonalBaseline(t *testing.T) {
 	importTestIndex(f, path, updated+"\n- 2026-12-02 主人补充\n")
 	f.tool(token, "forget_fact", map[string]any{"fact": "周六发布"}, 409)
 	f.tool(token, "remember_fact", map[string]any{"fact": "新追加"}, 409)
-	f.tool(token, "demote_fact", map[string]any{"fact": "周六发布", "topic": "notes"}, 409)
 	final := memoryContents(t, path)
 	if !strings.Contains(final, "主人补充") || strings.Contains(final, "新追加") {
 		t.Fatal(final)

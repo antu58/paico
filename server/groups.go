@@ -64,9 +64,7 @@ func (a *app) insertGroup(ctx context.Context, t *sql.Tx, p actor, key string, d
 	if data.Description == "" && len(descriptions) > 0 {
 		data.Description = strings.Join(descriptions, "；")
 	}
-	for _, value := range []string{data.Name, data.Description, data.ContextNote} {
-		a.safeMemoryText(value, "")
-	}
+	a.checkProjectText(ctx, t, p.UserID, data.Name, data.Description, data.ContextNote)
 	exec(ctx, t, "INSERT INTO project_groups(user_id,id,name,description,context_note) VALUES($1,$2,$3,$4,$5)", p.UserID, key, data.Name, data.Description, data.ContextNote)
 	b, err := json.Marshal(data.BotIDs)
 	must(err)

@@ -704,9 +704,6 @@ CREATE TABLE memory_revisions (
     bot_id text NOT NULL,
     entry_id text NOT NULL,
     revision bigint NOT NULL CHECK (revision>0),
-    topic text NOT NULL DEFAULT '',
-    section_id text NOT NULL DEFAULT '',
-    position integer NOT NULL DEFAULT 0,
     body text NOT NULL,
     source_kind text NOT NULL,
     evidence_ref text NOT NULL DEFAULT '',
@@ -718,17 +715,7 @@ CREATE TABLE memory_revisions (
     FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX memory_current ON memory_revisions(user_id,bot_id,entry_id) WHERE status='current';
-CREATE INDEX memory_topics ON memory_revisions(user_id,bot_id,topic,position) WHERE status='current';
-
-CREATE TABLE memory_topic_names (
-    user_id text NOT NULL,
-    bot_id text NOT NULL,
-    topic text NOT NULL CHECK (topic ~ '^[a-z0-9][a-z0-9_-]{0,47}$'),
-    name text NOT NULL CHECK (name <> '' AND name IS NFC NORMALIZED),
-    PRIMARY KEY(user_id,bot_id,topic),
-    UNIQUE(user_id,bot_id,name),
-    FOREIGN KEY(user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
-);
+CREATE INDEX memory_hot ON memory_revisions(user_id,bot_id,owner_locked DESC,created_at DESC,entry_id) WHERE status='current';
 
 CREATE TABLE memory_upkeep_state (
     user_id text NOT NULL,
@@ -739,21 +726,23 @@ CREATE TABLE memory_upkeep_state (
     FOREIGN KEY(user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
 );
 
--- Exclude Markdown decoration, generated dates, spacing and topic pointers.
--- Hash whole sections and individual lines, so moving a fact cannot revive it.
+-- Hash both the complete note and its lines, ignoring list markers and dates.
 CREATE FUNCTION memory_keys(body text) RETURNS SETOF bytea
 LANGUAGE sql IMMUTABLE STRICT AS $$
     WITH lines AS (
-        SELECT n, lower(regexp_replace(regexp_replace(regexp_replace(
-            v, '^[[:space:]]*([-*][[:space:]]+)?([0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]]+)?', ''),
+        SELECT n, btrim(regexp_replace(regexp_replace(v,
             '[[:space:]]*\((?:详见|see) memory/[-_a-z0-9]+\.md\)[[:space:]]*$', ''),
-            '[[:space:]　]+', '', 'g')) AS value
-        FROM regexp_split_to_table(body, E'\n') WITH ORDINALITY AS l(v,n)
-        WHERE v !~ '^#{1,6}[[:space:]]'
+            '[[:space:]　]+', ' ', 'g')) AS line
+        FROM (SELECT * FROM regexp_split_to_table(body, E'\n') WITH ORDINALITY
+              UNION ALL SELECT translate(body,E'\r\n','  '),0) AS l(v,n)
+    ), facts AS (
+        SELECT n, regexp_replace(line, '^(?:(?:- )?## [0-9]{4}-[0-9]{2}-[0-9]{2}(?: |$)|(?:[-*] )?#{1,6} |[-*] (?:[0-9]{4}-[0-9]{2}-[0-9]{2} )?)', '') AS value FROM lines
     ), keys AS (
-        SELECT value FROM lines UNION SELECT string_agg(value,'' ORDER BY n) FROM lines
+        SELECT value FROM facts UNION SELECT string_agg(value,'' ORDER BY n) FROM facts WHERE n>0
+        -- A flat bullet can also display a business date without the old save date.
+        UNION SELECT substr(line,3) FROM lines WHERE n=0 AND line ~ '^- [0-9]{4}-[0-9]{2}-[0-9]{2} '
     )
-    SELECT sha256(convert_to(value,'UTF8')) FROM keys WHERE value <> ''
+    SELECT DISTINCT sha256(convert_to(lower(replace(value,' ','')),'UTF8')) FROM keys WHERE value <> ''
 $$;
 
 CREATE TABLE memory_tombstones (
@@ -1295,6 +1284,7 @@ CREATE UNIQUE INDEX session_message_single_reply ON session_messages USING btree
 CREATE INDEX session_messages_chronological ON session_messages USING btree (session_id, created_at, id);
 CREATE INDEX session_messages_item_idx ON session_messages USING btree (item_id) WHERE (item_id IS NOT NULL);
 CREATE INDEX session_messages_queue_fifo ON session_messages USING btree (session_id, created_at, id) WHERE (status = 'queued');
+CREATE INDEX session_sensitive ON session_messages(session_id) WHERE queue_input ? 'sensitive';
 CREATE INDEX session_messages_turn ON session_messages USING btree (session_id, turn_id) WHERE (turn_id IS NOT NULL);
 CREATE UNIQUE INDEX skills_user_recommended_active_uidx ON skills USING btree (user_id, recommended_skill_id) WHERE ((deleted_at IS NULL) AND (recommended_skill_id IS NOT NULL));
 CREATE INDEX user_notifications_retry_resource ON user_notifications USING btree (user_id, retry_action, resource_id);
@@ -1760,7 +1750,7 @@ CREATE TRIGGER connector_policy BEFORE UPDATE ON connectors FOR EACH ROW EXECUTE
 CREATE VIEW bound_ingress AS
 SELECT a.*,c.policy_revision
 FROM admissions a JOIN connectors c ON (c.user_id,c.bot_id,c.id)=(a.user_id,a.bot_id,a.actor)
-JOIN items i ON (i.user_id,i.id,i.epoch)=(a.user_id,a.task_id,a.task_epoch)
+JOIN items i ON (i.user_id,i.id,i.epoch)=(a.user_id,a.task_id,a.task_epoch) AND i.project_id IS NULL
 JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(a.user_id,a.bot_id,a.session_id)
 JOIN bot_sessions orig ON (orig.user_id,orig.bot_id,orig.id)=(a.user_id,a.bot_id,a.scope_json->>'thread')
 JOIN users u ON u.id=a.user_id
@@ -1821,7 +1811,7 @@ CREATE TABLE bot_memory_events (
     user_id text NOT NULL,
     bot_id text NOT NULL,
     source_session_id text,
-    action text NOT NULL CHECK (action IN ('remember','forget','replace','topic_update','topic_delete','upkeep')),
+    action text NOT NULL CHECK (action IN ('remember','forget','replace','upkeep')),
     change_refs jsonb, -- NULL requires a fresh page; otherwise only line ranges, never content.
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
@@ -2164,7 +2154,7 @@ CREATE TABLE bot_memory_save_requests (
     session_id text NOT NULL,
     turn_id text NOT NULL,
     source_message_id text NOT NULL,
-    action text NOT NULL CHECK (action IN ('remember','update','forget','rename')),
+    action text NOT NULL CHECK (action IN ('remember','update','forget')),
     dedupe_key text NOT NULL,
     status text NOT NULL CHECK (status IN ('saved','noop','insufficient_evidence','failed','frozen')),
     result_summary text NOT NULL DEFAULT '',

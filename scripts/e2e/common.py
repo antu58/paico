@@ -320,13 +320,13 @@ class Fixture:
             return row if row['status'] in ('done', 'canceled') else None
         require(self.until(finished, '任务未结束')['status'] == expected, '任务终态不符')
 
-    def evidence(self, field, ids):
-        if not os.getenv('PAICO_E2E_EVIDENCE_FILE'):
+    def evidence(self, field, ids, *, optional=False):
+        if os.getenv('PAICO_E2E_EVIDENCE_FILE'):
+            values = external('PAICO_E2E_EVIDENCE_FILE').get(field, {})
+            if all(i in values for i in ids):
+                return [values[i] for i in ids]
+        if not optional:
             raise Partial('缺少外部计量证据')
-        values = external('PAICO_E2E_EVIDENCE_FILE').get(field, {})
-        if not all(i in values for i in ids):
-            raise Partial('本次计量证据不完整')
-        return [values[i] for i in ids]
 
     def cleanup(self):
         errors = []

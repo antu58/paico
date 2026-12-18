@@ -177,7 +177,7 @@ func (a *app) chatRun(ctx context.Context, p actor, bot, message, permission, pr
 	a.checkQuota(ctx, a.db, p.UserID, int64(len(message)))
 	if project != "" {
 		safeID(project)
-		require(a.projectAccess(ctx, a.db, p, project, bot), 403, "user and Pai project access required")
+		require(a.sharedProjectAccess(ctx, a.db, p, project, bot), 403, "user and Pai project access required")
 	}
 	if permission == "read_only" {
 		require(project != "", 403, "read-only chat must specify shared project")
@@ -230,9 +230,15 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	a.callsMu.Unlock()
 	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
 	p, ctx, bot := call.Actor, r.Context(), call.Bot
+	taskResult := func(status int, v any) {
+		if mask := a.sourceMask(ctx, a.db, p.UserID); mask != nil {
+			v = mask.json(mustJSON(v))
+		}
+		jsonOut(w, status, v)
+	}
 	pass := call.pass()
 	if call.Project != "" {
-		require(a.projectAccess(ctx, a.db, p, call.Project, bot), 403, "project access revoked")
+		require(a.sharedProjectAccess(ctx, a.db, p, call.Project, bot), 403, "project access revoked")
 	}
 	i := readInput(w, r)
 	tool := r.PathValue("tool")
@@ -361,13 +367,13 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 200, a.readTaskReport(ctx, call, i))
 			return
 		}
-		jsonOut(w, 200, a.listTasksTool(ctx, call, i))
+		taskResult(200, a.listTasksTool(ctx, call, i))
 		return
 	case "ask_project_task":
 		scheduleFields(i, "task_id", "task_code", "question", "options", "expected_version")
 		required(i.str("question"))
 		i["status"] = mustJSON("needs-you")
-		jsonOut(w, 200, a.updateTaskTool(ctx, call, i))
+		taskResult(200, a.updateTaskTool(ctx, call, i))
 		return
 	case "create_project_task", "update_project_task":
 		var result json.RawMessage
@@ -388,10 +394,10 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 			a.calls[token] = current
 		}
 		a.callsMu.Unlock()
-		jsonOut(w, status, result)
+		taskResult(status, result)
 		return
 	case "list_project_active_tasks":
-		jsonOut(w, 200, a.listProjectActiveTasksTool(ctx, call, i))
+		taskResult(200, a.listProjectActiveTasksTool(ctx, call, i))
 		return
 	case "list_connectors", "send_connector_message":
 		a.connectorTool(ctx, w, tool, call, i, token, approvedDestination)
@@ -483,18 +489,23 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		}
 		switch tool {
 		case "lookup_projects":
-			jsonOut(w, 200, a.lookupProjects(ctx, a.db, p, i.str("query"), i.str("code"), ""))
+			jsonOut(w, 200, a.lookupProjects(ctx, a.db, p, i.str("query"), i.str("code"), bot))
 		case "create_project":
 			jsonOut(w, 201, a.createProjectTool(ctx, p, bot, i))
 		case "update_project":
 			if pass.mode == "continuation" {
-				scheduleFields(i, "code", "project_id", "context_note", "append_context_note", "relation_description")
+				scheduleFields(i, "code", "project_id", "description", "context_note", "append_context_note", "relation_description")
 			}
 			jsonOut(w, 200, a.updateProjectTool(ctx, p, bot, i))
 		case "update_self_profile":
 			jsonOut(w, 200, a.updateSelfProfile(ctx, p, bot, i))
 		}
 	case "lookup_bots":
+		if call.IngressID != "" {
+			jsonOut(w, 200, collaboratorResult{"global", many(ctx, a.db, `SELECT id AS bot_id,name,summary,kind FROM bots WHERE user_id=$1 AND id<>$2 AND deleted_at IS NULL
+    AND strpos(lower(name),lower($3))>0 AND strpos(lower(summary),lower($4))>0 ORDER BY name,id`, p.UserID, bot, i.str("query"), i.str("role"))})
+			return
+		}
 		jsonOut(w, 200, a.lookupBots(ctx, a.db, p, bot, i.str("query"), i.str("role"), i.str("scope")))
 	case "save_secret", "export_secret_card":
 		require(modelAction, 403, "use_action required")
@@ -507,11 +518,11 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 			project = call.Project
 		}
 		if project != "" {
-			require(a.projectAccess(ctx, a.db, p, safeID(project), "") && (call.Project == "" || call.Project == project), 403, "project access denied")
+			require(call.IngressID == "" && a.projectAccess(ctx, a.db, p, safeID(project)) && (call.Project == "" || call.Project == project), 403, "project access denied")
 		}
 		jsonOut(w, 200, a.lookupNodes(ctx, a.db, p, project, i.yes("online_only")))
 	case "list_projects":
-		jsonOut(w, 200, many(ctx, a.db, projectSelect+` AND ($2='' OR x.id=$2) AND EXISTS(SELECT 1 FROM bots b WHERE b.user_id=x.user_id AND b.id=$3 AND (b.kind='secretary' OR EXISTS(SELECT 1 FROM project_bots pb WHERE (pb.user_id,pb.project_id,pb.bot_id)=(x.user_id,x.id,b.id)) OR EXISTS(SELECT 1 FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(x.user_id,x.group_id,b.id))))`, p.UserID, call.Project, bot))
+		jsonOut(w, 200, a.sourceMask(ctx, a.db, p.UserID).json(many(ctx, a.db, projectSelect, p.UserID)))
 	case "list_skills":
 		jsonOut(w, 200, many(ctx, a.db, skillSelect+" AND EXISTS(SELECT 1 FROM bot_skills bs WHERE bs.user_id=s.user_id AND bs.skill_id=s.id AND bs.bot_id=$2)"+skillSearch("$3"), p.UserID, bot, i.str("query")))
 	case "list_agents":
@@ -519,7 +530,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	case "dispatch_worker":
 		var replayed bool
 		job := a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, handoff: call.handoff, replayed: &replayed})
-		if modelAction {
+		if modelAction || call.IngressID != "" {
 			var state string
 			var wake bool
 			must(a.db.QueryRowContext(ctx, `SELECT w.status,c.need_callback AND c.status<>'canceled' FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.user_id=$1 AND w.id=$2`, p.UserID, job.ID).Scan(&state, &wake))
@@ -548,7 +559,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 				FROM items WHERE user_id=$1 AND id=$2 AND bot_id=''`, p.UserID, key).Scan(&project, &decision))
 			if project.Valid {
 				require(decision, 403, "project task update denied")
-				require(a.projectAccess(ctx, t, p, project.String, bot) && (call.Project == "" || call.Project == project.String), 403, "project access denied")
+				require(a.projectAccess(ctx, t, p, project.String) && (call.Project == "" || call.Project == project.String), 403, "project access denied")
 			} else {
 				require(call.Project == "" && a.owner(ctx, t, p), 403, "item access denied")
 			}

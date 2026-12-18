@@ -18,13 +18,11 @@ import (
 func TestActionBridgeReplay(t *testing.T) {
 	t.Setenv("PAICO_SECRET_STORE", "local")
 	t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
-	f, dir, mid := personalFixture(t)
+	f, _, mid := personalFixture(t)
 	c := f.a.calls[f.sender]
 	c.SourceMessageID = mid
 	f.a.calls[f.sender] = c
 	exec(f.ctx, f.a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, f.bots[0])
-	must(os.MkdirAll(filepath.Join(dir, "memory"), 0700))
-	must(os.WriteFile(filepath.Join(dir, "memory", "notes.md"), []byte("fixture"), 0600))
 	server := httptest.NewServer(f.a.handler())
 	defer server.Close()
 	node, err := osExec.LookPath("node")
@@ -42,21 +40,22 @@ func TestActionBridgeReplay(t *testing.T) {
 
 func TestMemoryIndexBoundedPages(t *testing.T) {
 	f, dir, _ := personalFixture(t)
-	must(os.MkdirAll(filepath.Join(dir, "memory"), 0700))
-	for n := 0; n < 43; n++ {
-		must(os.WriteFile(filepath.Join(dir, "memory", fmt.Sprintf("notes-%d.md", n)), []byte(strings.Repeat("索引", 100)), 0600))
+	var notes strings.Builder
+	for n := range 43 {
+		fmt.Fprintf(&notes, "- 记录-%d\n", n)
 	}
+	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte(notes.String()), 0600))
 	seen := map[string]bool{}
 	for offset := 0; ; {
 		result := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find", "offset": offset}}, 200)
-		rows := result["topics"].([]any)
+		rows := result["entries"].([]any)
 		if len(rows) > 20 || len(mustJSON(result)) > 32768 {
 			t.Fatal("unbounded index")
 		}
 		for _, row := range rows {
-			key := row.(map[string]any)["topic"].(string)
+			key := row.(map[string]any)["entry_id"].(string)
 			if seen[key] {
-				t.Fatal("duplicate topic")
+				t.Fatal("duplicate entry")
 			}
 			seen[key] = true
 		}
@@ -66,29 +65,11 @@ func TestMemoryIndexBoundedPages(t *testing.T) {
 		offset = int(result["next_offset"].(float64))
 	}
 	if len(seen) != 43 {
-		t.Fatal("lost topics")
+		t.Fatal("lost entries")
 	}
 	page := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find", "offset": 20}}, 200)
-	if page["next_offset"] != float64(40) || len(page["topics"].([]any)) != 20 {
+	if page["next_offset"] != float64(40) || len(page["entries"].([]any)) != 20 {
 		t.Fatal("missing directory continuation")
-	}
-	managed := projectMemoryStart + strings.Repeat("受管资料", 15000) + "\n" + projectMemoryEnd
-	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte(managed), 0600))
-	var content strings.Builder
-	for offset := 0; ; {
-		result := f.tool(f.sender, "read_memory_index", map[string]any{"content_offset": offset, "offset": 43}, 200)
-		body := result["content"].(string)
-		if len([]rune(body)) > 32768 || len(result["topics"].([]any)) != 0 {
-			t.Fatal("unbounded content or duplicate preview")
-		}
-		content.WriteString(body)
-		if result["next_content_offset"] == nil {
-			break
-		}
-		offset = int(result["next_content_offset"].(float64))
-	}
-	if content.Len() != 0 || memoryContents(t, filepath.Join(dir, "MEMORY.md")) != managed {
-		t.Fatal("legacy block projected or rewritten")
 	}
 }
 

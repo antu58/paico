@@ -479,8 +479,17 @@ func (a *app) owner(ctx context.Context, q querier, p actor) bool {
 func (a *app) requireOwner(r *http.Request) {
 	require(a.owner(r.Context(), a.db, who(r)), 403, "user access denied")
 }
-func (a *app) projectAccess(ctx context.Context, q querier, p actor, project, bot string) bool {
-	return exists(ctx, q, `SELECT 1 FROM projects x WHERE x.user_id=$1 AND x.id=$2 AND ($3='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=x.user_id AND b.id=$3 AND b.deleted_at IS NULL AND (b.kind='secretary' OR EXISTS(SELECT 1 FROM project_bots pb WHERE (pb.user_id,pb.project_id,pb.bot_id)=(x.user_id,x.id,b.id)) OR EXISTS(SELECT 1 FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(x.user_id,x.group_id,b.id)))))`, p.UserID, project, bot)
+func (a *app) projectAccess(ctx context.Context, q querier, p actor, project string) bool {
+	return exists(ctx, q, "SELECT FROM projects WHERE user_id=$1 AND id=$2", p.UserID, project)
+}
+
+const projectFocus = `(EXISTS(SELECT FROM project_bots pb WHERE (pb.user_id,pb.project_id,pb.bot_id)=(x.user_id,x.id,$3))
+ OR EXISTS(SELECT FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(x.user_id,x.group_id,$3)))`
+
+func (a *app) sharedProjectAccess(ctx context.Context, q querier, p actor, project, bot string) bool {
+	return exists(ctx, q, `SELECT FROM projects x JOIN bots b ON b.user_id=x.user_id
+ WHERE x.user_id=$1 AND x.id=$2 AND b.id=$3 AND b.deleted_at IS NULL AND b.deleting_at IS NULL
+ AND (b.kind='secretary' OR `+projectFocus+")", p.UserID, project, bot)
 }
 func (a *app) botAccess(ctx context.Context, q querier, p actor, bot string) bool {
 	return exists(ctx, q, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/antu58/paico/server/eventbus"
@@ -12,14 +11,14 @@ import (
 
 type memorySaveKey struct{ user, bot string }
 type memorySavePoint struct {
-	Entry, Section, OldText                              string
-	Revision                                             int64
-	SaveID, SourceMessageID, Status, Previous, Summary   string
-	SessionID, TurnID, Action, Note, Topic, OwnerExcerpt string
-	WorkerReceipt, directOwner                           bool
-	dispatchTurn, WorkerStatus                           string
-	resultID                                             string
-	resultRev                                            int64
+	Entry                                         string
+	Revision                                      int64
+	SaveID, SourceMessageID, Status, Summary      string
+	SessionID, TurnID, Action, Note, OwnerExcerpt string
+	WorkerReceipt, directOwner                    bool
+	dispatchTurn, WorkerStatus                    string
+	resultID                                      string
+	resultRev                                     int64
 }
 
 // Capability is fixed at admission. At publication check the same live input,
@@ -64,11 +63,7 @@ func ownerMemoryEvidence(ctx context.Context, q querier, c callContext) (p memor
 // Neither notes nor the source transcript are copied into this ledger.
 func persistMemorySave(ctx context.Context, t *sql.Tx, user, bot string, p *memorySavePoint) bool {
 	request := id()
-	note := p.Note
-	if p.Topic == "" {
-		note = strings.TrimRight(strings.Join(strings.Fields(note), " "), " 。.！!；;")
-	}
-	key := digest(string(mustJSON([]any{note, p.Topic, p.Entry, p.Section, p.Revision, p.OldText, p.Previous})))
+	key := digest(string(mustJSON([]any{p.Note, p.Entry, p.Revision})))
 	must(t.QueryRowContext(ctx, `INSERT INTO bot_memory_save_requests
  (id,user_id,bot_id,session_id,turn_id,source_message_id,action,dedupe_key,status)
  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'noop')

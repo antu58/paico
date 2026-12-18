@@ -40,21 +40,36 @@ def revision(f):
     require(all(m not in page and m not in result for m in (first, second)), '遗忘后仍沿用旧值')
 
 
-def topic(f):
-    """中文专题演进及改名同步首页指针"""
+def long_entry(f):
+    """长条目摘要、按 ID 读全文、原地更正和撤回"""
     bot, sid = f.pair()
-    old, new = '发布约定', '上线细则'
-    a, b = uid()[:8], uid()[:8]
-    f.chat(sid, f'新建长期记忆中文专题「{old}」，内容为预演批次 {a}。')
-    before = f.memory(bot)
-    refs = POINTER.findall(before)
-    require(old in before and len(refs) == 1, '缺少初始中文专题指针')
-    f.chat(sid, f'向「{old}」专题追加复核批次 {b}，保留原文。')
-    f.chat(sid, f'把长期记忆专题「{old}」改名为「{new}」，保留全部内容。')
+    tail, new = uid()[:8], uid()[:8]
+    note = '发布约定：预演与复核\n' + ''.join(f'第{n:02d}项：比对交付清单、记录复核意见和负责人。\n' for n in range(1, 21))
+    f.api.post(f'/bots/{bot}/memory', {'content': note + '尾码：' + tail})
     page = f.memory(bot)
-    require(old not in page and new in page and POINTER.findall(page) == refs, '专题改名后指针失效或重复')
-    result = f.chat(f.session(bot), '读取上线细则专题，列出预演和复核批次。')
-    require(a in result and b in result, '改名后丢失专题内容')
+    ref = re.search(r'发布约定[^\n]*\[id=([0-9a-f]{32})\]', page)
+    require(ref and tail not in page and not POINTER.search(page), '长条目未生成可读摘要与 ID')
+    key = ref.group(1)
+    url = f'/bots/{bot}/memory?entry_id={key}'
+
+    def check_body(revision, value):
+        rows = f.api.get(url)['entries']
+        require(len(rows) == 1 and rows[0]['entry_id'] == key and rows[0]['revision'] == revision
+                and rows[0]['body'] == note + '尾码：' + value, '长条目版本、原文或中段被改写')
+
+    check_body(1, tail)
+    require(tail in f.chat(sid, f'用 memory find 按 id={key} 读取全文，只报尾码。'), '全文缺失')
+    f.chat(sid, f'原地更新这条长期记忆，尾码改为 {new}，保留其余全文。')
+    page = f.memory(bot)
+    require(page.count(key) == 1 and new not in page and not POINTER.search(page), '更新未保留原 ID 或摘要')
+    check_body(2, new)
+    answer = f.chat(f.session(bot), '从长期记忆读发布约定全文，只报当前尾码。')
+    require(new in answer and tail not in answer, '原地更新未生效')
+    f.chat(sid, f'请遗忘并撤回 id={key} 的整条发布约定。')
+    page = f.memory(bot)
+    answer = f.chat(f.session(bot), '只查当前长期记忆，发布约定的尾码是什么？没有则答无。')
+    require(key not in page and '发布约定' not in page and re.fullmatch(r'无[。.!！]?', answer.strip()), '撤回后旧记忆复活')
+    require(f.api.get(url)['entries'] == [], '撤回后仍能按 ID 读取全文')
 
 
 def continuation(f):
@@ -132,11 +147,12 @@ def boundaries(f):
 def natural(f):
     """自然讨论中自主沉淀长期习惯"""
     bot, sid = f.pair()
+    baseline = f.api.get('/bots/' + bot).get('last_memory_upkeep_at')
     mark = '海风' + uid()[:6]
     f.chat(sid, f'我每周都写周报，团队一直用 {mark} 作为周报标题开头，你觉得后面放日期合适吗？')
     f.chat(sid, '日期就放后面吧，这种周报格式我以后每周都用。')
     if mark not in f.memory(bot):
-        wait_upkeep(f, bot)
+        wait_upkeep(f, bot, baseline)
     require(mark in f.memory(bot) and mark in f.chat(f.session(bot), '帮我拟一个本周周报标题。'),
             '自然偏好未沉淀或未复用')
 
@@ -153,49 +169,41 @@ def conflict(f):
     require(new in f.memory(bot) and new in answer and old not in answer, '旧规矩覆盖新裁决')
 
 
-def wait_upkeep(f, bot):
+def wait_upkeep(f, bot, baseline):
     if not f.api.get('/me/memory-upkeep')['enabled']:
         raise Partial('隔离环境未启用自动整理')
     path = '/bots/' + bot
-    baseline = f.api.get(path).get('last_memory_upkeep_at')
     deadline = time.monotonic() + f.api.timeout
     while time.monotonic() < deadline:
-        time.sleep(3)
-        row = f.api.get(path)
-        if row.get('last_memory_upkeep_at') and row['last_memory_upkeep_at'] != baseline:
+        done = f.api.get(path).get('last_memory_upkeep_at')
+        if done and done != baseline:
             return
+        time.sleep(3)
     raise Partial('观察窗口内未发生自动整理')
 
 
 def load(f):
-    """150 条首页、25 专题满载测速，自动整理无重复和自引"""
-    bot, sid = f.pair()
-    for start in range(0, 25, 5):
-        titles = '、'.join(f'巡检组{i:02}' for i in range(start, start + 5))
-        f.chat(sid, f'为以下五组各建一个独立的长期记忆专题：{titles}。'
-                    '每个专题只写一条细则：放行批次为组号加一百。')
-    initial = f.memory(bot)
-    refs = POINTER.findall(initial)
-    require(len(set(refs)) == len(refs) == 25, '未建成 25 个不同专题')
-    facts = [line for line in initial.splitlines() if line.startswith('- ')]
-    require(len(facts) == 25, '专题首页指针数量不符')
-    for i in range(125):
-        f.api.post(f'/bots/{bot}/memory', {'content': f'巡检站点{i:03}的额定容量为{i + 500}件。'})
-    before = f.memory(bot)
-    require(len([s for s in before.splitlines() if s.startswith('- ')]) == 150, '首页未满载')
-    start = time.monotonic()
-    answer = f.chat(f.session(bot), '只报巡检站点087的额定容量和巡检组04专题里的放行批次。')
-    f.metrics.append(f'满载召回 {time.monotonic() - start:.3f} 秒')
-    require('587' in answer and '104' in answer, '满载召回错误')
-    wait_upkeep(f, bot)
+    """冷热分层、全库检索及整理后召回"""
+    bot, _ = f.pair()
+    cold, hot = uid()[:8], uid()[:8]
+    for n in range(175):
+        value = cold if n == 0 else hot if n == 174 else uid()[:8]
+        note = f'巡检站点{n:03}放行码为{value}。' + '保留完整巡检记录。' * 7
+        f.api.post(f'/bots/{bot}/memory', {'content': note})
     page = f.memory(bot)
-    lines = [re.sub(r'^- (?:\d{4}-\d\d-\d\d )?', '', s) for s in page.splitlines() if s.startswith('- ')]
-    pointers = POINTER.findall(page)
-    require(lines and len(lines) == len(set(lines)) and len(pointers) == len(set(pointers))
-            and not re.search(r'(?i)(?:详见|see) (?:memory/)?memory\.md', page), '整理后重复或首页自引')
-    # Topic bodies are not exposed by GET /memory. Require an independent integrity count.
-    counts = f.evidence('topic_self_links', [bot])
-    require(type(counts[0]) is int and counts == [0], '专题存在自引')
+    require(len(page.encode()) <= 24 * 1024 and hot in page and cold not in page
+            and not POINTER.search(page), '冷热分层或热页预算错误')
+    baseline = f.api.get('/bots/' + bot).get('last_memory_upkeep_at')
+    for phase in ('满载', '整理后'):
+        start = time.monotonic()
+        answer = f.chat(f.session(bot), '只从长期记忆全库检索，报出巡检站点000和174的放行码。')
+        f.metrics.append(f'{phase}召回 {time.monotonic() - start:.3f} 秒')
+        require(cold in answer and hot in answer, '冷热条目未完整召回')
+        if phase == '满载':
+            wait_upkeep(f, bot, baseline)
+    page = f.memory(bot)
+    lines = [s for s in page.splitlines() if s.startswith('- ')]
+    require(lines and len(lines) == len(set(lines)) and not POINTER.search(page), '整理后重复或生成文件指针')
 
 
 def collaboration(f):
@@ -234,6 +242,6 @@ def collaboration(f):
             and not POINTER.search(page), '主人追问后记忆缺失或出现非预期写入')
 
 
-CASES = [('M-1', obey), ('M-2', revision), ('M-3', topic), ('M-4', continuation),
+CASES = [('M-1', obey), ('M-2', revision), ('M-3', long_entry), ('M-4', continuation),
          ('M-5', reports), ('M-6', boundaries), ('M-7', natural), ('M-8', conflict), ('M-9', load),
          ('M-10', collaboration)]

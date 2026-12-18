@@ -40,10 +40,6 @@ func TestBilingualSystemEvents(t *testing.T) {
 }
 
 func TestMemoryLanguageSwitch(t *testing.T) {
-	zh, en := topicReference("zh-CN", "plan"), topicReference("en-US", "plan")
-	if !containsHan(zh) || containsHan(en) || !hasTopicReference(zh, "plan") || !hasTopicReference(en, "plan") || factKey("Test "+zh) != factKey("Test "+en) {
-		t.Fatal("topic identity changed")
-	}
 	if !skippedLocation("Unlinked project location: folder") || containsHan(localizedNodePreference("en-US", "", "desk", "codex")) {
 		t.Fatal("device memory localization")
 	}

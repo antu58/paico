@@ -703,7 +703,8 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		keys = authorizedCredentials(ctx, t, job, refs)
 		if saved := receipt.lookup(ctx, t); saved != "" {
 			must(t.QueryRowContext(ctx, `SELECT id,coalesce(project_id,''),coalesce(task_id,''),node_id,engine,local_path,model,thinking,auth_kind FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.ProjectID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking, &job.AuthKind))
-			require((projectScope == "" || job.ProjectID == projectScope) && (job.ProjectID == "" || a.projectAccess(ctx, t, p, job.ProjectID, bot)), 403, "project access denied")
+			call.checkIngressTarget(job.TaskID, job.ProjectID)
+			require((projectScope == "" || job.ProjectID == projectScope) && (job.ProjectID == "" || a.projectAccess(ctx, t, p, job.ProjectID)), 403, "project access denied")
 			must(json.Unmarshal(many(ctx, t, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest AS "references" FROM worker_skills ws JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version) JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=$1 AND ws.worker_id=$2 ORDER BY ws.skill_id,ws.version`, p.UserID, saved), &job.Skills))
 			replayed = true
 			return
@@ -714,6 +715,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			sourceSession = origins[0].Session
 		}
 		job.TaskID, job.ProjectID = resolveTaskAttachment(ctx, t, p.UserID, bot, job.ProjectID, i)
+		call.checkIngressTarget(job.TaskID, job.ProjectID)
 		if len(origins) > 0 {
 			consumeAdmission(ctx, t, p.UserID, bot, job.TaskID, job.Task, job.ID, origins[0])
 		}
@@ -732,10 +734,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			a.checkQuota(ctx, t, p.UserID, int64(len(job.Task)))
 		}
 		require(job.AuthKind == "cli_login" || allowedEngine[job.Engine] && exists(ctx, t, "SELECT 1 FROM node_agents na JOIN agent_nodes n ON (na.user_id,na.node_id)=(n.user_id,n.id) WHERE na.user_id=$1 AND na.node_id=$2 AND na.engine=$3 AND na.enabled AND na.ready AND n.online AND n.supports_agents", p.UserID, job.NodeID, job.Engine), 409, "agent is unavailable")
-		if job.ProjectID != "" {
-			safeID(job.ProjectID)
-			require(a.projectAccess(ctx, t, p, job.ProjectID, bot), 403, "Pai not in project")
-		}
 		if job.NodeID != "cloud" {
 			path := i.str("local_path")
 			// A directory hint never overrides device or OS boundaries.

@@ -6,6 +6,49 @@ import (
 	"testing"
 )
 
+func TestUnlinkedPaiProjectHandoff(t *testing.T) {
+	f := newCollaborationFixture(t)
+	ctx, db, user := f.ctx, f.a.db, f.p.UserID
+	bot := f.bots[1]
+	exec(ctx, db, "UPDATE projects SET description='版本交接',context_note='长篇规范' WHERE id=$1", f.project)
+	exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, f.project, f.bots[0])
+	f.send(f.sender, bot, nil, 202)
+	j, _ := f.claim()
+	if j.Bot != bot || !strings.Contains(j.Prompt, "版本交接") || !strings.Contains(j.Prompt, "Project") || !strings.Contains(j.Prompt, f.code) || strings.Contains(j.Prompt, "长篇规范") {
+		t.Fatal(j.Prompt)
+	}
+	memoryContinuation(f, bot, j.Session, j.Turn, j.ID, true)
+	if len(f.a.projectNotes(ctx, db, user, bot)) != 0 {
+		t.Fatal("collaboration created a subscription")
+	}
+	projects := string(f.a.lookupProjects(ctx, db, f.p, "", f.code, bot))
+	if !strings.Contains(projects, "\"is_member\":false") || !strings.Contains(projects, "长篇规范") {
+		t.Fatal(projects)
+	}
+	f.tool(f.sender, "update_project", map[string]any{"code": f.code, "description": "已交接"}, 200)
+	task := f.tool(f.sender, "create_project_task", map[string]any{"project_code": f.code, "title": "交接验证"}, 201)
+	f.tool(f.sender, "update_project_task", map[string]any{"task_id": task["id"], "summary": "开始核对"}, 200)
+	f.send(f.sender, f.bots[2], map[string]any{"task_id": task["id"]}, 202)
+	runtimeDeviceDispatcher(t, f)
+	f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{"to": "device:My laptop", "task_id": task["id"], "project_code": f.code, "description": "核对"}}, 202)
+	f.fact("SELECT FROM workers WHERE user_id=$1 AND bot_id=$2 AND task_id=$3 AND project_id=$4", user, bot, task["id"], f.project)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM project_bots WHERE bot_id=$1)", bot)
+	other := id()
+	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$1)", other)
+	foreign := id()
+	exec(ctx, db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'other')", other, foreign)
+	f.tool(f.sender, "update_project", map[string]any{"project_id": foreign, "description": "拒绝"}, 404)
+	f.send(f.sender, f.bots[2], map[string]any{"project_code": "", "project_id": foreign}, 403)
+	group := id()
+	exec(ctx, db, "INSERT INTO project_groups(user_id,id,name) VALUES($1,$2,'交付组')", user, group)
+	exec(ctx, db, "UPDATE projects SET group_id=$1 WHERE id=$2", group, f.project)
+	exec(ctx, db, "INSERT INTO project_group_bots(user_id,group_id,bot_id) VALUES($1,$2,$3)", user, group, bot)
+	notes := strings.Join(f.a.projectNotes(ctx, db, user, bot), "\n")
+	if !strings.Contains(notes, "已交接") || !strings.Contains(notes, "交付组") || !strings.Contains(string(f.a.lookupProjects(ctx, db, f.p, "", f.code, bot)), "\"is_member\":true") {
+		t.Fatal(notes)
+	}
+}
+
 func TestTargetedCollaborationRouteAndReceipt(t *testing.T) {
 	f := newCollaborationFixture(t)
 	targetBot := f.bots[1]

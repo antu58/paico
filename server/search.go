@@ -19,6 +19,7 @@ import (
 const searchSnippetLimit = 160
 
 type searchOptions struct {
+	redact                       func(string) string
 	query, scope, bot, connector string
 	terms                        []string
 	limit                        int
@@ -249,7 +250,7 @@ func (a *app) searchMessages(ctx context.Context, tx *sql.Tx, user string, o sea
 		var hit searchMessage
 		var content string
 		must(rows.Scan(&hit.MessageID, &hit.SessionID, &hit.SessionTitle, &hit.BotID, &hit.BotName, &hit.Role, &hit.ConnectorKind, &hit.ClosedAt, &content, &hit.CreatedAt))
-		content = a.searchRedact(content)
+		content = o.redact(content)
 		lower := searchFold(content)
 		if !matchesSearch(lower, terms) {
 			continue
@@ -259,8 +260,8 @@ func (a *app) searchMessages(ctx context.Context, tx *sql.Tx, user string, o sea
 			rank = 0
 		}
 		if ranked.accept(rank) {
-			hit.SessionTitle = a.searchRedact(hit.SessionTitle)
-			hit.BotName = a.searchRedact(hit.BotName)
+			hit.SessionTitle = o.redact(hit.SessionTitle)
+			hit.BotName = o.redact(hit.BotName)
 			hit.Snippet, hit.Highlights = searchSnippet(content, terms)
 			ranked.add(rank, hit)
 		}
@@ -280,7 +281,7 @@ func (a *app) searchSessions(ctx context.Context, tx *sql.Tx, user string, o sea
 	for rows.Next() {
 		var hit searchSession
 		must(rows.Scan(&hit.SessionID, &hit.Title, &hit.BotID, &hit.BotName, &hit.ConnectorKind, &hit.ClosedAt, &hit.LastMessagePreview, &hit.LastMessageAt))
-		hit.Title = a.searchRedact(hit.Title)
+		hit.Title = o.redact(hit.Title)
 		lower := searchFold(hit.Title)
 		if !matchesSearch(lower, terms) {
 			continue
@@ -292,8 +293,8 @@ func (a *app) searchSessions(ctx context.Context, tx *sql.Tx, user string, o sea
 			rank = 1
 		}
 		if ranked.accept(rank) {
-			hit.BotName = a.searchRedact(hit.BotName)
-			hit.LastMessagePreview = textPreview(a.searchRedact(hit.LastMessagePreview), searchSnippetLimit)
+			hit.BotName = o.redact(hit.BotName)
+			hit.LastMessagePreview = textPreview(o.redact(hit.LastMessagePreview), searchSnippetLimit)
 			runes := []rune(hit.Title)
 			hit.Highlights = searchHighlights(runes, terms, 0, len(runes), 0)
 			ranked.add(rank, hit)
@@ -333,11 +334,11 @@ func (a *app) searchProjects(ctx context.Context, tx *sql.Tx, user string, o sea
 		var hit searchProject
 		var contextNote, taskMatch string
 		must(rows.Scan(&hit.Kind, &hit.ID, &hit.Code, &hit.Name, &hit.Description, &contextNote, &hit.UpdatedAt, &taskMatch))
-		hit.Code, hit.Name, hit.Description, contextNote = a.searchRedact(hit.Code), a.searchRedact(hit.Name), a.searchRedact(hit.Description), a.searchRedact(contextNote)
+		hit.Code, hit.Name, hit.Description, contextNote = o.redact(hit.Code), o.redact(hit.Name), o.redact(hit.Description), o.redact(contextNote)
 		// Exact T numbers navigate to the owning project, including closed history.
 		if taskMatch != "" {
 			hit.MatchedField = "task_code"
-			hit.Snippet, hit.Highlights = searchSnippet(a.searchRedact(taskMatch), terms)
+			hit.Snippet, hit.Highlights = searchSnippet(o.redact(taskMatch), terms)
 			if ranked.accept(0) {
 				ranked.add(0, hit)
 			}
@@ -386,11 +387,14 @@ func (a *app) workspaceSearch(ctx context.Context, p actor, o searchOptions, cal
 	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	must(err)
 	defer tx.Rollback()
+	o.redact = a.searchRedact
 	if call == nil {
 		require(a.owner(ctx, tx, p), 403, "user access denied")
 	} else {
 		mid, _ := call.directInput(ctx, tx)
 		require(mid != "", 403, "active owner workbench conversation required")
+		mask := a.sourceMask(ctx, tx, p.UserID)
+		o.redact = func(text string) string { return a.searchRedact(mask.text(text)) }
 	}
 	result := searchResult{
 		Query: o.query, Terms: o.terms, Scope: o.scope,

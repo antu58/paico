@@ -30,7 +30,8 @@ func (a *app) deviceRelationDescription(raw json.RawMessage) string {
 
 func (a *app) setProjectNodeRelation(ctx context.Context, t *sql.Tx, p actor, project, node, description string) {
 	require(validNode.MatchString(node) && !strings.HasPrefix(node, "browser-"), 400, "invalid device")
-	require(a.projectAccess(ctx, t, p, project, ""), 404, "project not found")
+	a.checkProjectText(ctx, t, p.UserID, description)
+	require(a.projectAccess(ctx, t, p, project), 404, "project not found")
 	// This is descriptive metadata, not a grant to run tasks. Any owned
 	// persistent device can have a note; ephemeral browsers have no row.
 	require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, node, p.Subject), 404, "device not found")

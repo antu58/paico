@@ -97,6 +97,12 @@ const ingressTurn = ` FROM ` + executableIngress + ` a
  OR EXISTS(SELECT FROM session_messages m WHERE (m.session_id,m.turn_id,m.id)=($3,$4,$7)
      AND m.role='user' AND m.queue_input#>>'{source,grant}'=$6))`
 
+// External admissions are minted for exactly one projectless task. The
+// binding view checks its current state; also fence resolved/replayed objects.
+func (c callContext) checkIngressTarget(task, project string) {
+	require(c.IngressID == "" || task == c.SourceTaskID && project == "", 403, "request target mismatch")
+}
+
 func ingressLive(ctx context.Context, q querier, c callContext) bool {
 	return exists(ctx, q, "SELECT"+ingressTurn+" AND (a.task_id,a.mode)=($8,$9)", append(c.liveArgs(), c.IngressID, c.SourceMessageID, c.SourceTaskID, c.TrustMode)...)
 }
@@ -183,18 +189,15 @@ func (a *app) settleIngress(ctx context.Context) {
 			reply := ingressConclusion(userLanguage(ctx, t, r.User), code, failed)
 			if stop {
 				status, reply = "revoked", ""
-				var pending []struct{ ID string }
-				must(json.Unmarshal(many(ctx, t, `SELECT id FROM decisions WHERE user_id=$1 AND session_id=$2 AND task_id=$3 AND status='pending'`, r.User, session, task), &pending))
-				for _, d := range pending {
-					settleDecision(ctx, t, r.User, session, d.ID, "expired")
-				}
-				refreshSessionNeedsYou(ctx, t, r.User, session)
+				a.expireGrantDecisions(ctx, t, r.User, task, grant)
 				exec(ctx, t, "UPDATE task_cards SET status='canceled' WHERE user_id=$1 AND grant_ref=$2 AND to_kind='pai' AND status IN ('pending','running')", r.User, grant)
 				exec(ctx, t, `UPDATE session_messages SET status='failed',error='Request expired' WHERE session_id=$1 AND status='queued' AND queue_input#>>'{source,grant}'=$2`, session, grant)
 			}
+			exec(ctx, t, `UPDATE items i SET status=CASE WHEN $3 THEN 'canceled' ELSE 'done' END FROM admissions g
+ WHERE g.user_id=$1 AND g.id=$2 AND g.status<>'revoked' AND (i.user_id,i.id,i.epoch)=(g.user_id,g.task_id,g.task_epoch)
+ AND i.project_id IS NULL AND i.status IN ('doing','needs-you')`, r.User, grant, stop || failed)
 			exec(ctx, t, `UPDATE admissions SET finalized_at=now(),status=CASE WHEN $3 AND status IN ('active','pending') THEN 'revoked' ELSE status END,
     revoked_at=CASE WHEN $3 THEN now() END WHERE user_id=$1 AND (id=$2 OR parent_admission_id=$2)`, r.User, r.ID, stop)
-			exec(ctx, t, `UPDATE items SET status=CASE WHEN $3 THEN 'canceled' ELSE 'done' END WHERE user_id=$1 AND id=$2 AND status IN ('doing','needs-you')`, r.User, task, stop || failed)
 			if channel == "im" {
 				exec(ctx, t, "UPDATE connector_inbox SET state=CASE WHEN $3 THEN 'revoked' ELSE 'reply' END,reply_text=$4 WHERE user_id=$1 AND seq=$2 AND state='waiting'", r.User, source, stop, reply)
 			} else {

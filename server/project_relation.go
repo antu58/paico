@@ -60,9 +60,6 @@ func (a *app) proposeProjectRelation(ctx context.Context, call callContext, i in
 		require(k == "action" || k == "code" || k == "name" || k == "description" || k == "relation_description" || k == "context_note" || k == "remember_skipped_location", 400, "unsupported proposal field")
 	}
 	p := projectRelationProposal{ProposalID: id(), Action: i.str("action"), Code: strings.ToUpper(i.str("code")), Name: i.str("name"), Description: i.raw("description"), ContextNote: i.raw("context_note"), RelationDescription: relationDescription(i.raw("relation_description"))}
-	for _, text := range []string{p.Name, p.Description, p.ContextNote, p.RelationDescription} {
-		a.safeMemoryText(text, "")
-	}
 	p.RememberSkippedLocation = i.yes("remember_skipped_location")
 	require(p.Action == "link_existing" || p.Action == "create_and_link" || p.Action == "unlink", 400, "invalid relation action")
 	require(len([]rune(p.Name)) <= 80 && len(p.Description) <= 32<<10 && len(p.ContextNote) <= 1<<20, 400, "invalid proposed project")
@@ -93,6 +90,7 @@ func (a *app) proposeProjectRelation(ctx context.Context, call callContext, i in
 			p.Code = ""
 		}
 		requireWorkspaceTurn(ctx, t, call)
+		a.checkProjectText(ctx, t, call.Actor.UserID, p.Name, p.Description, p.ContextNote, p.RelationDescription)
 		content := localized(lang, "请确认以下项目关系。", "Confirm the project membership below.")
 		changed(ctx, t, `UPDATE bot_sessions SET updated_at=now(),last_message_at=now(),last_message_preview=$5,has_unread=true,unread_count=unread_count+1
 		 WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND status='running' AND close_after_turn_id IS NULL`, call.Actor.UserID, call.Session, call.Bot, call.Turn, content)
@@ -114,7 +112,7 @@ func (a *app) appendProjectContextNote(ctx context.Context, t *sql.Tx, user, pro
 	if note == "" {
 		return
 	}
-	a.safeMemoryText(proposed, "")
+	a.checkProjectText(ctx, t, user, proposed)
 	var current string
 	must(t.QueryRowContext(ctx, "SELECT context_note FROM projects WHERE user_id=$1 AND id=$2", user, project).Scan(&current))
 	if strings.Contains(strings.TrimSpace(current), note) {
@@ -124,6 +122,7 @@ func (a *app) appendProjectContextNote(ctx context.Context, t *sql.Tx, user, pro
 	if strings.TrimSpace(current) != "" {
 		merged = strings.TrimRight(current, "\r\n") + "\n\n" + note
 	}
+	a.checkSourceText(ctx, t, user, merged)
 	require(len(merged) <= 1<<20, 400, "shared context too long")
 	exec(ctx, t, "UPDATE projects SET context_note=$3 WHERE user_id=$1 AND id=$2", user, project, merged)
 }

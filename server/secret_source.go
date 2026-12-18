@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 )
@@ -72,10 +74,57 @@ func (tags sourceTags) match(key []byte, text string) string {
 	return ""
 }
 
-func (a *app) checkSourceText(ctx context.Context, q querier, user string, texts ...string) {
+// One account snapshot per projection. No HMACs or JSON walk without tags.
+type sourceMask func(string) bool
+
+func (a *app) sourceMask(ctx context.Context, q querier, user string) sourceMask {
 	tags := a.sourceTags(ctx, q, user)
+	if len(tags) == 0 {
+		return nil
+	}
+	key := a.sourceKey(user)
+	return func(s string) bool { return tags.contains(key, s) }
+}
+
+func (m sourceMask) text(s string) string {
+	if m != nil && m(s) {
+		return "[redacted]"
+	}
+	return s
+}
+
+// Test decoded field values, never their escaped JSON representation.
+func (m sourceMask) json(raw json.RawMessage) json.RawMessage {
+	if m == nil {
+		return raw
+	}
+	var data any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	must(d.Decode(&data))
+	var walk func(any) any
+	walk = func(v any) any {
+		switch x := v.(type) {
+		case string:
+			return m.text(x)
+		case []any:
+			for k, e := range x {
+				x[k] = walk(e)
+			}
+		case map[string]any:
+			for k, e := range x {
+				x[k] = walk(e)
+			}
+		}
+		return v
+	}
+	return mustJSON(walk(data))
+}
+
+func (a *app) checkSourceText(ctx context.Context, q querier, user string, texts ...string) {
+	mask := a.sourceMask(ctx, q, user)
 	for _, text := range texts {
-		require(!tags.contains(a.sourceKey(user), text), 400, "记忆不能包含明文凭据或受管路径")
+		require(mask == nil || !mask(text), 400, "记忆不能包含明文凭据或受管路径")
 	}
 }
 
@@ -117,6 +166,15 @@ func (a *app) protectSecretSource(ctx context.Context, c callContext, value, tok
 				tags = append(tags, sourceTag(key, flat))
 			}
 		}
+		if len(tags) > 0 {
+			// A late first-page ACK can still confirm an old version. A replace
+			// event forces a full, filtered page even when the cursor was NULL.
+			var bots []struct{ ID string }
+			must(json.Unmarshal(many(ctx, t, "SELECT DISTINCT bot_id AS id FROM bot_sessions WHERE user_id=$1", c.Actor.UserID), &bots))
+			for _, b := range bots {
+				a.recordMemoryEvent(ctx, t, c.Actor.UserID, b.ID, "", "replace", nil)
+			}
+		}
 		exec(ctx, t, `UPDATE bot_sessions SET title=CASE WHEN NOT title_customized AND title=$3 THEN $5 ELSE title END,
 		 last_message_preview=CASE WHEN last_message_preview=$4 THEN $5 ELSE last_message_preview END,updated_at=clock_timestamp()
 		 WHERE user_id=$1 AND id=$2`, c.Actor.UserID, c.Session, textPreview(original, 24), textPreview(original, 160), label)
@@ -135,25 +193,33 @@ type sourceGuard struct {
 	pending  []input
 }
 
-func (g *sourceGuard) deferCopy(source string, i input) bool {
+func (a *app) checkProjectText(ctx context.Context, t *sql.Tx, user string, texts ...string) {
+	for _, text := range texts {
+		a.safeMemoryText(text, "")
+	}
+	a.checkSourceText(ctx, t, user, texts...)
+}
+
+func (g *sourceGuard) deferCopy(store revisionStore, p *memorySavePoint, i input) bool {
 	if g == nil {
 		return false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	require(!g.closed, 409, "memory turn closed")
-	source = firstConfigured(g.original, source)
+	source, text := firstConfigured(g.original, p.OwnerExcerpt), p.Note
 	windows := map[string]bool{}
 	for n := 0; n+6 <= len(source); n++ {
 		windows[source[n:n+6]] = true
 	}
-	for _, text := range []string{i.raw("note"), i.raw("topic"), i.raw("old_text"), i.raw("previous")} {
-		for n := 0; n+6 <= len(text); n++ {
-			if windows[text[n:n+6]] {
-				require(len(g.pending) < 32, 409, "memory queue full")
-				g.pending = append(g.pending, i)
-				return true
+	for n := 0; n+6 <= len(text); n++ {
+		if windows[text[n:n+6]] {
+			require(len(g.pending) < 32, 409, "memory queue full")
+			if p.Entry != "" {
+				store.target(p)
 			}
+			g.pending = append(g.pending, i)
+			return true
 		}
 	}
 	return false
@@ -177,8 +243,15 @@ func (a *app) finishSourceGuard(ctx context.Context, c callContext, token string
 	for _, i := range pending {
 		func() {
 			defer func() {
-				if recover() != nil {
-					a.publishMemorySaveStatus(ctx, memorySaveKey{c.Actor.UserID, c.Bot}, c.Session, "rejected", 0, "未满足保存条件")
+				if err := recover(); err != nil {
+					summary := "未满足保存条件"
+					if key := i.str("entry_id"); key != "" {
+						summary = "记忆 " + key + "：" + summary
+						if conflict, ok := err.(versionConflict); ok {
+							summary = fmt.Sprintf("记忆 %s 已更新，当前版本 %d", key, conflict.current)
+						}
+					}
+					a.publishMemorySaveStatus(ctx, memorySaveKey{c.Actor.UserID, c.Bot}, c.Session, "rejected", 0, summary)
 				}
 			}()
 			a.saveMemory(ctx, c, token, i)

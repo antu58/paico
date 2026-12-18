@@ -105,7 +105,7 @@ func TestMemoryQuotaOneScanAndReadDegradation(t *testing.T) {
 		scans.Add(1)
 		return storageusage.FileBytes(ctx, root)
 	}
-	f.tool(personalUpkeepToken(f, ""), "remember_fact", map[string]any{"fact": "保留预算", "topic": "budget", "detail": "单次扫描"}, 200)
+	f.tool(personalUpkeepToken(f, ""), "remember_fact", map[string]any{"fact": "保留预算"}, 200)
 	if scans.Load() != 1 {
 		t.Fatalf("got %d walks", scans.Load())
 	}

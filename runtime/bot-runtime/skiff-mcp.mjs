@@ -2,7 +2,7 @@ import http from "node:http";
 import { once } from "node:events";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { redactor } from "./cloud-agents.mjs";
-import { conversationScope, privateMemory } from "./bot-context.mjs";
+import { conversationScope, privateMemory, preserveOwnerProjectPaths } from "./bot-context.mjs";
 
 import vocabulary from "./actions/vocabulary.json" with {type:"json"};
 import catalog from "./actions/catalog.json" with {type:"json"};
@@ -10,10 +10,9 @@ import catalog from "./actions/catalog.json" with {type:"json"};
 const S={type:"string"}, B={type:"boolean"};
 const choice=(...values)=>({type:"string",enum:values});
 const object=(properties,required=[])=>({type:"object",properties,required,additionalProperties:false});
-const memoryRead=["list_memory_topics","read_memory_topic","read_memory_index"];
-const memoryMutations=["save_memory","remember_fact","forget_fact","demote_fact"];
+const durableText=["save_memory","remember_fact","forget_fact","create_project","update_project"];
 const taskActions=["list","create","update"];
-const cardTask="T-123/32 hex; omit if new; not title";
+const cardTask="T-123/32hex;omit new;not title";
 const cardTargets={
   owner:["task_id","task_code","expected_version","options","need_callback"],
   pai:["task_id","task_code","project_id","project_code","title","target_task_id","target_activity","target_session_id","depends_on_id","need_callback","attachments"],
@@ -28,8 +27,8 @@ function grantedNames({allowed_tools}){
 function memoryOps(grant,names){
   const scope=grant.workspaceWriteMode===undefined?conversationScope(grant):grant;
   if(scope.permission==="memory_upkeep"||!privateMemory(scope))return [];
-  const ops=memoryRead.some(name=>names.has(name))?["find"]:[];
-  if(names.has("save_memory")&&scope.memoryMode!=="read_only"&&(!scope.ingress||scope.ingress==="full_trust"))ops.push("add",...(scope.ownerReceipt?[]:["update","forget","rename"]));
+  const ops=names.has("read_memory_index")?["find"]:[];
+  if(names.has("save_memory")&&scope.memoryMode!=="read_only"&&(!scope.ingress||scope.ingress==="full_trust"))ops.push("add",...(scope.ownerReceipt?[]:["update","forget"]));
   return ops;
 }
 function cardBackend(names,to){
@@ -57,7 +56,7 @@ export function allowedTools(grant){
     if(only!=="list")fields.title=S;
     fields.status=choice(...new Set(actions.flatMap(statuses)));
     fields.project=S;
-    add("tasks",[guide,reports?"read_report: task=source task + report_id; char offset=0/next_offset":""].filter(Boolean).join(" "),fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
+    add("tasks",[guide,reports?"read_report: source task+report_id,offset=0/next_offset":""].filter(Boolean).join(" "),fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
   }
   if(availableAction(grant,names,catalog["cards.send"])){
     const fields={to:S,description:S,task:{...S,description:cardTask},need_callback:B};
@@ -71,12 +70,12 @@ export function allowedTools(grant){
     }
     if(fields.local_path||names.has("send_to_bot")){
       fields.attachments={type:"array",items:S};
-      fields.project_id=S;
+      fields.project_id=S;fields.project_code=S;
     }
     add("send_card","to="+hints.join("|"),fields,["to","description"]);
   }
   const ops=memoryOps(grant,names);
-  if(ops.length)add("memory",ops.includes("update")?catalog.memory.description:"",{...catalog.memory.properties,op:choice(...ops)},["op"]);
+  if(ops.length)add("memory",ops.map(op=>op+": "+catalog.memory.operations[op]).join(". "),{...catalog.memory.properties,op:choice(...ops)},["op"]);
   if(Object.values(catalog).some(op=>availableAction(grant,names,op))){
     add("find_actions","",{query:S},["query"]);
     add("use_action","",{action:S,input:{type:"object"}},["action","input"]);
@@ -92,10 +91,10 @@ const domains={
   connectors:"连接器 渠道 飞书 企微 connector channel",search:"搜索 检索 历史 search history",
 };
 const aliases={
-  ask:"提问 决策 选择 decision approval",request:"申请 执行 admission",index:"索引 热层 核实 全量 MEMORY.md",read_topic:"专题 读取 核实",list_topics:"专题 目录",
+  ask:"提问 决策 选择 decision approval",request:"申请 执行 admission",index:"索引 热层 核实 全量 MEMORY.md",
   list:"列表 查找 查看 查询 find",update:"更新 修改 笔记 编辑 edit",create:"创建 新建 add",delete:"删除 移除 remove",
   use:"使用 执行 run execute",send:"发送 委托 通知 delegate notify",reply:"答复 回复 respond",
-  demote:"降级 分层 archive",forget:"遗忘 更正 remove",remember:"记住 记录 save",retitle:"标题 改名 rename title",cancel:"取消 终止 stop",
+  forget:"遗忘 更正 remove",remember:"记住 记录 save",retitle:"标题 改名 rename title",cancel:"取消 终止 stop",
 };
 function schema(grant,op){
   const properties={...op.properties};
@@ -111,7 +110,7 @@ function schema(grant,op){
       targets.map(k=>k+": "+cardTargets[k].filter(f=>allowed.has(f)&&!["task_id","task_code"].includes(f)).join(", ")+(k==="owner"?" (answer required)":"")).join("; ");
   }
   if(grant.continuation&&op.backend==="update_project"){
-    delete properties.name;delete properties.description;
+    delete properties.name;
   }
   const schema=object(properties,op.required);
   if(description)schema.description=description;
@@ -223,28 +222,17 @@ function resolveCall(grant,name,args){
   if(error)return bad(error,error.match(/^(\w+):/)?.[1]);
   if(name==="find_actions")return {discovery:findActions(grant,args.query)};
   if(name==="memory"){
-    const {op,text,topic,id,rev,query,old_text,section_id,offset}=args;
-    const target=id!==undefined||section_id!==undefined;
-    const problem=invalid(schema(grant,catalog.memory),args);
-    if(problem)return bad(problem);
-    if(id===""||section_id===""||topic==="")return bad("Non-empty target",id===""?"id":section_id===""?"section_id":"topic");
-    if(topic){
-      const name=topic.trim().normalize("NFC");
-      const legacy=op==="find"&&/^memory\/[a-z0-9][a-z0-9_-]{0,47}\.md$/.test(name);
-      if(!name||[...name].length>96||!legacy&&(/[\/\\\p{Cc}]/u.test(topic)||/^(?:\.|archive(?:-|$))/i.test(name)))return bad("Invalid topic name","topic");
-      args.topic=name;
-    }
-    if(op==="rename"&&(!topic||!text?.trim()||target||old_text!==undefined))return bad("Use topic + new name in text","topic");
-    if(op!=="find" && text && (topic?Buffer.byteLength(text)>65536:!target&&[...text].length>400))
-      return bad(topic?"Topic including existing sections: 64 KiB":"Fact: 400 characters","text");
+    const {op,text,id,rev,query,offset}=args;
+    if(id!==undefined&&!id.trim())return bad("Non-empty id","id");
     if(op==="find"){
-      if([text,id,rev,old_text].some(v=>v!==undefined)||section_id&&!topic)return bad("Use topic + section_id or query","topic");
-    }else if(query!==undefined||offset!==undefined||target!==(rev!==undefined)||op==="add"&&target||
-      old_text!==undefined&&(op!=="update"||!old_text)||op==="update"&&!target&&!old_text||
-      (!text?.trim()&&!(op==="forget"&&target)&&!(old_text&&text===""&&(topic||target)))){
-      return bad("Use text; update with unique old_text or id + rev",target!== (rev!==undefined)?"rev":"text");
+      if(text!==undefined||rev!==undefined||id&&(query!==undefined||offset!==undefined))return bad("Use query + offset or id","id");
+    }else{
+      if(query!==undefined||offset!==undefined||op==="add"&&id||rev!==undefined&&!id||op==="update"&&(!id||!rev))
+        return bad("Update requires id + rev","rev");
+      if(!(op==="forget"&&id)&&!text?.trim()||op==="forget"&&id&&text!==undefined||op==="add"&&text&&[...text].length>4000)
+        return bad("Use text (add: 1–4000 characters) or forget by id","text");
     }
-    const backend=op!=="find"?"save_memory":topic?"read_memory_topic":query!==undefined?"read_memory_index":"list_memory_topics";
+    const backend=op==="find"?"read_memory_index":"save_memory";
     return grantedNames(grant).has(backend)?{name:backend,action:"memory",args}:deny;
   }
   let {action,input}=args;
@@ -330,8 +318,8 @@ function approvalBinding({action,args}){
 // exec has no interactive approval bridge. A mixed write-capable grant must
 // not inherit a blanket approval for the generic action dispatcher.
 const execSafe=new Set(["lookup_bots","lookup_projects","list_project_tasks",
-  "lookup_nodes","list_secrets","list_schedules","read_memory_index","read_memory_topic","list_memory_topics","request_external_admission"]);
-const maintenance=new Set(["remember_fact","forget_fact","demote_fact","update_session_title"]);
+  "lookup_nodes","list_secrets","list_schedules","read_memory_index","request_external_admission"]);
+const maintenance=new Set(["remember_fact","forget_fact","update_session_title"]);
 export function execAutoApproval(body,tool){
   const names=grantedNames(body);
   if(tool==="find_actions")return true;
@@ -375,7 +363,7 @@ async function readRequest(req){
   }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
-async function responseText(response,clean,preserveProjectPaths=false,searchResponse=false,preserveEngineeringText=false,preserveTaskPaths=false){
+async function responseText(response,clean,preserveTaskPaths,searchResponse,preserveEngineeringText){
   const chunks=[];let bytes=0,truncated=false;
   if(response.body)for await(const chunk of response.body){
     const remaining=maxResponse-bytes;
@@ -393,7 +381,7 @@ async function responseText(response,clean,preserveProjectPaths=false,searchResp
     }
     content=JSON.stringify(project(parsed),(key,value)=>
       /^(?:authorization|password|secret|token|(?:access|refresh|id)[_-]?token|api[_-]?key)$/i.test(key)?"[redacted]":
-        typeof value==="string"?clean(value,{preserveProjectPaths:searchResponse||preserveTaskPaths||preserveProjectPaths&&key==="context_note",preserveEngineeringText}):value);
+        typeof value==="string"?clean(value,{preserveProjectPaths:searchResponse||preserveTaskPaths,preserveEngineeringText}):value);
   }catch{content=modelTerm(clean(content))}
   return toolResult("HTTP "+response.status+": "+content,!response.ok);
 }
@@ -563,7 +551,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       const redact=(value,options)=>clean(turn.clean?turn.clean(value,options):value,options);
       if(name==="export_secret_card"&&args.note&&redact(args.note,{preserveEngineeringText:true})!==args.note)
         return rejectTool(400,"Invalid note");
-      if(memoryMutations.includes(name)&&Object.values(args).flat().some(v=>typeof v==="string"&&(v.includes("<!-- skiff:")||redact(v,{preserveEngineeringText:true})!==v)))
+      if(durableText.includes(name)&&Object.values(args).flat().some(v=>typeof v==="string"&&(v.includes("<!-- skiff:")||redact(v,{preserveEngineeringText:true})!==v)))
         return rejectTool(400,"HTTP 400: Never save credentials or private paths.");
       // A grant may outlive a turn. Never throttle another turn or older work.
       const fresh=turn.dispatched;
@@ -612,13 +600,12 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         body:JSON.stringify({action,input:args}),signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(30000)])
       });
       callbackStatus=response.status;
-      const preserveProjectPaths=response.ok&&scope.permission==="plain_chat"&&!scope.external&&!scope.project&&!scope.webhookPermission&&
-        ["lookup_projects","create_project","update_project"].includes(name);
-      const preserveMemory=response.ok&&memoryRead.includes(name)&&privateMemory(scope);
-      const preserveTaskPaths=response.ok&&(name==="inspect_worker_progress"||
-        scope.permission==="plain_chat"&&scope.rootOrigin==="owner_workbench"&&!scope.external&&!scope.im&&!scope.project&&!scope.webhookPermission&&
-        ["list_project_tasks","list_workers","list_collaborations"].includes(name));
-      const result=await responseText(response,redact,preserveProjectPaths,name==="search_workspace",preserveMemory,preserveTaskPaths);
+      const workbench=response.ok&&preserveOwnerProjectPaths(scope);
+      const preserveMemory=response.ok&&name==="read_memory_index"&&privateMemory(scope)&&
+        (workbench||scope.permission==="memory_upkeep"||scope.permission==="full");
+      const preserveTaskPaths=workbench&&["cards.send","cards.finish","projects.list","projects.create","projects.update",
+        "tasks.list","tasks.create","tasks.update","tasks.read_report"].includes(action);
+      const result=await responseText(response,redact,preserveTaskPaths,workbench&&name==="search_workspace",preserveMemory);
       if(response.ok&&!result.isError&&["ask_project_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card"].includes(name))turn.committedCard=true;
       if(name==="dispatch_worker"&&response.status===202&&!result.isError){
         const data=JSON.parse(result.content[0].text.replace(/^HTTP 202: /,""));
@@ -641,8 +628,8 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
             error:data.error,rev:data.current_revision});
           else if(name==="save_memory")result.content[0].text=JSON.stringify({status:data.status,id:data.id,rev:data.rev,reason:data.status==="rejected"?data.summary:undefined});
           else {
-            const rows=data.sections??data.entries;
-            result.content[0].text=JSON.stringify(rows?{entries:rows.map(r=>({id:r.entry_id,rev:r.revision,section_id:r.section_id||undefined,topic:r.topic||undefined,text:r.body,locked:r.owner_locked||undefined})),next_offset:data.next_offset}:data);
+            const rows=data.entries;
+            result.content[0].text=JSON.stringify(rows?{entries:rows.map(r=>({id:r.entry_id,rev:r.revision,text:r.body,locked:r.owner_locked||undefined})),next_offset:data.next_offset,projects:data.projects}:data);
           }
         }catch{/* Preserve transport errors. */}
       }

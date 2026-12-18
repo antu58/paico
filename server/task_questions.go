@@ -76,7 +76,8 @@ func (a *app) answerTaskQuestion(ctx context.Context, p actor, session, activity
 			require(label != "" || option == "" && strings.TrimSpace(note) != "", 400, "invalid answer")
 			answer := string(mustJSON(map[string]string{"option_label": label, "custom_input": note}))
 			changed(ctx, t, `UPDATE session_messages SET question_card=jsonb_set(question_card,'{worker_decision,answer}',$2::jsonb) WHERE id=$1`, activity, answer)
-			require(!exists(ctx, t, "SELECT FROM admissions WHERE user_id=$1 AND task_id=$2", p.UserID, task) || exists(ctx, t, "SELECT FROM live_ingress WHERE user_id=$1 AND task_id=$2 AND session_id=$3", p.UserID, task, session), 409, "request expired")
+			require(!exists(ctx, t, `SELECT FROM task_cards c WHERE c.user_id=$1 AND c.id=$2 AND c.grant_ref IS NOT NULL
+ AND NOT EXISTS(SELECT FROM live_ingress g WHERE g.user_id=c.user_id AND g.grant_id=c.grant_ref)`, p.UserID, activity), 409, "request expired")
 			changed(ctx, t, `UPDATE decisions SET result_ref=$3 WHERE user_id=$1 AND id=$2`, p.UserID, activity, id())
 		}
 		settleDecision(ctx, t, p.UserID, session, activity, status)

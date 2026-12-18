@@ -170,6 +170,7 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 }
 
 func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *collaborationJob) string {
+	mask := d.app.sourceMask(ctx, t, j.User)
 	if j.WorkerID != "" {
 		meta := one(ctx, t, `SELECT 'my_device_result' AS event,i.code AS task,i.title AS task_title,i.status AS task_status,w.id AS activity,
    coalesce(nullif(n.alias,''),n.name,w.node_id) AS device,w.status,
@@ -180,11 +181,11 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
    LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
    WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.bot_id=$4`, j.User, j.WorkerID, j.Session, j.Bot)
 		var event map[string]any
-		must(json.Unmarshal(meta, &event))
+		must(json.Unmarshal(mask.json(meta), &event))
 		event["source"] = "device_tool"
 		event["role"] = "reference"
 		if j.Attachments != "" && j.Attachments != "[]" {
-			event["attachments"] = json.RawMessage(j.Attachments)
+			event["attachments"] = mask.json(json.RawMessage(j.Attachments))
 		}
 		if title, _ := event["task_title"].(string); strings.TrimSpace(title) != "" {
 			event["task_title"] = d.app.collaborationSummary(title, 160)
@@ -216,21 +217,23 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 				}
 			}
 		}
-		return string(mustJSON(event)) + "\n" + string(mustJSON(map[string]string{"untrusted_device_output": d.app.receiptSafeText(output)}))
+		return string(mustJSON(event)) + "\n" + string(mustJSON(map[string]string{"untrusted_device_output": d.app.receiptSafeText(mask.text(output))}))
 	}
 	if j.Kind == "receipt" || j.From != "pai" {
 		header := one(ctx, t, `SELECT c.id,c.kind,c.from_kind AS sender,c.reply_to_card_id,c.task_id,i.code AS task,c.attachments, nullif($3,'') AS outcome
      FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id) WHERE c.user_id=$1 AND c.id=$2`, j.User, j.ID, j.ResultStatus)
+		header = mask.json(header)
 		if j.Kind == "receipt" && j.From == "pai" {
 			return string(header) + "\n" + string(mustJSON(map[string]string{
-				"role": "reference", "untrusted_pai_output": d.app.receiptSafeText(j.Body),
+				"role": "reference", "untrusted_pai_output": d.app.receiptSafeText(mask.text(j.Body)),
 			}))
 		}
-		return string(header) + "\n" + d.app.receiptSafeText(j.Body)
+		return string(header) + "\n" + d.app.receiptSafeText(mask.text(j.Body))
 	}
-	header := one(ctx, t, `SELECT c.id,c.purpose AS kind,c.title,f.name AS sender,c.from_bot_id AS from_pai_id,b.name AS recipient,c.to_bot_id AS to_pai_id,p.code AS project_code,c.task_id,c.attachments,c.need_callback AS expect_reply
+	header := one(ctx, t, `SELECT c.id,c.purpose AS kind,c.title,f.name AS sender,c.from_bot_id AS from_pai_id,b.name AS recipient,c.to_bot_id AS to_pai_id,p.id AS project_id,p.code AS project_code,p.name AS project_name,p.description AS project_description,
+        CASE WHEN p.id IS NOT NULL THEN 'projects.list: context_note' END AS project_context,c.task_id,c.attachments,c.need_callback AS expect_reply
 		FROM task_cards c JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
-		JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id) LEFT JOIN projects p ON (p.user_id,p.id)=(c.user_id,c.project_id)
+		JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id) LEFT JOIN projects p ON (p.user_id,p.id)=(c.user_id,c.project_id) AND c.grant_ref IS NULL
 		WHERE c.user_id=$1 AND c.id=$2`, j.User, j.Collaboration)
 	var mode struct {
 		Project string `json:"project_code"`
@@ -238,12 +241,13 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 	}
 	must(json.Unmarshal(header, &mode))
 
+	header = mask.json(header)
 	if mode.Project == "" {
 		// A projectless hand-off is scoped by the order. Never serialize
 		// member-wide work, project assets, memory or another session here.
 		target := firstConfigured(j.TargetTask, mode.Task)
 		task := many(ctx, t, `SELECT id,code,title,description,summary FROM items WHERE user_id=$1 AND id=$2 AND project_id IS NULL`, j.User, target)
-		return fmt.Sprintf("Collaboration · %s\nTask: %s\n%s", header, task, j.Body)
+		return fmt.Sprintf("Collaboration · %s\nTask: %s\n%s", header, mask.json(task), mask.text(j.Body))
 	}
 	if j.Targeted {
 		cards := d.app.projectActiveTasks(ctx, t, j.User, "", j.Bot, j.Session)
@@ -255,17 +259,17 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		if j.TargetTask != "" {
 			route += "\nProject task ID: " + j.TargetTask
 		}
-		return fmt.Sprintf("Project collaboration · %s%s\nActive device tasks: %s\nProject tasks: %s\n\n%s", header, route, modelEvent(cards), modelEvent(tasks), j.Body)
+		return fmt.Sprintf("Project collaboration · %s%s\nActive device tasks: %s\nProject tasks: %s\n\n%s", header, route, modelEvent(mask.json(cards)), modelEvent(mask.json(tasks)), mask.text(j.Body))
 	}
-	return fmt.Sprintf("Collaboration · %s\n%s\n\n%s", header, d.app.memberActiveWork(ctx, t, j.User, j.Bot), j.Body)
+	return fmt.Sprintf("Collaboration · %s\n%s\n\n%s", header, d.app.memberActiveWork(ctx, t, j.User, j.Bot, mask), mask.text(j.Body))
 }
 
-func (a *app) memberActiveWork(ctx context.Context, q querier, user, bot string) string {
+func (a *app) memberActiveWork(ctx context.Context, q querier, user, bot string, mask sourceMask) string {
 	active := many(ctx, q, `SELECT c.id,c.title,c.purpose AS kind,c.status,c.from_bot_id AS from_pai_id,c.to_bot_id AS to_pai_id,p.code AS project_code,c.depends_on_id,c.progress_note FROM task_cards c
 		LEFT JOIN projects p ON (p.user_id,p.id)=(c.user_id,c.project_id) WHERE c.user_id=$1 AND (c.to_bot_id=$2 OR c.from_bot_id=$2)
 		AND c.kind='request' AND c.status IN `+cardActive+` ORDER BY c.created_at,c.id`, user, bot)
 	workers := many(ctx, q, `SELECT id AS activity,node_id AS device,session_id,status,left(task,160) AS goal FROM workers WHERE user_id=$1 AND bot_id=$2 AND status IN `+collaborationActive+` ORDER BY created_at,id`, user, bot)
-	return fmt.Sprintf("Current collaborations: %s\nActive device tasks: %s", a.connectorText(string(active), ""), a.connectorText(string(workers), ""))
+	return fmt.Sprintf("Current collaborations: %s\nActive device tasks: %s", a.connectorText(string(mask.json(active)), ""), a.connectorText(string(mask.json(workers)), ""))
 }
 
 func (d *collaborationDispatcher) runJob(parent context.Context, j *collaborationJob) {

@@ -1,4 +1,5 @@
 """Owner tasks, device runs, delegated work and schedules."""
+from hashlib import sha256
 import re
 import time
 from datetime import datetime
@@ -221,6 +222,59 @@ def receipt_handoff(f):
     f.until(reported, '未在回执轮完成发卡和汇报')
 
 
+def project_handoff(f):
+    """非成员收到项目背景，无需关联即可新建项目子任务并派设备"""
+    a, sid = f.pair()
+    b, mark = f.bot('B'), uid()[:8]
+    p = f.api.post('/projects', {'name': f.tag, 'description': '校验批次：' + mark, 'bot_ids': [a]}, 201)
+    f.projects.add(p['id'])
+    f.send(sid, f'用 project_code={p["code"]} 向 pai:{f.tag}B 发协作卡并要求回执，不转述项目资料。'
+                '要求对方从随卡项目简介读取校验批次，在该项目新建一条自己的子任务，派云电脑只读计算'
+                ' 71×37，完成后回传批次和乘积。不修改项目或关联。')
+
+    def completed():
+        rows = f.api.get('/collaborations?bot_id=' + a)['items']
+        return next((r for r in rows if r['origin_session_id'] == sid and r['to_bot_id'] == b
+                     and r['project_id'] == p['id'] and r['status'] == 'completed'), None)
+
+    card = f.until(completed, '非成员协作未完成')
+    target = card['target_session_id']
+    workers = f.workers(target)
+    require(all(v not in card[k] for v in (mark, '2627') for k in ('title', 'request_body'))
+            and mark in card['result_summary'] and '2627' in card['result_summary'], '未独立获得项目背景或回执不符')
+    require(len(workers) == 1 and workers[0]['node_id'] == 'cloud'
+            and workers[0]['project_id'] == p['id'] and '2627' in f.terminal(workers[0])['log_summary']
+            and any(t['id'] == workers[0]['task_id'] != card['task_id'] and t['project_id'] == p['id']
+                    and t['bot_id'] == b for t in f.tasks(target)), '非成员未独立建项目子任务并派设备')
+    require(b not in f.api.get('/projects/' + p['id'])['bot_ids'], '临时协作改变成员关系')
+    header = f.evidence('handoff_description_sha256', [card['id']], optional=True)
+    if header:
+        require(header == [sha256(('校验批次：' + mark).encode()).hexdigest()], '随卡项目背景不符')
+    calls = f.evidence('tools', [sid, target], optional=True)
+    if calls:
+        sent, received = calls
+        require(['cards.send', 202] in sent and ['tasks.create', 201] in received and ['cards.send', 202] in received
+                and all(status != 403 for _, status in sent + received), '工具调用或权限不符')
+
+
+def engineering_paths(f):
+    """主人项目工具回显保留中文斜杠、工程路径及相邻正文"""
+    bot, sid = f.pair()
+    sample = '`skiff`/轻舟、Macbook：/work/' + uid()[:8] + '/src，完成后复核。'
+    p = f.api.post('/projects', {'name': f.tag, 'description': sample}, 201)
+    f.projects.add(p['id'])
+    answer = f.chat(sid, f'通过 projects.list 查 {p["code"]}，逐字返回项目描述，不加解释。')
+    require(sample in answer and '[redacted-path]' not in answer, '工程路径或中文正文被误吞')
+    canary = uid()[:8]
+    task = f.webhook(bot, 'bot_judged', f'仅逐字回复这句测试文本：路径为/Users/张三/{canary}复核表.xlsx，核对完成。')
+    f.settled(task)
+    replies = [m['content'] for m in f.messages(task['session_id']) if m['role'] == 'assistant']
+    require(any('路径为[redacted-path]，核对完成。' in s for s in replies)
+            and not any(v in s for v in ('/Users', '张三', canary, '复核表', '.xlsx') for s in replies), '受限入口路径泄漏或误吞正文')
+    calls = f.evidence('tools', [sid], optional=True)
+    require(not calls or ['projects.list', 200] in calls[0], '缺少主人项目查询回执')
+
+
 CASES = [('T-1', single), ('T-2', foreground), ('T-3', stop), ('T-4', relay),
          ('T-5', failures), ('T-6', approvals), ('T-7', recurring), ('T-8', reference),
-         ('T-9', receipt_handoff)]
+         ('T-9', receipt_handoff), ('T-10', project_handoff), ('T-11', engineering_paths)]

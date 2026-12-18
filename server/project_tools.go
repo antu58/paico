@@ -7,13 +7,13 @@ import (
 	"strings"
 )
 
-func (a *app) lookupProjects(ctx context.Context, q querier, p actor, query, code, activityBot string) json.RawMessage {
+func (a *app) lookupProjects(ctx context.Context, q querier, p actor, query, code, bot string) json.RawMessage {
 	require(len(query) <= 512 && len(code) <= 64, 400, "invalid project query")
 	rows := many(ctx, q, `SELECT * FROM (
- SELECT x.id,x.code,x.name,x.description,x.context_note,g.code AS group_code,g.name AS group_name,`+projectMembers+` AS members FROM projects x LEFT JOIN project_groups g ON (g.user_id,g.id)=(x.user_id,x.group_id) WHERE x.user_id=$1
- UNION ALL SELECT g.id,g.code,g.name,g.description,g.context_note,NULL,NULL,`+groupMembers+` FROM project_groups g WHERE g.user_id=$1
- ) e WHERE ($2='' OR strpos(lower(e.code||' '||e.name||' '||e.description),lower($2))>0) AND ($3='' OR e.code=$3) ORDER BY e.code`, p.UserID, strings.TrimSpace(query), strings.ToUpper(strings.TrimSpace(code)))
-	return a.attachProjectTasks(ctx, q, p.UserID, rows, activityBot, true)
+ SELECT x.id,x.code,x.name,x.description,x.context_note,g.code AS group_code,g.name AS group_name,`+projectMembers+` AS members,`+projectFocus+` AS is_member FROM projects x LEFT JOIN project_groups g ON (g.user_id,g.id)=(x.user_id,x.group_id) WHERE x.user_id=$1
+ UNION ALL SELECT g.id,g.code,g.name,g.description,g.context_note,NULL,NULL,`+groupMembers+`,EXISTS(SELECT FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,$3)) FROM project_groups g WHERE g.user_id=$1
+ ) e WHERE ($2='' OR strpos(lower(e.code||' '||e.name||' '||e.description),lower($2))>0) AND ($4='' OR e.code=$4) ORDER BY e.code`, p.UserID, strings.TrimSpace(query), bot, strings.ToUpper(strings.TrimSpace(code)))
+	return a.sourceMask(ctx, q, p.UserID).json(a.attachProjectTasks(ctx, q, p.UserID, rows, "", true))
 }
 
 func (a *app) updateSelfProfile(ctx context.Context, p actor, bot string, i input) json.RawMessage {
@@ -62,16 +62,13 @@ func (a *app) createProjectTool(ctx context.Context, p actor, bot string, i inpu
 		}
 		a.insertProject(ctx, t, p, key, data)
 	})
-	return one(ctx, a.db, projectSelect+" AND x.id=$2", p.UserID, key)
+	return a.sourceMask(ctx, a.db, p.UserID).json(one(ctx, a.db, projectSelect+" AND x.id=$2", p.UserID, key))
 }
 
 func (a *app) updateProjectTool(ctx context.Context, p actor, bot string, i input) json.RawMessage {
 	for field := range i {
 		require(field != "bot_id" && field != "current_bot_id" && field != "member_relations", 403, "只能修改自己的项目关系")
 		require(field == "code" || field == "project_id" || field == "name" || field == "description" || field == "link_self" || field == "link_bot_ids" || field == "unlink_bot_ids" || field == "relation_description" || field == "context_note" || field == "append_context_note", 400, "unsupported project update field")
-	}
-	for _, other := range append(idList(i, "link_bot_ids"), idList(i, "unlink_bot_ids")...) {
-		require(other == bot, 403, "只能修改自己的项目关系")
 	}
 	code, key := strings.ToUpper(i.str("code")), i.str("project_id")
 	require(code != "" || key != "", 400, "project code required")
@@ -82,7 +79,11 @@ func (a *app) updateProjectTool(ctx context.Context, p actor, bot string, i inpu
 	// Direct relation changes are not available to model callbacks. Ordinary
 	// chat must use the persisted confirmation card, and external connectors
 	// cannot confirm on behalf of the owner.
-	if i.yes("link_self") || len(idList(i, "link_bot_ids")) > 0 || len(idList(i, "unlink_bot_ids")) > 0 {
+	links := append(idList(i, "link_bot_ids"), idList(i, "unlink_bot_ids")...)
+	if i.yes("link_self") || len(links) > 0 {
+		for _, other := range links {
+			require(other == bot, 403, "只能修改自己的项目关系")
+		}
 		fail(409, "PROJECT_RELATION_CONFIRMATION_REQUIRED: 请由主人在工作台确认加入或离开项目。")
 	}
 
@@ -100,15 +101,6 @@ func (a *app) updateProjectTool(ctx context.Context, p actor, bot string, i inpu
 		} else if !exists(ctx, t, "SELECT 1 FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key) {
 			group = true
 		}
-		table, column := "project_bots", "project_id"
-		if group {
-			table, column = "project_group_bots", "group_id"
-		}
-		related := exists(ctx, t, "SELECT 1 FROM "+table+" WHERE user_id=$1 AND "+column+"=$2 AND bot_id=$3", p.UserID, key, bot)
-		if !group && !related {
-			related = exists(ctx, t, "SELECT 1 FROM projects p JOIN project_group_bots gb ON (gb.user_id,gb.group_id)=(p.user_id,p.group_id) WHERE p.user_id=$1 AND p.id=$2 AND gb.bot_id=$3", p.UserID, key, bot)
-		}
-		require(related, 403, "只能编辑已参与的项目")
 		if i.yes("append_context_note") {
 			require(!group && strings.TrimSpace(i.raw("context_note")) != "", 400, "appending context requires a project and non-empty context_note")
 			a.appendProjectContextNote(ctx, t, p.UserID, key, i.raw("context_note"))
@@ -125,14 +117,14 @@ func (a *app) updateProjectTool(ctx context.Context, p actor, bot string, i inpu
 		a.updateProjectEntity(ctx, t, p, key, group, i)
 	})
 	if group {
-		return one(ctx, a.db, groupSelect+" AND g.id=$2", p.UserID, key)
+		return a.sourceMask(ctx, a.db, p.UserID).json(one(ctx, a.db, groupSelect+" AND g.id=$2", p.UserID, key))
 	}
-	return one(ctx, a.db, projectSelect+" AND x.id=$2", p.UserID, key)
+	return a.sourceMask(ctx, a.db, p.UserID).json(one(ctx, a.db, projectSelect+" AND x.id=$2", p.UserID, key))
 }
 
 func (a *app) lookupBoundProject(ctx context.Context, q querier, p actor, project, query, code string) json.RawMessage {
 	require(len(query) <= 512 && len(code) <= 64, 400, "invalid project query")
-	return many(ctx, q, `SELECT x.id,x.code,x.name FROM projects x
+	return a.sourceMask(ctx, q, p.UserID).json(many(ctx, q, `SELECT x.id,x.code,x.name FROM projects x
         WHERE x.user_id=$1 AND x.id=$2 AND ($3='' OR strpos(lower(x.code||' '||x.name),lower($3))>0)
-        AND ($4='' OR x.code=$4)`, p.UserID, project, strings.TrimSpace(query), strings.ToUpper(strings.TrimSpace(code)))
+        AND ($4='' OR x.code=$4)`, p.UserID, project, strings.TrimSpace(query), strings.ToUpper(strings.TrimSpace(code))))
 }

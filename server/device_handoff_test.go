@@ -64,7 +64,7 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 					jsonOut(w, 200, map[string]bool{"ok": true})
 				case "/collaboration-chat":
 					second <- data
-					out := f.tool(data["token"].(string), "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "topic": "releases", "text": fact}}, 200)
+					out := f.tool(data["token"].(string), "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": fact}}, 200)
 					if out["saved"] != true {
 						t.Error("receipt memory write not committed")
 					}
@@ -121,8 +121,8 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 				(mode != "interleaved" && wake["external_session_id"] != nil) || (mode == "interleaved" && wake["external_session_id"] != "other-native") {
 				t.Fatal("stale native state or lost receipt grant")
 			}
-			if !strings.Contains(memoryContents(t, filepath.Join(dir, testTopicPath(f, "releases"))), fact) || !strings.Contains(memoryContents(t, filepath.Join(dir, "MEMORY.md")), testTopicPath(f, "releases")) {
-				t.Fatal("missing saved topic or preview")
+			if !strings.Contains(memoryContents(t, filepath.Join(dir, "MEMORY.md")), fact) {
+				t.Fatal("missing saved memory")
 			}
 			f.fact(`SELECT FROM bot_sessions s WHERE s.id=$1 AND s.active_turn_id IS NULL
 				AND s.external_session_id='new-native' AND s.memory_seen_seq>0 AND NOT EXISTS(SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$2)`, f.origin, worker)

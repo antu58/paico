@@ -141,8 +141,8 @@ func TestProjectActiveTaskLifecycle(t *testing.T) {
 func TestProjectActiveTaskAuthorizationAndLegacyCards(t *testing.T) {
 	f := newCollaborationFixture(t)
 	user, member := f.p.UserID, f.bots[0]
-	// A model cannot attach a task to another member's unrelated project.
-	f.tool(f.sender, "dispatch_worker", map[string]any{"project_code": f.code, "task": "核对"}, 403)
+	// Project scope is the account, not a membership.
+	f.tool(f.sender, "dispatch_worker", map[string]any{"project_id": id(), "task": "核对"}, 403)
 	f.tool(f.sender, "dispatch_worker", map[string]any{"project_id": id(), "project_code": f.code, "task": "核对"}, 400)
 	f.tool(f.sender, "list_project_active_tasks", map[string]any{"project_code": "PG-001"}, 400)
 	newCard := func(task string) string {

@@ -62,7 +62,7 @@ func TestActionBridgeDeviceTitle(t *testing.T) {
 	f.fact("SELECT FROM items i JOIN workers w ON w.task_id=i.id WHERE w.session_id=$1 AND i.title=$2 AND w.task_title=$2 AND w.task=$3", f.origin, title, goal)
 }
 
-func TestDirectDeviceMemoryParallelTopic(t *testing.T) {
+func TestDirectDeviceMemoryParallelSave(t *testing.T) {
 	f, dir, mid := personalFixture(t)
 	const owner = "1. 去云端写手册；2. 把我讲的 6 条红线记住：不提 PR、双仓隔离、零迁移、优先本机、独立复查、结论先行。"
 	const note = "项目规则：不提 PR、双仓隔离、零迁移、优先本机、独立复查、结论先行"
@@ -70,8 +70,8 @@ func TestDirectDeviceMemoryParallelTopic(t *testing.T) {
 	dispatch := memoryDeviceDispatcher(t, f, mid)
 	worker := dispatch("去云端写手册")
 	exec(f.ctx, f.a.db, "UPDATE workers SET status='running' WHERE id=$1", worker)
-	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": note, "topic": "paico"}}, 200)
-	if out["saved"] != true || out["status"] != "saved" || !strings.Contains(memoryContents(t, filepath.Join(dir, testTopicPath(f, "paico"))), note) {
+	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": note}}, 200)
+	if out["saved"] != true || out["status"] != "saved" || !strings.Contains(memoryContents(t, filepath.Join(dir, "MEMORY.md")), note) {
 		t.Fatal(out)
 	}
 	f.fact(`SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='saved' AND result_revision>0`, mid)
@@ -181,7 +181,7 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 				// A retained device result is sufficient even if the optional RPC receipt was pruned.
 				exec(ctx, a.db, "DELETE FROM session_intent_receipts WHERE user_id=$1 AND result_id=$2", user, worker)
 			}
-			out := f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "add", "text": fact, "topic": "releases"}}, 200)
+			out := f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "add", "text": fact}}, 200)
 			if out["async"] != false || out["queued"] != false || out["saved"] == blocked || blocked && (out["status"] != "rejected" || out["reason"] != "insufficient_evidence") {
 				t.Errorf("unsatisfied condition admitted: %v", out)
 			}
@@ -245,16 +245,11 @@ waitStatus:
 		if memoryContents(t, filepath.Join(dir, "MEMORY.md")) != before {
 			t.Fatal("blocked receipt changed the memory index")
 		}
-		if _, err := os.Stat(filepath.Join(dir, "memory/releases.md")); !os.IsNotExist(err) {
-			t.Fatal("blocked receipt created a topic")
-		}
 		return
 	}
 	f.fact(`SELECT 1 FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='saved' AND result_revision>0`, job.ID)
-	for _, name := range []string{"MEMORY.md", testTopicPath(f, "releases")} {
-		body := memoryContents(t, filepath.Join(dir, name))
-		if !strings.Contains(body, fact) || strings.Contains(body, injection) || strings.Contains(body, a.runtimeSecret) {
-			t.Fatal("incorrect durable memory")
-		}
+	body := memoryContents(t, filepath.Join(dir, "MEMORY.md"))
+	if !strings.Contains(body, fact) || strings.Contains(body, injection) || strings.Contains(body, a.runtimeSecret) {
+		t.Fatal("incorrect durable memory")
 	}
 }

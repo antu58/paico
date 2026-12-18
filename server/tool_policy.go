@@ -19,7 +19,7 @@ type toolRule struct {
 func policyMatrix(c callContext, f toolFacts) []toolRule {
 	p := c.pass()
 	rules := []toolRule{
-		{p.audience != externalMemoryAudience, false, []string{"list_memory_topics", "read_memory_topic", "read_memory_index"}},
+		{p.audience != externalMemoryAudience, false, []string{"read_memory_index"}},
 		{f.save && (p.internal || p.original), false, []string{"save_memory"}},
 		{p.original, false, []string{"save_secret", "export_secret_card"}},
 		{p.execute, false, []string{"list_secrets"}},
@@ -37,7 +37,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.internal || p.shared && c.Permission == "read_only", false, []string{"list_schedules"}},
 		{p.direct, true, []string{"create_project", "create_schedule", "update_schedule", "delete_schedule"}},
 		{p.direct, false, []string{"search_workspace"}},
-		{p.upkeep, false, []string{"remember_fact", "forget_fact", "demote_fact"}},
+		{p.upkeep, false, []string{"remember_fact", "forget_fact"}},
 		{p.upkeep && len(c.MemoryTitleSessions) > 0, false, []string{"update_session_title"}},
 	}
 	if c.Tools != nil || c.IngressID != "" {

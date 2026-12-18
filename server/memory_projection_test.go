@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,56 +10,140 @@ import (
 	"time"
 )
 
-func TestMemoryNarrowPatchAndAppend(t *testing.T) {
+func TestFlatMemoryProjectionAndCAS(t *testing.T) {
 	f, dir, _ := personalFixture(t)
-	path := filepath.Join(dir, "memory", "reports.md")
-	must(os.MkdirAll(filepath.Dir(path), 0700))
-	var b strings.Builder
-	for n := 1; n <= 100; n++ {
-		fmt.Fprintf(&b, "## 周报 %d\n\n%s\n", n, strings.Repeat(fmt.Sprintf("第%d个项目的周报先列风险，再列下一步。", n), 5))
-	}
-	original := b.String()
-	must(os.WriteFile(path, []byte(original), 0600))
-	call := func(args map[string]any, want int) map[string]any {
+	path := filepath.Join(dir, "MEMORY.md")
+	call := func(input map[string]any, status int) map[string]any {
 		t.Helper()
-		return f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": args}, want)
+		return f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": input}, status)
 	}
-	directory := call(map[string]any{"op": "find", "topic": "reports"}, 200)
-	if directory["content"] != nil || directory["next_offset"] == nil || strings.Contains(string(mustJSON(directory)), "先列风险") {
-		t.Fatal("unbounded topic")
+	find := func(id any) []any { return call(map[string]any{"op": "find", "id": id}, 200)["entries"].([]any) }
+	note := "发布核对\n" + strings.Repeat("甲", 3992) + "原记录"
+	saved := call(map[string]any{"op": "add", "text": note}, 200)
+	key := saved["id"]
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	read := func() []any {
+		return api.call(func(w http.ResponseWriter, r *http.Request) {
+			r.URL.RawQuery = "entry_id=" + key.(string)
+			f.a.memory(w, r)
+		}, "GET", api.bot, "", "", 200)["entries"].([]any)
 	}
-	read := call(map[string]any{"op": "find", "topic": "reports", "query": "第42个项目"}, 200)
-	sections := read["sections"].([]any)
-	if len(sections) != 1 || len(mustJSON(read)) >= 800 {
-		t.Fatal("query not narrow")
+	if read()[0].(map[string]any)["body"] != note {
+		t.Fatal("owner read lost content")
 	}
-	hit := sections[0].(map[string]any)
-	old := "第42个项目的周报先列风险"
-	patch := map[string]any{"op": "update", "topic": "reports", "old_text": old, "text": "新增"}
-	if got := call(patch, 409); !strings.Contains(string(mustJSON(got)), "不唯一") {
+	page := memoryContents(t, path)
+	if !strings.Contains(page, "发布核对 [id="+key.(string)+"]") || strings.Contains(page, "原记录") || strings.Contains(page, "memory/") {
+		t.Fatal(page)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "memory")); !os.IsNotExist(err) {
+		t.Fatal("created extra files")
+	}
+	if got := find(key)[0].(map[string]any); got["body"] != note || got["revision"] != float64(1) {
+		t.Fatal("full text lost")
+	}
+	call(map[string]any{"op": "add", "text": note + "长"}, 400)
+	call(map[string]any{"op": "update", "text": "竞态", "id": key}, 400)
+	next := strings.Replace(note, "原记录", "新记录", 1)
+	update := map[string]any{"op": "update", "id": key, "rev": 1, "text": next}
+	if got := call(update, 200); got["id"] != key || got["rev"] != float64(2) {
 		t.Fatal(got)
 	}
-	patch["section_id"], patch["rev"] = hit["section_id"], 1
-	call(patch, 409)
-	patch["old_text"] = "周报 42\n\n" + old
-	patch["text"] = "周报 42\n\n  核对结论 "
-	updated := call(patch, 200)
-	if updated["id"] != hit["entry_id"] || updated["rev"] != float64(2) || updated["status"] != "saved" {
-		t.Fatal(updated)
+	update["text"] = "过期"
+	if got := call(update, 409); got["current_revision"] != float64(2) {
+		t.Fatal(got)
 	}
-	expected := strings.Replace(original, patch["old_text"].(string), patch["text"].(string), 1)
-	if memoryContents(t, path) != expected {
-		t.Fatal("patch drift")
+	if find(key)[0].(map[string]any)["body"] != next {
+		t.Fatal("lost update")
 	}
-	patch["text"] = "stale"
-	call(patch, 409)
-	call(map[string]any{"op": "update", "topic": "reports", "old_text": "核对结论", "text": "核对验收"}, 200)
-	expected = strings.Replace(expected, "核对结论", "核对验收", 1)
-	call(map[string]any{"op": "add", "topic": "reports", "text": "留存新节"}, 200)
-	if !strings.HasPrefix(memoryContents(t, path), expected+"## ") {
-		t.Fatal("append drift")
+	for n := range 26 {
+		call(map[string]any{"op": "add", "text": fmt.Sprintf("%d %s", n, strings.Repeat("界", 390))}, 200)
 	}
-	call(map[string]any{"op": "add", "topic": "archive-other", "text": "保留卷"}, 400)
+	page = memoryContents(t, path)
+	if len(page) > memoryHotIndexBytes || strings.Contains(page, "发布核对") {
+		t.Fatal("invalid hot budget")
+	}
+	rows := call(map[string]any{"op": "find", "query": "新记录"}, 200)["entries"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["entry_id"] != key || find(key)[0].(map[string]any)["body"] != next {
+		t.Fatal("cold note unreachable")
+	}
+	call(map[string]any{"op": "forget", "id": key}, 200)
+	if len(find(key)) != 0 || len(read()) != 0 {
+		t.Fatal("withdrawn entry returned")
+	}
+	f.tool(personalUpkeepToken(f, ""), "remember_fact", map[string]any{"fact": next}, 409)
+}
+
+func TestMemoryReplacementSnapshot(t *testing.T) {
+	f, dir, _ := personalFixture(t)
+	bot := f.bots[0]
+	api := foregroundTestAPI{t, f.a, f.p, bot, f.origin}
+	path := filepath.Join(dir, "MEMORY.md")
+	put := func(old, next string, status int) string {
+		t.Helper()
+		must(os.WriteFile(path, []byte(old), 0600))
+		v := api.call(f.a.memory, "PUT", bot, string(mustJSON(map[string]any{"confirm": true, "content_hash": digest(old), "content": next})), "", status)
+		if status == 409 && memoryContents(t, path) != old {
+			t.Fatal("conflict wrote disk")
+		}
+		return fmt.Sprint(v["content"])
+	}
+	raw := "# Memory\n甲\n乙\n"
+	page := put(raw, raw, 200)
+	if !strings.Contains(page, "- 甲\n- 乙") {
+		t.Fatal(page)
+	}
+	for _, old := range []string{"# Memory\n- 丙\n- 乙\n", "# Memory\n- 乙\n- 甲\n"} {
+		put(old, strings.Replace(old, "Memory", "Title", 1), 409)
+	}
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM memory_tombstones)")
+	must(os.WriteFile(path, []byte(page), 0600))
+	save := func(note string) string {
+		return f.tool(f.sender, "save_memory", map[string]any{"note": note}, 200)["id"].(string)
+	}
+	for i := range 24 {
+		save(fmt.Sprintf("%02d %s", i, strings.Repeat("字", 390)))
+	}
+	long := save("长记忆\n" + strings.Repeat("字", 430))
+	page = memoryContents(t, path)
+	if strings.Contains(page, "甲") || !strings.Contains(page, long) {
+		t.Fatal("expected cold row and summary")
+	}
+	put(page, strings.Replace(page, "长记忆", "短记忆", 1), 409)
+	put(page, strings.Replace(page, "Memory", "Title", 1), 200)
+	f.fact("SELECT FROM memory_revisions WHERE status='current' AND (entry_id=$1 OR body='甲') HAVING count(*)=2", long)
+}
+
+func TestMemoryNormalization(t *testing.T) {
+	f, _, _ := personalFixture(t)
+	for _, note := range []string{"-\n2025-12-31 \n\t周一\n核对", "周一 核对"} {
+		f.tool(f.sender, "save_memory", map[string]any{"note": note}, 200)
+	}
+	f.fact("SELECT FROM memory_revisions WHERE status='current' HAVING count(*)=1")
+	f.tool(f.sender, "save_memory", map[string]any{"note": "2026-12-01 暂不关联的项目位置：工作区"}, 400)
+}
+
+func TestMemoryBusinessDates(t *testing.T) {
+	f, _, mid := personalFixture(t)
+	const first, second = "2026-12-20 现场验收", "2026-12-21 现场验收"
+	save := func(note string) any { return f.tool(f.sender, "save_memory", map[string]any{"note": note}, 200)["id"] }
+	a := save(first)
+	exec(f.ctx, f.a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, "请锁定："+second)
+	b := save(second)
+	if a == b || save(second) != b {
+		t.Fatal("business dates merged or duplicate added")
+	}
+	f.fact("SELECT FROM memory_revisions WHERE entry_id=$1 AND body=$2 AND NOT owner_locked AND revision=1", a, first)
+	f.fact("SELECT FROM memory_revisions WHERE entry_id=$1 AND body=$2 AND owner_locked AND revision=1", b, second)
+	f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "entry_id": a}, 200)
+	f.tool(f.sender, "save_memory", map[string]any{"action": "update", "entry_id": b, "expected_revision": 1, "note": second + " 下午"}, 200)
+	f.fact("SELECT FROM memory_revisions WHERE entry_id=$1 AND status='current' AND owner_locked AND revision=2", b)
+	up := personalUpkeepToken(f, "")
+	for _, v := range []string{first, memoryLine(first), "- 2026-12-18 " + first} {
+		f.tool(up, "remember_fact", map[string]any{"fact": v}, 409)
+	}
+	save("2026-12-22 现场验收")
+	save("运行日志 [id=42]")
+	save("日志 [id=" + id() + "] 处理完成")
 }
 
 func TestMemoryTombstoneFreshInstruction(t *testing.T) {
@@ -75,9 +160,7 @@ func TestMemoryTombstoneFreshInstruction(t *testing.T) {
 	save(variant, 409)
 	up := personalUpkeepToken(f, f.origin)
 	f.tool(up, "remember_fact", map[string]any{"fact": variant}, 409)
-	f.tool(up, "remember_fact", map[string]any{"fact": "资料", "topic": "topic", "detail": variant}, 409)
-	f.tool(up, "remember_fact", map[string]any{"fact": "资料", "topic": "topic", "detail": "### " + fact + "\n注释"}, 409)
-	f.tool(up, "remember_fact", map[string]any{"fact": "资料", "topic": "archive-bad"}, 400)
+	f.tool(up, "remember_fact", map[string]any{"fact": "### " + fact + "\n注释"}, 409)
 	if strings.Contains(memoryContents(t, filepath.Join(dir, "MEMORY.md")), "里程碑") {
 		t.Fatal("resurrected")
 	}
@@ -105,14 +188,14 @@ func TestMemoryAmbiguousDatedLineAndStaleBackup(t *testing.T) {
 	}
 	rows := f.tool(f.sender, "read_memory_index", map[string]any{"query": "合成旧事实"}, 200)["entries"].([]any)
 	for _, r := range rows {
-		f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "entry_id": r.(map[string]any)["entry_id"], "expected_revision": 1, "note": "撤回"}, 200)
+		f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "entry_id": r.(map[string]any)["entry_id"], "expected_revision": 1}, 200)
 	}
 	f.tool(f.sender, "read_memory_index", nil, 200)
 	must(os.WriteFile(path, []byte(old), 0600))
 	f.tool(f.sender, "read_memory_index", nil, 409)
 }
 
-func TestMemoryOwnerLocksAllowOnlyLosslessDemotion(t *testing.T) {
+func TestMemoryOwnerLocksStayFirstAndProtected(t *testing.T) {
 	f, dir, mid := personalFixture(t)
 	save := func(fact string) any { return f.tool(f.sender, "save_memory", map[string]any{"note": fact}, 200)["id"] }
 	ordinary := save("异地验收规则")
@@ -132,19 +215,11 @@ func TestMemoryOwnerLocksAllowOnlyLosslessDemotion(t *testing.T) {
 	f.fact("SELECT FROM memory_revisions WHERE entry_id=$1 AND NOT owner_locked", ordinary)
 	f.fact("SELECT FROM memory_revisions WHERE entry_id=$1 AND owner_locked", locked)
 	up := personalUpkeepToken(f, f.origin)
-	f.tool(up, "demote_fact", map[string]any{"topic": "terms", "fact": "不得改写"}, 403)
-	f.tool(up, "demote_fact", map[string]any{"topic": "terms", "facts": []string{"历史材料", "异地验收规则"}}, 200)
-	f.fact("SELECT FROM memory_revisions WHERE entry_id=$1 AND retract_reason='demoted'", ordinary)
-	paths, err := filepath.Glob(filepath.Join(dir, "memory", "archive-*.md"))
-	must(err)
-	if len(paths) != 1 {
-		t.Fatal("missing archive")
-	}
-	for _, p := range []string{paths[0], filepath.Join(dir, testTopicPath(f, "terms"))} {
-		body := memoryContents(t, p)
-		if !strings.Contains(body, "异地验收规则") || !strings.Contains(body, "历史材料") || strings.Contains(body, "不得改写") {
-			t.Fatal("lossy move")
-		}
+	f.tool(up, "forget_fact", map[string]any{"fact": "不得改写"}, 403)
+	f.tool(up, "remember_fact", map[string]any{"fact": "最新普通资料"}, 200)
+	page := memoryContents(t, filepath.Join(dir, "MEMORY.md"))
+	if strings.Index(page, "不得改写") > strings.Index(page, "最新普通资料") {
+		t.Fatal(page)
 	}
 }
 
@@ -187,4 +262,73 @@ func TestMemoryUpkeepClosedTaskCursor(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "memory", "journal")); !os.IsNotExist(err) {
 		t.Fatal("unexpected journal")
 	}
+}
+
+func TestMemoryRenderedWithdrawal(t *testing.T) {
+	f, dir, _ := personalFixture(t)
+	const fact = "每周复核"
+	key := f.tool(f.sender, "save_memory", map[string]any{"note": "## 2026-01-02\n\n" + fact}, 200)["id"]
+	f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "entry_id": key}, 200)
+	up := personalUpkeepToken(f, "")
+	for _, text := range []string{fact, "- ## 2026-01-02  " + fact, "- ### " + fact} {
+		f.tool(up, "remember_fact", map[string]any{"fact": text}, 409)
+		f.tool(f.sender, "save_memory", map[string]any{"note": text}, 409)
+	}
+	for _, text := range []string{fact + " (详见 memory/t-demo.md)", fact + " (see memory/old.md)", fact + " [id=" + id() + "]"} {
+		f.tool(up, "remember_fact", map[string]any{"fact": text}, 400)
+		f.tool(f.sender, "save_memory", map[string]any{"note": text}, 400)
+	}
+	f.fact("SELECT FROM memory_tombstones WHERE entry_id=$1 AND fingerprint IN(SELECT memory_keys($2))", key, "- ### "+fact+" (详见 memory/t-demo.md)")
+	old := memoryContents(t, filepath.Join(dir, "MEMORY.md"))
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	api.call(f.a.memory, "PUT", f.bots[0], string(mustJSON(map[string]any{"confirm": true, "content_hash": digest(old), "content": old + "\n# " + fact})), "", 409)
+	if strings.Contains(f.a.hotPage(f.ctx, f.a.db, f.a.calls[f.sender]), fact) {
+		t.Fatal("title revived fact")
+	}
+}
+
+func TestMemoryLegacyEdits(t *testing.T) {
+	f, _, mid := personalFixture(t)
+	body := "\n## 2026-01-02\n\n" + strings.Repeat("甲", 4500) + "初\n"
+	entry := id()
+	exec(f.ctx, f.a.db, "INSERT INTO memory_revisions(user_id,bot_id,entry_id,revision,body,source_kind,status) VALUES($1,$2,$3,1,$4,'owner','current')", f.p.UserID, f.bots[0], entry, body)
+	edit := func(text string, rev int, status int) map[string]any {
+		return f.tool(f.sender, "save_memory", map[string]any{"action": "update", "entry_id": entry, "expected_revision": rev, "note": text}, status)
+	}
+	edit(body+"新", 1, 400)
+	next := strings.Replace(body, "初", "终", 1)
+	edit(next, 1, 200)
+	f.fact("SELECT FROM memory_revisions WHERE entry_id=$1 AND revision=2 AND body=$2", entry, next)
+	c := f.a.calls[f.sender]
+	c.SourceMessageID, c.sourceGuard = mid, &sourceGuard{}
+	f.a.calls[f.sender] = c
+	exec(f.ctx, f.a.db, "UPDATE session_messages SET content='请改为新的短文' WHERE id=$1", mid)
+	if edit("新的短文", 1, 409)["current_revision"] != float64(2) || len(c.sourceGuard.pending) != 0 {
+		t.Fatal("queued stale version")
+	}
+	if edit("新的短文", 2, 200)["status"] != "pending" {
+		t.Fatal("expected guarded update")
+	}
+	if f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "note": strings.TrimSpace(next)}, 200)["status"] != "saved" {
+		t.Fatal("old note did not match")
+	}
+	f.a.finishSourceGuard(f.ctx, c, f.sender, true)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM memory_revisions WHERE entry_id=$1 AND status='current')", entry)
+}
+
+func TestDeferredMemoryCAS(t *testing.T) {
+	f, _, mid := personalFixture(t)
+	entry := f.tool(f.sender, "save_memory", map[string]any{"note": "待改旧文"}, 200)["id"]
+	c := f.a.calls[f.sender]
+	c.SourceMessageID, c.sourceGuard = mid, &sourceGuard{}
+	f.a.calls[f.sender] = c
+	exec(f.ctx, f.a.db, "UPDATE session_messages SET content='改为新版甲或新版乙' WHERE id=$1", mid)
+	for _, v := range []string{"新版甲", "新版甲", "新版乙"} {
+		if f.tool(f.sender, "save_memory", map[string]any{"action": "update", "entry_id": entry, "expected_revision": 1, "note": v}, 200)["status"] != "pending" {
+			t.Fatal("early publication")
+		}
+	}
+	f.a.finishSourceGuard(f.ctx, c, f.sender, true)
+	f.fact("SELECT FROM memory_revisions WHERE entry_id=$1 AND revision=2 AND body='新版甲' AND status='current'", entry)
+	f.fact("SELECT FROM bot_memory_save_requests WHERE action='update' AND status='saved' HAVING count(*)=1")
 }

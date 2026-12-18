@@ -183,38 +183,16 @@ func memoryActionInput(in input) (string, input) {
 	op := in.str("op")
 	delete(in, "op")
 	if op == "find" {
-		scheduleFields(in, "topic", "query", "section_id", "offset")
-		if in["topic"] != nil {
-			return "read_memory_topic", in
-		}
-		require(in["section_id"] == nil, 400, "section_id requires topic")
-		if in["query"] == nil {
-			return "list_memory_topics", in
-		}
+		scheduleFields(in, "id", "query", "offset")
 		return "read_memory_index", in
 	}
-	scheduleFields(in, "text", "old_text", "topic", "id", "section_id", "rev")
-	target := in["id"] != nil || in["section_id"] != nil
-	require(target == (in["rev"] != nil) && (!target || op != "add"), 400, "target and rev required together")
-	data := input{"note": in["text"]}
-	if op == "forget" && target && in["text"] == nil {
-		data["note"] = mustJSON("撤回")
-	}
-	require(data["note"] != nil, 400, "missing text")
+	scheduleFields(in, "text", "id", "rev")
+	data := input{}
 	if op != "add" {
 		data["action"] = mustJSON(op)
 	}
-	if in["old_text"] != nil {
-		require(op == "update" && in.raw("old_text") != "", 400, "old_text requires update")
-		if target || in["topic"] != nil {
-			data["old_text"] = in["old_text"]
-		} else {
-			data["previous"] = in["old_text"]
-		}
-	}
-	for k, v := range map[string]string{"topic": "topic", "id": "entry_id", "section_id": "section_id", "rev": "expected_revision"} {
+	for k, v := range map[string]string{"text": "note", "id": "entry_id", "rev": "expected_revision"} {
 		if in[k] != nil {
-			require(in.raw(k) != "" || k == "rev", 400, "empty memory target")
 			data[v] = in[k]
 		}
 	}

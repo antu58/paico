@@ -114,6 +114,111 @@ func TestRestrictedCollaborationProjection(t *testing.T) {
 	}
 }
 
+func TestIngressProjectReattachment(t *testing.T) {
+	for _, mode := range []string{botJudged, requireApproval, fullTrust} {
+		t.Run(mode, func(t *testing.T) {
+			f, c := admittedIM(t, mode, "external")
+			user, task := f.p.UserID, c.SourceTaskID
+			project, target := id(), id()
+			exec(f.ctx, f.a.db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'secret project')", user, project)
+			exec(f.ctx, f.a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Target','seed','seed.webp')", user, target)
+			runtimeDeviceDispatcher(t, f)
+			op := digest(id())
+			ask := map[string]any{"question": "确认吗？"}
+			command := func(to string, status int) {
+				t.Helper()
+				if to == "owner" {
+					v := f.tool(f.sender, "ask_project_task", ask, status, op)
+					if status == 200 && (v["id"] != task || len(v) > 4) {
+						t.Fatal("excess question reply")
+					}
+					return
+				}
+				v := f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{"to": to, "description": "check"}}, status, digest(op+to))
+				if strings.Contains(string(mustJSON(v)), "project_") {
+					t.Fatal("project metadata in restricted reply")
+				}
+			}
+			targets := []string{"device:My laptop", "pai:" + target, "owner"}
+			if mode != botJudged {
+				for _, to := range targets[:2] {
+					command(to, 202)
+					command(to, 202)
+				}
+			}
+			command("owner", 200)
+			var worker, question, other, unrelated string
+			if mode != botJudged {
+				must(f.a.db.QueryRow("SELECT id FROM workers WHERE task_id=$1", task).Scan(&worker))
+				question = reauditAsk(t, f.a, f.p, "test-device", worker)
+				other = reauditInsertWorker(f.a, f.p, c.Bot, "test-device", "codex", "running", c.Session)
+				exec(f.ctx, f.a.db, "UPDATE workers SET task_id=$2 WHERE id=$1", other, task)
+				unrelated = reauditAsk(t, f.a, f.p, "test-device", other)
+			}
+			exec(f.ctx, f.a.db, "UPDATE items SET project_id=$2 WHERE id=$1", task, project)
+			for _, to := range targets {
+				command(to, 403)
+			}
+			if ingressLive(f.ctx, f.a.db, c) {
+				t.Fatal("reparented grant live")
+			}
+			exec(f.ctx, f.a.db, "UPDATE items SET project_id=NULL WHERE id=$1", task)
+			tx(f.ctx, f.a.db, func(q *sql.Tx) {
+				userLock(f.ctx, q, user)
+				f.a.changeTask(f.ctx, q, f.p, task, "", "", input{"project_id": mustJSON(project)})
+			})
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE task_id=$1 AND status='pending' AND target_id<>$2)", task, other)
+			if worker != "" {
+				f.fact(`SELECT FROM workers w JOIN decisions d ON d.target_id=w.id JOIN worker_commands c ON c.worker_id=w.id
+ WHERE w.id=$1 AND w.status='canceled' AND w.pending_question_id IS NULL AND d.status='expired' AND c.command_type='worker_cancel' AND c.decision_id=$2`, worker, question)
+			}
+			f.a.settleIngress(f.ctx)
+			f.a.settleIngress(f.ctx)
+			f.fact("SELECT FROM items WHERE id=$1 AND project_id=$2 AND status NOT IN ('done','canceled')", task, project)
+			exec(f.ctx, f.a.db, "UPDATE items SET project_id=NULL WHERE id=$1", task)
+			op = digest(id())
+			for _, to := range targets {
+				command(to, 403)
+			}
+			if other != "" {
+				tx(f.ctx, f.a.db, func(q *sql.Tx) {
+					userLock(f.ctx, q, user)
+					f.a.changeTask(f.ctx, q, f.p, task, "", "done", input{})
+					f.a.changeTask(f.ctx, q, f.p, task, "", "reopen", input{})
+					f.a.changeTask(f.ctx, q, f.p, task, "", "needs-you", input{"question": mustJSON("新决定")})
+				})
+				f.a.settleIngress(f.ctx)
+				f.fact("SELECT FROM decisions WHERE task_id=$1 AND task_epoch=2 AND status='pending'", task)
+				f.fact("SELECT FROM workers w JOIN decisions d ON d.target_id=w.id WHERE w.id=$1 AND w.pending_question_id=$2 AND w.status='waiting_user' AND d.status='pending'", other, unrelated)
+			}
+		})
+	}
+}
+
+func TestRevokedAdmissionCleanup(t *testing.T) {
+	f, c := admittedIM(t, botJudged, "question")
+	user, task := f.p.UserID, c.SourceTaskID
+	tx(f.ctx, f.a.db, func(q *sql.Tx) {
+		userLock(f.ctx, q, user)
+		f.a.changeTask(f.ctx, q, f.p, task, "", "canceled", input{})
+		f.a.changeTask(f.ctx, q, f.p, task, "", "reopen", input{})
+		f.a.changeTask(f.ctx, q, f.p, task, "", "needs-you", input{"question": mustJSON("新决定")})
+	})
+	f.a.settleIngress(f.ctx)
+	f.a.settleIngress(f.ctx)
+	f.fact("SELECT FROM items i JOIN decisions d ON (d.task_id,d.task_epoch)=(i.id,i.epoch) WHERE i.id=$1 AND i.epoch=2 AND i.status='needs-you' AND d.status='pending'", task)
+	project, source := id(), id()
+	tx(f.ctx, f.a.db, func(q *sql.Tx) {
+		userLock(f.ctx, q, user)
+		exec(f.ctx, q, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'改挂')", user, project)
+		f.a.proposeAdmission(f.ctx, q, user, c.Bot, "shared", source, originIM, "guest", "公开信息")
+		var key string
+		must(q.QueryRow("SELECT task_id FROM admissions WHERE source_id=$1", source).Scan(&key))
+		f.a.changeTask(f.ctx, q, f.p, key, "", "", input{"project_id": mustJSON(project)})
+	})
+	f.fact("SELECT FROM admissions a JOIN decisions d ON d.id=a.decision_id JOIN bot_sessions s ON s.id=a.session_id WHERE a.source_id=$1 AND a.status='revoked' AND d.status='expired' AND NOT s.needs_you", source)
+}
+
 func TestPrivateIMSecretGuard(t *testing.T) {
 	for _, scenario := range []string{"rejected", "mismatch", "before", "failed"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -128,11 +233,8 @@ func TestPrivateIMSecretGuard(t *testing.T) {
 			if scenario == "before" {
 				protect()
 			}
-			for _, topic := range []string{"", "备忘"} {
-				note := map[string]any{"note": "记录 " + value}
-				if topic != "" {
-					note["topic"] = topic
-				}
+			for _, prefix := range []string{"记录 ", "备忘\n"} {
+				note := map[string]any{"note": prefix + value}
 				if scenario == "before" {
 					f.tool(f.sender, "save_memory", note, 400)
 				} else if f.tool(f.sender, "save_memory", note, 200)["status"] != "pending" {
@@ -250,7 +352,10 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 					callback(in.Token, "use_action", save, 409)
 				}
 				callback(in.Token, "use_action", export, map[bool]int{true: 200, false: 403}[canWrite])
-				callback(in.Token, "read_memory_index", map[string]any{}, 200)
+				if bytes.Contains(callback(in.Token, "read_memory_index", map[string]any{}, 200), []byte(`"projects"`)) {
+					t.Error("project focus leaked to ingress")
+				}
+				callback(in.Token, "use_action", map[string]any{"action": "projects.list", "input": map[string]any{}}, 403)
 				callback(in.Token, "save_memory", map[string]any{"note": "测试偏好为简明摘要"}, map[bool]int{true: 200, false: 403}[canWrite])
 				callback(in.Token, "use_action", map[string]any{"action": "secrets.list", "input": map[string]any{}}, map[bool]int{true: 200, false: 403}[canExecute])
 				if canExecute {

@@ -8,7 +8,7 @@ import (
 // capability validation do not consume a request's retry eligibility.
 func readOnlyCollaborationTool(tool string) bool {
 	switch tool {
-	case "inspect_worker_progress", "search_workspace", "read_memory_topic", "read_memory_index", "read_skill":
+	case "inspect_worker_progress", "search_workspace", "read_memory_index", "read_skill":
 		return true
 	}
 	return strings.HasPrefix(tool, "list_") || strings.HasPrefix(tool, "lookup_")

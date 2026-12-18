@@ -9,7 +9,7 @@ import { constants, createReadStream } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agyAuthWatcher, agySession, agyUnified, hasAgyCredentials, agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, redactor, cachedAgyFamilies } from "./cloud-agents.mjs";
-import { botKernel, botTurnRules, syncBotContext, withoutCapability, preserveOwnerProjectPaths } from "./bot-context.mjs";
+import { botKernel, botTurnRules, syncBotContext, withoutCapability, conversationScope, preserveOwnerProjectPaths } from "./bot-context.mjs";
 import { argumentLimit, checkArgumentBudget, argumentsFor, copyHistory, mountNativeSkills, sandbox, sessionID, stageExecutable } from "./external-cli.mjs";
 import { redactReply, redactedTextProjection } from "./chat-stream.mjs";
 
@@ -685,7 +685,7 @@ export async function externalChat(body,control,ctx){
         write({id,method:"turn/start",params:{threadId,effort,input:[{type:"text",text:prompt,text_elements:[]}]}});
       },
     };
-    const cleanText=value=>clean(value,{preserveProjectPaths:preserveOwnerProjectPaths(body)}).trim();
+    const cleanText=value=>clean(value,{preserveProjectPaths:preserveOwnerProjectPaths(conversationScope(body))}).trim();
     const cleanReply=value=>redactReply(value,cleanText);
     const projection=onFrame?redactedTextProjection(onFrame,cleanText,()=>[...known,...paths]):null;
     let streamed="";

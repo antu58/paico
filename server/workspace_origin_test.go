@@ -107,7 +107,7 @@ func ownerFollowUp(t *testing.T, explicit bool) {
 			if in.Message == first {
 				f.tool(in.Token, "save_memory", map[string]any{"note": added}, 200)
 			}
-			if !strings.Contains(f.tool(in.Token, "read_memory_index", nil, 200)["content"].(string), added) {
+			if !strings.Contains(string(mustJSON(f.tool(in.Token, "read_memory_index", nil, 200)["entries"])), added) {
 				t.Error("owner edit unavailable")
 			}
 		}

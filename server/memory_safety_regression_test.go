@@ -21,55 +21,6 @@ func TestUnicodeExcerptOriginalOffsets(t *testing.T) {
 	}
 }
 
-func TestTopicUpkeepFenceRenameAndSelfReference(t *testing.T) {
-	f, dir, _ := personalFixture(t)
-	topic := "发布规范"
-	f.tool(f.sender, "save_memory", map[string]any{"topic": topic, "note": "验证正文"}, 200)
-	patch := func(text string) {
-		section := f.tool(f.sender, "read_memory_topic", map[string]any{"topic": topic}, 200)["sections"].([]any)[0].(map[string]any)
-		f.tool(f.sender, "save_memory", map[string]any{"action": "update", "section_id": section["section_id"], "expected_revision": section["revision"], "note": text}, 200)
-	}
-	patch("新版甲")
-	index := filepath.Join(dir, "MEMORY.md")
-	before := memoryContents(t, index)
-	token := personalUpkeepToken(f, "")
-	f.tool(token, "read_memory_topic", map[string]any{"topic": topic}, 200)
-	patch("新版乙")
-	if memoryContents(t, index) != before {
-		t.Fatal("test requires unchanged index")
-	}
-	stale := map[string]any{"topic": topic, "fact": "旧版", "detail": "旧版", "replace_topic": true}
-	f.tool(token, "remember_fact", stale, 409)
-	f.tool(token, "forget_fact", map[string]any{"topic": topic, "archive_to": "archive"}, 409)
-	key := testTopicPath(f, topic)
-	path := filepath.Join(dir, key)
-	if !strings.Contains(memoryContents(t, path), "新版乙") {
-		t.Fatal("lost owner edit")
-	}
-	f.tool(f.sender, "save_memory", map[string]any{"action": "rename", "topic": topic, "note": "发版红线"}, 200)
-	if body := memoryContents(t, index); strings.Contains(body, topic) || !strings.Contains(body, "专题：发版红线") || !strings.Contains(body, key) {
-		t.Fatal("stale pointer")
-	}
-	f.fact("SELECT FROM memory_revisions WHERE status='current' AND topic='' AND body LIKE '%专题：发版红线%'")
-	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM memory_revisions WHERE status='current' AND topic='' AND body LIKE '%专题：发布规范%')")
-	exec(f.ctx, f.a.db, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", f.p.UserID)
-	token = personalUpkeepToken(f, "")
-	f.tool(token, "read_memory_topic", map[string]any{"topic": "发版红线"}, 200)
-	idx := parsePersonalIndex(memoryContents(t, index))
-	f.tool(token, "demote_fact", map[string]any{"fact": idx.lines[idx.personal[0]], "topic": "发版红线"}, 200)
-	if body := memoryContents(t, path); strings.Contains(body, key) || strings.Count(body, "新版乙") != 1 {
-		t.Fatal("demotion created self reference")
-	}
-	// A fresh snapshot does not confer permission to overwrite a locked section.
-	exec(f.ctx, f.a.db, "UPDATE memory_revisions SET owner_locked=true WHERE topic<>'' AND status='current'")
-	f.tool(token, "read_memory_topic", map[string]any{"topic": "发版红线"}, 200)
-	stale["topic"] = "发版红线"
-	f.tool(token, "remember_fact", stale, 403)
-	if !strings.Contains(memoryContents(t, path), "新版乙") {
-		t.Fatal("lost locked section")
-	}
-}
-
 func TestUpkeepLongMessageAndCatchUp(t *testing.T) {
 	c := defaultUpkeepScheduleForTest(t)
 	f, _, mid := personalFixture(t)
@@ -83,7 +34,7 @@ func TestUpkeepLongMessageAndCatchUp(t *testing.T) {
 		t.Fatal("lost correction")
 	}
 	// Force a split and verify that no timestamp is acknowledged early.
-	page := a.upkeepExcerptSources(ctx, a.db, user, bot, nil, 1024)
+	page := a.upkeepExcerptSources(ctx, a.db, user, bot, nil, 1024, nil)
 	if !page.more || page.mark != nil || page.offsets[mid] <= 0 || !utf8.ValidString(page.text) {
 		t.Fatal("partial advance")
 	}
@@ -198,6 +149,62 @@ func TestOwnerTurnSecondSecretAfterRedaction(t *testing.T) {
 	}
 }
 
+func TestProjectSecretSource(t *testing.T) {
+	t.Setenv("PAICO_SECRET_STORE", "local")
+	t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
+	for _, order := range []string{"forward", "reverse", "failed", "denied"} {
+		t.Run(order, func(t *testing.T) {
+			f, _, mid := personalFixture(t)
+			c := f.a.calls[f.sender]
+			c.SourceMessageID, c.sourceGuard = mid, &sourceGuard{}
+			f.a.calls[f.sender] = c
+			x, y := id()[:14], id()[:14]
+			user, db, ctx := f.p.UserID, f.a.db, f.ctx
+			exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, f.project, c.Bot)
+			exec(ctx, db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, x+" 与 "+y)
+			if order == "reverse" {
+				x, y = y, x
+			}
+			attempt := func(text string, status int) {
+				t.Helper()
+				f.tool(f.sender, "use_action", map[string]any{"action": "projects.create", "input": map[string]string{"name": "新项目", "description": text}}, status)
+				for _, field := range []string{"description", "context_note", "relation_description"} {
+					data := map[string]any{"code": f.code, field: text}
+					if field == "context_note" {
+						data["append_context_note"] = true
+					}
+					f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": data}, status)
+					f.tool(f.sender, "propose_project_relation", map[string]any{"action": "link_existing", "code": f.code, field: text}, status)
+				}
+			}
+			save := func(handle, target, value string, status int) {
+				f.tool(f.sender, "use_action", map[string]any{"action": "secrets.save", "input": map[string]string{"handle": handle, "kind": "env", "target_name": target, "value": value}}, status)
+			}
+			save("ci", "FIRST", x, 201)
+			attempt("记录 "+x, 400)
+			switch order {
+			case "failed":
+				save("next", "PATH", y, 400)
+			case "denied":
+				f.tool(f.sender, "protect_secret_source", map[string]any{"tag": sourceTag([]byte(f.sender), y)}, 200)
+			default:
+				save("next", "SECOND", y, 201)
+			}
+			for _, v := range []string{x, y} {
+				attempt("核对 "+v, 400)
+			}
+			f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": map[string]string{"code": f.code, "description": "凭据代号 ci", "context_note": "只用 ci", "relation_description": "核对 ci"}}, 200)
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions) AND (SELECT count(*) FROM projects)=1")
+			f.send(f.sender, f.bots[1], nil, 202)
+			j, _ := f.claim()
+			view := j.Prompt + strings.Join(f.a.projectNotes(ctx, db, user, c.Bot), "") + string(f.a.lookupProjects(ctx, db, f.p, "", "", c.Bot))
+			if strings.Contains(view, x) || strings.Contains(view, y) || !strings.Contains(j.Prompt, "凭据代号 ci") {
+				t.Fatal("unsafe project context")
+			}
+		})
+	}
+}
+
 func TestSecretSourceCrossTurnProtection(t *testing.T) {
 	t.Setenv("PAICO_SECRET_STORE", "local")
 	t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
@@ -209,7 +216,7 @@ func TestSecretSourceCrossTurnProtection(t *testing.T) {
 	exec(ctx, a.db, "UPDATE bot_sessions SET title=$2,last_message_preview=$3 WHERE id=$1", f.origin, textPreview(original, 24), textPreview(original, 160))
 	c := callContext{Actor: p, Bot: f.bots[0], Session: f.origin, SourceMessageID: mid, Turn: f.turn, RootOrigin: originOwner, WorkspaceWriteMode: "direct", Permission: "plain_chat", Until: p.Expires, sourceGuard: &sourceGuard{}}
 	a.calls[f.sender] = c
-	note := map[string]any{"note": "说明：" + value, "topic": "handoff"}
+	note := map[string]any{"note": "说明：" + value}
 	if f.tool(f.sender, "save_memory", note, 200)["status"] != "pending" {
 		t.Fatal("early publication")
 	}
@@ -242,7 +249,7 @@ func TestSecretSourceCrossTurnProtection(t *testing.T) {
 	f.tool(f.sender, "save_memory", note, 400)
 	f.tool(f.sender, "save_memory", map[string]any{"note": "代号 fixture"}, 200)
 	up := personalUpkeepToken(f, "")
-	f.tool(up, "remember_fact", map[string]any{"fact": "unsafe", "topic": "test", "detail": value}, 400)
+	f.tool(up, "remember_fact", map[string]any{"fact": "unsafe\n" + value}, 400)
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM memory_revisions WHERE strpos(body,$1)>0)", value)
 	must(filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err == nil && info.Mode().IsRegular() && strings.Contains(memoryContents(t, path), value) {
@@ -250,4 +257,46 @@ func TestSecretSourceCrossTurnProtection(t *testing.T) {
 		}
 		return err
 	}))
+}
+
+func TestProjectSourceAfterWrite(t *testing.T) {
+	f, _, mid := personalFixture(t)
+	ctx, a, user := f.ctx, f.a, f.p.UserID
+	c := a.calls[f.sender]
+	c.SourceMessageID, c.sourceGuard = mid, &sourceGuard{}
+	a.calls[f.sender] = c
+	say := func(s string) { exec(ctx, a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, s) }
+	say("请新建项目春游计划")
+	project := f.tool(f.sender, "use_action", map[string]any{"action": "projects.create", "input": map[string]any{"name": "春游计划"}}, 201)
+	say("项目说明改成三月出发，代号 spring，职责是行程规划")
+	f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": project["code"], "description": "三月出发", "context_note": "代号 spring", "relation_description": "行程规划"}}, 200)
+	exec(ctx, a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, f.project, c.Bot)
+	value := id() + "中文"
+	f.tool(f.sender, "update_project", map[string]any{"code": f.code, "description": value, "context_note": "内容 " + value, "relation_description": value}, 200)
+	f.tool(f.sender, "save_memory", map[string]any{"note": "短行 " + value}, 200)
+	f.tool(f.sender, "save_memory", map[string]any{"note": strings.Repeat("记", 89) + value + strings.Repeat("记", 400)}, 200)
+	say("保存 " + value)
+	a.protectSecretSource(ctx, c, value, "", secretTag{})
+	f.tool(f.sender, "update_project", map[string]any{"code": f.code, "description": a.runtimeSecret}, 400)
+	f.send(f.sender, f.bots[1], nil, 202)
+	j, _ := f.claim()
+	check := func(text string) {
+		t.Helper()
+		if strings.Contains(text, value[:6]) || !strings.Contains(text, "[redacted]") {
+			t.Fatal("source not isolated")
+		}
+	}
+	check(j.Prompt)
+	check(strings.Join(a.projectNotes(ctx, a.db, user, c.Bot), ""))
+	check(string(a.lookupProjects(ctx, a.db, f.p, "", "", c.Bot)))
+	check(string(mustJSON(a.searchWorkspaceTool(ctx, c, input{"query": mustJSON(f.code), "scope": mustJSON("projects")}))))
+	check(a.hotPage(ctx, a.db, c))
+	setupNightlyScheduleFixture(t, f)
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input,turn_id) VALUES($1,$2,'user',$3,'{"owner_workbench":true}',$4)`, id(), f.origin, value, id())
+	attempt, claim := a.claimMemoryUpkeep(ctx, defaultUpkeepScheduleForTest(t), user, c.Bot, nil)
+	if claim != upkeepClaimed {
+		t.Fatal("missing upkeep")
+	}
+	check(attempt.payload["memory"].(string))
+	check(attempt.payload["message"].(string))
 }

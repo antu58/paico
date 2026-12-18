@@ -1,13 +1,12 @@
 package main
 
 import (
-	"context"
 	"regexp"
 	"strings"
 )
 
 // High-confidence secrets and managed credential locations must never
-// enter an index, topic, revision, backup, or projected project note.
+// enter an index, revision, backup, or projected project note.
 var privateMemoryContent = regexp.MustCompile(`(?i)-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[A-Za-z0-9_-]{35}\b|\b(?:sk|rk)_live_[A-Za-z0-9]{16,}|\b(?:postgres(?:ql)?|mysql|redis|https?)://[^\s/:@]+:[^\s/@]{6,}@|\b(?:github_pat_|xox[baprs]-|Bearer[ \t]+)[A-Za-z0-9_./+=-]{12,}|["']?\b(?:access[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|token|password|passwd|secret|authorization|cookie)\b["']?\s*[:=]\s*["']?[^\s,"';{}；，。]{10,}|(?:^|[\s/\\])(?:\.ssh|\.gnupg|\.aws|\.kube|\.env(?:\.[^\s/\\]*)?|\.codex[/\\]auth\.json|\.claude[/\\]\.credentials\.json)(?:$|[\s/\\])|/data/(?:user-cli-homes|user-tool-homes|bot-workspaces)/`)
 
 func (a *app) checkMemoryContent(s, token string) {
@@ -40,53 +39,12 @@ func (s revisionStore) checkWithdrawals(entries []memoryEntry, source, ref strin
 		instruction = strings.Trim(restoreInstruction.ReplaceAllString(instruction, ""), " ：:，,。.!！")
 	}
 	require(!exists(s.ctx, s.t, `SELECT 1 FROM jsonb_array_elements($3::jsonb) a
- CROSS JOIN LATERAL (
-    SELECT memory_keys(a->>'body') AS k
-    UNION SELECT memory_keys(regexp_replace(line,'^#{1,6}[[:space:]]+',''))
-      FROM regexp_split_to_table(a->>'body',chr(10)) line WHERE line ~ '^#{1,6}[[:space:]]'
- ) fingerprints
+ CROSS JOIN LATERAL memory_keys(a->>'body') k
  JOIN memory_tombstones d ON d.user_id=$1 AND d.bot_id=$2 AND d.fingerprint=k
- WHERE a->>'entry_id'<>''
- AND NOT EXISTS (SELECT 1 FROM memory_revisions r WHERE r.user_id=$1 AND r.bot_id=$2
+ WHERE NOT EXISTS (SELECT 1 FROM memory_revisions r WHERE r.user_id=$1 AND r.bot_id=$2
     AND r.entry_id=a->>'entry_id' AND r.revision=(a->>'revision')::bigint-1 AND k IN (SELECT memory_keys(r.body)))
  AND NOT EXISTS (SELECT 1 FROM session_messages m WHERE m.id=$4 AND m.created_at>d.withdrawn_at
     AND k IN (SELECT memory_keys($5)))`, s.user, s.bot, string(mustJSON(entries)), ref, instruction), 409, "MEMORY_WITHDRAWN: 已撤回，仅主人新的明确指示可重新记录")
-}
-
-// A restored pre-withdrawal Markdown backup must not bypass revision checks
-// on the hot read path. Compare only personal lines, not managed projections.
-func verifyWithdrawnIndex(ctx context.Context, q querier, user, bot string, idx personalIndex) {
-	var expected string
-	must(q.QueryRowContext(ctx, `SELECT CASE WHEN
-      EXISTS(SELECT FROM memory_tombstones WHERE user_id=$1 AND bot_id=$2) AND
-      EXISTS(SELECT FROM memory_revisions WHERE user_id=$1 AND bot_id=$2 AND topic='')
-      THEN (SELECT encode(sha256(convert_to(coalesce(string_agg(body||chr(10),'' ORDER BY position),''),'UTF8')),'hex')
-        FROM memory_revisions WHERE user_id=$1 AND bot_id=$2 AND topic='' AND status='current')
-      ELSE '' END`, user, bot).Scan(&expected))
-	require(expected == "" || expected == idx.personalDigest(), 409, "MEMORY_SNAPSHOT_CHANGED: 记忆快照与版本不一致")
-}
-
-func (s revisionStore) pinExisting(body, note, ref string) bool {
-	rows := s.current("", body)
-	at := -1
-	for n, r := range rows {
-		if factKey(r.Body) == factKey(note) {
-			require(at < 0, 409, "匹配不唯一，请指定 id 和 rev")
-			at = n
-		}
-	}
-	if at < 0 || rows[at].Locked {
-		return false
-	}
-	entry := rows[at]
-	changed(s.ctx, s.t, `UPDATE memory_revisions SET status='superseded',retract_reason='pinned'
-        WHERE user_id=$1 AND bot_id=$2 AND entry_id=$3 AND status='current'`, s.user, s.bot, entry.ID)
-	entry.Revision++
-	entry.Locked = true
-	added := make([]memoryEntry, at+1)
-	added[at] = entry
-	s.insert(added, "owner_pinned", ref)
-	return true
 }
 
 func (s revisionStore) withdraw(r memoryEntry, next string) {

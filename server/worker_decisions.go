@@ -233,14 +233,12 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 		storeWorkerCommand(ctx, t, job, protocol.WorkerResume, qid, &decision)
 	})
 	// No socket side effects may escape a transaction that has rolled back.
-	a.pushWorkerCommands(context.WithoutCancel(ctx), p.UserID, job.NodeID)
-	if cancel {
-		a.cleanupDeletedSkills(context.WithoutCancel(ctx), p.UserID)
-		a.collaborationDispatcher().signal()
-	}
 	status := "running"
 	if cancel {
 		status = "canceled"
+		a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID)
+	} else {
+		a.pushWorkerCommands(context.WithoutCancel(ctx), p.UserID, job.NodeID)
 	}
 	jsonOut(w, 200, map[string]string{"worker_id": worker, "status": status, "session_id": session})
 }
@@ -289,8 +287,12 @@ func (a *app) cancelMemberWorker(ctx context.Context, p actor, worker string, ca
 		require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, job.NodeID, p.Subject), 403, "device owner mismatch")
 		cancelWorkerTx(ctx, t, job, session, firstConfigured(questionID, id()))
 	})
-	a.pushWorkerCommands(context.WithoutCancel(ctx), p.UserID, job.NodeID)
-	a.cleanupDeletedSkills(context.WithoutCancel(ctx), p.UserID)
-	a.collaborationDispatcher().signal()
+	a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID)
 	return map[string]string{"worker_id": worker, "status": "canceled", "session_id": session}
+}
+
+func (a *app) workerCanceled(ctx context.Context, user, node string) {
+	a.pushWorkerCommands(ctx, user, node)
+	a.cleanupDeletedSkills(ctx, user)
+	a.collaborationDispatcher().signal()
 }

@@ -259,10 +259,9 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	if strings.Contains(string(pref), nodePreferencePrefix) || exists(ctx, db, "SELECT 1 FROM bots WHERE id=$1 AND last_node_id IS NOT NULL", member) {
 		t.Fatal("deleted node preference retained")
 	}
-	// Both forms of the managed preference remain reserved, while ordinary
-	// user memory is still writable.
+	// Only marked platform lines are reserved.
 	invoke(a.memory, "POST", member, `{"content":"日常设备使用记录"}`, 200)
-	for _, prefix := range []string{legacyNodePreferencePrefix, devicePreferencePrefix} {
-		invoke(a.memory, "POST", member, string(mustJSON(map[string]string{"content": prefix + "desktop-1；Agent：codex"})), 400)
+	for _, prefix := range []string{"- 最近成功执行任务的工作节点：", devicePreferencePrefix, devicePreferenceEnglish} {
+		invoke(a.memory, "POST", member, string(mustJSON(map[string]string{"content": prefix + "desktop-1；Agent：codex"})), 200)
 	}
 }

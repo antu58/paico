@@ -285,13 +285,3 @@ func TestReportFencingAndReservation(t *testing.T) {
 		t.Fatal("old epoch admitted")
 	}
 }
-
-func TestTopicPreviewStripsOnlyHeadingSyntax(t *testing.T) {
-	note := "## 2026-12-17\n\n### Release notes\n- C# and issue #66\n## 2026-12-18\n1. Done"
-	if got := topicPreview(note, 96); got != "Release notes C# and issue #66 Done" {
-		t.Fatal(got)
-	}
-	if got := topicPreview("## 2026-12-17 Result", 6); got != "Result" {
-		t.Fatal(got)
-	}
-}

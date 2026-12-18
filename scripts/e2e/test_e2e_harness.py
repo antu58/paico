@@ -132,7 +132,7 @@ class Harness(unittest.TestCase):
             code, output = self.cli('--list')
             self.assertEqual(code, 0)
             self.assertEqual(len(output.splitlines()), sum(len(m.CASES) for m, _, _ in runner.SUITES.values()))
-            for item in ('memory M-10', 'tasks T-8', 'tasks T-9', 'ingress I-5', 'secrets S-3'):
+            for item in ('memory M-10', 'tasks T-8', 'tasks T-9', 'tasks T-10', 'tasks T-11', 'ingress I-5', 'secrets S-3'):
                 self.assertIn(item, output)
             code, output = self.cli('--suite', 'memory', '--case', 'M-3', '--list')
             self.assertEqual(code, 0)
@@ -276,6 +276,75 @@ class Harness(unittest.TestCase):
                         dict(last=complete + batch), dict(last=seed + prior + saved), dict(last=final)]:
             with self.subTest(case=list(failure)), self.assertRaises(Check):
                 run(**failure)
+
+    def test_m3_requires_both_complete_versions_and_withdrawal_without_observer(self):
+        key, tail, new = uid(), uid()[:8], uid()[:8]
+        page = f'- 发布约定 [id={key}]'
+        for broken in (0, 1, 2, 3):
+            f = Mock()
+            f.pair.return_value = (uid(), uid())
+            f.memory.side_effect = [page, page, '']
+            f.chat.side_effect = [tail, '', new, '', '无。']
+
+            def read(url):
+                self.assertTrue(url.endswith('?entry_id=' + key))
+                rev = f.api.get.call_count
+                body = f.api.post.call_args.args[1]['content']
+                if rev == 2:
+                    body = body[:-8] + new
+                if rev == broken:
+                    body = body[:50] + body[51:]
+                row = {'entry_id': key, 'revision': rev, 'body': body}
+                return {'entries': [row] if rev < 3 or broken == 3 else []}
+
+            f.api.get.side_effect = read
+            with patch.object(runner.memory, 'uid', side_effect=[tail, new]):
+                if broken:
+                    with self.assertRaisesRegex(Check, '中段|撤回后'):
+                        runner.memory.long_entry(f)
+                else:
+                    runner.memory.long_entry(f)
+                    f.evidence.assert_not_called()
+
+    def test_t10_rejects_leaked_title_or_hidden_403(self):
+        f = Mock(projects=set(), tag=uid())
+        sender, receiver, origin, target, task, project, mark = (uid() for _ in range(7))
+        f.pair.return_value = sender, origin
+        f.bot.return_value = receiver
+        f.api.post.return_value = {'id': project, 'code': 'P-001'}
+        f.api.get.return_value = {'bot_ids': [sender]}
+        f.until.return_value = card = {'id': uid(), 'title': mark[:8], 'request_body': '计算',
+                                      'result_summary': mark[:8] + ' 2627', 'target_session_id': target, 'task_id': uid()}
+        f.workers.return_value = [{'node_id': 'cloud', 'project_id': project, 'task_id': task}]
+        f.terminal.return_value = {'log_summary': '2627'}
+        f.tasks.return_value = [{'id': task, 'project_id': project, 'bot_id': receiver}]
+        sent, received = [['cards.send', 202]], [['tasks.create', 201], ['cards.send', 202], ['tasks.update', 403]]
+        header = runner.tasks.sha256(('校验批次：' + mark[:8]).encode()).hexdigest()
+        with patch.object(runner.tasks, 'uid', return_value=mark):
+            with self.assertRaisesRegex(Check, '项目背景'):
+                runner.tasks.project_handoff(f)
+            card['title'] = '核对批次'
+            f.evidence.return_value = None
+            runner.tasks.project_handoff(f)
+            f.evidence.side_effect = [[header], [sent, received]]
+            with self.assertRaisesRegex(Check, '权限不符'):
+                runner.tasks.project_handoff(f)
+
+    def test_t11_requires_restricted_mask_and_successful_lookup(self):
+        f = Mock(projects=set())
+        f.pair.return_value = (uid(), uid())
+        f.api.post.return_value = {'id': uid(), 'code': 'P-001'}
+        f.chat.side_effect = lambda *_: f.api.post.call_args.args[1]['description']
+        f.webhook.return_value = {'session_id': uid()}
+        f.evidence.return_value = [[['projects.list', 403]]]
+        for text, failure in [('路径为/Users/张三/file，核对完成。', '泄漏'), ('路径为[redacted-path]复核表.xlsx，核对完成。', '泄漏'),
+                              ('路径为[redacted-path]，核对完成。', '查询回执')]:
+            f.messages.return_value = [{'role': 'assistant', 'content': text}]
+            with self.assertRaisesRegex(Check, failure):
+                runner.tasks.engineering_paths(f)
+
+        f.evidence.return_value = None
+        runner.tasks.engineering_paths(f)
 
     def test_t5_rejects_success_or_missing_exit_evidence(self):
         api = Mock(timeout=1)

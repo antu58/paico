@@ -7,7 +7,6 @@ import (
 )
 
 const nodePreferencePrefix = "<!-- skiff:node-preference --> "
-const legacyNodePreferencePrefix = "- 最近成功执行任务的工作节点："
 const devicePreferencePrefix = "- 最近成功执行任务的设备："
 
 const devicePreferenceEnglish = "- Last successful device: "
@@ -16,18 +15,11 @@ func replaceNodePreference(old, node, engine string) string {
 	return localizedNodePreference("", old, node, engine)
 }
 func localizedNodePreference(lang, old, node, engine string) string {
-	// Legacy server-authored lines had this exact shape. Preserve ordinary
-	// user notes even when they mention the same device elsewhere.
 	lines := strings.Split(old, "\n")
 	out := make([]string, 0, len(lines))
 	for _, line := range lines {
 		if strings.HasPrefix(line, nodePreferencePrefix) {
 			continue
-		}
-		if head, ok := strings.CutPrefix(line, legacyNodePreferencePrefix); ok {
-			if n, e, ok := strings.Cut(head, "；Agent："); ok && validNode.MatchString(n) && allowedEngine[e] {
-				continue
-			}
 		}
 		out = append(out, line)
 	}
@@ -42,9 +34,8 @@ func localizedNodePreference(lang, old, node, engine string) string {
 }
 
 func (a *app) writeNodePreference(ctx context.Context, t *sql.Tx, user, bot, node, engine string) {
-	a.appendPersonalMemoryTx(ctx, t, user, bot, "", func(m *memoryEdit) {
-		m.index(localizedNodePreference(m.lang, m.core.body, node, engine))
-		m.action = "upkeep"
+	a.editPreference(ctx, t, user, bot, "", "upkeep", func(body string) string {
+		return localizedNodePreference(userLanguage(ctx, t, user), body, node, engine)
 	})
 }
 

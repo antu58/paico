@@ -94,6 +94,7 @@ const (
 // the initiating owner exchange and (only on a cold start) its prior context.
 // A later interjection never becomes the source of the device request.
 func (a *app) handoffPrompt(ctx context.Context, call callContext, prompt, dispatchTurn string, cold bool) string {
+	mask := a.sourceMask(ctx, a.db, call.Actor.UserID)
 	rows, err := a.db.QueryContext(ctx, `SELECT m.role,m.content FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
 		LEFT JOIN session_messages origin ON origin.session_id=m.session_id AND origin.role='user' AND origin.id=coalesce(m.reply_to_message_id,m.id)
 		WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND m.id<>$5 AND m.turn_id IS DISTINCT FROM $4
@@ -128,7 +129,7 @@ func (a *app) handoffPrompt(ctx context.Context, call callContext, prompt, dispa
 			truncated = true
 			break
 		}
-		content = a.searchRedact(content)
+		content = a.searchRedact(mask.text(content))
 		// Quote each message so line breaks and any literal boundary marker
 		// in historical input remain data, not a new message boundary.
 		line := role + ": " + strconv.Quote(content) + "\n"
