@@ -1804,12 +1804,13 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   background-color: var(--composer-send-hover);
 }
 .send-button.stop-response:enabled {
-  background-color: var(--text);
-  color: var(--composer-bg);
+  background-color: var(--attach-bg);
+  color: var(--text);
   box-shadow: none;
 }
-.send-button.stop-response:hover:enabled { opacity: .86; }
-.stop-response > span { width: 11px; height: 11px; border-radius: 2px; background: currentColor; }
+.stop-response:hover:enabled { background-color: color-mix(in srgb, var(--attach-bg), var(--text) 6%); }
+.stop-response:active:enabled { background-color: color-mix(in srgb, var(--attach-bg), var(--text) 11%); }
+.stop-response > span { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
 .primary:hover:not(:disabled) {
   background: var(--accent-strong);
 }

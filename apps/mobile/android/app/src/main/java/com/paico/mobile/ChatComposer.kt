@@ -343,8 +343,8 @@ internal fun ChatComposer(
                                     enabled = "stop:$turn" !in model.chatControlsInFlight,
                                     modifier = Modifier.size(48.dp).testTag("stop-$turn").semantics { contentDescription = label }
                                 ) {
-                                    Box(Modifier.size(33.dp).background(linear.ink, CircleShape), contentAlignment = Alignment.Center) {
-                                        Box(Modifier.size(11.dp).background(linear.composerBg, RoundedCornerShape(2.dp)))
+                                    Box(Modifier.size(33.dp).background(linear.composerControlBg, CircleShape), contentAlignment = Alignment.Center) {
+                                        Box(Modifier.size(10.dp).background(linear.ink, RoundedCornerShape(2.dp)))
                                     }
                                 }
                             }

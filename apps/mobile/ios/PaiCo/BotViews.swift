@@ -995,7 +995,7 @@ struct BotChat: View {
                                 .font(.system(size: 17, weight: .medium))
                                 .foregroundStyle(SkiffTheme.muted)
                                 .frame(width: 33, height: 33)
-                                .background(LinearStyle.adaptive(dark: 0x1E212A, light: 0xF1F2F6), in: Circle())
+                                .background(SkiffTheme.composerControlBg, in: Circle())
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
@@ -1019,9 +1019,9 @@ struct BotChat: View {
                         Button {
                             Task { await state.stopChat(sessionID: session.id, turnID: turn) }
                         } label: {
-                            RoundedRectangle(cornerRadius: 2).fill(SkiffTheme.composerBg)
-                                .frame(width: 11, height: 11)
-                                .frame(width: 33, height: 33).background(SkiffTheme.ink, in: Circle())
+                            RoundedRectangle(cornerRadius: 2).fill(SkiffTheme.ink)
+                                .frame(width: 10, height: 10)
+                                .frame(width: 33, height: 33).background(SkiffTheme.composerControlBg, in: Circle())
                                 .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).disabled(state.stoppingTurns.contains(turn))

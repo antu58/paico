@@ -1,7 +1,6 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.paico.mobile
 
-import androidx.compose.ui.graphics.Color
 import android.content.ClipData
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -73,7 +72,7 @@ internal fun AttachmentPicker(model: AppModel, enabled: Boolean) {
     }
 
     Box(contentAlignment = Alignment.Center) {
-        Box(Modifier.size(33.dp).background(if (linear.dark) Color(0xFF1E212A) else Color(0xFFF1F2F6),
+        Box(Modifier.size(33.dp).background(linear.composerControlBg,
             androidx.compose.foundation.shape.CircleShape))
         LinearIconAction(
             glyph = "+",

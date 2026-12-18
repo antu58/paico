@@ -99,10 +99,9 @@ internal data class LinearPalette(
     val composerSendShadow: Color,
     val composerSendDisabledBg: Color,
     val composerSendDisabledFg: Color,
-    val composerStopBg: Color = Color(0xFFF2F2F2),
-    val composerStopFg: Color = Color(0xFF181818),
     val dark: Boolean = false
 ) {
+    val composerControlBg: Color get() = if (dark) Color(0xFF1E212A) else Color(0xFFF1F2F6)
     val userBubble: Color get() = if (dark) Color(0xFF17181C) else Color(0xFFF2F3F6)
     val draftPrefix: Color get() = if (dark) Color(0xFFEA7E83) else unreadDot
     val paiAvatar: Color get() = if (dark) Color(0xFF23252A) else Color(0xFFE2E5EA)
@@ -126,7 +125,6 @@ internal val LinearDark = LinearPalette(
     composerBg = Color(0xFF111215), composerShadow = Color(0x6B000000),
     composerSendBg = Color(0xFF636FE0), composerSendShadow = Color(0x57636FE0),
     composerSendDisabledBg = Color(0xFF23252A), composerSendDisabledFg = Color(0xFF62666D),
-    composerStopBg = Color(0xFF2A2C31), composerStopFg = Color(0xFFF7F8F8),
     dark = true
 )
 
@@ -147,7 +145,6 @@ internal val LinearLight = LinearPalette(
     composerBg = Color.White, composerShadow = Color(0x160F172A),
     composerSendBg = Color(0xFF5E6AD2), composerSendShadow = Color(0x475E6AD2),
     composerSendDisabledBg = Color(0xFFE6E8EC), composerSendDisabledFg = Color(0xFF9AA0AA),
-    composerStopBg = Color(0xFFF2F2F2), composerStopFg = Color(0xFF181818),
     dark = false
 )
 

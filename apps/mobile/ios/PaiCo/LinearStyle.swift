@@ -69,8 +69,7 @@ enum LinearStyle {
     static let composerSendShadow = adaptive(dark: 0x636FE0, light: 0x5E6AD2, darkAlpha: 0.34, lightAlpha: 0.28)
     static let composerSendDisabledBg = adaptive(dark: 0x23252A, light: 0xE6E8EC)
     static let composerSendDisabledFg = adaptive(dark: 0x62666D, light: 0x9AA0AA)
-    static let composerStopBg = adaptive(dark: 0x2A2C31, light: 0xF2F2F2)
-    static let composerStopFg = adaptive(dark: 0xF7F8F8, light: 0x181818)
+    static let composerControlBg = adaptive(dark: 0x1E212A, light: 0xF1F2F6)
 
     // Semantic colors
     static let amber = adaptive(dark: 0xD5AF76, light: 0x916326)
