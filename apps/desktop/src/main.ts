@@ -617,8 +617,14 @@ function installIpc() {
       if (window && !window.isDestroyed() && new URL(window.webContents.getURL() || "about:blank").origin === trustedOrigin)
         window.webContents.send("skiff:update-state", state, open);
     };
+    let activeUpdateNotice: Notification | undefined;
+    app.once("quit", () => {
+      activeUpdateNotice?.close();
+      activeUpdateNotice = undefined;
+    });
     const updater = new AppUpdater({
-      gateway: gateway(), settings: desktopSettingsPath(), platform: process.platform === "darwin" ? "macos" : "windows",
+      gateway: () => gateway().replace(/\/+$/, ""), settings: desktopSettingsPath(),
+      platform: process.platform === "darwin" ? "macos" : "windows",
       arch: process.arch, current: desktopBuild,
       target: { packaged: app.isPackaged, exe: process.execPath, bundleId: loadBuildConfig(app.isPackaged).apple_bundle_id },
       request: (url, options) => desktopSession().fetch(url, options),
@@ -628,8 +634,14 @@ function installIpc() {
         const zh = /^zh(?:[-_]|$)/i.test(systemLocale());
         const title = (zh ? "发现新版本 " + release.label : "Version " + release.label + " available")
           + (beta ? zh ? " · 测试版" : " · Beta" : "");
+        activeUpdateNotice?.close();
         const note = new Notification({ title, body: release.notes || localizedAppName(systemLocale()) });
-        note.on("click", () => {
+        activeUpdateNotice = note;
+        const clear = () => { if (activeUpdateNotice === note) activeUpdateNotice = undefined; };
+        note.once("close", clear);
+        note.once("failed", clear);
+        note.once("click", () => {
+          clear();
           showWindow();
           publish(updater.state, true);
         });

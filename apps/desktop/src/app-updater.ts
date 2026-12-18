@@ -65,7 +65,7 @@ export class AppUpdater {
   verifiedZip?: string;
 
   constructor(private config: {
-    gateway: string; settings: string; platform: "macos" | "windows"; arch: string; current: Build;
+    gateway: () => string; settings: string; platform: "macos" | "windows"; arch: string; current: Build;
     target: InstallTarget; request: Request; publish: (state: UpdateState) => void;
     notify: (release: NonNullable<UpdateState["release"]>, beta: boolean) => boolean; quit: () => void;
   }) {
@@ -88,10 +88,11 @@ export class AppUpdater {
     const query = new URLSearchParams({ platform, arch, channel, current_version: current.version, current_build: String(current.build_number) });
     if (!this.state.release) this.set({ beta, status: "checking" });
     try {
-      const response = await request(`${gateway}/release/v1/public/apps/skiff/check?${query}`, { ...options, signal: AbortSignal.timeout(15000) });
+      const origin = gateway();
+      const response = await request(`${origin}/release/v1/public/apps/skiff/check?${query}`, { ...options, signal: AbortSignal.timeout(15000) });
       if (!response.ok || response.redirected) return;
       const { has_update, force_update, latest } = await response.json() as ReleaseCheck;
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || origin !== gateway()) return;
       const prefs = readDesktopSettings(settings);
       if (has_update !== true || !latest || latest.channel !== channel || !latest.release_id || !newer(current, latest) ||
           (prefs.dismissedUpdate === latest.release_id && !force_update)) {
@@ -102,10 +103,10 @@ export class AppUpdater {
       const files = latest.artifacts.filter(file => /\.zip$/i.test(file.filename));
       const artifact = files.find(file => file.arch === arch) ?? files.find(file => file.arch === "universal");
       if (!artifact) return;
-      downloadURL(artifact.download_url, gateway);
+      const download_url = downloadURL(artifact.download_url, origin);
       const release = { id: latest.release_id, label: `${latest.version} (${latest.build_number})`, forced: force_update === true,
         notes: latest.release_notes?.trim().slice(0, 240) || "" };
-      this.candidate = { build: latest, artifact };
+      this.candidate = { build: latest, artifact: { ...artifact, download_url } };
       this.set({ beta, release, status: "available" });
       const notified = Array.isArray(prefs.notifiedUpdates) ? prefs.notifiedUpdates : [];
       if (!notified.includes(release.id) && notify(release, beta))
@@ -146,7 +147,9 @@ export class AppUpdater {
       this.verifiedZip = undefined;
       folder = await mkdtemp(join(tmpdir(), "paico-update-"));
       const zip = join(folder, "PaiCo.zip");
-      await download(artifact, gateway, request, zip, progress);
+      const origin = gateway();
+      await download(artifact, origin, request, zip, progress);
+      if (origin !== gateway()) throw Error("download");
       this.set({ beta, release, status: "verifying" });
       await installArchive(zip, build, target);
       this.set({ beta, release, status: "installing" });

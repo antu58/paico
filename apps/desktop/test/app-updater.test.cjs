@@ -26,7 +26,7 @@ function temporary(t) {
 
 function setup(t, request) {
   const notices = [], states = [];
-  const config = { settings: join(temporary(t), "settings.json"), current, platform: "macos", arch: "arm64", gateway,
+  const config = { settings: join(temporary(t), "settings.json"), current, platform: "macos", arch: "arm64", gateway: () => gateway,
     target: { packaged: false }, request, notify: item => { notices.push(item); return true; }, publish: state => states.push(state),
     quit: () => assert.fail("unexpected quit") };
   return { updater: new AppUpdater(config), config, notices, states };
@@ -80,6 +80,29 @@ test("check sends this platform's version and integer build; dismissed releases 
   await restored.check();
   restored.dismiss("r12");
   assert.equal(restored.state.release.forced, true);
+});
+
+test("gateway changes invalidate in-flight checks and never retarget a relative download", async t => {
+  const requests = [];
+  const { updater, config, notices } = setup(t, async url => {
+    requests.push(new URL(url).origin);
+    const result = release();
+    result.latest.artifacts = [{ ...artifact, download_url: "/download" }];
+    return Response.json(result);
+  });
+  let origin = gateway;
+  config.gateway = () => origin;
+  const old = updater.check();
+  origin = "https://other.example.org";
+  await old;
+  assert.equal(updater.state.status, "idle");
+  assert.deepEqual(notices, []);
+  await updater.check();
+  assert.equal(updater.state.status, "available");
+  origin = gateway;
+  await updater.install("r12");
+  assert.equal(updater.state.error, "download");
+  assert.deepEqual(requests, [gateway, "https://other.example.org"]);
 });
 
 test("optional service failures are silent and a stale stable check cannot replace beta", async t => {
