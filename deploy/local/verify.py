@@ -39,11 +39,13 @@ def eventually(fn, timeout=45):
 def main():
     anonymous = Client()
     assert 'id="root"' in anonymous.request("/")
+    missing = anonymous.request("/nonexistent", expected=404)
+    assert missing == (ROOT / "apps/web/public/404.html").read_text()
     for path in ("/operations", "/operations/", "/operations/nested", "/skiff/operations",
-                 "/skiff/operations/", "/_internal/ops-auth", "/internal/admin-session",
-                 "/identity-api/internal/admin-session"):
+                 "/skiff/operations/", "/_internal/ops-auth", "/internal/admin-session"):
         page = anonymous.request(path, expected=404)
-        assert "<script" not in str(page).lower()
+        assert page == missing
+    assert isinstance(anonymous.request("/identity-api/internal/admin-session", expected=404), dict)
     check("root workspace, hidden operations and private Identity probe")
     assert anonymous.request("/api/capabilities")["auto_registration_enabled"] is False
     anonymous.request("/api/me", expected=401)

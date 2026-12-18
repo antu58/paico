@@ -17,6 +17,8 @@ DEPLOY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEPLOY / "dev"))
 from public_config import render_edge
 
+NOT_FOUND = (DEPLOY.parent / "apps/web/public/404.html").read_bytes()
+MISSING = (404, None, NOT_FOUND, "no-store")
 HOST = "paico.example.com"
 EXTRA = """server {
         listen 443 ssl;
@@ -40,14 +42,21 @@ def port(container, inner):
     return int(command("docker", "port", container, f"{inner}/tcp").rsplit(":", 1)[1])
 
 
-def request(port_number, host, path, method="GET", tls=False, role="guest"):
+def request(port_number, host, path, method="GET", tls=False, role="guest", accept="*/*"):
     conn = (http.client.HTTPSConnection("127.0.0.1", port_number,
                                        context=ssl._create_unverified_context(), timeout=5)
             if tls else http.client.HTTPConnection("127.0.0.1", port_number, timeout=5))
     try:
-        conn.request(method, path, headers={"Host": host, "Cookie": "fixture=" + role})
+        conn.request(method, path, headers={"Host": host, "Accept": accept, "Cookie": "fixture=" + role})
         response = conn.getresponse()
-        return response.status, response.getheader("Location"), response.read(), response.getheader("Cache-Control")
+        assert "/" not in response.getheader("Server", "")
+        body = response.read()
+        if body == NOT_FOUND:
+            assert response.status == 404
+            assert response.getheader("Content-Type", "").startswith("text/html")
+            assert response.getheader("Referrer-Policy") == "no-referrer", (host, path)
+            assert response.getheader("X-Content-Type-Options") == "nosniff"
+        return response.status, response.getheader("Location"), body, response.getheader("Cache-Control")
     finally:
         conn.close()
 
@@ -57,12 +66,16 @@ def check_paths(port_number, host, tls):
         assert request(port_number, host, path, tls=tls)[:3] == (200, None, b"workbench fixture")
     for path in ("/skiff", "/skiff/"):
         assert request(port_number, host, path + "?x=1", tls=tls)[:2] == (308, "/?x=1")
+    for path in ("/nonexistent", "/404.html", "/assets/missing.js", "/_internal/ops-auth"):
+        assert request(port_number, host, path, tls=tls) == MISSING, path
+    for path in ("/nonexistent", "/operations"):
+        assert request(port_number, host, path, method="HEAD", tls=tls) == (404, None, b"", "no-store")
+    assert request(port_number, host, "/api/missing", tls=tls, accept="text/html") == MISSING
+    assert request(port_number, host, "/api/missing", tls=tls)[:3] == (404, None, b"{}")
     for prefix in ("/operations", "/skiff/operations"):
         for suffix in ("", "/", "/nested/asset.js", "/?code=fixture"):
             for role in ("guest", "user"):
-                status, location, body, cache = request(port_number, host, prefix + suffix, tls=tls, role=role)
-                assert (status, location, cache) == (404, None, "no-store"), (prefix, status, location)
-                assert b"workbench" not in body and b"script" not in body
+                assert request(port_number, host, prefix + suffix, tls=tls, role=role) == MISSING, (prefix, suffix, role)
         status, location, _, cache = request(port_number, host, prefix + "?x=1", tls=tls, role="admin")
         assert (status, location, cache) == (308, "/operations/?x=1", "no-store")
         assert request(port_number, host, prefix + "/missing.js", tls=tls, role="admin")[0] == 404
@@ -76,7 +89,6 @@ def check_paths(port_number, host, tls):
     for api in ("/login", "/login/codes", "/admin/users", "/push/v1/admin/apps", "/api/me",
                 "/ws/", "/file/", "/v1/", "/identity-api/api/me", "/__gateway/readyz"):
         assert request(port_number, host, api, method="POST", tls=tls)[2] == b"identity fixture"
-    assert request(port_number, host, "/assets/missing.js", tls=tls)[0] == 404
 
 
 def verify(directory, dev, extra=False):
@@ -84,6 +96,7 @@ def verify(directory, dev, extra=False):
     directory.mkdir()
     static = directory / "html"
     (static / "assets").mkdir(parents=True)
+    (static / "404.html").write_bytes(NOT_FOUND)
     (static / "index.html").write_text("workbench fixture")
     (static / "assets/a.js").write_text("export {};")
     tls = directory / "tls"
@@ -106,8 +119,10 @@ def verify(directory, dev, extra=False):
     config = config.rstrip().rsplit("}", 1)[0] + f"""
     {identity}
     server {{ listen 8181;
-        location /extra-demo/ {{ return 404; }}
-        location ~ ^/(?:identity-api/)?internal/admin-session$ {{ return 404; }}
+        location ~ ^/(?:nonexistent|api/missing|extra-demo/|(?:identity-api/)?internal/admin-session$) {{
+            default_type application/json;
+            return 404 "{{}}";
+        }}
         location / {{ return 200 "identity fixture"; }}
     }}
     server {{ listen 8182; location = /internal/admin-session {{
@@ -130,6 +145,7 @@ def verify(directory, dev, extra=False):
             "-v", str(directory / "html") + ":/usr/share/nginx/html:ro", IMAGE]
     try:
         command(*run)
+        command("docker", "exec", container, "nginx", "-t")
         edge_port = port(container, inner_ports[0])
         for attempt in range(50):
             try:
@@ -147,12 +163,13 @@ def verify(directory, dev, extra=False):
             assert request(edge_port, host, "/oauth2/browser-session", method="POST", tls=dev)[2] == b"identity fixture"
             if dev:
                 assert request(edge_port, host, "/", tls=True)[2] == b"workbench fixture"
-                assert request(edge_port, "unknown.example.com", "/skiff/", tls=True)[0] == 404
+                assert request(edge_port, "unknown.example.com", "/skiff/", tls=True) == MISSING
                 assert request(edge_port, host, "/extra-demo/", tls=True)[0] == 404
                 if extra:
-                    assert request(edge_port, HOST, "/operations?x=1", tls=True)[0] == 404
-                    assert request(edge_port, HOST, "/?x=1", tls=True)[:2] == (
-                        302, f"https://{public_host}/?x=1")
+                    for path in ("/operations?x=1", "/skiff/operations/", "/nonexistent"):
+                        assert request(edge_port, HOST, path, tls=True) == MISSING
+                    for path in ("/?x=1", "/login/", "/callback", "/skiff/callback", "/api/me"):
+                        assert request(edge_port, HOST, path, tls=True)[:2] == (302, f"https://{public_host}{path}")
                     other = "extra.example.com:8443"
                     assert request(edge_port, other, "/extra-demo", tls=True)[:2] == (308, "/extra-demo/")
                     assert request(edge_port, other, "/extra-demo/", tls=True)[2] == b"demo fixture"

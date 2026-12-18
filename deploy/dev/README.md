@@ -4,7 +4,7 @@
 
 部署机上在仓库根目录复制 `cp -n skiff.config.example.json skiff.local.json`，设置 `deploy_public_origin`，或导出优先级更高的 `SKIFF_PUBLIC_ORIGIN`。仅填 HTTPS 源站（可带端口），不要附加路径。默认 `https://paico.example.com` 不提供实际服务。`render.py` 和 `register_user.py` 共用此值，开户也可传 `--origin`。已有部署须保持原公开地址及路径，渲染器不会静默迁移。运行 `python3 deploy/dev/render.py --public-clients` 可离线核对回调。
 
-公网端口经 NAT 转发时以原始 Host 为准，缺少或不匹配公开端口时跳转到配置的源站。站内保持相对跳转（`absolute_redirect off; port_in_redirect off;`）。默认拒绝未知域名；需要额外站点时，由运维在忽略的 `deploy/dev/nginx.extra.conf` 中提供独立的完整 `server { ... }` 块（含独立域名、TLS 和访问控制），渲染时原样插入 `http` 作用域，缺省为空。使用 [Nginx 离线测试](verify-nginx.py) 验证隔离。
+公网端口经 NAT 转发时以原始 Host 为准，缺少或不匹配公开端口时，首页、登录、账号、回调和协议入口跳转到配置的源站，其余路径直接返回 404。站内保持相对跳转（`absolute_redirect off; port_in_redirect off;`）。默认拒绝未知域名；需要额外站点时，由运维在忽略的 `deploy/dev/nginx.extra.conf` 中提供独立的完整 `server { ... }` 块（含独立域名、TLS 和访问控制），渲染时原样插入 `http` 作用域，缺省为空。使用 [Nginx 离线测试](verify-nginx.py) 验证隔离。
 
 ## 首次准备
 
@@ -75,6 +75,8 @@ docker compose -p skiff-dev -f deploy/dev/docker-compose.yml --env-file "$HOME/s
 ## 身份与验收
 
 独立域名以 `/` 为工作台，`/login/` 为统一登录，`/account/` 打开 `/#account`。登录工作台后，管理员从「账号中心 → 管理后台」进入 `/operations/`。`IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS` 登记对应完整 URL，管理后台通过 `prompt=none` 静默复用浏览器 SSO。
+
+边缘 Nginx 只读挂载 [404 页面](../../apps/web/public/404.html)，与 Web 构建产物共用同一文件。浏览器缺页和未获准的后台请求都返回相同的 404 正文和 `Cache-Control: no-store`，API 客户端保留网关的错误响应。
 
 边缘 Nginx 在任何跳转或静态响应前对 `/operations`、历史 `/skiff/operations` 及其子路径执行 `auth_request /_internal/ops-auth`，直连 `identity-provider:18082/internal/admin-session` 做只读探测。`IDENTITY_INTERNAL_ADDR=:18082` 只在 Compose 后端网络侦听，不映射到宿主机，不注册 Gateway 路由；发行方监听 `:18081` 不挂载此接口。只允许启用的管理员；访客、普通和禁用账号直接收到 HTTP 404。`POST /login`、`/login/codes` 和协议路径继续走 Gateway。
 

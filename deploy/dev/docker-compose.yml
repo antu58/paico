@@ -63,6 +63,7 @@ services:
     ports: ["443:443", "8443:8443"]
     volumes:
       - ${SKIFF_SECRETS_DIR:?}/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../../apps/web/public/404.html:/usr/share/nginx/html/404.html:ro
       - ${SKIFF_SECRETS_DIR:?}/tls:/etc/nginx/tls:ro
     networks:
       backend: {ipv4_address: 172.31.57.11}

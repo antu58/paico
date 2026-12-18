@@ -63,6 +63,7 @@ services:
     ports: ["127.0.0.1:${SKIFF_PORT:-28130}:8080"]
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../../apps/web/public/404.html:/usr/share/nginx/html/404.html:ro
     networks:
       backend: {ipv4_address: "${SKIFF_EDGE_IP:-172.31.57.11}"}
     depends_on:

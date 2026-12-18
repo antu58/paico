@@ -1,9 +1,14 @@
 worker_processes auto;
 events { worker_connections 1024; }
 http {
+    server_tokens off;
     # OIDC callbacks carry one-time authorization codes in query parameters.
     log_format skiff_safe '$remote_addr :$server_port host=$http_host $request_method $uri $status $body_bytes_sent';
     access_log /var/log/nginx/access.log skiff_safe;
+    map $uri $skiff_protocol {
+        default 0;
+        ~^/(?:api|identity-api|admin|oauth2|\.well-known|login|ws|notifications|push|file|v1|__gateway)(?:/|$) 1;
+    }
     map $http_upgrade $connection_upgrade { default upgrade; "" close; }
     # Both TLS listeners can sit behind NAT. Redirect to the public authority
     # only when the request's Host differs (no redirect loop on standard 443).
@@ -11,10 +16,11 @@ http {
         default 1;
         @PUBLIC_AUTHORITY@ 0;
     }
-    map "$skiff_wrong_port:$uri" $skiff_public_redirect {
+    # Only canonicalize public entries. Unknown and hidden pages must match.
+    map "$skiff_wrong_port:$skiff_protocol:$uri" $skiff_public_redirect {
         default "";
-        ~^1:/(?:skiff/)?operations(?:/|$) "";
-        ~^1:/ https://@PUBLIC_AUTHORITY@$request_uri;
+        ~^1:1: https://@PUBLIC_AUTHORITY@$request_uri;
+        ~^1:0:/(?:(?:skiff|account)/?|(?:skiff/)?callback)?$ https://@PUBLIC_AUTHORITY@$request_uri;
     }
     upstream gateway { server gateway:8080; }
     upstream skiff_web { server skiff-web:80; }
@@ -25,8 +31,11 @@ http {
         server_name @HOST@;
         absolute_redirect off;
         port_in_redirect off;
+        # The internal error page re-enters the server rewrite phase.
+        if ($uri = /404.html) { break; }
         if ($host != @HOST@) { return 404; }
         if ($skiff_public_redirect) { return 302 $skiff_public_redirect; }
+        if ($skiff_wrong_port) { return 404; }
         ssl_certificate /etc/nginx/tls/fullchain.pem;
         ssl_certificate_key /etc/nginx/tls/privkey.pem;
         ssl_protocols TLSv1.2 TLSv1.3;
@@ -42,8 +51,6 @@ http {
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         proxy_buffering off;
-        # Only known static paths belong to the Web app. All other traffic
-        # (including new protocol routes) keeps Gateway's routing and errors.
         location = / { proxy_pass http://skiff_web; }
         location = /callback { proxy_pass http://skiff_web; }
         location = /skiff/callback { proxy_pass http://skiff_web; }
@@ -72,18 +79,33 @@ http {
             proxy_set_header Content-Length "";
             proxy_set_header Cookie $http_cookie;
         }
-        location @not_found {
+        error_page 404 /404.html;
+        location = /404.html {
+            internal;
+            root /usr/share/nginx/html;
+            etag off;
             add_header Cache-Control "no-store" always;
-            return 404;
+            add_header Referrer-Policy "no-referrer" always;
+            add_header X-Content-Type-Options "nosniff" always;
         }
         # Redirects run before auth_request in the rewrite phase. Let the
         # upstream canonicalize authorized requests only, including old links.
         location ~ ^/(?:skiff/)?operations(?:/|$) {
             auth_request /_internal/ops-auth;
-            error_page 401 403 =404 @not_found;
+            error_page 401 403 =404 /404.html;
             proxy_pass http://skiff_web;
         }
-        location / { proxy_pass http://gateway; }
+        # Preserve API errors for clients, but serve the same page on navigation.
+        location @gateway_api { proxy_pass http://gateway; }
+        location / {
+            if ($http_accept ~* text/html) { break; }
+            if ($skiff_protocol) {
+                error_page 418 = @gateway_api;
+                return 418;
+            }
+            proxy_intercept_errors on;
+            proxy_pass http://gateway;
+        }
     }
     @EXTRA_SERVER_BLOCKS@
 }

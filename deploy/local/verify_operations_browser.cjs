@@ -2,7 +2,7 @@
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const { join } = require("node:path");
-const { mkdirSync } = require("node:fs");
+const { mkdirSync, readFileSync } = require("node:fs");
 const origin = "http://127.0.0.1:28130";
 const mailbox = "http://127.0.0.1:28135/api/v1/";
 const admin = "admin@skiff.test";
@@ -31,12 +31,15 @@ async function nextCode(email, prior) {
 }
 async function hidden(ctx, label) {
   const page = await ctx.newPage();
-  for (const path of ["/operations", "/operations/", "/operations/missing.js", "/skiff/operations", "/skiff/operations/"]) {
+  const missing = readFileSync(join(__dirname, "../../apps/web/public/404.html"));
+  for (const path of ["/nonexistent", "/operations", "/operations/", "/operations/missing.js", "/skiff/operations", "/skiff/operations/"]) {
     const res = await page.goto(origin + path);
     assert.equal(res.status(), 404);
     assert.equal(res.request().redirectedFrom(), null);
     assert.equal(res.fromServiceWorker(), false);
-    assert.doesNotMatch(await res.text(), /script|operations|运维|管理后台|登录/i);
+    assert.equal(res.headers()["cache-control"], "no-store");
+    assert.deepEqual(await res.body(), missing);
+    assert.doesNotMatch(await res.text(), /script[^>]+src|operations|运维|管理后台|登录|location\.pathname/i);
     if (path === "/operations") await shot(page, label + "-404");
   }
   await page.close();
