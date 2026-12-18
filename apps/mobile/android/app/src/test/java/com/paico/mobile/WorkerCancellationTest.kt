@@ -7,6 +7,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkerCancellationTest {
+    @Test fun copyOnlySettledMessageBodies() {
+        val reply = Message("assistant", " **Notes** ")
+        assertTrue(reply.isSettled)
+        assertEquals(reply.text, reply.transcriptText)
+        assertEquals(reply.text, reply.copy(role = "user").transcriptText)
+        assertNull(reply.copy(text = "  ", worker_ids = listOf("device")).transcriptText)
+        assertFalse(reply.copy(interrupted = true).isSettled)
+        for (status in listOf("queued", "sending", "failed", "streaming")) assertFalse(reply.copy(status = status).isSettled)
+    }
+
     @Test fun messageTimestampSurvivesHistoryAndCache() {
         val raw = "2026-12-14T08:05:01.123456789+08:00"
         val message = Message.from(json("role" to "user", "created_at" to raw))

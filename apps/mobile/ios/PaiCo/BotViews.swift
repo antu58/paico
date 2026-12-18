@@ -610,6 +610,8 @@ struct BotChat: View {
                             .accessibilityIdentifier("skiff-system-message")
                             .id(message.id)
                         } else {
+                            let local = outbox.first { $0.message.id == message.id }
+                            let text = message.transcriptText
                             HStack(alignment: .top, spacing: 10) {
                                 if message.user { Spacer(minLength: 28) }
                                 else { MemberAvatar(bot: bot, size: 28, variant: .circle) }
@@ -637,8 +639,8 @@ struct BotChat: View {
                                     }
                                     if message.id == waiting?.id {
                                         ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
-                                    } else if message.task_card == nil && message.question_card?.collaboration == nil && !message.isApproval && message.content != message.workerDecision?.summary && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                        MarkdownText(content: message.content, streaming: message.id == live?.id && state.liveChatStreams.entries[session.id]?.ended == false)
+                                    } else if let text {
+                                        MarkdownText(content: text, streaming: message.id == live?.id && state.liveChatStreams.entries[session.id]?.ended == false)
                                             .font(.callout)
                                             .foregroundStyle(SkiffTheme.ink)
                                     }
@@ -683,7 +685,7 @@ struct BotChat: View {
                                     ForEach(message.task_card == nil ? message.linkedWorkers(in: session, workspaceWorkers: state.workspace.workers) : []) { worker in
                                         workerCard(worker)
                                     }
-                                    if let local = outbox.first(where: { $0.failed && $0.message.id == message.id }) {
+                                    if let local, local.failed {
                                         LocalSendActions(send: local)
                                     } else if message.replyFailed {
                                         FailedMessageActions(sessionID: session.id, message: message, disabled: session.foregroundBusy)
@@ -712,7 +714,9 @@ struct BotChat: View {
                                             .allowsHitTesting(false)
                                     }
                                 }
-                                .modifier(MessageTimestamp(message: message, sending: outbox.contains { !$0.failed && $0.message.id == message.id } || message.status == "queued"))
+                                .modifier(MessageTimestamp(message: message, sending: local?.failed == false || message.status == "queued",
+                                    canCopy: text != nil && local == nil &&
+                                    message.id != live?.id && message.id != waiting?.id && message.isSettled))
                                 .frame(maxWidth: message.user ? 560 : nil, alignment: .trailing)
                                 if message.user {
                                     let name = state.identityProfile?.name ?? state.workspace.account?.name ?? ""
@@ -2531,8 +2535,34 @@ private struct TaskStatusBadge: View {
 private struct MessageTimestamp: ViewModifier {
     @EnvironmentObject private var p: Preferences
     @Environment(\.locale) private var locale
+    @EnvironmentObject private var state: AppState
+    @State private var hovering = false
     let message: ChatMessage
     let sending: Bool
+    let canCopy: Bool
+
+    private var copyButton: some View {
+        let label = p.text("复制", "Copy")
+        return Button {
+            UIPasteboard.general.string = message.content
+            state.showLocalToast(zh: "已复制", en: "Copied", resourceType: "message", resourceID: message.id)
+        } label: {
+            Image(systemName: "doc.on.doc")
+                .font(.system(size: 13))
+                .foregroundStyle(hovering ? SkiffTheme.ink : SkiffTheme.weak)
+                .frame(width: 24, height: 24)
+                .background(hovering ? SkiffTheme.adaptive(dark: 0xFFFFFF, light: 0x0F172A, darkAlpha: 0.08, lightAlpha: 0.06) : .clear,
+                            in: RoundedRectangle(cornerRadius: 6))
+                .onHover { hovering = $0 }
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("skiff-message-copy-" + message.id)
+        .padding(-9)
+    }
 
     func body(content: Content) -> some View {
         VStack(alignment: message.user ? .trailing : .leading, spacing: 4) {
@@ -2546,20 +2576,37 @@ private struct MessageTimestamp: ViewModifier {
                     }
                 }
                 #endif
-            if let date = message.timestamp {
-                Text(date, format: .dateTime.hour().minute().locale(locale))
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(SkiffTheme.weak)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .accessibilityValue(sending ? p.text("发送中", "Sending") : "")
-                    .accessibilityIdentifier("skiff-message-time-" + message.id)
+            let date = message.timestamp
+            if canCopy || date != nil {
+                HStack(spacing: 8) {
+                    if canCopy && !message.user { copyButton }
+                    if let date {
+                        Text(date, format: .dateTime.hour().minute().locale(locale))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(SkiffTheme.weak)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .accessibilityValue(sending ? p.text("发送中", "Sending") : "")
+                            .accessibilityIdentifier("skiff-message-time-" + message.id)
+                    }
+                    if canCopy && message.user { copyButton }
+                }
             }
         }
     }
 }
 
 extension ChatMessage {
+    var transcriptText: String? {
+        guard task_card == nil, question_card?.collaboration == nil, !isApproval,
+              content != workerDecision?.summary, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return content
+    }
+
+    var isSettled: Bool {
+        interrupted != true && (status == nil || status == "sent" || status == "completed")
+    }
+
     func linkedWorkers(in session: Conversation, workspaceWorkers: [Worker]) -> [SessionWorker] {
         var seen = Set<String>()
         return ((workers ?? []).map(\.id) + (worker_ids ?? [])).compactMap { id in

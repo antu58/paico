@@ -253,20 +253,39 @@ export function Markdown({ content, readOnly = false, lang = "zh", streaming = f
     </div>
   );
 }
+export function useCopyText(lang: "zh" | "en") {
+  const {show} = useToast();
+  return async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const previous = document.activeElement;
+      const field = document.createElement("textarea");
+      field.value = text;
+      field.readOnly = true;
+      field.style.cssText = "position:fixed;top:0;opacity:0";
+      document.body.append(field);
+      try {
+        field.select();
+        if (!document.execCommand("copy")) throw new Error();
+      } catch {
+        show(lang === "zh" ? "复制失败，请手动复制。" : "Copy failed. Copy manually.", {tone:"error"});
+        return;
+      } finally {
+        field.remove();
+        if (previous instanceof HTMLElement) previous.focus({preventScroll: true});
+      }
+    }
+    show(lang === "zh" ? "已复制" : "Copied", {tone:"success"});
+  };
+}
+
 function CopyBlock({ children, lang }: { children: ReactNode; lang: "zh" | "en" }) {
   const ref = useRef<HTMLPreElement>(null);
-  const {show} = useToast();
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(ref.current?.innerText || "");
-      show(lang === "zh" ? "已复制" : "Copied", {tone:"success"});
-    } catch {
-      show(lang === "zh" ? "复制失败，请手动复制。" : "Copy failed. Copy manually.", {tone:"error"});
-    }
-  };
+  const copy = useCopyText(lang);
   return (
     <div className="code-block">
-      <button onClick={copy} title={lang==="zh"?"复制代码":"Copy code"} aria-label={lang==="zh"?"复制代码":"Copy code"}>
+      <button onClick={() => copy(ref.current?.innerText || "")} title={lang==="zh"?"复制代码":"Copy code"} aria-label={lang==="zh"?"复制代码":"Copy code"}>
         <Copy size={14} /> {lang==="zh"?"复制":"Copy"}
       </button>
       <pre ref={ref}>{children}</pre>

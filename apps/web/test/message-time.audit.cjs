@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { join } = require("node:path");
 const { mkdirSync } = require("node:fs");
 
-async function checkTranscript(page, platform, theme, lang) {
+async function checkTranscript(page, platform, theme, lang, readClipboard = () => page.evaluate(() => navigator.clipboard.readText())) {
   const zh = lang === "zh";
   page.setDefaultTimeout(10000);
   await page.locator("[data-auth-state=signed-in]").waitFor();
@@ -54,7 +54,7 @@ async function checkTranscript(page, platform, theme, lang) {
   }
   const rows = await page.locator(".chat-inner [data-message-id]").evaluateAll(entries => entries.map(row => {
     const times = row.querySelectorAll("time");
-    const time = times[0];
+    const time = row.querySelector(".message-time");
     const style = getComputedStyle(time);
     const user = row.classList.contains("user-message");
     const body = row.querySelector(user ? ".user-bubble" : ".worker-card, .markdown");
@@ -82,6 +82,51 @@ async function checkTranscript(page, platform, theme, lang) {
     assert.match(row.numbers, /tabular-nums/);
     if (row.edge === "left") assert.equal(row.timeX, rows[1].x);
   }
+  const label = zh ? "复制" : "Copy";
+  assert.equal(await page.locator(".message-copy").count(), 4);
+  assert.equal(await page.locator("#message-review-4 .message-copy").count(), 0);
+  for (const id of [1, 2]) {
+    const row = page.locator("#message-review-" + id);
+    const copy = row.getByRole("button", {name: label, exact: true});
+    assert.equal(await copy.getAttribute("title"), label);
+    const icon = await copy.locator("svg").boundingBox(), button = await copy.boundingBox();
+    const time = await row.locator("time").boundingBox();
+    assert.equal(icon.width, 14);
+    assert.equal(button.width, mobile ? 32 : 24);
+    assert.equal(button.height, button.width);
+    assert.equal(icon.y + 7, time.y + time.height / 2);
+    assert.equal(id === 1 ? icon.x - time.x - time.width : time.x - icon.x - icon.width, 8);
+    assert.equal(await copy.evaluate(el => getComputedStyle(el).color), rows[0].color);
+    // Exercise both roles across languages, with one fresh success toast per run.
+    if (id !== (zh ? 2 : 1)) continue;
+    if (!mobile) {
+      await copy.hover();
+      assert.equal(await copy.evaluate(el => getComputedStyle(el).backgroundColor),
+        theme === "light" ? "rgba(15, 23, 42, 0.06)" : "rgba(255, 255, 255, 0.08)");
+    }
+    if (width === 320) await page.evaluate(() => {
+      navigator.clipboard.writeText = () => Promise.reject(new Error("Clipboard unavailable"));
+    });
+    if (width === 1280) {
+      await copy.focus();
+      await copy.press("Enter");
+    } else if (mobile) await copy.tap();
+    else await copy.click();
+    const toast = page.locator(".toast-stack .toast[data-tone=success]");
+    await toast.getByText(zh ? "已复制" : "Copied", {exact: true}).waitFor();
+    const expected = await page.evaluate(i => JSON.parse(localStorage.getItem("skiff.preview.v2")).sessions
+      .find(s => s.session_id === "session-preview-decision").messages[i - 1].content, id);
+    assert.equal(await readClipboard(), expected);
+    if (out) await page.screenshot({path: join(out, name + "-copied.png"), animations: "disabled"});
+    if (width === 320) {
+      await toast.locator(".toast-close").click();
+      await toast.waitFor({state: "detached"});
+      await page.evaluate(() => { document.execCommand = () => false; });
+      await copy.click();
+      await page.locator(".toast-stack [role=alert]").getByText(zh ? "复制失败，请手动复制。" : "Copy failed. Copy manually.").waitFor();
+      assert.equal(await toast.count(), 0);
+    }
+  }
 }
 
 async function run() {
@@ -90,7 +135,7 @@ async function run() {
     for (const theme of ["light", "dark"]) for (const width of [1440, 1280, 390, 320]) {
       for (const lang of ["zh", "en"]) {
         const mobile = width < 768;
-        const page = await browser.newPage({viewport: {width, height: mobile ? 844 : 900},
+        const page = await browser.newPage({viewport: {width, height: mobile ? 844 : 900}, permissions: ["clipboard-read", "clipboard-write"],
           locale: lang === "zh" ? "zh-CN" : "en-US", hasTouch: mobile, colorScheme: theme, reducedMotion: "reduce"});
         await page.goto(process.env.SKIFF_QA_URL);
         await checkTranscript(page, "chrome", theme, lang);

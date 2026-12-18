@@ -62,6 +62,9 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
       message("pure", "", {worker_ids: [worker.worker_id]}),
       message("whitespace", " \n ", {workers: [{id: "summarized", status: "queued"}]}),
       message("reply", "I will follow up."),
+      message("partial", "In progress", {status: "streaming"}),
+      message("stopped", "Partial", {interrupted: true}),
+      message("sending", "Sending", {role: "user", status: "sending"}),
       message("legacy", "**Historical explanation**", {worker_ids: [worker.worker_id]}),
       message("thinking", "", {worker_ids: [worker.worker_id], thinking: "Checking requirements"}),
     ]};
@@ -85,23 +88,27 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
     expect(element.querySelector(':scope > .avatar-size-28[data-variant="circle"]')).not.toBeNull();
     expect(element.querySelector(".worker-card .task-status, .worker-card .worker-detail")).not.toBeNull();
     expect(element.querySelector(".worker-card .worker-cancel")).toBeNull();
-    expect(element.querySelector(".worker-card + time")).not.toBeNull();
+    expect(element.querySelector(".worker-card + .message-time > time")).not.toBeNull();
   }
   expect(doc.querySelector(".message-author time, .worker-only-time, .date-rule time")).toBeNull();
   for (const id of ["missing", "invalid"]) expect(row(id).querySelector("time")).toBeNull();
   expect(row("file").querySelector(".user-bubble .message-attachments")).not.toBeNull();
-  expect(row("attached").querySelector(".message-attachments + time")).not.toBeNull();
-  expect(row("handoff").querySelector(".secret-handoff + time")).not.toBeNull();
+  expect(row("attached").querySelector(".message-attachments + .message-time > time")).not.toBeNull();
+  expect(row("handoff").querySelector(".secret-handoff + .message-time > time")).not.toBeNull();
   expect(row("handoff").querySelectorAll(".secret-handoff button")).toHaveLength(2);
-  expect(row("question").querySelector(".question-card + time")).not.toBeNull();
-  expect(row("collaboration").querySelector(".collaboration-card + time")).not.toBeNull();
-  expect(doc.querySelectorAll(".assistant-message:not([data-message-id]) > .avatar + .message-content .worker-card + time")).toHaveLength(1);
+  expect(row("question").querySelector(".question-card + .message-time > time")).not.toBeNull();
+  expect(row("collaboration").querySelector(".collaboration-card + .message-time > time")).not.toBeNull();
+  expect(doc.querySelectorAll(".assistant-message:not([data-message-id]) > .avatar + .message-content .worker-card + .message-time > time")).toHaveLength(1);
   for (const id of ["user", "failed", "file", "attached", "question", "collaboration", "reply", "pure", "whitespace", "legacy", "thinking"]) {
     const times = row(id).querySelectorAll("time");
     expect(times).toHaveLength(1);
     expect(times[0].dateTime).toBe(created_at);
-    expect(times[0].matches(".message-time:last-child")).toBe(true);
-    if (["user", "failed", "file"].includes(id)) expect(times[0].previousElementSibling?.className).toBe("user-bubble");
+    expect(times[0].matches(".message-time:last-child > time")).toBe(true);
+    if (["user", "failed", "file"].includes(id)) expect(times[0].parentElement?.previousElementSibling?.className).toBe("user-bubble");
+  }
+  for (const id of ["user", "reply", "legacy"]) expect(row(id).querySelector(".message-copy")).not.toBeNull();
+  for (const id of ["failed", "file", "pure", "whitespace", "question", "collaboration", "thinking", "partial", "stopped", "sending"]) {
+    expect(row(id).querySelector(".message-copy")).toBeNull();
   }
   expect(row("reply").querySelector(".markdown")?.textContent).toBe("I will follow up.");
   expect(row("legacy").querySelector(".markdown strong")?.textContent).toBe("Historical explanation");

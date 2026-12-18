@@ -6882,6 +6882,21 @@ final class PaiCoTests: XCTestCase {
         await app.signOut()
     }
 
+    func testTranscriptCopyEligibility() {
+        var message = ChatMessage(user: false, content: " **Notes** ")
+        XCTAssertEqual(message.transcriptText, " **Notes** ")
+        XCTAssertTrue(message.isSettled)
+        for status in ["queued", "sending", "failed", "streaming"] {
+            message.status = status
+            XCTAssertFalse(message.isSettled)
+        }
+        message.status = "sent"
+        message.interrupted = true
+        XCTAssertFalse(message.isSettled)
+        message.content = " \n "
+        XCTAssertNil(message.transcriptText)
+    }
+
     func testTranscriptTimestamp() {
         var message = ChatMessage(user: true, content: "Hello")
         XCTAssertNil(message.timestamp)

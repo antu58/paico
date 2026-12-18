@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.paico.mobile
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.draw.rotate
@@ -47,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -760,7 +763,9 @@ private fun Chat(
                                     verticalAlignment = Alignment.Top
                                 ) {
                                     Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 28.dp, variant = AvatarVariant.Circle)
-                                    AssistantMessageContent(message, Modifier.weight(1f)) {
+                                    val text = message.transcriptText
+                                    AssistantMessageContent(model, message, Modifier.weight(1f),
+                                        copyText = text.takeIf { message.id != live?.id && message.id != waiting?.id && message.isSettled }) {
                                         Text(
                                             model.memberName(member),
                                             style = MaterialTheme.typography.titleSmall,
@@ -784,8 +789,8 @@ private fun Chat(
                                             return@AssistantMessageContent
                                         }
                                         if (message.id == waiting?.id) ChatThinkingLabel(model.t("正在思考", "Thinking"))
-                                        else if (!message.isApproval && message.text != message.question_card?.worker_decision?.summary && message.text.isNotBlank()) {
-                                            SharedMarkdown(message.text, streaming = message.id == live?.id &&
+                                        else if (text != null) {
+                                            SharedMarkdown(text, streaming = message.id == live?.id &&
                                                 model.liveChatStreams.entries[conversation.id]?.ended == false)
                                         }
                                         MessageAttachments(model, conversation.id, message.attachments)
@@ -847,7 +852,7 @@ private fun Chat(
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Text(model.memberName(member), style = MaterialTheme.typography.titleSmall, color = linear.ink)
                                 WorkerProgressCard(model, worker)
-                                MessageTimestamp("worker-${worker.id}", worker.updated_at)
+                                MessageTimestamp(model, "worker-${worker.id}", worker.updated_at)
                             }
                         }
                     }
@@ -875,12 +880,13 @@ private fun Chat(
 }
 
 @Composable
-private fun AssistantMessageContent(message: Message, modifier: Modifier, body: @Composable ColumnScope.() -> Unit) {
+private fun AssistantMessageContent(model: AppModel, message: Message, modifier: Modifier, copyText: String?,
+                                    body: @Composable ColumnScope.() -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Column(Modifier.testTag("message-body-${message.id}"),
             verticalArrangement = Arrangement.spacedBy(7.dp),
             content = body)
-        MessageTimestamp(message.id, message.createdAt)
+        MessageTimestamp(model, message.id, message.createdAt, copyText)
     }
 }
 
@@ -891,11 +897,41 @@ internal fun messageTime(value: String, zone: ZoneId = ZoneId.systemDefault()): 
     return runCatching { messageClock.format(Instant.parse(value).atZone(zone)) }.getOrNull()
 }
 
+internal val Message.transcriptText: String?
+    get() = text.takeIf { it.isNotBlank() && (role == "user" ||
+        (task_card == null && question_card?.collaboration == null && !isApproval && it != question_card?.worker_decision?.summary)) }
+
+internal val Message.isSettled: Boolean
+    get() = !interrupted && (status == "sent" || status == "completed")
+
 @Composable
-private fun MessageTimestamp(id: String, value: String, modifier: Modifier = Modifier) {
-    val time = remember(value) { messageTime(value) } ?: return
-    Text(time, modifier.testTag("message-time-$id"), color = linear.weak, maxLines = 1,
-        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum"))
+private fun MessageTimestamp(model: AppModel, id: String, value: String, copyText: String? = null, user: Boolean = false,
+                             modifier: Modifier = Modifier) {
+    val time = remember(value) { messageTime(value) }
+    if (time == null && copyText == null) return
+    Row(modifier.testTag("message-time-$id"), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (copyText != null && !user) MessageCopy(model, id, copyText)
+        if (time != null) Text(time, color = linear.weak, maxLines = 1,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum"))
+        if (copyText != null && user) MessageCopy(model, id, copyText)
+    }
+}
+
+@Composable
+private fun MessageCopy(model: AppModel, id: String, text: String) {
+    val context = LocalContext.current
+    val label = model.t("复制", "Copy")
+    // Compose expands the touch target of a clickable icon to the system minimum.
+    Icon(painterResource(R.drawable.ic_copy), label, tint = linear.weak,
+        modifier = Modifier.size(14.dp).testTag("message-copy-$id").clickable(role = Role.Button) {
+            try {
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, text))
+                model.showOperationToast("已复制", "Copied")
+            } catch (_: SecurityException) {
+                model.showOperationToast("复制失败，请手动复制。", "Copy failed. Copy manually.", error = true)
+            }
+        })
 }
 
 @Composable
@@ -908,6 +944,7 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            val text = message.transcriptText
             message.source?.label(model.display.english())?.let { src ->
                 Text(src, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
             }
@@ -923,7 +960,7 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                     Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (message.text.isNotBlank()) SharedMarkdown(message.text)
+                    if (text != null) SharedMarkdown(text)
                     MessageAttachments(model, conversation.id, message.attachments)
                     message.localFiles.forEach { DeviceFileChip(model, it) }
                     if (turn?.failed == true) LocalSendFooter(model, turn)
@@ -931,7 +968,8 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                 }
             }
             val sending = turn?.failed == false || message.status == "queued" || (message.status == "sending" && message.turnId.isNullOrBlank())
-            MessageTimestamp(message.id, message.createdAt, if (sending) Modifier.testTag("local-sending")
+            MessageTimestamp(model, message.id, message.createdAt, text.takeIf { turn == null && message.isSettled }, user = true,
+                modifier = if (sending) Modifier.testTag("local-sending")
                 .semantics { stateDescription = model.t("发送中", "Sending") } else Modifier)
         }
         UserAvatar(model, size = 28.dp, fallbackInitial = model.profileNickname.firstOrNull()?.uppercase(),

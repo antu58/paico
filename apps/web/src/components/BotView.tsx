@@ -21,6 +21,7 @@ import {
   MoreHorizontal,
   Square,
   PanelLeftOpen,
+  Copy,
   Forward,
   ListTodo,
   PanelRightClose,
@@ -56,6 +57,7 @@ import {
   Modal,
   Section,
   Thinking,
+  useCopyText,
 } from "./ui";
 import { activeOutgoingCollaborations, chatMessages, decisionRef, deviceRequestId, isActiveWorker, sessionWorkers, sessionDisplayTitle } from "../api/sessions";
 import { Popover } from "./overlays";
@@ -89,15 +91,22 @@ const messageClocks = {
   en: new Intl.DateTimeFormat("en-US", {hour: "2-digit", minute: "2-digit"}),
 };
 
-function MessageTimestamp({value, lang, sending}: {value?: string; sending?: boolean; lang: "zh" | "en"}) {
-  if (!value || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return null;
+function MessageTimestamp({value, lang, text, sending}: {value?: string; sending?: boolean; lang: "zh" | "en"; text?: string}) {
+  const copy = useCopyText(lang);
+  const label = lang === "zh" ? "复制" : "Copy";
+  const date = value && /^\d{4}-\d{2}-\d{2}T/.test(value) ? new Date(value) : null;
+  const time = date && Number.isFinite(date.getTime()) ? messageClocks[lang].format(date) : null;
+  if (!time && !text) return null;
   const pending = sending ? (lang === "zh" ? "发送中" : "Sending") : undefined;
-  return <time className="message-time" dateTime={value} title={pending}>
-    {pending && <span className="sr-only" role="status">{pending}</span>}
-    {messageClocks[lang].format(date)}
-  </time>;
+  return <div className="message-time">
+    {text && <button type="button" className="message-copy" title={label} aria-label={label} onClick={() => copy(text)}>
+      <Copy size={14} strokeWidth={1.8} aria-hidden/>
+    </button>}
+    {time && <time dateTime={value} title={pending}>
+      {pending && <span className="sr-only" role="status">{pending}</span>}
+      {time}
+    </time>}
+  </div>;
 }
 
 function MessageSource({source, lang}: {source: NonNullable<Message["source"]>; lang: "zh" | "en"}) {
@@ -791,9 +800,18 @@ export function BotView({
             )}
             {session&&timeline.map((m) => {
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
-              const text = executionCardContent(m,state.nodes,lang);
+              const approval = m.question_card?.kind === "agent-approval";
+              const collaboration = m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration;
+              const body = m.role === "user" ? m.content : executionCardContent(m,state.nodes,lang);
+              const trimmed = body.trim();
+              const cardOnly = m.role === "assistant" && (m.task_card || approval || collaboration ||
+                trimmed === m.question_card?.worker_decision?.summary);
+              const text = trimmed && !cardOnly ? body : undefined;
               const ref = decisionRef(m);
               const local=localRows.get(m.message_id);
+              const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");
+              const timestamp = <MessageTimestamp value={m.created_at} lang={lang} text={settled ? text : undefined}
+                sending={m === head || local?.failed === false}/>;
               const rowKey=m.role==="user"&&m.client_message_id?"intent:"+m.client_message_id:m.message_id;
               return <Fragment key={rowKey}>{m.role==="system" ? <div className="date-rule" data-message-id={m.message_id}><span>{m.content}</span></div> : m.role === "user" ? (
                 <div id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} data-local-send={local?(local.failed?"failed":"sending"):undefined} className="user-message">
@@ -802,7 +820,7 @@ export function BotView({
                       {m.source && <MessageSource source={m.source} lang={lang}/>}
                       <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                       <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
-                      {m.content&&<Markdown content={m.content} />}
+                      {text && <Markdown content={text} />}
                       {local?.failed && <div className="send-feedback">
                         <span role="status">{zh?"发送失败":"Send failed"}</span>
                         <button type="button" onClick={()=>retryLocal(local)}>{zh?"重试":"Retry"}</button>
@@ -810,7 +828,7 @@ export function BotView({
                       </div>}
 
                     </div>
-                    <MessageTimestamp value={m.created_at} lang={lang} sending={m === head || local?.failed === false}/>
+                    {timestamp}
                   </div>
                   {m.source ? (
                     <span className="user-avatar"><Forward size={14} aria-hidden="true"/></span>
@@ -840,12 +858,12 @@ export function BotView({
                         try { await mutate({type:"session.retry", session_id:session.session_id, message_id:m.message_id}); }
                         finally { setSending(false); }
                       }}>{zh ? "重试" : "Retry"}</button>}
-                    </div> : m.question_card?.kind==="agent-approval"?<AgentApproval notificationsReady={notificationsReady} message={m} sessionId={session.session_id} state={state} lang={lang} mutate={mutate}/>:m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration
-                      ? <CollaborationCard order={collaborationById.get(m.question_card.collaboration.id) ?? m.question_card.collaboration}
-                          bot={state.bots.find(b => b.bot_id === m.question_card!.collaboration!.to_bot_id)}
-                          lang={lang} select={selectSession} openTask={openWorker(m.question_card.collaboration.id,m.question_card.collaboration.task_id)}/>
-                      : text.trim() && text.trim()!==m.question_card?.worker_decision?.summary ? <Markdown content={text} /> : null}
-                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&m.question_card?.kind!=="agent-approval"&&!m.item_ids?.length&&m.question_card?.kind!=="worker-decision"&&m.question_card?.kind!=="workspace-action"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
+                    </div> : approval ? <AgentApproval notificationsReady={notificationsReady} message={m} sessionId={session.session_id} state={state} lang={lang} mutate={mutate}/> : collaboration
+                      ? <CollaborationCard order={collaborationById.get(collaboration.id) ?? collaboration}
+                          bot={state.bots.find(b => b.bot_id === collaboration.to_bot_id)}
+                          lang={lang} select={selectSession} openTask={openWorker(collaboration.id,collaboration.task_id)}/>
+                      : text ? <Markdown content={text} /> : null}
+                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!approval&&!m.item_ids?.length&&m.question_card?.kind!=="worker-decision"&&m.question_card?.kind!=="workspace-action"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {m.question_card?.kind==="workspace-action"&&m.question_card.workspace_action&&<WorkspaceActionQuestion key={m.question_card.workspace_action.proposal_id}
                       card={m.question_card} status={m.card_status} state={state} lang={lang} disabled={!ref||disabled||Boolean(running)||!session.needs_you}
                       submit={(choice,onError)=>mutate({...ref!,type:"workspace.action.answer",session_id:session.session_id,proposal_id:m.question_card!.workspace_action!.proposal_id,choice},onError)}/>}
@@ -925,7 +943,7 @@ export function BotView({
                         )
                       );
                     })}
-                    <MessageTimestamp value={m.created_at} lang={lang}/>
+                    {timestamp}
                   </div>
                 </div>
               )}</Fragment>;

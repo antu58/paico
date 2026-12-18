@@ -18,7 +18,9 @@ async function run() {
     for (const width of [1440, 1280]) {
       await electron.evaluate(({BrowserWindow}, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 900), width);
       await page.waitForFunction(w => innerWidth === w, width);
-      for (const theme of ["light", "dark"]) await checkTranscript(page, "electron", theme, "zh");
+      for (const theme of ["light", "dark"]) for (const lang of ["zh", "en"]) {
+        await checkTranscript(page, "electron", theme, lang, () => electron.evaluate(({clipboard}) => clipboard.readText()));
+      }
     }
   } finally {
     await electron?.close();

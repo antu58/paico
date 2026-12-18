@@ -86,6 +86,11 @@ class WorkerCancellationUiTest {
         var axis: Float? = null
         for (id in listOf("request", "reply", "next", "worker", "worker-reply")) {
             val user = id == "request" || id == "next"
+            val copy = compose.onNodeWithTag("message-copy-m-3-$id")
+            if (id == "worker") copy.assertDoesNotExist() else {
+                copy.assertContentDescriptionEquals(if (english) "Copy" else "复制")
+                    .assertTouchTarget()
+            }
             val tag = if (user) "message-m-3-$id" else "message-body-m-3-$id"
             val body = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val time = compose.onNodeWithTag("message-time-m-3-$id", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -98,6 +103,12 @@ class WorkerCancellationUiTest {
             }
         }
         shot("active")
+        val id = if (english) "m-3-next" else "m-3-worker-reply"
+        compose.onNodeWithTag("message-copy-$id").performClick()
+        compose.onNodeWithText(if (english) "Copied" else "已复制").assertIsDisplayed()
+        val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+        assertEquals(session().messages.single { it.id == id }.text, clipboard.primaryClip?.getItemAt(0)?.text.toString())
+        shot("copied")
         compose.onNodeWithTag("runtime-device").performClick()
         queued.assertIsDisplayed().assertIsEnabled().assert(hasContentDescription(label, substring = true))
         running.assertIsDisplayed().assertIsEnabled().assert(hasContentDescription(label, substring = true))

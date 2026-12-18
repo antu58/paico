@@ -3359,15 +3359,17 @@ final class PaiCoUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         let device = UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"
-        for theme in ["light", "dark"] {
+        for (theme, lang) in [("light", "zh"), ("dark", "zh"), ("dark", "en"), ("light", "en")] {
+            let zh = lang == "zh"
+            let suffix = device + "-" + lang + "-" + theme
             app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-active-workers", "--preview-timestamps",
-                                   "--preview-zh", "--preview-" + theme, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+                                   "--preview-" + lang, "--preview-" + theme, "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
             app.launch()
             let session = app.buttons["skiff-sidebar-session-preview-active-workers"]
             XCTAssertTrue(session.waitForExistence(timeout: 15))
             session.tap()
             XCTAssertTrue(app.staticTexts["skiff-message-time-summary"].waitForExistence(timeout: 10))
-            screenshot("timestamps-" + device + "-" + theme)
+            screenshot("timestamps-" + suffix)
             var axis: CGFloat?
             for id in ["request", "reply", "follow-up", "notes", "progress", "summary"] {
                 let body = app.descendants(matching: .any)["skiff-message-body-" + id].firstMatch
@@ -3378,12 +3380,28 @@ final class PaiCoUITests: XCTestCase {
                 let user = id == "request" || id == "follow-up"
                 print("Timestamp \(device) \(theme) \(id) body \(rect) time \(stamp)")
                 XCTAssertEqual(stamp.minY - rect.maxY, 4, accuracy: 1)
-                XCTAssertEqual(user ? stamp.maxX : stamp.minX, user ? rect.maxX : rect.minX, accuracy: 1)
+                let copy = app.buttons["skiff-message-copy-" + id]
+                if id == "notes" || id == "progress" {
+                    XCTAssertFalse(copy.exists)
+                    XCTAssertEqual(stamp.minX, rect.minX, accuracy: 1)
+                } else {
+                    XCTAssertEqual(copy.label, zh ? "复制" : "Copy")
+                    let icon = copy.frame
+                    XCTAssertEqual(icon.height, 32, accuracy: 0.01)
+                    XCTAssertEqual(icon.midY, stamp.midY, accuracy: 1)
+                    XCTAssertEqual(user ? rect.maxX - icon.midX : icon.midX - rect.minX, 7, accuracy: 1)
+                    XCTAssertGreaterThan(user ? icon.midX - stamp.maxX : stamp.minX - icon.midX, 10)
+                }
                 if !user {
-                    XCTAssertEqual(stamp.minX, axis ?? stamp.minX, accuracy: 1)
-                    axis = stamp.minX
+                    XCTAssertEqual(rect.minX, axis ?? rect.minX, accuracy: 1)
+                    axis = rect.minX
                 }
             }
+            app.buttons[zh ? "skiff-message-copy-summary" : "skiff-message-copy-follow-up"].tap()
+            let toast = app.staticTexts["skiff-operation-toast"].firstMatch
+            XCTAssertTrue(toast.waitForExistence(timeout: 2))
+            XCTAssertTrue(toast.label.contains(zh ? "已复制" : "Copied"))
+            screenshot("copied-" + suffix)
             app.terminate()
         }
     }
