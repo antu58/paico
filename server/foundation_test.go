@@ -32,7 +32,7 @@ func TestFoundationTwoCardsOneReply(t *testing.T) {
 		go func() { defer close(done); a.handler().ServeHTTP(w, r) }()
 		var activity, task, approval string
 		for n := 0; n < 200; n++ {
-			err := a.db.QueryRow(`SELECT d.id,d.task_id,d.target_id FROM decisions d JOIN session_messages m ON m.id=d.id WHERE d.turn_id=$1 AND d.status='pending' AND m.reply_to_message_id IS NULL AND m.question_card->>'decision_id'=d.id`, turn).Scan(&activity, &task, &approval)
+			err := a.db.QueryRow(`SELECT d.id,d.task_id,d.target_id FROM decisions d JOIN session_messages m ON m.id=d.id WHERE d.turn_id=$1 AND d.status='pending' AND m.reply_to_message_id IS NULL AND (d.payload_json->'card')->>'decision_id'=d.id`, turn).Scan(&activity, &task, &approval)
 			if err == nil {
 				break
 			}
@@ -51,7 +51,7 @@ func TestFoundationTwoCardsOneReply(t *testing.T) {
 			t.Fatal(w.Code)
 		}
 	}
-	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND question_card IS NOT NULL AND reply_to_message_id IS NULL HAVING count(*)=2`, session)
+	f.fact(`SELECT FROM session_messages JOIN decisions USING(session_id,id) WHERE session_id=$1 AND reply_to_message_id IS NULL HAVING count(*)=2`, session)
 	if !a.finishPlainChat(p, session, turn, "R-real-reply", "", true) {
 		t.Fatal("reply not committed")
 	}

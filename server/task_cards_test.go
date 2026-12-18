@@ -72,6 +72,19 @@ func TestCardScheduleThousandOccurrences(t *testing.T) {
 	}
 }
 
+func TestHistoricalDecisionDisplay(t *testing.T) {
+	f := newCollaborationFixture(t)
+	user, task := f.p.UserID, id()
+	exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'Task','canceled')", user, task, f.bots[0], f.origin)
+	exec(f.ctx, f.a.db, "INSERT INTO session_messages(id,session_id,role,content) SELECT k,$1,'assistant','' FROM unnest(ARRAY['cancel','deny']) k", f.origin)
+	exec(f.ctx, f.a.db, `INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,kind,target_kind,target_id,target_digest,payload_json,status,revocation_reason)
+		SELECT $1,id,$2,1,$3,'project-relation','project-relation',id,'fixture','{"card":{"title":"Title","description":"Detail"}}',
+		'declined',CASE WHEN id='cancel' THEN 'canceled' END FROM session_messages WHERE session_id=$3 AND id IN ('cancel','deny')`, user, task, f.origin)
+	f.fact(`SELECT FROM decisions d WHERE d.status='declined' AND ` + publicCardStatus + `=CASE d.id WHEN 'cancel' THEN 'canceled' ELSE 'denied' END HAVING count(*)=2`)
+	f.fact(`SELECT FROM (`+cardProjection+` WHERE c.user_id=$1 AND c.task_id=$2 AND c.kind=$3 AND c.id=$4) card
+		WHERE title='Title' AND description='Detail' AND status='done' AND result_summary='declined'`, user, task, "decision", "cancel")
+}
+
 func TestReferenceReceiptProjection(t *testing.T) {
 	for _, source := range []string{"device", "pai", "failed"} {
 		t.Run(source, func(t *testing.T) {
@@ -92,6 +105,11 @@ func TestReferenceReceiptProjection(t *testing.T) {
 				worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
 				exec(f.ctx, f.a.db, "UPDATE workers SET status='succeeded',log_summary=$2 WHERE id=$1", worker, body)
 			}
+			if source == "failed" {
+				f.fact(`SELECT FROM (SELECT `+publicSessionMessageColumns+` FROM session_messages m`+messageDecision+`
+					WHERE m.id=$2) msg WHERE question_card IS NULL AND task_card->>'id'=$3 AND task_card->>'task_id'=$4
+					AND task_card->>'status'='failed' AND task_card->>'result_summary' IS NULL`, f.p.UserID, request["origin_message_id"], j.ID, task)
+			}
 			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", f.origin)
 			wake, _ := f.claim()
 			if wake.Kind != "receipt" || wake.Body != body {
@@ -110,7 +128,7 @@ func TestReferenceReceiptProjection(t *testing.T) {
 						Summary             *string `json:"result_summary"`
 					} `json:"task_card"`
 				}
-				must(json.Unmarshal(one(f.ctx, f.a.db, "SELECT "+publicSessionMessageColumns+" FROM session_messages m WHERE m.id=(SELECT origin_message_id FROM task_cards WHERE id=$1)", wake.ID), &row))
+				must(json.Unmarshal(one(f.ctx, f.a.db, "SELECT "+publicSessionMessageColumns+" FROM session_messages m"+messageDecision+" WHERE m.id=(SELECT origin_message_id FROM task_cards WHERE id=$2)", f.p.UserID, wake.ID), &row))
 				if row.Card.Description != "" || row.Card.Summary != nil || (source == "failed") != (row.Card.Reason == "Permission denied") {
 					t.Fatal("transcript contains reference or lost failure reason")
 				}
@@ -175,6 +193,17 @@ func TestCardOwnerQuestionWithoutPriorTask(t *testing.T) {
 	f := newCollaborationFixture(t)
 	f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{"to": "owner", "description": "Which option?"}}, 200)
 	f.fact("SELECT FROM task_cards c JOIN decisions d USING(user_id,id,task_id) WHERE c.status='pending' AND c.to_kind='owner' AND c.need_callback AND d.kind='task-question' HAVING count(*)=1")
+	f.fact("SELECT FROM task_cards WHERE to_kind='owner' AND title='' AND description='' AND result_summary=''")
+	for _, query := range []string{
+		"UPDATE task_cards SET status='done' WHERE to_kind='owner'",
+		"UPDATE task_cards SET result_summary='forged' WHERE to_kind='owner'",
+		"UPDATE decisions SET payload_json='{}'",
+		"DELETE FROM session_messages WHERE id IN (SELECT id FROM decisions)",
+	} {
+		if _, err := f.a.db.ExecContext(f.ctx, query); err == nil {
+			t.Fatalf("unprotected decision: %s", query)
+		}
+	}
 }
 
 func TestCardCanceledDependencyReleasesParkedParent(t *testing.T) {

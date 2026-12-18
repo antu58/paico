@@ -467,24 +467,17 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 		return w
 	}
 	query := fmt.Sprintf(`{"query":%q}`, remaining[0]["slug"])
-	if got := platformArray(t, cb("plain_chat", false, "list_recommended_skills", query, 200)); len(got) != 1 || got[0]["installed"] == nil {
-		t.Fatal(got)
-	}
-	if got := platformArray(t, cb("plain_chat", false, "list_skills", "{}", 200)); len(got) != 1 || got[0]["name"] != "device-onboarding" {
-		t.Fatal(got)
-	}
+	cb("plain_chat", false, "list_recommended_skills", query, 403)
+	cb("plain_chat", false, "list_skills", "{}", 403)
 	body := fmt.Sprintf(`{"recommended_skill_id":%q,"bot_id":%q}`, otherRec, bot)
 	cb("lookup_only", false, "install_recommended_skill", body, 403)
 	cb("full", true, "install_recommended_skill", body, 403)
 	cb("read_only", true, "install_recommended_skill", body, 403)
-	if strings.Contains(cb("read_only", true, "list_recommended_skills", query, 200).Body.String(), "installed_skill_id") {
-		t.Fatal("external tool exposed personal library ID")
-	}
-	toolCopy := platformObject(t, cb("plain_chat", false, "install_recommended_skill", body, 201))["id"].(string)
-	if !exists(ctx, a.db, "SELECT 1 FROM bot_skills WHERE user_id=$1 AND bot_id=$2 AND skill_id=$3", user, bot, toolCopy) {
-		t.Fatal("tool install did not mount")
-	}
-	if strings.Contains(cb("plain_chat", false, "list_skills", "{}", 200).Body.String(), builtin) {
+	cb("read_only", true, "list_recommended_skills", query, 403)
+	cb("plain_chat", false, "install_recommended_skill", body, 403)
+	toolCopy := platformObject(t, call("POST", base+"/recommended-skills/"+otherRec+"/install", "installRecommendedSkill", "{}", 201))["id"].(string)
+	call("POST", base+"/bots/"+bot+"/skills", "mountSkill", fmt.Sprintf(`{"skill_id":%q}`, toolCopy), 204)
+	if strings.Contains(call("GET", base+"/bots/"+bot+"/skills", "listBotSkills", "", 200).Body.String(), builtin) {
 		t.Fatal("tool leaked builtin")
 	}
 

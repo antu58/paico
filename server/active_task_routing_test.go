@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antu58/paico/packages/protocol"
 	webhookdriver "github.com/antu58/paico/server/internal/connector/webhook"
 )
 
@@ -21,12 +20,12 @@ func TestRouteToProjectlessTaskSession(t *testing.T) {
 	worker := f.workerOnTask(target, f.bots[0], "desk", "running", task)
 	for field, key := range map[string]string{"target_worker_id": worker, "target_session_id": target} {
 		args := map[string]any{field: key, "message": "补充范围"}
-		got := f.tool(f.sender, "route_to_active_task_session", args, 202)
+		got := f.direct(f.sender, "forward_to_session", args, 202)
 		if got["session_id"] != target || got["project_id"] != "" || got["status"] != "queued" {
 			t.Fatalf("%s: %v", field, got)
 		}
 		args["project_id"] = f.project
-		f.tool(f.sender, "route_to_active_task_session", args, 403)
+		f.direct(f.sender, "forward_to_session", args, 403)
 	}
 }
 
@@ -41,7 +40,7 @@ func TestRouteToActiveTaskSessionScope(t *testing.T) {
 	exec(f.ctx, f.a.db, "UPDATE workers SET project_id=$1 WHERE id IN ($2,$3,$4)", f.project, worker, other, self)
 	call := func(ids map[string]any, status int) map[string]any {
 		ids["summary"] = "补充交付范围"
-		return f.tool(f.sender, "route_to_active_task_session", ids, status)
+		return f.direct(f.sender, "forward_to_session", ids, status)
 	}
 	call(map[string]any{"target_worker_id": other}, 403)
 	call(map[string]any{"target_session_id": f.origin}, 403)
@@ -82,13 +81,13 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 
 			if channel == "webhook" {
 				t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("k", 32))
-				path := "/api/v1/bots/" + f.bot + "/webhooks"
-				c := protocol.BotWebhookCredential{}
-				must(json.Unmarshal(callPlatform(t, f.a, "POST", path, "createBotWebhook", `{"name":"入口","permission":"analyze_only"}`, false, 201).Body.Bytes(), &c))
+				path := "/api/v1/bots/" + f.bot + "/connectors"
+				c := connectorView{}
+				must(json.Unmarshal(callPlatform(t, f.a, "POST", path, "createBotConnector", `{"kind":"webhook","inbound_enabled":true,"enabled":true,"name":"入口","permission":"analyze_only"}`, false, 201).Body.Bytes(), &c))
 				submit = func(text string) string {
 					body := mustJSON(map[string]string{"event": text})
-					req := httptest.NewRequest("POST", "/api/v1/webhooks/inbound/"+c.Webhook.PublicID, bytes.NewReader(body))
-					req.Header = webhookdriver.SampleHeaders("standard", c.Secret, id(), body, time.Now())
+					req := httptest.NewRequest("POST", "/api/v1/webhooks/inbound/"+c.Config["public_id"].(string), bytes.NewReader(body))
+					req.Header = webhookdriver.SampleHeaders("standard", c.InboundSecret, id(), body, time.Now())
 					req.RemoteAddr = f.a.gatewayIP + ":1234"
 					response := httptest.NewRecorder()
 					f.a.handler().ServeHTTP(response, req)
@@ -154,7 +153,7 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 				}
 				f.a.collaborationDispatcher().runJob(f.ctx, job)
 				f.a.settleIngress(f.ctx)
-				cf.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content=$2 AND question_card IS NULL HAVING count(*)=1", session, pair[1])
+				cf.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content=$2 AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id)) HAVING count(*)=1", session, pair[1])
 			}
 			cf.fact("SELECT FROM items WHERE id=$1 AND status='doing'", task)
 			cf.fact(`SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND queue_input#>>'{source,kind}'='forward')`, target)

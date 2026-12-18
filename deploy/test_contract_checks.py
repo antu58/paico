@@ -64,6 +64,11 @@ class VisibilityContractTest(unittest.TestCase):
             verify_connector_contract(contract)
         operations[-1]["security"] = oauth
         verify_connector_contract(contract)
+        for path in ("/api/v1/connectors", "/api/v1/bots/{id}/webhooks/{webhookId}/test"):
+            operations.append(dict(method="POST", path_template=path, security=oauth))
+            with self.assertRaises(SystemExit):
+                verify_connector_contract(contract)
+            operations.pop()
 
 
 class SecretsContractTest(unittest.TestCase):

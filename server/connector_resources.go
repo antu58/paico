@@ -255,11 +255,7 @@ func (a *app) saveConnector(w http.ResponseWriter, r *http.Request, create bool)
 	p, ctx, i := who(r), r.Context(), readInput(w, r)
 	// The owning member comes from the URL. config.bot_id (WeCom only)
 	// identifies an account at the provider and is independent of ownership.
-	member := ""
-	legacy := r.PathValue("connectorId") == "" && (!create || r.PathValue("id") == "")
-	if !legacy {
-		member = safeID(r.PathValue("id"))
-	}
+	member := safeID(r.PathValue("id"))
 	if raw, ok := i["config"]; ok {
 		var settings input
 		require(json.Unmarshal(raw, &settings) == nil && settings != nil, 400, "invalid config")
@@ -274,23 +270,15 @@ func (a *app) saveConnector(w http.ResponseWriter, r *http.Request, create bool)
 	}
 	key := id()
 	if !create {
-		key = r.PathValue("connectorId")
-		if legacy {
-			key = r.PathValue("id")
-		}
-		safeID(key)
+		key = safeID(r.PathValue("connectorId"))
 	}
 	var view connectorView
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		c := connectorRow{UserID: p.UserID, ID: key, Kind: "feishu", BotID: member}
-		if create && legacy {
-			// The former workspace-wide form did not supply a member.
-			must(t.QueryRowContext(ctx, "SELECT id FROM bots WHERE user_id=$1 AND kind='secretary' AND deleted_at IS NULL", p.UserID).Scan(&c.BotID))
-		}
 		if !create {
 			c = connectorStored(ctx, t, p.UserID, key)
-			require(legacy || c.BotID == member, 404, "connector not found")
+			require(c.BotID == member, 404, "connector not found")
 		}
 		requireWebhookBot(ctx, t, p.UserID, c.BotID)
 		before := c
@@ -304,9 +292,6 @@ func (a *app) saveConnector(w http.ResponseWriter, r *http.Request, create bool)
 		c.Enabled = scheduleBool(i, "enabled", c.Enabled)
 		var secret string
 		if c.Kind == "webhook" {
-			if legacy && create && i["outbound_enabled"] == nil && i["inbound_enabled"] == nil {
-				i["outbound_enabled"] = json.RawMessage("true")
-			}
 			secret = a.applyWebhookConnector(ctx, &c, i, create)
 		} else {
 			providerField, secretField := "app_id", "app_secret"
@@ -357,7 +342,7 @@ func (a *app) saveConnector(w http.ResponseWriter, r *http.Request, create bool)
 		reset := c.AppID != before.AppID || c.Encrypted != before.Encrypted || c.InboundCiphertext != before.InboundCiphertext || !reflect.DeepEqual(c.Settings, before.Settings)
 		args := []any{p.UserID, key, c.Kind, c.Name, c.AppID, c.Enabled, c.Encrypted, string(mustJSON(c.Settings)), c.BotID, c.PublicID, c.InboundCiphertext, c.InboundHint, c.CallbackCiphertext}
 		if !create && c.Kind != "webhook" && c.AppID != before.AppID {
-			exec(ctx, t, "DELETE FROM connector_conversations WHERE user_id=$1 AND connector_id=$2", c.UserID, c.ID)
+			exec(ctx, t, "UPDATE bot_sessions SET im_chat_type=NULL,im_last_activity_at=NULL WHERE im_last_activity_at IS NOT NULL AND user_id=$1 AND connector_id=$2", c.UserID, c.ID)
 		}
 		if create {
 			exec(ctx, t, `INSERT INTO connectors(user_id,id,kind,name,app_id,enabled,secret_ciphertext,config,bot_id,public_id,inbound_secret_ciphertext,inbound_secret_hint,callback_secret_ciphertext,trust_mode)
@@ -384,13 +369,8 @@ func (a *app) saveConnector(w http.ResponseWriter, r *http.Request, create bool)
 }
 
 func (a *app) requestConnector(ctx context.Context, q querier, r *http.Request) connectorRow {
-	key := r.PathValue("connectorId")
-	bot := r.PathValue("id")
-	if key == "" {
-		key, bot = bot, ""
-	}
-	row := connectorStored(ctx, q, who(r).UserID, safeID(key))
-	require(bot == "" || row.BotID == bot, 404, "connector not found")
+	row := connectorStored(ctx, q, who(r).UserID, safeID(r.PathValue("connectorId")))
+	require(row.BotID == safeID(r.PathValue("id")), 404, "connector not found")
 	return row
 }
 

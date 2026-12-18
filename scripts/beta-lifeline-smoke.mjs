@@ -374,19 +374,14 @@ export class Smoke {
     if (this.opts.otherToken) {
       await this.api.call('POST', endpoint, { content: this.prefix + ' cross-account' }, [403,404], this.opts.otherToken);
     }
-    const hook = await this.api.post(API + '/bots/' + bot + '/webhooks', { name: this.prefix + ' M4', permission: 'analyze_only' }, [201]);
-    const hookID = hook.webhook.id;
-    this.hooks.push([bot, hookID]);
-    const result = await this.api.post(API + '/bots/' + bot + '/webhooks/' + hookID + '/test', {}, [202]);
-    const received = await this.until('external test webhook processed', async () => {
-      const sessions = items(await this.api.get(API + '/bots/' + bot + '/sessions'));
-      const session = sessions.find(row => row.connector_kind === 'webhook' || row.id === result.session_id);
-      if (!session) return;
-      this.sessions.set(session.id, bot);
-      const messages = await this.messages(session.id);
-      return messages.find(row => row.role === 'assistant' && row.status === 'sent' && row.content);
-    });
-    assert.ok(received);
+    const root = API + '/bots/' + bot + '/connectors';
+    const hook = await this.api.post(root, { name: this.prefix + ' M4', kind: 'webhook', inbound_enabled: true, enabled: true }, [201]);
+    this.hooks.push([bot, hook.id]);
+    const result = await this.api.post(root + '/' + hook.id + '/test?sample=true', {}, [202]);
+    this.sessions.set(result.session_id, bot);
+    const recorded = items(await this.api.get(root)).find(row => row.id === hook.id)?.deliveries?.find(row => row.id === result.task_id);
+    assert.ok(recorded?.is_sample && recorded.signature_valid && recorded.status === 'succeeded' && !recorded.callback_status);
+    assert.equal((await this.messages(result.session_id)).length, 0, 'diagnostic started a turn');
     assert.equal(await this.memory(bot), baseline, 'M4 external channel changed personal memory');
   }
   async checkNode() {
@@ -551,7 +546,7 @@ export class Smoke {
       for (const row of items(await this.api.get(API + '/projects'))) if (row.name.startsWith(this.prefix)) this.projects.add(row.id);
       for (const bot of this.bots) for (const row of items(await this.api.get(API + '/bots/' + bot + '/sessions'))) this.sessions.set(row.id, bot);
     });
-    for (const [bot,hook] of this.hooks) await best('delete webhook', () => this.api.delete(API + '/bots/' + bot + '/webhooks/' + hook));
+    for (const [bot,hook] of this.hooks) await best('delete webhook', () => this.api.delete(API + '/bots/' + bot + '/connectors/' + hook));
     for (const [session] of this.sessions) {
       await best('stop isolated session', () => this.api.post(API + '/sessions/' + session + '/stop', {cancel_queued:true}, [200,404]));
       await best('cancel isolated workers', async () => {

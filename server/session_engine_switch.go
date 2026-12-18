@@ -99,13 +99,13 @@ func (a *app) handoffPrompt(ctx context.Context, call callContext, prompt, dispa
 		LEFT JOIN session_messages origin ON origin.session_id=m.session_id AND origin.role='user' AND origin.id=coalesce(m.reply_to_message_id,m.id)
 		WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND m.id<>$5 AND m.turn_id IS DISTINCT FROM $4
 		AND m.history_audience=$6 AND m.role IN ('user','assistant') AND m.status='sent' AND NOT m.interrupted AND btrim(m.content)<>''
-		AND m.question_card IS NULL AND NOT (m.queue_input ? 'failed_source')
+		AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(m.session_id,m.id)) AND NOT (m.queue_input ? 'failed_source')
 		AND NOT (m.queue_input ? 'sensitive') AND NOT coalesce(origin.queue_input ? 'sensitive',false)
 		AND (m.reply_to_message_id IS NULL OR origin.status='sent' AND origin.history_audience=$6)
 		AND (m.role<>'user' OR m.turn_id IS NULL OR EXISTS (
 			SELECT FROM session_messages r WHERE r.session_id=m.session_id AND r.reply_to_message_id=m.id
 			AND r.turn_id=m.turn_id AND r.history_audience=$6 AND r.role='assistant'
-			AND r.status='sent' AND NOT r.interrupted AND r.question_card IS NULL AND btrim(r.content)<>'' AND NOT (r.queue_input ? 'failed_source')))
+			AND r.status='sent' AND NOT r.interrupted AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(r.session_id,r.id)) AND btrim(r.content)<>'' AND NOT (r.queue_input ? 'failed_source')))
 		AND ($6<>'' OR NOT m.webhook_origin AND NOT (m.queue_input ? 'source') AND (
             (`+ownerInput+`) OR m.role='assistant' AND origin.id IS NULL AND (
                 m.turn_id IS NULL AND m.id=$10 OR EXISTS (

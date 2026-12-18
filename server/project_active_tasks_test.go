@@ -131,7 +131,7 @@ func TestProjectActiveTaskLifecycle(t *testing.T) {
 	assertCards("running")
 	reauditAsk(t, a, p, "device-a", worker)
 	assertCards("waiting_user")
-	f.tool(token, "cancel_worker", map[string]any{"worker_id": worker}, 200)
+	f.direct(token, "cancel_worker", map[string]any{"worker_id": worker}, 200)
 	assertCards("")
 	wantSummary(0)
 	f.fact("SELECT 1 FROM workers WHERE id=$1 AND project_id=$2 AND status='canceled'", worker, project)

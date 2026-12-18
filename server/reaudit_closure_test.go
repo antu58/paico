@@ -234,7 +234,7 @@ func TestReauditCancelWorkerAndCommandCascade(t *testing.T) {
 	}
 	for _, worker := range []string{resumed, queued, running, waiting} {
 		callPlatform(t, a, "POST", "/api/v1/workers/"+worker+"/cancel", "cancelWorker", "", false, 200)
-		if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND status='canceled' AND pending_question IS NULL AND pending_question_id IS NULL", worker) {
+		if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND status='canceled' AND pending_question_id IS NULL", worker) {
 			t.Fatal("cancellation not committed", worker)
 		}
 		cmd := reauditReadCommand(t, ws, protocol.WorkerCancel)
@@ -256,8 +256,8 @@ func TestReauditCancelWorkerAndCommandCascade(t *testing.T) {
 		}
 	}
 	if !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND status='idle' AND NOT needs_you", session) ||
-		!exists(ctx, a.db, "SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card->'worker_decision'->>'question_id'=$2 AND card_status='canceled'", session, waitingID) ||
-		!exists(ctx, a.db, "SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card->'worker_decision'->>'question_id'=$2 AND card_status='confirmed'", session, qid) {
+		!exists(ctx, a.db, "SELECT 1 FROM decisions WHERE session_id=$1 AND (payload_json->'card')->'worker_decision'->>'question_id'=$2 AND revocation_reason='canceled'", session, waitingID) ||
+		!exists(ctx, a.db, "SELECT 1 FROM decisions WHERE session_id=$1 AND (payload_json->'card')->'worker_decision'->>'question_id'=$2 AND status='accepted'", session, qid) {
 		t.Fatal("session or card state incorrect")
 	}
 	if exists(ctx, a.db, "SELECT 1 FROM worker_commands WHERE worker_id=$1 AND command_type='worker_resume'", resumed) {

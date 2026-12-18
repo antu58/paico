@@ -32,9 +32,9 @@ func TestWorkerDomainFactAndReceipt(t *testing.T) {
 			exec(ctx, tx1, "UPDATE workers SET status='succeeded' WHERE id=$1", worker)
 			must(tx1.Rollback())
 			f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM domain_event_outbox WHERE event_type='worker.succeeded')`)
-			exec(ctx, a.db, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, worker, id())
+			exec(ctx, a.db, `UPDATE workers SET status='waiting_user',pending_question_id=$2 WHERE id=$1`, worker, id())
 			f.fact(`SELECT 1 FROM domain_event_outbox WHERE event_type='worker.waiting_user' AND payload->>'worker_id'=$1`, worker)
-			exec(ctx, a.db, `UPDATE workers SET status=$2,log_summary='result',pending_question=NULL,pending_question_id=NULL WHERE id=$1`, worker, tc.status)
+			exec(ctx, a.db, `UPDATE workers SET status=$2,log_summary='result',pending_question_id=NULL WHERE id=$1`, worker, tc.status)
 			exec(ctx, a.db, `UPDATE workers SET status=$2 WHERE id=$1`, worker, tc.status)
 			var e DomainEvent
 			must(a.db.QueryRow(`SELECT message_id,'urn:skiff:core',event_type,'skiff.events.'||event_type,created_at,user_id,payload FROM domain_event_outbox WHERE event_type=$1`, "worker."+tc.status).Scan(&e.MessageID, &e.Source, &e.Type, &e.Subject, &e.OccurredAt, &e.UserID, &e.Data))

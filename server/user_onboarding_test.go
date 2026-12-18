@@ -103,7 +103,7 @@ func TestUserOnboardingOrdinarySkillLifecycle(t *testing.T) {
 	must(f.a.db.QueryRow(`SELECT s.id,v.content FROM skills s JOIN skill_versions v ON v.skill_id=s.id WHERE s.user_id=$1 AND s.name='user-onboarding' AND s.builtin AND s.builtin_mountable`, f.p.UserID).Scan(&key, &body))
 	// Force a role/tag match to exercise the new-Pai recommendation path too.
 	exec(f.ctx, f.a.db, `UPDATE skills SET tags=ARRAY['设计'] WHERE id=$1`, key)
-	f.tool(f.sender, "create_pai", createPaiArgs(), 201)
+	f.direct(f.sender, "create_pai", createPaiArgs(), 201)
 	checkAbsent := func() {
 		t.Helper()
 		if exists(f.ctx, f.a.db, "SELECT FROM bot_skills WHERE user_id=$1 AND skill_id=$2", f.p.UserID, key) {
@@ -111,12 +111,12 @@ func TestUserOnboardingOrdinarySkillLifecycle(t *testing.T) {
 		}
 	}
 	checkAbsent()
-	mounted := f.tool(f.sender, "mount_skill", map[string]any{"skill_id": key}, 200)
-	if mounted["mounted"] != true || mounted["name"] != "user-onboarding" || mounted["description"] != "新用户上手引导" || mounted["version"] != float64(1) || body == "" || mounted["content"] != body {
-		t.Fatal("mount did not return the packaged version")
+	workspaceHTTP(t, f, f.a.botSkills, "POST", f.bots[0], "", string(mustJSON(map[string]string{"skill_id": key})), 204)
+	if body == "" {
+		t.Fatal("missing packaged skill")
 	}
 	f.fact("SELECT FROM bot_skills WHERE user_id=$1 AND bot_id=$2 AND skill_id=$3", f.p.UserID, f.bots[0], key)
-	f.tool(f.sender, "unmount_skill", map[string]any{"skill_id": key}, 200)
+	workspaceHTTP(t, f, func(w http.ResponseWriter, r *http.Request) { r.SetPathValue("skill", key); f.a.botSkills(w, r) }, "DELETE", f.bots[0], "", "", 204)
 	f.a.refreshBuiltinSkills(f.ctx)
 	checkAbsent()
 }

@@ -304,11 +304,8 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "send_to_bot", "forward_to_session", "route_to_active_task_session", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card":
+	case "send_to_bot", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card":
 		name := tool
-		if name == "route_to_active_task_session" {
-			name = "forward_to_session"
-		}
 		if name == "run_on_node" {
 			name = "dispatch_worker"
 		}
@@ -342,18 +339,9 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if a.workspaceConfigTool(ctx, w, call, tool, i) {
-		return
-	}
 	switch tool {
-	case "create_pai":
-		jsonOut(w, http.StatusCreated, a.createPaiTool(ctx, call, i))
-		return
 	case "search_workspace":
 		jsonOut(w, 200, a.searchWorkspaceTool(ctx, call, i))
-		return
-	case "route_to_active_task_session", "forward_to_session":
-		jsonOut(w, http.StatusAccepted, a.routeToActiveTaskSession(ctx, call, i, token))
 		return
 	case "list_project_tasks":
 		if i["report_id"] != nil {
@@ -395,38 +383,8 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	case "list_connectors", "send_connector_message":
 		a.connectorTool(ctx, w, tool, call, i, token, approvedDestination)
 		return
-	case "cancel_worker":
-		key := safeID(i.str("worker_id"))
-		jsonOut(w, 200, a.cancelMemberWorker(ctx, call.Actor, key, &call))
-		return
-	case "send_to_bot", "list_collaborations", "cancel_collaboration", "reply_collaboration", "update_collaboration_progress", "list_workers", "inspect_worker_progress":
+	case "send_to_bot", "list_collaborations", "reply_collaboration":
 		a.collaborationTool(w, ctx, tool, call, i)
-		return
-	}
-	if tool == "read_skill" {
-		jsonOut(w, 200, one(ctx, a.db, `SELECT s.id AS skill_id,s.name,v.content,v.version FROM skills s JOIN skill_versions v ON (v.user_id,v.skill_id)=(s.user_id,s.id)
-   WHERE s.user_id=$1 AND s.id=$2 AND s.deleted_at IS NULL AND (NOT s.builtin OR s.builtin_mountable) ORDER BY v.version DESC LIMIT 1`, p.UserID, safeID(i.str("skill_id"))))
-		return
-	}
-	if tool == "list_recommended_skills" {
-		jsonOut(w, 200, a.recommendedToolList(ctx, p.UserID, i.str("query"), !pass.workspace))
-		return
-	}
-	if tool == "install_recommended_skill" {
-		key, slug := i.str("recommended_skill_id"), i.str("slug")
-		require((key != "") != (slug != ""), 400, "provide recommended_skill_id or slug")
-		if key != "" {
-			safeID(key)
-		}
-		defer a.quotaWriteLock(ctx, p.UserID)()
-		var mount string // Legacy clients may still send their own ID.
-		scheduleString(i, "bot_id", &mount)
-		require(mount == "" || mount == bot, 403, "只能给自己挂载技能")
-		if scheduleBool(i, "mount_self", false) {
-			mount = bot
-		}
-		result, status := a.copyRecommended(ctx, p, key, slug, i, mount)
-		jsonOut(w, status, result)
 		return
 	}
 	if tool == "run_on_node" {
@@ -436,14 +394,12 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		switch tool {
 		case "lookup_bots":
 			jsonOut(w, 200, a.lookupBoundProjectBots(ctx, a.db, p, bot, call.Project, i.str("query"), i.str("role")))
-		case "lookup_projects", "list_projects":
+		case "lookup_projects":
 			jsonOut(w, 200, a.lookupBoundProject(ctx, a.db, p, call.Project, i.str("query"), i.str("code")))
 		case "list_schedules":
 			// Project-scoped external conversations cannot read personal task
 			// instructions: schedules have no shared project scope.
 			jsonOut(w, 200, map[string]any{"schedules": []any{}, "limits": a.scheduler().config.scheduleLimits})
-		case "list_skills":
-			jsonOut(w, 200, []any{})
 		default:
 			fail(403, "只读项目会话不能修改项目、派派或派发任务，请前往个人工作台操作")
 		}
@@ -472,14 +428,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 			a.deleteSchedule(ctx, p, safeID(i.str("schedule_id")))
 			jsonOut(w, 200, map[string]string{"status": "deleted"})
 		}
-	case "propose_project_relation":
-		jsonOut(w, 200, a.proposeProjectRelation(ctx, call, i))
-	case "lookup_projects", "create_project", "update_project", "update_self_profile":
-		// Inference never owns the account writer. Acquire it only for
-		// the tool's filesystem transaction, never for read-only inspection.
-		if tool == "update_self_profile" {
-			defer a.quotaWriteLock(ctx, p.UserID)()
-		}
+	case "lookup_projects", "create_project", "update_project":
 		switch tool {
 		case "lookup_projects":
 			jsonOut(w, 200, a.lookupProjects(ctx, a.db, p, i.str("query"), i.str("code"), bot))
@@ -490,8 +439,6 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 				scheduleFields(i, "code", "project_id", "description", "context_note", "append_context_note", "relation_description")
 			}
 			jsonOut(w, 200, a.updateProjectTool(ctx, p, bot, i))
-		case "update_self_profile":
-			jsonOut(w, 200, a.updateSelfProfile(ctx, p, bot, i))
 		}
 	case "lookup_bots":
 		if call.IngressID != "" {
@@ -508,12 +455,6 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	case "lookup_nodes":
 		scheduleFields(i, "online_only")
 		jsonOut(w, 200, a.lookupNodes(ctx, a.db, p, i.yes("online_only")))
-	case "list_projects":
-		jsonOut(w, 200, a.sourceMask(ctx, a.db, p.UserID).json(many(ctx, a.db, projectSelect, p.UserID)))
-	case "list_skills":
-		jsonOut(w, 200, many(ctx, a.db, skillSelect+" AND EXISTS(SELECT 1 FROM bot_skills bs WHERE bs.user_id=s.user_id AND bs.skill_id=s.id AND bs.bot_id=$2)"+skillSearch("$3"), p.UserID, bot, i.str("query")))
-	case "list_agents":
-		jsonOut(w, 200, a.agentList(ctx, p, bot))
 	case "dispatch_worker":
 		var replayed bool
 		job := a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, handoff: call.handoff, replayed: &replayed})
@@ -541,8 +482,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 			// cards may use this path to mutate a project item.
 			var decision bool
 			must(t.QueryRowContext(ctx, `SELECT project_id,question_card IS NOT NULL OR EXISTS (
-				SELECT 1 FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
-				WHERE m.item_id=items.id AND s.user_id=items.user_id)
+				SELECT FROM decisions d WHERE d.kind='item-decision' AND d.task_id=items.id AND d.user_id=items.user_id)
 				FROM items WHERE user_id=$1 AND id=$2 AND bot_id=''`, p.UserID, key).Scan(&project, &decision))
 			if project.Valid {
 				require(decision, 403, "project task update denied")

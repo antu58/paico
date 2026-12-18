@@ -58,7 +58,7 @@ func (a *app) requireWritableChat(ctx context.Context, q querier, p actor, sessi
 }
 
 func (a *app) chatAccepted(ctx context.Context, q querier, j *foregroundJob) map[string]any {
-	message := one(ctx, q, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m WHERE m.session_id=$1 AND m.id=$2`, j.session, j.messageID)
+	message := one(ctx, q, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m`+messageDecision+`WHERE m.session_id=$2 AND m.id=$3`, j.p.UserID, j.session, j.messageID)
 	var row struct{ Status string }
 	must(json.Unmarshal(message, &row))
 	return map[string]any{
@@ -232,7 +232,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 func (j *foregroundJob) loadTarget(ctx context.Context, t *sql.Tx, a *app) {
 	j.target, j.engineErr = a.resolveCloudChatTarget(ctx, t, j.p.UserID, j.session, backgroundSystemSource(j.options["source"]))
 	j.externalID = j.target.ExternalSessionID
-	must(t.QueryRowContext(ctx, `SELECT name,persona,EXISTS(SELECT FROM session_messages WHERE session_id=$3 AND decision_payload IS NOT NULL AND card_status IS NULL) FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, j.p.UserID, j.bot, j.session).Scan(&j.name, &j.persona, &j.pendingProposal))
+	must(t.QueryRowContext(ctx, `SELECT name,persona,EXISTS(SELECT FROM decisions WHERE user_id=$1 AND session_id=$3 AND status='pending' AND payload_json->'proposal'<>'null'::jsonb) FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, j.p.UserID, j.bot, j.session).Scan(&j.name, &j.persona, &j.pendingProposal))
 }
 
 func (a *app) runForegroundJob(ctx context.Context, w http.ResponseWriter, j *foregroundJob) {

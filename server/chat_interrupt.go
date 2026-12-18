@@ -41,9 +41,6 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 		stops.cancelBranch(ctx, t, p, card, stopped.turn)
 		onTransactionCommit(t, func() { a.finishCollaborationStops(ctx, p, stops) })
 	}
-	// Fence IM delivery as well, so a late outcome cannot manufacture an
-	// external reply for the explicitly stopped turn.
-	exec(ctx, t, `UPDATE connector_inbox SET state='done' WHERE user_id=$1 AND session_id=$2 AND turn_id=$3 AND state IN ('running','merged')`, p.UserID, session, stopped.turn)
 	preview := textPreview(partial, 160)
 
 	changed(ctx, t, `UPDATE bot_sessions SET active_turn_id=NULL,active_turn_expires_at=NULL,status=`+sessionInactiveStatus+`,updated_at=now(),

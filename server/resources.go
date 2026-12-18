@@ -24,7 +24,7 @@ const botColumns = `x.chat_engine,x.chat_model,x.chat_thinking,x.user_id,x.id,NU
  ''::text AS model,''::text AS thinking,''::text AS worker_model,''::text AS worker_thinking,NULL::text AS default_node_id,
  ''::text AS default_engine,x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.kind='secretary' AS is_protected,x.deleting_at,x.last_memory_upkeep_at`
 const botSelect = "SELECT " + botColumns + "," + botProjectRelations + " AS project_relations FROM bots x WHERE x.user_id=$1"
-const botProjectRelations = `COALESCE((SELECT json_agg(r ORDER BY r.code) FROM (SELECT p.id AS entity_id,'project'::text AS kind,p.id AS project_id,NULL::text AS group_id,p.code,p.name,pb.relation_description,pb.updated_at FROM project_bots pb JOIN projects p ON (p.user_id,p.id)=(pb.user_id,pb.project_id) WHERE pb.user_id=x.user_id AND pb.bot_id=x.id UNION ALL SELECT g.id,'project_group',NULL::text,g.id,g.code,g.name,gb.relation_description,gb.updated_at FROM project_group_bots gb JOIN project_groups g ON (g.user_id,g.id)=(gb.user_id,gb.group_id) WHERE gb.user_id=x.user_id AND gb.bot_id=x.id) r),'[]')`
+const botProjectRelations = `COALESCE((SELECT json_agg(r ORDER BY r.code) FROM (SELECT p.id AS entity_id,'project'::text AS kind,p.id AS project_id,NULL::text AS group_id,p.code,p.name,pb.relation_description,pb.updated_at FROM project_bots pb JOIN projects p ON (p.user_id,p.id)=(pb.user_id,pb.project_id) WHERE pb.user_id=x.user_id AND pb.bot_id=x.id UNION ALL SELECT g.id,'project_group',NULL::text,g.id,g.code,g.name,gb.relation_description,gb.updated_at FROM project_bots gb JOIN project_groups g ON (g.user_id,g.id)=(gb.user_id,gb.group_id) WHERE gb.user_id=x.user_id AND gb.bot_id=x.id) r),'[]')`
 const skillSelect = `SELECT s.user_id,s.id AS skill_id,s.id,s.name,s.description,s.scope,s.builtin,s.builtin_mountable,s.recommended_roles,s.tags,s.recommended_skill_id,v.version,v.content_hash,v.source_type,v.source_ref,v.references_manifest AS references,jsonb_array_length(v.references_manifest) AS reference_count,v.created_at FROM skills s JOIN LATERAL (SELECT * FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1) v ON true WHERE s.user_id=$1 AND s.deleted_at IS NULL AND (NOT s.builtin OR s.builtin_mountable)`
 
 func skillSearch(param string) string {
@@ -156,10 +156,6 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key, project st
 }
 
 func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {
-	if t == "connectors" {
-		a.saveConnector(w, r, true)
-		return
-	}
 	p, i, ctx := who(r), readInput(w, r), r.Context()
 	key := id()
 	name := i.str("name")
@@ -225,8 +221,7 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 			var activity string
 			if i["decision"] != nil {
 				activity = safeID(i.str("activity_id"))
-				require(i.str("task_id") == key && exists(ctx, tx, `SELECT FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
-                WHERE s.user_id=$1 AND m.item_id=$2 AND m.id=$3 AND m.card_status IS NULL`, p.UserID, key, activity), 409, "item decision no longer active")
+				require(i.str("task_id") == key && exists(ctx, tx, `SELECT FROM decisions WHERE user_id=$1 AND kind='item-decision' AND task_id=$2 AND id=$3 AND status='pending'`, p.UserID, key, activity), 409, "item decision no longer active")
 			}
 			if i["question_card"] != nil {
 				require(!exists(ctx, tx, "SELECT FROM items WHERE user_id=$1 AND id=$2 AND bot_id<>''", p.UserID, key), 409, "managed task")
@@ -339,10 +334,6 @@ func removeOperationPath(path string) {
 
 func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
-	if t == "connectors" {
-		a.deleteBotConnector(w, r)
-		return
-	}
 	if t == "skills" {
 		a.removeSkill(w, r, key)
 		return

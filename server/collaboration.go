@@ -27,7 +27,7 @@ func (a *app) lookupBots(ctx context.Context, q querier, p actor, caller, query,
 			}
 		}
 		{
-			items := many(ctx, q, base+` AND EXISTS(SELECT 1 FROM project_groups g WHERE g.user_id=b.user_id AND (EXISTS(SELECT 1 FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,$2)) OR EXISTS(SELECT 1 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id AND pb.bot_id=$2)) AND (EXISTS(SELECT 1 FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,b.id)) OR EXISTS(SELECT 1 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id AND pb.bot_id=b.id))) ORDER BY b.name,b.id`, args...)
+			items := many(ctx, q, base+` AND EXISTS(SELECT 1 FROM project_groups g WHERE g.user_id=b.user_id AND (EXISTS(SELECT 1 FROM project_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,$2)) OR EXISTS(SELECT 1 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id AND pb.bot_id=$2)) AND (EXISTS(SELECT 1 FROM project_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,b.id)) OR EXISTS(SELECT 1 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id AND pb.bot_id=b.id))) ORDER BY b.name,b.id`, args...)
 			if string(items) != "[]" {
 				return collaboratorResult{"project_group", items}
 			}
@@ -49,7 +49,7 @@ func (a *app) lookupBoundProjectBots(ctx context.Context, q querier, p actor, ca
       FROM projects x JOIN bots b ON b.user_id=x.user_id
       WHERE x.user_id=$1 AND x.id=$2 AND b.id<>$3 AND b.deleted_at IS NULL
         AND (EXISTS(SELECT 1 FROM project_bots pb WHERE (pb.user_id,pb.project_id,pb.bot_id)=(x.user_id,x.id,b.id))
-          OR EXISTS(SELECT 1 FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(x.user_id,x.group_id,b.id)))
+          OR EXISTS(SELECT 1 FROM project_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(x.user_id,x.group_id,b.id)))
         AND ($4='' OR strpos(lower(b.name),lower($4))>0)
         AND ($5='' OR strpos(lower(b.name||' '||b.summary),lower($5))>0)
       ORDER BY b.name,b.id`, p.UserID, project, caller, strings.TrimSpace(query), strings.TrimSpace(role))}

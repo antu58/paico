@@ -92,6 +92,10 @@ func (a *app) testConnectorRemote(ctx context.Context, c connectorRow) connector
 func (a *app) testConnector(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	ctx, p := r.Context(), who(r)
+	if r.URL.Query().Get("sample") == "true" {
+		a.testInboundSample(w, r)
+		return
+	}
 	c := a.requestConnector(ctx, a.db, r)
 	key := c.ID
 	result := a.testConnectorRemote(ctx, c)

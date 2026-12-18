@@ -11,30 +11,9 @@ func (a *app) lookupProjects(ctx context.Context, q querier, p actor, query, cod
 	require(len(query) <= 512 && len(code) <= 64, 400, "invalid project query")
 	rows := many(ctx, q, `SELECT * FROM (
  SELECT x.id,x.code,x.name,x.description,x.context_note,g.code AS group_code,g.name AS group_name,`+projectMembers+` AS members,`+projectFocus+` AS is_member FROM projects x LEFT JOIN project_groups g ON (g.user_id,g.id)=(x.user_id,x.group_id) WHERE x.user_id=$1
- UNION ALL SELECT g.id,g.code,g.name,g.description,g.context_note,NULL,NULL,`+groupMembers+`,EXISTS(SELECT FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,$3)) FROM project_groups g WHERE g.user_id=$1
+ UNION ALL SELECT g.id,g.code,g.name,g.description,g.context_note,NULL,NULL,`+groupMembers+`,EXISTS(SELECT FROM project_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,$3)) FROM project_groups g WHERE g.user_id=$1
  ) e WHERE ($2='' OR strpos(lower(e.code||' '||e.name||' '||e.description),lower($2))>0) AND ($4='' OR e.code=$4) ORDER BY e.code`, p.UserID, strings.TrimSpace(query), bot, strings.ToUpper(strings.TrimSpace(code)))
 	return a.sourceMask(ctx, q, p.UserID).json(a.attachProjectTasks(ctx, q, p.UserID, rows, "", true))
-}
-
-func (a *app) updateSelfProfile(ctx context.Context, p actor, bot string, i input) json.RawMessage {
-	for key := range i {
-		require(key != "bot_id" && key != "current_bot_id", 403, "只能修改自己的资料")
-		require(key == "name" || key == "summary" || key == "persona" || key == "avatar", 400, "unsupported profile field")
-	}
-	require(len(i) > 0, 400, "at least one profile field required")
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		recheckWorkspaceTurn(ctx, t)
-		a.updateBotProfileTx(ctx, t, p, bot, i)
-		// This member already knows the profile it just edited. Other active
-		// conversations still see the change on their next round.
-		if call, ok := ctx.Value(workspaceCallContextKey{}).(callContext); ok && call.Session != "" {
-			exec(ctx, t, `UPDATE bot_sessions s SET profile_seen_seq=b.profile_seq FROM bots b
-				WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND (b.user_id,b.id)=(s.user_id,s.bot_id)`,
-				p.UserID, bot, call.Session, call.Turn)
-		}
-	})
-	return one(ctx, a.db, "SELECT id AS bot_id,name,summary,persona,avatar FROM bots WHERE user_id=$1 AND id=$2", p.UserID, bot)
 }
 
 func (a *app) createProjectTool(ctx context.Context, p actor, bot string, i input) json.RawMessage {
@@ -107,11 +86,11 @@ func (a *app) updateProjectTool(ctx context.Context, p actor, bot string, i inpu
 			delete(i, "context_note")
 		}
 		if _, ok := i["relation_description"]; ok {
-			table, column := "project_bots", "project_id"
+			column := "project_id"
 			if group {
-				table, column = "project_group_bots", "group_id"
+				column = "group_id"
 			}
-			require(exists(ctx, t, "SELECT 1 FROM "+table+" WHERE user_id=$1 AND "+column+"=$2 AND bot_id=$3", p.UserID, key, bot), 400, "current Pai relationship required")
+			require(exists(ctx, t, "SELECT 1 FROM project_bots WHERE user_id=$1 AND "+column+"=$2 AND bot_id=$3", p.UserID, key, bot), 400, "current Pai relationship required")
 			i["member_relations"] = relationPayload([]memberRelation{{BotID: bot, RelationDescription: relationDescription(i.raw("relation_description"))}})
 		}
 		a.updateProjectEntity(ctx, t, p, key, group, i)

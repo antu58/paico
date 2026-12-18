@@ -365,11 +365,11 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	if a.foregroundDispatcher().claim(ctx) != nil || !exists(ctx, a.db, "SELECT FROM admissions WHERE scope_json->>'thread'=$1 AND status='pending' HAVING count(distinct session_id)=2", imSession) {
 		t.Fatal("engine switch bypassed approval")
 	}
-	var hook protocol.BotWebhookCredential
-	must(json.Unmarshal(callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/webhooks", "createBotWebhook", `{"name":"switch fixture"}`, false, 201).Body.Bytes(), &hook))
+	var hook connectorView
+	must(json.Unmarshal(callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/connectors", "createBotConnector", `{"kind":"webhook","inbound_enabled":true,"enabled":true,"name":"switch fixture"}`, false, 201).Body.Bytes(), &hook))
 	patch("codex", "alpha", "high")
-	callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/webhooks/"+hook.Webhook.ID+"/test", "testBotWebhook", "", false, 202)
-	if exists(ctx, a.db, "SELECT FROM admissions WHERE actor=$1", hook.Webhook.ID) {
+	callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/connectors/"+hook.ID+"/test?sample=true", "testBotConnector", "", false, 202)
+	if exists(ctx, a.db, "SELECT FROM admissions WHERE actor=$1", hook.ID) {
 		t.Fatal("sample produced a grant")
 	}
 	receiptSession := newSession()

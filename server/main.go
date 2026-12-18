@@ -483,7 +483,7 @@ func (a *app) projectAccess(ctx context.Context, q querier, p actor, project str
 }
 
 const projectFocus = `(EXISTS(SELECT FROM project_bots pb WHERE (pb.user_id,pb.project_id,pb.bot_id)=(x.user_id,x.id,$3))
- OR EXISTS(SELECT FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(x.user_id,x.group_id,$3)))`
+ OR EXISTS(SELECT FROM project_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(x.user_id,x.group_id,$3)))`
 
 func (a *app) sharedProjectAccess(ctx context.Context, q querier, p actor, project, bot string) bool {
 	return exists(ctx, q, `SELECT FROM projects x JOIN bots b ON b.user_id=x.user_id
@@ -545,12 +545,6 @@ func (a *app) routes() []route {
 	add("GET", base+"/workspace", "workspaceSnapshot", a.workspaceSnapshot)
 	add("GET", base+"/workspace/delta", "workspaceDelta", a.workspaceDelta)
 	add("GET", base+"/workspace/streams", "workspaceStreams", a.workspaceStreams)
-	add("GET", base+"/bots/{id}/webhooks", "listBotWebhooks", a.listBotWebhooks)
-	add("POST", base+"/bots/{id}/webhooks", "createBotWebhook", a.createBotWebhook)
-	add("PATCH", base+"/bots/{id}/webhooks/{webhookId}", "updateBotWebhook", a.updateBotWebhook)
-	add("POST", base+"/bots/{id}/webhooks/{webhookId}/rotate-secret", "rotateBotWebhookSecret", a.rotateBotWebhookSecret)
-	add("POST", base+"/bots/{id}/webhooks/{webhookId}/test", "testBotWebhook", a.testBotWebhook)
-	add("DELETE", base+"/bots/{id}/webhooks/{webhookId}", "deleteBotWebhook", a.deleteBotWebhook)
 	add("POST", base+"/webhooks/inbound/{publicId}", "receiveBotWebhook", a.receiveBotWebhook)
 	add("GET", base+"/schedules", "listSchedules", a.listSchedules)
 	add("PATCH", base+"/schedules/{id}", "updateSchedule", a.patchScheduleHTTP)
@@ -566,17 +560,15 @@ func (a *app) routes() []route {
 	add("GET", base+"/recommended-skills", "listRecommendedSkills", a.listRecommendedSkills)
 	add("GET", base+"/recommended-skills/{id}", "getRecommendedSkill", a.getRecommendedSkill)
 	add("POST", base+"/recommended-skills/{id}/install", "installRecommendedSkill", a.installRecommendedSkill)
-	for _, table := range []string{"projects", "bots", "skills", "items", "connectors"} {
+	for _, table := range []string{"projects", "bots", "skills", "items"} {
 		t := table
 		path := base + "/" + strings.ReplaceAll(t, "_", "-")
-		if t != "items" && t != "connectors" {
+		if t != "items" {
 			add("GET", path, "list_"+t, func(w http.ResponseWriter, r *http.Request) { a.list(w, r, t) })
 			add("GET", path+"/{id}", "get_"+t, func(w http.ResponseWriter, r *http.Request) { a.get(w, r, t) })
 		}
 		add("POST", path, "create_"+t, func(w http.ResponseWriter, r *http.Request) { a.create(w, r, t) })
-		if t != "connectors" {
-			add("PATCH", path+"/{id}", "update_"+t, func(w http.ResponseWriter, r *http.Request) { a.update(w, r, t) })
-		}
+		add("PATCH", path+"/{id}", "update_"+t, func(w http.ResponseWriter, r *http.Request) { a.update(w, r, t) })
 		add("DELETE", path+"/{id}", "delete_"+t, func(w http.ResponseWriter, r *http.Request) { a.remove(w, r, t) })
 	}
 	add("POST", base+"/tasks", "createTask", a.createOwnerTask)
@@ -646,7 +638,6 @@ func (a *app) routes() []route {
 	add("GET", base+"/bots/{id}/connectors/{connectorId}/status", "botConnectorStatus", a.connectorStatus)
 	add("POST", base+"/bots/{id}/connectors/{connectorId}/test", "testBotConnector", a.testConnector)
 	add("POST", base+"/bots/{id}/connectors/{connectorId}/rotate-secret", "rotateBotConnectorSecret", a.rotateWebhookConnector)
-	add("GET", base+"/connectors/{id}/status", "connectorStatus", a.connectorStatus)
 	add("GET", "/ws/node", "nodeSocket", a.nodeSocket)
 	add("POST", "/api/v1/nodes/register-device", "registerDevice", a.registerDevice)
 	add("POST", "/api/v1/nodes/{nodeId}/renew-connection", "renewNodeConnection", a.renewNodeConnection)

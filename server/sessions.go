@@ -32,8 +32,8 @@ const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
     (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND
       (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND c.target_session_id=m.session_id)) LIMIT 1) card) AS task_card,
     CASE WHEN m.role='assistant' THEN m.queue_input->'secret_export_card' END AS secret_export_card,
-    m.thinking,m.question_card,m.execution_route,m.created_project_id,m.created_group_id,m.created_at,
-    m.item_id,'[]'::jsonb AS worker_ids,'[]'::jsonb AS workers,m.card_status,m.status,m.error,m.turn_id,m.attachment_count,
+    m.thinking,` + publicQuestion + ` AS question_card,d.payload_json->'route' AS execution_route,m.created_project_id,m.created_group_id,m.created_at,
+    CASE WHEN d.kind='item-decision' THEN d.task_id END AS item_id,'[]'::jsonb AS worker_ids,'[]'::jsonb AS workers,` + publicCardStatus + ` AS card_status,m.status,m.error,m.turn_id,m.attachment_count,
     m.queue_input->>'client_message_id' AS client_message_id,coalesce(m.reply_to_message_id,m.queue_input->>'failed_source') AS reply_to_message_id,m.queue_input->>'activity_turn_id' AS activity_turn_id,m.queue_input->'retryable' AS retryable,m.interrupted,m.engine_switch,m.queue_input->'source' AS source,
     COALESCE(m.queue_input->'local_files','[]'::jsonb) AS local_files`
 
@@ -114,7 +114,7 @@ func (a *app) chatSessions(w http.ResponseWriter, r *http.Request) {
 func (a *app) chatSessionMessages(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	a.chatSessionBot(ctx, a.db, p, key)
-	jsonOut(w, 200, map[string]any{"items": many(ctx, a.db, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.id=$3 AND s.user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2) ORDER BY m.created_at ASC,m.id ASC`, p.UserID, p.Subject, key), "draft_attachments": chatDrafts(ctx, a.db, p, key)})
+	jsonOut(w, 200, map[string]any{"items": many(ctx, a.db, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m`+messageDecision+`JOIN bot_sessions s ON s.id=m.session_id WHERE s.id=$3 AND s.user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2) ORDER BY m.created_at ASC,m.id ASC`, p.UserID, p.Subject, key), "draft_attachments": chatDrafts(ctx, a.db, p, key)})
 }
 
 func (a *app) readChatSession(w http.ResponseWriter, r *http.Request) {
@@ -272,7 +272,7 @@ func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply ch
 			defer cancel()
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
-				if succeeded && exists(ctx, t, `SELECT 1 FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.turn_id=$3 AND m.id=$4 AND m.role='assistant' AND m.status='sent' AND m.question_card IS NULL AND NOT m.interrupted`, p.UserID, key, turn, replyID) {
+				if succeeded && exists(ctx, t, `SELECT 1 FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.turn_id=$3 AND m.id=$4 AND m.role='assistant' AND m.status='sent' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(m.session_id,m.id)) AND NOT m.interrupted`, p.UserID, key, turn, replyID) {
 					stored = true
 					return
 				}
@@ -354,10 +354,10 @@ func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason st
 		SELECT md5('reply-failure:'||m.id||':'||$2),$1,'assistant',$3,$3,'failed',$2,clock_timestamp(),m.webhook_origin,
 			jsonb_strip_nulls(jsonb_build_object('failed_source',m.id,'source',m.queue_input->'source','retryable',
 				NOT m.webhook_origin AND NOT (m.queue_input ? 'effect_attempted') AND coalesce(m.queue_input->'source'->>'kind','') NOT IN ('schedule','collaboration','admission')
-				AND NOT EXISTS (SELECT FROM connector_inbox WHERE session_id=$1 AND turn_id=$2)
+				AND EXISTS(SELECT FROM bot_sessions s WHERE s.id=m.session_id AND `+workbenchSession+`)
 				AND NOT EXISTS (SELECT FROM admissions WHERE id=m.id AND channel='internal')))
 		FROM session_messages m WHERE m.session_id=$1 AND m.turn_id=$2 AND m.role='user' AND m.status='sent'
-		AND NOT EXISTS (SELECT FROM session_messages a WHERE a.session_id=$1 AND a.turn_id=$2 AND a.role='assistant' AND a.status='sent' AND a.question_card IS NULL AND a.content<>'')
+		AND NOT EXISTS (SELECT FROM session_messages a WHERE a.session_id=$1 AND a.turn_id=$2 AND a.role='assistant' AND a.status='sent' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(a.session_id,a.id)) AND a.content<>'')
 		AND NOT EXISTS (SELECT FROM task_cards q WHERE q.target_session_id=$1 AND q.turn_id=$2 AND q.kind<>'request')
 		ON CONFLICT DO NOTHING`, session, turn, reason)
 	must(err)
@@ -418,8 +418,8 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	if n != 0 {
 		exec(ctx, t, `UPDATE session_messages SET status='sent',error='',history_audience=$3 WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sent','sending')`, key, turn, reply.historyAudience)
 		if strings.TrimSpace(content) != "" {
-			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,question_card,reply_to_message_id,turn_id,created_at,history_audience) VALUES($1,$2,'assistant',$3,$4,$5,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$6),$6,clock_timestamp(),$7)
-			`, replyID, key, content, thinking, nil, turn, reply.historyAudience)
+			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,reply_to_message_id,turn_id,created_at,history_audience) VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),$5,clock_timestamp(),$6)
+			`, replyID, key, content, thinking, turn, reply.historyAudience)
 		} else {
 			replyID = ""
 		}
@@ -699,9 +699,9 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 func (a *app) writeChatModelReply(w http.ResponseWriter, ctx context.Context, p actor, key, messageID, replyID, text, thinking string, attachments []attachmentMetadata) {
 	response := map[string]any{"text": text, "thinking": thinking, "session_id": key, "message_id": messageID,
 		"attachments": attachments,
-		"messages":    many(ctx, a.db, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.id IN ($3,$4) ORDER BY m.created_at,m.id`, p.UserID, key, messageID, replyID)}
+		"messages":    many(ctx, a.db, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m`+messageDecision+`JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.id IN ($3,$4) ORDER BY m.created_at,m.id`, p.UserID, key, messageID, replyID)}
 	var pending sql.NullString
-	if err := a.db.QueryRowContext(ctx, "SELECT m.question_card::text FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.id=$3", p.UserID, key, replyID).Scan(&pending); err == nil && pending.Valid {
+	if err := a.db.QueryRowContext(ctx, `SELECT `+publicQuestion+` FROM decisions d WHERE d.user_id=$1 AND d.session_id=$2 AND d.id=$3`, p.UserID, key, replyID).Scan(&pending); err == nil && pending.Valid {
 		response["question_card"] = json.RawMessage(pending.String)
 	}
 	jsonOut(w, 200, response)

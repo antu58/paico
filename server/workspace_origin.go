@@ -92,7 +92,7 @@ func (c callContext) pass() turnPass {
 // SQL aliases s and origin denote the session and the authoritative input.
 // A webhook thread is not the separate, private owner admission conversation.
 const workbenchSession = `s.connector_kind IS NULL
-  AND NOT EXISTS(SELECT FROM bot_webhook_event_sessions h WHERE h.session_id=s.id)
+  AND NOT EXISTS(SELECT FROM bot_webhook_deliveries h WHERE h.event_bound_at IS NOT NULL AND h.session_id=s.id)
   AND NOT EXISTS(SELECT FROM bot_webhook_deliveries d WHERE d.user_id=s.user_id AND d.session_id=s.id)`
 const ownerInput = `origin.role='user' AND origin.queue_input @> '{"owner_workbench":true}'
   AND NOT origin.webhook_origin AND NOT (origin.queue_input ? 'source')`

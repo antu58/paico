@@ -20,7 +20,7 @@ func DispatchBatch(ctx context.Context, db *sql.DB, bus Bus) (int, error) {
 			SELECT jsonb_build_object('runtime_activity',`+SessionActivitySQL+`)
 			FROM bot_sessions WHERE user_id=event_outbox.user_id AND id=event_outbox.resource_id
 		),'{}'::jsonb) ELSE payload END
-		FROM event_outbox ORDER BY event_id LIMIT 100 FOR UPDATE SKIP LOCKED`)
+		FROM event_outbox WHERE payload IS NOT NULL ORDER BY event_id LIMIT 100 FOR UPDATE SKIP LOCKED`)
 	if err != nil {
 		return 0, err
 	}
@@ -42,7 +42,8 @@ func DispatchBatch(ctx context.Context, db *sql.DB, bus Bus) (int, error) {
 		if err := bus.Publish(ctx, e); err != nil {
 			return 0, err
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM event_outbox WHERE event_id=$1", e.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `WITH ack AS (UPDATE event_outbox SET payload=NULL WHERE event_id=$1 AND transaction_id IS NOT NULL)
+            DELETE FROM event_outbox WHERE event_id=$1 AND transaction_id IS NULL`, e.ID); err != nil {
 			return 0, err
 		}
 	}

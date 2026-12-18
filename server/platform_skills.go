@@ -241,25 +241,6 @@ func (a *app) recommendedList(ctx context.Context, user, query, key string, deta
 	return many(ctx, a.db, q, user, key, query)
 }
 
-func (a *app) recommendedToolList(ctx context.Context, user, query string, publicOnly bool) any {
-	if publicOnly {
-		return many(ctx, a.db, "SELECT "+recommendedColumns+` FROM recommended_skills r WHERE r.enabled AND ($1='' OR strpos(lower(concat_ws(' ',r.slug,r.name,r.description,array_to_string(r.tags,' '),array_to_string(r.recommended_roles,' '))),lower($1))>0) ORDER BY r.sort_order,r.name,r.slug`, query)
-	}
-	// The authenticated planning tool needs a compact installation indicator.
-	var items []struct {
-		ID             string   `json:"id"`
-		Slug           string   `json:"slug"`
-		Name           string   `json:"name"`
-		Description    string   `json:"description"`
-		Tags           []string `json:"tags"`
-		Roles          []string `json:"recommended_roles"`
-		ReferenceCount int      `json:"reference_count"`
-		Installed      bool     `json:"installed"`
-	}
-	must(json.Unmarshal(a.recommendedList(ctx, user, query, "", false), &items))
-	return items
-}
-
 func (a *app) listRecommendedSkills(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	jsonOut(w, 200, a.recommendedList(r.Context(), who(r).UserID, r.URL.Query().Get("query"), "", false))

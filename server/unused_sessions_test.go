@@ -64,8 +64,8 @@ func TestLazyChatAtomicAdmissionAndReplay(t *testing.T) {
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND title=$2 AND chat_engine='claude' AND chat_model='fixture/two' AND chat_thinking='off'`, api.session, message)
 	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1)=1
 		AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND status='queued')=1`, api.session)
-	f.fact(`SELECT 1 FROM workspace_change_log WHERE resource_type='message' AND resource_id=$1 AND session_id=$2`, first, api.session)
-	f.fact(`SELECT 1 FROM workspace_change_log WHERE resource_type='session' AND resource_id=$1`, api.session)
+	f.fact(`SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND resource_type='message' AND resource_id=$1 AND delta_session_id=$2`, first, api.session)
+	f.fact(`SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND resource_type='session' AND resource_id=$1`, api.session)
 	if conflict := api.call(f.a.plainChat, "POST", api.bot, lazyChatBody(api.session, key, "changed request"), "", 409); conflict["code"] != "INTENT_CONFLICT" {
 		t.Fatal(conflict)
 	}
@@ -211,7 +211,7 @@ func TestRequestedSessionIDsValidateAndRejectConflicts(t *testing.T) {
 		t.Fatal(quota)
 	}
 	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM bot_sessions WHERE id IN ($1,$2))
-		AND NOT EXISTS(SELECT 1 FROM workspace_change_log WHERE resource_id IN ($1,$2))`, empty, over)
+		AND NOT EXISTS(SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND resource_id IN ($1,$2))`, empty, over)
 	// Omitted new fields preserve original creation and receipt behavior.
 	legacy := api.call(f.a.chatSessions, "POST", api.bot, "{}", "", 201)
 	if !validID.MatchString(legacy["id"].(string)) || legacy["id"] == api.session {
@@ -333,11 +333,12 @@ func TestUnusedSessionDefensivelyPreservesSystemAndUsedHistory(t *testing.T) {
 	hook := id()
 	exec(f.ctx, f.a.db, `INSERT INTO connectors(user_id,id,kind,name,bot_id,public_id,inbound_secret_ciphertext,config)
 		VALUES($1,$2,'webhook','fixture',$3,$4,'fixture','{"inbound_enabled":true}')`, f.p.UserID, hook, api.bot, id())
-	exec(f.ctx, f.a.db, `INSERT INTO bot_webhook_event_sessions(webhook_id,event_key,session_id,user_id) VALUES($1,'fixture',$2,$3)`, hook, webhook, f.p.UserID)
+	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET connector_id=$2,connector_kind='webhook' WHERE id=$1`, webhook, hook)
+	exec(f.ctx, f.a.db, `INSERT INTO bot_webhook_deliveries(id,webhook_id,event_key,session_id,user_id,bot_id,status,event_bound_at) VALUES($1,$1,'fixture',$2,$3,$4,'succeeded',now())`, hook, webhook, f.p.UserID, api.bot)
 	imConnector := id()
 	exec(f.ctx, f.a.db, `INSERT INTO connectors(user_id,id,kind,name,bot_id) VALUES($1,$2,'feishu','fixture',$3)`, f.p.UserID, imConnector, api.bot)
 	exec(f.ctx, f.a.db, `INSERT INTO connector_inbox(user_id,connector_id,bot_id,session_id,external_chat_id,external_message_id,reply_id,sender_id,source_app_id,body,state)
-		VALUES($1,$2,$3,$4,'chat','message','reply','sender','app','fixture','queued')`, f.p.UserID, imConnector, api.bot, im)
+		VALUES($1,$2,$3,$4,'chat','message','reply','sender','app','fixture','waiting')`, f.p.UserID, imConnector, api.bot, im)
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET source_bot_id=$2 WHERE id=$1", collaboration, f.bots[1])
 	exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,session_id,title,status) VALUES($1,$2,$3,'fixture','done')`, f.p.UserID, id(), task)
 	f.worker(worker, api.bot, "desk", "running")

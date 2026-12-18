@@ -55,9 +55,9 @@ func TestWorkspaceBaselineFreshAndIdempotent(t *testing.T) {
 	}
 	exec(ctx, db, "UPDATE bot_sessions SET title='after restart' WHERE id=$1", session)
 	exec(ctx, db, "UPDATE session_messages SET content='updated' WHERE id=$1", message)
-	if !exists(ctx, db, "SELECT 1 FROM workspace_change_log WHERE user_id=$1 AND resource_id=$2 AND resource_type='session'", user, session) ||
+	if !exists(ctx, db, "SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND user_id=$1 AND resource_id=$2 AND resource_type='session'", user, session) ||
 		!exists(ctx, db, "SELECT 1 FROM event_outbox WHERE user_id=$1 AND resource_id=$2 AND payload->>'operation'='update'", user, message) ||
-		!exists(ctx, db, "SELECT 1 FROM workspace_change_log WHERE user_id=$1 AND resource_id=$2 AND session_id=$3", user, message, session) {
+		!exists(ctx, db, "SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND user_id=$1 AND resource_id=$2 AND delta_session_id=$3", user, message, session) {
 		t.Fatal("baseline missed session or message invalidation")
 	}
 }
@@ -157,7 +157,7 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 	sessions(early, []string{second}, []string{second})
 	must(late.Commit())
 	// Outbox acknowledgement must not erase catch-up evidence.
-	exec(ctx, db, "DELETE FROM event_outbox")
+	exec(ctx, db, "UPDATE event_outbox SET payload=NULL")
 	recovered := delta(p, cursor(early), "")
 	assertOnly(recovered, "sessions", "session_ids")
 	sessions(recovered, []string{first}, []string{first})
@@ -264,6 +264,8 @@ func TestWorkspaceChangePruningPreservesLateCommits(t *testing.T) {
 	user := id()
 	insert := `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('node.updated',$1,'node',$2,'{}')`
 	exec(ctx, db, insert, user, "old")
+	exec(ctx, db, insert, user, "pending")
+	exec(ctx, db, "UPDATE event_outbox SET payload=NULL WHERE resource_id='old'")
 	late, err := db.BeginTx(ctx, nil)
 	must(err)
 	defer late.Rollback()
@@ -274,7 +276,7 @@ func TestWorkspaceChangePruningPreservesLateCommits(t *testing.T) {
 	prior := workspaceCursorAt(ctx, db, user)
 	must(late.Commit())
 	must(pruneWorkspaceChanges(ctx, db))
-	if exists(ctx, db, "SELECT 1 FROM workspace_change_log WHERE resource_id='old'") || !exists(ctx, db, "SELECT 1 FROM workspace_change_log WHERE resource_id='late'") {
+	if !exists(ctx, db, "SELECT FROM event_outbox WHERE resource_id='pending' AND payload IS NOT NULL") || exists(ctx, db, "SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND resource_id='old'") || !exists(ctx, db, "SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND resource_id='late'") {
 		t.Fatal("pruning lost or retained the wrong changes")
 	}
 	selection := newWorkspaceSelection()

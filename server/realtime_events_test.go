@@ -19,6 +19,17 @@ import (
 
 // Uses an isolated temporary schema, never the running workspace's data.
 // Run with SKIFF_TEST_DATABASE_URL pointing to a disposable test PostgreSQL DB.
+func TestDeleteGroupedProjectEvents(t *testing.T) {
+	f := newCollaborationFixture(t)
+	user, group := f.p.UserID, id()
+	exec(f.ctx, f.a.db, "INSERT INTO project_groups(user_id,id,name) VALUES($1,$2,'Group')", user, group)
+	exec(f.ctx, f.a.db, "UPDATE projects SET group_id=$3 WHERE user_id=$1 AND id=$2", user, f.project, group)
+	exec(f.ctx, f.a.db, "DELETE FROM projects WHERE user_id=$1 AND id=$2", user, f.project)
+	f.fact(`SELECT FROM event_outbox p JOIN event_outbox g USING(user_id,transaction_id)
+		WHERE p.user_id=$1 AND p.type='project.deleted' AND p.resource_id=$2
+		AND g.type='project_group.updated' AND g.resource_id=$3 HAVING count(*)=1`, user, f.project, group)
+}
+
 func TestCommittedWorkspaceEvents(t *testing.T) {
 	dsn := os.Getenv("SKIFF_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -247,7 +258,7 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 		task := id()
 		exec(ctx, t, `INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'private task','doing')`, user, task, bot, session)
 		insertDecision(ctx, t, user, session, "", task, msg, "private message", map[string]any{"kind": "project-relation"}, map[string]any{}, nil)
-		settleDecision(ctx, t, user, session, msg, "confirmed")
+		settleDecision(ctx, t, user, session, msg, "confirmed", nil)
 	})
 	exec(ctx, db, "DELETE FROM bots WHERE user_id=$1 AND id=$2", user, bot)
 	exec(ctx, db, "DELETE FROM project_groups WHERE user_id=$1 AND id=$2", user, group)
@@ -284,7 +295,8 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 	if seen["node.deleted"] != 1 || seen["node.registered"] != 3 {
 		t.Fatalf("unexpected node/transfer event counts: %v", seen)
 	}
-	if exists(ctx, db, "SELECT 1 FROM event_outbox") {
-		t.Fatal("acknowledged outbox rows not removed")
+	if exists(ctx, db, "SELECT FROM event_outbox WHERE payload IS NOT NULL OR transaction_id IS NULL") ||
+		!exists(ctx, db, "SELECT FROM event_outbox WHERE type='message.created' AND delta_session_id IS NOT NULL") {
+		t.Fatal("ACK must retire publication without losing the delta route")
 	}
 }

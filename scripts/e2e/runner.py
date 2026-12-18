@@ -49,16 +49,16 @@ def contracts():
     source = (ROOT / 'server/main.go').read_text(encoding='utf-8')
     routes = set(re.findall(r'add\("(\w+)", (?:base\+"|"/api/v1)(/[^"]+)"', source))
     for method, paths in {
-        'GET': ['/cloud/agents', '/workspace', '/bots/{id}/webhooks', '/bots/{id}/memory', '/sessions/{id}/messages', '/tasks',
+        'GET': ['/cloud/agents', '/workspace', '/bots/{id}/connectors', '/bots/{id}/memory', '/sessions/{id}/messages', '/tasks',
                 '/workers', '/workers/{id}', '/nodes', '/collaborations', '/schedules',
                 '/me/memory-upkeep', '/secrets', '/bots/{id}/sessions'],
         'POST': ['/bots/{id}/sessions', '/bots/{id}/chat', '/sessions/{id}/stop',
-                 '/bots/{id}/memory', '/bots/{id}/webhooks', '/bots/{id}/connectors', '/webhooks/inbound/{publicId}',
+                 '/bots/{id}/memory', '/bots/{id}/connectors', '/webhooks/inbound/{publicId}',
                  '/sessions/{id}/approvals/{approval}', '/tasks/{id}/cancel',
                  '/bots/{id}/workers', '/workers/{id}/cancel', '/collaborations/{id}/cancel',
                  '/schedules/{id}/run', '/notifications/visibility', '/secrets', '/secrets/{id}/reveal'],
         'PATCH': ['/cloud/preferences', '/secrets/{id}'],
-        'DELETE': ['/sessions/{id}', '/bots/{id}/webhooks/{webhookId}', '/schedules/{id}', '/secrets/{id}'],
+        'DELETE': ['/sessions/{id}', '/bots/{id}/connectors/{connectorId}', '/schedules/{id}', '/secrets/{id}'],
     }.items():
         require(all((method, p) in routes for p in paths), '服务端路由契约已变化')
     require(all(fragment in source for fragment in (

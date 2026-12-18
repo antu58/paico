@@ -212,7 +212,7 @@ func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 }
 
 func readWorkspaceChanges(ctx context.Context, t *sql.Tx, before, after workspaceCursor, selection *workspaceSelection) bool {
-	rows, err := t.QueryContext(ctx, `SELECT type,resource_type,resource_id,COALESCE(session_id,'') FROM workspace_change_log
+	rows, err := t.QueryContext(ctx, `SELECT type,CASE WHEN task_projection THEN 'task_projection' ELSE resource_type END,resource_id,COALESCE(delta_session_id,'') FROM event_outbox
 		WHERE user_id=$1 AND transaction_id >= pg_snapshot_xmin($2::pg_snapshot)
 		AND transaction_id < pg_snapshot_xmax($3::pg_snapshot)
 		AND NOT pg_visible_in_snapshot(transaction_id,$2::pg_snapshot)
@@ -296,7 +296,7 @@ func pruneWorkspaceChanges(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if due {
-		if _, err = t.ExecContext(ctx, `DELETE FROM workspace_change_log WHERE transaction_id < pg_snapshot_xmax($1::pg_snapshot) AND pg_visible_in_snapshot(transaction_id,$1::pg_snapshot)`, checkpoint); err != nil {
+		if _, err = t.ExecContext(ctx, `DELETE FROM event_outbox WHERE payload IS NULL AND transaction_id < pg_snapshot_xmax($1::pg_snapshot) AND pg_visible_in_snapshot(transaction_id,$1::pg_snapshot)`, checkpoint); err != nil {
 			return err
 		}
 		if _, err = t.ExecContext(ctx, `UPDATE workspace_sync_meta SET checkpoint=pg_current_snapshot(),checkpoint_at=clock_timestamp() WHERE singleton`); err != nil {

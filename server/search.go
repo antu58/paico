@@ -234,12 +234,12 @@ func (r *searchRanked[T]) items() []T {
 }
 
 func (a *app) searchMessages(ctx context.Context, tx *sql.Tx, user string, o searchOptions, terms []string) ([]searchMessage, int) {
-	const searchable = `CASE WHEN m.question_card->>'kind'='agent-approval' THEN concat_ws(' ',i.code,'权限申请',m.content,
-        CASE m.card_status WHEN 'allowed' THEN '已允许' WHEN 'denied' THEN '已拒绝' WHEN 'expired' THEN '已超时失效' ELSE '待你处理' END)
+	const searchable = `CASE WHEN d.payload_json#>>'{card,kind}'='agent-approval' THEN concat_ws(' ',i.code,'权限申请',m.content,
+        CASE ` + publicCardStatus + ` WHEN 'allowed' THEN '已允许' WHEN 'denied' THEN '已拒绝' WHEN 'expired' THEN '已超时失效' ELSE '待你处理' END)
         ELSE m.content END`
 	rows, err := tx.QueryContext(ctx, `SELECT m.id,s.id,s.title,b.id,b.name,m.role,s.connector_kind,s.closed_at,`+searchable+`,m.created_at`+
-		searchSessionFrom+` JOIN session_messages m ON m.session_id=s.id
-        LEFT JOIN items i ON i.user_id=s.user_id AND i.id=m.question_card->>'task_id'`+searchSessionFilter+
+		searchSessionFrom+` JOIN session_messages m ON m.session_id=s.id`+messageDecision+`
+        LEFT JOIN items i ON i.user_id=s.user_id AND i.id=d.task_id`+searchSessionFilter+
 		` AND m.role IN ('user','assistant') AND m.status<>'failed'`+strings.ReplaceAll(searchTermPredicate, "%s", searchable)+` ORDER BY m.created_at DESC,m.id ASC`,
 		user, o.bot, o.connector, pq.Array(terms))
 	must(err)
@@ -315,11 +315,11 @@ func (a *app) searchProjects(ctx context.Context, tx *sql.Tx, user string, o sea
 	LEFT JOIN items i ON (i.user_id,i.project_id,i.code)=(p.user_id,p.id,$4)
 	WHERE p.user_id=$1 AND ($2='' OR (
 		EXISTS(SELECT 1 FROM project_bots pb WHERE (pb.user_id,pb.project_id,pb.bot_id)=(p.user_id,p.id,$2))
-		OR EXISTS(SELECT 1 FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(p.user_id,p.group_id,$2))))
+		OR EXISTS(SELECT 1 FROM project_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(p.user_id,p.group_id,$2))))
 	UNION ALL
 	SELECT 'group',g.id,g.code,g.name,g.description,g.context_note,g.updated_at,''
 	FROM project_groups g WHERE g.user_id=$1 AND ($2='' OR (
-		EXISTS(SELECT 1 FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,$2))
+		EXISTS(SELECT 1 FROM project_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,$2))
 		OR EXISTS(SELECT 1 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id)
 			WHERE (p.user_id,p.group_id,pb.bot_id)=(g.user_id,g.id,$2))))
 	) e WHERE ($2='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL AND b.deleting_at IS NULL))

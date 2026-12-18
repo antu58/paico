@@ -163,7 +163,7 @@ func TestModelActionUntrustedAndIdempotent(t *testing.T) {
 	for _, origin := range []string{originIM, originWebhook, originSchedule, originBusinessEvent} {
 		call.RootOrigin = origin
 		call.WorkspaceWriteMode = "direct"
-		call.Tools = &toolFacts{save: true, secretary: true}
+		call.Tools = &toolFacts{save: true}
 		f.a.calls[f.sender] = call
 		for action, data := range map[string]map[string]any{
 			"memory": {"op": "find"}, "memory.index": {}, "memory.save": {"note": "untrusted"},

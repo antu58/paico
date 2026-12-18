@@ -326,8 +326,8 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
  ('fragment','one','assistant','partial','cut',true),('u','one','user','request','t',false)`)
 	check("notification_intents", 0)
 	card := func(id string) {
-		exec(`INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,turn_id,kind,target_kind,target_id,target_digest,payload_json)
- VALUES('user',$1,'task',1,'one','t','task-question','task','task','opaque','{}')`, id)
+		exec(`WITH d AS (INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,turn_id,kind,target_kind,target_id,target_digest,payload_json)
+ VALUES('user',$1,'task',1,'one','t','agent-approval','task','task','opaque','{}') RETURNING id,session_id,turn_id) INSERT INTO session_messages(id,session_id,turn_id,role,content) SELECT id,session_id,turn_id,'assistant','question' FROM d`, id)
 	}
 	candidate := func(id string) pushCandidate {
 		return pushCandidate{user: "user", decision: id, resourceID: "one", revision: 1}
@@ -364,7 +364,7 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
 	exec("UPDATE decisions SET status='accepted',revision=2 WHERE id='next'")
 	card("cancel")
 	suppressed("cancel")
-	exec("UPDATE decisions SET status='revoked',revision=2 WHERE id='cancel'")
+	exec("UPDATE decisions SET status='revoked',revision=2,revocation_reason='revoked' WHERE id='cancel'")
 	check("notification_intents WHERE decisions ? 'cancel' AND due_at IS NULL", 1)
 	exec("INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES('ordinary','two','assistant','visible','other')")
 	exec("UPDATE notification_intents SET due_at=now() WHERE message_id='ordinary'")
@@ -469,7 +469,7 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 	}
 	exec("INSERT INTO items(user_id,id,title) VALUES($1,'task','private')", user)
 	exec(`INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,kind,target_kind,target_id,target_digest,payload_json)
-       VALUES($1,$2,'task',1,$3,'task-question','task','task','fixture','{}')`, user, message, session)
+       VALUES($1,$2,'task',1,$3,'agent-approval','task','task','fixture','{}')`, user, message, session)
 	e = event("question.updated", "session", string(mustPayload(message)))
 	e.UserID, e.ResourceID = user, session
 	c, ok := candidate(e)
@@ -494,6 +494,7 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 		t.Fatal("settled decision", err)
 	}
 	c.decision = "expired"
+	exec("INSERT INTO session_messages(id,session_id,role,content) VALUES('expired',$1,'assistant','')", session)
 	exec(`INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,kind,target_kind,target_id,target_digest,payload_json,expires_at)
        VALUES($1,'expired','task',1,$2,'task-question','task','task','fixture','{}',now())`, user, session)
 	if _, err := resolvePush(ctx, db, c); !errors.Is(err, sql.ErrNoRows) {

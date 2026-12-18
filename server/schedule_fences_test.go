@@ -87,7 +87,7 @@ func TestWaitingScheduleDoesNotConsumeSlots(t *testing.T) {
 				}
 				// Admit all four answers together, then race dispatchers on the
 				// same head. A busy claimant must not duplicate a receipt.
-				exec(ctx, a.db, "UPDATE decisions SET status='accepted',revision=revision+1,decided_at=now(),decided_by='owner:'||user_id WHERE status='pending' AND kind='task-question'")
+				exec(ctx, a.db, "UPDATE decisions SET result_ref=replace(gen_random_uuid()::text,'-',''),answer_json=jsonb_build_object('option_label','ok','custom_input',''),status='accepted',revision=revision+1,decided_at=now(),decided_by='owner:'||user_id WHERE status='pending' AND kind='task-question'")
 				seen := map[string]bool{}
 				for len(seen) < 4 {
 					jobs := make(chan *collaborationJob, 4)
@@ -138,7 +138,7 @@ func TestScheduledReceiptAggregation(t *testing.T) {
 		if !d.saveOutcome(j, chatModelReply{}, nil) {
 			t.Fatal("park")
 		}
-		exec(ctx, a.db, "UPDATE decisions SET status='accepted',revision=revision+1,decided_at=now(),decided_by='owner:'||user_id WHERE kind='task-question'")
+		exec(ctx, a.db, "UPDATE decisions SET result_ref=replace(gen_random_uuid()::text,'-',''),answer_json=jsonb_build_object('option_label','ok','custom_input',''),status='accepted',revision=revision+1,decided_at=now(),decided_by='owner:'||user_id WHERE kind='task-question'")
 		for n := 0; n < 2; n++ {
 			receipt := d.claim(ctx)
 			if receipt == nil || receipt.Kind != "receipt" {

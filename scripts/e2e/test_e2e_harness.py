@@ -42,11 +42,13 @@ class Handler(BaseHTTPRequestHandler):
                 status, data = 202, {'session_id': uid()}
         elif self.headers.get('Authorization') != 'Bearer ' + state.issued:
             status = 401
-        elif path == f'/bots/{state.bot}/webhooks':
+        elif path == f'/bots/{state.bot}/connectors':
             content = json.loads(body)
-            state.webhook_key = base64.b64decode(content['secret'].removeprefix('whsec_'))
-            status, data = 201, {'webhook': {'id': state.hook, 'public_id': state.hook,
-                                            'trust_mode': content['trust_mode']}}
+            if content['kind'] == 'webhook' and content['inbound_enabled'] and content['enabled']:
+                state.webhook_key = os.urandom(24)
+                status, data = 201, {'id': state.hook, 'config': {'public_id': state.hook},
+                                     'inbound_secret': 'whsec_' + base64.b64encode(state.webhook_key).decode(),
+                                     'trust_mode': content['trust_mode']}
         elif path == f'/secrets/{state.key}/reveal':
             status, data = 200, {'value': state.canary}
         elif path == '/cloud/agents' or path.startswith('/cloud/agents?'):
@@ -210,7 +212,7 @@ class Harness(unittest.TestCase):
         f.handles.add(s.tag)
         project = uid()
         f.projects.add(project)
-        hook = '/bots/' + s.bot + '/webhooks/' + uid()
+        hook = '/bots/' + s.bot + '/connectors/' + uid()
         f.defer(self.api.delete, hook)
         f.defer(self.api.get, '/failure')
         with self.assertRaises(Check):
@@ -239,7 +241,7 @@ class Harness(unittest.TestCase):
         self.assertEqual(task['session_id'], s.sid)
         f.settled({'id': uid(), 'task_id': task['id'], 'session_id': s.sid})
         f.cleanup()
-        self.assertIn(('DELETE', f'/bots/{s.bot}/webhooks/{s.hook}'), s.calls)
+        self.assertIn(('DELETE', f'/bots/{s.bot}/connectors/{s.hook}'), s.calls)
 
     def test_m10_binds_the_collaboration_thread_and_requires_unsaved_context(self):
         a, b, origin, sid, other = (uid() for _ in range(5))

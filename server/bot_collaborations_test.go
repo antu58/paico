@@ -65,6 +65,39 @@ func (f *collaborationFixture) cap(p actor, bot, session, turn string) string {
 	return token
 }
 
+// Exercise retained domain operations directly, not through retired model grants.
+func (f *collaborationFixture) direct(token, name string, args any, status int, op ...string) map[string]any {
+	f.t.Helper()
+	f.a.callsMu.Lock()
+	call := f.a.calls[token]
+	f.a.callsMu.Unlock()
+	var i input
+	must(json.Unmarshal(mustJSON(args), &i))
+	w := httptest.NewRecorder()
+	recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := f.ctx
+		if len(op) > 0 {
+			ctx = withToolIntent(ctx, call, name, op[0], i)
+		}
+		switch name {
+		case "create_pai":
+			jsonOut(w, 201, f.a.createPaiTool(ctx, call, i))
+		case "forward_to_session":
+			jsonOut(w, 202, f.a.routeToActiveTaskSession(ctx, call, i, token))
+		case "cancel_worker":
+			jsonOut(w, 200, f.a.cancelMemberWorker(ctx, call.Actor, i.str("worker_id"), &call))
+		default:
+			f.a.collaborationTool(w, ctx, name, call, i)
+		}
+	})).ServeHTTP(w, httptest.NewRequest("POST", "/", nil))
+	if w.Code != status {
+		f.t.Fatalf("%s: expected %d got %d: %s", name, status, w.Code, w.Body)
+	}
+	var result map[string]any
+	must(json.Unmarshal(w.Body.Bytes(), &result))
+	return result
+}
+
 func (f *collaborationFixture) tool(token, name string, i map[string]any, status int, operation ...string) map[string]any {
 	f.t.Helper()
 	if i == nil {
@@ -132,7 +165,7 @@ func (f *collaborationFixture) attention(session string, waiting bool) {
 		}
 		var key string
 		must(t.QueryRowContext(f.ctx, "SELECT id FROM decisions WHERE session_id=$1 AND kind='workspace-action' AND status='pending'", session).Scan(&key))
-		settleDecision(f.ctx, t, f.p.UserID, session, key, "confirmed")
+		settleDecision(f.ctx, t, f.p.UserID, session, key, "confirmed", nil)
 	})
 }
 
@@ -171,8 +204,8 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 	if j.Session != target || !strings.Contains(j.Prompt, "Collaboration") || !strings.Contains(j.Prompt, f.code) || !strings.Contains(j.Prompt, "Active device tasks") || d.claim(f.ctx) != nil {
 		t.Fatal("dependency started early or missing radar")
 	}
-	f.tool(b, "update_collaboration_progress", map[string]any{"collaboration_id": key, "progress_note": strings.Repeat("字", 241)}, 400)
-	f.tool(b, "update_collaboration_progress", map[string]any{"collaboration_id": key, "progress_note": "核对中"}, 200)
+	f.direct(b, "update_collaboration_progress", map[string]any{"collaboration_id": key, "progress_note": strings.Repeat("字", 241)}, 400)
+	f.direct(b, "update_collaboration_progress", map[string]any{"collaboration_id": key, "progress_note": "核对中"}, 200)
 	f.fact(`SELECT 1 FROM task_cards WHERE origin_message_id=$1 AND progress_note='核对中'`, x["origin_message_id"])
 	f.tool(b, "reply_collaboration", map[string]any{"collaboration_id": key, "status": "completed", "summary": "好了 token=do-not-forward"}, 200)
 	if !d.saveOutcome(j, chatModelReply{Text: "重复回执？"}, nil) {
@@ -213,8 +246,8 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 	d.saveOutcome(second, chatModelReply{Text: "收齐"}, nil)
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND status='running' AND unread_count>0`, f.origin)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, otherWorker)
-	f.fact(`SELECT 1 FROM workspace_change_log WHERE resource_type='collaboration' AND resource_id=$1`, key)
-	f.fact(`SELECT 1 FROM workspace_change_log WHERE resource_type='message' AND resource_id=$1`, x["origin_message_id"])
+	f.fact(`SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND resource_type='collaboration' AND resource_id=$1`, key)
+	f.fact(`SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND resource_type='message' AND resource_id=$1`, x["origin_message_id"])
 	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1`, f.origin, f.turn)
 	follow := f.send(f.sender, f.bots[1], map[string]any{"collaboration_id": key, "body": "补充核对另一处"}, 202)["collaboration"].(map[string]any)
 	if follow["target_session_id"] != target || follow["origin_message_id"] == x["origin_message_id"] || follow["id"] == key {
@@ -275,16 +308,16 @@ func TestBotCollaborationOptionBAndCascadeCancel(t *testing.T) {
 	k, _ := f.claim()
 	local := f.worker(j.Session, j.Bot, "desk", "running")
 	cloud := f.worker(k.Session, k.Bot, "cloud", "queued")
-	f.tool(b, "list_workers", map[string]any{"worker_id": cloud}, 403)
-	list := f.tool(b, "list_workers", map[string]any{"worker_id": local, "session_id": j.Session, "active_only": true}, 200)
+	f.direct(b, "list_workers", map[string]any{"worker_id": cloud}, 403)
+	list := f.direct(b, "list_workers", map[string]any{"worker_id": local, "session_id": j.Session, "active_only": true}, 200)
 	row := list["items"].([]any)[0].(map[string]any)
 	if row["worker_id"] != local || row["node_name"] != "Desk" || row["elapsed_seconds"] == nil {
 		t.Fatal(row)
 	}
 	decision := id()
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
-		exec(f.ctx, t, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, local, decision)
-		fixtureDecision(f.ctx, t, f.p.UserID, j.Session, decision, map[string]any{"kind": "worker-decision", "target_id": local}, nil)
+		exec(f.ctx, t, `UPDATE workers SET status='waiting_user',pending_question_id=$2 WHERE id=$1`, local, decision)
+		fixtureDecision(f.ctx, t, f.p.UserID, j.Session, decision, map[string]any{"kind": "worker-decision", "worker_decision": map[string]string{"worker_id": local, "question_id": decision}}, nil)
 		syncWorker(f.ctx, t, f.p.UserID, local)
 	})
 	f.fact(`SELECT 1 FROM bot_sessions o JOIN session_messages m ON m.session_id=o.id WHERE o.id=$1 AND o.needs_you AND m.id=$2 AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.status='running' AND c.target_session_id=$3)`, f.origin, x["origin_message_id"], j.Session)
@@ -293,8 +326,8 @@ func TestBotCollaborationOptionBAndCascadeCancel(t *testing.T) {
 	}
 	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='running'`, key)
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
-		settleDecision(f.ctx, t, f.p.UserID, j.Session, decision, "confirmed")
-		exec(f.ctx, t, `UPDATE workers SET status='running',pending_question=NULL,pending_question_id=NULL WHERE id=$1`, local)
+		settleDecision(f.ctx, t, f.p.UserID, j.Session, decision, "confirmed", `{"option_label":"continue","custom_input":""}`)
+		exec(f.ctx, t, `UPDATE workers SET status='running',pending_question_id=NULL WHERE id=$1`, local)
 		syncWorker(f.ctx, t, f.p.UserID, local)
 	})
 	f.fact(`SELECT 1 FROM bot_sessions o JOIN task_cards c ON c.origin_session_id=o.id WHERE o.id=$1 AND NOT o.needs_you AND c.status='running'`, f.origin)
@@ -315,8 +348,8 @@ func TestBotCollaborationOptionBAndCascadeCancel(t *testing.T) {
 	}))
 	defer runtime.Close()
 	f.a.runtimeURL = runtime.URL
-	f.tool(f.sender, "cancel_collaboration", map[string]any{"collaboration_id": key}, 200)
-	f.tool(f.sender, "cancel_collaboration", map[string]any{"collaboration_id": key}, 200)
+	f.direct(f.sender, "cancel_collaboration", map[string]any{"collaboration_id": key}, 200)
+	f.direct(f.sender, "cancel_collaboration", map[string]any{"collaboration_id": key}, 200)
 	for _, w := range []string{local, cloud} {
 		f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='canceled'`, w)
 	}
@@ -346,7 +379,7 @@ func TestBotCollaborationForegroundAndReceiptWhileWaiting(t *testing.T) {
 	local := f.worker(f.origin, f.bots[0], "desk", "running")
 	waiting := f.worker(f.origin, f.bots[0], "cloud", "queued")
 	qid, proposal, card := id(), id(), id()
-	exec(f.ctx, f.a.db, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, waiting, qid)
+	exec(f.ctx, f.a.db, `UPDATE workers SET status='waiting_user',pending_question_id=$2 WHERE id=$1`, waiting, qid)
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='running',needs_you=true WHERE id=$1", f.origin)
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
 		fixtureDecision(f.ctx, t, f.p.UserID, f.origin, card, map[string]any{"kind": "project-relation", "relation": map[string]string{"proposal_id": proposal}}, nil)
@@ -418,8 +451,8 @@ func TestBotCollaborationForegroundAndReceiptWhileWaiting(t *testing.T) {
 	}
 	d.runJob(f.ctx, receipt)
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND status='running' AND needs_you", f.origin)
-	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND question_card->'relation'->>'proposal_id'=$2 AND card_status IS NULL)=1`, f.origin, proposal)
-	f.fact(`SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card->'worker_decision'->>'question_id'=$2 AND card_status IS NULL`, f.origin, qid)
+	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM decisions WHERE session_id=$1 AND payload_json->'card'->'relation'->>'proposal_id'=$2 AND status='pending')=1`, f.origin, proposal)
+	f.fact(`SELECT 1 FROM decisions WHERE session_id=$1 AND payload_json->'card'->'worker_decision'->>'question_id'=$2 AND status='pending'`, f.origin, qid)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, local)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='waiting_user'`, waiting)
 	f.fact(`SELECT 1 FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='已收到回执'`, f.origin)

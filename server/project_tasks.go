@@ -68,17 +68,19 @@ const cardFields = `SELECT c.id,c.id AS activity_id,c.task_id,i.code AS task_cod
     CASE WHEN c.to_kind='device' THEN coalesce(nullif(n.alias,''),n.name) ELSE b.name END AS to_name,
     c.status,original.status AS outcome,original.origin_message_id AS reply_to_message_id,
     CASE WHEN c.kind='receipt' THEN c.target_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END AS session_id,
-    c.origin_message_id AS message_id,c.title,c.attachments,w.status AS phase,`
+    c.origin_message_id AS message_id,coalesce(owner.payload_json#>>'{card,title}',c.title) AS title,c.attachments,w.status AS phase,`
 const cardTables = ` FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id)
     LEFT JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
     LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
     LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
     LEFT JOIN task_cards original ON (original.user_id,original.id)=(c.user_id,c.reply_to_card_id)
+    LEFT JOIN decisions owner ON c.kind='decision' AND (owner.user_id,owner.session_id,owner.id)=(c.user_id,c.origin_session_id,c.id)
     LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)`
 
 const cardProjection = cardFields + `
-    CASE WHEN $4<>'' AND ` + referenceCard + ` THEN ` + cardReference + ` ELSE left(c.description,1600) END AS description,
+    CASE WHEN $4<>'' AND ` + referenceCard + ` THEN ` + cardReference + ` ELSE left(coalesce(owner.payload_json#>>'{card,description}',owner.payload_json#>>'{card,title}',c.description),1600) END AS description,
     c.progress_note,CASE WHEN $4<>'' AND ` + resultOnRequest + ` THEN c.result_summary
+        WHEN NOT c.need_callback AND owner.status<>'pending' THEN left(coalesce(nullif(concat_ws(' ',owner.answer_json->>'option_label',owner.answer_json->>'custom_input'),''),owner.status),1600)
         WHEN NOT c.need_callback THEN left(c.result_summary,1600) END AS result_summary` + cardTables
 
 const chatCardProjection = cardFields + `
@@ -109,12 +111,11 @@ const taskSelect = `SELECT i.id,i.code,(SELECT id FROM scheduled_tasks st WHERE 
 	 SELECT id,id AS activity_id,task_id,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,message_id,action_title,
         NULL::text AS approval_id,NULL::text AS expires_at,NULL::text AS decision_kind,NULL::bigint AS revision,NULL::text AS decision_id
 	 FROM (` + taskActivities + `) a WHERE a.task_id=i.id
-	 UNION ALL SELECT d.id,d.id,i.id,'needs_you',CASE WHEN d.status='pending' THEN 'needs-you' ELSE coalesce(m.card_status,d.status) END,
+	 UNION ALL SELECT d.id,d.id,i.id,'needs_you',coalesce(` + publicCardStatus + `,'needs-you'),
         coalesce(d.payload_json#>>'{card,description}',d.payload_json#>>'{card,title}',$2::text),
         NULL,NULL,NULL,NULL,NULL,d.updated_at,owner.bot_id,d.session_id,d.id,NULL,
         d.payload_json#>>'{card,approval_id}',d.payload_json#>>'{card,expires_at}',d.payload_json#>>'{card,kind}',d.revision,d.id
      FROM decisions d JOIN bot_sessions owner ON (owner.user_id,owner.id)=(d.user_id,d.session_id)
-     JOIN session_messages m ON (m.session_id,m.id)=(d.session_id,d.id)
      WHERE d.user_id=i.user_id AND d.task_id=i.id
      ) recent ORDER BY (status IN ('needs-you','queued','running','waiting_user')) DESC,updated_at DESC,id LIMIT (50 + (SELECT count(*) FROM task_cards open WHERE open.user_id=i.user_id AND open.task_id=i.id AND open.status IN ('pending','running')))) a),'[]') AS activities
 	FROM items i LEFT JOIN projects p ON (p.user_id,p.id)=(i.user_id,i.project_id)
@@ -394,7 +395,7 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 		must(json.Unmarshal(many(ctx, t, `SELECT id,session_id AS session FROM decisions WHERE user_id=$1 AND task_id=$2 AND status='pending'
          AND (kind='task-question' OR ($3 AND kind NOT IN ('worker-decision','item-decision')))`, user, key, status == "done" || status == "canceled"), &pending))
 		for _, d := range pending {
-			settleDecision(ctx, t, user, d.Session, d.ID, "revoked")
+			settleDecision(ctx, t, user, d.Session, d.ID, "revoked", nil)
 		}
 		if status == "done" || status == "canceled" {
 			withdrawQueuedSchedules(ctx, t, user, key, "")

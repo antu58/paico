@@ -28,7 +28,7 @@ func TestMemoryUpkeepSourceModelAndTitleFence(t *testing.T) {
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND title='长期偏好整理' AND NOT title_customized", second)
 	f.tool(token, "update_session_title", map[string]any{"session_id": unrelated, "title": "越权"}, 403)
 	f.tool(token, "update_session_title", map[string]any{"session_id": second, "title": strings.Repeat("字", 61)}, 400)
-	f.tool(f.sender, "rename_session", map[string]any{"title": "永久手动标题"}, 200)
+	exec(ctx, a.db, "UPDATE bot_sessions SET title='永久手动标题',title_customized=true WHERE id=$1", f.origin)
 	f.tool(token, "update_session_title", map[string]any{"session_id": f.origin, "title": "自动覆盖"}, 403)
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND title='永久手动标题' AND title_customized", f.origin)
 	// Nightly chooses the latest owner message, not a later assistant reply

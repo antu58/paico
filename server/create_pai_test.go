@@ -147,7 +147,7 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Exercise the retained authenticated creation transaction, including SSE.
-	created := f.tool(f.sender, "create_pai", args, 201)
+	created := f.direct(f.sender, "create_pai", args, 201)
 	key, ok := created["id"].(string)
 	if !ok || !validID.MatchString(key) || created["name"] != args["name"] || created["summary"] != args["summary"] || created["persona"] != args["persona"] ||
 		created["role_type"] != "design" || created["kind"] != "project" || created["is_protected"] != false || created["avatar"] != ordinaryAvatarIDs[1] {
@@ -215,7 +215,7 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 	exec(f.ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id,status,queue_input) VALUES($1,$2,'user','create',$3,'sending','{"owner_workbench":true}')`, id(), ordinarySession, ordinaryTurn)
 	ordinaryCapability := f.cap(f.p, ordinaryBot, ordinarySession, ordinaryTurn)
 	workspaceCapability(f, ordinaryCapability, originOwner, "direct", false)
-	f.tool(ordinaryCapability, "create_pai", createPaiArgs(), 403)
+	f.direct(ordinaryCapability, "create_pai", createPaiArgs(), 403)
 	for _, tc := range []struct {
 		label string
 		edit  func(*callContext)
@@ -240,14 +240,14 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 			c := original
 			tc.edit(&c)
 			a.calls[f.sender] = c
-			f.tool(f.sender, "create_pai", createPaiArgs(), 403)
+			f.direct(f.sender, "create_pai", createPaiArgs(), 403)
 		})
 	}
 	a.calls[f.sender] = original
 	// Even a nominally direct capability cannot promote a persisted
 	// forwarded message into a creation request.
 	exec(f.ctx, a.db, `UPDATE session_messages SET queue_input='{"source":{"kind":"forward","root_origin":"owner_workbench"}}' WHERE session_id=$1 AND turn_id=$2`, f.origin, f.turn)
-	f.tool(f.sender, "create_pai", createPaiArgs(), 403)
+	f.direct(f.sender, "create_pai", createPaiArgs(), 403)
 	exec(f.ctx, a.db, `UPDATE session_messages SET queue_input='{"owner_workbench":true}' WHERE session_id=$1 AND turn_id=$2`, f.origin, f.turn)
 	for _, tc := range []struct {
 		field string
@@ -259,12 +259,12 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 		t.Run(tc.field+" invalid", func(t *testing.T) {
 			args := createPaiArgs()
 			args[tc.field] = tc.value
-			f.tool(f.sender, "create_pai", args, 400)
+			f.direct(f.sender, "create_pai", args, 400)
 		})
 	}
 	args := createPaiArgs()
 	args["project_id"] = id()
-	f.tool(f.sender, "create_pai", args, 404)
+	f.direct(f.sender, "create_pai", args, 404)
 	var count int
 	must(a.db.QueryRow("SELECT count(*) FROM bots WHERE user_id=$1", f.p.UserID).Scan(&count))
 	if count != len(f.bots) {
@@ -273,7 +273,7 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 	// Quota failure must leave no Pai row or directory.
 	base := a.cloudStorage(f.ctx, a.db, f.p.UserID)
 	exec(f.ctx, a.db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", f.p.UserID, base.UsedBytes)
-	f.tool(f.sender, "create_pai", createPaiArgs(), 413)
+	f.direct(f.sender, "create_pai", createPaiArgs(), 413)
 	exec(f.ctx, a.db, "UPDATE users SET cloud_storage_quota_bytes=NULL WHERE id=$1", f.p.UserID)
 	// Force a failure after file creation, when linking an authorized project.
 	// The rollback hook must remove the newly created SOUL and MEMORY files.
@@ -281,7 +281,7 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 	exec(f.ctx, a.db, `CREATE TRIGGER reject_pai_link BEFORE INSERT ON project_bots FOR EACH ROW EXECUTE FUNCTION reject_pai_link()`)
 	args = createPaiArgs()
 	args["project_id"] = f.project
-	f.tool(f.sender, "create_pai", args, 500)
+	f.direct(f.sender, "create_pai", args, 500)
 	exec(f.ctx, a.db, "DROP TRIGGER reject_pai_link ON project_bots")
 	dirs, err := os.ReadDir(filepath.Join(a.root, f.p.UserID, "bots"))
 	must(err)
@@ -296,9 +296,9 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 	a.calls[f.sender] = c
 	args = createPaiArgs()
 	args["avatar"], args["role_type"] = "mascot:cat", "product"
-	f.tool(f.sender, "create_pai", args, 403)
+	f.direct(f.sender, "create_pai", args, 403)
 	a.calls[f.sender] = original
-	got := f.tool(f.sender, "create_pai", args, 201)
+	got := f.direct(f.sender, "create_pai", args, 201)
 	if got["avatar"] != "mascot:cat" || got["role_type"] != "product" {
 		t.Fatal(got)
 	}

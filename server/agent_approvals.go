@@ -106,12 +106,12 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		tx(cleanup, a.db, func(t *sql.Tx) {
 			userLock(cleanup, t, call.Actor.UserID)
-			if exists(cleanup, t, "SELECT FROM session_messages WHERE id=$1 AND card_status IS NULL FOR UPDATE", activity) {
-				settleDecision(cleanup, t, call.Actor.UserID, call.Session, activity, "expired")
+			if exists(cleanup, t, "SELECT FROM decisions WHERE user_id=$1 AND session_id=$2 AND id=$3 AND kind='agent-approval' AND status='pending' FOR UPDATE", call.Actor.UserID, call.Session, activity) {
+				settleDecision(cleanup, t, call.Actor.UserID, call.Session, activity, "expired", nil)
 			}
 		})
 		status = "expired"
-		err := a.db.QueryRowContext(cleanup, `SELECT card_status FROM session_messages WHERE id=$1`, activity).Scan(&status)
+		err := a.db.QueryRowContext(cleanup, `SELECT `+publicCardStatus+` FROM decisions d WHERE user_id=$1 AND session_id=$2 AND id=$3`, call.Actor.UserID, call.Session, activity).Scan(&status)
 		if err != sql.ErrNoRows {
 			must(err)
 		}
@@ -130,7 +130,7 @@ func (a *app) consumeApproval(ctx context.Context, c callContext, i input, r *ht
 	if approval == "" && item == "" {
 		require(i.raw("action") != "connectors.send", 403, "destination approval required")
 		if !actionCatalog[i.raw("action")].Internal && (c.ChatEngine == "codex" || !readOnlyCollaborationTool(actionCatalog[i.raw("action")].Backend)) {
-			require(!exists(ctx, a.db, `SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND queue_input ? 'approval_item' AND question_card->>'action_key'<>'connectors.send'`, c.Session, c.Turn), 403, "approval required")
+			require(!exists(ctx, a.db, `SELECT FROM session_messages m JOIN decisions d USING(session_id,id,turn_id) WHERE session_id=$1 AND turn_id=$2 AND d.user_id=$3 AND queue_input ? 'approval_item' AND d.payload_json#>>'{card,action_key}'<>'connectors.send'`, c.Session, c.Turn, c.Actor.UserID), 403, "approval required")
 		}
 		return ""
 	}
@@ -139,11 +139,11 @@ func (a *app) consumeApproval(ctx context.Context, c callContext, i input, r *ht
 	hash := digest(string(mustJSON(map[string]any{"action": i.raw("action"), "input": args})))
 	var destination string
 	err := a.db.QueryRowContext(ctx, `UPDATE session_messages m SET queue_input=m.queue_input||'{"approval_spent":true}'::jsonb
-	FROM bot_sessions s WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND s.deleting_at IS NULL
-	AND m.session_id=s.id AND m.turn_id=s.active_turn_id AND m.card_status='allowed'
-    AND EXISTS(SELECT FROM decisions d WHERE d.user_id=$1 AND d.id=m.id AND d.status='accepted' AND d.kind='agent-approval')
-	AND m.question_card->>'kind'='agent-approval' AND m.question_card->>'approval_id'=$5
-	AND m.question_card->>'action_key'=$6 AND (m.question_card->>'expires_at')::timestamptz>clock_timestamp()
+	FROM bot_sessions s JOIN decisions d ON (d.user_id,d.session_id,d.turn_id)=(s.user_id,s.id,s.active_turn_id)
+    WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND s.deleting_at IS NULL
+    AND (m.session_id,m.id,m.turn_id)=(d.session_id,d.id,d.turn_id) AND d.status='accepted' AND d.kind='agent-approval' AND d.payload_json#>>'{card,kind}'='agent-approval'
+    AND d.target_id=$5 AND d.payload_json#>>'{card,approval_id}'=$5 AND d.payload_json#>>'{card,action_key}'=$6
+    AND d.expires_at>clock_timestamp()
 	AND m.queue_input->>'approval_item'=$7 AND m.queue_input->>'approval_digest'=$8 AND NOT m.queue_input ? 'approval_spent' RETURNING m.queue_input->>'approval_destination'`,
 		c.Actor.UserID, c.Bot, c.Session, c.Turn, approval, i.raw("action"), item, hash).Scan(&destination)
 	require(err != sql.ErrNoRows, 403, "approval mismatch or already consumed")
@@ -166,7 +166,7 @@ func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
 				if exists(ctx, t, "SELECT FROM decisions WHERE user_id=$1 AND id=$2 AND status='pending'", p.UserID, activity) {
-					settleDecision(ctx, t, p.UserID, session, activity, "expired")
+					settleDecision(ctx, t, p.UserID, session, activity, "expired", nil)
 				}
 			})
 			fail(409, "approval expired")
@@ -194,7 +194,7 @@ func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
 		if !valid || !live.call.workspaceLive(ctx, t) {
 			status = "expired"
 		}
-		settleDecision(ctx, t, p.UserID, session, activity, status)
+		settleDecision(ctx, t, p.UserID, session, activity, status, nil)
 	})
 	live.answer <- status
 	require(status != "expired", 409, approvalExpiredCode+": approval expired")
@@ -215,6 +215,6 @@ func expireApprovals(ctx context.Context, t *sql.Tx, session, turn string) {
 	rows.Close()
 	must(rows.Err())
 	for _, row := range pending {
-		settleDecision(ctx, t, row[0], row[1], row[2], "expired")
+		settleDecision(ctx, t, row[0], row[1], row[2], "expired", nil)
 	}
 }

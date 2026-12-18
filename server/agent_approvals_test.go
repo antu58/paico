@@ -16,8 +16,8 @@ func decisionInput(q querier, session, body string) string {
 	var i input
 	must(json.Unmarshal([]byte(body), &i))
 	var task, activity string
-	must(q.QueryRowContext(context.Background(), `SELECT question_card->>'task_id',id FROM session_messages WHERE session_id=$1 AND question_card ? 'activity_id'
- AND ($2='' OR coalesce(question_card#>>'{workspace_action,proposal_id}',question_card#>>'{worker_decision,question_id}',question_card#>>'{relation,proposal_id}')=$2)
+	must(q.QueryRowContext(context.Background(), `SELECT (payload_json->'card')->>'task_id',id FROM decisions WHERE session_id=$1 AND (payload_json->'card') ? 'activity_id'
+ AND ($2='' OR coalesce((payload_json->'card')#>>'{workspace_action,proposal_id}',(payload_json->'card')#>>'{worker_decision,question_id}',(payload_json->'card')#>>'{relation,proposal_id}')=$2)
  ORDER BY created_at DESC LIMIT 1`, session, firstConfigured(i.str("proposal_id"), i.str("question_id"))).Scan(&task, &activity))
 	i["task_id"] = mustJSON(task)
 	i["activity_id"] = mustJSON(activity)
@@ -59,7 +59,7 @@ func TestApprovalExpiredBeforeCard(t *testing.T) {
 	if out.Code != 409 || result.Code != "APPROVAL_EXPIRED" {
 		t.Fatal(out.Code, out.Body)
 	}
-	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND question_card->>'kind'='agent-approval')
+	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE session_id=$1 AND (payload_json->'card')->>'kind'='agent-approval')
 		AND NOT EXISTS(SELECT FROM items WHERE session_id=$1)`, f.origin)
 	f.a.approvals.Range(func(_, _ any) bool { t.Error("approval waiter leaked"); return false })
 }
@@ -108,7 +108,7 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 		go func() { defer close(done); a.handler().ServeHTTP(w, r) }()
 		var activity, approval, task, code string
 		for n := 0; n < 100; n++ {
-			err := a.db.QueryRow(`SELECT m.id,m.question_card->>'approval_id',i.id,i.code FROM session_messages m JOIN items i ON i.id=m.question_card->>'task_id' WHERE m.turn_id=$1 AND m.card_status IS NULL AND i.project_id IS NULL`, turn).Scan(&activity, &approval, &task, &code)
+			err := a.db.QueryRow(`SELECT m.id,(m.payload_json->'card')->>'approval_id',i.id,i.code FROM decisions m JOIN items i ON i.id=(m.payload_json->'card')->>'task_id' WHERE m.turn_id=$1 AND m.status='pending' AND i.project_id IS NULL`, turn).Scan(&activity, &approval, &task, &code)
 			if err == nil {
 				break
 			}
@@ -121,9 +121,9 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 		}
 		f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", session)
 		if result == "denied" {
-			f.fact("SELECT FROM session_messages WHERE id=$1 AND question_card->>'action_key'='projects.create' AND question_card->>'action_label'='创建项目'", activity)
+			f.fact("SELECT FROM decisions WHERE id=$1 AND (payload_json->'card')->>'action_key'='projects.create' AND (payload_json->'card')->>'action_label'='创建项目'", activity)
 		} else {
-			f.fact("SELECT FROM session_messages WHERE id=$1 AND question_card->>'target'='workspace' AND question_card->>'description'='Claude Code 请求执行命令 · 当前工作区'", activity)
+			f.fact("SELECT FROM decisions WHERE id=$1 AND (payload_json->'card')->>'target'='workspace' AND (payload_json->'card')->>'description'='Claude Code 请求执行命令 · 当前工作区'", activity)
 		}
 		f.fact("SELECT FROM event_outbox WHERE type='question.updated' AND payload->>'activity_id'=$1", activity)
 		path := "/api/v1/sessions/" + session + "/approvals/" + approval

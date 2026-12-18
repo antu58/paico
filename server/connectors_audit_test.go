@@ -42,7 +42,7 @@ func (f *collaborationFixture) approveConnectorSend(token string, args map[strin
 	go func() { done <- post("/internal/v1/approvals", req, "") }()
 	reauditWait(t, f.a, "SELECT FROM session_messages WHERE session_id=$1 AND queue_input->>'approval_item'=$2", call.Session, item)
 	var approval, task, activity string
-	must(f.a.db.QueryRow(`SELECT question_card->>'approval_id',question_card->>'task_id',id FROM session_messages WHERE session_id=$1 AND queue_input->>'approval_item'=$2 AND question_card->>'action_label' LIKE '% → %' AND question_card::text NOT LIKE '%private-value%'`, call.Session, item).Scan(&approval, &task, &activity))
+	must(f.a.db.QueryRow(`SELECT (payload_json->'card')->>'approval_id',(payload_json->'card')->>'task_id',id FROM session_messages JOIN decisions USING(session_id,id) WHERE session_id=$1 AND queue_input->>'approval_item'=$2 AND (payload_json->'card')->>'action_label' LIKE '% → %' AND (payload_json->'card')::text NOT LIKE '%private-value%'`, call.Session, item).Scan(&approval, &task, &activity))
 	answer := httptest.NewRequest("POST", "/", strings.NewReader(string(mustJSON(map[string]string{"task_id": task, "activity_id": activity, "decision": "allow"}))))
 	answer.SetPathValue("id", call.Session)
 	answer.SetPathValue("approval", approval)
@@ -136,7 +136,8 @@ func TestLongConnectorApprovalShowsConversation(t *testing.T) {
 	title := "指定收件会话"
 	target := f.a.createChatSession(f.ctx, f.a.db, f.p, bot, title)
 	exec(f.ctx, f.a.db, `INSERT INTO connectors(user_id,id,bot_id,kind,name,app_id,enabled) VALUES($1,$2,$3,'feishu',$4,'fixture',true)`, owner, key, bot, strings.Repeat("长", 120))
-	exec(f.ctx, f.a.db, `INSERT INTO connector_conversations(user_id,connector_id,bot_id,session_id,external_chat_id,chat_type) VALUES($1,$2,$3,$4,'fixture','group')`, owner, key, bot, target)
+	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET connector_id=$2,connector_kind='feishu',external_chat_id='fixture' WHERE user_id=$1 AND bot_id=$3 AND id=$4`, owner, key, bot, target)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET im_chat_type='group',im_last_activity_at=now() WHERE id=$1", target)
 	r := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(string(mustJSON(map[string]any{"operation": "tool", "target": "skiff", "action": "connectors.send", "args_digest": digest(id()), "item_digest": digest(id()), "connector_id": key, "session_id": target, "timeout_seconds": 1}))))
 	r.Header.Set("Authorization", "Bearer "+f.sender)
 	w := httptest.NewRecorder()
@@ -144,7 +145,7 @@ func TestLongConnectorApprovalShowsConversation(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Code)
 	}
-	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND question_card->>'action_label' LIKE $2 AND question_card->>'action_label_en' LIKE $2 AND question_card->>'description' LIKE $2`, f.origin, "%长 / "+title)
+	f.fact(`SELECT FROM decisions WHERE session_id=$1 AND (payload_json->'card')->>'action_label' LIKE $2 AND (payload_json->'card')->>'action_label_en' LIKE $2 AND (payload_json->'card')->>'description' LIKE $2`, f.origin, "%长 / "+title)
 }
 
 func TestConnectorToolsScopedToTurnAndMember(t *testing.T) {
@@ -157,7 +158,8 @@ func TestConnectorToolsScopedToTurnAndMember(t *testing.T) {
 	}
 	exec(f.ctx, f.a.db, `INSERT INTO connectors(user_id,id,bot_id,kind,name,app_id,enabled) VALUES($1,$2,$3,'feishu','IM','provider-a',true)`, user, im, bot)
 	target := f.a.createChatSession(f.ctx, f.a.db, f.p, bot, "Chat")
-	exec(f.ctx, f.a.db, `INSERT INTO connector_conversations(user_id,connector_id,bot_id,session_id,external_chat_id,chat_type) VALUES($1,$2,$3,$4,'group','group')`, user, im, bot, target)
+	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET connector_id=$2,connector_kind='feishu',external_chat_id='group' WHERE user_id=$1 AND bot_id=$3 AND id=$4`, user, im, bot, target)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET im_chat_type='group',im_last_activity_at=now() WHERE id=$1", target)
 	items := f.tool(f.sender, "list_connectors", nil, 200)["items"]
 	b, _ := json.Marshal(items)
 	if len(items.([]any)) != 2 || strings.Contains(string(b), other) || strings.Contains(string(b), "example.org") || !strings.Contains(string(b), target) {
@@ -181,7 +183,7 @@ func TestConnectorToolsScopedToTurnAndMember(t *testing.T) {
 	if strings.Contains(payload, "private-value") || strings.Contains(payload, f.sender) || strings.Contains(payload, "environment-credential") || strings.Contains(payload, "u:pass") || !strings.Contains(payload, "通知") {
 		t.Fatal("outbound text not redacted")
 	}
-	exec(f.ctx, f.a.db, "UPDATE connector_conversations SET last_activity_at=now()-interval '12 hours' WHERE session_id=$1", target)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET im_last_activity_at=now()-interval '12 hours' WHERE id=$1", target)
 	send(im, target, 403)
 	exec(f.ctx, f.a.db, "UPDATE connectors SET enabled=false WHERE id=$1", webhook)
 	send(webhook, "", 403)

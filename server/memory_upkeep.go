@@ -102,7 +102,7 @@ const upkeepSource = ` FROM session_messages m JOIN bot_sessions s ON s.id=m.ses
 	AND NOT EXISTS(SELECT FROM session_messages a WHERE a.session_id=s.id AND a.turn_id=origin.turn_id AND (a.status='failed' OR a.queue_input ? 'device_handoff'))
 	AND (s.active_turn_id IS NULL OR origin.turn_id IS DISTINCT FROM s.active_turn_id)
 	AND NOT (origin.queue_input ? 'sensitive') AND NOT (m.queue_input ? 'upkeep_consumed')
-	AND ` + ownerInput + ` AND origin.status='sent' AND origin.history_audience='' AND m.history_audience='' AND m.role IN ('user','assistant') AND m.status='sent' AND m.question_card IS NULL AND NOT m.interrupted
+	AND ` + ownerInput + ` AND origin.status='sent' AND origin.history_audience='' AND m.history_audience='' AND m.role IN ('user','assistant') AND m.status='sent' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(m.session_id,m.id)) AND NOT m.interrupted
 	AND NOT m.webhook_origin AND m.created_at>coalesce($3::timestamptz,'-infinity')`
 
 func clipMemoryBytes(s string, n int) string {

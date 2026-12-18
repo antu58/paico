@@ -366,10 +366,10 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 			userLock(ctx, t, p.UserID)
 			changed(ctx, t, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL,unread_count=unread_count+1,last_message_at=now(),last_message_preview=$4,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3", p.UserID, key, turn, route.Message)
 			var standalone bool
-			must(t.QueryRowContext(ctx, `SELECT coalesce(question_card->>'decision_only'='true',false) FROM session_messages WHERE id=$1 AND session_id=$2`, i.str("activity_id"), key).Scan(&standalone))
+			must(t.QueryRowContext(ctx, `SELECT coalesce(payload_json#>>'{card,decision_only}'='true',false) FROM decisions WHERE id=$1 AND session_id=$2 AND user_id=$3 AND status='pending'`, i.str("activity_id"), key, p.UserID).Scan(&standalone))
 			card := map[string]any{"kind": "execution-route", "title": localized(lang, "确认执行设备", "Confirm device"), "decision_only": standalone}
 			routeJSON = insertDecision(ctx, t, p.UserID, key, turn, i.str("task_id"), id(), route.Message, card, state, route)
-			settleDecision(ctx, t, p.UserID, key, i.str("activity_id"), "expired")
+			settleDecision(ctx, t, p.UserID, key, i.str("activity_id"), "expired", nil)
 		})
 		finished = true
 		jsonOut(w, 409, map[string]any{"error": route.Message, "code": strings.ToUpper(route.Status), "execution_route": json.RawMessage(routeJSON)})

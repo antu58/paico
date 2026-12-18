@@ -62,7 +62,7 @@ func TestUploadTargetProjectionAndDeletion(t *testing.T) {
 		}
 		f.fact(`SELECT 1 FROM users WHERE id=$1 AND default_upload_node_id=$2`, f.p.UserID, want)
 	}
-	f.fact(`SELECT 1 FROM workspace_change_log WHERE user_id=$1 AND type='profile.updated' HAVING count(*)=4`, f.p.UserID)
+	f.fact(`SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND user_id=$1 AND type='profile.updated' HAVING count(*)=4`, f.p.UserID)
 }
 
 func TestCloudUploadsOwnerLeaseQuotaAndReceipt(t *testing.T) {

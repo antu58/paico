@@ -1,8 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -56,17 +56,17 @@ func TestInspectWorkerProgressRPC(t *testing.T) {
 	otherSession := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[1], "Other")
 	other := f.worker(otherSession, f.bots[1], "desk", "running")
 	args := func(id string) map[string]any { return map[string]any{"worker_id": id} }
-	inspect := func(id string) map[string]any { return f.tool(f.sender, "inspect_worker_progress", args(id), 200) }
-	f.tool(f.sender, "inspect_worker_progress", nil, 400)
-	f.tool(f.sender, "inspect_worker_progress", args(other), 403)
-	f.tool(f.sender, "inspect_worker_progress", args(id()), 403)
+	inspect := func(id string) map[string]any { return f.direct(f.sender, "inspect_worker_progress", args(id), 200) }
+	f.direct(f.sender, "inspect_worker_progress", nil, 400)
+	f.direct(f.sender, "inspect_worker_progress", args(other), 403)
+	f.direct(f.sender, "inspect_worker_progress", args(id()), 403)
 	foreign := actor{UserID: id(), Subject: id(), Expires: f.p.Expires}
 	exec(f.ctx, f.a.db, "INSERT INTO users(id,subject) VALUES($1,$2)", foreign.UserID, foreign.Subject)
 	foreignBot := id()
 	exec(f.ctx, f.a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Foreign','seed','seed.webp')", foreign.UserID, foreignBot)
 	foreignSession := f.a.createChatSession(f.ctx, f.a.db, foreign, foreignBot, "Foreign")
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", foreignSession, f.turn)
-	f.tool(f.cap(foreign, foreignBot, foreignSession, f.turn), "inspect_worker_progress", args(worker), 403)
+	f.direct(f.cap(foreign, foreignBot, foreignSession, f.turn), "inspect_worker_progress", args(worker), 403)
 	for _, test := range []struct{ id, note string }{{offline, "离线"}, {old, "暂不支持"}, {terminal, ""}} {
 		got := inspect(test.id)
 		if got["live_source"] != "database" || got["live_progress"] != nil || test.note != "" && !strings.Contains(got["live_note"].(string), test.note) {
@@ -88,10 +88,8 @@ func TestInspectWorkerProgressRPC(t *testing.T) {
 		t.Helper()
 		result := make(chan *httptest.ResponseRecorder, 1)
 		go func() {
-			r := httptest.NewRequest("POST", "/internal/tools/inspect_worker_progress", bytes.NewReader(mustJSON(args(worker)))).WithContext(ctx)
-			r.Header.Set("Authorization", "Bearer "+f.sender)
 			w := httptest.NewRecorder()
-			f.a.handler().ServeHTTP(w, r)
+			f.a.inspectWorkerProgress(w, ctx, f.a.calls[f.sender], worker)
 			result <- w
 		}()
 		var m protocol.Message
@@ -152,14 +150,19 @@ func TestInspectWorkerProgressRPC(t *testing.T) {
 	if got["live_source"] != "database" || got["live_note"] == nil {
 		t.Fatal(got)
 	}
-	exec(f.ctx, f.a.db, `UPDATE workers SET status='waiting_user',pending_question='{"title":"需要确认","summary":"请选择目录"}',pending_question_id=$2 WHERE id=$1`, worker, id())
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		task, qid := id(), id()
+		exec(f.ctx, t, "INSERT INTO items(user_id,id,title) VALUES($1,$2,'fixture')", f.p.UserID, task)
+		exec(f.ctx, t, "UPDATE workers SET status='waiting_user',pending_question_id=$2,task_id=$3 WHERE id=$1", worker, qid, task)
+		insertDecision(f.ctx, t, f.p.UserID, f.origin, "", task, id(), "confirm", map[string]any{"kind": "worker-decision", "worker_decision": map[string]string{"worker_id": worker, "question_id": qid, "title": "需要确认", "summary": "请选择目录"}}, nil, nil)
+	})
 	c, m = start(f.ctx)
 	reply(m, "waiting_user")
 	got = read(c)
 	if got["status"] != "waiting_user" || got["live_source"] != "node_live" || got["pending_question"].(map[string]any)["summary"] != "请选择目录" {
 		t.Fatal(got)
 	}
-	exec(f.ctx, f.a.db, "UPDATE workers SET status='running',pending_question=NULL,pending_question_id=NULL WHERE id=$1", worker)
+	exec(f.ctx, f.a.db, "UPDATE workers SET status='running',pending_question_id=NULL WHERE id=$1", worker)
 	c, _ = start(f.ctx)
 	got = read(c) // Supported but no response, five-second deadline.
 	if got["live_source"] != "database" || !strings.Contains(got["live_note"].(string), "未及时") {

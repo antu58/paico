@@ -85,16 +85,15 @@ func (a *app) SubmitIM(ctx context.Context, m connector.Inbound) (err error) {
 		}
 		var session string
 		var reusable bool
-		err := t.QueryRowContext(ctx, `SELECT s.id,c.last_activity_at > clock_timestamp()-interval '12 hours' AND s.closed_at IS NULL AND s.deleting_at IS NULL
-			FROM connector_conversations c JOIN bot_sessions s ON s.id=c.session_id
-			WHERE c.user_id=$1 AND c.connector_id=$2 AND c.external_chat_id=$3 FOR UPDATE OF s,c`,
-			m.UserID, m.ConnectorID, m.ChatID).Scan(&session, &reusable)
+		err := t.QueryRowContext(ctx, `SELECT id,im_last_activity_at>clock_timestamp()-interval '12 hours' AND im_chat_type=$4 AND closed_at IS NULL AND deleting_at IS NULL
+			FROM bot_sessions WHERE user_id=$1 AND connector_id=$2 AND external_chat_id=$3 AND im_last_activity_at IS NOT NULL FOR UPDATE`,
+			m.UserID, m.ConnectorID, m.ChatID, m.ChatType).Scan(&session, &reusable)
 		if err != sql.ErrNoRows {
 			must(err)
 		}
 		if fresh || !reusable {
 			if session != "" {
-				exec(ctx, t, `UPDATE bot_sessions SET closed_at=COALESCE(closed_at,clock_timestamp()),updated_at=now() WHERE id=$1`, session)
+				exec(ctx, t, `UPDATE bot_sessions SET im_chat_type=NULL,im_last_activity_at=NULL,closed_at=COALESCE(closed_at,clock_timestamp()),updated_at=now() WHERE id=$1`, session)
 			}
 			session = id()
 			title := textPreview(body, 24)
@@ -102,11 +101,10 @@ func (a *app) SubmitIM(ctx context.Context, m connector.Inbound) (err error) {
 				title = localizedSessionTitle(ctx, t, m.UserID, "")
 			}
 			d := a.platformChatDefaults()
-			exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,connector_id,connector_kind,external_chat_id,title,chat_engine,chat_model,chat_thinking) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, session, m.UserID, m.BotID, m.ConnectorID, m.Kind, m.ChatID, title, d.Engine, d.Model, d.Thinking)
+			exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,connector_id,connector_kind,external_chat_id,title,chat_engine,chat_model,chat_thinking,im_chat_type,im_last_activity_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp())`, session, m.UserID, m.BotID, m.ConnectorID, m.Kind, m.ChatID, title, d.Engine, d.Model, d.Thinking, m.ChatType)
+		} else {
+			exec(ctx, t, "UPDATE bot_sessions SET im_last_activity_at=clock_timestamp() WHERE id=$1", session)
 		}
-		exec(ctx, t, `INSERT INTO connector_conversations(user_id,bot_id,connector_id,external_chat_id,chat_type,session_id) VALUES($1,$2,$3,$4,$5,$6)
-			ON CONFLICT(user_id,connector_id,external_chat_id) DO UPDATE SET session_id=EXCLUDED.session_id,last_activity_at=clock_timestamp(),chat_type=EXCLUDED.chat_type`,
-			m.UserID, m.BotID, m.ConnectorID, m.ChatID, m.ChatType, session)
 		state, reply := "waiting", ""
 		var binding any
 		if body == "/bind" {

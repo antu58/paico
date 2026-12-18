@@ -50,7 +50,7 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 			if rounds >= 32 {
 				summary = localized(userLanguage(ctx, t, user), "交互确认次数已达上限，任务已自动结束", "The confirmation limit was reached. The task has ended.")
 			}
-			changed(ctx, t, `UPDATE workers SET status='failed',log_summary=$3,pending_question=NULL,pending_question_id=NULL,session_ref=COALESCE(NULLIF($4,''),session_ref),updated_at=now() WHERE user_id=$1 AND id=$2`, user, worker, summary, sessionRef)
+			changed(ctx, t, `UPDATE workers SET status='failed',log_summary=$3,pending_question_id=NULL,session_ref=COALESCE(NULLIF($4,''),session_ref),updated_at=now() WHERE user_id=$1 AND id=$2`, user, worker, summary, sessionRef)
 			syncWorker(ctx, t, user, worker)
 			{
 				job := workerJob{Job: protocol.Job{ID: worker, UserID: user, NodeID: node, Path: path}}
@@ -72,7 +72,7 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 				protocol.WorkerQuestionPayload
 			}{worker, q},
 		}
-		changed(ctx, t, `UPDATE workers SET status='waiting_user',pending_question=$3,pending_question_id=$4,session_ref=COALESCE(NULLIF($5,''),session_ref),updated_at=now() WHERE user_id=$1 AND id=$2`, user, worker, string(mustJSON(q)), q.QuestionID, sessionRef)
+		changed(ctx, t, `UPDATE workers SET status='waiting_user',pending_question_id=$3,session_ref=COALESCE(NULLIF($4,''),session_ref),updated_at=now() WHERE user_id=$1 AND id=$2`, user, worker, q.QuestionID, sessionRef)
 		insertDecision(ctx, t, user, session.String, "", task, id(), q.Summary, card, nil, nil)
 		syncWorker(ctx, t, user, worker)
 		stored = true
@@ -153,8 +153,8 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 		var status, questionID string
 		var question, history []byte
 		job.ID, job.UserID, job.TaskID = worker, p.UserID, i.str("task_id")
-		err := t.QueryRowContext(ctx, `SELECT bot_id,COALESCE(project_id,''),node_id,engine,local_path,task,model,thinking,status,COALESCE(pending_question_id,''),COALESCE(pending_question,'{}'),resume_history,session_ref,auth_kind
-			FROM workers WHERE user_id=$1 AND id=$2 AND session_id=$3 AND task_id=$4 FOR UPDATE`, p.UserID, worker, session, job.TaskID).Scan(&job.BotID, &job.ProjectID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &status, &questionID, &question, &history, &job.SessionRef, &job.AuthKind)
+		err := t.QueryRowContext(ctx, `SELECT w.bot_id,COALESCE(project_id,''),node_id,engine,local_path,task,model,thinking,w.status,COALESCE(pending_question_id,''),(d.payload_json#>'{card,worker_decision}')-'worker_id',resume_history,session_ref,auth_kind
+			FROM workers w JOIN decisions d ON `+pendingWorkerDecision+` WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.task_id=$4 AND d.id=$5 FOR UPDATE OF w,d`, p.UserID, worker, session, job.TaskID, activity).Scan(&job.BotID, &job.ProjectID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &status, &questionID, &question, &history, &job.SessionRef, &job.AuthKind)
 		require(err != sql.ErrNoRows, 409, "task does not belong to this conversation")
 		must(err)
 		require(status == "waiting_user" && questionID == qid, 409, "question is no longer pending")
@@ -188,19 +188,15 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 		if cancel {
 			cardStatus = "canceled"
 		}
-		require(exists(ctx, t, `SELECT FROM decisions d JOIN workers w ON (w.user_id,w.id,w.task_id,w.task_epoch)=(d.user_id,d.target_id,d.task_id,d.task_epoch)
-          WHERE d.id=$1 AND d.session_id=$2 AND d.status='pending' AND d.kind='worker-decision'
-          AND d.task_id=$3 AND d.target_id=$4 AND d.payload_json#>>'{card,worker_decision,question_id}'=$5
-          AND d.user_id=$6 FOR UPDATE OF d`, activity, session, job.TaskID, worker, qid, p.UserID), 409, "question card is no longer pending")
+		var answer any
 		if !cancel {
-			answer := map[string]string{"option_label": chosen.Label, "custom_input": note}
+			label := chosen.Label
 			if option == "" {
-				answer["option_label"] = ""
+				label = ""
 			}
-			changed(ctx, t, `UPDATE session_messages SET question_card=jsonb_set(question_card,'{worker_decision,answer}',$3::jsonb)
-              WHERE session_id=$1 AND id=$2`, session, activity, string(mustJSON(answer)))
+			answer = string(mustJSON(map[string]string{"option_label": label, "custom_input": note}))
 		}
-		settleDecision(ctx, t, p.UserID, session, activity, cardStatus)
+		settleDecision(ctx, t, p.UserID, session, activity, cardStatus, answer)
 		decision := workerDecision{WorkerDecisionPayload: protocol.WorkerDecisionPayload{QuestionID: qid, OptionID: chosen.ID, OptionLabel: chosen.Label, CustomInput: note}, QuestionTitle: q.Title, QuestionSummary: q.Summary}
 		if cancel {
 			cancelWorkerTx(ctx, t, job, session, qid)
@@ -228,7 +224,7 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 		err = rows.Err()
 		rows.Close()
 		must(err)
-		changed(ctx, t, `UPDATE workers SET status='running',pending_question=NULL,pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking)
+		changed(ctx, t, `UPDATE workers SET status='running',pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking)
 		syncWorker(ctx, t, p.UserID, worker)
 		storeWorkerCommand(ctx, t, job, protocol.WorkerResume, qid, &decision)
 	})
@@ -249,14 +245,14 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 func cancelWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisionID string) {
 	if session != "" {
 		var activity string
-		err := t.QueryRowContext(ctx, `SELECT id FROM session_messages WHERE session_id=$1 AND question_card->>'kind'='worker-decision'
-		  AND question_card#>>'{worker_decision,worker_id}'=$2 AND question_card#>>'{worker_decision,question_id}'=$3 AND card_status IS NULL FOR UPDATE`, session, job.ID, decisionID).Scan(&activity)
+		err := t.QueryRowContext(ctx, `SELECT d.id FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
+          WHERE w.user_id=$1 AND w.session_id=$2 AND w.id=$3 AND w.pending_question_id=$4 FOR UPDATE OF d`, job.UserID, session, job.ID, decisionID).Scan(&activity)
 		if err != sql.ErrNoRows {
 			must(err)
-			settleDecision(ctx, t, job.UserID, session, activity, "canceled")
+			settleDecision(ctx, t, job.UserID, session, activity, "canceled", nil)
 		}
 	}
-	changed(ctx, t, `UPDATE workers SET status='canceled',pending_question=NULL,pending_question_id=NULL,log_summary=$3,updated_at=now()
+	changed(ctx, t, `UPDATE workers SET status='canceled',pending_question_id=NULL,log_summary=$3,updated_at=now()
         WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID, localized(userLanguage(ctx, t, job.UserID), "用户取消任务", "Task canceled by user"))
 	syncWorker(ctx, t, job.UserID, job.ID)
 	storeWorkerCommand(ctx, t, job, protocol.WorkerCancel, decisionID, nil)

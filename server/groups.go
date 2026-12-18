@@ -17,10 +17,10 @@ type groupData struct {
 	MemberRelations []memberRelation `json:"member_relations,omitempty"`
 }
 
-const groupMembers = `COALESCE((SELECT json_agg(json_build_object('bot_id',b.id,'name',b.name,'summary',b.summary,'relation_description',COALESCE(gb.relation_description,''),'updated_at',gb.updated_at,'direct',gb.bot_id IS NOT NULL) ORDER BY b.name,b.id) FROM bots b LEFT JOIN project_group_bots gb ON (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,b.id) WHERE b.user_id=g.user_id AND b.deleted_at IS NULL AND (gb.bot_id IS NOT NULL OR EXISTS(SELECT 1 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id AND pb.bot_id=b.id))),'[]')`
+const groupMembers = `COALESCE((SELECT json_agg(json_build_object('bot_id',b.id,'name',b.name,'summary',b.summary,'relation_description',COALESCE(gb.relation_description,''),'updated_at',gb.updated_at,'direct',gb.bot_id IS NOT NULL) ORDER BY b.name,b.id) FROM bots b LEFT JOIN project_bots gb ON (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,b.id) WHERE b.user_id=g.user_id AND b.deleted_at IS NULL AND (gb.bot_id IS NOT NULL OR EXISTS(SELECT 1 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id AND pb.bot_id=b.id))),'[]')`
 const groupSelect = `SELECT g.user_id,g.id,g.name,g.description,NULL::text AS manager_bot_id,g.created_at,g.updated_at,g.code,g.context_note,COALESCE((SELECT json_agg(p.id ORDER BY p.name,p.id) FROM projects p WHERE p.user_id=g.user_id AND p.group_id=g.id),'[]') AS project_ids,
- COALESCE((SELECT json_agg(bot_id ORDER BY bot_id) FROM project_group_bots gb WHERE gb.user_id=g.user_id AND gb.group_id=g.id),'[]') AS direct_bot_ids,
- COALESCE((SELECT json_agg(bot_id ORDER BY bot_id) FROM (SELECT bot_id FROM project_group_bots gb WHERE gb.user_id=g.user_id AND gb.group_id=g.id UNION SELECT pb.bot_id FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id) b),'[]') AS bot_ids,` + groupMembers + ` AS members FROM project_groups g WHERE g.user_id=$1`
+ COALESCE((SELECT json_agg(bot_id ORDER BY bot_id) FROM project_bots gb WHERE gb.user_id=g.user_id AND gb.group_id=g.id),'[]') AS direct_bot_ids,
+ COALESCE((SELECT json_agg(bot_id ORDER BY bot_id) FROM (SELECT bot_id FROM project_bots gb WHERE gb.user_id=g.user_id AND gb.group_id=g.id UNION SELECT pb.bot_id FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id) b),'[]') AS bot_ids,` + groupMembers + ` AS members FROM project_groups g WHERE g.user_id=$1`
 
 func parseGroup(i input) groupData {
 	b, err := json.Marshal(i)
@@ -149,7 +149,7 @@ func (a *app) answerGroup(w http.ResponseWriter, r *http.Request) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		lockProposal(ctx, t, p.UserID, session, "group-bootstrap", i, nil)
-		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), "confirmed")
+		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), "confirmed", nil)
 		data := parseGroup(i)
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'user',$3,clock_timestamp())", id(), session, localized(userLanguage(ctx, t, p.UserID), "确认创建项目组", "Confirm project group creation"))
 		content = a.groupResult(ctx, t, p, key, session, data)

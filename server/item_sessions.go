@@ -17,7 +17,7 @@ func (a *app) syncItemSession(ctx context.Context, t *sql.Tx, p actor, key, call
 		return
 	}
 	var session, activity string
-	err := t.QueryRowContext(ctx, `SELECT s.id,m.id FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.user_id=$1 AND m.item_id=$2 AND m.card_status IS NULL AND ($3='' OR m.id=$3) ORDER BY m.created_at DESC,m.id DESC LIMIT 1 FOR UPDATE OF m`, p.UserID, key, requested).Scan(&session, &activity)
+	err := t.QueryRowContext(ctx, `SELECT session_id,id FROM decisions WHERE user_id=$1 AND kind='item-decision' AND task_id=$2 AND status='pending' AND ($3='' OR id=$3) ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE`, p.UserID, key, requested).Scan(&session, &activity)
 	if err != sql.ErrNoRows {
 		must(err)
 	} else {
@@ -32,7 +32,7 @@ func (a *app) syncItemSession(ctx context.Context, t *sql.Tx, p actor, key, call
 		case "canceled":
 			outcome = "canceled"
 		}
-		settleDecision(ctx, t, p.UserID, session, activity, outcome)
+		settleDecision(ctx, t, p.UserID, session, activity, outcome, nil)
 	}
 	if state != "needs-you" && state != "blocked" {
 		if session != "" {
@@ -47,7 +47,6 @@ func (a *app) syncItemSession(ctx context.Context, t *sql.Tx, p actor, key, call
 		session = a.createChatSession(ctx, t, p, caller, textPreview(title, 120))
 		activity = id()
 		insertDecision(ctx, t, p.UserID, session, "", key, activity, title, map[string]any{"kind": "item-decision", "title": title}, nil, nil)
-		changed(ctx, t, "UPDATE session_messages SET item_id=$2 WHERE id=$1", activity, key)
 	}
 	refreshSessionNeedsYou(ctx, t, p.UserID, session)
 	exec(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, session, textPreview(title, 160))

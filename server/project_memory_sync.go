@@ -68,12 +68,12 @@ func (a *app) projectNotes(ctx context.Context, q querier, user, bot string) []s
 	must(json.Unmarshal(many(ctx, q, `WITH member AS (
  SELECT p.code,p.name,p.description,p.group_id,coalesce(pb.relation_description,'') relation_description FROM projects p
  LEFT JOIN project_bots pb ON (pb.user_id,pb.project_id,pb.bot_id)=(p.user_id,p.id,$2)
- WHERE p.user_id=$1 AND (pb.bot_id IS NOT NULL OR EXISTS(SELECT FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(p.user_id,p.group_id,$2))))
+ WHERE p.user_id=$1 AND (pb.bot_id IS NOT NULL OR EXISTS(SELECT FROM project_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(p.user_id,p.group_id,$2))))
  SELECT p.code,p.name,p.description,coalesce(g.code,'') group_code,coalesce(g.name,'') group_name,'' children,p.relation_description
  FROM member p LEFT JOIN project_groups g ON g.user_id=$1 AND g.id=p.group_id
  UNION ALL
  SELECT g.code,g.name,g.description,'','',coalesce((SELECT string_agg('['||p.code||']',', ' ORDER BY p.code) FROM member p WHERE p.group_id=g.id),''),coalesce(gb.relation_description,'')
- FROM project_groups g LEFT JOIN project_group_bots gb ON gb.user_id=g.user_id AND gb.group_id=g.id AND gb.bot_id=$2
+ FROM project_groups g LEFT JOIN project_bots gb ON gb.user_id=g.user_id AND gb.group_id=g.id AND gb.bot_id=$2
  WHERE g.user_id=$1 AND (gb.bot_id IS NOT NULL OR EXISTS(SELECT FROM member p WHERE p.group_id=g.id))
  ORDER BY code`, user, bot), &entries))
 	lang := userLanguage(ctx, q, user)
@@ -135,9 +135,9 @@ func relationPayload(relations []memberRelation) json.RawMessage {
 }
 
 func (a *app) changeProjectMembers(ctx context.Context, t *sql.Tx, p actor, key string, group bool, i input) {
-	table, column := "project_bots", "project_id"
+	column := "project_id"
 	if group {
-		table, column = "project_group_bots", "group_id"
+		column = "group_id"
 	}
 	link, unlink := idList(i, "link_bot_ids"), idList(i, "unlink_bot_ids")
 	relations := memberRelations(i)
@@ -146,7 +146,7 @@ func (a *app) changeProjectMembers(ctx context.Context, t *sql.Tx, p actor, key 
 		for _, r := range relations {
 			link = appendUnique(link, r.BotID)
 		}
-		exec(ctx, t, "DELETE FROM "+table+" WHERE user_id=$1 AND "+column+"=$2 AND bot_id<>ALL($3::text[])", p.UserID, key, pq.Array(link))
+		exec(ctx, t, "DELETE FROM project_bots WHERE user_id=$1 AND "+column+"=$2 AND bot_id<>ALL($3::text[])", p.UserID, key, pq.Array(link))
 	}
 	for _, bot := range append(append([]string{}, link...), unlink...) {
 		require(a.botAccess(ctx, t, p, bot), 404, "Pai not found")
@@ -156,13 +156,13 @@ func (a *app) changeProjectMembers(ctx context.Context, t *sql.Tx, p actor, key 
 		require(a.botAccess(ctx, t, p, r.BotID), 404, "Pai not found")
 	}
 	for _, bot := range link {
-		exec(ctx, t, "INSERT INTO "+table+"(user_id,"+column+",bot_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", p.UserID, key, bot)
+		exec(ctx, t, "INSERT INTO project_bots(user_id,"+column+",bot_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", p.UserID, key, bot)
 	}
 	for _, r := range relations {
-		exec(ctx, t, "INSERT INTO "+table+"(user_id,"+column+",bot_id,relation_description) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,"+column+",bot_id) DO UPDATE SET relation_description=excluded.relation_description", p.UserID, key, r.BotID, r.RelationDescription)
+		exec(ctx, t, "INSERT INTO project_bots(user_id,"+column+",bot_id,relation_description) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,"+column+",bot_id) DO UPDATE SET relation_description=excluded.relation_description", p.UserID, key, r.BotID, r.RelationDescription)
 	}
 	for _, bot := range unlink {
-		exec(ctx, t, "DELETE FROM "+table+" WHERE user_id=$1 AND "+column+"=$2 AND bot_id=$3", p.UserID, key, bot)
+		exec(ctx, t, "DELETE FROM project_bots WHERE user_id=$1 AND "+column+"=$2 AND bot_id=$3", p.UserID, key, bot)
 	}
 }
 

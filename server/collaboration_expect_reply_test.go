@@ -81,7 +81,7 @@ func TestCollaborationExpectReplyTerminal(t *testing.T) {
 			if want == "completed" {
 				want = "done"
 			}
-			f.fact(`SELECT FROM task_cards WHERE id=$1 AND status=$2 AND completed_at IS NOT NULL AND result_summary<>'' AND need_callback=$3 AND origin_message_id=$4 AND error_message=CASE WHEN $2='failed' THEN result_summary ELSE '' END`, key, want, scenario.reply, order["origin_message_id"])
+			f.fact(`SELECT FROM task_cards WHERE id=$1 AND status=$2 AND completed_at IS NOT NULL AND result_summary<>'' AND need_callback=$3 AND origin_message_id=$4`, key, want, scenario.reply, order["origin_message_id"])
 			if scenario.explicit || want == "done" {
 				f.fact("SELECT FROM task_cards WHERE id=$1 AND result_summary=$2", key, summary)
 			}

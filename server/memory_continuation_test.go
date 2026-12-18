@@ -60,7 +60,7 @@ func TestReceiptConsumesSiblingDevice(t *testing.T) {
 					f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE reply_to_card_id=$1)", b)
 				}
 				if observe != "unobserved" {
-					out := f.tool(f.sender, "inspect_worker_progress", map[string]any{"worker_id": b}, 200)
+					out := f.direct(f.sender, "inspect_worker_progress", map[string]any{"worker_id": b}, 200)
 					if !strings.Contains(string(mustJSON(out)), status) {
 						t.Fatal("did not see terminal state")
 					}
@@ -91,7 +91,7 @@ func TestReceiptBindingPreservesUntrustedText(t *testing.T) {
 			j, _ := f.claim()
 			memoryContinuation(f, j.Bot, j.Session, j.Turn, j.ID, true)
 			exec(ctx, db, "UPDATE workers SET status='failed' WHERE id=$1", b)
-			f.tool(f.sender, "list_workers", map[string]any{"worker_id": b}, 200)
+			f.direct(f.sender, "list_workers", map[string]any{"worker_id": b}, 200)
 			c := dispatch("检查丙")
 			exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE id=$1", c)
 			checkDeviceSave(f, "已核对的独立约定")

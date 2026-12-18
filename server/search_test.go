@@ -132,7 +132,7 @@ func TestWorkspaceSearch(t *testing.T) {
 	exec(ctx, db, "INSERT INTO projects(user_id,id,name,context_note,created_at) VALUES($1,$2,'档案','# 共享 Markdown\n飞书 12小时 skiff-server',$3)", owner.UserID, note, recent)
 	exec(ctx, db, "INSERT INTO projects(user_id,id,name,context_note) VALUES($1,$2,'飞书 12小时','foreign-marker')", other.UserID, foreignProject)
 	exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3),($1,$4,$5)", owner.UserID, direct, alice, description, deleting)
-	exec(ctx, db, "INSERT INTO project_group_bots(user_id,group_id,bot_id) VALUES($1,$2,$3)", owner.UserID, group, bob)
+	exec(ctx, db, "INSERT INTO project_bots(user_id,group_id,bot_id) VALUES($1,$2,$3)", owner.UserID, group, bob)
 	// A separately linked child also makes the group visible by that member.
 	exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", owner.UserID, inherited, alice)
 
@@ -389,8 +389,8 @@ func TestWorkspaceSearch(t *testing.T) {
 	exec(ctx, db, `INSERT INTO connectors(user_id,id,kind,name,app_id,enabled,bot_id,secret_ciphertext)
 		VALUES($1,$2,'feishu','合法飞书',$3,true,$4,'connector-secret-marker')`, owner.UserID, connector, appID, alice)
 	exec(ctx, db, "UPDATE bot_sessions SET connector_id=$2,status='running',active_turn_id=$3 WHERE id=$1", externalSession, connector, externalTurn)
-	exec(ctx, db, `INSERT INTO connector_inbox(user_id,connector_id,bot_id,session_id,external_chat_id,external_message_id,reply_id,sender_id,source_app_id,body,state,turn_id)
-		VALUES($1,$2,$3,$4,'chat','message','reply','sender',$5,'外部消息','running',$6)`, owner.UserID, connector, alice, externalSession, appID, externalTurn)
+	exec(ctx, db, `INSERT INTO connector_inbox(user_id,connector_id,bot_id,session_id,external_chat_id,external_message_id,reply_id,sender_id,source_app_id,body,state)
+		VALUES($1,$2,$3,$4,'chat','message','reply','sender',$5,'外部消息','waiting')`, owner.UserID, connector, alice, externalSession, appID)
 	external := call
 	external.Session, external.Turn, external.External, external.IM = externalSession, externalTurn, true, true
 	if external.pass().direct || !exists(ctx, db, "SELECT"+activeSession, external.liveArgs()...) {

@@ -135,7 +135,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	// closes the item card rather than leaving its decision session stuck.
 	item := create("items", `{"project_id":"`+project+`","title":"需要选择","status":"needs-you","question_card":{"title":"选择","fields":[{"id":"choice","label":"选择","mode":"single"}]}}`)["id"].(string)
 	var itemSession, itemBot string
-	must(db.QueryRow("SELECT s.id,s.bot_id FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE m.item_id=$1", item).Scan(&itemSession, &itemBot))
+	must(db.QueryRow("SELECT s.id,s.bot_id FROM bot_sessions s JOIN decisions m ON m.session_id=s.id WHERE m.kind='item-decision' AND m.task_id=$1", item).Scan(&itemSession, &itemBot))
 	invoke(a.plainChat, "POST", itemBot, `{"session_id":"`+itemSession+`","message":"请解释原因"}`, 200)
 	invoke(a.updateChatSession, "PATCH", itemSession, `{"needs_you":false}`, 200)
 	if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you", itemSession) {
@@ -210,7 +210,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	// B09: cancel execution, preserve other real pending facts.
 	invoke(a.plainChat, "POST", itemBot, `{"session_id":"`+itemSession+`","message":"执行任务","execute":true,"node_id":"choose-device"}`, 200)
 	invoke(a.confirmExecution, "POST", itemSession, decisionInput(db, itemSession, `{"confirm":false}`), 200)
-	if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload IS NOT NULL)", itemSession) {
+	if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND NOT EXISTS(SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json->'proposal'<>'null'::jsonb)", itemSession) {
 		t.Fatal("cancel erased real item or left route pending")
 	}
 	// The item actor may be the linked member, so use a known secretary.
@@ -218,7 +218,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	must(db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", p.UserID).Scan(&secretary))
 	groupSession := a.createChatSession(ctx, db, p, secretary, "项目组")
 	invoke(a.plainChat, "POST", secretary, `{"session_id":"`+groupSession+`","message":"创建项目组"}`, 200)
-	if !exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='普通回复' AND question_card IS NULL", groupSession) {
+	if !exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='普通回复' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id))", groupSession) {
 		t.Fatal("group keywords should reach the chat model")
 	}
 	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR skiff_session_pending(id))", groupSession) {
@@ -229,13 +229,13 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	exec(ctx, db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", relationSession, turn)
 	var code string
 	must(db.QueryRow("SELECT code FROM projects WHERE id=$1", project).Scan(&code))
-	proposal := a.proposeProjectRelation(ctx, callContext{Actor: p, Bot: member, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: relationSession, Turn: turn}, input{"action": jsonString("unlink"), "code": jsonString(code)})
+	proposal := a.seedProjectRelation(ctx, callContext{Actor: p, Bot: member, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: relationSession, Turn: turn}, input{"action": jsonString("unlink"), "code": jsonString(code)})
 	a.finishPlainChat(p, relationSession, turn, "请确认", "", true)
 	// Even after the worker exits, the unresolved item protects the project.
 	remove("projects", project, 409)
 	update("items", item, `{"status":"done"}`, 200)
 	remove("projects", project, 204)
-	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND NOT s.needs_you AND m.item_id=$2 AND m.card_status='confirmed' AND EXISTS(SELECT 1 FROM items WHERE id=$2 AND project_id IS NULL)", itemSession, item) {
+	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN decisions m ON m.session_id=s.id WHERE s.id=$1 AND NOT s.needs_you AND m.kind='item-decision' AND m.task_id=$2 AND m.status='accepted' AND EXISTS(SELECT 1 FROM items WHERE id=$2 AND project_id IS NULL)", itemSession, item) {
 		t.Fatal("deleted project left item pending")
 	}
 	invoke(a.answerProjectRelation, "POST", relationSession, decisionInput(db, relationSession, `{"proposal_id":"`+proposal.Relation.ProposalID+`","choice":"unlink"}`), 409)

@@ -94,7 +94,7 @@ func TestWeComMemberAPIAndLiveConversation(t *testing.T) {
 		t.Fatal(tested)
 	}
 	var destination string
-	must(a.db.QueryRow("SELECT session_id FROM connector_conversations WHERE user_id=$1 AND connector_id=$2 AND external_chat_id='room'", f.p.UserID, key).Scan(&destination))
+	must(a.db.QueryRow("SELECT id FROM bot_sessions WHERE im_last_activity_at IS NOT NULL AND user_id=$1 AND connector_id=$2 AND external_chat_id='room'", f.p.UserID, key).Scan(&destination))
 	caller := a.createChatSession(ctx, a.db, f.p, f.bot, "Workbench")
 	turn := id()
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$1 WHERE id=$2", turn, caller)

@@ -228,29 +228,29 @@ func TestBotWebhooksPostgres(t *testing.T) {
 		}
 		return want(request(method, path, op, owner, raw, nil, "127.0.0.1:1234"), code)
 	}
-	base := "/api/v1/bots/" + bot + "/webhooks"
-	create := func(extra map[string]any) protocol.BotWebhookCredential {
+	base := "/api/v1/bots/" + bot + "/connectors"
+	create := func(extra map[string]any) connectorView {
 		t.Helper()
-		extra["name"] = "fixture"
-		var c protocol.BotWebhookCredential
-		must(json.Unmarshal(manage("POST", base, "createBotWebhook", p, extra, 201), &c))
-		if c.Secret == "" || c.SampleCurl == "" || !strings.HasPrefix(c.Webhook.PublicID, "wh_") || len(c.Webhook.PublicID) != 27 || !strings.HasSuffix(c.Webhook.URL, c.Webhook.PublicID) {
-			t.Fatalf("bad credential response: %+v", c.Webhook)
+		extra["name"], extra["kind"], extra["enabled"], extra["inbound_enabled"] = "fixture", "webhook", true, true
+		var c connectorView
+		must(json.Unmarshal(manage("POST", base, "createBotConnector", p, extra, 201), &c))
+		if c.InboundSecret == "" || !strings.HasPrefix(c.Config["public_id"].(string), "wh_") || !strings.HasSuffix(c.Config["inbound_url"].(string), c.Config["public_id"].(string)) {
+			t.Fatal("bad credential response")
 		}
 		return c
 	}
-	patch := func(c protocol.BotWebhookCredential, extra map[string]any, code int) []byte {
-		return manage("PATCH", base+"/"+c.Webhook.ID, "updateBotWebhook", p, extra, code)
+	patch := func(c connectorView, extra map[string]any, code int) []byte {
+		return manage("PATCH", base+"/"+c.ID, "updateBotConnector", p, extra, code)
 	}
-	remove := func(c protocol.BotWebhookCredential) {
-		manage("DELETE", base+"/"+c.Webhook.ID, "deleteBotWebhook", p, nil, 204)
+	remove := func(c connectorView) {
+		manage("DELETE", base+"/"+c.ID, "deleteBotConnector", p, nil, 204)
 	}
 	body := []byte(`{"event":"fixture","password":"never-store-this","nested":{"token":"private-token"}}`)
-	inbound := func(c protocol.BotWebhookCredential, raw []byte, hdr http.Header) *httptest.ResponseRecorder {
-		return request("POST", "/api/v1/webhooks/inbound/"+c.Webhook.PublicID, "", actor{}, raw, hdr, "127.0.0.1:1234")
+	inbound := func(c connectorView, raw []byte, hdr http.Header) *httptest.ResponseRecorder {
+		return request("POST", "/api/v1/webhooks/inbound/"+c.Config["public_id"].(string), "", actor{}, raw, hdr, "127.0.0.1:1234")
 	}
-	sign := func(c protocol.BotWebhookCredential, raw []byte, delivery string) http.Header {
-		return webhookdriver.SampleHeaders(c.Webhook.Adapter, c.Secret, delivery, raw, time.Now())
+	sign := func(c connectorView, raw []byte, delivery string) http.Header {
+		return webhookdriver.SampleHeaders(c.Config["adapter"].(string), c.InboundSecret, delivery, raw, time.Now())
 	}
 	parseAccepted := func(w *httptest.ResponseRecorder) protocol.BotWebhookAccepted {
 		t.Helper()
@@ -262,39 +262,39 @@ func TestBotWebhooksPostgres(t *testing.T) {
 		return a
 	}
 
-	manage("POST", base, "createBotWebhook", p, map[string]any{"name": "ssrf", "callback_url": "https://127.0.0.1"}, 400)
-	manage("POST", base, "createBotWebhook", p, map[string]any{"name": "bad", "secret": "tiny"}, 400)
+	manage("POST", base, "createBotConnector", p, map[string]any{"kind": "webhook", "inbound_enabled": true, "name": "ssrf", "target_url": "https://127.0.0.1"}, 400)
 	standard := create(map[string]any{"rate_limit_per_hour": 300})
-	if !strings.HasPrefix(standard.Secret, "whsec_") || len(standard.Secret) != 38 || standard.Webhook.Permission != "analyze_only" || standard.Webhook.SessionMode != "reuse" || !standard.Webhook.Enabled {
+	manage("POST", base+"/"+standard.ID+"/rotate-secret", "rotateBotConnectorSecret", p, map[string]any{"inbound_secret": "tiny"}, 400)
+	if !strings.HasPrefix(standard.InboundSecret, "whsec_") || len(standard.InboundSecret) != 38 || standard.Config["permission"] != "analyze_only" || standard.Config["session_mode"] != "reuse" || !standard.Enabled {
 		t.Fatal("bad defaults")
 	}
 	var cipher string
-	must(db.QueryRowContext(ctx, "SELECT inbound_secret_ciphertext FROM connectors WHERE id=$1", standard.Webhook.ID).Scan(&cipher))
-	if cipher == standard.Secret || a.decrypt(cipher) != standard.Secret {
+	must(db.QueryRowContext(ctx, "SELECT inbound_secret_ciphertext FROM connectors WHERE id=$1", standard.ID).Scan(&cipher))
+	if cipher == standard.InboundSecret || a.decrypt(cipher) != standard.InboundSecret {
 		t.Fatal("unsafe credential storage")
 	}
-	for _, op := range []string{"listBotWebhooks", "workspaceSnapshot"} {
+	for _, op := range []string{"listBotConnectors", "workspaceSnapshot"} {
 		path := base
 		if op == "workspaceSnapshot" {
 			path = "/api/v1/workspace"
 		}
 		raw := manage("GET", path, op, p, nil, 200)
-		if bytes.Contains(raw, []byte(standard.Secret)) || bytes.Contains(raw, []byte(cipher)) || !bytes.Contains(raw, []byte(standard.Webhook.PublicID)) {
+		if bytes.Contains(raw, []byte(standard.InboundSecret)) || bytes.Contains(raw, []byte(cipher)) || !bytes.Contains(raw, []byte(standard.Config["public_id"].(string))) {
 			t.Fatalf("credential exposure or missing summary in %s", op)
 		}
 	}
-	manage("GET", base, "listBotWebhooks", other, nil, 404)
-	manage("PATCH", base+"/"+standard.Webhook.ID, "updateBotWebhook", other, map[string]any{"enabled": false}, 404)
-	want(request("POST", "/api/v1/webhooks/inbound/"+standard.Webhook.PublicID, "", actor{}, body, sign(standard, body, "bad-gateway"), "127.0.0.2:1234"), 401)
-	want(inbound(protocol.BotWebhookCredential{Webhook: protocol.BotWebhook{PublicID: "wh_missing"}}, body, nil), 404)
+	manage("GET", base, "listBotConnectors", other, nil, 404)
+	manage("PATCH", base+"/"+standard.ID, "updateBotConnector", other, map[string]any{"enabled": false}, 404)
+	want(request("POST", "/api/v1/webhooks/inbound/"+standard.Config["public_id"].(string), "", actor{}, body, sign(standard, body, "bad-gateway"), "127.0.0.2:1234"), 401)
+	want(inbound(connectorView{Config: map[string]any{"public_id": "wh_missing"}}, body, nil), 404)
 	want(inbound(standard, make([]byte, (1<<20)+1), nil), 413)
 	want(inbound(standard, body, http.Header{"X-Webhook-Token": {"bad"}}), 401)
-	if !exists(ctx, db, "SELECT 1 FROM connectors WHERE id=$1 AND last_status='rejected_signature' AND NOT last_signature_valid", standard.Webhook.ID) {
+	if !exists(ctx, db, "SELECT 1 FROM connectors WHERE id=$1 AND last_status='rejected_signature' AND NOT last_signature_valid", standard.ID) {
 		t.Fatal("missing failed signature status")
 	}
 	patch(standard, map[string]any{"enabled": false}, 200)
 	want(inbound(standard, body, sign(standard, body, "disabled")), 403)
-	manage("POST", base+"/"+standard.Webhook.ID+"/test", "testBotWebhook", p, nil, 403)
+	manage("POST", base+"/"+standard.ID+"/test?sample=true", "testBotConnector", p, nil, 403)
 	patch(standard, map[string]any{"enabled": true}, 200)
 	first := parseAccepted(inbound(standard, body, sign(standard, body, "one")))
 	repeat := parseAccepted(inbound(standard, body, sign(standard, body, "one")))
@@ -354,29 +354,26 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	// One-click test is authenticated by the actual selected adapter and records
 	// its own sample delivery; rotate revokes the previous credential.
 	for _, adapter := range []string{"standard", "github", "gitlab", "sentry", "linear", "pagerduty", "stripe"} {
-		c := create(map[string]any{"adapter": adapter, "secret": "fixture-original-secret"})
+		c := create(map[string]any{"adapter": adapter})
 		want(inbound(c, body, webhookdriver.SampleHeaders(adapter, "forged", "bad", body, time.Now())), 401)
 		parseAccepted(inbound(c, body, sign(c, body, "valid")))
 		var sample protocol.BotWebhookAccepted
-		must(json.Unmarshal(manage("POST", base+"/"+c.Webhook.ID+"/test", "testBotWebhook", p, nil, 202), &sample))
+		must(json.Unmarshal(manage("POST", base+"/"+c.ID+"/test?sample=true", "testBotConnector", p, nil, 202), &sample))
 		if !exists(ctx, db, "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND is_sample AND signature_valid AND status='succeeded' AND admission_id IS NULL AND callback_status=''", sample.TaskID) {
 			t.Fatalf("sample pipeline failed: %s", adapter)
 		}
 		if adapter == "standard" || adapter == "stripe" {
-			want(inbound(c, body, webhookdriver.SampleHeaders(adapter, c.Secret, "expired", body, time.Now().Add(-6*time.Minute))), 401)
+			want(inbound(c, body, webhookdriver.SampleHeaders(adapter, c.InboundSecret, "expired", body, time.Now().Add(-6*time.Minute))), 401)
 		}
-		var rotated protocol.BotWebhookCredential
-		must(json.Unmarshal(manage("POST", base+"/"+c.Webhook.ID+"/rotate-secret", "rotateBotWebhookSecret", p, nil, 200), &rotated))
-		if rotated.Secret == c.Secret || rotated.Webhook.PublicID != c.Webhook.PublicID {
+		var rotated connectorView
+		must(json.Unmarshal(manage("POST", base+"/"+c.ID+"/rotate-secret", "rotateBotConnectorSecret", p, nil, 200), &rotated))
+		if rotated.InboundSecret == c.InboundSecret || rotated.Config["public_id"].(string) != c.Config["public_id"].(string) {
 			t.Fatal("rotation changed identity or reused secret")
 		}
 		want(inbound(c, body, sign(c, body, "old")), 401)
 		parseAccepted(inbound(rotated, body, sign(rotated, body, "rotated")))
-		raw := patch(rotated, map[string]any{"secret": "fixture-patched-secret"}, 200)
-		if bytes.Contains(raw, []byte("fixture-patched-secret")) {
-			t.Fatal("PATCH leaked plaintext")
-		}
-		rotated.Secret = "fixture-patched-secret"
+		raw := manage("POST", base+"/"+rotated.ID+"/rotate-secret", "rotateBotConnectorSecret", p, map[string]any{"inbound_secret": "fixture-patched-secret"}, 200)
+		must(json.Unmarshal(raw, &rotated))
 		parseAccepted(inbound(rotated, body, sign(rotated, body, "patched")))
 		remove(rotated)
 		want(inbound(rotated, body, sign(rotated, body, "deleted")), 404)
@@ -410,7 +407,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	if retry, _ := strconv.Atoi(rejected.Header().Get("Retry-After")); retry != 3600 && retry != 3599 {
 		t.Fatalf("unexpected Retry-After %d", retry)
 	}
-	exec(ctx, db, "UPDATE bot_webhook_admissions SET called_at=now()-interval '61 minutes' WHERE webhook_id=$1", limited.Webhook.ID)
+	exec(ctx, db, "UPDATE bot_webhook_admissions SET called_at=now()-interval '61 minutes' WHERE webhook_id=$1", limited.ID)
 	parseAccepted(inbound(limited, body, sign(limited, body, "limit-3")))
 	remove(limited)
 	exec(ctx, db, "DELETE FROM bot_webhook_admissions WHERE user_id=$1", p.UserID)
@@ -426,22 +423,22 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	// at the transaction boundary, independently of filesystem cleanup.
 	for _, column := range []string{"deleting_at", "deleted_at"} {
 		b := seedBot()
-		var c protocol.BotWebhookCredential
-		must(json.Unmarshal(manage("POST", "/api/v1/bots/"+b+"/webhooks", "createBotWebhook", p, map[string]any{"name": "delete-fixture"}, 201), &c))
+		var c connectorView
+		must(json.Unmarshal(manage("POST", "/api/v1/bots/"+b+"/connectors", "createBotConnector", p, map[string]any{"kind": "webhook", "inbound_enabled": true, "enabled": true, "name": "delete-fixture"}, 201), &c))
 		exec(ctx, db, "UPDATE bots SET "+column+"=now() WHERE id=$1 AND user_id=$2", b, p.UserID)
 		want(inbound(c, body, sign(c, body, "deleted-bot")), 404)
-		if column == "deleted_at" && exists(ctx, db, "SELECT 1 FROM connectors WHERE id=$1", c.Webhook.ID) {
+		if column == "deleted_at" && exists(ctx, db, "SELECT 1 FROM connectors WHERE id=$1", c.ID) {
 			t.Fatal("member deletion left webhook row")
 		}
 		if column == "deleting_at" {
 			exec(ctx, db, "UPDATE bots SET deleting_at=NULL WHERE id=$1 AND user_id=$2", b, p.UserID)
 			parseAccepted(inbound(c, body, sign(c, body, "restored")))
-			manage("DELETE", "/api/v1/bots/"+b+"/webhooks/"+c.Webhook.ID, "deleteBotWebhook", p, nil, 204)
+			manage("DELETE", "/api/v1/bots/"+b+"/connectors/"+c.ID, "deleteBotConnector", p, nil, 204)
 		}
 	}
 
-	analyze := create(map[string]any{"secret": "fixture-analysis-secret", "callback_url": "https://8.8.8.8/webhook"})
-	auto := create(map[string]any{"permission": "auto_dispatch", "secret": "fixture-auto-secret"})
+	analyze := create(map[string]any{"signing_header": "X-Skiff-Signature", "outbound_secret": "fixture-analysis-secret", "outbound_enabled": true, "reply_callback": true, "target_url": "https://8.8.8.8/webhook"})
+	auto := create(map[string]any{"permission": "auto_dispatch"})
 	analysis := parseAccepted(inbound(analyze, body, sign(analyze, body, "async")))
 	automatic := parseAccepted(inbound(auto, body, sign(auto, body, "async")))
 	for _, d := range []protocol.BotWebhookAccepted{analysis, automatic} {
@@ -510,7 +507,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 		}
 	}
 	// A credential-free management projection contains at most ten deliveries.
-	if raw := manage("GET", base, "listBotWebhooks", p, nil, 200); bytes.Contains(raw, []byte(analyze.Secret)) {
+	if raw := manage("GET", base, "listBotConnectors", p, nil, 200); bytes.Contains(raw, []byte(analyze.InboundSecret)) {
 		t.Fatal("management leaked credential")
 	}
 }

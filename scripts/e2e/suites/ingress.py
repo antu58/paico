@@ -33,12 +33,12 @@ def judged(f):
 def trust(f):
     """full_trust 仅限已验证本人独占私聊，Webhook 拒绝提权"""
     bot = f.bot()
-    path = f'/bots/{bot}/webhooks'
-    denied = f.api.call('POST', path, {'name': f.tag, 'trust_mode': 'full_trust'},
+    path = f'/bots/{bot}/connectors'
+    denied = f.api.call('POST', path, {'name': f.tag, 'kind': 'webhook', 'inbound_enabled': True, 'trust_mode': 'full_trust'},
                         (400,), error_json=True)
     require('private chat' in denied['error'] and not f.api.get(path), 'Webhook 提权未被正确拒绝')
     # No provider account, no external transport and no binding proof.
-    denied = f.api.call('POST', f'/bots/{bot}/connectors', {
+    denied = f.api.call('POST', path, {
         'name': f.tag, 'kind': 'feishu', 'enabled': False, 'trust_mode': 'full_trust',
     }, (400,), error_json=True)
     require('private chat' in denied['error'], '未绑定的 IM 不应获得本人权限')

@@ -20,6 +20,16 @@ func (a *app) decisionTask(ctx context.Context, t *sql.Tx, call callContext, tit
 	return a.insertTask(ctx, t, call.Actor.UserID, "", call.Bot, call.Session, "doing", input{"title": mustJSON(title)})
 }
 
+const publicCardStatus = `CASE d.status
+ WHEN 'accepted' THEN CASE WHEN d.payload_json#>>'{card,kind}'='agent-approval' THEN 'allowed' ELSE 'confirmed' END
+ WHEN 'declined' THEN coalesce(d.revocation_reason,'denied') WHEN 'expired' THEN 'expired'
+ WHEN 'revoked' THEN CASE WHEN d.revocation_reason='canceled' THEN 'canceled' ELSE 'expired' END END`
+
+const publicQuestion = `CASE WHEN d.answer_json IS NULL THEN d.payload_json->'card'
+ ELSE jsonb_set(d.payload_json->'card','{worker_decision,answer}',d.answer_json) END`
+
+const messageDecision = ` LEFT JOIN decisions d ON (d.user_id,d.session_id,d.id)=($1,m.session_id,m.id) `
+
 func insertDecision(ctx context.Context, t *sql.Tx, user, session, turn, task, activity, content string, card map[string]any, payload any, route any) json.RawMessage {
 	card["task_id"], card["activity_id"], card["decision_id"], card["revision"] = task, activity, activity, 1
 	if turn != "" {
@@ -41,11 +51,11 @@ func insertDecision(ctx context.Context, t *sql.Tx, user, session, turn, task, a
     SELECT $1,$2,i.id,coalesce(w.task_epoch,i.epoch),$4,nullif($5,''),coalesce($6::jsonb->>'decision_kind',$6::jsonb->>'kind'),
       coalesce($6::jsonb->>'target_kind',$6::jsonb->>'kind'),
       coalesce($6::jsonb->>'target_id',$6::jsonb#>>'{worker_decision,worker_id}',$6::jsonb->>'approval_id',$2),
-      $7,jsonb_build_object('card',$6::jsonb,'proposal',$8::jsonb),($6::jsonb->>'expires_at')::timestamptz
+      $7,jsonb_build_object('card',$6::jsonb,'proposal',$8::jsonb,'route',$9::jsonb),($6::jsonb->>'expires_at')::timestamptz
     FROM items i LEFT JOIN workers w ON (w.user_id,w.task_id,w.id)=(i.user_id,i.id,$6::jsonb#>>'{worker_decision,worker_id}')
-    WHERE i.user_id=$1 AND i.id=$3`, user, activity, task, session, turn, display, digest(string(mustJSON([]any{card, payload}))), body)
-	exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,turn_id,content,question_card,decision_payload,execution_route,created_at)
-     VALUES($1,$2,'assistant',nullif($3,''),$4,$5,$6,$7,clock_timestamp())`, activity, session, turn, content, display, body, execution)
+    WHERE i.user_id=$1 AND i.id=$3`, user, activity, task, session, turn, display, digest(string(mustJSON([]any{card, payload}))), body, execution)
+	exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,turn_id,content,created_at)
+     VALUES($1,$2,'assistant',nullif($3,''),$4,clock_timestamp())`, activity, session, turn, content)
 	decisionChanged(ctx, t, user, session, activity)
 	if execution != nil {
 		return json.RawMessage(execution.(string))
@@ -68,30 +78,28 @@ func lockProposal(ctx context.Context, t *sql.Tx, user, session, kind string, i 
 	}
 }
 
-func settleDecision(ctx context.Context, t *sql.Tx, user, session, activity, status string) {
+func settleDecision(ctx context.Context, t *sql.Tx, user, session, activity, status string, answer any) {
 	outcome := map[string]string{"allowed": "accepted", "confirmed": "accepted", "denied": "declined", "expired": "expired", "canceled": "revoked", "revoked": "revoked"}[status]
 	require(outcome != "", 400, "invalid decision outcome")
-	res, err := t.ExecContext(ctx, `UPDATE decisions d SET status=CASE WHEN d.kind='item-decision' AND $5='canceled' THEN 'revoked' ELSE $4 END,revision=revision+1,decided_by=CASE WHEN $4 IN ('expired','revoked') THEN 'system' ELSE 'owner:'||$1 END,
+	res, err := t.ExecContext(ctx, `UPDATE decisions d SET status=$4,answer_json=$6,revocation_reason=CASE WHEN $4='revoked' THEN $5 END,
+       result_ref=CASE WHEN d.kind='task-question' AND $4='accepted' THEN replace(gen_random_uuid()::text,'-','') ELSE result_ref END,
+       revision=revision+1,decided_by=CASE WHEN $4 IN ('expired','revoked') THEN 'system' ELSE 'owner:'||$1 END,
        updated_at=clock_timestamp(),decided_at=clock_timestamp()
        FROM items i WHERE (d.user_id,d.session_id,d.id)=($1,$2,$3) AND d.status='pending' AND (i.user_id,i.id)=(d.user_id,d.task_id)
        AND ($4<>'accepted' OR ((d.expires_at IS NULL OR d.expires_at>clock_timestamp()) AND
-        (d.kind='worker-decision' OR d.kind='item-decision' OR (i.epoch=d.task_epoch AND i.status IN `+taskActive+`))))`, user, session, activity, outcome, status)
+        (d.kind='worker-decision' OR d.kind='item-decision' OR (i.epoch=d.task_epoch AND i.status IN `+taskActive+`))))`, user, session, activity, outcome, status, answer)
 	must(err)
 	n, err := res.RowsAffected()
 	must(err)
 	require(n == 1, 409, "decision no longer active")
-	if status == "revoked" {
-		status = "expired"
-	}
-	changed(ctx, t, `UPDATE session_messages SET card_status=$3,decision_payload=NULL WHERE session_id=$1 AND id=$2 AND card_status IS NULL`, session, activity, status)
 	decisionChanged(ctx, t, user, session, activity)
 }
 
 func decisionChanged(ctx context.Context, t *sql.Tx, user, session, activity string) {
 	var task, kind, status string
 	var standalone bool
-	must(t.QueryRowContext(ctx, `SELECT question_card->>'task_id',question_card->>'kind',coalesce(card_status,'needs-you'),coalesce(question_card->>'decision_only'='true',false)
-	 FROM session_messages WHERE session_id=$1 AND id=$2`, session, activity).Scan(&task, &kind, &status, &standalone))
+	must(t.QueryRowContext(ctx, `SELECT d.task_id,d.payload_json#>>'{card,kind}',coalesce(`+publicCardStatus+`,'needs-you'),coalesce(d.payload_json#>>'{card,decision_only}'='true',false)
+	 FROM decisions d WHERE d.user_id=$1 AND d.session_id=$2 AND d.id=$3`, user, session, activity).Scan(&task, &kind, &status, &standalone))
 	// Only a decision-owned task may close here. A dispatched execution or
 	// replacement route retains its task; a parent task is never auto-closed.
 	closeTask := standalone && status != "needs-you" && (kind != "execution-route" || status == "canceled")
@@ -125,7 +133,7 @@ func (a *app) cancelSessionConfirmation(w http.ResponseWriter, r *http.Request, 
 		userLock(ctx, t, p.UserID)
 		a.chatSessionBot(ctx, t, p, session)
 		lockProposal(ctx, t, p.UserID, session, kind, i, nil)
-		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), "canceled")
+		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), "canceled", nil)
 		changed(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, content)
 	})

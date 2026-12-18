@@ -87,7 +87,7 @@ func (stops *collaborationStops) cancelBranch(ctx context.Context, t *sql.Tx, p 
 			}
 		case "owner":
 			if exists(ctx, t, "SELECT FROM decisions WHERE user_id=$1 AND id=$2 AND status='pending'", p.UserID, c.ID) {
-				settleDecision(ctx, t, p.UserID, c.Session, c.ID, "revoked")
+				settleDecision(ctx, t, p.UserID, c.Session, c.ID, "revoked", nil)
 			}
 		}
 		refreshSessionNeedsYou(ctx, t, p.UserID, c.Session)

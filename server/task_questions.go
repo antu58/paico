@@ -63,6 +63,7 @@ func (a *app) answerTaskQuestion(ctx context.Context, p actor, session, activity
 		must(err)
 		var q protocol.WorkerQuestionPayload
 		must(json.Unmarshal(raw, &q))
+		var answer any
 		status, label := "confirmed", ""
 		for _, o := range q.Options {
 			if o.ID == option {
@@ -74,13 +75,11 @@ func (a *app) answerTaskQuestion(ctx context.Context, p actor, session, activity
 			exec(ctx, t, "UPDATE admissions SET outcome='stopped' WHERE user_id=$1 AND task_id=$2 AND policy_version=2 AND status='active'", p.UserID, task)
 		} else {
 			require(label != "" || option == "" && strings.TrimSpace(note) != "", 400, "invalid answer")
-			answer := string(mustJSON(map[string]string{"option_label": label, "custom_input": note}))
-			changed(ctx, t, `UPDATE session_messages SET question_card=jsonb_set(question_card,'{worker_decision,answer}',$2::jsonb) WHERE id=$1`, activity, answer)
+			answer = string(mustJSON(map[string]string{"option_label": label, "custom_input": note}))
 			require(!exists(ctx, t, `SELECT FROM task_cards c WHERE c.user_id=$1 AND c.id=$2 AND c.grant_ref IS NOT NULL
  AND NOT EXISTS(SELECT FROM live_ingress g WHERE g.user_id=c.user_id AND g.grant_id=c.grant_ref)`, p.UserID, activity), 409, "request expired")
-			changed(ctx, t, `UPDATE decisions SET result_ref=$3 WHERE user_id=$1 AND id=$2`, p.UserID, activity, id())
 		}
-		settleDecision(ctx, t, p.UserID, session, activity, status)
+		settleDecision(ctx, t, p.UserID, session, activity, status, answer)
 		exec(ctx, t, `UPDATE items SET status='doing' WHERE user_id=$1 AND id=$2 AND status='needs-you' AND NOT EXISTS(SELECT FROM decisions WHERE user_id=$1 AND task_id=$2 AND kind='task-question' AND status='pending')`, p.UserID, task)
 		refreshSessionNeedsYou(ctx, t, p.UserID, session)
 	})

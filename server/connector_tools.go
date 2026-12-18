@@ -15,10 +15,8 @@ import (
 
 // A target is a live member session learned from an authenticated provider
 // message. Applications and model tools never supply provider chat IDs.
-const activeConnectorTarget = `FROM connector_conversations v JOIN bot_sessions s
- ON (s.user_id,s.bot_id,s.id)=(v.user_id,v.bot_id,v.session_id)
- WHERE v.user_id=c.user_id AND v.bot_id=c.bot_id AND v.connector_id=c.id
- AND v.last_activity_at>now()-interval '12 hours' AND s.closed_at IS NULL AND s.deleting_at IS NULL`
+const activeConnectorTarget = `FROM bot_sessions s WHERE s.user_id=c.user_id AND s.bot_id=c.bot_id AND s.connector_id=c.id
+ AND s.im_last_activity_at>now()-interval '12 hours' AND s.closed_at IS NULL AND s.deleting_at IS NULL`
 
 // Approval, admission and the delivery worker must fingerprint the same
 // snapshot. Bind ciphertext (including the legacy callback override), never
@@ -44,7 +42,7 @@ func connectorDestination(ctx context.Context, q querier, c callContext, i input
 	var chat, title string
 	err := q.QueryRowContext(ctx, `SELECT `+connectorDeliveryFields+`,
 	coalesce(d.external_chat_id,''),coalesce(d.title,'') FROM connectors c
-	LEFT JOIN LATERAL (SELECT v.external_chat_id,s.title `+activeConnectorTarget+` AND v.session_id=$4) d ON true
+	LEFT JOIN LATERAL (SELECT s.external_chat_id,s.title `+activeConnectorTarget+` AND s.id=$4) d ON true
 	WHERE c.user_id=$1 AND c.bot_id=$2 AND c.id=$3 AND c.enabled AND
 	((c.kind='webhook' AND $4='' AND c.config @> '{"outbound_enabled":true}' AND c.config->'events' ? 'bot.send')
 	OR (c.kind<>'webhook' AND d.external_chat_id IS NOT NULL))`, c.Actor.UserID, c.Bot, key, session).Scan(
@@ -65,7 +63,7 @@ func (a *app) connectorTool(ctx context.Context, w http.ResponseWriter, tool str
 	if tool == "list_connectors" {
 		jsonOut(w, 200, map[string]any{"items": many(ctx, a.db, `SELECT c.id,c.name,c.kind,
    (c.kind='webhook' AND c.config @> '{"outbound_enabled":true}' AND c.config->'events' ? 'bot.send') AS outbound_webhook,
-   COALESCE((SELECT json_agg(dest) FROM (SELECT v.session_id,s.title,v.chat_type,v.last_activity_at `+activeConnectorTarget+` ORDER BY v.last_activity_at DESC) dest),'[]') AS conversations
+   COALESCE((SELECT json_agg(dest) FROM (SELECT s.id AS session_id,s.title,s.im_chat_type AS chat_type,s.im_last_activity_at AS last_activity_at `+activeConnectorTarget+` ORDER BY s.im_last_activity_at DESC) dest),'[]') AS conversations
    FROM connectors c WHERE c.user_id=$1 AND c.bot_id=$2 AND c.enabled ORDER BY c.name,c.id`, user, bot)})
 		return
 	}
@@ -96,7 +94,7 @@ func (a *app) connectorTool(ctx context.Context, w http.ResponseWriter, tool str
 		}
 		safeID(session)
 		err = t.QueryRowContext(ctx, `SELECT v.external_chat_id FROM connectors c
-    JOIN LATERAL (SELECT v.external_chat_id `+activeConnectorTarget+` AND v.session_id=$4) v ON true
+    JOIN LATERAL (SELECT s.external_chat_id `+activeConnectorTarget+` AND s.id=$4) v ON true
     WHERE c.user_id=$1 AND c.bot_id=$2 AND c.id=$3`, user, bot, key, session).Scan(&delivery.ChatID)
 		require(err != sql.ErrNoRows, 403, "active conversation required")
 		must(err)
@@ -109,7 +107,7 @@ func (a *app) connectorTool(ctx context.Context, w http.ResponseWriter, tool str
 	require(a.imManager().Send(ctx, user, key, delivery) == nil, 502, "IM delivery failed")
 	// A successful push is activity in this window. A close during remote I/O
 	// can remove the mapping; updating it never reopens or recreates the session.
-	exec(ctx, a.db, "UPDATE connector_conversations SET last_activity_at=clock_timestamp() WHERE user_id=$1 AND bot_id=$2 AND connector_id=$3 AND session_id=$4", user, bot, key, session)
+	exec(ctx, a.db, "UPDATE bot_sessions SET im_last_activity_at=clock_timestamp() WHERE user_id=$1 AND bot_id=$2 AND connector_id=$3 AND id=$4 AND im_last_activity_at IS NOT NULL", user, bot, key, session)
 	jsonOut(w, 200, map[string]string{"status": "sent"})
 }
 

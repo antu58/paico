@@ -99,7 +99,7 @@ func TestCollaborationOneWayRetryAndFence(t *testing.T) {
 	if d.claim(f.ctx) != nil || f.a.foregroundDispatcher().claim(f.ctx) != nil {
 		t.Fatal("backoff bypassed or collaboration stolen by foreground")
 	}
-	exec(f.ctx, f.a.db, "UPDATE task_cards SET available_at=now()")
+	exec(f.ctx, f.a.db, "UPDATE task_cards SET available_at=now() WHERE to_kind='pai'")
 	retry, _ := f.claim()
 	if retry.ID != first.ID || retry.Turn == first.Turn || retry.Attempts != 1 {
 		t.Fatal(retry)
@@ -116,7 +116,7 @@ func TestCollaborationOneWayRetryAndFence(t *testing.T) {
 	tx(f.ctx, f.a.db, func(t *sql.Tx) { admitWorkspaceOrigin(f.ctx, t, &c) })
 	f.a.calls[token] = c
 	f.a.callsMu.Unlock()
-	f.tool(token, "update_collaboration_progress", map[string]any{"collaboration_id": j.Collaboration, "progress_note": "已处理"}, 200)
+	exec(f.ctx, f.a.db, "UPDATE task_cards SET effect_attempted=true WHERE id=$1", j.ID)
 	d.saveOutcome(j, chatModelReply{}, context.DeadlineExceeded)
 	f.fact("SELECT 1 FROM task_cards WHERE id=$1 AND status='failed' AND result_summary<>''", j.Collaboration)
 	f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') )")
@@ -155,7 +155,7 @@ func TestWorkerReceiptFallbackStatusAndLogPrivacy(t *testing.T) {
 			if !d.saveOutcome(last, chatModelReply{}, errors.New("private-token /tmp/skiff-secret")) {
 				t.Fatal("save failed")
 			}
-			exec(f.ctx, f.a.db, "UPDATE task_cards SET available_at=now()")
+			exec(f.ctx, f.a.db, "UPDATE task_cards SET available_at=now() WHERE to_kind='pai'")
 		}
 		f.fact("SELECT FROM task_cards WHERE reply_to_card_id=$1 AND description LIKE '%回读结果%' AND description NOT LIKE '%private-token%' AND status='failed'", worker)
 		if !strings.Contains(output.String(), "worker_id="+worker) || !strings.Contains(output.String(), "attempt=3") || strings.Contains(output.String(), "private-token") || strings.Contains(output.String(), "回读结果") || strings.Contains(output.String(), "/tmp/") {

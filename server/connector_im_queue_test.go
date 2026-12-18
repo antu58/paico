@@ -61,7 +61,7 @@ func TestIMConversationLifecycle(t *testing.T) {
 				if _, v := f.submit(e, "继续"); v != first {
 					t.Fatal("active conversation changed")
 				}
-				exec(f.ctx, f.a.db, `UPDATE connector_conversations SET last_activity_at=clock_timestamp()-interval '12 hours' WHERE session_id=$1`, first)
+				exec(f.ctx, f.a.db, `UPDATE bot_sessions SET im_last_activity_at=clock_timestamp()-interval '12 hours' WHERE id=$1`, first)
 				_, second := f.submit(e, "再次联络")
 				if first == second {
 					t.Fatal("idle conversation reused")
@@ -73,7 +73,7 @@ func TestIMConversationLifecycle(t *testing.T) {
 				if one["closed_at"] == nil || one["closed_at"] != two["closed_at"] || one["connector_kind"] != kind || one["connector_id"] != e.ConnectorID {
 					t.Fatal("close is not idempotent", one, two)
 				}
-				if exists(f.ctx, f.a.db, "SELECT 1 FROM connector_conversations WHERE session_id=$1", second) || !exists(f.ctx, f.a.db, "SELECT 1 FROM session_messages WHERE session_id=$1 AND content='保留的历史'", second) {
+				if exists(f.ctx, f.a.db, "SELECT 1 FROM bot_sessions WHERE im_last_activity_at IS NOT NULL AND id=$1", second) || !exists(f.ctx, f.a.db, "SELECT 1 FROM session_messages WHERE session_id=$1 AND content='保留的历史'", second) {
 					t.Fatal("close lost history or retained a binding")
 				}
 				_, third := f.submit(e, "新的内容")
@@ -82,7 +82,7 @@ func TestIMConversationLifecycle(t *testing.T) {
 				}
 				callPlatform(t, f.a, "DELETE", "/api/v1/sessions/"+third, "deleteChatSession", "", false, 204)
 				_, current := f.submit(e, "删除后的首条")
-				if current == third || exists(f.ctx, f.a.db, "SELECT 1 FROM connector_conversations WHERE session_id=$1", third) {
+				if current == third || exists(f.ctx, f.a.db, "SELECT 1 FROM bot_sessions WHERE im_last_activity_at IS NOT NULL AND id=$1", third) {
 					t.Fatal("deleted binding reused")
 				}
 				for _, cmd := range []string{"/new", "新开会话", "开启新会话", "/new 帮我看看日志", "新开会话：帮我看看日志", "开启新会话 帮我看看日志", "新开会话，帮我看看日志", "新开会话帮我看看日志"} {
@@ -101,7 +101,7 @@ func TestIMConversationLifecycle(t *testing.T) {
 					if err := f.a.SubmitIM(f.ctx, ev); err != nil {
 						t.Fatal(err)
 					}
-					must(f.a.db.QueryRow("SELECT session_id FROM connector_conversations WHERE user_id=$1 AND connector_id=$2 AND external_chat_id=$3", e.UserID, e.ConnectorID, e.ChatID).Scan(&next))
+					must(f.a.db.QueryRow("SELECT id FROM bot_sessions WHERE im_last_activity_at IS NOT NULL AND user_id=$1 AND connector_id=$2 AND external_chat_id=$3", e.UserID, e.ConnectorID, e.ChatID).Scan(&next))
 					if next != start {
 						t.Fatal("redelivery changed binding")
 					}
@@ -291,7 +291,7 @@ func TestIMCannotUseCrossSessionWorkerTools(t *testing.T) {
 			f.a.runtimeURL = server.URL
 			f.a.collaborationDispatcher().runJob(f.ctx, j)
 			f.a.settleIngress(f.ctx)
-			if token == "" || exists(f.ctx, f.a.db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND question_card IS NULL", j.Session) ||
+			if token == "" || exists(f.ctx, f.a.db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id))", j.Session) ||
 				!exists(f.ctx, f.a.db, "SELECT FROM decisions WHERE session_id=$1 AND kind='task-question' AND status='pending'", j.Session) || f.a.imDispatcher().workReply(f.ctx) {
 				t.Fatal("card-only answer did not wait")
 			}

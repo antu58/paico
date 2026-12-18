@@ -42,7 +42,7 @@ func TestUnlinkedPaiProjectHandoff(t *testing.T) {
 	group := id()
 	exec(ctx, db, "INSERT INTO project_groups(user_id,id,name) VALUES($1,$2,'交付组')", user, group)
 	exec(ctx, db, "UPDATE projects SET group_id=$1 WHERE id=$2", group, f.project)
-	exec(ctx, db, "INSERT INTO project_group_bots(user_id,group_id,bot_id) VALUES($1,$2,$3)", user, group, bot)
+	exec(ctx, db, "INSERT INTO project_bots(user_id,group_id,bot_id) VALUES($1,$2,$3)", user, group, bot)
 	notes := strings.Join(f.a.projectNotes(ctx, db, user, bot), "\n")
 	if !strings.Contains(notes, "已交接") || !strings.Contains(notes, "交付组") || !strings.Contains(string(f.a.lookupProjects(ctx, db, f.p, "", f.code, bot)), "\"is_member\":true") {
 		t.Fatal(notes)
@@ -88,7 +88,7 @@ func TestTargetedCollaborationRouteAndReceipt(t *testing.T) {
 	if j.Session != session || j.Collaboration != key || j.ID != message || !strings.Contains(j.Prompt, "Project collaboration") || !strings.Contains(j.Prompt, "核对定价") {
 		t.Fatal(j.Prompt)
 	}
-	f.tool(receiver, "list_workers", map[string]any{"session_id": session, "worker_id": original}, 200)
+	f.direct(receiver, "list_workers", map[string]any{"session_id": session, "worker_id": original}, 200)
 	if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "已结合设备上的任务核对。"}, nil) {
 		t.Fatal("outcome not persisted")
 	}
@@ -125,15 +125,15 @@ func TestTargetedCollaborationCancelPreservesSessionAndOtherOrders(t *testing.T)
 	derived := f.worker(session, j.Bot, "desk", "running")
 
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
-		exec(f.ctx, t, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, derived, id())
+		exec(f.ctx, t, `UPDATE workers SET status='waiting_user',pending_question_id=$2 WHERE id=$1`, derived, id())
 		syncWorker(f.ctx, t, f.p.UserID, derived)
 	})
 	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='running'`, first)
 	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='pending'`, second)
-	f.tool(f.sender, "cancel_collaboration", map[string]any{"collaboration_id": third}, 200)
+	f.direct(f.sender, "cancel_collaboration", map[string]any{"collaboration_id": third}, 200)
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id=$2`, session, j.Turn)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='waiting_user'`, derived)
-	f.tool(f.sender, "cancel_collaboration", map[string]any{"collaboration_id": first}, 200)
+	f.direct(f.sender, "cancel_collaboration", map[string]any{"collaboration_id": first}, 200)
 	for _, key := range []string{first, third, child} {
 		f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='canceled'`, key)
 	}

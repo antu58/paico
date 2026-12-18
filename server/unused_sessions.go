@@ -52,7 +52,7 @@ func (a *app) insertChatSession(ctx context.Context, q querier, p actor, bot, ke
 	if n == 1 {
 		// A webhook mapping may survive session deletion. A client-selected
 		// ID cannot adopt that external channel.
-		require(!exists(ctx, q, `SELECT FROM bot_webhook_event_sessions WHERE user_id=$1 AND session_id=$2
+		require(!exists(ctx, q, `SELECT FROM bot_webhook_deliveries WHERE event_bound_at IS NOT NULL AND user_id=$1 AND session_id=$2
 		   UNION ALL SELECT FROM connectors WHERE user_id=$1 AND (default_session_id=$2 OR last_session_id=$2)`, p.UserID, key), 409, sessionIDConflict)
 	}
 	return n == 1

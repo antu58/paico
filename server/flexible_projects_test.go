@@ -13,6 +13,29 @@ import (
 	"time"
 )
 
+// Historical proposals still have to settle through the original HTTP contract.
+func (a *app) seedProjectRelation(ctx context.Context, call callContext, args input) questionCard {
+	var p projectRelationProposal
+	must(json.Unmarshal(mustJSON(args), &p))
+	p.ProposalID = id()
+	var result questionCard
+	tx(ctx, a.db, func(t *sql.Tx) {
+		if p.Code != "" {
+			_, p.ExistingName, _ = resolveProjectCode(ctx, t, call.Actor.UserID, p.Code)
+			if p.Name == "" {
+				p.Name = p.ExistingName
+			}
+		}
+		result = p.card()
+		var card map[string]any
+		must(json.Unmarshal(mustJSON(result), &card))
+		result.TaskID = a.decisionTask(ctx, t, call, result.Title, card)
+		result.ActivityID = id()
+		insertDecision(ctx, t, call.Actor.UserID, call.Session, call.Turn, result.TaskID, result.ActivityID, result.Title, card, p, nil)
+	})
+	return result
+}
+
 func TestFlexibleProjectsAndLookup(t *testing.T) {
 	dsn := os.Getenv("SKIFF_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -113,7 +136,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	cb("update_self_profile", `{"name":"开发派派","summary":"开发及部署","persona":"负责研发"}`, 200)
+	request(func(w http.ResponseWriter, r *http.Request) { a.update(w, r, "bots") }, "PATCH", `{"name":"开发派派","summary":"开发及部署","persona":"负责研发"}`, bot, "", 200)
 	if !exists(ctx, db, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND name='开发派派' AND summary='开发及部署'", p.UserID, bot) {
 		t.Fatal("profile not updated")
 	}
@@ -192,8 +215,9 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 		turn := id()
 		exec(ctx, db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", session, turn)
 		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: session, Turn: turn, Until: p.Expires}
-		var card questionCard
-		must(json.Unmarshal([]byte(cb("propose_project_relation", body, 200)), &card))
+		var args input
+		must(json.Unmarshal([]byte(body), &args))
+		card := a.seedProjectRelation(ctx, a.calls[token], args)
 		if card.Relation == nil {
 			t.Fatal(card)
 		}
@@ -299,7 +323,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 		if note() != maxNote || mem() != before || !exists(ctx, db, "SELECT 1 FROM project_bots WHERE user_id=$1 AND project_id=$2 AND bot_id=$3 AND relation_description='负责服务端'", p.UserID, pr["id"], bot) {
 			t.Fatal("oversize confirmation must not modify the project, relation or memory")
 		}
-		if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload IS NOT NULL)", session) {
+		if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json->'proposal'<>'null'::jsonb)", session) {
 			t.Fatal("failed confirmation cleared the pending card")
 		}
 		answer(prop, "skip", 200)
@@ -354,7 +378,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	if strings.Contains(mem(), "[P-003]") {
 		t.Fatal(mem())
 	}
-	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload IS NOT NULL))", session) {
+	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR EXISTS(SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json->'proposal'<>'null'::jsonb))", session) {
 		t.Fatal("pending state not cleared")
 	}
 	request(func(w http.ResponseWriter, r *http.Request) { a.remove(w, r, "bots") }, "DELETE", "", bot, "", 204)

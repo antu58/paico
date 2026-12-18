@@ -274,11 +274,11 @@ class Fixture:
         return result
 
     def webhook(self, bot, mode, goal):
-        path = f'/bots/{bot}/webhooks'
-        key = secrets.token_bytes(32)
-        hook = self.api.post(path, {'name': self.tag, 'trust_mode': mode, 'adapter': 'standard',
-                             'secret': 'whsec_' + base64.b64encode(key).decode()}, 201)['webhook']
+        path = f'/bots/{bot}/connectors'
+        hook = self.api.post(path, {'name': self.tag, 'trust_mode': mode, 'kind': 'webhook',
+                             'adapter': 'standard', 'inbound_enabled': True, 'enabled': True}, 201)
         self.defer(self.api.delete, path + '/' + hook['id'])
+        key = base64.b64decode(hook['inbound_secret'].removeprefix('whsec_'), validate=True)
         require(hook['trust_mode'] == mode, '入口信任模式不符')
         delivery, stamp = uid(), str(int(time.time()))
         body = json.dumps({'text': goal}, ensure_ascii=False).encode()
@@ -286,7 +286,7 @@ class Fixture:
         headers = {'webhook-id': delivery, 'webhook-timestamp': stamp,
                    'webhook-signature': 'v1,' + base64.b64encode(mac).decode()}
         prior = {r['id'] for r in self.bot_tasks(bot)}
-        self.api.call('POST', '/webhooks/inbound/' + hook['public_id'], body, (202,), public_headers=headers)
+        self.api.call('POST', '/webhooks/inbound/' + hook['config']['public_id'], body, (202,), public_headers=headers)
         # The accepted session is the connector thread, not the owner's admission session.
         tasks = [t for t in self.bot_tasks(bot) if t['id'] not in prior]
         require(len(tasks) == 1 and tasks[0]['bot_id'] == bot, '一次入站必须只有一个新任务')

@@ -130,7 +130,7 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 		other := dispatch("独立检查")
 		exec(ctx, a.db, "UPDATE workers SET status='failed' WHERE id=$1", other)
 		drainDomainEvents(ctx, a)
-		f.tool(f.sender, "inspect_worker_progress", map[string]any{"worker_id": other}, 200)
+		f.direct(f.sender, "inspect_worker_progress", map[string]any{"worker_id": other}, 200)
 		f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", other)
 	}
 	if task == "事后补授权" {

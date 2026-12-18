@@ -128,9 +128,7 @@ func TestAuditRecommendedInstallConcurrencyAndPublicCatalogue(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	if raw := tool("list_recommended_skills", 200); !strings.Contains(raw, rec) || strings.Contains(raw, "installed") || strings.Contains(raw, skill) {
-		t.Fatal("external catalogue leaked account state", raw)
-	}
+	tool("list_recommended_skills", 403)
 	for _, name := range []string{"lookup_nodes", "list_agents", "dispatch_worker"} {
 		tool(name, 403)
 	}

@@ -62,7 +62,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		require(len(selected) == expectedAttachments, 409, "原附件正在删除，请完成会话删除")
 		failure := exists(ctx, t, `SELECT 1 FROM session_messages WHERE session_id=$1 AND queue_input->>'failed_source'=$2 AND role='assistant' AND status='failed' AND (id=$3 OR $2=$3) AND queue_input->>'retryable'='true'`, key, messageID, requested)
 		if messageStatus == "sent" && !failure {
-			err := t.QueryRowContext(ctx, `SELECT id,content,thinking FROM session_messages WHERE session_id=$1 AND reply_to_message_id=$2 AND role='assistant' AND status='sent' AND question_card IS NULL AND NOT interrupted`, key, messageID).Scan(&replyID, &reply, &thinking)
+			err := t.QueryRowContext(ctx, `SELECT id,content,thinking FROM session_messages WHERE session_id=$1 AND reply_to_message_id=$2 AND role='assistant' AND status='sent' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id)) AND NOT interrupted`, key, messageID).Scan(&replyID, &reply, &thinking)
 			require(err != sql.ErrNoRows, 409, "此消息没有可重放的正式回复，请查看原任务")
 			must(err)
 			return
@@ -71,7 +71,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		require(!collaborationOrigin, 409, "请通过原协作单重新发送")
 		require(exists(ctx, t, `SELECT FROM session_messages origin WHERE id=$1 AND NOT (queue_input ? 'effect_attempted')
             AND ((`+ownerInput+`) OR queue_input#>>'{source,kind}' NOT IN ('schedule','admission'))`, messageID), 409, "请核对原任务结果，如需继续请重新发送")
-		require(!exists(ctx, t, `SELECT 1 FROM connector_inbox WHERE session_id=$1 AND turn_id=$2`, key, oldTurn.String), 409, "请在原连接器对话重新发送消息")
+		require(exists(ctx, t, `SELECT FROM bot_sessions s WHERE s.id=$1 AND `+workbenchSession, key), 409, "请在原连接器对话重新发送消息")
 		require(!exists(ctx, t, deviceHandoff, key, oldTurn.String), 409, localized(userLanguage(ctx, t, p.UserID), "设备任务已提交，请查看任务卡。", "Device work already submitted. Check the task card."))
 		require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND status='queued' AND NOT(queue_input ? 'canceling') UNION ALL SELECT FROM task_cards WHERE target_session_id=$1 AND status='pending'`, key), 409, localized(userLanguage(ctx, t, p.UserID), "请在当前队列处理完后重试。", "Retry when the conversation queue is empty."))
 		require((failure || messageStatus == "failed") && !active, 409, "当前回复仍在处理中")

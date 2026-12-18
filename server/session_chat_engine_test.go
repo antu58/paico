@@ -391,12 +391,12 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	s = runSchedule()
 	readCall("/scheduled-chat", map[string]any{"engine": "agy", "external_session_id": "agy-context"})
 
-	var hook protocol.BotWebhookCredential
-	must(json.Unmarshal(call("POST", "/bots/"+bot+"/webhooks", "createBotWebhook", `{"name":"Agy fixture webhook"}`, 201).Body.Bytes(), &hook))
+	var hook connectorView
+	must(json.Unmarshal(call("POST", "/bots/"+bot+"/connectors", "createBotConnector", `{"kind":"webhook","inbound_enabled":true,"enabled":true,"name":"Agy fixture webhook"}`, 201).Body.Bytes(), &hook))
 	runWebhook := func() protocol.BotWebhookAccepted {
 		t.Helper()
 		var accepted protocol.BotWebhookAccepted
-		must(json.Unmarshal(call("POST", "/bots/"+bot+"/webhooks/"+hook.Webhook.ID+"/test", "testBotWebhook", "", 202).Body.Bytes(), &accepted))
+		must(json.Unmarshal(call("POST", "/bots/"+bot+"/connectors/"+hook.ID+"/test?sample=true", "testBotConnector", "", 202).Body.Bytes(), &accepted))
 		if exists(ctx, a.db, "SELECT FROM admissions WHERE source_id=$1", accepted.TaskID) {
 			t.Fatal("sample invoked an engine")
 		}
@@ -456,7 +456,7 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	const historicalReceipt = "任务已完成：fallback fixture"
 	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES(md5($1||'worker-final'),$2,'assistant',$3)", fallbackWorker, empty, historicalReceipt)
 	var receipt string
-	must(a.db.QueryRowContext(ctx, "SELECT content FROM (SELECT "+publicSessionMessageColumns+" FROM session_messages m WHERE id=md5($1||'worker-final')) x", fallbackWorker).Scan(&receipt))
+	must(a.db.QueryRowContext(ctx, "SELECT content FROM (SELECT "+publicSessionMessageColumns+" FROM session_messages m"+messageDecision+" WHERE m.id=md5($2||'worker-final')) x", user, fallbackWorker).Scan(&receipt))
 	if receipt != historicalReceipt {
 		t.Fatalf("public task receipt changed: %q", receipt)
 	}

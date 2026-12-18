@@ -53,58 +53,6 @@ func resolveProjectCode(ctx context.Context, q querier, user, code string) (key,
 	return
 }
 
-func (a *app) proposeProjectRelation(ctx context.Context, call callContext, i input) questionCard {
-	require(call.pass().direct && a.owner(ctx, a.db, call.Actor), 403, "项目关系确认需要个人工作台的当前会话；外部连接器无法代替用户确认")
-	for k := range i {
-		require(k != "bot_id" && k != "current_bot_id" && k != "member_relations", 403, "只能修改自己的项目关系")
-		require(k == "action" || k == "code" || k == "name" || k == "description" || k == "relation_description" || k == "context_note" || k == "remember_skipped_location", 400, "unsupported proposal field")
-	}
-	p := projectRelationProposal{ProposalID: id(), Action: i.str("action"), Code: strings.ToUpper(i.str("code")), Name: i.str("name"), Description: i.raw("description"), ContextNote: i.raw("context_note"), RelationDescription: relationDescription(i.raw("relation_description"))}
-	p.RememberSkippedLocation = i.yes("remember_skipped_location")
-	require(p.Action == "link_existing" || p.Action == "create_and_link" || p.Action == "unlink", 400, "invalid relation action")
-	require(len([]rune(p.Name)) <= 80 && len(p.Description) <= 32<<10 && len(p.ContextNote) <= 1<<20, 400, "invalid proposed project")
-	if p.RememberSkippedLocation {
-		require(p.Action != "unlink" && !strings.HasPrefix(p.Code, "PG-") && strings.TrimSpace(p.ContextNote) != "" && len(p.ContextNote) <= 4<<10, 400, "invalid discovered location")
-	}
-	var result questionCard
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, call.Actor.UserID)
-		lang := userLanguage(ctx, t, call.Actor.UserID)
-		require(a.botAccess(ctx, t, call.Actor, call.Bot), 403, "Pai access denied")
-		if p.Action != "create_and_link" {
-			require(p.Code != "", 400, "project code required")
-			key, name, group := resolveProjectCode(ctx, t, call.Actor.UserID, p.Code)
-			p.ExistingName = name
-			if p.Name == "" {
-				p.Name = name
-			}
-			if p.Action == "unlink" {
-				table, column := "project_bots", "project_id"
-				if group {
-					table, column = "project_group_bots", "group_id"
-				}
-				require(exists(ctx, t, "SELECT 1 FROM "+table+" WHERE user_id=$1 AND "+column+"=$2 AND bot_id=$3", call.Actor.UserID, key, call.Bot), 400, "Pai has no direct relationship")
-			}
-		} else {
-			require(p.Name != "", 400, "new project name required")
-			p.Code = ""
-		}
-		requireWorkspaceTurn(ctx, t, call)
-		a.checkProjectText(ctx, t, call.Actor.UserID, p.Name, p.Description, p.ContextNote, p.RelationDescription)
-		content := localized(lang, "请确认以下项目关系。", "Confirm the project membership below.")
-		changed(ctx, t, `UPDATE bot_sessions SET updated_at=now(),last_message_at=now(),last_message_preview=$5,unread_count=unread_count+1
-		 WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND status='running' AND close_after_turn_id IS NULL`, call.Actor.UserID, call.Session, call.Bot, call.Turn, content)
-		var card map[string]any
-		result = p.localizedCard(lang)
-		result.Description = a.collaborationSummary(result.Description, 1200)
-		must(json.Unmarshal(mustJSON(result), &card))
-		result.TaskID = a.decisionTask(ctx, t, call, result.Title, card)
-		result.ActivityID = id()
-		insertDecision(ctx, t, call.Actor.UserID, call.Session, call.Turn, result.TaskID, result.ActivityID, content, card, p, nil)
-	})
-	return result
-}
-
 // The account lock serializes this read/merge with normal project edits.
 // Preserve the existing Markdown and avoid duplicate location paragraphs.
 func (a *app) appendProjectContextNote(ctx context.Context, t *sql.Tx, user, project, proposed string) {
@@ -164,7 +112,7 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 				stale = true
 				resultText = localized(lang, "原项目已删除，此次项目确认已失效。", "The project was deleted. This confirmation has expired.")
 				changed(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, resultText)
-				settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), "expired")
+				settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), "expired", nil)
 				exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, resultText)
 				return
 			}
@@ -218,7 +166,7 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 		if choice == "skip" {
 			cardStatus = "canceled"
 		}
-		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), cardStatus)
+		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), cardStatus, nil)
 	})
 	if stale {
 		jsonOut(w, 409, map[string]any{"code": "PROJECT_RELATION_EXPIRED", "error": resultText, "session_id": session})

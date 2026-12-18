@@ -102,7 +102,7 @@ func TestCodexApprovalBoundOnce(t *testing.T) {
 	go func() { done <- post(route, req, "", "") }()
 	reauditWait(t, f.a, "SELECT FROM session_messages WHERE session_id=$1 AND queue_input->>'approval_item'=$2", f.origin, item)
 	var activity, task, approval string
-	must(f.a.db.QueryRow(`SELECT id,question_card->>'task_id',question_card->>'approval_id' FROM session_messages WHERE session_id=$1 AND queue_input->>'approval_item'=$2 AND question_card::text NOT LIKE '%A & B%'`, f.origin, item).Scan(&activity, &task, &approval))
+	must(f.a.db.QueryRow(`SELECT id,(payload_json->'card')->>'task_id',(payload_json->'card')->>'approval_id' FROM session_messages JOIN decisions USING(session_id,id) WHERE session_id=$1 AND queue_input->>'approval_item'=$2 AND (payload_json->'card')::text NOT LIKE '%A & B%'`, f.origin, item).Scan(&activity, &task, &approval))
 	if out := post(route, req, "", ""); out.Code != 409 {
 		t.Fatal("repeated item", out.Code)
 	}

@@ -78,7 +78,7 @@ func (d *imDispatcher) workReply(ctx context.Context) bool {
 		SELECT i.seq FROM connector_inbox i JOIN connectors c ON (c.user_id,c.id)=(i.user_id,i.connector_id)
 		JOIN bots b ON (b.user_id,b.id)=(i.user_id,i.bot_id)
 		WHERE i.state='reply' AND i.session_id IS NOT NULL AND i.available_at<=now() AND c.enabled AND c.app_id=i.source_app_id AND b.deleting_at IS NULL AND b.deleted_at IS NULL
-		AND NOT EXISTS(SELECT 1 FROM connector_inbox prev WHERE prev.session_id=i.session_id AND prev.seq<i.seq AND prev.state IN ('reply','sending','queued','running'))
+		AND NOT EXISTS(SELECT 1 FROM connector_inbox prev WHERE prev.session_id=i.session_id AND prev.seq<i.seq AND prev.state IN ('reply','sending'))
 		ORDER BY i.seq LIMIT 1 FOR UPDATE OF i SKIP LOCKED)
 		UPDATE connector_inbox i SET state='sending',attempts=attempts+1 FROM next WHERE i.seq=next.seq
 		RETURNING i.seq,i.user_id,i.connector_id,i.session_id,i.external_chat_id,i.reply_id,i.reply_text,i.source_app_id`).Scan(&seq, &user, &key, &session, &delivery.ChatID, &delivery.ReplyID, &delivery.Text, &delivery.AppID)
@@ -114,7 +114,7 @@ func (d *imDispatcher) workReply(ctx context.Context) bool {
 					return
 				}
 				exec(commitCtx, t, `UPDATE connector_inbox SET state='done' WHERE seq=$1 AND state='sending'`, seq)
-				exec(commitCtx, t, `UPDATE connector_conversations SET last_activity_at=clock_timestamp() WHERE user_id=$1 AND session_id=$2`, user, session)
+				exec(commitCtx, t, `UPDATE bot_sessions SET im_last_activity_at=clock_timestamp() WHERE user_id=$1 AND id=$2 AND connector_id=$3 AND im_last_activity_at IS NOT NULL`, user, session, key)
 			})
 			return true
 		}()
@@ -131,6 +131,6 @@ func (d *imDispatcher) workReply(ctx context.Context) bool {
 
 func (a *app) recoverIMTurns(ctx context.Context) {
 	// Legacy unbound work and uncertain sends are not safe to replay.
-	exec(ctx, a.db, "UPDATE connector_inbox SET state='revoked' WHERE state IN ('running','queued') OR (state='reply' AND policy_revision IS NULL)")
+	exec(ctx, a.db, "UPDATE connector_inbox SET state='revoked' WHERE state='reply' AND policy_revision IS NULL")
 	exec(ctx, a.db, `UPDATE connector_inbox SET state='failed' WHERE state='sending'`)
 }

@@ -9,9 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/lib/pq"
 )
@@ -88,10 +86,6 @@ func TestSkillTagsRecommendedSearch(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()
 	a.initRecommendedSkills(ctx)
-	user := a.initUser(ctx, "platform-owner")
-	var bot string
-	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", user).Scan(&bot))
-	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
 	assertSlugs := func(got []map[string]any, want []string) {
 		t.Helper()
 		slugs := make([]string, 0, len(got))
@@ -119,18 +113,6 @@ func TestSkillTagsRecommendedSearch(t *testing.T) {
 		path := "/api/v1/recommended-skills?query=" + url.QueryEscape(test.query)
 		assertSlugs(platformArray(t, callPlatform(t, a, "GET", path, "listRecommendedSkills", "", false, 200)), test.want)
 		assertSlugs(platformArray(t, callPlatform(t, a, "GET", "/api/v1/admin/recommended-skills?query="+url.QueryEscape(test.query), "", "", true, 200)), test.want)
-		for _, permission := range []string{"plain_chat", "read_only"} {
-			token := id() + id()
-			a.calls[token] = callContext{Actor: p, Bot: bot, Permission: permission, Until: p.Expires}
-			r := httptest.NewRequest("POST", "/internal/tools/list_recommended_skills", strings.NewReader(string(mustJSON(map[string]string{"query": test.query}))))
-			r.Header.Set("Authorization", "Bearer "+token)
-			w := httptest.NewRecorder()
-			a.handler().ServeHTTP(w, r)
-			if w.Code != 200 {
-				t.Fatalf("tool response %d: %s", w.Code, w.Body.String())
-			}
-			assertSlugs(platformArray(t, w), test.want)
-		}
 	}
 }
 
@@ -172,9 +154,6 @@ func TestSkillTagsPersonalSearchAndSave(t *testing.T) {
 	var bot string
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", user).Scan(&bot))
 	call("POST", "/bots/"+bot+"/skills", "mountSkill", string(mustJSON(map[string]string{"skill_id": key})), 204)
-	token := id() + id()
-	expires := time.Now().Add(time.Hour)
-	a.calls[token] = testOwnerToolTurn(ctx, a, actor{UserID: user, Subject: "platform-owner", Expires: expires}, bot)
 	for _, query := range []string{"自动化", "ui", "NAMED", "long description", "not-found"} {
 		assertResults := func(got []map[string]any) {
 			t.Helper()
@@ -188,14 +167,6 @@ func TestSkillTagsPersonalSearchAndSave(t *testing.T) {
 		}
 		assertResults(platformArray(t, call("GET", "/skills?query="+url.QueryEscape(query), "list_skills", "", 200)))
 		assertResults(platformArray(t, call("GET", "/bots/"+bot+"/skills?query="+url.QueryEscape(query), "listBotSkills", "", 200)))
-		r := httptest.NewRequest("POST", "/internal/tools/list_skills", strings.NewReader(string(mustJSON(map[string]string{"query": query}))))
-		r.Header.Set("Authorization", "Bearer "+token)
-		w := httptest.NewRecorder()
-		a.handler().ServeHTTP(w, r)
-		if w.Code != 200 {
-			t.Fatalf("tool response %d: %s", w.Code, w.Body.String())
-		}
-		assertResults(platformArray(t, w))
 	}
 	if got := platformArray(t, call("GET", "/skills", "list_skills", "", 200)); len(got) != 5 {
 		t.Fatal(got)

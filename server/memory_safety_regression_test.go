@@ -174,7 +174,7 @@ func TestProjectSecretSource(t *testing.T) {
 						data["append_context_note"] = true
 					}
 					f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": data}, status)
-					f.tool(f.sender, "propose_project_relation", map[string]any{"action": "link_existing", "code": f.code, field: text}, status)
+					f.tool(f.sender, "propose_project_relation", map[string]any{"action": "link_existing", "code": f.code, field: text}, 403)
 				}
 			}
 			save := func(handle, target, value string, status int) {

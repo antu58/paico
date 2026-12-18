@@ -608,13 +608,13 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	})
 	exec(ctx, db, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input) VALUES($1,$2,'user','relation fixture','sending',$3,'{"owner_workbench":true}')`, proposalMessage, retrySession, proposalTurn)
 	a.finishPlainChat(p, retrySession, proposalTurn, "", "", false)
-	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload->>'proposal_id'=$2) AND status='idle'`, retrySession, proposal.ProposalID) || !exists(ctx, db, `SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card->'relation'->>'proposal_id'=$2`, retrySession, proposal.ProposalID) {
+	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json->'proposal'->>'proposal_id'=$2) AND status='idle'`, retrySession, proposal.ProposalID) || !exists(ctx, db, `SELECT 1 FROM decisions WHERE session_id=$1 AND payload_json->'card'->'relation'->>'proposal_id'=$2`, retrySession, proposal.ProposalID) {
 		t.Fatal("failed model reply lost pending relationship card")
 	}
 	retryProposal, _ := json.Marshal(map[string]string{"message_id": proposalMessage})
 	call("POST", "/api/v1/sessions/"+retrySession+"/retry", "retryChatSession", owner, bytes.NewReader(retryProposal), "application/json", 200)
-	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload->>'proposal_id'=$2)
-	AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND question_card->'relation'->>'proposal_id'=$2)=1`, retrySession, proposal.ProposalID) {
+	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json->'proposal'->>'proposal_id'=$2)
+	AND (SELECT count(*) FROM decisions WHERE session_id=$1 AND payload_json->'card'->'relation'->>'proposal_id'=$2)=1`, retrySession, proposal.ProposalID) {
 		t.Fatal("retry cleared or duplicated the pending relationship card")
 	}
 	cancelProposal, _ := json.Marshal(map[string]string{"proposal_id": proposal.ProposalID, "choice": "skip"})

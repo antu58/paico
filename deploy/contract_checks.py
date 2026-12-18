@@ -39,8 +39,9 @@ def verify_connector_contract(contract):
         raise SystemExit("Member connectors, session close and visibility must require skiff.access")
     if operations.get(("POST", "/api/v1/webhooks/inbound/{publicId}")) != {"alternatives": [{"requirements": []}]}:
         raise SystemExit("Inbound Webhooks require public access with application signature verification")
-    if any(path.endswith("/wechat/callback") for _, path in operations):
-        raise SystemExit("Legacy WeCom callback still registered")
+    if any(path.endswith("/wechat/callback") or path.startswith(("/api/v1/connectors", "/api/v1/bots/{id}/webhooks"))
+           for _, path in operations):
+        raise SystemExit("Legacy connector route still registered")
 
 
 def _verify_skiff_operations(contract, expected, error):

@@ -162,10 +162,12 @@ def main():
 
     project_path = "/projects/" + p1["id"]
     task = request(project_path + "/tasks", "POST", {"title": "确认验收", "status": "doing"}, 201)
-    request("/connectors", "POST", {"name": "Unconfigured", "enabled": True}, 400)
-    connector = request("/connectors", "POST", {"name": "Unconfigured", "enabled": False}, 201)
-    assert request("/connectors/" + connector["id"] + "/status")["status"] == "disabled"
-    request("/connectors/"+connector["id"],"DELETE",expected=204)
+    connectors = "/bots/" + member["id"] + "/connectors"
+    request(connectors, "POST", {"name": "Unconfigured", "enabled": True}, 400)
+    connector = request(connectors, "POST", {"name": "Unconfigured", "enabled": False}, 201)
+    path = connectors + "/" + connector["id"]
+    assert request(path + "/status")["status"] == "disabled"
+    request(path, "DELETE", expected=204)
     request(project_path, "DELETE", expected=409)
     assert request("/tasks/" + task["id"] + "/cancel", "POST")["status"] == "canceled"
     request(project_path, "DELETE", expected=204)

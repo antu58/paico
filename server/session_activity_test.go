@@ -26,7 +26,7 @@ func TestDeviceReadDoesNotClaimResultOrBindMemory(t *testing.T) {
 		}
 		// Listing does not require or attach memory evidence. The result wake stays pending.
 		deviceTurnInput(f.ctx, f.a.db, f.origin, id(), id())
-		f.tool(f.sender, "list_workers", map[string]any{"worker_id": w}, 200)
+		f.direct(f.sender, "list_workers", map[string]any{"worker_id": w}, 200)
 		f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'memory_devices')", f.origin)
 		if routed {
 			f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", w)
@@ -43,13 +43,13 @@ func TestObservedTerminalWorkerRetainsItsWake(t *testing.T) {
 			deviceTurnInput(f.ctx, f.a.db, f.origin, f.turn, id())
 			worker := f.worker(f.origin, f.bots[0], "desk", "running")
 			args := map[string]any{"worker_id": worker}
-			f.tool(f.sender, "inspect_worker_progress", args, 200)
+			f.direct(f.sender, "inspect_worker_progress", args, 200)
 			exec(f.ctx, f.a.db, "UPDATE workers SET status='succeeded',log_summary='完成' WHERE id=$1", worker)
 			if tool == "inspect_worker_progress" {
 				drainDomainEvents(f.ctx, f.a)
 			}
 			if tool != "handoff" {
-				f.tool(f.sender, tool, args, 200)
+				f.direct(f.sender, tool, args, 200)
 			}
 			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", f.origin)
 			drainDomainEvents(f.ctx, f.a)
@@ -117,7 +117,7 @@ func TestStopSessionAllScopedAndIdempotent(t *testing.T) {
 	drainDomainEvents(f.ctx, f.a)
 	otherTurn := id()
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", other, otherTurn)
-	f.tool(f.cap(f.p, f.bots[0], other, otherTurn), "inspect_worker_progress", map[string]any{"worker_id": finished}, 200)
+	f.direct(f.cap(f.p, f.bots[0], other, otherTurn), "inspect_worker_progress", map[string]any{"worker_id": finished}, 200)
 	f.fact("SELECT 1 FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1", finished)
 	api.queued("cancel me", nil)
 	order := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)

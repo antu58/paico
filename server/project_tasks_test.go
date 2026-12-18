@@ -123,7 +123,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	otherSession, otherTurn := a.createChatSession(ctx, a.db, p, bot, "Other conversation"), id()
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", otherSession, otherTurn)
 	forward := f.cap(p, bot, otherSession, otherTurn)
-	result := f.tool(forward, "forward_to_session", map[string]any{"target_task_id": taskA, "message": "related update"}, 202)
+	result := f.direct(forward, "forward_to_session", map[string]any{"target_task_id": taskA, "message": "related update"}, 202)
 	if result["session_id"] != session {
 		t.Fatal(result)
 	}

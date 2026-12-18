@@ -1,40 +1,13 @@
 package main
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
-
-	webhookdriver "github.com/antu58/paico/server/internal/connector/webhook"
 )
 
 const webhookSampleBody = `{"event":"skiff.sample","message":"This is a sample webhook. Analyze the event only; do not execute any task."}`
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
-}
-
-// A timestamped sample must be generated at execution time. All other
-// signatures can be precomputed without introducing shell interpolation.
-func webhookSampleCurl(adapter, secret, url string) string {
-	base := "curl -X POST " + shellQuote(url) + " -H 'Content-Type: application/json' --data-binary " + shellQuote(webhookSampleBody)
-	switch adapter {
-	case "standard":
-		return base + " -H " + shellQuote("X-Skiff-Signature-256: sha256="+webhookdriver.Hex(secret, []byte(webhookSampleBody)))
-	case "stripe":
-		return "ts=$(date +%s); sig=$(printf '%s.%s' \"$ts\" " + shellQuote(webhookSampleBody) + " | openssl dgst -sha256 -mac HMAC -macopt " + shellQuote("hexkey:"+hex.EncodeToString([]byte(secret))) + " -hex | awk '{print $NF}'); " + base + " -H \"Stripe-Signature: t=$ts,v1=$sig\""
-	default:
-		h := webhookdriver.SampleHeaders(adapter, secret, "", []byte(webhookSampleBody), time.Now())
-		h.Del("X-Skiff-Delivery-Id")
-		for k, v := range h {
-			base += " -H " + shellQuote(k+": "+v[0])
-		}
-		return base
-	}
-}
 
 func webhookSafeKey(s, secret string) string {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\x00", ""))

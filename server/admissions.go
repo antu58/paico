@@ -44,19 +44,8 @@ func (a *app) requestExternalAdmission(ctx context.Context, c callContext, i inp
 	scheduleFields(i, "task")
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, c.Actor.UserID)
-		channel, source, actorID := "shared", c.SourceMessageID, digest(c.Actor.Subject)
-		if c.IM {
-			channel = "im"
-			err := t.QueryRowContext(ctx, `SELECT i.connector_id FROM connector_inbox i
-                JOIN connectors c ON (c.user_id,c.id,c.bot_id,c.app_id)=(i.user_id,i.connector_id,i.bot_id,i.source_app_id)
-                WHERE i.user_id=$1 AND i.bot_id=$2 AND i.session_id=$3 AND i.turn_id=$4 AND i.state='running' AND c.enabled
-                AND EXISTS(SELECT`+activeSession+`)`, c.liveArgs()...).Scan(&actorID)
-			require(err != sql.ErrNoRows, 403, "conversation access expired")
-			must(err)
-		} else {
-			require(c.pass().shared && a.sharedProjectAccess(ctx, t, c.Actor, c.Project, c.Bot), 403, "shared context required")
-		}
-		a.proposeAdmission(ctx, t, c.Actor.UserID, c.Bot, channel, source, actorID, i.str("task"))
+		require(!c.IM && c.pass().shared && a.sharedProjectAccess(ctx, t, c.Actor, c.Project, c.Bot), 403, "shared context required")
+		a.proposeAdmission(ctx, t, c.Actor.UserID, c.Bot, "shared", c.SourceMessageID, digest(c.Actor.Subject), i.str("task"))
 	})
 }
 
@@ -74,7 +63,7 @@ func decideAdmission(ctx context.Context, t *sql.Tx, p actor, session, task, act
  AND (a.channel='shared' OR EXISTS(SELECT FROM connectors c WHERE (a.policy_version<>1 OR c.updated_at<=a.created_at) AND c.user_id=a.user_id AND c.bot_id=a.bot_id AND c.id=a.actor AND c.enabled AND (a.channel<>'webhook' OR c.config @> '{"inbound_enabled":true}')) OR $6='denied') FOR UPDATE`, p.UserID, session, task, activity, approval, status).Scan(&goal, &origin, &version)
 	require(err != sql.ErrNoRows, 409, "approval no longer active")
 	must(err)
-	settleDecision(ctx, t, p.UserID, session, activity, status)
+	settleDecision(ctx, t, p.UserID, session, activity, status, nil)
 	accept := status == "allowed"
 	changed(ctx, t, `UPDATE admissions SET status=CASE WHEN $3 THEN 'approved' ELSE 'declined' END WHERE user_id=$1 AND id=$2`, p.UserID, approval, accept)
 	changed(ctx, t, `UPDATE items SET status=CASE WHEN $3 THEN 'doing' ELSE 'canceled' END WHERE user_id=$1 AND id=$2`, p.UserID, task, accept)
@@ -147,7 +136,7 @@ func (a *app) expireGrantDecisions(ctx context.Context, t *sql.Tx, user, task, g
  WHERE g.user_id=$1 AND g.task_id=$2 AND ($3='' OR g.id=$3) AND g.finalized_at IS NULL AND d.status='pending'
  AND (d.id=g.decision_id OR EXISTS(SELECT FROM task_cards c WHERE (c.user_id,c.id,c.grant_ref)=(d.user_id,d.id,g.id)))`, user, task, grant), &pending))
 	for _, d := range pending {
-		settleDecision(ctx, t, user, d.Session, d.ID, "expired")
+		settleDecision(ctx, t, user, d.Session, d.ID, "expired", nil)
 		if d.Worker != "" {
 			var job workerJob
 			job.UserID, job.ID, job.NodeID, job.Path = user, d.Worker, d.Node, d.Path
@@ -183,7 +172,7 @@ func (a *app) expireAdmissions(ctx context.Context) {
 			if !exists(ctx, t, `SELECT FROM admissions WHERE user_id=$1 AND decision_id=$2 AND status='pending' AND expires_at<=now() FOR UPDATE`, d.User, d.Decision) {
 				return
 			}
-			settleDecision(ctx, t, d.User, d.Session, d.Decision, "expired")
+			settleDecision(ctx, t, d.User, d.Session, d.Decision, "expired", nil)
 			exec(ctx, t, `UPDATE admissions SET status='expired' WHERE user_id=$1 AND decision_id=$2`, d.User, d.Decision)
 			exec(ctx, t, `UPDATE items i SET status='canceled',cancel_reason=$3 FROM admissions g
  WHERE g.user_id=$1 AND g.decision_id=$2 AND (i.user_id,i.id,i.epoch)=(g.user_id,g.task_id,g.task_epoch)

@@ -202,10 +202,14 @@ async function fixture({ failMemory = false } = {}) {
           if(method==='GET')return send(res,200,{items:all(state.sessions).filter(s=>s.bot_id===key)});
           if(method==='POST')return send(res,201,session(key,body.title));
         }
-        if(sub==='webhooks'){
-          if(method==='POST'&&!action){const h={id:id(),bot_id:key};state.hooks.set(h.id,h);return send(res,201,{webhook:h,secret:'fixture-not-a-real-secret'})}
+        if(sub==='connectors'){
+          if(method==='GET')return send(res,200,all(state.hooks).filter(h=>h.bot_id===key));
+          if(method==='POST'&&!action){assert.equal(body.kind,'webhook');const h={id:id(),bot_id:key,deliveries:[]};state.hooks.set(h.id,h);return send(res,201,h)}
           if(method==='POST'&&decisionAction==='test'){
-            assert.ok(state.hooks.has(action));const s=session(key,'webhook',{connector_kind:'webhook'});msg(s,'assistant','external read-only reply');return send(res,202,{session_id:s.id});
+            assert.equal(url.searchParams.get('sample'),'true');
+            const s=session(key,'webhook',{connector_kind:'webhook'}),task_id=id();
+            state.hooks.get(action).deliveries.push({id:task_id,is_sample:true,signature_valid:true,status:'succeeded'});
+            return send(res,202,{session_id:s.id,task_id});
           }
           if(method==='DELETE'){state.hooks.delete(action);return send(res,204)}
         }
@@ -228,8 +232,8 @@ async function fixture({ failMemory = false } = {}) {
             if(c==='2')w.local_path='/fixture/root/src';
             if(c==='5'){
               w.pending_question_id=id();
-              question_card={kind:'worker-decision',worker_decision:{worker_id:w.id,question_id:w.pending_question_id,allow_custom_input:true,options:[{id:'retry',style:'primary'},{id:'cancel',style:'danger'}]}};
-              msg(s,'assistant','需要选择',{question_card,card_status:null});
+              question_card={task_id:w.task_id,kind:'worker-decision',worker_decision:{worker_id:w.id,question_id:w.pending_question_id,allow_custom_input:true,options:[{id:'retry',style:'primary'},{id:'cancel',style:'danger'}]}};
+              question_card.activity_id=msg(s,'assistant','需要选择',{question_card,card_status:null}).id;
             } else if(c!=='6'){t.status='done';t.closed_at='now'}
           } else if(text.startsWith('继续刚才')){const t=rows(state.tasks,s.id)[0];t.status='doing';t.closed_at=null;emit('task.updated',t.id)}
           else if(text.startsWith('现在这个项目')){task(s,state.projects.get(rows(state.tasks,s.id)[0].project_id))}

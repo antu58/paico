@@ -25,6 +25,9 @@ func TestCanonicalResourceRoutes(t *testing.T) {
 	for _, retired := range []string{
 		"GET /api/v1/chat/resources", "GET /api/v1/cloud-agents", "PATCH /api/v1/cloud-agents", "PATCH /api/v1/sessions/{id}", "POST /api/v1/tasks/{id}/done",
 		"GET /api/v1/items", "GET /api/v1/items/{id}", "GET /api/v1/connectors", "GET /api/v1/connectors/{id}", "PATCH /api/v1/connectors/{id}", "POST /api/v1/connectors/{id}/test",
+		"POST /api/v1/connectors", "DELETE /api/v1/connectors/{id}", "GET /api/v1/connectors/{id}/status",
+		"GET /api/v1/bots/{id}/webhooks", "POST /api/v1/bots/{id}/webhooks", "PATCH /api/v1/bots/{id}/webhooks/{webhookId}",
+		"POST /api/v1/bots/{id}/webhooks/{webhookId}/rotate-secret", "POST /api/v1/bots/{id}/webhooks/{webhookId}/test", "DELETE /api/v1/bots/{id}/webhooks/{webhookId}",
 	} {
 		if op := operations[retired]; op != "" {
 			t.Errorf("duplicate route %s (%s)", retired, op)
@@ -60,13 +63,13 @@ func TestDeletedAccountFencesBackgroundWork(t *testing.T) {
 	exec(ctx, a.db, `WITH definition AS (INSERT INTO items(user_id,id,bot_id,title) VALUES ($1,$2,$3,'schedule') RETURNING id)
  INSERT INTO scheduled_tasks(task_id,user_id,id,executor_bot_id,schedule_kind,interval_seconds,content,next_run_at,request_id,retry,requested_at)
         VALUES($2,$1,$2,$3,'interval',3600,'review',now()-interval '1 hour',$4,false,now())`, p.UserID, schedule, bot, id())
-	var hook protocol.BotWebhookCredential
-	must(json.Unmarshal(callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/webhooks", "createBotWebhook", `{"name":"review"}`, false, 201).Body.Bytes(), &hook))
+	var hook connectorView
+	must(json.Unmarshal(callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/connectors", "createBotConnector", `{"kind":"webhook","inbound_enabled":true,"enabled":true,"name":"review"}`, false, 201).Body.Bytes(), &hook))
 	inbound := func() int {
 		body := `{"event":"review"}`
-		req := httptest.NewRequest("POST", "/api/v1/webhooks/inbound/"+hook.Webhook.PublicID, strings.NewReader(body))
+		req := httptest.NewRequest("POST", "/api/v1/webhooks/inbound/"+hook.Config["public_id"].(string), strings.NewReader(body))
 		req.RemoteAddr = a.gatewayIP + ":1234"
-		req.Header = webhookdriver.SampleHeaders(hook.Webhook.Adapter, hook.Secret, id(), []byte(body), time.Now())
+		req.Header = webhookdriver.SampleHeaders(hook.Config["adapter"].(string), hook.InboundSecret, id(), []byte(body), time.Now())
 		w := httptest.NewRecorder()
 		a.handler().ServeHTTP(w, req)
 		return w.Code
@@ -193,8 +196,8 @@ func TestItemDecisionCancellationAtomic(t *testing.T) {
 		patch(activity, 409)
 		if !exists(ctx, a.db, `SELECT FROM items i JOIN decisions d ON d.task_id=i.id JOIN session_messages m ON m.id=d.id JOIN bot_sessions s ON s.id=m.session_id
             JOIN event_outbox e ON e.resource_id=s.id AND e.type='question.updated' AND e.payload->>'activity_id'=d.id
-            WHERE i.id=$1 AND i.status=$2 AND m.card_status=$3 AND d.status=$4 AND NOT s.needs_you AND NOT EXISTS(SELECT FROM notification_intents n WHERE n.user_id=d.user_id AND n.decisions ? d.id AND n.due_at IS NOT NULL)
-            AND e.payload->>'status'=m.card_status AND e.payload->>'decision_status'=d.status AND e.payload->>'task_id'=i.id`, key, test.state, test.card, test.outcome) {
+            WHERE i.id=$1 AND i.status=$2 AND `+publicCardStatus+`=$3 AND d.status=$4 AND NOT s.needs_you AND NOT EXISTS(SELECT FROM notification_intents n WHERE n.user_id=d.user_id AND n.decisions ? d.id AND n.due_at IS NOT NULL)
+            AND e.payload->>'status'=$3 AND e.payload->>'decision_status'=d.status AND e.payload->>'task_id'=i.id`, key, test.state, test.card, test.outcome) {
 			t.Fatalf("inconsistent item decision for %s", test.state)
 		}
 	}

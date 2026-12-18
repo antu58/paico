@@ -209,12 +209,12 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	must(ws.WriteJSON(workerMessage{Message: protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker}, Question: &workerQuestionWire{WorkerQuestionPayload: question, SessionRef: "engine-session-one"}}))
 	heartbeat()
 	qid := qidFor(worker)
-	wait("SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.needs_you AND s.unread_count>0 AND s.status='idle' AND m.question_card->>'kind'='worker-decision' AND m.question_card->'worker_decision'->>'question_id'=$2", session, qid)
+	wait("SELECT 1 FROM bot_sessions s JOIN decisions m ON m.session_id=s.id WHERE s.id=$1 AND s.needs_you AND s.unread_count>0 AND s.status='idle' AND (m.payload_json->'card')->>'kind'='worker-decision' AND (m.payload_json->'card')->'worker_decision'->>'question_id'=$2", session, qid)
 	if summaryCalls.Load() != 0 {
 		t.Fatal("question incorrectly invoked cloud model")
 	}
 	decision(session, worker, qid, "bad", "", 400)
-	if !exists(ctx, db, "SELECT 1 FROM workers WHERE id=$1 AND session_ref='engine-session-one' AND pending_question->>'title'=$2 AND pending_question->>'summary'=$3", worker, question.Title, question.Summary) {
+	if !exists(ctx, db, `SELECT 1 FROM workers w JOIN decisions d ON `+pendingWorkerDecision+` WHERE w.id=$1 AND session_ref='engine-session-one' AND (d.payload_json#>'{card,worker_decision}')->>'title'=$2 AND (d.payload_json#>'{card,worker_decision}')->>'summary'=$3`, worker, question.Title, question.Summary) {
 		t.Fatal("question engine context was not persisted")
 	}
 	// Reject the transaction at commit (after the row and command writes).
@@ -223,7 +223,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
     CREATE CONSTRAINT TRIGGER reject_test_command AFTER INSERT ON worker_commands DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_test_command()`)
 	decision(session, worker, qid, "retry", "commit must fail", 500)
 	heartbeat()
-	if !exists(ctx, db, "SELECT 1 FROM workers w JOIN session_messages m ON m.session_id=w.session_id WHERE w.id=$1 AND w.status='waiting_user' AND w.pending_question_id=$2 AND jsonb_array_length(w.resume_history)=0 AND m.question_card->'worker_decision'->>'question_id'=$2 AND m.card_status IS NULL", worker, qid) || exists(ctx, db, "SELECT 1 FROM worker_commands WHERE worker_id=$1", worker) {
+	if !exists(ctx, db, "SELECT 1 FROM workers w JOIN decisions m ON m.session_id=w.session_id WHERE w.id=$1 AND w.status='waiting_user' AND w.pending_question_id=$2 AND jsonb_array_length(w.resume_history)=0 AND (m.payload_json->'card')->'worker_decision'->>'question_id'=$2 AND m.status='pending'", worker, qid) || exists(ctx, db, "SELECT 1 FROM worker_commands WHERE worker_id=$1", worker) {
 		t.Fatal("failed commit changed decision state")
 	}
 	exec(ctx, db, "DROP TRIGGER reject_test_command ON worker_commands; DROP FUNCTION reject_test_command()")
@@ -244,7 +244,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	a.nodes[nodeKey(user, "device")] = stale
 	a.nodesMu.Unlock()
 	decision(session, worker, qid, "retry", "补充说明", 200)
-	wait(`SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card#>>'{worker_decision,question_id}'=$2 AND question_card#>>'{worker_decision,answer,option_label}'='继续' AND question_card#>>'{worker_decision,answer,custom_input}'='补充说明'`, session, qid)
+	wait(`SELECT 1 FROM decisions WHERE session_id=$1 AND (payload_json->'card')#>>'{worker_decision,question_id}'=$2 AND answer_json->>'option_label'='继续' AND answer_json->>'custom_input'='补充说明'`, session, qid)
 	wait("SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2 AND delivered_at IS NULL", worker, qid)
 	wait("SELECT 1 FROM workers WHERE id=$1 AND status='running'", worker)
 	ws = connect()
@@ -260,7 +260,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	if len(resumed.Job.Skills) != 1 || resumed.Job.Skills[0].ID != personal || len(resumed.Job.Skills[0].References) != 1 {
 		t.Fatal("resumed job leaked internal skill or lost manifest", resumed.Job.Skills)
 	}
-	wait("SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='running' AND NOT s.needs_you AND m.card_status='confirmed' AND m.question_card->'worker_decision'->>'question_id'=$2", session, qid)
+	wait("SELECT 1 FROM bot_sessions s JOIN decisions m ON m.session_id=s.id WHERE s.id=$1 AND s.status='running' AND NOT s.needs_you AND m.status='accepted' AND (m.payload_json->'card')->'worker_decision'->>'question_id'=$2", session, qid)
 	decision(session, worker, qid, "retry", "", 409)
 	var commands int
 	must(db.QueryRowContext(ctx, "SELECT count(*) FROM worker_commands WHERE worker_id=$1 AND decision_id=$2", worker, qid).Scan(&commands))
@@ -307,7 +307,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	wait("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2)", worker, qid)
 	decision(session, worker, qid, "cancel", "", 409)
 	heartbeat()
-	wait("SELECT 1 FROM workers w JOIN session_messages m ON m.session_id=w.session_id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND w.status='canceled' AND m.card_status='canceled' AND s.status='idle' AND NOT s.needs_you", worker)
+	wait("SELECT 1 FROM workers w JOIN decisions m ON m.session_id=w.session_id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND w.status='canceled' AND m.revocation_reason='canceled' AND s.status='idle' AND NOT s.needs_you", worker)
 	// A 33rd question must terminate before it creates an unanswerable card.
 	session, turn, worker = dispatch("device")
 	read("dispatch")
@@ -320,8 +320,8 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Fatal(cmd)
 	}
 	heartbeat()
-	wait("SELECT 1 FROM workers w JOIN bot_sessions s ON s.id=w.session_id JOIN session_messages m ON m.session_id=s.id WHERE w.id=$1 AND w.status='failed' AND w.pending_question IS NULL AND NOT s.needs_you AND s.status='idle' AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id) LIKE '%交互确认次数已达上限，任务已自动结束%'", worker)
-	if exists(ctx, db, "SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card->>'kind'='worker-decision'", session) {
+	wait("SELECT 1 FROM workers w JOIN bot_sessions s ON s.id=w.session_id JOIN session_messages m ON m.session_id=s.id WHERE w.id=$1 AND w.status='failed' AND w.pending_question_id IS NULL AND NOT s.needs_you AND s.status='idle' AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id) LIKE '%交互确认次数已达上限，任务已自动结束%'", worker)
+	if exists(ctx, db, "SELECT 1 FROM decisions WHERE session_id=$1 AND (payload_json->'card')->>'kind'='worker-decision'", session) {
 		t.Fatal("33rd question created a card")
 	}
 	// A shared cloud node answers and resumes using the same durable protocol.
@@ -341,7 +341,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	qid = qidFor(worker)
 	decision(session, worker, qid, "", "  ", 400)
 	decision(session, worker, qid, "", "云端确认", 200)
-	wait(`SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card#>>'{worker_decision,question_id}'=$2 AND question_card#>>'{worker_decision,answer,custom_input}'='云端确认' AND card_status='confirmed'`, session, qid)
+	wait(`SELECT 1 FROM decisions WHERE session_id=$1 AND (payload_json->'card')#>>'{worker_decision,question_id}'=$2 AND answer_json->>'custom_input'='云端确认' AND status='accepted'`, session, qid)
 	command := reauditReadCommand(t, cloud, protocol.WorkerResume)
 	cloudJob := command.Job
 	if cloudJob.SessionRef != "cloud-engine-session" || len(cloudJob.ResumeHistory) != 1 || cloudJob.ResumeHistory[0].CustomInput != "云端确认" || cloudJob.ResumeHistory[0].QuestionTitle != question.Title {

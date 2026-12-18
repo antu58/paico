@@ -51,30 +51,11 @@ FROM connectors WHERE kind='webhook' AND public_id IS NOT NULL) w`
 const webhookConfigSelect = `SELECT w.user_id,w.id,w.bot_id,w.trust_mode,w.policy_revision,w.public_id,w.name,w.adapter,w.permission,
  w.session_mode,w.callback_url,w.rate_limit_per_hour,w.enabled,w.secret_hint,w.secret_ciphertext,w.default_session_id,w.legacy_inbound_token
  FROM ` + webhookSource + ` JOIN bots b ON (b.user_id,b.id)=(w.user_id,w.bot_id) WHERE b.deleted_at IS NULL AND b.deleting_at IS NULL`
-const webhookSelect = `SELECT w.id,w.bot_id,w.trust_mode,w.policy_revision,w.public_id,w.name,w.adapter,w.permission,w.session_mode,w.callback_url,w.rate_limit_per_hour,w.enabled,w.secret_hint,w.last_called_at,w.last_signature_valid,w.last_status,w.last_session_id,w.total_calls,w.created_at,w.updated_at,
- COALESCE((SELECT json_agg(d) FROM (SELECT id,webhook_id,delivery_id,event_key,session_id,status,signature_valid,is_sample,payload_preview,error_message,callback_status,created_at,completed_at FROM bot_webhook_deliveries WHERE webhook_id=w.id ORDER BY created_at DESC,id DESC LIMIT 10)d),'[]') AS recent_deliveries
- FROM ` + webhookSource + ` WHERE w.user_id=$1 AND ($2='' OR w.bot_id=$2)`
 
 func (a *app) webhookURL(publicID string) string {
 	// The issuer is the configured external gateway origin in both deployments,
 	// never a Host or forwarded header supplied by the client.
 	return strings.TrimRight(a.issuer, "/") + "/api/v1/webhooks/inbound/" + publicID
-}
-
-func (a *app) webhooksFor(ctx context.Context, q querier, user, bot string) []protocol.BotWebhook {
-	var hooks []protocol.BotWebhook
-	must(json.Unmarshal(many(ctx, q, webhookSelect+" ORDER BY w.created_at DESC,w.id", user, bot), &hooks))
-	for i := range hooks {
-		hooks[i].URL = a.webhookURL(hooks[i].PublicID)
-	}
-	return hooks
-}
-
-func (a *app) webhookView(ctx context.Context, q querier, user, bot, key string) protocol.BotWebhook {
-	var hook protocol.BotWebhook
-	must(json.Unmarshal(one(ctx, q, webhookSelect+" AND w.id=$3", user, bot, key), &hook))
-	hook.URL = a.webhookURL(hook.PublicID)
-	return hook
 }
 
 func webhookByID(ctx context.Context, q querier, user, bot, key string) webhookConfig {
@@ -152,138 +133,6 @@ func (a *app) setWebhookSecret(c *webhookConfig, secret string) {
 	c.SecretHint = "••••" + string(runes[len(runes)-4:])
 }
 
-func (a *app) webhookCredentials(hook protocol.BotWebhook, secret string) protocol.BotWebhookCredential {
-	return protocol.BotWebhookCredential{Webhook: hook, Secret: secret, SampleCurl: webhookSampleCurl(hook.Adapter, secret, hook.URL)}
-}
-
-func (a *app) listBotWebhooks(w http.ResponseWriter, r *http.Request) {
-	a.requireOwner(r)
-	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
-	requireWebhookBot(ctx, a.db, p.UserID, bot)
-	jsonOut(w, 200, a.webhooksFor(ctx, a.db, p.UserID, bot))
-}
-
-func (a *app) createBotWebhook(w http.ResponseWriter, r *http.Request) {
-	a.requireOwner(r)
-	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
-	i := readInputLimit(w, r, 32<<10)
-	webhookFields(i, "name", "adapter", "permission", "trust_mode", "session_mode", "callback_url", "rate_limit_per_hour", "enabled", "secret")
-	c := webhookConfig{ID: id(), UserID: p.UserID, BotID: bot, PublicID: "wh_" + id()[:24], Adapter: "standard", Permission: "analyze_only", SessionMode: "reuse", RateLimit: 60, Enabled: true}
-	applyWebhookInput(ctx, &c, i)
-	secret := webhookSecret(i, true)
-	a.setWebhookSecret(&c, secret)
-	var hook protocol.BotWebhook
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		requireWebhookBot(ctx, t, p.UserID, bot)
-		settings := connectorSettings{LegacyInboundToken: true, InboundEnabled: true, OutboundEnabled: c.CallbackURL != "", ReplyCallback: c.CallbackURL != "",
-			Adapter: c.Adapter, SessionMode: c.SessionMode, RateLimit: c.RateLimit,
-			TargetURL: c.CallbackURL, HTTPMethod: "POST", SigningHeader: "X-Skiff-Signature"}
-		callbackSecret := ""
-		if c.CallbackURL != "" {
-			callbackSecret = c.SecretCiphertext
-		}
-		exec(ctx, t, `INSERT INTO connectors(user_id,id,bot_id,kind,name,enabled,config,public_id,inbound_secret_ciphertext,inbound_secret_hint,callback_secret_ciphertext,trust_mode)
-            VALUES($1,$2,$3,'webhook',$4,$5,$6,$7,$8,$9,$10,$11)`, c.UserID, c.ID, c.BotID, c.Name, c.Enabled, string(mustJSON(settings)), c.PublicID, c.SecretCiphertext, c.SecretHint, callbackSecret, c.TrustMode)
-		hook = a.webhookView(ctx, t, p.UserID, bot, c.ID)
-	})
-	w.Header().Set("Cache-Control", "no-store")
-	jsonOut(w, 201, a.webhookCredentials(hook, secret))
-}
-
-func (a *app) updateBotWebhook(w http.ResponseWriter, r *http.Request) {
-	a.requireOwner(r)
-	p, ctx, bot, key := who(r), r.Context(), safeID(r.PathValue("id")), safeID(r.PathValue("webhookId"))
-	i := readInputLimit(w, r, 32<<10)
-	webhookFields(i, "name", "adapter", "permission", "trust_mode", "session_mode", "callback_url", "rate_limit_per_hour", "enabled", "secret")
-	require(len(i) > 0, 400, "webhook fields required")
-	// Resolve and validate DNS before acquiring the account lock.
-	if _, ok := i["callback_url"]; ok {
-		var callback string
-		scheduleString(i, "callback_url", &callback)
-		require(validateWebhookCallback(ctx, callback) == nil, 400, "callback_url must be a public HTTPS URL")
-	}
-	secret := webhookSecret(i, false)
-	var hook protocol.BotWebhook
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		c := webhookByID(ctx, t, p.UserID, bot, key)
-		_, editsCallback := i["callback_url"]
-		if editsCallback {
-			scheduleString(i, "callback_url", &c.CallbackURL)
-			delete(i, "callback_url")
-		}
-		applyWebhookInput(ctx, &c, i)
-		if secret != "" {
-			a.setWebhookSecret(&c, secret)
-		}
-		stored := connectorStored(ctx, t, c.UserID, c.ID)
-		cfg := stored.Settings
-		cfg.Adapter, cfg.Permission, cfg.SessionMode, cfg.RateLimit = c.Adapter, "", c.SessionMode, c.RateLimit
-		if editsCallback {
-			cfg.ReplyCallback = c.CallbackURL != ""
-			if cfg.ReplyCallback {
-				cfg.OutboundEnabled = true
-				cfg.TargetURL = c.CallbackURL
-				if !stored.Settings.OutboundEnabled && stored.Encrypted == "" && stored.CallbackCiphertext == "" {
-					stored.CallbackCiphertext = c.SecretCiphertext
-					cfg.SigningHeader = "X-Skiff-Signature"
-				}
-			} else if len(cfg.Events) == 0 {
-				cfg.OutboundEnabled = false
-			}
-		}
-		// In the compatibility API "enabled" applies to inbound admission.
-		if _, ok := i["enabled"]; ok {
-			if cfg.OutboundEnabled {
-				cfg.InboundEnabled = c.Enabled
-				if c.Enabled {
-					stored.Enabled = true
-				}
-			} else {
-				stored.Enabled = c.Enabled
-			}
-		}
-		exec(ctx, t, `UPDATE connectors SET name=$3,enabled=$4,config=$5,inbound_secret_ciphertext=$6,inbound_secret_hint=$7,
-                callback_secret_ciphertext=$8,trust_mode=$9,updated_at=now() WHERE user_id=$1 AND id=$2`, c.UserID, c.ID, c.Name, stored.Enabled, string(mustJSON(cfg)), c.SecretCiphertext, c.SecretHint, stored.CallbackCiphertext, c.TrustMode)
-		hook = a.webhookView(ctx, t, p.UserID, bot, c.ID)
-	})
-	a.webhookDispatcher().signal()
-	jsonOut(w, 200, hook)
-}
-
-func (a *app) rotateBotWebhookSecret(w http.ResponseWriter, r *http.Request) {
-	a.requireOwner(r)
-	p, ctx, bot, key := who(r), r.Context(), safeID(r.PathValue("id")), safeID(r.PathValue("webhookId"))
-	i := input{}
-	if r.Body != http.NoBody && r.ContentLength != 0 {
-		i = readInputLimit(w, r, 32<<10)
-	}
-	webhookFields(i, "secret")
-	secret := webhookSecret(i, true)
-	var hook protocol.BotWebhook
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		c := webhookByID(ctx, t, p.UserID, bot, key)
-		a.setWebhookSecret(&c, secret)
-		changed(ctx, t, `UPDATE connectors SET inbound_secret_ciphertext=$4,inbound_secret_hint=$5,updated_at=now() WHERE `+inboundWebhook, c.UserID, c.BotID, key, c.SecretCiphertext, c.SecretHint)
-		hook = a.webhookView(ctx, t, p.UserID, bot, key)
-	})
-	w.Header().Set("Cache-Control", "no-store")
-	jsonOut(w, 200, a.webhookCredentials(hook, secret))
-}
-
-func (a *app) deleteBotWebhook(w http.ResponseWriter, r *http.Request) {
-	a.requireOwner(r)
-	p, ctx, bot, key := who(r), r.Context(), safeID(r.PathValue("id")), safeID(r.PathValue("webhookId"))
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		webhookByID(ctx, t, p.UserID, bot, key)
-		changed(ctx, t, `DELETE FROM connectors WHERE id=$1 AND user_id=$2 AND bot_id=$3`, key, p.UserID, bot)
-	})
-	w.WriteHeader(204)
-}
-
 type webhookAdmission struct {
 	result     protocol.BotWebhookAccepted
 	status     int
@@ -325,7 +174,7 @@ func webhookRateLimit(ctx context.Context, t *sql.Tx, c webhookConfig, now time.
 func (a *app) webhookSession(ctx context.Context, t *sql.Tx, c webhookConfig, event string) string {
 	var session string
 	if event != "" {
-		err := t.QueryRowContext(ctx, `SELECT session_id FROM bot_webhook_event_sessions WHERE webhook_id=$1 AND event_key=$2`, c.ID, event).Scan(&session)
+		err := t.QueryRowContext(ctx, `SELECT session_id FROM bot_webhook_deliveries WHERE event_bound_at IS NOT NULL AND webhook_id=$1 AND event_key=$2`, c.ID, event).Scan(&session)
 		if err != sql.ErrNoRows {
 			must(err)
 		}
@@ -341,7 +190,7 @@ func (a *app) webhookSession(ctx context.Context, t *sql.Tx, c webhookConfig, ev
 	session = a.createChatSession(ctx, t, p, c.BotID, "Webhook · "+textPreview(c.Name, 80))
 	exec(ctx, t, `UPDATE bot_sessions SET connector_id=$2,connector_kind='webhook' WHERE id=$1`, session, c.ID)
 	if event != "" {
-		exec(ctx, t, `INSERT INTO bot_webhook_event_sessions(webhook_id,event_key,session_id,user_id) VALUES($1,$2,$3,$4) ON CONFLICT(webhook_id,event_key) DO UPDATE SET session_id=EXCLUDED.session_id,updated_at=now()`, c.ID, event, session, c.UserID)
+		exec(ctx, t, `UPDATE bot_webhook_deliveries SET event_bound_at=NULL WHERE webhook_id=$1 AND event_key=$2 AND event_bound_at IS NOT NULL`, c.ID, event)
 	} else if c.SessionMode == "reuse" {
 		changed(ctx, t, `UPDATE connectors SET default_session_id=$4 WHERE `+inboundWebhook, c.UserID, c.BotID, c.ID, session)
 	}
@@ -408,8 +257,8 @@ func (a *app) admitWebhook(ctx context.Context, t *sql.Tx, c webhookConfig, head
 	if diagnostic {
 		status = "succeeded"
 	}
-	exec(ctx, t, `INSERT INTO bot_webhook_deliveries(id,webhook_id,user_id,bot_id,delivery_id,event_key,session_id,status,signature_valid,is_sample,payload_preview,created_at,request_digest,completed_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,true,$9,$10,$11,$12,CASE WHEN $9 THEN $11::timestamptz END)`, task, c.ID, c.UserID, c.BotID, delivery, event, session, status, diagnostic, webhookPreview(obj, body, secret), now, digest(string(body)))
+	exec(ctx, t, `INSERT INTO bot_webhook_deliveries(id,webhook_id,user_id,bot_id,delivery_id,event_key,session_id,status,signature_valid,is_sample,payload_preview,created_at,request_digest,completed_at,event_bound_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,true,$9,$10,$11,$12,CASE WHEN $9 THEN $11::timestamptz END,CASE WHEN $6<>'' AND NOT EXISTS(SELECT FROM bot_webhook_deliveries WHERE webhook_id=$2 AND event_key=$6 AND event_bound_at IS NOT NULL) THEN $11 END)`, task, c.ID, c.UserID, c.BotID, delivery, event, session, status, diagnostic, webhookPreview(obj, body, secret), now, digest(string(body)))
 	updateWebhookCall(ctx, t, c, task, status, true, session, now)
 	if !diagnostic {
 		mode := requireApproval
@@ -477,9 +326,8 @@ func (a *app) receiveBotWebhook(w http.ResponseWriter, r *http.Request) {
 	a.writeWebhookAdmission(w, admission)
 }
 
-func (a *app) testBotWebhook(w http.ResponseWriter, r *http.Request) {
-	a.requireOwner(r)
-	p, ctx, bot, key := who(r), r.Context(), safeID(r.PathValue("id")), safeID(r.PathValue("webhookId"))
+func (a *app) testInboundSample(w http.ResponseWriter, r *http.Request) {
+	p, ctx, bot, key := who(r), r.Context(), safeID(r.PathValue("id")), safeID(r.PathValue("connectorId"))
 	var admission webhookAdmission
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
