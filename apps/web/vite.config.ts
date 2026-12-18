@@ -59,7 +59,7 @@ export default defineConfig(({ mode }) => {
       target: "es2022",
     },
     optimizeDeps: { esbuildOptions: { target: "es2022" } },
-    plugins: [react(), tailwindcss(), avatarAssets("flat-avatars", flatAvatarRoot, ["manifest.json"], ["svg", "png-256", "png-512"]),
+    plugins: [react(), tailwindcss(), avatarAssets("flat-avatars", flatAvatarRoot, ["manifest.json"], ["png-256", "png-512"]),
       avatarAssets("soft-avatars", avatarRoot, ["manifest.json", "legacy-mapping.json", "avatar.frag.glsl"], ["avatars", "avatars-512"])],
     server: { host: "127.0.0.1", proxy, fs: {allow: [searchForWorkspaceRoot(process.cwd()), avatarRoot, flatAvatarRoot]} },
     preview: { host: "127.0.0.1", proxy },

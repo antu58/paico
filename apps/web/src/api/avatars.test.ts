@@ -73,22 +73,26 @@ describe("avatar filename cache", () => {
 });
 
 describe("local avatar catalogue", () => {
-  it("resolves every historical id deterministically, and serves 24 unique PNG presets", () => {
-    expect(mascotAvatars).toEqual(mapping.ids);
+  it("resolves every historical id deterministically, and serves 26 unique PNG presets", () => {
+    expect(new Set(mascotAvatars).size).toBe(26);
+    for (const id of mapping.ids) expect(canonicalAvatarId(id)).toBe(id);
+    for (const id of ["scallop", "shroom", "flutter", "wisp", "seraph"]) expect(mascotAvatars).not.toContain("mascot:" + id);
+    expect(avatarImage("mascot:D1")).toContain("/02-scallop.png");
+    expect(avatarImage("mascot:design")).toContain("/02-design.png");
     for (const [old, canonical] of Object.entries(mapping.legacyToCanonical)) expect(canonicalAvatarId(old)).toBe(canonical);
     expect(canonicalAvatarId("mascot:unknown")).toBe("mascot:cloudlet");
     expect(canonicalAvatarId("mascot:ella")).toBe("mascot:ella");
     expect(canonicalAvatarId("", true)).toBe("mascot:ella");
     expect(canonicalAvatarId("mascot:cloudlet", true)).toBe("mascot:cloudlet");
     expect(mascotAvatars).not.toContain("mascot:ella");
-    expect(avatarImage("mascot:ella", true)).toContain("flat-avatars/svg/00-ella.svg");
+    expect(avatarImage("mascot:ella", true)).toContain("flat-avatars/png-512/00-ella.png");
     expect(avatarImage("mascot:H1")).toContain("flat-avatars/png-256/18-cat.png");
-    expect(avatarImage("mascot:H1", true)).toContain("flat-avatars/svg/18-cat.svg");
+    expect(avatarImage("mascot:H1", true)).toContain("flat-avatars/png-512/18-cat.png");
     const flatHash = createHash("sha256").update(readFileSync(new URL("../../../../packages/flat-avatars/png-256/01-cloudlet.png", import.meta.url))).digest("hex");
     const oldHash = createHash("sha256").update(readFileSync(new URL("../../../../packages/soft-avatars/avatars/01-cloudlet.png", import.meta.url))).digest("hex");
     expect(isFlatAvatarFile("mascot:A1", "cloudlet-" + flatHash + ".png")).toBe(true);
     expect(isFlatAvatarFile("mascot:A1", "cloudlet-" + oldHash + ".png")).toBe(false);
-    expect(unusedAvatar(["mascot:A1"])).toBe("mascot:scallop");
+    expect(unusedAvatar(["mascot:A1"])).toBe("mascot:product");
     expect(unusedAvatar(mascotAvatars)).toBe("mascot:cloudlet");
   });
 });

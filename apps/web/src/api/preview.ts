@@ -25,7 +25,7 @@ import {
 import { quotaErrorMessage, quotaExceededCode } from "./cloudStorage";
 import { adjustPreviewStorage, previewAttachmentIds, previewBlobStore, releasePreviewAttachments, type PreviewWorkspace } from "./previewAttachments";
 import { attachmentErrorMessage, imageMimeTypes, maxAttachmentBytes, maxMessageAttachments, maxMessageImageBytes } from "./attachments";
-import {canonicalAvatarId, ellaAvatarId, unusedAvatar} from "./avatars";
+import {canonicalAvatarId, ellaAvatarId, mascotAvatars, unusedAvatar} from "./avatars";
 import {previewAgentProbes, isReadyAgent, supportedAgents, supportedLevels} from "./agentModels";
 import { previewSeed, previewRecommendedSkills, previewReferenceContent, nextPreviewRun } from "./seed";
 import { canHideEmptyChat, decisionRef, emptySession, isActiveWorker, matchesDecision, matchesWorkspaceAction, sessionWorkers } from "./sessions";
@@ -200,8 +200,11 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     case "bot.profile":
       return reduceWorkspace(s,{type:"bot.save",bot:{...s.bots.find(b=>b.bot_id===a.bot_id)!,...a.patch}},lang);
     case "bot.save": {
-      if (canonicalAvatarId(a.bot.avatar, a.bot.kind==="secretary") === ellaAvatarId && s.bots.find(b=>b.bot_id===a.bot.bot_id)?.kind !== "secretary") throw Error(lang==="zh"?"这是艾拉专属头像":"This avatar is exclusive to Ella");
-      const bot={...a.bot,avatar:canonicalAvatarId(a.bot.avatar,a.bot.kind==="secretary"),connectors:s.bots.find(b=>b.bot_id===a.bot.bot_id)?.connectors};
+      const previous = s.bots.find(b=>b.bot_id===a.bot.bot_id);
+      const avatar = canonicalAvatarId(a.bot.avatar, a.bot.kind==="secretary");
+      if (avatar === ellaAvatarId && previous?.kind !== "secretary") throw Error(lang==="zh"?"这是艾拉专属头像":"This avatar is exclusive to Ella");
+      if (previous?.avatar !== a.bot.avatar && avatar !== ellaAvatarId && !mascotAvatars.includes(avatar)) throw Error(lang==="zh"?"请选择其他头像":"Choose another avatar");
+      const bot={...a.bot,avatar,connectors:previous?.connectors};
       return {...s,bots:upsert(s.bots,bot,"bot_id"),schedules:s.schedules.map(t=>({
         ...t,creator_bot_name:t.creator_bot_id===bot.bot_id?bot.name:t.creator_bot_name,
         executor_bot_name:t.executor_bot_id===bot.bot_id?bot.name:t.executor_bot_name,

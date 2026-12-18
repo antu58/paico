@@ -17,7 +17,7 @@ async function checkAvatarFrames(page, selector, theme, circle = false) {
   assert.ok(await page.locator(selector).evaluateAll((avatars, {theme, circle}) => avatars.length && avatars.every(el => {
     const s = getComputedStyle(el), r = el.getBoundingClientRect(), image = el.querySelector("img");
     const color = circle ? (theme === "light" ? "rgb(241, 242, 246)" : "rgb(30, 33, 42)") : "rgba(0, 0, 0, 0)";
-    const scale = circle ? 0.86 : 1;
+    const scale = circle ? 0.86 : Number.parseFloat(getComputedStyle(image).scale) || 1;
     const inner = image.getBoundingClientRect();
     return Math.abs(r.width-r.height)<1 && s.padding==="0px" && s.borderWidth==="0px" &&
       s.backgroundColor===color && s.borderRadius===(circle ? "50%" : "0px") && s.overflow==="visible" &&
@@ -97,15 +97,15 @@ async function run() {
         await shot(page,theme+"-member-info");
         await page.getByRole("button",{name:"更换头像",exact:true}).click();
         const picker=page.locator("dialog[open] .avatar-picker");
-        assert.equal(await picker.locator("button").count(),25);
+        assert.equal(await picker.locator("button").count(),27);
         assert.equal(await picker.locator('[data-avatar-id="mascot:ella"]').count(),1);
         await checkAvatarFrames(page,".avatar-picker .avatar",theme,true);
         assert.equal(await picker.locator("button[aria-pressed=true] .avatar-choice-check").count(),1);
         assert.equal(await picker.locator("button[aria-pressed=true]").evaluate(el=>getComputedStyle(el).borderWidth),"0px");
-        await shot(page,theme+"-ella-picker-25");
-        await picker.locator("button").filter({has:page.locator('[data-avatar-id="mascot:cat"]')}).click();
+        await shot(page,theme+"-ella-picker-27");
+        await picker.locator("button").filter({has:page.locator('[data-avatar-id="mascot:design"]')}).click();
         await picker.waitFor({state:"detached"});
-        assert.equal(await page.locator(".member-avatar-field .avatar").getAttribute("data-avatar-id"),"mascot:cat");
+        assert.equal(await page.locator(".member-avatar-field .avatar").getAttribute("data-avatar-id"),"mascot:design");
         await page.getByRole("button",{name:"更换头像",exact:true}).click();
         await picker.locator("button").filter({has:page.locator('[data-avatar-id="mascot:ella"]')}).click();
         await picker.waitFor({state:"detached"});
@@ -115,10 +115,11 @@ async function run() {
         await page.getByRole("button",{name:"展开派派详情",exact:true}).click();
         await page.getByRole("button",{name:"信息",exact:true}).click();
         await page.getByRole("button",{name:"更换头像",exact:true}).click();
-        assert.equal(await picker.locator("button").count(),24);
+        assert.deepEqual(await picker.locator("section").evaluateAll(groups => groups.map(g=>g.querySelectorAll("button").length)),[7,19]);
+        assert.equal(await picker.locator('[data-avatar-id="mascot:scallop"]').count(),0);
         assert.equal(await picker.locator('[data-avatar-id="mascot:ella"]').count(),0);
         await checkAvatarFrames(page,".avatar-picker .avatar",theme,true);
-        await shot(page,theme+"-ordinary-picker-24");
+        await shot(page,theme+"-ordinary-picker-26");
         await page.locator("dialog[open]").last().getByRole("button",{name:"关闭",exact:true}).click();
         await page.locator("dialog.web-member-drawer[open]").getByRole("button",{name:"折叠派派详情",exact:true}).click();
         await page.locator(".rail-button").filter({has:page.locator("svg.lucide-folder")}).click();
@@ -128,12 +129,12 @@ async function run() {
         const cached=await page.evaluate(async()=>{
           const cache=await caches.open((await caches.keys()).find(key=>key.startsWith("skiff-shell-v")));return (await cache.keys()).filter(r=>r.url.includes("/flat-avatars/")&&/\.(png|svg)$/.test(r.url)).length;
         });
-        assert.equal(cached,75);
+        assert.equal(cached,64);
         await c.setOffline(true);
-        await page.evaluate(async()=>{const img=new Image();img.src=new URL("/skiff/flat-avatars/png-512/24-panda.png",location.origin).href;await img.decode();});
+        await page.evaluate(async()=>{const img=new Image();img.src=new URL("flat-avatars/png-512/24-panda.png",location.href).href;await img.decode();});
         await c.setOffline(false);
         assert.equal(await glCalls(page),0);
-        results.push({theme,contextCalls:0,ellaPickerCount:25,ordinaryPickerCount:24,cached});
+        results.push({theme,contextCalls:0,ellaPickerCount:27,ordinaryPickerCount:26,cached});
       } finally {await c.close();}
       if (process.argv.includes("--with-download-preview")) {
         const download=await browser.newContext({viewport:{width:1440,height:1000}, colorScheme:theme, locale:"zh-CN"});
@@ -185,7 +186,7 @@ async function electronFlow(){
       const response=await fetch("/flat-avatars/manifest.json"), data=await response.json();
       return {type:response.headers.get("content-type"),count:data.count};
     });
-    assert.equal(asset.count,24);assert.match(asset.type,/application\/json/);
+    assert.equal(asset.count,26);assert.match(asset.type,/application\/json/);
     assert.equal(new URL(await p.locator(".sidebar-member-row .avatar img").first().getAttribute("src"),p.url()).origin,origin);
     for (const theme of ["light","dark"]) {
       await p.evaluate(theme => localStorage.setItem("skiff.theme",theme),theme);
@@ -198,13 +199,13 @@ async function electronFlow(){
       if(!await info.isVisible())await p.getByRole("button",{name:"展开派派详情",exact:true}).click();
       await info.click();
       await p.getByRole("button",{name:"更换头像",exact:true}).click();
-      await p.waitForFunction(()=>[...document.querySelectorAll(".avatar-picker img")].length===25&&[...document.querySelectorAll(".avatar-picker img")].every(img=>img.complete&&img.naturalWidth>0&&img.src.includes("/flat-avatars/")));
+      await p.waitForFunction(()=>[...document.querySelectorAll(".avatar-picker img")].length===27&&[...document.querySelectorAll(".avatar-picker img")].every(img=>img.complete&&img.naturalWidth>0&&img.src.includes("/flat-avatars/")));
       await checkAvatarFrames(p,".avatar-picker .avatar",theme,true);
       await p.screenshot({path:join(out,"electron-"+theme+"-picker.png")});
       await p.locator("dialog[open] .avatar-picker").locator("..").locator("..").getByRole("button",{name:"关闭",exact:true}).click();
     }
     assert.deepEqual(errors,[]);
-    console.log("Electron isolated loopback root: 24 ordinary flat Pai avatars and Ella exclusive avatar, all picker images decoded, no page errors");
+    console.log("Electron isolated loopback root: 26 ordinary static Pai avatars and Ella exclusive avatar, all picker images decoded, no page errors");
   }finally{await app?.close();profile.cleanup();}
 }
 (process.env.SKIFF_QA_SURFACE==="electron"?electronFlow():run()).catch(e=>{console.error(e);process.exitCode=1;});

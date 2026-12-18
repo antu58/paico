@@ -38,7 +38,7 @@ generated:
 - **后台准入**：管理员先登录工作台，从「账号中心 → 管理后台」进入。`/operations`、`/skiff/operations` 及子路径先验证 SSO。访客、普通及禁用账号直接收到 HTTP 404，不跳转。[^deploy]
 - **私网探测**：Nginx 只通过内部位置 `/_internal/ops-auth` 访问 `identity-provider:18082/internal/admin-session`。`IDENTITY_INTERNAL_ADDR=:18082` 不映射到宿主机，不经 Gateway 暴露。常规身份监听 `:18081` 不挂载探测接口。[^deploy]
 - **核心业务与实时通知**：`skiff-server`（业务 API 与节点 WS）、`skiff-notification`（独立 SSE 实时与异步离线推送分发，路由 `/notifications/stream`）、`skiff-bot-runtime`（派派对话运行时，使用外部 CLI）、`skiff-cloud-node`（云电脑编排器）。
-- **存储与基础服务**：`postgres`（PostgreSQL 16）、`redis`（事件广播总线）、`file-service`（`network-base` File Platform，永久保留 24 款普通与艾拉专属共 25 张受保护扁平派派 PNG 头像、历史头像文件、私有用户头像及会话附件原件，用户头像和附件按显式生命周期清理）、`push-service`（独立 PostgreSQL push 库、自建离线推送）。
+- **存储与基础服务**：`postgres`（PostgreSQL 16）、`redis`（事件广播总线）、`file-service`（`network-base` File Platform，永久保留 26 款普通与艾拉专属共 27 张受保护静态派派 PNG 头像、历史头像文件、私有用户头像及会话附件原件，用户头像和附件按显式生命周期清理）、`push-service`（独立 PostgreSQL push 库、自建离线推送）。
 
 派派工作区与云节点任务工作区分别挂载 `bot-workspaces` 与 `worker-workspaces`，由 Core 统一计量。云节点回环 `/healthz` 在 Core 鉴权与用户列表刷新成功后返回 200，刷新失败或超时转为未就绪。[^deploy]
 
@@ -56,7 +56,7 @@ Core 通过内部网络调用 `http://skiff-cloud-node:8091/internal/cloud-uploa
 
 # 标准验收命令
 
-本机 Core 使用仓库根目录的 `server/Dockerfile` 编译并嵌入头像种子及逻辑 ID 映射。资产校验覆盖权威包 48 张 PNG、清单、映射与 shader，服务端 25 张 PNG，以及 iOS、Android 对应资源副本；服务端种子目录仅含规范 PNG。启动健康检查等待 25 张头像永久保留与派派引用回填完成。[^avatars]
+本机 Core 使用仓库根目录的 `server/Dockerfile` 编译并嵌入头像种子及逻辑 ID 映射。资产校验覆盖静态包 64 张 PNG、独立动态资源、清单、映射与 shader，服务端 32 张 PNG，以及 iOS、Android 对应资源副本；服务端种子目录仅含规范 PNG。启动健康检查等待 27 张可选头像永久保留完成，不回写派派资料。[^avatars]
 
 ```bash
 # 1. 头像资产一致性校验及服务端单元测试（含并发竞态检测）

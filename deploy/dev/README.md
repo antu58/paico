@@ -86,7 +86,7 @@ Web 浏览器登录态初始化、恢复可见与成功刷新 OAuth2 令牌时�
 
 - Web 使用标准 OIDC Authorization Code + PKCE，通过站内邮箱验证码表单建立 SSO，启动时可静默复用已有 SSO。当前公开客户端闲置滚动续期为 30 天。Web 的 `skiff-client` 注册 `/callback`；`skiff-client` 和 `skiff-local-cli` 保留原生端 `/skiff/callback`、授权码/刷新/PAT grant 与 `/api/skiff` resource；登录客户端提前两分钟调用 `/oauth2/token` 的 refresh_token grant，保留滚动新令牌。
 - 私有准入：管理员通过运维控制台预创建用户，或运行 `python3 deploy/dev/register_user.py --name "用户名" --email user@example.com`（通过 `--admin-identifier` 交互输入管理员验证码，或输入具备管理权限的最新账号中心访问令牌）。未知账号的验证码申请采用通用响应，不自动注册。
-- 在派派协作域名核对 `/__gateway/readyz`、`/login/`、`/account/`、`/operations/`、`/`、`/callback`、`/skiff/callback`；核对未授权的后台路径及缺失的 JS 均直接返回 404，Web 活跃 SSO 续期不中断应用会话；登录后检查 24 张扁平派派头像、既有派派规范 ID 与文件引用、SSE、外部 CLI、云空间配额。
+- 在派派协作域名核对 `/__gateway/readyz`、`/login/`、`/account/`、`/operations/`、`/`、`/callback`、`/skiff/callback`；核对未授权的后台路径及缺失的 JS 均直接返回 404，Web 活跃 SSO 续期不中断应用会话；登录后检查 27 张可选静态派派头像、既有派派规范 ID 与文件引用、SSE、外部 CLI、云空间配额。
 - 使用部署域名检查 `/__gateway/readyz`；如有额外站点，确认双方路由相互隔离。所有密钥只保存在服务目录的私密路径，不进入 Git 或日志。
 
 公测核心链路使用 [正式网关 REST/SSE 冒烟脚本](../../scripts/README.md)，按记忆或任务操控套件使用隔离测试账号与专用在线执行设备；不使用生产主人的账号或设备。

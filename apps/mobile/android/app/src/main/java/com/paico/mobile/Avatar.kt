@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -63,7 +64,7 @@ internal fun Avatar(
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
-            Image(bitmap, null, Modifier.fillMaxSize(if (circle) 0.86f else 1f), contentScale = ContentScale.Fit)
+            Image(bitmap, null, Modifier.fillMaxSize().scale(if (circle) 0.86f else catalogue.transparentScale(id)), contentScale = ContentScale.Fit)
         } else {
             Text(name.take(1).uppercase().ifBlank { "?" }, fontWeight = FontWeight.SemiBold,
                 color = linear.muted, style = MaterialTheme.typography.labelSmall)

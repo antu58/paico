@@ -1,884 +1,524 @@
 {
-  "schemaVersion": 2,
-  "name": "PaiCo (派派协作) 24 Flat Vector Pai Avatars",
-  "style": "flat-vector-v1",
-  "count": 24,
-  "containerSpec": {
-    "shape": "rounded-square",
-    "borderRadius": "24%",
-    "border": "none",
-    "imageSizing": "100% fill, object-fit: contain, padding: 0",
-    "light": { "defaultBg": "#e2e5ea" },
-    "dark": { "defaultBg": "#23252a" }
-  },
-  "backgrounds": {
-    "mascot:ella": {"light": "#E6E8FC", "dark": "#25273D"},
-    "mascot:cloudlet": {"light": "#D4E4F7", "dark": "#1E2B3B"},
-    "mascot:scallop": {"light": "#FBE8E0", "dark": "#332422"},
-    "mascot:shroom": {"light": "#F9E4DF", "dark": "#332322"},
-    "mascot:crescent": {"light": "#F6EED5", "dark": "#302B1E"},
-    "mascot:bellflower": {"light": "#DFF3E9", "dark": "#1E2E28"},
-    "mascot:snowpuff": {"light": "#D7E7F8", "dark": "#1E2B3A"},
-    "mascot:flutter": {"light": "#ECE5FB", "dark": "#2A233A"},
-    "mascot:cactus": {"light": "#DFF2E8", "dark": "#1E2E27"},
-    "mascot:visual-orange": {"light": "#FBE6DE", "dark": "#332420"},
-    "mascot:narwhal": {"light": "#E1E9FC", "dark": "#21283D"},
-    "mascot:dino": {"light": "#E2F3E6", "dark": "#1F2E24"},
-    "mascot:axolotl": {"light": "#FBE4EC", "dark": "#34222A"},
-    "mascot:starling": {"light": "#F7EED3", "dark": "#312B1E"},
-    "mascot:sproutling": {"light": "#DEF2E7", "dark": "#1D2D25"},
-    "mascot:ember": {"light": "#FBE5DC", "dark": "#34231F"},
-    "mascot:wisp": {"light": "#E5E3F9", "dark": "#26253A"},
-    "mascot:seraph": {"light": "#DCE8F7", "dark": "#1F2A3A"},
-    "mascot:cat": {"light": "#E5E7FC", "dark": "#24263D"},
-    "mascot:jellyfish": {"light": "#FBE5E9", "dark": "#342228"},
-    "mascot:rabbit": {"light": "#F5E2E8", "dark": "#322329"},
-    "mascot:octopus": {"light": "#EAE4FB", "dark": "#28233C"},
-    "mascot:lion": {"light": "#F9EED9", "dark": "#322A1E"},
-    "mascot:hamster": {"light": "#F6EBDD", "dark": "#302820"},
-    "mascot:panda": {"light": "#DFEBE3", "dark": "#212D26"}
-  },
-  "preservationNote": "请保留工程中既有 3D Soft Agents 动态着色器（WebGL/Metal/GLES2）与动态素材，暂不删除，后续另作他用。",
+  "schemaVersion": 3,
+  "count": 26,
+  "paiScale": 1.18,
   "avatars": [
     {
       "index": 1,
-      "code": "C10",
-      "id": "cloudlet",
-      "name": "晴空云朵",
-      "category": "creative",
-      "curatedBg": "#5B8CE8",
-      "svg": "svg/01-cloudlet.svg",
-      "png256": "png-256/01-cloudlet.png",
-      "png512": "png-512/01-cloudlet.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/01-cloudlet.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/01-cloudlet.png"
+      "id": "product",
+      "name": "产品",
+      "group": "pai",
+      "png256": "png-256/01-product.png",
+      "png512": "png-512/01-product.png"
     },
     {
       "index": 2,
-      "code": "C11",
-      "id": "scallop",
-      "name": "珊瑚贝灵",
-      "category": "creative",
-      "curatedBg": "#FCE9DF",
-      "svg": "svg/02-scallop.svg",
-      "png256": "png-256/02-scallop.png",
-      "png512": "png-512/02-scallop.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/02-scallop.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/02-scallop.png"
+      "id": "design",
+      "name": "设计",
+      "group": "pai",
+      "png256": "png-256/02-design.png",
+      "png512": "png-512/02-design.png"
     },
     {
       "index": 3,
-      "code": "C12",
-      "id": "shroom",
-      "name": "蘑菇孢灵",
-      "category": "creative",
-      "curatedBg": "#2A332E",
-      "svg": "svg/03-shroom.svg",
-      "png256": "png-256/03-shroom.png",
-      "png512": "png-512/03-shroom.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/03-shroom.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/03-shroom.png"
+      "id": "development",
+      "name": "开发",
+      "group": "pai",
+      "png256": "png-256/03-development.png",
+      "png512": "png-512/03-development.png"
     },
     {
       "index": 4,
-      "code": "C13",
-      "id": "crescent",
-      "name": "弯月眠灵",
-      "category": "creative",
-      "curatedBg": "#22294D",
-      "svg": "svg/04-crescent.svg",
-      "png256": "png-256/04-crescent.png",
-      "png512": "png-512/04-crescent.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/04-crescent.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/04-crescent.png"
+      "id": "operations",
+      "name": "运营",
+      "group": "pai",
+      "png256": "png-256/04-operations.png",
+      "png512": "png-512/04-operations.png"
     },
     {
       "index": 5,
-      "code": "C14",
-      "id": "bellflower",
-      "name": "铃兰花灵",
-      "category": "creative",
-      "curatedBg": "#213630",
-      "svg": "svg/05-bellflower.svg",
-      "png256": "png-256/05-bellflower.png",
-      "png512": "png-512/05-bellflower.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/05-bellflower.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/05-bellflower.png"
+      "id": "data",
+      "name": "数据",
+      "group": "pai",
+      "png256": "png-256/05-data.png",
+      "png512": "png-512/05-data.png"
     },
     {
       "index": 6,
-      "code": "C15",
-      "id": "snowpuff",
-      "name": "冰晶雪灵",
-      "category": "creative",
-      "curatedBg": "#223759",
-      "svg": "svg/06-snowpuff.svg",
-      "png256": "png-256/06-snowpuff.png",
-      "png512": "png-512/06-snowpuff.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/06-snowpuff.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/06-snowpuff.png"
-    },
-    {
-      "index": 7,
-      "code": "C17",
-      "id": "flutter",
-      "name": "蝶翼梦灵",
-      "category": "creative",
-      "curatedBg": "#2D254A",
-      "svg": "svg/07-flutter.svg",
-      "png256": "png-256/07-flutter.png",
-      "png512": "png-512/07-flutter.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/07-flutter.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/07-flutter.png"
+      "id": "content",
+      "name": "内容",
+      "group": "pai",
+      "png256": "png-256/06-content.png",
+      "png512": "png-512/06-content.png"
     },
     {
       "index": 8,
-      "code": "C18",
+      "id": "video",
+      "name": "视频",
+      "group": "pai",
+      "png256": "png-256/08-video.png",
+      "png512": "png-512/08-video.png"
+    },
+    {
+      "index": 1,
+      "id": "cloudlet",
+      "name": "晴空云朵",
+      "group": "spirit",
+      "png256": "png-256/01-cloudlet.png",
+      "png512": "png-512/01-cloudlet.png"
+    },
+    {
+      "index": 4,
+      "id": "crescent",
+      "name": "弯月眠灵",
+      "group": "spirit",
+      "png256": "png-256/04-crescent.png",
+      "png512": "png-512/04-crescent.png"
+    },
+    {
+      "index": 5,
+      "id": "bellflower",
+      "name": "铃兰花灵",
+      "group": "spirit",
+      "png256": "png-256/05-bellflower.png",
+      "png512": "png-512/05-bellflower.png"
+    },
+    {
+      "index": 6,
+      "id": "snowpuff",
+      "name": "冰晶雪灵",
+      "group": "spirit",
+      "png256": "png-256/06-snowpuff.png",
+      "png512": "png-512/06-snowpuff.png"
+    },
+    {
+      "index": 8,
       "id": "cactus",
       "name": "仙人掌团",
-      "category": "creative",
-      "curatedBg": "#F5ECE0",
-      "svg": "svg/08-cactus.svg",
+      "group": "spirit",
       "png256": "png-256/08-cactus.png",
-      "png512": "png-512/08-cactus.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/08-cactus.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/08-cactus.png"
+      "png512": "png-512/08-cactus.png"
     },
     {
       "index": 9,
-      "code": "C01",
       "id": "visual-orange",
       "name": "云瓣精灵",
-      "category": "creative",
-      "curatedBg": "#202336",
-      "svg": "svg/09-visual-orange.svg",
+      "group": "spirit",
       "png256": "png-256/09-visual-orange.png",
-      "png512": "png-512/09-visual-orange.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/09-visual-orange.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/09-visual-orange.png"
+      "png512": "png-512/09-visual-orange.png"
     },
     {
       "index": 10,
-      "code": "C02",
       "id": "narwhal",
       "name": "小独角鲸",
-      "category": "creative",
-      "curatedBg": "#DDE9FC",
-      "svg": "svg/10-narwhal.svg",
+      "group": "spirit",
       "png256": "png-256/10-narwhal.png",
-      "png512": "png-512/10-narwhal.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/10-narwhal.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/10-narwhal.png"
+      "png512": "png-512/10-narwhal.png"
     },
     {
       "index": 11,
-      "code": "C03",
       "id": "dino",
       "name": "圆脊小龙",
-      "category": "creative",
-      "curatedBg": "#E5F5E6",
-      "svg": "svg/11-dino.svg",
+      "group": "spirit",
       "png256": "png-256/11-dino.png",
-      "png512": "png-512/11-dino.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/11-dino.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/11-dino.png"
+      "png512": "png-512/11-dino.png"
     },
     {
       "index": 12,
-      "code": "C04",
       "id": "axolotl",
       "name": "美西螈",
-      "category": "creative",
-      "curatedBg": "#FCE6ED",
-      "svg": "svg/12-axolotl.svg",
+      "group": "spirit",
       "png256": "png-256/12-axolotl.png",
-      "png512": "png-512/12-axolotl.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/12-axolotl.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/12-axolotl.png"
+      "png512": "png-512/12-axolotl.png"
     },
     {
       "index": 13,
-      "code": "C05",
       "id": "starling",
       "name": "小星灵",
-      "category": "creative",
-      "curatedBg": "#25294C",
-      "svg": "svg/13-starling.svg",
+      "group": "spirit",
       "png256": "png-256/13-starling.png",
-      "png512": "png-512/13-starling.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/13-starling.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/13-starling.png"
+      "png512": "png-512/13-starling.png"
     },
     {
       "index": 14,
-      "code": "C06",
       "id": "sproutling",
       "name": "森灵芽",
-      "category": "creative",
-      "curatedBg": "#E2F4EA",
-      "svg": "svg/14-sproutling.svg",
+      "group": "spirit",
       "png256": "png-256/14-sproutling.png",
-      "png512": "png-512/14-sproutling.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/14-sproutling.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/14-sproutling.png"
+      "png512": "png-512/14-sproutling.png"
     },
     {
       "index": 15,
-      "code": "C07",
       "id": "ember",
       "name": "暖焰灵",
-      "category": "creative",
-      "curatedBg": "#2F2229",
-      "svg": "svg/15-ember.svg",
+      "group": "spirit",
       "png256": "png-256/15-ember.png",
-      "png512": "png-512/15-ember.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/15-ember.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/15-ember.png"
-    },
-    {
-      "index": 16,
-      "code": "C08",
-      "id": "wisp",
-      "name": "极光幽灵",
-      "category": "creative",
-      "curatedBg": "#232645",
-      "svg": "svg/16-wisp.svg",
-      "png256": "png-256/16-wisp.png",
-      "png512": "png-512/16-wisp.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/16-wisp.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/16-wisp.png"
-    },
-    {
-      "index": 17,
-      "code": "C09",
-      "id": "seraph",
-      "name": "双翼云团",
-      "category": "creative",
-      "curatedBg": "#4A7BD6",
-      "svg": "svg/17-seraph.svg",
-      "png256": "png-256/17-seraph.png",
-      "png512": "png-512/17-seraph.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/17-seraph.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/17-seraph.png"
+      "png512": "png-512/15-ember.png"
     },
     {
       "index": 18,
-      "code": "A01",
       "id": "cat",
       "name": "猫",
-      "category": "animal",
-      "curatedBg": "#E2E6FC",
-      "svg": "svg/18-cat.svg",
+      "group": "spirit",
       "png256": "png-256/18-cat.png",
-      "png512": "png-512/18-cat.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/18-cat.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/18-cat.png"
+      "png512": "png-512/18-cat.png"
     },
     {
       "index": 19,
-      "code": "A07",
       "id": "jellyfish",
       "name": "海月水母",
-      "category": "animal",
-      "curatedBg": "#262D4B",
-      "svg": "svg/19-jellyfish.svg",
+      "group": "spirit",
       "png256": "png-256/19-jellyfish.png",
-      "png512": "png-512/19-jellyfish.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/19-jellyfish.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/19-jellyfish.png"
+      "png512": "png-512/19-jellyfish.png"
     },
     {
       "index": 20,
-      "code": "A08",
       "id": "rabbit",
       "name": "长耳兔",
-      "category": "animal",
-      "curatedBg": "#FCE9F0",
-      "svg": "svg/20-rabbit.svg",
+      "group": "spirit",
       "png256": "png-256/20-rabbit.png",
-      "png512": "png-512/20-rabbit.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/20-rabbit.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/20-rabbit.png"
+      "png512": "png-512/20-rabbit.png"
     },
     {
       "index": 21,
-      "code": "A09",
       "id": "octopus",
       "name": "章鱼",
-      "category": "animal",
-      "curatedBg": "#EAE4FC",
-      "svg": "svg/21-octopus.svg",
+      "group": "spirit",
       "png256": "png-256/21-octopus.png",
-      "png512": "png-512/21-octopus.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/21-octopus.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/21-octopus.png"
+      "png512": "png-512/21-octopus.png"
     },
     {
       "index": 22,
-      "code": "A11",
       "id": "lion",
       "name": "狮子",
-      "category": "animal",
-      "curatedBg": "#FFF1D6",
-      "svg": "svg/22-lion.svg",
+      "group": "spirit",
       "png256": "png-256/22-lion.png",
-      "png512": "png-512/22-lion.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/22-lion.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/22-lion.png"
+      "png512": "png-512/22-lion.png"
     },
     {
       "index": 23,
-      "code": "A13",
       "id": "hamster",
       "name": "仓鼠",
-      "category": "animal",
-      "curatedBg": "#FBF0E0",
-      "svg": "svg/23-hamster.svg",
+      "group": "spirit",
       "png256": "png-256/23-hamster.png",
-      "png512": "png-512/23-hamster.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/23-hamster.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/23-hamster.png"
+      "png512": "png-512/23-hamster.png"
     },
     {
       "index": 24,
-      "code": "A19",
       "id": "panda",
       "name": "大熊猫",
-      "category": "animal",
-      "curatedBg": "#4E8F6B",
-      "svg": "svg/24-panda.svg",
+      "group": "spirit",
       "png256": "png-256/24-panda.png",
-      "png512": "png-512/24-panda.png",
-      "opaqueCuratedSvg": "opaque-curated-svg/24-panda.svg",
-      "opaqueCuratedPng512": "opaque-curated-png-512/24-panda.png"
+      "png512": "png-512/24-panda.png"
+    }
+  ],
+  "exclusiveAvatar": {
+    "index": 0,
+    "id": "ella",
+    "name": "艾拉",
+    "group": "pai",
+    "png256": "png-256/00-ella.png",
+    "png512": "png-512/00-ella.png",
+    "exclusiveTo": "ella"
+  },
+  "retiredAvatars": [
+    {
+      "index": 2,
+      "id": "scallop",
+      "name": "珊瑚贝灵",
+      "group": "spirit",
+      "png256": "png-256/02-scallop.png",
+      "png512": "png-512/02-scallop.png"
+    },
+    {
+      "index": 3,
+      "id": "shroom",
+      "name": "蘑菇孢灵",
+      "group": "spirit",
+      "png256": "png-256/03-shroom.png",
+      "png512": "png-512/03-shroom.png"
+    },
+    {
+      "index": 7,
+      "id": "flutter",
+      "name": "蝶翼梦灵",
+      "group": "spirit",
+      "png256": "png-256/07-flutter.png",
+      "png512": "png-512/07-flutter.png"
+    },
+    {
+      "index": 16,
+      "id": "wisp",
+      "name": "极光幽灵",
+      "group": "spirit",
+      "png256": "png-256/16-wisp.png",
+      "png512": "png-512/16-wisp.png"
+    },
+    {
+      "index": 17,
+      "id": "seraph",
+      "name": "双翼云团",
+      "group": "spirit",
+      "png256": "png-256/17-seraph.png",
+      "png512": "png-512/17-seraph.png"
     }
   ],
   "files": {
-    "index.html": {
-      "bytes": 10999,
-      "sha256": "870417349d68dfea413aef11a1ef8f3062cb0b2ada6b69a30372c8be673633e2"
+    "png-256/00-ella.png": {
+      "bytes": 38231,
+      "sha256": "cecc92b0d4e1f6e9d7bcacb61286334e873e705a604f3d9a255c0dc4d2e29abb"
     },
-    "preview-flat-final.png": {
-      "bytes": 528127,
-      "sha256": "2666196af739a92a1270f67ad8366d578e72df89c109a1a74459eacb735167f1"
+    "png-512/00-ella.png": {
+      "bytes": 103009,
+      "sha256": "de96eefbb21f5a2b9d92d124966e057c1e9ea25343f2b31fc3acf170856ec1ad"
     },
-    "svg/01-cloudlet.svg": {
-      "bytes": 736,
-      "sha256": "d2b387807a24424ffda90d88fb354ae165bd520725ca9aa26619f2438d3c8b39"
+    "png-256/01-product.png": {
+      "bytes": 44571,
+      "sha256": "3cf387215333a50c2c0434152d2c1ddefe5f234bc4947fc392079598b8a2eaae"
     },
-    "svg/02-scallop.svg": {
-      "bytes": 717,
-      "sha256": "d6ec7cf0983fb4d454c958e20224b556e2762df8c31609f560812847ac7e0aea"
+    "png-512/01-product.png": {
+      "bytes": 120151,
+      "sha256": "7f295b5fc3853e285521aed2fba5c376dd589a043a956ecc69fa122f8498dd89"
     },
-    "svg/03-shroom.svg": {
-      "bytes": 817,
-      "sha256": "c9180df67be738da998c6c21e27b3a237f00d9b2239516683e7aed779d388ebf"
+    "png-256/02-design.png": {
+      "bytes": 44214,
+      "sha256": "064f43f8916264584c600767888a57f07f87607f57fa997935837e72c4ba8f6e"
     },
-    "svg/04-crescent.svg": {
-      "bytes": 537,
-      "sha256": "e45d6fd7ac8547d255945925ea53eda9c12d4d8148508cef9668895e767e3868"
+    "png-512/02-design.png": {
+      "bytes": 127159,
+      "sha256": "9362d9d52992fe94671ad19077fea52d54d1236daf9466814f656353fd5013c2"
     },
-    "svg/05-bellflower.svg": {
-      "bytes": 669,
-      "sha256": "4adbcb3a458d143dbdeb13fe32fcaaecc5c96c7a95d0561afe00cd98f3054751"
+    "png-256/03-development.png": {
+      "bytes": 56019,
+      "sha256": "cf7c12d55314b6f5c5caa6bf1134d29caf56971541b708f3835f8b0075b57ece"
     },
-    "svg/06-snowpuff.svg": {
-      "bytes": 758,
-      "sha256": "191351a7894af81fb044ebc2b3215a3071f027811ed1889950f06c754da8fd7e"
+    "png-512/03-development.png": {
+      "bytes": 157912,
+      "sha256": "0469e86e729310b361e5e70f990126788fc9d9068f9147fbb2e12e1738419c5b"
     },
-    "svg/07-flutter.svg": {
-      "bytes": 695,
-      "sha256": "3d0a429acc10a4b7f752d137f7b33280a86e0b581770fcdd32a982f271789f68"
+    "png-256/04-operations.png": {
+      "bytes": 49647,
+      "sha256": "dea6e6891dd115af304c601028383be770193b8e12dfbf4c9987df07f3365bee"
     },
-    "svg/08-cactus.svg": {
-      "bytes": 836,
-      "sha256": "db12d7fc3629fe0651dfcde2329a0f204f74a9e4de3a4485ee2c83ab73006c5f"
+    "png-512/04-operations.png": {
+      "bytes": 139213,
+      "sha256": "0085a550064006752a92857e19f355c3b8bd979fdafdc9cb449514e3b7f813cc"
     },
-    "svg/09-visual-orange.svg": {
-      "bytes": 628,
-      "sha256": "c171849bfb7f777b5f8b3c55ba0f736f6551578a34eefee9e93612caa584eb8d"
+    "png-256/05-data.png": {
+      "bytes": 45052,
+      "sha256": "6845c5609b5e4909c491fac61a434bd922331eebeb16d0282c4734d10299c6a9"
     },
-    "svg/10-narwhal.svg": {
-      "bytes": 557,
-      "sha256": "6b46a518a1187a43513023dc92d54c49e4b83eaffdffa6876150e311f919a1c6"
+    "png-512/05-data.png": {
+      "bytes": 129021,
+      "sha256": "88a3f8c0cf0b0e2404e475f39711561ca2dd4381a7dfa13e226f6ed310bb9712"
     },
-    "svg/11-dino.svg": {
-      "bytes": 706,
-      "sha256": "c67105a3952fded486ffb65ab763e85906864096aada9b5980277ba0d342726b"
+    "png-256/06-content.png": {
+      "bytes": 45816,
+      "sha256": "0f846b55e99e3d2d280b83d5aa3feb8d7505a9174c09c4333a0b57f6a0e124a4"
     },
-    "svg/12-axolotl.svg": {
-      "bytes": 1127,
-      "sha256": "5d65e186497fa1efb985d5f64394c6f7c8b2f0c089b3476fb8b740e688e7677a"
+    "png-512/06-content.png": {
+      "bytes": 123077,
+      "sha256": "6e35adac651b1ce0a28799410337c9b7de3f8fef2e378ab1e5303599a4307b7d"
     },
-    "svg/13-starling.svg": {
-      "bytes": 616,
-      "sha256": "893029d0eaa30dcba22eea12f875b53db5dc615f10eaaa05f22caa1a7cff861a"
+    "png-256/08-video.png": {
+      "bytes": 45848,
+      "sha256": "a4e13cc313cfc66e4a061a51b5c0f6448031533bcc25ab576d6ede5751a98536"
     },
-    "svg/14-sproutling.svg": {
-      "bytes": 769,
-      "sha256": "19f02d041a2809e8654295f5564c4d380d081169b8bec39614b74c40d3f0d836"
-    },
-    "svg/15-ember.svg": {
-      "bytes": 675,
-      "sha256": "6b774c52e1c7b52406364b7ea71fc9bf50ffdc359682a2735d1f3fa4da0aa985"
-    },
-    "svg/16-wisp.svg": {
-      "bytes": 957,
-      "sha256": "8023431d4a35b3c57a1f2385f133fce7232d1ab2025efb01e56ad112779b51da"
-    },
-    "svg/17-seraph.svg": {
-      "bytes": 806,
-      "sha256": "81d4481a9ebfa41ebc25a703d878843d4f5b1763286df60b7e3d15d1e071319a"
-    },
-    "svg/18-cat.svg": {
-      "bytes": 611,
-      "sha256": "5d0da2abd0269807a8f81a67af9576d95b5715d0710ba0ae4133a47177721f10"
-    },
-    "svg/19-jellyfish.svg": {
-      "bytes": 740,
-      "sha256": "240d792e775fbc0d8a3507dc90fb1f0ef15a387eec51ceccbe2af3163e23eb7d"
-    },
-    "svg/20-rabbit.svg": {
-      "bytes": 810,
-      "sha256": "81dc2226f3c8d274ba5a871d3dd6c6c2f500bbb474a1657b8b4d6ef89ce13160"
-    },
-    "svg/21-octopus.svg": {
-      "bytes": 939,
-      "sha256": "f3ba530f552cf1874b87611ec9b8baaafdacdb6c454e5e3cb8e50296efc03bc3"
-    },
-    "svg/22-lion.svg": {
-      "bytes": 829,
-      "sha256": "5832a294003f1060e8e992410e39689223d6abe25821108ef6cb272ad805eabc"
-    },
-    "svg/23-hamster.svg": {
-      "bytes": 678,
-      "sha256": "0d726e76fb414e1af96343b6eeda21174614991c20f4823dd73162352f2c0921"
-    },
-    "svg/24-panda.svg": {
-      "bytes": 666,
-      "sha256": "da998639fef6f450b588c52fe303d1cda9e67909ce4daa61bbc6a2e49aa50306"
-    },
-    "opaque-curated-svg/01-cloudlet.svg": {
-      "bytes": 869,
-      "sha256": "40445e3b91e34a2a3dc71f61a38318f970d765ea76df5de675af636dc0f6ab8f"
-    },
-    "opaque-curated-svg/02-scallop.svg": {
-      "bytes": 850,
-      "sha256": "6344347cb96fd3a815f52274a0f7e55d525bb13ded2f865cc5b039bc7da132b9"
-    },
-    "opaque-curated-svg/03-shroom.svg": {
-      "bytes": 950,
-      "sha256": "505adb1edce39f803903d83afb23c846ed479e3a22a860609743d01defd78a6a"
-    },
-    "opaque-curated-svg/04-crescent.svg": {
-      "bytes": 670,
-      "sha256": "d60861cd2c3368a32bb32a80a8efc993288bc82751c82be7b21e8c8f55873596"
-    },
-    "opaque-curated-svg/05-bellflower.svg": {
-      "bytes": 802,
-      "sha256": "5cace28c6b8d8022068ea7ff54a3a95971f4654dfda01527449117f3a53979c2"
-    },
-    "opaque-curated-svg/06-snowpuff.svg": {
-      "bytes": 891,
-      "sha256": "80a613d21835d912aa08b7b5438979e355c0dcae52bae63926e13090912fc719"
-    },
-    "opaque-curated-svg/07-flutter.svg": {
-      "bytes": 828,
-      "sha256": "cf20f9b8bdeb25b339f0fce1e4923f611935c2802ed3d1a5ad3df545ecf14cce"
-    },
-    "opaque-curated-svg/08-cactus.svg": {
-      "bytes": 969,
-      "sha256": "b9c1200ce2aa90ddb9c3615db922d17313526e44804e6fe89774a70ceb58f8ac"
-    },
-    "opaque-curated-svg/09-visual-orange.svg": {
-      "bytes": 761,
-      "sha256": "74031d2d934fd1734815f45fa2ac5fa8c4b9b4eccaecf198fd6bfae84be3f6bd"
-    },
-    "opaque-curated-svg/10-narwhal.svg": {
-      "bytes": 690,
-      "sha256": "23fbab80da2b0ade9e96f07fbdb0e4d366ae1fcc9feefb532d70c714168c02f5"
-    },
-    "opaque-curated-svg/11-dino.svg": {
-      "bytes": 839,
-      "sha256": "c0fce7141c209134f340df52d8048ccab1c4631f00b828cc861bd1b39154308f"
-    },
-    "opaque-curated-svg/12-axolotl.svg": {
-      "bytes": 1260,
-      "sha256": "dc932fc7930a00f3d9b82a317305b615ad84afea0ada5d5c33a7214b3439748e"
-    },
-    "opaque-curated-svg/13-starling.svg": {
-      "bytes": 749,
-      "sha256": "cd7e0e7bf126da09797dd79fd0e7efbdbe439bee045f97c738c43209c62078be"
-    },
-    "opaque-curated-svg/14-sproutling.svg": {
-      "bytes": 902,
-      "sha256": "dd68a93a708537ac6c045c33157fa7de2c2ba02f179654509b07d36cee241e50"
-    },
-    "opaque-curated-svg/15-ember.svg": {
-      "bytes": 808,
-      "sha256": "61e5348c8cd6588ab673895c6db708d09c55f1810168dad23159f1928db1fb22"
-    },
-    "opaque-curated-svg/16-wisp.svg": {
-      "bytes": 1090,
-      "sha256": "62683239d8635109867f4398282e753f57552e3fcb3794c1653eac5ccd49bf6e"
-    },
-    "opaque-curated-svg/17-seraph.svg": {
-      "bytes": 939,
-      "sha256": "33f6dd5e839815c0639259139143572eeb2ad006b2a6ec337acb0fc27733db15"
-    },
-    "opaque-curated-svg/18-cat.svg": {
-      "bytes": 744,
-      "sha256": "316efdbc6afa2467fef600165666e93c1b1d001bf635c9ddf2f3931f94471ffd"
-    },
-    "opaque-curated-svg/19-jellyfish.svg": {
-      "bytes": 873,
-      "sha256": "b9c20b1f2745f8f74878be8a6f4a71ae66eadfaddc739c842c79ac545607fe0f"
-    },
-    "opaque-curated-svg/20-rabbit.svg": {
-      "bytes": 943,
-      "sha256": "94cd675ac04a2bb587db62c981711dcebdd7c6b9a7224af0065849dacb05965b"
-    },
-    "opaque-curated-svg/21-octopus.svg": {
-      "bytes": 1072,
-      "sha256": "dc8eafb2beb216a23f47b5363834d9dd7a92f09022ca6fa3b0ace3bb6950cc44"
-    },
-    "opaque-curated-svg/22-lion.svg": {
-      "bytes": 962,
-      "sha256": "87f0ba5cf0853aace9d5e107388c3e3ebcfe31245f91d4da968d511592e01730"
-    },
-    "opaque-curated-svg/23-hamster.svg": {
-      "bytes": 811,
-      "sha256": "83868bed44b02e7a09c705cbc8a94a4195d0359a0845abdbe2138119a0e3b9c7"
-    },
-    "opaque-curated-svg/24-panda.svg": {
-      "bytes": 799,
-      "sha256": "8344f7995506d323980166d5cdc7e02401fe23f35507bd7b132780709e169b11"
+    "png-512/08-video.png": {
+      "bytes": 121863,
+      "sha256": "755310ababd3c8f15c0b9e84efc3904eb9560c59960eb6ca9f6082713c41ba66"
     },
     "png-256/01-cloudlet.png": {
-      "bytes": 3917,
-      "sha256": "e178ccb4480463ad17a003fd89df3340c7a6f89c14b9bbf9cca32f5da26d6a64"
+      "bytes": 32824,
+      "sha256": "94a019373a384b1de4cc00c6533bc6f978dd3f8f5c5cb0633320b271a829cf0f"
+    },
+    "png-512/01-cloudlet.png": {
+      "bytes": 93413,
+      "sha256": "654556a389f723132d5e64026dcbe079155d3f53e9606dc351b3f941beaa734e"
+    },
+    "png-256/04-crescent.png": {
+      "bytes": 40050,
+      "sha256": "f728101e7b27c9e23a2412b0befc002c490c9ffad54eaee1599c6fa38cfe8705"
+    },
+    "png-512/04-crescent.png": {
+      "bytes": 115639,
+      "sha256": "c5c167c8079d8f17dd985541e7b43eeff3badb5bc1f2e407837e0a19c9682cc3"
+    },
+    "png-256/05-bellflower.png": {
+      "bytes": 39072,
+      "sha256": "f1c40e1d2deb0cd678004801553f05078d270b43a79918541165af22d790bb37"
+    },
+    "png-512/05-bellflower.png": {
+      "bytes": 111468,
+      "sha256": "48860e17f5ce41c9138613209ec53d7657cd928eb740326492cffd3ff5775d07"
+    },
+    "png-256/06-snowpuff.png": {
+      "bytes": 40215,
+      "sha256": "a1868ca3d3b8003678c0bdc5f864b640059bb38f5eaeb0c5b1e3e94368455f6e"
+    },
+    "png-512/06-snowpuff.png": {
+      "bytes": 117319,
+      "sha256": "e1b6e6f490c10b53974002103d862048fa8fa23f41f0b8fc084e3ef95bf9f63a"
+    },
+    "png-256/08-cactus.png": {
+      "bytes": 41558,
+      "sha256": "64002651bf5ccecbfa11dea4bbc5951b3d794adba1ac3dfbaabb472d5d7466f1"
+    },
+    "png-512/08-cactus.png": {
+      "bytes": 119500,
+      "sha256": "237e5ae1780a1ecd318882c72fc02ab7771644579fe093a0d094f636bfbd4d18"
+    },
+    "png-256/09-visual-orange.png": {
+      "bytes": 43021,
+      "sha256": "af1b9c27d57a3267dc30a1f66aab38120e33260e71d02422a01e407f5a48f75e"
+    },
+    "png-512/09-visual-orange.png": {
+      "bytes": 124579,
+      "sha256": "b018489de56dc8d58c51616fd71208a98f4e9aafa48a99e6f90ae9accda92708"
+    },
+    "png-256/10-narwhal.png": {
+      "bytes": 32075,
+      "sha256": "3edeef49b214f3d3751a97fe09dda81c097e1e16db04e66e3dca8e3de1bba66c"
+    },
+    "png-512/10-narwhal.png": {
+      "bytes": 91645,
+      "sha256": "047ed945430c12b4c382664ebc38f9c7747eaef67611287ee64adb0f741b55d9"
+    },
+    "png-256/11-dino.png": {
+      "bytes": 45153,
+      "sha256": "652cd8b2661bf3b9735598fcb0697cb34be0a1e0a4c2aca108e3848e90cc4c5c"
+    },
+    "png-512/11-dino.png": {
+      "bytes": 128123,
+      "sha256": "3a1ff73444814085dfd9e0db6a10a3d44b69b5510af96ca44e3acf6b11da828a"
+    },
+    "png-256/12-axolotl.png": {
+      "bytes": 39544,
+      "sha256": "e9142bca5b99b76747f9a25b7eebc81e5d90e0ba9b7be2a67460e501a4c8e84e"
+    },
+    "png-512/12-axolotl.png": {
+      "bytes": 112499,
+      "sha256": "8e5bf4d9bce61e5e615e56fb21cdc76508bd831cfc60b1742e076081b3151fce"
+    },
+    "png-256/13-starling.png": {
+      "bytes": 40923,
+      "sha256": "24019db1f05f7fa01b35664e3e71bb9d92e7a79264fa6f19c3c8bdb09f828b54"
+    },
+    "png-512/13-starling.png": {
+      "bytes": 118780,
+      "sha256": "ab7348cbfb156caddca065d1cecffb990c952a96cc28da88445cc00447fe18f9"
+    },
+    "png-256/14-sproutling.png": {
+      "bytes": 42764,
+      "sha256": "9aaed8a15595ac666b7b3d14bc39eb3c1d665e1ab9705c77255dc1e54a194dd8"
+    },
+    "png-512/14-sproutling.png": {
+      "bytes": 121364,
+      "sha256": "57f1ec35ae0896b0afb99d5afaa92d0b6526e05b2948916954244d124bbd72ba"
+    },
+    "png-256/15-ember.png": {
+      "bytes": 40783,
+      "sha256": "3c21da3d2a38043b2ded62ac784d039bb09d521b6635c1554a90341bac211bd9"
+    },
+    "png-512/15-ember.png": {
+      "bytes": 118103,
+      "sha256": "bb1b389fc7643b975c0ffd7eb456d180d396195911abb29c65fddf302e0d29e1"
+    },
+    "png-256/18-cat.png": {
+      "bytes": 42229,
+      "sha256": "9731df0e168b1f5c9d248142396b9989710c946205d029d39eaf19a8e4915946"
+    },
+    "png-512/18-cat.png": {
+      "bytes": 120047,
+      "sha256": "f021c7b23751ecfbbc810823bd7d72097e4a3bb91acbff15c9ed9fa1259b4501"
+    },
+    "png-256/19-jellyfish.png": {
+      "bytes": 44365,
+      "sha256": "8963755168360109d76d7d435829cd5719727f38d98db6e61787622a1ffc7fab"
+    },
+    "png-512/19-jellyfish.png": {
+      "bytes": 127263,
+      "sha256": "0abd0feb890614a08899828b24fa416238a9bfc93696ba05c3e2f2fd829db27a"
+    },
+    "png-256/20-rabbit.png": {
+      "bytes": 40901,
+      "sha256": "c1fde448b6c0a6b3f570ce89d448b7b23cbb4d27622fefc6f4dc1daacb8785d8"
+    },
+    "png-512/20-rabbit.png": {
+      "bytes": 115675,
+      "sha256": "8f43037174f504618ed8cea1012aa8091a541155d9162b47111890bf84aca8b8"
+    },
+    "png-256/21-octopus.png": {
+      "bytes": 42004,
+      "sha256": "53b1ac29fbc917894af1d8d87c5fb02d9c0f363b1003ef62c13d2f105378946f"
+    },
+    "png-512/21-octopus.png": {
+      "bytes": 120278,
+      "sha256": "81ab3af30ae8e8c8d6c876d7053a252d29de6ddb08bc633709f701f2c6a54c6d"
+    },
+    "png-256/22-lion.png": {
+      "bytes": 51070,
+      "sha256": "28ff99fb73e7c90f08026f840001238a9aea67f1238cd2917836a503bee7e307"
+    },
+    "png-512/22-lion.png": {
+      "bytes": 150046,
+      "sha256": "063baddb833b0080ba9f4abcbe0ec8b7abdfa7a454037e46472d101ae745c355"
+    },
+    "png-256/23-hamster.png": {
+      "bytes": 42891,
+      "sha256": "474bc1ebcc98d19df4c26dab217327558181763f0f6b1bcd30ad455775950f3b"
+    },
+    "png-512/23-hamster.png": {
+      "bytes": 117265,
+      "sha256": "b5d69a6cb6e4de8b4886ad660baafc762e4f373fb982572ea57ca60f914ff562"
+    },
+    "png-256/24-panda.png": {
+      "bytes": 45480,
+      "sha256": "e9accdfa4aac081039033cec923f1983d3afd49b2580b56e0793021c329a8a73"
+    },
+    "png-512/24-panda.png": {
+      "bytes": 126712,
+      "sha256": "d19e7eb578433d63a1cadffac4ba02664a35c222aa8c7862a520b9625ffa5f43"
     },
     "png-256/02-scallop.png": {
       "bytes": 4401,
       "sha256": "97441ae7c80c88b01d19249bfde4128a479b1bea606c2dfab4a4db06b711b102"
     },
-    "png-256/03-shroom.png": {
-      "bytes": 4938,
-      "sha256": "a1c1993f60815cc16d95731dafac45550785ad9e4733e85ae7ca44f11426b5ae"
-    },
-    "png-256/04-crescent.png": {
-      "bytes": 4063,
-      "sha256": "19668d2072ccbd303b5460fbe01ada528a592d4093867e660a758f01d4709858"
-    },
-    "png-256/05-bellflower.png": {
-      "bytes": 3824,
-      "sha256": "3221b5082d0829dc19abe17bec2b34874ffb680c746da032f42b279dc25ceeb9"
-    },
-    "png-256/06-snowpuff.png": {
-      "bytes": 5550,
-      "sha256": "be99449516fe3839c40899304188cd9e366467eca6fa9908bc29e35021e5740e"
-    },
-    "png-256/07-flutter.png": {
-      "bytes": 4577,
-      "sha256": "aec527cffe53918bf704639d7a238bb796b729c26200d1e3b98d705dfa613bdd"
-    },
-    "png-256/08-cactus.png": {
-      "bytes": 4148,
-      "sha256": "de93522e24e9b166437d95ad087adda12523d84bba4a125ef13a09f6e0dce17e"
-    },
-    "png-256/09-visual-orange.png": {
-      "bytes": 3944,
-      "sha256": "bc7cd32addba3c58acbfbf6bd80f11632702335719792e39577491c878d42d52"
-    },
-    "png-256/10-narwhal.png": {
-      "bytes": 3759,
-      "sha256": "ddeebff410421df257502220cbc7aa2c03ab3cd3a4d2b6aeba735f285d8df259"
-    },
-    "png-256/11-dino.png": {
-      "bytes": 4448,
-      "sha256": "36f835731a26b7867ce28a8b9c1b1d83517ddc9ebf7b29bf693c207aeea9ca6c"
-    },
-    "png-256/12-axolotl.png": {
-      "bytes": 5170,
-      "sha256": "3fce39c712d0ca34e2f5f5c048f1a681aca486098d38cdd22648a95012a91700"
-    },
-    "png-256/13-starling.png": {
-      "bytes": 3959,
-      "sha256": "978d8335b57ba016226843f7191c08a0cece01b49cc4bfede10be9785bbceee6"
-    },
-    "png-256/14-sproutling.png": {
-      "bytes": 4960,
-      "sha256": "03a1c234ae282686caf3417abf61dbdab9d536d6bd45d7128d5955cc63a81470"
-    },
-    "png-256/15-ember.png": {
-      "bytes": 5151,
-      "sha256": "4e2cc8eaaf6587d1fdde41f84340e2666d76ce728b494b1228a8aa65238dc99a"
-    },
-    "png-256/16-wisp.png": {
-      "bytes": 3880,
-      "sha256": "68734e7e59e602faa666ec1d1d5661143bd9c69dd2d8f31beb1be6315fae8c76"
-    },
-    "png-256/17-seraph.png": {
-      "bytes": 4207,
-      "sha256": "a834f7c2f69fffc67e0fd90cb3bc8c0c7296f07c4a2edc25bb24616c67569a5b"
-    },
-    "png-256/18-cat.png": {
-      "bytes": 4024,
-      "sha256": "32cab3f9596d501b1cedc69096bd4630dd70d9ae03cdb5d21007a8acd365927f"
-    },
-    "png-256/19-jellyfish.png": {
-      "bytes": 3663,
-      "sha256": "b8e5bef71d8743ce1205d2ec935838604ef82a77470b1466817221b8ab640f75"
-    },
-    "png-256/20-rabbit.png": {
-      "bytes": 4362,
-      "sha256": "d90bd65dcffc1d04cb43fc93b09b7c2a9ad98cc0b536f15adf1769ae1609a430"
-    },
-    "png-256/21-octopus.png": {
-      "bytes": 5189,
-      "sha256": "2cd0ef9280971edd788acfc85d4028b50922ed78b9105f7ea2d20047142680b8"
-    },
-    "png-256/22-lion.png": {
-      "bytes": 5772,
-      "sha256": "5e376211e80c9653a0f24c4b9ba0925db4f2d9ef0ed7e48aa7c1c124926ef278"
-    },
-    "png-256/23-hamster.png": {
-      "bytes": 5227,
-      "sha256": "d19f89c2356ec79d175b4f89f7c4c9c54782d2993f78b41a37bf7f6e9f787740"
-    },
-    "png-256/24-panda.png": {
-      "bytes": 4178,
-      "sha256": "0ef1adeb369b17a1fc7387e6dd0470c30bb939d1b2291afd45861101cda2b29f"
-    },
-    "opaque-curated-png-512/01-cloudlet.png": {
-      "bytes": 6864,
-      "sha256": "392d080eb3d0c1db34d67c813c6baa1efce0a7a5374506ccb8fcde03c4f994de"
-    },
-    "opaque-curated-png-512/02-scallop.png": {
-      "bytes": 7554,
-      "sha256": "b65f5c76b4f6dbdf27f5d7e03305e438f4e9cdf414f5ffafd7144d8589c5369b"
-    },
-    "opaque-curated-png-512/03-shroom.png": {
-      "bytes": 9094,
-      "sha256": "97ff2fbbeee20217cf857e88dd817143b616e4b8d9040c84a482b2efc4499ff2"
-    },
-    "opaque-curated-png-512/04-crescent.png": {
-      "bytes": 7611,
-      "sha256": "f0e487ea16c9bb75bace684c8a70cac8f5e7abc2978cee8b94ddc3ec9bd7645f"
-    },
-    "opaque-curated-png-512/05-bellflower.png": {
-      "bytes": 7301,
-      "sha256": "318956770e69f02cb8910b74d754ed496e0f006d5679e8c946f9a7d0ec8d7b34"
-    },
-    "opaque-curated-png-512/06-snowpuff.png": {
-      "bytes": 10652,
-      "sha256": "785102a0c742b6631950ea74316bd2061129d231103862d9660dcb257b6938a6"
-    },
-    "opaque-curated-png-512/07-flutter.png": {
-      "bytes": 9207,
-      "sha256": "0639eb56a064fdc7aa94c382377020e65773e9a46cb5cb72e141014b232ffa03"
-    },
-    "opaque-curated-png-512/08-cactus.png": {
-      "bytes": 8079,
-      "sha256": "9aba3e7580a16441e92016c2a0a9835a7e90e09dbd511a8f138589e9763d5c81"
-    },
-    "opaque-curated-png-512/09-visual-orange.png": {
-      "bytes": 7189,
-      "sha256": "fa5ced8c9df7be554cc4b46d3d807afeb43349fb9d844f91ab1a9ce3c22b56d7"
-    },
-    "opaque-curated-png-512/10-narwhal.png": {
-      "bytes": 6570,
-      "sha256": "f63ed070d9236a47689076813772d4c5e38d43bdfdaf01795a303a1283d624e5"
-    },
-    "opaque-curated-png-512/11-dino.png": {
-      "bytes": 8057,
-      "sha256": "cc1d39b71034dd752e42b2d71cf03995d64b8abdd87b0ef020c7773fddc47130"
-    },
-    "opaque-curated-png-512/12-axolotl.png": {
-      "bytes": 8868,
-      "sha256": "4e84e9225504224af726c06203480a104f232597eec72b0572bdeb9c9892eb11"
-    },
-    "opaque-curated-png-512/13-starling.png": {
-      "bytes": 7458,
-      "sha256": "cfbcafe3995e1a0809ad083c0ca4cfc6c4cd2259251e39c1709e9df73917d8c9"
-    },
-    "opaque-curated-png-512/14-sproutling.png": {
-      "bytes": 8376,
-      "sha256": "137a9106a717ef18d2c3549acc79249001020615d0c9f78685f2dfe5f2365ce0"
-    },
-    "opaque-curated-png-512/15-ember.png": {
-      "bytes": 9304,
-      "sha256": "003bca287e8667909b6cbaa36777e69f86f5aa7f7cb3bdd62861a1541ff72a42"
-    },
-    "opaque-curated-png-512/16-wisp.png": {
-      "bytes": 7270,
-      "sha256": "fdd2f64efdf5160dd8924470675ff51830a457374661d8747dba684e8ecc0262"
-    },
-    "opaque-curated-png-512/17-seraph.png": {
-      "bytes": 7850,
-      "sha256": "af1c161ac011d953157fe7771adcd493ad6d84646401c70eb5b98b6507ec8bb4"
-    },
-    "opaque-curated-png-512/18-cat.png": {
-      "bytes": 7160,
-      "sha256": "e1f0ab18a517d752d0716379a2b27826428b1ab14dea75ec9a97ffb2f75f4bcf"
-    },
-    "opaque-curated-png-512/19-jellyfish.png": {
-      "bytes": 7553,
-      "sha256": "600206c5ab923c19c323cebb0ca118ae6953f86d62f9fce6d69826e69391b0e8"
-    },
-    "opaque-curated-png-512/20-rabbit.png": {
-      "bytes": 7099,
-      "sha256": "cde1a02394549d083c43a5acd3b869a3cf6156fd9e90b755bba975a22626ed0c"
-    },
-    "opaque-curated-png-512/21-octopus.png": {
-      "bytes": 8839,
-      "sha256": "e73f4b43b2b94ac031cf793a7f0e8ad81462627ccf65966302d7f0e88da61c19"
-    },
-    "opaque-curated-png-512/22-lion.png": {
-      "bytes": 11648,
-      "sha256": "8791c02393bb52ff4dec4e0729bc4a275392c57a19addb487f936d6ba1bad75d"
-    },
-    "opaque-curated-png-512/23-hamster.png": {
-      "bytes": 9690,
-      "sha256": "47f03587faf332dbc1fe98752a6249eb2293f3d4e9979120e8f40a6706ac9cee"
-    },
-    "opaque-curated-png-512/24-panda.png": {
-      "bytes": 8224,
-      "sha256": "752669a5ccde9fd3d4b754e4b9143cab498f16d45308c459636448120faa6003"
-    },
-    "png-512/01-cloudlet.png": {
-      "bytes": 8923,
-      "sha256": "6697b5bd44e7c18c013a6cae4193da6e7ffaf2337ee02b4cc7ba8ad3a8a1441c"
-    },
     "png-512/02-scallop.png": {
       "bytes": 10187,
       "sha256": "65a619b204974f857a55646b0ea2deee73402d8c7af2e6aa86626fdc27627f07"
+    },
+    "png-256/03-shroom.png": {
+      "bytes": 4938,
+      "sha256": "a1c1993f60815cc16d95731dafac45550785ad9e4733e85ae7ca44f11426b5ae"
     },
     "png-512/03-shroom.png": {
       "bytes": 11369,
       "sha256": "877c1bf79f0b00a19c43108b467333a619d4a7e70fa3a30e4a6a4df5e0730595"
     },
-    "png-512/04-crescent.png": {
-      "bytes": 9420,
-      "sha256": "d26d188f75726dab44621f1946685dd080cfbf580f9e4bf17c19e3350a389b40"
-    },
-    "png-512/05-bellflower.png": {
-      "bytes": 8876,
-      "sha256": "e576f0de9fb328caf7984142b4620e1cf74d88914b772fc00d23865bb72b03a4"
-    },
-    "png-512/06-snowpuff.png": {
-      "bytes": 12716,
-      "sha256": "3de0ac99498632a7151eadcb20da012205d8bdd1f17273087d4b9952c501308a"
+    "png-256/07-flutter.png": {
+      "bytes": 4577,
+      "sha256": "aec527cffe53918bf704639d7a238bb796b729c26200d1e3b98d705dfa613bdd"
     },
     "png-512/07-flutter.png": {
       "bytes": 10446,
       "sha256": "ffd82ddcd69454aea32aaca263c24deea0df70fb71a497cee12f1bca13dc242e"
     },
-    "png-512/08-cactus.png": {
-      "bytes": 9643,
-      "sha256": "da6a20a06635755cd242218d37ba3d328c258bb4e1cc935e76f2be535b881ad6"
-    },
-    "png-512/09-visual-orange.png": {
-      "bytes": 9183,
-      "sha256": "354d881a1a74c1b4dbf590ea95a8bf437516c5b632c40ce90bbd063761a4735d"
-    },
-    "png-512/10-narwhal.png": {
-      "bytes": 8532,
-      "sha256": "a9152360253bb84266e49b10f1007bf7fd8ed5b60052d5fdb611477c9dcb181d"
-    },
-    "png-512/11-dino.png": {
-      "bytes": 10415,
-      "sha256": "2bff88a9ba5ff213a9b7800402a6dcea3db9d1228d52765f96a260a5e1105f84"
-    },
-    "png-512/12-axolotl.png": {
-      "bytes": 12000,
-      "sha256": "f7479d40063bd86b2f338401a6c2da1ebeeee80ea1ceced97e2a5f8e30651a7b"
-    },
-    "png-512/13-starling.png": {
-      "bytes": 9248,
-      "sha256": "8be1f1e164d365a36ba09163b0a939f43476daa9cee36bef9cd7421cc324e608"
-    },
-    "png-512/14-sproutling.png": {
-      "bytes": 11277,
-      "sha256": "f27c7d8281a8d9dbd8b410ce7226e0e277c5e2d502c753bfc1229febf57cadd6"
-    },
-    "png-512/15-ember.png": {
-      "bytes": 11713,
-      "sha256": "5ef60f660c3e6e8bdfed12a58e4696b2f0a7b9da4469339a9eb4cef7cbfe127c"
+    "png-256/16-wisp.png": {
+      "bytes": 3880,
+      "sha256": "68734e7e59e602faa666ec1d1d5661143bd9c69dd2d8f31beb1be6315fae8c76"
     },
     "png-512/16-wisp.png": {
       "bytes": 8929,
       "sha256": "00e4da104c6312c0088f7579667d6b498be9aee11e9d16abc1a5c03da435dc8f"
     },
+    "png-256/17-seraph.png": {
+      "bytes": 4207,
+      "sha256": "a834f7c2f69fffc67e0fd90cb3bc8c0c7296f07c4a2edc25bb24616c67569a5b"
+    },
     "png-512/17-seraph.png": {
       "bytes": 9612,
       "sha256": "9308fa9018f6ffa4870000c0e0165cacd382330e831a1c2692cb343755da8108"
-    },
-    "png-512/18-cat.png": {
-      "bytes": 9530,
-      "sha256": "9f32abb1b6b088dc05796c2b8a37667a4c27644b835a899dca3cf1871b43da56"
-    },
-    "png-512/19-jellyfish.png": {
-      "bytes": 8723,
-      "sha256": "4895692bec7ee08a1eb52f59de48f4a77918cb1f465b32bde8b193ee474fe4be"
-    },
-    "png-512/20-rabbit.png": {
-      "bytes": 10221,
-      "sha256": "55d274392db477accddeff3cc166a7b4633f2e3609577492350d912118cf25aa"
-    },
-    "png-512/21-octopus.png": {
-      "bytes": 11777,
-      "sha256": "43d90f21459089b9f0a657e1f9804e77a80e6df3c2d83eff49f606ba256beb8c"
-    },
-    "png-512/22-lion.png": {
-      "bytes": 14311,
-      "sha256": "fe5d59713e664f29dae5e8f0bc1062f82484fd13e08399e6dc021477afe5fbdc"
-    },
-    "png-512/23-hamster.png": {
-      "bytes": 12026,
-      "sha256": "fd48abb0550d130b0d34aa7591cc890f0bb7902c4da503846fbcb77d06fe2d34"
-    },
-    "png-512/24-panda.png": {
-      "bytes": 9574,
-      "sha256": "652437d635dc065e18b0b5b30f98068ed7171e8aaa8374c886c9e23be7615e78"
-    },
-    "svg/00-ella.svg": {
-      "bytes": 483,
-      "sha256": "f5553b7236c869360f7da83771164c0d47c55f54fdbce02bc6494ac4ecb3bfcc"
-    },
-    "png-256/00-ella.png": {
-      "bytes": 10831,
-      "sha256": "c3ac0b6b6d37088281d83fdd8dfbb8b5a53fc442718178749faa0375e6860b0b"
-    },
-    "png-512/00-ella.png": {
-      "bytes": 23167,
-      "sha256": "d798ba072e5bc869eb44622696984ac9f0de9c4a4668bb6d6d6c2d8abe753d42"
-    },
-    "opaque-curated-svg/00-ella.svg": {
-      "bytes": 533,
-      "sha256": "916eb19ea86b26a1de1eca10bd9897967507e77bd221326e0214f423eb9ba1bf"
-    },
-    "opaque-curated-png-512/00-ella.png": {
-      "bytes": 20464,
-      "sha256": "580255ec3a01db3d66330d4dd961d8041e5051b6cf0bb82e1246c848cbe5db75"
-    },
-    "preview-ella-exclusive.png": {
-      "bytes": 65318,
-      "sha256": "53f3d48c2d85004d0a24f0893d63de8a82b6ca3baed70ad001d250cda3d3660a"
     }
-  },
-  "exclusiveAvatar": {
-    "index": 0,
-    "code": "E00",
-    "id": "ella",
-    "name": "艾拉专属 · 品牌云耳",
-    "exclusiveTo": "ella",
-    "fillColor": "#6B78F0",
-    "eyeColor": "#FFFFFF",
-    "svg": "svg/00-ella.svg",
-    "png256": "png-256/00-ella.png",
-    "png512": "png-512/00-ella.png",
-    "opaqueCuratedSvg": "opaque-curated-svg/00-ella.svg",
-    "opaqueCuratedPng512": "opaque-curated-png-512/00-ella.png"
   }
 }

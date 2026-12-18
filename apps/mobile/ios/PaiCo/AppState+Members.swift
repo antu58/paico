@@ -156,7 +156,7 @@ extension AppState {
         }) {
             guard let current = workspace.bots.first(where: { $0.id == bot.id }),
                   bot.profileValidation == nil,
-                  bot.avatar != SoftAvatarCatalog.ellaID || current.protected else { throw SkiffError.invalidInput }
+                  !avatarChanged || SoftAvatarCatalog.shared.choices(ella: current.protected).contains(where: { $0.id == bot.avatar }) else { throw SkiffError.invalidInput }
             let fields = bot.profileChanges(from: baseline)
             guard !fields.isEmpty else { return }
             try await endpoint.saveProfile(self, bot: bot, baseline: baseline, current: current)

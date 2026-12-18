@@ -247,7 +247,8 @@
 .avatar canvas { position:absolute; inset:0; visibility:hidden; pointer-events:none; }
 .avatar[data-avatar-rendered="true"] img { visibility:hidden; }
 .avatar[data-avatar-rendered="true"] canvas { visibility:visible; }
-.avatar-picker { display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:6px;margin:8px 0 14px; }
+.avatar-picker section { display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:8px;margin:8px 0 16px; }
+.avatar-picker h3 { grid-column:1/-1;margin:0 0 4px;color:var(--pai-heading);font-size:14px;font-weight:500; }
 .avatar-picker button { position:relative;padding:0;aspect-ratio:1;border:0;border-radius:50%;display:block;background:transparent; }
 .avatar-picker button .avatar { width:100%;height:100%;display:flex; }
 .avatar-picker button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -4597,10 +4598,10 @@ button.structured-task-link:hover { background:var(--hover); }
   --sidebar-row-end: 4px;
 }
 .chat-sidebar {
-  --sidebar-avatar-size: 20px;
+  --sidebar-avatar-size: 24px;
   --sidebar-row-gap: 7px;
   --sidebar-row-start: 6px;
-  --sidebar-name-size: 13px;
+  --sidebar-name-size: 15px;
   --sidebar-session-size: 15px;
 }
 .chat-sidebar .sidebar-scroll {
@@ -4818,8 +4819,8 @@ button.structured-task-link:hover { background:var(--hover); }
     min-height: var(--sidebar-hdr-btn-size);
   }
   .chat-sidebar {
-    --sidebar-avatar-size: 19px;
-    --sidebar-name-size: 12.5px;
+    --sidebar-avatar-size: 22px;
+    --sidebar-name-size: 14px;
     --sidebar-session-size: 13px;
     --sidebar-member-height: 28px;
     --sidebar-session-height: 32px;

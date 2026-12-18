@@ -136,7 +136,7 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key, project st
 	}
 	requestedAvatar := i.str("avatar")
 	if _, supplied := i["avatar"]; supplied {
-		require(validAvatar(requestedAvatar), 400, "invalid avatar")
+		require(requestedAvatar != "", 400, "invalid avatar")
 	}
 	avatar := a.projectAvatar(ctx, t, p.UserID, "", requestedAvatar)
 	asset := a.avatarAsset(avatar)

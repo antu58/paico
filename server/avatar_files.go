@@ -211,15 +211,24 @@ func (a *app) seedAvatars(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	b, err := fileJSON(ctx, "GET", "/v1/files?namespace=skiff-system-avatars&limit=100", token, nil, nil)
-	if err != nil {
-		return err
-	}
-	var listed struct {
-		Items []avatarFile `json:"items"`
-	}
-	if err = json.Unmarshal(b, &listed); err != nil {
-		return err
+	var files []avatarFile
+	for cursor := ""; ; {
+		b, err := fileJSON(ctx, "GET", "/v1/files?namespace=skiff-system-avatars&limit=100&cursor="+url.QueryEscape(cursor), token, nil, nil)
+		if err != nil {
+			return err
+		}
+		var page struct {
+			Items      []avatarFile
+			NextCursor string
+		}
+		if err := json.Unmarshal(b, &page); err != nil {
+			return err
+		}
+		files = append(files, page.Items...)
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = page.NextCursor
 	}
 	catalog := map[string]avatarAsset{}
 	for _, id := range mascotIDs {
@@ -233,7 +242,7 @@ func (a *app) seedAvatars(ctx context.Context) error {
 			return fmt.Errorf("invalid PNG seed for avatar %s", id)
 		}
 		var file avatarFile
-		for _, f := range listed.Items {
+		for _, f := range files {
 			if f.ItemKey == id && f.Status == "COMPLETED" && f.SHA256 == sum && f.OriginalName == filename {
 				file = f
 				break
@@ -308,70 +317,17 @@ func (a *app) seedAvatars(ctx context.Context) error {
 		}
 		catalog[asset.ID] = asset
 	}
-	// All presets must be retained before updating any Bot reference or exposing
-	// the catalog. The original migration remains immutable.
-	if err = a.backfillBotAvatars(ctx, catalog); err != nil {
-		return err
+	// Publishing new artwork must not rewrite stored IDs or historical file references.
+	if !avatarCatalogComplete(catalog) {
+		return fmt.Errorf("incomplete avatar catalog")
 	}
 	a.avatars.mu.Lock()
 	a.avatars.catalog = catalog
-	a.avatars.legacyFiles = historicalAvatarFiles(listed.Items)
+	a.avatars.legacyFiles = historicalAvatarFiles(files)
 	a.avatars.mu.Unlock()
 	return nil
 }
 
-// Canonical IDs win over stale file pointers. Legacy aliases map one-to-one;
-// unknown stored IDs resolve to the appropriate default. Include soft-deleted Bots
-// and avoid no-op UPDATEs (which would otherwise emit workspace events).
-func (a *app) backfillBotAvatars(ctx context.Context, catalog map[string]avatarAsset) error {
-	if !avatarCatalogComplete(catalog) {
-		return fmt.Errorf("cannot backfill an incomplete avatar catalog")
-	}
-	assets := make([]avatarAsset, 0, len(canonicalAvatarIDs))
-	for _, id := range canonicalAvatarIDs {
-		assets = append(assets, catalog[id])
-	}
-	encodedAssets, err := json.Marshal(assets)
-	if err != nil {
-		return err
-	}
-	encodedAliases, err := json.Marshal(avatarAliases)
-	if err != nil {
-		return err
-	}
-	t, err := a.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer t.Rollback()
-	// Record the one-time legacy default upgrade in existing platform settings.
-	// Subsequent restarts must not overwrite an Ella who explicitly chose cloudlet.
-	marker, err := t.ExecContext(ctx, "INSERT INTO platform_settings(key,value) VALUES('ella_avatar_v1','true') ON CONFLICT DO NOTHING")
-	if err != nil {
-		return err
-	}
-	inserted, err := marker.RowsAffected()
-	if err != nil {
-		return err
-	}
-	_, err = t.ExecContext(ctx, `
-		UPDATE bots AS b
-		SET avatar=c.id, avatar_file_id=c.file_id, avatar_filename=c.filename
-		FROM jsonb_to_recordset($1::jsonb) AS c(id text, file_id text, filename text)
-		WHERE c.id=CASE
-		    WHEN b.kind='secretary' AND ($2::jsonb ->> b.avatar IS NULL
-		        OR ($5::boolean AND $2::jsonb ->> b.avatar = $3::text)) THEN $4::text
-		    WHEN b.kind<>'secretary' AND b.avatar=$4::text THEN $3::text
-		    ELSE COALESCE($2::jsonb ->> b.avatar, $3::text)
-		  END
-		  AND (b.avatar,b.avatar_file_id,b.avatar_filename)
-		      IS DISTINCT FROM (c.id,c.file_id,c.filename)
-	`, string(encodedAssets), string(encodedAliases), defaultBotAvatarID, ellaAvatarID, inserted == 1)
-	if err != nil {
-		return err
-	}
-	return t.Commit()
-}
 func (a *app) runAvatarSeed() {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

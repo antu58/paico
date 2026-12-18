@@ -53,6 +53,15 @@ struct SoftAvatar: Decodable, Equatable {
 
 final class SoftAvatarCatalog {
     private struct Manifest: Decodable { let avatars: [SoftAvatar] }
+    private struct FlatAvatar: Decodable {
+        let id, name, group, png256, png512: String
+        var canonicalID: String { "mascot:" + id }
+    }
+    private struct FlatManifest: Decodable {
+        let avatars, retiredAvatars: [FlatAvatar]
+        let exclusiveAvatar: FlatAvatar
+        let paiScale: CGFloat
+    }
     private struct Mapping: Decodable {
         let defaultId: String
         let ids: [String]
@@ -66,13 +75,23 @@ final class SoftAvatarCatalog {
     let legacyMapping: [String: String]
     private let root: URL?
     private let flatRoot: URL?
+    private let flatByID: [String: FlatAvatar]
+    private let choiceIDs: [String]
+    private let paiScale: CGFloat
     private let byID: [String: SoftAvatar]
     private let images = NSCache<NSString, UIImage>()
 
     init(bundle: Bundle = .main) {
         let root = bundle.resourceURL?.appendingPathComponent("SoftAvatars", isDirectory: true)
         self.root = root
-        self.flatRoot = bundle.resourceURL?.appendingPathComponent("FlatAvatars", isDirectory: true)
+        let flatRoot = bundle.resourceURL?.appendingPathComponent("FlatAvatars", isDirectory: true)
+        self.flatRoot = flatRoot
+        let flat = flatRoot.flatMap { try? Data(contentsOf: $0.appendingPathComponent("manifest.json")) }
+            .flatMap { try? JSONDecoder().decode(FlatManifest.self, from: $0) }
+        let choices = flat.map { [$0.exclusiveAvatar] + $0.avatars } ?? []
+        choiceIDs = choices.map(\.canonicalID)
+        flatByID = Dictionary(uniqueKeysWithValues: (choices + (flat?.retiredAvatars ?? [])).map { ($0.canonicalID, $0) })
+        paiScale = flat?.paiScale ?? 1
         let manifest = root.flatMap { try? Data(contentsOf: $0.appendingPathComponent("manifest.json")) }
             .flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
         let mapping = root.flatMap { try? Data(contentsOf: $0.appendingPathComponent("legacy-mapping.json")) }
@@ -87,13 +106,13 @@ final class SoftAvatarCatalog {
         let fallback = ella ? Self.ellaID : Self.defaultID
         guard let id else { return fallback }
         let mapped = legacyMapping[id] ?? id
-        return mapped == Self.ellaID || byID[mapped] != nil ? mapped : fallback
+        return flatByID[mapped] != nil ? mapped : fallback
     }
 
     func avatar(_ id: String?) -> SoftAvatar? { byID[normalize(id)] }
 
     func name(_ id: String) -> String {
-        normalize(id) == Self.ellaID ? "艾拉专属 · 品牌云耳" : avatar(id)?.name ?? id
+        flatByID[normalize(id)]?.name ?? id
     }
 
     func data(_ id: String?, highResolution: Bool = false) -> Data? {
@@ -101,15 +120,15 @@ final class SoftAvatarCatalog {
         return try? Data(contentsOf: root.appendingPathComponent(highResolution ? avatar.png512 : avatar.png))
     }
 
-    // The old paths remain exclusive to the retained Metal renderer. Both
-    // collections use the same numbered basenames and canonical IDs.
+    func isPai(_ id: String) -> Bool { flatByID[id]?.group == "pai" }
+
+    func transparentScale(_ id: String?) -> CGFloat {
+        isPai(normalize(id)) ? paiScale : 1
+    }
+
     func flatData(_ id: String?, highResolution: Bool = false) -> Data? {
-        guard let flatRoot else { return nil }
-        let name: String
-        if normalize(id) == Self.ellaID { name = "00-ella.png" }
-        else if let avatar = avatar(id) { name = ((highResolution ? avatar.png512 : avatar.png) as NSString).lastPathComponent }
-        else { return nil }
-        return try? Data(contentsOf: flatRoot.appendingPathComponent(highResolution ? "png-512" : "png-256").appendingPathComponent(name))
+        guard let flatRoot, let avatar = flatByID[normalize(id)] else { return nil }
+        return try? Data(contentsOf: flatRoot.appendingPathComponent(highResolution ? avatar.png512 : avatar.png256))
     }
 
     func image(_ id: String?, highResolution: Bool = false) -> UIImage? {
@@ -135,7 +154,7 @@ final class SoftAvatarCatalog {
 
     /// Local choices are available offline. The server assigns its file ID on save.
     lazy var assets: [AvatarAsset] = {
-        ([Self.ellaID] + avatars.map(\.canonicalID)).compactMap { id in
+        choiceIDs.compactMap { id in
             guard let bytes = flatData(id) else { return nil }
             let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
             return AvatarAsset(id: id, file_id: id,

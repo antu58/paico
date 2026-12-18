@@ -125,7 +125,7 @@ def main():
     a.wait("project_group.deleted", group)
     bot = req("/bots", "POST", {"project_id":p,"name":"Notify Pai"}, 201)["id"]
     a.wait("bot.created", bot)
-    req("/bots/" + bot, "PATCH", {"avatar":"mascot:scallop"})
+    req("/bots/" + bot, "PATCH", {"avatar":"mascot:video"})
     a.wait("bot.updated", bot)
     session = req("/bots/" + bot + "/sessions", "POST", {}, 201)["id"]
     a.wait("session.updated", session)

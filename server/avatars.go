@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
+	"github.com/antu58/paico/packages/flat-avatars"
 	"github.com/antu58/paico/packages/soft-avatars"
 )
 
@@ -12,12 +14,16 @@ const avatarPrefix = "mascot:"
 const ellaAvatarID = "mascot:ella"
 
 var (
-	ordinaryAvatarIDs  = softavatars.IDs()
+	ordinaryAvatarIDs  = flatavatars.OrdinaryIDs()
 	canonicalAvatarIDs = append(append([]string(nil), ordinaryAvatarIDs...), ellaAvatarID)
 	defaultBotAvatarID = softavatars.DefaultID()
 	legacyAvatarIDs    = softavatars.LegacyMapping()
 	avatarAliases      = func() map[string]string {
 		aliases := softavatars.LegacyMapping()
+		// Historical IDs still resolve for stored profiles and file downloads.
+		for _, id := range softavatars.IDs() {
+			aliases[id] = id
+		}
 		for _, id := range canonicalAvatarIDs {
 			aliases[id] = id
 		}
@@ -35,7 +41,7 @@ var (
 func roleAvatar(role string) string {
 	ids := map[string]string{
 		"secretary": ellaAvatarID, "group_manager": "mascot:lion",
-		"project_manager": "mascot:seraph", "developer": "mascot:cat",
+		"project_manager": "mascot:product", "developer": "mascot:cat",
 		"design": "mascot:jellyfish", "product": "mascot:starling",
 		"qa": "mascot:snowpuff", "ops": "mascot:cactus", "growth": "mascot:ember",
 	}
@@ -58,15 +64,14 @@ func ResolveBotAvatarID(raw string) string {
 }
 
 func validateAvatarChoice(raw string, ella bool) string {
-	canonical, ok := NormalizeBotAvatarID(raw)
-	require(ok, 400, "invalid avatar")
+	canonical, _ := NormalizeBotAvatarID(raw)
+	require(validAvatar(canonical), 400, "invalid avatar")
 	require(canonical != ellaAvatarID || ella, 400, "avatar is exclusive to Ella")
 	return canonical
 }
 
 func validAvatar(avatar string) bool {
-	_, ok := NormalizeBotAvatarID(avatar)
-	return ok
+	return slices.Contains(canonicalAvatarIDs, avatar)
 }
 func (a *app) projectAvatar(ctx context.Context, q querier, user, project, requested string) string {
 	if requested != "" {

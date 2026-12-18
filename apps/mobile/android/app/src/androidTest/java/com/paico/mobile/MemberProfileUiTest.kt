@@ -143,7 +143,7 @@ class MemberProfileUiTest {
                 shot("layers-$scene-$theme")
             }
         }
-        compose.onNodeWithTag("pai-avatar-secretary", useUnmergedTree = true).assertWidthIsEqualTo(20.dp)
+        compose.onNodeWithTag("pai-avatar-secretary", useUnmergedTree = true).assertWidthIsEqualTo(24.dp)
         compose.onNodeWithTag("pai-avatar-design", useUnmergedTree = true).assertIsDisplayed()
         capture("list")
         compose.runOnIdle { model.page = Page.Tasks }
@@ -181,7 +181,9 @@ class MemberProfileUiTest {
         shot("ella-picker-light")
         compose.runOnIdle { model.changeAppearance(Appearance.dark) }
         shot("ella-picker-dark")
-        compose.onNodeWithTag("avatar-option-mascot:cloudlet").performClick()
+        compose.onNodeWithTag("avatar-option-mascot:scallop").assertDoesNotExist()
+        compose.onNodeWithTag("avatar-option-mascot:development").assertIsDisplayed()
+        compose.onNodeWithTag("avatar-option-mascot:cloudlet").performScrollTo().performClick()
         compose.onNodeWithText("Save").performClick()
         ready(model) { model.workspace.bots.single { it.protected }.avatarId == "mascot:cloudlet" }
         avatar.performScrollTo().performClick()
@@ -320,7 +322,7 @@ class MemberProfileUiTest {
         avatar.performScrollTo().performClick()
         compose.onNodeWithText("Change avatar").assertIsDisplayed()
         compose.onNodeWithTag("avatar-option-mascot:lion").assertIsSelected()
-        compose.onNodeWithTag("avatar-option-mascot:cloudlet").assertIsDisplayed()
+        compose.onNodeWithTag("avatar-option-mascot:cloudlet").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("avatar-option-mascot:ella").assertDoesNotExist()
         compose.onNodeWithTag("avatar-option-mascot:panda").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithTag("avatar-option-mascot:panda").assertIsSelected()

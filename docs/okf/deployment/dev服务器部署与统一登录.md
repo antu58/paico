@@ -95,7 +95,7 @@ Core 与派派运行时共享 `bot-workspaces`。云电脑编排器独占 `worke
 
 联动更新云节点与 Core，保持 `CLOUD_NODE_SECRET` 一致，仅在内部网络开放编排器 8091。确认 [账号容器](../services/设备节点与Agent执行器.md#上传目录)可读上传路径、工作台返回接收设备、`cloud_storage.updated` 刷新 Worker 用量。[^uploads]
 
-Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、`packages/flat-avatars/` 与 `packages/soft-avatars/` 保持相对目录结构，产物包含 `/flat-avatars/` 和保留的 `/soft-avatars/`；Core 使用 `server/Dockerfile` 复制 `server/` 与 `packages/`，编译时嵌入普通 24 张及艾拉专属共 25 张扁平 PNG 与规范 ID 映射。构建前运行 `node packages/flat-avatars/verify-assets.mjs` 校验服务端和移动端资产与权威源一致。头像初始化及派派引用回填在服务启动时幂等完成，艾拉专属默认头像一次性升级且保留其他合法已选头像。[^avatars]
+Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、`packages/flat-avatars/` 与 `packages/soft-avatars/` 保持相对目录结构，产物包含 `/flat-avatars/` 和保留的 `/soft-avatars/`；Core 使用 `server/Dockerfile` 复制 `server/` 与 `packages/`，编译时嵌入27 张可选与 5 张历史静态 PNG 与规范 ID 映射。构建前运行 `node packages/flat-avatars/verify-assets.mjs` 校验服务端和移动端资产与权威源一致。服务启动时幂等初始化可选头像并读取历史文件，不回写存量派派。[^avatars]
 
 仅更新派派协作公开客户端策略时，`python3 deploy/dev/render.py --public-clients` 输出公开注册 JSON；使用临时只读挂载运行 `identity-bootstrap up`（`--no-deps`，禁用 confidential-client 与初始管理员 bootstrap），无需重启 Identity 或改写密钥文件。既有登录按原授权期限，新登录才应用新策略。[^dev]
 
@@ -105,7 +105,7 @@ Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、
 
 公测定向冒烟按 [scripts/README.md](../../../scripts/README.md) 使用隔离账号与专用执行设备，验证真实记忆、任务及动态生命周期和 SSE 补同步。[^beta-smoke]
 
-完整部署命令、镜像导入与开户方式见 [deploy/dev/README.md](../../../deploy/dev/README.md)。日常巡检核对 `skiff-dev` 容器健康、公开端口纠偏、相对跳转和多站点隔离、`/__gateway/readyz`、`/login/`、`/account/`、`/operations/`（含「消息推送」及派派协作「云存储」「推荐技能」「云端智能体」三页及 7 项初始化种子技能）、`/` 与 `/callback` 静默 SSO、25 张受保护 PNG 头像初始化与派派规范 ID 回填及平台默认对话引擎、默认执行模型与 5 GiB 配额生效状态。
+完整部署命令、镜像导入与开户方式见 [deploy/dev/README.md](../../../deploy/dev/README.md)。日常巡检核对 `skiff-dev` 容器健康、公开端口纠偏、相对跳转和多站点隔离、`/__gateway/readyz`、`/login/`、`/account/`、`/operations/`（含「消息推送」及派派协作「云存储」「推荐技能」「云端智能体」三页及 7 项初始化种子技能）、`/` 与 `/callback` 静默 SSO、27 张受保护 PNG 头像初始化与历史 ID 显示及平台默认对话引擎、默认执行模型与 5 GiB 配额生效状态。
 
 [^baseline]: `server/main.go` 的迁移事务、`server/migrations/001_initial.sql` 与 `deploy/dev/docker-compose.yml` 中的服务依赖及审批配置。
 [^dev]: `deploy/dev/public_config.py`、`deploy/dev/render.py`、`deploy/dev/nginx.conf.tmpl`、`deploy/user_avatar_env.py`、`deploy/dev/docker-compose.yml`、`deploy/dev/render.py`、`deploy/dev/nginx.conf.tmpl`、`deploy/dev/up.sh`、`deploy/dev/web.Dockerfile`、`apps/web/src/operations/`、`deploy/dev/register_user.py`。

@@ -295,18 +295,18 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 
 ## 系统头像文件契约
 
-`avatar` 为逻辑预设 ID `mascot:<id>`，24 个普通扁平派派头像及顺序以 [权威资产清单](../packages/flat-avatars/manifest.json) 为准，艾拉专属 `mascot:ella` 单列，新账号默认分配。目录返回 25 款，专属项标记 `exclusive_to: "ella"`；仅受保护默认派派可选择该 ID，普通派派提交该 ID 返回 400。新派派优先使用当前账号首个未用头像，用尽后按未删除派派数对 24 取模轮询。POST/PATCH 接受规范 ID 和 [20 个旧 ID 别名](../packages/soft-avatars/legacy-mapping.json)，写入时统一为规范 ID，非法值返回 400。派派同时保存 `avatar_file_id`（File Platform UUID）与 `avatar_filename`（`<id>-<64位小写sha256>.png`，如 `cloudlet-<sha256>.png`），不保存真实磁盘路径或签名 URL。
+`avatar` 为逻辑预设 ID `mascot:<id>`，26 个普通静态派派头像及顺序以 [权威资产清单](../packages/flat-avatars/manifest.json) 为准，艾拉专属 `mascot:ella` 单列，新账号默认分配。目录返回 27 款，专属项标记 `exclusive_to: "ella"`；仅受保护默认派派可选择该 ID，普通派派提交该 ID 返回 400。新派派优先使用当前账号首个未用头像，用尽后按未删除派派数对 26 取模轮询。POST/PATCH 接受可选规范 ID 和映射到可选项的[旧别名](../packages/soft-avatars/legacy-mapping.json)，写入时统一为规范 ID。退役头像及其别名只读，新选或提交非法值返回 400。派派同时保存 `avatar_file_id`（File Platform UUID）与 `avatar_filename`（`<id>-<64位小写sha256>.png`，如 `cloudlet-<sha256>.png`），不保存真实磁盘路径或签名 URL。
 
 | 方法/路径 | 契约 |
 | --- | --- |
-| GET /bot-avatars | Bearer；24 条规范 ID，数组 `{id,file_id,filename,protected:true}`；创建/选择头像使用 |
+| GET /bot-avatars | Bearer；27 条规范 ID，数组 `{id,file_id,filename,protected:true}`；创建/选择头像使用 |
 | POST /bot-avatar-files/{fileId}/download | Bearer；200 `{url:"/api/v1/bot-avatar-content/<ticket>",expires_at,filename}`，短期只读下载票据，url 为 Gateway 相对路径 |
 | GET /bot-avatar-content/{ticket} | 无需 Bearer，票据自身为短期读取能力；200 image/png（已留存的历史 PNG/WebP 可继续读取），最大 256 KiB，校验内容格式和 SHA-256，nosniff、sandbox、Cache-Control private,max-age=300；过期无效返回 403 |
 | DELETE /bot-avatar-files/{fileId}；DELETE /bot-avatars/{id} | 403 或 405 AVATAR_PROTECTED；无公开写入或覆盖接口 |
 
-客户端可按规范逻辑 ID 使用随应用打包的扁平派派资源；通过服务端下载时仅使用派派自身的 avatar_file_id 和 avatar_filename，按**文件名**查持久字节缓存，未命中才 POST 兑换随后 GET 图片并缓存，换头像后文件名自动变化。旧客户端若只接受 WebP，需升级到支持 PNG 和新 ID 的版本。
+客户端可按规范逻辑 ID 使用随应用打包的静态派派资源；通过服务端下载时仅使用派派自身的 avatar_file_id 和 avatar_filename，按**文件名**查持久字节缓存，未命中才 POST 兑换随后 GET 图片并缓存，换头像后文件名自动变化。旧客户端若只接受 WebP，需升级到支持 PNG 和新 ID 的版本。
 
-权威扁平资产位于 `packages/flat-avatars/`，服务端 256px PNG 种子位于 `server/assets/flat-bot-avatars/`（随 Go 服务嵌入，SHA-256 与权威包一致）。服务启动使用真实 network-base Identity client_credentials workload，通过私有 File Platform control/data API 初始化，按内容哈希与文件名查重、分片校验、完成批次并永久 retain。全部 25 张文件就绪后，单个事务统一回填所有派派（含软删除）的逻辑 ID 和文件引用，旧默认艾拉的 `mascot:cloudlet`、`mascot:A1` 与空/未知旧值升级为 `mascot:ella`，保留其他已选头像。通过现有 `platform_settings` 的 `ella_avatar_v1` 一次性标记保证重启不覆盖后来主动选回云朵的艾拉；普通派派未知旧 ID 回退 `mascot:cloudlet`。已正确的记录不重复更新，不改已部署数据库迁移；健康检查待回填完成才就绪。旧 3D PNG 和 WebP 永久留存，不进入可选目录。File Platform 只在 skiff-local 内网，控制面不开放用户路由，私有权限端点仅接受 file-service 内部凭据；系统头像初始化 workload 仅有 upload/retain 权限，禁止 manage/delete；没有释放系统持久绑定的用户接口。短期读取由 File Platform 签发 read credential，Go 只代理受保护的小型头像文件，客户端不会获得底层存储路径或长期权限。
+权威静态资产位于 `packages/flat-avatars/`，服务端 256px PNG 种子位于 `server/assets/flat-bot-avatars/`（随 Go 服务嵌入，SHA-256 与权威包一致）。服务启动使用真实 network-base Identity client_credentials workload，通过私有 File Platform control/data API 初始化，按内容哈希与文件名查重、分片校验、完成批次并永久 retain。全部 27 张可选头像就绪后发布目录。服务启动只加载历史文件索引，不修改已有派派的头像 ID、文件引用或其他资料。旧 3D PNG 和 WebP 永久留存，不进入可选目录。File Platform 只在 skiff-local 内网，控制面不开放用户路由，私有权限端点仅接受 file-service 内部凭据；系统头像初始化 workload 仅有 upload/retain 权限，禁止 manage/delete；没有释放系统持久绑定的用户接口。短期读取由 File Platform 签发 read credential，Go 只代理受保护的小型头像文件，客户端不会获得底层存储路径或长期权限。
 
 协作者查找：caller 为路径中的 `bot_id`（派派 ID）；query 按名称、role 按名称/人设匹配，scope 默认自动晋升。所有独立派派按直接共同项目 project → 同组 project_group → 账户 global 自动晋升，显式 global 可跨项目查找。返回不变项目编号 project_codes；派派名称非全局唯一。共享项目 `read_only` 会话限定固定项目及允许的派派，禁止自动晋升，`devices.list` / `devices.list_agents` 返回 403。当前派派连接器的会话权限见[派派连接器](../docs/okf/integrations/连接器与飞书机器人.md)。
 

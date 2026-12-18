@@ -203,7 +203,7 @@ struct SidebarSessionStatusMark: View {
 private enum SidebarGeometry {
     static let controlWidth: CGFloat = 44
     static let gap: CGFloat = 7
-    static let avatarSize: CGFloat = 20
+    static let avatarSize: CGFloat = 24
 }
 
 enum NewRecord: String, Identifiable {
@@ -417,7 +417,7 @@ struct WorkspaceList: View {
         let heading = HStack(spacing: SidebarGeometry.gap) {
             MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
             Text(name)
-                .font(.system(size: 13, weight: .regular))
+                .font(.subheadline)
                 .foregroundStyle(SkiffTheme.paiHeading)
                 .lineLimit(1)
             Spacer(minLength: 0)
@@ -1771,7 +1771,7 @@ struct BotAvatar: View {
             }
         }
         .frame(width: size, height: size)
-        .scaleEffect(variant == .circle ? 0.86 : 1)
+        .scaleEffect(variant == .circle ? 0.86 : SoftAvatarCatalog.shared.transparentScale(avatarID))
         .background(variant == .circle ? SkiffTheme.paiAvatar : .clear, in: Circle())
         .accessibilityHidden(true)
     }
@@ -1813,7 +1813,7 @@ struct SidebarSessionLabel: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     ConversationPreview(conversation: conversation)
-                        .font(.system(size: 15, weight: .regular))
+                        .font(.subheadline)
                         .foregroundStyle(highlighted ? SkiffTheme.ink : SkiffTheme.inkMuted)
                         .lineLimit(1)
                     if let channel = conversation.channelLabel(p) {

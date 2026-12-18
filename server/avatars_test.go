@@ -34,7 +34,7 @@ func testAvatarCatalog(t testing.TB) map[string]avatarAsset {
 }
 
 func TestNormalizeBotAvatarID(t *testing.T) {
-	slugs := strings.Fields("cloudlet scallop shroom crescent bellflower snowpuff flutter cactus visual-orange narwhal dino axolotl starling sproutling ember wisp seraph cat jellyfish rabbit octopus lion hamster panda ella")
+	slugs := strings.Fields("product design development operations data content video cloudlet crescent bellflower snowpuff cactus visual-orange narwhal dino axolotl starling sproutling ember cat jellyfish rabbit octopus lion hamster panda ella")
 	if !reflect.DeepEqual(mascotIDs, slugs) {
 		t.Fatalf("catalog order: %v", mascotIDs)
 	}
@@ -87,7 +87,7 @@ func TestAvatarCatalogReadinessAndPool(t *testing.T) {
 		}
 	}
 	seeds, err := avatarSeeds.ReadDir("assets/flat-bot-avatars")
-	if err != nil || len(seeds) != 25 {
+	if err != nil || len(seeds) != 32 {
 		t.Fatalf("seed count is %d: %v", len(seeds), err)
 	}
 	asset := catalog[defaultBotAvatarID]
@@ -106,7 +106,7 @@ func TestAvatarCatalogReadinessAndPool(t *testing.T) {
 	w := httptest.NewRecorder()
 	a.avatarPool(w, httptest.NewRequest(http.MethodGet, "/api/v1/bot-avatars", nil))
 	var pool []map[string]any
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &pool) != nil || len(pool) != 25 {
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &pool) != nil || len(pool) != 27 {
 		t.Fatalf("invalid pool: %d %s", w.Code, w.Body.String())
 	}
 	for i, row := range pool {
@@ -247,7 +247,7 @@ func TestAvatarContentPNGAndHistoricalWebP(t *testing.T) {
 	check("missing", "", nil, 403)
 }
 
-func TestAvatarSeedBackfillAndIdempotence(t *testing.T) {
+func TestAvatarSeedPreservesProfilesAndIsIdempotent(t *testing.T) {
 	db := connectorTestDB(t)
 	if err := migrate(db); err != nil {
 		t.Fatal(err)
@@ -258,17 +258,19 @@ func TestAvatarSeedBackfillAndIdempotence(t *testing.T) {
 	user := id()
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, "avatar-backfill")
 	type botFixture struct {
-		raw, canonical, file, filename string
-		deleted                        bool
+		raw, file, filename string
+		deleted             bool
 	}
 	bots := []botFixture{
-		{"mascot:A1", "mascot:cloudlet", "old-ella", "A1-old.webp", false},
-		{"mascot:H1", "mascot:cat", "", "", false},
-		{"mascot:J1", "mascot:jellyfish", "old-design", "J1-old.webp", true},
-		{"mascot:unknown", "mascot:cloudlet", "unknown", "old.webp", false},
-		{"", "mascot:cloudlet", "", "", false},
-		{"mascot:ember", "mascot:ember", "old-ember", "K2-old.webp", false},
-		{"mascot:dino", "mascot:dino", catalog["mascot:dino"].FileID, catalog["mascot:dino"].Filename, false},
+		{"mascot:A1", "old-ella", "A1-old.webp", false},
+		{"mascot:H1", "", "", false},
+		{"mascot:D1", "legacy", "D1-old.webp", false},
+		{"mascot:scallop", "retired", "scallop-old.png", false},
+		{"mascot:J1", "old-design", "J1-old.webp", true},
+		{"mascot:unknown", "unknown", "old.webp", false},
+		{"", "", "", false},
+		{"mascot:ember", "old-ember", "K2-old.webp", false},
+		{"mascot:dino", catalog["mascot:dino"].FileID, catalog["mascot:dino"].Filename, false},
 	}
 	ids := make([]string, len(bots))
 	nonAvatar := make([]string, len(bots))
@@ -299,9 +301,15 @@ func TestAvatarSeedBackfillAndIdempotence(t *testing.T) {
 		case r.URL.Path == "/oauth2/token":
 			jsonOut(w, 200, map[string]any{"access_token": "seed", "expires_in": 3600})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/files":
+			if r.URL.Query().Get("cursor") == "" {
+				jsonOut(w, 200, map[string]any{"items": []avatarFile{listed["old-ella"]}, "nextCursor": "page2"})
+				return
+			}
 			items := make([]avatarFile, 0, len(listed))
 			for _, file := range listed {
-				items = append(items, file)
+				if file.ID != "old-ella" {
+					items = append(items, file)
+				}
 			}
 			jsonOut(w, 200, map[string]any{"items": items})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/batches":
@@ -368,9 +376,8 @@ func TestAvatarSeedBackfillAndIdempotence(t *testing.T) {
 		t.Fatalf("seed failed: %v", err)
 	}
 	for i, bot := range bots {
-		asset := catalog[bot.canonical]
-		if raw, file, name := read(i); raw != asset.ID || file != asset.FileID || name != asset.Filename {
-			t.Fatalf("backfill %s: %s %s %s want %+v", bot.raw, raw, file, name, asset)
+		if raw, file, name := read(i); raw != bot.raw || file != bot.file || name != bot.filename {
+			t.Fatalf("seed changed profile %s: %s %s %s", bot.raw, raw, file, name)
 		}
 		var other string
 		must(db.QueryRowContext(ctx, "SELECT (to_jsonb(b)-'avatar'-'avatar_file_id'-'avatar_filename')::text FROM bots b WHERE id=$1", ids[i]).Scan(&other))
@@ -395,36 +402,12 @@ func TestAvatarSeedBackfillAndIdempotence(t *testing.T) {
 	}
 }
 
-func TestEllaAvatarDefaultBackfillPreservesChoices(t *testing.T) {
-	db := connectorTestDB(t)
-	must(migrate(db))
-	ctx := context.Background()
-	a := &app{db: db}
-	catalog := testAvatarCatalog(t)
-	for _, raw := range []string{"mascot:A1", "mascot:cloudlet", "", "mascot:unknown", "mascot:H1", "mascot:ember"} {
-		user, bot := id(), id()
-		exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, user)
-		exec(ctx, db, "INSERT INTO bots(user_id,id,name,kind,avatar,avatar_file_id,avatar_filename) VALUES($1,$2,'Ella','secretary',$3,'','')", user, bot, raw)
-	}
-	must(a.backfillBotAvatars(ctx, catalog))
-	if !exists(ctx, db, "SELECT 1 FROM platform_settings WHERE key='ella_avatar_v1' AND value='true'") {
-		t.Fatal("missing upgrade marker")
-	}
-	var count int
-	must(db.QueryRow("SELECT count(*) FROM bots WHERE kind='secretary' AND avatar=$1 AND avatar_file_id=$2 AND avatar_filename=$3", ellaAvatarID, catalog[ellaAvatarID].FileID, catalog[ellaAvatarID].Filename).Scan(&count))
-	if count != 4 {
-		t.Fatalf("upgraded %d default avatars, want 4", count)
-	}
-	for _, choice := range []string{"mascot:cat", "mascot:ember"} {
-		if !exists(ctx, db, "SELECT 1 FROM bots WHERE kind='secretary' AND avatar=$1", choice) {
-			t.Fatalf("user selection lost: %s", choice)
+func TestRetiredAvatarsAreReadOnly(t *testing.T) {
+	for _, id := range strings.Fields("scallop shroom flutter wisp seraph D1 G1 R3 B1") {
+		raw := avatarPrefix + id
+		if canonical, ok := NormalizeBotAvatarID(raw); !ok || validAvatar(canonical) {
+			t.Fatalf("expected read-only ID %s", raw)
 		}
-	}
-	exec(ctx, db, "UPDATE bots SET avatar='mascot:cloudlet' WHERE kind='secretary' AND avatar=$1", ellaAvatarID)
-	must(a.backfillBotAvatars(ctx, catalog))
-	must(db.QueryRow("SELECT count(*) FROM bots WHERE kind='secretary' AND avatar='mascot:cloudlet'").Scan(&count))
-	if count != 4 {
-		t.Fatalf("explicit later cloudlet choice changed: %d", count)
 	}
 }
 
@@ -445,7 +428,7 @@ func TestBotAvatarWritesAndSequentialAllocation(t *testing.T) {
 	ellaPath := "/api/v1/bots/" + bots[0]["id"].(string)
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", ellaPath, "update_bots", `{"avatar":"mascot:cat"}`, false, 200)), "mascot:cat")
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", ellaPath, "update_bots", `{"avatar":"mascot:ella"}`, false, 200)), ellaAvatarID)
-	for i := 1; i < 27; i++ {
+	for i := 1; i < 29; i++ {
 		row := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", fmt.Sprintf(`{"name":"Member %d"}`, i), false, 201))
 		index := i - 1
 		if index >= len(ordinaryAvatarIDs) {
@@ -459,7 +442,7 @@ func TestBotAvatarWritesAndSequentialAllocation(t *testing.T) {
 	exec(ctx, a.db, "INSERT INTO users(id,subject) VALUES($1,$2)", newUser, "avatar-alias-owner")
 	exec(ctx, a.db, "INSERT INTO bots(user_id,id,name,avatar,avatar_file_id,avatar_filename) VALUES($1,$2,'old','mascot:A1','','')", newUser, id())
 	exec(ctx, a.db, "INSERT INTO bots(user_id,id,name,avatar,avatar_file_id,avatar_filename,deleted_at) VALUES($1,$2,'deleted','mascot:D1','','',now())", newUser, id())
-	if got := a.projectAvatar(ctx, a.db, newUser, "", ""); got != "mascot:scallop" {
+	if got := a.projectAvatar(ctx, a.db, newUser, "", ""); got != "mascot:product" {
 		t.Fatalf("alias and deleted allocation: %s", got)
 	}
 	row := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"name":"Alias","avatar":"mascot:H1"}`, false, 201))
@@ -467,7 +450,7 @@ func TestBotAvatarWritesAndSequentialAllocation(t *testing.T) {
 	path := "/api/v1/bots/" + row["id"].(string)
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", path, "update_bots", `{"avatar":"mascot:J1"}`, false, 200)), "mascot:jellyfish")
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", path, "update_bots", `{"avatar":"mascot:ember"}`, false, 200)), "mascot:ember")
-	for _, raw := range []string{`"mascot:unknown"`, `"mascot:ella"`, `""`, `null`, `123`} {
+	for _, raw := range []string{`"mascot:D1"`, `"mascot:scallop"`, `"mascot:unknown"`, `"mascot:ella"`, `""`, `null`, `123`} {
 		callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"name":"Invalid","avatar":`+raw+"}", false, 400)
 		callPlatform(t, a, "PATCH", path, "update_bots", `{"avatar":`+raw+"}", false, 400)
 	}

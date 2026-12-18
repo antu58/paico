@@ -558,7 +558,7 @@ class SessionTabsUiTest {
             list.performScrollToNode(hasTestTag("member-row-bot-1"))
             fun assertCleanPaiRow() {
                 aggregate.assertDoesNotExist()
-                val avatarSize = 20.dp
+                val avatarSize = 24.dp
                 avatar.assertWidthIsEqualTo(avatarSize).assertHeightIsEqualTo(avatarSize)
                 compose.onNodeWithTag("member-indicator-bot-1", useUnmergedTree = true).assertDoesNotExist()
                 compose.onNodeWithText(model.workspace.bots.single { it.id == "bot-1" }.summary, useUnmergedTree = true)

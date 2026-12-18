@@ -15,7 +15,11 @@ class SoftAvatarCatalogTest {
         val catalog = SoftAvatarCatalog.preview()
         val ids = "cloudlet scallop shroom crescent bellflower snowpuff flutter cactus visual-orange narwhal dino axolotl starling sproutling ember wisp seraph cat jellyfish rabbit octopus lion hamster panda"
             .split(" ").map { "mascot:$it" }
-        assertEquals(ids, catalog.ids)
+        val retired = setOf("mascot:scallop", "mascot:shroom", "mascot:flutter", "mascot:wisp", "mascot:seraph")
+        val choices = "product design development operations data content video".split(" ").map { "mascot:$it" } + (ids - retired)
+        assertEquals(choices, catalog.ids)
+        assertEquals(8, catalog.assets().count { catalog.isPai(it.id) })
+        assertEquals("flat-avatars/png-256/02-design.png", catalog.flatPath("mascot:design", false))
         assertEquals((0..23).toList(), catalog.entries.map { it.shape })
         val old = "A1:cloudlet B1:seraph D1:scallop E1:lion F1:starling G1:shroom H1:cat H2:narwhal I1:snowpuff J1:jellyfish K2:ember L2:crescent M1:cactus N1:bellflower O1:rabbit P3:octopus Q1:hamster R3:flutter S2:sproutling T1:panda"
             .split(" ").associate { "mascot:" + it.substringBefore(":") to "mascot:" + it.substringAfter(":") }
@@ -52,11 +56,11 @@ class SoftAvatarCatalogTest {
                 }
             }
         }
-        assertEquals(ids, catalog.assets(ella = false).map { it.id })
-        assertEquals(listOf(SoftAvatarCatalog.ELLA_ID) + ids, catalog.assets().map { it.id })
+        assertEquals(choices, catalog.assets(ella = false).map { it.id })
+        assertEquals(listOf(SoftAvatarCatalog.ELLA_ID) + choices, catalog.assets().map { it.id })
         assertEquals(SoftAvatarCatalog.ELLA_ID, catalog.normalize(SoftAvatarCatalog.ELLA_ID))
         assertEquals("flat-avatars/png-256/00-ella.png", catalog.flatPath(SoftAvatarCatalog.ELLA_ID, false))
-        assertTrue(catalog.matchesFlatFile(SoftAvatarCatalog.ELLA_ID, "ella-c3ac0b6b6d37088281d83fdd8dfbb8b5a53fc442718178749faa0375e6860b0b.png"))
+        assertTrue(catalog.matchesFlatFile(SoftAvatarCatalog.ELLA_ID, "ella-cecc92b0d4e1f6e9d7bcacb61286334e873e705a604f3d9a255c0dc4d2e29abb.png"))
         assertEquals(catalog.flatPath("mascot:H1", false), catalog.flatPath("mascot:cat", false))
     }
 }

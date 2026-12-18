@@ -531,7 +531,7 @@ export function createRemoteApi(base: string): SkiffApi {
       case "bot.save": {
         const b = a.bot,
           old = cache.bots.find((x) => x.bot_id === b.bot_id);
-        const config = {name:b.name,avatar:b.avatar,summary:b.summary};
+        const config = {name:b.name,avatar:old?.avatar === b.avatar ? undefined : b.avatar,summary:b.summary};
         const saved = await write(
           "/bots" + (old ? "/" + b.bot_id : ""),
           old ? "PATCH" : "POST",

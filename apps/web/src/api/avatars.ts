@@ -8,27 +8,24 @@ import { authorizedFetch } from "./auth";
 export type SoftAvatar = typeof manifest.avatars[number];
 export const defaultAvatarId = mapping.defaultId;
 export const ellaAvatarId = "mascot:" + flatManifest.exclusiveAvatar.id;
-export const mascotIds = manifest.avatars.map(avatar => avatar.id);
-export const mascotAvatars = mascotIds.map(id => "mascot:" + id);
+export const mascotAvatars = flatManifest.avatars.map(avatar => "mascot:" + avatar.id);
+export const paiScale = flatManifest.paiScale;
 const catalogue = new Map(manifest.avatars.map(avatar => ["mascot:" + avatar.id, avatar]));
 const legacy = new Map(Object.entries(mapping.legacyToCanonical));
 
 export function canonicalAvatarId(id?: string | null, ella = false): string {
-  return id && (id === ellaAvatarId || catalogue.has(id) ? id : legacy.get(id)) || (ella ? ellaAvatarId : defaultAvatarId);
+  return id && (flatCatalogue.has(id) ? id : legacy.get(id)) || (ella ? ellaAvatarId : defaultAvatarId);
 }
 export function softAvatar(id?: string | null): SoftAvatar {
   return catalogue.get(canonicalAvatarId(id)) ?? catalogue.get(defaultAvatarId)!;
 }
-const flatCatalogue = new Map([...flatManifest.avatars, flatManifest.exclusiveAvatar].map(avatar => ["mascot:" + avatar.id, avatar]));
+const flatCatalogue = new Map([...flatManifest.avatars, ...flatManifest.retiredAvatars, flatManifest.exclusiveAvatar].map(avatar => ["mascot:" + avatar.id, avatar]));
 export function flatAvatar(id?: string | null) {
   return flatCatalogue.get(canonicalAvatarId(id))!;
 }
 export function avatarImage(id?: string | null, highResolution = false): string {
   const avatar = flatAvatar(id);
-  return import.meta.env.BASE_URL + "flat-avatars/" + (highResolution ? avatar.svg : avatar.png256);
-}
-export function avatarRasterFallback(id?: string | null): string {
-  return import.meta.env.BASE_URL + "flat-avatars/" + flatAvatar(id).png512;
+  return import.meta.env.BASE_URL + "flat-avatars/" + (highResolution ? avatar.png512 : avatar.png256);
 }
 export function isFlatAvatarFile(id: string | null | undefined, filename: string | undefined): boolean {
   const avatar = flatAvatar(id);
@@ -40,7 +37,7 @@ export function softAvatarImage(id?: string | null, highResolution = false): str
   return import.meta.env.BASE_URL + "soft-avatars/" + (highResolution ? avatar.png512 : avatar.png);
 }
 export const roleAvatars: Record<string,string> = {
-  secretary: ellaAvatarId, group_manager:"mascot:lion", manager:"mascot:seraph", project_manager:"mascot:seraph",
+  secretary: ellaAvatarId, group_manager:"mascot:lion", manager:"mascot:product", project_manager:"mascot:product",
   development:"mascot:cat", developer:"mascot:cat", design:"mascot:jellyfish", product:"mascot:starling",
   testing:"mascot:snowpuff", qa:"mascot:snowpuff", operations:"mascot:cactus", ops:"mascot:cactus", growth:"mascot:ember",
 };

@@ -4,7 +4,7 @@ import manifest from "../../../../packages/flat-avatars/manifest.json";
 import { describe, expect, it, vi } from "vitest";
 
 describe("PWA scope and public pages", () => {
-  it("precaches the SVGs and both PNG resolutions from the catalogue relative to the /skiff/ scope", async () => {
+  it("precaches both PNG resolutions from the catalogue relative to the /skiff/ scope", async () => {
     const scope = "https://skiff.example.test/skiff/";
     const handlers: Record<string, (event: unknown) => void> = {};
     const addAll = vi.fn(async (_paths: string[]) => {});
@@ -18,12 +18,12 @@ describe("PWA scope and public pages", () => {
     const waitUntil = vi.fn();
     handlers.install({waitUntil});
     await waitUntil.mock.calls[0][0];
-    expect(open.mock.calls).toEqual([["skiff-shell-v17"], ["skiff-shell-v17"]]);
+    expect(open.mock.calls).toEqual([["skiff-shell-v18"], ["skiff-shell-v18"]]);
     expect(fetch.mock.calls[0]).toEqual([new URL("flat-avatars/manifest.json",scope)]);
     const paths = addAll.mock.calls.flatMap(([paths]) => paths);
-    expect(paths.filter(path=>path.endsWith(".png")&&path.includes("flat-avatars"))).toHaveLength(50);
-    expect(paths.filter(path=>path.endsWith(".svg")&&path.includes("flat-avatars"))).toHaveLength(25);
-    expect(paths).toContain("./flat-avatars/svg/00-ella.svg");
+    expect(paths.filter(path=>path.endsWith(".png")&&path.includes("flat-avatars"))).toHaveLength(64);
+    expect(paths.filter(path=>path.endsWith(".svg")&&path.includes("flat-avatars"))).toHaveLength(0);
+    expect(paths).toContain("./flat-avatars/png-512/02-design.png");
     expect(paths).toContain("./flat-avatars/png-256/00-ella.png");
     expect(paths).toContain("./flat-avatars/png-512/00-ella.png");
     expect(paths.some(path=>path.includes("opaque-curated")||path.includes("soft-avatars"))).toBe(false);

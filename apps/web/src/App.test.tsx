@@ -1508,7 +1508,7 @@ describe("workspace title bar", () => {
     expect(info.getAttribute("aria-pressed")).toBe("true");
     const avatarRow = panel.querySelector(".member-avatar-field")!;
     expect(avatarRow.querySelector(".avatar")?.getAttribute("data-avatar-id")).toBe("mascot:ella");
-    expect(avatarRow.querySelector(".avatar img")?.getAttribute("src")).toContain("flat-avatars/svg/00-ella.svg");
+    expect(avatarRow.querySelector(".avatar img")?.getAttribute("src")).toContain("flat-avatars/png-512/00-ella.png");
     expect(avatarRow.querySelector(".avatar canvas")).toBeNull();
     expect(host.querySelector('.sidebar-member-row .avatar[data-variant="transparent"] img')).not.toBeNull();
     expect(avatarRow.querySelector('.avatar[data-variant="circle"]')).not.toBeNull();
@@ -1519,7 +1519,7 @@ describe("workspace title bar", () => {
     expect(avatarRow.querySelector(".field input")).toBeNull();
     await click(avatarButton);
     expect(document.querySelector("dialog[open] .avatar-picker")).not.toBeNull();
-    expect(document.querySelectorAll("dialog[open] .avatar-picker button")).toHaveLength(25);
+    expect(Array.from(document.querySelectorAll("dialog[open] .avatar-picker section"), group => group.querySelectorAll("button").length)).toEqual([8, 19]);
     expect(document.querySelector("dialog[open] .avatar-picker button[aria-pressed=true] .avatar")?.getAttribute("data-avatar-id")).toBe("mascot:ella");
     await click(document.querySelector<HTMLButtonElement>('dialog[open] button[aria-label="关闭"]')!);
     expect(panel.querySelector(".member-profile-heading strong")?.textContent).toBe(secretary.name);

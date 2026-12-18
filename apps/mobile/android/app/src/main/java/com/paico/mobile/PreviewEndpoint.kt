@@ -2118,7 +2118,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             val raw = input.str("avatar")
             if (raw == SoftAvatarCatalog.ELLA_ID) {
                 if (saved.str("kind") != "secretary") throw ApiFailure(400)
-            } else if (raw !in catalog.ids && raw !in catalog.legacy) throw ApiFailure(400)
+            } else if ((catalog.legacy[raw] ?: raw) !in catalog.ids) throw ApiFailure(400)
             catalog.normalize(raw)
         } else null
         input.entrySet().forEach { (key, value) ->

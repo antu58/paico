@@ -372,10 +372,10 @@ private fun MemberList(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename,
-                                    size = 20.dp, modifier = Modifier.testTag("pai-avatar-${member.id}"))
+                                    size = 24.dp, modifier = Modifier.testTag("pai-avatar-${member.id}"))
                                 Spacer(Modifier.width(7.dp))
                                 Text(model.memberName(member),
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Normal),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Normal),
                                     color = linear.paiHeading, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             val penTint = if (deleting) linear.weak.copy(alpha = 0.45f) else linear.secondary

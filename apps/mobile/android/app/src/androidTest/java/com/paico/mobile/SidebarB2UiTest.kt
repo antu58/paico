@@ -31,7 +31,7 @@ class SidebarB2UiTest {
         val members = listOf(
             Bot("secretary", "艾拉", kind = "secretary", avatar = "mascot:ella", summary = "你的个人工作台总入口"),
             Bot("bot-1", "测试助手", avatar = "mascot:scallop", summary = "用于项目测试"),
-            Bot("bot-2", "项目经理", avatar = "mascot:seraph", summary = "负责项目目标、计划、进度与风险跟踪")
+            Bot("bot-2", "项目经理与产品研发设计跨团队协调派派超长名称测试", avatar = "mascot:development", summary = "负责项目目标、计划、进度与风险跟踪")
         )
         val now = Instant.now()
         fun session(id: String, bot: String, title: String, seconds: Long = 60) =
@@ -78,7 +78,7 @@ class SidebarB2UiTest {
         tag("member-row-secretary").assertHasNoClickAction().performTouchInput { click() }
         tag("member-row-bot-1").assertHasNoClickAction()
         tag("member-row-bot-2").assertHasClickAction()
-        val avatarSize = 20.dp
+        val avatarSize = 24.dp
         val title = compose.onNode(hasText("对话") and hasAnyAncestor(hasTestTag("page-top-bar")), useUnmergedTree = true)
         val plus = tag("create-pai").fetchSemanticsNode().boundsInRoot
         for (member in members) {

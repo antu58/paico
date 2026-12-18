@@ -1,54 +1,37 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
 <meta charset="utf-8">
-<title>派派协作（PaiCo）24 只扁平派派最终交付包验收页</title>
+<title>派派协作 · 静态头像校对</title>
 <style>
-* { box-sizing: border-box; }
-body {
-  margin: 0; padding: 28px 24px 44px; background: #08090a; color: #f7f8f8;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
-}
-.wrap { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
-h1 { margin: 0 0 4px; font-size: 21px; }
-p.sub { margin: 0; font-size: 13px; color: #8a8f98; }
-.panel {
-  border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px;
-}
-.panel.light { background: #f7f8f9; border: 1px solid #e4e6eb; color: #111318; }
-.panel.dark { background: #0f1011; border: 1px solid #23252a; color: #f7f8f8; }
-.phead { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 650; }
-.phead code { font-size: 11.5px; opacity: 0.72; font-family: ui-monospace, Menlo, monospace; }
-.grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px; }
-.cell { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; }
-.slot { width: 52px; height: 52px; border-radius: 24%; overflow: hidden; display: grid; place-items: center; border: none; }
-.slot.light { background: #e2e5ea; }
-.slot.dark { background: #23252a; }
-.slot.curated { background: transparent; }
-.slot img { width: 100%; height: 100%; display: block; object-fit: contain; }
+  * { box-sizing: border-box }
+  body { margin: 0; width: 820px; font: 14px -apple-system, sans-serif }
+  section { padding: 20px; color: #5e6575; background: #f7f8f9; --circle: #f1f2f6 }
+  .dark { color: #969dac; background: #0f1011; --circle: #1e212a }
+  div { display: grid; grid-template-columns: 76px repeat(8, 1fr); align-items: center; justify-items: center; gap: 8px; padding: 8px 0 }
+  span { display: grid; place-items: center; width: var(--size); height: var(--size) }
+  img { width: 100%; scale: var(--scale) }
+  .circle span { background: var(--circle); border-radius: 50% }
+  .circle img { width: 86%; scale: 1 }
 </style>
-</head>
 <body>
-<div class="wrap">
-  <div>
-    <h1>派派协作（PaiCo）24 只扁平派派 · 最终交付包验收</h1>
-    <p class="sub">左侧会话列表主方案：透明扁平 SVG/PNG 100% 铺满无边框圆角方（亮底 #e2e5ea / 暗底 #23252a）；附赠专属意境底不透明方图套</p>
-  </div>
-
-  <section class="panel light">
-    <div class="phead"><span>亮色侧栏实拍（工程真实亮色底 #f7f8f9 · 头像槽 #e2e5ea · 无边框 · 100% 铺满）</span><code>png-256/*.png</code></div>
-    <div class="grid"><div class='cell'><div class='slot light'><img src='png-256/01-cloudlet.png'></div><span>晴空云朵</span></div><div class='cell'><div class='slot light'><img src='png-256/02-scallop.png'></div><span>珊瑚贝灵</span></div><div class='cell'><div class='slot light'><img src='png-256/03-shroom.png'></div><span>蘑菇孢灵</span></div><div class='cell'><div class='slot light'><img src='png-256/04-crescent.png'></div><span>弯月眠灵</span></div><div class='cell'><div class='slot light'><img src='png-256/05-bellflower.png'></div><span>铃兰花灵</span></div><div class='cell'><div class='slot light'><img src='png-256/06-snowpuff.png'></div><span>冰晶雪灵</span></div><div class='cell'><div class='slot light'><img src='png-256/07-flutter.png'></div><span>蝶翼梦灵</span></div><div class='cell'><div class='slot light'><img src='png-256/08-cactus.png'></div><span>仙人掌团</span></div><div class='cell'><div class='slot light'><img src='png-256/09-visual-orange.png'></div><span>云瓣精灵</span></div><div class='cell'><div class='slot light'><img src='png-256/10-narwhal.png'></div><span>小独角鲸</span></div><div class='cell'><div class='slot light'><img src='png-256/11-dino.png'></div><span>圆脊小龙</span></div><div class='cell'><div class='slot light'><img src='png-256/12-axolotl.png'></div><span>美西螈</span></div><div class='cell'><div class='slot light'><img src='png-256/13-starling.png'></div><span>小星灵</span></div><div class='cell'><div class='slot light'><img src='png-256/14-sproutling.png'></div><span>森灵芽</span></div><div class='cell'><div class='slot light'><img src='png-256/15-ember.png'></div><span>暖焰灵</span></div><div class='cell'><div class='slot light'><img src='png-256/16-wisp.png'></div><span>极光幽灵</span></div><div class='cell'><div class='slot light'><img src='png-256/17-seraph.png'></div><span>双翼云团</span></div><div class='cell'><div class='slot light'><img src='png-256/18-cat.png'></div><span>猫</span></div><div class='cell'><div class='slot light'><img src='png-256/19-jellyfish.png'></div><span>海月水母</span></div><div class='cell'><div class='slot light'><img src='png-256/20-rabbit.png'></div><span>长耳兔</span></div><div class='cell'><div class='slot light'><img src='png-256/21-octopus.png'></div><span>章鱼</span></div><div class='cell'><div class='slot light'><img src='png-256/22-lion.png'></div><span>狮子</span></div><div class='cell'><div class='slot light'><img src='png-256/23-hamster.png'></div><span>仓鼠</span></div><div class='cell'><div class='slot light'><img src='png-256/24-panda.png'></div><span>大熊猫</span></div></div>
-  </section>
-
-  <section class="panel dark">
-    <div class="phead"><span>暗色侧栏实拍（工程真实暗色底 #0f1011 · 头像槽 #23252a · 无边框 · 100% 铺满）</span><code>png-256/*.png</code></div>
-    <div class="grid"><div class='cell'><div class='slot dark'><img src='png-256/01-cloudlet.png'></div><span>晴空云朵</span></div><div class='cell'><div class='slot dark'><img src='png-256/02-scallop.png'></div><span>珊瑚贝灵</span></div><div class='cell'><div class='slot dark'><img src='png-256/03-shroom.png'></div><span>蘑菇孢灵</span></div><div class='cell'><div class='slot dark'><img src='png-256/04-crescent.png'></div><span>弯月眠灵</span></div><div class='cell'><div class='slot dark'><img src='png-256/05-bellflower.png'></div><span>铃兰花灵</span></div><div class='cell'><div class='slot dark'><img src='png-256/06-snowpuff.png'></div><span>冰晶雪灵</span></div><div class='cell'><div class='slot dark'><img src='png-256/07-flutter.png'></div><span>蝶翼梦灵</span></div><div class='cell'><div class='slot dark'><img src='png-256/08-cactus.png'></div><span>仙人掌团</span></div><div class='cell'><div class='slot dark'><img src='png-256/09-visual-orange.png'></div><span>云瓣精灵</span></div><div class='cell'><div class='slot dark'><img src='png-256/10-narwhal.png'></div><span>小独角鲸</span></div><div class='cell'><div class='slot dark'><img src='png-256/11-dino.png'></div><span>圆脊小龙</span></div><div class='cell'><div class='slot dark'><img src='png-256/12-axolotl.png'></div><span>美西螈</span></div><div class='cell'><div class='slot dark'><img src='png-256/13-starling.png'></div><span>小星灵</span></div><div class='cell'><div class='slot dark'><img src='png-256/14-sproutling.png'></div><span>森灵芽</span></div><div class='cell'><div class='slot dark'><img src='png-256/15-ember.png'></div><span>暖焰灵</span></div><div class='cell'><div class='slot dark'><img src='png-256/16-wisp.png'></div><span>极光幽灵</span></div><div class='cell'><div class='slot dark'><img src='png-256/17-seraph.png'></div><span>双翼云团</span></div><div class='cell'><div class='slot dark'><img src='png-256/18-cat.png'></div><span>猫</span></div><div class='cell'><div class='slot dark'><img src='png-256/19-jellyfish.png'></div><span>海月水母</span></div><div class='cell'><div class='slot dark'><img src='png-256/20-rabbit.png'></div><span>长耳兔</span></div><div class='cell'><div class='slot dark'><img src='png-256/21-octopus.png'></div><span>章鱼</span></div><div class='cell'><div class='slot dark'><img src='png-256/22-lion.png'></div><span>狮子</span></div><div class='cell'><div class='slot dark'><img src='png-256/23-hamster.png'></div><span>仓鼠</span></div><div class='cell'><div class='slot dark'><img src='png-256/24-panda.png'></div><span>大熊猫</span></div></div>
-  </section>
-
-  <section class="panel dark">
-    <div class="phead"><span>附赠：专属意境底不透明方图套（用于资料卡 / 展示页 / 精选高亮，客户端自裁圆角）</span><code>opaque-curated-png-512/*.png</code></div>
-    <div class="grid"><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/01-cloudlet.png'></div><span>晴空云朵</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/02-scallop.png'></div><span>珊瑚贝灵</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/03-shroom.png'></div><span>蘑菇孢灵</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/04-crescent.png'></div><span>弯月眠灵</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/05-bellflower.png'></div><span>铃兰花灵</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/06-snowpuff.png'></div><span>冰晶雪灵</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/07-flutter.png'></div><span>蝶翼梦灵</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/08-cactus.png'></div><span>仙人掌团</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/09-visual-orange.png'></div><span>云瓣精灵</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/10-narwhal.png'></div><span>小独角鲸</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/11-dino.png'></div><span>圆脊小龙</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/12-axolotl.png'></div><span>美西螈</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/13-starling.png'></div><span>小星灵</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/14-sproutling.png'></div><span>森灵芽</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/15-ember.png'></div><span>暖焰灵</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/16-wisp.png'></div><span>极光幽灵</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/17-seraph.png'></div><span>双翼云团</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/18-cat.png'></div><span>猫</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/19-jellyfish.png'></div><span>海月水母</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/20-rabbit.png'></div><span>长耳兔</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/21-octopus.png'></div><span>章鱼</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/22-lion.png'></div><span>狮子</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/23-hamster.png'></div><span>仓鼠</span></div><div class='cell'><div class='slot curated'><img src='opaque-curated-png-512/24-panda.png'></div><span>大熊猫</span></div></div>
-  </section>
-</div>
+<script type="module">
+  const catalog = await (await fetch("manifest.json")).json();
+  const pais = [catalog.exclusiveAvatar, ...catalog.avatars.filter(a => a.group === "pai")];
+  for (const theme of ["light","dark"]) {
+    const section = document.createElement("section");
+    section.className = theme;
+    section.style.setProperty("--scale", catalog.paiScale);
+    section.innerHTML = "<div><b>派派组</b>" + pais.map(a => "<b>" + String(a.index).padStart(2,"0") + " " + a.name + "</b>").join("") + "</div>";
+    for (const size of [50,22,24,28]) {
+      const row = document.createElement("div");
+      row.style.setProperty("--size", size + "px");
+      if (size === 28) row.className = "circle";
+      row.innerHTML = (size === 28 ? "圆底 " : "") + size + " px" +
+        pais.map(a => '<span><img alt="' + a.name + '" src="' + a.png256 + '"></span>').join("");
+      section.append(row);
+    }
+    document.body.append(section);
+  }
+</script>
 </body>
 </html>

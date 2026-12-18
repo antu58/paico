@@ -72,7 +72,7 @@ def main():
     assert "我是艾拉" in greeting["content"] or "I'm Ella" in greeting["content"]
     check("new workspace starts with one prewritten Ella welcome and no model turn")
     pool=request("/bot-avatars")
-    assert len(pool)==25 and len({a["file_id"] for a in pool})==25
+    assert len(pool)==27 and len({a["file_id"] for a in pool})==27
     ella = next(a for a in pool if a["id"] == "mascot:ella")
     assert ella["exclusive_to"] == "ella" and all(a["protected"] and (a == ella or "exclusive_to" not in a) for a in pool)
     avatar=bots[0]
@@ -82,11 +82,11 @@ def main():
     with urllib.request.urlopen(API+grant["url"]) as response:
         assert response.status==200 and response.headers["Content-Type"]=="image/png" and response.read()[:8]==b"\x89PNG\r\n\x1a\n"
     request("/bot-avatar-files/"+avatar["avatar_file_id"],"DELETE",expected=(403,404,405))
-    request("/bots/"+secretary,"PATCH",{"avatar":"mascot:scallop"})
+    request("/bots/"+secretary,"PATCH",{"avatar":"mascot:design"})
     changed_avatar=request("/bots/"+secretary)
     assert changed_avatar["avatar_filename"]!=avatar["avatar_filename"] and changed_avatar["avatar_file_id"]!=avatar["avatar_file_id"]
     request("/bots/"+secretary,"PATCH",{"avatar":"mascot:ella"})
-    check("25 retained flat Pai avatars (24 ordinary and Ella exclusive), logical file references, short-lived PNG download, protected deletion and avatar updates")
+    check("27 selectable static Pai avatars (26 ordinary and Ella exclusive), logical file references, short-lived PNG download, protected deletion and avatar updates")
     # The shared host discovers new accounts on its next refresh.
     cloud = eventually(lambda: next((node for node in request("/nodes") if node["node_id"] == "cloud" and node["online"]), None))
     assert cloud["kind"] == "cloud" and set(cloud["engines"]) <= {"codex","claude","agy","zcode","gemini","copilot","cursor","kimi"}

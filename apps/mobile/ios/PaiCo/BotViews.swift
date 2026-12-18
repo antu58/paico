@@ -3438,9 +3438,19 @@ private struct MemberAvatarPicker: View {
             let columns = Array(repeating: GridItem(.fixed(size), spacing: gap), count: count)
             let assets = SoftAvatarCatalog.shared.choices(ella: bot.protected, pool: state.avatarPool)
             ScrollView {
-                LazyVGrid(columns: columns, spacing: gap) {
-                    ForEach(Array(assets.enumerated()), id: \.element.id) { index, asset in
-                        option(asset, index: index, size: size)
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach([true, false], id: \.self) { pai in
+                        let group = assets.filter { SoftAvatarCatalog.shared.isPai($0.id) == pai }
+                        VStack(alignment: .leading, spacing: gap) {
+                            Text(pai ? p.text("派派组", "Pais") : p.text("精灵组", "Spirits"))
+                                .font(.subheadline).foregroundStyle(SkiffTheme.paiHeading)
+                                .accessibilityAddTraits(.isHeader)
+                            LazyVGrid(columns: columns, spacing: gap) {
+                                ForEach(Array(group.enumerated()), id: \.element.id) { index, asset in
+                                    option(asset, index: index, size: size)
+                                }
+                            }
+                        }
                     }
                 }
                 .padding(18)

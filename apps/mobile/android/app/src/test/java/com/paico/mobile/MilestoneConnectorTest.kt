@@ -92,9 +92,12 @@ class MilestoneConnectorTest {
         assertEquals(SoftAvatarCatalog.preview().assets().map { it.id }, choices.map { it.id })
         val bot = repo.load().bots.single { it.id == "bot-1" }
         assertEquals("mascot:lion", bot.avatarId)
-        repo.saveBot(bot.copy(avatar = "mascot:panda"), bot)
+        for (avatar in listOf("mascot:scallop", "mascot:D1", "mascot:ella")) {
+            assertTrue(runCatching { repo.saveBot(bot.copy(avatar = avatar), bot) }.exceptionOrNull() is ApiFailure)
+        }
+        repo.saveBot(bot.copy(avatar = "mascot:design"), bot)
         val changed = repo.load().bots.single { it.id == bot.id }
-        assertEquals("mascot:panda", changed.avatarId)
+        assertEquals("mascot:design", changed.avatarId)
         repo.saveBot(changed.copy(avatar = "mascot:H1"), changed)
         assertEquals("mascot:cat", repo.load().bots.single { it.id == bot.id }.avatarId)
     }

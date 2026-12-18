@@ -1695,7 +1695,7 @@ final class PaiCoUITests: XCTestCase {
         let last = app.buttons["skiff-avatar-option-mascot:panda"]
         if !last.isHittable { app.swipeUp() }
         XCTAssertTrue(last.waitForExistence(timeout: 5))
-        screenshot("24 flat Pai avatar picker")
+        screenshot("26 static Pai avatar picker")
         app.buttons["skiff-avatar-close"].tap()
         let skills = app.buttons["skiff-member-add-skills"]
         XCTAssertTrue(skills.waitForExistence(timeout: 8))
@@ -1898,10 +1898,10 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertFalse(app.staticTexts[zh ? "对话模型" : "Chat model"].exists)
                 screenshot("Member info " + suffix)
                 app.buttons["skiff-member-avatar"].tap()
-                let avatar = app.buttons["skiff-avatar-option-mascot:scallop"]
+                let avatar = app.buttons["skiff-avatar-option-mascot:design"]
                 XCTAssertTrue(avatar.waitForExistence(timeout: 8))
-                XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:panda"].exists)
-                XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-avatar-option-mascot:")).count, 25)
+                XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:cloudlet"].exists)
+                XCTAssertFalse(app.buttons["skiff-avatar-option-mascot:scallop"].exists)
                 XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:ella"].exists)
                 screenshot("Switch avatar picker " + suffix)
                 avatar.tap()
@@ -2173,7 +2173,7 @@ final class PaiCoUITests: XCTestCase {
                 screenshot("ios-" + theme + "-" + name)
             }
             avatar.tap()
-            let option = app.buttons["skiff-avatar-option-mascot:scallop"]
+            let option = app.buttons["skiff-avatar-option-mascot:design"]
             XCTAssertTrue(option.waitForExistence(timeout: 5))
             let close = app.buttons["skiff-avatar-close"]
             let current = app.buttons["skiff-avatar-option-mascot:ella"]
@@ -2249,11 +2249,11 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(avatar.waitForExistence(timeout: 8))
                 screenshot("Soft Avatar profile " + suffix)
                 avatar.tap()
-                let next = app.buttons["skiff-avatar-option-mascot:scallop"]
+                let next = app.buttons["skiff-avatar-option-mascot:design"]
                 XCTAssertTrue(next.waitForExistence(timeout: 8))
-                XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-avatar-option-mascot:")).count, 25)
+                XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:cloudlet"].exists)
+                XCTAssertFalse(app.buttons["skiff-avatar-option-mascot:scallop"].exists)
                 XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:ella"].exists)
-                XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:panda"].exists)
                 screenshot("Soft Avatar picker " + suffix)
                 next.tap()
                 // Avoid two full XCTest polling intervals inside the toast's 3.3s lifetime.

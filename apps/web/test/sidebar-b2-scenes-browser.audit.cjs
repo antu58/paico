@@ -126,12 +126,12 @@ async function scene(page, theme, mobile, busy) {
     };
   }, mobile);
   assert.equal(metrics.headingDelta, 0);
-  assert.equal(metrics.avatarSize, mobile ? 20 : 19);
+  assert.equal(metrics.avatarSize, mobile ? 24 : 22);
   assert.equal(metrics.avatarRadius, "0px");
   assert.equal(metrics.avatarBorder, "0px");
   assert.equal(metrics.avatarBg, "rgba(0, 0, 0, 0)");
   assert.equal(metrics.rowHeight, mobile ? 48 : 28);
-  assert.equal(metrics.fontSize, mobile ? "13px" : "12.5px");
+  assert.equal(metrics.fontSize, mobile ? "15px" : "14px");
   assert.equal(metrics.guideWidth, "0px");
   assert.equal(metrics.guideDelta, 0);
   assert.equal(metrics.rowGap, 0);

@@ -17,8 +17,9 @@ internal data class SoftAvatar(
 
 internal class SoftAvatarCatalog private constructor(
     val entries: List<SoftAvatar>, val legacy: Map<String, String>, val defaultId: String,
-    private val flatFilenames: Map<String, String>
+    val ids: List<String>, private val flat: Map<String, FlatAvatar>, private val paiScale: Float
 ) {
+    private data class FlatAvatar(val name: String, val group: String, val small: String, val large: String, val filename: String)
     private val byId = entries.associateBy { it.id }
     // Byte-weighted and lazy: static lists / large fallback frames share the same bounded cache.
     private val bitmaps by lazy {
@@ -26,12 +27,13 @@ internal class SoftAvatarCatalog private constructor(
             override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
         }
     }
-    val ids get() = entries.map { it.id }
-    fun normalize(id: String): String = (legacy[id] ?: id).takeIf { it == ELLA_ID || it in byId } ?: defaultId
+    fun isPai(id: String) = flat[id]?.group == "pai"
+    fun transparentScale(id: String) = if (isPai(id)) paiScale else 1f
+    fun normalize(id: String): String = (legacy[id] ?: id).takeIf { it in flat } ?: defaultId
     fun avatar(id: String): SoftAvatar = byId[normalize(id)] ?: byId.getValue(defaultId)
-    fun name(id: String): String = if (normalize(id) == ELLA_ID) "艾拉专属 · 品牌云耳" else avatar(id).name
+    fun name(id: String): String = flat.getValue(normalize(id)).name
     fun assets(ella: Boolean = true): List<AvatarAsset> =
-        (if (ella) listOf(AvatarAsset(ELLA_ID, exclusive_to = "ella")) else emptyList()) + entries.map { AvatarAsset(it.id) }
+        (if (ella) listOf(AvatarAsset(ELLA_ID, exclusive_to = "ella")) else emptyList()) + ids.map { AvatarAsset(it) }
 
     fun bitmap(assets: AssetManager, id: String, large: Boolean): Bitmap? {
         val avatar = avatar(id)
@@ -41,11 +43,11 @@ internal class SoftAvatarCatalog private constructor(
     fun flatBitmap(assets: AssetManager, id: String, large: Boolean): Bitmap? =
         bitmapAt(assets, flatPath(id, large))
 
-    fun matchesFlatFile(id: String, filename: String): Boolean = filename.isNotBlank() && flatFilenames[normalize(id)] == filename
+    fun matchesFlatFile(id: String, filename: String): Boolean = filename.isNotBlank() && flat[normalize(id)]?.filename == filename
 
     fun flatPath(id: String, large: Boolean): String {
-        val name = if (normalize(id) == ELLA_ID) "00-ella.png" else avatar(id).png.substringAfterLast("/")
-        return "flat-avatars/" + (if (large) "png-512/" else "png-256/") + name
+        val row = flat.getValue(normalize(id))
+        return "flat-avatars/" + if (large) row.large else row.small
     }
 
     @Synchronized
@@ -69,7 +71,7 @@ internal class SoftAvatarCatalog private constructor(
             ).also { installed = it }
         }
 
-        /** The JVM/preview endpoint uses the same two metadata files as Android assets. */
+        /** The JVM/preview endpoint uses the same metadata files as Android assets. */
         fun preview(): SoftAvatarCatalog = installed ?: synchronized(this) {
             installed ?: parse(
                 resource("manifest.json"), resource("legacy-mapping.json"),
@@ -81,7 +83,7 @@ internal class SoftAvatarCatalog private constructor(
             requireNotNull(SoftAvatarCatalog::class.java.classLoader?.getResourceAsStream(ROOT + name))
                 .bufferedReader().use { it.readText() }
 
-        fun parse(manifest: String, mapping: String, flatManifest: String? = null): SoftAvatarCatalog {
+        private fun parse(manifest: String, mapping: String, flatManifest: String): SoftAvatarCatalog {
             val rows = JsonParser.parseString(manifest).asJsonObject
             val map = JsonParser.parseString(mapping).asJsonObject
             val entries = rows.getAsJsonArray("avatars").map { item ->
@@ -98,17 +100,19 @@ internal class SoftAvatarCatalog private constructor(
             require(entries.size == 24 && ids.distinct().size == 24 && entries.map { it.shape } == (0..23).toList())
             require(ids == map.getAsJsonArray("ids").map { it.asString } && defaultId in ids)
             require(legacy.size == 20 && legacy.values.distinct().size == 20 && legacy.values.all { it in ids })
-            val manifestData = flatManifest?.let { JsonParser.parseString(it).asJsonObject }
-            val flatFilenames = manifestData?.let { flat ->
-                val files = flat.getAsJsonObject("files")
-                (flat.getAsJsonArray("avatars").toList() + flat.getAsJsonObject("exclusiveAvatar")).associate { item ->
-                    val row = item.asJsonObject
-                    val id = row.get("id").asString
-                    val path = row.get("png256").asString
-                    "mascot:$id" to "$id-${files.getAsJsonObject(path).get("sha256").asString}.png"
-                }.also { require(it.keys == ids.toSet() + ELLA_ID) }
-            }.orEmpty()
-            return SoftAvatarCatalog(entries, legacy, defaultId, flatFilenames)
+            val data = JsonParser.parseString(flatManifest).asJsonObject
+            val files = data.getAsJsonObject("files")
+            val choices = data.getAsJsonArray("avatars").toList()
+            val flat = (choices + data.getAsJsonObject("exclusiveAvatar") + data.getAsJsonArray("retiredAvatars").toList()).associate { item ->
+                val row = item.asJsonObject
+                fun str(key: String) = row.get(key).asString
+                val id = str("id")
+                val small = str("png256")
+                val hash = files.getAsJsonObject(small).get("sha256").asString
+                "mascot:$id" to FlatAvatar(str("name"), str("group"), small, str("png512"), "$id-$hash.png")
+            }
+            return SoftAvatarCatalog(entries, legacy, defaultId, choices.map { "mascot:" + it.asJsonObject.get("id").asString },
+                flat, data.get("paiScale").asFloat)
         }
     }
 }

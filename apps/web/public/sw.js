@@ -1,5 +1,5 @@
 /* Offline shell only. Never cache authenticated API responses. */
-const CACHE = "skiff-shell-v17";
+const CACHE = "skiff-shell-v18";
 self.addEventListener("install", (event) =>
   event.waitUntil(
     caches
@@ -11,14 +11,14 @@ self.addEventListener("install", (event) =>
           "./icon-maskable-192-dark.png", "./icon-maskable-512-dark.png", "./icon-maskable-192-light.png", "./icon-maskable-512-light.png", "./manifest.webmanifest", "./theme-init.js"]),
       )
       .then(async () => {
-        // Precache the transparent flat SVG and both PNG sizes from the packaged catalogue, including avatars
+        // Precache both PNG sizes from the packaged catalogue, including avatars
         // the user has not selected yet. All paths are relative to the scope.
         const cache = await caches.open(CACHE);
         const manifest = await fetch(new URL("./flat-avatars/manifest.json", self.registration.scope));
         if (!manifest.ok) throw Error("Avatar catalogue unavailable");
         const catalogue = await manifest.json();
         await cache.addAll(["./flat-avatars/manifest.json",
-          ...[...catalogue.avatars, catalogue.exclusiveAvatar].flatMap(avatar => ["./flat-avatars/" + avatar.svg, "./flat-avatars/" + avatar.png256, "./flat-avatars/" + avatar.png512])]);
+          ...[...catalogue.avatars, ...catalogue.retiredAvatars, catalogue.exclusiveAvatar].flatMap(avatar => ["./flat-avatars/" + avatar.png256, "./flat-avatars/" + avatar.png512])]);
       })
       .then(() => self.skipWaiting()),
   ),

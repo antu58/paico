@@ -167,10 +167,10 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     };
   });
   assert.equal(scaleMetrics.headingSize,"15px",JSON.stringify(scaleMetrics));
-  assert.equal(scaleMetrics.avatarWidth,mobile?20:19,JSON.stringify(scaleMetrics));
+  assert.equal(scaleMetrics.avatarWidth,mobile?24:22,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.headingDelta,0,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.memberMinHeight,mobile?48:touch?44:28,JSON.stringify(scaleMetrics));
-  assert.equal(scaleMetrics.nameSize,mobile?"13px":"12.5px",JSON.stringify(scaleMetrics));
+  assert.equal(scaleMetrics.nameSize,mobile?"15px":"14px",JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.summarySize,null,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.chevronWidth,null,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.penWidth,"15px",JSON.stringify(scaleMetrics));
@@ -305,7 +305,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   await loc(".member-avatar-button").click();
   const picker=loc("dialog[open] .avatar-picker");
   await picker.waitFor();
-  assert.equal(await picker.locator(".avatar").count(),24);
+  assert.equal(await picker.locator(".avatar").count(),26);
   assert.equal(await picker.locator("[aria-pressed=true] .avatar-choice-check").count(),1);
   const frames=await picker.locator(".avatar").evaluateAll(async els=>Promise.all(els.map(async el=>{
     await el.querySelector("img").decode();

@@ -5,7 +5,7 @@ import type { Root, Element } from "hast";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AvatarAsset, Bot } from "../api/models";
-import { avatarImage, avatarRasterFallback, canonicalAvatarId, defaultAvatarId, ellaAvatarId, flatAvatar, isFlatAvatarFile, loadAvatar, mascotAvatars, softAvatar, softAvatarImage } from "../api/avatars";
+import { avatarImage, paiScale, canonicalAvatarId, defaultAvatarId, ellaAvatarId, flatAvatar, isFlatAvatarFile, loadAvatar, mascotAvatars, softAvatar, softAvatarImage } from "../api/avatars";
 import { softAvatarRenderer, type AvatarState } from "./SoftAvatarRenderer";
 export type { AvatarState } from "./SoftAvatarRenderer";
 
@@ -72,7 +72,8 @@ export function Avatar({
   highResolution?: boolean;
 }) {
   const id = canonicalAvatarId(bot.avatar, bot.kind === "secretary");
-  const source = avatarImage(id, highResolution || size >= 46);
+  const large = highResolution || size >= 46;
+  const source = avatarImage(id, large);
   const [failed, setFailed] = useState<{source: string; stage: number}>();
   const stage = failed?.source === source ? failed.stage : 0;
   // Prefer the approved local artwork even when a persisted server file still
@@ -88,11 +89,13 @@ export function Avatar({
     return () => { current = false; };
   }, [stage, id, source, bot.avatar_file_id, bot.avatar_filename]);
   const remoteUrl = stage === 2 && remote?.source === source && remote.filename === bot.avatar_filename ? remote.url : undefined;
-  const src = stage === 0 ? source : stage === 1 ? avatarRasterFallback(id) : remoteUrl || avatarRasterFallback(defaultAvatarId);
+  const src = stage === 0 ? source : stage === 1 ? avatarImage(id, !large) : remoteUrl || avatarImage(defaultAvatarId);
   return <span className={"avatar avatar-size-" + size} data-avatar-id={id} data-avatar-mode="flat" data-variant={variant}>
-    <img src={src} alt="" draggable={false} onError={() => {
-      if (stage < 2 || remoteUrl) setFailed({source, stage: stage + 1});
-    }}/>
+    <img src={src} alt="" draggable={false}
+      style={variant === "transparent" && flatAvatar(id).group === "pai" ? {scale: paiScale} : undefined}
+      onError={() => {
+        if (stage < 2 || remoteUrl) setFailed({source, stage: stage + 1});
+      }}/>
   </span>;
 }
 export function AvatarPicker({
@@ -107,19 +110,22 @@ export function AvatarPicker({
   const selected = canonicalAvatarId(value, ella);
   return (
     <div className="avatar-picker" role="group" aria-label={lang === "zh" ? "派派头像" : "Pai avatar"}>
-      {(ella ? [ellaAvatarId, ...mascotAvatars] : mascotAvatars).map(id => {
-        const avatar = flatAvatar(id);
-        const asset = pool.find(a => a.id === id);
-        const name = lang === "zh" ? avatar.name : avatar.id.replace(/(^|-)([a-z])/g, (_, separator, letter) => (separator ? " " : "") + letter.toUpperCase());
-        return <button type="button" key={id}
-          aria-label={(lang === "zh" ? "头像 " : "Avatar ") + name} title={name}
-          aria-pressed={selected === id} className={selected === id ? "selected" : ""}
-          onClick={() => onChange(id)}>
-          <Avatar bot={{avatar: id, avatar_file_id: asset?.file_id, avatar_filename: asset?.filename, color: "teal"}}
-            size={32} variant="circle" highResolution/>
-          {selected === id && <span className="avatar-choice-check" aria-hidden="true"><Check size={12}/></span>}
-        </button>;
-      })}
+      {["pai", "spirit"].map(group => <section key={group}>
+        <h3>{group === "pai" ? (lang === "zh" ? "派派组" : "Pais") : (lang === "zh" ? "精灵组" : "Spirits")}</h3>
+        {(ella ? [ellaAvatarId, ...mascotAvatars] : mascotAvatars).filter(id => flatAvatar(id).group === group).map(id => {
+          const avatar = flatAvatar(id);
+          const asset = pool.find(a => a.id === id);
+          const name = lang === "zh" ? avatar.name : avatar.id.replace(/(^|-)([a-z])/g, (_, separator, letter) => (separator ? " " : "") + letter.toUpperCase());
+          return <button type="button" key={id}
+            aria-label={(lang === "zh" ? "头像 " : "Avatar ") + name} title={name}
+            aria-pressed={selected === id} className={selected === id ? "selected" : ""}
+            onClick={() => onChange(id)}>
+            <Avatar bot={{avatar: id, avatar_file_id: asset?.file_id, avatar_filename: asset?.filename, color: "teal"}}
+              size={32} variant="circle" highResolution/>
+            {selected === id && <span className="avatar-choice-check" aria-hidden="true"><Check size={12}/></span>}
+          </button>;
+        })}
+      </section>)}
     </div>
   );
 }

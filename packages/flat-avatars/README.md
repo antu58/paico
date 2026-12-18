@@ -1,21 +1,28 @@
-# 派派协作（PaiCo）扁平派派头像
+# 派派协作（PaiCo）静态头像
 
-本目录保存 24 款普通扁平派派（`01-cloudlet`～`24-panda`）及艾拉专属紫色云耳（`00-ella`）的无损权威资产。普通头像顺序不变，`exclusiveAvatar` 单列艾拉专属头像，规范 ID 为 `mascot:ella`。 与 PaiCo M3 四形抱团收心应用图标和单云耳标保持同一扁平视觉风格。
+[清单](manifest.json)的 `avatars` 按选择顺序列出普通派派可用的 26 款。派派组另有艾拉专属的 `exclusiveAvatar`。精灵组沿用原名称和编号，5 款 `retiredAvatars` 只用于显示已有头像。按 `mascot:<id>` 匹配，组内编号只用于文件名。例如 `02-design` 和 `02-scallop` 是不同角色，旧别名 `mascot:D1` 仍指向后者。
 
-## 1. 目录结构
-- `svg/`（25 份）：**主用透明扁平矢量 SVG**（自带约 6% 均匀透明呼吸边，紧凑位置按原比例铺满）
-- `png-256/`（25 份）：**主用透明扁平 PNG 256×256**（推荐列表、侧栏、消息流、Android/iOS/Web 光栅槽）
-- `png-512/`（25 份）：**主用透明扁平高清 PNG 512×512**
-- `opaque-curated-svg/` & `opaque-curated-png-512/`（各 25 份）：**保留归档的「专属意境底」纯不透明方图套**（RGB 无 Alpha，仅供归档）
-- `manifest.json`：普通 24 款与艾拉专属头像完整元数据、历史底色记录与全文件 SHA-256
-- `index.html`、`preview-flat-final.png` 与 `preview-ella-exclusive.png`：亮/暗真实工程色阶实拍验收图
+## 图像与尺寸
 
-## 2. 客户端头像规范
+原始素材来自选定 UI 目录下派派组和精灵组的透明静态 PNG。按原比例输出 256 和 512 两档，禁止使用全身图或动画替代。参见[派派头像分层](../../DESIGN.md#派派头像分层)。
 
-以[派派头像分层](../../DESIGN.md#派派头像分层)为准。紧凑列表与行内小标直接使用透明图，对话主头像、派派详情和选头像网格共用无边框中性灰圆底。清单中的 `backgrounds` 和历史预览仅供归档，客户端不再按头像 ID 选底色。
+派派组以艾拉的脸宽和双眼为准，下表为原图 1024 像素坐标中的正方形取景窗口，原点在左上方，超出原图的部分补透明。配饰留在画布内。精灵组使用完整原图。
 
-## 3. 重要保留说明
-- **3D Soft Agents 动态素材、WebGL / Metal / OpenGL ES 渲染代码及历史文件完整保留**，供独立用途；不进入常规身份展示。
+| 编号 | ID | 中心 x | 中心 y | 边长 |
+| --- | --- | ---: | ---: | ---: |
+| 00 | ella | 512 | 505 | 1136 |
+| 01 | product | 486 | 505 | 1060 |
+| 02 | design | 506 | 550 | 1120 |
+| 03 | development | 512 | 537 | 928 |
+| 04 | operations | 505 | 573 | 1048 |
+| 05 | data | 512 | 506 | 1160 |
+| 06 | content | 546 | 563 | 998 |
+| 08 | video | 512 | 525 | 1136 |
 
-## 4. 工程落位
-本目录是定稿扁平套的权威源。Web/Electron 只打包与预缓存透明 SVG 和双尺寸 PNG；原生端采用独立的 `FlatAvatars/`（iOS）与 `flat-avatars/`（Android）双尺寸 PNG，服务端从 `server/assets/flat-bot-avatars/` 嵌入 256px 种子。归档底图和预览文件不进入客户端常规资源包及预缓存。旧 3D 套、ID 映射、WebGL/Metal/OpenGL ES 渲染和旧服务端种子均原路径保留。使用 `node packages/flat-avatars/verify-assets.mjs` 一次校验两套资产与各端副本。艾拉的三份透明核心资源和两份归档资源同样进行固定字节数和 SHA-256 校验。
+派派组在透明位置按清单的 `paiScale` 居中等比显示，配饰可稍微外探，布局和点击范围不变。两组圆底头像均使用直径的 86%。通过本地 HTTP 服务打开 [index.html](index.html) 可对照 50、22、24 像素及 28 像素圆底的亮暗效果。
+
+## 校验
+
+Web 和 Electron 直接打包本目录的清单和双尺寸 PNG。iOS 与 Android 保持资源副本一致。服务端使用同一清单生成可选 ID，并嵌入 256 像素 PNG。启动不回写已有用户资料。运行 `node packages/flat-avatars/verify-assets.mjs apps/web/dist` 校验文件名、编号、格式、哈希和各端副本。未构建 Web 时可省略最后一个参数。
+
+原有 SVG、不透明底图与旧预览图仅作归档。独立的 Soft Agents 资源和渲染器保持不变。

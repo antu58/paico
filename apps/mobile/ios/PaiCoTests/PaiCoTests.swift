@@ -1081,7 +1081,11 @@ final class PaiCoTests: XCTestCase {
         app.dismissOperationToast()
         XCTAssertNil(app.currentOperationToast)
 
-        changed.avatar = bot.avatar == "mascot:cloudlet" ? "mascot:panda" : "mascot:cloudlet"
+        changed.avatar = "mascot:scallop"
+        let retired = await app.saveBotProfile(changed, baseline: bot)
+        XCTAssertFalse(retired)
+        app.dismissOperationToast()
+        changed.avatar = "mascot:design"
         let saved = await app.saveBotProfile(changed, baseline: bot)
         XCTAssertTrue(saved)
         XCTAssertEqual(app.workspace.bots.first { $0.id == bot.id }?.avatar, changed.avatar)
@@ -3581,7 +3585,7 @@ final class PaiCoTests: XCTestCase {
         draft.summary = String(repeating: "a", count: 121)
         let longSummary = await app.saveBotProfile(draft, baseline: current)
         XCTAssertFalse(longSummary)
-        XCTAssertEqual(app.avatarPool.count, 25)
+        XCTAssertEqual(app.avatarPool.count, 27)
         let avatar = try XCTUnwrap(app.avatarPool.first { $0.id != current.softAvatarID })
         let bytes = await app.avatarData(fileID: avatar.file_id, filename: avatar.filename)
         XCTAssertNotNil(bytes.flatMap(UIImage.init(data:)))
@@ -8029,7 +8033,7 @@ final class LiveGatewayTests: XCTestCase {
         let secretary = try XCTUnwrap(initial.secretary)
         XCTAssertTrue(secretary.protected)
         let avatars: [AvatarAsset] = try await repo.get(base + "/bot-avatars")
-        XCTAssertEqual(avatars.count, 24)
+        XCTAssertEqual(avatars.count, 27)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let fileID = try XCTUnwrap(secretary.avatar_file_id), filename = try XCTUnwrap(secretary.avatar_filename)
@@ -10547,11 +10551,17 @@ final class SoftAvatarTests: XCTestCase {
             XCTAssertEqual(flatLarge.height, 512)
             let bytes = try XCTUnwrap(catalog.flatData(avatar.canonicalID))
             XCTAssertNotEqual(bytes, catalog.data(avatar.canonicalID))
-            let entry = try XCTUnwrap(catalog.assets.first { $0.id == avatar.canonicalID })
+        }
+        for entry in catalog.assets {
+            let bytes = try XCTUnwrap(catalog.flatData(entry.id))
             XCTAssertTrue(BotAvatarCache.validImage(bytes, filename: entry.filename))
         }
-        XCTAssertEqual(catalog.assets.count, 25)
-        XCTAssertEqual(catalog.choices(ella: false).count, 24)
+        XCTAssertEqual(catalog.assets.count, 27)
+        XCTAssertEqual(catalog.choices(ella: false).count, 26)
+        XCTAssertEqual(catalog.assets.filter { catalog.isPai($0.id) }.count, 8)
+        XCTAssertEqual(catalog.normalize("mascot:D1"), "mascot:scallop")
+        XCTAssertFalse(catalog.assets.contains { $0.id == "mascot:scallop" })
+        XCTAssertEqual(catalog.normalize("mascot:design"), "mascot:design")
         XCTAssertFalse(catalog.choices(ella: false).contains { $0.id == SoftAvatarCatalog.ellaID })
         XCTAssertEqual(catalog.choices(ella: true).first?.id, SoftAvatarCatalog.ellaID)
         XCTAssertNil(catalog.avatar(SoftAvatarCatalog.ellaID))

@@ -161,27 +161,31 @@ private fun MemberAvatarPicker(model: AppModel, member: Bot, close: () -> Unit) 
         save = { model.saveBot(baseline.copy(avatar = avatar), baseline) },
         toastFeedback = true
     ) {
-        FlowRow(
-            modifier = Modifier.padding(top = LocalToastHeight.current.value),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            choices.forEach { asset ->
-                val selected = avatar == asset.id
-                val name = model.softAvatarCatalog.name(asset.id)
-                Box(
-                    Modifier.size(48.dp)
-                        .selectable(selected, role = Role.RadioButton) { avatar = asset.id }
-                        .testTag("avatar-option-${asset.id}")
-                        .semantics { contentDescription = if (model.display.english()) asset.id.removePrefix("mascot:") else name },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Avatar(model, name, asset.id, asset.file_id, asset.filename, size = 48.dp, variant = AvatarVariant.Circle)
-                    if (selected) Text("✓", color = androidx.compose.ui.graphics.Color.White,
-                        style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomEnd)
-                            .offset(4.dp, 4.dp)
-                            .background(linear.canvas, RoundedCornerShape(50)).padding(2.dp)
-                            .size(18.dp).background(LinearTokens.accent, RoundedCornerShape(50))
-                            .wrapContentSize(Alignment.Center))
+        choices.groupBy { model.softAvatarCatalog.isPai(it.id) }.forEach { (pai, group) ->
+            Text(if (pai) model.t("派派组", "Pais") else model.t("精灵组", "Spirits"),
+                style = MaterialTheme.typography.titleSmall, color = linear.paiHeading,
+                modifier = Modifier.padding(top = if (pai) LocalToastHeight.current.value else 8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                group.forEach { asset ->
+                    val selected = avatar == asset.id
+                    val name = model.softAvatarCatalog.name(asset.id)
+                    Box(
+                        Modifier.size(48.dp)
+                            .selectable(selected, role = Role.RadioButton) { avatar = asset.id }
+                            .testTag("avatar-option-${asset.id}")
+                            .semantics { contentDescription = if (model.display.english()) asset.id.removePrefix("mascot:") else name },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Avatar(model, name, asset.id, asset.file_id, asset.filename, size = 48.dp, variant = AvatarVariant.Circle)
+                        if (selected) Text("✓", color = androidx.compose.ui.graphics.Color.White,
+                            style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomEnd)
+                                .offset(4.dp, 4.dp)
+                                .background(linear.canvas, RoundedCornerShape(50)).padding(2.dp)
+                                .size(18.dp).background(LinearTokens.accent, RoundedCornerShape(50))
+                                .wrapContentSize(Alignment.Center))
+                    }
                 }
             }
         }

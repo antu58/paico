@@ -127,9 +127,10 @@ func TestWorkspaceProfileProjectionAndNotice(t *testing.T) {
 	}
 	a.avatars = newAvatarStore()
 	a.avatars.catalog = testAvatarCatalog(t)
-	asset := a.avatars.catalog["mascot:seraph"]
-	patch(`{"avatar":"mascot:B1"}`, 200)
-	f.fact("SELECT 1 FROM bots WHERE id=$1 AND avatar='mascot:seraph' AND avatar_file_id=$2 AND avatar_filename=$3 AND profile_seq=2", bot, asset.FileID, asset.Filename)
+	asset := a.avatars.catalog["mascot:cat"]
+	patch(`{"avatar":"mascot:B1"}`, 400)
+	patch(`{"avatar":"mascot:H1"}`, 200)
+	f.fact("SELECT 1 FROM bots WHERE id=$1 AND avatar='mascot:cat' AND avatar_file_id=$2 AND avatar_filename=$3 AND profile_seq=2", bot, asset.FileID, asset.Filename)
 	patch(`{"avatar":"mascot:jellyfish"}`, 200)
 	f.fact("SELECT 1 FROM bots WHERE id=$1 AND avatar='mascot:jellyfish' AND profile_seq=2", bot)
 	patch(`{"avatar":"mascot:unknown"}`, 400)
