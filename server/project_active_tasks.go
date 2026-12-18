@@ -148,22 +148,6 @@ func taskProjectionByProject(rows json.RawMessage) map[string][]json.RawMessage 
 	return result
 }
 
-func taskProjectID(ctx context.Context, q querier, user string, i input) string {
-	project := i.str("project_id")
-	if project != "" {
-		safeID(project)
-	}
-	var code string
-	scheduleString(i, "project_code", &code)
-	if code = strings.ToUpper(code); code != "" {
-		require(len(code) <= 64 && !strings.HasPrefix(code, "PG-"), 400, "a project code is required")
-		resolved, _, _ := resolveProjectCode(ctx, q, user, code)
-		require(project == "" || project == resolved, 400, "project identity mismatch")
-		return resolved
-	}
-	return project
-}
-
 func (a *app) listProjectActiveTasks(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	ctx, p, project := r.Context(), who(r), safeID(r.PathValue("id"))

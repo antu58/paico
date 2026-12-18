@@ -103,7 +103,7 @@ func TestUserOnboardingOrdinarySkillLifecycle(t *testing.T) {
 	must(f.a.db.QueryRow(`SELECT s.id,v.content FROM skills s JOIN skill_versions v ON v.skill_id=s.id WHERE s.user_id=$1 AND s.name='user-onboarding' AND s.builtin AND s.builtin_mountable`, f.p.UserID).Scan(&key, &body))
 	// Force a role/tag match to exercise the new-Pai recommendation path too.
 	exec(f.ctx, f.a.db, `UPDATE skills SET tags=ARRAY['设计'] WHERE id=$1`, key)
-	f.direct(f.sender, "create_pai", createPaiArgs(), 201)
+	f.createPai(createPaiArgs(), 201)
 	checkAbsent := func() {
 		t.Helper()
 		if exists(f.ctx, f.a.db, "SELECT FROM bot_skills WHERE user_id=$1 AND skill_id=$2", f.p.UserID, key) {

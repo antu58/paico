@@ -10,7 +10,7 @@ import catalog from "./actions/catalog.json" with {type:"json"};
 const S={type:"string"}, B={type:"boolean"};
 const choice=(...values)=>({type:"string",enum:values});
 const object=(properties,required=[])=>({type:"object",properties,required,additionalProperties:false});
-const durableText=["save_memory","remember_fact","forget_fact","create_project","update_project"];
+const durableText=["save_memory","remember_fact","forget_fact","create_project","update_project","create_pai"];
 const taskActions=["list","create","update"];
 const cardTask="T-123/32hex;omit new;not title";
 const cardTargets={
@@ -305,10 +305,10 @@ function internalAction(mode,action){
   return (mode==="direct"||mode==="continuation"||mode==="ingress")&&catalog[action]?.internal===true;
 }
 
-// Only the two opaque destination IDs are sent for Core's own target lookup.
-// The third-party chat ID and message bodies never enter the approval card.
+// Only public preview fields or opaque destination IDs accompany the digest.
 function approvalBinding({action,args}){
   const binding={action,args_digest:approvalDigest(action,args)};
+  if(action==="pais.create")return {...binding,name:args.name,summary:args.summary};
   if(action==="connectors.send"){
     binding.connector_id=args.connector_id;
     if(args.session_id)binding.session_id=args.session_id;
@@ -421,6 +421,16 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     const grant=grants.get(token);
     if(!valid(grant)||grant.activeTurn)throw new Error("Invalid MCP turn lease");
     const turn={turnID,serverCallbackToken,expiresAt,controller:new AbortController(),correlationID:randomUUID()};
+    const clean=redactor([token,serverCallbackToken,callback,...Object.entries(process.env)
+      .filter(([key])=>/(?:SECRET|PASSWORD|TOKEN|_KEY|DATABASE_URL|^FILE_)/i.test(key)).map(([,value])=>value)],paths);
+    turn.redact=(value,options)=>clean(turn.clean?turn.clean(value,options):value,options);
+    turn.resolve=(tool,input)=>{
+      const call=resolveCall(grant.scope,tool,input);
+      if(durableText.includes(call.name)&&Object.values(call.args).flat().some(v=>typeof v==="string"&&
+        (v.includes("<!-- skiff:")||turn.redact(v,call.name==="create_pai"?{preserveProjectPaths:true}:{preserveEngineeringText:true})!==v)))
+        return {error:400,message:"HTTP 400: Never save credentials or private paths."};
+      return call;
+    };
     // Both review paths use this lease. Only the transport sees the callback token.
     turn.requestApproval=async(request,signal)=>{
       if(!active(grant,turn))return {status:"expired"};
@@ -467,7 +477,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       requestApproval:turn.requestApproval,
       approvalCall(tool,args){
         if(!active(grant,turn))return;
-        const call=resolveCall(grant.scope,tool,args);
+        const call=turn.resolve(tool,args);
         if(call.action)return {...approvalBinding(call),internal:internalAction(grant.scope.workspaceWriteMode,call.action)};
       },
       expireApproval:()=>expireApproval(token,grant,turn),
@@ -521,7 +531,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     // Even rejected attempts may be present in native tool history.
     if(tool==="use_action"&&input.action==="secrets.save"&&typeof input.input?.value==="string"&&input.input.value)
       turn.protectSecret?.(input.input.value);
-    const call=resolveCall(scope,tool,input);
+    const call=turn.resolve(tool,input);
     try{
       // A rejected save never reaches the vault callback. Send only a
       // turn-keyed match hint for the owner's already submitted message.
@@ -547,13 +557,9 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       if(authorize!==authorizeTool&&!await authorize({...grant,...scope,turnID:turn.turnID,serverCallbackToken:turn.serverCallbackToken,expiresAt:turn.expiresAt},tool,input))return rejectTool(403,"HTTP 403: Tool not permitted in this conversation");
       if(!active(grant,turn)){json(res,401,{error:"inactive MCP turn"});return}
       if(call.discovery)return respond(toolResult(JSON.stringify(call.discovery)));
-      const clean=redactor([token,turn.serverCallbackToken,callback,...Object.entries(process.env)
-        .filter(([key])=>/(?:SECRET|PASSWORD|TOKEN|_KEY|DATABASE_URL|^FILE_)/i.test(key)).map(([,value])=>value)],paths);
-      const redact=(value,options)=>clean(turn.clean?turn.clean(value,options):value,options);
+      const redact=turn.redact;
       if(name==="export_secret_card"&&args.note&&redact(args.note,{preserveEngineeringText:true})!==args.note)
         return rejectTool(400,"Invalid note");
-      if(durableText.includes(name)&&Object.values(args).flat().some(v=>typeof v==="string"&&(v.includes("<!-- skiff:")||redact(v,{preserveEngineeringText:true})!==v)))
-        return rejectTool(400,"HTTP 400: Never save credentials or private paths.");
       // A grant may outlive a turn. Never throttle another turn or older work.
       const fresh=turn.dispatched;
       if(fresh&&["list_workers","inspect_worker_progress","list_project_tasks"].includes(name)&&action!=="tasks.read_report"){
@@ -567,7 +573,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       const headers={Authorization:"Bearer "+turn.serverCallbackToken,"Content-Type":"application/json"};
       const review=turn.review;
       const internal=internalAction(scope.workspaceWriteMode,action);
-      const proofNeeded=(review?.mode==="prompt"&&!internal&&(review.native||!execSafe.has(name)))||action==="connectors.send";
+      const proofNeeded=(review?.mode==="prompt"&&!internal&&(review.native||!execSafe.has(name)))||action==="connectors.send"||action==="pais.create";
       if(turn.approve||proofNeeded){
         let proof;
         if(turn.approve){
@@ -578,6 +584,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
           const data=await turn.requestApproval({operation:"tool",target:"skiff",timeout_seconds:review.seconds,item_digest,...approvalBinding(call)});
           if(data.status==="allowed"&&data.approval_id)proof={approval_id:data.approval_id,item_digest};
           if(data.status==="expired")return expired();
+          if(data.status==="denied")return rejectTool(403,"HTTP 403: Approval denied");
         }
         function expired(){
           expireApproval(token,grant,turn);
@@ -590,7 +597,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
           headers["X-Skiff-Item"]=proof.item_digest;
         }
       }
-      if(["send_to_bot","dispatch_worker","create_project_task","ask_project_task","export_secret_card"].includes(name)){
+      if(["send_to_bot","dispatch_worker","create_project_task","ask_project_task","export_secret_card","create_pai"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
           return rejectTool(400,"HTTP 400: Missing tool operation ID");

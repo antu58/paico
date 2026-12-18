@@ -236,7 +236,7 @@ IM 和 Webhook 统一使用 [入口信任](../docs/okf/integrations/连接器与
 
 [activity_transitions.go](activity_transitions.go) 在账号锁与业务事务内同步执行、协作、原消息和会话待办；[session_pending.go](session_pending.go) 逐卡登记、锁定与结算。`session_messages` 只锚定时间线。`decisions` 保存原卡、公开执行路线和私有提议，结算一次写入状态与答案。客户端只读公开卡片、路线和结果，不能获取私有参数。同一会话可有多张同类卡。独立决策可创建 `decision_only` 任务，满足条件时随卡关闭；单次执行、协作或决策不能自动关闭已有父任务。
 
-带 `turn_id` 且 `task_write_allowed=true` 的 Codex `plain_chat` 轮次走 `app-server --stdio`。内部设备执行、记忆和任务动作免通用审批，仍受 Core 授权校验。中间决策卡不占正式回复槽。已提交的卡片可作为完整答复，正文可空。默认 `prompt` 下，需审批的操作由 Runtime 用本轮能力调用 `POST /internal/v1/approvals`，本地工具须另传 `action`、`args_digest` 和 `item_digest`。Core 绑定原轮次和卡片，按规范参数摘要原子消费一次；只保存摘要，不在卡片或日志中复制参数。外发另附连接器和目标会话 ID，展示目标名称，发送前复查绑定。其他引擎的可写工作台轮由 MCP 桥按实际动作发起审批。非本地工具审批仅传 `operation`（`command/file/permissions/tool`）、`target`（`workspace/network/external/skiff`）和等待秒数。`agent-approval` 卡保留原始枚举，`engine_name` 取本轮引擎。`full_auto` 不扩大 Core 业务权限。见 [Runtime 配置](../runtime/bot-runtime/README.md#交互审批)。
+带 `turn_id` 且 `task_write_allowed=true` 的 Codex `plain_chat` 轮次走 `app-server --stdio`。内部设备执行、记忆和任务动作免通用审批，仍受 Core 授权校验。中间决策卡不占正式回复槽。已提交的卡片可作为完整答复，正文可空。默认 `prompt` 下，需审批的操作由 Runtime 用本轮能力调用 `POST /internal/v1/approvals`，本地工具须另传 `action`、`args_digest` 和 `item_digest`。Core 绑定原轮次和卡片，按规范参数摘要原子消费一次；不在卡片或日志中复制完整参数。创建派派另附名称与简介，建档时校验预览。外发另附连接器和目标会话 ID，展示目标名称，发送前复查绑定。其他引擎的可写工作台轮由 MCP 桥按实际动作发起审批。非本地工具审批仅传 `operation`（`command/file/permissions/tool`）、`target`（`workspace/network/external/skiff`）和等待秒数。`agent-approval` 卡保留原始枚举，`engine_name` 取本轮引擎。`full_auto` 不扩大 Core 业务权限。见 [Runtime 配置](../runtime/bot-runtime/README.md#交互审批)。
 
 主人通过 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。Core 校验账号、活跃轮次、有效期和卡片，提交后唤醒原请求；重复或失效提交返回 409。有效期默认 150 秒且不超过轮次授权期限。若等锁跨过截止时间，Core 不建卡，直接向 Runtime 返回 HTTP 409 `APPROVAL_EXPIRED`；已建卡后超时则返回 `status:"expired"`。两种超时均终止轮次并撤销授权，原消息记录失败，同步对话返回 HTTP 409 `APPROVAL_EXPIRED`，已打开的 NDJSON 流用终止错误帧携带同一状态和代码。断连、停止或重启后不得续用审批。
 
@@ -244,7 +244,7 @@ Webhook 的 `bot.send` 入队返回 202，并非已送达。审批绑定账号�
 
 ## 对话式工作台配置
 
-Core 签发 `root_origin`、`workspace_write_mode`（`direct/continuation/ingress/none`）与数据库认定的 `is_secretary`。设备和协作按持久化来源核实；主人设置的定时工作须匹配执行派派、会话、任务和有效认领时间，派生的设备及协作保持主人可信来源。缺证据的旧记录、外部消息和转达内容不能自行提升权限。
+Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingress/none`）。设备和协作按持久化来源核实；主人设置的定时工作须匹配执行派派、会话、任务和有效认领时间，派生的设备及协作保持主人可信来源。缺证据的旧记录、外部消息和转达内容不能自行提升权限。
 
 | 来源 | 可用工作台写操作（Core 独立复核，越权 403；MCP 同步隐藏） |
 | --- | --- |
@@ -255,9 +255,9 @@ Core 签发 `root_origin`、`workspace_write_mode`（`direct/continuation/ingres
 
 资料、技能挂载、设备配置和会话管理由客户端维护。模型工具不提供账号安全操作或后台整理开关。
 
-### 艾拉创建派派
+### 对话创建派派
 
-四端「新建派派」使用中英文固定前缀向受保护的艾拉提交主人直发委托。Core 核实原始消息，使用没有历史、记忆或工具的独立轮次草拟 `name/summary/persona`，在账户事务锁内再验身份和活跃输入，按来源消息去重。普通聊天回复不触发建档；其他来源、派派和通用模型回调无创建权限。
+四端「新建派派」向艾拉发送普通消息。主人工作台直发时，任一派派都可通过 `pais.create` 申请建档。必填 `name`（1–60 字）、`summary`（1–120 字）、`persona`，可选 `role_type`、`avatar`、`project_code` 和 `project_id`。Core 只在主人允许后于原轮次核销一次 `agent-approval`，按来源消息和操作 ID 去重。拒绝或超时不建档。
 
 名称、完整简介（不拼接前缀、不截断）、第一人称工作方式分别保存于 `bots.name/summary/persona` 及 `SOUL.md`；缺省角色按 `inferRole` 推断（`secretary` 为保留角色），缺省头像分配首个未用普通预设，非法或艾拉专属 `mascot:ella` 返回 400。REST 建档的可选已有 `project_id` 必须属于当前账户，创建时关联项目。与 REST 创建共用 `insertBot`，在建档短写入租约和账户事务锁内检查配额、挂载适用技能、创建文件；失败回滚新行及文件。事务触发器发布用户级 `bot.created`（关联项目另有 `project.updated`）并记录工作台增量；客户端通过 SSE 驱动 delta 刷新侧栏，不轮询业务列表。
 

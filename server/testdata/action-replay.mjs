@@ -50,6 +50,7 @@ try {
   const task=await invoke("tasks.create",{title:"Bridge task",status:"todo"},201);
   await invoke("tasks.update",{task_code:task.code,status:"doing",expected_version:task.version});
   await invoke("pais.list");
+  await invoke("pais.create",{name:"Bridge Pai",summary:"Design & UI",persona:"Accessibility",project_code:project},201);
   await invoke("cards.send",{to:"pai:B",title:"Test",description:"hello"},202);
   await invoke("cards.finish",{card_id:missing,status:"done",summary:"ok"},403);
   await invoke("schedules.list");

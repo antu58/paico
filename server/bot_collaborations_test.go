@@ -80,8 +80,6 @@ func (f *collaborationFixture) direct(token, name string, args any, status int, 
 			ctx = withToolIntent(ctx, call, name, op[0], i)
 		}
 		switch name {
-		case "create_pai":
-			jsonOut(w, 201, f.a.createPaiTool(ctx, call, i))
 		case "forward_to_session":
 			jsonOut(w, 202, f.a.routeToActiveTaskSession(ctx, call, i, token))
 		case "cancel_worker":

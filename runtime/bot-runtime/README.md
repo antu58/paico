@@ -40,7 +40,7 @@ ZCode 在独立临时 HOME 的 `.zcode/cli/config.json` 启用 HTTP MCP，使用
 
 `root_origin` 与 `workspace_write_mode` 仅由 Core 生成。定时规则、设备和内部协作要复核活跃来源；IM 可使用后台暂存通道，不具备定时身份。
 
-主人直发可管理定时任务，按授权查询、创建和更新项目。可信延续轮可维护本账号项目描述、笔记及本人已有职责。成员关系决定默认聚焦，项目协作卡附编号、名称和描述。连接器发送与外部准入保留原目标和审批约束。仅主人工作台直发和可信内部延续的任务、卡片和项目工具成功回显保留工程路径；转达、只读、外部和定时轮次仍遮盖路径。私密运行目录和凭据始终遮盖。资料、设备配置、技能、会话管理与项目关系通过客户端维护。「新建派派」委托使用独立无工具资料草拟轮。详见 [Core 契约](../../server/README.md#对话式工作台配置)。
+主人直发可管理定时任务，按授权查询、创建和更新项目。可信延续轮可维护本账号项目描述、笔记及本人已有职责。成员关系决定默认聚焦，项目协作卡附编号、名称和描述。连接器发送与外部准入保留原目标和审批约束。仅主人工作台直发和可信内部延续的任务、卡片和项目工具成功回显保留工程路径；转达、只读、外部和定时轮次仍遮盖路径。私密运行目录和凭据始终遮盖。资料、设备配置、技能、会话管理与项目关系通过客户端维护。主人工作台直发轮次的任一派派可用 `pais.create` 申请新建普通派派。详见 [Core 契约](../../server/README.md#对话式工作台配置)。
 
 在仓库根目录运行 `bash runtime/bot-runtime/test-linux.sh`，构建一次性 Linux 镜像并在禁用外网的容器中运行全套 Node 测试和沙箱探针。需要 Docker、Landlock ABI 3 及以上和可用的 `/proc/thread-self/children`。脚本结束时清理测试容器和镜像。已有本机沙箱时可直接运行 `node --test runtime/bot-runtime/*.test.mjs`。
 
@@ -58,11 +58,11 @@ Codex 交互轮次仅预放行本地 `find_actions`。其余调用按同一线�
 
 ## 交互审批
 
-Codex 仅在 `plain_chat`、`task_write_allowed=true` 且有 `turn_id` 时使用 `app-server --stdio`。默认 `CLOUD_CLI_APPROVAL_MODE=prompt`，`CLOUD_CLI_APPROVAL_SECONDS=150`（1–180）。命令、文件、权限和需确认的 MCP 请求交给主人单次允许或拒绝。传操作类别与目标枚举 `workspace/network/external/skiff`，本地工具还传精确动作键，不传命令、参数或路径。其余七种适配器声明 `interactive_approval:false`，不模拟暂停。
+Codex 仅在 `plain_chat`、`task_write_allowed=true` 且有 `turn_id` 时使用 `app-server --stdio`。默认 `CLOUD_CLI_APPROVAL_MODE=prompt`，`CLOUD_CLI_APPROVAL_SECONDS=150`（1–180）。命令、文件、权限和需确认的 MCP 请求交给主人单次允许或拒绝。传操作类别与目标枚举 `workspace/network/external/skiff`，本地工具还传精确动作键和参数摘要，不传命令或完整参数。其余七种适配器声明 `interactive_approval:false`，不模拟暂停。
 
-没有原生调用事件的引擎由 MCP 桥为每次请求生成独立标识。CLI 对本地服务的信任只用于接入；已获授权的内部设备使用、记忆及任务动作免通用确认。IM 和 Webhook 由 Core 在调用模型前裁决准入。`ingress` 只消费 Core 签发的能力和受众；`bot_judged` 的记忆工具仅提供查阅。已落卡的轮次可返回空正文，未提交结果的空答复仍失败。`prompt` 下其他需审批的动作按次请求确认。Core 按本轮、动作和两项摘要核销一次。`connectors.send` 在 `full_auto` 下也要确认实际目标，原文不随审批请求发送。
+没有原生调用事件的引擎由 MCP 桥为每次请求生成独立标识。CLI 对本地服务的信任只用于接入；已获授权的内部设备使用、记忆及任务动作免通用确认。IM 和 Webhook 由 Core 在调用模型前裁决准入。`ingress` 只消费 Core 签发的能力和受众；`bot_judged` 的记忆工具仅提供查阅。已落卡的轮次可返回空正文，未提交结果的空答复仍失败。`prompt` 下其他需审批的动作按次请求确认。Core 按本轮、动作和两项摘要核销一次。`full_auto` 仍须确认 `connectors.send` 的实际目标和 `pais.create` 的名称与简介。外发正文和派派工作方式不随审批请求发送。
 
-审批只在当前请求内有效。Core 建卡前的 HTTP 409 `code:"APPROVAL_EXPIRED"` 与建卡后的 `status:"expired"` 同样处理，其他 409 不视为超时。原生审批、非原生桥接审批与 `full_auto` 外发确认超时均终止当前轮次，返回 HTTP 409 `APPROVAL_EXPIRED`；已开始输出的 NDJSON 流在终止错误帧中携带相同状态和代码。超时、断连或子进程退出后须重新发起，不保留可续跑的授权。诊断只记录类别、结果、关联标识与耗时。
+审批只在当前请求内有效。Core 建卡前的 HTTP 409 `code:"APPROVAL_EXPIRED"` 与建卡后的 `status:"expired"` 同样处理，其他 409 不视为超时。原生审批、非原生桥接审批与 `full_auto` 业务确认超时均终止当前轮次，返回 HTTP 409 `APPROVAL_EXPIRED`；已开始输出的 NDJSON 流在终止错误帧中携带相同状态和代码。超时、断连或子进程退出后须重新发起，不保留可续跑的授权。诊断只记录类别、结果、关联标识与耗时。
 
 需全自动时将模式改为 `full_auto` 并重建 Runtime 容器。Codex 在现有容器和 Landlock 边界内自动执行，Core 仍复核每次业务操作；切回 `prompt` 同样重建容器。派派不能代表主人确认。
 

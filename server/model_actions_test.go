@@ -40,6 +40,7 @@ func TestModelProfileKeepsAuthoredNotes(t *testing.T) {
 }
 
 func TestCardInputEmptyArraysAndTypes(t *testing.T) {
+	actionInput := actionCatalog["cards.send"].actionInput
 	card := func(raw string) input { return input{"action": mustJSON("cards.send"), "input": json.RawMessage(raw)} }
 	backend, data := actionInput(card(`{"to":"owner","description":"ok?","task_code":"T-001","secret_refs":[],"attachments":[],"options":[]}`))
 	if backend != "ask_project_task" || len(data) != 2 || data.str("question") != "ok?" {

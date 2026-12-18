@@ -531,10 +531,10 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	var pass turnPass
 	var delivery *memoryDelivery
 	var profileSeen int64
-	var notice, historyAudience, profileRequest, dispatchTurn string
+	var notice, historyAudience, dispatchTurn string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		ownerText := admitWorkspaceOrigin(ctx, t, &call)
+		admitWorkspaceOrigin(ctx, t, &call)
 		pass = call.pass()
 		payload["root_origin"], payload["workspace_write_mode"] = call.origin(), pass.mode
 		payload["task_write_allowed"] = pass.execute
@@ -542,7 +542,6 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 			payload["ingress_mode"] = call.TrustMode
 			payload["source_task_id"] = call.SourceTaskID
 		}
-		payload["is_secretary"] = isSecretary(ctx, t, p.UserID, bot)
 		runtimeToolHints(ctx, t, payload, p.UserID, bot, key, turn)
 		currentName, summary, soul, seq := a.syncSoulProfile(ctx, t, p.UserID, bot, false)
 		payload["name"], payload["summary"], payload["soul"] = currentName, summary, soul
@@ -579,9 +578,6 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		}
 		payload["search_restricted"] = !pass.direct
 		payload["owner_memory_write"] = pass.original || pass.internal && !call.AllowOwnerWorkerMemorySave
-		if pass.direct && payload["is_secretary"] == true && (strings.HasPrefix(ownerText, newPaiZH) || strings.HasPrefix(ownerText, newPaiEN)) {
-			profileRequest = ownerText
-		}
 		if call.AllowOwnerWorkerMemorySave {
 			evidence, ok := ownerMemoryEvidence(ctx, t, call)
 			payload["owner_worker_receipt"], payload["owner_worker_memory_save"] = true, ok
@@ -591,9 +587,6 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 			delivery = a.prepareMemorySync(ctx, t, call, target, payload, false)
 		}
 	})
-	if profileRequest != "" {
-		return a.createDelegatedPai(ctx, call, target, profileRequest)
-	}
 	if pass.original {
 		call.sourceGuard = &sourceGuard{}
 	}

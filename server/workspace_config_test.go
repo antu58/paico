@@ -101,7 +101,7 @@ func TestWorkspaceProfileProjectionAndNotice(t *testing.T) {
 			t.Fatal(err)
 		}
 		payload := <-payloads
-		if payload["root_origin"] != originOwner || payload["workspace_write_mode"] != "direct" || payload["is_secretary"] != false || payload["soul"] != string(body) {
+		if payload["root_origin"] != originOwner || payload["workspace_write_mode"] != "direct" || payload["soul"] != string(body) {
 			t.Fatal(payload)
 		}
 		prompt := payload["message"].(string)

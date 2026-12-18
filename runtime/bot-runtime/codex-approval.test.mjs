@@ -73,7 +73,7 @@ test("app-server item, canonical arguments and one-shot MCP dispatch are insepar
   server.listen(0,"127.0.0.1");await once(server,"listening");
   const callback="http://127.0.0.1:"+server.address().port;
   const mcp=await startSkiffMCP({callback,log(){}});
-  const grant={token:"b".repeat(64),turn_id:"local",allowed_tools:["update_project_task"]};
+  const grant={token:"b".repeat(64),turn_id:"local",allowed_tools:["update_project_task","create_pai"]};
   const token=mcp.issueGrant(grant);
   const child={stdin:new PassThrough()},messages=[];
   child.stdin.on("data",b=>messages.push(JSON.parse(b)));
@@ -108,6 +108,21 @@ test("app-server item, canonical arguments and one-shot MCP dispatch are insepar
   assert.equal(calls[0].headers["x-skiff-item"],approvals[0].item_digest);
   assert.equal(approvalDigest("tasks.update",calls[0].data.input),approvals[0].args_digest);
   assert.ok(!JSON.stringify(approvals).includes("T-064"));
+
+  const input={name:"小澄",summary:"设计伙伴",persona:"private notes"};
+  const args={action:"pais.create",input};
+  send({method:"item/started",params:{...scope,item:{...item,id:"pai",tool:"use_action",arguments:args}}});
+  request(14,{itemId:"pai"});
+  for(let i=0;i<100&&!messages.some(m=>m.id===14);i++)await delay(10);
+  assert.equal(messages.at(-1).result.action,"accept");
+  const r=await fetch(mcp.url,{method:"POST",headers:{Authorization:"Bearer "+token},
+    body:JSON.stringify({jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"use_action",arguments:args}})});
+  assert.equal((await r.json()).result.isError,false);
+  assert.equal(approvals.length,2);
+  assert.equal(approvals[1].name,input.name);
+  assert.equal(approvals[1].summary,input.summary);
+  assert.ok(!JSON.stringify(approvals).includes(input.persona));
+  assert.equal(calls[1].headers["x-skiff-item"],approvals[1].item_digest);
 });
 
 // The real app-server 0.177.4 v2 request/response envelopes, with no login or model.

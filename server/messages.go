@@ -232,7 +232,6 @@ var messageEN = map[string]string{
 	"云电脑智能体由平台管理员统一管理":                 "The administrator manages cloud agents.",
 	"当前平台默认对话智能体暂不可用，请稍后重试或联系管理员":      "The default chat agent is unavailable. Try again or contact your administrator.",
 	"请先完成或取消仍在推进的项目任务":                 "Finish or cancel active project tasks first.",
-	"仅艾拉在主人工作台直发会话中可以创建派派":             "Only Ella can create Pais in a direct owner chat.",
 	"需要当前主人直发轮次":                       "A direct owner turn is required.",
 	"原项目已删除，此次项目确认已失效。":                "The project was deleted. This confirmation has expired.",
 	"设备任务未满足主人指定的保存条件":                 "The device task did not meet the owner's save conditions.",

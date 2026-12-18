@@ -20,7 +20,7 @@ func TestToolGrantCeiling(t *testing.T) {
 		allow, deny []string
 	}{
 		{"direct", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: id(), Turn: id()},
-			[]string{"save_memory", "create_project_task", "search_workspace"}, []string{"remember_fact", "update_item", "create_pai", "forward_to_session", "list_workers", "update_collaboration_progress", "rename_device", "mount_skill"}},
+			[]string{"save_memory", "create_project_task", "search_workspace", "create_pai"}, []string{"remember_fact", "update_item", "forward_to_session", "list_workers", "update_collaboration_progress", "rename_device", "mount_skill"}},
 		{"stateless", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct"},
 			nil, []string{"dispatch_worker", "rename_device", "mount_skill", "save_memory", "create_schedule"}},
 		{"forwarded", callContext{Permission: "plain_chat", RootOrigin: originIM, Collaboration: true, Session: id(), Turn: id()},
@@ -35,7 +35,7 @@ func TestToolGrantCeiling(t *testing.T) {
 			[]string{"remember_fact", "forget_fact"}, []string{"update_session_title", "save_memory", "create_skill"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			payload := map[string]any{"is_secretary": true, "has_connectors": true, "memory_audience": originOwner, "owner_memory_write": true, "search_restricted": false}
+			payload := map[string]any{"has_connectors": true, "memory_audience": originOwner, "owner_memory_write": true, "search_restricted": false}
 			c := tc.call
 			c.issueTools(payload)
 			names := payload["allowed_tools"].([]string)

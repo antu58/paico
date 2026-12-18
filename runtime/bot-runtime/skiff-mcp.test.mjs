@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import catalog from "./actions/catalog.json" with {type:"json"};
-import { findActions, allowedTools, authorizeTool, startSkiffMCP } from "./skiff-mcp.mjs";
+import { approvalDigest, findActions, allowedTools, authorizeTool, startSkiffMCP } from "./skiff-mcp.mjs";
 import { botKernel, botTurnRules, syncBotContext } from "./bot-context.mjs";
 import { redactor } from "./cloud-agents.mjs";
 
@@ -286,7 +286,7 @@ test("secret writes and handoffs require their own grants and validated input",(
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,26);
+  assert.equal(Object.keys(catalog).length,27);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -371,6 +371,53 @@ test("MCP routes only public contracts, masks internals and never sends a discov
     assert.equal((await call({name:"tasks",arguments:{action:"list",status:"invalid"}})).isError,true);
     assert.equal((await call({name:"tasks",arguments:{action:"update",task:"T-001",status:"all"}})).isError,true);
   }finally{await mcp.close();await close(core)}
+});
+
+test("pais.create requires a granted action and a single review even in full_auto",async t=>{
+  const action="pais.create",input={name:"Ada",summary:"UI & UX",persona:"Document the whsec_ prefix",project_code:"P-012"};
+  const restricted={allowed_tools:["lookup_bots","create_project_task"]};
+  for(const query of [action,"创建派派","Create Pai"]){
+    assert.equal(findActions(complete,query).actions[0].action,action);
+    assert.ok(!findActions(restricted,query).actions?.some(x=>x.action===action));
+  }
+  assert.equal(authorizeTool(restricted,"use_action",{action,input}),false);
+  const reviews=[],calls=[];
+  const core=http.createServer(async(req,res)=>{
+    const data=await readBody(req);
+    if(req.url==="/internal/v1/approvals"){
+      reviews.push(data);
+      json(res,200,{status:reviews.length%2?"denied":"allowed",approval_id:bot});
+    }else{
+      calls.push({data,headers:req.headers});
+      json(res,201,{});
+    }
+  });
+  const mcp=await startSkiffMCP({callback:await listen(core),log(){}});
+  t.after(async()=>{await mcp.close();await close(core)});
+  for(const mode of ["prompt","full_auto"]){
+    const grant=mcp.issueGrant(body(userA,tokenA,complete));
+    const ctx=mcp.turnContext(grant);
+    ctx.requireReviews({mode,seconds:3},false);
+    const run=async args=>(await rpc(mcp.url,grant,"tools/call",use(action,args))).body.result;
+    for(const secret of [tokenA,grant,"password=private-example","whsec_"+"ab12".repeat(8)]){
+      for(const field of ["name","summary","persona"]){
+        const unsafe={...input,[field]:secret};
+        assert.equal(ctx.approvalCall("use_action",{action,input:unsafe}),undefined);
+        assert.ok((await run(unsafe)).isError);
+      }
+    }
+    assert.match((await run(input)).content[0].text,/403: Approval denied/);
+    assert.equal((await run(input)).isError,false);
+    const {item_digest,...preview}=reviews.at(-1);
+    assert.deepEqual(preview,{operation:"tool",target:"skiff",action,name:input.name,summary:input.summary,args_digest:approvalDigest(action,input),timeout_seconds:3});
+    const {data,headers}=calls.at(-1);
+    assert.deepEqual(data,{action,input});
+    assert.equal(headers["x-skiff-item"],item_digest);
+    assert.equal(headers["x-skiff-approval"],bot);
+    assert.match(headers["x-skiff-tool-operation"],/^[a-f0-9]{64}$/);
+  }
+  assert.equal(reviews.length,4);
+  assert.equal(calls.length,2);
 });
 
 test("internal task operations skip generic review; outbound always requires review",async()=>{

@@ -190,8 +190,8 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	modelAction := tool == "use_action"
+	envelope := i
 	if modelAction {
-		envelope := i
 		action := i.raw("action")
 		if action == "secrets.save" || action == "secrets.export_card" {
 			defer clear(envelope["input"])
@@ -202,16 +202,11 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 				a.protectSecretSource(ctx, call, args.Value, "", secretTag{})
 			}
 		}
-		require(actionCatalog[action].Upkeep == (call.Permission == "memory_upkeep"), 403, "action unavailable")
-		tool, i = actionInput(i)
-		if action == "cards.send" && tool == "ask_project_task" && pass.mode == "none" {
-			tool = "request_external_admission"
-			i = input{"task": i["question"]}
+		ctx, tool, i = a.authorizeAction(ctx, call, i)
+		if tool != "create_pai" { // Pai creation consumes approval in its insert transaction.
+			approvedDestination = consumeApproval(ctx, a.db, call, envelope, r)
+			resolveActionTarget(ctx, a.db, call, i)
 		}
-		// Authorize before any lookup, including error paths for ambiguous names.
-		ctx = a.authorizeTool(ctx, call, tool)
-		approvedDestination = a.consumeApproval(ctx, call, envelope, r)
-		resolveActionTarget(ctx, a.db, call, i)
 	}
 	if call.IngressID != "" {
 		switch tool {
@@ -229,7 +224,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "send_to_bot", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card":
+	case "send_to_bot", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card", "create_pai":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -265,6 +260,10 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch tool {
+	case "create_pai":
+		require(modelAction, 403, "use_action required")
+		taskResult(201, a.createPaiTool(ctx, call, envelope, i, token, r))
+		return
 	case "search_workspace":
 		jsonOut(w, 200, a.searchWorkspaceTool(ctx, call, i))
 		return

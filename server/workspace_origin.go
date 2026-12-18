@@ -106,7 +106,7 @@ func (c callContext) liveArgs() []any {
 	return []any{c.Actor.UserID, c.Bot, c.Session, c.Turn, c.Actor.Subject}
 }
 
-// The same proof binds direct saves, search and explicit delegation. Never
+// The same proof binds direct saves, search and Pai creation. Never
 // substitute a different message, even within the current conversation.
 func (c callContext) directInput(ctx context.Context, q querier) (id, content string) {
 	err := q.QueryRowContext(ctx, `SELECT origin.id,origin.content FROM session_messages origin
@@ -158,7 +158,7 @@ func requireWorkspaceTurn(ctx context.Context, q querier, c callContext) {
 	}
 }
 
-func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) (ownerText string) {
+func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) {
 	call.AllowOwnerWorkerMemorySave = false
 	call.RootOrigin, call.WorkspaceWriteMode = call.origin(), "none"
 	if !call.pass().bound || bindIngress(ctx, t, call) {
@@ -176,7 +176,7 @@ func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) (ow
 		}
 		return
 	}
-	mid, ownerText := call.directInput(ctx, t)
+	mid, _ := call.directInput(ctx, t)
 	if mid == "" {
 		// Forwarded inputs retain their origin, never the destination's rights.
 		var root, channel string

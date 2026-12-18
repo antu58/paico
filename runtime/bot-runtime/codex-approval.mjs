@@ -69,7 +69,7 @@ export function codexSession({mode,seconds,model,cwd,startTurn,requestApproval,c
     if(auto||entry?.internal)return {status:"allowed"};
     if(entry?.review)return entry.review;
     log("approval_requested",{operation});
-    const binding=entry?{action:entry.action,args_digest:entry.args_digest,item_digest:entry.item_digest,connector_id:entry.connector_id,session_id:entry.session_id}:{};
+    const binding=entry?{action:entry.action,args_digest:entry.args_digest,item_digest:entry.item_digest,connector_id:entry.connector_id,session_id:entry.session_id,name:entry.name,summary:entry.summary}:{};
     const task=requestApproval({operation,target,...binding,timeout_seconds:seconds},controller.signal);
     if(entry)entry.review=task;
     return task;

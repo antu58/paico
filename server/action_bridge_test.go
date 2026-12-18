@@ -32,9 +32,20 @@ func TestActionBridgeReplay(t *testing.T) {
 	cmd := osExec.Command(node, "testdata/action-replay.mjs")
 	cmd.Env = []string{}
 	cmd.Stdin = strings.NewReader(string(mustJSON(map[string]string{"callback": server.URL, "token": f.sender, "project": f.code})))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("bridge: %v %s", err, out)
+	f.a.avatars = newAvatarStore()
+	f.a.avatars.catalog = testAvatarCatalog(t)
+	var out strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &out
+	must(cmd.Start())
+	const pending = "FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json#>>'{card,action_key}'='pais.create'"
+	reauditWait(t, f.a, "SELECT "+pending, f.origin)
+	var approval, task, activity string
+	must(f.a.db.QueryRow("SELECT target_id,task_id,id "+pending, f.origin).Scan(&approval, &task, &activity))
+	f.answerReview(approval, task, activity, "allow")
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("bridge: %v %s", err, out.String())
 	}
+	f.fact("SELECT FROM bots WHERE user_id=$1 AND name='Bridge Pai' AND summary='Design & UI'", f.p.UserID)
 	f.fact(`SELECT FROM task_cards WHERE user_id=$1 AND to_kind='pai'`, f.p.UserID)
 }
 
@@ -73,6 +84,13 @@ func TestMemoryIndexBoundedPages(t *testing.T) {
 	}
 }
 
+func (f *collaborationFixture) answerReview(approval, task, activity, choice string) {
+	r := httptest.NewRequest("POST", "/", strings.NewReader(string(mustJSON(map[string]string{"task_id": task, "activity_id": activity, "decision": choice}))))
+	r.SetPathValue("id", f.origin)
+	r.SetPathValue("approval", approval)
+	f.a.answerApproval(httptest.NewRecorder(), r.WithContext(context.WithValue(f.ctx, contextKey{}, f.p)))
+}
+
 func TestCodexApprovalBoundOnce(t *testing.T) {
 	f := newCollaborationFixture(t)
 	exec(f.ctx, f.a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, f.bots[0])
@@ -106,10 +124,7 @@ func TestCodexApprovalBoundOnce(t *testing.T) {
 	if out := post(route, req, "", ""); out.Code != 409 {
 		t.Fatal("repeated item", out.Code)
 	}
-	r := httptest.NewRequest("POST", "/", strings.NewReader(string(mustJSON(map[string]string{"task_id": task, "activity_id": activity, "decision": "allow"}))))
-	r.SetPathValue("id", f.origin)
-	r.SetPathValue("approval", approval)
-	f.a.answerApproval(httptest.NewRecorder(), r.WithContext(context.WithValue(r.Context(), contextKey{}, f.p)))
+	f.answerReview(approval, task, activity, "allow")
 	select {
 	case out := <-done:
 		var reply map[string]string

@@ -208,7 +208,7 @@ export async function agentConfiguration(engine,location,env=process.env) {
 }
 // The stream boundary and the final matcher must agree on which keys may
 // continue across a dot. JWT needs its own three-segment validation.
-export const providerKeyPrefix=/(?:sk-|github_pat_|id_pat_|gh[pousr]_|AIza|ya29\.|xox[baprs]-)/;
+export const providerKeyPrefix=/(?:sk-|whsec_|github_pat_|id_pat_|gh[pousr]_|AIza|ya29\.|xox[baprs]-)/;
 const providerKey=new RegExp(providerKeyPrefix.source+"[A-Za-z0-9_.-]{12,}","g");
 // Consume the whole leaf. A space can join its next word only when
 // that word itself carries an extension, never a later word in prose.

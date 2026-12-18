@@ -330,7 +330,6 @@ func (a *app) claimMemoryUpkeep(ctx context.Context, c upkeepConfig, user, bot s
 		payload["memory_audience"] = originMemory
 		currentName, summary, soul, _ := a.syncSoulProfile(ctx, t, user, bot, false)
 		payload["name"], payload["summary"], payload["soul"] = currentName, summary, soul
-		payload["is_secretary"] = isSecretary(ctx, t, user, bot)
 		runtimeToolHints(ctx, t, payload, user, bot, "", "")
 		payload["root_origin"], payload["workspace_write_mode"] = "memory_upkeep", "none"
 		payload["permission"] = "memory_upkeep"

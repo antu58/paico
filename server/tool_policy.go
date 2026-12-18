@@ -35,7 +35,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.internal && f.connectors, false, []string{"list_connectors", "send_connector_message"}},
 		{p.shared && c.Permission == "read_only", false, []string{"request_external_admission"}},
 		{p.internal || p.shared && c.Permission == "read_only", false, []string{"list_schedules"}},
-		{p.direct, true, []string{"create_project", "create_schedule", "update_schedule", "delete_schedule"}},
+		{p.direct, true, []string{"create_pai", "create_project", "create_schedule", "update_schedule", "delete_schedule"}},
 		{p.direct, false, []string{"search_workspace"}},
 		{p.upkeep, false, []string{"remember_fact", "forget_fact"}},
 		{p.upkeep && len(c.MemoryTitleSessions) > 0, false, []string{"update_session_title"}},

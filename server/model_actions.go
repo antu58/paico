@@ -85,10 +85,27 @@ func (f actionField) validate(key string, v json.RawMessage) {
 	}
 }
 
-func actionInput(i input) (string, input) {
+func (a *app) authorizeAction(ctx context.Context, call callContext, i input) (context.Context, string, input) {
+	action := i.raw("action")
+	op, ok := actionCatalog[action]
+	require(ok && op.Upkeep == (call.Permission == "memory_upkeep"), 403, "action unavailable")
+	// Only these two actions need validated input to select the actual grant.
+	dynamic := action == "cards.send" || action == "memory"
+	if !dynamic {
+		ctx = a.authorizeTool(ctx, call, op.Backend)
+	}
+	tool, data := op.actionInput(i)
+	if dynamic {
+		if tool == "ask_project_task" && call.pass().mode == "none" {
+			tool, data = "request_external_admission", input{"task": data["question"]}
+		}
+		ctx = a.authorizeTool(ctx, call, tool)
+	}
+	return ctx, tool, data
+}
+
+func (op actionContract) actionInput(i input) (string, input) {
 	scheduleFields(i, "action", "input")
-	op, ok := actionCatalog[i.raw("action")]
-	require(ok, 403, "action unavailable")
 	var data input
 	require(json.Unmarshal(i["input"], &data) == nil, 400, "expected input object")
 	if i.raw("action") == "cards.send" {
@@ -115,6 +132,10 @@ func actionInput(i input) (string, input) {
 	if op.Timing {
 		field := map[string]string{"once": "run_at", "cron": "cron_expr", "interval": "interval_seconds"}[data.str("schedule_kind")]
 		require(data[field] != nil, 400, "missing "+field)
+	}
+	if op.Backend == "create_pai" {
+		require(data.str("name") != "" && data.str("summary") != "" && data.str("persona") != "", 400, "incomplete Pai profile")
+		require(!strings.EqualFold(data.str("role_type"), "secretary"), 400, "reserved role")
 	}
 	if i.raw("action") == "memory" {
 		return memoryActionInput(data)
@@ -237,6 +258,22 @@ func projectModelEvent(event any) {
 			}
 		}
 	}
+}
+
+func taskProjectID(ctx context.Context, q querier, user string, i input) string {
+	project := i.str("project_id")
+	if project != "" {
+		safeID(project)
+	}
+	var code string
+	scheduleString(i, "project_code", &code)
+	if code = strings.ToUpper(code); code != "" {
+		require(len(code) <= 64 && !strings.HasPrefix(code, "PG-"), 400, "a project code is required")
+		resolved, _, _ := resolveProjectCode(ctx, q, user, code)
+		require(project == "" || project == resolved, 400, "project identity mismatch")
+		return resolved
+	}
+	return project
 }
 
 // Names are conveniences, not authority. Resolve within the admitted account;
