@@ -99,7 +99,7 @@ def main():
 
     p1 = request("/projects", "POST", {"name":"独立项目 A","member_relations":[{"bot_id":member["id"],"relation_description":"研发"}]}, 201)
     p2 = request("/projects", "POST", {"name":"独立项目 B","bot_ids":[peer["id"]]},201)
-    assert p1["node_ids"] == [] and p1["bot_ids"] == [member["id"]]
+    assert "node_ids" not in p1 and p1["bot_ids"] == [member["id"]]
     assert len(request("/bots")) == 3
     changed = request("/projects/"+p1["id"],"PATCH",{"name":"项目 A 改名","context_note":"# 共享信息"})
     assert changed["code"] == p1["code"] and changed["context_note"] == "# 共享信息"
@@ -161,7 +161,7 @@ def main():
             process.wait(timeout=10)
 
     project_path = "/projects/" + p1["id"]
-    task = request(project_path + "/tasks", "POST", {"title": "确认验收", "status": "doing"}, 201)
+    task = request("/tasks", "POST", {"project_id": p1["id"], "title": "确认验收", "status": "doing"}, 201)
     connectors = "/bots/" + member["id"] + "/connectors"
     request(connectors, "POST", {"name": "Unconfigured", "enabled": True}, 400)
     connector = request(connectors, "POST", {"name": "Unconfigured", "enabled": False}, 201)
@@ -169,7 +169,7 @@ def main():
     assert request(path + "/status")["status"] == "disabled"
     request(path, "DELETE", expected=204)
     request(project_path, "DELETE", expected=409)
-    assert request("/tasks/" + task["id"] + "/cancel", "POST")["status"] == "canceled"
+    assert request("/tasks/" + task["id"], "PATCH", {"status": "canceled"})["status"] == "canceled"
     request(project_path, "DELETE", expected=204)
     assert request(member_api)["id"] == member["id"]
     request("/sessions/"+sid+"/messages")

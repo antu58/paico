@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -138,29 +137,6 @@ func truncate(s string, n int) string {
 	}
 	return s
 }
-func (a *app) chat(w http.ResponseWriter, r *http.Request) {
-	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
-	i := readInput(w, r)
-	permission := "read_only"
-	if a.owner(ctx, a.db, p) {
-		permission = "full"
-	}
-	result, err := a.chatRun(ctx, p, bot, i.raw("message"), permission, i.str("project_id"))
-	if err != nil {
-		if quota, ok := err.(quotaExceeded); ok {
-			quotaErrorResponse(w, quota)
-			return
-		}
-		category := failureClass(err)
-		if category.cliCode() != "" {
-			jsonOut(w, http.StatusConflict, map[string]string{"code": category.cliCode(), "error": category.reason()})
-			return
-		}
-		jsonOut(w, 503, map[string]string{"code": strings.ToUpper(string(category)), "error": category.reason()})
-		return
-	}
-	jsonOut(w, 200, result)
-}
 
 // Snapshot discovery facts for the grant. Live resource checks still run on callbacks.
 func runtimeToolHints(ctx context.Context, t querier, payload map[string]any, user, bot, session, turn string) {
@@ -171,57 +147,6 @@ func runtimeToolHints(ctx context.Context, t querier, payload map[string]any, us
 	payload["has_connectors"], payload["has_received_collaborations"] = connectors, received
 }
 
-func (a *app) chatRun(ctx context.Context, p actor, bot, message, permission, project string, external ...bool) (json.RawMessage, error) {
-	require(len(message) > 0 && len(message) <= 32<<10, 400, "invalid message")
-	require(a.botAccess(ctx, a.db, p, bot), 403, "Pai access denied")
-	a.checkQuota(ctx, a.db, p.UserID, int64(len(message)))
-	if project != "" {
-		safeID(project)
-		require(a.sharedProjectAccess(ctx, a.db, p, project, bot), 403, "user and Pai project access required")
-	}
-	if permission == "read_only" {
-		require(project != "", 403, "read-only chat must specify shared project")
-	}
-	var name, persona string
-	must(a.db.QueryRowContext(ctx, "SELECT name,persona FROM bots WHERE user_id=$1 AND id=$2", p.UserID, bot).Scan(&name, &persona))
-	target, err := a.accountChat(ctx, a.db, p.UserID)
-	if err != nil {
-		return nil, err
-	}
-	key := p.Subject + "|" + permission + "|" + project + "|" + target.Engine
-	token := id() + id()
-	expiry := time.Now().Add(10 * time.Minute)
-	if p.Expires.Before(expiry) {
-		expiry = p.Expires
-	}
-	call := callContext{Actor: p, Bot: bot, Permission: permission, Project: project, SourceMessageID: id(), Until: expiry, External: len(external) > 0 && external[0]}
-	pass := call.pass()
-	skills := json.RawMessage("[]")
-	if pass.workspace {
-		require(a.owner(ctx, a.db, p), 403, "owner required")
-		skills = many(ctx, a.db, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND s.scope IN ('bot','both') AND NOT(s.builtin AND s.name IN ('project-bootstrap','device-onboarding'))`, p.UserID, bot)
-	}
-	payload := map[string]any{"user_id": p.UserID, "bot_id": bot, "name": name, "persona": persona, "engine": target.Engine, "model": target.Model, "thinking": target.Thinking, "message": message, "token": token, "permission": permission, "session_key": digest(key), "skills": skills}
-	target.apply(payload, "")
-	payload["root_origin"], payload["workspace_write_mode"] = call.origin(), pass.mode
-	payload["external"], payload["project_id"] = call.External, call.Project
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		a.projectMemoryView(ctx, t, call, payload)
-		payload["history_audience"] = payload["audience_key"]
-		currentName, summary, soul, _ := a.syncSoulProfile(ctx, t, p.UserID, bot, false)
-		payload["name"], payload["summary"], payload["soul"] = currentName, summary, soul
-		payload["profile_notes"] = profileNotes(currentName, summary, soul)
-		payload["is_secretary"] = isSecretary(ctx, t, p.UserID, bot)
-		runtimeToolHints(ctx, t, payload, p.UserID, bot, "", "")
-	})
-	call.issueTools(payload)
-	a.callsMu.Lock()
-	a.calls[token] = call
-	a.callsMu.Unlock()
-	defer func() { a.callsMu.Lock(); delete(a.calls, token); a.callsMu.Unlock() }()
-	return a.runtimeRequest(ctx, "/chat", payload)
-}
 func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	token, hasBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	require(hasBearer && len(token) == 64, 401, "invalid callback capability")
@@ -470,29 +395,6 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		} else {
 			jsonOut(w, 202, job)
 		}
-	case "update_item":
-		require(call.Permission == "full", 403, "read-only context cannot update item")
-		key := safeID(i.str("item_id"))
-		status := i.str("status")
-		require(status != "", 400, "status required")
-		tx(ctx, a.db, func(t *sql.Tx) {
-			userLock(ctx, t, p.UserID)
-			var project sql.NullString
-			// An owner-created plan also has no Pai. Only legacy decision
-			// cards may use this path to mutate a project item.
-			var decision bool
-			must(t.QueryRowContext(ctx, `SELECT project_id,question_card IS NOT NULL OR EXISTS (
-				SELECT FROM decisions d WHERE d.kind='item-decision' AND d.task_id=items.id AND d.user_id=items.user_id)
-				FROM items WHERE user_id=$1 AND id=$2 AND bot_id=''`, p.UserID, key).Scan(&project, &decision))
-			if project.Valid {
-				require(decision, 403, "project task update denied")
-				require(a.projectAccess(ctx, t, p, project.String) && (call.Project == "" || call.Project == project.String), 403, "project access denied")
-			} else {
-				require(call.Project == "" && a.owner(ctx, t, p), 403, "item access denied")
-			}
-			a.changeTask(ctx, t, p, key, "", status, input{"decision": i["decision"], "status": i["status"]})
-		})
-		jsonOut(w, 200, one(ctx, a.db, "SELECT * FROM items WHERE user_id=$1 AND id=$2", p.UserID, key))
 	default:
 		fail(404, "unknown tool")
 	}

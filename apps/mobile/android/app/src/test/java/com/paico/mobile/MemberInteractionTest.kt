@@ -8,7 +8,7 @@ class MemberInteractionTest {
     private val now = Instant.parse("2026-12-07T00:00:00Z")
     private val sessions = listOf(
         Conversation(id = "a-1", botId = "a", lastMessageAt = now.toString()),
-        Conversation(id = "b-1", botId = "b", lastMessageAt = now.minusSeconds(90_000).toString(), hasUnread = true),
+        Conversation(id = "b-1", botId = "b", lastMessageAt = now.minusSeconds(90_000).toString(), unreadCount = 1),
         Conversation(id = "old-1", botId = "old", lastMessageAt = now.minusSeconds(86_401).toString()))
 
     @Test fun oldConversationsRemainVisible() {
@@ -26,9 +26,9 @@ class MemberInteractionTest {
     @Test fun rowsDistinguishCompletedUnreadAndReadWithoutChangingPriority() {
         val read = sessions.first()
         val running = read.copy(id = "running", status = "running", needsYou = true, unreadCount = 2)
-        val needs = read.copy(id = "needs", needsYou = true, hasUnread = true)
+        val needs = read.copy(id = "needs", needsYou = true, unreadCount = 1)
         val unread = read.copy(id = "unread", unreadCount = 1)
-        val unreadFlag = read.copy(id = "unread-flag", hasUnread = true)
+        val unreadFlag = read.copy(id = "unread-flag", unreadCount = 1)
         val empty = read.copy(id = "empty", title = "", messages = emptyList())
         val book = SessionBook(listOf(read, running, needs, unread, unreadFlag, empty))
         fun state(s: Conversation) = sidebarRingState(s, Workspace())

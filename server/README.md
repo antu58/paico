@@ -18,7 +18,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 设备连接、回调凭据和按账号的文件写入分别加锁。附件远端分块传输期间释放数据库事务。个人记忆写入在事务前核算一次目录用量，按文件增量校验并上报。Resource 暂不可用时，工作台与设备读取可复用最近用量，新增写入仍须通过额度检查。
 
-`GET /api/v1/workspace` 返回当前用户的完整工作台快照，含 `cursor`、`bots`、`projects`、`groups`、`skills`、`nodes`、`items`、`tasks`、`activities`、`workers`、`sessions`、`notifications`、`schedules` 与 `schedule_limits`。各资源列表为数组。`Bot` 附带 `connectors` 和 `skill_ids:string[]`，记忆正文按需读取 `GET /api/v1/bots/{id}/memory`。任务由顶层 `tasks` 按 `project_id` 关联，项目的 `active_tasks` 只投影活跃设备执行；Skill 附带最新版本 `content`；Session 附带 `messages`（按时间排序）、`worker_ids`、`workers`、`draft_attachments`；Connector 附带 `bindings`（含有效状态）、`configured` 与 `status`，不返回凭据。节点结构与 GET /nodes 一致。首次加载、账号切换或游标失效时使用全量接口；平时按下文增量同步。单资源 CRUD 与消息历史接口保持独立。
+`GET /api/v1/workspace` 返回当前用户的完整工作台快照，含 `cursor`、`bots`、`projects`、`groups`、`skills`、`nodes`、`tasks`、`workers`、`sessions`、`notifications`、`schedules` 与 `schedule_limits`。各资源列表为数组。`Bot` 附带 `connectors` 和 `skill_ids:string[]`，记忆正文按需读取 `GET /api/v1/bots/{id}/memory`。任务由顶层 `tasks` 按 `project_id` 关联，项目的 `active_tasks` 只投影活跃设备执行；Skill 附带最新版本 `content`；Session 附带 `messages`（按时间排序）、`draft_attachments`；Connector 附带 `bindings`（含有效状态）、`configured` 与 `status`，不返回凭据。节点结构与 GET /nodes 一致。首次加载、账号切换或游标失效时使用全量接口；平时按下文增量同步。单资源 CRUD 与消息历史接口保持独立。
 
 Identity 发布的 `user.deleted` 由 [Core 账号生命周期消费者](../docs/okf/services/业务事实投递.md#账号注销) 按签发方和主体匹配。停用后拒绝新连接、外部入站和执行；共享宿主通过 `GET /internal/cloud-node/users` 的 `ETag` 感知清单变化，无变化时返回 304。
 
@@ -164,20 +164,18 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 | 方法/路径（均以 /api/v1 开头） | 请求和响应 |
 | --- | --- |
-| GET /projects；GET /projects/{id} | `id,user_id,code,name,description,group_id,created_at,context_note,bot_ids[],members[],node_relations[],tasks[],activities[],active_tasks[]`，`node_ids:[]`、`default_node_id:null` |
+| GET /projects；GET /projects/{id} | `id,user_id,code,name,description,group_id,created_at,context_note,bot_ids[],members[],node_relations[],tasks[],active_tasks[]` |
 | POST /projects | `{name,description?,context_note?,group_id?,bot_ids?,member_relations?}`；201 Project，名称必填，不生成派派 |
-| POST /projects/bootstrap | 同建项参数；返回 Project 及 `project_id,bot_id,session_id,text` |
 | PATCH /projects/{id} | `{name?,description?,context_note?,group_id?,bot_ids?,link_bot_ids?,unlink_bot_ids?,member_relations?}`；200 Project |
 | DELETE /projects/{id} | 204，从派派的项目聚焦列表移除，保留派派与会话；有活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；有未完成任务（含计划中）返回 409，需先完成或取消。删除项目后已关闭任务解除关联，保留编号和历史 |
 | GET /projects/{id}/nodes | 用途备注数组 `[{project_id,node_id,node_name,relation_description}]`；不参与设备路由 |
 | PATCH /projects/{id}/nodes/{nodeId} | `{relation_description:"一句话"}`；200 返回备注行，空字符串清空备注，未有关系时 upsert |
 | POST/DELETE /projects/{id}/nodes[/nodeId] | 410 PROJECT_NODES_REMOVED；不提供设备绑定/解绑式路由 |
-| GET /project-groups；GET /project-groups/{id} | `id,user_id,code,name,description,created_at,updated_at,project_ids[],direct_bot_ids[],bot_ids[],members[],context_note`（聚合去重），`manager_bot_id:null` |
+| GET /project-groups；GET /project-groups/{id} | `id,user_id,code,name,description,created_at,updated_at,project_ids[],direct_bot_ids[],bot_ids[],members[],context_note`（聚合去重） |
 | POST /project-groups | `{name?,description?,context_note?,project_ids?,bot_ids?,member_relations?}`；201 Group；合并项目时可省略名称，空组名称必填 |
-| POST /project-groups/bootstrap | 同参数；返回 Group 及 `group_id,bot_id,session_id,text` |
 | PATCH /project-groups/{id} | `{name?,description?,context_note?,bot_ids?,link_bot_ids?,unlink_bot_ids?,member_relations?}`；派派关系为直接关联，项目通过 PATCH Project.group_id 移入移出 |
 | DELETE /project-groups/{id} | 204；派派记忆标记已删除；子项目恢复独立 |
-| GET /bots；GET /bots/{id} | 独立派派：`id,user_id,kind,role_kind,role_type,is_protected,name,summary,persona,avatar,avatar_file_id,avatar_filename,deleted_at,project_relations[]`；旧归属与配置字段不用于执行 |
+| GET /bots；GET /bots/{id} | 独立派派：`id,user_id,kind,role_type,name,summary,persona,avatar,avatar_file_id,avatar_filename,deleted_at,project_relations[]`；`kind=secretary` 表示受保护，项目归属按关系读取 |
 | POST /bots | `{description}` 生成名称、简介和初始工作方式；也支持 `{name,summary?,persona?,avatar?,role_type?,project_id?}`；201 `Bot` |
 | PATCH /bots/{id} | `{name?,summary?,persona?,avatar?}`；200 `Bot` |
 | DELETE /bots/{id} | 204；艾拉受保护；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；未完成的任务须先完成或取消，否则 409；清理派派会话及关系，项目保留 |
@@ -208,18 +206,17 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 | 方法/路径（均以 /api/v1 开头，需 skiff.access） | 请求和响应 |
 | --- | --- |
-| GET /tasks | 可选 `project_id,bot_id,session_id,task_id,task_code,status`；默认 active（所有未完成），in_progress 仅查 doing、needs-you 和历史 blocked，all 含历史；可单查 planned/todo/doing/needs-you/done/canceled/blocked，返回 `{tasks:[],activities:[]}` |
-| GET /projects/{id}/tasks | 项目归属校验，同上（项目由路径指定） |
-| POST /tasks（未关联）或 /projects/{id}/tasks | 主人新建 `{title,description?,status?,client_request_id?}`，默认 planned，也可 todo 或 doing；同账号同键重放返回同一任务，改变项目或内容返回 409；201 Task |
-| PATCH /tasks/{id} | `{title?,description?,summary?,status?,project_id?}`；传项目 ID 关联或改挂，null 解除，省略不变；200 Task。标题必填时非空，标题、描述、摘要分别最多 120、8000、4000 个 Unicode 码点 |
+| GET /tasks | 可选 `project_id,bot_id,session_id,task_id,task_code,status`；默认 active（所有未完成），in_progress 仅查 doing、needs-you 和历史 blocked，all 含历史；可单查 planned/todo/doing/needs-you/done/canceled/blocked，返回 `{tasks:[]}` |
+| POST /tasks | 主人新建 `{title,project_id?,description?,status?,client_request_id?}`，默认 planned，也可 todo 或 doing；同账号同键重放返回同一任务，改变项目或内容返回 409；201 Task |
+| PATCH /tasks/{id} | `{title?,description?,summary?,status?,project_id?,expected_version?}`；传项目 ID 关联或改挂，null 解除，省略不变；200 Task。标题必填时非空，标题、描述、摘要分别最多 120、8000、4000 个 Unicode 码点 |
 | POST /tasks/{id}/start | planned 或 todo 置 doing，已 doing 时幂等，其余状态 409；不派工 |
-| POST /tasks/{id}/complete | 可选 `{summary}`；200 Task，置 done 和 closed_at |
-| POST /tasks/{id}/cancel | 可选 `{summary}`；200 Task，置 canceled 和 closed_at，响应 `has_active_workers` 标识尚在执行的设备动态；不停止设备进程 |
+| PATCH /tasks/{id} 结项 | `status=done` 或 `canceled`，可选 `summary`；写入 closed_at，响应 `has_active_workers` 标识尚在执行的设备动态；不停止设备进程 |
+| PATCH /tasks/{id} 回答主人任务卡 | `item-decision` 原卡提交 `{task_id,activity_id,expected_version,status,decision}`；done 需非空回答，canceled 撤销。过期或重复提交返回 409；普通结项不代表同意 |
 | POST /tasks/{id}/reopen | 可选 `{summary}`；200 权威 Task（含 `has_active_workers`），将已关闭任务置 doing，已 doing 时幂等返回；保留原任务及动态 |
 
 Task 字段：`id,code,project_id,project_code,project_name,bot_id,bot_name,session_id,session_title,title,description,summary,status,done_means,version,epoch,completion_note,cancel_reason,last_activity_at,created_at,updated_at,closed_at,activities[]`。未完成状态为 planned（计划中）、todo、doing、needs-you、blocked；已关闭为 done、canceled。任务按更新时间倒序；默认查询不包含已关闭任务，历史可用 status=all/done/canceled。动态包括 `device_run,collaboration,needs_you` 三类，字段为 `id,activity_id,task_id,decision_kind,approval_id,expires_at,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id`；不适用字段为 null。每个父任务保留全部待决卡和最近 50 条其他动态。未关联项目时项目三字段为 null。取消后仍可用 status=canceled 查询关联动态及显式 worker 取消接口停止设备。
 
-工作台顶层 `tasks[]` 含全部未完成任务，项目只聚合已关联任务。动态在 `tasks[].activities`，外层 `activities` 为空数组。项目的 `active_tasks[]`、`GET /projects/{id}/active-tasks` 和 Core `list_project_active_tasks` 只投影活跃 Worker。任务与动态变更通过 `task.updated` 或 `project.updated` 触发 SSE 增量同步。重开保留原 ID 和动态，清空 `closed_at`；结项、取消或重开都不隐式停止或重启设备进程。
+工作台顶层 `tasks[]` 含全部未完成任务，项目只聚合已关联任务。动态在 `tasks[].activities`。项目的 `active_tasks[]`、`GET /projects/{id}/active-tasks` 和 Core `list_project_active_tasks` 只投影活跃 Worker。任务与动态变更通过 `task.updated` 或 `project.updated` 触发 SSE 增量同步。重开保留原 ID 和动态，清空 `closed_at`；结项、取消或重开都不隐式停止或重启设备进程。
 
 | Core 任务接口 | 参数与约束 |
 | --- | --- |
@@ -332,7 +329,6 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | POST /sessions/{id}/queue/{messageId}/interrupt | 立即中止当前回复并优先认领指定 queued 消息，其它排队项仍按原顺序保留；202 `{session_id,message_id,queued:false,session,message}`，消息已开始执行返回 409 |
 | POST /sessions/{id}/question | 410 `PROJECT_BOOTSTRAP_REMOVED`；项目关系确认使用 `/sessions/{id}/project-relation` |
 | POST /sessions/{id}/worker-decision | `{task_id,activity_id,worker_id,question_id,option_id,custom_input?}`；仅处理本会话当前 `waiting_user` 问题，服务器核验设备归属、任务和原卡；已失效返回 409 |
-| POST /sessions/{id}/group-question | GroupInput + `task_id,activity_id,confirm:true`；201 `{session_id,group_id,text}`；`confirm:false` 或 `cancel:true` 取消，200 `{session_id,text,canceled:true}` |
 | GET /bots/{id}/execution-route?project_id=&node_id=&engine=&model=&thinking= | ExecutionRoute（账户内设备）；显式 node_id 也可匹配节点名 |
 | POST /sessions/{id}/execution | `{task_id,activity_id,confirm:true,node_id?,local_path?}`；202 `{session_id,worker_id,text}`；实际提交前再次检查节点与 Agent，未就绪返回 409 并使原卡过期；新 `execution_route` 保留 `task_id`，须按新 `activity_id` 选择设备并确认；`confirm:false` 或 `cancel:true` 取消，200 `{session_id,text,canceled:true}` |
 | POST /bots/{id}/workers | `{task,task_id?,task_code?,project_id?,node_id?,engine?,model?,thinking?,local_path?,secret_refs?}`；202 `{worker_id,task_id,user_id,bot_id,project_id,node_id,engine,model?,thinking?}`；显式任务提交入口 |
@@ -340,7 +336,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | POST /workers/{id}/cancel | 无需请求体；仅账户所有者。取消 queued/running/waiting_user Worker，200 `{worker_id,status:"canceled",session_id}`；已终态 409。同步取消未处理决策卡，在线物理节点补投取消命令，云端先中止运行，再异步回收运行文件。 |
 | GET /workers/{id}/skills/{skill}/{version} | text/plain；X-Content-SHA256；仅活动任务当前设备所有者 |
 
-BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unread_count,has_unread,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,execution_route?,created_project_id?,created_group_id?,engine_switch?`（可空字段 JSON null）。会话及消息附带 `worker_ids:string[]` 与 `workers`；设备动态卡含 `id,activity_id,task_id,status,summary,error,updated_at`，执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
+BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unread_count,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,task_card?,execution_route?,created_project_id?,created_group_id?,engine_switch?`（可空字段 JSON null）。未读由 `unread_count>0` 派生。按会话和活动 ID 关联工作台 `workers`；执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
 
 工作台快照、会话增量及 `session.updated.payload` 提供 `runtime_activity`：`active_turn` 表示有活跃生成，`running_workers` 统计本会话排队、运行或等待确认的设备任务，`active_collaborations` 统计相同状态的接单和要求回执的发单，`pending_receipts` 包含待处理的回执卡，`queued_messages` 统计未开始取消的前台队列项。`running` 为上述任一项活跃，普通进行中任务不算运行。
 
@@ -400,7 +396,6 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/c
 | GET/POST /bots/{id}/skills；DELETE /bots/{id}/skills/{skill} | GET 当前挂载 Skill 列表；POST `{skill_id}`，DELETE 204 |
 | POST /notifications/visibility | 本人 SSE 可见性租约。JSON 字段 `installation, scene, generation, seq, visible_session_id, idle_ms`；空会话撤销，成功或过时序号返回 204 |
 | GET /notifications | 默认返回全部待处理通知与 `pending_count`；`status=all` 仅返回最近 100 条历史，计数仍指全部待处理通知 |
-| POST /items；PATCH/DELETE /items/{id} | 写入 `items` 表，含 `id,code,project_id,title,description,status,decision,question_card,bot_id,session_id,summary,created_at,updated_at,closed_at`。POST 默认 `todo`；PATCH 提交 `decision` 时必须带匹配的 `task_id,activity_id`，失效返回 409；旧事项取消将原卡标记为 canceled、决定标记为 revoked。任务改挂或解绑使用 `PATCH /tasks/{id}`。DELETE 仅限独立旧事项，成功 204；已绑定派派、会话、来源轮次、决定或设备/协作记录的任务返回 409，请使用任务操作 |
 | GET/POST /bots/{id}/connectors | 查询或创建派派名下的飞书、企业微信、Webhook 连接器 |
 | PATCH/DELETE /bots/{id}/connectors/{connectorId} | 修改设置或删除连接器 |
 | GET /bots/{id}/connectors/{connectorId}/status | 当前状态、最近测试时间与结果 |
@@ -408,7 +403,6 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/c
 | POST /bots/{id}/connectors/{connectorId}/rotate-secret | 轮换入站密钥并一次性返回明文 |
 | POST /webhooks/inbound/{publicId} | 按来源协议验签、限流并受理外部事件 |
 | POST /sessions/{id}/close | 关闭会话，保留历史，解除 IM 活跃窗口映射 |
-| POST /bots/{id}/tool-chat | `{message,project_id?}`；无活动会话与逐次审批卡，仅签发只读工具；旧 `full` 仅表示主人读取范围，不开放配置、派发或其他写入 |
 
 角色 Skill 池：推荐元数据 recommended_roles 和 tags 为字符串数组，角色 project_manager/group_manager/developer/design/product/qa/ops/growth/general 等。新派派依据角色、职责文本匹配自动挂载（内置与用户自有）；后续可手工调整，艾拉必挂建项 Skill。内置不可改删。Skill 内容版本不可变，Worker 按版本/hash 快照缓存。
 
@@ -542,12 +536,12 @@ data: {"event_id":"123","type":"node.registered","user_id":"0123456789abcdef0123
 | project_group.created / project_group.updated / project_group.deleted | project_group | 增改删 |
 | bot.created / bot.updated / bot.deleted | bot | 增改删、头像/技能挂载变更 |
 | profile.updated | profile | 本人资料、头像更新/清空；operation；补同步 profile |
-| session.updated | session | 增改删、消息摘要、未读/已读/进行中/需要你；bot_id、status、has_unread、unread_count、needs_you |
+| session.updated | session | 增改删、消息摘要、未读/已读/进行中/需要你；bot_id、status、unread_count、needs_you |
 | collaboration.updated | collaboration | 协作状态或进度更新，载荷为 `operation`、来源 `session_id` 与 `expect_reply`。 |
 | message.created | message | 消息新增、状态/卡片修改或删除；operation、session_id、role（不广播正文） |
 | attachment.updated | attachment | 上传、绑定、草稿/排队消息删除或级联清理；operation、session_id；补同步受影响会话与云空间 |
 | cloud_storage.updated | workspace | 会话/派派/项目运行文件清理完成；重新读取云空间快照 |
-| question.updated | session / item | 决策消息事件携带 `task_id,activity_id,status`，按原卡刷新；事项事件按事项重新读取 |
+| question.updated | session | 决策消息事件携带 `task_id,activity_id,status`，按原卡刷新 |
 | transfer.updated / transfer.signal | transfer | 内存会话创建、状态、字节进度和信令可读；source_node_id、target_node_id、file_name、status、file_size、bytes_transferred |
 | worker.updated / item.updated / skill.updated / connector.updated | worker / item / skill / connector | 工作台其他持久变更 |
 

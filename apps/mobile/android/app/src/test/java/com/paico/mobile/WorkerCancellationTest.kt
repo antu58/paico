@@ -12,7 +12,7 @@ class WorkerCancellationTest {
         assertTrue(reply.isSettled)
         assertEquals(reply.text, reply.transcriptText)
         assertEquals(reply.text, reply.copy(role = "user").transcriptText)
-        assertNull(reply.copy(text = "  ", worker_ids = listOf("device")).transcriptText)
+        assertNull(reply.copy(text = "  ").transcriptText)
         assertFalse(reply.copy(interrupted = true).isSettled)
         for (status in listOf("queued", "sending", "failed", "streaming")) assertFalse(reply.copy(status = status).isSettled)
     }
@@ -40,26 +40,20 @@ class WorkerCancellationTest {
         val sessionId = "s-3"
         val session = initial.sessions.single { it.id == sessionId }
         assertEquals("running", session.status)
-        assertEquals(setOf("queued", "running"), session.workers.map { it.status }.toSet())
-        val card = session.messages.single { it.id == "m-3-worker" }
-        assertEquals("assistant", card.role)
+        assertEquals(setOf("queued", "running"), initial.workers.filter { it.session_id == sessionId }.map { it.status }.toSet())
         assertTrue(session.messages.last().text.isNotBlank())
-        assertTrue(session.messages.last().linkedWorkerIds.isEmpty())
         for ((id, remainingStatus) in listOf("w-queued" to "running", "w-running" to "idle")) {
             repo.cancelWorker(id)
             assertEquals(Triple("/api/v1/workers/$id/cancel", "POST", null), requests.last())
             val snapshot = repo.load()
             val refreshed = snapshot.sessions.single { it.id == sessionId }
             assertEquals("canceled", snapshot.workers.single { it.id == id }.status)
-            assertEquals("canceled", refreshed.workers.single { it.id == id }.status)
-            assertEquals("canceled", refreshed.messages.single { it.id == "m-3-worker" }.workers.single { it.id == id }.status)
             assertEquals(refreshed.messages, repo.conversationMessages(sessionId))
             assertEquals(remainingStatus, refreshed.status)
             assertFalse(refreshed.needsYou)
             assertEquals(initial.sessions.filterNot { it.id == sessionId }, snapshot.sessions.filterNot { it.id == sessionId })
         }
-        val settled = repo.load().sessions.single { it.id == sessionId }
-        assertTrue(settled.workers.all { !it.active })
+        assertTrue(repo.load().workers.filter { it.session_id == sessionId }.all { it.status == "canceled" })
         repo.deleteConversation(sessionId)
         assertFalse(repo.load().sessions.any { it.id == sessionId })
     }
@@ -70,13 +64,12 @@ class WorkerCancellationTest {
         for (kind in listOf("permission", "decision")) {
             val session = initial.sessions.single { it.id == "s-worker-$kind" }
             val question = session.messages.single().question_card!!.worker_decision!!
-            assertEquals("waiting_user", session.workers.single().status)
+            assertEquals("waiting_user", initial.workers.single { it.id == question.worker_id }.status)
             assertTrue(session.needsYou)
             repo.cancelWorker(question.worker_id)
             val snapshot = repo.load()
             val settled = snapshot.sessions.single { it.id == session.id }
             assertEquals("canceled", snapshot.workers.single { it.id == question.worker_id }.status)
-            assertEquals("canceled", settled.workers.single().status)
             assertEquals("canceled", settled.messages.single().card_status)
             assertFalse(settled.messages.single().pendingWorkerDecision)
             assertEquals("idle", settled.status)

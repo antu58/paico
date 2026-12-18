@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { previewSeed } from "../api/seed";
-import { ItemCard, SessionWorkerCard, WorkerCard } from "./BotView";
+import { SessionWorkerCard, WorkerCard } from "./BotView";
 import { CollaborationCard } from "./CollaborationCard";
 import { SessionStatusRing } from "./SessionStatusRing";
 import { Markdown, Thinking, Toggle } from "./ui";
@@ -37,7 +37,7 @@ describe("core components", () => {
     expect(noPercent).not.toContain("65%");
   });
   it("only hides the running indicator when the active sidebar ring is visible", () => {
-    const status = {status: "running" as const, needs_you: false, has_unread: false};
+    const status = {status: "running" as const, needs_you: false, unread_count: 0};
     expect(renderToStaticMarkup(<SessionStatusRing session={status} hideRunning />)).toBe("");
     expect(renderToStaticMarkup(<SessionStatusRing session={status} hideRunning={false} />)).toContain("running");
     expect(renderToStaticMarkup(<SessionStatusRing session={{...status, needs_you:true}} hideRunning />)).toContain("attention");
@@ -79,9 +79,9 @@ describe("core components", () => {
     ["idle", true, false, "attention", "75 25", "需要你", "Needs you"],
     ["idle", false, true, "complete-unread", undefined, "完成（未读）", "Completed (unread)"],
     ["idle", false, false, "complete-read", undefined, "已完成", "Completed"],
-  ] as const)("renders exclusive ring for %s, needs_you=%s, has_unread=%s", (status, needs_you, has_unread, state, dash, zh, en) => {
+  ] as const)("renders exclusive ring for %s, needs_you=%s, unread=%s", (status, needs_you, unread, state, dash, zh, en) => {
     for (const [lang, label] of [["zh", zh], ["en", en]] as const) {
-      const html = renderToStaticMarkup(<SessionStatusRing session={{status, needs_you, has_unread}} lang={lang} />);
+      const html = renderToStaticMarkup(<SessionStatusRing session={{status, needs_you, unread_count:Number(unread)}} lang={lang} />);
       expect(html).toContain(`class="session-status-ring ${state}"`);
       expect(html).toContain(`data-status="${state}"`);
       expect(html).toContain(`aria-label="${label}"`);
@@ -92,26 +92,7 @@ describe("core components", () => {
       else expect(html).not.toContain("stroke-dasharray");
     }
   });
-  it("shows decision options only for needs-you", () => {
-    const item = previewSeed().items[0];
-    const props = {
-      mutate: async () => true,
-      author: "负责人",
-      open: () => {},
-    };
-    expect(renderToStaticMarkup(<ItemCard item={item} {...props} />)).toContain(
-      "确认，按计划推进",
-    );
-    expect(renderToStaticMarkup(<ItemCard item={{...item, status: "todo"}} {...props}/>)).toContain(">待办<");
-    expect(renderToStaticMarkup(<ItemCard item={{...item, status: "unknown"}} {...props}/>)).toContain(">未知状态<");
-    expect(
-      renderToStaticMarkup(
-        <ItemCard
-          item={{ ...item, status: "completed", resolution: "已确认" }}
-          {...props}
-        />,
-      ),
-    ).not.toContain("确认，按计划推进");
+  it("exposes the toggle state", () => {
     expect(
       renderToStaticMarkup(
         <Toggle checked={false} onChange={() => {}} label="访问权" />,

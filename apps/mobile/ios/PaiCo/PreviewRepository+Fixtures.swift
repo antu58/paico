@@ -1,5 +1,21 @@
 import SwiftUI
 
+extension HandoffCard {
+    static func previewDevice(_ id: String, task: String, status: String) -> Self {
+        .init(id: id, kind: "request", created_at: Conversation.now(), created_seq: 1,
+              from_kind: "pai", to_kind: "device", status: status, description: task, need_callback: true)
+    }
+}
+
+private extension ChatMessage {
+    mutating func previewDecision(_ task: String, title: String, description: String = "") {
+        question_card = .init(kind: "item-decision", title: title, name: "", description: description, fields: [])
+        question_card?.task_id = task
+        question_card?.activity_id = id
+        question_card?.version = 1
+    }
+}
+
 extension AppState {
     func startPreview(includeWorkerDecisions: Bool = false, includeActiveWorkers: Bool = false, includeCollaborations: Bool = false, emptyPanels: Bool = false, includeChatQueue: Bool = false, includeProjectTasks: Bool = false, includeGlobalSearch: Bool = false, includeStage2: Bool = false, includeMemoryHint: Bool = false) async {
         guard storage.isIsolated else { return }
@@ -29,8 +45,7 @@ extension AppState {
         chat.messages.append(.init(user: true, content: text))
         chat.last_message_at = Conversation.now()
         chat.last_message_preview = text
-        chat.has_unread = activeConversation != chat.id
-        chat.unread_count = chat.has_unread ? chat.unread_count + 1 : 0
+        chat.unread_count = activeConversation != chat.id ? chat.unread_count + 1 : 0
         conversations.upsert(chat)
         return chat.id
     }
@@ -132,8 +147,8 @@ extension PreviewRepository {
         if let bot = state.workspace.bots.first {
             var c = Conversation(botID: bot.id, title: state.preferences.text("产品计划", "Product roadmap"), needsYou: true)
             c.receive(state.preferences.text("请确认下一步计划；你可以在这里处理。", "Please confirm the next steps here."), isVisible: false)
+            c.messages[0].previewDecision("preview-item", title: state.preferences.text("确认下一步计划", "Confirm next steps"))
             state.conversations = [c]
-            if !state.workspace.items.isEmpty { state.workspace.items[0].session_id = c.id; state.conversations[0].messages[0].item_id = state.workspace.items[0].id }
         }
         #if DEBUG
         if cloudArgs.contains("--preview-cloud-onboarding"), let ella = state.workspace.secretary {
@@ -181,7 +196,7 @@ extension PreviewRepository {
                 var message = ChatMessage(id: "approval-\(n)", user: false, content: summary)
                 message.turn_id = chat.active_turn_id
                 var card = QuestionCard(kind: "agent-approval", title: state.preferences.text("权限申请", "Permission request"),
-                                        name: "", description: summary, fields: [], selections: nil)
+                                        name: "", description: summary, fields: [])
                 card.task_id = task.id; card.activity_id = message.id; card.approval_id = "request-\(n)"
                 card.operation = n == 1 ? "command" : "file"; card.target = "workspace"
                 card.expires_at = Date.now.addingTimeInterval(150).ISO8601Format()
@@ -288,7 +303,6 @@ extension PreviewRepository {
             state.workspace.skills = []
             state.workspace.nodes = []
             state.workspace.schedules = []
-            state.workspace.items = []
             state.workspace.botDetails = [:]
             state.recommendedSkills = []
             state.conversations = []
@@ -360,18 +374,20 @@ extension PreviewRepository {
         state.workspace.projects[index].active_tasks = [running, review, queued]
         var researchChat = Conversation(id: "feedback-research", botID: bot.id, title: running.title, status: "running")
         var researchRequest = ChatMessage(id: "feedback-request", user: true, content: running.description)
-        researchRequest.worker_ids = [running.id]
+        researchRequest.task_card = .previewDevice(running.id, task: running.title, status: running.status)
         researchChat.messages = [researchRequest]
-        researchChat.workers = [.init(id: running.id, status: running.status, summary: nil, error: nil, updated_at: Conversation.now())]
         state.workspace.workers.append(.init(id: running.id, bot_id: running.bot_id, task: running.title,
                                        status: running.status, node_id: running.node_id ?? "preview-mac", engine: "codex",
                                        log_summary: "", session_id: researchChat.id))
         var reviewChat = Conversation(id: "feedback-review-chat", botID: bot.id, title: review.title, needsYou: true)
-        let item = Item(id: "follow-up-list", title: review.title, description: review.description, status: "needs-you", project_id: state.workspace.projects[index].id, session_id: reviewChat.id)
-        state.workspace.items.append(item)
         var confirmation = ChatMessage(id: "review-candidates", user: false, content: "")
-        confirmation.item_id = item.id
-        confirmation.worker_ids = [review.id]
+        confirmation.question_card = .init(kind: "worker-decision", title: review.title, name: "", description: review.description,
+            fields: [], worker_decision: .init(worker_id: review.id, question_id: "follow-up-list", kind: "decision",
+                title: review.title, summary: review.description, options: [], allow_custom_input: true))
+        confirmation.question_card?.task_id = "follow-up-list"
+        confirmation.question_card?.activity_id = confirmation.id
+        state.workspace.workers.append(.init(id: review.id, bot_id: bot.id, task: review.title, status: review.status,
+            node_id: "preview-mac", engine: "codex", log_summary: "", session_id: reviewChat.id))
         var collaboration = ChatMessage(id: "feedback-collaboration", user: true, content: p.text("请把无障碍反馈纳入回访。", "Include accessibility feedback in the follow-up."))
         collaboration.source = MessageSource(kind: "collaboration", channel: "session", bot_name: sender.name)
         collaboration.status = "queued"
@@ -397,11 +413,6 @@ extension PreviewRepository {
         let sharedSessionID = "session-workspace-stage2"
         let sharedTitle = t("发布与配置", "Release & configuration")
         previewProjectSequence = max(previewProjectSequence, 3)
-        if !state.workspace.items.isEmpty { state.workspace.items[0].code = "T-008" }
-        state.workspace.items.append(contentsOf: [
-            Item(id: "preview-item-notes", title: t("更新项目资料", "Update project notes"), status: "doing", code: "T-009"),
-            Item(id: "preview-item-archive", title: t("归档发布资料", "Archive release notes"), status: "done", code: "T-010")
-        ])
 
         // Ensure extra personal skill for delete confirmation sample and mount preview-skill on multiple members.
         let reviewSkill = Skill(id: "skill-stage2-review", name: t("代码审查", "Code review"),
@@ -492,13 +503,6 @@ extension PreviewRepository {
                         title: t("准备变更说明", "Draft change notes"), status: "planned", created_at: at, updated_at: at, code: "T-007")
         ]
 
-        let independentUnlinked = ProjectActivity(
-            id: "worker-stage2-unlinked", activity_type: "device_run", status: "running",
-            summary: t("梳理前端工作台结构", "Review the workspace layout"),
-            project_id: "preview-independent", task_id: nil,
-            bot_id: botID, session_id: sharedSessionID,
-            node_id: "cloud", node_name: t("派派引擎", "Pai Engine"), updated_at: at
-        )
         let groupedUnlinked = ProjectActivity(
             id: "activity-stage2-unlinked", activity_type: "collaboration", status: "queued",
             summary: t("准备发布摘要", "Preparing release summary"),
@@ -535,7 +539,6 @@ extension PreviewRepository {
             if state.workspace.projects[i].id == "preview-independent" {
                 state.workspace.projects[i].code = "P-003"
                 state.workspace.projects[i].tasks = independentTasks
-                state.workspace.projects[i].activities = [independentUnlinked]
                 state.workspace.projects[i].node_relations = [
                     ProjectNodeRelation(project_id: "preview-independent", node_id: "preview-mac",
                                         node_name: macAlias,
@@ -544,11 +547,9 @@ extension PreviewRepository {
             } else if state.workspace.projects[i].id == "preview-project" {
                 state.workspace.projects[i].code = "P-002"
                 state.workspace.projects[i].tasks = groupedTasks
-                state.workspace.projects[i].activities = [groupedUnlinked]
                 state.workspace.projects[i].node_relations = []
             } else {
                 state.workspace.projects[i].tasks = []
-                state.workspace.projects[i].activities = []
                 state.workspace.projects[i].node_relations = []
             }
         }
@@ -556,7 +557,6 @@ extension PreviewRepository {
         if ProcessInfo.processInfo.arguments.contains("--preview-task-tabs") {
             state.workspace.tasks?.insert(ProjectTask(id: "personal", project_id: nil, title: "确认本周会议安排", status: "needs-you", code: "T-008"), at: 0)
         }
-        state.workspace.activities = [independentUnlinked, groupedUnlinked]
 
         // Running worker linked to task-preview-release (and running on preview-codex -> triggers 409 ACTIVE_WORKERS_EXIST for disable_device_agent!)
         let stage2Worker = Worker(id: runActivity.id, bot_id: botID, task: independentTasks[0].title,
@@ -583,7 +583,7 @@ extension PreviewRepository {
             message.created_at = at
             message.question_card = QuestionCard(
                 kind: "workspace-action", title: t("确认工作台配置", "Confirm workspace configuration"), name: "", description: "「\(label)」",
-                fields: [], selections: nil,
+                fields: [],
                 workspace_action: WorkspaceAction(proposal_id: id, action: action, target_id: targetID, affected_members: members)
             )
             message.question_card?.task_id = id == "workspace-stage2-update" ? "task-preview-config" : "task-" + id
@@ -595,16 +595,13 @@ extension PreviewRepository {
         var sharedSession = Conversation(id: sharedSessionID, botID: botID, title: sharedTitle, status: "running", needsYou: true)
         var reqMsg = ChatMessage(id: "workspace-stage2-request", user: true,
                                  content: t("更新会议纪要技能并推进发布验收。", "Update the meeting notes skill and advance release review."))
-        reqMsg.worker_ids = [runActivity.id]
-        reqMsg.workers = [.init(id: runActivity.id, status: "running", summary: runActivity.summary, error: nil, updated_at: at)]
+        reqMsg.task_card = .previewDevice(runActivity.id, task: runActivity.summary, status: "running")
         let updateCard = makeWorkspaceCardMessage(
             id: "workspace-stage2-update", action: "update_skill", targetID: "preview-skill",
             label: state.workspace.skills.first(where: { $0.id == "preview-skill" })?.name ?? t("会议纪要", "Meeting notes"),
             members: [ellaName, managerName]
         )
         sharedSession.messages = [reqMsg, updateCard]
-        sharedSession.worker_ids = [runActivity.id]
-        sharedSession.workers = [.init(id: runActivity.id, status: "running", summary: runActivity.summary, error: nil, updated_at: at)]
 
         // 2) Delete skill confirmation session
         var deleteSession = Conversation(id: "session-stage2-delete", botID: botID, title: t("技能清理", "Skill cleanup"), needsYou: true)
@@ -710,9 +707,8 @@ extension PreviewRepository {
             if scene == "device" || scene == "multi" {
                 let worker = SessionWorker(id: "work-" + id, status: "running", summary: "正在生成任务结果")
                 var card = ChatMessage(id: worker.id, user: false, content: "")
-                card.workers = [worker]
+                card.task_card = .previewDevice(worker.id, task: "整理发布资料", status: worker.status)
                 chat.messages.append(card)
-                chat.workers = [worker]
                 state.workspace.workers.append(.init(id: worker.id, bot_id: bot.id, task: "整理发布资料", status: "running",
                     node_id: "preview-mac", engine: "codex", log_summary: "正在生成任务结果", session_id: id))
             }
@@ -722,7 +718,7 @@ extension PreviewRepository {
                     progress_note: "正在核对更新清单")
                 state.workspace.collaborations.append(order)
                 var card = ChatMessage(id: order.id, user: false, content: "")
-                card.question_card = .init(kind: "bot-collaboration", title: "", name: "", description: "", fields: [], selections: nil)
+                card.question_card = .init(kind: "bot-collaboration", title: "", name: "", description: "", fields: [])
                 card.question_card?.collaboration = order
                 chat.messages.append(card)
                 state.conversations.append(Conversation(id: order.target_session_id, botID: order.to_bot_id, title: order.title))
@@ -744,12 +740,10 @@ extension PreviewRepository {
         for (status, task) in [("succeeded", p.text("整理会议纪要", "Meeting notes")),
                                ("running", p.text("汇总项目进展", "Project progress"))] {
             let id = "timeline-" + status
-            let worker = SessionWorker(id: id, status: status)
             var card = ChatMessage(id: id, user: false, content: "")
             card.activity_turn_id = request.turn_id
-            card.worker_ids = [id]; card.workers = [worker]
+            card.task_card = .previewDevice(id, task: task, status: status)
             chat.messages.append(card)
-            chat.workers = (chat.workers ?? []) + [worker]
             state.workspace.workers.append(.init(id: id, bot_id: bot.id, task: task, status: status,
                 node_id: "preview-mac", engine: "codex", log_summary: "", session_id: chat.id))
         }
@@ -827,7 +821,7 @@ extension PreviewRepository {
                                      expect_reply: status == "queued" ? false : nil)
             state.workspace.collaborations.append(c)
             var message = ChatMessage(id: "message-" + status, user: false, content: "")
-            var card = QuestionCard(kind: "bot-collaboration", title: "", name: "", description: "", fields: [], selections: nil)
+            var card = QuestionCard(kind: "bot-collaboration", title: "", name: "", description: "", fields: [])
             card.collaboration = c
             message.question_card = card
             origin.messages.append(message)
@@ -842,7 +836,7 @@ extension PreviewRepository {
                                               options: [.init(id: "pdf", label: "PDF", style: "primary")])
                 var question = ChatMessage(id: "delivery-question", user: false, content: "")
                 question.question_card = .init(kind: "worker-decision", title: title, name: "", description: decision.summary,
-                                               fields: [], selections: nil, worker_decision: decision)
+                                               fields: [], worker_decision: decision)
                 question.question_card?.task_id = "task-delivery"
                 question.question_card?.activity_id = question.id
                 target.messages.append(question)
@@ -879,15 +873,11 @@ extension PreviewRepository {
             var conversation = Conversation(id: sessionID, botID: bot.id, title: decision.title, needsYou: true, lastMessageAt: Conversation.now())
             var message = ChatMessage(id: sessionID + "-message", user: false, content: "")
             message.question_card = .init(kind: "worker-decision", title: decision.title, name: "", description: decision.summary,
-                                          fields: [], selections: nil, worker_decision: decision)
+                                          fields: [], worker_decision: decision)
             message.question_card?.task_id = "task-" + sessionID
             message.question_card?.activity_id = message.id
             let worker = SessionWorker(id: decision.worker_id, status: "waiting_user", summary: nil, error: nil, updated_at: Conversation.now())
-            message.worker_ids = [worker.id]
-            message.workers = [worker]
             conversation.messages = [message]
-            conversation.workers = [worker]
-            conversation.worker_ids = [worker.id]
             state.conversations.append(conversation)
             state.workspace.workers.append(.init(id: worker.id, bot_id: bot.id, task: decision.title, status: worker.status,
                                            node_id: decision.node_id ?? "", engine: "codex", log_summary: "", session_id: sessionID))
@@ -901,16 +891,14 @@ extension PreviewRepository {
         for (status, task) in [("queued", p.text("整理会议纪要", "Organize meeting notes")),
                                ("running", p.text("汇总项目进展", "Summarize project progress"))] {
             let id = "preview-worker-" + status
-            let worker = SessionWorker(id: id, status: status, summary: nil, error: nil, updated_at: Conversation.now())
             var message = ChatMessage(user: false, content: "")
-            message.worker_ids = [id]
-            message.workers = [worker]
+            message.task_card = .previewDevice(id, task: task, status: status)
             conversation.messages.append(message)
-            conversation.worker_ids = (conversation.worker_ids ?? []) + [id]
-            conversation.workers = (conversation.workers ?? []) + [worker]
             state.workspace.workers.append(.init(id: id, bot_id: bot.id, task: task, status: status,
                                            node_id: "preview-mac", engine: "codex", log_summary: "", session_id: conversation.id))
         }
+        conversation.runtime_activity = RuntimeActivity(running: true, active_turn: false, running_workers: 2,
+            active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
         conversation.messages.append(.init(user: false, content: p.text("我会跟进这两项任务的进展。", "I'll follow up on both tasks.")))
         if ProcessInfo.processInfo.arguments.contains("--preview-timestamps") {
             let first = ChatMessage(id: "request", user: true, content: p.text("请整理会议纪要。", "Organize the meeting notes."))

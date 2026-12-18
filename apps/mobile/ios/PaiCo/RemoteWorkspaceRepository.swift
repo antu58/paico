@@ -386,11 +386,6 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         catch { try? await state.reload(sessionIDs: [sessionID]); throw error }
     }
 
-    func answerGroup(_ state: AppState, sessionID: String, fields: [String: Any]) async throws {
-        do { try await state.repository.change(state.sessionPath(sessionID, suffix: "/group-question"), "POST", fields) }
-        catch { try? await state.reload(sessionIDs: [sessionID]); throw error }
-    }
-
     func cancelCollaboration(_ state: AppState, collaboration: BotCollaboration) async throws {
         try await state.repository.change(state.path("collaborations", collaboration.id) + "/cancel", "POST", [:])
         try await state.reload()
@@ -436,8 +431,9 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         }
     }
 
-    func updateItem(_ state: AppState, item: Item, status: String, decision: String, fields: [String: Any]) async throws {
-        try await state.repository.change(state.path("items", item.id), "PATCH", fields)
+    func answerTask(_ state: AppState, task: String, fields: [String: Any]) async throws {
+        do { try await state.repository.change(state.path("tasks", task), "PATCH", fields) }
+        catch { try? await state.reload(); throw error }
     }
 
     func retryNotification(_ state: AppState, notice: UserNotification) async throws {
@@ -636,19 +632,9 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
             guard account == state.transportAccount?.user_id, state.endpoint === self,
                   result.session.id == sessionID else { return }
             let accepted = state.mergeSessionSummary(result.session, sessionID: sessionID, observedTurn: turn)
-            // The stop receipt has worker summaries, not message history. Apply
-            // terminal rows immediately; the targeted read supplies partial text.
             if accepted, result.session.runtime_activity?.running == false,
                let i = state.conversations.firstIndex(where: { $0.id == sessionID }) {
-                let workers = Dictionary((result.session.workers ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
                 state.conversations[i].messages.removeAll { $0.user && $0.status == "queued" }
-                for m in state.conversations[i].messages.indices {
-                    let old = state.conversations[i].messages[m].workers
-                    state.conversations[i].messages[m].workers = old?.map { workers[$0.id] ?? $0 }
-                }
-                for w in state.workspace.workers.indices {
-                    if let row = workers[state.workspace.workers[w].id] { state.workspace.workers[w].status = row.status }
-                }
                 if !result.stopped_turn_id.isEmpty {
                     state.liveChatStreams.retire(sessionID, turn: result.stopped_turn_id)
                 }

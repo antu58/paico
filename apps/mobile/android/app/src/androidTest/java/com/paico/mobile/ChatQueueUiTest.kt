@@ -130,7 +130,7 @@ class ChatQueueUiTest {
         compose.onNodeWithTag("stopped-${stopped.id}").assertIsDisplayed()
         compose.onNodeWithTag("runtime-device").assertIsDisplayed()
         assertEquals("running", session().status)
-        assertTrue(session().workers.any { it.canCancel })
+        assertTrue(model.workspace.workers.any { it.session_id == "s-3" && it.active })
         shot("stopped")
     }
 }

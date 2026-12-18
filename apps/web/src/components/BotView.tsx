@@ -7,8 +7,7 @@ import { WorkspaceActionQuestion } from "./WorkspaceActionQuestion";
 import { UserAvatar } from "./UserAvatar";
 import { memberDisplayName } from "../api/memberNames";
 import {
-  GroupQuestion,
-  ItemQuestion,
+  TaskQuestion,
   ProjectRelationQuestion,
   QuestionOptions,
 } from "./QuestionCard";
@@ -23,7 +22,6 @@ import {
   PanelLeftOpen,
   Copy,
   Forward,
-  ListTodo,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -37,7 +35,6 @@ import {
   maxLocalFiles,
   type SkiffApi,
   type Bot,
-  type Item,
   type Message,
   type Session,
   type Workspace,
@@ -45,7 +42,6 @@ import {
   type WorkerSummary,
   type ExecutionRoute,
   type Node as DeviceNode,
-  now,
 } from "../api/models";
 import {
   Avatar,
@@ -144,23 +140,6 @@ export function ExecutionQuestion({route,disabled,openNode,submit,cancel,lang="z
     </div>
   </div>;
 }
-const itemLabels: Record<Item["status"], Record<"zh" | "en", string>> = {
-  planned: {zh: "待规划", en: "Backlog"},
-  todo: {zh: "待办", en: "Todo"},
-  "needs-you": {zh: "待你处理", en: "Needs You"},
-  "in-progress": {zh: "进行中", en: "In Progress"},
-  completed: {zh: "已完成", en: "Done"},
-  cancelled: {zh: "已取消", en: "Canceled"},
-  unknown: {zh: "未知状态", en: "Unknown status"},
-};
-export function resolveItem(item: Item, choice: string, author: string): Item {
-  return {
-    ...item,
-    status: "completed",
-    resolution: choice,
-    comments: [...item.comments, { author, text: choice, at: now() }],
-  };
-}
 export function WorkerCard({
   worker,
   state,
@@ -190,44 +169,6 @@ export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSumm
     icon={<Monitor size={16}/>} heading={lang==="zh"?"调用设备":"Using device"}>
     {detail || (lang==="zh"?"暂无执行说明":"No execution details")}
   </ActivityDisclosure>;
-}
-export function ItemCard({
-  item, activityID, lang="zh",
-  mutate,
-  author, source,
-}: {
-  source?: string;
-  item: Item;
-  activityID?: string;
-  lang?: "zh"|"en";
-  mutate: Mutate;
-  author: string;
-  open: () => void;
-}) {
-  if (item.status === "needs-you" || item.status === "cancelled" || (item.status === "completed" && item.resolution)) {
-    const card=item.question_card;
-    return <div id={"item-"+item.item_id} tabIndex={-1}>
-      <ItemQuestion title={item.title} description={[...new Set([item.description,card?.title!==item.title && card?.title,card?.description].filter(Boolean))].join("\n")}
-        source={source} lang={lang} status={item.status} resolution={item.resolution}
-        fields={card?.fields?.length?card.fields:[{id:"item",label:"",mode:"single",options:item.options.map((label,i)=>({id:String(i),label}))}]}
-        submit={(decision,cancel)=>mutate({type:"item.update",activity_id:activityID,
-          item:cancel?{...item,status:"cancelled"}:resolveItem(item,decision,author)})}/>
-    </div>;
-  }
-  return (
-    <div id={"item-" + item.item_id} tabIndex={-1} className={"embed item-card " + item.status}>
-      <div className="embed-head">
-        <span className="embed-icon amber">
-          <ListTodo size={17} />
-        </span>
-        <div>
-          <strong>{item.code&&<code className="task-code">{item.code}</code>} {item.title}</strong>
-          <small>{itemLabels[item.status][lang]}</small>
-        </div>
-      </div>
-      <p>{item.description}</p>
-    </div>
-  );
 }
 export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,connectorSyncVersion=0,openConnectorSession}: {
   bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];draftPreviews?:ReadonlyMap<string, string>;localRows?:Session[];
@@ -467,12 +408,10 @@ export function BotView({
     return task && openRunning ? () => openRunning(id, task) : undefined;
   };
   const summaryById = new Map(linkedWorkers.map(worker => [worker.id, worker]));
-  const cardWorkerIds = new Set(session?.messages.filter(m => m.role === "assistant").flatMap(m =>
-    [deviceRequestId(m), ...(m.worker_ids || []), ...(m.workers || []).map(w => w.id)]) || []);
+  const cardWorkerIds = new Set(session?.messages.map(deviceRequestId));
   const unlistedWorkers = linkedWorkers.filter(w => !cardWorkerIds.has(w.id) &&
     (isActiveWorker(w.status) || ((w.status === "canceled" || w.status === "cancelled") &&
       !session?.messages.some(m => m.card_status === "canceled" && m.question_card?.worker_decision?.worker_id === w.id))));
-  const selectedAgent = bot.default_agent_id;
   const running =
     stream?.session_id === session?.session_id ? stream : undefined;
   const hasTranscript = Boolean(session && (outbox.length || session.messages.some(m=>m.role!=="system" || !m.engine_switch) || running));
@@ -687,8 +626,8 @@ export function BotView({
     const settleFiles=localFileDraft?.take();
     let ok=false;
     try {ok=localFiles.length
-      ? await send(content, selectedAgent, false, undefined, attachments, delivery, localFiles)
-      : await send(content, selectedAgent, false, undefined, attachments, delivery);}
+      ? await send(content, "", false, undefined, attachments, delivery, localFiles)
+      : await send(content, "", false, undefined, attachments, delivery);}
     finally {settle?.(ok);settleFiles?.(ok);}
   }
   const liveBubble=running&&activeTurn&&(
@@ -867,7 +806,7 @@ export function BotView({
                           bot={state.bots.find(b => b.bot_id === collaboration.to_bot_id)}
                           lang={lang} select={selectSession} openTask={openWorker(collaboration.id,collaboration.task_id)}/>
                       : text ? <Markdown content={text} /> : null}
-                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!approval&&!m.item_ids?.length&&m.question_card?.kind!=="worker-decision"&&m.question_card?.kind!=="workspace-action"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
+                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!approval&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&m.question_card?.kind!=="workspace-action"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {m.question_card?.kind==="workspace-action"&&m.question_card.workspace_action&&<WorkspaceActionQuestion key={m.question_card.workspace_action.proposal_id}
                       card={m.question_card} status={m.card_status} state={state} lang={lang} disabled={!ref||disabled||Boolean(running)||!session.needs_you}
                       submit={(choice,onError)=>mutate({...ref!,type:"workspace.action.answer",session_id:session.session_id,proposal_id:m.question_card!.workspace_action!.proposal_id,choice},onError)}/>}
@@ -877,9 +816,9 @@ export function BotView({
                         lang={lang} disabled={!ref || disabled || Boolean(running)}
                         submit={(option_id,custom_input)=>mutate({...ref!,type:"worker.decision",session_id:session.session_id,worker_id:m.question_card!.worker_decision!.worker_id,question_id:m.question_card!.worker_decision!.question_id,option_id,custom_input},()=>{})}/>}
                     {m.question_card?.kind==="project-relation"&&!m.card_status&&<ProjectRelationQuestion card={m.question_card} lang={lang} disabled={!ref || disabled || !session.needs_you} submit={(proposal_id,choice)=>mutate({...ref!,type:"project.relation.answer",session_id:session.session_id,proposal_id,choice})}/>}
-                    {m.question_card?.kind === "group-bootstrap"&&!m.card_status&&(
-                      <GroupQuestion lang={lang} card={m.question_card} state={state} disabled={!ref || disabled || !session.needs_you} cancel={()=>mutate({...ref!,type:"group.answer",session_id:session.session_id,data:{name:"",description:"",project_ids:[]},confirm:false})} submit={data=>mutate({...ref!,type:"group.answer",session_id:session.session_id,data})}/>
-                    )}
+                    {m.question_card?.kind==="item-decision" && ref && <TaskQuestion lang={lang} card={m.question_card}
+                      source={memberDisplayName(bot,lang)} status={m.card_status}
+                      submit={(decision,cancel,expected_version)=>mutate({...ref,type:"task.answer",expected_version,decision,cancel})}/>}
                     {m.created_project_id &&
                       state.projects.some(
                         (p) => p.project_id === m.created_project_id,
@@ -921,32 +860,6 @@ export function BotView({
                         }
                       />
                     )}
-                    {!m.task_card && m.workers?.map(worker => {
-                      const record = state.workers.find(w => w.worker_id === worker.id);
-                      return record ? <WorkerCard key={worker.id} worker={record} state={state} lang={lang} openTask={openWorker(worker.id)}/>
-                        : <SessionWorkerCard key={worker.id} worker={{...worker,status:summaryById.get(worker.id)?.status ?? worker.status}} lang={lang} openTask={openWorker(worker.id)}/>;
-                    })}
-                    {!m.task_card && m.worker_ids?.filter(id=>!m.workers?.some(w=>w.id===id)).map((id) => {
-                      const w = state.workers.find((x) => x.worker_id === id);
-                      return (
-                        w ? <WorkerCard key={id} worker={w} state={state} lang={lang} openTask={openWorker(id)}/> :
-                        summaryById.has(id) && <SessionWorkerCard key={id} worker={summaryById.get(id)!} lang={lang} openTask={openWorker(id)}/>
-                      );
-                    })}
-                    {m.item_ids?.map((id) => {
-                      const i = state.items.find((x) => x.item_id === id);
-                      return (
-                        i && (
-                          <ItemCard
-                            key={id}
-                            item={i} activityID={m.message_id} lang={lang} source={memberDisplayName(bot,lang)}
-                            mutate={mutate}
-                            author={state.account?.name || "我"}
-                            open={()=>{}}
-                          />
-                        )
-                      );
-                    })}
                     {timestamp}
                   </div>
                 </div>

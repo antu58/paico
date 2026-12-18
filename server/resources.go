@@ -18,11 +18,9 @@ func (a *app) me(w http.ResponseWriter, r *http.Request) {
 
 const projectMembers = `COALESCE((SELECT json_agg(json_build_object('bot_id',b.id,'name',b.name,'summary',b.summary,'relation_description',pb.relation_description,'updated_at',pb.updated_at) ORDER BY b.name,b.id) FROM project_bots pb JOIN bots b ON (b.user_id,b.id)=(pb.user_id,pb.bot_id) WHERE pb.user_id=x.user_id AND pb.project_id=x.id AND b.deleted_at IS NULL),'[]')`
 const projectNodeRelationProjection = `COALESCE((SELECT json_agg(json_build_object('project_id',pn.project_id,'node_id',pn.node_id,'node_name',coalesce(nullif(n.alias,''),n.name),'relation_description',pn.relation_description) ORDER BY pn.node_id) FROM project_nodes pn JOIN agent_nodes n ON (n.user_id,n.id)=(pn.user_id,pn.node_id) WHERE pn.user_id=x.user_id AND pn.project_id=x.id),'[]')`
-const projectSelect = `SELECT x.*,'[]'::json AS node_ids,NULL::text AS default_node_id,COALESCE((SELECT json_agg(b.bot_id ORDER BY b.bot_id) FROM project_bots b WHERE b.user_id=x.user_id AND b.project_id=x.id),'[]') AS bot_ids,` + projectMembers + ` AS members,` + projectNodeRelationProjection + ` AS node_relations FROM projects x WHERE x.user_id=$1`
-const botColumns = `x.chat_engine,x.chat_model,x.chat_thinking,x.user_id,x.id,NULL::text AS project_id,NULL::text AS group_id,
- x.kind,'member'::text AS role_kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
- ''::text AS model,''::text AS thinking,''::text AS worker_model,''::text AS worker_thinking,NULL::text AS default_node_id,
- ''::text AS default_engine,x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.kind='secretary' AS is_protected,x.deleting_at,x.last_memory_upkeep_at`
+const projectSelect = `SELECT x.*,COALESCE((SELECT json_agg(b.bot_id ORDER BY b.bot_id) FROM project_bots b WHERE b.user_id=x.user_id AND b.project_id=x.id),'[]') AS bot_ids,` + projectMembers + ` AS members,` + projectNodeRelationProjection + ` AS node_relations FROM projects x WHERE x.user_id=$1`
+const botColumns = `x.chat_engine,x.chat_model,x.chat_thinking,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
+ x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.deleting_at,x.last_memory_upkeep_at`
 const botSelect = "SELECT " + botColumns + "," + botProjectRelations + " AS project_relations FROM bots x WHERE x.user_id=$1"
 const botProjectRelations = `COALESCE((SELECT json_agg(r ORDER BY r.code) FROM (SELECT p.id AS entity_id,'project'::text AS kind,p.id AS project_id,NULL::text AS group_id,p.code,p.name,pb.relation_description,pb.updated_at FROM project_bots pb JOIN projects p ON (p.user_id,p.id)=(pb.user_id,pb.project_id) WHERE pb.user_id=x.user_id AND pb.bot_id=x.id UNION ALL SELECT g.id,'project_group',NULL::text,g.id,g.code,g.name,gb.relation_description,gb.updated_at FROM project_bots gb JOIN project_groups g ON (g.user_id,g.id)=(gb.user_id,gb.group_id) WHERE gb.user_id=x.user_id AND gb.bot_id=x.id) r),'[]')`
 const skillSelect = `SELECT s.user_id,s.id AS skill_id,s.id,s.name,s.description,s.scope,s.builtin,s.builtin_mountable,s.recommended_roles,s.tags,s.recommended_skill_id,v.version,v.content_hash,v.source_type,v.source_ref,v.references_manifest AS references,jsonb_array_length(v.references_manifest) AS reference_count,v.created_at FROM skills s JOIN LATERAL (SELECT * FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1) v ON true WHERE s.user_id=$1 AND s.deleted_at IS NULL AND (NOT s.builtin OR s.builtin_mountable)`
@@ -40,8 +38,6 @@ func (a *app) listQuery(r *http.Request, t, onlyID string) (string, []any) {
 		query = projectSelect
 	case "bots":
 		query = botSelect + " AND x.deleted_at IS NULL"
-	case "items":
-		query = "SELECT x.* FROM items x WHERE x.user_id=$1"
 	case "skills":
 		query = skillSelect
 		alias = "s"
@@ -173,22 +169,6 @@ func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {
 		tx(ctx, a.db, func(t *sql.Tx) { userLock(ctx, t, p.UserID); a.insertBot(ctx, t, p, key, i.str("project_id"), i) })
 	case "skills":
 		a.createSkill(ctx, p, key, i)
-	case "items":
-		tx(ctx, a.db, func(t *sql.Tx) {
-			userLock(ctx, t, p.UserID)
-			status := i.def("status", "todo")
-			if status == "needs-you" {
-				require(i["question_card"] != nil, 400, "question required")
-				delete(i, "status")
-			}
-			key = a.insertTask(ctx, t, p.UserID, i.str("project_id"), "", "", "todo", i)
-			if i["question_card"] != nil {
-				exec(ctx, t, "UPDATE items SET question_card=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, validatedQuestion(i))
-			}
-			if status == "needs-you" {
-				a.changeTask(ctx, t, p, key, "", status, nil)
-			}
-		})
 	}
 	q, args := a.listQuery(r, t, key)
 	row := one(ctx, a.db, q, args...)
@@ -213,24 +193,7 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 		tx(ctx, a.db, func(tx *sql.Tx) {
 			userLock(ctx, tx, p.UserID)
 			require(exists(ctx, tx, "SELECT 1 FROM "+t+" WHERE user_id=$1 AND id=$2", p.UserID, key), 404, "not found")
-			if t == "bots" {
-				a.updateBotProfileTx(ctx, tx, p, key, i)
-				return
-			}
-			require(t == "items", 404, "not found")
-			var activity string
-			if i["decision"] != nil {
-				activity = safeID(i.str("activity_id"))
-				require(i.str("task_id") == key && exists(ctx, tx, `SELECT FROM decisions WHERE user_id=$1 AND kind='item-decision' AND task_id=$2 AND id=$3 AND status='pending'`, p.UserID, key, activity), 409, "item decision no longer active")
-			}
-			if i["question_card"] != nil {
-				require(!exists(ctx, tx, "SELECT FROM items WHERE user_id=$1 AND id=$2 AND bot_id<>''", p.UserID, key), 409, "managed task")
-				exec(ctx, tx, "UPDATE items SET question_card=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, validatedQuestion(i))
-			}
-			a.changeTask(ctx, tx, p, key, "", i.str("status"), i)
-			if activity != "" && i.str("status") == "" {
-				a.syncItemSession(ctx, tx, p, key, "", activity)
-			}
+			a.updateBotProfileTx(ctx, tx, p, key, i)
 		})
 	}
 	q, args := a.listQuery(r, t, key)
@@ -349,35 +312,18 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 	}
 	tx(ctx, a.db, func(tx *sql.Tx) {
 		userLock(ctx, tx, p.UserID)
-		switch t {
-		case "projects":
-			require(a.projectAccess(ctx, tx, p, key), 404, "project not found")
-			require(!exists(ctx, tx, "SELECT 1 FROM workers WHERE user_id=$1 AND project_id=$2 AND status IN ('queued','running','waiting_user')", p.UserID, key), 409, activeWorkersError)
-			require(!exists(ctx, tx, "SELECT 1 FROM items WHERE user_id=$1 AND project_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
-			exec(ctx, tx, "UPDATE workers SET project_id=NULL WHERE user_id=$1 AND project_id=$2", p.UserID, key)
-			exec(ctx, tx, "UPDATE items SET project_id=NULL WHERE user_id=$1 AND project_id=$2", p.UserID, key)
-			changed(ctx, tx, "DELETE FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key)
-		default:
-			if t == "items" {
-				require(exists(ctx, tx, `SELECT FROM items i WHERE user_id=$1 AND id=$2 AND bot_id='' AND session_id='' AND source_turn_id IS NULL
-                   AND NOT EXISTS(SELECT FROM workers WHERE user_id=$1 AND task_id=$2)
-                   AND NOT EXISTS(SELECT FROM task_cards WHERE kind='request' AND user_id=$1 AND task_id=$2)
-                   AND NOT EXISTS(SELECT FROM decisions WHERE user_id=$1 AND task_id=$2)
-                   AND NOT EXISTS(SELECT FROM task_events WHERE user_id=$1 AND task_id=$2
-                     AND (activity_id IS NOT NULL OR event_type='task.imported' OR (event_type='task.created' AND actor_kind IN ('owner','pai')))) FOR UPDATE`, p.UserID, key), 409, "请使用任务操作保留执行和协作记录")
-			}
-			changed(ctx, tx, "DELETE FROM "+t+" WHERE user_id=$1 AND id=$2", p.UserID, key)
-		}
+		require(a.projectAccess(ctx, tx, p, key), 404, "project not found")
+		require(!exists(ctx, tx, "SELECT 1 FROM workers WHERE user_id=$1 AND project_id=$2 AND status IN ('queued','running','waiting_user')", p.UserID, key), 409, activeWorkersError)
+		require(!exists(ctx, tx, "SELECT 1 FROM items WHERE user_id=$1 AND project_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
+		exec(ctx, tx, "UPDATE workers SET project_id=NULL WHERE user_id=$1 AND project_id=$2", p.UserID, key)
+		exec(ctx, tx, "UPDATE items SET project_id=NULL WHERE user_id=$1 AND project_id=$2", p.UserID, key)
+		changed(ctx, tx, "DELETE FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key)
 	})
 	func() {
 		defer a.fileLocks.lock(p.UserID)()
-		if t == "projects" {
-			must(os.RemoveAll(filepath.Join(a.root, p.UserID, "projects", key)))
-		}
+		must(os.RemoveAll(filepath.Join(a.root, p.UserID, "projects", key)))
 	}()
-	if t == "projects" {
-		a.storageCleanupEvent(p.UserID)
-	}
+	a.storageCleanupEvent(p.UserID)
 	w.WriteHeader(204)
 }
 func (a *app) projectNodes(w http.ResponseWriter, r *http.Request) {

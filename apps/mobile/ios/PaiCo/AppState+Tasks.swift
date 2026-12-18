@@ -10,8 +10,7 @@ extension AppState {
             // history before selecting the target, just as a search result does.
             try await prepareSearchTarget(.conversation(botID: task.bot_id, sessionID: id, messageID: nil))
             let message = conversations.first(where: { $0.id == id })?.realMessages.last { message in
-                message.task_card?.id == task.worker_id || message.worker_ids?.contains(task.worker_id) == true ||
-                    message.workers?.contains(where: { $0.id == task.worker_id }) == true ||
+                message.task_card?.id == task.worker_id ||
                     message.workerDecision?.worker_id == task.worker_id
             }
             searchMessageJump = message.map { .init(sessionID: id, messageID: $0.id) }
@@ -25,9 +24,7 @@ extension AppState {
             try await prepareSearchTarget(.conversation(botID: botID, sessionID: sessionID, messageID: nil))
             let activityIDs = Set(task.activities.map(\.id))
             let message = conversations.first(where: { $0.id == sessionID })?.realMessages.last { message in
-                message.item_id == task.id || message.task_card?.task_id == task.id ||
-                    (message.worker_ids ?? []).contains(where: { activityIDs.contains($0) }) ||
-                    (message.workers ?? []).contains(where: { activityIDs.contains($0.id) }) ||
+                message.task_card?.task_id == task.id ||
                     (message.question_card?.collaboration.map { activityIDs.contains($0.id) } ?? false) ||
                     message.decisionTaskID == task.id
             }
@@ -44,8 +41,6 @@ extension AppState {
             let message = messages.first { $0.id == activity.message_id } ?? messages.last { message in
                 message.id == activity.id || message.task_card?.id == activity.id ||
                 message.activityID == (activity.activity_id ?? activity.id) ||
-                    message.worker_ids?.contains(activity.id) == true ||
-                    message.workers?.contains(where: { $0.id == activity.id }) == true ||
                     message.workerDecision?.worker_id == activity.id ||
                     message.question_card?.collaboration?.id == activity.id
             }
@@ -195,9 +190,6 @@ extension AppState {
         if !task.isActive, preview || next.projectTaskHistory[key] != nil {
             next.projectTaskHistory[key] = replace(next.projectTaskHistory[key] ?? [], include: true)
         }
-        if let index = next.items.firstIndex(where: { $0.id == task.id }) {
-            next.items[index].status = task.status
-        }
         // Publish a single workspace value so the same ID cannot briefly
         // appear in both the active and historical lists across surfaces.
         revision += 1
@@ -259,22 +251,12 @@ extension AppState {
         }
     }
 
-    func updateItem(_ item: Item, status: String, decision: String = "", messageID: String? = nil) async -> Bool {
+    func answerTask(_ message: ChatMessage, decision: String, cancel: Bool) async -> Bool {
         await perform {
-            guard ["done", "doing", "canceled"].contains(status) else { throw SkiffError.invalidInput }
-            var fields: [String: Any] = ["status": status]
-            fields["expected_version"] = item.version
-            let pending = ["needs-you", "blocked"].contains(item.status)
-            guard messageID == nil || pending else { throw SkiffError.invalidInput }
-            if pending {
-                fields["decision"] = decision
-                let matches = conversations.flatMap(\.messages).filter {
-                    $0.item_id == item.id && $0.settledCardStatus == nil && (messageID == nil || $0.id == messageID)
-                }
-                guard matches.count == 1, let card = matches.first else { throw SkiffError.invalidInput }
-                fields = try card.decisionFields(fields)
-            }
-            try await endpoint.updateItem(self, item: item, status: status, decision: decision, fields: fields)
+            guard message.pendingCard, let card = message.question_card, card.kind == "item-decision",
+                  let task = card.task_id, let version = card.version else { throw SkiffError.invalidInput }
+            let fields = try message.decisionFields(["status": cancel ? "canceled" : "done", "decision": decision, "expected_version": version])
+            try await endpoint.answerTask(self, task: task, fields: fields)
             try await reload()
         }
     }

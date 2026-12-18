@@ -162,7 +162,7 @@ func (a *app) taskRow(ctx context.Context, q querier, user, key string) json.Raw
 func (a *app) listTasks(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	ctx, p, q := r.Context(), who(r), r.URL.Query()
-	project := firstConfigured(r.PathValue("id"), q.Get("project_id"))
+	project := q.Get("project_id")
 	if project != "" {
 		require(a.projectAccess(ctx, a.db, p, safeID(project)), 404, "project not found")
 	}
@@ -201,7 +201,7 @@ func (a *app) listTasks(w http.ResponseWriter, r *http.Request) {
 func (a *app) taskList(ctx context.Context, user, project, bot, session, status string, i input) map[string]any {
 	ref := taskReference(ctx, a.db, user, i, true)
 	tasks := a.filteredTasks(ctx, a.db, user, project, bot, session, status, ref)
-	return map[string]any{"tasks": tasks, "activities": json.RawMessage("[]")}
+	return map[string]any{"tasks": tasks}
 }
 
 func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[string]any {
@@ -218,7 +218,7 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 		rows := many(ctx, a.db, `SELECT i.id,i.code,i.status FROM items i WHERE i.user_id=$1 AND i.project_id=$2
 			AND ($3='' OR i.id=$3) AND ($4='' OR i.code=upper($4)) AND ($5='' OR i.bot_id=$5)`+taskStatusFilter(i.str("status"))+
 			" ORDER BY i.code", user, project, i.str("task_id"), i.str("task_code"), i.str("bot_id"))
-		return map[string]any{"tasks": rows, "activities": []any{}}
+		return map[string]any{"tasks": rows}
 	}
 	project := taskProjectID(ctx, a.db, call.Actor.UserID, i)
 	var bot, status, session string
@@ -265,9 +265,14 @@ func (a *app) insertTask(ctx context.Context, t *sql.Tx, user, project, bot, ses
 
 func (a *app) createOwnerTask(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
-	ctx, p, project := r.Context(), who(r), r.PathValue("id")
-	i := readInput(w, r)
-	scheduleFields(i, "title", "description", "status", "done_means", "client_request_id")
+	ctx, p, i := r.Context(), who(r), readInput(w, r)
+	scheduleFields(i, "project_id", "title", "description", "status", "done_means", "client_request_id")
+	var project string
+	if raw := i["project_id"]; raw != nil && string(raw) != "null" {
+		scheduleString(i, "project_id", &project)
+		required(project)
+	}
+	delete(i, "project_id") // Keep the original [project, body] receipt fingerprint.
 	requestID := i.str("client_request_id")
 	if i["client_request_id"] != nil {
 		require(requestID != "" && requestID == i.raw("client_request_id") && localFileText(requestID, 128), 400, "invalid client request ID")
@@ -390,10 +395,10 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 		changed(ctx, t, "UPDATE items SET "+strings.Join(assignments, ",")+" WHERE user_id=$1 AND id=$2", args...)
 	}
 
-	if status == "done" || status == "canceled" || current == "needs-you" && status != "" && status != "needs-you" {
+	if status == "done" || status == "canceled" || (current == "needs-you" || current == "blocked") && status != "" && status != "needs-you" {
 		var pending []struct{ ID, Session string }
 		must(json.Unmarshal(many(ctx, t, `SELECT id,session_id AS session FROM decisions WHERE user_id=$1 AND task_id=$2 AND status='pending'
-         AND (kind='task-question' OR ($3 AND kind NOT IN ('worker-decision','item-decision')))`, user, key, status == "done" || status == "canceled"), &pending))
+         AND (kind IN ('task-question','item-decision') OR ($3 AND kind<>'worker-decision'))`, user, key, status == "done" || status == "canceled"), &pending))
 		for _, d := range pending {
 			settleDecision(ctx, t, user, d.Session, d.ID, "revoked", nil)
 		}
@@ -404,10 +409,8 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 	}
 	if status == "needs-you" && session != "" && (current != "needs-you" || i["question"] != nil) {
 		a.askTask(ctx, t, user, key, session, firstConfigured(i.str("question"), i.str("summary"), summary, title), i)
-	}
-	// Legacy item cards settle against the exact original activity below.
-	if session == "" && status != "" && !reopen {
-		a.syncItemSession(ctx, t, p, key, "", i.str("activity_id"))
+	} else if status == "needs-you" && session == "" && current != status && current != "blocked" {
+		a.askOwnerTask(ctx, t, p, key)
 	}
 	return a.taskRow(ctx, t, user, key)
 }
@@ -471,8 +474,14 @@ func (a *app) taskHTTP(w http.ResponseWriter, r *http.Request, status string) {
 		i = readInput(w, r)
 	}
 	start := status == "start"
+	answer := i["decision"] != nil || i["activity_id"] != nil || i["task_id"] != nil
 	if status == "" {
-		scheduleFields(i, "title", "description", "summary", "status", "project_id", "expected_version", "done_means", "completion_note", "cancel_reason")
+		if answer {
+			scheduleFields(i, "task_id", "activity_id", "decision", "status", "expected_version")
+			require(i["expected_version"] != nil && (i.str("status") == "canceled" || i.str("status") == "done" && i.str("decision") != ""), 400, "invalid task answer")
+		} else {
+			scheduleFields(i, "title", "description", "summary", "status", "project_id", "expected_version", "done_means", "completion_note", "cancel_reason")
+		}
 		if _, ok := i["status"]; ok {
 			scheduleString(i, "status", &status)
 			required(status)
@@ -502,6 +511,21 @@ func (a *app) taskHTTP(w http.ResponseWriter, r *http.Request, status string) {
 				scheduleString(i, "project_id", &project)
 				require(a.projectAccess(ctx, t, p, safeID(project)), 404, "project not found")
 			}
+		}
+		if answer {
+			activity := safeID(i.str("activity_id"))
+			var session string
+			err := t.QueryRowContext(ctx, `SELECT d.session_id FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
+			 JOIN bot_sessions s ON (s.user_id,s.id)=(d.user_id,d.session_id)
+			 WHERE d.user_id=$1 AND d.task_id=$2 AND d.id=$3 AND d.kind='item-decision' AND d.status='pending' AND s.deleting_at IS NULL
+			 AND i.status IN ('needs-you','blocked') AND i.bot_id='' AND i.session_id='' FOR UPDATE`, p.UserID, key, activity).Scan(&session)
+			require(i.str("task_id") == key && err != sql.ErrNoRows, 409, "task decision no longer active")
+			must(err)
+			outcome := "canceled"
+			if status == "done" {
+				outcome = "confirmed"
+			}
+			settleDecision(ctx, t, p.UserID, session, activity, outcome, nil)
 		}
 		result = a.changeTask(ctx, t, p, key, "", status, i)
 		running = exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND task_id=$2 AND status IN "+collaborationActive, p.UserID, key)

@@ -87,12 +87,12 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	projectDelete := func(w http.ResponseWriter, r *http.Request) { a.remove(w, r, "projects") }
 	pr := request(projectHandler, "POST", `{"name":"客户归档","node_ids":["unused"],"bot_templates":["development"]}`, "", "", 201)
 	project := pr["id"].(string)
-	if pr["code"] != "P-001" || len(pr["bot_ids"].([]any)) != 0 || len(pr["node_ids"].([]any)) != 0 {
+	if pr["code"] != "P-001" || len(pr["bot_ids"].([]any)) != 0 || pr["node_ids"] != nil {
 		t.Fatal(pr)
 	}
 	member := request(memberHandler, "POST", `{"description":"帮我开发客户归档系统"}`, "", "", 201)
 	bot := member["id"].(string)
-	if member["project_id"] != nil || member["group_id"] != nil || member["is_protected"] != false || member["summary"] == "" {
+	if member["project_id"] != nil || member["group_id"] != nil || member["is_protected"] != nil || member["summary"] == "" {
 		t.Fatal(member)
 	}
 	path := a.root + "/" + p.UserID + "/bots/" + bot + "/MEMORY.md"

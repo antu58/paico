@@ -32,7 +32,6 @@ export const emptySession = (
     last_message_at: timestamp,
     last_message_preview: "",
     status: "idle",
-    has_unread: false,
     needs_you: false,
     unread_count: 0,
     last_read_at: null,
@@ -47,9 +46,9 @@ export function sessionDisplayTitle(s:Pick<Session,"title"|"messages"|"connector
 /** Used by Preview when the final unbound attachment is removed. Only
  * ordinary, otherwise pristine chats can return to a hidden shell. */
 export function canHideEmptyChat(s:Session):boolean {
-  return (!s.title||s.title==="新会话")&&s.status==="idle"&&!s.has_unread&&!s.needs_you&&!s.unread_count&&
+  return (!s.title||s.title==="新会话")&&s.status==="idle"&&!s.needs_you&&!s.unread_count&&
     !s.active_turn_id&&!s.closed_at&&!s.deleting_at&&!s.connector_kind&&!s.connector_id&&!s.source_bot_id&&!s.collaboration_id&&
-    !s.last_message_preview&&!s.messages.length&&!s.worker_ids?.length&&!s.workers?.length;
+    !s.last_message_preview&&!s.messages.length;
 }
 
 export function recentSessions<
@@ -65,13 +64,13 @@ export function recentSessions<
 // Sidebar priority is deliberately independent of the shared 15px history/tab
 // ring and of shortcut ordering. Status marks belong only to session rows.
 export type SidebarSessionStatus = "attention" | "running" | "complete-unread" | "complete-read";
-type SidebarStatusSession = Pick<Session, "status" | "needs_you" | "has_unread" |
+type SidebarStatusSession = Pick<Session, "status" | "needs_you" | "unread_count" |
   "collaboration_needs_you" | "collaboration_unread" | "background_running" | "active_turn_id" | "replying">;
 
 export function sidebarSessionStatus(session: SidebarStatusSession): SidebarSessionStatus {
   if (session.needs_you) return "attention";
   if (session.active_turn_id || session.replying || session.status === "running" || session.background_running) return "running";
-  if (session.has_unread || session.collaboration_unread) return "complete-unread";
+  if (session.unread_count > 0 || session.collaboration_unread) return "complete-unread";
   return "complete-read";
 }
 
@@ -79,17 +78,17 @@ export function sidebarSessionStatus(session: SidebarStatusSession): SidebarSess
 export function sidebarSessions<
   T extends Pick<
     Session,
-    "status" | "has_unread" | "needs_you" | "last_message_at" | "session_id"
+    "status" | "unread_count" | "needs_you" | "last_message_at" | "session_id"
   >,
 >(sessions: readonly T[], hasDraft = false, previews?: ReadonlyMap<string, string>): T[] {
   const recent = recentSessions(sessions);
-  const unread = recent.filter((s) => !s.needs_you && s.has_unread);
-  const attention = recent.filter((s) => s.needs_you).sort((a,b)=>Number(b.has_unread)-Number(a.has_unread));
+  const unread = recent.filter((s) => !s.needs_you && s.unread_count > 0);
+  const attention = recent.filter((s) => s.needs_you).sort((a,b)=>Number(b.unread_count > 0)-Number(a.unread_count > 0));
   const running = recent.filter(
-    (s) => !s.has_unread && !s.needs_you && s.status === "running",
+    (s) => !s.unread_count && !s.needs_you && s.status === "running",
   );
   const history = recent.filter(
-    (s) => !s.has_unread && !s.needs_you && s.status !== "running",
+    (s) => !s.unread_count && !s.needs_you && s.status !== "running",
   );
   const priority = [...attention, ...unread, ...running];
   // Keep draft rows visible without reordering the tabs on every edit.
@@ -100,18 +99,17 @@ export function sidebarSessions<
 }
 
 export function needsDeleteConfirmation(
-  s: Pick<Session, "status" | "has_unread" | "needs_you"> & Partial<Session>,
+  s: Pick<Session, "status" | "unread_count" | "needs_you"> & Partial<Session>,
   hasLocalDraft = false,
 ): boolean {
   // A workspace summary can arrive before the full conversation.
-  return hasLocalDraft || Boolean(s.messages?.length || s.last_message_preview || s.draft_attachments?.length ||
-    s.unread_count || s.workers?.some(worker => isActiveWorker(worker.status) || worker.status === "waiting_user")) ||
+  return hasLocalDraft || Boolean(s.messages?.length || s.last_message_preview || s.draft_attachments?.length) ||
     sidebarSessionStatus(s) !== "complete-read";
 }
 
-export function sessionAttentionLabels(s: Pick<Session, "status" | "has_unread" | "needs_you">, lang: "zh" | "en"): string[] {
+export function sessionAttentionLabels(s: Pick<Session, "status" | "unread_count" | "needs_you">, lang: "zh" | "en"): string[] {
   return [
-    ...(s.has_unread ? [lang === "zh" ? "有未读消息" : "Unread messages"] : []),
+    ...(s.unread_count > 0 ? [lang === "zh" ? "有未读消息" : "Unread messages"] : []),
     ...(s.status === "running" ? [lang === "zh" ? "进行中" : "In progress"] : []),
     ...(s.needs_you ? [lang === "zh" ? "需要你确认" : "Needs your attention"] : []),
   ];
@@ -121,7 +119,7 @@ export function sessionAttentionLabels(s: Pick<Session, "status" | "has_unread" 
 export function defaultSession<
   T extends Pick<
     Session,
-    "status" | "has_unread" | "needs_you" | "last_message_at" | "session_id"
+    "status" | "unread_count" | "needs_you" | "last_message_at" | "session_id"
   >,
 >(sessions: readonly T[]): T | undefined {
   return sidebarSessions(sessions)[0];
@@ -137,37 +135,15 @@ export function deviceRequestId(message: Message): string | undefined {
   return card?.kind === "request" && card.to_kind === "device" ? card.id : undefined;
 }
 
-/** Resolve only workers linked to this conversation, including decision-only references.
- * The workspace worker record is authoritative when present; embedded summaries
- * also support sessions without a matching workspace record.
- */
 export function sessionWorkers(session: Session, workers: readonly Worker[]): WorkerSummary[] {
-  const summaries = new Map<string, WorkerSummary>();
   const ids = new Set<string>();
-  for (const source of [...session.messages, session]) {
-    source.worker_ids?.forEach(id => ids.add(id));
-    source.workers?.forEach(worker => {
-      ids.add(worker.id);
-      summaries.set(worker.id, worker);
-    });
-  }
   for (const message of session.messages) {
     const workerId = deviceRequestId(message) ??
       (message.question_card?.kind === "worker-decision" ? message.question_card.worker_decision?.worker_id : undefined);
     if (workerId) ids.add(workerId);
   }
-  for (const worker of workers) {
-    const id = worker.worker_id;
-    if (worker.session_id && worker.session_id !== session.session_id) {
-      ids.delete(id);
-      continue;
-    }
-    if (!worker.session_id && !ids.has(id)) continue;
-    ids.add(id);
-    summaries.set(id, {...summaries.get(id), id, ...(worker.task_id ? {task_id:worker.task_id} : {}),
-      status: worker.status === "completed" ? "succeeded" : worker.status});
-  }
-  return [...ids].flatMap(id => summaries.get(id) ?? []);
+  return workers.filter(w => w.session_id ? w.session_id === session.session_id : ids.has(w.worker_id))
+    .map(w=>({id:w.worker_id, updated_at:w.updated_at, task_id:w.task_id??undefined, status:w.status==="completed"?"succeeded":w.status}));
 }
 
 /** The composer only tracks outgoing work that will report back to this chat. */
@@ -209,14 +185,14 @@ export function chatMessages(messages: readonly Message[], liveReply?: Message):
   let legacyOwner: number | undefined;
   for (let index = rows.length - 1; index >= 0; index--) {
     const row = rows[index];
-    if (row.role !== "assistant" || row.task_card) continue;
+    if (row.role !== "assistant") continue;
     const turn = row.activity_turn_id || row.turn_id;
     let owner = row.reply_to_message_id ? users.get(row.reply_to_message_id) : turn ? turns.get(turn) : undefined;
     if (row.reply_to_message_id) legacyOwner = owner;
     // Pre-upgrade activity cards have no turn identity. Only infer ownership
     // inside a crossed reply boundary, never for plain background receipts.
     if (!turn && !row.reply_to_message_id &&
-        (row.worker_ids?.length || row.workers?.length || row.question_card?.kind === "bot-collaboration")) {
+        (row.task_card?.kind === "request" || row.question_card?.kind === "bot-collaboration")) {
       owner = legacyOwner;
     }
     const boundary = owner === undefined ? undefined : nextUser.get(owner);

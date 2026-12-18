@@ -78,12 +78,7 @@ internal data class ConversationBackgroundWork(
 
 internal fun Conversation.backgroundWork(workspace: Workspace): ConversationBackgroundWork {
     val authoritative = workspace.workers.associateBy { it.id }
-    val rows = workerRows(authoritative).filterTo(mutableMapOf()) { (id, _) ->
-        authoritative[id]?.session_id.let { it == null || it == this.id }
-    }
-    workspace.workers.filter { it.session_id == id }.forEach { worker ->
-        rows.putIfAbsent(worker.id, SessionWorker(worker.id, worker.status, worker.log_summary))
-    }
+    val rows = workerRows(authoritative)
     return ConversationBackgroundWork(
         rows.values.filter { it.canCancel }.sortedBy { it.id },
         workspace.collaborations.filter {
@@ -94,13 +89,11 @@ internal fun Conversation.backgroundWork(workspace: Workspace): ConversationBack
 
 internal fun Conversation.attentionMessages(workspace: Workspace): List<Message> {
     val collaborations = workspace.collaborations.associateBy { it.id }
-    val items = workspace.items.associateBy { it.id }
     return messages.filter { message ->
         val card = message.question_card?.collaboration
         when {
             card != null -> (collaborations[card.id] ?: card).let { it.expect_reply && it.status == "waiting_user" }
-            message.pendingWorkspaceAction || message.pendingWorkerDecision || pendingConfirmation(message) -> true
-            else -> items[message.item_id]?.let { pendingItem(message, it) } == true
+            else -> message.pendingWorkspaceAction || message.pendingWorkerDecision || pendingConfirmation(message)
         }
     }.distinctBy { it.activityId ?: it.id }
 }

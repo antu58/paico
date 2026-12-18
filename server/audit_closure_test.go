@@ -133,7 +133,9 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	}
 	// B04: an ordinary reply is not an item decision, and project deletion
 	// closes the item card rather than leaving its decision session stuck.
-	item := create("items", `{"project_id":"`+project+`","title":"需要选择","status":"needs-you","question_card":{"title":"选择","fields":[{"id":"choice","label":"选择","mode":"single"}]}}`)["id"].(string)
+	item := invoke(a.createOwnerTask, "POST", "", `{"project_id":"`+project+`","title":"需要选择"}`, 201)["id"].(string)
+	patchTask := func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "") }
+	invoke(patchTask, "PATCH", item, `{"status":"needs-you"}`, 200)
 	var itemSession, itemBot string
 	must(db.QueryRow("SELECT s.id,s.bot_id FROM bot_sessions s JOIN decisions m ON m.session_id=s.id WHERE m.kind='item-decision' AND m.task_id=$1", item).Scan(&itemSession, &itemBot))
 	invoke(a.plainChat, "POST", itemBot, `{"session_id":"`+itemSession+`","message":"请解释原因"}`, 200)
@@ -233,9 +235,9 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	a.finishPlainChat(p, relationSession, turn, "请确认", "", true)
 	// Even after the worker exits, the unresolved item protects the project.
 	remove("projects", project, 409)
-	update("items", item, `{"status":"done"}`, 200)
+	invoke(patchTask, "PATCH", item, `{"status":"done"}`, 200)
 	remove("projects", project, 204)
-	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN decisions m ON m.session_id=s.id WHERE s.id=$1 AND NOT s.needs_you AND m.kind='item-decision' AND m.task_id=$2 AND m.status='accepted' AND EXISTS(SELECT 1 FROM items WHERE id=$2 AND project_id IS NULL)", itemSession, item) {
+	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN decisions m ON m.session_id=s.id WHERE s.id=$1 AND NOT s.needs_you AND m.kind='item-decision' AND m.task_id=$2 AND m.status='revoked' AND EXISTS(SELECT 1 FROM items WHERE id=$2 AND project_id IS NULL)", itemSession, item) {
 		t.Fatal("deleted project left item pending")
 	}
 	invoke(a.answerProjectRelation, "POST", relationSession, decisionInput(db, relationSession, `{"proposal_id":"`+proposal.Relation.ProposalID+`","choice":"unlink"}`), 409)

@@ -16,14 +16,11 @@ data class CloudUsage(val quota_bytes:Long, val bot_used_bytes:Long, val worker_
     }
 }
 data class Account(val subject: String, val user_id: String, val email: String = "", val cloud_storage: CloudUsage? = null)
-data class Bot(val id: String, val name: String, val persona: String = "", val model: String = "",
-               val thinking: String = "off", val default_node_id: String = "cloud", val default_engine: String = "",
+data class Bot(val id: String, val name: String, val persona: String = "",
                val memory: String = "", val skills: Set<String> = emptySet(), val kind: String = "project",
-               val project_id: String? = null, val group_id: String? = null, val role_kind: String = "",
-               val role_type: String = "general", val is_protected: Boolean = false,
+               val role_type: String = "general",
                val avatar: String = "", val avatar_file_id: String = "", val avatar_filename: String = "",
                val last_engine: String? = null, val last_node_id: String? = null,
-               val worker_model: String = "", val worker_thinking: String = "",
                val summary: String = "", val project_relations: List<ProjectRelation> = emptyList(),
                val connectors: List<Connector> = emptyList(), val chat_engine:String = "", val chat_model:String = "", val chat_thinking:String = "", val deletingAt:String = "") {
     val avatarId get() = if (protected && avatar.isBlank()) SoftAvatarCatalog.ELLA_ID else avatar
@@ -34,16 +31,11 @@ data class Bot(val id: String, val name: String, val persona: String = "", val m
         } else name
     companion object {
         fun from(row: JsonObject) = Bot(
-            id = row.str("id"), name = row.str("name"), persona = row.str("persona"), model = row.str("model"),
-            thinking = row.str("thinking", "off"), default_node_id = row.str("default_node_id", "cloud"),
-            default_engine = row.str("default_engine"), kind = row.str("kind", "project"),
-            project_id = row.str("project_id").ifBlank { null }, group_id = row.str("group_id").ifBlank { null },
-            role_kind = row.str("role_kind", "member"), role_type = row.str("role_type", "general"),
-            is_protected = row.str("is_protected") == "true",
+            id = row.str("id"), name = row.str("name"), persona = row.str("persona"),
+            kind = row.str("kind", "project"), role_type = row.str("role_type", "general"),
             memory = row.str("memory"), skills = row.strings("skill_ids").toSet(),
             avatar = row.str("avatar"), avatar_file_id = row.str("avatar_file_id"), avatar_filename = row.str("avatar_filename"),
             last_engine = row.str("last_engine").ifBlank { null }, last_node_id = row.str("last_node_id").ifBlank { null },
-            worker_model = row.str("worker_model"), worker_thinking = row.str("worker_thinking"),
             summary = row.str("summary"), project_relations = row.rows("project_relations").map(ProjectRelation::from),
             chat_engine = row.str("chat_engine"), chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"),
             connectors = row.rows("connectors").map(Connector::from), deletingAt = row.str("deleting_at"))
@@ -278,10 +270,10 @@ internal fun List<ProjectTask>.planQueue() = filter { it.planned }.sortedWith(
         .thenBy { it.id }
 )
 
-data class TaskProjection(val tasks: List<ProjectTask> = emptyList(), val activities: List<ProjectActivity> = emptyList()) {
+data class TaskProjection(val tasks: List<ProjectTask> = emptyList()) {
     companion object {
         fun from(row: JsonObject) = TaskProjection(
-            row.rows("tasks").map(ProjectTask::from), row.rows("activities").map(ProjectActivity::from)
+            row.rows("tasks").map(ProjectTask::from)
         )
     }
 }
@@ -297,7 +289,6 @@ internal fun Workspace.withProjectTask(task: ProjectTask): Workspace {
         .sortedWith(compareByDescending<ProjectTask> { it.updated_at }.thenBy { it.id })
     return copy(
         tasks = upsert(activeTaskRows),
-        items = items.map { if (it.id == task.id) it.copy(status = task.status) else it },
         projects = projects.map { project ->
             if (project.id == task.project_id) project.copy(tasks = upsert(project.resolvedActiveTasks(this)))
             else if (project.tasks?.any { it.id == task.id } == true) project.copy(tasks = project.tasks.filterNot { it.id == task.id })
@@ -313,34 +304,31 @@ internal fun visiblePastProjectTasks(history: List<ProjectTask>, active: List<Pr
 }
 
 data class Project(val id: String, val name: String, val description: String = "", val group_id: String? = null,
-                   val node_ids: List<String> = emptyList(), val bot_ids: List<String> = emptyList(),
+                   val bot_ids: List<String> = emptyList(),
                    val code: String = "", val created_at: String = "", val context_note: String = "",
                    val members: List<ProjectMember> = emptyList(), val active_tasks: List<ProjectActiveTask> = emptyList(),
-                   val tasks: List<ProjectTask>? = null, val activities: List<ProjectActivity>? = null,
+                   val tasks: List<ProjectTask>? = null,
                    val node_relations: List<ProjectNodeRelation> = emptyList(), val archived_task_count: Int = 0) {
     fun hasStructuredTasks(workspace: Workspace): Boolean =
-        tasks != null || activities != null || workspace.tasks != null || workspace.activities != null
+        tasks != null || workspace.tasks != null
     fun resolvedActiveTasks(workspace: Workspace): List<ProjectTask> =
         workspace.activeTaskRows.filter { it.project_id == id }
-    fun resolvedIndependentActivities(workspace: Workspace): List<ProjectActivity> =
-        activities ?: workspace.activities?.filter { it.project_id == id && it.task_id == null }.orEmpty()
     companion object {
         fun from(row: JsonObject) = Project(row.str("id"), row.str("name"), row.str("description"),
-            row.str("group_id").ifBlank { null }, emptyList(), row.strings("bot_ids"),
+            row.str("group_id").ifBlank { null }, row.strings("bot_ids"),
             row.str("code"), row.str("created_at"), row.str("context_note"), row.rows("members").map(ProjectMember::from),
             row.rows("active_tasks").map(ProjectActiveTask::from),
             if (row.has("tasks") && row.get("tasks").isJsonArray) row.rows("tasks").map(ProjectTask::from) else null,
-            if (row.has("activities") && row.get("activities").isJsonArray) row.rows("activities").map(ProjectActivity::from) else null,
             row.rows("node_relations").map(ProjectNodeRelation::from), row.str("archived_task_count").toIntOrNull() ?: 0)
     }
 }
-data class Group(val id: String, val name: String, val description: String = "", val manager_bot_id: String = "",
+data class Group(val id: String, val name: String, val description: String = "",
                  val project_ids: List<String> = emptyList(), val code: String = "", val created_at: String = "",
                  val context_note: String = "", val bot_ids: List<String> = emptyList(),
                  val direct_bot_ids: List<String> = emptyList(), val members: List<ProjectMember> = emptyList()) {
     companion object {
         fun from(row: JsonObject) = Group(row.str("id"), row.str("name"), row.str("description"),
-            "", row.strings("project_ids"), row.str("code"), row.str("created_at"), row.str("context_note"),
+            row.strings("project_ids"), row.str("code"), row.str("created_at"), row.str("context_note"),
             row.strings("bot_ids"), row.strings("direct_bot_ids"), row.rows("members").map(ProjectMember::from))
     }
 }
@@ -361,15 +349,6 @@ data class Skill(val id: String, val name: String, val description: String = "",
                 row.str("reference_count", row.str("referenceCount")).toIntOrNull() ?: references.size, references,
                 row.str("recommended_skill_id").ifBlank { null }, row.strings("tags"))
         }
-    }
-}
-data class WorkItem(val id: String, val title: String, val description: String = "", val status: String = "todo",
-                    val decision: String = "", val project_id: String? = null,
-                    val options: List<String> = emptyList(), val question_card: QuestionCard? = null, val code: String = "", val version: Long? = null) {
-    companion object {
-        fun from(row: JsonObject) = WorkItem(row.str("id"), row.str("title"), row.str("description"), row.str("status", "todo"),
-            row.str("decision"), row.str("project_id").ifBlank { null }, row.strings("options"),
-            row.obj("question_card")?.let(QuestionCard::from), row.str("code"), row.str("version").toLongOrNull())
     }
 }
 data class Worker(val id: String, val bot_id: String, val task: String, val status: String, val node_id: String,
@@ -395,24 +374,23 @@ internal val connectorKinds = listOf("feishu", "wechat", "webhook")
 
 data class Workspace(val account: Account? = null, val bots: List<Bot> = emptyList(), val nodes: List<Node> = emptyList(),
                      val projects: List<Project> = emptyList(),
-                     val groups: List<Group> = emptyList(), val skills: List<Skill> = emptyList(), val items: List<WorkItem> = emptyList(),
+                     val groups: List<Group> = emptyList(), val skills: List<Skill> = emptyList(),
                      val workers: List<Worker> = emptyList(),
                      val sessions: List<Conversation> = emptyList(), val notifications: List<UserNotification> = emptyList(),
                      val schedules: List<ScheduledTask> = emptyList(), val scheduleLimits: ScheduleLimits = ScheduleLimits(),
                      val cursor: String? = null, val sessionChanges: Set<String>? = null,
                      val collaborations: List<BotCollaboration> = emptyList(),
-                     val tasks: List<ProjectTask>? = null, val activities: List<ProjectActivity>? = null,
+                     val tasks: List<ProjectTask>? = null,
                      val profile: UserProfile? = null, val cloudSetup: CloudSetup? = null,
                      val defaultUploadNodeId: String = CLOUD_UPLOAD_TARGET) {
     val userSkills get() = skills.filterNot { it.builtin }
     val scheduleSnapshot get() = ScheduleSnapshot(schedules, scheduleLimits)
     val workNodes get() = nodes.filterNot { it.isTemporary }
     val agents get() = workNodes.flatMap { n -> n.agents.map { Agent(n.node_id, it.engine, "${n.displayName} / ${it.name}", n.online && it.ready) } }
-    val secretary get() = bots.firstOrNull { (it.is_protected || it.kind == "secretary") && it.deletingAt.isBlank() }
+    val secretary get() = bots.firstOrNull { it.protected && it.deletingAt.isBlank() }
     val activeTaskRows get() = (tasks.orEmpty() + projects.flatMap { it.tasks.orEmpty() }).distinctBy { it.id }.filter { it.active }
     val personalTasks get() = activeTaskRows.filter { it.project_id == null }
     val standaloneProjects get() = projects.filter { it.group_id.isNullOrBlank() }
-    val needsYou get() = items.count { it.status == "needs-you" }
     fun skillReferences(id: String) = bots.filter { id in it.skills }.map { it.name }
     fun canDeleteNode(node: Node) = !node.isCloud && !node.isTemporary && node.owned == true
 }
@@ -484,23 +462,25 @@ data class WorkspaceAction(val proposal_id: String, val action: String, val targ
     }
 }
 data class QuestionCard(val kind: String, val title: String, val name: String, val description: String,
-                        val fields: List<QuestionField>, val selections: JsonObject? = null, val relation: ProjectRelationProposal? = null,
+                        val fields: List<QuestionField>, val relation: ProjectRelationProposal? = null,
                         val worker_decision: WorkerDecision? = null, val collaboration: BotCollaboration? = null,
                         val workspace_action: WorkspaceAction? = null,
                         val task_id: String? = null, val activity_id: String? = null, val approval_id: String? = null,
-                        val expires_at: String? = null, val operation: String? = null, val target: String? = null) {
+                        val expires_at: String? = null, val operation: String? = null, val target: String? = null,
+                        val version: Long? = null, val decision: String = "") {
     val deadline get() = expires_at?.let { runCatching { Instant.parse(it) }.getOrNull() }
     companion object {
         fun from(row: JsonObject) = QuestionCard(row.str("kind"), row.str("title"), row.str("name"), row.str("description"),
             row.rows("fields").map { field ->
                 QuestionField(field.str("id"), field.str("label"), field.str("mode"), field.rows("options").map { it.decode<QuestionOption>() },
                     field.strings("default"), field.str("custom_input") == "true")
-            }, row.obj("selections"), row.obj("relation")?.takeIf { row.str("kind") == "project-relation" }?.let(ProjectRelationProposal::from),
+            }, row.obj("relation")?.takeIf { row.str("kind") == "project-relation" }?.let(ProjectRelationProposal::from),
             row.obj("worker_decision")?.takeIf { row.str("kind") == "worker-decision" }?.let(WorkerDecision::from),
             row.obj("collaboration")?.takeIf { row.str("kind") == "bot-collaboration" }?.let(BotCollaboration::from),
             row.obj("workspace_action")?.takeIf { row.str("kind") == "workspace-action" && it.str("proposal_id").isNotBlank() }?.let(WorkspaceAction::from),
             row.str("task_id").ifBlank { null }, row.str("activity_id").ifBlank { null }, row.str("approval_id").ifBlank { null },
-            row.str("expires_at").ifBlank { null }, row.str("operation").ifBlank { null }, row.str("target").ifBlank { null })
+            row.str("expires_at").ifBlank { null }, row.str("operation").ifBlank { null }, row.str("target").ifBlank { null },
+            row.str("version").toLongOrNull(), row.str("decision"))
     }
 }
 data class RouteOption(val id: String, val name: String, val online: Boolean, val engines: List<String>, val recommended: Boolean = false)
@@ -523,10 +503,6 @@ data class SessionWorker(val id: String, val status: String, val summary: String
                          val error: String = "", val updated_at: String = "", val task_id: String? = null) {
     val canCancel get() = status == "queued" || status == "running"
     val active get() = canCancel || status == "waiting_user"
-    companion object {
-        fun from(row: JsonObject) = SessionWorker(row.str("id"), row.str("status"),
-            row.str("summary"), row.str("error"), row.str("updated_at"), row.str("task_id").ifBlank { null })
-    }
 }
 data class MessageSource(val kind: String, val channel: String = "", val bot_name: String = "",
                          val session_id: String? = null, val bot_id: String? = null, val project_id: String? = null,
@@ -600,9 +576,8 @@ data class SecretExportCard(val items: List<Item>, val note: String? = null) {
 
 data class Message(val role: String, val text: String, val id: String = "", val question_card: QuestionCard? = null,
                    val execution_route: ExecutionRoute? = null, val created_project_id: String? = null, val created_group_id: String? = null,
-                   val item_id: String? = null, val attachments: List<Attachment> = emptyList(),
+                   val attachments: List<Attachment> = emptyList(),
                    val card_status: String? = null, val status: String = "sent", val error: String = "",
-                   val worker_ids: List<String> = emptyList(), val workers: List<SessionWorker> = emptyList(),
                    val attachment_count: Int = attachments.size, val turnId: String? = null, val replyToMessageId: String? = null,
                    val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null,
                    val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null, val retryable: Boolean? = null, val task_card: HandoffCard? = null,
@@ -611,11 +586,10 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" && activityTurnId == null &&
             (turnId == turn || (owner != null && replyToMessageId == owner) || id == messageId)
     val isApproval get() = question_card?.kind == "agent-approval"
-    val decisionTaskId get() = item_id ?: question_card?.task_id ?: execution_route?.task_id
-    val activityId get() = if (item_id != null) id else question_card?.activity_id ?: execution_route?.activity_id
+    val decisionTaskId get() = question_card?.task_id ?: execution_route?.task_id
+    val activityId get() = question_card?.activity_id ?: execution_route?.activity_id
     val bound get() = !decisionTaskId.isNullOrBlank() && id.isNotBlank() && activityId == id
     val decisionKind get() = when {
-        item_id != null -> "item"
         execution_route != null -> "execution-route"
         else -> question_card?.kind
     }
@@ -651,7 +625,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     val allowsRetry get() = canRetryDelivery || canRetryReply
     val isPendingCard get() = question_card?.kind != "bot-collaboration" &&
         (card_status == null || (card_status == "pending" && (question_card?.kind == "worker-decision" || question_card?.kind == "workspace-action"))) &&
-        (execution_route != null || question_card != null || item_id != null)
+        (execution_route != null || question_card != null)
     internal fun settleDecision(task: String, activity: String, status: String): Message {
         if (!bound || !isPendingCard || task != decisionTaskId || activity != activityId) return this
         val terminal = if (isApproval) setOf("allowed", "denied", "expired") else setOf("confirmed", "canceled", "expired")
@@ -660,17 +634,16 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     val pendingWorkspaceAction get() = isPendingCard && question_card?.kind == "workspace-action" && question_card.workspace_action != null
     val pendingWorkerDecision get() = isPendingCard && question_card?.kind == "worker-decision" && question_card.worker_decision?.actionable == true
     fun wire() = json("id" to id, "role" to role, "content" to text, "created_at" to createdAt, "question_card" to question_card, "task_card" to task_card, "secret_export_card" to secret_export_card,
-        "execution_route" to execution_route, "created_project_id" to created_project_id, "created_group_id" to created_group_id, "item_id" to item_id, "attachments" to attachments,
+        "execution_route" to execution_route, "created_project_id" to created_project_id, "created_group_id" to created_group_id, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
-        "worker_ids" to worker_ids, "workers" to workers, "attachment_count" to attachment_count,
+        "attachment_count" to attachment_count,
         "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "retryable" to retryable, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "local_files" to localFiles)
     companion object {
         fun from(row: JsonObject) = Message(row.str("role"), row.str("content"), row.str("id"),
             row.obj("question_card")?.let(QuestionCard::from), row.obj("execution_route")?.decode<ExecutionRoute>(),
             row.str("created_project_id").ifBlank { null }, row.str("created_group_id").ifBlank { null },
-            row.str("item_id").ifBlank { null }, row.rows("attachments").map { it.decode<Attachment>() },
+            row.rows("attachments").map { it.decode<Attachment>() },
             row.str("card_status").ifBlank { null }, row.str("status", "sent"), row.str("error"),
-            row.strings("worker_ids"), row.rows("workers").map(SessionWorker::from),
             row.str("attachment_count").toIntOrNull() ?: row.rows("attachments").size,
             row.str("turn_id").ifBlank { null }, row.str("reply_to_message_id").ifBlank { null },
             row.str("interrupted") == "true", row.obj("source")?.let(MessageSource::from), row.obj("engine_switch")?.decode<EngineSwitch>(),row.str("client_message_id").ifBlank { null }, row.rows("local_files").map(DeviceFileRef::from),
@@ -722,7 +695,7 @@ internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message
         val owner = when {
             row.replyToMessageId != null -> users[row.replyToMessageId].also { legacyOwner = it }
             turn != null -> turns[turn].also { if (row === live && it != null) legacyOwner = it }
-            row.worker_ids.isNotEmpty() || row.workers.isNotEmpty() || row.question_card?.kind == "bot-collaboration" -> legacyOwner
+            row.task_card?.kind == "request" || row.question_card?.kind == "bot-collaboration" -> legacyOwner
             else -> null
         }
         val boundary = nextUser[owner] ?: continue
@@ -741,24 +714,10 @@ internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message
     }
 }
 
-internal val Message.linkedWorkerIds get() = (worker_ids + workers.map { it.id } + listOfNotNull(task_card?.takeIf { it.to_kind == "device" }?.id)).distinct()
-
 internal fun Conversation.workerRows(workspaceWorkers: Map<String, Worker>): Map<String, SessionWorker> {
-    val embedded = messages.flatMap { it.workers }.associateBy { it.id }
-    val session = workers.associateBy { it.id }
-    val ids = (worker_ids + session.keys + messages.flatMap { it.linkedWorkerIds }).distinct()
-    return buildMap {
-        for (id in ids) {
-            val snapshot = session[id] ?: embedded[id]
-            val row = workspaceWorkers[id]
-            val worker = when {
-                row == null -> snapshot
-                snapshot == null -> SessionWorker(id, row.status, row.log_summary.orEmpty(), task_id = row.task_id)
-                else -> snapshot.copy(task_id = row.task_id ?: snapshot.task_id, status = row.status, summary = row.log_summary.orEmpty().ifBlank { snapshot.summary })
-            }
-            if (worker != null) put(id, worker)
-        }
-    }
+    val linked = messages.mapNotNull { it.task_card?.id ?: it.question_card?.worker_decision?.worker_id }.toSet()
+    return workspaceWorkers.filterValues { it.session_id == id || it.session_id == null && it.id in linked }
+        .mapValues { (_, w) -> SessionWorker(w.id, w.status, w.log_summary, task_id = w.task_id) }
 }
 
 private fun List<Message>.uniqueMessages(): List<Message> {
@@ -785,39 +744,35 @@ data class RuntimeActivity(
 
 data class Conversation(val id: String = UUID.randomUUID().toString(), val botId: String,
                         val title: String = "", val messages: List<Message> = emptyList(),
-                        val status: String = "idle", val unreadCount: Int = 0, val hasUnread: Boolean = false, val needsYou: Boolean = false,
+                        val status: String = "idle", val unreadCount: Int = 0, val needsYou: Boolean = false,
                         val lastMessageAt: String = "", val updatedAt: String = Instant.now().toString(), val preview: String = "",
-                        val worker_ids: List<String> = emptyList(), val workers: List<SessionWorker> = emptyList(),
                         val draft_attachments: List<Attachment> = emptyList(), val activeTurnId: String? = null, val chatEngine: String? = null, val chat_model:String = "", val chat_thinking:String = "",
                         val sourceBotId: String? = null, val collaborationId: String? = null,
                         val connectorKind: String = "", val closedAt: String = "",
                         val connectorId: String = "", val externalChatId: String = "", val deletingAt: String = "",
                         val runtimeActivity: RuntimeActivity? = null) {
     val realMessages get() = messages.filter { it.role != "system" }
-    val unread get() = hasUnread || unreadCount > 0
+    val unread get() = unreadCount > 0
     val needsCloseConfirmation get() = status == "running" || unread || needsYou
     val needsDeleteConfirmation get() = needsCloseConfirmation || !activeTurnId.isNullOrBlank() ||
-        workers.any { it.active } || messages.isNotEmpty() || preview.isNotEmpty() || draft_attachments.isNotEmpty()
+        messages.isNotEmpty() || preview.isNotEmpty() || draft_attachments.isNotEmpty()
     val hasAttachments get() = draft_attachments.isNotEmpty() || messages.any { it.attachments.isNotEmpty() || it.attachment_count > 0 }
-    fun pendingConfirmation(message: Message): Boolean = message.isPendingCard && message.item_id == null &&
-        (message.isApproval || message.execution_route != null || message.question_card?.kind in setOf("project-relation", "group-bootstrap", "project-bootstrap"))
-    fun pendingItem(message: Message, item: WorkItem): Boolean =
-        message.isPendingCard && item.status in setOf("needs-you", "blocked")
+    fun pendingConfirmation(message: Message): Boolean = message.isPendingCard &&
+        (message.isApproval || message.execution_route != null || message.question_card?.kind in setOf("project-relation", "item-decision"))
     val priority get() = when { needsYou -> 1; unread -> 2; status == "running" -> 3; else -> 4 }
     val latest get() = runCatching { Instant.parse(lastMessageAt) }.getOrDefault(Instant.MIN)
     fun wire() = json("id" to id, "bot_id" to botId, "title" to title, "status" to status,
-        "unread_count" to unreadCount, "has_unread" to hasUnread, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
-        "updated_at" to updatedAt, "last_message_preview" to preview, "messages" to messages.map { it.wire() }, "worker_ids" to worker_ids,
-        "workers" to workers, "draft_attachments" to draft_attachments, "active_turn_id" to activeTurnId, "chat_engine" to chatEngine, "chat_model" to chat_model, "chat_thinking" to chat_thinking,
+        "unread_count" to unreadCount, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
+        "updated_at" to updatedAt, "last_message_preview" to preview, "messages" to messages.map { it.wire() },
+        "draft_attachments" to draft_attachments, "active_turn_id" to activeTurnId, "chat_engine" to chatEngine, "chat_model" to chat_model, "chat_thinking" to chat_thinking,
         "source_bot_id" to sourceBotId, "collaboration_id" to collaborationId, "connector_kind" to connectorKind, "closed_at" to closedAt,
         "connector_id" to connectorId, "external_chat_id" to externalChatId, "runtime_activity" to runtimeActivity)
     companion object {
         fun from(row: JsonObject) = Conversation(
             id = row.str("id"), botId = row.str("bot_id"), title = row.str("title"), messages = row.rows("messages").map(Message::from).uniqueMessages(),
             status = row.str("status", "idle"), unreadCount = row.str("unread_count").toIntOrNull() ?: 0,
-            hasUnread = row.str("has_unread") == "true", needsYou = row.str("needs_you") == "true", lastMessageAt = row.str("last_message_at"),
+            needsYou = row.str("needs_you") == "true", lastMessageAt = row.str("last_message_at"),
             updatedAt = row.str("updated_at"), preview = row.str("last_message_preview"),
-            worker_ids = row.strings("worker_ids"), workers = row.rows("workers").map(SessionWorker::from),
             draft_attachments = row.rows("draft_attachments").map { it.decode<Attachment>() },
             chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"),
             activeTurnId = row.str("active_turn_id").ifBlank { null }, chatEngine = row.str("chat_engine").ifBlank { null },
@@ -849,12 +804,12 @@ data class SessionBook(val sessions: List<Conversation> = emptyList()) {
             title = s.title.ifBlank { input.take(32) },
             messages = s.messages + Message("user", input) + Message("assistant", response),
             lastMessageAt = Instant.now().toString(), preview = response,
-            unreadCount = if (viewed) 0 else s.unreadCount + 1, hasUnread = !viewed, status = "idle") else s })
-    fun read(id: String) = copy(sessions = sessions.map { if (it.id == id) it.copy(unreadCount = 0, hasUnread = false) else it })
+            unreadCount = if (viewed) 0 else s.unreadCount + 1, status = "idle") else s })
+    fun read(id: String) = copy(sessions = sessions.map { if (it.id == id) it.copy(unreadCount = 0) else it })
     fun appendReply(id: String, response: String, viewed: Boolean, status: String = "idle") =
         copy(sessions = sessions.map { s -> if (s.id == id) s.copy(messages = s.messages + Message("assistant", response),
             lastMessageAt = Instant.now().toString(), preview = response, status = status,
-            unreadCount = if (viewed) 0 else s.unreadCount + 1, hasUnread = !viewed) else s })
+            unreadCount = if (viewed) 0 else s.unreadCount + 1) else s })
     fun status(id: String, value: String) = copy(sessions = sessions.map { if (it.id == id) it.copy(status = value) else it })
     fun remove(id: String) = copy(sessions = sessions.filterNot { it.id == id })
     fun messages(id: String, entries: List<Message>) = copy(sessions = sessions.map { if (it.id == id) it.copy(messages = entries) else it })
@@ -898,9 +853,7 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
         nodes = if (has("nodes")) snapshot.rows("nodes").map(Node::from).filter { it.visible } else previous.nodes,
         projects = if (has("projects")) snapshot.rows("projects").map(Project::from) else previous.projects,
         tasks = if (has("tasks")) snapshot.rows("tasks").map(ProjectTask::from) else previous.tasks,
-        activities = if (has("activities")) snapshot.rows("activities").map(ProjectActivity::from) else previous.activities,
         groups = if (has("groups")) snapshot.rows("groups").map(Group::from) else previous.groups,
-        items = if (has("items")) snapshot.rows("items").map(WorkItem::from) else previous.items,
         workers = if (has("workers")) snapshot.rows("workers").map { it.decode<Worker>() } else previous.workers,
         notifications = if (has("notifications")) snapshot.rows("notifications").map(UserNotification::from) else previous.notifications,
         schedules = if (has("schedules")) snapshot.rows("schedules").map { row ->
@@ -1047,12 +1000,8 @@ class Repository(
             result.str("approval_id") == approval && result.str("status") in setOf("allowed", "denied"))
         return result.str("status")
     }
-    suspend fun cancelQuestion(id: String, message: Message) =
-        objectAt("/sessions/${enc(id)}/group-question", "POST", message.decisionFields("group-bootstrap", json("confirm" to false)))
     suspend fun cancelExecution(id: String, message: Message) =
         objectAt("/sessions/${enc(id)}/execution", "POST", message.decisionFields("execution-route", json("confirm" to false)))
-    suspend fun answerQuestion(id: String, message: Message, input: JsonObject) =
-        objectAt("/sessions/${enc(id)}/group-question", "POST", message.decisionFields("group-bootstrap", input).apply { addProperty("confirm", true) })
     suspend fun submitWorkerDecision(sessionId: String, message: Message, optionId: String, customInput: String = "") {
         val decision = requireNotNull(message.question_card?.worker_decision)
         require(message.pendingWorkerDecision)
@@ -1182,9 +1131,8 @@ class Repository(
         objectAt("/projects/${enc(projectId)}/active-tasks").rows("active_tasks").map(ProjectActiveTask::from)
     suspend fun tasks(projectId: String? = null, status: String = "active", taskCode: String? = null,
                       taskId: String? = null): TaskProjection {
-        val base = projectId?.let { "/projects/${enc(it)}/tasks" } ?: "/tasks"
-        val query = listOfNotNull("status" to status, taskCode?.let { "task_code" to it }, taskId?.let { "task_id" to it })
-        return TaskProjection.from(objectAt(base + query.joinToString("&", "?") { (key, value) -> "$key=${enc(value)}" }))
+        val query = listOfNotNull("status" to status, projectId?.let { "project_id" to it }, taskCode?.let { "task_code" to it }, taskId?.let { "task_id" to it })
+        return TaskProjection.from(objectAt("/tasks" + query.joinToString("&", "?") { (key, value) -> "$key=${enc(value)}" }))
     }
     suspend fun taskCards(id: String, before: Long, cardId: String? = null) =
         objectAt("/tasks?task_id=${enc(id)}&before_card=$before" + (cardId?.let { "&card_id=${enc(it)}" } ?: "")).rows("cards").map { it.decode<HandoffCard>() }
@@ -1195,8 +1143,8 @@ class Repository(
                                   requestId: String = UUID.randomUUID().toString()): ProjectTask {
         val input = json("title" to title.trim(), "status" to status, "client_request_id" to requestId)
         if (description.isNotBlank()) input.addProperty("description", description.trim())
-        val prefix = projectId?.let { "/projects/${enc(it)}" }.orEmpty()
-        return ProjectTask.from(objectAt("$prefix/tasks", "POST", input))
+        if (projectId != null) input.addProperty("project_id", projectId)
+        return ProjectTask.from(objectAt("/tasks", "POST", input))
     }
     private fun JsonObject.withTaskVersion(version: Long?) = apply {
         if (version != null) addProperty("expected_version", version)
@@ -1208,9 +1156,9 @@ class Repository(
     suspend fun startTask(taskId: String, version: Long? = null): TaskMutationResult =
         TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/start", "POST", json().withTaskVersion(version)))
     suspend fun completeTask(taskId: String, version: Long? = null): TaskMutationResult =
-        TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/complete", "POST", json().withTaskVersion(version)))
+        TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}", "PATCH", json("status" to "done").withTaskVersion(version)))
     suspend fun cancelTask(taskId: String, version: Long? = null): TaskMutationResult =
-        TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/cancel", "POST", json().withTaskVersion(version)))
+        TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}", "PATCH", json("status" to "canceled").withTaskVersion(version)))
     suspend fun reopenProjectTask(taskId: String, summary: String? = null, version: Long? = null): TaskMutationResult =
         TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/reopen", "POST",
             (if (summary == null) json() else json("summary" to summary)).withTaskVersion(version)))
@@ -1297,10 +1245,9 @@ class Repository(
             throw e
         }
     }
-    suspend fun updateItem(item: WorkItem, status: String, decision: String, message: Message) {
-        require(message.item_id == item.id)
-        val fields = json("status" to status, "decision" to decision).withTaskVersion(item.version)
-        save("items", item.id, message.decisionFields("item", fields))
+    suspend fun answerTask(message: Message, status: String, decision: String) {
+        val fields = json("status" to status, "decision" to decision, "expected_version" to requireNotNull(message.question_card?.version))
+        save("tasks", requireNotNull(message.decisionTaskId), message.decisionFields("item-decision", fields))
     }
     suspend fun createConversation(bot: String, sessionId: String = newDraftSessionId()): Conversation {
         require(sessionId.matches(Regex("[0-9a-f]{32}")))

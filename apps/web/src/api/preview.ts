@@ -8,7 +8,7 @@ import { isUploadComputer, previewUploadName } from "./deviceFiles";
 import { publicWorkspace } from "./publicWorkspace";
 import { needsCloudSetup } from "./cloudAgents";
 import { createPreviewCloud, previewCloudScenario, type PreviewCloudScenario } from "./previewCloud";
-import { type Action, type Bot, type ProjectTask, type ProjectActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type QuestionCard, type RelationProposal, type ScheduledTask, type WorkerSummary, type UserProfile, maxLocalFiles, now, uid } from "./models";
+import { type Action, type Bot, type ProjectTask, type ProjectActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type QuestionCard, type RelationProposal, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
 import { sha256 as hashSha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import {
@@ -80,8 +80,8 @@ function previewPai(state: Workspace, description: string, lang: "zh" | "en"): B
     `I’m ${name}. I help with ${focus} and ${style?`work ${style[2]}.`:"keep you informed."}`;
   const soul=zh?`# 自我认知\n\n${summary}\n\n## 职责与协作风格\n\n${description}`:
     `# Self-identity\n\n${summary}\n\n## Responsibilities and collaboration style\n\n${description}`;
-  return {bot_id:uid("bot"),kind:"project",project_id:null,role_kind:"member",name,summary,soul,memory:"# Memory",
-    avatar:unusedAvatar(state.bots.map(b=>b.avatar)),color:"teal",model:"",thinking:"",default_agent_id:"",skill_ids:[]};
+  return {bot_id:uid("bot"),kind:"project",name,summary,soul,memory:"# Memory",
+    avatar:unusedAvatar(state.bots.map(b=>b.avatar)),color:"teal",skill_ids:[]};
 }
 const taskCode = (n:number) => "T-"+String(n).padStart(3,"0");
 
@@ -90,13 +90,13 @@ function restoreTaskCodes(state:PreviewWorkspace) {
   const tasks=[...(state.tasks||[]),...state.projects.flatMap(p=>p.tasks||[]),...(state.closed_project_tasks||[])];
   const codes=new Map<string,string>();
   let next=state.task_code_next??1;
-  for(const row of [...tasks,...state.items]){
+  for(const row of tasks){
     if(!row.code)continue;
-    codes.set("id" in row?row.id:row.item_id,row.code);
+    codes.set(row.id,row.code);
     next=Math.max(next,Number(row.code.slice(2))+1);
   }
-  for(const row of [...tasks,...state.items]){
-    const id="id" in row?row.id:row.item_id;
+  for(const row of tasks){
+    const id=row.id;
     row.code=codes.get(id)??taskCode(next++);
     codes.set(id,row.code);
   }
@@ -137,7 +137,7 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   const members=[t("研究员","Researcher"),t("项目经理","Project lead")];
   s.bots=s.bots.map(b=>b.bot_id==="bot-web-manager"?{...b,name:t("项目经理","Project lead"),skill_ids:[...b.skill_ids,skill.skill_id]}:
     b.bot_id==="bot-server"?{...b,name:t("项目经理","Project lead")}:b);
-  const session:Session={...emptySession(session_id,bot_id,t("发布与配置","Release & configuration")),needs_you:true,updated_at:at,last_message_at:at,worker_ids:[run.id],
+  const session:Session={...emptySession(session_id,bot_id,t("发布与配置","Release & configuration")),needs_you:true,updated_at:at,last_message_at:at,
     messages:[{message_id:"workspace-stage2-request",role:"user",content:t("更新发布检查技能。","Update the release checklist skill."),created_at:at},
       card("workspace-stage2-update","update_skill",skill.skill_id,skill.name,members)]};
   const cancelSession:Session={...emptySession("session-workspace-stage2-cancel",bot_id,t("技能清理","Skill cleanup")),needs_you:true,updated_at:at,last_message_at:at,
@@ -152,10 +152,9 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   const ownerWorker={worker_id:run.id,node_id:node.node_id,bot_id,title:webTasks[0].title,agent_id:"agent-mac-codex",status:"running" as const,progress:0,progress_known:false,detail:run.summary};
   const layoutWorker=activity("worker-web","device_run",t("梳理前端工作台结构","Review the workspace layout"),"running",{task_id:"task-preview-docs",activity_id:"worker-web",session_id:"session-launch",node_id:"node-cloud",node_name:t("派派引擎","Pai Engine")});
   webTasks[2].activities.push(layoutWorker);
-  return {...s,task_code_next:11,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks:[...webTasks,...serverTasks],activities:[],
+  return {...s,task_code_next:11,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks:[...webTasks,...serverTasks],
     closed_project_tasks:[task(5,"task-preview-history","project-web",t("完成任务接口接入","Connect task endpoints"),t("接口和数据契约已验证。","API and data contracts verified."),"done")],
     projects:s.projects.map(p=>({...p,archived_task_count:p.project_id==="project-web"?1:0,bot_ids:p.project_id==="project-server"?[...p.bot_ids,bot_id]:p.bot_ids,tasks:p.project_id==="project-web"?webTasks:p.project_id==="project-server"?serverTasks:[],
-      activities:[],
       active_tasks:p.project_id==="project-web"?[...(p.active_tasks||[]),{worker_id:run.id,project_id:p.project_id,project_code:p.code!,project_name:p.name,bot_id,bot_name:webTasks[0].bot_name!,node_id:node.node_id,node_name:node.alias||node.name,session_id,session_title:session.title,title:webTasks[0].title,description:run.summary,status:"running",created_at:at,updated_at:at,started_at:at}]:p.active_tasks,
       node_relations:p.project_id==="project-web"?[{project_id:p.project_id,node_id:node.node_id,node_name:node.alias||node.name,relation_description:t("界面开发与发布前视觉验收","UI development and pre-release visual review")}]:[]}))
   };
@@ -202,7 +201,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       return reduceWorkspace(s,{type:"bot.save",bot:{...s.bots.find(b=>b.bot_id===a.bot_id)!,...a.patch}},lang);
     case "bot.save": {
       if (canonicalAvatarId(a.bot.avatar, a.bot.kind==="secretary") === ellaAvatarId && s.bots.find(b=>b.bot_id===a.bot.bot_id)?.kind !== "secretary") throw Error(lang==="zh"?"这是艾拉专属头像":"This avatar is exclusive to Ella");
-      const bot={...a.bot,avatar:canonicalAvatarId(a.bot.avatar,a.bot.kind==="secretary"),connectors:s.bots.find(b=>b.bot_id===a.bot.bot_id)?.connectors,project_id:null,group_id:null,is_protected:a.bot.kind==="secretary"};
+      const bot={...a.bot,avatar:canonicalAvatarId(a.bot.avatar,a.bot.kind==="secretary"),connectors:s.bots.find(b=>b.bot_id===a.bot.bot_id)?.connectors};
       return {...s,bots:upsert(s.bots,bot,"bot_id"),schedules:s.schedules.map(t=>({
         ...t,creator_bot_name:t.creator_bot_id===bot.bot_id?bot.name:t.creator_bot_name,
         executor_bot_name:t.executor_bot_id===bot.bot_id?bot.name:t.executor_bot_name,
@@ -229,7 +228,6 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
             ? {
                 ...x,
                 unread_count: 0,
-                has_unread: false,
                 last_read_at: now(),
                 updated_at: now(),
               }
@@ -245,7 +243,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
                 ...x,
                 ...a.patch,
                 ...(a.patch.status === "idle" ? {active_turn_id: null} : {}),
-                ...(a.patch.needs_you === false ? {needs_you: needsAttention(x.messages, s.items)} : {}),
+                ...(a.patch.needs_you === false ? {needs_you: needsAttention(x.messages)} : {}),
                 updated_at: now(),
                 unread_count:
                   a.patch.has_unread === undefined
@@ -270,18 +268,11 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
         schedules: s.schedules.map(t=>t.session_id===a.session_id?{...t,session_id:null}:t),
       };
     }
-    case "item.update": {
-      const id = a.item.item_id;
-      if (a.item.status !== "cancelled" && !s.sessions.some(chat => chat.messages.some(m =>
-        !m.card_status && m.message_id === a.activity_id && m.item_ids?.includes(id)))) {
-        throw new RemoteRequestError("Invalid decision reference", 409);
-      }
-      const items = upsert(s.items, a.item, "item_id");
-      const sessions = s.sessions.map(session =>
-        session.messages.some(m => m.item_ids?.includes(a.item.item_id))
-          ? {...session, needs_you: needsAttention(session.messages, items)}
-          : session);
-      return {...s, items, sessions};
+    case "task.answer": {
+      const session=s.sessions.find(x=>x.messages.some(m=>matchesDecision(m,a)&&m.question_card?.kind==="item-decision"&&m.question_card.version===a.expected_version));
+      if (!session) throw new RemoteRequestError("Invalid decision reference",409);
+      const messages=session.messages.map(m=>m.message_id===a.activity_id?{...m,card_status:a.cancel?"canceled" as const:"confirmed" as const,question_card:{...m.question_card!,decision:a.decision}}:m);
+      return {...s,sessions:s.sessions.map(x=>x===session?{...x,messages,needs_you:needsAttention(messages)}:x)};
     }
     case "approval.answer": {
       const chat=s.sessions.find(x=>x.session_id===a.session_id);
@@ -290,7 +281,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const status=a.decision==="allow"?"allowed" as const:"denied" as const;
       const messages=chat.messages.map(m=>m===card?{...m,card_status:status}:m);
       const update=(task:ProjectTask)=>task.id===a.task_id?{...task,activities:task.activities.map(act=>act.id===a.activity_id?{...act,status}:act)}:task;
-      return {...s,tasks:s.tasks?.map(update),projects:s.projects.map(p=>({...p,tasks:p.tasks?.map(update)})),sessions:s.sessions.map(x=>x===chat?{...chat,messages,needs_you:needsAttention(messages,s.items)}:x)};
+      return {...s,tasks:s.tasks?.map(update),projects:s.projects.map(p=>({...p,tasks:p.tasks?.map(update)})),sessions:s.sessions.map(x=>x===chat?{...chat,messages,needs_you:needsAttention(messages)}:x)};
     }
     case "workspace.action.answer": {
       const session=s.sessions.find(x=>x.session_id===a.session_id);
@@ -314,7 +305,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
         }
       }
       const messages=session.messages.map(m=>m===message?{...m,card_status:a.choice==="confirm"?"confirmed" as const:"canceled" as const}:m);
-      return {...next,sessions:next.sessions.map(x=>x===session?{...session,messages,needs_you:needsAttention(messages,s.items),updated_at:now()}:x)};
+      return {...next,sessions:next.sessions.map(x=>x===session?{...session,messages,needs_you:needsAttention(messages),updated_at:now()}:x)};
     }
     case "project.node.relation": {
       const project=s.projects.find(p=>p.project_id===a.project_id),node=s.nodes.find(n=>n.node_id===a.node_id&&!n.ephemeral&&n.owned!==false);
@@ -372,10 +363,9 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       return next;
     }
     case "project.save":
-      return {...s,projects:upsert(s.projects,{...a.project,node_ids:[]},"project_id"),groups:s.groups.map(g=>({...g,project_ids:a.project.group_id===g.group_id?[...new Set([...g.project_ids,a.project.project_id])]:g.project_ids.filter(id=>id!==a.project.project_id)}))};
+      return {...s,projects:upsert(s.projects,a.project,"project_id"),groups:s.groups.map(g=>({...g,project_ids:a.project.group_id===g.group_id?[...new Set([...g.project_ids,a.project.project_id])]:g.project_ids.filter(id=>id!==a.project.project_id)}))};
     case "project.delete":
       return {...s,projects:s.projects.filter(p=>p.project_id!==a.project_id),groups:s.groups.map(g=>({...g,project_ids:g.project_ids.filter(id=>id!==a.project_id)}))};
-    case "group.bootstrap":return previewGroup(s,a.data);
     case "project.relation.answer": {
       const session=s.sessions.find(x=>x.session_id===a.session_id);
       const pending = session?.messages.find(m => matchesDecision(m,a) && m.question_card?.kind === "project-relation" && m.question_card.relation?.proposal_id === a.proposal_id);
@@ -392,7 +382,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
         else if(g){const {ids,...fields}=patch(g,g.direct_bot_ids||[]);next={...s,groups:s.groups.map(x=>x===g?{...fields,direct_bot_ids:ids}:x)};}
         text=`${unlink?"已解除关联":"已关联"} [${code}]。`;
       }
-      const ts=now();return {...next,sessions:next.sessions.map(x=>x.session_id===session.session_id?{...x,needs_you:needsAttention(x.messages.filter(m => m !== pending), s.items),has_unread:true,unread_count:x.unread_count+1,updated_at:ts,last_message_at:ts,last_message_preview:text,messages:[...x.messages.map(m=>m===pending?{...m,card_status:a.choice==="skip"?"canceled" as const:"confirmed" as const}:m),{message_id:uid("msg"),role:"assistant",content:text,created_at:ts}]}:x)};
+      const ts=now();return {...next,sessions:next.sessions.map(x=>x.session_id===session.session_id?{...x,needs_you:needsAttention(x.messages.filter(m => m !== pending)),unread_count:x.unread_count+1,updated_at:ts,last_message_at:ts,last_message_preview:text,messages:[...x.messages.map(m=>m===pending?{...m,card_status:a.choice==="skip"?"canceled" as const:"confirmed" as const}:m),{message_id:uid("msg"),role:"assistant",content:text,created_at:ts}]}:x)};
     }
     case "worker.decision": {
       const session = s.sessions.find(x => x.session_id === a.session_id);
@@ -414,19 +404,12 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const messages = session.messages.map(m => m === message ? {...m,
         question_card: {...m.question_card!, worker_decision:{...card,answer:{option_label:option?.label??"",custom_input:a.custom_input??""}}},
         card_status: canceled ? "canceled" as const : "confirmed" as const} : m);
-      const needs_you = needsAttention(messages, s.items);
+      const needs_you = needsAttention(messages);
       return {...s, workers: s.workers.map(w => w.worker_id === a.worker_id ? {...w, status: canceled ? "canceled" : "completed",
         progress: canceled ? w.progress : 100, progress_known: !canceled, detail: content} : w),
         sessions: s.sessions.map(x => x === session ? {...x, needs_you, status: "idle", updated_at: ts,
-          last_message_at: ts, last_message_preview: content, has_unread: true, unread_count: x.unread_count + 1,
+          last_message_at: ts, last_message_preview: content, unread_count: x.unread_count + 1,
           messages: [...messages, {message_id: uid("msg"), role: "assistant", content, created_at: ts}]} : x)};
-    }
-    case "group.answer": {
-      const session=s.sessions.find(x=>x.session_id===a.session_id);
-      const pending = session?.messages.find(m => matchesDecision(m,a) && m.question_card?.kind === "group-bootstrap");
-      if(!session?.needs_you||!pending)throw Error("没有待确认项目组");
-      if(a.confirm===false)return cancelCard(s,session.session_id,pending.message_id,"已取消创建项目组。");
-      return previewGroup(s,a.data,session,pending.message_id);
     }
     case "group.update": {
       const previous=s.groups.find(g=>g.group_id===a.group.group_id);
@@ -453,7 +436,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       }
       const timestamp=now(),worker_id=uid("worker");
       const title=session.messages.slice(0,session.messages.indexOf(pending!)).reverse().find(m=>m.role==="user")?.content.trim() || (lang==="zh"?"演示任务":"Demo task");
-      return {...s,bots:s.bots.map(b=>b.bot_id===bot.bot_id?{...b,last_node_id:ready.node_id,last_engine:ready.engine as AgentKind,memory:b.memory.replace(/^最近(?:工作节点|设备)：.*\n?/gm,"")+"\n最近设备："+ready.node_name}:b),workers:[...s.workers,{worker_id,bot_id:bot.bot_id,title,agent_id:s.nodes.find(n=>n.node_id===ready.node_id)?.agents.find(a=>a.kind===ready.engine)?.agent_id||"",status:"completed",progress:100,detail:lang==="zh"?"模拟执行":"Simulated run",model:ready.model,thinking:ready.thinking}],sessions:s.sessions.map(x=>x.session_id===session.session_id?{...x,needs_you:needsAttention(x.messages.filter(m => m !== pending), s.items),has_unread:true,unread_count:x.unread_count+1,last_message_at:timestamp,updated_at:timestamp,last_message_preview:title.slice(0,160),messages:[...x.messages.map(m=>m===pending?{...m,card_status:"confirmed" as const}:m),{message_id:uid("msg"),role:"assistant",content:"",created_at:timestamp,worker_ids:[worker_id]}]}:x)};
+      return {...s,bots:s.bots.map(b=>b.bot_id===bot.bot_id?{...b,last_node_id:ready.node_id,last_engine:ready.engine as AgentKind,memory:b.memory.replace(/^最近(?:工作节点|设备)：.*\n?/gm,"")+"\n最近设备："+ready.node_name}:b),workers:[...s.workers,{worker_id,session_id:session.session_id,bot_id:bot.bot_id,title,agent_id:s.nodes.find(n=>n.node_id===ready.node_id)?.agents.find(a=>a.kind===ready.engine)?.agent_id||"",status:"completed",progress:100,detail:lang==="zh"?"模拟执行":"Simulated run",model:ready.model,thinking:ready.thinking}],sessions:s.sessions.map(x=>x.session_id===session.session_id?{...x,needs_you:needsAttention(x.messages.filter(m => m !== pending)),unread_count:x.unread_count+1,last_message_at:timestamp,updated_at:timestamp,last_message_preview:title.slice(0,160),messages:[...x.messages.map(m=>m===pending?{...m,card_status:"confirmed" as const}:m),{message_id:uid("msg"),role:"assistant",content:"",created_at:timestamp,task_card:{id:worker_id,kind:"request" as const,from_kind:"pai",to_kind:"device",status:"done",created_seq:1,created_at:timestamp,description:title,need_callback:true}}]}:x)};
     }
     case "skill.save": {
       // The catalog origin belongs to the installed copy, not its editable fields.
@@ -491,7 +474,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     case "node.delete": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
       if(!node||node.ephemeral||node.device_type==="browser"||node.type==="cloud")throw Error("设备不可删除");
-      return {...s,default_upload_node_id:s.default_upload_node_id===a.node_id?"cloud":s.default_upload_node_id,bots:s.bots.map(b=>({...b,...(b.default_node_id===a.node_id?{default_node_id:null,default_agent_id:"",default_engine:null}:{}),...(b.last_node_id===a.node_id?{last_node_id:null,last_engine:null}:{})})),nodes:s.nodes.filter(n=>n.node_id!==a.node_id),projects:s.projects.map(p=>({...p,node_ids:p.node_ids.filter(id=>id!==a.node_id)}))};
+      return {...s,default_upload_node_id:s.default_upload_node_id===a.node_id?"cloud":s.default_upload_node_id,bots:s.bots.map(b=>({...b,...(b.last_node_id===a.node_id?{last_node_id:null,last_engine:null}:{})})),nodes:s.nodes.filter(n=>n.node_id!==a.node_id)};
     }
     case "node.default-worker": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
@@ -537,7 +520,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const session=s.sessions.find(x=>x.session_id===a.session_id),message=session?.messages.find(m=>m.message_id===a.message_id&&m.status==="failed");
       if(!session||!message||session.active_turn_id)throw Error("消息不可重试");
       if(message.source?.kind==="collaboration")throw new RemoteRequestError("请通过原协作单重新发送",409);
-      const ts=now(),content="本地预览：已重试原消息。";return {...s,sessions:s.sessions.map(x=>x===session?{...x,status:"idle",has_unread:true,unread_count:x.unread_count+1,updated_at:ts,last_message_at:ts,last_message_preview:content,messages:[...x.messages.filter(m=>m!==message||m.role==="user").map(m=>m===message?{...m,status:"sent",error:undefined}:m),{message_id:uid("msg"),role:"assistant",reply_to_message_id:message.reply_to_message_id??message.message_id,content,created_at:ts}]}:x)};
+      const ts=now(),content="本地预览：已重试原消息。";return {...s,sessions:s.sessions.map(x=>x===session?{...x,status:"idle",unread_count:x.unread_count+1,updated_at:ts,last_message_at:ts,last_message_preview:content,messages:[...x.messages.filter(m=>m!==message||m.role==="user").map(m=>m===message?{...m,status:"sent",error:undefined}:m),{message_id:uid("msg"),role:"assistant",reply_to_message_id:message.reply_to_message_id??message.message_id,content,created_at:ts}]}:x)};
     }
     case "account.logout":
       return { ...s, account: null };
@@ -550,7 +533,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
   }
 }
 function cancelCard(s:Workspace,id:string,messageID:string,content:string):Workspace {
- const ts=now();return {...s,sessions:s.sessions.map(x=>x.session_id===id?{...x,needs_you:needsAttention(x.messages.filter(m => m.message_id !== messageID), s.items),updated_at:ts,last_message_at:ts,last_message_preview:content,messages:[...x.messages.map(m=>m.message_id===messageID?{...m,card_status:"canceled" as const}:m),{message_id:uid("msg"),role:"assistant",content,created_at:ts}]}:x)};
+ const ts=now();return {...s,sessions:s.sessions.map(x=>x.session_id===id?{...x,needs_you:needsAttention(x.messages.filter(m => m.message_id !== messageID)),updated_at:ts,last_message_at:ts,last_message_preview:content,messages:[...x.messages.map(m=>m.message_id===messageID?{...m,card_status:"canceled" as const}:m),{message_id:uid("msg"),role:"assistant",content,created_at:ts}]}:x)};
 }
 function alignProjectMemories(next:Workspace,previous:Workspace):Workspace {
   const projects=next.projects.map(p=>({...p,members:p.bot_ids.map(bot_id=>({...p.members?.find(m=>m.bot_id===bot_id),bot_id,relation_description:p.members?.find(m=>m.bot_id===bot_id)?.relation_description||""}))}));
@@ -621,7 +604,7 @@ export function createPreviewApi(
         return m.question_card ? {...m,question_card:{...m.question_card,...binding}}
           : {...m,execution_route:{...m.execution_route!,...binding}};
       });
-      return {...s,messages,draft_attachments:(state.attachment_drafts||[]).filter(d=>d.session_id===s.session_id).map(d=>d.attachment),needs_you:hasOldCard?needsAttention(messages,state.items):s.needs_you};
+      return {...s,messages,draft_attachments:(state.attachment_drafts||[]).filter(d=>d.session_id===s.session_id).map(d=>d.attachment),needs_you:hasOldCard?needsAttention(messages):s.needs_you};
     })});
   }
   function load(): PreviewWorkspace {
@@ -653,9 +636,9 @@ export function createPreviewApi(
           schedules,
           schedule_limits: state.schedule_limits ?? seed.schedule_limits,
           avatar_pool:seed.avatar_pool,
-          bots:state.bots.map(b=>({...b,avatar:canonicalAvatarId(b.avatar,b.kind==="secretary"),name:({"项目管理 Bot":"项目经理","项目组管理者 Bot":"项目总监","开发 Bot":"开发","产品 Bot":"产品","设计 Bot":"设计","测试 Bot":"测试","运维 Bot":"运维","增长 Bot":"增长","自定义 Bot":"自定义派派"} as Record<string,string>)[b.name]||b.name,summary:b.summary??memberSummary(b.role_type),kind:b.kind==="secretary"?"secretary":"project",project_id:null,group_id:null,is_protected:b.kind==="secretary",role_kind:"member"})),
-          projects:state.projects.map((p,i)=>({...p,archived_task_count:state.closed_project_tasks?.filter(t=>t.project_id===p.project_id).length,code:p.code||"P-"+String(i+1).padStart(3,"0"),node_ids:[],created_at:p.created_at||seed.projects.find(x=>x.project_id===p.project_id)?.created_at})),
-          groups:state.groups.map((g,i)=>({...g,code:g.code||"PG-"+String(i+1).padStart(3,"0"),direct_bot_ids:g.direct_bot_ids||[...(g.manager_bot_id?[g.manager_bot_id]:[])]})),
+          bots:state.bots.map(b=>({...b,avatar:canonicalAvatarId(b.avatar,b.kind==="secretary"),name:({"项目管理 Bot":"项目经理","项目组管理者 Bot":"项目总监","开发 Bot":"开发","产品 Bot":"产品","设计 Bot":"设计","测试 Bot":"测试","运维 Bot":"运维","增长 Bot":"增长","自定义 Bot":"自定义派派"} as Record<string,string>)[b.name]||b.name,summary:b.summary??memberSummary(b.role_type),kind:b.kind==="secretary"?"secretary":"project"})),
+          projects:state.projects.map((p,i)=>({...p,archived_task_count:state.closed_project_tasks?.filter(t=>t.project_id===p.project_id).length,code:p.code||"P-"+String(i+1).padStart(3,"0"),created_at:p.created_at||seed.projects.find(x=>x.project_id===p.project_id)?.created_at})),
+          groups:state.groups.map((g,i)=>({...g,code:g.code||"PG-"+String(i+1).padStart(3,"0"),direct_bot_ids:g.direct_bot_ids||[]})),
           project_code_next:state.project_code_next||state.projects.length+1,group_code_next:state.group_code_next||state.groups.length+1,
           nodes: state.nodes.map((node) => {
             const example = seed.nodes.find((n) => n.node_id === node.node_id);
@@ -693,7 +676,7 @@ export function createPreviewApi(
     if (scenario) {
       const at = now();
       seed.sessions.push({...emptySession("session-preview-welcome","bot-secretary",lang==="zh" ? "欢迎使用派派协作" : "Welcome to PaiCo"),
-        updated_at:at,last_message_at:at,has_unread:true,unread_count:1,
+        updated_at:at,last_message_at:at,unread_count:1,
         messages:[{message_id:"preview-welcome",role:"assistant",content:lang==="zh" ? "你好，我是艾拉。今天想一起做点什么？" : "Hi, I’m Ella. What would you like to work on today?",created_at:at}]});
     }
     return withDrafts(seed);
@@ -713,7 +696,6 @@ export function createPreviewApi(
       const collab=a.activity_type==="collaboration"?s.collaborations?.find(c=>c.id===a.id):undefined;
       return {...a,status:run?(run.status==="completed"?"succeeded":run.status):collab?.status||a.status};
     };
-    const activeActivity=(a:ProjectActivity)=>["queued","running","waiting_user"].includes(a.status);
     const refreshTask=(t:ProjectTask):ProjectTask=>({...t,activities:t.activities.map(a=>{
       if(a.activity_type!=="needs_you")return refreshActivity(a);
       const message=s.sessions.find(chat=>chat.session_id===a.session_id)?.messages.find(m=>{
@@ -723,9 +705,9 @@ export function createPreviewApi(
       return message?.card_status?{...a,status:message.card_status}:a;
     })});
     const first_chat_receipts=s.first_chat_receipts&&Object.fromEntries(Object.entries(s.first_chat_receipts).filter(([id])=>s.sessions.some(row=>row.session_id===id)));
-    const next=withDrafts({...s,first_chat_receipts,projects:projects.map(p=>({...p,archived_task_count:s.closed_project_tasks?.filter(t=>t.project_id===p.project_id).length,tasks:p.tasks?.map(refreshTask),activities:p.activities?.map(refreshActivity).filter(activeActivity),
+    const next=withDrafts({...s,first_chat_receipts,projects:projects.map(p=>({...p,archived_task_count:s.closed_project_tasks?.filter(t=>t.project_id===p.project_id).length,tasks:p.tasks?.map(refreshTask),
       node_relations:p.node_relations?.filter(r=>s.nodes.some(n=>n.node_id===r.node_id)).map(r=>({...r,node_name:nodeNameForId(s.nodes,r.node_id,r.node_name)}))})),
-      tasks:s.tasks?.filter(t=>!t.project_id||projects.some(p=>p.project_id===t.project_id)).map(refreshTask),activities:s.activities?.filter(a=>projects.some(p=>p.project_id===a.project_id)).map(refreshActivity).filter(activeActivity),
+      tasks:s.tasks?.filter(t=>!t.project_id||projects.some(p=>p.project_id===t.project_id)).map(refreshTask),
       closed_project_tasks:s.closed_project_tasks?.filter(t=>!t.project_id||projects.some(p=>p.project_id===t.project_id)).map(refreshTask)});
     const {cloud_setup: _cloudSetup, ...persisted} = next;
     storage.setItem(key, JSON.stringify(persisted));
@@ -768,7 +750,7 @@ export function createPreviewApi(
       next_run_at: enabled ? (task.next_run_at || nextPreviewRun(task)) : null, updated_at: timestamp};
     save({...current, schedules: upsert(current.schedules, next, "id"),
       sessions: upsert(current.sessions, {...session, updated_at: timestamp, last_message_at: timestamp,
-        last_message_preview: reply, has_unread: true, unread_count: session.unread_count + 1,
+        last_message_preview: reply, unread_count: session.unread_count + 1,
         messages: [...session.messages, {message_id: uid("msg"), role:"user", content: task.content, created_at: started},
           {message_id: uid("msg"), role:"assistant", content: reply, created_at: timestamp}]}, "session_id")});
     const event: WorkspaceEvent = {event_id: uid("event"), type:"schedule.updated", user_id: task.user_id,
@@ -855,7 +837,7 @@ export function createPreviewApi(
     const bot=s.bots.find(b=>b.bot_id===session.bot_id);
     const agent=s.nodes.flatMap(n=>n.agents.map(a=>({...a,node:n}))).find(a=>a.agent_id===req.agent_id);
     const pending=session.messages.some(hasPendingCard);
-    const creation=!hasLocalFiles&&bot&&(bot.kind==="secretary"||bot.is_protected)&&parsePaiCreationMessage(content);
+    const creation=!hasLocalFiles&&bot&&bot.kind==="secretary"&&parsePaiCreationMessage(content);
     const relation=hasLocalFiles||pending||creation?undefined:previewProposal(s,content);
     const route=!pending&&!creation&&!relation&&bot?.kind==="project"&&req.dispatch?previewRoute(s,bot,s.nodes.find(n=>content.includes(nodeDisplayName(n))||content.includes(n.name))?.node_id):undefined;
     const zh=currentLanguage()==="zh";
@@ -894,8 +876,7 @@ export function createPreviewApi(
       const reply:Message={message_id:uid("msg"),turn_id:turn,reply_to_message_id:messageId,role:"assistant",status:"sent",
         content:response,question_card:relation,execution_route:route,created_at:timestamp};
       const updated:Session={...latest,status:backgroundRunning(current,latest)?"running":"idle",active_turn_id:null,
-        unread_count:latest.unread_count+1,has_unread:true,
-        needs_you:Boolean(relation||route||needsAttention(latest.messages,current.items)),updated_at:timestamp,last_message_at:timestamp,
+        unread_count:latest.unread_count+1,needs_you:Boolean(relation||route||needsAttention(latest.messages)),updated_at:timestamp,last_message_at:timestamp,
         last_message_preview:response.slice(0,160),messages:[...latest.messages.map(m=>m.message_id===messageId?{...m,status:"sent"}:m),reply]};
       publishSession(current,updated);
       if(streams.get(sessionId)?.turn_id===turn)streams.delete(sessionId);
@@ -915,7 +896,6 @@ export function createPreviewApi(
         const stopped=stopTurn(state,session);
         const current=stopped.sessions.find(s=>s.session_id===session.session_id)!;
         const active=new Set(sessionWorkers(current,stopped.workers).filter(w=>isActiveWorker(w.status)||w.status==="waiting_user").map(w=>w.id));
-        const cancel=(w:WorkerSummary):WorkerSummary=>active.has(w.id)?{...w,status:"canceled"}:w;
         const queued=current.messages.filter(m=>m.status==="queued");
         for (const message of queued) {
           queueInputs.delete(message.message_id);
@@ -923,8 +903,7 @@ export function createPreviewApi(
         }
         const freed=queued.flatMap(m=>m.attachments??[]).reduce((sum,a)=>sum+a.size_bytes,0);
         const updated:Session={...current,status:"idle",updated_at:now(),runtime_activity:undefined,
-          workers:current.workers?.map(cancel),
-          messages:current.messages.filter(m=>m.status!=="queued").map(m=>({...m,workers:m.workers?.map(cancel)}))};
+          messages:current.messages.filter(m=>m.status!=="queued")};
         return publishSession({...adjustPreviewStorage(stopped,-freed),
           workers:stopped.workers.map(w=>active.has(w.worker_id)?{...w,status:"canceled",progress_known:false,detail:""}:w),
           collaborations:stopped.collaborations?.map(c=>!["queued","running","waiting_user"].includes(c.status)?c:
@@ -985,7 +964,7 @@ export function createPreviewApi(
       const expired = previous && Date.parse(stamp) - Date.parse(previous.last_message_at) >= 12*60*60*1000;
       const session = previous && !expired ? previous : {...emptySession(uid("session"),botId,text.slice(0,48)),chat_engine:"codex",chat_model:"",chat_thinking:""};
       const updated: Session = {...session, connector_id:connectorId, connector_kind:channel.kind, external_chat_id:externalChatId,
-        updated_at:stamp, last_message_at:stamp, last_message_preview:text, has_unread:true, unread_count:session.unread_count+1,
+        updated_at:stamp, last_message_at:stamp, last_message_preview:text, unread_count:session.unread_count+1,
         messages:[...session.messages,{message_id:uid("msg"),role:"user",content:text,created_at:stamp}]};
       const sessions = expired ? state.sessions.map(s => s === previous ? {...s,closed_at:stamp} : s) : state.sessions;
       save({...state,sessions:upsert(sessions,updated,"session_id")});
@@ -1044,12 +1023,12 @@ export function createPreviewApi(
     async listWorkspaceTasks() {
       const state = load();
       const open = state.tasks ?? state.projects.flatMap(p => p.tasks ?? []);
-      return {tasks:[...open, ...state.closed_project_tasks ?? []], activities:state.activities ?? []};
+      return {tasks:[...open, ...state.closed_project_tasks ?? []]};
     },
     async listProjectTasks(id) {
       const state=load(),project=state.projects.find(p=>p.project_id===id);
       if(!project)throw new RemoteRequestError("Project not found",404);
-      return {tasks:[...(project.tasks||state.tasks?.filter(t=>t.project_id===id)||[]),...(state.closed_project_tasks||[]).filter(t=>t.project_id===id)],activities:project.activities||[]};
+      return {tasks:[...(project.tasks||state.tasks?.filter(t=>t.project_id===id)||[]),...(state.closed_project_tasks||[]).filter(t=>t.project_id===id)]};
     },
     async listProjectActiveTasks(id) {
       const project = load().projects.find(p => p.project_id === id);
@@ -1130,7 +1109,7 @@ export function createPreviewApi(
         for(const [id,row] of prepared)if(row.session.bot_id===action.bot_id)prepared.delete(id);
       }
       if(action.type==="session.stop"||action.type==="session.queue.cancel"||action.type==="session.queue.interrupt")return mutateQueue(action);
-      const previous={...load(),created_id:undefined,created_session_id:undefined};
+      const previous={...load(),created_id:undefined};
       let reduced:PreviewWorkspace;
       try{reduced=alignProjectMemories(reduceWorkspace({...previous,has_active_workers:undefined},action,currentLanguage()),previous);}
       catch(e){
@@ -1138,7 +1117,7 @@ export function createPreviewApi(
           save({...previous,sessions:previous.sessions.map(chat=>{
             if(chat.session_id!==action.session_id)return chat;
             const messages=chat.messages.map(m=>matchesWorkspaceAction(m,action)?{...m,card_status:"expired" as const}:m);
-            return {...chat,messages,needs_you:needsAttention(messages,previous.items)};
+            return {...chat,messages,needs_you:needsAttention(messages)};
           })});listeners.forEach(listener=>listener());
         }
         throw e;
@@ -1191,11 +1170,7 @@ export function createPreviewApi(
         if (s.session_id !== order.origin_session_id) return s;
         const messages = s.messages.map(m => m.question_card?.collaboration?.id === id
           ? {...m, question_card: {...m.question_card, collaboration: canceled}} : m);
-        const needs_you = messages.some(m => !m.card_status && (m.execution_route ||
-          (m.question_card?.kind === "bot-collaboration"
-            ? m.question_card.collaboration?.status === "waiting_user" && m.question_card.collaboration.expect_reply !== false : m.question_card))) ||
-          state.items.some(item => item.status === "needs-you" && messages.some(m => m.item_ids?.includes(item.item_id)));
-        return {...s, messages, needs_you};
+        return {...s,messages,needs_you:needsAttention(messages)};
       });
       save({...state, sessions:sessions.map(s=>({...s,messages:s.messages.map(m=>m.task_card?.id===id
         ? {...m,task_card:{...m.task_card,status:"canceled"}} : m)})), collaborations});
@@ -1207,28 +1182,24 @@ export function createPreviewApi(
       const linked = state.sessions.filter(session => sessionWorkers(session, state.workers).some(w => w.id === workerId)
         || session.messages.some(m=>m.task_card?.id===workerId && m.task_card.to_kind==="device"));
       const worker = state.workers.find(w => w.worker_id === workerId) ??
-        linked.flatMap(session => sessionWorkers(session, state.workers)).find(w => w.id === workerId) ??
         linked.flatMap(session=>session.messages).find(m=>m.task_card?.id===workerId)?.task_card;
       if (!worker) throw Error("Task not found");
       if (!["pending","queued","running","waiting_user"].includes(worker.status)) return;
 
       const timestamp = now();
-      const updateSummary = (summary: WorkerSummary): WorkerSummary =>
-        summary.id === workerId ? {...summary, status: "canceled", updated_at: timestamp} : summary;
       const workers = state.workers.map(w => w.worker_id === workerId
         ? {...w, status: "canceled" as const, progress_known: false, detail: ""} : w);
       const sessions = state.sessions.map(session => {
         if (!linked.includes(session)) return session;
         const messages = session.messages.map(message => ({
           ...message,
-          ...(message.workers ? {workers: message.workers.map(updateSummary)} : {}),
           ...(message.task_card?.id===workerId ? {task_card:{...message.task_card,status:"canceled",phase:"canceled"}} : {}),
           ...(!message.card_status && message.question_card?.kind === "worker-decision" &&
             message.question_card.worker_decision?.worker_id === workerId ? {card_status: "canceled" as const} : {}),
         }));
-        const updated = {...session, messages, workers: session.workers?.map(updateSummary)};
+        const updated = {...session, messages};
         const active = sessionWorkers(updated, workers).some(w => isActiveWorker(w.status));
-        const needs_you = needsAttention(messages, state.items);
+        const needs_you = needsAttention(messages);
         return {...updated, status: active || messages.some(m => m.status === "sending") ? "running" as const : "idle" as const,
           needs_you, updated_at: timestamp};
       });
@@ -1287,7 +1258,7 @@ export function createPreviewApi(
       const hide=session&&canHideEmptyChat(session)&&!remaining.some(d=>d.session_id===session.session_id)&&
         !s.schedules.some(t=>t.session_id===session.session_id)&&
         !s.collaborations?.some(c=>c.origin_session_id===session.session_id||c.target_session_id===session.session_id)&&
-        !s.tasks?.some(t=>t.session_id===session.session_id)&&!s.activities?.some(a=>a.session_id===session.session_id);
+        !s.tasks?.some(t=>t.session_id===session.session_id);
       if(hide&&s.account)prepared.set(session.session_id,{account:s.account.user_id,session:{...session,draft_attachments:[]}});
       save(adjustPreviewStorage({...s,sessions:hide?s.sessions.filter(row=>row!==session):s.sessions,attachment_drafts:remaining},-draft.attachment.size_bytes));
       await blobs.delete(id);
@@ -1460,10 +1431,8 @@ export function createPreviewApi(
         .flatMap((n) => n.agents.map((a) => ({ ...a, node: n })))
         .find((a) => a.agent_id === req.agent_id && a.enabled && a.node.online);
       const bot = s.bots.find(b => b.bot_id === session.bot_id);
-      // The member's old worker preference is not the engine of an ordinary
-      // chat. Keep validating explicit legacy worker IDs, not cloud chat IDs.
       const cloud = s.nodes.find(n => n.type === "cloud" || n.node_id === "cloud");
-      const implicitAgent = req.agent_id === bot?.default_agent_id || cloud?.agents.some(a => a.agent_id === req.agent_id);
+      const implicitAgent = cloud?.agents.some(a => a.agent_id === req.agent_id);
       if(req.agent_id&&!agent&&!implicitAgent&&!req.dispatch&&!executionIntent(req.content)&&bot?.kind!=="secretary")throw Error("该工作 Agent 不在线，请重新选择");
       const queued=Boolean(req.new_session_id)||req.delivery!=="interrupt"&&(Boolean(session.active_turn_id)||session.messages.some(m=>m.status==="queued"));
       const state=req.delivery==="interrupt"&&!req.new_session_id?stopTurn(s,session):s;

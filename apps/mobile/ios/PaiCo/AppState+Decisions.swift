@@ -97,15 +97,6 @@ extension AppState {
             try await reload()
         }
     }
-    func answerGroupQuestion(sessionID: String, name: String = "", description: String = "", projects: [String] = [], confirm: Bool = true, messageID: String? = nil) async -> Bool {
-        await perform {
-            guard let c = conversations.first(where: { $0.id == sessionID }),
-                  let message = c.pendingDecision(messageID, kind: "group-bootstrap") else { throw SkiffError.invalidInput }
-            let fields = try message.decisionFields(["confirm": confirm, "name": name, "description": description, "project_ids": projects])
-            try await endpoint.answerGroup(self, sessionID: sessionID, fields: fields)
-            try await reload()
-        }
-    }
     func cancelCollaboration(_ collaboration: BotCollaboration) async {
         await perform {
             try await endpoint.cancelCollaboration(self, collaboration: collaboration)
@@ -116,11 +107,7 @@ extension AppState {
         let success = await perform {
             let worker = workspace.workers.first { $0.id == workerID }
             let active = worker?.active ?? conversations.contains { conversation in
-                (conversation.workers ?? []).contains { $0.id == workerID && $0.active } ||
-                    conversation.messages.contains { message in
-                        (message.workers ?? []).contains { $0.id == workerID && $0.active } ||
-                            (message.pendingCard && message.workerDecision?.worker_id == workerID)
-                    }
+                conversation.messages.contains { $0.pendingCard && $0.workerDecision?.worker_id == workerID }
             }
             guard active else { throw SkiffError.invalidInput }
             try await endpoint.cancelWorker(self, workerID: workerID)
@@ -134,31 +121,18 @@ extension AppState {
     }
 
     func applyWorkerCancellation(workerID: String, sessionID: String?) {
-        let canceled = SessionWorker(id: workerID, status: "canceled", summary: nil, error: nil, updated_at: Conversation.now())
         if let w = workspace.workers.firstIndex(where: { $0.id == workerID }) {
-            workspace.workers[w].status = canceled.status
+            workspace.workers[w].status = "canceled"
             workspace.workers[w].log_summary = preferences.text("用户取消任务", "Cancelled by user")
         }
         for i in conversations.indices {
             var conversation = conversations[i]
             let affected = conversation.id == sessionID ||
-                (conversation.worker_ids ?? []).contains(workerID) ||
-                (conversation.workers ?? []).contains { $0.id == workerID } ||
-                conversation.messages.contains { message in
-                    (message.worker_ids ?? []).contains(workerID) ||
-                        (message.workers ?? []).contains { $0.id == workerID } ||
-                        message.workerDecision?.worker_id == workerID
-                }
+                conversation.messages.contains { $0.task_card?.id == workerID || $0.workerDecision?.worker_id == workerID }
             guard affected else { continue }
-            var workers = conversation.workers ?? []
-            workers.upsert(canceled)
-            conversation.workers = workers
             for m in conversation.messages.indices {
-                if (conversation.messages[m].worker_ids ?? []).contains(workerID) ||
-                    (conversation.messages[m].workers ?? []).contains(where: { $0.id == workerID }) {
-                    var messageWorkers = conversation.messages[m].workers ?? []
-                    messageWorkers.upsert(canceled)
-                    conversation.messages[m].workers = messageWorkers
+                if conversation.messages[m].task_card?.id == workerID {
+                    conversation.messages[m].task_card?.status = "canceled"
                 }
                 if conversation.messages[m].workerDecision?.worker_id == workerID, conversation.messages[m].pendingCard {
                     conversation.messages[m].card_status = "canceled"
@@ -167,9 +141,9 @@ extension AppState {
             let otherWorkers = workspace.workers.filter { $0.session_id == conversation.id }
 
             let collaborating = workspace.collaborations.contains { $0.affectsSession(conversation.id) && $0.executing }
-            conversation.status = conversation.foregroundBusy || collaborating || conversation.executingWorkers ||
+            conversation.status = conversation.foregroundBusy || collaborating ||
                 otherWorkers.contains { ["queued", "running"].contains($0.status) } ? "running" : "idle"
-            conversation.updated_at = canceled.updated_at
+            conversation.updated_at = Conversation.now()
             conversations[i] = conversation
             endpoint.didCancelWorker(self, sessionID: conversation.id)
         }

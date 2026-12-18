@@ -218,11 +218,11 @@ func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
 		f.fact("SELECT FROM projects WHERE id=$1 AND context_note='verified'", f.project)
 		f.tool(token, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": f.code, "name": "forbidden"}}, 400)
 		f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find"}}, 200)
-		r := httptest.NewRequest("POST", "/api/v1/tasks/"+c.TaskID+"/cancel", nil)
+		r := httptest.NewRequest("PATCH", "/api/v1/tasks/"+c.TaskID, strings.NewReader(`{"status":"canceled"}`))
 		r.SetPathValue("id", c.TaskID)
 		r = r.WithContext(context.WithValue(r.Context(), contextKey{}, p))
 		f.a.cancelCollaboration(ctx, p, nil, msg)
-		f.a.taskHTTP(httptest.NewRecorder(), r, "canceled")
+		f.a.taskHTTP(httptest.NewRecorder(), r, "")
 		if origin, _, _ := continuationSource(ctx, f.a.db, c); origin != "" {
 			t.Error("canceled schedule retained authority")
 		}

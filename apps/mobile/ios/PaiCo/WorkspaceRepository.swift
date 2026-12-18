@@ -65,7 +65,6 @@ protocol WorkspaceRepository: AnyObject {
     func approve(_ state: AppState, sessionID: String, current: ChatMessage, approval: String, task: String, decision: String) async throws -> String
     func answerWorkspace(_ state: AppState, sessionID: String, message: ChatMessage, action: WorkspaceAction, choice: String) async throws
     func answerRelation(_ state: AppState, sessionID: String, proposal: RelationProposal, choice: String, fields: [String: Any]) async throws
-    func answerGroup(_ state: AppState, sessionID: String, fields: [String: Any]) async throws
     func cancelCollaboration(_ state: AppState, collaboration: BotCollaboration) async throws
     func cancelWorker(_ state: AppState, workerID: String) async throws
     func didCancelWorker(_ state: AppState, sessionID: String)
@@ -75,7 +74,7 @@ protocol WorkspaceRepository: AnyObject {
     // MARK: - Members and projects
     func saveProfile(_ state: AppState, bot: Bot, baseline: Bot, current: Bot) async throws
     func saveSkills(_ state: AppState, botID: String, current: Set<String>, additions: Set<String>, removals: Set<String>) async throws
-    func updateItem(_ state: AppState, item: Item, status: String, decision: String, fields: [String: Any]) async throws
+    func answerTask(_ state: AppState, task: String, fields: [String: Any]) async throws
     func retryNotification(_ state: AppState, notice: UserNotification) async throws
     func dismissNotification(_ state: AppState, notice: UserNotification) async throws
     func deleteBot(_ state: AppState, bot: Bot) async throws

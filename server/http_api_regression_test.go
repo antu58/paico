@@ -24,6 +24,9 @@ func TestCanonicalResourceRoutes(t *testing.T) {
 	}
 	for _, retired := range []string{
 		"GET /api/v1/chat/resources", "GET /api/v1/cloud-agents", "PATCH /api/v1/cloud-agents", "PATCH /api/v1/sessions/{id}", "POST /api/v1/tasks/{id}/done",
+		"GET /api/v1/projects/{id}/tasks", "POST /api/v1/projects/{id}/tasks", "POST /api/v1/tasks/{id}/complete", "POST /api/v1/tasks/{id}/cancel",
+		"POST /api/v1/items", "PATCH /api/v1/items/{id}", "DELETE /api/v1/items/{id}", "DELETE /api/v1/tasks/{id}", "POST /api/v1/bots/{id}/tool-chat",
+		"POST /api/v1/projects/bootstrap", "POST /api/v1/project-groups/bootstrap", "POST /api/v1/sessions/{id}/group-question",
 		"GET /api/v1/items", "GET /api/v1/items/{id}", "GET /api/v1/connectors", "GET /api/v1/connectors/{id}", "PATCH /api/v1/connectors/{id}", "POST /api/v1/connectors/{id}/test",
 		"POST /api/v1/connectors", "DELETE /api/v1/connectors/{id}", "GET /api/v1/connectors/{id}/status",
 		"GET /api/v1/bots/{id}/webhooks", "POST /api/v1/bots/{id}/webhooks", "PATCH /api/v1/bots/{id}/webhooks/{webhookId}",
@@ -35,8 +38,8 @@ func TestCanonicalResourceRoutes(t *testing.T) {
 	}
 	for _, current := range []string{
 		"GET /api/v1/secrets", "POST /api/v1/secrets", "PATCH /api/v1/secrets/{id}", "DELETE /api/v1/secrets/{id}", "POST /api/v1/secrets/{id}/reveal",
-		"GET /api/v1/chat-resources", "GET /api/v1/cloud/agents", "PATCH /api/v1/cloud/preferences", "PATCH /api/v1/sessions/{id}/state", "POST /api/v1/tasks/{id}/complete",
-		"POST /api/v1/items", "PATCH /api/v1/items/{id}", "DELETE /api/v1/items/{id}", "POST /api/v1/bots/{id}/connectors/{connectorId}/test", "POST /api/v1/webhooks/inbound/{publicId}",
+		"GET /api/v1/chat-resources", "GET /api/v1/cloud/agents", "PATCH /api/v1/cloud/preferences", "PATCH /api/v1/sessions/{id}/state", "PATCH /api/v1/tasks/{id}",
+		"POST /api/v1/bots/{id}/connectors/{connectorId}/test", "POST /api/v1/webhooks/inbound/{publicId}",
 		"HEAD /api/v1/users/{userId}/avatar/{sha256}", "GET /api/v1/workers/{id}/skills/{skill}/{version}",
 	} {
 		if operations[current] == "" {
@@ -183,17 +186,38 @@ func TestItemDecisionCancellationAtomic(t *testing.T) {
 	a := platformTestApp(t)
 	p, _ := reauditOwner(t, a)
 	ctx := context.Background()
-	for _, test := range []struct{ state, card, outcome string }{{"canceled", "canceled", "revoked"}, {"doing", "expired", "revoked"}, {"done", "confirmed", "accepted"}} {
-		item := platformObject(t, callPlatform(t, a, "POST", "/api/v1/items", "create_items", `{"title":"review","status":"needs-you","question_card":{"title":"Review","fields":[{"id":"one","label":"Choose","mode":"single"}]}}`, false, 201))
+	for _, test := range []struct{ state, card, outcome string }{{"canceled", "canceled", "revoked"}, {"done", "confirmed", "accepted"}} {
+		item := platformObject(t, callPlatform(t, a, "POST", "/api/v1/tasks", "createTask", `{"title":"review"}`, false, 201))
 		key := item["id"].(string)
-		var activity string
-		must(a.db.QueryRow("SELECT id FROM decisions WHERE user_id=$1 AND task_id=$2 AND kind='item-decision'", p.UserID, key).Scan(&activity))
+		path := "/api/v1/tasks/" + key
+		task := platformObject(t, callPlatform(t, a, "PATCH", path, "updateTask", `{"status":"needs-you"}`, false, 200))
+		var card struct {
+			Task     string `json:"task_id"`
+			Activity string `json:"activity_id"`
+			Version  int    `json:"version"`
+			Decision string `json:"decision"`
+		}
+		read := func() {
+			var raw []byte
+			must(a.db.QueryRow("SELECT "+publicQuestion+" FROM decisions d WHERE user_id=$1 AND task_id=$2 AND kind='item-decision'", p.UserID, key).Scan(&raw))
+			must(json.Unmarshal(raw, &card))
+		}
+		read()
+		activity := card.Activity
+		if card.Task != key || activity == "" || float64(card.Version) != task["version"] {
+			t.Fatal("missing original task binding", card)
+		}
+		callPlatform(t, a, "PATCH", path, "updateTask", fmt.Sprintf(`{"task_id":%q,"activity_id":%q,"status":"done","decision":"yes","expected_version":%d}`, key, activity, card.Version+1), false, 409)
 		patch := func(ref string, status int) {
-			callPlatform(t, a, "PATCH", "/api/v1/items/"+key, "update_items", fmt.Sprintf(`{"task_id":%q,"activity_id":%q,"status":%q,"decision":""}`, key, ref, test.state), false, status)
+			callPlatform(t, a, "PATCH", path, "updateTask", fmt.Sprintf(`{"task_id":%q,"activity_id":%q,"status":%q,"decision":"yes","expected_version":%v}`, key, ref, test.state, task["version"]), false, status)
 		}
 		patch(id(), 409)
 		patch(activity, 200)
 		patch(activity, 409)
+		read()
+		if (card.Decision == "yes") != (test.state == "done") {
+			t.Fatal("inconsistent historical answer", card)
+		}
 		if !exists(ctx, a.db, `SELECT FROM items i JOIN decisions d ON d.task_id=i.id JOIN session_messages m ON m.id=d.id JOIN bot_sessions s ON s.id=m.session_id
             JOIN event_outbox e ON e.resource_id=s.id AND e.type='question.updated' AND e.payload->>'activity_id'=d.id
             WHERE i.id=$1 AND i.status=$2 AND `+publicCardStatus+`=$3 AND d.status=$4 AND NOT s.needs_you AND NOT EXISTS(SELECT FROM notification_intents n WHERE n.user_id=d.user_id AND n.decisions ? d.id AND n.due_at IS NOT NULL)
@@ -212,6 +236,10 @@ func TestOwnerTaskIntentAndVersion(t *testing.T) {
 	task := create("review", 201)
 	if task["id"] != create("review", 201)["id"] {
 		t.Fatal("duplicate task")
+	}
+	retry := platformObject(t, callPlatform(t, a, "POST", "/api/v1/tasks", "createTask", `{"project_id":null,"title":"review","client_request_id":"create-one"}`, false, 201))
+	if retry["id"] != task["id"] {
+		t.Fatal("explicit null changed unassigned task receipt")
 	}
 	create("other", 409)
 	if !exists(context.Background(), a.db, "SELECT 1 FROM items WHERE user_id=$1 HAVING count(*)=1", p.UserID) {

@@ -27,7 +27,6 @@ class Stage2TasksWorkspaceTest {
 
         assertEquals("task-preview-config", updateMsg.decisionTaskId)
         val card = requireNotNull(updateMsg.question_card)
-        assertTrue(runCatching { repo.cancelQuestion(updateSession.id, updateMsg) }.exceptionOrNull() is IllegalArgumentException)
         for (invalid in listOf(updateMsg.copy(question_card = card.copy(task_id = "other")),
             updateMsg.copy(id = "wrong", question_card = card.copy(activity_id = "wrong")))) {
             val failure = runCatching { repo.answerWorkspaceAction(updateSession.id, invalid, "cancel") }.exceptionOrNull()
@@ -120,8 +119,6 @@ class Stage2TasksWorkspaceTest {
         val apiTask = p3.resolvedActiveTasks(initial).single { it.id == "task-preview-api" }
         assertEquals(releaseTask.session_id, apiTask.session_id)
         assertEquals(listOf("device_run", "collaboration"), releaseTask.activities.map { it.activity_type })
-        assertTrue(p1.resolvedIndependentActivities(initial).any { it.id == "w-stage2-indep" && it.task_id == null })
-        assertTrue(p3.resolvedIndependentActivities(initial).any { it.id == "collab-stage2-summary" && it.task_id == null })
 
         // On-demand history query returns closed tasks
         val allP1 = repo.projectTasks("p-1", "all")
@@ -151,11 +148,9 @@ class Stage2TasksWorkspaceTest {
         val topLevelOnly = Workspace(
             projects = listOf(Project("p-top", "Top")),
             tasks = listOf(ProjectTask("t1", "p-top", title = "Top task", status = "doing")),
-            activities = listOf(ProjectActivity("a1", "device_run", "running", project_id = "p-top", task_id = null))
         )
         assertTrue(topLevelOnly.projects.single().hasStructuredTasks(topLevelOnly))
         assertEquals(listOf("t1"), topLevelOnly.projects.single().resolvedActiveTasks(topLevelOnly).map { it.id })
-        assertEquals(listOf("a1"), topLevelOnly.projects.single().resolvedIndependentActivities(topLevelOnly).map { it.id })
 
         val legacyWorkspace = Workspace(projects = listOf(Project("p-legacy", "Legacy")))
         assertFalse(legacyWorkspace.projects.single().hasStructuredTasks(legacyWorkspace))

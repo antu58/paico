@@ -25,7 +25,11 @@ const publicCardStatus = `CASE d.status
  WHEN 'declined' THEN coalesce(d.revocation_reason,'denied') WHEN 'expired' THEN 'expired'
  WHEN 'revoked' THEN CASE WHEN d.revocation_reason='canceled' THEN 'canceled' ELSE 'expired' END END`
 
-const publicQuestion = `CASE WHEN d.answer_json IS NULL THEN d.payload_json->'card'
+const publicQuestion = `CASE WHEN d.kind='item-decision' THEN
+ (SELECT d.payload_json->'card' || jsonb_build_object('title',i.title,'description',concat_ws(E'\n',nullif(i.description,''),nullif(i.question_card->>'title',i.title),i.question_card->>'description'),
+ 'fields',i.question_card->'fields','version',i.version,'decision',CASE WHEN d.status='accepted' THEN i.decision END)
+ FROM items i WHERE (i.user_id,i.id)=(d.user_id,d.task_id))
+ WHEN d.answer_json IS NULL THEN d.payload_json->'card'
  ELSE jsonb_set(d.payload_json->'card','{worker_decision,answer}',d.answer_json) END`
 
 const messageDecision = ` LEFT JOIN decisions d ON (d.user_id,d.session_id,d.id)=($1,m.session_id,m.id) `
@@ -87,7 +91,7 @@ func settleDecision(ctx context.Context, t *sql.Tx, user, session, activity, sta
        updated_at=clock_timestamp(),decided_at=clock_timestamp()
        FROM items i WHERE (d.user_id,d.session_id,d.id)=($1,$2,$3) AND d.status='pending' AND (i.user_id,i.id)=(d.user_id,d.task_id)
        AND ($4<>'accepted' OR ((d.expires_at IS NULL OR d.expires_at>clock_timestamp()) AND
-        (d.kind='worker-decision' OR d.kind='item-decision' OR (i.epoch=d.task_epoch AND i.status IN `+taskActive+`))))`, user, session, activity, outcome, status, answer)
+        (d.kind='worker-decision' OR (i.epoch=d.task_epoch AND i.status IN `+taskActive+`))))`, user, session, activity, outcome, status, answer)
 	must(err)
 	n, err := res.RowsAffected()
 	must(err)

@@ -705,8 +705,8 @@ struct Repository {
     struct Snapshot: Decodable {
         var cursor: String?
         var resync_required: Bool?
-        var bots: [Bot]?; var items: [Item]?; var projects: [Project]?; var groups: [GroupRecord]?
-        var tasks: [ProjectTask]?; var activities: [ProjectActivity]?
+        var bots: [Bot]?; var projects: [Project]?; var groups: [GroupRecord]?
+        var tasks: [ProjectTask]?
         var skills: [Skill]?; var nodes: [Node]?; var workers: [Worker]?; var sessions: [Conversation]?
         var collaborations: [BotCollaboration]?
         var session_ids: [String]?
@@ -718,7 +718,7 @@ struct Repository {
         var cloud_setup: CloudSetupPatch = .absent
 
         var isFull: Bool {
-            bots != nil && items != nil && projects != nil && groups != nil && skills != nil &&
+            bots != nil && tasks != nil && projects != nil && groups != nil && skills != nil &&
             nodes != nil && workers != nil && sessions != nil
         }
 
@@ -736,10 +736,8 @@ struct Repository {
                 w.skills = skills
                 w.skillContent = Dictionary(uniqueKeysWithValues: skills.map { ($0.id, $0.content ?? "") })
             }
-            if let items { w.items = items }
             if let projects { w.projects = projects }
             if let tasks { w.tasks = tasks }
-            if let activities { w.activities = activities }
             if let groups { w.groups = groups }
             if let nodes { w.nodes = nodes }
             if let workers { w.workers = workers }
@@ -818,11 +816,11 @@ struct Repository {
     }
     func tasks(projectID: String? = nil, status: String = "active", taskCode: String? = nil,
                taskID: String? = nil) async throws -> TaskProjection {
-        let path = projectID.map { "/projects/" + HTTPClient.segment($0) + "/tasks" } ?? "/tasks"
         var query = ["status": status]
+        query["project_id"] = projectID
         query["task_code"] = taskCode
         query["task_id"] = taskID
-        return try await get(Self.base + path + "?" + HTTPClient.form(query))
+        return try await get(Self.base + "/tasks?" + HTTPClient.form(query))
     }
     func projectTasks(_ id: String, status: String = "all") async throws -> TaskProjection {
         try await tasks(projectID: id, status: status)
@@ -831,8 +829,8 @@ struct Repository {
                            status: String = "planned", requestID: String = UUID().uuidString) async throws -> ProjectTask {
         var fields = ["title": title, "status": status, "client_request_id": requestID]
         if !description.isEmpty { fields["description"] = description }
-        let path = projectID.map { "/projects/" + HTTPClient.segment($0) } ?? ""
-        return try await write(Self.base + path + "/tasks", "POST", fields)
+        fields["project_id"] = projectID
+        return try await write(Self.base + "/tasks", "POST", fields)
     }
     func linkTask(_ id: String, projectID: String?, version: Int? = nil) async throws -> TaskMutationResult {
         guard projectID != "" else { throw SkiffError.invalidInput }
@@ -848,10 +846,10 @@ struct Repository {
         try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/start", "POST", taskFields([:], version))
     }
     func completeTask(_ id: String, version: Int? = nil) async throws -> TaskMutationResult {
-        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/complete", "POST", taskFields([:], version))
+        try await write(Self.base + "/tasks/" + HTTPClient.segment(id), "PATCH", taskFields(["status": "done"], version))
     }
     func cancelTask(_ id: String, version: Int? = nil) async throws -> TaskMutationResult {
-        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/cancel", "POST", taskFields([:], version))
+        try await write(Self.base + "/tasks/" + HTTPClient.segment(id), "PATCH", taskFields(["status": "canceled"], version))
     }
     func reopenProjectTask(id: String, summary: String? = nil, version: Int? = nil) async throws -> TaskReopenResult {
         let fields: [String: Any] = summary.map { ["summary": $0] } ?? [:]

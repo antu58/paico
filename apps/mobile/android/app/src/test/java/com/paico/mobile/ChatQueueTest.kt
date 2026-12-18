@@ -41,8 +41,8 @@ class ChatQueueTest {
         fun row(id: String, time: String, role: String = "assistant") =
             Message(role, id, id, createdAt = "2026-12-12T$time")
         val user = row("u", "16:16:00Z", "user").copy(turnId = "a")
-        val first = row("w1", "16:17:00Z").copy(worker_ids = listOf("1"))
-        val second = row("w2", "16:19:00Z").copy(worker_ids = listOf("2"), activityTurnId = "a")
+        val first = row("w1", "16:17:00Z").copy(activityTurnId = "a")
+        val second = row("w2", "16:19:00Z").copy(activityTurnId = "a")
         val reply = row("r", "16:22:00Z").copy(replyToMessageId = "u", turnId = "a")
         val receipt = row("receipt", "16:22:49Z")
         val rows = listOf(reply, second, receipt, first, user, second).map { Message.from(it.wire()) }
@@ -101,7 +101,7 @@ class ChatQueueTest {
                 val session = repo.stopAll("preview-timeline")
                 assertFalse(requireNotNull(session.runtimeActivity).running)
                 assertNull(session.activeTurnId)
-                assertEquals(listOf("succeeded", "canceled"), session.workers.map { it.status })
+            assertEquals(listOf("succeeded", "canceled"), session.messages.mapNotNull { it.task_card?.status })
                 assertEquals(session.runtimeActivity, events.last().runtimeActivity)
             }
         } finally { preview.disableLiveChat() }
@@ -155,7 +155,7 @@ class ChatQueueTest {
             repo.stopChat("s-3", requireNotNull(session().activeTurnId))
             assertNull(session().activeTurnId)
             assertEquals("running", session().status)
-            assertTrue(session().workers.any { it.canCancel })
+        assertTrue(repo.load().workers.any { it.session_id == "s-3" && it.status == "running" })
             assertTrue(events.any { it.type == "chat.stream.end" && it.payload.str("status") == "canceled" })
             assertTrue(events.any { it.type == "session.updated" })
         } finally { preview.disableLiveChat() }

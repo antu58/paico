@@ -472,17 +472,19 @@ export class Smoke {
     const card = original?.question_card?.worker_decision;
     assert.ok(original?.question_card?.task_id === c.task.id && original.question_card.activity_id === original.id, 'C5 invalid original card');
     assert.ok(card && card.question_id === pending.pending_question_id, 'C5 decision not in original session');
-    const action = async (op, status) => {
-      const row = await this.api.post(API + '/tasks/' + c.task.id + '/' + op, {}, [200]);
+    const action = async status => {
+      const path = API + '/tasks/' + c.task.id;
+      const row = status === 'doing' ? await this.api.post(path + '/reopen', {}, [200])
+        : await this.api.call('PATCH', path, {status}, [200]);
       assert.equal(row.status, status);
       assert.equal(row.closed_at === null, status === 'doing');
       return row;
     };
-    await action('complete','done'); await action('complete','done');
+    await action('done'); await action('done');
     assert.equal((await this.api.get(API + '/workers/' + pending.id)).status, 'waiting_user', 'C5 complete killed device');
-    await action('reopen','doing'); await action('reopen','doing');
-    await action('cancel','canceled'); await action('cancel','canceled');
-    await action('reopen','doing');
+    await action('doing'); await action('doing');
+    await action('canceled'); await action('canceled');
+    await action('doing');
     const choice = card.options.find(o => o.id !== 'cancel' && o.id !== 'reject' && o.style !== 'danger');
     assert.ok(choice, 'C5 card has no continue option');
     const decision = { task_id: original.question_card.task_id, activity_id: original.question_card.activity_id,
@@ -562,7 +564,7 @@ export class Smoke {
     // model accidentally chose the wrong project. Never delete that project.
     for (const [session, bot] of this.sessions) await best('cancel isolated tasks', async () => {
       for (const task of await this.tasks(session)) if (task.bot_id === bot && taskActive(task)) {
-        await this.api.post(API + '/tasks/' + task.id + '/cancel', {}, [200,404,409]);
+        await this.api.call('PATCH', API + '/tasks/' + task.id, {status:'canceled'}, [200,404,409]);
       }
     });
     for (const project of this.projects) {

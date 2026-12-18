@@ -524,7 +524,7 @@ func TestSchedulesPostgres(t *testing.T) {
 		if task.Status != "doing" {
 			t.Fatal("stranded scheduled task", task)
 		}
-		call("POST", "/api/v1/tasks/"+task.ID+"/cancel", "cancelTask", p, "", map[string]any{}, 200)
+		call("PATCH", "/api/v1/tasks/"+task.ID, "updateTask", p, "", map[string]any{"status": "canceled"}, 200)
 	}
 	exec(ctx, db, `UPDATE bots SET name='小秘书新名' WHERE user_id=$1 AND id=$2`, p.UserID, creator)
 	exec(ctx, db, `UPDATE bots SET name='经理新名' WHERE user_id=$1 AND id=$2`, p.UserID, executor)

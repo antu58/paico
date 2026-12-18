@@ -150,7 +150,7 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 	created := f.direct(f.sender, "create_pai", args, 201)
 	key, ok := created["id"].(string)
 	if !ok || !validID.MatchString(key) || created["name"] != args["name"] || created["summary"] != args["summary"] || created["persona"] != args["persona"] ||
-		created["role_type"] != "design" || created["kind"] != "project" || created["is_protected"] != false || created["avatar"] != ordinaryAvatarIDs[1] {
+		created["role_type"] != "design" || created["kind"] != "project" || created["is_protected"] != nil || created["avatar"] != ordinaryAvatarIDs[1] {
 		t.Fatal("unexpected Pai", created)
 	}
 	asset := a.avatars.catalog[created["avatar"].(string)]

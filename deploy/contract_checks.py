@@ -97,12 +97,8 @@ def verify_project_active_tasks_contract(contract):
         ("GET", "/api/v1/tasks", "listTasks"),
         ("POST", "/api/v1/tasks", "createTask"),
         ("POST", "/api/v1/sessions/{id}/approvals/{approval}", "answerApproval"),
-        ("GET", "/api/v1/projects/{id}/tasks", "listProjectTasks"),
-        ("POST", "/api/v1/projects/{id}/tasks", "createProjectTask"),
         ("POST", "/api/v1/tasks/{id}/start", "startTask"),
         ("PATCH", "/api/v1/tasks/{id}", "updateTask"),
-        ("POST", "/api/v1/tasks/{id}/complete", "completeTask"),
-        ("POST", "/api/v1/tasks/{id}/cancel", "cancelTask"),
         ("POST", "/api/v1/tasks/{id}/reopen", "reopenTask")
     }, "Project active tasks must require skiff.access in the Core runtime contract")
 

@@ -53,7 +53,7 @@ class WorkerCancellationUiTest {
             releaseHistory.complete(Unit)
         }
         compose.waitUntil(10_000) {
-            !model.busy && model.book.sessions.single { it.id == "s-3" }.messages.single { it.id == "m-3-worker" }.workers
+            !model.busy && model.workspace.workers
                 .single { it.id == "w-queued" }.status == "canceled"
         }
         compose.onNodeWithTag("stop-w-queued").assertDoesNotExist()
@@ -113,15 +113,14 @@ class WorkerCancellationUiTest {
         queued.assertIsDisplayed().assertIsEnabled().assert(hasContentDescription(label, substring = true))
         running.assertIsDisplayed().assertIsEnabled().assert(hasContentDescription(label, substring = true))
         queued.performClick()
-        compose.waitUntil(10_000) { session().workers.single { it.id == "w-queued" }.status == "canceled" }
+        compose.waitUntil(10_000) { model.workspace.workers.single { it.id == "w-queued" }.status == "canceled" }
         queued.assertDoesNotExist()
         running.assertIsDisplayed().assertIsEnabled()
         assertEquals("running", session().status)
         running.performClick()
-        compose.waitUntil(10_000) { session().status == "idle" && session().workers.all { it.status == "canceled" } }
+        compose.waitUntil(10_000) { session().status == "idle" && model.workspace.workers.filter { it.session_id == "s-3" }.all { it.status == "canceled" } }
         running.assertDoesNotExist()
-        compose.onAllNodes(hasText(if (english) "Canceled" else "已取消", substring = true) and
-            hasAnyAncestor(hasTestTag("message-m-3-worker")), useUnmergedTree = true).assertCountEquals(2)
+        assertEquals(2, session().messages.count { it.task_card?.status == "canceled" })
         shot("settled")
 
         compose.runOnIdle { model.openChat("bot-3", "s-audit-worker") }

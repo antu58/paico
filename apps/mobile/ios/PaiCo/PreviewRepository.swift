@@ -47,7 +47,7 @@ final class PreviewRepository: WorkspaceRepository {
         let chat = state.conversations[i]
         let space = state.workspace
         let waiting = space.workers.contains { $0.session_id == sessionID && $0.status == "waiting_user" }
-        state.conversations[i].needs_you = waiting || !chat.attentionEntries(collaborations: space.collaborations, items: space.items).isEmpty
+        state.conversations[i].needs_you = waiting || !chat.attentionEntries(collaborations: space.collaborations).isEmpty
     }
 
     // MARK: - Account and sync
@@ -195,7 +195,7 @@ final class PreviewRepository: WorkspaceRepository {
     }
 
     func deleteConversation(_ state: AppState, c: Conversation) async throws {
-        if let current = state.conversations.first(where: { $0.id == c.id }), current.activeWorkers { throw SkiffError.http(409, "ACTIVE_WORKERS_EXIST") }
+        if state.workspace.workers.contains(where: { $0.session_id == c.id && $0.active }) { throw SkiffError.invalidInput }
         for i in state.workspace.schedules.indices where state.workspace.schedules[i].session_id == c.id { state.workspace.schedules[i].session_id = nil }
     }
 
@@ -487,11 +487,6 @@ final class PreviewRepository: WorkspaceRepository {
         state.conversations[i].receive(choice == "skip" ? state.preferences.text("已取消", "Canceled") : state.preferences.text("已确认", "Confirmed"), isVisible: state.activeConversation == sessionID)
     }
 
-    func answerGroup(_ state: AppState, sessionID: String, fields: [String: Any]) async throws {
-        // Preview does not offer group proposals.
-        throw SkiffError.invalidInput
-    }
-
     func cancelCollaboration(_ state: AppState, collaboration: BotCollaboration) async throws {
         if let index = state.workspace.collaborations.firstIndex(where: { $0.id == collaboration.id }) {
             state.workspace.collaborations[index].status = "canceled"
@@ -516,15 +511,9 @@ final class PreviewRepository: WorkspaceRepository {
         }
         // Offline preview acknowledges the choice only; it never runs a task.
         let status = canceled ? "canceled" : "succeeded"
-        let result = SessionWorker(id: current.worker_id, status: status,
-                                   summary: nil, error: nil, updated_at: Conversation.now())
-        state.conversations[c].workers?.upsert(result)
-        for m in state.conversations[c].messages.indices where state.conversations[c].messages[m].workers?.contains(where: { $0.id == result.id }) == true {
-            state.conversations[c].messages[m].workers?.upsert(result)
-        }
-        if let w = state.workspace.workers.firstIndex(where: { $0.id == result.id }) {
-            state.workspace.workers[w].status = result.status
-            state.workspace.workers[w].log_summary = result.summary ?? ""
+        if let w = state.workspace.workers.firstIndex(where: { $0.id == current.worker_id }) {
+            state.workspace.workers[w].status = status
+            state.workspace.workers[w].log_summary = ""
         }
     }
 
@@ -547,28 +536,23 @@ final class PreviewRepository: WorkspaceRepository {
         let worker = Worker(id: UUID().uuidString, bot_id: bot.id, task: request, status: "queued", node_id: node, engine: engine, log_summary: "", session_id: sessionID, model: route.model, thinking: route.thinking)
         state.workspace.workers.append(worker)
         state.settleDecision(sessionID: sessionID, task: task, activity: pendingMessage.id, status: "confirmed")
-        let progress = SessionWorker(id: worker.id, status: "queued", summary: nil, error: nil, updated_at: Conversation.now())
         var workerMessage = ChatMessage(user: false, content: "")
-        workerMessage.created_at = Conversation.now()
-        workerMessage.worker_ids = [worker.id]
-        workerMessage.workers = [progress]
-        let workerMessageID = workerMessage.id
+        workerMessage.task_card = .previewDevice(worker.id, task: request, status: worker.status)
         state.conversations[index].receive(workerMessage, preview: String(worker.task.prefix(160)), isVisible: state.activeConversation == sessionID)
-        state.conversations[index].worker_ids = (state.conversations[index].worker_ids ?? []) + [worker.id]
-        state.conversations[index].workers = (state.conversations[index].workers ?? []) + [progress]
-        state.conversations[index].status = "running"
+        if state.conversations[index].runtime_activity == nil {
+            state.conversations[index].runtime_activity = RuntimeActivity(running: false, active_turn: false, running_workers: 0,
+                active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
+        }
+        refreshRuntime(state, sessionID)
 
         Task { [weak state, weak self] in
             try? await Task.sleep(for: .milliseconds(100))
             guard let state, let self, state.endpoint === self,
                   let queued = state.workspace.workers.firstIndex(where: { $0.id == worker.id && $0.status == "queued" }),
                   let sessionIndex = state.conversations.firstIndex(where: { $0.id == sessionID }),
-                  let messageIndex = state.conversations[sessionIndex].messages.firstIndex(where: { $0.id == workerMessageID }) else { return }
-            var active = progress
-            active.status = "running"
-            state.workspace.workers[queued].status = active.status
-            state.conversations[sessionIndex].workers = state.conversations[sessionIndex].workers?.map { $0.id == worker.id ? active : $0 }
-            state.conversations[sessionIndex].messages[messageIndex].workers = [active]
+                  let messageIndex = state.conversations[sessionIndex].messages.firstIndex(where: { $0.task_card?.id == worker.id }) else { return }
+            state.workspace.workers[queued].status = "running"
+            state.conversations[sessionIndex].messages[messageIndex].task_card?.status = "running"
             try? await Task.sleep(for: .milliseconds(1900))
             guard state.endpoint === self,
                   let w = state.workspace.workers.firstIndex(where: { $0.id == worker.id && $0.active }),
@@ -579,11 +563,9 @@ final class PreviewRepository: WorkspaceRepository {
                 state.workspace.bots[b].last_node_id = node
                 state.workspace.bots[b].last_engine = engine
             }
-            let terminal = SessionWorker(id: worker.id, status: "succeeded", summary: state.workspace.workers[w].log_summary, error: nil, updated_at: Conversation.now())
-            state.conversations[c].workers = state.conversations[c].workers?.map { $0.id == worker.id ? terminal : $0 }
-            if let m = state.conversations[c].messages.firstIndex(where: { $0.id == workerMessageID }) { state.conversations[c].messages[m].workers = [terminal] }
-            state.conversations[c].status = state.conversations[c].executingWorkers ? "running" : "idle"
-            if state.activeConversation != sessionID { state.conversations[c].has_unread = true; state.conversations[c].unread_count += 1 }
+            if let m = state.conversations[c].messages.firstIndex(where: { $0.task_card?.id == worker.id }) { state.conversations[c].messages[m].task_card?.status = "done" }
+            self.refreshRuntime(state, sessionID)
+            if state.activeConversation != sessionID { state.conversations[c].unread_count += 1 }
         }
     }
 
@@ -608,14 +590,18 @@ final class PreviewRepository: WorkspaceRepository {
         state.workspace.botDetails[botID, default: .init()].skills = current.union(additions).subtracting(removals)
     }
 
-    func updateItem(_ state: AppState, item: Item, status: String, decision: String, fields: [String: Any]) async throws {
-        var next = item; next.status = status; next.decision = decision; state.workspace.items.upsert(next)
-        if let id = item.session_id { refreshAttention(state, id) }
+    func answerTask(_ state: AppState, task: String, fields: [String: Any]) async throws {
+        guard let activity = fields["activity_id"] as? String,
+              let c = state.conversations.firstIndex(where: { $0.pendingDecision(activity, kind: "item-decision")?.decisionTaskID == task }),
+              let m = state.conversations[c].messages.firstIndex(where: { $0.id == activity }) else { throw SkiffError.invalidInput }
+        state.conversations[c].messages[m].question_card?.decision = fields["decision"] as? String
+        state.conversations[c].messages[m].card_status = fields["status"] as? String == "done" ? "confirmed" : "canceled"
+        refreshAttention(state, state.conversations[c].id)
     }
 
     func retryNotification(_ state: AppState, notice: UserNotification) async throws {
         if notice.kind == "bot.delete", let bot = state.workspace.bots.first(where: { $0.id == notice.resource_id }) {
-            if state.conversations.contains(where: { $0.botID == bot.id && $0.activeWorkers }) {
+            if state.workspace.workers.contains(where: { $0.bot_id == bot.id && $0.active }) {
                 var failed = notice; failed.attempts += 1; failed.updated_at = Conversation.now()
                 state.applyNotification(failed)
             } else { completePreviewDeletion(state, bot, resolving: notice.id) }
@@ -629,7 +615,7 @@ final class PreviewRepository: WorkspaceRepository {
     }
 
     func deleteBot(_ state: AppState, bot: Bot) async throws {
-        if state.conversations.contains(where: { $0.botID == bot.id && $0.activeWorkers }) {
+        if state.workspace.workers.contains(where: { $0.bot_id == bot.id && $0.active }) {
             var notice = UserNotification.preview(resourceID: bot.id, name: bot.name)
             notice.id = UUID().uuidString
             if let existing = state.pendingNotifications.first(where: { $0.resource_id == bot.id }) {
@@ -666,7 +652,6 @@ final class PreviewRepository: WorkspaceRepository {
         var updated = project; updated.bot_ids = relations.map(\.bot_id)
         updated.active_tasks = old.active_tasks
         updated.tasks = old.tasks
-        updated.activities = old.activities
         updated.node_relations = old.node_relations
         state.workspace.projects.upsert(updated)
     }
@@ -678,7 +663,6 @@ final class PreviewRepository: WorkspaceRepository {
         var next = state.workspace
         next.projects.removeAll { $0.id == project.id }
         next.tasks?.removeAll { $0.project_id == project.id }
-        next.activities?.removeAll { $0.project_id == project.id }
         next.projectTaskHistory.removeValue(forKey: project.id)
         state.workspace = next
         state.projectHistoryRevision += 1
@@ -866,7 +850,7 @@ final class PreviewRepository: WorkspaceRepository {
         let row = state.conversations[i]
         activity.active_turn = row.foregroundBusy
         activity.queued_messages = row.messages.filter { $0.user && $0.status == "queued" }.count
-        activity.running_workers = (row.workers ?? []).filter(\.active).count
+        activity.running_workers = state.workspace.workers.filter { $0.session_id == id && $0.active }.count
         activity.running = activity.active_turn || activity.running_workers > 0 || activity.active_collaborations > 0 ||
             activity.pending_receipts > 0 || activity.queued_messages > 0
         state.conversations[i].runtime_activity = activity
@@ -887,7 +871,7 @@ final class PreviewRepository: WorkspaceRepository {
         for order in state.workspace.collaborations where order.affectsSession(sessionID) && order.active {
             try await cancelCollaboration(state, collaboration: order)
         }
-        for worker in row.workers ?? [] where worker.active {
+        for worker in state.workspace.workers where worker.session_id == sessionID && worker.active {
             state.applyWorkerCancellation(workerID: worker.id, sessionID: sessionID)
         }
         row = state.conversations[i]
@@ -1116,7 +1100,7 @@ final class PreviewRepository: WorkspaceRepository {
                    let message = state.conversations[i].messages.first(where: { $0.id == messageID }),
                    let description = NewPaiDelegation.description(in: message.content) {
                     let member = Bot(name: String(description.prefix(16)), persona: description, kind: "project",
-                                     role_kind: "member", summary: String(description.prefix(120)))
+                                     summary: String(description.prefix(120)))
                     state.workspace.bots.append(member)
                     reply = state.preferences.text(
                         "已为你新建派派「\(member.name)」，并根据你的说明写好了自我介绍。你现在可以在派派列表中找到 TA。",

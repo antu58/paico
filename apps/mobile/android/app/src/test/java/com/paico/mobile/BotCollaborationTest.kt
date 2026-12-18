@@ -47,11 +47,10 @@ class BotCollaborationTest {
         }
     }
 
-    @Test fun workerIdOnlyMessagesFollowLiveWorkerStateAlongsideCollaboration() {
-        val origin = Conversation("origin", "a", messages = listOf(Message("assistant", "", worker_ids = listOf("w"))),
-            status = "running")
+    @Test fun liveWorkersFollowSessionOwnershipAlongsideCollaboration() {
+        val origin = Conversation("origin", "a", status = "running")
         val target = Conversation("target", "b")
-        val worker = Worker("w", "a", "Scan", "queued", "mac", "codex")
+        val worker = Worker("w", "a", "Scan", "queued", "mac", "codex", session_id = origin.id)
         for (status in listOf("queued", "running", "waiting_user", "succeeded", "failed", "canceled")) {
             val live = worker.copy(status = status, log_summary = status)
             val projection = origin.workerRows(mapOf(live.id to live)).getValue("w")
@@ -64,15 +63,6 @@ class BotCollaborationTest {
         val waiting = collaboration.copy(status = "waiting_user")
         val waitingWorker = worker.copy(status = "waiting_user")
         assertTrue(origin.backgroundWork(Workspace(collaborations = listOf(waiting), workers = listOf(waitingWorker))).isEmpty())
-    }
-
-    @Test fun oldWorkerMessagesRemainVisibleWithoutWorkspaceOrSessionProjection() {
-        val embedded = SessionWorker("old", "failed", error = "Read failed")
-        val message = Message("assistant", "", worker_ids = listOf("old"), workers = listOf(embedded))
-        val session = Conversation("origin", "a", messages = listOf(message), workers = listOf(SessionWorker("other", "canceled")))
-        assertEquals(listOf("old"), message.linkedWorkerIds)
-        assertEquals(embedded, session.workerRows(emptyMap())["old"])
-        assertEquals("canceled", session.workerRows(emptyMap())["other"]?.status)
     }
 
     @Test fun waitingCardFollowsDeltaEvenAsTheConversationGrows() {

@@ -5,49 +5,13 @@ import (
 	"database/sql"
 )
 
-// One decision conversation per actionable item ensures clearing that item
-// never clears another conversation's pending confirmation.
-func (a *app) syncItemSession(ctx context.Context, t *sql.Tx, p actor, key, caller, requested string) {
-	var state, title, responsible, origin string
-	var project sql.NullString
-	must(t.QueryRowContext(ctx, "SELECT status,title,project_id,bot_id,session_id FROM items WHERE user_id=$1 AND id=$2", p.UserID, key).Scan(&state, &title, &project, &responsible, &origin))
-	// Managed project tasks have a source conversation; a legacy item update
-	// must not spawn a second decision conversation or transfer task ownership.
-	if responsible != "" || origin != "" {
-		return
-	}
-	var session, activity string
-	err := t.QueryRowContext(ctx, `SELECT session_id,id FROM decisions WHERE user_id=$1 AND kind='item-decision' AND task_id=$2 AND status='pending' AND ($3='' OR id=$3) ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE`, p.UserID, key, requested).Scan(&session, &activity)
-	if err != sql.ErrNoRows {
-		must(err)
-	} else {
-		require(requested == "", 409, "item decision no longer active")
-	}
-	if activity != "" && state != "needs-you" && state != "blocked" {
-		// Leaving the decision queue is not itself an affirmative answer.
-		outcome := "revoked"
-		switch state {
-		case "done":
-			outcome = "confirmed"
-		case "canceled":
-			outcome = "canceled"
-		}
-		settleDecision(ctx, t, p.UserID, session, activity, outcome, nil)
-	}
-	if state != "needs-you" && state != "blocked" {
-		if session != "" {
-			refreshSessionNeedsYou(ctx, t, p.UserID, session)
-		}
-		return
-	}
-	if session == "" {
-		if caller == "" {
-			must(t.QueryRowContext(ctx, `SELECT id FROM bots WHERE user_id=$1 AND deleted_at IS NULL AND (kind='secretary' OR EXISTS(SELECT 1 FROM project_bots pb WHERE pb.user_id=bots.user_id AND pb.bot_id=bots.id AND pb.project_id=$2)) ORDER BY (kind='secretary'),id LIMIT 1`, p.UserID, project).Scan(&caller))
-		}
-		session = a.createChatSession(ctx, t, p, caller, textPreview(title, 120))
-		activity = id()
-		insertDecision(ctx, t, p.UserID, session, "", key, activity, title, map[string]any{"kind": "item-decision", "title": title}, nil, nil)
-	}
-	refreshSessionNeedsYou(ctx, t, p.UserID, session)
+func (a *app) askOwnerTask(ctx context.Context, t *sql.Tx, p actor, key string) {
+	var title, caller string
+	must(t.QueryRowContext(ctx, `SELECT i.title,b.id FROM items i JOIN bots b ON b.user_id=i.user_id
+	 WHERE i.user_id=$1 AND i.id=$2 AND i.bot_id='' AND b.deleted_at IS NULL AND b.deleting_at IS NULL AND (b.kind='secretary' OR EXISTS(
+	   SELECT FROM project_bots pb WHERE pb.user_id=i.user_id AND pb.bot_id=b.id AND pb.project_id=i.project_id))
+	 ORDER BY (b.kind='secretary'),b.id LIMIT 1`, p.UserID, key).Scan(&title, &caller))
+	session := a.createChatSession(ctx, t, p, caller, textPreview(title, 120))
+	insertDecision(ctx, t, p.UserID, session, "", key, id(), title, map[string]any{"kind": "item-decision", "title": title}, nil, nil)
 	exec(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, session, textPreview(title, 160))
 }

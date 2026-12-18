@@ -187,7 +187,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
   bots: [
     {
       bot_id: "bot-orange",
-      project_id: null, kind: "project",role_kind:"member",role_type:"developer",
+      kind: "project",role_type:"developer",
       name: developerName(lang),
       summary:"负责技术方案、功能开发与代码质量",
       avatar: "mascot:cat",
@@ -195,9 +195,6 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       soul: lang === "zh" ? "# 开发派派\n\n我专注产品与研发。我会拆解任务，遇到重要决策先和你确认。" : "# Dev Pai\n\nI work on product design and development. I break down tasks and check with you before making important decisions.",
       memory:
         "# MEMORY.md\n\n· 优先遵循项目内的 AGENTS.md。\n· 重要决策需要负责人确认。\n· 在项目关联设备开展工作。",
-      model: "默认模型",
-      thinking: "medium",
-      default_agent_id: "agent-cloud-codex",
       skill_ids: ["skill-review", "skill-docs"],
       connectors: [
         {id:"connector-feishu", bot_id:"bot-orange", name:lang === "zh" ? "研发群" : "Engineering", kind:"feishu", enabled:true, configured:true, status:"connected",
@@ -213,20 +210,17 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
     },
     {
       bot_id: "bot-research",
-      project_id: null, kind: "project",role_kind:"member",role_type:"general",
+      kind: "project",role_type:"general",
       name: "研究员",summary:"收集研究资料，分析并总结重要发现",
       avatar: "mascot:scallop",
       color: "purple",
       soul: "# 研究员\n\n严谨地收集资料，清晰总结。",
       memory: "# MEMORY.md\n\n暂无记录。",
-      model: "默认模型",
-      thinking: "low",
-      default_agent_id: "agent-cloud-codex",
       skill_ids: ["skill-docs"],
     },
-    {bot_id:"bot-secretary",project_id:null,kind:"secretary",is_protected:true,role_type:"secretary",name:"艾拉",summary:"协助安排个人事务、创建项目并协调派派之间的协作",avatar:ellaAvatarId,color:"teal",soul:"你的个人工作台总入口",memory:"# 个人工作台",model:"默认模型",thinking:"medium",default_agent_id:"agent-cloud-codex",skill_ids:[]},
-    {bot_id:"bot-server",project_id:null,kind:"project",is_protected:false,role_kind:"member",role_type:"project_manager",name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:seraph",color:"teal",soul:"管理服务端项目",memory:"# 项目背景：Go 云端大脑与业务服务",model:"默认模型",thinking:"medium",default_agent_id:"agent-cloud-codex",skill_ids:[]},
-    ...["web","notes"].map(project=>({bot_id:"bot-"+project+"-manager",project_id:null,kind:"project" as const,role_kind:"member",role_type:"project_manager",is_protected:false,name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:seraph",color:"teal",soul:"管理项目",memory:"# 项目管理："+project,model:"默认模型",thinking:"medium",default_agent_id:"agent-cloud-codex",skill_ids:[]})),
+    {bot_id:"bot-secretary",kind:"secretary",role_type:"secretary",name:"艾拉",summary:"协助安排个人事务、创建项目并协调派派之间的协作",avatar:ellaAvatarId,color:"teal",soul:"你的个人工作台总入口",memory:"# 个人工作台",skill_ids:[]},
+    {bot_id:"bot-server",kind:"project",role_type:"project_manager",name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:seraph",color:"teal",soul:"管理服务端项目",memory:"# 项目背景：Go 云端大脑与业务服务",skill_ids:[]},
+    ...["web","notes"].map(project=>({bot_id:"bot-"+project+"-manager",kind:"project" as const,role_type:"project_manager",name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:seraph",color:"teal",soul:"管理项目",memory:"# 项目管理："+project,skill_ids:[]})),
   ],
   // The secretary is always pinned above project groups.
   sessions: [
@@ -241,7 +235,6 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       last_message_preview: "好的，我先按三条主线拆解一期范围。",
       status: "idle",
       unread_count: 1,
-      has_unread: true,
       needs_you: true,
       messages: [
         {
@@ -251,17 +244,14 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
           created_at: "2026-12-05T13:20:00Z",
         },
         {
-          message_id: "m-worker-web", role: "assistant", content: "", worker_ids: ["worker-web"],
-          created_at: "2026-12-05T13:24:00Z",
-        },
-        {
           message_id: "m2",
           role: "assistant",
           content:
             "好的，我先按 **云端、设备、客户端** 三条主线拆解一期范围。\n\n### 一期交付重点\n\n- **云端大脑**：统一派派、Skill 与项目权限，派派引擎可连接外部智能体。\n- **设备**：接入本机 Agent，按项目关联设备执行。\n- **多端体验**：Web 与桌面端共享界面，手机随时确认任务。\n\n请先确认一期范围，我会据此细化开发计划。",
           thinking:
             "先以已确认的产品边界为准，按独立模块拆解。交互设计需要负责人确认后再推进。",
-          item_ids: ["item-scope"],
+          question_card:{kind:"item-decision",task_id:"item-scope",activity_id:"m2",version:1,title:"确认一期交付范围",description:"是否按此范围推进？",
+            fields:[{id:"scope",label:"",mode:"single",options:[{id:"yes",label:"确认，按计划推进"},{id:"no",label:"需要调整"}]}]},
           created_at: "2026-12-05T13:25:00Z",
         },
       ],
@@ -277,7 +267,6 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       last_message_preview: "",
       status: "idle",
       unread_count: 0,
-      has_unread: false,
       needs_you: false,
       messages: [],
     },
@@ -291,7 +280,6 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       last_message_preview: "",
       status: "idle",
       unread_count: 0,
-      has_unread: false,
       needs_you: false,
       messages: [],
     },
@@ -305,7 +293,6 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       last_message_preview: "今日项目进度已整理。",
       status: "idle",
       unread_count: 0,
-      has_unread: false,
       needs_you: false,
       messages: [
         {message_id:"schedule-daily-user",role:"user",content:"汇总项目进度与待办事项，发送每日简报",created_at:"2026-12-06T01:00:00Z"},
@@ -320,7 +307,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
   ],
   workers: [
     {
-      worker_id: "worker-web",
+      worker_id: "worker-web", session_id:"session-launch",
       bot_id: "bot-orange",
       title: "梳理前端工作台结构",
       agent_id: "agent-cloud-codex",
@@ -330,45 +317,9 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
     },
     ...previewDecisionSessions(lang).map(session => ({
       worker_id: session.messages[1].question_card!.worker_decision!.worker_id,
-      bot_id: session.bot_id, agent_id: "agent-mac-codex", title: session.title,
+      session_id:session.session_id, bot_id: session.bot_id, agent_id: "agent-mac-codex", title: session.title,
       status: "waiting_user" as const, progress: 0, detail: "", progress_known: false,
     })),
-  ],
-  items: [
-    {
-      item_id: "item-scope", code:"T-008",
-      title: "确认一期交付范围",
-      description:
-        "首期以 Web + 手机 PWA + Electron 桌面壳为主，暂不接入其他即时通讯平台。是否按此范围推进？",
-      bot_id: "bot-orange",
-      status: "needs-you",
-      options: ["确认，按计划推进", "需要调整"],
-      comments: [
-        {
-          author: developerName(lang),
-          text: "等待负责人确认后继续推进。",
-          at: "2026-12-05T13:25:00Z",
-        },
-      ],
-    },
-    {
-      item_id: "item-ui", code:"T-009",
-      title: "整理工作台交互骨架",
-      description: "按六个主入口整理桌面与移动端界面。",
-      bot_id: "bot-orange",
-      status: "in-progress",
-      options: [],
-      comments: [],
-    },
-    {
-      item_id: "item-foundation", code:"T-010",
-      title: "完成技术选型",
-      description: "确定 Web + Electron + Go 的技术架构。",
-      bot_id: "bot-orange",
-      status: "completed",
-      options: [],
-      comments: [],
-    },
   ],
   groups: [{group_id:"group-search",code:"PG-001",name:"发布项目组",description:"发布协作记录",project_ids:[],
     created_at:"2026-12-03T10:00:00Z",updated_at:"2026-12-05T10:00:00Z",direct_bot_ids:["bot-orange"],bot_ids:["bot-orange"],
@@ -380,14 +331,12 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       name: "PaiCo Web",
       active_tasks: [releaseTask(lang)],
       description: "派派协作统一 Web、PWA 与 Electron 客户端。",
-      node_ids: [],
       bot_ids: ["bot-web-manager","bot-orange"],
     },
     {
       project_id: "project-server",code:"P-002",created_at:"2026-12-04T10:00:00Z",
       name: "PaiCo Server",
       description: "Go 云端大脑与业务服务。",
-      node_ids: [],
       bot_ids: ["bot-server"],
     },
     {
@@ -395,7 +344,6 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       name: "个人知识库",
       description: "日常文档与研究资料。",
       context_note: "😀飞书 Release 12小时：共享档案记录了验收清单与发布计划。",
-      node_ids: [],
       bot_ids: ["bot-notes-manager","bot-research"],
     },
   ],
@@ -537,12 +485,12 @@ export function previewProjectTasks(lang: "zh" | "en", pills: "single" | "dual")
   const tasks = pills === "dual" ? [run, waiting, queued] : [run, queued];
   const messages = directedMessages(lang, "queued");
   const release: Session = {...emptySession(run.session_id, run.bot_id, run.session_title), chat_engine:"codex", status:"running",
-    messages, worker_ids:[run.worker_id], last_message_at:messages[1].created_at,
+    messages, last_message_at:messages[1].created_at,
     updated_at:messages[1].created_at, last_message_preview:messages[1].content};
   return {...state,
     bots:state.bots.map(b => b.bot_id === run.bot_id ? {...b, name:run.bot_name} : b),
-    sessions:pills === "dual" ? [release, decisionSession] : [release], items:[], collaborations:[], schedules:[], notifications:[],
-    workers:tasks.map(task => ({worker_id:task.worker_id, bot_id:task.bot_id, node_id:task.node_id,
+    sessions:pills === "dual" ? [release, decisionSession] : [release], collaborations:[], schedules:[], notifications:[],
+    workers:tasks.map(task => ({worker_id:task.worker_id, session_id:task.session_id, bot_id:task.bot_id, node_id:task.node_id,
       title:task.title, detail:task.description, status:task.status, progress:0, progress_known:false, agent_id:"agent-mac-codex"})),
     projects:state.projects.map(project => project.project_id === run.project_id ? {...project, active_tasks:tasks,
       description:zh ? "派派协作的网页与桌面客户端。" : "PaiCo’s web and desktop clients."} : project),

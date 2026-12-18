@@ -124,7 +124,6 @@ func (a *app) projectCards(ctx context.Context, q querier, user string, rows jso
 			continue
 		}
 		project["tasks"] = mustJSON(byTaskProject[ids[i]])
-		project["activities"] = json.RawMessage("[]")
 		if byTaskProject[ids[i]] == nil {
 			project["tasks"] = json.RawMessage("[]")
 		}

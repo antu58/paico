@@ -42,21 +42,15 @@ class Stage2WorkspaceUiTest {
         compose.onNodeWithText("Archived design").assertDoesNotExist()
         compose.onNodeWithText("Requirements review").performClick()
         ready(model) { model.selection.conversation == "s-2" }
-        compose.onNodeWithText("Decision").performTextReplacement("Proceed with development")
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("message-body-m-3"))).performTextReplacement("Proceed with development")
         compose.runOnIdle {
             androidx.core.view.WindowCompat.getInsetsController(compose.activity.window, compose.activity.window.decorView)
                 .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
         }
-        compose.onNodeWithText("Confirm decision").assertIsEnabled().performClick()
-        try {
-            ready(model) { model.workspace.items.single { it.id == "i-1" }.status == "done" &&
-                !model.book.sessions.single { it.id == "s-2" }.needsYou }
-        } catch (failure: Exception) {
-            compose.onRoot().printToLog("Stage2DecisionHierarchy")
-            compose.runOnIdle {
-                android.util.Log.e("Stage2DecisionHierarchy", "item=${model.workspace.items.single { it.id == "i-1" }} session=${model.book.sessions.single { it.id == "s-2" }.needsYou} error=${model.error}")
-            }
-            throw failure
+        compose.onNode(hasText("Confirm") and !isToggleable()).assertIsEnabled().performClick()
+        ready(model) {
+            val chat = model.book.sessions.single { it.id == "s-2" }
+            chat.messages.first().card_status == "confirmed" && !chat.needsYou
         }
         compose.openChatMemberDetails()
         compose.onNodeWithTag("member-details").assertIsDisplayed()

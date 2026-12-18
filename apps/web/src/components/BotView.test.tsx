@@ -36,14 +36,15 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
   const state = previewSeed();
   const bot = state.bots[0];
   const worker = {...state.workers[0], status: "running" as const};
-  state.workers = [worker];
   const created_at = new Date().toISOString();
+  state.workers = [{...worker,session_id:"worker-card-test",worker_id:"standalone",updated_at:created_at}];
+  const device = (id:string): NonNullable<Message["task_card"]> => ({id,kind:"request",from_kind:"pai",to_kind:"device",
+    status:"running",description:"Run",created_seq:1,created_at,need_callback:true});
   const message = (message_id: string, content: string, fields: Partial<Message> = {}): Message =>
     ({message_id, role: "assistant", content, created_at, ...fields});
   const attachments: Message["attachments"] = [{id: "notes", filename: "notes.txt", size_bytes: 42,
     mime_type: "text/plain", kind: "file", content_url: "/notes"}];
   const session = {...emptySession("worker-card-test", bot.bot_id, "Tasks"),
-    workers: [{id: "standalone", status: "running" as const, updated_at: created_at}],
     messages: [
       message("user", "Hello", {role: "user"}),
       message("failed", "Retry", {role: "user", status: "failed"}),
@@ -59,14 +60,14 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
         to_bot_id: state.bots[1].bot_id, origin_session_id: "worker-card-test", target_session_id: "target",
       }}}),
       message("handoff", "", {secret_export_card: {items: [{id: "one", handle: "ci"}]}}),
-      message("pure", "", {worker_ids: [worker.worker_id]}),
-      message("whitespace", " \n ", {workers: [{id: "summarized", status: "queued"}]}),
+      message("pure", "", {task_card:device("first")}),
+      message("whitespace", " \\n ", {task_card:device("second")}),
       message("reply", "I will follow up."),
       message("partial", "In progress", {status: "streaming"}),
       message("stopped", "Partial", {interrupted: true}),
       message("sending", "Sending", {role: "user", status: "sending"}),
-      message("legacy", "**Historical explanation**", {worker_ids: [worker.worker_id]}),
-      message("thinking", "", {worker_ids: [worker.worker_id], thinking: "Checking requirements"}),
+      message("legacy", "**Historical explanation**"),
+      message("thinking", "", {thinking: "Checking requirements"}),
     ]};
   const api = createPreviewApi({getItem: () => null, setItem: () => {}}, 0);
   const noop = () => {};
@@ -86,9 +87,9 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
     expect(element.querySelector(".markdown")).toBeNull();
     expect(element.querySelector(".message-author")?.textContent).toBe(bot.name);
     expect(element.querySelector(':scope > .avatar-size-28[data-variant="circle"]')).not.toBeNull();
-    expect(element.querySelector(".worker-card .task-status, .worker-card .worker-detail")).not.toBeNull();
+    expect(element.querySelector(".handoff-card")).not.toBeNull();
     expect(element.querySelector(".worker-card .worker-cancel")).toBeNull();
-    expect(element.querySelector(".worker-card + .message-time > time")).not.toBeNull();
+    expect(element.querySelector(".handoff-card + .message-time > time")).not.toBeNull();
   }
   expect(doc.querySelector(".message-author time, .worker-only-time, .date-rule time")).toBeNull();
   for (const id of ["missing", "invalid"]) expect(row(id).querySelector("time")).toBeNull();
@@ -112,7 +113,6 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
   }
   expect(row("reply").querySelector(".markdown")?.textContent).toBe("I will follow up.");
   expect(row("legacy").querySelector(".markdown strong")?.textContent).toBe("Historical explanation");
-  expect(row("legacy").querySelector(".worker-card")).not.toBeNull();
   expect(row("thinking").querySelector(".thinking")).not.toBeNull();
   expect(row("thinking").querySelector(".message-content > .markdown")).toBeNull();
 });

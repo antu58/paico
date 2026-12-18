@@ -111,17 +111,10 @@ class AgentConfigurationTest {
         assertNull(legacy.model)
         assertNull(legacy.thinking)
         assertEquals("", NodeAgent.from(json("engine" to "codex", "model" to "", "thinking" to "")).thinking)
-        val bot = Bot.from(json("id" to "b", "name" to "Bot", "default_engine" to null,
-            "last_engine" to "agy", "last_node_id" to "d", "worker_model" to "custom/model", "worker_thinking" to "max"))
-        assertEquals("", bot.default_engine)
+        val bot = Bot.from(json("id" to "b", "name" to "Bot", "last_engine" to "agy", "last_node_id" to "d"))
         assertEquals("agy", bot.last_engine)
         assertEquals("d", bot.last_node_id)
-        assertEquals("custom/model", bot.worker_model)
-        assertEquals("max", bot.worker_thinking)
         val oldBot = Bot.from(json("id" to "b"))
-        assertEquals("", oldBot.default_engine)
-        assertEquals("", oldBot.worker_model)
-        assertEquals("", oldBot.worker_thinking)
         assertNull(oldBot.last_engine)
         assertNull(oldBot.last_node_id)
         val worker = json("id" to "w", "bot_id" to "b", "task" to "Task", "status" to "queued", "node_id" to "d",
@@ -239,8 +232,7 @@ class AgentConfigurationTest {
         val endpoint = RecordingEndpoint()
         val repo = Repository(endpoint, "test@preview")
         val member = repo.load().bots.single { it.id == "bot-1" }
-        repo.saveBot(member.copy(name = "New name", summary = "Updated intro", default_engine = "codex",
-            default_node_id = "demo-mac", worker_model = "external/model", worker_thinking = "off",
+        repo.saveBot(member.copy(name = "New name", summary = "Updated intro",
             last_engine = "agy", last_node_id = "demo-mac"), member)
         val payload = endpoint.lastWrite().body!!
         assertEquals(json("name" to "New name", "summary" to "Updated intro"), payload)

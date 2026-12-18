@@ -461,7 +461,7 @@ extension AppState {
     func applySnapshot(_ snapshot: Workspace, endedBeforeRequest: [String: String] = [:], checkedTurns: [String: String] = [:], refreshedProjects: Bool = false, baseTools: [String: [DeviceTool]] = [:]) async throws {
         var fresh = snapshot
         fresh.hideSystemSkills()
-        let projectsChanged = refreshedProjects || fresh.projects != workspace.projects || fresh.tasks != workspace.tasks || fresh.activities != workspace.activities
+        let projectsChanged = refreshedProjects || fresh.projects != workspace.projects || fresh.tasks != workspace.tasks
         // History is loaded separately from workspace snapshots. Preserve the
         // current cache (not the copy captured before an in-flight request),
         // and drop rows which the new authoritative projection marks active.

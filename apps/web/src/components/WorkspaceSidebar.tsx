@@ -317,7 +317,7 @@ export function WorkspaceSidebar({
                         icon={<Folder size={16} />}
                         title={p.name}
                         subtitle={
-                          lang === "zh" ? `${p.bot_ids.length} 个派派 · ${p.node_ids.length} 个设备` : `${p.bot_ids.length} ${p.bot_ids.length===1?"Pai":"Pais"} · ${p.node_ids.length} ${p.node_ids.length===1?"device":"devices"}`
+                          lang === "zh" ? `${p.bot_ids.length} 个派派` : `${p.bot_ids.length} ${p.bot_ids.length===1?"Pai":"Pais"}`
                         }
                         onClick={() => select("projects", p.project_id)}
                       />
@@ -337,7 +337,7 @@ export function WorkspaceSidebar({
                   icon={<Folder size={18} />}
                   title={p.name}
                   subtitle={
-                    lang === "zh" ? `${p.bot_ids.length} 个派派 · ${p.node_ids.length} 个设备` : `${p.bot_ids.length} ${p.bot_ids.length===1?"Pai":"Pais"} · ${p.node_ids.length} ${p.node_ids.length===1?"device":"devices"}`
+                    lang === "zh" ? `${p.bot_ids.length} 个派派` : `${p.bot_ids.length} ${p.bot_ids.length===1?"Pai":"Pais"}`
                   }
                   onClick={() => select("projects", p.project_id)}
                 />

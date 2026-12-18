@@ -60,21 +60,17 @@ class AuditClosureUiTest {
         compose.runOnIdle { model.send("Could you explain the requirement?", false) }
         ready(model) { model.book.sessions.single { it.id == "s-2" }.messages.size >= 3 }
         compose.onNodeWithTag("chat-history").performScrollToIndex(0)
-        compose.onNodeWithText("Decision").performTextReplacement("Approve the requirement")
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("message-body-m-3"))).performTextReplacement("Approve the requirement")
         hideKeyboard()
-        compose.onNodeWithText("Confirm decision").assertIsEnabled().performClick()
-        ready(model) { model.workspace.items.single { it.id == "i-1" }.status == "done" }
+        compose.onNode(hasText("Confirm") and !isToggleable()).assertIsEnabled().performClick()
+        ready(model) { model.book.sessions.single { it.id == "s-2" }.messages.first().card_status == "confirmed" }
 
         chat(model, "bot-2", "s-5")
         compose.onNodeWithText("Skip").performScrollTo().performClick()
         ready(model) { model.book.sessions.single { it.id == "s-5" }.messages.first().card_status == "canceled" }
 
-        chat(model, "bot-3", "s-audit-group")
-        compose.onNodeWithText("Cancel").performScrollTo().performClick()
-        ready(model) { model.book.sessions.single { it.id == "s-audit-group" }.messages.first().card_status == "canceled" }
-
         compose.runOnIdle { model.addConversation() }
-        ready(model) { model.selection.conversation != "s-audit-group" }
+        ready(model) { model.selection.conversation != "s-5" }
         val sessionId = model.selection.conversation
         compose.runOnIdle { model.send("Preview execution", true) }
         ready(model) { model.book.sessions.any { it.id == sessionId && it.messages.any { m -> m.execution_route != null } } }

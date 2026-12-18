@@ -531,7 +531,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                                 }
                                 if (repository !== repo) throw CancellationException("Workspace changed")
                                 val old = workspace.projects.find { it.id == project.id }
-                                val merged = project.copy(tasks = project.tasks ?: old?.tasks, activities = project.activities ?: old?.activities,
+                                val merged = project.copy(tasks = project.tasks ?: old?.tasks,
                                     archived_task_count = old?.archived_task_count ?: project.archived_task_count)
                                 workspace = workspace.copy(projects = workspace.projects.filterNot { it.id == project.id } + merged)
                                 if (task != null) workspace = workspace.withProjectTask(task)
@@ -1553,8 +1553,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             val chat = book.sessions.find { it.id == session && it.botId == bot } ?: throw ApiFailure(404)
             val time = runCatching { java.time.Instant.parse(activity.updated_at).toEpochMilli() }.getOrNull()
             val anchor = activity.message_id ?: chat.messages.lastOrNull { message ->
-                message.id == activity.id || message.task_card?.id == activity.id || activity.id in message.worker_ids ||
-                    message.workers.any { it.id == activity.id } || message.question_card?.activity_id == activity.id ||
+                message.id == activity.id || message.task_card?.id == activity.id || message.question_card?.activity_id == activity.id ||
                     message.question_card?.collaboration?.id == activity.id
             }?.id ?: time?.let { target ->
                 chat.messages.mapNotNull { message ->
@@ -1879,7 +1878,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
 
     fun confirmProjectRelation(id: String, message: Message, choice: String) = mutate { confirmProjectRelation(id, message, choice) }
-    fun answerQuestion(id: String, message: Message, input: com.google.gson.JsonObject) = mutate { answerQuestion(id, message, input) }
     fun submitWorkerDecision(sessionId: String, message: Message, optionId: String, customInput: String = "") {
         val session = book.sessions.firstOrNull { it.id == sessionId } ?: return
         if (!message.bound || session.messages.none { it.id == message.id && it.pendingWorkerDecision && it.question_card == message.question_card }) return
@@ -1949,7 +1947,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }
     }
-    fun cancelQuestion(id: String, message: Message) = mutate { cancelQuestion(id, message) }
     fun cancelExecution(id: String, message: Message) = mutate { cancelExecution(id, message) }
     fun confirmExecution(id: String, message: Message, confirmation: ExecutionConfirmation) = launchAction {
         val repo = repository ?: return@launchAction
@@ -2349,7 +2346,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         referenceWarning = null
         if (confirm) mutate { deleteSkill(id, true) }
     }
-    fun updateItem(item: WorkItem, status: String, decision: String, message: Message) = mutate { updateItem(item, status, decision, message) }
+    fun answerTask(message: Message, status: String, decision: String) = mutate { answerTask(message, status, decision) }
     fun drafts(sessionId: String): List<AttachmentDraft> = attachmentDrafts[sessionId].orEmpty()
     fun hasDrafts(sessionId: String) = drafts(sessionId).isNotEmpty()
     fun canSendAttachments(sessionId: String) = sessionId !in uploadingSessions && drafts(sessionId).none {
@@ -2850,12 +2847,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     .getOrDefault(false)) return@withLock
             if (summary.activeTurnId == null) liveChatStreams = liveChatStreams.retire(id)
             val stopped = all && summary.runtimeActivity?.running == false
-            if (stopped) {
-                val rows = summary.workers.associateBy { it.id }
-                workspace = workspace.copy(workers = workspace.workers.map { worker ->
-                    rows[worker.id]?.let { worker.copy(status = it.status, log_summary = it.summary) } ?: worker
-                })
-            }
             val messages = summary.messages.ifEmpty {
                 current.messages.filterNot { stopped && it.role == "user" && it.status == "queued" }
             }

@@ -24,16 +24,16 @@ const chatSessionColumns = `id,user_id,bot_id,title,source_bot_id,collaboration_
         AND w.status IN ('queued','running','waiting_user')) OR EXISTS (
       SELECT 1 FROM task_cards c WHERE c.to_kind='pai' AND c.user_id=bot_sessions.user_id AND
         ((c.origin_session_id=bot_sessions.id AND c.need_callback) OR c.target_session_id=bot_sessions.id) AND c.status IN ('pending','running'))
-    THEN 'running' ELSE status END AS status,chat_engine,chat_model,chat_thinking,active_turn_id,deleting_at,unread_count,unread_count>0 AS has_unread,needs_you,last_read_at,last_message_at,
+    THEN 'running' ELSE status END AS status,chat_engine,chat_model,chat_thinking,active_turn_id,deleting_at,unread_count,needs_you,last_read_at,last_message_at,
     last_message_preview,created_at,updated_at,` + eventbus.SessionActivitySQL + ` AS runtime_activity,
-    '[]'::jsonb AS worker_ids,'[]'::jsonb AS workers,` + sessionDraftAttachments
+    ` + sessionDraftAttachments
 
 const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
     (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND
       (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND c.target_session_id=m.session_id)) LIMIT 1) card) AS task_card,
     CASE WHEN m.role='assistant' THEN m.queue_input->'secret_export_card' END AS secret_export_card,
     m.thinking,` + publicQuestion + ` AS question_card,d.payload_json->'route' AS execution_route,m.created_project_id,m.created_group_id,m.created_at,
-    CASE WHEN d.kind='item-decision' THEN d.task_id END AS item_id,'[]'::jsonb AS worker_ids,'[]'::jsonb AS workers,` + publicCardStatus + ` AS card_status,m.status,m.error,m.turn_id,m.attachment_count,
+    ` + publicCardStatus + ` AS card_status,m.status,m.error,m.turn_id,m.attachment_count,
     m.queue_input->>'client_message_id' AS client_message_id,coalesce(m.reply_to_message_id,m.queue_input->>'failed_source') AS reply_to_message_id,m.queue_input->>'activity_turn_id' AS activity_turn_id,m.queue_input->'retryable' AS retryable,m.interrupted,m.engine_switch,m.queue_input->'source' AS source,
     COALESCE(m.queue_input->'local_files','[]'::jsonb) AS local_files`
 

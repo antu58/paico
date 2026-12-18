@@ -108,10 +108,10 @@ func TestSessionWorkersUseWorkspaceProjection(t *testing.T) {
 	} {
 		var data map[string]json.RawMessage
 		must(json.Unmarshal(row, &data))
-		if index == 0 && string(data["has_unread"]) != "true" {
-			t.Fatal("missing derived unread flag")
+		if index == 0 && string(data["unread_count"]) != "2" {
+			t.Fatal("missing unread count")
 		}
-		if string(data["worker_ids"]) != "[]" || string(data["workers"]) != "[]" || data["title_customized"] != nil || data["webhook_origin"] != nil {
+		if data["has_unread"] != nil || data["worker_ids"] != nil || data["workers"] != nil || data["title_customized"] != nil || data["webhook_origin"] != nil {
 			t.Fatal("unexpected session/message projection")
 		}
 	}

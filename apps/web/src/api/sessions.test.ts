@@ -16,13 +16,13 @@ function session(
   session_id: string,
   ageHours: number,
   status: "idle" | "running" = "idle",
-  has_unread = false,
+  unread = false,
   needs_you = false,
 ) {
   return {
     session_id,
     status,
-    has_unread,
+    unread_count: Number(unread),
     needs_you,
     last_message_at: new Date(now - ageHours * hour).toISOString(),
   };
@@ -203,8 +203,8 @@ it("requires deletion confirmation for drafts discovered on a different client",
 it("keeps dispatch cards, final summary and the later receipt chronological across refreshes", () => {
   const row = (message_id:string, time:string) => ({message_id, created_at:"2026-06-01T"+time+"Z", role:"assistant" as const, content:message_id});
   const user = {...row("owner","16:16:00"),role:"user" as const, turn_id:"first"};
-  const one = {...row("one","16:17:00"),worker_ids:["w1"]};
-  const two = {...row("two","16:19:00"),worker_ids:["w2"]};
+  const one = {...row("one","16:17:00"),activity_turn_id:"first"};
+  const two = {...row("two","16:19:00"),activity_turn_id:"first"};
   const summary = {...row("summary","16:22:00"),reply_to_message_id:"owner"};
   const receipt = {...row("receipt","16:22:49"),turn_id:"receipt-turn"};
   const queued = {...row("queued","16:18:00"),role:"user" as const};
@@ -264,7 +264,6 @@ it("links a workspace worker before the card arrives and replaces stale summarie
   const chat = emptySession("here", "bot");
   const row = {worker_id:"run",bot_id:"bot",session_id:"here",status:"running" as const,title:"",agent_id:"",progress:0,detail:""};
   expect(sessionWorkers(chat, [row])).toEqual([{id:"run",status:"running"}]);
-  chat.workers = [{id:"run",status:"running"}];
   expect(sessionWorkers(chat, [{...row,status:"completed"}])).toEqual([{id:"run",status:"succeeded"}]);
   expect(sessionWorkers(chat, [{...row,session_id:"elsewhere"}])).toEqual([]);
 });

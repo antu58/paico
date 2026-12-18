@@ -24,7 +24,6 @@ class WorkerDecisionTest {
             "Check access, then retry", "/project", listOf(WorkerDecisionOption("retry", "Retry", "primary"),
                 WorkerDecisionOption("later", "Later", "secondary"), WorkerDecisionOption("cancel", "Cancel", "danger"),
                 WorkerDecisionOption("other", "Other")), true), decision)
-        assertEquals("waiting_user", message.workers.single().status)
         assertEquals(message, Message.from(message.wire()))
         val session = Conversation("s", "b", messages = listOf(message, Message("assistant", "Follow-up")), status = "running")
         assertTrue(session.messages.first().pendingWorkerDecision)
@@ -82,7 +81,7 @@ class WorkerDecisionTest {
         repo.submitWorkerDecision(session.id, session.messages.single(), "cancel")
         val settled = repo.load().sessions.single { it.id == session.id }
         assertEquals("canceled", settled.messages.single().card_status)
-        assertEquals("canceled", settled.workers.single().status)
+        assertEquals("canceled", repo.load().workers.single { it.id == decision.worker_id }.status)
         assertFalse(settled.needsYou)
         assertFalse(settled.messages.single().pendingWorkerDecision)
     }
@@ -105,7 +104,6 @@ class WorkerDecisionTest {
             val message = session.messages.single()
             val question = message.question_card!!.worker_decision!!
             assertTrue(message.pendingWorkerDecision)
-            assertEquals("waiting_user", session.workers.single().status)
             assertEquals("waiting_user", ws.workers.single { it.id == question.worker_id }.status)
             val option = if (kind == "decision") "summary" else "cancel"
             repo.submitWorkerDecision(session.id, message, option, if (kind == "decision") "  Include links  " else "")
@@ -121,7 +119,7 @@ class WorkerDecisionTest {
             assertEquals(status, settled.messages.single().card_status)
             assertFalse(settled.needsYou)
             assertFalse(settled.messages.single().pendingWorkerDecision)
-            assertEquals(if (kind == "decision") "succeeded" else "canceled", settled.workers.single().status)
+            assertEquals(if (kind == "decision") "succeeded" else "canceled", refreshed.workers.single { it.id == question.worker_id }.status)
             assertEquals(settled.messages, repo.conversationMessages(session.id))
             assertEquals(409, (runCatching { repo.submitWorkerDecision(session.id, message, option) }.exceptionOrNull() as ApiFailure).status)
         }

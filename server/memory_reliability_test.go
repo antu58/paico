@@ -75,7 +75,7 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	}
 	exec(f.ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','前一轮')", id(), f.origin)
 	f.tool(token, "remember_fact", map[string]any{"fact": "新增偏好"}, 200)
-	views := make(chan map[string]any, 2)
+	views := make(chan map[string]any, 1)
 	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload map[string]any
 		must(json.NewDecoder(r.Body).Decode(&payload))
@@ -88,15 +88,13 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	}))
 	defer runtime.Close()
 	a.runtimeURL = runtime.URL
-	_, err := a.chatRun(f.ctx, p, bot, "兼容入口", "full", "")
-	must(err)
 	target, err := a.currentCloudChatTarget()
 	must(err)
 	reply, err := a.invokePlainChatModel(f.ctx, p, bot, f.origin, f.turn, mid, "A", "", "普通入口", target, "", nil, false)
 	must(err)
-	compat, normal := <-views, <-views
+	normal := <-views
 	memory := normal["memory"].(string)
-	if compat["memory"] != memory || !strings.Contains(memory, privateHome) || strings.Contains(memory, "超出热层") || len(memory) > memoryHotIndexBytes {
+	if !strings.Contains(memory, privateHome) || strings.Contains(memory, "超出热层") || len(memory) > memoryHotIndexBytes {
 		t.Fatal("inconsistent hot view")
 	}
 	if reply.memoryDelivery == nil || reply.memoryDelivery.current == 0 || normal["memory_sync"] == nil {

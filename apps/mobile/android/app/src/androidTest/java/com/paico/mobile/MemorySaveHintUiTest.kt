@@ -164,7 +164,7 @@ class MemorySaveHintUiTest {
             }
             compose.waitUntil(10_000) {
                 model.viewedConversation == "preview-timeline" && !model.busy &&
-                    model.book.sessions.single { it.id == "preview-timeline" }.workers.any { it.active }
+                    model.workspace.workers.any { it.session_id == "preview-timeline" && it.active }
             }
             compose.onNodeWithTag("stop-follow-up").assertIsDisplayed()
             compose.runOnIdle {
@@ -187,7 +187,7 @@ class MemorySaveHintUiTest {
             compose.onNodeWithTag("stop-timeline-running").performClick()
             compose.waitUntil(8_000) {
                 val chat = model.book.sessions.single { it.id == "preview-timeline" }
-                chat.runtimeActivity?.running == false && chat.workers.map { it.status } == listOf("succeeded", "canceled")
+                chat.runtimeActivity?.running == false && chat.messages.mapNotNull { it.task_card?.status } == listOf("succeeded", "canceled")
             }
             compose.onNodeWithTag("session-runtime").assertDoesNotExist()
             compose.waitForIdle()

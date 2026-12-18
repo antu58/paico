@@ -20,33 +20,23 @@ class AuditClosureTest {
         }
     }
 
-    @Test fun workerSnapshotsAndTerminalCardsDecodeIndependentlyOfSessionNeedsYou() {
-        val statuses = listOf("queued", "running", "succeeded", "failed", "canceled")
-        val workers = statuses.map { status -> json("id" to "w-$status", "status" to status,
-            "summary" to if (status == "succeeded") "done" else null,
-            "error" to if (status == "failed") "failure" else null, "updated_at" to "2026-12-06T00:00:00Z") }
-        val row = json("id" to "s", "bot_id" to "b", "needs_you" to false,
-            "worker_ids" to statuses.map { "w-$it" }, "workers" to workers,
-            "messages" to listOf(json("id" to "card", "role" to "assistant", "content" to "Task",
-                "card_status" to "confirmed", "execution_route" to json("status" to "ready", "message" to "Task"),
-                "worker_ids" to statuses.map { "w-$it" }, "workers" to workers)))
+    @Test fun historicalWorkerArraysAreNotAnotherSourceOfExecutionState() {
+        val workers = listOf(json("id" to "w", "status" to "running"))
+        val row = json("id" to "s", "bot_id" to "b", "workers" to workers, "messages" to listOf(
+            json("id" to "card", "role" to "assistant", "content" to "Task", "workers" to workers)))
         val session = Conversation.from(row)
-        assertEquals(statuses, session.workers.map { it.status })
-        assertEquals(session.workers, session.messages.single().workers)
-        assertEquals("done", session.workers[2].summary)
-        assertEquals("failure", session.workers[3].error)
+        assertTrue(session.workerRows(emptyMap()).isEmpty())
         assertFalse(session.pendingConfirmation(session.messages.single()))
         assertEquals(session, Conversation.from(session.wire()))
     }
 
     @Test fun itemRemainsActionableAfterFollowupAndAllHistoricalCardsStayClosed() {
-        val message = Message("assistant", "Decision", "item", item_id = "i")
-        val item = WorkItem("i", "Decision", status = "needs-you")
+        val message = Message("assistant", "Decision", "item",
+            QuestionCard("item-decision", "Decision", "", "", emptyList(), task_id = "i", activity_id = "item", version = 1))
         val session = Conversation("s", "b", messages = listOf(message, Message("user", "Follow-up", "u"),
             Message("assistant", "Answer", "a")), needsYou = false)
-        assertTrue(session.pendingItem(message, item))
-        assertFalse(session.pendingItem(message, item.copy(status = "done")))
-        listOf("confirmed", "canceled", "expired").forEach { assertFalse(session.pendingItem(message.copy(card_status = it), item)) }
+        assertTrue(session.pendingConfirmation(message))
+        listOf("confirmed", "canceled", "expired").forEach { assertFalse(session.pendingConfirmation(message.copy(card_status = it))) }
         val route = ExecutionRoute("node_offline", "Choose again", options = listOf(RouteOption("cloud", "Cloud", true, listOf("codex"))))
         val older = Message("assistant", "Old", "old", execution_route = route, card_status = "expired")
         val current = Message("assistant", "New", "new", execution_route = route)
@@ -70,11 +60,6 @@ class AuditClosureTest {
         assertEquals(Call("/api/v1/sessions/s-5/project-relation", "POST",
             json("proposal_id" to "proposal-preview", "choice" to "skip", "task_id" to relation.decisionTaskId, "activity_id" to relation.id)), fixture.calls.last())
         assertEquals("canceled", repo.conversationMessages("s-5").first().card_status)
-        val group = repo.conversationMessages("s-audit-group").first()
-        repo.cancelQuestion("s-audit-group", group)
-        assertEquals(Call("/api/v1/sessions/s-audit-group/group-question", "POST",
-            json("confirm" to false, "task_id" to group.decisionTaskId, "activity_id" to group.id)), fixture.calls.last())
-        assertEquals("canceled", repo.conversationMessages("s-audit-group").first().card_status)
     }
 
     @Test fun routeConflictCanSelectAnotherDeviceWithoutPostingTaskAgain() = runBlocking {
@@ -96,7 +81,7 @@ class AuditClosureTest {
         assertEquals(previousSize + 1, history.size)
         val card = history.last()
         assertEquals("assistant", card.role)
-        assertTrue(card.workers.any { it.status == "succeeded" })
+        assertEquals("succeeded", card.task_card?.status)
         assertEquals("", card.text)
     }
 

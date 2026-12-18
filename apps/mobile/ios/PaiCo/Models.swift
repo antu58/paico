@@ -95,16 +95,8 @@ struct Bot: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var name = ""
     var persona = ""
-    var model = ""
-    var thinking = ""
-    var default_node_id: String? = nil
-    var default_engine = ""
     var kind: String? = nil
-    var project_id: String? = nil
-    var group_id: String? = nil
-    var role_kind: String? = nil
     var role_type: String? = nil
-    var is_protected: Bool? = nil
     var avatar: String? = nil
     var avatar_file_id: String? = nil
     var avatar_filename: String? = nil
@@ -113,8 +105,6 @@ struct Bot: Codable, Identifiable, Equatable {
     var skill_ids: [String]? = nil
     var last_node_id: String? = nil
     var last_engine: String? = nil
-    var worker_model: String? = nil
-    var worker_thinking: String? = nil
     var summary: String? = nil
     var project_relations: [ProjectRelation]? = nil
     var deleting_at: String? = nil
@@ -162,7 +152,6 @@ struct Bot: Codable, Identifiable, Equatable {
         if editedSummary { summary = draft.summary }
         if editedAvatar { avatar = draft.avatar; avatar_file_id = draft.avatar_file_id; avatar_filename = draft.avatar_filename }
     }
-    var agent: AgentChoice { .init(node: default_node_id ?? "cloud", engine: default_engine) }
 }
 enum WebhookAdapter: String, Codable, CaseIterable, Identifiable {
     case standard, github, gitlab, sentry, linear, pagerduty, stripe
@@ -798,7 +787,6 @@ struct MemberRelation: Codable, Identifiable, Equatable {
 }
 struct GroupRecord: Codable, Identifiable, Equatable {
     var id = UUID().uuidString; var name = ""; var description = ""
-    var manager_bot_id: String? = nil
     var project_ids: [String]? = nil
     var code: String? = nil
     var context_note: String? = nil
@@ -813,7 +801,6 @@ struct Project: Codable, Identifiable, Equatable {
     var name = ""
     var description = ""
     var group_id: String?
-    var node_ids: [String] = []
     var bot_ids: [String] = []
     var code: String? = nil
     var context_note: String? = nil
@@ -822,7 +809,6 @@ struct Project: Codable, Identifiable, Equatable {
     var active_tasks: [ProjectActiveTask]? = nil
     var archived_task_count: Int? = nil
     var tasks: [ProjectTask]? = nil
-    var activities: [ProjectActivity]? = nil
     var node_relations: [ProjectNodeRelation]? = nil
 }
 
@@ -1003,7 +989,6 @@ struct ProjectTaskJump: Equatable {
 
 struct TaskProjection: Codable, Equatable {
     var tasks: [ProjectTask]
-    var activities: [ProjectActivity]
 }
 
 struct TaskMutationResult: Decodable {
@@ -1059,8 +1044,11 @@ struct QuestionOption: Codable, Identifiable, Equatable {
 struct QuestionField: Codable, Identifiable, Equatable {
     var id: String; var label: String; var mode: String; var options: [QuestionOption]; var `default`: [String]?; var custom_input: Bool?
 }
-struct QuestionSelections: Codable, Equatable {
-    var name: String?; var description: String?; var bot_templates: [String]?; var custom_bots: String?; var node_ids: [String]?; var project_ids: [String]?
+
+private extension KeyedDecodingContainer {
+    func decode(_ type: [QuestionOption].Type, forKey key: Key) throws -> [QuestionOption] {
+        try decodeIfPresent(type, forKey: key) ?? []
+    }
 }
 struct RelationProposal: Codable, Equatable {
     var proposal_id: String; var action: String; var code: String?; var existing_name: String?
@@ -1122,29 +1110,20 @@ struct ConversationBackgroundWork {
 
 extension Conversation {
     func backgroundWork(workspaceWorkers: [Worker], collaborations: [BotCollaboration]) -> ConversationBackgroundWork {
-        // Embedded rows cover snapshots without a workspace row; a workspace row
-        // wins for both ownership and status so stale cards cannot count twice.
-        var rows: [String: SessionWorker] = [:]
-        for worker in messages.flatMap({ $0.workers ?? [] }) { rows[worker.id] = worker }
-        for worker in workers ?? [] { rows[worker.id] = worker }
-        let linkedIDs = Set((worker_ids ?? []) + messages.flatMap { $0.worker_ids ?? [] })
-        for worker in workspaceWorkers {
-            if worker.session_id == id || (worker.session_id == nil && (rows[worker.id] != nil || linkedIDs.contains(worker.id))) {
-                rows[worker.id] = SessionWorker(task_id: worker.task_id ?? rows[worker.id]?.task_id, id: worker.id, status: worker.status,
-                    summary: worker.log_summary.isEmpty ? rows[worker.id]?.summary : worker.log_summary, error: nil, updated_at: nil)
-            } else {
-                rows.removeValue(forKey: worker.id)
-            }
-        }
+        let linked = Set(messages.compactMap { $0.task_card?.id ?? $0.workerDecision?.worker_id })
+        let rows = workspaceWorkers.filter { $0.session_id == id || ($0.session_id == nil && linked.contains($0.id)) }
+            .map { SessionWorker(task_id: $0.task_id, id: $0.id, status: $0.status, summary: $0.log_summary) }
         return ConversationBackgroundWork(
-            workers: rows.values.filter(\.executing).sorted { $0.id < $1.id },
+            workers: rows.filter(\.executing).sorted { $0.id < $1.id },
             collaborations: collaborations.filter { $0.origin_session_id == id && $0.expectsReply && $0.executing }
         )
     }
 }
 struct QuestionCard: Codable, Equatable {
     var kind: String; var title: String; var name: String; var description: String
-    var fields: [QuestionField]; var selections: QuestionSelections?
+    var fields: [QuestionField]
+    var version: Int?
+    var decision: String?
     var collaboration: BotCollaboration? = nil
     var relation: RelationProposal? = nil
     var worker_decision: WorkerDecision? = nil
@@ -1162,10 +1141,10 @@ struct QuestionCard: Codable, Equatable {
     }
 
     init(kind: String, title: String, name: String, description: String, fields: [QuestionField],
-         selections: QuestionSelections?, relation: RelationProposal? = nil, worker_decision: WorkerDecision? = nil,
+         relation: RelationProposal? = nil, worker_decision: WorkerDecision? = nil,
          workspace_action: WorkspaceAction? = nil) {
         self.kind = kind; self.title = title; self.name = name; self.description = description
-        self.fields = fields; self.selections = selections; self.relation = relation
+        self.fields = fields; self.relation = relation
         self.worker_decision = worker_decision; self.workspace_action = workspace_action
     }
     init(from decoder: Decoder) throws {
@@ -1184,7 +1163,8 @@ struct QuestionCard: Codable, Equatable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? worker_decision?.summary ?? ""
         fields = try c.decodeIfPresent([QuestionField].self, forKey: .fields) ?? []
-        selections = try c.decodeIfPresent(QuestionSelections.self, forKey: .selections)
+        version = try c.decodeIfPresent(Int.self, forKey: .version)
+        decision = try c.decodeIfPresent(String.self, forKey: .decision)
         relation = kind == "project-relation" ? try c.decodeIfPresent(RelationProposal.self, forKey: .relation) : nil
     }
 }
@@ -1198,19 +1178,6 @@ struct ExecutionRoute: Codable, Equatable {
     var activity_id: String?
     var candidates: [Candidate]? = nil
     var alternatives: [Candidate] { (candidates ?? []).filter { !$0.engine.isEmpty && $0.engine != engine } }
-}
-struct Item: Codable, Identifiable, Equatable {
-    var version: Int? = nil
-    var question_card: QuestionCard? = nil
-    var options: [String]? = nil
-    var id = UUID().uuidString
-    var title = ""
-    var description = ""
-    var status = "todo"
-    var decision = ""
-    var project_id: String?
-    var session_id: String?
-    var code: String? = nil
 }
 struct Worker: Codable, Identifiable, Equatable {
     var task_id: String? = nil
@@ -1588,11 +1555,8 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var execution_route: ExecutionRoute? = nil
     var created_project_id: String? = nil
     var created_group_id: String? = nil
-    var item_id: String? = nil
     var attachments: [Attachment]? = nil
     var local_files: [DeviceFileRef]? = nil
-    var worker_ids: [String]? = nil
-    var workers: [SessionWorker]? = nil
     var card_status: String? = nil
     var status: String? = nil
     var error: String? = nil
@@ -1604,8 +1568,8 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var replyFailed: Bool { role == "assistant" && status == "failed" }
     var allowsRetry: Bool { (replyFailed || userManaged && status == "failed") && retryable != false && source?.kind != "collaboration" }
     var isApproval: Bool { question_card?.kind == "agent-approval" }
-    var decisionTaskID: String? { item_id ?? question_card?.task_id ?? execution_route?.task_id }
-    var activityID: String? { item_id != nil ? id : question_card?.activity_id ?? execution_route?.activity_id }
+    var decisionTaskID: String? { question_card?.task_id ?? execution_route?.task_id }
+    var activityID: String? { question_card?.activity_id ?? execution_route?.activity_id }
 
     func decisionFields(_ input: [String: Any]) throws -> [String: Any] {
         guard let task = decisionTaskID, !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -1714,7 +1678,6 @@ struct Conversation: Codable, Identifiable, Equatable {
     var closed_at: String?
     var foregroundBusy: Bool { !(active_turn_id ?? "").isEmpty }
     var unread_count = 0
-    var has_unread = false
     var needs_you = false
     var last_read_at: String?
     var last_message_at: String?
@@ -1725,12 +1688,10 @@ struct Conversation: Codable, Identifiable, Equatable {
     var created_at: String?
     var updated_at: String?
     var messages: [ChatMessage] = []
-    var worker_ids: [String]? = nil
-    var workers: [SessionWorker]? = nil
     var draft_attachments: [Attachment]? = nil
     var pendingStandardCards: [ChatMessage] {
         messages.filter { message in
-            guard message.item_id == nil, message.pendingCard else { return false }
+            guard message.pendingCard else { return false }
             switch message.question_card?.kind {
             case "worker-decision", "workspace-action", "bot-collaboration": return false
             default: return true
@@ -1754,7 +1715,7 @@ struct Conversation: Codable, Identifiable, Equatable {
             standard.contains($0.id) || ($0.workerDecision != nil && $0.pendingCard) || ($0.workspaceAction != nil && $0.pendingCard)
         }
     }
-    func attentionEntries(collaborations: [BotCollaboration], items: [Item] = [], chinese: Bool = true) -> [AttentionEntry] {
+    func attentionEntries(collaborations: [BotCollaboration], chinese: Bool = true) -> [AttentionEntry] {
         let standard = Set(pendingStandardCards.map(\.id))
         var entries: [AttentionEntry] = []
         var listed = Set<String>()
@@ -1768,8 +1729,6 @@ struct Conversation: Codable, Identifiable, Equatable {
                 entries.append(.init(id: message.id, title: action.displayTitle(chinese: chinese)))
             } else if standard.contains(message.id) || (message.workerDecision != nil && message.pendingCard) {
                 entries.append(.init(id: message.id, title: message.workerDecision?.title ?? message.question_card?.title ?? message.execution_route?.message ?? message.content))
-            } else if message.settledCardStatus == nil, let item = items.first(where: { $0.id == message.item_id && ["needs-you","blocked"].contains($0.status) }) {
-                entries.append(.init(id: message.id, title: item.title))
             }
         }
         for c in collaborations where c.origin_session_id == id && c.expectsReply && c.status == "waiting_user" && listed.insert(c.id).inserted {
@@ -1777,12 +1736,8 @@ struct Conversation: Codable, Identifiable, Equatable {
         }
         return entries
     }
-    var activeWorkers: Bool {
-        (workers ?? []).contains(where: \.active) || messages.contains { ($0.workers ?? []).contains(where: \.active) }
-    }
-    var executingWorkers: Bool {
-        (workers ?? []).contains(where: \.executing) || messages.contains { ($0.workers ?? []).contains(where: \.executing) }
-    }
+    var executingWorkers: Bool { (runtime_activity?.running_workers ?? 0) > 0 }
+    var activeWorkers: Bool { executingWorkers || !pendingWorkerDecisions.isEmpty }
     var canReset: Bool {
         // The service can spend up to ten minutes on a plain model turn.
         // Retry keeps the original message date, but refreshes updated_at.
@@ -1805,7 +1760,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     func displayTitle(chinese: Bool) -> String {
         title.isEmpty || title == "新会话" || title == "New conversation" ? (chinese ? "新会话" : "New conversation") : title
     }
-    var unread: Bool { has_unread || unread_count > 0 }
+    var unread: Bool { unread_count > 0 }
     var requiresCloseConfirmation: Bool { unread || needs_you || status == "running" }
     var requiresDeleteConfirmation: Bool {
         requiresCloseConfirmation || foregroundBusy || activeWorkers || !messages.isEmpty ||
@@ -1815,11 +1770,11 @@ struct Conversation: Codable, Identifiable, Equatable {
     init(id: String = UUID().uuidString, botID: String, title: String = "", status: String = "idle",
          unread: Int = 0, needsYou: Bool = false, lastMessageAt: String? = nil) {
         self.id = id; bot_id = botID; self.title = title; self.status = status
-        unread_count = unread; has_unread = unread > 0; needs_you = needsYou; last_message_at = lastMessageAt
+        unread_count = unread; needs_you = needsYou; last_message_at = lastMessageAt
         created_at = Self.now(); updated_at = created_at
     }
     enum CodingKeys: String, CodingKey {
-        case id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, has_unread, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, worker_ids, workers, draft_attachments
+        case id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments
         case chat_model, chat_thinking
         case chatEngine = "chat_engine"
     }
@@ -1839,7 +1794,6 @@ struct Conversation: Codable, Identifiable, Equatable {
         source_bot_id = try c.decodeIfPresent(String.self, forKey: .source_bot_id)
         collaboration_id = try c.decodeIfPresent(String.self, forKey: .collaboration_id)
         unread_count = try c.decodeIfPresent(Int.self, forKey: .unread_count) ?? 0
-        has_unread = try c.decodeIfPresent(Bool.self, forKey: .has_unread) ?? false
         needs_you = try c.decodeIfPresent(Bool.self, forKey: .needs_you) ?? false
         last_read_at = try c.decodeIfPresent(String.self, forKey: .last_read_at)
         last_message_at = try c.decodeIfPresent(String.self, forKey: .last_message_at)
@@ -1850,8 +1804,6 @@ struct Conversation: Codable, Identifiable, Equatable {
         created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
         updated_at = try c.decodeIfPresent(String.self, forKey: .updated_at)
         messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
-        worker_ids = try c.decodeIfPresent([String].self, forKey: .worker_ids)
-        workers = try c.decodeIfPresent([SessionWorker].self, forKey: .workers)
         draft_attachments = try c.decodeIfPresent([Attachment].self, forKey: .draft_attachments)
     }
     static func now() -> String {
@@ -1933,7 +1885,7 @@ struct Conversation: Codable, Identifiable, Equatable {
                 legacyOwner = owner
             } else if row.id == live?.id, owner != nil {
                 legacyOwner = owner
-            } else if (turn ?? "").isEmpty, row.worker_ids?.isEmpty == false || row.workers?.isEmpty == false ||
+            } else if (turn ?? "").isEmpty, row.task_card?.kind == "request" ||
                         row.question_card?.kind == "bot-collaboration" {
                 owner = legacyOwner
             }
@@ -1950,7 +1902,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         return result
     }
 
-    mutating func markRead() { has_unread = false; unread_count = 0; last_read_at = Self.now() }
+    mutating func markRead() { unread_count = 0; last_read_at = Self.now() }
     mutating func receive(_ text: String, isVisible: Bool) {
         receive(.init(user: false, content: text), preview: text, isVisible: isVisible)
     }
@@ -1958,7 +1910,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         messages.append(message)
         status = executingWorkers ? "running" : "idle"
         last_message_at = Self.now(); last_message_preview = preview
-        if isVisible { markRead() } else { has_unread = true; unread_count += 1 }
+        if isVisible { markRead() } else { unread_count += 1 }
     }
 }
 struct ItemsPage<T: Decodable>: Decodable {
@@ -2056,10 +2008,8 @@ struct Workspace: Equatable {
     // nil: authoritative session collection; empty: no session changes.
     var sessionChanges: Set<String>?
     var bots: [Bot] = []
-    var items: [Item] = []
     var projects: [Project] = []
     var tasks: [ProjectTask]? = nil
-    var activities: [ProjectActivity]? = nil
     // Loaded on demand; shared by all project cards and the detail page.
     var projectTaskHistory: [String: [ProjectTask]] = [:]
     var groups: [GroupRecord] = []
@@ -2074,7 +2024,6 @@ struct Workspace: Equatable {
     var activeScheduleCount: Int { schedules.filter(\.active).count }
     var botDetails: [String: BotDetails] = [:]
     var skillContent: [String: String] = [:]
-    var needsYou: Int { items.filter { $0.status == "needs-you" }.count }
     // Legacy snapshots may still contain platform-only skills and their mounts.
     // Strip both before exposing workspace data anywhere in the user interface.
     mutating func hideSystemSkills() {
@@ -2097,7 +2046,7 @@ struct Workspace: Equatable {
     var physicalNodes: [Node] { nodes.filter { !$0.isCloud && $0.isOwnedPersistentDevice } }
     var visibleNodes: [Node] { nodes.filter(\.visible) }
     func hasStructuredTasks(for project: Project) -> Bool {
-        project.tasks != nil || project.activities != nil || tasks != nil || activities != nil
+        project.tasks != nil || tasks != nil
     }
     var activeTaskRows: [ProjectTask] {
         var seen = Set<String>()
@@ -2106,10 +2055,6 @@ struct Workspace: Equatable {
     var personalTasks: [ProjectTask] { activeTaskRows.filter { $0.project_id == nil } }
     func activeTasks(for project: Project) -> [ProjectTask] {
         activeTaskRows.filter { $0.project_id == project.id }
-    }
-    func independentActivities(for project: Project) -> [ProjectActivity] {
-        if let direct = project.activities { return direct }
-        return (activities ?? []).filter { $0.project_id == project.id && ($0.task_id ?? "").isEmpty }
     }
     func availablePurposeNodes(for project: Project) -> [Node] {
         let existing = Set((project.node_relations ?? []).map(\.node_id))
@@ -2120,7 +2065,7 @@ struct Workspace: Equatable {
             Set(node.engines.filter { AgentProbe.supportedEngines.contains($0) } + node.visibleAgents.map(\.engine)).sorted().map { AgentChoice(node: node.id, engine: $0) }
         }
     }
-    var secretary: Bot? { bots.first { ($0.is_protected == true || $0.kind == "secretary") && $0.deleting_at == nil } }
+    var secretary: Bot? { bots.first { $0.protected && $0.deleting_at == nil } }
     func bots(in project: String) -> [Bot] {
         let ids = projects.first { $0.id == project }?.bot_ids ?? []
         return bots.filter { ids.contains($0.id) }.sorted { $0.name < $1.name }
@@ -2137,7 +2082,7 @@ struct Workspace: Equatable {
         var w = Workspace()
         w.account = .init(subject: "preview", user_id: "preview", name: t("离线预览", "Offline preview"), email: "preview@example.test")
         w.profile = UserProfile(user_id: "preview")
-        let bot = Bot(id: "preview-bot", name: "艾拉", kind: "secretary", is_protected: true, avatar: SoftAvatarCatalog.ellaID, summary: t("整理日程与行动事项", "Organize schedules and action items"))
+        let bot = Bot(id: "preview-bot", name: "艾拉", kind: "secretary", avatar: SoftAvatarCatalog.ellaID, summary: t("整理日程与行动事项", "Organize schedules and action items"))
         w.bots = [bot,
                   Bot(id: "preview-manager", name: t("项目助手", "Project assistant"), kind: "project", avatar: "mascot:starling", summary: t("协调交付与进度", "Coordinate delivery and progress")),
                   Bot(id: "preview-member", name: t("开发助手", "Developer"), kind: "project", avatar: "mascot:cat", summary: t("实现需求与维护代码", "Implement features and maintain code")),
@@ -2194,7 +2139,6 @@ struct Workspace: Equatable {
         w.skillContent["preview-skill"] = "# Meeting notes\n- Decisions\n- Action items"
         w.botDetails[bot.id] = .init(memory: "# MEMORY\n", skills: ["preview-skill"])
         w.schedules = ScheduledTask.preview(chinese: chinese)
-        w.items = [.init(id: "preview-item", title: t("确认下一步计划", "Confirm next steps"), description: t("查看并确认行动事项。", "Review the action items."), status: "needs-you", project_id: "preview-project")]
         return w
     }
 }

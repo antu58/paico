@@ -46,7 +46,7 @@ def check_sessions():
         first = owner.request(sessions, "POST", {}, 201)
         a = first["id"]
         b = owner.request(sessions, "POST", {"title": "Other ordinary chat"}, 201)["id"]
-        assert first["status"] == "idle" and not first["has_unread"] and not first["needs_you"] and first["unread_count"] == 0
+        assert first["status"] == "idle" and "has_unread" not in first and not first["needs_you"] and first["unread_count"] == 0
         assert [x["id"] for x in list_sessions()] == [b, a]
         assert owner.request(sp(a) + "/messages")["items"] == []
         other.request(sp(a) + "/messages", expected=404)
@@ -55,7 +55,7 @@ def check_sessions():
         owner.request(bot2_path + "/chat", "POST", {"session_id": a, "message": "wrong bot"}, 404)
         owner.request(sp(a) + "/state", "PATCH", {"needs_you": True, "has_unread": True})
         read = owner.request(sp(a) + "/read", "POST")
-        assert not read["needs_you"] and not read["has_unread"] and read["unread_count"] == 0 and read["last_read_at"]
+        assert not read["needs_you"] and read["unread_count"] == 0 and read["last_read_at"]
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             task = pool.submit(chat, a, "普通聊天第一条")
             wait_running(a)
@@ -66,7 +66,7 @@ def check_sessions():
             reply = task.result()
         assert reply["session_id"] == a and "普通聊天第一条" in reply["text"]
         result = session(a)
-        assert result["status"] == "idle" and result["unread_count"] == 1 and result["has_unread"]
+        assert result["status"] == "idle" and result["unread_count"] == 1
         assert result["last_message_preview"].startswith("普通聊天测试回复")
         assert list_sessions()[0]["id"] == a
         history = owner.request(sp(a) + "/messages")["items"]

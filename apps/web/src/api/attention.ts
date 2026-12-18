@@ -1,4 +1,4 @@
-import type { Item, Message, Workspace, WorkspaceAction } from "./models";
+import type { Message, Workspace, WorkspaceAction } from "./models";
 import type { Lang } from "../preferences";
 
 export function workspaceActionLabel(action: WorkspaceAction["action"], lang: Lang): string {
@@ -13,23 +13,20 @@ export function workspaceActionLabel(action: WorkspaceAction["action"], lang: La
 
 export function hasPendingCard(message: Message): boolean {
   if (message.card_status) return false;
-  return Boolean(message.execution_route || ["workspace-action", "group-bootstrap", "project-relation", "worker-decision", "agent-approval"].includes(message.question_card?.kind || ""));
+  return Boolean(message.execution_route || ["workspace-action", "item-decision", "project-relation", "worker-decision", "agent-approval"].includes(message.question_card?.kind || ""));
 }
 
-export function needsAttention(messages: Message[], items: Item[]): boolean {
-  const pendingItems = new Set(items.filter(i => i.status === "needs-you").map(i => i.item_id));
+export function needsAttention(messages: Message[]): boolean {
   return messages.some(m => {
     const order = m.question_card?.kind === "bot-collaboration" ? m.question_card.collaboration : undefined;
-    return hasPendingCard(m) || (order?.status === "waiting_user" && order.expect_reply !== false) ||
-      m.item_ids?.some(id => pendingItems.has(id));
+    return hasPendingCard(m) || (order?.status === "waiting_user" && order.expect_reply !== false);
   });
 }
 
-export type AttentionEntry = {key: string; session: string; bot: string; title: string; message?: string; item?: string};
+export type AttentionEntry = {key: string; session: string; bot: string; title: string; message?: string};
 
 export function attentionEntries(state: Workspace, lang: Lang): AttentionEntry[] {
   const entries: AttentionEntry[] = [];
-  const pendingItems = new Map(state.items.filter(i => i.status === "needs-you").map(i => [i.item_id, i]));
   const targets = new Set<string>();
   for (const session of state.sessions) {
     for (const m of session.messages) {
@@ -39,14 +36,6 @@ export function attentionEntries(state: Workspace, lang: Lang): AttentionEntry[]
           (m.execution_route ? (lang === "zh" ? "确认执行任务" : "Review task") : session.title);
         entries.push({...base, key: m.message_id, title});
         targets.add(session.session_id);
-      }
-      for (const id of m.item_ids || []) {
-        const item = pendingItems.get(id);
-        if (item) {
-          entries.push({...base, key: id, item: id, title: item.title});
-          targets.add(session.session_id);
-          pendingItems.delete(id);
-        }
       }
     }
   }

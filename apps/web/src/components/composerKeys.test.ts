@@ -20,7 +20,7 @@ for (const platform of ["MacIntel","Win32","Linux x86_64"]) {
     expect(key({metaKey:true})).toBe(apple ? "queue" : undefined);
     expect(key({altKey:true})).toBe("queue");
     for (const modifier of [{altKey:true},{ctrlKey:true},{metaKey:true}]) {
-      expect(key(modifier,false)).toBe(apple && modifier.ctrlKey ? "newline" : undefined);
+      expect(key(modifier,false)).toBe(modifier.ctrlKey || apple && modifier.metaKey ? "newline" : undefined);
       expect(key({...modifier,isComposing:true})).toBeUndefined();
     }
   });

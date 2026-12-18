@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"net/http"
 	"regexp"
 	"strings"
 )
@@ -44,19 +43,6 @@ type questionCard struct {
 	Fields      []questionField `json:"fields"`
 
 	Relation *projectRelationProposal `json:"relation,omitempty"`
-}
-
-func validatedQuestion(i input) any {
-	raw, ok := i["question_card"]
-	if !ok || string(raw) == "null" {
-		return nil
-	}
-	var card questionCard
-	require(json.Unmarshal(raw, &card) == nil && card.Title != "" && len(card.Fields) > 0 && len(card.Fields) <= 20, 400, "invalid question card")
-	for _, f := range card.Fields {
-		require(f.ID != "" && f.Label != "" && (f.Mode == "single" || f.Mode == "multiple") && len(f.Options) <= 100, 400, "invalid question field")
-	}
-	return string(raw)
 }
 
 func parseBootstrap(i input) bootstrapData {
@@ -125,33 +111,4 @@ func appendUnique(values []string, value string) []string {
 		}
 	}
 	return append(values, value)
-}
-
-func (a *app) projectResult(ctx context.Context, t *sql.Tx, p actor, key, session string, data bootstrapData) string {
-	a.insertProject(ctx, t, p, key, data)
-	var code string
-	must(t.QueryRowContext(ctx, "SELECT code FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key).Scan(&code))
-	content := localized(userLanguage(ctx, t, p.UserID), "已创建项目："+code+" "+data.Name+"。", "Created project: "+code+" "+data.Name+".")
-	exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_project_id,created_at) VALUES($1,$2,'assistant',$3,$4,clock_timestamp())", id(), session, content, key)
-	changed(ctx, t, "UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
-	return content
-}
-func (a *app) bootstrapHTTP(w http.ResponseWriter, r *http.Request) {
-	p, ctx := who(r), r.Context()
-	i := readInput(w, r)
-
-	data := parseBootstrap(i)
-	key, session := id(), ""
-	var content, bot string
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		must(t.QueryRowContext(ctx, "SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", p.UserID).Scan(&bot))
-		session = a.createChatSession(ctx, t, p, bot, data.Name)
-		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'user',$3,clock_timestamp())", id(), session, data.Description)
-		content = a.projectResult(ctx, t, p, key, session, data)
-	})
-	var result map[string]any
-	must(json.Unmarshal(one(ctx, a.db, projectSelect+" AND x.id=$2", p.UserID, key), &result))
-	result["session_id"], result["bot_id"], result["project_id"], result["text"] = session, bot, key, content
-	jsonOut(w, 201, result)
 }

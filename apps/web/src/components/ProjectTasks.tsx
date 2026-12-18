@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Circle, CircleAlert, Contrast, CircleHelp, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Monitor, Users, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search, Folder, History } from "lucide-react";
+import { Circle, CircleAlert, Contrast, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search, Folder, History } from "lucide-react";
 import type { Project, ProjectActivity, ProjectTask, SkiffApi, Workspace } from "../api/models";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
@@ -28,13 +28,12 @@ const activityStatuses:Record<string,[string,string]>={
   delivered:["已送达","Delivered"], blocked:["受阻","Blocked"],
 };
 export function hasStructuredTasks(project:Project,state:Workspace){
-  return project.tasks!==undefined||project.activities!==undefined||state.tasks!==undefined||state.activities!==undefined;
+  return project.tasks!==undefined||state.tasks!==undefined;
 }
 function projectWork(project: Project, state: Workspace) {
   const tasks = (project.tasks ?? state.tasks ?? []).filter(t => t.project_id === project.project_id && active(t));
-  const activities = project.activities ?? state.activities?.filter(a => a.project_id === project.project_id && !a.task_id) ?? [];
-  const activityCount = activities.length + tasks.reduce((n,t) => n + (t.activities?.length ?? 0), 0);
-  return {tasks, activities, activityCount};
+  const activityCount = tasks.reduce((n,t) => n + (t.activities?.length ?? 0), 0);
+  return {tasks, activityCount};
 }
 
 export function ProjectSummary({project, state, lang}: {project: Project; state: Workspace; lang: Lang}) {
@@ -58,23 +57,6 @@ export function ProjectSummary({project, state, lang}: {project: Project; state:
 
 function memberName(state:Workspace,id:string|null|undefined,fallback:string|null|undefined,lang:Lang){
   const bot=state.bots.find(b=>b.bot_id===id);return bot?memberDisplayName(bot,lang):fallback||"";
-}
-function ActivityList({activities,state,lang,openTask}:{activities:ProjectActivity[];state:Workspace;lang:Lang;openTask?:OpenTask}){
-  if(!activities.length)return null;
-  const zh=lang==="zh";
-  return <div className="project-activity-list">
-    <div className="project-task-label">{zh?"动态":"Activity"}</div>
-    <ul>{activities.map(a=>{
-      const Icon=a.activity_type==="device_run"?Monitor:a.activity_type==="collaboration"?Users:CircleHelp;
-      const name=a.activity_type==="device_run"?nodeNameForId(state.nodes,a.node_id??undefined,a.node_alias||a.node_name||"",lang)
-        :a.activity_type==="collaboration"?memberName(state,a.target_bot_id,a.target_bot_name,lang):zh?"需要你确认":"Your confirmation";
-      const label=name||(a.activity_type==="device_run"?zh?"设备执行":"Device run":zh?"派派协作":"Collaboration");
-      const status=activityStatuses[a.status]?.[zh?0:1]|| (zh?"已更新":"Updated");
-      const summary=a.activity_type==="needs_you"&&!a.decision_kind?null:a.summary;
-      const content=<><Icon size={13} aria-hidden="true"/><span className="project-activity-copy"><strong>{label}</strong>{summary&&<small title={summary}>{summary}</small>}</span><small className="project-activity-status" data-status={a.status}>{status}</small></>;
-      return <li key={a.activity_type+":"+a.id}>{openTask&&a.bot_id&&a.session_id?<button className="project-activity-row" onClick={()=>openTask(a.bot_id!,a.session_id!)}>{content}</button>:<div className="project-activity-row">{content}</div>}</li>;
-    })}</ul>
-  </div>;
 }
 function taskTime(value:string,lang:Lang,clock=false){
   const date=new Date(value), minutes=Math.floor((Date.now()-date.getTime())/60000);
@@ -376,7 +358,7 @@ export function ProjectTasks({project,state,lang,openTask,mutate,listProjectTask
 }){
   const zh=lang==="zh", [expanded,setExpanded]=useState(false),[history,setHistory]=useState<ProjectTask[]>(),[failed,setFailed]=useState(false);
   const source=project.tasks??state.tasks;
-  const {tasks, activities, activityCount} = projectWork(project, state);
+  const {tasks, activityCount} = projectWork(project, state);
   const container=useRef<HTMLDivElement>(null);
   const pendingFocus=useRef(focusCode);
   useEffect(()=>{
@@ -395,7 +377,7 @@ export function ProjectTasks({project,state,lang,openTask,mutate,listProjectTask
       if(!controller.signal.aborted)setHistory(result.tasks.filter(t=>!active(t)));
     }).catch(()=>{if(!controller.signal.aborted)setFailed(true);});
     return()=>controller.abort();
-  },[expanded,project.project_id,source,project.activities,historyRevision,listProjectTasks]);
+  },[expanded,project.project_id,source,historyRevision,listProjectTasks]);
   const visible=compact?[...tasks.filter(t=>t.status!=="planned"),...tasks.filter(t=>t.status==="planned")].slice(0,2):tasks;
   const more = tasks.length - visible.length;
   const past=history?.filter(t=>!tasks.some(activeTask=>activeTask.id===t.id));
@@ -408,7 +390,7 @@ export function ProjectTasks({project,state,lang,openTask,mutate,listProjectTask
           activityCount && (zh ? `${activityCount} 条动态` : `${activityCount} ${activityCount === 1 ? "activity" : "activities"}`),
         ].filter(Boolean).join(" · ")}
       </button>
-    ) : <ActivityList activities={activities} state={state} lang={lang} openTask={openTask}/>}
+    ) : null}
     <button className="project-task-history" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?<ChevronDown size={14}/>:<ChevronRight size={14}/>} {zh?"历史任务":"Past tasks"}</button>
     {expanded&&(failed?<small className="task-inline-error" role="alert">{zh?"无法加载历史任务，请重试。":"Could not load past tasks. Try again."}</small>:past===undefined?<small className="section-empty">{zh?"加载中…":"Loading…"}</small>:past.length?<ul className="structured-task-list">{past.map(t=><TaskCard key={t.id} task={t} state={state} lang={lang} openTask={openTask} mutate={mutate}/>)}</ul>:<small className="section-empty">{zh?"暂无历史任务":"No past tasks"}</small>)}
   </div>;

@@ -6,27 +6,6 @@ import (
 	"testing"
 )
 
-func TestLegacyItemDeletePreservesManagedTasks(t *testing.T) {
-	a := platformTestApp(t)
-	p, bot := reauditOwner(t, a)
-	ctx := context.Background()
-	remove := func(key string, status int) {
-		t.Helper()
-		callPlatform(t, a, "DELETE", "/api/v1/items/"+key, "delete_items", "", false, status)
-	}
-	standalone, managed, linked, worker := id(), id(), id(), id()
-	exec(ctx, a.db, `INSERT INTO items(user_id,id,title,bot_id) VALUES($1,$2,'legacy',''),($1,$3,'managed',$4),($1,$5,'linked','')`, p.UserID, standalone, managed, bot, linked)
-	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,status,task_id) VALUES($1,$2,$3,'cloud','claude','fixture','running',$4)`, p.UserID, worker, bot, linked)
-	remove(managed, 409)
-	remove(linked, 409)
-	exec(ctx, a.db, "UPDATE workers SET status='failed' WHERE id=$1", worker)
-	remove(linked, 409)
-	remove(standalone, 204)
-	if !exists(ctx, a.db, "SELECT FROM workers WHERE id=$1 AND task_id=$2", worker, linked) || !exists(ctx, a.db, "SELECT FROM items WHERE id=$1", managed) {
-		t.Fatal("lost managed task or activity")
-	}
-}
-
 func TestPlannedTaskOwnerAndSearch(t *testing.T) {
 	a := platformTestApp(t)
 	p, _ := reauditOwner(t, a)
@@ -36,11 +15,16 @@ func TestPlannedTaskOwnerAndSearch(t *testing.T) {
 		t.Helper()
 		return platformObject(t, callPlatform(t, a, method, "/api/v1"+path, op, body, false, want))
 	}
-	path := "/projects/" + project + "/tasks"
+	path := "/tasks"
 	for _, body := range []string{`{"title":"A","status":"blocked"}`, `{"title":"A","bot_id":"x"}`, `{"title":"` + strings.Repeat("字", 121) + `"}`} {
-		request("POST", path, "createProjectTask", body, 400)
+		request("POST", path, "createTask", body, 400)
 	}
-	plan := request("POST", path, "createProjectTask", `{"title":"Review","description":"Queue"}`, 201)
+	plan := request("POST", path, "createTask", `{"project_id":"`+project+`","title":"Review","description":"Queue","client_request_id":"plan"}`, 201)
+	// A retry of the former project-scoped POST must match the same receipt.
+	original := digest(`["` + project + `",{"client_request_id":"plan","description":"Queue","title":"Review"}]`)
+	if !exists(ctx, a.db, "SELECT FROM session_intent_receipts WHERE user_id=$1 AND scope='task-create' AND request_hash=$2 AND result_id=$3", p.UserID, original, plan["id"]) {
+		t.Fatal("project task fingerprint changed")
+	}
 	if plan["code"] != "T-001" || plan["status"] != "planned" || plan["session_id"] != "" || plan["closed_at"] != nil {
 		t.Fatal(plan)
 	}
@@ -48,8 +32,9 @@ func TestPlannedTaskOwnerAndSearch(t *testing.T) {
 	request("PATCH", "/tasks/T-001", "updateTask", `{"status":"start"}`, 400)
 	request("POST", "/tasks/T-001/start", "startTask", `{"status":"done"}`, 400)
 	request("GET", "/tasks?task_code=T-001&task_id="+id(), "listTasks", "", 400)
-	for _, q := range []string{"", "?status=active", "?status=planned&task_code=t-001"} {
-		if rows := request("GET", path+q, "listProjectTasks", "", 200)["tasks"].([]any); len(rows) != 1 || rows[0].(map[string]any)["code"] != "T-001" {
+	for _, q := range []string{"", "&status=active", "&status=planned&task_code=t-001"} {
+		result := request("GET", path+"?project_id="+project+q, "listTasks", "", 200)
+		if rows := result["tasks"].([]any); result["activities"] != nil || len(rows) != 1 || rows[0].(map[string]any)["code"] != "T-001" {
 			t.Fatal(rows)
 		}
 	}
@@ -61,20 +46,18 @@ func TestPlannedTaskOwnerAndSearch(t *testing.T) {
 		t.Fatal(started)
 	}
 	request("PATCH", "/tasks/"+plan["id"].(string), "updateTask", `{"status":"planned"}`, 200)
-	closed := request("POST", "/tasks/T-001/cancel", "cancelTask", "", 200)
+	closed := request("PATCH", "/tasks/T-001", "updateTask", `{"status":"canceled"}`, 200)
 	if closed["status"] != "canceled" || closed["closed_at"] == nil {
 		t.Fatal(closed)
 	}
 	request("POST", "/tasks/t-001/start", "startTask", "", 409)
 	request("PATCH", "/tasks/T-001", "updateTask", `{"status":"reopen"}`, 409)
-	request("PATCH", "/items/"+plan["id"].(string), "update_items", `{"status":"reopen"}`, 409)
-	request("DELETE", "/items/"+plan["id"].(string), "delete_items", "", 409)
 	hits := request("GET", "/search?q=t-001", "searchWorkspace", "", 200)["projects"].([]any)
 	if len(hits) != 1 || hits[0].(map[string]any)["matched_field"] != "task_code" || hits[0].(map[string]any)["snippet"] != "T-001 Review" {
 		t.Fatal(hits)
 	}
 	request("POST", "/tasks/t-001/reopen", "reopenTask", "", 200)
-	request("POST", "/tasks/T-001/complete", "completeTask", "", 200)
+	request("PATCH", "/tasks/T-001", "updateTask", `{"status":"done"}`, 200)
 	if !exists(ctx, a.db, `SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='task.updated' AND resource_id=$2 AND payload->>'code'='T-001'`, p.UserID, plan["id"]) {
 		t.Fatal("missing task event code")
 	}
@@ -85,11 +68,11 @@ func TestPlannedTaskOwnerAndSearch(t *testing.T) {
 	if !exists(ctx, a.db, `SELECT 1 FROM items WHERE user_id=$1 AND status='planned' AND code='T-002'`, other) {
 		t.Fatal("cross-account update")
 	}
-	item := request("POST", "/items", "create_items", `{"title":"Legacy"}`, 201)
+	item := request("POST", path, "createTask", `{"title":"Legacy"}`, 201)
 	if item["code"] != "T-003" {
 		t.Fatal(item)
 	}
-	if todo := request("POST", path, "createProjectTask", `{"title":"Follow up","status":"todo"}`, 201); todo["status"] != "todo" {
+	if todo := request("POST", path, "createTask", `{"title":"Follow up","status":"todo"}`, 201); todo["status"] != "todo" {
 		t.Fatal(todo)
 	}
 }

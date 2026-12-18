@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +141,9 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 		}
 	}
 	full := call(p, a.workspaceSnapshot, "/api/v1/workspace")
+	if full["items"] != nil || full["activities"] != nil || full["tasks"] == nil || full["workers"] == nil {
+		t.Fatal("unexpected workspace task projection")
+	}
 	base := cursor(full)
 	assertOnly(delta(p, base, ""))
 	if _, err := db.ExecContext(ctx, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('chat.stream.delta',$1,'session',$2,'{}')`, p.UserID, first); err == nil {
@@ -210,7 +215,7 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 	// a projection dependency; a project rename must keep all four aligned.
 	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('project.updated',$1,'project',$2,'{}')`, p.UserID, id())
 	relations := delta(p, cursor(modules), "")
-	assertOnly(relations, "bots", "projects", "groups", "tasks", "activities")
+	assertOnly(relations, "bots", "projects", "groups", "tasks")
 	var projected []map[string]json.RawMessage
 	must(json.Unmarshal(relations["projects"], &projected))
 	for _, project := range projected {
@@ -255,6 +260,66 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 	if body := delta(p, base, ""); string(body["resync_required"]) != "true" {
 		t.Fatal("old generation accepted")
 	}
+}
+
+func TestWorkspaceDeltaPendingOwnerTaskEdits(t *testing.T) {
+	a := platformTestApp(t)
+	p, _ := reauditOwner(t, a)
+	ctx := context.Background()
+	call := func(method, path, op, body string, want int) map[string]any {
+		t.Helper()
+		return platformObject(t, callPlatform(t, a, method, "/api/v1"+path, op, body, false, want))
+	}
+	from := call("POST", "/projects", "create_projects", `{"name":"Plan"}`, 201)["id"]
+	to := call("POST", "/projects", "create_projects", `{"name":"Release"}`, 201)["id"]
+	key := call("POST", "/tasks", "createTask", fmt.Sprintf(`{"title":"Review","project_id":%q}`, from), 201)["id"].(string)
+	patch := func(body string, want int) map[string]any {
+		return call("PATCH", "/tasks/"+key, "updateTask", body, want)
+	}
+	task := patch(`{"status":"needs-you"}`, 200)
+	activity := task["activities"].([]any)[0].(map[string]any)
+	session := activity["session_id"].(string)
+	call("POST", "/sessions/"+session+"/read", "readChatSession", "", 200)
+	// Neither an unrelated pending card nor another owner's same-ID task belongs in the delta.
+	other := actor{Subject: "other", UserID: a.initUser(ctx, "other")}
+	tx(ctx, a.db, func(t *sql.Tx) {
+		for owner, taskID := range map[actor]string{p: id(), other: key} {
+			exec(ctx, t, `INSERT INTO items(user_id,id,title,status) VALUES($1,$2,'Other','needs-you')`, owner.UserID, taskID)
+			a.askOwnerTask(ctx, t, owner, taskID)
+		}
+	})
+	snapshot := func() map[string]any { return call("GET", "/workspace", "workspaceSnapshot", "", 200) }
+	answer := func(version any, want int) {
+		patch(fmt.Sprintf(`{"task_id":%q,"activity_id":%q,"expected_version":%v,"decision":"Yes","status":"done"}`, key, activity["id"], version), want)
+	}
+	full, version := snapshot(), task["version"]
+	for _, edit := range []string{`{"title":"Revised"}`, `{"description":"Details"}`, fmt.Sprintf(`{"project_id":%q}`, to)} {
+		task = patch(edit, 200)
+		delta := call("GET", "/workspace/delta?since="+full["cursor"].(string), "workspaceDelta", "", 200)
+		if !reflect.DeepEqual(delta["session_ids"], []any{session}) || len(delta["sessions"].([]any)) != 1 || delta["items"] != nil {
+			t.Fatalf("wrong session delta: %v", delta["session_ids"])
+		}
+		answer(version, 409)
+		full = snapshot()
+		row := delta["sessions"].([]any)[0].(map[string]any)
+		if !reflect.DeepEqual(delta["tasks"], full["tasks"]) ||
+			!slices.ContainsFunc(full["sessions"].([]any), func(s any) bool { return reflect.DeepEqual(s, row) }) {
+			t.Fatal("delta differs from snapshot after rejected stale answer")
+		}
+		msg := row["messages"].([]any)[0].(map[string]any)
+		card := msg["question_card"].(map[string]any)
+		if row["id"] != session || row["status"] != "idle" || row["unread_count"] != float64(0) || row["needs_you"] != true ||
+			msg["card_status"] != nil || msg["id"] != activity["id"] || card["activity_id"] != activity["id"] || card["task_id"] != key ||
+			card["title"] != task["title"] || card["description"] != task["description"] || card["version"] != task["version"] || card["version"] == version {
+			t.Fatalf("stale or settled card: %v", row)
+		}
+		version = card["version"]
+	}
+	if !exists(ctx, a.db, "SELECT FROM notification_intents WHERE user_id=$1 AND visible_session_id=$2 HAVING count(*)=1", p.UserID, session) {
+		t.Fatal("editing changed the number of reminders")
+	}
+	answer(version, 200)
+	answer(version, 409)
 }
 
 func TestWorkspaceChangePruningPreservesLateCommits(t *testing.T) {

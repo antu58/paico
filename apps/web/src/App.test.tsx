@@ -57,7 +57,7 @@ function seed() {
     session("Dev recent", "bot-orange", hour),
     session("Dev previous", "bot-orange", 2 * hour),
     session("Dev older", "bot-orange", 72 * hour),
-    session("Dev unread", "bot-orange", 48 * hour, {has_unread: true, unread_count: 1}),
+    session("Dev unread", "bot-orange", 48 * hour, {unread_count: 1}),
     session("Dev needs you", "bot-orange", 48 * hour, {needs_you: true}),
     session("Dev running", "bot-orange", 48 * hour, {status: "running"}),
     session("Research history", "bot-research", 72 * hour),
@@ -1401,7 +1401,7 @@ describe("member sidebar navigation", () => {
   });
   it("does not lose a new-chat click while a read acknowledgement is in flight", async () => {
     const fixture = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
-    fixture.sessions[0].has_unread = true; fixture.sessions[0].unread_count = 1;
+    fixture.sessions[0].unread_count = 1;
     localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
     const original = api.mutate.bind(api);
     let releaseRead: () => void = () => {};
@@ -1984,7 +1984,7 @@ describe("session close and history", () => {
   });
   it.each([
     ["new message", {last_message_at: new Date(Date.now() + hour).toISOString()}],
-    ["unread", {has_unread: true, unread_count: 1}],
+    ["unread", {unread_count: 1}],
     ["running", {status: "running"}],
     ["needs you", {needs_you: true}],
   ] as [string, Partial<Session>][]) ("restores a closed row when %s arrives through a workspace update", async (_, patch) => {
@@ -2945,8 +2945,7 @@ describe("composer activity bookmark", () => {
 
   it("hides other chats' work in an idle chat and in a new chat draft", async () => {
     const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
-    fixture.sessions.find(s => s.session_id === "Dev running")!.workers = [{id:"dev-worker",status:"running"}];
-    fixture.sessions.find(s => s.session_id === "Research history")!.workers = [{id:"research-worker",status:"running"}];
+    fixture.workers = ["Dev running","Research history"].map(session_id=>({...previewSeed().workers[0],session_id,worker_id:session_id}));
     localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
     await render();
     await click(member("开发派派"));
@@ -2969,8 +2968,6 @@ describe("composer activity bookmark", () => {
     const worker = {worker_id:"run", session_id:chat.session_id, bot_id:chat.bot_id, status:"running" as const,
       title:"整理发布资料", agent_id:"agent", progress:0, detail:""};
     fixture.workers = [worker, {...worker,worker_id:"other",session_id:"Dev running"}];
-    chat.worker_ids = [];
-    chat.workers = [{id:"other",status:"running"}];
     chat.messages = [{message_id:"anchor",role:"assistant",content:"",created_at:chat.updated_at,
       task_card:{kind:"request",id:"run",from_kind:"pai",to_kind:"device",status:"running",phase:"running",
         created_seq:1,created_at:chat.updated_at,description:"",need_callback:true}}];
@@ -2987,7 +2984,7 @@ describe("composer activity bookmark", () => {
   it("returns unbound work to its standalone execution card and clears the highlight", async () => {
     const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     const origin = fixture.sessions.find(s=>s.session_id==="Secretary chat")!;
-    origin.workers=[{id:"standalone",status:"running"}];
+    fixture.workers = [{...previewSeed().workers[0],worker_id:"standalone",session_id:origin.session_id}];
     localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
     await render();
     await click(bookmark()!);
@@ -3003,9 +3000,8 @@ describe("composer activity bookmark", () => {
     const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     const origin = fixture.sessions.find(s => s.session_id === "Secretary chat")!;
     const target = fixture.sessions.find(s => s.session_id === "Dev recent")!;
-    origin.workers = [{id:"origin-worker",status:"queued"}];
-    target.workers = [{id:"target-worker",status:"running"}];
-    fixture.sessions.find(s => s.session_id === "Dev previous")!.workers = [{id:"other-worker",status:"queued"}];
+    fixture.workers = [origin.session_id,target.session_id,"Dev previous"].map(session_id=>({
+      ...previewSeed().workers[0],worker_id:session_id,session_id,status:session_id===target.session_id?"running":"queued"}));
     const order = {id:"order",kind:"ask" as const,title:"Review release",status:"running" as const,
       from_bot_id:origin.bot_id,to_bot_id:target.bot_id,origin_session_id:origin.session_id,target_session_id:target.session_id};
     fixture.collaborations = [order,{...order,id:"one-way",title:"One-way notice",expect_reply:false}];
@@ -3026,7 +3022,7 @@ describe("composer activity bookmark", () => {
     expect(bookmark()?.textContent).toContain("设备运行中");
     expect(popover()).toBeNull();
     await click(bookmark()!);
-    expect(popover()?.textContent).toContain("设备");
+    expect(popover()?.textContent).toContain(fixture.workers[1].title);
     await click(titleButton("展开派派详情"));
     await click(document.querySelector<HTMLButtonElement>('[aria-label="打开会话 Dev previous"]')!);
     expect(selected()).toBe("Dev previous");
@@ -3077,7 +3073,7 @@ it("protects read history and local drafts and translates the entire delete dial
     await click(dialog.querySelector<HTMLButtonElement>(".secondary")!);
     expect(mutate).not.toHaveBeenCalled();
   }
-  await act(async () => root.render(<AllSessions lang="en" sessions={[{...session,has_unread:true,needs_you:true}]} select={vi.fn()} mutate={mutate}/>));
+  await act(async () => root.render(<AllSessions lang="en" sessions={[{...session,unread_count:1,needs_you:true}]} select={vi.fn()} mutate={mutate}/>));
   expect(host.textContent).toContain("Mark as read");
   expect(host.textContent).toContain("Mark as resolved");
 });
@@ -3352,7 +3348,7 @@ it("renders an expired worker decision as status rather than offering another an
   const state = previewSeed();
   const session = state.sessions.find(s=>s.session_id==="session-preview-permission")!;
   session.messages[1].card_status = "expired";
-  session.has_unread = true;
+  session.unread_count = 1;
   session.needs_you = false;
   localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
   await render();
@@ -3369,7 +3365,6 @@ describe("active Worker cancellation from chat and activity bookmark", () => {
     const session = fixture.sessions.find(s => s.session_id === "session-preview-decision")!;
     const id = session.messages[1].question_card!.worker_decision!.worker_id;
     session.messages[1].card_status = "confirmed";
-    session.messages[1].workers = [{id,status:"waiting_user"},{id:"finished",status:"succeeded"}];
     fixture.workers.find(w => w.worker_id === id)!.status = status;
     session.status = "running";
     session.needs_you = false;
@@ -3410,7 +3405,8 @@ describe("active Worker cancellation from chat and activity bookmark", () => {
   it("lists each active Worker in a conversation, cancels the selected queued task without navigating, and preserves the other running task", async () => {
     const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     const session = fixture.sessions.find(s=>s.session_id==="Secretary chat")!;
-    session.workers = [{id:"queue-id",status:"queued"},{id:"running-id",status:"running"},{id:"finished",status:"succeeded"}];
+    const run = {...previewSeed().workers[0],session_id:session.session_id};
+    fixture.workers = [{...run,worker_id:"queue-id",status:"queued"},{...run,worker_id:"running-id"},{...run,worker_id:"finished",status:"completed"}];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(fixture));
     localStorage.setItem("skiff.language","en");
     await render();
@@ -3421,13 +3417,13 @@ describe("active Worker cancellation from chat and activity bookmark", () => {
     const popover = document.querySelector(".runtime-panel")!;
     const rows = [...popover.querySelectorAll(".running-worker-row")];
     expect(rows).toHaveLength(2);
-    expect(rows[0].textContent).toContain("Device");
+    expect(rows[0].textContent).toContain(run.title);
     expect(rows[1].querySelector(".runtime-stop")?.getAttribute("title")).toMatch(/^Stop .+ execution$/);
     const spy = vi.spyOn(api,"cancelWorker");
     await click(rows[0].querySelector<HTMLButtonElement>(".runtime-stop")!);
     expect(spy).toHaveBeenCalledExactlyOnceWith("queue-id");
     expect(selected()).toBe(before);
-    expect(storedSessions().find(s=>s.session_id===session.session_id)?.workers).toMatchObject([{id:"queue-id",status:"canceled"},{id:"running-id",status:"running"},{id:"finished",status:"succeeded"}]);
+    expect((await api.load()).workers.map(w=>w.status)).toEqual(["canceled","running","completed"]);
     expect(host.querySelectorAll(".runtime-panel .running-worker-row")).toHaveLength(1);
     await click(host.querySelector<HTMLButtonElement>(".session-runtime .runtime-stop")!);
     expect(spy).toHaveBeenLastCalledWith("running-id");
@@ -3736,7 +3732,7 @@ it("allows independent foreground turns in different conversations and keeps eac
 it("keeps compose and attachments interactive during a reply, queues real rows, cancels, interrupts, and stops without losing background tasks",async()=>{
   const initial=JSON.parse(localStorage.getItem("skiff.preview.v2")!) as Workspace;
   const session_id="Dev recent";
-  initial.sessions.find(s=>s.session_id===session_id)!.worker_ids=["worker-web"];
+  initial.workers.find(w=>w.worker_id==="worker-web")!.session_id=session_id;
   localStorage.setItem("skiff.preview.v2",JSON.stringify(initial));
   await render();await click(member("开发派派"));await click(findSession("开发派派",session_id));
   const input=()=>host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
@@ -4153,7 +4149,7 @@ describe("stage 2 projects and workspace configuration",()=>{
     expect(rows[1].textContent).not.toContain("查看对话");
   });
   it("shows task activity only in details, supports edit, complete, cancel, source chat and history",async()=>{
-    const state=fixture();state.projects[1]={...state.projects[1],tasks:undefined,activities:undefined};localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+    const state=fixture();state.projects[1]={...state.projects[1],tasks:undefined};localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
     await render();await openProjects();
     expect(grid().querySelector("[data-task-id],.project-activity-list,.task-more,.project-task-history")).toBeNull();
     expect(grid().textContent).toContain("条动态");
@@ -4300,7 +4296,7 @@ describe("stage 2 projects and workspace configuration",()=>{
     const state=fixture();
     let emit!:(event:WorkspaceEvent)=>void;
     let past=state.closed_project_tasks![0];
-    const listProjectTasks=vi.fn(async()=>({tasks:[past],activities:[]}));
+    const listProjectTasks=vi.fn(async()=>({tasks:[past]}));
     bridge.apiOverride={...api,load:async()=>state,sync:async()=>state,listProjectTasks,subscribe:async(_uid,_signal,callback)=>{emit=callback;}};
     await render();await openProjects();
     await openWeb();
@@ -4789,7 +4785,7 @@ describe("unused chat drafts",()=>{
    expect(input().value).toBe("my draft");
  });
  it("shows an explicit error without creating anything when Ella is missing",async()=>{
-   const state=await api.load();state.bots=state.bots.filter(b=>b.kind!=="secretary"&&!b.is_protected);
+   const state=await api.load();state.bots=state.bots.filter(b=>b.kind!=="secretary");
    const send=vi.fn<SkiffApi["send"]>(),mutate=vi.fn<SkiffApi["mutate"]>();
    bridge.apiOverride={...api,load:async()=>state,send,mutate};
    await render();await click(titleButton("新建派派"));
@@ -4800,10 +4796,9 @@ describe("unused chat drafts",()=>{
    expect(dialog.querySelector("textarea")?.value).toBe("设计新产品");
    expect(send).not.toHaveBeenCalled();expect(mutate).not.toHaveBeenCalled();
  });
- it("finds Ella by the protected flag and refreshes the bots projection on a creation event",async()=>{
+ it("finds Ella by the secretary kind and refreshes the bots projection on a creation event",async()=>{
    let state=await api.load(),emit!:(event?:WorkspaceEvent)=>void;
    const ella=state.bots.find(b=>b.kind==="secretary")!;
-   state={...state,bots:state.bots.map(b=>b===ella?{...b,kind:"project",is_protected:true}:b)};
    const send=vi.fn<SkiffApi["send"]>(()=>new Promise(()=>{})),sync=vi.fn(async()=>state);
    bridge.apiOverride={...api,load:async()=>state,sync,send,subscribe:async(_user,_signal,listener)=>{emit=listener;}};
    await render();

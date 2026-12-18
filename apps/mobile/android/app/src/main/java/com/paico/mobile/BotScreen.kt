@@ -601,7 +601,7 @@ private fun Chat(
         val queued = conversation?.waitingQueue.orEmpty().mapTo(mutableSetOf()) { it.id }
         chatTimeline(conversation?.messages.orEmpty(), live ?: waiting).filterNot { it.id in queued }
     }
-    val linkedWorkerIds = messages.flatMapTo(mutableSetOf()) { it.linkedWorkerIds }
+    val linkedWorkerIds = messages.mapNotNullTo(mutableSetOf()) { it.task_card?.takeIf { c -> c.to_kind == "device" }?.id }
     // A pending decision may already show this device and task. Keep rows with any extra progress or errors.
     messages.forEach { message ->
         if (!message.pendingWorkerDecision) return@forEach
@@ -815,19 +815,11 @@ private fun Chat(
                                                 card.kind == "project-relation" -> ProjectRelationCard(
                                                     model, conversation.id, card, active, message.card_status, message
                                                 )
-                                                else -> LegacyProjectCard(model, conversation.id, message, card, active, message.card_status)
+                                                card.kind == "item-decision" -> DecisionCard(model, card, message, conversation.botId, active, message.card_status)
                                             }
                                         }
                                         message.execution_route?.let { route ->
                                             ConversationExecutionCard(model, conversation.id, message, route, active, message.card_status)
-                                        }
-                                        message.item_id?.let { itemId ->
-                                            val item = model.workspace.items.find { it.id == itemId }
-                                            if (item != null) DecisionCard(model, item, message, conversation.botId, conversation.pendingItem(message, item), message.card_status)
-                                            else LinearStatus(cardStatusText(model, message.card_status ?: "expired"))
-                                        }
-                                        message.linkedWorkerIds.mapNotNull(workerRows::get).forEach { worker ->
-                                            WorkerProgressCard(model, worker)
                                         }
                                         message.created_project_id?.takeIf { id -> model.workspace.projects.any { it.id == id } }?.let { id ->
                                             LinearSecondaryButton(onClick = { model.openProject(id, "project") }) {
@@ -1496,44 +1488,6 @@ private fun ProjectRelationCard(
 }
 
 @Composable
-private fun LegacyProjectCard(model: AppModel, sessionId: String, message: Message, card: QuestionCard, active: Boolean, status: String?) {
-    if (card.kind !in setOf("project-bootstrap", "group-bootstrap")) return
-    val group = card.kind == "group-bootstrap"
-    var name by remember(card) { mutableStateOf(card.name) }
-    var description by remember(card) { mutableStateOf(card.description) }
-    var projectIds by remember(card) { mutableStateOf(card.fields.find { it.id == "project_ids" }?.default.orEmpty().toSet()) }
-    Panel {
-        Text(
-            if (group) model.t("确认创建项目组", "Confirm new project group") else model.t("确认创建项目", "Confirm new project"),
-            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold
-        )
-        if (!active || !group) {
-            Text(card.name)
-            LinearStatus(cardStatusText(model, status))
-        } else {
-            Field(name, { name = it }, model.t("名称", "Name"), enabled = !model.busy)
-            Field(description, { description = it }, model.t("描述", "Description"), 3, enabled = !model.busy)
-            if (group) model.workspace.standaloneProjects.forEach { project ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        project.id in projectIds,
-                        { checked -> projectIds = if (checked) projectIds + project.id else projectIds - project.id },
-                        enabled = !model.busy
-                    )
-                    Text(project.name)
-                }
-            }
-            LinearPrimaryButton(onClick = {
-                val payload = json("name" to name.trim(), "description" to description.trim())
-                if (group) payload.add("project_ids", gson.toJsonTree(projectIds))
-                model.answerQuestion(sessionId, message, payload)
-            }, enabled = !model.busy && (name.isNotBlank() || group && projectIds.isNotEmpty())) { Text(model.t("确认创建", "Confirm creation")) }
-            LinearTextButton(onClick = { model.cancelQuestion(sessionId, message) }, enabled = !model.busy) { Text(model.t("取消", "Cancel")) }
-        }
-    }
-}
-
-@Composable
 private fun ConversationExecutionCard(model: AppModel, sessionId: String, message: Message, route: ExecutionRoute, active: Boolean, status: String?) {
     var nodeId by remember(route) { mutableStateOf(route.node_id.orEmpty()) }
     var path by remember(route) { mutableStateOf("") }
@@ -1568,8 +1522,8 @@ private fun ConversationExecutionCard(model: AppModel, sessionId: String, messag
 }
 
 @Composable
-private fun DecisionCard(model: AppModel, item: WorkItem, message: Message, botId: String, active: Boolean, status: String?) {
-    val done = item.status == "done"
+private fun DecisionCard(model: AppModel, card: QuestionCard, message: Message, botId: String, active: Boolean, status: String?) {
+    val done = status == "confirmed"
     val bot = model.workspace.bots.find { it.id == botId }
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
         color = if (linear.dark) Color(0xFF171A21) else Color(0xFFF8F9FB)) {
@@ -1578,21 +1532,18 @@ private fun DecisionCard(model: AppModel, item: WorkItem, message: Message, botI
                 Text(when {
                     active -> model.t("？ 需要决策", "?  Decision required")
                     done -> model.t("✓  已完成决策", "✓  Decision submitted")
-                    else -> cardStatusText(model, if (item.status == "canceled") "canceled" else status)
+                    else -> cardStatusText(model, status)
                 }, color = if (done) linear.success else linear.link, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.weight(1f))
                 if (bot != null) Text(model.memberName(bot), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
             }
-            Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(card.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             if (active) {
-                val card = item.question_card
-                listOfNotNull(item.description, card?.title, card?.description).distinct().filter { it.isNotBlank() && it != item.title }.forEach {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                if (card.description.isNotBlank()) Text(card.description, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                val fields = card.fields.ifEmpty {
+                    listOf(QuestionField("item", "", "single", listOf(QuestionOption("yes", model.t("确认", "Confirm")))))
                 }
-                val fields = card?.fields.orEmpty().ifEmpty {
-                    listOf(QuestionField("item", "", "single", item.options.mapIndexed { index, label -> QuestionOption(index.toString(), label) }))
-                }
-                val answers = remember(item.id, fields) {
+                val answers = remember(message.id, fields) {
                     mutableStateMapOf<String, List<String>>().apply { fields.forEach { put(it.id, it.default) } }
                 }
                 var note by rememberSaveable(message.id) { mutableStateOf("") }
@@ -1617,15 +1568,15 @@ private fun DecisionCard(model: AppModel, item: WorkItem, message: Message, botI
                         labels.joinToString(model.t("、", ", "))
                 } + note.trim()).filter(String::isNotBlank).joinToString("\n")
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ model.updateItem(item, "canceled", "", message) }, enabled = !model.busy) {
+                    TextButton({ model.answerTask(message, "canceled", "") }, enabled = !model.busy) {
                         Text(model.t("取消任务", "Cancel task"), color = linear.secondary)
                     }
                     Spacer(Modifier.weight(1f))
-                    LinearPrimaryButton({ model.updateItem(item, "done", text, message) }, enabled = !model.busy && text.isNotBlank()) {
+                    LinearPrimaryButton({ model.answerTask(message, "done", text) }, enabled = !model.busy && text.isNotBlank()) {
                         Text(model.t("确认提交", "Confirm"))
                     }
                 }
-            } else if (item.decision.isNotBlank()) Text(item.decision)
+            } else if (card.decision.isNotBlank()) Text(card.decision)
         }
     }
 }

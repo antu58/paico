@@ -76,7 +76,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 		}
 		task := tasks[0].(map[string]any)
 		activities := task["activities"].([]any)
-		if task["id"] != pair[1] || len(activities) != 2 || len(res["activities"].([]any)) != 0 {
+		if task["id"] != pair[1] || len(activities) != 2 || res["activities"] != nil {
 			t.Fatal(res)
 		}
 		for _, activity := range activities {
@@ -156,7 +156,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	if separate == taskA || separate == extra || separate == "" {
 		t.Fatal("ambiguous task reuse")
 	}
-	callPlatform(t, a, "POST", "/api/v1/tasks/"+separate+"/complete", "completeTask", "", false, 200)
+	callPlatform(t, a, "PATCH", "/api/v1/tasks/"+separate, "updateTask", `{"status":"done"}`, false, 200)
 	f.tool(token, "run_on_node", map[string]any{"project_code": "P-001", "task_id": taskB, "node_id": "task-device", "task": "mismatch"}, 400)
 	get := func(path, op string) map[string]any {
 		return platformObject(t, callPlatform(t, a, "GET", path, op, "", false, 200))
@@ -173,14 +173,14 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	if patched["title"] != "Renamed" || patched["description"] != "Updated details" || patched["summary"] != "Owner edited" {
 		t.Fatal(patched)
 	}
-	for _, pair := range [][3]string{{taskA, "complete", "done"}, {taskB, "cancel", "canceled"}} {
+	for _, pair := range [][2]string{{taskA, "done"}, {taskB, "canceled"}} {
 		var prior int64
 		must(a.db.QueryRow("SELECT coalesce(max(event_id),0) FROM event_outbox WHERE user_id=$1", p.UserID).Scan(&prior))
-		response := platformObject(t, callPlatform(t, a, "POST", "/api/v1/tasks/"+pair[0]+"/"+pair[1], map[string]string{"complete": "completeTask", "cancel": "cancelTask"}[pair[1]], `{"summary":"owner finished"}`, false, 200))
-		if response["status"] != pair[2] || response["closed_at"] == nil || response["summary"] != "owner finished" {
+		response := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/tasks/"+pair[0], "updateTask", `{"summary":"owner finished","status":"`+pair[1]+`"}`, false, 200))
+		if response["status"] != pair[1] || response["closed_at"] == nil || response["summary"] != "owner finished" {
 			t.Fatal(response)
 		}
-		if pair[1] == "cancel" && response["has_active_workers"] != true {
+		if pair[1] == "canceled" && response["has_active_workers"] != true {
 			t.Fatal(response)
 		}
 		f.fact("SELECT 1 FROM event_outbox WHERE user_id=$1 AND resource_id=$2 AND type='task.updated' AND event_id>$3", p.UserID, pair[0], prior)
@@ -234,7 +234,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	assertTasks(map[string]any{"status": "all"}, taskA, taskB, extra, otherTask, separate)
 	assertTasks(map[string]any{"session_id": session, "current_session_only": true, "status": "all"}, taskA, taskB, extra, separate)
 	otherRows := assertTasks(map[string]any{"session_id": otherSession, "status": "all"}, otherTask)
-	if len(otherRows["activities"].([]any)) != 0 {
+	if otherRows["activities"] != nil {
 		t.Fatal("independent activities leaked across sessions", otherRows)
 	}
 	f.tool(token, "list_project_tasks", map[string]any{"session_id": otherSession, "current_session_only": true}, 400)
@@ -562,7 +562,7 @@ func TestActiveTaskProtectsSourceFromDeletion(t *testing.T) {
 	}
 	exec(f.ctx, f.a.db, "UPDATE items SET status='done' WHERE id=$1", key)
 	call("DELETE", "/api/v1/sessions/"+session, session, f.a.deleteChatSession, 204)
-	call("POST", "/api/v1/tasks/"+key+"/reopen", key, func(w http.ResponseWriter, r *http.Request) { f.a.taskHTTP(w, r, "doing") }, 409)
+	call("POST", "/api/v1/tasks/"+key+"/reopen", key, func(w http.ResponseWriter, r *http.Request) { f.a.taskHTTP(w, r, "reopen") }, 409)
 }
 
 func TestDeviceDirectorySyntaxIndependentOfServerOS(t *testing.T) {

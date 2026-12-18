@@ -810,7 +810,7 @@ struct Workbench: View {
                 guard let chat = state.conversations.first(where: { $0.id == tab.sessionID }),
                       chat.closed_at == nil, chat.deleting_at == nil, state.collapsedConversations[tab.sessionID] == nil,
                       state.activeConversation == tab.sessionID ||
-                      chat.messages.contains(where: { ($0.workerDecision != nil || $0.item_id != nil) && $0.settledCardStatus != nil })
+                      chat.messages.contains(where: { ($0.workerDecision != nil || $0.question_card?.kind == "item-decision") && $0.settledCardStatus != nil })
                 else { return nil }
                 return tab
             }

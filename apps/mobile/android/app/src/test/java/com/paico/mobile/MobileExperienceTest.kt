@@ -9,8 +9,7 @@ import org.junit.Test
 
 class MobileExperienceTest {
     @Test fun onlyCurrentBackgroundWorkCounts() {
-        val session = Conversation("current", "pai", activeTurnId = "live", status = "running",
-            workers = listOf(SessionWorker("done", "running"), SessionWorker("foreign", "running")))
+        val session = Conversation("current", "pai", activeTurnId = "live", status = "running")
         fun worker(id: String, status: String, sessionId: String) =
             Worker(id, "pai", "", status, "", "", session_id = sessionId)
         fun collaboration(id: String, origin: String, status: String, expectsReply: Boolean = true) =
@@ -26,7 +25,7 @@ class MobileExperienceTest {
         assertEquals(listOf("device"), work.workers.map { it.id })
         assertEquals(listOf("ask"), work.collaborations.map { it.id })
         assertEquals(2, work.size)
-        assertTrue(session.copy(workers = emptyList()).backgroundWork(Workspace()).isEmpty())
+        assertTrue(session.backgroundWork(Workspace()).isEmpty())
     }
 
     @Test fun readRetriesOnlyOnceAndOnlyWhileForeground() = runBlocking {

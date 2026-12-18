@@ -364,7 +364,7 @@ class Fixture:
             for bot in self.bots:
                 for t in attempt(self.bot_tasks, bot):
                     if t['bot_id'] == bot and t['status'] not in ('done', 'canceled'):
-                        attempt(self.api.post, '/tasks/' + t['id'] + '/cancel', {}, 200, 404)
+                        attempt(self.api.call, 'PATCH', '/tasks/' + t['id'], {'status': 'canceled'}, (200, 404))
         for project in self.projects:
             attempt(self.api.delete, '/projects/' + project)
         if self.handles:

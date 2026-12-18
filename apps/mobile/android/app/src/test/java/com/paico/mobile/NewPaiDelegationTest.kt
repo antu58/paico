@@ -11,7 +11,7 @@ class NewPaiDelegationTest {
         assertEquals("Please create a new Pai for me and write a clear self-identity and introduction based on this description:\n\nDesign assistant\nFocus on accessibility", NewPaiDelegation.message(description, true))
         assertEquals(description.trim(), NewPaiDelegation.description(NewPaiDelegation.message(description, true)))
         assertNull(NewPaiDelegation.description("ordinary message"))
-        val protected = Bot("ella", "Ella", is_protected = true)
+        val protected = Bot("ella", "Ella", kind = "secretary")
         assertEquals(protected, Workspace(bots = listOf(Bot("other", "Other"), protected)).secretary)
         assertEquals("secretary", Workspace(bots = listOf(Bot("secretary", "Ella", kind = "secretary"))).secretary?.id)
         assertNull(Workspace().secretary)

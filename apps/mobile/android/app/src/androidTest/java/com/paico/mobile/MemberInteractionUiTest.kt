@@ -160,10 +160,9 @@ class MemberInteractionUiTest {
 
         // Active workers protect their sessions from deletion. Settle them before
         // removing the visible history (the production deletion guard stays intact).
-        model.book.sessions.filter { it.botId == "bot-1" }.flatMap { it.workers }
-            .filter { it.canCancel }.distinctBy { it.id }.forEach { worker ->
+        model.workspace.workers.filter { it.bot_id == "bot-1" && it.active }.forEach { worker ->
                 compose.runOnIdle { model.cancelWorker(worker.id) }
-                ready { model.book.sessions.flatMap { it.workers }.none { it.id == worker.id && it.active } }
+                ready { model.workspace.workers.none { it.id == worker.id && it.active } }
             }
         // A deliberately closed connector remains in history, not the default shortcuts.
         model.book.sessions.filter { it.botId == "bot-1" && it.id != "s-4" }.map { it.id }.forEach { id ->

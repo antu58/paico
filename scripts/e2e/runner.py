@@ -54,10 +54,10 @@ def contracts():
                 '/me/memory-upkeep', '/secrets', '/bots/{id}/sessions'],
         'POST': ['/bots/{id}/sessions', '/bots/{id}/chat', '/sessions/{id}/stop',
                  '/bots/{id}/memory', '/bots/{id}/connectors', '/webhooks/inbound/{publicId}',
-                 '/sessions/{id}/approvals/{approval}', '/tasks/{id}/cancel',
+                 '/sessions/{id}/approvals/{approval}',
                  '/bots/{id}/workers', '/workers/{id}/cancel', '/collaborations/{id}/cancel',
                  '/schedules/{id}/run', '/notifications/visibility', '/secrets', '/secrets/{id}/reveal'],
-        'PATCH': ['/cloud/preferences', '/secrets/{id}'],
+        'PATCH': ['/cloud/preferences', '/secrets/{id}', '/tasks/{id}'],
         'DELETE': ['/sessions/{id}', '/bots/{id}/connectors/{connectorId}', '/schedules/{id}', '/secrets/{id}'],
     }.items():
         require(all((method, p) in routes for p in paths), '服务端路由契约已变化')

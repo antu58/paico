@@ -199,7 +199,7 @@ extension AppState {
         }
     }
     func canClearAttention(_ c: Conversation) -> Bool {
-        c.needs_you && !workspace.collaborations.contains { $0.origin_session_id == c.id && $0.expectsReply && $0.status == "waiting_user" } && c.pendingCard == nil && !workspace.items.contains { $0.session_id == c.id && $0.status == "needs-you" }
+        c.needs_you && !workspace.collaborations.contains { $0.origin_session_id == c.id && $0.expectsReply && $0.status == "waiting_user" } && c.pendingCard == nil
     }
     func canResetConversation(_ c: Conversation) -> Bool {
         c.canReset && !workspace.collaborations.contains { $0.active && ($0.origin_session_id == c.id || $0.target_session_id == c.id) } && !sendingConversationIDs.contains(c.id) && !workspace.workers.contains { $0.session_id == c.id && $0.active }
@@ -307,7 +307,6 @@ extension AppState {
                 found.active_tasks = found.active_tasks ?? existing?.active_tasks
                 found.archived_task_count = found.archived_task_count ?? existing?.archived_task_count
                 found.tasks = found.tasks ?? existing?.tasks
-                found.activities = found.activities ?? existing?.activities
                 found.node_relations = found.node_relations ?? existing?.node_relations
                 workspace.projects.upsert(found)
                 if let match { applyProjectTaskMutation(match) }

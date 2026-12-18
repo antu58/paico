@@ -5,7 +5,7 @@ import { createPreviewApi } from "./preview";
 import { emptySession } from "./sessions";
 import type { Action, Message } from "./models";
 
-it.each(["project", "group", "execution"] as const)("retains the pending %s card across a new turn and settles the exact original message", async kind => {
+it.each(["project", "task", "execution"] as const)("retains the pending %s card across a new turn and settles the exact original message", async kind => {
   const state = previewSeed(), session = emptySession("followup", state.bots[0].bot_id);
   const message: Message = {message_id:"pending",created_at:new Date().toISOString(),role:"assistant",content:""};
   const binding = {task_id:"task",activity_id:message.message_id};
@@ -13,9 +13,9 @@ it.each(["project", "group", "execution"] as const)("retains the pending %s card
   if (kind === "project") {
     message.question_card = {...binding,kind:"project-relation",relation:{proposal_id:"proposal",action:"create_and_link",name:"New project",relation_description:"Review"}};
     action={...binding,type:"project.relation.answer",session_id:"followup",proposal_id:"proposal",choice:"skip"};
-  } else if (kind === "group") {
-    message.question_card={...binding,kind:"group-bootstrap",title:"Group"};
-    action={...binding,type:"group.answer",session_id:"followup",confirm:false,data:{name:"",description:"",project_ids:[]}};
+  } else if (kind === "task") {
+    message.question_card={...binding,kind:"item-decision",title:"Review",version:1};
+    action={...binding,type:"task.answer",expected_version:1,decision:"",cancel:true};
   } else {
     message.execution_route={...binding,status:"ready",message:"Review",node_id:"cloud"};
     action={...binding,type:"execution.confirm",session_id:"followup",confirm:false};
@@ -37,8 +37,8 @@ it("keeps the origin card but routes one-way confirmation only to the recipient"
   const origin = emptySession("from","a"), target = emptySession("to","b");
   const card = (expect_reply?: boolean): Message => ({message_id:"order",role:"assistant",content:"",created_at:origin.last_message_at,
     question_card:{kind:"bot-collaboration",collaboration:{...order,expect_reply}}});
-  expect(needsAttention([card()], [])).toBe(true);
-  expect(needsAttention([card(false)], [])).toBe(false);
+  expect(needsAttention([card()])).toBe(true);
+  expect(needsAttention([card(false)])).toBe(false);
   expect(attentionEntries({...previewSeed(),sessions:[{...origin,messages:[card(false)]},target],collaborations:[{...order,expect_reply:false}]}, "en")
     .map(entry => entry.session)).toEqual(["to"]);
 });

@@ -108,7 +108,6 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 	}
 	if selection.domains["projects"] {
 		snapshot["tasks"] = a.projectTasks(ctx, t, p.UserID, "", "", "", "active")
-		snapshot["activities"] = json.RawMessage("[]")
 		// Keep history rows lazy. Only the owner's workspace needs totals on the grid.
 		const overview = `SELECT p.*, coalesce(h.total, 0) AS archived_task_count FROM (` + projectSelect + `) p
 			LEFT JOIN (SELECT project_id, count(*) AS total FROM items
@@ -121,9 +120,6 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 	}
 	if selection.domains["skills"] {
 		snapshot["skills"] = many(ctx, t, strings.Replace(skillSelect, "v.created_at FROM", "v.created_at,v.content FROM", 1), p.UserID)
-	}
-	if selection.domains["items"] {
-		snapshot["items"] = many(ctx, t, "SELECT * FROM items WHERE user_id=$1", p.UserID)
 	}
 	if selection.domains["workers"] {
 		// History is bounded, but a long-running worker must remain visible

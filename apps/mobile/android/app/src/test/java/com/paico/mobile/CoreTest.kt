@@ -177,7 +177,6 @@ class CoreTest {
     @Test fun previewCrudAndSkillReferencesProtected() = runBlocking {
         val r = Repository(PreviewEndpoint(true), "preview@test")
         var w = r.load()
-        assertEquals(1, w.needsYou)
         val skill = w.skills.first()
         try { r.deleteSkill(skill.id); fail("Must require reference confirmation") }
         catch (e: SkillReferences) { assertEquals(w.bots.filter { skill.id in it.skills }.map { it.name }, e.names) }
@@ -193,7 +192,6 @@ class CoreTest {
         assertEquals("Organizes documents", r.load().bots.single { it.id == member.id }.summary)
         val id = r.saveProject(Project("", "Document archive", members = listOf(ProjectMember(member.id, relation_description = "Organizes docs"))))
         val project = r.load().projects.single { it.id == id }
-        assertTrue(project.node_ids.isEmpty())
         assertEquals(listOf(member.id), project.bot_ids)
         Unit
     }
@@ -230,7 +228,6 @@ class CoreTest {
         var w = r.load()
         assertTrue(requireNotNull(w.secretary).protected)
         assertEquals(1, w.bots.count { it.protected })
-        assertTrue(w.bots.all { it.project_id == null && it.group_id == null })
         assertTrue(runCatching { r.deleteBot(w.secretary!!) }.isFailure)
         val initialIds = w.bots.map { it.id }.toSet()
         val member = w.bots.single { it.id == "bot-2" }
@@ -274,9 +271,9 @@ class CoreTest {
     @Test fun itemDecisionAndProjectRelationConfirmationAreSessionScoped() = runBlocking {
         val r = Repository(PreviewEndpoint(true), "preview@test")
         val initial = r.load()
-        val decision = initial.sessions.single { s -> s.messages.any { it.item_id == "i-1" } }
+        val decision = initial.sessions.single { s -> s.messages.any { it.decisionTaskId == "i-1" } }
         assertTrue(decision.needsYou)
-        r.updateItem(initial.items.single { it.id == "i-1" }, "done", "Proceed", decision.messages.single { it.item_id == "i-1" })
+        r.answerTask(decision.messages.single { it.decisionTaskId == "i-1" }, "done", "Proceed")
         assertFalse(r.load().sessions.single { it.id == decision.id }.needsYou)
 
         val chat = initial.sessions.single { it.id == "s-5" }
@@ -335,7 +332,7 @@ class ConversationRulesTest {
         val history = session("history", 1)
         val running = session("running", 20, status = "running")
         val needs = session("needs", 120, needs = true)
-        val unread = session("unread", 1).copy(hasUnread = true)
+        val unread = session("unread", 1).copy(unreadCount = 1)
         assertEquals(listOf(needs, unread), visibleConversations(listOf(unread, needs)))
         assertEquals(needs, defaultConversation(listOf(history, running, needs, unread)))
         assertEquals(unread, defaultConversation(listOf(history, running, unread)))
@@ -363,7 +360,7 @@ class ConversationRulesTest {
         assertTrue(session("unread", unread = true).needsDeleteConfirmation)
         assertTrue(session("needs", needs = true).needsDeleteConfirmation)
         assertTrue(session("running", status = "running").needsDeleteConfirmation)
-        assertTrue(session("flag").copy(hasUnread = true).needsDeleteConfirmation)
+        assertTrue(session("flag").copy(unreadCount = 1).needsDeleteConfirmation)
     }
     @Test fun viewModelSelectionAndReadStateReducer() {
         val workspace = Workspace(bots = listOf(Bot("b", "B"), Bot("other", "Other")))

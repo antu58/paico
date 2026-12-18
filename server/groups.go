@@ -18,7 +18,7 @@ type groupData struct {
 }
 
 const groupMembers = `COALESCE((SELECT json_agg(json_build_object('bot_id',b.id,'name',b.name,'summary',b.summary,'relation_description',COALESCE(gb.relation_description,''),'updated_at',gb.updated_at,'direct',gb.bot_id IS NOT NULL) ORDER BY b.name,b.id) FROM bots b LEFT JOIN project_bots gb ON (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,b.id) WHERE b.user_id=g.user_id AND b.deleted_at IS NULL AND (gb.bot_id IS NOT NULL OR EXISTS(SELECT 1 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id AND pb.bot_id=b.id))),'[]')`
-const groupSelect = `SELECT g.user_id,g.id,g.name,g.description,NULL::text AS manager_bot_id,g.created_at,g.updated_at,g.code,g.context_note,COALESCE((SELECT json_agg(p.id ORDER BY p.name,p.id) FROM projects p WHERE p.user_id=g.user_id AND p.group_id=g.id),'[]') AS project_ids,
+const groupSelect = `SELECT g.user_id,g.id,g.name,g.description,g.created_at,g.updated_at,g.code,g.context_note,COALESCE((SELECT json_agg(p.id ORDER BY p.name,p.id) FROM projects p WHERE p.user_id=g.user_id AND p.group_id=g.id),'[]') AS project_ids,
  COALESCE((SELECT json_agg(bot_id ORDER BY bot_id) FROM project_bots gb WHERE gb.user_id=g.user_id AND gb.group_id=g.id),'[]') AS direct_bot_ids,
  COALESCE((SELECT json_agg(bot_id ORDER BY bot_id) FROM (SELECT bot_id FROM project_bots gb WHERE gb.user_id=g.user_id AND gb.group_id=g.id UNION SELECT pb.bot_id FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id) b),'[]') AS bot_ids,` + groupMembers + ` AS members FROM project_groups g WHERE g.user_id=$1`
 
@@ -43,7 +43,7 @@ func parseGroup(i input) groupData {
 	data.MemberRelations = memberRelations(i)
 	return data
 }
-func (a *app) insertGroup(ctx context.Context, t *sql.Tx, p actor, key string, data groupData) groupData {
+func (a *app) insertGroup(ctx context.Context, t *sql.Tx, p actor, key string, data groupData) {
 	var names, descriptions []string
 	for _, project := range data.ProjectIDs {
 		var name, desc string
@@ -72,37 +72,8 @@ func (a *app) insertGroup(ctx context.Context, t *sql.Tx, p actor, key string, d
 	for _, project := range data.ProjectIDs {
 		changed(ctx, t, "UPDATE projects SET group_id=$3 WHERE user_id=$1 AND id=$2 AND group_id IS NULL", p.UserID, project, key)
 	}
-	return data
 }
 
-func (a *app) groupResult(ctx context.Context, t *sql.Tx, p actor, key, session string, data groupData) string {
-	data = a.insertGroup(ctx, t, p, key, data)
-	content := localized(userLanguage(ctx, t, p.UserID), "已创建项目组："+data.Name+"。", "Created project group: "+data.Name+".")
-	exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_group_id,created_at) VALUES($1,$2,'assistant',$3,$4,clock_timestamp())", id(), session, content, key)
-	changed(ctx, t, "UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
-	refreshSessionNeedsYou(ctx, t, p.UserID, session)
-	return content
-}
-func (a *app) groupBootstrapHTTP(w http.ResponseWriter, r *http.Request) {
-	p, ctx := who(r), r.Context()
-	i := readInput(w, r)
-
-	data := parseGroup(i)
-	key, session := id(), ""
-	var bot, content string
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		must(t.QueryRowContext(ctx, "SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", p.UserID).Scan(&bot))
-		session = a.createChatSession(ctx, t, p, bot, firstConfigured(data.Name, localized(userLanguage(ctx, t, p.UserID), "新建项目组", "New project group")))
-		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'user',$3,clock_timestamp())", id(), session, localized(userLanguage(ctx, t, p.UserID), "创建项目组：", "Create project group: ")+data.Name+" "+data.Description)
-		content = a.groupResult(ctx, t, p, key, session, data)
-		exec(ctx, t, "UPDATE bot_sessions SET title=(SELECT name FROM project_groups WHERE user_id=$1 AND id=$3) WHERE user_id=$1 AND id=$2", p.UserID, session, key)
-	})
-	var result map[string]any
-	must(json.Unmarshal(one(ctx, a.db, groupSelect+" AND g.id=$2", p.UserID, key), &result))
-	result["session_id"], result["bot_id"], result["group_id"], result["text"] = session, bot, key, content
-	jsonOut(w, 201, result)
-}
 func (a *app) projectGroups(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), r.PathValue("id")
 	if key != "" {
@@ -135,24 +106,4 @@ func (a *app) projectGroups(w http.ResponseWriter, r *http.Request) {
 		})
 		w.WriteHeader(204)
 	}
-}
-func (a *app) answerGroup(w http.ResponseWriter, r *http.Request) {
-	p, ctx, session := who(r), r.Context(), safeID(r.PathValue("id"))
-	i := readInput(w, r)
-	if cancelConfirmation(i) {
-		a.cancelSessionConfirmation(w, r, p, session, "group-bootstrap", localized(userLanguage(r.Context(), a.db, p.UserID), "已取消创建项目组。", "Project group creation canceled."), i)
-		return
-	}
-	require(i.yes("confirm"), 400, "explicit confirmation required")
-	key := id()
-	var content string
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		lockProposal(ctx, t, p.UserID, session, "group-bootstrap", i, nil)
-		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), "confirmed", nil)
-		data := parseGroup(i)
-		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'user',$3,clock_timestamp())", id(), session, localized(userLanguage(ctx, t, p.UserID), "确认创建项目组", "Confirm project group creation"))
-		content = a.groupResult(ctx, t, p, key, session, data)
-	})
-	jsonOut(w, 201, map[string]any{"session_id": session, "group_id": key, "text": content})
 }

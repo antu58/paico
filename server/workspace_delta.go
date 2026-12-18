@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 const (
@@ -23,7 +25,7 @@ const (
 	workspaceCheckpointInterval = 30 * time.Minute
 )
 
-var workspaceDomains = []string{"bots", "notifications", "schedules", "projects", "groups", "skills", "items", "workers", "collaborations", "sessions", "nodes", "profile", "cloud_setup"}
+var workspaceDomains = []string{"bots", "notifications", "schedules", "projects", "groups", "skills", "workers", "collaborations", "sessions", "nodes", "profile", "cloud_setup"}
 
 // A cursor records transaction visibility, not the maximum outbox ID. A
 // transaction may allocate its outbox ID before another transaction commits;
@@ -193,12 +195,8 @@ func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 		s.add("collaborations")
 	case "worker":
 		s.add("workers")
-	case "item":
-		s.add("items")
-	case "task_projection":
+	case "item", "task", "task_projection":
 		s.add("projects")
-	case "task":
-		s.add("items", "projects")
 	case "connector":
 		s.add("bots")
 	case "schedule":
@@ -212,7 +210,11 @@ func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 }
 
 func readWorkspaceChanges(ctx context.Context, t *sql.Tx, before, after workspaceCursor, selection *workspaceSelection) bool {
-	rows, err := t.QueryContext(ctx, `SELECT type,CASE WHEN task_projection THEN 'task_projection' ELSE resource_type END,resource_id,COALESCE(delta_session_id,'') FROM event_outbox
+	rows, err := t.QueryContext(ctx, `SELECT type,CASE WHEN task_projection THEN 'task_projection' ELSE resource_type END,resource_id,COALESCE(delta_session_id,''),
+		CASE WHEN resource_type='task' THEN ARRAY(
+			SELECT d.session_id FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
+			WHERE d.user_id=e.user_id AND d.task_id=e.resource_id AND d.kind='item-decision' AND d.status='pending'
+		) END FROM event_outbox e
 		WHERE user_id=$1 AND transaction_id >= pg_snapshot_xmin($2::pg_snapshot)
 		AND transaction_id < pg_snapshot_xmax($3::pg_snapshot)
 		AND NOT pg_visible_in_snapshot(transaction_id,$2::pg_snapshot)
@@ -222,10 +224,15 @@ func readWorkspaceChanges(ctx context.Context, t *sql.Tx, before, after workspac
 	count := 0
 	for rows.Next() {
 		var kind, resource, id, session string
-		must(rows.Scan(&kind, &resource, &id, &session))
+		var cardSessions pq.StringArray
+		must(rows.Scan(&kind, &resource, &id, &session, &cardSessions))
 		count++
 		if count > workspaceDeltaLimit || !selection.apply(kind, resource, id, session) {
 			return false
+		}
+		// Pending owner cards project the current task text and version.
+		for _, sid := range cardSessions {
+			selection.addSession(sid)
 		}
 	}
 	must(rows.Err())

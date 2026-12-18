@@ -560,13 +560,10 @@ func (a *app) routes() []route {
 	add("GET", base+"/recommended-skills", "listRecommendedSkills", a.listRecommendedSkills)
 	add("GET", base+"/recommended-skills/{id}", "getRecommendedSkill", a.getRecommendedSkill)
 	add("POST", base+"/recommended-skills/{id}/install", "installRecommendedSkill", a.installRecommendedSkill)
-	for _, table := range []string{"projects", "bots", "skills", "items"} {
-		t := table
-		path := base + "/" + strings.ReplaceAll(t, "_", "-")
-		if t != "items" {
-			add("GET", path, "list_"+t, func(w http.ResponseWriter, r *http.Request) { a.list(w, r, t) })
-			add("GET", path+"/{id}", "get_"+t, func(w http.ResponseWriter, r *http.Request) { a.get(w, r, t) })
-		}
+	for _, t := range []string{"projects", "bots", "skills"} {
+		path := base + "/" + t
+		add("GET", path, "list_"+t, func(w http.ResponseWriter, r *http.Request) { a.list(w, r, t) })
+		add("GET", path+"/{id}", "get_"+t, func(w http.ResponseWriter, r *http.Request) { a.get(w, r, t) })
 		add("POST", path, "create_"+t, func(w http.ResponseWriter, r *http.Request) { a.create(w, r, t) })
 		add("PATCH", path+"/{id}", "update_"+t, func(w http.ResponseWriter, r *http.Request) { a.update(w, r, t) })
 		add("DELETE", path+"/{id}", "delete_"+t, func(w http.ResponseWriter, r *http.Request) { a.remove(w, r, t) })
@@ -574,17 +571,12 @@ func (a *app) routes() []route {
 	add("POST", base+"/tasks", "createTask", a.createOwnerTask)
 	add("POST", base+"/sessions/{id}/approvals/{approval}", "answerApproval", a.answerApproval)
 	add("GET", base+"/tasks", "listTasks", a.listTasks)
-	add("GET", base+"/projects/{id}/tasks", "listProjectTasks", a.listTasks)
-	add("POST", base+"/projects/{id}/tasks", "createProjectTask", a.createOwnerTask)
 	add("POST", base+"/tasks/{id}/start", "startTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "start") })
 	add("PATCH", base+"/tasks/{id}", "updateTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "") })
-	add("POST", base+"/tasks/{id}/complete", "completeTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "done") })
-	add("POST", base+"/tasks/{id}/cancel", "cancelTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "canceled") })
 	add("POST", base+"/tasks/{id}/reopen", "reopenTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "reopen") })
 	add("GET", base+"/projects/{id}/active-tasks", "listProjectActiveTasks", a.listProjectActiveTasks)
 	add("GET", base+"/projects/{id}/nodes", "listProjectNodes", a.projectNodes)
 	add("PATCH", base+"/projects/{id}/nodes/{nodeId}", "updateProjectNodeRelation", a.projectNodes)
-	add("POST", base+"/projects/bootstrap", "bootstrapProject", a.bootstrapHTTP)
 	add("POST", base+"/sessions/{id}/project-relation", "answerProjectRelation", a.answerProjectRelation)
 	add("GET", base+"/bots/{id}/collaborators", "lookupBots", a.collaborators)
 	add("GET", base+"/bots/{id}/execution-route", "resolveExecutionRoute", a.executionRouteHTTP)
@@ -596,8 +588,6 @@ func (a *app) routes() []route {
 	add("GET", base+"/project-groups/{id}", "getProjectGroup", a.projectGroups)
 	add("PATCH", base+"/project-groups/{id}", "updateProjectGroup", a.projectGroups)
 	add("DELETE", base+"/project-groups/{id}", "deleteProjectGroup", a.projectGroups)
-	add("POST", base+"/project-groups/bootstrap", "bootstrapProjectGroup", a.groupBootstrapHTTP)
-	add("POST", base+"/sessions/{id}/group-question", "answerGroupQuestion", a.answerGroup)
 	add("GET", base+"/bot-avatars", "listBotAvatars", a.avatarPool)
 	add("POST", base+"/bot-avatar-files/{id}/download", "downloadBotAvatar", a.avatarDownload)
 	add("GET", base+"/bot-avatar-content/{id}", "readBotAvatar", a.avatarContent)
@@ -624,7 +614,6 @@ func (a *app) routes() []route {
 	add("GET", base+"/skills/{id}/references", "readSkillReference", a.readSkillReference)
 	add("POST", base+"/bots/{id}/skills", "mountSkill", a.botSkills)
 	add("DELETE", base+"/bots/{id}/skills/{skill}", "unmountSkill", a.botSkills)
-	add("POST", base+"/bots/{id}/tool-chat", "chat", a.chat)
 	add("POST", base+"/bots/{id}/workers", "dispatchWorker", a.dispatchHTTP)
 	add("GET", base+"/workers", "listWorkers", a.workers)
 	add("GET", base+"/workers/{id}", "getWorker", a.workers)

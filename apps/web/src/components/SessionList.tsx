@@ -75,7 +75,7 @@ export function AllSessions({
               <button
                 type="button"
                 className={
-                  "session-row " + (s.has_unread ? "unread" : "")
+                  "session-row " + (s.unread_count > 0 ? "unread" : "")
                 }
                 onClick={() => select(s.session_id)}
                 aria-label={`${lang === "zh" ? "打开会话" : "Open chat"} ${sessionDisplayTitle(s,lang)}`}
@@ -97,9 +97,9 @@ export function AllSessions({
                 <Trash2 size={16} strokeWidth={1.6} aria-hidden="true" />
               </button>}
             </div>
-            {(s.has_unread || s.needs_you) && (
+            {(s.unread_count > 0 || s.needs_you) && (
               <div className="session-recovery-actions">
-                {s.has_unread && (
+                {s.unread_count > 0 && (
                   <button
                     className="text-button"
                     onClick={() =>
@@ -112,7 +112,7 @@ export function AllSessions({
                     {zh ? "标为已读" : "Mark as read"}
                   </button>
                 )}
-                {s.needs_you && !s.collaboration_needs_you && !s.messages.some(m=>m.question_card||m.execution_route||m.item_ids?.length) && (
+                {s.needs_you && !s.collaboration_needs_you && !s.messages.some(m=>m.question_card||m.execution_route) && (
                   <button
                     className="text-button"
                     onClick={() =>

@@ -10,7 +10,7 @@ export function visiblePersonalSkills(skills: Skill[]) {
 // Routing is an implementation detail, never a selectable member.
 export function publicWorkspace<T extends Workspace>(state: T): T {
   const hidden = new Set(state.bots.filter(b =>
-    [b.kind, b.role_kind, b.role_type].some(value => ["router", "routing", "implicit_router", "system_router", "router_bot"].includes(value || ""))
+    [b.kind, b.role_type].some(value => ["router", "routing", "implicit_router", "system_router", "router_bot"].includes(value || ""))
   ).map(b => b.bot_id));
   // Old snapshots can contain internal skills or only their binding IDs.
   // Only IDs belonging to the visible personal library are public.
@@ -33,10 +33,9 @@ export function publicWorkspace<T extends Workspace>(state: T): T {
     sessions: state.sessions.filter(s => visible(s.bot_id)),
     collaborations: state.collaborations?.filter(c => visible(c.from_bot_id) && visible(c.to_bot_id)),
     workers: state.workers.filter(w => visible(w.bot_id)),
-    items: state.items.filter(i => visible(i.bot_id)),
     projects: state.projects.map(p => ({...p, bot_ids: p.bot_ids.filter(visible), members: members(p.members)})),
     groups: state.groups.map(g => ({...g, bot_ids: g.bot_ids?.filter(visible), direct_bot_ids: g.direct_bot_ids?.filter(visible),
-      manager_bot_id: visible(g.manager_bot_id) ? g.manager_bot_id : null, members: members(g.members)})),
+      members: members(g.members)})),
     schedules: state.schedules?.filter(s => visible(s.executor_bot_id) && visible(s.creator_bot_id)),
     notifications: state.notifications?.filter(n => n.resource_type !== "bot" || visible(n.resource_id)),
   };

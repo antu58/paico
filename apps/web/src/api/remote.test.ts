@@ -488,10 +488,10 @@ describe("chat attachment wire contract",()=>{
   });
 });
 
-it("keeps cancelled legacy items canceled and distinguishes approval expiry from a model outage",async()=>{
+it("ignores legacy items, answers the bound task and distinguishes approval expiry from a model outage",async()=>{
   const mem=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
-  const items=["doing","cancelled","canceled","done","todo","future_status"].map((status,n)=>({id:String(n),title:"Task",status}));
+  const items=[{id:"old",title:"Legacy",status:"needs-you"}];
   const writes:unknown[]=[];
   let chatStatus=409;
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
@@ -504,9 +504,11 @@ it("keeps cancelled legacy items canceled and distinguishes approval expiry from
   });
   const {createRemoteApi}=await import("./remote");
   const api=createRemoteApi(""),state=await api.load();
-  expect(state.items.map(i=>i.status)).toEqual(["in-progress","cancelled","cancelled","completed","todo","unknown"]);
-  await api.mutate({type:"item.update",item:{...state.items[0],status:"cancelled"}});
-  expect(writes).toEqual([["/api/v1/items/0","PATCH",{status:"canceled"}]]);
+  expect(state).not.toHaveProperty("items");
+  expect(writes).toEqual([]);
+  const ref={task_id:"owner-task",activity_id:"original",expected_version:4};
+  await api.mutate({type:"task.answer",...ref,cancel:false,decision:"Proceed"});
+  expect(writes).toEqual([["/api/v1/tasks/owner-task","PATCH",{...ref,status:"done",decision:"Proceed"}]]);
   for(chatStatus of [409,503]){
     vi.stubGlobal("navigator", { language: chatStatus === 409 ? "zh-CN" : "en-US" });
     await expect(api.send({bot_id:"bot",session_id:"s",content:"test",agent_id:""},()=>{}))
@@ -519,7 +521,7 @@ it("normalizes Worker cards, failed turns and server drafts before retry and can
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
   const workers=[{id:"job",status:"failed",summary:"任务结束",error:"失败原因"}];
   const draft={id:"draft",kind:"file",filename:"test.txt",size_bytes:12};
-  const snapshot={bots:[],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],sessions:[{id:"session",bot_id:"bot",status:"idle",needs_you:true,worker_ids:["job"],workers,draft_attachments:[draft],messages:[{id:"turn",role:"user",content:"原消息",status:"failed",error:"云模型不可用"},{id:"card",role:"assistant",content:"确认",worker_ids:["job"],workers,card_status:"canceled"}]}]};
+  const snapshot={bots:[],projects:[],groups:[],skills:[],nodes:[],tasks:[],workers:workers.map(w=>({...w,session_id:"session"})),sessions:[{id:"session",bot_id:"bot",status:"idle",needs_you:true,draft_attachments:[draft],messages:[{id:"turn",role:"user",content:"原消息",status:"failed",error:"云模型不可用"},{id:"card",role:"assistant",content:"确认",card_status:"canceled"}]}]};
   const writes:unknown[]=[];
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
@@ -528,7 +530,8 @@ it("normalizes Worker cards, failed turns and server drafts before retry and can
     writes.push([path,init.method,JSON.parse(String(init.body))]);return new Response(null,{status:204});
   });
   const {createRemoteApi}=await import("./remote");const api=createRemoteApi("");
-  const loaded=await api.load();expect(loaded.sessions[0].draft_attachments).toEqual([draft]);expect(loaded.sessions[0].messages[0]).toMatchObject({status:"failed",error:"云模型不可用"});expect(loaded.sessions[0].messages[1]).toMatchObject({workers,worker_ids:["job"],card_status:"canceled"});
+  const loaded=await api.load();expect(loaded.sessions[0].draft_attachments).toEqual([draft]);expect(loaded.sessions[0].messages[0]).toMatchObject({status:"failed",error:"云模型不可用"});expect(loaded.sessions[0].messages[1]).toMatchObject({card_status:"canceled"});
+  expect(loaded.workers[0]).toMatchObject({worker_id:"job",session_id:"session",status:"failed"});
   await api.mutate({type:"session.retry",session_id:"session",message_id:"turn"});await api.mutate({type:"execution.confirm",task_id:"t",activity_id:"a",session_id:"session",confirm:false});
   await api.mutate({type:"approval.answer",task_id:"t2",activity_id:"a2",session_id:"session",approval_id:"grant",decision:"deny"});
   expect(writes).toEqual([["/api/v1/sessions/session/retry","POST",{message_id:"turn"}],["/api/v1/sessions/session/execution","POST",{task_id:"t",activity_id:"a",confirm:false}],["/api/v1/sessions/session/approvals/grant","POST",{task_id:"t2",activity_id:"a2",decision:"deny"}]]);
@@ -911,9 +914,9 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
   const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/workspace")return Response.json({cursor:"1",projects:[project],tasks:project.tasks,activities:fixture.activities,sessions:[row],items:[{id:"legacy-closed",title:"Closed",status:"canceled"}]});
-    if(path.startsWith("/api/v1/workspace/delta?"))return Response.json({cursor:String(++cursor),projects:[project],tasks:project.tasks,activities:fixture.activities,sessions:[row]});
-    if(path==="/api/v1/tasks?status=all"||path==="/api/v1/projects/project-web/tasks?status=all")return Response.json({tasks:[...project.tasks!,...(fixture.closed_project_tasks||[])],activities:project.activities});
+    if(path==="/api/v1/workspace")return Response.json({cursor:"1",projects:[project],tasks:project.tasks,sessions:[row],items:[{id:"legacy-closed",title:"Closed",status:"canceled"}]});
+    if(path.startsWith("/api/v1/workspace/delta?"))return Response.json({cursor:String(++cursor),projects:[project],tasks:project.tasks,sessions:[row]});
+    if(path==="/api/v1/tasks?status=all"||path==="/api/v1/tasks?status=all&project_id=project-web")return Response.json({tasks:[...project.tasks!,...(fixture.closed_project_tasks||[])]});
     writes.push([init.method,path,JSON.parse(String(init.body))]);
     if(path.endsWith("/workspace-action")){
       if(conflict==="expired"){row.messages[1].card_status="expired";return Response.json({status:"expired",text:"changed"},{status:409});}
@@ -929,10 +932,10 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
       plan.status="doing"; return Response.json(plan);
     }
     if(path==="/api/v1/tasks")return Response.json({code:"T-012",status:"todo"},{status:201});
-    if(path.endsWith("/projects/project-web/tasks"))return Response.json({code:"T-011",status:"planned"},{status:201});
-    if(path.endsWith("/cancel")||path.endsWith("/complete")){
-      project.tasks=project.tasks!.filter(t=>t.id!==path.split("/").at(-2));
-      return Response.json({...task,has_active_workers:path.endsWith("/cancel")});
+    const {status}=JSON.parse(String(init.body));
+    if(init.method==="PATCH" && ["done","canceled"].includes(status)){
+      project.tasks=project.tasks!.filter(t=>t.id!==path.split("/").at(-1));
+      return Response.json({...task,has_active_workers:status==="canceled"});
     }
     if(path.endsWith("/tasks/"+task.id)){
       task={...task,...JSON.parse(String(init.body))};project.tasks![0]=task;return Response.json(task);
@@ -946,10 +949,10 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
   expect((await api.listWorkspaceTasks()).tasks.some(t=>t.status==="done")).toBe(true);
   expect(initial.projects[0].tasks).toEqual(project.tasks);
   expect(initial.tasks).toEqual(project.tasks);
-  expect(initial.activities).toEqual(fixture.activities);
+  expect(initial).not.toHaveProperty("activities");
   expect(initial.tasks?.find(t=>t.code==="T-006")?.status).toBe("planned");
   expect(initial.projects[0].node_relations).toEqual(project.node_relations);
-  expect(initial.items[0].status).toBe("cancelled");
+  expect(initial).not.toHaveProperty("items");
   const answer={type:"workspace.action.answer" as const,task_id:"task-preview-config",activity_id:"workspace-stage2-update",session_id:chat.session_id,proposal_id:"workspace-stage2-update",choice:"confirm" as const};
   conflict="active";await expect(api.mutate(answer)).rejects.toMatchObject({status:409,message:"ACTIVE_WORKERS_EXIST"});
   conflict="expired";await expect(api.mutate(answer)).rejects.toMatchObject({status:409,responseStatus:"expired"});
@@ -966,14 +969,18 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
   expect(updated.projects[0].tasks![0]).toMatchObject({title:"Edited",summary:"New summary",status:"doing"});
   expect((await api.mutate({type:"task.cancel",task_id:task.id})).has_active_workers).toBe(true);
   expect((await api.mutate({type:"task.complete",task_id:"task-preview-docs"})).has_active_workers).toBe(false);
+  expect(writes.slice(-2)).toEqual([
+    ["PATCH","/api/v1/tasks/"+task.id,{status:"canceled"}],
+    ["PATCH","/api/v1/tasks/task-preview-docs",{status:"done"}],
+  ]);
   expect((await api.listProjectTasks("project-web")).tasks.some(t=>t.status==="done")).toBe(true);
   const started=await api.mutate({type:"task.start",task_id:"task-preview-plan"});
   expect(started.tasks?.find(t=>t.code==="T-006")?.status).toBe("doing");
   expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks/task-preview-plan/start",{}]);
   await api.mutate({type:"task.create",project_id:"project-web",title:"Later",description:"Details"});
-  expect(writes.at(-1)).toEqual(["POST","/api/v1/projects/project-web/tasks",{title:"Later",description:"Details",status:"planned",client_request_id:expect.any(String)}]);
+  expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks",{project_id:"project-web",title:"Later",description:"Details",status:"planned",client_request_id:expect.any(String)}]);
   await api.mutate({type:"task.create",project_id:null,title:"Check",description:"",status:"todo"});
-  expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks",{title:"Check",description:"",status:"todo",client_request_id:expect.any(String)}]);
+  expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks",{project_id:null,title:"Check",description:"",status:"todo",client_request_id:expect.any(String)}]);
   expect(writes.map(w=>(w as unknown[])[1])).not.toContain("/api/v1/workers/worker-stage2/cancel");
   expect(fetcher.mock.calls.some(([url])=>url.includes("domains=projects"))).toBe(true);
 });
@@ -993,13 +1000,13 @@ it("posts an encoded task reopen with optional summary and projects the returned
   const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/workspace")return Response.json({cursor:"1",projects:[project],tasks:project.tasks,activities:fixture.activities});
+    if(path==="/api/v1/workspace")return Response.json({cursor:"1",projects:[project],tasks:project.tasks});
     if(path.startsWith("/api/v1/workspace/delta?")){
       if(failDelta)return Response.json({error:"network unavailable"},{status:503});
       // The task event may not be reflected in the delta yet.
       return Response.json({cursor:String(++cursor)});
     }
-    if(path==="/api/v1/projects/project-web/tasks?status=all")return Response.json({tasks:[...project.tasks!,...past],activities:project.activities});
+    if(path==="/api/v1/tasks?status=all&project_id=project-web")return Response.json({tasks:[...project.tasks!,...past]});
     const task=past.find(t=>path==="/api/v1/tasks/"+encodeURIComponent(t.id)+"/reopen");
     if(task){
       const body=JSON.parse(String(init.body));

@@ -43,8 +43,8 @@ class SidebarB2UiTest {
             session("b2-intro", "bot-1", "介绍一下你自己")
         ) + if (busy) listOf(
             session("b2-running", "secretary", "MacBook 本机构建与回归").copy(status = "running"),
-            session("b2-attention", "secretary", "生产发布前权限确认", 10).copy(needsYou = true, hasUnread = true),
-            session("b2-unread", "secretary", "飞书告警自动排查回执", 30).copy(hasUnread = true),
+            session("b2-attention", "secretary", "生产发布前权限确认", 10).copy(needsYou = true, unreadCount = 1),
+            session("b2-unread", "secretary", "飞书告警自动排查回执", 30).copy(unreadCount = 1),
         ) else emptyList()
         val fixture = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {

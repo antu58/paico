@@ -579,8 +579,7 @@ struct BotChat: View {
             outbox.filter { $0.failed || $0.interrupt || !session.foregroundBusy }.map(\.message)
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
-        let linked = Set(messages.flatMap { ($0.worker_ids ?? []) + ($0.workers ?? []).map(\.id) }).union(handedOff)
-        let standalone = runningWork.workers.filter { !linked.contains($0.id) }
+        let standalone = runningWork.workers.filter { !handedOff.contains($0.id) }
         let jumpReady = jump?.sessionID == session.id && (messages.contains(where: { $0.id == jump?.messageID }) ||
             standalone.contains { "run-" + $0.id == jump?.messageID })
         return ScrollViewReader { proxy in
@@ -666,7 +665,9 @@ struct BotChat: View {
                                         )
                                     } else if let decision = message.workerDecision {
                                         WorkerDecisionCard(sessionID: session.id, messageID: message.id, decision: decision, status: message.settledCardStatus)
-                                    } else if message.item_id == nil && (message.question_card != nil || message.execution_route != nil) {
+                                    } else if let card = message.question_card, card.kind == "item-decision" {
+                                        PendingTaskCard(card: card, message: message, source: bot.displayName(chinese: p.chinese))
+                                    } else if message.question_card != nil || message.execution_route != nil {
                                         if session.pendingStandardCards.contains(where: { $0.id == message.id }) {
                                             if message.execution_route == nil, let card = message.question_card {
                                                 SessionQuestionView(sessionID: session.id, card: card, disabled: state.busy, messageID: message.id)
@@ -681,16 +682,10 @@ struct BotChat: View {
                                                 .foregroundStyle(SkiffTheme.muted)
                                         }
                                     }
-                                    ForEach(message.task_card == nil ? message.linkedWorkers(in: session, workspaceWorkers: state.workspace.workers) : []) { worker in
-                                        workerCard(worker)
-                                    }
                                     if let local, local.failed {
                                         LocalSendActions(send: local)
                                     } else if message.replyFailed {
                                         FailedMessageActions(sessionID: session.id, message: message, disabled: session.foregroundBusy)
-                                    }
-                                    if let id = message.item_id, let item = state.workspace.items.first(where: { $0.id == id }) {
-                                        PendingItemCard(item: item, messageID: message.id, status: message.settledCardStatus, source: bot.displayName(chinese: p.chinese))
                                     }
                                 }
                                 .padding(.horizontal, message.user ? 14 : 0)
@@ -1166,7 +1161,7 @@ struct BotChat: View {
         }) {
             runningTask = task
         } else if let message = current.realMessages.last(where: {
-            $0.task_card?.id == id || $0.worker_ids?.contains(id) == true || $0.workers?.contains(where: { $0.id == id }) == true ||
+            $0.task_card?.id == id ||
             $0.workerDecision?.worker_id == id
         }) {
             state.searchMessageJump = .init(sessionID: current.id, messageID: message.id)
@@ -1702,8 +1697,6 @@ struct SessionQuestionView: View {
             }
             .padding(14)
             .linearPanel(SkiffTheme.card, radius: 12)
-        } else if card.kind == "group-bootstrap" {
-            GroupQuestionView(sessionID: sessionID, card: card, disabled: disabled, messageID: messageID)
         }
     }
     private func choiceTitle(_ option: QuestionOption) -> String {
@@ -2092,42 +2085,6 @@ struct WorkerDecisionCard: View {
             _ = await state.answerWorkerDecision(sessionID: sessionID, messageID: messageID, decision: decision,
                                                   optionID: id, customInput: cancel ? "" : customInput)
         }
-    }
-}
-
-struct GroupQuestionView: View {
-    @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var p: Preferences
-    var sessionID: String; var card: QuestionCard; var disabled: Bool
-    var messageID: String? = nil
-    @State private var name = ""
-    @State private var projects: Set<String> = []
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(p.text("确认创建项目组", "Confirm new project group"))
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(SkiffTheme.ink)
-            SkiffTextField(placeholder: p.text("名称", "Name"), text: $name, fill: SkiffTheme.canvas)
-            ForEach(state.workspace.projects.filter { $0.group_id == nil }) { project in
-                Toggle((project.code ?? "") + " " + project.name, isOn: Binding(get: { projects.contains(project.id) }, set: { if $0 { projects.insert(project.id) } else { projects.remove(project.id) } }))
-                    .font(.system(size: 13.5))
-            }
-            MessageActions {
-                Button(p.text("确认", "Confirm")) {
-                    Task { _ = await state.answerGroupQuestion(sessionID: sessionID, name: name, description: card.description, projects: projects.sorted(), messageID: messageID) }
-                }
-                .buttonStyle(MessageActionStyle(.primary))
-                .disabled(disabled || state.busy || (name.isEmpty && projects.isEmpty))
-                Button(p.text("取消", "Cancel")) {
-                    Task { _ = await state.answerGroupQuestion(sessionID: sessionID, confirm: false, messageID: messageID) }
-                }
-                .buttonStyle(MessageActionStyle(.ghost))
-                .disabled(disabled || state.busy)
-            }
-        }
-        .padding(14)
-        .linearPanel(SkiffTheme.card, radius: 12)
-        .onAppear { name = card.name; projects = Set(card.fields.first(where: { $0.id == "project_ids" })?.default ?? []) }
     }
 }
 
@@ -2540,17 +2497,6 @@ extension ChatMessage {
         interrupted != true && (status == nil || status == "sent" || status == "completed")
     }
 
-    func linkedWorkers(in session: Conversation, workspaceWorkers: [Worker]) -> [SessionWorker] {
-        var seen = Set<String>()
-        return ((workers ?? []).map(\.id) + (worker_ids ?? [])).compactMap { id in
-            guard seen.insert(id).inserted else { return nil }
-            return (workers ?? []).first { $0.id == id }
-                ?? (session.workers ?? []).first { $0.id == id }
-                ?? workspaceWorkers.first { $0.id == id }.map {
-                    SessionWorker(id: id, status: $0.status, summary: $0.log_summary, error: nil, updated_at: nil)
-                }
-        }
-    }
 }
 
 struct SessionWorkerCard: View {
@@ -2622,21 +2568,17 @@ struct FailedMessageActions: View {
     }
 }
 
-private struct PendingItemCard: View {
+private struct PendingTaskCard: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    let item: Item
-    let messageID: String
-    let status: String?
+    let card: QuestionCard
+    let message: ChatMessage
     let source: String
     @State private var selections: [String: [String]] = [:]
     @State private var note = ""
     private var fields: [QuestionField] {
-        if let fields = item.question_card?.fields, !fields.isEmpty { return fields }
-        let labels = item.options ?? [p.text("确认", "Confirm")]
-        return [QuestionField(id: "item", label: "", mode: "single", options: labels.enumerated().map {
-            QuestionOption(id: String($0.offset), label: $0.element)
-        })]
+        if !card.fields.isEmpty { return card.fields }
+        return [QuestionField(id: "item", label: "", mode: "single", options: [QuestionOption(id: "yes", label: p.text("确认", "Confirm"))])]
     }
 
     private func selected(_ field: QuestionField) -> [String] {
@@ -2658,31 +2600,25 @@ private struct PendingItemCard: View {
 
     private func submit(_ cancel: Bool) {
         Task {
-            _ = await state.updateItem(item, status: cancel ? "canceled" : "done",
-                                       decision: cancel ? "" : answer, messageID: messageID)
+            _ = await state.answerTask(message, decision: cancel ? "" : answer, cancel: cancel)
         }
     }
 
     var body: some View {
-        let pending = status == nil && ["needs-you", "blocked"].contains(item.status)
-        let implicitChoice = item.options == nil && (item.question_card?.fields.isEmpty ?? true)
-        let done = item.status == "done"
+        let pending = message.pendingCard
+        let done = message.settledCardStatus == "confirmed"
+        let implicitChoice = card.fields.isEmpty
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(pending ? p.text("需要决策", "Decision needed") : done ? p.text("已完成决策", "Decision submitted") : p.status(item.status),
+                Label(pending ? p.text("需要决策", "Decision needed") : done ? p.text("已完成决策", "Decision submitted") : p.status(message.card_status ?? "expired"),
                       systemImage: pending ? "questionmark.circle" : done ? "checkmark.circle" : "minus.circle")
                     .foregroundStyle(done ? SkiffTheme.success : SkiffTheme.accentText)
                 Spacer()
-                NavigationLink { ItemDetail(item: item, messageID: messageID) } label: {
-                    Text(source).foregroundStyle(SkiffTheme.muted)
-                }.accessibilityIdentifier("skiff-pending-item-details-" + item.id)
+                Text(source).foregroundStyle(SkiffTheme.muted)
             }.font(.caption)
-            Text(item.title).font(.callout.weight(.semibold)).foregroundStyle(SkiffTheme.ink)
+            Text(card.title).font(.callout.weight(.semibold)).foregroundStyle(SkiffTheme.ink)
             if pending {
-                if !item.description.isEmpty { Text(item.description).font(.subheadline).foregroundStyle(SkiffTheme.muted) }
-                if let context = item.question_card?.description, !context.isEmpty && context != item.description {
-                    Text(context).font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                }
+                if !card.description.isEmpty { Text(card.description).font(.subheadline).foregroundStyle(SkiffTheme.muted) }
                 ForEach(fields) { field in
                     if !field.label.isEmpty { Text(field.label).font(.subheadline.weight(.medium)) }
                     ForEach(Array(field.options.enumerated()), id: \.element.id) { index, option in
@@ -2707,8 +2643,8 @@ private struct PendingItemCard: View {
                     Spacer()
                     Button(implicitChoice ? p.text("提交决定", "Submit decision") : p.text("确认提交", "Confirm")) { submit(false) }.buttonStyle(MessageActionStyle(.primary)).disabled(answer.isEmpty)
                 }.font(.subheadline)
-            } else if !item.decision.isEmpty {
-                Text(item.decision).font(.subheadline)
+            } else if let decision = card.decision, !decision.isEmpty {
+                Text(decision).font(.subheadline)
             }
         }.disabled(state.busy).padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)

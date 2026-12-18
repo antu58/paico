@@ -289,8 +289,6 @@ extension AppState {
         next.chatEngine = local.chatEngine ?? summary.chatEngine
         next.chat_model = local.chat_model ?? summary.chat_model
         next.chat_thinking = local.chat_thinking ?? summary.chat_thinking
-        next.workers = summary.workers ?? local.workers
-        next.worker_ids = summary.worker_ids ?? local.worker_ids
         next.draft_attachments = local.draft_attachments
         if let previousTurn, previousTurn != next.active_turn_id { liveChatStreams.retire(sessionID, turn: previousTurn) }
         conversations[i] = next

@@ -41,7 +41,6 @@ import {
   type RecommendedSkill,
   type Session,
   type Message,
-  type Item,
   type ResetCredits,
   type ResetCreditResult,
   type AgentModel,
@@ -68,15 +67,15 @@ type WorkspaceSnapshot = {
   default_upload_node_id?: string;
   cloud_setup?: CloudSetup | null;
   profile?: UserProfile;
-  tasks?: TaskProjection["tasks"]; activities?: TaskProjection["activities"];
-  bots?: Row[]; projects?: Row[]; groups?: Row[]; skills?: Row[]; nodes?: Row[]; items?: Row[];
+  tasks?: TaskProjection["tasks"];
+  bots?: Row[]; projects?: Row[]; groups?: Row[]; skills?: Row[]; nodes?: Row[];
   collaborations?: Collaboration[];
   workers?: Row[]; sessions?: Row[]; notifications?: UserNotification[];
   schedules?: ScheduledTask[]; schedule_limits?: ScheduleLimits;
   cursor?: string; session_ids?: string[]; resync_required?: boolean;
 };
-const mapMessage = (m: Row): Message => ({client_message_id:m.client_message_id??undefined,message_id:m.id,task_card:m.task_card??undefined,secret_export_card:m.secret_export_card??undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:m.content,attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,worker_ids:m.worker_ids||[],workers:m.workers||[],status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card?.kind==="project-bootstrap"?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,item_ids:m.item_id?[m.item_id]:m.item_ids||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
-const mapSession = (row: Row): Session => ({session_id:row.id,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,has_unread:row.has_unread,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],worker_ids:row.worker_ids||[],workers:row.workers||[],messages:(row.messages||[]).map(mapMessage)});
+const mapMessage = (m: Row): Message => ({client_message_id:m.client_message_id??undefined,message_id:m.id,task_card:m.task_card??undefined,secret_export_card:m.secret_export_card??undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:m.content,attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card?.kind==="project-bootstrap"?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
+const mapSession = (row: Row): Session => ({session_id:row.id,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
 const publicModels = (rows: unknown): AgentModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
 const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,...(typeof p.interactive_approval==="boolean"?{interactive_approval:p.interactive_approval}:{}),found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,status:["available","unavailable","not_installed"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
 // The skill write endpoints may return skill_id while snapshots use id.
@@ -95,7 +94,6 @@ const blank = (): Workspace => ({
   account: null,
   bots: [],
   sessions: [],
-  items: [],
   workers: [],
   collaborations: [],
   projects: [],
@@ -107,24 +105,6 @@ const blank = (): Workspace => ({
   schedule_limits: defaultScheduleLimits,
   notifications: [],
 });
-const statusMap: Record<string, Item["status"]> = {
-  planned: "planned",
-  "needs-you": "needs-you",
-  done: "completed",
-  canceled: "cancelled",
-  cancelled: "cancelled",
-  doing: "in-progress",
-  todo: "todo",
-  blocked: "needs-you",
-};
-const wireStatus: Record<Exclude<Item["status"], "unknown">, string> = {
-  planned: "planned",
-  todo: "todo",
-  "needs-you": "needs-you",
-  "in-progress": "doing",
-  completed: "done",
-  cancelled: "canceled",
-};
 const diff = <T>(a: T[], b: T[]) =>
   a.filter((x) => !b.some((y) => JSON.stringify(x) === JSON.stringify(y)));
 export function createRemoteApi(base: string): SkiffApi {
@@ -363,7 +343,7 @@ export function createRemoteApi(base: string): SkiffApi {
       snapshot=await request<WorkspaceSnapshot>("/api/v1/workspace","GET",undefined,signal);
     }
     const previous=partial?unfilteredCache:blank();
-    const {bots,projects,groups,skills,nodes,items,workers}=snapshot;
+    const {bots,projects,groups,skills,nodes,workers}=snapshot;
     const account = {user_id:userId,name:user.name||user.email.split("@")[0],email:user.email};
     const profile = snapshot.profile !== undefined
       ? normalizeUserProfile(snapshot.profile, userId)
@@ -416,22 +396,21 @@ export function createRemoteApi(base: string): SkiffApi {
     }
     const mappedBots:Bot[]=bots?bots.map(b=>({
       connectors: Array.isArray(b.connectors) ? b.connectors as MemberConnector[] : [],
-      bot_id:b.id,chat_engine:b.chat_engine,chat_model:b.chat_model,chat_thinking:b.chat_thinking,kind:b.kind,project_id:b.project_id,project_relations:b.project_relations||[],last_node_id:b.last_node_id,last_engine:b.last_engine||null,group_id:b.group_id,role_kind:b.role_kind,role_type:b.role_type,is_protected:b.is_protected,deleting_at:b.deleting_at??null,
-      name:b.name,summary:b.summary||"",avatar:b.avatar,avatar_file_id:b.avatar_file_id,avatar_filename:b.avatar_filename,color:"teal",soul:b.persona,memory:b.memory??"",model:b.model,thinking:b.thinking||"off",default_agent_id:b.default_engine&&b.default_node_id?agentId(b.default_node_id,b.default_engine):"",default_node_id:b.default_node_id??null,default_engine:b.default_engine||null,worker_model:b.worker_model??null,worker_thinking:b.worker_thinking??null,skill_ids:b.skill_ids||[],
+      bot_id:b.id,chat_engine:b.chat_engine,chat_model:b.chat_model,chat_thinking:b.chat_thinking,kind:b.kind,project_relations:b.project_relations||[],last_node_id:b.last_node_id,last_engine:b.last_engine||null,role_type:b.role_type,deleting_at:b.deleting_at??null,
+      name:b.name,summary:b.summary||"",avatar:b.avatar,avatar_file_id:b.avatar_file_id,avatar_filename:b.avatar_filename,color:"teal",soul:b.persona,memory:b.memory??"",skill_ids:b.skill_ids||[],
     })):previous.bots;
     const mappedProjects: Project[] = projects?await Promise.all(
       projects.map(async (p) => ({
         project_id: p.id,
         archived_task_count: p.archived_task_count,
         active_tasks: p.active_tasks ?? [],
-        tasks:p.tasks, activities:p.activities, node_relations:p.node_relations,
+        tasks:p.tasks, node_relations:p.node_relations,
         code:p.code,
         context_note:p.context_note||"",members:p.members||[],
         created_at:p.created_at,
         name: p.name,
         description: p.description,
         group_id:p.group_id,
-        node_ids: p.node_ids || [],
         bot_ids: p.bot_ids || [],
       })),
     ):previous.projects;
@@ -450,8 +429,8 @@ export function createRemoteApi(base: string): SkiffApi {
       collaborations: snapshot.collaborations ?? previous.collaborations,
       sessions,
       projects: mappedProjects,
-      tasks:snapshot.tasks ?? previous.tasks, activities:snapshot.activities ?? previous.activities,
-      groups:groups?groups.map(g=>({group_id:g.id,name:g.name,description:g.description,manager_bot_id:g.manager_bot_id,code:g.code,context_note:g.context_note||"",members:g.members||[],bot_ids:g.bot_ids||[],direct_bot_ids:g.direct_bot_ids||[],project_ids:g.project_ids,created_at:g.created_at,updated_at:g.updated_at})):previous.groups,
+      tasks:snapshot.tasks ?? previous.tasks,
+      groups:groups?groups.map(g=>({group_id:g.id,name:g.name,description:g.description,code:g.code,context_note:g.context_note||"",members:g.members||[],bot_ids:g.bot_ids||[],direct_bot_ids:g.direct_bot_ids||[],project_ids:g.project_ids,created_at:g.created_at,updated_at:g.updated_at})):previous.groups,
       skills: mappedSkills,
       nodes: mappedNodes,
       schedules: snapshot.schedules?.map(task => task.timezone ? task : {
@@ -459,23 +438,8 @@ export function createRemoteApi(base: string): SkiffApi {
       }) ?? previous.schedules,
       schedule_limits: snapshot.schedule_limits ?? previous.schedule_limits,
       notifications: snapshot.notifications?.filter(n => n.status === "pending") ?? previous.notifications,
-      items: items ? items.map((i) => ({
-        item_id: i.id, code:i.code, version:i.version,
-        bot_id:
-          sessions.find((s) =>
-            s.messages.some((m) => m.item_ids?.includes(i.id)),
-          )?.bot_id || "",
-        title: i.title,
-        description: i.description,
-        status: Object.hasOwn(statusMap, i.status) ? statusMap[i.status] : "unknown",
-        options: i.status === "needs-you" ? ["确认"] : [],
-        question_card:i.question_card||undefined,
-        comments: [],
-        resolution: i.decision || undefined,
-        project_id: i.project_id,
-      })) : snapshot.sessions ? previous.items.map(i=>({...i,bot_id:sessions.find(s=>s.messages.some(m=>m.item_ids?.includes(i.item_id)))?.bot_id||""})) : previous.items,
       workers: workers ? workers.map((w) => ({
-        worker_id: w.id,
+        worker_id: w.id, updated_at:w.updated_at,
         session_id: w.session_id,
         task_id: w.task_id,
         node_id: w.node_id,
@@ -547,7 +511,7 @@ export function createRemoteApi(base: string): SkiffApi {
     return {task_id, activity_id};
   }
   async function mutate(a: Action): Promise<Workspace> {
-    let created_id: string | undefined, created_session_id: string | undefined, has_active_workers: boolean | undefined;
+    let created_id: string | undefined, has_active_workers: boolean | undefined;
     switch (a.type) {
       case "account.upload-target":
         await write("/account/upload-target","PATCH",{node_id:a.node_id});
@@ -606,20 +570,8 @@ export function createRemoteApi(base: string): SkiffApi {
       case "session.delete":
         await request(`/api/v1/sessions/${a.session_id}`, "DELETE");
         break;
-      case "item.update": {
-        const i = a.item;
-        if (i.status === "unknown") throw new RemoteRequestError("INVALID_ITEM_STATUS", 400);
-        if (i.status === "cancelled" && !a.activity_id)
-          await write("/items/" + i.item_id, "PATCH", {status:wireStatus[i.status],expected_version:i.version});
-        else {
-          await write("/items/" + i.item_id, "PATCH", {
-            ...decisionFields({task_id:i.item_id,activity_id:a.activity_id}),
-            status: wireStatus[i.status], expected_version:i.version,
-            decision: i.resolution || "",
-          });
-        }
-        break;
-      }
+      case "task.answer":
+        await write("/tasks/"+encodeURIComponent(a.task_id),"PATCH",{...decisionFields(a),expected_version:a.expected_version,status:a.cancel?"canceled":"done",decision:a.decision});break;
       case "project.save": {
         const p=a.project, old=cache.projects.find(x=>x.project_id===p.project_id);
         if (!old) throw Error(copy("项目不存在", "Project not found."));
@@ -628,9 +580,6 @@ export function createRemoteApi(base: string): SkiffApi {
       }
       case "project.delete":
         await write("/projects/"+a.project_id,"DELETE");break;
-      case "group.bootstrap": {
-        const result=await write("/project-groups/bootstrap","POST",a.data);created_id=result.group_id;created_session_id=result.session_id;break;
-      }
       case "approval.answer":
         await write("/sessions/"+encodeURIComponent(a.session_id)+"/approvals/"+encodeURIComponent(a.approval_id),"POST",{...decisionFields(a),decision:a.decision});break;
       case "workspace.action.answer":
@@ -638,12 +587,14 @@ export function createRemoteApi(base: string): SkiffApi {
       case "project.node.relation":
         await write("/projects/"+encodeURIComponent(a.project_id)+"/nodes/"+encodeURIComponent(a.node_id),"PATCH",{relation_description:a.relation_description});break;
       case "task.create":
-        await write((a.project_id?"/projects/"+encodeURIComponent(a.project_id):"")+"/tasks","POST",{title:a.title,description:a.description,status:a.status??"planned",client_request_id:a.client_request_id??crypto.randomUUID()});break;
+        await write("/tasks","POST",{project_id:a.project_id,title:a.title,description:a.description,status:a.status??"planned",client_request_id:a.client_request_id??crypto.randomUUID()});break;
       case "task.reopen": return reopenProjectTask(a.task_id,a.summary,a.expected_version);
       case "task.start":
       case "task.complete":
       case "task.cancel": {
-        const result=await write("/tasks/"+encodeURIComponent(a.task_id)+"/"+a.type.slice("task.".length),"POST",{expected_version:a.expected_version});
+        const path="/tasks/"+encodeURIComponent(a.task_id);
+        const result=a.type==="task.start" ? await write(path+"/start","POST",{expected_version:a.expected_version})
+          : await write(path,"PATCH",{status:a.type==="task.complete"?"done":"canceled",expected_version:a.expected_version});
         has_active_workers=result.has_active_workers===true;break;
       }
       case "task.edit":
@@ -651,9 +602,6 @@ export function createRemoteApi(base: string): SkiffApi {
       case "worker.decision":
         await write("/sessions/"+a.session_id+"/worker-decision","POST",{...decisionFields(a),worker_id:a.worker_id,question_id:a.question_id,option_id:a.option_id,...(a.custom_input?{custom_input:a.custom_input}:{})});break;
       case "project.relation.answer": await write("/sessions/"+a.session_id+"/project-relation","POST",{...decisionFields(a),proposal_id:a.proposal_id,choice:a.choice});break;
-      case "group.answer": {
-        const result=await write("/sessions/"+a.session_id+"/group-question","POST",{...a.data,...decisionFields(a),confirm:a.confirm!==false});created_id=result.group_id;created_session_id=result.session_id;break;
-      }
       case "group.update":{const old=cache.groups.find(g=>g.group_id===a.group.group_id);if(!old)throw Error(copy("项目组不存在", "Project group not found."));const nextIds=a.group.direct_bot_ids||[],oldIds=old.direct_bot_ids||[];await write("/project-groups/"+a.group.group_id,"PATCH",{name:a.group.name,description:a.group.description,context_note:a.group.context_note,link_bot_ids:diff(nextIds,oldIds),unlink_bot_ids:diff(oldIds,nextIds),member_relations:a.group.members?.filter(m=>nextIds.includes(m.bot_id)&&old.members?.find(x=>x.bot_id===m.bot_id)?.relation_description!==m.relation_description).map(({bot_id,relation_description})=>({bot_id,relation_description}))});break;}
       case "group.delete":await write("/project-groups/"+a.group_id,"DELETE");break;
       case "execution.confirm":
@@ -740,7 +688,7 @@ export function createRemoteApi(base: string): SkiffApi {
         await write("/schedules/"+encodeURIComponent(a.schedule_id),"DELETE");break;
     }
     const state = await sync({domains:a.type.startsWith("node.")?["nodes"]:a.type.startsWith("task.")||a.type==="project.node.relation"?["projects"]:undefined, sessionIds:"session_id" in a && a.session_id && ["session.close","session.stop","session.queue.cancel","session.queue.interrupt","workspace.action.answer"].includes(a.type)?[a.session_id]:undefined});
-    return { ...state, created_id, created_session_id, has_active_workers };
+    return { ...state, created_id, has_active_workers };
   }
   async function syncLocalAgents(nodeId: string) {
     if (!desktop || !cache.nodes.find(n=>n.node_id===nodeId)?.local) return;
@@ -773,7 +721,7 @@ export function createRemoteApi(base: string): SkiffApi {
       return request<TaskProjection>(path("/tasks?status=all"),"GET",undefined,signal);
     },
     async listProjectTasks(id, signal) {
-      return request<TaskProjection>(path("/projects/"+encodeURIComponent(id)+"/tasks?status=all"),"GET",undefined,signal);
+      return request<TaskProjection>(path("/tasks?status=all&project_id="+encodeURIComponent(id)),"GET",undefined,signal);
     },
     async listProjectActiveTasks(id, signal) {
       const result = await request<{active_tasks: ProjectActiveTask[]}>(path("/projects/" + encodeURIComponent(id) + "/active-tasks"), "GET", undefined, signal);

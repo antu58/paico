@@ -98,7 +98,7 @@ def main():
     a.wait("node.updated", node)
     rejected=req("/nodes/"+node+"/agents","POST",{"engine":"codex","name":"Codex"},409)
     assert rejected["code"]=="AGENT_NOT_INSTALLED"
-    p = req("/projects/bootstrap", "POST", {"name":"Notify A","description":"开发文档管理系统"}, 201)["project_id"]
+    p = req("/projects", "POST", {"name":"Notify A","description":"开发文档管理系统"}, 201)["id"]
     a.wait("project.created", p)
     req("/nodes/" + node, "DELETE", expected=204)
     a.wait("node.deleted", node)
@@ -115,9 +115,9 @@ def main():
     print("PASS: hard deletion, same-device re-registration with fresh created_at and no unprobed engines", flush=True)
     req("/projects/" + p, "PATCH", {"name":"Notify A updated"})
     a.wait("project.updated", p)
-    q = req("/projects/bootstrap", "POST", {"name":"Notify B","description":"建立反馈管理系统"}, 201)["project_id"]
+    q = req("/projects", "POST", {"name":"Notify B","description":"建立反馈管理系统"}, 201)["id"]
     a.wait("project.created", q)
-    group = req("/project-groups/bootstrap", "POST", {"name":"Notify group","project_ids":[p,q]}, 201)["group_id"]
+    group = req("/project-groups", "POST", {"name":"Notify group","project_ids":[p,q]}, 201)["id"]
     a.wait("project_group.created", group)
     req("/project-groups/" + group, "PATCH", {"name":"Notify group updated"})
     a.wait("project_group.updated", group)
@@ -130,7 +130,7 @@ def main():
     session = req("/bots/" + bot + "/sessions", "POST", {}, 201)["id"]
     a.wait("session.updated", session)
     state = req("/sessions/" + session + "/state", "PATCH", {"needs_you":True,"has_unread":True})
-    assert not state["needs_you"] and state["has_unread"]
+    assert not state["needs_you"] and state["unread_count"] > 0
     a.wait("session.updated", session)
     req("/sessions/" + session + "/read", "POST")
     a.wait("session.updated", session)
@@ -139,11 +139,12 @@ def main():
     req("/projects/" + p, "DELETE", expected=204)
     a.wait("project.deleted", p)
     # An actual card, not an arbitrary state flag, triggers question.updated.
-    item = req("/items", "POST", {"title":"Review","status":"needs-you","question_card":{
-        "title":"Review","fields":[{"id":"choice","label":"Choose","mode":"single"}]}}, 201)
+    task = req("/tasks", "POST", {"title":"Review"}, 201)
+    path = "/tasks/" + task["id"]
+    req(path, "PATCH", {"status":"needs-you"})
     a.wait("message.created")
     a.wait("question.updated")
-    req("/items/" + item["id"], "PATCH", {"status":"canceled"})
+    req(path, "PATCH", {"status":"canceled"})
     # Positive delivery for C, plus no A events anywhere on C's own stream.
     mobile = "notify-other-" + suffix
     other.request(base + "/nodes/register-device", "POST", {"node_id":mobile,"name":"Other phone","device_type":"ios","supports_agents":False})

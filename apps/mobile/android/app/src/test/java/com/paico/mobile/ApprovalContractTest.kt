@@ -104,26 +104,22 @@ class ApprovalContractTest {
         val writes = mutableListOf<JsonObject>()
         val repo = Repository(object : Endpoint by fixture {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
-                if (path.endsWith("/workspace-action") || path.endsWith("/group-question") || path.endsWith("/items/i-1"))
+                if (path.endsWith("/workspace-action") || path.endsWith("/tasks/i-1"))
                     writes.add(requireNotNull(body))
                 return fixture.request(path, method, body)
             }
         }, "preview")
         val workspace = repo.load()
-        val item = workspace.items.single { it.id == "i-1" }
-        val card = workspace.sessions.flatMap { it.messages }.single { it.item_id == item.id }
-        repo.updateItem(item, "done", "Yes", card)
-        val group = workspace.sessions.single { it.id == "s-audit-group" }
-        val groupCard = group.messages.single { it.question_card?.kind == "group-bootstrap" }
-        repo.answerQuestion(group.id, groupCard, json("name" to "Team", "project_ids" to emptyList<String>()))
+        val card = workspace.sessions.flatMap { it.messages }.single { it.decisionTaskId == "i-1" }
+        repo.answerTask(card, "done", "Yes")
         val action = workspace.sessions.single { it.id == "session-workspace-stage2" }
         val actionCard = action.messages.single { it.pendingWorkspaceAction }
         repo.answerWorkspaceAction(action.id, actionCard, "cancel")
-        assertEquals(3, writes.size)
-        listOf(card, groupCard, actionCard).forEachIndexed { index, message ->
+        assertEquals(2, writes.size)
+        listOf(card, actionCard).forEachIndexed { index, message ->
             assertEquals(message.id, writes[index].str("activity_id"))
             assertEquals(message.decisionTaskId, writes[index].str("task_id"))
         }
-        assertEquals(item.id, writes[0].str("task_id"))
+        assertEquals("1", writes[0].str("expected_version"))
     }
 }

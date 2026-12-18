@@ -29,7 +29,7 @@ describe("preview chat attachment lifecycle",()=>{
     const sent=await api.send({session_id:context.session_id,content:"",agent_id:"",attachment_ids:[image.id,file.id]},()=>{});
     const session=sent.sessions.find(s=>s.session_id===context.session_id)!;
     expect(session.messages.find(m=>m.role==="user")).toMatchObject({content:"",attachments:[image,file]});
-    expect(needsDeleteConfirmation({...session,has_unread:false})).toBe(true);
+    expect(needsDeleteConfirmation(session)).toBe(true);
     expect(used(sent)).toBe(initial+image.size_bytes+file.size_bytes);
     await expect(api.deleteAttachment(image.id)).rejects.toThrow("已发送");
     const restored=createPreviewApi(storage,0);

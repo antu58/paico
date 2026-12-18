@@ -4,7 +4,6 @@ import { previewProjectTasks, previewSeed, previewRecommendedSkills } from "./se
 import { matchesSkillQuery, parseSkillTags } from "./skillSearch";
 import { onlineAgents } from "./models";
 import { previewRoute } from "./bootstrap";
-import { resolveItem } from "../components/BotView";
 import { publicWorkspace } from "./publicWorkspace";
 import { decisionRef, emptySession } from "./sessions";
 import { paiCreationMessage } from "./paiCreation";
@@ -45,7 +44,7 @@ it.each([
   await api.send(request,()=>{});
   const next=await api.load(),created=next.bots.find(b=>b.name===name)!;
   expect(next.bots).toHaveLength(seed.bots.length+1);
-  expect(created).toMatchObject({kind:"project",project_id:null,role_kind:"member",summary:expect.stringContaining(focus)});
+  expect(created).toMatchObject({kind:"project",summary:expect.stringContaining(focus)});
   expect(created.soul).toContain(description);
   expect(created.summary).toMatch(/[。.]$/);
   expect(created.summary!.length).toBeLessThanOrEqual(120);
@@ -264,7 +263,7 @@ it("installs alongside a same-name personal skill and migrates prior copies usin
 
 it("keeps router bots and their references out of the visible workspace", () => {
   const s = previewSeed();
-  const router = {...s.bots[0], bot_id:"hidden-router", role_kind:"router", name:"Hidden router"};
+  const router = {...s.bots[0], bot_id:"hidden-router", role_type:"router" as const, name:"Hidden router"};
   const secretSession = {...s.sessions[0], session_id:"hidden-session", bot_id:router.bot_id};
   const hidden = {...s,bots:[...s.bots,router],sessions:[...s.sessions,secretSession],
     projects:s.projects.map(p=>({...p,bot_ids:[...p.bot_ids,router.bot_id],members:[{bot_id:router.bot_id,relation_description:"Hidden router"}]}))};
@@ -328,7 +327,7 @@ describe("workspace mutations", () => {
   });
   it("creates independently coded projects and groups without generating members",()=>{
     const start=previewSeed();const next=reduceWorkspace(start,{type:"project.create",data:{name:"项目",description:"",bot_ids:[]}});const p=next.projects.at(-1)!;
-    expect(p.code).toBe("P-004");expect(p.bot_ids).toEqual([]);expect(p.node_ids).toEqual([]);expect(next.bots).toEqual(start.bots);
+    expect(p.code).toBe("P-004");expect(p.bot_ids).toEqual([]);expect(next.bots).toEqual(start.bots);
     const grouped=reduceWorkspace(next,{type:"group.create",data:{name:"合并",description:"",project_ids:[p.project_id,start.projects[0].project_id]}});
     expect(grouped.groups.at(-1)?.code).toBe("PG-002");expect(grouped.bots).toEqual(start.bots);
     const deleted=reduceWorkspace(grouped,{type:"project.delete",project_id:p.project_id});expect(deleted.bots).toEqual(start.bots);
@@ -347,7 +346,7 @@ describe("workspace mutations", () => {
     const member=await api.mutate({type:"bot.create",description:"帮我开发网页"});const bot=member.created_id!;
     const created=await api.mutate({type:"project.create",data:{name:"共享项目",description:"短简介",context_note:"# 公共信息\n目录 /docs",member_relations:[{bot_id:bot,relation_description:"部署"}]}});const p=created.projects.at(-1)!;
     expect(p.context_note).toContain("目录 /docs");expect(created.bots.find(b=>b.bot_id===bot)?.memory).toContain("部署");
-    const time=new Date().toISOString(),session_id="a".repeat(32);await api.mutate({type:"session.create",session:{session_id,bot_id:bot,title:"新会话",updated_at:time,last_message_at:time,last_message_preview:"",status:"idle",unread_count:0,has_unread:false,needs_you:false,messages:[]}});
+    const time=new Date().toISOString(),session_id="a".repeat(32);await api.mutate({type:"session.create",session:{session_id,bot_id:bot,title:"新会话",updated_at:time,last_message_at:time,last_message_preview:"",status:"idle",unread_count:0,needs_you:false,messages:[]}});
     const send=async(content:string)=>{const state=await api.send({session_id,content,agent_id:""},()=>{});const message=state.sessions.find(s=>s.session_id===session_id)!.messages.at(-1)!;return {...message.question_card!.relation!,ref:decisionRef(message)!};};
     let proposal=await send("帮我负责 PaiCo Web 的接口开发");expect(proposal.action).toBe("link_existing");expect((await api.load()).projects.find(p=>p.code==="P-003")?.bot_ids).not.toContain(bot);
     const linked=await api.mutate({...proposal.ref,type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"link_existing"});expect(linked.projects.find(p=>p.code==="P-003")?.members?.find(m=>m.bot_id===bot)?.relation_description).toContain("接口开发");
@@ -364,20 +363,16 @@ describe("workspace mutations", () => {
     expect(reply.question_card).toBeUndefined();
     expect(next.groups).toEqual(state.groups);
   });
-  it("creates empty and single-project groups and clears a handled decision in its conversation",()=>{
+  it("settles only the bound original decision in its conversation",()=>{
     const start=previewSeed();
-    const empty=reduceWorkspace(start,{type:"group.bootstrap",data:{name:"体验提升",description:"",project_ids:[]}});
-    expect(empty.groups.at(-1)?.project_ids).toEqual([]);
-    expect(empty.bots).toEqual(start.bots);
-    const merged=reduceWorkspace(empty,{type:"group.bootstrap",data:{name:"",description:"",project_ids:[start.projects[0].project_id]}});
-    expect(merged.groups.at(-1)?.name).toContain(start.projects[0].name);
-    const item=start.items.find(i=>i.item_id==="item-scope")!;
-    const next=reduceWorkspace(start,{type:"item.update",activity_id:"m2",item:resolveItem(item,"确认","负责人")});
+    const answer = {type:"task.answer" as const,task_id:"item-scope",activity_id:"m2",expected_version:1,cancel:false,decision:"确认"};
+    expect(()=>reduceWorkspace(start,{...answer,expected_version:2})).toThrow();
+    const next=reduceWorkspace(start,answer);
     expect(start.sessions.find(s=>s.session_id==="session-launch")?.needs_you).toBe(true);
     expect(next.sessions.find(s=>s.session_id==="session-launch")?.needs_you).toBe(false);
     const session = start.sessions.find(s => s.session_id === "session-launch")!;
-    session.messages.push({...session.messages[0], message_id:"pending-group", question_card:{kind:"group-bootstrap", title:"新建项目组"}});
-    const retained = reduceWorkspace(start, {type:"item.update",activity_id:"m2", item:resolveItem(item,"确认","负责人")});
+    session.messages.push({...session.messages[0], message_id:"pending", question_card:{kind:"item-decision",task_id:"other",activity_id:"pending",version:1,title:"Follow-up"}});
+    const retained = reduceWorkspace(start, answer);
     expect(retained.sessions.find(s => s.session_id === session.session_id)?.needs_you).toBe(true);
   });
   it("confirmed Skill deletion detaches every Bot without deleting memory", () => {
@@ -396,19 +391,9 @@ describe("workspace mutations", () => {
     expect(next.workers).toEqual(s.workers);
   });
   it("allows member removal without touching projects; only secretary protected", () => {
-    const s=previewSeed(),p=s.projects[0];
-    expect(reduceWorkspace(s,{type:"project.save",project:{...p,node_ids:[]}}).projects[0].node_ids).toEqual([]);
+    const s=previewSeed();
     expect(reduceWorkspace(s,{type:"bot.delete",bot_id:"bot-web-manager"}).projects).toHaveLength(s.projects.length);
     expect(()=>reduceWorkspace(s,{type:"bot.delete",bot_id:"bot-secretary"})).toThrow();
-  });
-  it("resolve a needs-you item once and retain the comment and decision", () => {
-    const s = previewSeed();
-    const item = resolveItem(s.items[0], "同意", "负责人");
-    const next = reduceWorkspace(s, { type: "item.update", activity_id:"m2", item });
-    expect(next.items[0].status).toBe("completed");
-    expect(next.items[0].resolution).toBe("同意");
-    expect(next.items[0].comments.at(-1)?.text).toBe("同意");
-    expect(next.items.filter((i) => i.status === "needs-you")).toHaveLength(0);
   });
   it("only lists online and enabled Agents", () => {
     const s = previewSeed();
@@ -424,7 +409,7 @@ describe("workspace mutations", () => {
       ),
     ).not.toContain("agent-cloud-codex");
   });
-  it("reading and ordinary replies preserve unresolved needs-you items", async () => {
+  it("reading and ordinary replies preserve pending task decisions", async () => {
     const map = new Map<string, string>();
     const api = createPreviewApi(
       {
@@ -442,13 +427,11 @@ describe("workspace mutations", () => {
       patch: { needs_you: true, has_unread: true },
     });
     expect(marked.sessions[0]).toMatchObject({
-      has_unread: true,
       unread_count: 1,
       needs_you: true,
     });
     const read = await api.mutate({ type: "session.read", session_id: id });
     expect(read.sessions[0]).toMatchObject({
-      has_unread: false,
       unread_count: 0,
       needs_you: true,
     });
@@ -460,7 +443,6 @@ describe("workspace mutations", () => {
       status: "running", // The linked Worker is still executing.
       active_turn_id: null,
       needs_you: true,
-      has_unread: true,
       unread_count: 1,
     });
     const reset = await api.mutate({
@@ -471,7 +453,6 @@ describe("workspace mutations", () => {
     expect(reset.sessions[0]).toMatchObject({
       status: "idle",
       title: "新标题",
-      has_unread: false,
       unread_count: 0,
     });
   });
@@ -530,7 +511,6 @@ describe("workspace mutations", () => {
     expect(next.sessions[0]).toMatchObject({
       status: "running", // The linked Worker is still executing.
       active_turn_id: null,
-      has_unread: true,
       unread_count: 2,
     });
     const read = await api.mutate({
@@ -538,7 +518,6 @@ describe("workspace mutations", () => {
       session_id: "session-launch",
     });
     expect(read.sessions[0]).toMatchObject({
-      has_unread: false,
       unread_count: 0,
     });
     expect(read.sessions[0].last_read_at).toBeTruthy();
@@ -567,9 +546,7 @@ describe("node Worker preferences",()=>{
   const setup=()=>{
     const state=previewSeed();
     const node=state.nodes.find(n=>n.node_id==="node-mac")!;
-    const project=state.projects[0];
-    project.node_ids=[node.node_id];
-    const bot={...state.bots.find(b=>b.bot_id==="bot-orange")!,last_node_id:node.node_id,default_agent_id:"",worker_model:"",worker_thinking:""};
+    const bot={...state.bots.find(b=>b.bot_id==="bot-orange")!,last_node_id:node.node_id};
     return {state,node,bot};
   };
   it("uses node default regardless of legacy member and turn settings",()=>{
@@ -577,7 +554,6 @@ describe("node Worker preferences",()=>{
     expect(previewRoute(state,bot).engine).toBe("codex");
     const updated=reduceWorkspace(state,{type:"node.default-worker",node_id:node.node_id,engine:"codex"});
     expect(previewRoute(updated,bot).engine).toBe("codex");
-    expect(previewRoute(updated,{...bot,default_agent_id:"agent-mac-agy"}).engine).toBe("codex");
     expect(previewRoute(updated,{...bot,last_node_id:node.node_id,last_engine:"agy"}).engine).toBe("codex");
     expect(previewRoute(updated,{...bot,last_node_id:node.node_id,last_engine:"agy"},node.node_id,"codex").engine).toBe("codex");
   });
@@ -594,7 +570,6 @@ describe("node Worker preferences",()=>{
     const selected=node.agents[0];
     const configured=reduceWorkspace(state,{type:"node.agent.save",node_id:node.node_id,agent:{...selected,model:"preview/reasoning",thinking:"high"}});
     expect(previewRoute(configured,bot)).toMatchObject({engine:"codex",model:"preview/reasoning",thinking:"high"});
-    expect(previewRoute(configured,{...bot,worker_model:"preview/standard",worker_thinking:"low"})).toMatchObject({model:"preview/reasoning",thinking:"high"});
     const assigned=reduceWorkspace(configured,{type:"node.default-worker",node_id:node.node_id,engine:"codex"});
     const codex=node.agents.find(a=>a.kind==="codex")!;
     for(const changed of [
@@ -615,11 +590,9 @@ it.each(["queued", "running", "waiting_user"] as const)("cancels a %s Worker and
   const worker = seed.workers.find(w => w.worker_id === id)!;
   worker.status = status;
   session.status = "running";
-  session.workers = [{id, status}, {id:"other-active", status:"queued"}];
-  session.messages[1].workers = [{id, status}];
   seed.workers.push({...worker,worker_id:"other-active",status:"queued"});
-  // An unrelated pending item must not be cleared by worker cancellation.
-  session.messages.push({...session.messages[1],message_id:"item-message",question_card:undefined,workers:undefined,item_ids:[seed.items[0].item_id]});
+  // An unrelated pending decision must not be cleared by worker cancellation.
+  session.messages.push({...session.messages[1],message_id:"item-message",question_card:{kind:"item-decision",task_id:"another",activity_id:"item-message",version:1}});
   const memory = new Map([["skiff.preview.v2",JSON.stringify(seed)]]);
   const api = createPreviewApi({getItem:k=>memory.get(k)||null,setItem:(k,v)=>{memory.set(k,v);}},0);
   const controller = new AbortController(), onEvent = vi.fn();
@@ -628,12 +601,12 @@ it.each(["queued", "running", "waiting_user"] as const)("cancels a %s Worker and
     await expect(api.cancelWorker(id)).resolves.toBeUndefined();
     let state = await api.load();
     let updated = state.sessions.find(s => s.session_id === session.session_id)!;
-    expect(updated).toMatchObject({status:"running",needs_you:true,workers:[{id,status:"canceled"},{id:"other-active",status:"queued"}]});
-    expect(updated.messages[1]).toMatchObject({card_status:"canceled",workers:[{id,status:"canceled"}]});
+    expect(updated).toMatchObject({status:"running",needs_you:true});
+    expect(updated.messages[1].card_status).toBe("canceled");
     expect(state.workers.find(w=>w.worker_id===id)?.status).toBe("canceled");
     expect(state.sessions.find(s=>s.session_id===otherSession.session_id)).toMatchObject({needs_you:true});
     if (typeof window !== "undefined") expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({type:"worker.updated",resource_id:id}));
-    await api.mutate({type:"item.update",activity_id:"m2",item:{...seed.items[0],status:"completed"}});
+    await api.mutate({type:"task.answer",task_id:"another",activity_id:"item-message",expected_version:1,cancel:false,decision:"yes"});
     await api.cancelWorker("other-active");
     state = await api.load();
     updated = state.sessions.find(s => s.session_id === session.session_id)!;
@@ -849,7 +822,7 @@ it("previews parallel durable tasks, explicitly owned activity, owner operations
   const api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v);}},0);
   const state=await api.load(),task=state.projects[0].tasks![0];
   expect(state.tasks?.filter(t=>t.session_id===task.session_id).map(t=>t.project_id)).toContain("project-server");
-  expect(state.projects[0].activities).toEqual([]);
+  expect(state.projects[0]).not.toHaveProperty("activities");
   expect(state.tasks?.every(t=>t.activities.every(a=>a.task_id===t.id&&a.activity_id===a.id))).toBe(true);
   expect(state.projects[0].tasks?.flatMap(t=>t.activities).map(a=>a.activity_type)).toEqual(expect.arrayContaining(["device_run","collaboration","needs_you"]));
   expect((await api.mutate({type:"task.cancel",task_id:"task-preview-api"})).has_active_workers).toBe(false);
@@ -997,7 +970,7 @@ it("confirms dispatch with exactly one pure worker card and no synthetic Pai rep
   expect(updated.messages).toHaveLength(before + 1);
   const card = updated.messages[before];
   expect(card.content).toBe("");
-  expect(card.worker_ids).toHaveLength(1);
-  expect(next.workers.find(w => w.worker_id === card.worker_ids![0])?.status).toBe("completed");
+  expect(card.task_card?.to_kind).toBe("device");
+  expect(next.workers.find(w => w.worker_id === card.task_card?.id)?.status).toBe("completed");
   expect(updated.last_message_preview).toBe("Execute the task");
 });

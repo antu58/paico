@@ -126,7 +126,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	exec(ctx, db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Bot','file','avatar.webp')", user, bot)
 	exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, project, bot)
 	a.ensureBotFiles(user, bot, "Bot", "persona", "test")
-	if !exists(ctx, db, "SELECT FROM ("+botSelect+") b WHERE id=$2 AND default_engine='' AND default_node_id IS NULL AND worker_model='' AND worker_thinking='' AND model='' AND thinking=''", user, bot) {
+	if !exists(ctx, db, `SELECT FROM (`+botSelect+`) b WHERE id=$2 AND NOT (to_jsonb(b) ?| ARRAY['project_id','group_id','role_kind','model','thinking','worker_model','worker_thinking','default_node_id','default_engine','is_protected'])`, user, bot) {
 		t.Fatal("new bot must inherit the node's engine")
 	}
 	server := httptest.NewServer(h)

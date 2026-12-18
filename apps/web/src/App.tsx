@@ -866,19 +866,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         notificationLocks.current.clear();
       }
       setState(prev => reconcileWorkspace(prev,next));
-      if (
-        action.type === "group.bootstrap" &&
-        next.created_session_id
-      ) {
-        const secretaryId = next.bots.find((b) => b.kind === "secretary")?.bot_id || "";
-        setBotId(secretaryId);
-        setSessionId(next.created_session_id);
-        setPage("bots");
-        setDrawer(false);
-        setCreation(null);
-        setCreationGroup("");
-        closeProject();
-      }
       if (action.type === "task.cancel") showToast(next.has_active_workers
         ? (lang==="zh"?"任务已取消；设备仍在执行，如需停止请前往会话或设备取消。":"Task canceled. Device runs continue. Stop them from the chat or device if needed.")
         : (lang==="zh"?"任务已取消":"Task canceled"), {tone:"success",duration:next.has_active_workers?5000:undefined});
@@ -897,7 +884,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
       if (await handleCloudConflict(e)) return false;
-      if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "project.relation.answer" || action.type === "group.answer" || action.type === "session.retry") {
+      if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "project.relation.answer" || action.type === "session.retry") {
         // A rejected route can persist a fresh choice card with actual ready alternatives.
         try { const refreshed=await (api.sync?.(action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined)??api.load());if(epoch===authEpoch.current)setState(refreshed); } catch { /* retain original failure */ }
         // An explicit expired response is authoritative even if a follow-up
@@ -1044,7 +1031,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const active = visibleChat(liveChats, s) ?? localTurns.pending(s.session_id);
     const waiting = waitingCollaborations.has(s.session_id);
     const background = backgroundSessions.has(s.session_id) || sessionWorkers(s, state?.workers || []).some(w => isActiveWorker(w.status));
-    const unread = s.has_unread && (latestReceipts.get(s.session_id) ?? 0) > (s.last_read_at ? Date.parse(s.last_read_at) : 0);
+    const unread = s.unread_count > 0 && (latestReceipts.get(s.session_id) ?? 0) > (s.last_read_at ? Date.parse(s.last_read_at) : 0);
     if (!waiting && !background && !active && !unread) return s;
     return {...s, collaboration_needs_you: waiting, collaboration_unread: unread, background_running: background,
       ...(active ? {replying: true, status: "running" as const, last_message_at: Date.parse(active.startedAt)>Date.parse(s.last_message_at)?active.startedAt:s.last_message_at} : {})};
@@ -1157,7 +1144,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   useEffect(() => {
     if (
       !session ||
-      !session.has_unread ||
+      !session.unread_count ||
       showCloudSetup ||
       page !== "bots" ||
       drawer ||
@@ -1190,9 +1177,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     };
   }, [
     session?.session_id,
-    session?.has_unread,
-    session?.last_message_at,
     session?.unread_count,
+    session?.last_message_at,
     page,
     drawer,
     documentVisible,
@@ -1320,7 +1306,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const openTaskChat = async (owner: string, id: string, activity?:Partial<import("./api/models").ProjectActivity>) => {
     const jump=(sessions:Workspace["sessions"])=>{
       const messages=sessions.find(s=>s.session_id===id)?.messages??[];
-      const match=activity&&messages.find(m=>m.task_card?.id===activity.id||m.worker_ids?.includes(activity.id!)||m.workers?.some(w=>w.id===activity.id)||m.question_card?.activity_id===activity.id||m.question_card?.collaboration?.id===activity.id||m.message_id===activity.id);
+      const match=activity&&messages.find(m=>m.task_card?.id===activity.id||m.question_card?.activity_id===activity.id||m.question_card?.collaboration?.id===activity.id||m.message_id===activity.id);
       const time=Date.parse(activity?.updated_at??"");
       const nearby=Number.isFinite(time)&&!activity?.message_id&&!match
         ? messages.filter(m=>m.created_at).sort((a,b)=>Math.abs(Date.parse(a.created_at)-time)-Math.abs(Date.parse(b.created_at)-time))[0]
@@ -1674,8 +1660,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if (type === "bot") {
       const description=body.trim();
       if(!description)return false;
-      const ella=state.bots.find(b=>!b.deleting_at&&b.kind==="secretary")??
-        state.bots.find(b=>!b.deleting_at&&b.is_protected===true);
+      const ella=state.bots.find(b=>!b.deleting_at&&b.kind==="secretary");
       if(!ella){
         onError(lang==="zh"?"当前工作台找不到艾拉，暂时无法新建派派。":"Ella is missing from this workspace. A new Pai cannot be created right now.");
         return false;
@@ -1692,7 +1677,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       // Pass the new draft explicitly; the selected bot/session from this
       // render still belong to the conversation the user was viewing.
       drafts.update(draft,{text:content});
-      void sendTo({bot:ella,session:draft.session,draft},content,ella.default_agent_id,false);
+      void sendTo({bot:ella,session:draft.session,draft},content,"",false);
       return true;
     }
     if (type === "skill") {

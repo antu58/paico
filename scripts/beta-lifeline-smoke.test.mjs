@@ -255,8 +255,8 @@ async function fixture({ failMemory = false } = {}) {
         }
       }
       if(type==='tasks') {
-        if(!key&&method==='GET')return send(res,200,{tasks:rows(state.tasks,url.searchParams.get('session_id')),activities:[]});
-        if(method==='POST'){const t=state.tasks.get(key);t.status={complete:'done',cancel:'canceled',reopen:'doing'}[sub];t.closed_at=t.status==='doing'?null:'now';emit('task.updated',key);return send(res,200,t)}
+        if(!key&&method==='GET')return send(res,200,{tasks:rows(state.tasks,url.searchParams.get('session_id'))});
+        if(method==='PATCH'||method==='POST'&&sub==='reopen'){const t=state.tasks.get(key);t.status=sub==='reopen'?'doing':body.status;t.closed_at=t.status==='doing'?null:'now';emit('task.updated',key);return send(res,200,t)}
       }
       if(type==='workers'){
         if(!key&&method==='GET')return send(res,200,all(state.workers));

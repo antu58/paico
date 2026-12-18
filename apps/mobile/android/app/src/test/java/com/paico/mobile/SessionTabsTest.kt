@@ -44,7 +44,7 @@ class SessionTabsTest {
 
     @Test fun oldHistoryFillsOnlyVacantSlotsAfterPriorityAndDrafts() {
         val history = (1..6).map { Conversation("h$it", "a", lastMessageAt = now.minusSeconds(it * 90_000L).toString()) }
-        val priority = listOf(Conversation("n", "a", needsYou = true), Conversation("u", "a", hasUnread = true)) +
+        val priority = listOf(Conversation("n", "a", needsYou = true), Conversation("u", "a", unreadCount = 1)) +
             (1..3).map { Conversation("r$it", "a", status = "running") }
         val shelf = SessionShelf()
         for (count in listOf(0, 2, 4, 5)) {
@@ -85,14 +85,13 @@ class SessionTabsTest {
         assertFalse(plain.needsCloseConfirmation)
         assertFalse(plain.needsDeleteConfirmation)
         for (protected in listOf(plain.copy(status = "running"), plain.copy(needsYou = true),
-            plain.copy(unreadCount = 1), plain.copy(hasUnread = true))) {
+            plain.copy(unreadCount = 1))) {
             assertTrue(protected.needsCloseConfirmation)
             assertTrue(protected.needsDeleteConfirmation)
         }
         val attachment = Attachment("a", "notes.txt", "text/plain", 4, "file", "")
         for (attached in listOf(plain.copy(messages = listOf(Message("user", "Already read"))),
             plain.copy(preview = "Earlier reply"), plain.copy(activeTurnId = "turn"),
-            plain.copy(workers = listOf(SessionWorker("w", "waiting_user"))),
             plain.copy(messages = listOf(Message("user", "Note", attachment_count = 1))),
             plain.copy(draft_attachments = listOf(attachment)))) {
             assertFalse(attached.needsCloseConfirmation)
@@ -174,7 +173,7 @@ class SessionTabsTest {
 
     @Test fun sidebarUsesServerAttentionEvenWithStaleCollaborations() {
         val read = a.session()
-        val unread = c.session().copy(hasUnread = true)
+        val unread = c.session().copy(unreadCount = 1)
         val run = read.copy(id = "running", activeTurnId = "turn")
         val waiting = read.copy(id = "waiting")
         val collaboration = BotCollaboration("order", "Review", "waiting_user", "a", waiting.id, "remote")
@@ -187,13 +186,13 @@ class SessionTabsTest {
             visible.associate { it.id to sidebarRingState(it, workspace) })
         assertEquals(listOf(read.id, unread.id, run.id).toSet(),
             shelf.hide(waiting).visible(rows, "a").map { it.id }.toSet())
-        assertEquals(SessionRingState.NeedsYou, sidebarRingState(waiting.copy(activeTurnId = "turn", hasUnread = true, needsYou = true), workspace))
-        assertEquals(SessionRingState.Running, sidebarRingState(run.copy(hasUnread = true), Workspace()))
-        assertEquals(SessionRingState.Running, sidebarRingState(read.copy(workers = listOf(SessionWorker("worker", "queued"))), Workspace()))
+        assertEquals(SessionRingState.NeedsYou, sidebarRingState(waiting.copy(activeTurnId = "turn", unreadCount = 1, needsYou = true), workspace))
+        assertEquals(SessionRingState.Running, sidebarRingState(run.copy(unreadCount = 1), Workspace()))
+        assertEquals(SessionRingState.Running, sidebarRingState(read, Workspace(workers = listOf(Worker("w", "a", "", "queued", "", "", session_id = read.id)))))
         assertEquals(SessionRingState.CompletedRead, sessionRingState(waiting.status, waiting.needsYou, waiting.unread))
         assertEquals(SessionRingState.Running, sidebarRingState(waiting,
             workspace.copy(collaborations = listOf(collaboration.copy(status = "queued")))))
-        assertEquals(SessionRingState.CompletedUnread, sidebarRingState(waiting.copy(hasUnread = true),
+        assertEquals(SessionRingState.CompletedUnread, sidebarRingState(waiting.copy(unreadCount = 1),
             workspace.copy(collaborations = listOf(collaboration.copy(status = "completed")))))
     }
 
