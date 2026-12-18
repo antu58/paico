@@ -52,6 +52,12 @@ extension PreviewRepository {
         var initialWorkspace = Workspace.preview(chinese: state.preferences.chinese)
         #if DEBUG
         let cloudArgs = ProcessInfo.processInfo.arguments
+        if cloudArgs.contains("--preview-avatar-layers") {
+            for (index, id) in zip(initialWorkspace.bots.indices.dropFirst(), ["cloudlet", "scallop", "wisp"]) {
+                initialWorkspace.bots[index].avatar = "mascot:" + id
+            }
+            initialWorkspace.bots.append(Bot(id: "preview-design", name: state.preferences.text("设计助手", "Designer"), avatar: "mascot:crescent"))
+        }
         if cloudArgs.contains("--preview-profile") {
             let sample = IdentityPerson(id: "preview", name: "林峰", email: "linfeng@example.com", email_verified: true,
                                         phone: "138****8820", phone_verified: true)

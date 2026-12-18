@@ -24,7 +24,7 @@ metadata:
 
 ## 按场景读取
 
-- 浅深语义令牌、字阶、两种画布、套娃边框判定和 25 款派派头像底色。[视觉基础](references/DESIGN.md)
+- 浅深语义令牌、字阶、两种画布、套娃边框判定和 派派头像的透明与圆底用法。[视觉基础](references/DESIGN.md)
 - Web / Electron 顶栏、iOS / iPadOS 与 Android 原生控件、宽窄屏导航、表单与可访问性。[跨端规范](references/cross-platform-craft.md)
 - 会话、引导与排队、决策卡、任务与项目、设备、我的与账号中心。[工作台模式](references/workspace-patterns.md)
 - 固定顶部 Toast、嵌套圆角、阴影档位和胶囊的光学对齐。[视觉微工艺](references/visual-craft.md)

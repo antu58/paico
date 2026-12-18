@@ -116,6 +116,44 @@ class MemberProfileUiTest {
         assertEquals(canceledTurn, model.avatarFeedback[id]?.turnId)
     }
 
+    @Test fun avatarLayersAcrossThemes() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        val preview = PreviewEndpoint(false)
+        val fixture = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                val result = preview.request(path, method, body)
+                if (path == "/api/v1/workspace") {
+                    result.asJsonObject.getAsJsonArray("sessions").asList().removeAll { it.asJsonObject.str("id") != "s-3" }
+                    val bots = result.asJsonObject.getAsJsonArray("bots")
+                    bots.add(gson.toJsonTree(Bot("design", "设计助手", avatar = "mascot:crescent")))
+                    bots.zip(listOf("ella", "cloudlet", "scallop", "wisp")).forEach { (bot, id) ->
+                        bot.asJsonObject.addProperty("avatar", "mascot:$id")
+                    }
+                }
+                return result
+            }
+        }
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.changeLanguage(Language.zh) }
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(fixture) } }
+        ready(model) { model.preview && model.workspace.bots.size == 5 }
+        fun capture(scene: String) {
+            for (theme in listOf(Appearance.light, Appearance.dark)) {
+                compose.runOnIdle { model.changeAppearance(theme) }
+                shot("layers-$scene-$theme")
+            }
+        }
+        compose.onNodeWithTag("pai-avatar-secretary", useUnmergedTree = true).assertWidthIsEqualTo(20.dp)
+        compose.onNodeWithTag("pai-avatar-design", useUnmergedTree = true).assertIsDisplayed()
+        capture("list")
+        compose.runOnIdle { model.page = Page.Tasks }
+        capture("tasks")
+        compose.runOnIdle { model.openChat("bot-1", "s-3") }
+        ready(model) { model.selection.conversation == "s-3" }
+        compose.onNodeWithText("好的，我会核对资料来源。").assertExists()
+        capture("chat")
+    }
+
     @Test fun staticMemberAndProjectAvatarsAcrossThemes() {
         val model = init()
         shot("soft-avatar-member-list-dark")

@@ -282,7 +282,7 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
     <div className="panel-scroll">{tab==="sessions"?<AllSessions draftPreviews={draftPreviews} localRows={localRows} bots={state.bots} sessions={sessions} selected={selectedSession} select={selectSession} mutate={mutate} draftSessionIds={draftSessionIds} lang={lang}/>:<>
       <div className="member-profile">
         <div className="member-avatar-field">
-          <button className="member-avatar-button" type="button" disabled={Boolean(bot.deleting_at||state.offline)} aria-label={zh?"更换头像":"Change avatar"} title={zh?"更换头像":"Change avatar"} onClick={()=>setAvatarOpen(true)}><Avatar bot={bot} size={54}/></button>
+          <button className="member-avatar-button" type="button" disabled={Boolean(bot.deleting_at||state.offline)} aria-label={zh?"更换头像":"Change avatar"} title={zh?"更换头像":"Change avatar"} onClick={()=>setAvatarOpen(true)}><Avatar bot={bot} variant="circle" size={54}/></button>
           <div className="member-profile-text">
             <div className="member-profile-heading"><strong title={memberDisplayName(bot,lang)}>{memberDisplayName(bot,lang)}</strong>
               {bot.deleting_at?<small>{zh?"删除中…":"Deleting…"}</small>:<button type="button" className="icon-button" ref={menuAnchor} disabled={state.offline} aria-label={zh?"派派更多操作":"More Pai actions"} aria-expanded={menuOpen} aria-haspopup="menu" onClick={()=>setMenuOpen(!menuOpen)}><MoreHorizontal size={18}/></button>}
@@ -681,7 +681,7 @@ export function BotView({
   const liveBubble=running&&activeTurn&&(
     <>
       <div className="assistant-message" data-live-stream="true">
-        <Avatar bot={bot} size={30} />
+        <Avatar bot={bot} variant="circle" size={28} />
         <div className="message-content">
           <div className="message-author">{memberDisplayName(bot,lang)}</div>
           {waiting ? <div className="stream-thinking" role="status" aria-label={zh?"正在思考":"Thinking"}>
@@ -779,7 +779,7 @@ export function BotView({
             ) : (
               !running && (
                 <Empty title={lang==="zh"?`和 ${memberDisplayName(bot,lang)} 开始对话`:`Start a chat with ${memberDisplayName(bot,lang)}`}>
-                  <Avatar bot={bot} size={62} />
+                  <Avatar bot={bot} variant="circle" size={62} />
                   <p>{lang==="zh"?"告诉派派你想完成什么，开始协作。":"Tell your Pai what you want to accomplish."}</p>
                   {!session && (
                     <button className="primary" onClick={newSession}>
@@ -820,7 +820,7 @@ export function BotView({
                 </div>
               ) : (
                 <div key={m.message_id} id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} className="assistant-message">
-                  <Avatar bot={bot} size={30} />
+                  <Avatar bot={bot} variant="circle" size={28} />
                   <div className="message-content">
                     <div className="message-author">
                       {memberDisplayName(bot, lang)}
@@ -933,7 +933,7 @@ export function BotView({
             {unlistedWorkers.map(worker => {
               const record = state.workers.find(w => w.worker_id === worker.id);
               return <div className="assistant-message" key={worker.id} id={"message-"+worker.id} tabIndex={-1}>
-                <Avatar bot={bot} size={30}/>
+                <Avatar bot={bot} variant="circle" size={28}/>
                 <div className="message-content">
                   <div className="message-author">{memberDisplayName(bot,lang)}</div>
                   {record

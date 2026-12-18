@@ -82,7 +82,7 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
     const element = row(id);
     expect(element.querySelector(".markdown")).toBeNull();
     expect(element.querySelector(".message-author")?.textContent).toBe(bot.name);
-    expect(element.querySelector(":scope > .avatar")).not.toBeNull();
+    expect(element.querySelector(':scope > .avatar-size-28[data-variant="circle"]')).not.toBeNull();
     expect(element.querySelector(".worker-card .task-status, .worker-card .worker-detail")).not.toBeNull();
     expect(element.querySelector(".worker-card .worker-cancel")).toBeNull();
     expect(element.querySelector(".worker-card + time")).not.toBeNull();

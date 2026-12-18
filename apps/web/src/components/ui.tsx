@@ -5,7 +5,7 @@ import type { Root, Element } from "hast";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AvatarAsset, Bot } from "../api/models";
-import { avatarBackground, avatarImage, avatarRasterFallback, canonicalAvatarId, defaultAvatarId, ellaAvatarId, flatAvatar, isFlatAvatarFile, loadAvatar, mascotAvatars, softAvatar, softAvatarImage } from "../api/avatars";
+import { avatarImage, avatarRasterFallback, canonicalAvatarId, defaultAvatarId, ellaAvatarId, flatAvatar, isFlatAvatarFile, loadAvatar, mascotAvatars, softAvatar, softAvatarImage } from "../api/avatars";
 import { softAvatarRenderer, type AvatarState } from "./SoftAvatarRenderer";
 export type { AvatarState } from "./SoftAvatarRenderer";
 
@@ -64,14 +64,14 @@ function LegacyAnimatedSoftAvatar({
   );
 }
 export function Avatar({
-  bot, size = 34, highResolution = false,
+  bot, size = 34, variant = "transparent", highResolution = false,
 }: {
   bot: Pick<Bot, "avatar" | "color" | "avatar_file_id" | "avatar_filename"> & {name?: string; kind?: Bot["kind"]};
-  size?: 16 | 18 | 19 | 20 | 24 | 30 | 32 | 34 | 46 | 54 | 62;
+  size?: 16 | 18 | 19 | 20 | 24 | 28 | 30 | 32 | 34 | 46 | 54 | 62;
+  variant?: "transparent" | "circle";
   highResolution?: boolean;
 }) {
   const id = canonicalAvatarId(bot.avatar, bot.kind === "secretary");
-  const tint = avatarBackground(bot.avatar || (bot.kind === "secretary" ? id : undefined));
   const source = avatarImage(id, highResolution || size >= 46);
   const [failed, setFailed] = useState<{source: string; stage: number}>();
   const stage = failed?.source === source ? failed.stage : 0;
@@ -89,8 +89,7 @@ export function Avatar({
   }, [stage, id, source, bot.avatar_file_id, bot.avatar_filename]);
   const remoteUrl = stage === 2 && remote?.source === source && remote.filename === bot.avatar_filename ? remote.url : undefined;
   const src = stage === 0 ? source : stage === 1 ? avatarRasterFallback(id) : remoteUrl || avatarRasterFallback(defaultAvatarId);
-  return <span className={"avatar avatar-size-" + size} data-avatar-id={id} data-avatar-mode="flat"
-    style={tint ? { backgroundColor: `light-dark(${tint.light}, ${tint.dark})` } : undefined}>
+  return <span className={"avatar avatar-size-" + size} data-avatar-id={id} data-avatar-mode="flat" data-variant={variant}>
     <img src={src} alt="" draggable={false} onError={() => {
       if (stage < 2 || remoteUrl) setFailed({source, stage: stage + 1});
     }}/>
@@ -117,7 +116,7 @@ export function AvatarPicker({
           aria-pressed={selected === id} className={selected === id ? "selected" : ""}
           onClick={() => onChange(id)}>
           <Avatar bot={{avatar: id, avatar_file_id: asset?.file_id, avatar_filename: asset?.filename, color: "teal"}}
-            size={32} highResolution/>
+            size={32} variant="circle" highResolution/>
           {selected === id && <span className="avatar-choice-check" aria-hidden="true"><Check size={12}/></span>}
         </button>;
       })}

@@ -258,7 +258,7 @@ final class PaiCoUITests: XCTestCase {
                 shot.lifetime = .keepAlways
                 add(shot)
             }
-            let ids = phone ? ["bots", "tasks", "nodes", "search", "me"] : ["bots", "tasks", "projects", "skills", "nodes", "schedules"]
+            let ids = phone ? ["bots", "tasks", "nodes", "search", "me"] : ["bots", "tasks", "projects", "skills", "nodes"]
             let tabs = ids.map { app.buttons[(phone ? "skiff-phone-tab-" : "skiff-rail-") + $0].firstMatch }
             XCTAssertTrue(tabs[1].waitForExistence(timeout: 15))
             let positions = tabs.map { phone ? $0.frame.midX : $0.frame.midY }
@@ -1091,6 +1091,7 @@ final class PaiCoUITests: XCTestCase {
             let plus = app.buttons["skiff-chat-new-conversation"]
             let sidebar = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-sidebar-session-"))
             let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-tablet-tab-"))
+            let draft = sidebar.matching(NSPredicate(format: "label == %@", "[Draft] Retain this text")).firstMatch
             let originalCount = sidebar.count
             let originalSession = try XCTUnwrap(sidebar.allElementsBoundByIndex.first?.identifier)
             empty.tap()
@@ -1121,7 +1122,7 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertEqual(sidebar.count, originalCount + 1)
                 app.buttons[originalSession].tap()
                 XCTAssertTrue(app.buttons[temporary].waitForNonExistence(timeout: 8))
-                empty.tap()
+                draft.tap()
                 XCTAssertTrue(app.buttons[temporary].waitForExistence(timeout: 8))
                 XCTAssertEqual(composer.value as? String, "Retain this text")
             }
@@ -1134,10 +1135,10 @@ final class PaiCoUITests: XCTestCase {
             if phone {
                 app.navigationBars.buttons.firstMatch.tap()
                 app.navigationBars.buttons.firstMatch.tap()
-                XCTAssertTrue(empty.waitForExistence(timeout: 8))
-                XCTAssertFalse(empty.label.contains("Draft"))
+                XCTAssertTrue(draft.waitForExistence(timeout: 8))
+                XCTAssertEqual(app.staticTexts["skiff-member-row-preview-member"].label, "Developer")
                 XCTAssertEqual(sidebar.count, originalCount + 1)
-                empty.tap()
+                draft.tap()
                 XCTAssertTrue(composer.waitForExistence(timeout: 8))
                 XCTAssertEqual(composer.value as? String, "Retain this text")
             } else {
@@ -2556,7 +2557,7 @@ final class PaiCoUITests: XCTestCase {
         let app = XCUIApplication()
         defer { app.terminate() }
         for theme in ["light", "dark"] {
-            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications", "--preview-session-switch", "--preview-en", "--preview-" + theme,
+            app.launchArguments = ["--preview", "--preview-avatar-layers", "--ui-testing-fresh", "--preview-notifications", "--preview-session-switch", "--preview-en", "--preview-" + theme,
                                    "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
@@ -2568,6 +2569,7 @@ final class PaiCoUITests: XCTestCase {
             recent.tap()
             let details = app.buttons["skiff-chat-member-details"]
             XCTAssertTrue(details.waitForExistence(timeout: 8))
+            screenshot("Ella chat " + theme)
             details.tap()
             app.buttons["Information"].tap()
             let avatar = app.buttons["skiff-member-avatar"]

@@ -307,14 +307,12 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   await picker.waitFor();
   assert.equal(await picker.locator(".avatar").count(),24);
   assert.equal(await picker.locator("[aria-pressed=true] .avatar-choice-check").count(),1);
-  const colors=require("../../../packages/flat-avatars/manifest.json").backgrounds;
   const frames=await picker.locator(".avatar").evaluateAll(async els=>Promise.all(els.map(async el=>{
     await el.querySelector("img").decode();
     return [el.dataset.avatarId,getComputedStyle(el).backgroundColor];
   })));
   for (const [id,color] of frames) {
-    const rgb=colors[id][theme].slice(1).match(/../g).map(v=>parseInt(v,16));
-    assert.equal(color,"rgb("+rgb.join(", ")+")",id);
+    assert.equal(color,theme==="light"?"rgb(241, 242, 246)":"rgb(30, 33, 42)",id);
   }
   await shot("picker");
   await page.keyboard.press("Escape");

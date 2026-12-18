@@ -50,7 +50,7 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
                 .clickable(enabled = !model.busy, role = Role.Button) { avatarPicker = true }
                 .semantics { contentDescription = model.t("更换头像", "Change avatar") }
         ) {
-            Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, 50.dp)
+            Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, 50.dp, variant = AvatarVariant.Circle)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -175,7 +175,7 @@ private fun MemberAvatarPicker(model: AppModel, member: Bot, close: () -> Unit) 
                         .semantics { contentDescription = if (model.display.english()) asset.id.removePrefix("mascot:") else name },
                     contentAlignment = Alignment.Center
                 ) {
-                    Avatar(model, name, asset.id, asset.file_id, asset.filename, size = 48.dp)
+                    Avatar(model, name, asset.id, asset.file_id, asset.filename, size = 48.dp, variant = AvatarVariant.Circle)
                     if (selected) Text("✓", color = androidx.compose.ui.graphics.Color.White,
                         style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomEnd)
                             .offset(4.dp, 4.dp)

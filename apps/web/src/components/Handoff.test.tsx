@@ -52,7 +52,7 @@ it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s"
   expect(host.textContent).toContain(zh?"交办给 开发派派 · Release":"Delegated to Dev Pai · Release");
   expect(host.textContent).toContain(zh?"调用 Mac":"Using Mac");
   expect(host.textContent).toContain(zh?"收到 Mac 回执":"Update from Mac");
-  expect(host.querySelectorAll(".avatar-size-16")).toHaveLength(2);
+  expect(host.querySelectorAll('.avatar-size-16[data-variant="transparent"]')).toHaveLength(2);
   expect(host.textContent).not.toContain("testing");
   await toggle();
   expect(host.textContent).toContain("Notes Check file A B 1 2");

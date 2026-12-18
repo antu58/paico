@@ -690,7 +690,7 @@ private fun Chat(
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center
                 )
                 Box(Modifier.testTag("chat-guide-avatar")) {
-                    Avatar(model, name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 56.dp)
+                    Avatar(model, name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 56.dp, variant = AvatarVariant.Circle)
                 }
                 Text(
                     model.t("告诉派派你想完成什么，开始协作。", "Tell your Pai your goal and start collaborating."),
@@ -759,7 +759,7 @@ private fun Chat(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
-                                    Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 26.dp)
+                                    Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 28.dp, variant = AvatarVariant.Circle)
                                     AssistantMessageContent(message, Modifier.weight(1f)) {
                                         Text(
                                             model.memberName(member),
@@ -843,7 +843,7 @@ private fun Chat(
                         Row(Modifier.widthIn(max = 756.dp).fillMaxWidth()
                             .then(if (highlighted == worker.id) Modifier.border(1.dp, linear.link.copy(alpha = highlightPulse.value), LinearTokens.md) else Modifier),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 26.dp)
+                            Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 28.dp, variant = AvatarVariant.Circle)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Text(model.memberName(member), style = MaterialTheme.typography.titleSmall, color = linear.ink)
                                 WorkerProgressCard(model, worker)

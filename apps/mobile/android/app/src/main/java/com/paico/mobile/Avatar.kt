@@ -9,8 +9,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -19,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -34,11 +32,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+internal enum class AvatarVariant { Transparent, Circle }
+
 /** Product identity is always the approved flat artwork, including active conversations. */
 @Composable
 internal fun Avatar(
     model: AppModel, name: String, avatarId: String, fileId: String, filename: String,
-    size: Dp = 32.dp, modifier: Modifier = Modifier
+    size: Dp = 32.dp, modifier: Modifier = Modifier, variant: AvatarVariant = AvatarVariant.Transparent
 ) {
     val context = LocalContext.current
     val catalogue = model.softAvatarCatalog
@@ -57,15 +57,13 @@ internal fun Avatar(
         (local ?: catalogue.flatBitmap(context.assets, catalogue.defaultId, false))?.asImageBitmap()
     }
     val bitmap = remote ?: fallback
-    val palette = linear
-    val background = catalogue.background(avatarId)?.let { Color(if (palette.dark) it.dark else it.light) }
+    val circle = variant == AvatarVariant.Circle
     Box(
-        modifier.size(size).clip(RoundedCornerShape(percent = 24))
-            .background(background ?: palette.paiAvatar),
+        modifier.size(size).then(if (circle) Modifier.background(linear.paiAvatar, CircleShape) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
-            Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            Image(bitmap, null, Modifier.fillMaxSize(if (circle) 0.86f else 1f), contentScale = ContentScale.Fit)
         } else {
             Text(name.take(1).uppercase().ifBlank { "?" }, fontWeight = FontWeight.SemiBold,
                 color = linear.muted, style = MaterialTheme.typography.labelSmall)

@@ -30,12 +30,7 @@ enum LinearStyle {
     static let railActiveBg = adaptive(dark: 0x22242D, light: 0xE2E5EE)
     static let userBubble = adaptive(dark: 0x17181C, light: 0xF2F3F6)
     static let railActiveFg = adaptive(dark: 0xA4AAFF, light: 0x5E6AD2)
-    static let paiAvatar = adaptive(dark: 0x23252A, light: 0xE2E5EA)
     static let paiHeading = adaptive(dark: 0x969DAC, light: 0x5E6575)
-    static func avatarBackground(_ id: String?) -> Color {
-        guard let pair = SoftAvatarCatalog.shared.background(id) else { return paiAvatar }
-        return adaptive(dark: pair.dark, light: pair.light)
-    }
     static let floatingBg = adaptive(dark: 0x1B1C1E, light: 0xFFFFFF)
     static let floatingHover = adaptive(dark: 0xFFFFFF, light: 0x0F172A, darkAlpha: 0.07, lightAlpha: 0.045)
     static let floatingDivider = adaptive(dark: 0xFFFFFF, light: 0x0F172A, darkAlpha: 0.07, lightAlpha: 0.06)
@@ -70,6 +65,7 @@ enum LinearStyle {
     static let composerSendDisabledBg = adaptive(dark: 0x23252A, light: 0xE6E8EC)
     static let composerSendDisabledFg = adaptive(dark: 0x62666D, light: 0x9AA0AA)
     static let composerControlBg = adaptive(dark: 0x1E212A, light: 0xF1F2F6)
+    static let paiAvatar = composerControlBg
 
     // Semantic colors
     static let amber = adaptive(dark: 0xD5AF76, light: 0x916326)

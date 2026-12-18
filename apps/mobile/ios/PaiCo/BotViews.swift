@@ -84,7 +84,7 @@ struct ChatEmptyGuide: View {
         CenteredPanel {
             VStack(spacing: 16) {
                 if let bot {
-                    MemberAvatar(bot: bot, size: 64)
+                    MemberAvatar(bot: bot, size: 64, variant: .circle)
                         .accessibilityHidden(true)
                     Text(p.text("和 \(bot.displayName(chinese: p.chinese)) 开始对话",
                                 "Start a conversation with \(bot.displayName(chinese: p.chinese))"))
@@ -337,7 +337,7 @@ struct BotChat: View {
                     } else {
                         CenteredPanel {
                             VStack(spacing: 14) {
-                                MemberAvatar(bot: bot, size: 56)
+                                MemberAvatar(bot: bot, size: 56, variant: .circle)
                                 Text(p.text("开始一段新对话", "Start a conversation"))
                                     .font(.headline)
                                     .foregroundStyle(SkiffTheme.ink)
@@ -612,7 +612,7 @@ struct BotChat: View {
                         } else {
                             HStack(alignment: .top, spacing: 10) {
                                 if message.user { Spacer(minLength: 28) }
-                                else { MemberAvatar(bot: bot, size: 28) }
+                                else { MemberAvatar(bot: bot, size: 28, variant: .circle) }
                                 VStack(alignment: .leading, spacing: 7) {
                                     if !message.user || message.source?.label(p) != nil || message.interrupted == true {
                                         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -729,7 +729,7 @@ struct BotChat: View {
                     }
                     ForEach(standalone) { worker in
                         HStack(alignment: .top, spacing: 10) {
-                            MemberAvatar(bot: bot, size: 28)
+                            MemberAvatar(bot: bot, size: 28, variant: .circle)
                             VStack(alignment: .leading, spacing: 7) {
                                 Text(bot.displayName(chinese: p.chinese)).font(.footnote.weight(.medium))
                                     .foregroundStyle(SkiffTheme.muted).padding(.top, 4)
@@ -3351,7 +3351,7 @@ struct MemberInformation: View {
                 SkiffCard {
                     HStack(alignment: .top, spacing: 12) {
                         Button { avatarSheet = true } label: {
-                            MemberAvatar(bot: bot, size: 64)
+                            MemberAvatar(bot: bot, size: 64, variant: .circle)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(p.text("更换头像", "Change avatar"))
@@ -3549,7 +3549,7 @@ private struct MemberAvatarPicker: View {
                 if await state.saveBotProfile(changed, baseline: bot) { dismiss() }
             }
         } label: {
-            BotAvatar(avatarID: asset.id, size: size)
+            BotAvatar(avatarID: asset.id, size: size, variant: .circle)
                 .overlay(alignment: .bottomTrailing) {
                     if isCurrent {
                         Image(systemName: "checkmark")

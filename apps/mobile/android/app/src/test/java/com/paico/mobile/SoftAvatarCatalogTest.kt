@@ -6,14 +6,9 @@ import org.junit.Test
 import javax.imageio.ImageIO
 
 class SoftAvatarCatalogTest {
-    @Test fun sidebarAvatarUsesDedicatedThemeColors() {
-        assertEquals(Color(0xFFE2E5EA), LinearLight.paiAvatar)
-        assertEquals(Color(0xFF23252A), LinearDark.paiAvatar)
-        val catalog = SoftAvatarCatalog.preview()
-        for (id in catalog.ids + SoftAvatarCatalog.ELLA_ID) assertNotNull(id, catalog.background(id))
-        assertEquals(0xFF25273D.toInt(), catalog.background("mascot:ella")?.dark)
-        assertEquals(0xFFD4E4F7.toInt(), catalog.background("mascot:A1")?.light)
-        assertNull(catalog.background("unknown"))
+    @Test fun circleAvatarsUseTheNeutralControlSurface() {
+        assertEquals(Color(0xFFF1F2F6), LinearLight.paiAvatar)
+        assertEquals(Color(0xFF1E212A), LinearDark.paiAvatar)
     }
 
     @Test fun allRealAssetsAndMappingsAreComplete() {

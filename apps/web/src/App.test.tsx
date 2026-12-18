@@ -1755,7 +1755,8 @@ describe("workspace title bar", () => {
     expect(avatarRow.querySelector(".avatar")?.getAttribute("data-avatar-id")).toBe("mascot:ella");
     expect(avatarRow.querySelector(".avatar img")?.getAttribute("src")).toContain("flat-avatars/svg/00-ella.svg");
     expect(avatarRow.querySelector(".avatar canvas")).toBeNull();
-    expect(host.querySelector(".sidebar-member-row .avatar canvas")).toBeNull();
+    expect(host.querySelector('.sidebar-member-row .avatar[data-variant="transparent"] img')).not.toBeNull();
+    expect(avatarRow.querySelector('.avatar[data-variant="circle"]')).not.toBeNull();
     expect(avatarRow.querySelector(".avatar-size-54")).not.toBeNull();
     const avatarButton = avatarRow.querySelector<HTMLButtonElement>('button[aria-label="更换头像"]')!;
     expect(avatarButton.firstElementChild?.classList.contains("avatar")).toBe(true);

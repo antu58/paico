@@ -1684,11 +1684,14 @@ struct ProjectActiveTaskRow: View {
     }
 }
 
+enum AvatarVariant { case transparent, circle }
+
 struct MemberAvatar: View {
     let bot: Bot
     var size: CGFloat = 42
+    var variant: AvatarVariant = .transparent
     var body: some View {
-        BotAvatar(avatarID: bot.protected ? bot.softAvatarID : bot.avatar, size: size)
+        BotAvatar(avatarID: bot.protected ? bot.softAvatarID : bot.avatar, size: size, variant: variant)
     }
 }
 
@@ -1739,6 +1742,7 @@ struct RowInfo: View {
 struct BotAvatar: View {
     var avatarID: String?
     var size: CGFloat = 42
+    var variant: AvatarVariant = .transparent
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -1752,8 +1756,8 @@ struct BotAvatar: View {
             }
         }
         .frame(width: size, height: size)
-        .background(SkiffTheme.avatarBackground(avatarID))
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+        .scaleEffect(variant == .circle ? 0.86 : 1)
+        .background(variant == .circle ? SkiffTheme.paiAvatar : .clear, in: Circle())
         .accessibilityHidden(true)
     }
 }

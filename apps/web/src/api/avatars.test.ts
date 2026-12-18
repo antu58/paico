@@ -1,17 +1,10 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import mapping from "../../../../packages/soft-avatars/legacy-mapping.json";
-import { avatarBackground, avatarImage, canonicalAvatarId, isFlatAvatarFile, mascotAvatars, unusedAvatar } from "./avatars";
+import { avatarImage, canonicalAvatarId, isFlatAvatarFile, mascotAvatars, unusedAvatar } from "./avatars";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => vi.unstubAllGlobals());
-
-it("uses the same palette for all flat avatars and aliases", () => {
-  for (const id of ["mascot:ella", ...mascotAvatars]) expect(avatarBackground(id)).toBeDefined();
-  expect(avatarBackground("mascot:ella")).toEqual({light: "#E6E8FC", dark: "#25273D"});
-  expect(avatarBackground("mascot:H1")).toEqual(avatarBackground("mascot:cat"));
-  expect(avatarBackground("unknown")).toBeUndefined();
-});
 
 describe("avatar filename cache", () => {
   it("deduplicates exchange/download and preserves cached bytes across module reload", async () => {

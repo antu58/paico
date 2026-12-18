@@ -4395,19 +4395,12 @@ final class PaiCoTests: XCTestCase {
         assertRGB(LinearStyle.sidebar, 0x0F1011, style: .dark)
         assertRGB(LinearStyle.surface, 0x141517, style: .dark)
         assertRGB(LinearStyle.line, 0x23252A, style: .dark)
-        let catalog = SoftAvatarCatalog.shared
-        for id in catalog.avatars.map(\.canonicalID) + [SoftAvatarCatalog.ellaID] {
-            XCTAssertNotNil(catalog.background(id), id)
-        }
-        assertRGB(LinearStyle.avatarBackground("mascot:ella"), 0x25273D, style: .dark)
-        assertRGB(LinearStyle.avatarBackground("mascot:A1"), 0xD4E4F7, style: .light)
-        assertRGB(LinearStyle.avatarBackground("unknown"), 0x23252A, style: .dark)
-        assertRGB(LinearStyle.paiAvatar, 0x23252A, style: .dark)
+        assertRGB(LinearStyle.paiAvatar, 0x1E212A, style: .dark)
         assertRGB(LinearStyle.canvas, 0xFFFFFF, style: .light)
         assertRGB(LinearStyle.sidebar, 0xF7F8F9, style: .light)
         assertRGB(LinearStyle.surface, 0xF0F1F4, style: .light)
         assertRGB(LinearStyle.line, 0xE4E6EB, style: .light)
-        assertRGB(LinearStyle.paiAvatar, 0xE2E5EA, style: .light)
+        assertRGB(LinearStyle.paiAvatar, 0xF1F2F6, style: .light)
         assertRGB(LinearStyle.accent, 0x5E6AD2, style: .dark)
         assertRGB(LinearStyle.accent, 0x5E6AD2, style: .light)
     }

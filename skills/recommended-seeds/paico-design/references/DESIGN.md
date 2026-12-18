@@ -26,7 +26,7 @@
 | 选中 Selection · `--selection-bg` | `#dfe3ec` | `#242630` |
 | 窄导航激活底 Rail active · `--rail-active-bg` | `#e2e5ee` | `#22242d` |
 | 窄导航激活图标 Rail active ink · `--rail-active-fg` | `#5e6ad2` | `#a4aaff` |
-| 头像兜底 Avatar · `--pai-avatar-bg` | `#e2e5ea` | `#23252a` |
+| 派派圆底 · `--pai-avatar-bg` | `#F1F2F6` | `#1E212A` |
 | 发送按钮 Send · `--composer-send-bg` | `#5e6ad2` | `#636fe0` |
 | 发送悬停 Send hover · `--composer-send-hover` | `#515dc4` | `#717cf0` |
 | 发送图标 Send icon · `--composer-send-fg` | `#ffffff` | `#ffffff` |
@@ -65,35 +65,10 @@
 - 紧凑控件圆角 6，桌面标签 7，列表与常规按钮 8，普通卡片 12，分组容器 14–16。胶囊取短边的一半。对话状态区使用[工作台专用尺度](workspace-patterns.md)。
 - 触屏热区至少为 Web 44×44 CSS px、iOS / iPadOS 44×44 pt、Android 48×48 dp。图标可以更小，相邻热区各自独立。
 
-## 派派头像底色
+## 派派头像分层
 
-同一只派派在会话、消息、项目、资料和选择器中使用同一对专属底色。原色透明图像等比铺满 24% 圆角方形，保留素材自身约 6% 透明留边，选中仍保留专属底色。选择状态用外缘标记或勾标，原生勾标用画布色隔开，外移 4 pt / dp。艾拉专属款仅用于艾拉，另外 24 款通用。
+25 款派派共用透明原色素材。艾拉专属款仅供艾拉选用，另外 24 款通用。保留 3D Soft Agents 动态资源。
 
-| 头像 ID | 浅色 | 深色 |
-| --- | --- | --- |
-| `ella` | `#E6E8FC` | `#25273D` |
-| `cloudlet` | `#D4E4F7` | `#1E2B3B` |
-| `scallop` | `#FBE8E0` | `#332422` |
-| `shroom` | `#F9E4DF` | `#332322` |
-| `crescent` | `#F6EED5` | `#302B1E` |
-| `bellflower` | `#DFF3E9` | `#1E2E28` |
-| `snowpuff` | `#D7E7F8` | `#1E2B3A` |
-| `flutter` | `#ECE5FB` | `#2A233A` |
-| `cactus` | `#DFF2E8` | `#1E2E27` |
-| `visual-orange` | `#FBE6DE` | `#332420` |
-| `narwhal` | `#E1E9FC` | `#21283D` |
-| `dino` | `#E2F3E6` | `#1F2E24` |
-| `axolotl` | `#FBE4EC` | `#34222A` |
-| `starling` | `#F7EED3` | `#312B1E` |
-| `sproutling` | `#DEF2E7` | `#1D2D25` |
-| `ember` | `#FBE5DC` | `#34231F` |
-| `wisp` | `#E5E3F9` | `#26253A` |
-| `seraph` | `#DCE8F7` | `#1F2A3A` |
-| `cat` | `#E5E7FC` | `#24263D` |
-| `jellyfish` | `#FBE5E9` | `#342228` |
-| `rabbit` | `#F5E2E8` | `#322329` |
-| `octopus` | `#EAE4FB` | `#28233C` |
-| `lion` | `#F9EED9` | `#322A1E` |
-| `hamster` | `#F6EBDD` | `#302820` |
-| `panda` | `#DFEBE3` | `#212D26` |
-| 未知 `--pai-avatar-bg` | `#E2E5EA` | `#23252A` |
+- **紧凑位置用透明精灵**。消息列表眉标、任务次行、动态卡内的协作方、@ 选人、项目成员和搜索结果直接显示透明图。图像等比铺满图标位，不加底色、边框、圆角裁切或内边距。
+- **主头像用无边框中性灰圆底**。对话流左侧发言头像与右侧用户头像直径均为 28。空会话主头像、派派详情和选择头像网格使用同一圆底，浅色 `#F1F2F6`、深色 `#1E212A`。圆底无描边、无阴影。原图按直径的 86% 等比居中，计入素材自带留白后，主体约占直径的 70%–74%。保留耳朵和触角的完整轮廓。
+- **选择状态**。仅选中项显示品牌色外环或勾标，圆底保持不变。原生勾标用画布色隔开，外移 4 pt / dp。
