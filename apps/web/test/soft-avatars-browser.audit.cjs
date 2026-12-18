@@ -17,7 +17,8 @@ async function checkAvatarFrames(page, selector, theme, circle = false) {
   assert.ok(await page.locator(selector).evaluateAll((avatars, {theme, circle}) => avatars.length && avatars.every(el => {
     const s = getComputedStyle(el), r = el.getBoundingClientRect(), image = el.querySelector("img");
     const color = circle ? (theme === "light" ? "rgb(241, 242, 246)" : "rgb(30, 33, 42)") : "rgba(0, 0, 0, 0)";
-    const scale = circle ? 0.86 : Number.parseFloat(getComputedStyle(image).scale) || 1;
+    const retired = ["mascot:scallop","mascot:shroom","mascot:flutter","mascot:wisp","mascot:seraph"].includes(el.dataset.avatarId);
+    const scale = circle ? 0.86 : retired ? 1 : 1.18;
     const inner = image.getBoundingClientRect();
     return Math.abs(r.width-r.height)<1 && s.padding==="0px" && s.borderWidth==="0px" &&
       s.backgroundColor===color && s.borderRadius===(circle ? "50%" : "0px") && s.overflow==="visible" &&
@@ -194,14 +195,14 @@ async function electronFlow(){
       await p.locator("[data-auth-state=signed-in]").waitFor();
       await p.waitForFunction(() => [...document.querySelectorAll(".sidebar-member-row .avatar img")].every(img=>img.complete&&img.naturalWidth===256));
       await checkAvatarFrames(p,".sidebar-member-row .avatar",theme);
-      await p.screenshot({path:join(out,"electron-"+theme+"-member-list.png")});
+      await p.screenshot({animations:"disabled",path:join(out,"electron-"+theme+"-member-list.png")});
       const info=p.locator(".bot-panel").getByRole("button",{name:"信息",exact:true});
       if(!await info.isVisible())await p.getByRole("button",{name:"展开派派详情",exact:true}).click();
       await info.click();
       await p.getByRole("button",{name:"更换头像",exact:true}).click();
       await p.waitForFunction(()=>[...document.querySelectorAll(".avatar-picker img")].length===27&&[...document.querySelectorAll(".avatar-picker img")].every(img=>img.complete&&img.naturalWidth>0&&img.src.includes("/flat-avatars/")));
       await checkAvatarFrames(p,".avatar-picker .avatar",theme,true);
-      await p.screenshot({path:join(out,"electron-"+theme+"-picker.png")});
+      await p.screenshot({animations:"disabled",path:join(out,"electron-"+theme+"-picker.png")});
       await p.locator("dialog[open] .avatar-picker").locator("..").locator("..").getByRole("button",{name:"关闭",exact:true}).click();
     }
     assert.deepEqual(errors,[]);

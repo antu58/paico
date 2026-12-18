@@ -18,6 +18,8 @@ class SoftAvatarCatalogTest {
         val retired = setOf("mascot:scallop", "mascot:shroom", "mascot:flutter", "mascot:wisp", "mascot:seraph")
         val choices = "product design development operations data content video".split(" ").map { "mascot:$it" } + (ids - retired)
         assertEquals(choices, catalog.ids)
+        assertTrue(catalog.assets().all { catalog.transparentScale(it.id) == 1.18f })
+        assertTrue(retired.all { catalog.transparentScale(it) == 1f })
         assertEquals(8, catalog.assets().count { catalog.isPai(it.id) })
         assertEquals("flat-avatars/png-256/02-design.png", catalog.flatPath("mascot:design", false))
         assertEquals((0..23).toList(), catalog.entries.map { it.shape })

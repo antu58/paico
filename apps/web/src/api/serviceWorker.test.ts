@@ -18,7 +18,7 @@ describe("PWA scope and public pages", () => {
     const waitUntil = vi.fn();
     handlers.install({waitUntil});
     await waitUntil.mock.calls[0][0];
-    expect(open.mock.calls).toEqual([["skiff-shell-v18"], ["skiff-shell-v18"]]);
+    expect(open.mock.calls).toEqual([["skiff-shell-v19"], ["skiff-shell-v19"]]);
     expect(fetch.mock.calls[0]).toEqual([new URL("flat-avatars/manifest.json",scope)]);
     const paths = addAll.mock.calls.flatMap(([paths]) => paths);
     expect(paths.filter(path=>path.endsWith(".png")&&path.includes("flat-avatars"))).toHaveLength(64);

@@ -28,7 +28,7 @@ internal class SoftAvatarCatalog private constructor(
         }
     }
     fun isPai(id: String) = flat[id]?.group == "pai"
-    fun transparentScale(id: String) = if (isPai(id)) paiScale else 1f
+    fun transparentScale(id: String) = if (id == ELLA_ID || id in ids) paiScale else 1f
     fun normalize(id: String): String = (legacy[id] ?: id).takeIf { it in flat } ?: defaultId
     fun avatar(id: String): SoftAvatar = byId[normalize(id)] ?: byId.getValue(defaultId)
     fun name(id: String): String = flat.getValue(normalize(id)).name

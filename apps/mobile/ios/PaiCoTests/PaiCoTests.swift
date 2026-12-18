@@ -10554,12 +10554,14 @@ final class SoftAvatarTests: XCTestCase {
         }
         for entry in catalog.assets {
             let bytes = try XCTUnwrap(catalog.flatData(entry.id))
+            XCTAssertEqual(catalog.transparentScale(entry.id), 1.18)
             XCTAssertTrue(BotAvatarCache.validImage(bytes, filename: entry.filename))
         }
         XCTAssertEqual(catalog.assets.count, 27)
         XCTAssertEqual(catalog.choices(ella: false).count, 26)
         XCTAssertEqual(catalog.assets.filter { catalog.isPai($0.id) }.count, 8)
         XCTAssertEqual(catalog.normalize("mascot:D1"), "mascot:scallop")
+        XCTAssertEqual(catalog.transparentScale("mascot:D1"), 1)
         XCTAssertFalse(catalog.assets.contains { $0.id == "mascot:scallop" })
         XCTAssertEqual(catalog.normalize("mascot:design"), "mascot:design")
         XCTAssertFalse(catalog.choices(ella: false).contains { $0.id == SoftAvatarCatalog.ellaID })

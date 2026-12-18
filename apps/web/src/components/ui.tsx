@@ -92,7 +92,7 @@ export function Avatar({
   const src = stage === 0 ? source : stage === 1 ? avatarImage(id, !large) : remoteUrl || avatarImage(defaultAvatarId);
   return <span className={"avatar avatar-size-" + size} data-avatar-id={id} data-avatar-mode="flat" data-variant={variant}>
     <img src={src} alt="" draggable={false}
-      style={variant === "transparent" && flatAvatar(id).group === "pai" ? {scale: paiScale} : undefined}
+      style={variant === "transparent" && (id === ellaAvatarId || mascotAvatars.includes(id)) ? {scale: paiScale} : undefined}
       onError={() => {
         if (stage < 2 || remoteUrl) setFailed({source, stage: stage + 1});
       }}/>

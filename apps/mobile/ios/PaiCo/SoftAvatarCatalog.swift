@@ -123,7 +123,7 @@ final class SoftAvatarCatalog {
     func isPai(_ id: String) -> Bool { flatByID[id]?.group == "pai" }
 
     func transparentScale(_ id: String?) -> CGFloat {
-        isPai(normalize(id)) ? paiScale : 1
+        choiceIDs.contains(normalize(id)) ? paiScale : 1
     }
 
     func flatData(_ id: String?, highResolution: Bool = false) -> Data? {
