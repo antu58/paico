@@ -328,7 +328,7 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 			exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", f.origin, f.turn)
 			task := create("Receipt " + origin)
 			worker := id()
-			exec(ctx, a.db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status,root_origin,task_id,project_id) VALUES($1,$2,$3,$4,'desk','claude','fixture',$5,'running',$6,$7,$8)", f.p.UserID, worker, f.bots[0], f.p.Subject, f.origin, origin, task, f.project)
+			exec(ctx, a.db, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status,root_origin,task_id,project_id) VALUES($1,$2,$3,'desk','claude','fixture',$4,'running',$5,$6,$7)", f.p.UserID, worker, f.bots[0], f.origin, origin, task, f.project)
 			exec(ctx, a.db, "UPDATE workers SET status='succeeded',log_summary='fixture success' WHERE id=$1", worker)
 			exec(ctx, a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
 			f.fact("SELECT 1 FROM items WHERE id=$1 AND status='doing' AND closed_at IS NULL", task)

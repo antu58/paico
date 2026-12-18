@@ -288,9 +288,9 @@ func TestWorkspaceChangePruningPreservesLateCommits(t *testing.T) {
 func TestWorkspaceDeviceWorkersBeyondHistory(t *testing.T) {
 	f := newCollaborationFixture(t)
 	active := f.worker(f.origin, f.bots[0], "desk", "running")
-	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status)
-		SELECT $1,md5(n::text),$2,$3,'desk','codex','fixture','succeeded'
-		FROM generate_series(1,501) AS n`, f.p.UserID, f.bots[0], f.p.Subject)
+	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,status)
+		SELECT $1,md5(n::text),$2,'desk','codex','fixture','succeeded'
+		FROM generate_series(1,501) AS n`, f.p.UserID, f.bots[0])
 	check := func(want int, visible bool) {
 		t.Helper()
 		selection := newWorkspaceSelection()

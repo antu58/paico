@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"log"
-	"net/http"
 	"sync"
 	"time"
 
@@ -89,14 +88,15 @@ func (d *webhookDispatcher) claimCallback(ctx context.Context) (job *callbackJob
 		}
 		j := callbackJob{UserID: candidate.UserID}
 		var url string
-		err := t.QueryRowContext(ctx, `SELECT d.id,d.webhook_id,d.event_key,COALESCE(d.session_id,''),d.status,d.summary,d.completed_at,w.callback_url,d.final_reply
-		 FROM bot_webhook_deliveries d JOIN bot_webhooks w ON w.id=d.webhook_id
+		err := t.QueryRowContext(ctx, `SELECT d.id,d.webhook_id,d.event_key,COALESCE(d.session_id,''),d.status,d.final_reply,d.completed_at,w.callback_url
+		 FROM bot_webhook_deliveries d JOIN `+webhookSource+` ON (w.user_id,w.bot_id,w.id)=(d.user_id,d.bot_id,d.webhook_id)
           WHERE d.id=$1 AND d.callback_status='pending'
-         AND EXISTS (SELECT 1 FROM bots b WHERE (b.user_id,b.id)=(w.user_id,w.bot_id) AND b.deleted_at IS NULL AND b.deleting_at IS NULL)`, candidate.ID).Scan(&j.Result.TaskID, &j.Result.WebhookID, &j.Result.EventKey, &j.Result.SessionID, &j.Result.Status, &j.Result.Summary, &j.Result.CompletedAt, &url, &j.Result.Reply)
+         AND EXISTS (SELECT 1 FROM bots b WHERE (b.user_id,b.id)=(w.user_id,w.bot_id) AND b.deleted_at IS NULL AND b.deleting_at IS NULL)`, candidate.ID).Scan(&j.Result.TaskID, &j.Result.WebhookID, &j.Result.EventKey, &j.Result.SessionID, &j.Result.Status, &j.Result.Summary, &j.Result.CompletedAt, &url)
 		if err == sql.ErrNoRows {
 			return
 		}
 		must(err)
+		j.Result.Reply = j.Result.Summary
 		if url == "" {
 			exec(ctx, t, `UPDATE bot_webhook_deliveries SET callback_status='' WHERE id=$1`, candidate.ID)
 		} else {
@@ -163,36 +163,4 @@ func (a *app) recoverWebhooks(ctx context.Context) {
 	exec(ctx, a.db, "UPDATE bot_webhook_deliveries SET status='revoked',completed_at=now() WHERE status IN ('accepted','running') AND admission_id IS NULL")
 	exec(ctx, a.db, `UPDATE bot_webhook_deliveries SET callback_status='failed' WHERE callback_status='sending'`)
 	exec(ctx, a.db, `DELETE FROM bot_webhook_admissions WHERE called_at<=now()-interval '1 hour'`)
-}
-
-// A server-owned scope, not a prompt instruction or caller-supplied field.
-type webhookTurn struct{ ID, DeliveryID, Permission string }
-
-func webhookTurnValid(ctx context.Context, q querier, scope webhookTurn, p actor, bot, session, turn string, dispatch bool) bool {
-	// Neither persisted mode authorizes execution, including pre-upgrade deliveries.
-	if dispatch || scope.ID == "" {
-		return false
-	}
-	return exists(ctx, q, `SELECT 1 FROM bot_webhook_deliveries d JOIN bot_webhooks w ON w.id=d.webhook_id
-	 JOIN bots b ON (b.user_id,b.id)=(w.user_id,w.bot_id) JOIN bot_sessions s ON s.id=d.session_id AND (s.user_id,s.bot_id)=(d.user_id,d.bot_id)
-	 WHERE w.id=$1 AND d.id=$2 AND w.user_id=$3 AND w.bot_id=$4 AND d.status='running' AND w.enabled
-	 AND b.deleted_at IS NULL AND b.deleting_at IS NULL AND s.id=$5 AND s.active_turn_id=$6 AND s.deleting_at IS NULL`,
-		scope.ID, scope.DeliveryID, p.UserID, bot, session, turn)
-}
-
-func (a *app) checkWebhookLease(ctx context.Context, call callContext, tool string) {
-	scope := call.Webhook
-	require(webhookTurnValid(ctx, a.db, scope, call.Actor, call.Bot, call.Session, call.Turn, false), 403, "webhook turn ended")
-	switch tool {
-
-	case "lookup_nodes":
-		require(webhookTurnValid(ctx, a.db, scope, call.Actor, call.Bot, call.Session, call.Turn, true), 403, "入站 Webhook 仅分析，无需查询执行设备")
-		return
-	case "dispatch_worker", "run_on_node", "route_to_active_task_session", "forward_to_session", "send_to_bot":
-		// Persist the attempted dispatch as a human-attention signal; the
-		// normal finish helper derives other pending cards independently.
-		exec(ctx, a.db, `UPDATE bot_webhook_deliveries SET needs_attention=true WHERE id=$1 AND status='running'`, scope.DeliveryID)
-		fail(http.StatusForbidden, "入站 Webhook 仅分析；如需执行，请在原会话中由用户明确确认")
-
-	}
 }

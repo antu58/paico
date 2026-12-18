@@ -21,7 +21,8 @@ func (a *app) projectMemoryView(ctx context.Context, q querier, c callContext, p
 		if pass.readOnly {
 			mode = "read_only"
 		}
-		scope := []string{"restricted-v3", c.origin(), c.Session, c.Project, c.Webhook.ID, c.Webhook.Permission, mode}
+		// Keep the existing audience digest for non-webhook conversations.
+		scope := []string{"restricted-v3", c.origin(), c.Session, c.Project, "", "", mode}
 		if c.IngressID != "" {
 			scope = append(scope, c.IngressID)
 		} else if c.Collaboration || (!c.Scheduled && !c.IM && c.Session != "") {

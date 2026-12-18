@@ -21,13 +21,21 @@ func TestIndependentProjectInputAndDeviceMatching(t *testing.T) {
 	if matched := matchNodes("在 Mac 节点工作", nodes); len(matched) != 1 || matched[0] != "mac" {
 		t.Fatal(matched)
 	}
-	// The obsolete confirmation endpoint cannot provision member templates
-	// or bind execution nodes.
-	a := &app{}
-	w = httptest.NewRecorder()
-	recoverHTTP(http.HandlerFunc(a.answerQuestion)).ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader("{}")))
-	if w.Code != 410 {
-		t.Fatal(w.Code, w.Body.String())
+}
+
+func TestRemovedOperationsAreNotRoutable(t *testing.T) {
+	h := (&app{}).handler()
+	for _, op := range []string{
+		"PATCH /bots/b/chat-defaults", "POST /projects/p/nodes", "DELETE /projects/p/nodes/n",
+		"POST /sessions/s/question", "DELETE /bot-avatar-files/f", "DELETE /bot-avatars/a",
+		"POST /nodes/n/tools/login/s/callback", "DELETE /admin/cloud-agents/codex",
+	} {
+		method, path, _ := strings.Cut(op, " ")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, "/api/v1"+path, nil))
+		if w.Code != 404 && w.Code != 405 {
+			t.Errorf("%s: %d", op, w.Code)
+		}
 	}
 }
 func TestExecutionRoutePreference(t *testing.T) {

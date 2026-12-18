@@ -144,7 +144,7 @@ func TestEventPlatformProcesses(t *testing.T) {
 	t.Log("PASS real desktop registration -> PubAck while router offline -> Ella default subscription and reply")
 	session := a.createChatSession(ctx, db, p, ella, "设备任务")
 	worker := id()
-	exec(ctx, db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status) VALUES($1,$2,$3,$4,'desktop-fixture','codex','验收',$5,'running')`, p.UserID, worker, ella, p.Subject, session)
+	exec(ctx, db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status) VALUES($1,$2,$3,'desktop-fixture','codex','验收',$4,'running')`, p.UserID, worker, ella, session)
 	fact("dispatch delivered", `SELECT FROM domain_event_inbox WHERE subject='skiff.events.worker.dispatched'`)
 	must(proc.Command("docker", "stop", "-t", "1", broker).Run())
 	must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: strings.Repeat("结果", 1000)}))

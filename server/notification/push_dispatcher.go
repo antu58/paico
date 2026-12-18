@@ -139,17 +139,17 @@ func resolvePush(ctx context.Context, db *sql.DB, c pushCandidate) (n pushNotice
 	defer tx.Rollback()
 	var preferred, name string
 	var visible, fallback, desktop, message bool
-	err = tx.QueryRowContext(ctx, `SELECT n.notice_id,s.bot_id,s.id,coalesce(p.preferred_locale,''),b.name,
+	err = tx.QueryRowContext(ctx, `SELECT n.notice_id,s.bot_id,s.id,coalesce(u.preferred_locale,''),b.name,
     EXISTS (SELECT FROM notification_views v WHERE v.user_id=n.user_id AND v.visible_session_id=s.id
        AND least(v.valid_until,v.connected_until)>clock_timestamp()),
     n.suppressed_at IS NOT NULL,n.desktop_at IS NOT NULL,
     (SELECT count(*) FROM decisions d WHERE d.user_id=n.user_id AND d.session_id=s.id
        AND d.status='pending' AND n.decisions->>d.id=d.revision::text AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp())),
     EXISTS(SELECT FROM session_messages m WHERE m.id=n.message_id AND m.session_id=s.id AND m.status='sent' AND NOT m.interrupted),
-    coalesce(n.idempotency_key,'notice:'||n.notice_id)
+    'notice:'||n.notice_id
    FROM notification_intents n JOIN bot_sessions s ON (s.user_id,s.id)=(n.user_id,n.visible_session_id)
    JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
-   JOIN users u ON u.id=s.user_id LEFT JOIN user_profiles p ON p.user_id=u.id
+   JOIN users u ON u.id=s.user_id
    WHERE n.user_id=$1 AND s.id=$2 AND (($3='' AND n.notice_id=$4) OR n.decisions->>$3=$5)
     AND (($6::timestamptz IS NULL AND n.due_at<=clock_timestamp()) OR n.due_at=$6) AND n.created_at>now()-interval '1 hour'
     AND n.pushed_at IS NULL AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL AND u.deleted_at IS NULL
@@ -220,12 +220,12 @@ func (n pushNotice) copy(lang string) (string, string) {
 // actionable desktop verdict. Reuse the original event and notice identifiers.
 func recentNotices(ctx context.Context, db *sql.DB, user string) []eventbus.Event {
 	rows, err := db.QueryContext(ctx, `SELECT n.desktop_event_id::text,n.visible_session_id,n.desktop_at,n.notice_id,s.bot_id,
-   coalesce(p.preferred_locale,''),b.name,
+   coalesce(u.preferred_locale,''),b.name,
    (SELECT count(*) FROM decisions d WHERE d.user_id=n.user_id AND d.session_id=s.id AND d.status='pending'
        AND n.decisions->>d.id=d.revision::text AND (d.expires_at IS NULL OR d.expires_at>now())),
    EXISTS(SELECT FROM session_messages m WHERE m.id=n.message_id AND m.session_id=s.id AND m.status='sent' AND NOT m.interrupted)
  FROM notification_intents n JOIN bot_sessions s ON (s.user_id,s.id)=(n.user_id,n.visible_session_id)
- JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id) LEFT JOIN user_profiles p ON p.user_id=s.user_id
+ JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id) JOIN users u ON u.id=s.user_id
  WHERE n.user_id=$1 AND n.desktop_event_id IS NOT NULL AND n.desktop_at>now()-interval '30 seconds'
  AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL
  ORDER BY n.desktop_at DESC LIMIT 32`, user)

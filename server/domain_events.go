@@ -80,13 +80,15 @@ func (postgresDomainEventPublisher) Publish(ctx context.Context, t *sql.Tx, e Do
 
 var domainEventPublisher DomainEventPublisher = postgresDomainEventPublisher{}
 
+const discoveredEngines = `ARRAY(SELECT p->>'engine' FROM jsonb_array_elements(n.agent_probes) WITH ORDINALITY a(p,k) WHERE p @> '{"found":true}' ORDER BY k)`
+
 // Snapshot after registration/probes/agent readiness updates, in the same
 // transaction as the device state transition. Facts exist without subscribers.
 func enqueueDeviceEvent(ctx context.Context, t *sql.Tx, user, node, kind string) {
 	var data json.RawMessage
 	var occurred time.Time
 	must(t.QueryRowContext(ctx, `SELECT jsonb_build_object('node_id',n.id,'device_type',n.device_type,
-		'name',COALESCE(NULLIF(n.alias,''),n.name),'os_version',n.os_version,'discovered',n.detected_engines,
+		'name',COALESCE(NULLIF(n.alias,''),n.name),'os_version',n.os_version,'discovered',`+discoveredEngines+`,
 		'enabled',COALESCE((SELECT jsonb_agg(a.engine ORDER BY a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled),'[]'::jsonb)),clock_timestamp()
 		FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2`, user, node).Scan(&data, &occurred))
 	must(domainEventPublisher.Publish(ctx, t, DomainEvent{id(), domainEventSource, kind, "skiff.events." + kind, occurred, user, data}))
@@ -124,7 +126,7 @@ func (a *app) dispatchDomainEvent(ctx context.Context, now time.Time, cooldown t
 	must(err)
 	a.cloudAgentTx(ctx, func(t *sql.Tx) {
 		userLock(ctx, t, e.UserID)
-		err := t.QueryRowContext(ctx, `SELECT event_type,subject,created_at,payload FROM domain_event_outbox WHERE message_id=$1 AND published_at IS NULL FOR UPDATE`, e.MessageID).
+		err := t.QueryRowContext(ctx, `SELECT event_type,'skiff.events.'||event_type,created_at,payload FROM domain_event_outbox WHERE message_id=$1 AND published_at IS NULL FOR UPDATE`, e.MessageID).
 			Scan(&e.Type, &e.Subject, &e.OccurredAt, &e.Data)
 		if err == sql.ErrNoRows {
 			return

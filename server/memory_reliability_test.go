@@ -239,6 +239,6 @@ func TestDaylightPersonalBaseline(t *testing.T) {
 	if !strings.Contains(final, "主人补充") || strings.Contains(final, "新追加") {
 		t.Fatal(final)
 	}
-	exec(f.ctx, f.a.db, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", f.p.UserID)
+	exec(f.ctx, f.a.db, "UPDATE memory_upkeep_state SET turn_id=NULL,expires_at=NULL WHERE user_id=$1", f.p.UserID)
 	f.tool(personalUpkeepToken(f, f.origin), "remember_fact", map[string]any{"fact": "新追加"}, 200)
 }

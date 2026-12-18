@@ -40,7 +40,7 @@ func syncWorker(ctx context.Context, t *sql.Tx, user, worker string) {
 		preview := map[string]string{"succeeded": localized(lang, "任务已完成", "Task completed"), "failed": localized(lang, "任务执行失败", "Task failed"), "canceled": localized(lang, "任务已取消", "Task canceled"), "waiting_user": localized(lang, "任务执行需要你确认", "Task needs your confirmation")}[status]
 		exec(ctx, t, `UPDATE bot_sessions s SET status=CASE WHEN active_turn_id IS NOT NULL OR EXISTS(
 		 SELECT FROM workers WHERE user_id=$1 AND session_id=$2 AND status IN ('queued','running')) THEN 'running' ELSE 'idle' END,
-		 unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, user, session, preview)
+		 unread_count=unread_count+1,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, user, session, preview)
 	} else {
 		exec(ctx, t, `UPDATE bot_sessions SET status='running',updated_at=now() WHERE user_id=$1 AND id=$2 AND status<>'running'`, user, session)
 	}

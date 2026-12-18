@@ -78,7 +78,6 @@ type connectorView struct {
 	LastTestedAt   *time.Time      `json:"last_tested_at"`
 	LastTestOK     *bool           `json:"last_test_ok"`
 	LastTestError  string          `json:"last_test_error"`
-	Bindings       json.RawMessage `json:"bindings"`
 }
 
 const connectorSelect = `SELECT c.trust_mode,c.policy_revision,c.bound_sender,c.bound_chat,c.user_id,c.bot_id,c.id,c.kind,c.name,c.app_id,c.secret_ciphertext,c.enabled,c.config,c.config AS stored_config,c.last_tested_at,c.last_test_ok,c.last_test_error,
@@ -138,7 +137,7 @@ func connectorTestStatus(enabled, configured bool, tested *bool, fallback string
 func (a *app) publicConnector(c connectorRow) connectorView {
 	v := connectorView{TrustMode: c.TrustMode, PolicyRevision: c.PolicyRevision, BoundSender: c.BoundSender,
 		UserID: c.UserID, BotID: c.BotID, ID: c.ID, Kind: c.Kind, Name: c.Name, AppID: c.AppID,
-		Enabled: c.Enabled, Config: map[string]any{}, Bindings: json.RawMessage("[]"),
+		Enabled: c.Enabled, Config: map[string]any{},
 		LastTestOK: c.LastTestOK, LastTestedAt: c.LastTestedAt, LastTestError: c.LastTestError,
 	}
 	if c.Kind == "webhook" {
@@ -154,7 +153,7 @@ func (a *app) publicConnector(c connectorRow) connectorView {
 		v.Config = map[string]any{"inbound_enabled": c.Settings.InboundEnabled, "outbound_enabled": c.Settings.OutboundEnabled, "reply_callback": c.Settings.ReplyCallback,
 			"adapter": c.Settings.Adapter, "permission": "analyze_only", "session_mode": c.Settings.SessionMode, "rate_limit_per_hour": c.Settings.RateLimit,
 			"target_url": c.Settings.TargetURL, "http_method": c.Settings.HTTPMethod, "signing_header": c.Settings.SigningHeader, "events": events,
-			"has_outbound_secret": secret != "", "has_signing_secret": secret != ""}
+			"has_outbound_secret": secret != ""}
 		if c.PublicID != "" {
 			v.Config["public_id"] = c.PublicID
 			v.Config["inbound_url"] = a.webhookURL(c.PublicID)

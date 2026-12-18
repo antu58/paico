@@ -340,12 +340,12 @@ func TestSchedulesPostgres(t *testing.T) {
 	}
 	run(p, cron.ID, 202)
 	wait(func() bool {
-		return get(p, cron.ID).RunningAt == nil && !exists(ctx, db, `SELECT 1 FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, p.UserID, cron.ID)
+		return get(p, cron.ID).RunningAt == nil && !exists(ctx, db, `SELECT 1 FROM scheduled_tasks WHERE user_id=$1 AND id=$2 AND request_id IS NOT NULL`, p.UserID, cron.ID)
 	})
 	if s := get(p, cron.ID); s.SessionID == nil || *s.SessionID != *initialSession {
 		t.Fatal("session not reused")
 	}
-	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND bot_id=$2 AND status='idle' AND NOT has_unread AND unread_count=0`, *initialSession, executor) {
+	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND bot_id=$2 AND status='idle' AND unread_count=0`, *initialSession, executor) {
 		t.Fatal("silent occurrence marked unread")
 	}
 	if exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1", *initialSession) || !exists(ctx, db, "SELECT FROM task_cards WHERE schedule_id=$1 AND task_id=$2 HAVING count(*)=2", cron.ID, cron.TaskID) {

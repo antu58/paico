@@ -126,7 +126,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	exec(ctx, db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Bot','file','avatar.webp')", user, bot)
 	exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, project, bot)
 	a.ensureBotFiles(user, bot, "Bot", "persona", "test")
-	if !exists(ctx, db, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND default_engine=''", user, bot) {
+	if !exists(ctx, db, "SELECT FROM ("+botSelect+") b WHERE id=$2 AND default_engine='' AND default_node_id IS NULL AND worker_model='' AND worker_thinking='' AND model='' AND thinking=''", user, bot) {
 		t.Fatal("new bot must inherit the node's engine")
 	}
 	server := httptest.NewServer(h)
@@ -151,7 +151,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	}
 	connect := func(engines ...string) *websocket.Conn { return connectAt(server.URL, node, engines...) }
 	empty := connect()
-	if !exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online AND cardinality(detected_engines)=0", user, node) {
+	if !exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online AND NOT agent_probes @> '[{\"found\":true}]'", user, node) {
 		t.Fatal("empty node not online")
 	}
 	empty.Close()
@@ -196,7 +196,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 		t.Fatalf("wrong error: %v", result)
 	}
 	// Installation alone is not sufficient without a usable local login.
-	exec(ctx, db, `UPDATE agent_nodes SET detected_engines=array_append(detected_engines,'agy'),agent_probes=agent_probes || '[{"engine":"agy","found":true,"runnable":false,"available":false,"status":"unavailable"}]'::jsonb WHERE user_id=$1 AND id=$2`, user, node)
+	exec(ctx, db, `UPDATE agent_nodes SET agent_probes=agent_probes || '[{"engine":"agy","found":true,"runnable":false,"available":false,"status":"unavailable"}]'::jsonb WHERE user_id=$1 AND id=$2`, user, node)
 	if result := row(call("POST", agentsPath, "createNodeAgent", `{"engine":"agy","name":"Agy"}`, 409)); result["code"] != "AGENT_UNAVAILABLE" {
 		t.Fatalf("wrong adapter error: %v", result)
 	}
@@ -312,11 +312,11 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	}
 	codexPath = createCodex(200)
 	setDefault(`"codex"`)
-	// Legacy Bot and turn configuration cannot override node defaults.
-	exec(ctx, db, "UPDATE bots SET default_engine='gemini',worker_model='fixture/second',worker_thinking='high' WHERE user_id=$1 AND id=$2", user, bot)
+	// Chat and per-turn settings cannot override node defaults.
+	exec(ctx, db, "UPDATE bots SET chat_engine='gemini',chat_model='fixture/second',chat_thinking='high' WHERE user_id=$1 AND id=$2", user, bot)
 	assertRoute(route(""), "ready", "codex", "configured-model", "medium")
 	assertRoute(route("?engine=codex&model=turn-model&thinking=xhigh"), "ready", "codex", "configured-model", "medium")
-	exec(ctx, db, "UPDATE bots SET default_engine='',worker_model='',worker_thinking='' WHERE user_id=$1 AND id=$2", user, bot)
+	exec(ctx, db, "UPDATE bots SET chat_engine='',chat_model='',chat_thinking='' WHERE user_id=$1 AND id=$2", user, bot)
 	// Actual wire job and worker row record the fully resolved model/thinking.
 	call("PATCH", codexPath, "updateNodeAgent", `{"model":"configured-model","thinking":"high"}`, 200)
 	workerPath := "/bots/" + bot + "/workers"
@@ -407,7 +407,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	queueEventually(t, func() bool {
 		return exists(ctx, db, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND last_engine='gemini'", user, bot)
 	})
-	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND s.has_unread AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.status='done')", sid) {
+	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND s.unread_count>0 AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.status='done')", sid) {
 		t.Fatal("local worker result not returned to session")
 	}
 	ws2.Close()

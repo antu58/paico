@@ -59,8 +59,8 @@ func (a *app) identityUserDeleted(ctx context.Context, subject string) (bool, er
 // Scan only current avatar owners, in bounded keyset batches. Deleting
 // avatars does not delete Core's other account data or revoke sessions.
 func (a *app) reconcileDeletedUserAvatars(ctx context.Context, after string) (string, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT u.id,u.subject FROM user_profiles p JOIN users u ON u.id=p.user_id
-		WHERE p.avatar_file_id IS NOT NULL AND u.id>$1 ORDER BY u.id LIMIT 64`, after)
+	rows, err := a.db.QueryContext(ctx, `SELECT u.id,u.subject FROM users u
+		WHERE u.avatar_file_id IS NOT NULL AND u.id>$1 ORDER BY u.id LIMIT 64`, after)
 	if err != nil {
 		return after, err
 	}
@@ -113,16 +113,16 @@ func (a *app) clearDeletedUserAvatar(ctx context.Context, user, subject string) 
 		return nil
 	} // A subsequent scan retries after the active write.
 	var file, hash string
-	err = t.QueryRowContext(ctx, `SELECT p.avatar_file_id,p.avatar_sha256 FROM user_profiles p JOIN users u ON u.id=p.user_id
-		WHERE p.user_id=$1 AND u.subject=$2 AND p.avatar_file_id IS NOT NULL FOR UPDATE OF p`, user, subject).Scan(&file, &hash)
+	err = t.QueryRowContext(ctx, `SELECT u.avatar_file_id,u.avatar_sha256 FROM users u
+		WHERE u.id=$1 AND u.subject=$2 AND u.avatar_file_id IS NOT NULL FOR UPDATE`, user, subject).Scan(&file, &hash)
 	if err == sql.ErrNoRows {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if _, err = t.ExecContext(ctx, `UPDATE user_profiles SET avatar_file_id=NULL,avatar_sha256=NULL,avatar_mime=NULL,
-		avatar_updated_at=NULL,avatar_batch_id=NULL,avatar_upload_id=NULL,updated_at=clock_timestamp() WHERE user_id=$1`, user); err != nil {
+	if _, err = t.ExecContext(ctx, `UPDATE users SET avatar_file_id=NULL,avatar_sha256=NULL,avatar_mime=NULL,
+		avatar_updated_at=NULL,avatar_batch_id=NULL,avatar_upload_id=NULL,profile_updated_at=clock_timestamp() WHERE id=$1`, user); err != nil {
 		return err
 	}
 	if err = t.Commit(); err != nil {

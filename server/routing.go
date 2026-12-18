@@ -306,7 +306,7 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		requireWorkspaceTurn(ctx, t, call)
-		changed(ctx, t, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL,unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$4,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3", p.UserID, key, turn, content)
+		changed(ctx, t, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL,unread_count=unread_count+1,last_message_at=now(),last_message_preview=$4,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3", p.UserID, key, turn, content)
 		exec(ctx, t, "UPDATE session_messages SET status='sent' WHERE session_id=$1 AND turn_id=$2 AND status='sending'", key, turn)
 		card := map[string]any{"kind": "execution-route", "title": localized(lang, "确认执行设备", "Confirm device")}
 		task := a.decisionTask(ctx, t, call, localized(lang, "确认执行设备", "Confirm device"), card)
@@ -364,7 +364,7 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 		var routeJSON json.RawMessage
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
-			changed(ctx, t, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL,unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$4,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3", p.UserID, key, turn, route.Message)
+			changed(ctx, t, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL,unread_count=unread_count+1,last_message_at=now(),last_message_preview=$4,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3", p.UserID, key, turn, route.Message)
 			var standalone bool
 			must(t.QueryRowContext(ctx, `SELECT coalesce(question_card->>'decision_only'='true',false) FROM session_messages WHERE id=$1 AND session_id=$2`, i.str("activity_id"), key).Scan(&standalone))
 			card := map[string]any{"kind": "execution-route", "title": localized(lang, "确认执行设备", "Confirm device"), "decision_only": standalone}

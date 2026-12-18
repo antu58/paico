@@ -50,8 +50,7 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 		needs_you=skiff_session_pending(id),
 		last_message_at=CASE WHEN $4<>'' THEN now() ELSE last_message_at END,
 		last_message_preview=CASE WHEN $4<>'' THEN $4 ELSE last_message_preview END,
-		unread_count=unread_count+CASE WHEN $4<>'' THEN 1 ELSE 0 END,
-		has_unread=has_unread OR $4<>'' WHERE user_id=$1 AND id=$2 AND active_turn_id=$3`, p.UserID, session, stopped.turn, preview)
+		unread_count=unread_count+CASE WHEN $4<>'' THEN 1 ELSE 0 END WHERE user_id=$1 AND id=$2 AND active_turn_id=$3`, p.UserID, session, stopped.turn, preview)
 	finishWorkspaceClose(ctx, t, p.UserID, session, stopped.turn, false)
 	return
 }
@@ -140,7 +139,7 @@ func (a *app) recoverChatTurns(ctx context.Context) {
 			}
 			reason := localized(userLanguage(ctx, t, old.p.UserID), "回复中断，请重试", "Reply interrupted. Try again.")
 			if note := recordReplyFailure(ctx, t, old.session, old.turn, reason); note != "" {
-				exec(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$2 WHERE id=$1", old.session, textPreview(note, 160))
+				exec(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=now(),last_message_preview=$2 WHERE id=$1", old.session, textPreview(note, 160))
 			}
 		}
 		exec(ctx, t, `UPDATE bot_sessions SET status=`+sessionInactiveStatus+`,active_turn_id=NULL,active_turn_expires_at=NULL,close_after_turn_id=NULL,updated_at=now()

@@ -235,7 +235,7 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 	}
 	result := a.taskList(ctx, call.Actor.UserID, project, bot, session, status, i)
 	if pass.internal && (i["task_id"] != nil || i["task_code"] != nil) {
-		result["reports"] = many(ctx, a.db, `SELECT r.report_id,r.worker_id AS activity,r.task_epoch,r.report_chars,r.size_bytes AS report_bytes,r.filename,r.created_at
+		result["reports"] = many(ctx, a.db, `SELECT r.report_id,r.worker_id AS activity,r.task_epoch,r.report_chars,r.received_bytes AS report_bytes,r.filename,r.created_at
 				FROM task_reports r JOIN items i ON (i.user_id,i.id)=(r.user_id,r.task_id)
 				WHERE r.user_id=$1 AND r.bot_id=$2 AND r.session_id=$3 AND r.connection_id IS NULL
 				AND ($4='' OR i.id=$4) AND ($5='' OR i.code=upper($5)) AND ($4<>'' OR $5<>'')
@@ -277,19 +277,11 @@ func (a *app) createOwnerTask(w http.ResponseWriter, r *http.Request) {
 		userLock(ctx, t, p.UserID)
 		require(project == "" || a.projectAccess(ctx, t, p, safeID(project)), 404, "project not found")
 		exec(ctx, t, "SELECT set_config('paico.task_actor',$1,true)", "owner:"+p.UserID)
-		if requestID != "" {
-			var previous, task string
-			err := t.QueryRowContext(ctx, "SELECT request_hash,task_id FROM task_create_receipts WHERE user_id=$1 AND request_id=$2", p.UserID, requestID).Scan(&previous, &task)
-			if err == nil {
-				require(previous == hash, 409, "INTENT_CONFLICT: request ID already used")
-				result = a.taskRow(ctx, t, p.UserID, task)
-				return
-			}
-			mustUnlessNoRows(err)
-		}
-		key := a.insertTask(ctx, t, p.UserID, project, "", "", "planned", i)
-		if requestID != "" {
-			exec(ctx, t, "INSERT INTO task_create_receipts(user_id,request_id,request_hash,task_id) VALUES($1,$2,$3,$4)", p.UserID, requestID, hash, key)
+		receipt := intentReceipt{user: p.UserID, scope: "task-create", key: requestID, fingerprint: hash}
+		key := receipt.lookup(ctx, t)
+		if key == "" {
+			key = a.insertTask(ctx, t, p.UserID, project, "", "", "planned", i)
+			receipt.save(ctx, t, key)
 		}
 		result = a.taskRow(ctx, t, p.UserID, key)
 	})

@@ -30,7 +30,7 @@ func TestWelcomeFirstLoginMatrix(t *testing.T) {
 				}
 				login()
 				must(a.db.QueryRowContext(ctx, `SELECT s.id,s.title,m.content FROM bot_sessions s JOIN bots b ON b.id=s.bot_id JOIN session_messages m ON m.session_id=s.id
-				 WHERE s.user_id=$1 AND b.kind='secretary' AND b.is_protected AND m.role='assistant' AND s.has_unread AND s.unread_count=1 AND NOT s.title_customized`, user).Scan(&session, &title, &body))
+				 WHERE s.user_id=$1 AND b.kind='secretary' AND m.role='assistant' AND s.unread_count=1 AND NOT s.title_customized`, user).Scan(&session, &title, &body))
 				wantTitle, hint := "欢迎使用派派协作", tc.zh
 				if language == "en-US" {
 					wantTitle, hint = "Welcome to PaiCo", tc.en

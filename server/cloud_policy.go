@@ -123,7 +123,7 @@ func (a *app) personalWorkerReady(ctx context.Context, q querier, user, engine s
 	n := a.nodes[nodeKey(user, "cloud")]
 	supported := n != nil && n.userCLISupported
 	a.nodesMu.Unlock()
-	return supported && exists(ctx, q, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='cloud' AND online AND supports_agents AND $2=ANY(detected_engines)", user, engine)
+	return supported && exists(ctx, q, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='cloud' AND online AND supports_agents AND agent_probes @> jsonb_build_array(jsonb_build_object('engine',$2::text,'found',true))", user, engine)
 }
 
 // The platform's registration and quota probes must never stand in for a

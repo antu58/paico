@@ -22,7 +22,6 @@ func (a *app) adminRoutes() []route {
 		{"GET", base + "/cloud-agents", "adminListCloudAgents", a.adminCloudAgents},
 		{"POST", base + "/cloud-agents/rescan", "adminRescanCloudAgents", a.adminCloudAgents},
 		{"PATCH", base + "/cloud-agents/{engine}", "adminUpdateCloudAgent", a.adminCloudAgents},
-		{"DELETE", base + "/cloud-agents/{engine}", "adminDeleteCloudAgent", a.adminCloudAgents},
 		{"GET", base + "/recommended-skills", "adminListRecommendedSkills", a.recommendedAdmin},
 		{"GET", base + "/recommended-skills/{id}", "adminGetRecommendedSkill", a.recommendedAdmin},
 		{"POST", base + "/recommended-skills", "adminCreateRecommendedSkill", a.recommendedAdmin},

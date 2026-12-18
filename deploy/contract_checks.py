@@ -139,12 +139,11 @@ def verify_search_contract(contract):
 
 def verify_session_engine_switch_contract(contract):
     _verify_skiff_operations(contract, {
-        ("PATCH", "/api/v1/bots/{id}/chat-defaults", "updateBotChatDefaults"),
         ("GET", "/api/v1/chat-resources", "listChatResources"),
         ("PATCH", "/api/v1/sessions/{id}/state", "updateChatSession"),
         ("GET", "/api/v1/cloud/agents", "listUserCloudAgents"),
         ("PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences")
-    }, "Chat resource reads and platform-managed preference rejection must require skiff.access in the Core runtime contract")
+    }, "Chat resources and preference changes must require skiff.access in the Core runtime contract")
 
 
 def verify_memory_upkeep_contract(contract):

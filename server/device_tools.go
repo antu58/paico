@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -98,9 +97,6 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 	var action, frame string
 	if sid != "" {
 		safeID(sid)
-		// Device-code flows have no redirect input. Never read or forward
-		// arbitrary stdin, OAuth URLs or a code to gh.
-		require(!strings.HasSuffix(r.URL.Path, "/callback"), 409, "DEVICE_TOOL_CALLBACK_UNSUPPORTED: 请在官方授权页输入设备码")
 		tool = "github"
 		if r.Method == "POST" {
 			action, frame = "cancel", protocol.ToolLoginCancel

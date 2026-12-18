@@ -133,7 +133,7 @@ func (a *app) projectResult(ctx context.Context, t *sql.Tx, p actor, key, sessio
 	must(t.QueryRowContext(ctx, "SELECT code FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key).Scan(&code))
 	content := localized(userLanguage(ctx, t, p.UserID), "已创建项目："+code+" "+data.Name+"。", "Created project: "+code+" "+data.Name+".")
 	exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_project_id,created_at) VALUES($1,$2,'assistant',$3,$4,clock_timestamp())", id(), session, content, key)
-	changed(ctx, t, "UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
+	changed(ctx, t, "UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
 	return content
 }
 func (a *app) bootstrapHTTP(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +154,4 @@ func (a *app) bootstrapHTTP(w http.ResponseWriter, r *http.Request) {
 	must(json.Unmarshal(one(ctx, a.db, projectSelect+" AND x.id=$2", p.UserID, key), &result))
 	result["session_id"], result["bot_id"], result["project_id"], result["text"] = session, bot, key, content
 	jsonOut(w, 201, result)
-}
-func (a *app) answerQuestion(w http.ResponseWriter, r *http.Request) {
-	fail(http.StatusGone, "PROJECT_BOOTSTRAP_REMOVED: 旧建项向导已停用，请直接创建项目或在对话中确认项目关系")
 }

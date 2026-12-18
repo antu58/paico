@@ -209,7 +209,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	must(ws.WriteJSON(workerMessage{Message: protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker}, Question: &workerQuestionWire{WorkerQuestionPayload: question, SessionRef: "engine-session-one"}}))
 	heartbeat()
 	qid := qidFor(worker)
-	wait("SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.needs_you AND s.has_unread AND s.status='idle' AND m.question_card->>'kind'='worker-decision' AND m.question_card->'worker_decision'->>'question_id'=$2", session, qid)
+	wait("SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.needs_you AND s.unread_count>0 AND s.status='idle' AND m.question_card->>'kind'='worker-decision' AND m.question_card->'worker_decision'->>'question_id'=$2", session, qid)
 	if summaryCalls.Load() != 0 {
 		t.Fatal("question incorrectly invoked cloud model")
 	}

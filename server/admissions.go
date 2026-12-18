@@ -10,8 +10,8 @@ import (
 
 // One external source can propose one bounded operation. It never receives a
 // workspace capability, an internal conversation ID or the result of the job.
-func (a *app) proposeAdmission(ctx context.Context, t *sql.Tx, user, bot, channel, source, origin, actorID, goal string) {
-	require(source != "" && (channel == "webhook" || channel == "im" || channel == "shared"), 400, "invalid external source")
+func (a *app) proposeAdmission(ctx context.Context, t *sql.Tx, user, bot, channel, source, actorID, goal string) {
+	require(source != "" && (channel == "im" || channel == "shared"), 400, "invalid external source")
 	goal = required(a.connectorText(goal, ""))
 	require(len(goal) <= 32<<10, 400, "goal too long")
 	var prior string
@@ -25,7 +25,7 @@ func (a *app) proposeAdmission(ctx context.Context, t *sql.Tx, user, bot, channe
 	must(t.QueryRowContext(ctx, "SELECT subject FROM users WHERE id=$1", user).Scan(&p.Subject))
 	a.checkQuota(ctx, t, user, int64(len(goal)))
 	lang := userLanguage(ctx, t, user)
-	title := map[string]string{"webhook": localized(lang, "Webhook 执行请求", "Webhook execution request"), "im": localized(lang, "外部消息执行请求", "External message execution request"), "shared": localized(lang, "共享访客执行请求", "Guest execution request")}[channel]
+	title := map[string]string{"im": localized(lang, "外部消息执行请求", "External message execution request"), "shared": localized(lang, "共享访客执行请求", "Guest execution request")}[channel]
 	session := a.createChatSession(ctx, t, p, bot, title)
 	task := a.insertTask(ctx, t, user, "", bot, session, "doing", input{"title": mustJSON(title)})
 	changed(ctx, t, `UPDATE items SET status='needs-you' WHERE user_id=$1 AND id=$2`, user, task)
@@ -36,8 +36,8 @@ func (a *app) proposeAdmission(ctx context.Context, t *sql.Tx, user, bot, channe
 		"engine_name": localized(lang, "派派", "Pai"), "operation": "tool", "target": "skiff", "target_kind": "admission", "target_id": key, "action_key": "devices.use", "action_label": title, "action_label_en": "External device request", "options": []string{"allow", "deny"}, "expires_at": expires}
 	insertDecision(ctx, t, user, session, "", task, activity, title+"\n"+goal, card, scope, nil)
 	exec(ctx, t, `INSERT INTO admissions(user_id,id,channel,origin,source_id,actor,audience,bot_id,session_id,task_id,task_epoch,decision_id,scope_json,status,expires_at)
- VALUES($1,$2,$3,$4,$5,$6,'external',$7,$8,$9,1,$10,$11,'pending',$12)`, user, key, channel, origin, source, actorID, bot, session, task, activity, string(mustJSON(scope)), expires)
-	changed(ctx, t, `UPDATE bot_sessions SET unread_count=1,has_unread=true,last_message_at=now(),last_message_preview=$2 WHERE id=$1`, session, title)
+ VALUES($1,$2,$3,$4,$5,$6,'external',$7,$8,$9,1,$10,$11,'pending',$12)`, user, key, channel, originIM, source, actorID, bot, session, task, activity, string(mustJSON(scope)), expires)
+	changed(ctx, t, `UPDATE bot_sessions SET unread_count=1,last_message_at=now(),last_message_preview=$2 WHERE id=$1`, session, title)
 }
 
 func (a *app) requestExternalAdmission(ctx context.Context, c callContext, i input) {
@@ -45,13 +45,7 @@ func (a *app) requestExternalAdmission(ctx context.Context, c callContext, i inp
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, c.Actor.UserID)
 		channel, source, actorID := "shared", c.SourceMessageID, digest(c.Actor.Subject)
-		origin := originIM
-		switch {
-		case c.Webhook.ID != "":
-			require(webhookTurnValid(ctx, t, c.Webhook, c.Actor, c.Bot, c.Session, c.Turn, false) && exists(ctx, t, "SELECT FROM bot_webhook_deliveries WHERE id=$1 AND NOT is_sample", c.Webhook.DeliveryID), 403, "invalid webhook")
-			channel, source, actorID = "webhook", c.Webhook.DeliveryID, c.Webhook.ID
-			origin = originWebhook
-		case c.IM:
+		if c.IM {
 			channel = "im"
 			err := t.QueryRowContext(ctx, `SELECT i.connector_id FROM connector_inbox i
                 JOIN connectors c ON (c.user_id,c.id,c.bot_id,c.app_id)=(i.user_id,i.connector_id,i.bot_id,i.source_app_id)
@@ -59,10 +53,10 @@ func (a *app) requestExternalAdmission(ctx context.Context, c callContext, i inp
                 AND EXISTS(SELECT`+activeSession+`)`, c.liveArgs()...).Scan(&actorID)
 			require(err != sql.ErrNoRows, 403, "conversation access expired")
 			must(err)
-		default:
+		} else {
 			require(c.pass().shared && a.sharedProjectAccess(ctx, t, c.Actor, c.Project, c.Bot), 403, "shared context required")
 		}
-		a.proposeAdmission(ctx, t, c.Actor.UserID, c.Bot, channel, source, origin, actorID, i.str("task"))
+		a.proposeAdmission(ctx, t, c.Actor.UserID, c.Bot, channel, source, actorID, i.str("task"))
 	})
 }
 

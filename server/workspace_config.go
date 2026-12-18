@@ -35,7 +35,7 @@ func (a *app) proposeWorkspaceAction(ctx context.Context, t *sql.Tx, call callCo
 	title := localized(userLanguage(ctx, t, call.Actor.UserID), "确认工作台配置", "Confirm workspace changes")
 	card := p.card(title)
 	a.checkQuota(ctx, t, call.Actor.UserID, int64(len(mustJSON(p))))
-	changed(ctx, t, `UPDATE bot_sessions SET updated_at=now(),unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3 WHERE user_id=$1 AND id=$2`, call.Actor.UserID, call.Session, textPreview(p.Summary, 160))
+	changed(ctx, t, `UPDATE bot_sessions SET updated_at=now(),unread_count=unread_count+1,last_message_at=now(),last_message_preview=$3 WHERE user_id=$1 AND id=$2`, call.Actor.UserID, call.Session, textPreview(p.Summary, 160))
 	task := a.decisionTask(ctx, t, call, title, card)
 	bound := insertDecision(ctx, t, call.Actor.UserID, call.Session, call.Turn, task, id(), p.Summary, card, p, nil)
 	return map[string]any{"status": "needs_you", "proposal_id": p.ID, "question_card": bound}
@@ -282,7 +282,7 @@ func finishWorkspaceClose(ctx context.Context, t *sql.Tx, user, session, turn st
 	} else {
 		notice := localized(userLanguage(ctx, t, user), "会话出现新的在途任务或待处理事项，未关闭。", "This chat stayed open because it has new tasks or pending decisions.")
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, notice)
-		exec(ctx, t, "UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2", user, session, notice)
+		exec(ctx, t, "UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,updated_at=now() WHERE user_id=$1 AND id=$2", user, session, notice)
 	}
 }
 
@@ -434,7 +434,7 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), cardStatus)
-		changed(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, session, result)
+		changed(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, session, result)
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, result)
 	})
 	a.finishSkillUpdate(p.UserID, action.Target, retired, cleanup)

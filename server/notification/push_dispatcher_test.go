@@ -326,8 +326,8 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
  ('fragment','one','assistant','partial','cut',true),('u','one','user','request','t',false)`)
 	check("notification_intents", 0)
 	card := func(id string) {
-		exec(`INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,turn_id,kind,target_kind,target_id,intent_key,target_digest,payload_json)
- VALUES('user',$1,'task',1,'one','t','task-question','task','task',$1,'opaque','{}')`, id)
+		exec(`INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,turn_id,kind,target_kind,target_id,target_digest,payload_json)
+ VALUES('user',$1,'task',1,'one','t','task-question','task','task','opaque','{}')`, id)
 	}
 	candidate := func(id string) pushCandidate {
 		return pushCandidate{user: "user", decision: id, resourceID: "one", revision: 1}
@@ -438,7 +438,7 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 		}
 	}
 	exec("INSERT INTO users(id,subject) VALUES($1,'identity-subject')", user)
-	exec("INSERT INTO user_profiles(user_id,preferred_locale) VALUES($1,'zh-CN')", user)
+	exec("UPDATE users SET preferred_locale='zh-CN',profile_updated_at=now() WHERE id=$1", user)
 	exec("INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'private name','asset','file')", user, bot)
 	exec("INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$2,$3,'private title')", session, user, bot)
 	exec("INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES($1,$2,'assistant','Bearer private token',$3)", message, session, strings.Repeat("e", 32))
@@ -468,8 +468,8 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 		t.Fatal("an outbox message must not bypass its durable intent")
 	}
 	exec("INSERT INTO items(user_id,id,title) VALUES($1,'task','private')", user)
-	exec(`INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,kind,target_kind,target_id,intent_key,target_digest,payload_json)
-       VALUES($1,$2,'task',1,$3,'task-question','task','task',$2,'fixture','{}')`, user, message, session)
+	exec(`INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,kind,target_kind,target_id,target_digest,payload_json)
+       VALUES($1,$2,'task',1,$3,'task-question','task','task','fixture','{}')`, user, message, session)
 	e = event("question.updated", "session", string(mustPayload(message)))
 	e.UserID, e.ResourceID = user, session
 	c, ok := candidate(e)
@@ -494,8 +494,8 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 		t.Fatal("settled decision", err)
 	}
 	c.decision = "expired"
-	exec(`INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,kind,target_kind,target_id,intent_key,target_digest,payload_json,expires_at)
-       VALUES($1,'expired','task',1,$2,'task-question','task','task','expired','fixture','{}',now())`, user, session)
+	exec(`INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,kind,target_kind,target_id,target_digest,payload_json,expires_at)
+       VALUES($1,'expired','task',1,$2,'task-question','task','task','fixture','{}',now())`, user, session)
 	if _, err := resolvePush(ctx, db, c); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("expired decision", err)
 	}

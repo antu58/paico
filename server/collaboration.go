@@ -17,7 +17,7 @@ func (a *app) lookupBots(ctx context.Context, q querier, p actor, caller, query,
 	require(len(query) <= 512 && len(role) <= 512, 400, "query too long")
 	require(scope == "" || scope == "project" || scope == "project_group" || scope == "global", 400, "invalid lookup scope")
 	require(a.botAccess(ctx, q, p, caller), 404, "Pai not found")
-	base := `SELECT b.id AS bot_id,b.name,b.summary,b.kind,NULL::text AS project_id,NULL::text AS project_name,NULL::text AS group_id,COALESCE((SELECT json_agg(p.code ORDER BY p.code) FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=b.user_id AND pb.bot_id=b.id),'[]') AS project_codes FROM bots b WHERE b.user_id=$1 AND b.id<>$2 AND b.deleted_at IS NULL AND ($3='' OR strpos(lower(b.name),lower($3))>0) AND ($4='' OR strpos(lower(b.name||' '||b.summary||' '||b.persona),lower($4))>0)`
+	base := `SELECT b.id AS bot_id,b.name,b.summary,b.kind,COALESCE((SELECT json_agg(p.code ORDER BY p.code) FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=b.user_id AND pb.bot_id=b.id),'[]') AS project_codes FROM bots b WHERE b.user_id=$1 AND b.id<>$2 AND b.deleted_at IS NULL AND ($3='' OR strpos(lower(b.name),lower($3))>0) AND ($4='' OR strpos(lower(b.name||' '||b.summary||' '||b.persona),lower($4))>0)`
 	args := []any{p.UserID, caller, strings.TrimSpace(query), strings.TrimSpace(role)}
 	if scope != "global" {
 		if scope != "project_group" {

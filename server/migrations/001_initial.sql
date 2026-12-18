@@ -15,31 +15,31 @@ CREATE TABLE users (
     default_upload_node_id text DEFAULT 'cloud'::text NOT NULL,
     deleted_at timestamptz,
     CONSTRAINT users_pkey PRIMARY KEY (id),
-    CONSTRAINT users_subject_key UNIQUE (subject)
+    CONSTRAINT users_subject_key UNIQUE (subject),
+    avatar_file_id text UNIQUE,
+    avatar_sha256 text,
+    avatar_mime text,
+    avatar_updated_at timestamptz,
+    avatar_batch_id text,
+    avatar_upload_id text,
+    profile_updated_at timestamptz,
+    preferred_locale text,
+    preferred_timezone text,
+    CONSTRAINT users_avatar_complete CHECK (num_nonnulls(avatar_file_id,avatar_sha256,avatar_mime,avatar_updated_at,avatar_batch_id,avatar_upload_id) IN (0,6)),
+    CONSTRAINT users_avatar_sha256_check CHECK (avatar_sha256 ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT users_avatar_mime_check CHECK (avatar_mime IN ('image/png','image/jpeg','image/webp')),
+    CONSTRAINT users_avatar_identity_check CHECK (avatar_file_id ~ '^[a-zA-Z0-9_-]{1,128}$' AND avatar_batch_id ~ '^[a-zA-Z0-9_-]{1,128}$' AND avatar_upload_id ~ '^[a-zA-Z0-9_-]{1,128}$')
 );
-
-CREATE TABLE cloud_inventory (
-    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-    revision uuid NOT NULL DEFAULT gen_random_uuid()
-);
-INSERT INTO cloud_inventory DEFAULT VALUES;
 
 CREATE FUNCTION bump_cloud_inventory() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE cloud_inventory SET revision=gen_random_uuid();
+    INSERT INTO platform_settings(key,value) VALUES('cloud_inventory',gen_random_uuid()::text)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now();
     RETURN NULL;
 END;
 $$;
 CREATE TRIGGER users_inventory AFTER INSERT OR DELETE OR UPDATE OF id,deleted_at ON users
     FOR EACH ROW EXECUTE FUNCTION bump_cloud_inventory();
-
-CREATE TABLE task_create_receipts (
-    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    request_id text NOT NULL,
-    request_hash text NOT NULL,
-    task_id text NOT NULL,
-    PRIMARY KEY (user_id,request_id)
-);
 
 CREATE TABLE agent_nodes (
     user_id text NOT NULL,
@@ -50,7 +50,6 @@ CREATE TABLE agent_nodes (
     online boolean DEFAULT false NOT NULL,
     connection_id text DEFAULT ''::text NOT NULL,
     device_type text DEFAULT 'server'::text NOT NULL,
-    kind text GENERATED ALWAYS AS (CASE WHEN device_type = 'cloud' THEN 'cloud' ELSE 'device' END) STORED,
     supports_agents boolean DEFAULT true NOT NULL,
     supports_file_transfer boolean DEFAULT false NOT NULL,
     supports_terminal boolean DEFAULT false NOT NULL,
@@ -60,7 +59,6 @@ CREATE TABLE agent_nodes (
     connection_expires_at timestamptz,
     metrics jsonb,
     default_worker_engine text,
-    detected_engines text[] DEFAULT '{}'::text[] NOT NULL,
     agent_probes jsonb DEFAULT '[]'::jsonb NOT NULL,
     allowed_repos text[] DEFAULT '{}'::text[] NOT NULL,
     os_version text DEFAULT ''::text NOT NULL,
@@ -138,7 +136,6 @@ CREATE TABLE project_groups (
     id text NOT NULL,
     name text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
-    manager_bot_id text,
     created_at timestamptz DEFAULT now() NOT NULL,
     updated_at timestamptz DEFAULT now() NOT NULL,
     code text NOT NULL,
@@ -166,32 +163,22 @@ CREATE TABLE bots (
     chat_thinking text NOT NULL DEFAULT '',
     user_id text NOT NULL,
     id text NOT NULL,
-    project_id text,
-    group_id text,
     kind text DEFAULT 'project'::text NOT NULL,
-    role_kind text DEFAULT 'member'::text NOT NULL,
     role_type text DEFAULT 'general'::text NOT NULL,
     name text NOT NULL,
     persona text DEFAULT ''::text NOT NULL,
     avatar text DEFAULT 'mascot:A1'::text NOT NULL,
     avatar_file_id text NOT NULL,
     avatar_filename text NOT NULL,
-    model text DEFAULT ''::text NOT NULL,
-    thinking text DEFAULT ''::text NOT NULL,
-    worker_model text DEFAULT ''::text NOT NULL,
-    worker_thinking text DEFAULT ''::text NOT NULL,
-    default_node_id text,
-    default_engine text DEFAULT ''::text NOT NULL,
     last_node_id text,
     deleted_at timestamptz,
     last_engine text,
     summary text DEFAULT ''::text NOT NULL,
-    is_protected boolean GENERATED ALWAYS AS ((kind = 'secretary'::text)) STORED,
     deleting_at timestamptz,
     last_memory_upkeep_at timestamptz,
     last_memory_upkeep_message_at timestamptz,
     profile_seq bigint NOT NULL DEFAULT 0 CHECK (profile_seq>=0),
-    CONSTRAINT independent_bot CHECK (((project_id IS NULL) AND (group_id IS NULL) AND (kind = ANY (ARRAY['secretary'::text, 'project'::text])) AND (role_kind = 'member'::text))),
+    CONSTRAINT bots_kind_check CHECK (kind IN ('secretary','project')),
     CONSTRAINT bots_pkey PRIMARY KEY (user_id, id)
 );
 
@@ -252,12 +239,6 @@ CREATE TABLE recommended_skills (
     CONSTRAINT recommended_skills_slug_key UNIQUE (slug)
 );
 
-CREATE TABLE recommended_skill_seeds (
-    slug text NOT NULL,
-    seeded_at timestamptz DEFAULT now() NOT NULL,
-    CONSTRAINT recommended_skill_seeds_pkey PRIMARY KEY (slug)
-);
-
 CREATE TABLE skills (
     user_id text NOT NULL,
     id text NOT NULL,
@@ -308,7 +289,6 @@ CREATE TABLE bot_sessions (
     title text DEFAULT '新会话'::text NOT NULL,
     status text DEFAULT 'idle'::text NOT NULL,
     unread_count integer DEFAULT 0 NOT NULL,
-    has_unread boolean DEFAULT false NOT NULL,
     needs_you boolean DEFAULT false NOT NULL,
     last_read_at timestamptz,
     last_message_at timestamptz DEFAULT now() NOT NULL,
@@ -341,7 +321,6 @@ CREATE TABLE bot_sessions (
     activated_at timestamptz DEFAULT now(),
     attachment_only boolean NOT NULL DEFAULT false,
     CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi')),
-    CONSTRAINT bot_sessions_check CHECK ((has_unread = (unread_count > 0))),
     CONSTRAINT bot_sessions_status_check CHECK ((status = ANY (ARRAY['idle'::text, 'running'::text]))),
     CONSTRAINT bot_sessions_unread_count_check CHECK ((unread_count >= 0)),
     CONSTRAINT bot_sessions_pkey PRIMARY KEY (id)
@@ -359,8 +338,6 @@ CREATE TABLE session_messages (
     created_group_id text,
     created_at timestamptz DEFAULT now() NOT NULL,
     item_id text,
-    worker_ids jsonb DEFAULT '[]'::jsonb NOT NULL,
-    workers jsonb DEFAULT '[]'::jsonb NOT NULL,
     card_status text,
     status text DEFAULT 'sent'::text NOT NULL,
     error text DEFAULT ''::text NOT NULL,
@@ -471,8 +448,8 @@ ALTER TABLE bot_sessions ADD CONSTRAINT session_collaboration FOREIGN KEY (user_
 CREATE TABLE session_attachments (
     id text NOT NULL,
     user_id text NOT NULL,
-    bot_id text,
-    session_id text,
+    bot_id text NOT NULL,
+    session_id text NOT NULL,
     message_id text,
     file_object_id text NOT NULL,
     file_batch_id text NOT NULL,
@@ -485,8 +462,6 @@ CREATE TABLE session_attachments (
     client_upload_id text,
     upload_digest text,
     deleting boolean DEFAULT false NOT NULL,
-    CONSTRAINT session_attachments_check CHECK (((session_id IS NULL) OR (bot_id IS NOT NULL))),
-    CONSTRAINT session_attachments_check1 CHECK (((message_id IS NULL) OR (session_id IS NOT NULL))),
     CONSTRAINT session_attachments_kind_check CHECK ((kind = ANY (ARRAY['image'::text, 'file'::text]))),
     CONSTRAINT session_attachments_size_bytes_check CHECK (((size_bytes > 0) AND (size_bytes <= 20971520))),
     CONSTRAINT session_attachments_file_object_id_key UNIQUE (file_object_id),
@@ -535,7 +510,6 @@ CREATE TABLE decisions (
     kind text NOT NULL,
     target_kind text NOT NULL,
     target_id text NOT NULL,
-    intent_key text NOT NULL,
     target_digest text NOT NULL,
     payload_json jsonb NOT NULL CHECK (jsonb_typeof(payload_json)='object'),
     status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','declined','expired','revoked')),
@@ -547,7 +521,6 @@ CREATE TABLE decisions (
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (user_id,id),
-    UNIQUE (user_id,intent_key),
     FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE CASCADE,
     FOREIGN KEY (user_id,session_id) REFERENCES bot_sessions(user_id,id) ON DELETE CASCADE
 );
@@ -577,7 +550,6 @@ CREATE TABLE notification_intents (
     desktop_event_id bigint,
     suppressed_at timestamptz,
     pushed_at timestamptz,
-    idempotency_key text,
     UNIQUE(user_id,visible_session_id,notification_group),
     FOREIGN KEY(user_id,visible_session_id) REFERENCES bot_sessions(user_id,id) ON DELETE CASCADE
 );
@@ -720,8 +692,11 @@ CREATE INDEX memory_hot ON memory_revisions(user_id,bot_id,owner_locked DESC,cre
 CREATE TABLE memory_upkeep_state (
     user_id text NOT NULL,
     bot_id text NOT NULL,
-    pressure_hash text NOT NULL,
-    task_seq bigint NOT NULL,
+    pressure_hash text NOT NULL DEFAULT '',
+    task_seq bigint NOT NULL DEFAULT 0,
+    turn_id text, -- NULL: idle; empty: cooling down
+    expires_at timestamptz,
+    CHECK ((turn_id IS NULL) = (expires_at IS NULL)),
     PRIMARY KEY(user_id,bot_id),
     FOREIGN KEY(user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
 );
@@ -762,7 +737,6 @@ CREATE TABLE workers (
     user_id text NOT NULL,
     id text NOT NULL,
     bot_id text NOT NULL,
-    user_subject text NOT NULL,
     project_id text,
     node_id text NOT NULL,
     engine text NOT NULL,
@@ -808,8 +782,6 @@ CREATE TABLE task_reports (
     reserved_bytes bigint NOT NULL CHECK (reserved_bytes>0),
     digest text,
     filename text NOT NULL,
-    summary text NOT NULL DEFAULT '',
-    size_bytes bigint NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
     report_chars bigint NOT NULL DEFAULT 0 CHECK (report_chars >= 0),
     received_bytes bigint NOT NULL DEFAULT 0,
     connection_id text,
@@ -962,16 +934,10 @@ CREATE TABLE bot_webhook_deliveries (
     callback_status text DEFAULT ''::text NOT NULL,
     created_at timestamptz DEFAULT now() NOT NULL,
     completed_at timestamptz,
-    adapter text DEFAULT 'standard'::text NOT NULL,
-    permission text DEFAULT 'analyze_only'::text NOT NULL,
-    message_id text,
-    summary text DEFAULT ''::text NOT NULL,
-    needs_attention boolean DEFAULT false NOT NULL,
     admission_id text,
     request_digest text NOT NULL DEFAULT '',
     final_reply text NOT NULL DEFAULT '',
     FOREIGN KEY(user_id,admission_id) REFERENCES admissions(user_id,id) ON DELETE SET NULL (admission_id),
-    CONSTRAINT bot_webhook_deliveries_permission_check CHECK ((permission = ANY (ARRAY['analyze_only'::text, 'auto_dispatch'::text]))),
     CONSTRAINT bot_webhook_deliveries_pkey PRIMARY KEY (id)
 );
 
@@ -1013,9 +979,7 @@ CREATE TABLE scheduled_tasks (
     user_id text NOT NULL,
     id text NOT NULL,
     creator_bot_id text,
-    creator_bot_name text DEFAULT ''::text NOT NULL,
     executor_bot_id text NOT NULL,
-    executor_bot_name text DEFAULT ''::text NOT NULL,
     session_id text,
     schedule_kind text NOT NULL,
     cron_expr text DEFAULT ''::text NOT NULL,
@@ -1035,6 +999,11 @@ CREATE TABLE scheduled_tasks (
     updated_at timestamptz DEFAULT now() NOT NULL,
     task_id text NOT NULL,
     rule_revision bigint NOT NULL DEFAULT 1,
+    former_creator_name text NOT NULL DEFAULT '',
+    request_id text,
+    retry boolean,
+    requested_at timestamptz,
+    CHECK (num_nonnulls(request_id,retry,requested_at) IN (0,3)),
     UNIQUE(user_id,task_id),
     FOREIGN KEY(user_id,task_id) REFERENCES items(user_id,id) ON DELETE CASCADE,
     CONSTRAINT scheduled_tasks_consecutive_failures_check CHECK ((consecutive_failures >= 0)),
@@ -1045,14 +1014,7 @@ CREATE TABLE scheduled_tasks (
     CONSTRAINT scheduled_tasks_pkey PRIMARY KEY (user_id, id)
 );
 
-CREATE TABLE schedule_run_requests (
-    user_id text NOT NULL,
-    schedule_id text NOT NULL,
-    retry boolean DEFAULT false NOT NULL,
-    requested_at timestamptz DEFAULT clock_timestamp() NOT NULL,
-    request_id text NOT NULL DEFAULT replace(gen_random_uuid()::text,'-',''),
-    CONSTRAINT schedule_run_requests_pkey PRIMARY KEY (user_id, schedule_id)
-);
+CREATE INDEX scheduled_tasks_requested ON scheduled_tasks(requested_at) WHERE requested_at IS NOT NULL;
 
 -- Platform settings and cloud storage
 
@@ -1064,7 +1026,7 @@ CREATE TABLE platform_settings (
     CONSTRAINT platform_settings_pkey PRIMARY KEY (key)
 );
 
-INSERT INTO platform_settings(key,value) VALUES ('cloud_storage','{}'), ('user_managed_models','true');
+INSERT INTO platform_settings(key,value) VALUES ('cloud_storage','{}'), ('user_managed_models','true'), ('cloud_inventory',gen_random_uuid()::text);
 
 -- Committed events and workspace delta checkpoints
 
@@ -1127,16 +1089,7 @@ ALTER TABLE ONLY bot_webhook_event_sessions
     ADD CONSTRAINT bot_webhook_event_sessions_webhook_id_fkey FOREIGN KEY (user_id,webhook_id) REFERENCES connectors(user_id,id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY bots
-    ADD CONSTRAINT bots_user_id_default_node_id_fkey FOREIGN KEY (user_id, default_node_id) REFERENCES agent_nodes(user_id, id);
-
-ALTER TABLE ONLY bots
     ADD CONSTRAINT bots_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY bots
-    ADD CONSTRAINT bots_user_id_group_id_fkey FOREIGN KEY (user_id, group_id) REFERENCES project_groups(user_id, id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY bots
-    ADD CONSTRAINT bots_user_id_project_id_fkey FOREIGN KEY (user_id, project_id) REFERENCES projects(user_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY connector_webhook_queue
     ADD CONSTRAINT connector_webhook_queue_user_id_connector_id_fkey FOREIGN KEY (user_id, connector_id) REFERENCES connectors(user_id, id) ON DELETE CASCADE;
@@ -1179,9 +1132,6 @@ ALTER TABLE ONLY project_group_bots
 ALTER TABLE ONLY project_groups
     ADD CONSTRAINT project_groups_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY project_groups
-    ADD CONSTRAINT project_groups_user_id_manager_bot_id_fkey FOREIGN KEY (user_id, manager_bot_id) REFERENCES bots(user_id, id) DEFERRABLE INITIALLY DEFERRED;
-
 ALTER TABLE ONLY project_nodes
     ADD CONSTRAINT project_nodes_user_id_node_id_fkey FOREIGN KEY (user_id, node_id) REFERENCES agent_nodes(user_id, id) ON DELETE CASCADE;
 
@@ -1193,9 +1143,6 @@ ALTER TABLE ONLY projects
 
 ALTER TABLE ONLY projects
     ADD CONSTRAINT projects_user_id_group_id_fkey FOREIGN KEY (user_id, group_id) REFERENCES project_groups(user_id, id);
-
-ALTER TABLE ONLY schedule_run_requests
-    ADD CONSTRAINT schedule_run_requests_user_id_schedule_id_fkey FOREIGN KEY (user_id, schedule_id) REFERENCES scheduled_tasks(user_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY scheduled_tasks
     ADD CONSTRAINT scheduled_tasks_session_id_fkey FOREIGN KEY (session_id) REFERENCES bot_sessions(id) ON DELETE SET NULL;
@@ -1210,13 +1157,7 @@ ALTER TABLE ONLY scheduled_tasks
     ADD CONSTRAINT scheduled_tasks_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY session_attachments
-    ADD CONSTRAINT session_attachments_session_id_fkey FOREIGN KEY (session_id) REFERENCES bot_sessions(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY session_attachments
-    ADD CONSTRAINT session_attachments_user_id_bot_id_fkey FOREIGN KEY (user_id, bot_id) REFERENCES bots(user_id, id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY session_attachments
-    ADD CONSTRAINT session_attachments_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+    ADD CONSTRAINT session_attachments_scope FOREIGN KEY (user_id,bot_id,session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY session_messages
     ADD CONSTRAINT session_messages_session_id_fkey FOREIGN KEY (session_id) REFERENCES bot_sessions(id) ON DELETE CASCADE;
@@ -1266,9 +1207,7 @@ CREATE INDEX bot_webhook_admissions_entry ON bot_webhook_admissions USING btree 
 CREATE INDEX bot_webhook_admissions_user ON bot_webhook_admissions USING btree (user_id, called_at);
 CREATE INDEX bot_webhook_callback_queue ON bot_webhook_deliveries USING btree (completed_at, id) WHERE (callback_status = 'pending'::text);
 CREATE UNIQUE INDEX bot_webhook_delivery_dedup ON bot_webhook_deliveries USING btree (webhook_id, delivery_id) WHERE (delivery_id <> ''::text);
-CREATE INDEX bot_webhook_delivery_queue ON bot_webhook_deliveries USING btree (created_at, id) WHERE (status = 'accepted'::text);
 CREATE INDEX bot_webhook_delivery_recent ON bot_webhook_deliveries USING btree (webhook_id, created_at DESC);
-CREATE INDEX bot_webhook_delivery_session_queue ON bot_webhook_deliveries USING btree (session_id, created_at, id) WHERE (status = 'accepted'::text);
 CREATE UNIQUE INDEX one_secretary_per_user ON bots USING btree (user_id) WHERE (kind = 'secretary'::text);
 CREATE INDEX personal_chat_recent ON bot_sessions USING btree (user_id, bot_id, last_message_at DESC, id);
 CREATE INDEX project_bots_member ON project_bots USING btree (user_id, bot_id);
@@ -1321,16 +1260,6 @@ BEGIN
     RETURN NULL;
 END $$;
 
-CREATE FUNCTION enforce_attachment_session_scope() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF NEW.session_id IS NULL OR NEW.bot_id IS NULL OR NOT EXISTS (
-        SELECT 1 FROM bot_sessions s WHERE s.id=NEW.session_id AND s.user_id=NEW.user_id AND s.bot_id=NEW.bot_id
-    ) THEN
-        RAISE EXCEPTION 'attachment session scope required' USING ERRCODE='23514';
-    END IF;
-    RETURN NEW;
-END $$;
-
 CREATE FUNCTION enqueue_attachment_event() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     row_data jsonb;
@@ -1344,13 +1273,8 @@ END $$;
 
 CREATE FUNCTION enqueue_bot_webhook_event() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF TG_OP = 'DELETE' THEN
-        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-        VALUES('bot.updated',OLD.user_id,'bot',OLD.bot_id,'{}');
-    ELSE
-        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-        VALUES('bot.updated',NEW.user_id,'bot',NEW.bot_id,'{}');
-    END IF;
+    INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
+    VALUES('bot.updated',NEW.user_id,'bot',NEW.bot_id,'{}');
     RETURN NULL;
 END $$;
 
@@ -1412,7 +1336,8 @@ CREATE FUNCTION enqueue_schedule_event() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE row_data scheduled_tasks;
 BEGIN
     IF TG_OP = 'DELETE' THEN row_data := OLD; ELSE row_data := NEW; END IF;
-    IF TG_OP = 'UPDATE' AND NEW IS NOT DISTINCT FROM OLD THEN RETURN NULL; END IF;
+    IF TG_OP = 'UPDATE' AND to_jsonb(NEW) - ARRAY['request_id','retry','requested_at'] =
+        to_jsonb(OLD) - ARRAY['request_id','retry','requested_at'] THEN RETURN NULL; END IF;
     INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
     VALUES ('schedule.updated',row_data.user_id,'schedule',row_data.id,
         jsonb_build_object('operation',lower(TG_OP),'status',row_data.status,'enabled',row_data.enabled));
@@ -1456,11 +1381,15 @@ BEGIN
       WHEN 'project_groups' THEN resource := 'project_group';
       WHEN 'bots' THEN
         resource := 'bot';
+        IF TG_OP='UPDATE' AND NEW.name IS DISTINCT FROM OLD.name THEN
+            UPDATE scheduled_tasks SET updated_at=clock_timestamp()
+            WHERE user_id=recipient AND resource_key IN (creator_bot_id,executor_bot_id);
+        END IF;
         IF TG_OP = 'UPDATE' AND row_data->>'deleted_at' IS NOT NULL AND before_row->>'deleted_at' IS NULL THEN event_type := 'bot.deleted'; END IF;
       WHEN 'bot_skills' THEN resource := 'bot'; event_type := 'bot.updated'; resource_key := row_data->>'bot_id';
       WHEN 'bot_sessions' THEN
         resource := 'session'; event_type := 'session.updated';
-        summary := summary || jsonb_build_object('bot_id',row_data->'bot_id','status',row_data->'status','has_unread',row_data->'has_unread','unread_count',row_data->'unread_count','needs_you',row_data->'needs_you');
+        summary := summary || jsonb_build_object('bot_id',row_data->'bot_id','status',row_data->'status','has_unread',(row_data->>'unread_count')::int>0,'unread_count',row_data->'unread_count','needs_you',row_data->'needs_you');
       WHEN 'session_messages' THEN
         resource := 'message'; event_type := 'message.created';
         SELECT user_id INTO recipient FROM bot_sessions WHERE id=row_data->>'session_id';
@@ -1486,7 +1415,10 @@ BEGIN
         END IF;
       WHEN 'skills' THEN resource := 'skill'; event_type := 'skill.updated';
       WHEN 'skill_versions' THEN resource := 'skill'; event_type := 'skill.updated'; resource_key := row_data->>'skill_id';
-      WHEN 'connectors' THEN resource := 'connector'; event_type := 'connector.updated';
+      WHEN 'connectors' THEN
+        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
+        VALUES('bot.updated',recipient,'bot',row_data->>'bot_id','{}');
+        resource := 'connector'; event_type := 'connector.updated';
       ELSE RAISE EXCEPTION 'unknown event source %', TG_TABLE_NAME;
     END CASE;
     -- Card labels follow the live session and device names. A member rename
@@ -1531,18 +1463,13 @@ END $$;
 CREATE FUNCTION prevent_skill_version_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'skill versions are immutable'; END $$;
 
-CREATE FUNCTION refresh_scheduled_bot_names() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION detach_deleted_bot() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE scheduled_tasks SET creator_bot_name=NEW.name, updated_at=now()
-        WHERE user_id=NEW.user_id AND creator_bot_id=NEW.id AND creator_bot_name<>NEW.name;
-    UPDATE scheduled_tasks SET executor_bot_name=NEW.name, updated_at=now()
-        WHERE user_id=NEW.user_id AND executor_bot_id=NEW.id AND executor_bot_name<>NEW.name;
-    RETURN NULL;
-END $$;
-
-CREATE FUNCTION remove_deleted_bot_connectors() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    DELETE FROM connectors WHERE user_id=NEW.user_id AND bot_id=NEW.id;
+    IF TG_OP='UPDATE' AND (NEW.deleted_at IS NULL OR OLD.deleted_at IS NOT NULL) THEN RETURN NEW; END IF;
+    UPDATE scheduled_tasks SET former_creator_name=OLD.name,creator_bot_id=NULL,updated_at=now()
+    WHERE user_id=OLD.user_id AND creator_bot_id=OLD.id;
+    IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+    DELETE FROM connectors WHERE user_id=OLD.user_id AND bot_id=OLD.id;
     RETURN NEW;
 END $$;
 
@@ -1577,30 +1504,11 @@ CREATE FUNCTION skiff_session_pending(session_key text) RETURNS boolean LANGUAGE
  );
 $$;
 
-CREATE FUNCTION skiff_worker_started_at() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF NEW.started_at IS NULL AND NEW.status IN ('running','waiting_user') THEN
-        NEW.started_at := NEW.updated_at;
-    END IF;
-    RETURN NEW;
-END $$;
-
 CREATE FUNCTION touch_project_member_relation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.relation_description IS DISTINCT FROM OLD.relation_description THEN NEW.updated_at:=clock_timestamp(); END IF;
     RETURN NEW;
 END $$;
-
-CREATE FUNCTION lock_new_chat_defaults() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF NEW.chat_engine IS NULL THEN
-        SELECT chat_engine,chat_model,chat_thinking INTO NEW.chat_engine,NEW.chat_model,NEW.chat_thinking
-        FROM bots WHERE (user_id,id)=(NEW.user_id,NEW.bot_id);
-    END IF;
-    RETURN NEW;
-END $$;
-
-CREATE TRIGGER lock_new_chat_defaults BEFORE INSERT ON bot_sessions FOR EACH ROW EXECUTE FUNCTION lock_new_chat_defaults();
 
 CREATE FUNCTION enqueue_worker_workspace_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -1619,9 +1527,7 @@ FOR EACH ROW EXECUTE FUNCTION enqueue_worker_workspace_cleanup();
 
 -- Triggers.
 
-CREATE TRIGGER attachment_session_scope BEFORE INSERT OR UPDATE OF user_id, session_id, bot_id ON session_attachments FOR EACH ROW EXECUTE FUNCTION enforce_attachment_session_scope();
 CREATE TRIGGER bot_webhook_delivery_event AFTER INSERT OR UPDATE ON bot_webhook_deliveries FOR EACH ROW EXECUTE FUNCTION enqueue_bot_webhook_event();
-CREATE TRIGGER bot_webhook_event AFTER INSERT OR DELETE OR UPDATE ON connectors FOR EACH ROW EXECUTE FUNCTION enqueue_bot_webhook_event();
 CREATE TRIGGER clear_node_default_worker AFTER DELETE OR UPDATE OF engine, enabled ON node_agents FOR EACH ROW EXECUTE FUNCTION clear_node_default_worker();
 CREATE TRIGGER connector_schedule_webhook AFTER INSERT OR UPDATE ON user_notifications FOR EACH ROW EXECUTE FUNCTION enqueue_connector_webhook();
 CREATE TRIGGER connector_worker_webhook AFTER INSERT OR UPDATE OF status ON workers FOR EACH ROW EXECUTE FUNCTION enqueue_connector_webhook();
@@ -1637,11 +1543,9 @@ CREATE TRIGGER relation_touch BEFORE UPDATE OF relation_description ON project_b
 CREATE TRIGGER relation_touch BEFORE UPDATE OF relation_description ON project_group_bots FOR EACH ROW EXECUTE FUNCTION touch_project_member_relation();
 CREATE TRIGGER relation_updated AFTER UPDATE OF relation_description ON project_bots FOR EACH ROW WHEN ((new.relation_description IS DISTINCT FROM old.relation_description)) EXECUTE FUNCTION enqueue_project_member_event();
 CREATE TRIGGER relation_updated AFTER UPDATE OF relation_description ON project_group_bots FOR EACH ROW WHEN ((new.relation_description IS DISTINCT FROM old.relation_description)) EXECUTE FUNCTION enqueue_project_member_event();
-CREATE TRIGGER remove_deleted_bot_connectors AFTER UPDATE OF deleted_at ON bots FOR EACH ROW WHEN (NEW.deleted_at IS NOT NULL AND OLD.deleted_at IS NULL) EXECUTE FUNCTION remove_deleted_bot_connectors();
+CREATE TRIGGER detach_deleted_bot BEFORE DELETE OR UPDATE OF deleted_at ON bots FOR EACH ROW EXECUTE FUNCTION detach_deleted_bot();
 CREATE TRIGGER retain_workspace_change AFTER INSERT ON event_outbox FOR EACH ROW EXECUTE FUNCTION retain_workspace_change();
-CREATE TRIGGER scheduled_bot_names AFTER UPDATE OF name ON bots FOR EACH ROW WHEN ((old.name IS DISTINCT FROM new.name)) EXECUTE FUNCTION refresh_scheduled_bot_names();
 CREATE TRIGGER scheduled_task_event AFTER INSERT OR DELETE OR UPDATE ON scheduled_tasks FOR EACH ROW EXECUTE FUNCTION enqueue_schedule_event();
-CREATE TRIGGER worker_started_at BEFORE INSERT OR UPDATE OF status ON workers FOR EACH ROW EXECUTE FUNCTION skiff_worker_started_at();
 
 CREATE TRIGGER workspace_attachment_event AFTER INSERT OR DELETE OR UPDATE ON session_attachments FOR EACH ROW EXECUTE FUNCTION enqueue_attachment_event();
 CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON agent_nodes FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
@@ -1677,17 +1581,6 @@ CREATE TABLE cloud_storage_reports (
 
 CREATE UNIQUE INDEX connector_inbound_id ON connectors(id) WHERE public_id IS NOT NULL;
 CREATE UNIQUE INDEX connector_provider_account ON connectors(kind,app_id) WHERE enabled AND kind IN ('feishu','wechat') AND app_id<>'';
-CREATE VIEW bot_webhooks AS
-SELECT id,user_id,bot_id,public_id,name,config->>'adapter' AS adapter,'analyze_only'::text AS permission,
-       config @> '{"legacy_inbound_token":true}' AS legacy_inbound_token,
-       config->>'session_mode' AS session_mode,(config->>'rate_limit_per_hour')::integer AS rate_limit_per_hour,
-       CASE WHEN enabled AND config @> '{"outbound_enabled":true,"reply_callback":true}'
-            THEN config->>'target_url' ELSE '' END AS callback_url,
-       enabled AND config @> '{"inbound_enabled":true}' AS enabled,
-       inbound_secret_ciphertext AS secret_ciphertext,inbound_secret_hint AS secret_hint,
-       default_session_id,last_called_at,last_signature_valid,last_status,last_session_id,last_delivery_id,total_calls,created_at,updated_at,trust_mode,policy_revision
-FROM connectors WHERE kind='webhook' AND public_id IS NOT NULL;
-
 ALTER TABLE bot_sessions ADD FOREIGN KEY (user_id,bot_id,connector_id) REFERENCES connectors(user_id,bot_id,id) ON DELETE SET NULL (connector_id);
 
 CREATE TABLE connector_conversations (
@@ -1818,16 +1711,6 @@ CREATE TABLE bot_memory_events (
 );
 CREATE INDEX bot_memory_events_member ON bot_memory_events(user_id,bot_id,id);
 
--- A bounded lease fences both concurrent schedulers and late tool callbacks.
-CREATE TABLE bot_memory_upkeep_leases (
-    user_id text NOT NULL,
-    bot_id text NOT NULL,
-    turn_id text NOT NULL,
-    expires_at timestamptz NOT NULL,
-    PRIMARY KEY (user_id,bot_id),
-    FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
-);
-
 CREATE FUNCTION advance_bot_profile_seq() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF (NEW.name,NEW.summary) IS DISTINCT FROM (OLD.name,OLD.summary) THEN
@@ -1839,7 +1722,11 @@ CREATE TRIGGER advance_bot_profile_seq BEFORE UPDATE OF name,summary ON bots
     FOR EACH ROW EXECUTE FUNCTION advance_bot_profile_seq();
 CREATE FUNCTION initialize_profile_seen_seq() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    SELECT profile_seq INTO NEW.profile_seen_seq FROM bots WHERE user_id=NEW.user_id AND id=NEW.bot_id;
+    SELECT profile_seq,coalesce(NEW.chat_engine,chat_engine),
+        CASE WHEN NEW.chat_engine IS NULL THEN chat_model ELSE NEW.chat_model END,
+        CASE WHEN NEW.chat_engine IS NULL THEN chat_thinking ELSE NEW.chat_thinking END
+    INTO NEW.profile_seen_seq,NEW.chat_engine,NEW.chat_model,NEW.chat_thinking
+    FROM bots WHERE user_id=NEW.user_id AND id=NEW.bot_id;
     RETURN NEW;
 END $$;
 CREATE TRIGGER initialize_profile_seen_seq BEFORE INSERT ON bot_sessions
@@ -1847,18 +1734,6 @@ CREATE TRIGGER initialize_profile_seen_seq BEFORE INSERT ON bot_sessions
 
 -- Durable project tasks and their live activities.
 CREATE SEQUENCE task_number AS bigint;
-CREATE FUNCTION assign_task_code() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE n text;
-BEGIN
-    IF TG_OP='INSERT' THEN
-        n := nextval('task_number')::text;
-        NEW.code := 'T-'||lpad(n,greatest(3,length(n)),'0');
-    ELSIF NEW.code IS DISTINCT FROM OLD.code THEN
-        RAISE EXCEPTION 'task code is immutable' USING ERRCODE='23514';
-    END IF;
-    RETURN NEW;
-END $$;
-CREATE TRIGGER immutable_task_code BEFORE INSERT OR UPDATE ON items FOR EACH ROW EXECUTE FUNCTION assign_task_code();
 CREATE INDEX items_project_status ON items(user_id,project_id,status,updated_at DESC);
 CREATE INDEX items_session_status ON items(user_id,session_id,status);
 CREATE INDEX items_bot_status ON items(user_id,bot_id,status);
@@ -1868,10 +1743,10 @@ CREATE INDEX workers_task ON workers(user_id,task_id,updated_at DESC);
 CREATE FUNCTION protect_decision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF (NEW.user_id,NEW.id,NEW.task_id,NEW.task_epoch,NEW.session_id,NEW.turn_id,NEW.kind,
-        NEW.target_kind,NEW.target_id,NEW.intent_key,NEW.target_digest,NEW.payload_json,NEW.expires_at)
+        NEW.target_kind,NEW.target_id,NEW.target_digest,NEW.payload_json,NEW.expires_at)
        IS DISTINCT FROM
        (OLD.user_id,OLD.id,OLD.task_id,OLD.task_epoch,OLD.session_id,OLD.turn_id,OLD.kind,
-        OLD.target_kind,OLD.target_id,OLD.intent_key,OLD.target_digest,OLD.payload_json,OLD.expires_at)
+        OLD.target_kind,OLD.target_id,OLD.target_digest,OLD.payload_json,OLD.expires_at)
        OR (OLD.result_ref IS NOT NULL AND NEW.result_ref IS DISTINCT FROM OLD.result_ref)
        OR (NEW.status<>OLD.status AND (OLD.status<>'pending' OR NEW.revision<>OLD.revision+1))
        OR (NEW.status=OLD.status AND NEW.revision<>OLD.revision) THEN
@@ -1882,8 +1757,14 @@ END $$;
 CREATE TRIGGER immutable_decision BEFORE UPDATE ON decisions FOR EACH ROW EXECUTE FUNCTION protect_decision();
 
 CREATE FUNCTION skiff_task_timestamps() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE n text;
 BEGIN
-    IF TG_OP='UPDATE' THEN
+    IF TG_OP='INSERT' THEN
+        n := nextval('task_number')::text;
+        NEW.code := 'T-'||lpad(n,greatest(3,length(n)),'0');
+    ELSIF NEW.code IS DISTINCT FROM OLD.code THEN
+        RAISE EXCEPTION 'task code is immutable' USING ERRCODE='23514';
+    ELSE
         NEW.updated_at := clock_timestamp();
         NEW.last_activity_at := NEW.updated_at;
         NEW.version := OLD.version;
@@ -1952,12 +1833,15 @@ CREATE TRIGGER task_history AFTER INSERT OR UPDATE OF status ON decisions FOR EA
 
 CREATE FUNCTION bind_task_epoch() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.task_id IS NOT NULL THEN
+    IF NEW.started_at IS NULL AND NEW.status IN ('running','waiting_user') THEN
+        NEW.started_at := NEW.updated_at;
+    END IF;
+    IF NEW.task_id IS NOT NULL AND (TG_OP='INSERT' OR NEW.task_id IS DISTINCT FROM OLD.task_id) THEN
         SELECT epoch INTO NEW.task_epoch FROM items WHERE user_id=NEW.user_id AND id=NEW.task_id FOR UPDATE;
     END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER task_generation BEFORE INSERT OR UPDATE OF task_id ON workers FOR EACH ROW EXECUTE FUNCTION bind_task_epoch();
+CREATE TRIGGER task_generation BEFORE INSERT OR UPDATE OF task_id,status ON workers FOR EACH ROW EXECUTE FUNCTION bind_task_epoch();
 CREATE TRIGGER task_timestamps BEFORE INSERT OR UPDATE ON items
     FOR EACH ROW EXECUTE FUNCTION skiff_task_timestamps();
 
@@ -2026,26 +1910,6 @@ CREATE TRIGGER task_projection_event AFTER UPDATE OR DELETE ON bot_sessions
 CREATE TRIGGER task_projection_event AFTER UPDATE ON agent_nodes
     FOR EACH ROW EXECUTE FUNCTION skiff_task_projection_event();
 
--- Private, expandable account profile. Storage object identities remain in Core.
-CREATE TABLE user_profiles (
-    user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    avatar_file_id text UNIQUE,
-    avatar_sha256 text,
-    avatar_mime text,
-    avatar_updated_at timestamptz,
-    avatar_batch_id text,
-    avatar_upload_id text,
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    preferred_locale text,
-    preferred_timezone text,
-    CONSTRAINT user_profiles_avatar_complete CHECK (
-        (avatar_file_id IS NULL AND avatar_sha256 IS NULL AND avatar_mime IS NULL AND avatar_updated_at IS NULL AND avatar_batch_id IS NULL AND avatar_upload_id IS NULL)
-        OR (avatar_file_id IS NOT NULL AND avatar_sha256 IS NOT NULL AND avatar_mime IS NOT NULL AND avatar_updated_at IS NOT NULL AND avatar_batch_id IS NOT NULL AND avatar_upload_id IS NOT NULL)),
-    CONSTRAINT user_profiles_avatar_sha256_check CHECK (avatar_sha256 ~ '^[0-9a-f]{64}$'),
-    CONSTRAINT user_profiles_avatar_mime_check CHECK (avatar_mime IN ('image/png','image/jpeg','image/webp')),
-    CONSTRAINT user_profiles_avatar_identity_check CHECK (avatar_file_id ~ '^[a-zA-Z0-9_-]{1,128}$' AND avatar_batch_id ~ '^[a-zA-Z0-9_-]{1,128}$' AND avatar_upload_id ~ '^[a-zA-Z0-9_-]{1,128}$')
-);
-
 -- A declared upload remains here until its profile reference commits.
 -- Retired objects also enter this queue, including on account cascade deletion.
 -- No user FK: cleanup must survive deletion of the account itself.
@@ -2061,22 +1925,25 @@ CREATE INDEX user_avatar_cleanup_user ON user_avatar_cleanup(user_id);
 CREATE INDEX user_avatar_cleanup_due ON user_avatar_cleanup(next_attempt_at,file_id);
 
 CREATE FUNCTION skiff_user_profile_event() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-    recipient text;
 BEGIN
-    IF TG_OP = 'UPDATE' AND NEW IS NOT DISTINCT FROM OLD THEN RETURN NULL; END IF;
-    IF TG_OP <> 'INSERT' AND OLD.avatar_file_id IS NOT NULL
-       AND (TG_OP = 'DELETE' OR OLD.avatar_file_id IS DISTINCT FROM NEW.avatar_file_id) THEN
+    IF TG_OP='DELETE' AND OLD.profile_updated_at IS NULL AND OLD.avatar_file_id IS NULL THEN RETURN NULL; END IF;
+    IF TG_OP='UPDATE' AND (NEW.avatar_file_id,NEW.avatar_sha256,NEW.avatar_mime,NEW.avatar_updated_at,
+        NEW.avatar_batch_id,NEW.avatar_upload_id,NEW.preferred_locale,NEW.preferred_timezone,NEW.profile_updated_at)
+        IS NOT DISTINCT FROM (OLD.avatar_file_id,OLD.avatar_sha256,OLD.avatar_mime,OLD.avatar_updated_at,
+        OLD.avatar_batch_id,OLD.avatar_upload_id,OLD.preferred_locale,OLD.preferred_timezone,OLD.profile_updated_at)
+        THEN RETURN NULL; END IF;
+    IF OLD.avatar_file_id IS NOT NULL AND OLD.avatar_file_id IS DISTINCT FROM NEW.avatar_file_id THEN
         INSERT INTO user_avatar_cleanup(file_id,user_id,batch_id,upload_id,sha256)
-        VALUES(OLD.avatar_file_id,OLD.user_id,OLD.avatar_batch_id,OLD.avatar_upload_id,OLD.avatar_sha256)
+        VALUES(OLD.avatar_file_id,OLD.id,OLD.avatar_batch_id,OLD.avatar_upload_id,OLD.avatar_sha256)
         ON CONFLICT(file_id) DO NOTHING;
     END IF;
-    IF TG_OP = 'DELETE' THEN recipient := OLD.user_id; ELSE recipient := NEW.user_id; END IF;
     INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-    VALUES('profile.updated',recipient,'profile',recipient,jsonb_build_object('operation',lower(TG_OP)));
+    VALUES('profile.updated',OLD.id,'profile',OLD.id,jsonb_build_object('operation',
+        CASE WHEN TG_OP='UPDATE' AND OLD.profile_updated_at IS NULL THEN 'insert' ELSE lower(TG_OP) END));
     RETURN NULL;
 END $$;
-CREATE TRIGGER user_profile_event AFTER INSERT OR UPDATE OR DELETE ON user_profiles
+CREATE TRIGGER user_profile_event AFTER DELETE OR UPDATE OF avatar_file_id,avatar_sha256,avatar_mime,avatar_updated_at,
+    avatar_batch_id,avatar_upload_id,preferred_locale,preferred_timezone,profile_updated_at ON users
     FOR EACH ROW EXECUTE FUNCTION skiff_user_profile_event();
 
 -- Domain facts are committed alongside the state change. This outbox has
@@ -2084,7 +1951,6 @@ CREATE TRIGGER user_profile_event AFTER INSERT OR UPDATE OR DELETE ON user_profi
 CREATE TABLE domain_event_outbox (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     message_id text NOT NULL UNIQUE CHECK (message_id<>''),
-    subject text NOT NULL CHECK (subject='skiff.events.'||event_type),
     event_type text NOT NULL CHECK (event_type IN ('device.joined','device.online','device.offline','worker.dispatched','worker.waiting_user','worker.succeeded','worker.failed','worker.canceled')),
     user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     payload jsonb NOT NULL CHECK (jsonb_typeof(payload)='object'),
@@ -2105,8 +1971,8 @@ CREATE TABLE domain_event_inbox (
 );
 
 CREATE FUNCTION skiff_publish_domain_event(event_id text, event_type text, account_id text, event_time timestamptz, event_data jsonb) RETURNS void LANGUAGE sql AS $$
-    INSERT INTO domain_event_outbox(message_id,subject,event_type,user_id,payload,created_at)
-    VALUES(event_id,'skiff.events.'||event_type,event_type,account_id,event_data,event_time)
+    INSERT INTO domain_event_outbox(message_id,event_type,user_id,payload,created_at)
+    VALUES(event_id,event_type,account_id,event_data,event_time)
     ON CONFLICT(message_id) DO NOTHING
 $$;
 
@@ -2133,10 +1999,11 @@ CREATE TRIGGER worker_domain_event AFTER INSERT OR UPDATE OF status ON workers F
 
 -- Stable admissions survive queue cancellation but not deletion of the owning session.
 CREATE TABLE session_intent_receipts (
-    user_id text NOT NULL,
-    bot_id text NOT NULL,
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    bot_id text,
     session_id text,
     scope text NOT NULL,
+    CHECK ((scope='task-create' AND bot_id IS NULL AND session_id IS NULL) OR (scope<>'task-create' AND bot_id IS NOT NULL)),
     intent_key text NOT NULL,
     request_hash text NOT NULL,
     result_id text NOT NULL,
@@ -2373,7 +2240,7 @@ BEGIN
         END IF;
         summary:=left(regexp_replace(NEW.log_summary,'(token|authorization|password|secret|api[_-]?key)[[:space:]]*[:=][[:space:]]*[^[:space:]]+', '\1=[redacted]', 'gi'),1600);
         SELECT jsonb_build_array(jsonb_build_object('kind','report','ref',report_id,'task_id',task_id,'epoch',task_epoch,
-                'digest',digest,'size',size_bytes,'display_name',filename)) INTO refs
+                'digest',digest,'size',received_bytes,'display_name',filename)) INTO refs
         FROM task_reports WHERE user_id=NEW.user_id AND worker_id=NEW.id AND connection_id IS NULL;
     ELSE
         state:=CASE WHEN NEW.status='pending' THEN 'pending' WHEN NEW.status IN ('expired','revoked') THEN 'canceled' ELSE 'done' END;
@@ -2405,8 +2272,8 @@ CREATE TRIGGER owner_card AFTER INSERT OR UPDATE OF status ON decisions FOR EACH
 CREATE FUNCTION stop_task_schedule() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.status IN ('done','canceled') AND OLD.status<>NEW.status THEN
-        UPDATE scheduled_tasks SET status='paused',enabled=false,next_run_at=NULL WHERE user_id=NEW.user_id AND task_id=NEW.id;
-        DELETE FROM schedule_run_requests WHERE user_id=NEW.user_id AND schedule_id IN (SELECT id FROM scheduled_tasks WHERE user_id=NEW.user_id AND task_id=NEW.id);
+        UPDATE scheduled_tasks SET status='paused',enabled=false,next_run_at=NULL,request_id=NULL,retry=NULL,requested_at=NULL
+        WHERE user_id=NEW.user_id AND task_id=NEW.id;
     ELSIF NEW.epoch<>OLD.epoch THEN
         UPDATE task_cards SET status='canceled' WHERE user_id=NEW.user_id AND task_id=NEW.id AND task_epoch<>NEW.epoch AND status IN ('pending','running') AND to_kind='pai';
         UPDATE scheduled_tasks SET running_at=NULL WHERE user_id=NEW.user_id AND task_id=NEW.id;

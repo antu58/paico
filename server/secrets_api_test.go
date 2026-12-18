@@ -159,7 +159,7 @@ func TestSecretEnvelopeAndGrantLifecycle(t *testing.T) {
 		case "im":
 			x.IM = true
 		case "hook":
-			x.Webhook = webhookTurn{ID: id(), Permission: "analyze_only"}
+			x.External, x.RootOrigin = true, originWebhook
 		case "forwarded":
 			x.RootOrigin = originWebhook
 		}

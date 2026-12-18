@@ -47,7 +47,6 @@ func TestDeviceToolsWebSocket(t *testing.T) {
 	}
 	view.AuthURL += "?code=private-code"
 	rpc("GET", "/login/"+sid, "getDeviceToolLogin", protocol.ToolLoginStatus, 502)
-	check(f.call(owner, "POST", base+"/login/"+sid+"/callback", "submitDeviceToolLogin", `{"callback":"private-code"}`), 409)
 	view.Status = "canceled"
 	if strings.Contains(rpc("POST", "/login/"+sid+"/cancel", "cancelDeviceToolLogin", protocol.ToolLoginCancel, 200), "ABCD-") {
 		t.Fatal("canceled login exposed")

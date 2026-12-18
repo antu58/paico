@@ -33,7 +33,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.internal, false, []string{"list_collaborations", "create_project_task"}},
 		{p.internal && f.received, false, []string{"reply_collaboration"}},
 		{p.internal && f.connectors, false, []string{"list_connectors", "send_connector_message"}},
-		{p.shared && c.Permission == "read_only" || c.Permission == "plain_chat" && p.connector, false, []string{"request_external_admission"}},
+		{p.shared && c.Permission == "read_only" || c.Permission == "plain_chat" && c.IM, false, []string{"request_external_admission"}},
 		{p.internal || p.shared && c.Permission == "read_only", false, []string{"list_schedules"}},
 		{p.direct, true, []string{"create_project", "create_schedule", "update_schedule", "delete_schedule"}},
 		{p.direct, false, []string{"search_workspace"}},
@@ -52,7 +52,6 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{ownerFull, false, []string{"list_agents"}},
 		{p.internal, false, []string{"forward_to_session", "list_workers", "inspect_worker_progress", "cancel_worker", "cancel_collaboration"}},
 		{p.internal && f.received, false, []string{"update_collaboration_progress"}},
-		{c.Permission == "plain_chat" && c.Webhook.ID != "", false, []string{"webhook_needs_attention"}},
 		{p.workspace, false, []string{"list_skill_library", "read_skill", "list_project_node_relations"}},
 		{p.internal, true, []string{"mount_skill", "unmount_skill"}},
 		{p.direct, true, []string{"update_self_profile", "install_recommended_skill", "create_skill", "update_skill", "delete_skill", "rename_device", "set_device_defaults", "disable_device_agent", "create_project_group", "move_project_to_group", "update_project_node_relation", "propose_project_relation", "rename_session", "close_session"}},
@@ -107,7 +106,7 @@ func (a *app) authorizeTool(ctx context.Context, c callContext, name string) con
 			return ctx
 		}
 	}
-	if execution && (c.IngressID != "" || c.IM || c.Webhook.ID != "" || c.Permission == "read_only") {
+	if execution && (c.IngressID != "" || c.IM || c.Permission == "read_only") {
 		fail(403, executionApprovalRequired)
 	}
 	fail(403, "tool not permitted in this conversation")

@@ -35,7 +35,7 @@ func deviceCapabilities(c *protocol.DeviceCapabilities, engines []string) protoc
 	return result
 }
 
-const nodeColumns = `user_id,id AS node_id,name,alias,online,last_seen,created_at,device_type,CASE WHEN id='cloud' THEN 'cloud' ELSE 'device' END AS kind,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,metrics,default_worker_engine,agent_probes,os_version`
+const nodeColumns = `user_id,id AS node_id,name,alias,online,last_seen,created_at,device_type,CASE WHEN device_type='cloud' THEN 'cloud' ELSE 'device' END AS kind,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,metrics,default_worker_engine,agent_probes,os_version`
 
 func cleanOSVersion(v string) string { return protocol.CleanOSVersion(v) }
 
@@ -455,7 +455,6 @@ func (a *app) deleteNode(w http.ResponseWriter, r *http.Request) {
 		require(!exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND node_id=$2 AND status IN ('queued','running','waiting_user')", p.UserID, node), 409, "NODE_BUSY: 设备有活动任务")
 		require(!a.nodeHasTransfers(p.UserID, node), 409, "NODE_BUSY: 设备有未完成传输")
 		exec(ctx, t, "DELETE FROM workers WHERE user_id=$1 AND node_id=$2", p.UserID, node)
-		exec(ctx, t, `UPDATE bots b SET default_node_id=NULL,default_engine='' WHERE b.user_id=$1 AND b.default_node_id=$2`, p.UserID, node)
 		setUploadTarget(ctx, t, p.UserID, "cloud", node)
 		// Rebuild the preference projection before removing the registration.
 		// This also removes legacy appended entries for the deleted node.
@@ -486,9 +485,9 @@ func (a *app) expireMobileNodes() {
 	for range ticker.C {
 		_, _ = a.db.Exec(`WITH expired AS (
 			UPDATE agent_nodes SET online=false WHERE online AND device_type IN ('ios','android') AND last_seen<=now()-interval '90 seconds'
-			RETURNING user_id,id,device_type,name,alias,os_version,detected_engines
+			RETURNING user_id,id,device_type,name,alias,os_version,agent_probes
 		) SELECT skiff_publish_domain_event(gen_random_uuid()::text,'device.offline',n.user_id,clock_timestamp(),
-			jsonb_build_object('node_id',n.id,'device_type',n.device_type,'name',COALESCE(NULLIF(n.alias,''),n.name),'os_version',n.os_version,'discovered',n.detected_engines,'enabled','[]'::jsonb))
+			jsonb_build_object('node_id',n.id,'device_type',n.device_type,'name',COALESCE(NULLIF(n.alias,''),n.name),'os_version',n.os_version,'discovered',` + discoveredEngines + `,'enabled','[]'::jsonb))
 			FROM expired n;
 			DELETE FROM deleted_node_sessions WHERE expires_at<=now()`)
 	}

@@ -82,7 +82,7 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 	newWorker := func(n string) string {
 		t.Helper()
 		worker := id()
-		exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task) VALUES($1,$2,$3,$4,$5,'claude','fixture')", user, worker, bot, subject, n)
+		exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task) VALUES($1,$2,$3,$4,'claude','fixture')", user, worker, bot, n)
 		return worker
 	}
 	type state struct {

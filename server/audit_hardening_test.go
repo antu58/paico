@@ -177,7 +177,7 @@ func TestAuditDeletedSkillRetainedUntilLastWorkerTerminal(t *testing.T) {
 	firstSession, secondSession := id(), id()
 	for _, c := range []struct{ worker, session, node, engine string }{{local, firstSession, "device", "codex"}, {cloud, secondSession, "cloud", "claude"}} {
 		exec(ctx, a.db, "INSERT INTO bot_sessions(id,user_id,bot_id,status) VALUES($1,$2,$3,'running')", c.session, user, bot)
-		exec(ctx, a.db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status) VALUES($1,$2,$3,$4,$5,$6,'test',$7,'running')", user, c.worker, bot, p.Subject, c.node, c.engine, c.session)
+		exec(ctx, a.db, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status) VALUES($1,$2,$3,$4,$5,'test',$6,'running')", user, c.worker, bot, c.node, c.engine, c.session)
 		exec(ctx, a.db, "INSERT INTO worker_skills VALUES($1,$2,$3,1)", user, c.worker, skill)
 	}
 	question := protocol.WorkerQuestionPayload{Kind: "decision", Title: "继续？", Summary: "需要确认", Options: []protocol.WorkerOption{{ID: "retry", Label: "继续", Style: "primary"}}}

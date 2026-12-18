@@ -133,7 +133,7 @@ func readUserProfile(ctx context.Context, q querier, user string) userAvatarReco
 	var updated sql.NullTime
 	var hash string
 	err := q.QueryRowContext(ctx, `SELECT coalesce(avatar_file_id,''),coalesce(avatar_sha256,''),coalesce(avatar_mime,''),avatar_updated_at,
-		coalesce(avatar_batch_id,''),coalesce(avatar_upload_id,''),preferred_locale,preferred_timezone FROM user_profiles WHERE user_id=$1`, user).
+		coalesce(avatar_batch_id,''),coalesce(avatar_upload_id,''),preferred_locale,preferred_timezone FROM users WHERE id=$1`, user).
 		Scan(&record.object.ID, &hash, &record.mime, &updated, &record.object.BatchID, &record.object.UploadID, &record.profile.PreferredLocale, &record.profile.PreferredTimezone)
 	if err == sql.ErrNoRows {
 		return record
@@ -215,11 +215,9 @@ func (a *app) putUserAvatar(w http.ResponseWriter, r *http.Request) {
 		var subject string
 		must(t.QueryRowContext(ctx, "SELECT subject FROM users WHERE id=$1 FOR UPDATE", p.UserID).Scan(&subject))
 		require(subject == p.Subject, 403, "user access denied")
-		exec(ctx, t, `INSERT INTO user_profiles(user_id,avatar_file_id,avatar_sha256,avatar_mime,avatar_updated_at,avatar_batch_id,avatar_upload_id)
-			VALUES($1,$2,$3,'image/png',clock_timestamp(),$4,$5)
-			ON CONFLICT(user_id) DO UPDATE SET avatar_file_id=excluded.avatar_file_id,avatar_sha256=excluded.avatar_sha256,
-			avatar_mime=excluded.avatar_mime,avatar_updated_at=excluded.avatar_updated_at,avatar_batch_id=excluded.avatar_batch_id,
-			avatar_upload_id=excluded.avatar_upload_id,updated_at=clock_timestamp()`, p.UserID, object.ID, hash, object.BatchID, object.UploadID)
+		exec(ctx, t, `UPDATE users SET avatar_file_id=$2,avatar_sha256=$3,avatar_mime='image/png',
+            avatar_updated_at=clock_timestamp(),avatar_batch_id=$4,avatar_upload_id=$5,profile_updated_at=clock_timestamp()
+            WHERE id=$1`, p.UserID, object.ID, hash, object.BatchID, object.UploadID)
 		exec(ctx, t, "DELETE FROM user_avatar_cleanup WHERE file_id=$1", object.ID)
 		profile = readUserProfile(ctx, t, p.UserID).profile
 	})
@@ -239,8 +237,8 @@ func (a *app) deleteUserAvatar(w http.ResponseWriter, r *http.Request) {
 		require(a.owner(ctx, t, p), 403, "user access denied")
 		old = readUserProfile(ctx, t, p.UserID)
 		if old.object.ID != "" {
-			exec(ctx, t, `UPDATE user_profiles SET avatar_file_id=NULL,avatar_sha256=NULL,avatar_mime=NULL,
-				avatar_updated_at=NULL,avatar_batch_id=NULL,avatar_upload_id=NULL,updated_at=clock_timestamp() WHERE user_id=$1`, p.UserID)
+			exec(ctx, t, `UPDATE users SET avatar_file_id=NULL,avatar_sha256=NULL,avatar_mime=NULL,
+				avatar_updated_at=NULL,avatar_batch_id=NULL,avatar_upload_id=NULL,profile_updated_at=clock_timestamp() WHERE id=$1`, p.UserID)
 		}
 		profile = readUserProfile(ctx, t, p.UserID).profile
 	})
@@ -266,7 +264,7 @@ func (a *app) cleanUserAvatar(ctx context.Context, q querier, fileID string) err
 	var user, hash string
 	object := attachmentObject{ID: fileID}
 	err := q.QueryRowContext(ctx, `SELECT user_id,batch_id,upload_id,sha256 FROM user_avatar_cleanup c WHERE file_id=$1
-		AND NOT EXISTS (SELECT 1 FROM user_profiles p WHERE p.avatar_file_id=c.file_id)`, fileID).Scan(&user, &object.BatchID, &object.UploadID, &hash)
+		AND NOT EXISTS (SELECT 1 FROM users p WHERE p.avatar_file_id=c.file_id)`, fileID).Scan(&user, &object.BatchID, &object.UploadID, &hash)
 	if err == sql.ErrNoRows {
 		return nil
 	}

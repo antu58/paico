@@ -73,17 +73,47 @@ func TestCollaborationOutboxToNotificationStream(t *testing.T) {
 	t.Fatal("missing collaboration event", scan.Err())
 }
 
-func TestSessionSummaryKeepsEveryWorkerInMessage(t *testing.T) {
+func TestSessionWorkersUseWorkspaceProjection(t *testing.T) {
 	f := newCollaborationFixture(t)
-	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,worker_ids,workers)
-		VALUES($1,$2,'assistant','','["one","two"]','[{"id":"one"},{"id":"two"}]')`, id(), f.origin)
-	var summary struct {
-		IDs     []string `json:"worker_ids"`
-		Workers []struct{ ID string }
+	var bot map[string]json.RawMessage
+	must(json.Unmarshal(one(f.ctx, f.a.db, botSelect+" AND x.id=$2", f.p.UserID, f.bots[0]), &bot))
+	if bot["profile_seq"] != nil || bot["last_memory_upkeep_message_at"] != nil || bot["last_memory_upkeep_at"] == nil {
+		t.Fatal("unexpected bot watermarks")
 	}
-	must(json.Unmarshal(one(f.ctx, f.a.db, "SELECT "+chatSessionColumns+" FROM bot_sessions WHERE user_id=$1 AND id=$2", f.p.UserID, f.origin), &summary))
-	if len(summary.IDs) != 2 || summary.IDs[1] != "two" || len(summary.Workers) != 2 || summary.Workers[1].ID != "two" {
-		t.Fatal("incomplete session summary", summary)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET unread_count=2 WHERE id=$1", f.origin)
+	message := id()
+	exec(f.ctx, f.a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','')", message, f.origin)
+	for range 2 {
+		worker := f.worker(f.origin, f.bots[0], "desk", "running")
+		exec(f.ctx, f.a.db, "UPDATE workers SET message_id=$1 WHERE id=$2", message, worker)
+	}
+	var workers []map[string]any
+	must(json.Unmarshal(many(f.ctx, f.a.db, workerSelect, f.p.UserID), &workers))
+	if len(workers) != 2 || workers[0]["id"] == workers[1]["id"] {
+		t.Fatal("incomplete worker projection")
+	}
+	for _, w := range workers {
+		if w["message_id"] != message || w["session_id"] != f.origin {
+			t.Fatal("worker source lost")
+		}
+		for _, key := range strings.Fields("user_subject session_ref resume_history pending_question pending_question_id root_origin task_title task_description task_epoch") {
+			if _, ok := w[key]; ok {
+				t.Fatal("internal worker field", key)
+			}
+		}
+	}
+	for index, row := range []json.RawMessage{
+		one(f.ctx, f.a.db, "SELECT "+chatSessionColumns+" FROM bot_sessions WHERE id=$1", f.origin),
+		one(f.ctx, f.a.db, "SELECT "+publicSessionMessageColumns+" FROM session_messages m WHERE m.id=$1", message),
+	} {
+		var data map[string]json.RawMessage
+		must(json.Unmarshal(row, &data))
+		if index == 0 && string(data["has_unread"]) != "true" {
+			t.Fatal("missing derived unread flag")
+		}
+		if string(data["worker_ids"]) != "[]" || string(data["workers"]) != "[]" || data["title_customized"] != nil || data["webhook_origin"] != nil {
+			t.Fatal("unexpected session/message projection")
+		}
 	}
 }
 

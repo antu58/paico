@@ -17,7 +17,7 @@ func (r intentReceipt) lookup(ctx context.Context, t *sql.Tx) string {
 		return ""
 	}
 	var hash, result string
-	err := t.QueryRowContext(ctx, `SELECT request_hash,result_id FROM session_intent_receipts WHERE user_id=$1 AND bot_id=$2 AND session_id IS NOT DISTINCT FROM nullif($3,'') AND scope=$4 AND intent_key=$5`, r.user, r.bot, r.session, r.scope, r.key).Scan(&hash, &result)
+	err := t.QueryRowContext(ctx, `SELECT request_hash,result_id FROM session_intent_receipts WHERE user_id=$1 AND bot_id IS NOT DISTINCT FROM nullif($2,'') AND session_id IS NOT DISTINCT FROM nullif($3,'') AND scope=$4 AND intent_key=$5`, r.user, r.bot, r.session, r.scope, r.key).Scan(&hash, &result)
 	if err == sql.ErrNoRows {
 		return ""
 	}
@@ -27,7 +27,7 @@ func (r intentReceipt) lookup(ctx context.Context, t *sql.Tx) string {
 }
 func (r intentReceipt) save(ctx context.Context, t *sql.Tx, id string) {
 	if r.key != "" {
-		exec(ctx, t, `INSERT INTO session_intent_receipts(user_id,bot_id,session_id,scope,intent_key,request_hash,result_id) VALUES($1,$2,nullif($3,''),$4,$5,$6,$7)`, r.user, r.bot, r.session, r.scope, r.key, r.fingerprint, id)
+		exec(ctx, t, `INSERT INTO session_intent_receipts(user_id,bot_id,session_id,scope,intent_key,request_hash,result_id) VALUES($1,nullif($2,''),nullif($3,''),$4,$5,$6,$7)`, r.user, r.bot, r.session, r.scope, r.key, r.fingerprint, id)
 	}
 }
 

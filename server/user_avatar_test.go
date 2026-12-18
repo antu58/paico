@@ -286,9 +286,9 @@ func TestUserAvatarPostgres(t *testing.T) {
 	f.mu.Unlock()
 	// Reject a transaction after remote retention and verify compensation.
 	exec(ctx, a.db, `CREATE FUNCTION reject_avatar() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test rollback'; END $$;
-		CREATE TRIGGER reject_avatar BEFORE UPDATE ON user_profiles FOR EACH ROW EXECUTE FUNCTION reject_avatar()`)
+		CREATE TRIGGER reject_avatar BEFORE UPDATE OF avatar_file_id ON users FOR EACH ROW EXECUTE FUNCTION reject_avatar()`)
 	call("PUT", "/api/v1/me/avatar", "putUserAvatar", "image/jpeg", "", jpegRaw, 500)
-	exec(ctx, a.db, "DROP TRIGGER reject_avatar ON user_profiles; DROP FUNCTION reject_avatar()")
+	exec(ctx, a.db, "DROP TRIGGER reject_avatar ON users; DROP FUNCTION reject_avatar()")
 	f.check(t, 1)
 	if !getProfile().AvatarUpdatedAt.Equal(*first.AvatarUpdatedAt) || exists(ctx, a.db, "SELECT 1 FROM user_avatar_cleanup") {
 		t.Fatal("rollback altered profile or left pending cleanup")
@@ -349,7 +349,7 @@ func TestUserAvatarPostgres(t *testing.T) {
 	exec(ctx, a.db, "INSERT INTO users(id,subject) VALUES($1,'bare-account')", bare)
 	avatarRequest(t, a, "bare-account", "PUT", "/api/v1/me/avatar", "putUserAvatar", "image/png", "", raw, 200)
 	exec(ctx, a.db, "DELETE FROM users WHERE id=$1", bare)
-	if exists(ctx, a.db, "SELECT 1 FROM user_profiles WHERE user_id=$1", bare) || !exists(ctx, a.db, "SELECT 1 FROM user_avatar_cleanup WHERE user_id=$1", bare) {
+	if exists(ctx, a.db, "SELECT 1 FROM users WHERE id=$1", bare) || !exists(ctx, a.db, "SELECT 1 FROM user_avatar_cleanup WHERE user_id=$1", bare) {
 		t.Fatal("account cascade cleanup missing")
 	}
 	must(a.sweepUserAvatarCleanup(ctx))

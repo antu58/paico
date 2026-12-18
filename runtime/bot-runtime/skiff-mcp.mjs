@@ -37,6 +37,7 @@ function cardBackend(names,to){
   return names.has(target)?target:null;
 }
 function availableAction(grant,names,op){
+  if(op===catalog["tasks.read_report"]&&grant.permission!=="plain_chat")return false;
   return !op.direct&&!!op.upkeep===(grant.permission==="memory_upkeep")&&(op.backend==="send_card"?["owner","pai:id","device"].some(to=>cardBackend(names,to)):names.has(op.backend));
 }
 export function allowedTools(grant){
@@ -49,7 +50,7 @@ export function allowedTools(grant){
     const only=actions.length===1?actions[0]:null;
     const statuses=a=>catalog["tasks."+a].properties.status.enum;
     const guide=only?only+"("+taskGuide[only]+"):"+statuses(only).join("|")+".":"";
-    const reports=actions.includes("list")&&grant.permission==="plain_chat";
+    const reports=availableAction(grant,names,catalog["tasks.read_report"]);
     const fields={action:choice(...actions,...(reports?["read_report"]:[]))};
     if(reports){fields.report_id=S;fields.offset={type:"integer"};fields.query=S}
     if(only!=="create")fields.task=S;

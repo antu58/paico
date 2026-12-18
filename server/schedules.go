@@ -74,14 +74,15 @@ type scheduledTask struct {
 }
 
 const scheduleColumns = `s.task_id,s.rule_revision,s.id,s.user_id,s.creator_bot_id,
-	COALESCE(cb.name,s.creator_bot_name) AS creator_bot_name,s.executor_bot_id,
-	COALESCE(eb.name,s.executor_bot_name) AS executor_bot_name,s.session_id,s.schedule_kind,
+	COALESCE(cb.name,s.former_creator_name) AS creator_bot_name,s.executor_bot_id,
+	eb.name AS executor_bot_name,s.session_id,s.schedule_kind,
 	s.cron_expr,s.interval_seconds,s.timezone,s.run_at,s.content,s.enabled,s.status,s.next_run_at,
 	s.last_run_at,s.last_run_status,s.last_error,s.consecutive_failures,s.running_at,s.created_at,s.updated_at`
-const scheduleSelect = `SELECT ` + scheduleColumns + ` FROM scheduled_tasks s
+const scheduleFrom = ` FROM scheduled_tasks s
 	LEFT JOIN bots cb ON (cb.user_id,cb.id)=(s.user_id,s.creator_bot_id) AND cb.deleted_at IS NULL
-	LEFT JOIN bots eb ON (eb.user_id,eb.id)=(s.user_id,s.executor_bot_id) AND eb.deleted_at IS NULL
+	JOIN bots eb ON (eb.user_id,eb.id)=(s.user_id,s.executor_bot_id)
 	WHERE s.user_id=$1`
+const scheduleSelect = `SELECT ` + scheduleColumns + scheduleFrom
 
 func schedulesFor(ctx context.Context, q querier, user, executor string, completed bool) json.RawMessage {
 	return many(ctx, q, scheduleSelect+` AND ($2='' OR s.executor_bot_id=$2)
@@ -94,9 +95,16 @@ func scheduleFor(ctx context.Context, q querier, user, key string) scheduledTask
 	return s
 }
 
-func lockSchedule(ctx context.Context, t *sql.Tx, user, key string) scheduledTask {
-	var s scheduledTask
-	must(json.Unmarshal(one(ctx, t, `SELECT * FROM scheduled_tasks WHERE user_id=$1 AND id=$2 FOR UPDATE`, user, key), &s))
+type lockedSchedule struct {
+	scheduledTask
+	RequestID   string     `json:"request_id"`
+	Retry       bool       `json:"retry"`
+	RequestedAt *time.Time `json:"requested_at"`
+}
+
+func lockSchedule(ctx context.Context, t *sql.Tx, user, key string) lockedSchedule {
+	var s lockedSchedule
+	must(json.Unmarshal(one(ctx, t, `SELECT `+scheduleColumns+`,s.request_id,s.retry,s.requested_at`+scheduleFrom+` AND s.id=$2 FOR UPDATE OF s`, user, key), &s))
 	return s
 }
 
@@ -223,7 +231,7 @@ func (a *app) createSchedule(ctx context.Context, p actor, creator string, i inp
 		validateSchedule(s, d.config, d.now(), true)
 		recheckWorkspaceTurn(ctx, t)
 		require(a.owner(ctx, t, p), 403, "owner conversation required")
-		must(t.QueryRowContext(ctx, `SELECT name FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, p.UserID, creator).Scan(&s.CreatorBotName))
+		require(exists(ctx, t, "SELECT FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL", p.UserID, creator), 403, "creator Pai access denied")
 		var name string
 		scheduleString(i, "executor_bot_name", &name)
 		if s.ExecutorBotID == "" && name != "" {
@@ -236,7 +244,6 @@ func (a *app) createSchedule(ctx context.Context, p actor, creator string, i inp
 		}
 		safeID(s.ExecutorBotID)
 		require(exists(ctx, t, `SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, p.UserID, s.ExecutorBotID), 403, "executor Pai access denied")
-		must(t.QueryRowContext(ctx, `SELECT name FROM bots WHERE user_id=$1 AND id=$2`, p.UserID, s.ExecutorBotID).Scan(&s.ExecutorBotName))
 		if call, ok := ctx.Value(workspaceCallContextKey{}).(callContext); ok && s.ExecutorBotID == creator && call.Session != "" &&
 			exists(ctx, t, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND deleting_at IS NULL", p.UserID, creator, call.Session) {
 			s.SessionID = &call.Session
@@ -252,8 +259,8 @@ func (a *app) createSchedule(ctx context.Context, p actor, creator string, i inp
 			s.SessionID = &session
 		}
 		s.TaskID = a.insertTask(ctx, t, p.UserID, "", s.ExecutorBotID, *s.SessionID, "doing", input{"title": mustJSON(textPreview(s.Content, 120))})
-		exec(ctx, t, `INSERT INTO scheduled_tasks(task_id,user_id,id,creator_bot_id,creator_bot_name,executor_bot_id,executor_bot_name,schedule_kind,cron_expr,interval_seconds,timezone,run_at,content,next_run_at,session_id)
-			VALUES($15,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, p.UserID, s.ID, creator, s.CreatorBotName, s.ExecutorBotID, s.ExecutorBotName, s.Kind, s.Cron, s.Interval, s.Timezone, s.RunAt, s.Content, s.NextRunAt, s.SessionID, s.TaskID)
+		exec(ctx, t, `INSERT INTO scheduled_tasks(task_id,user_id,id,creator_bot_id,executor_bot_id,schedule_kind,cron_expr,interval_seconds,timezone,run_at,content,next_run_at,session_id)
+			VALUES($13,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, p.UserID, s.ID, creator, s.ExecutorBotID, s.Kind, s.Cron, s.Interval, s.Timezone, s.RunAt, s.Content, s.NextRunAt, s.SessionID, s.TaskID)
 		s = scheduleFor(ctx, t, p.UserID, s.ID)
 	})
 	d.signal()
@@ -269,14 +276,14 @@ func (a *app) updateSchedule(ctx context.Context, p actor, key string, i input) 
 		userLock(ctx, t, p.UserID)
 		recheckWorkspaceTurn(ctx, t)
 		require(a.owner(ctx, t, p), 403, "owner required")
-		s = lockSchedule(ctx, t, p.UserID, key)
-		old := s
+		old := lockSchedule(ctx, t, p.UserID, key)
+		s = old.scheduledTask
 		applyScheduleInput(&s, i)
 		enabled := scheduleBool(i, "enabled", s.Enabled)
 		timingChanged := old.Kind != s.Kind || old.Cron != s.Cron || old.Interval != s.Interval || old.Timezone != s.Timezone || !sameScheduleTime(old.RunAt, s.RunAt)
 		enabling := enabled && (!old.Enabled || old.Status != "active")
 		if timingChanged || enabling {
-			require(s.RunningAt == nil && !exists(ctx, t, `SELECT 1 FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, p.UserID, key), 409, "SCHEDULE_ALREADY_RUNNING: 定时任务正在执行或等待执行")
+			require(s.RunningAt == nil && old.RequestedAt == nil, 409, "SCHEDULE_ALREADY_RUNNING: 定时任务正在执行或等待执行")
 		}
 		now := d.now()
 		validateSchedule(s, d.config, now, timingChanged || enabling)
@@ -301,7 +308,7 @@ func (a *app) updateSchedule(ctx context.Context, p actor, key string, i input) 
 				s.Status = "paused"
 			}
 			// A manual occurrence already admitted to the card queue is independent.
-			exec(ctx, t, `DELETE FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, p.UserID, key)
+			exec(ctx, t, `UPDATE scheduled_tasks SET request_id=NULL,retry=NULL,requested_at=NULL WHERE user_id=$1 AND id=$2 AND request_id IS NOT NULL`, p.UserID, key)
 		}
 		withdrawQueuedSchedules(ctx, t, p.UserID, "", key)
 		exec(ctx, t, `UPDATE scheduled_tasks SET rule_revision=rule_revision+1,schedule_kind=$3,cron_expr=$4,interval_seconds=$5,timezone=$6,run_at=$7,content=$8,
@@ -371,14 +378,14 @@ func requireScheduleTarget(ctx context.Context, t *sql.Tx, s scheduledTask) {
 func (a *app) requestScheduleRun(ctx context.Context, t *sql.Tx, user, key string, retry bool) {
 	require(activeUser(ctx, t, user), 403, "user access revoked")
 	s := lockSchedule(ctx, t, user, key)
-	requireScheduleTarget(ctx, t, s)
-	require(s.RunningAt == nil && !exists(ctx, t, `SELECT 1 FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, user, key), 409, "SCHEDULE_ALREADY_RUNNING: 定时任务正在执行或等待执行")
+	requireScheduleTarget(ctx, t, s.scheduledTask)
+	require(s.RunningAt == nil && s.RequestedAt == nil, 409, "SCHEDULE_ALREADY_RUNNING: 定时任务正在执行或等待执行")
 	retry = retry || s.ConsecutiveFailures >= 3
 	if retry && s.Kind != "once" && !s.Enabled {
 		scheduleActiveLimit(ctx, t, user, a.scheduler().config.scheduleLimits)
-		exec(ctx, t, `UPDATE scheduled_tasks SET enabled=true,status='active',next_run_at=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, user, key, a.scheduler().config.next(s, a.scheduler().now()))
+		exec(ctx, t, `UPDATE scheduled_tasks SET enabled=true,status='active',next_run_at=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, user, key, a.scheduler().config.next(s.scheduledTask, a.scheduler().now()))
 	}
-	exec(ctx, t, `INSERT INTO schedule_run_requests(user_id,schedule_id,retry,requested_at) VALUES($1,$2,$3,$4)`, user, key, retry, a.scheduler().now())
+	changed(ctx, t, `UPDATE scheduled_tasks SET request_id=$5,retry=$3,requested_at=$4 WHERE user_id=$1 AND id=$2 AND request_id IS NULL`, user, key, retry, a.scheduler().now(), id())
 }
 
 // The card cancellation trigger releases running_at. Never touch a running
@@ -446,9 +453,8 @@ func (d *scheduleDispatcher) run(ctx context.Context) {
 			var candidates []scheduleCandidate
 			must(json.Unmarshal(many(ctx, d.app.db, `SELECT s.user_id,s.id,s.running_at IS NOT NULL AS running
             FROM scheduled_tasks s JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL
-            LEFT JOIN schedule_run_requests q ON (q.user_id,q.schedule_id)=(s.user_id,s.id)
-            WHERE (s.enabled AND s.status='active' AND s.next_run_at<=$1) OR q.requested_at<=$1
-            ORDER BY coalesce(q.requested_at,s.next_run_at),s.id LIMIT 1000`, d.now()), &candidates))
+            WHERE (s.enabled AND s.status='active' AND s.next_run_at<=$1) OR s.requested_at<=$1
+            ORDER BY coalesce(s.requested_at,s.next_run_at),s.id LIMIT 1000`, d.now()), &candidates))
 			for _, c := range candidates {
 				d.claim(ctx, c, true)
 			}
@@ -469,7 +475,8 @@ func (d *scheduleDispatcher) claim(ctx context.Context, c scheduleCandidate, cap
 		if !activeUser(ctx, t, c.UserID) || !exists(ctx, t, `SELECT 1 FROM scheduled_tasks WHERE user_id=$1 AND id=$2`, c.UserID, c.ID) {
 			return
 		}
-		s := lockSchedule(ctx, t, c.UserID, c.ID)
+		row := lockSchedule(ctx, t, c.UserID, c.ID)
+		s := row.scheduledTask
 		now := d.now()
 		due := s.Enabled && s.Status == "active" && s.NextRunAt != nil && !s.NextRunAt.After(now)
 		if s.RunningAt != nil {
@@ -484,25 +491,17 @@ func (d *scheduleDispatcher) claim(ctx context.Context, c scheduleCandidate, cap
 		}
 		if s.SessionID == nil || !exists(ctx, t, `SELECT FROM items i JOIN bot_sessions b ON b.id=$3 AND b.user_id=i.user_id AND b.bot_id=i.bot_id AND b.deleting_at IS NULL
           WHERE i.user_id=$1 AND i.id=$2 AND i.status NOT IN ('canceled','done')`, s.UserID, s.TaskID, s.SessionID) {
-			exec(ctx, t, "UPDATE scheduled_tasks SET enabled=false,status='paused',next_run_at=NULL WHERE user_id=$1 AND id=$2", s.UserID, s.ID)
-			exec(ctx, t, "DELETE FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2", s.UserID, s.ID)
+			exec(ctx, t, "UPDATE scheduled_tasks SET enabled=false,status='paused',next_run_at=NULL,request_id=NULL,retry=NULL,requested_at=NULL WHERE user_id=$1 AND id=$2", s.UserID, s.ID)
 			return
 		}
 		if !capacity {
 			return
 		}
-		var request string
-		var retry bool
-		var requestedAt time.Time
-		err := t.QueryRowContext(ctx, `SELECT request_id,retry,requested_at FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, s.UserID, s.ID).Scan(&request, &retry, &requestedAt)
-		if err != sql.ErrNoRows {
-			must(err)
-		}
-		if (err == sql.ErrNoRows && !due) || (err == nil && requestedAt.After(now)) {
+		if (row.RequestedAt == nil && !due) || (row.RequestedAt != nil && row.RequestedAt.After(now)) {
 			return
 		}
 		next := s.NextRunAt
-		if due || (retry && s.Enabled && next == nil) {
+		if due || (row.Retry && s.Enabled && next == nil) {
 			if s.Kind == "once" {
 				next = nil
 			} else {
@@ -510,15 +509,14 @@ func (d *scheduleDispatcher) claim(ctx context.Context, c scheduleCandidate, cap
 			}
 		}
 		var occurrence *time.Time
-		if request == "" {
+		if row.RequestedAt == nil {
 			occurrence = s.NextRunAt
 		}
 		card := id()
 		changed(ctx, t, `INSERT INTO task_cards(user_id,id,root_id,task_id,purpose,from_kind,origin,to_bot_id,target_session_id,description,need_callback,schedule_id,rule_revision,scheduled_for_utc,idempotency_key)
-            VALUES($1,$2,$2,$3,'schedule','schedule','schedule',$4,$5,$6,false,$7,$8,$9,nullif($10,''))`, s.UserID, card, s.TaskID, s.ExecutorBotID, s.SessionID, s.Content, s.ID, s.RuleRevision, occurrence, request)
-		changed(ctx, t, `UPDATE scheduled_tasks SET running_at=(SELECT created_at FROM task_cards WHERE user_id=$1 AND id=$4),last_run_at=statement_timestamp(),last_run_status='running',next_run_at=$3,updated_at=now()
+            VALUES($1,$2,$2,$3,'schedule','schedule','schedule',$4,$5,$6,false,$7,$8,$9,nullif($10,''))`, s.UserID, card, s.TaskID, s.ExecutorBotID, s.SessionID, s.Content, s.ID, s.RuleRevision, occurrence, row.RequestID)
+		changed(ctx, t, `UPDATE scheduled_tasks SET request_id=NULL,retry=NULL,requested_at=NULL,running_at=(SELECT created_at FROM task_cards WHERE user_id=$1 AND id=$4),last_run_at=statement_timestamp(),last_run_status='running',next_run_at=$3,updated_at=now()
             WHERE user_id=$1 AND id=$2`, s.UserID, s.ID, next, card)
-		exec(ctx, t, `DELETE FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, s.UserID, s.ID)
 		job = &scheduleJob{task: s, card: card}
 	})
 	if job != nil {
@@ -536,7 +534,7 @@ func settleScheduledCard(ctx context.Context, t *sql.Tx, user, key, outcome, sum
 		return
 	}
 	notificationLock(ctx, t, user)
-	s := lockSchedule(ctx, t, user, key)
+	s := lockSchedule(ctx, t, user, key).scheduledTask
 	op := scheduleFailureOperation(s)
 	last := "failed"
 	switch outcome {

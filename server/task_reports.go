@@ -137,7 +137,7 @@ func (a *app) stageReportChunk(parent context.Context, user, node, generation st
 				ON CONFLICT DO NOTHING`, user, node, generation, m.WorkerID, report, "report-"+report+".md", m.ReportBytes)
 		}
 		res, err := t.ExecContext(ctx, `WITH part AS (
-			UPDATE task_reports r SET received_bytes=received_bytes+octet_length($5::text),size_bytes=size_bytes+octet_length($5),report_chars=report_chars+char_length($5)
+			UPDATE task_reports r SET received_bytes=received_bytes+octet_length($5::text),report_chars=report_chars+char_length($5)
 			FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
 			JOIN items i ON (i.user_id,i.id,i.epoch)=(w.user_id,w.task_id,w.task_epoch)
 			WHERE (r.user_id,r.worker_id,r.task_id,r.task_epoch)=(w.user_id,w.id,w.task_id,w.task_epoch)
@@ -152,13 +152,13 @@ func (a *app) stageReportChunk(parent context.Context, user, node, generation st
 	return
 }
 
-func commitReport(ctx context.Context, t *sql.Tx, user, node, generation string, m protocol.Message, summary string) bool {
-	res, err := t.ExecContext(ctx, `UPDATE task_reports r SET connection_id=NULL,summary=$6,digest=$7
+func commitReport(ctx context.Context, t *sql.Tx, user, node, generation string, m protocol.Message) bool {
+	res, err := t.ExecContext(ctx, `UPDATE task_reports r SET connection_id=NULL,digest=$6
 		FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
 		JOIN items i ON (i.user_id,i.id,i.epoch)=(w.user_id,w.task_id,w.task_epoch)
 		WHERE (r.user_id,r.worker_id,r.task_id,r.task_epoch)=(w.user_id,w.id,w.task_id,w.task_epoch)
 		AND w.user_id=$1 AND w.node_id=$2 AND n.connection_id=$3 AND w.id=$4 AND w.status='running'
-		AND r.connection_id=$3 AND r.received_bytes=$5 AND r.size_bytes>0`, user, node, generation, m.WorkerID, m.ReportBytes, summary, m.ReportDigest)
+		AND r.connection_id=$3 AND r.received_bytes=$5`, user, node, generation, m.WorkerID, m.ReportBytes, m.ReportDigest)
 	must(err)
 	count, err := res.RowsAffected()
 	must(err)
@@ -180,7 +180,7 @@ func (a *app) readTaskReport(ctx context.Context, call callContext, i input) map
 	require((i.str("task_id") == "") != (i.str("task_code") == ""), 400, "provide one task identifier")
 	// Scope both identifiers to the owner, Pai, originating conversation
 	// and exact task, including when several executions share that task.
-	err := a.db.QueryRowContext(ctx, `SELECT r.report_id,r.report_chars,r.size_bytes,c.char_offset,c.body
+	err := a.db.QueryRowContext(ctx, `SELECT r.report_id,r.report_chars,r.received_bytes,c.char_offset,c.body
 		FROM task_reports r
 		JOIN items t ON (t.user_id,t.id)=(r.user_id,r.task_id)
 		JOIN LATERAL (SELECT char_offset,body FROM task_report_chunks WHERE user_id=r.user_id AND report_id=r.report_id

@@ -183,9 +183,6 @@ func TestPlatformChatDefaultsAdminContract(t *testing.T) {
 	if !exists(ctx, a.db, "SELECT 1 FROM bots WHERE id=$1 AND chat_engine='agy' AND chat_model='beta'", newBot) {
 		t.Fatal("new member did not snapshot platform defaults")
 	}
-	if got := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/bots/"+bot+"/chat-defaults", "updateBotChatDefaults", `{"chat_engine":"claude"}`, false, 409)); got["code"] != "CHAT_DEFAULTS_PLATFORM_MANAGED" {
-		t.Fatal(got)
-	}
 	resources := platformObject(t, callPlatform(t, a, "GET", "/api/v1/chat-resources", "listChatResources", "", false, 200))
 	if resources["agents"] == nil || resources["chat_defaults"].(map[string]any)["engine"] != "agy" {
 		t.Fatal(resources)

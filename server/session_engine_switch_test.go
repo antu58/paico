@@ -155,9 +155,9 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 		t.Fatal(claude)
 	}
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,status,queue_input) VALUES($1,$3,'user','failed historical message','failed','{}'),($2,$3,'user','queued future message','queued','{"canceling":true}')`, id(), id(), f.session)
-	before := one(ctx, a.db, "SELECT unread_count,has_unread,last_message_preview,last_message_at FROM bot_sessions WHERE id=$1", f.session)
+	before := one(ctx, a.db, "SELECT unread_count,last_message_preview,last_message_at FROM bot_sessions WHERE id=$1", f.session)
 	patch("agy", "alpha", "high")
-	after := one(ctx, a.db, "SELECT unread_count,has_unread,last_message_preview,last_message_at FROM bot_sessions WHERE id=$1", f.session)
+	after := one(ctx, a.db, "SELECT unread_count,last_message_preview,last_message_at FROM bot_sessions WHERE id=$1", f.session)
 	if string(before) != string(after) {
 		t.Fatal("admin write changed session view")
 	}
@@ -380,8 +380,8 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	exec(ctx, a.db, `INSERT INTO task_cards(user_id,id,purpose,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,root_id,depth,status,title,description)
 		VALUES($1,$2,'ask',$3,$4,$5,$6,$7,$2,1,'running','fixture collaboration','ongoing work')`, user, collaboration, bot, receiptSession, originMessage, foreignBot, targetSession)
 	worker := id()
-	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status,root_origin)
-		VALUES($1,$2,$3,$4,'cloud','claude','fixture task',$5,'running','owner_workbench')`, user, worker, bot, p.Subject, receiptSession)
+	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status,root_origin)
+		VALUES($1,$2,$3,'cloud','claude','fixture task',$4,'running','owner_workbench')`, user, worker, bot, receiptSession)
 	patch("agy", "alpha", "high")
 	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND session_id=$2 AND status='running' AND engine='claude'", worker, receiptSession) {
 		t.Fatal("switch changed worker")

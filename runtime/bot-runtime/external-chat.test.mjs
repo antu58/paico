@@ -750,6 +750,10 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
   const redacted=value=>{for(const entry of [root,agents,secret,token,callbackURL,"proxy-private","callback-private",...Object.keys(config).flatMap(e=>[e+"-login-private",e+"-refreshed-private",e+"-api-private"])])assert.ok(!JSON.stringify(value).includes(entry),entry)};
   try{
     await wait(()=>fetch(runtimeURL+"/healthz").then(r=>r.ok).catch(()=>false));
+    for(const webhook_permission of ["analyze_only","auto_dispatch",null]){
+      const denied=await post("/chat",payload("codex","b","legacy turn",{webhook_permission}));
+      assert.equal(denied.status,422);
+    }
     for(const [i,engine] of Object.keys(config).entries()){
       const key=String(i+1),content="skill fixture";
       const privateKey=sha("upkeep "+engine);

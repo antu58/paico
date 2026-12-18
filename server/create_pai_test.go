@@ -157,7 +157,7 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 	if created["avatar_file_id"] != asset.FileID || created["avatar_filename"] != asset.Filename {
 		t.Fatal("incorrect avatar reference", created)
 	}
-	f.fact("SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND name=$3 AND summary=$4 AND persona=$5 AND role_type='design' AND NOT is_protected", f.p.UserID, key, args["name"], args["summary"], args["persona"])
+	f.fact("SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND name=$3 AND summary=$4 AND persona=$5 AND role_type='design' AND kind='project'", f.p.UserID, key, args["name"], args["summary"], args["persona"])
 	f.fact("SELECT 1 FROM project_bots WHERE user_id=$1 AND bot_id=$2 AND project_id=$3", f.p.UserID, key, f.project)
 	f.fact("SELECT 1 FROM bot_skills WHERE user_id=$1 AND bot_id=$2 AND skill_id=$3", f.p.UserID, key, digest(f.p.UserID + ":design")[:32])
 	dir := filepath.Join(a.root, f.p.UserID, "bots", key)
@@ -223,8 +223,7 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 		{"ordinary Pai", func(c *callContext) { c.Bot = f.bots[1]; c.Session = ""; c.Turn = ""; c.Permission = "full" }},
 		{"external", func(c *callContext) { c.External = true }},
 		{"IM", func(c *callContext) { c.IM = true }},
-		{"webhook", func(c *callContext) { c.Webhook = webhookTurn{ID: id(), Permission: "auto_dispatch"} }},
-		{"webhook permission", func(c *callContext) { c.Webhook = webhookTurn{Permission: "analyze_only"} }},
+		{"webhook", func(c *callContext) { c.RootOrigin = originWebhook }},
 		{"scheduled", func(c *callContext) { c.Scheduled = true }},
 		{"collaboration", func(c *callContext) { c.Collaboration = true; c.WorkspaceWriteMode = "self_skills" }},
 		{"project", func(c *callContext) { c.Project = f.project }},

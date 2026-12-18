@@ -140,7 +140,7 @@ func TestWorkspaceOriginAdmission(t *testing.T) {
 		origin string
 	}{
 		{callContext{IM: true, External: true}, originIM},
-		{callContext{Webhook: webhookTurn{ID: id()}, External: true, Scheduled: true}, originWebhook},
+		{callContext{RootOrigin: originWebhook, External: true, Scheduled: true}, originWebhook},
 		{callContext{Scheduled: true}, originSchedule},
 		{callContext{Permission: "memory_upkeep"}, originMemory},
 	} {
@@ -349,7 +349,7 @@ func TestWorkspaceDeviceSessionAndProjectControls(t *testing.T) {
 	f.tool(f.sender, "disable_device_agent", map[string]any{"node_id": "cloud", "engine": "codex"}, 409)
 	f.tool(f.sender, "set_device_defaults", map[string]any{"node_id": "cloud", "default_worker_engine": "codex", "model": "ignored"}, 409)
 	worker := id()
-	exec(f.ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status) VALUES($1,$2,$3,$4,'desk','codex','fixture','queued')", p.UserID, worker, f.bots[1], p.Subject)
+	exec(f.ctx, db, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,status) VALUES($1,$2,$3,'desk','codex','fixture','queued')", p.UserID, worker, f.bots[1])
 	f.tool(f.sender, "disable_device_agent", map[string]any{"node_id": "desk", "engine": "codex"}, 409)
 	exec(f.ctx, db, "UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1", worker, id())
 	f.tool(f.sender, "disable_device_agent", map[string]any{"node_id": "desk", "engine": "codex"}, 409)
@@ -358,7 +358,7 @@ func TestWorkspaceDeviceSessionAndProjectControls(t *testing.T) {
 	f.fact("SELECT 1 FROM node_agents WHERE id=$1 AND enabled", codex)
 	f.a.finishPlainChat(f.p, f.origin, f.turn, "等待确认", "", true)
 	worker = id()
-	exec(f.ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status) VALUES($1,$2,$3,$4,'desk','codex','fixture','running')", p.UserID, worker, f.bots[1], p.Subject)
+	exec(f.ctx, db, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,status) VALUES($1,$2,$3,'desk','codex','fixture','running')", p.UserID, worker, f.bots[1])
 	confirm := string(mustJSON(map[string]string{"proposal_id": proposal, "choice": "confirm"}))
 	workspaceHTTP(t, f, f.a.answerWorkspaceActionHTTP, "POST", f.origin, "", decisionInput(f.a.db, f.origin, confirm), 409)
 	f.fact("SELECT 1 FROM node_agents WHERE id=$1 AND enabled", codex)

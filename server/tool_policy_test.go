@@ -108,8 +108,8 @@ func TestToolGrantCeiling(t *testing.T) {
 			nil, []string{"search_workspace", "save_memory", "read_memory_index", "dispatch_worker", "save_secret", "export_secret_card"}},
 		{"shared project", callContext{Permission: "read_only", Project: id(), RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: id(), Turn: id()},
 			[]string{"lookup_projects", "list_project_tasks"}, []string{"read_memory_index", "save_memory", "save_secret", "export_secret_card", "update_project", "dispatch_worker", "send_to_bot"}},
-		{"webhook", callContext{Permission: "plain_chat", External: true, Webhook: webhookTurn{ID: id(), Permission: "analyze_only"}},
-			[]string{"request_external_admission"}, []string{"dispatch_worker", "send_to_bot", "read_memory_index", "update_project_task"}},
+		{"webhook", callContext{Permission: "plain_chat", External: true, RootOrigin: originWebhook},
+			nil, []string{"request_external_admission", "dispatch_worker", "send_to_bot", "read_memory_index", "update_project_task"}},
 		{"upkeep", callContext{Permission: "memory_upkeep", Turn: id()},
 			[]string{"remember_fact", "forget_fact"}, []string{"update_session_title", "save_memory", "create_skill"}},
 	} {

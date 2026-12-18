@@ -40,7 +40,7 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-17T10:49:04Z"
+  at: "2026-12-18T08:22:38Z"
 ---
 
 # 节点体系与生命周期
@@ -122,7 +122,7 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 | 504 | `AGENT_PROBE_TIMEOUT`，节点或服务端等待超时 |
 | 502 | `AGENT_PROBE_UNAVAILABLE`，其他扫描失败或结果无效 |
 
-有效成功结果按连接顺序清洗并在同一事务更新 `agent_nodes.detected_engines`、`agent_nodes.agent_probes`、`node_agents.ready`；保持原启用开关，变化通过 `node.updated`、`node.agent.updated` 与 SSE 增量同步。未匹配、重复、过期及旧连接结果不能更新当前设备；不传本机路径、任意命令、参数或凭据。[^agent-probe][^notify]
+有效成功结果按连接顺序清洗并在同一事务更新 `agent_nodes.agent_probes` 和 `node_agents.ready`。发现列表按探测顺序提取 `found=true` 的引擎，与可运行、启用及在线就绪分开判断；保持原启用开关，变化通过 `node.updated`、`node.agent.updated` 与 SSE 增量同步。未匹配、重复、过期及旧连接结果不能更新当前设备；不传本机路径、任意命令、参数或凭据。[^agent-probe][^notify]
 
 ## 本机原生项目归属
 

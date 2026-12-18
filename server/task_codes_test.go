@@ -16,7 +16,7 @@ func TestLegacyItemDeletePreservesManagedTasks(t *testing.T) {
 	}
 	standalone, managed, linked, worker := id(), id(), id(), id()
 	exec(ctx, a.db, `INSERT INTO items(user_id,id,title,bot_id) VALUES($1,$2,'legacy',''),($1,$3,'managed',$4),($1,$5,'linked','')`, p.UserID, standalone, managed, bot, linked)
-	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status,task_id) VALUES($1,$2,$3,$4,'cloud','claude','fixture','running',$5)`, p.UserID, worker, bot, p.Subject, linked)
+	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,status,task_id) VALUES($1,$2,$3,'cloud','claude','fixture','running',$4)`, p.UserID, worker, bot, linked)
 	remove(managed, 409)
 	remove(linked, 409)
 	exec(ctx, a.db, "UPDATE workers SET status='failed' WHERE id=$1", worker)

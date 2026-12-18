@@ -83,7 +83,7 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 	if selection.domains["bots"] {
 		connectors := a.connectorsFor(ctx, t, p.UserID, "")
 		var bots []map[string]any
-		raw := many(ctx, t, `SELECT x.*,COALESCE((SELECT json_agg(bs.skill_id ORDER BY bs.skill_id) FROM bot_skills bs JOIN skills s ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) WHERE bs.user_id=x.user_id AND bs.bot_id=x.id AND (NOT s.builtin OR s.builtin_mountable) AND s.deleted_at IS NULL),'[]') AS skill_ids,`+botProjectRelations+` AS project_relations FROM bots x WHERE x.user_id=$1 AND x.deleted_at IS NULL ORDER BY x.name,x.id`, p.UserID)
+		raw := many(ctx, t, `SELECT `+botColumns+`,COALESCE((SELECT json_agg(bs.skill_id ORDER BY bs.skill_id) FROM bot_skills bs JOIN skills s ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) WHERE bs.user_id=x.user_id AND bs.bot_id=x.id AND (NOT s.builtin OR s.builtin_mountable) AND s.deleted_at IS NULL),'[]') AS skill_ids,`+botProjectRelations+` AS project_relations FROM bots x WHERE x.user_id=$1 AND x.deleted_at IS NULL ORDER BY x.name,x.id`, p.UserID)
 		must(json.Unmarshal(a.chatPreferenceRows(raw), &bots))
 		byMember := map[string][]connectorView{}
 		for _, c := range connectors {
@@ -128,7 +128,7 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 	if selection.domains["workers"] {
 		// History is bounded, but a long-running worker must remain visible
 		// on its device even after newer work fills the history window.
-		snapshot["workers"] = many(ctx, t, `SELECT x.*,COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=x.user_id AND ws.worker_id=x.id AND NOT s.builtin),'[]') AS skills FROM workers x WHERE x.user_id=$1 AND (
+		snapshot["workers"] = many(ctx, t, workerSelect+` AND (
             x.status IN `+collaborationActive+` OR x.id IN (
                 SELECT id FROM workers WHERE user_id=$1 ORDER BY created_at DESC,id DESC LIMIT 500
             )

@@ -64,7 +64,7 @@ func TestMemberConnectorResources(t *testing.T) {
 		return result
 	}
 	c := create(root, `{"kind":"wechat","name":"客服","enabled":true,"config":{"bot_id":"provider-a","secret":"fixture-secret","allowed_senders":["user-a"]}}`)
-	if c.BotID != bot || c.Config["bot_id"] != "provider-a" || c.Config["has_secret"] != true || string(c.Bindings) != "[]" {
+	if c.BotID != bot || c.Config["bot_id"] != "provider-a" || c.Config["has_secret"] != true {
 		t.Fatal(c)
 	}
 	row := connectorStored(ctx, a.db, user, c.ID)

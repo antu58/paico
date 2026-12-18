@@ -89,7 +89,7 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 		if target == "skiff" {
 			changed(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('approval_item',$2::text,'approval_digest',$3::text,'approval_destination',$4::text) WHERE id=$1`, activity, i.raw("item_digest"), i.raw("args_digest"), destination)
 		}
-		changed(ctx, t, `UPDATE bot_sessions SET has_unread=true,unread_count=unread_count+1,last_message_at=clock_timestamp(),last_message_preview=$3 WHERE id=$1 AND active_turn_id=$2`, call.Session, call.Turn, summary)
+		changed(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=clock_timestamp(),last_message_preview=$3 WHERE id=$1 AND active_turn_id=$2`, call.Session, call.Turn, summary)
 	})
 	log.Printf("event=approval_requested activity_id=%s operation=%s", activity, op)
 	timer := time.NewTimer(time.Until(deadline))

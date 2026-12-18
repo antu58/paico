@@ -53,14 +53,13 @@ func TestDeletedAccountFencesBackgroundWork(t *testing.T) {
 	worker := reauditInsertWorker(a, p, bot, "device", "codex", "running", session)
 	secret := digest(id())
 	t.Setenv("CLOUD_NODE_SECRET", secret)
-	if exists(ctx, a.db, "SELECT FROM user_profiles WHERE user_id=$1 AND avatar_file_id IS NOT NULL", p.UserID) {
+	if exists(ctx, a.db, "SELECT FROM users WHERE id=$1 AND avatar_file_id IS NOT NULL", p.UserID) {
 		t.Fatal("fixture must not depend on an avatar")
 	}
 	schedule := id()
 	exec(ctx, a.db, `WITH definition AS (INSERT INTO items(user_id,id,bot_id,title) VALUES ($1,$2,$3,'schedule') RETURNING id)
- INSERT INTO scheduled_tasks(task_id,user_id,id,executor_bot_id,schedule_kind,interval_seconds,content,next_run_at)
-        VALUES($2,$1,$2,$3,'interval',3600,'review',now()-interval '1 hour')`, p.UserID, schedule, bot)
-	exec(ctx, a.db, `INSERT INTO schedule_run_requests(user_id,schedule_id) VALUES($1,$2)`, p.UserID, schedule)
+ INSERT INTO scheduled_tasks(task_id,user_id,id,executor_bot_id,schedule_kind,interval_seconds,content,next_run_at,request_id,retry,requested_at)
+        VALUES($2,$1,$2,$3,'interval',3600,'review',now()-interval '1 hour',$4,false,now())`, p.UserID, schedule, bot, id())
 	var hook protocol.BotWebhookCredential
 	must(json.Unmarshal(callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/webhooks", "createBotWebhook", `{"name":"review"}`, false, 201).Body.Bytes(), &hook))
 	inbound := func() int {
@@ -157,7 +156,7 @@ func TestDeletedAccountFencesBackgroundWork(t *testing.T) {
 		t.Fatal("access survived deletion")
 	}
 	if exists(ctx, a.db, `SELECT FROM scheduled_tasks WHERE user_id=$1 AND (enabled OR status='active')
-       UNION ALL SELECT FROM schedule_run_requests WHERE user_id=$1
+       UNION ALL SELECT FROM scheduled_tasks WHERE user_id=$1 AND request_id IS NOT NULL
        UNION ALL SELECT FROM connectors WHERE user_id=$1 AND enabled
        UNION ALL SELECT FROM bot_webhook_deliveries WHERE user_id=$1 AND status IN ('accepted','running')`, p.UserID) {
 		t.Fatal("active work survived deletion")

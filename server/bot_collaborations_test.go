@@ -142,7 +142,7 @@ func (f *collaborationFixture) worker(session, bot, node, status string) string 
 
 func (f *collaborationFixture) workerOnTask(session, bot, node, status, task string) string {
 	w := id()
-	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status,task_id,collaboration_id,root_origin) VALUES($1,$2,$3,$4,$5,'claude','fixture',$6,$7,nullif($8,''),(SELECT c.id FROM task_cards c JOIN bot_sessions s ON s.id=c.target_session_id AND s.active_turn_id=c.turn_id WHERE s.id=$6 AND c.status='running'),'owner_workbench')`, f.p.UserID, w, bot, f.p.Subject, node, session, status, task)
+	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status,task_id,collaboration_id,root_origin) VALUES($1,$2,$3,$4,'claude','fixture',$5,$6,nullif($7,''),(SELECT c.id FROM task_cards c JOIN bot_sessions s ON s.id=c.target_session_id AND s.active_turn_id=c.turn_id WHERE s.id=$5 AND c.status='running'),'owner_workbench')`, f.p.UserID, w, bot, node, session, status, task)
 	return w
 }
 
@@ -211,7 +211,7 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 		t.Fatal("second receipt out of order")
 	}
 	d.saveOutcome(second, chatModelReply{Text: "收齐"}, nil)
-	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND status='running' AND has_unread`, f.origin)
+	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND status='running' AND unread_count>0`, f.origin)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, otherWorker)
 	f.fact(`SELECT 1 FROM workspace_change_log WHERE resource_type='collaboration' AND resource_id=$1`, key)
 	f.fact(`SELECT 1 FROM workspace_change_log WHERE resource_type='message' AND resource_id=$1`, x["origin_message_id"])
@@ -257,7 +257,7 @@ func TestBotCollaborationDepthCycleAndOwnerScope(t *testing.T) {
 	for _, c := range []callContext{
 		{Actor: f.p, Bot: f.bots[0], Permission: "read_only", Project: f.project, Until: f.p.Expires},
 		{Actor: f.p, Bot: f.bots[0], Permission: "plain_chat", External: true, Session: f.origin, Turn: f.turn, Until: f.p.Expires},
-		{Actor: f.p, Bot: f.bots[0], Permission: "plain_chat", External: true, Webhook: webhookTurn{ID: id(), Permission: "read_only"}, Session: f.origin, Turn: f.turn, Until: f.p.Expires},
+		{Actor: f.p, Bot: f.bots[0], Permission: "plain_chat", External: true, RootOrigin: originWebhook, Session: f.origin, Turn: f.turn, Until: f.p.Expires},
 	} {
 		token := id() + id()
 		f.a.calls[token] = c
@@ -526,7 +526,7 @@ func TestBotCollaborationBackgroundPoolAndScopedWake(t *testing.T) {
 	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND target_session_id=$1 AND kind='receipt' AND turn_id IS NULL)=2`, f.origin)
 	f.a.finishPlainChat(f.p, f.origin, f.turn, "原轮次完成", "", true)
 	wait(`SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='已读回执，继续处理')=2`, f.origin)
-	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND has_unread`, f.origin)
+	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND unread_count>0`, f.origin)
 }
 
 func TestBotCollaborationFollowUpFencesEarlierReplies(t *testing.T) {

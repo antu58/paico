@@ -41,9 +41,9 @@ func TestDecoupledBaseline(t *testing.T) {
 		{"SELECT 1 FROM project_groups WHERE user_id=$1 AND id=$2 AND code='PG-001'", []any{user, group}},
 		{"SELECT 1 FROM project_bots WHERE user_id=$1 AND project_id=$2 AND bot_id=$3", []any{user, project, member}},
 		{"SELECT 1 FROM project_group_bots WHERE user_id=$1 AND group_id=$2 AND bot_id=$3", []any{user, group, manager}},
-		{"SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND project_id IS NULL AND group_id IS NULL AND NOT is_protected", []any{user, member}},
-		{"SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND NOT is_protected", []any{user, manager}},
-		{"SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND is_protected", []any{user, secretary}},
+		{"SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND kind='project'", []any{user, member}},
+		{"SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND kind='project'", []any{user, manager}},
+		{"SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND kind='secretary'", []any{user, secretary}},
 		{"SELECT 1 FROM bot_sessions WHERE id=$1 AND bot_id=$2", []any{session, member}},
 	} {
 		if !exists(ctx, db, check.sql, check.args...) {

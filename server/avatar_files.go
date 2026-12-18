@@ -359,9 +359,9 @@ func (a *app) backfillBotAvatars(ctx context.Context, catalog map[string]avatarA
 		SET avatar=c.id, avatar_file_id=c.file_id, avatar_filename=c.filename
 		FROM jsonb_to_recordset($1::jsonb) AS c(id text, file_id text, filename text)
 		WHERE c.id=CASE
-		    WHEN b.is_protected AND ($2::jsonb ->> b.avatar IS NULL
+		    WHEN b.kind='secretary' AND ($2::jsonb ->> b.avatar IS NULL
 		        OR ($5::boolean AND $2::jsonb ->> b.avatar = $3::text)) THEN $4::text
-		    WHEN NOT b.is_protected AND b.avatar=$4::text THEN $3::text
+		    WHEN b.kind<>'secretary' AND b.avatar=$4::text THEN $3::text
 		    ELSE COALESCE($2::jsonb ->> b.avatar, $3::text)
 		  END
 		  AND (b.avatar,b.avatar_file_id,b.avatar_filename)
@@ -461,8 +461,4 @@ func (a *app) avatarContent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	w.Header().Set("ETag", "\""+ticket.Asset.Hash+"\"")
 	_, _ = w.Write(body)
-}
-func (a *app) protectedAvatar(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Allow", "GET")
-	jsonOut(w, 405, map[string]string{"error": "system avatar is protected", "code": "AVATAR_PROTECTED"})
 }

@@ -78,7 +78,7 @@ func relayOne(ctx context.Context, db *sql.DB, js nats.JetStreamContext) (bool, 
 	var row int64
 	var attempts int
 	e := DomainEvent{Source: domainEventSource}
-	err = t.QueryRowContext(ctx, `SELECT id,message_id,event_type,subject,created_at,user_id,payload,attempts FROM domain_event_outbox
+	err = t.QueryRowContext(ctx, `SELECT id,message_id,event_type,'skiff.events.'||event_type,created_at,user_id,payload,attempts FROM domain_event_outbox
  WHERE published_at IS NULL AND next_attempt_at<=now() ORDER BY next_attempt_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&row, &e.MessageID, &e.Type, &e.Subject, &e.OccurredAt, &e.UserID, &e.Data, &attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

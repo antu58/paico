@@ -345,11 +345,7 @@ func TestWorkspaceSearch(t *testing.T) {
 		func(c *callContext) { c.Permission = "lookup_only" },
 		func(c *callContext) { c.External = true },
 		func(c *callContext) { c.External = true; c.IM = true },
-		func(c *callContext) { c.Webhook = webhookTurn{ID: id(), Permission: "analyze_only"}; c.External = true },
-		func(c *callContext) {
-			c.Webhook = webhookTurn{ID: id(), Permission: "auto_dispatch"}
-			c.External = true
-		},
+		func(c *callContext) { c.RootOrigin = originWebhook },
 		func(c *callContext) { c.Project = direct },
 		func(c *callContext) { c.Scheduled = true },
 		func(c *callContext) { c.Collaboration = true },
@@ -373,8 +369,7 @@ func TestWorkspaceSearch(t *testing.T) {
 	exec(ctx, db, "UPDATE session_messages SET turn_id=$2 WHERE id=$1", msg(webhook, "user", "外部提问", recent), turn)
 	tool(connectorCall, map[string]any{"query": "飞书"}, 403)
 
-	// Reject fully valid external grants as well as malformed ones; proving
-	// the live connector and leased turn are valid rules out a false positive.
+	// Even a live legacy webhook turn has no callback authority.
 	for _, permission := range []string{"analyze_only", "auto_dispatch"} {
 		connector, public, delivery, externalTurn := id(), id(), id(), id()
 		externalSession := session(owner, alice, "外部事件", "webhook", recent, false)
@@ -383,14 +378,11 @@ func TestWorkspaceSearch(t *testing.T) {
 			VALUES($1,$2,'webhook','合法入口',true,$3,$4,'connector-secret-marker',$5)`,
 			owner.UserID, connector, alice, public, config)
 		exec(ctx, db, "UPDATE bot_sessions SET connector_id=$2,status='running',active_turn_id=$3 WHERE id=$1", externalSession, connector, externalTurn)
-		exec(ctx, db, `INSERT INTO bot_webhook_deliveries(id,webhook_id,user_id,bot_id,session_id,status,permission)
-			VALUES($1,$2,$3,$4,$5,'running',$6)`, delivery, connector, owner.UserID, alice, externalSession, permission)
+		exec(ctx, db, `INSERT INTO bot_webhook_deliveries(id,webhook_id,user_id,bot_id,session_id,status)
+			VALUES($1,$2,$3,$4,$5,'running')`, delivery, connector, owner.UserID, alice, externalSession)
 		external := call
 		external.Session, external.Turn, external.External = externalSession, externalTurn, true
-		external.Webhook = webhookTurn{ID: connector, DeliveryID: delivery, Permission: permission}
-		if !webhookTurnValid(ctx, db, external.Webhook, owner, alice, externalSession, externalTurn, false) {
-			t.Fatal("fixture is not a valid live Webhook")
-		}
+		external.RootOrigin = originWebhook
 		tool(external, map[string]any{"query": "飞书"}, 403)
 	}
 	externalSession, connector, appID, externalTurn := session(owner, alice, "外部飞书", "feishu", recent, false), id(), id(), id()

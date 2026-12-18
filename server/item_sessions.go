@@ -50,5 +50,5 @@ func (a *app) syncItemSession(ctx context.Context, t *sql.Tx, p actor, key, call
 		changed(ctx, t, "UPDATE session_messages SET item_id=$2 WHERE id=$1", activity, key)
 	}
 	refreshSessionNeedsYou(ctx, t, p.UserID, session)
-	exec(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, session, textPreview(title, 160))
+	exec(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, session, textPreview(title, 160))
 }

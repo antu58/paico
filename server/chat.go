@@ -229,6 +229,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	call, ok := a.calls[token]
 	a.callsMu.Unlock()
 	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
+	require(call.RootOrigin != originWebhook || call.IngressID != "", 403, "webhook admission required")
 	p, ctx, bot := call.Actor, r.Context(), call.Bot
 	taskResult := func(status int, v any) {
 		if mask := a.sourceMask(ctx, a.db, p.UserID); mask != nil {
@@ -315,9 +316,6 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		require(!modelAction || operation != "", 400, "missing tool operation ID")
 		ctx = withToolIntent(ctx, call, name, operation, i)
 	}
-	if call.Webhook.ID != "" {
-		a.checkWebhookLease(ctx, call, tool)
-	}
 	if !modelAction {
 		ctx = a.authorizeTool(ctx, call, tool)
 	}
@@ -333,11 +331,6 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	// A lost response must not replay an attempted side effect.
 	if (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {
 		changed(ctx, a.db, `UPDATE task_cards SET effect_attempted=true WHERE target_session_id=$1 AND turn_id=$2 AND user_id=$3 AND status='running' AND lease_until>clock_timestamp()`, call.Session, call.Turn, p.UserID)
-	}
-	if tool == "webhook_needs_attention" {
-		exec(ctx, a.db, "UPDATE bot_webhook_deliveries SET needs_attention=true WHERE id=$1 AND status='running'", call.Webhook.DeliveryID)
-		w.WriteHeader(204)
-		return
 	}
 	if tool == "request_external_admission" {
 		a.requestExternalAdmission(ctx, call, i)
@@ -513,14 +506,8 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	case "list_secrets":
 		jsonOut(w, 200, many(ctx, a.db, "SELECT s.handle,s.kind,s.description"+grantedSecrets+" ORDER BY s.handle", p.UserID, bot))
 	case "lookup_nodes":
-		project := i.str("project_id")
-		if project == "" {
-			project = call.Project
-		}
-		if project != "" {
-			require(call.IngressID == "" && a.projectAccess(ctx, a.db, p, safeID(project)) && (call.Project == "" || call.Project == project), 403, "project access denied")
-		}
-		jsonOut(w, 200, a.lookupNodes(ctx, a.db, p, project, i.yes("online_only")))
+		scheduleFields(i, "online_only")
+		jsonOut(w, 200, a.lookupNodes(ctx, a.db, p, i.yes("online_only")))
 	case "list_projects":
 		jsonOut(w, 200, a.sourceMask(ctx, a.db, p.UserID).json(many(ctx, a.db, projectSelect, p.UserID)))
 	case "list_skills":

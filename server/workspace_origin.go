@@ -40,8 +40,6 @@ func (c callContext) origin() string {
 	switch {
 	case c.Permission == "memory_upkeep":
 		return originMemory
-	case c.Webhook.ID != "":
-		return originWebhook
 	case c.IM || c.External:
 		return originIM
 	case c.Collaboration || c.Scheduled:
@@ -57,14 +55,13 @@ func (c callContext) origin() string {
 type turnPass struct {
 	mode, audience                                 string
 	direct, internal, workspace, execute, original bool
-	shared, connector, bound, upkeep, readOnly     bool
+	shared, bound, upkeep, readOnly                bool
 }
 
 func (c callContext) pass() turnPass {
 	p := turnPass{mode: "none", audience: externalMemoryAudience}
 	p.shared = c.Project != "" && (c.Permission == "read_only" || c.Permission == "full")
-	p.connector = c.IM || c.Webhook != (webhookTurn{})
-	if c.Project != "" || c.External || p.connector {
+	if c.Project != "" || c.External || c.IM {
 		return p
 	}
 	p.bound = c.Permission == "plain_chat" && c.Session != "" && c.Turn != ""

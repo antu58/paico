@@ -46,7 +46,7 @@ func (a *app) askTask(ctx context.Context, t *sql.Tx, user, task, session, quest
 	card := map[string]any{"kind": "worker-decision", "decision_kind": "task-question", "title": title, "description": question, "target_kind": "task", "target_id": task,
 		"worker_decision": map[string]any{"worker_id": activity, "question_id": activity, "kind": "decision", "title": title, "summary": question, "options": options, "allow_custom_input": true}}
 	insertDecision(ctx, t, user, session, turn, task, activity, question, card, nil, nil)
-	changed(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,has_unread=true,last_message_at=clock_timestamp(),last_message_preview=$3 WHERE user_id=$1 AND id=$2`, user, session, textPreview(question, 160))
+	changed(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=clock_timestamp(),last_message_preview=$3 WHERE user_id=$1 AND id=$2`, user, session, textPreview(question, 160))
 	refreshSessionNeedsYou(ctx, t, user, session)
 }
 

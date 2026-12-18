@@ -85,7 +85,7 @@ func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
 	for range 2 {
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
-			a.proposeAdmission(ctx, t, p.UserID, bot, "shared", source, originIM, "guest", "核对公开资料")
+			a.proposeAdmission(ctx, t, p.UserID, bot, "shared", source, "guest", "核对公开资料")
 		})
 	}
 	var session, task, activity, approval string

@@ -19,6 +19,11 @@ func (a *app) me(w http.ResponseWriter, r *http.Request) {
 const projectMembers = `COALESCE((SELECT json_agg(json_build_object('bot_id',b.id,'name',b.name,'summary',b.summary,'relation_description',pb.relation_description,'updated_at',pb.updated_at) ORDER BY b.name,b.id) FROM project_bots pb JOIN bots b ON (b.user_id,b.id)=(pb.user_id,pb.bot_id) WHERE pb.user_id=x.user_id AND pb.project_id=x.id AND b.deleted_at IS NULL),'[]')`
 const projectNodeRelationProjection = `COALESCE((SELECT json_agg(json_build_object('project_id',pn.project_id,'node_id',pn.node_id,'node_name',coalesce(nullif(n.alias,''),n.name),'relation_description',pn.relation_description) ORDER BY pn.node_id) FROM project_nodes pn JOIN agent_nodes n ON (n.user_id,n.id)=(pn.user_id,pn.node_id) WHERE pn.user_id=x.user_id AND pn.project_id=x.id),'[]')`
 const projectSelect = `SELECT x.*,'[]'::json AS node_ids,NULL::text AS default_node_id,COALESCE((SELECT json_agg(b.bot_id ORDER BY b.bot_id) FROM project_bots b WHERE b.user_id=x.user_id AND b.project_id=x.id),'[]') AS bot_ids,` + projectMembers + ` AS members,` + projectNodeRelationProjection + ` AS node_relations FROM projects x WHERE x.user_id=$1`
+const botColumns = `x.chat_engine,x.chat_model,x.chat_thinking,x.user_id,x.id,NULL::text AS project_id,NULL::text AS group_id,
+ x.kind,'member'::text AS role_kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
+ ''::text AS model,''::text AS thinking,''::text AS worker_model,''::text AS worker_thinking,NULL::text AS default_node_id,
+ ''::text AS default_engine,x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.kind='secretary' AS is_protected,x.deleting_at,x.last_memory_upkeep_at`
+const botSelect = "SELECT " + botColumns + "," + botProjectRelations + " AS project_relations FROM bots x WHERE x.user_id=$1"
 const botProjectRelations = `COALESCE((SELECT json_agg(r ORDER BY r.code) FROM (SELECT p.id AS entity_id,'project'::text AS kind,p.id AS project_id,NULL::text AS group_id,p.code,p.name,pb.relation_description,pb.updated_at FROM project_bots pb JOIN projects p ON (p.user_id,p.id)=(pb.user_id,pb.project_id) WHERE pb.user_id=x.user_id AND pb.bot_id=x.id UNION ALL SELECT g.id,'project_group',NULL::text,g.id,g.code,g.name,gb.relation_description,gb.updated_at FROM project_group_bots gb JOIN project_groups g ON (g.user_id,g.id)=(gb.user_id,gb.group_id) WHERE gb.user_id=x.user_id AND gb.bot_id=x.id) r),'[]')`
 const skillSelect = `SELECT s.user_id,s.id AS skill_id,s.id,s.name,s.description,s.scope,s.builtin,s.builtin_mountable,s.recommended_roles,s.tags,s.recommended_skill_id,v.version,v.content_hash,v.source_type,v.source_ref,v.references_manifest AS references,jsonb_array_length(v.references_manifest) AS reference_count,v.created_at FROM skills s JOIN LATERAL (SELECT * FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1) v ON true WHERE s.user_id=$1 AND s.deleted_at IS NULL AND (NOT s.builtin OR s.builtin_mountable)`
 
@@ -34,7 +39,7 @@ func (a *app) listQuery(r *http.Request, t, onlyID string) (string, []any) {
 	case "projects":
 		query = projectSelect
 	case "bots":
-		query = "SELECT x.*," + botProjectRelations + " AS project_relations FROM bots x WHERE x.user_id=$1 AND x.deleted_at IS NULL"
+		query = botSelect + " AND x.deleted_at IS NULL"
 	case "items":
 		query = "SELECT x.* FROM items x WHERE x.user_id=$1"
 	case "skills":
@@ -247,7 +252,6 @@ func (a *app) deleteBotRows(ctx context.Context, t *sql.Tx, user, bot string) {
 		resolveScheduleNotifications(ctx, t, user, s.ID)
 	}
 	exec(ctx, t, `DELETE FROM scheduled_tasks WHERE user_id=$1 AND executor_bot_id=$2`, user, bot)
-	exec(ctx, t, `UPDATE scheduled_tasks SET creator_bot_id=NULL,updated_at=now() WHERE user_id=$1 AND creator_bot_id=$2`, user, bot)
 	exec(ctx, t, "DELETE FROM workers WHERE user_id=$1 AND bot_id=$2", user, bot)
 	changed(ctx, t, "DELETE FROM bots WHERE user_id=$1 AND id=$2", user, bot)
 }
@@ -392,20 +396,16 @@ func (a *app) projectNodes(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, many(ctx, a.db, projectNodeRelations+" ORDER BY pn.node_id", p.UserID, project))
 		return
 	}
-	if r.Method == "PATCH" {
-		a.requireOwner(r)
-		i := readInput(w, r)
-		scheduleFields(i, "relation_description")
-		description := a.deviceRelationDescription(i["relation_description"])
-		node := r.PathValue("nodeId")
-		tx(ctx, a.db, func(t *sql.Tx) {
-			userLock(ctx, t, p.UserID)
-			a.setProjectNodeRelation(ctx, t, p, project, node, description)
-		})
-		jsonOut(w, 200, one(ctx, a.db, projectNodeRelations+" AND pn.node_id=$3", p.UserID, project, node))
-		return
-	}
-	fail(http.StatusGone, "PROJECT_NODES_REMOVED: 项目已解绑设备，请在执行确认时选择设备")
+	a.requireOwner(r)
+	i := readInput(w, r)
+	scheduleFields(i, "relation_description")
+	description := a.deviceRelationDescription(i["relation_description"])
+	node := r.PathValue("nodeId")
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, p.UserID)
+		a.setProjectNodeRelation(ctx, t, p, project, node, description)
+	})
+	jsonOut(w, 200, one(ctx, a.db, projectNodeRelations+" AND pn.node_id=$3", p.UserID, project, node))
 }
 
 func (a *app) memory(w http.ResponseWriter, r *http.Request) {

@@ -427,9 +427,8 @@ func (a *app) adminCloudAgents(w http.ResponseWriter, r *http.Request) {
 		a.refreshCloudAgents(ctx, false, false)
 	case "POST":
 		a.refreshCloudAgents(ctx, true, true)
-	case "PATCH", "DELETE":
+	case "PATCH":
 		engine := r.PathValue("engine")
-		require(r.Method != "DELETE", 409, "云端智能体仅支持启用或关闭，不支持删除")
 		require(validChatEngine(engine), 400, "invalid cloud agent engine")
 		i := readInput(w, r)
 		var enabled *bool

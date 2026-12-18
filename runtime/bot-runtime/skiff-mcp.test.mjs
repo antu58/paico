@@ -55,6 +55,10 @@ test("legacy full reads owner memory only outside a project and never saves",()=
     assert.equal(ops(denied),undefined);
   const project={...owner,project_id:"project",allowed_tools:["lookup_projects","lookup_bots","list_project_tasks"]};
   assert.ok(authorizeTool(project,"tasks",{action:"list"}));
+  const shared={...project,permission:"read_only"};
+  assert.ok(!findActions(shared,"tasks.read_report").actions?.some(a=>a.action==="tasks.read_report"));
+  assert.ok(!authorizeTool(shared,"use_action",{action:"tasks.read_report",input:{task_code:"T-001",report_id:"report"}}));
+  assert.ok(!authorizeTool({allowed_tools:["lookup_nodes"]},"use_action",{action:"devices.list",input:{project_id:"project"}}));
   assert.ok(!authorizeTool(project,"tasks",{action:"create",title:"test"}));
   assert.ok(!authorizeTool(project,"use_action",{action:"admissions.request",input:{task:"test"}}));
 });

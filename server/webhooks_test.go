@@ -269,7 +269,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 		t.Fatal("bad defaults")
 	}
 	var cipher string
-	must(db.QueryRowContext(ctx, "SELECT secret_ciphertext FROM bot_webhooks WHERE id=$1", standard.Webhook.ID).Scan(&cipher))
+	must(db.QueryRowContext(ctx, "SELECT inbound_secret_ciphertext FROM connectors WHERE id=$1", standard.Webhook.ID).Scan(&cipher))
 	if cipher == standard.Secret || a.decrypt(cipher) != standard.Secret {
 		t.Fatal("unsafe credential storage")
 	}
@@ -289,7 +289,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	want(inbound(protocol.BotWebhookCredential{Webhook: protocol.BotWebhook{PublicID: "wh_missing"}}, body, nil), 404)
 	want(inbound(standard, make([]byte, (1<<20)+1), nil), 413)
 	want(inbound(standard, body, http.Header{"X-Webhook-Token": {"bad"}}), 401)
-	if !exists(ctx, db, "SELECT 1 FROM bot_webhooks WHERE id=$1 AND last_status='rejected_signature' AND NOT last_signature_valid", standard.Webhook.ID) {
+	if !exists(ctx, db, "SELECT 1 FROM connectors WHERE id=$1 AND last_status='rejected_signature' AND NOT last_signature_valid", standard.Webhook.ID) {
 		t.Fatal("missing failed signature status")
 	}
 	patch(standard, map[string]any{"enabled": false}, 200)
@@ -430,7 +430,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 		must(json.Unmarshal(manage("POST", "/api/v1/bots/"+b+"/webhooks", "createBotWebhook", p, map[string]any{"name": "delete-fixture"}, 201), &c))
 		exec(ctx, db, "UPDATE bots SET "+column+"=now() WHERE id=$1 AND user_id=$2", b, p.UserID)
 		want(inbound(c, body, sign(c, body, "deleted-bot")), 404)
-		if column == "deleted_at" && exists(ctx, db, "SELECT 1 FROM bot_webhooks WHERE id=$1", c.Webhook.ID) {
+		if column == "deleted_at" && exists(ctx, db, "SELECT 1 FROM connectors WHERE id=$1", c.Webhook.ID) {
 			t.Fatal("member deletion left webhook row")
 		}
 		if column == "deleting_at" {

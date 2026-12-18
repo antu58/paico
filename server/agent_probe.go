@@ -100,16 +100,6 @@ func probeJSON(probes []protocol.AgentProbeStatus) string {
 	return string(b)
 }
 
-func foundProbeEngines(probes []protocol.AgentProbeStatus) []string {
-	detected := []string{}
-	for _, p := range probes {
-		if p.Found {
-			detected = append(detected, p.Engine)
-		}
-	}
-	return detected
-}
-
 // Legacy nodes can advertise configured adapters without a full probe list.
 // Preserve that execution capability in the same sanitized probe snapshot.
 func legacyPersonalDetection(detected []string, reported map[string]bool) []string {

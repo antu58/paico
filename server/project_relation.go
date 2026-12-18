@@ -92,7 +92,7 @@ func (a *app) proposeProjectRelation(ctx context.Context, call callContext, i in
 		requireWorkspaceTurn(ctx, t, call)
 		a.checkProjectText(ctx, t, call.Actor.UserID, p.Name, p.Description, p.ContextNote, p.RelationDescription)
 		content := localized(lang, "请确认以下项目关系。", "Confirm the project membership below.")
-		changed(ctx, t, `UPDATE bot_sessions SET updated_at=now(),last_message_at=now(),last_message_preview=$5,has_unread=true,unread_count=unread_count+1
+		changed(ctx, t, `UPDATE bot_sessions SET updated_at=now(),last_message_at=now(),last_message_preview=$5,unread_count=unread_count+1
 		 WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND status='running' AND close_after_turn_id IS NULL`, call.Actor.UserID, call.Session, call.Bot, call.Turn, content)
 		var card map[string]any
 		result = p.localizedCard(lang)
@@ -163,7 +163,7 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 			if !exists(ctx, t, "SELECT 1 FROM "+table+" WHERE user_id=$1 AND code=$2", p.UserID, proposal.Code) {
 				stale = true
 				resultText = localized(lang, "原项目已删除，此次项目确认已失效。", "The project was deleted. This confirmation has expired.")
-				changed(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, resultText)
+				changed(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, resultText)
 				settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), "expired")
 				exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, resultText)
 				return
@@ -213,7 +213,7 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_project_id,created_group_id,created_at) VALUES($1,$2,'assistant',$3,$4,$5,clock_timestamp())", id(), session, resultText, projectID, groupID)
-		changed(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, resultText)
+		changed(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, resultText)
 		cardStatus := "confirmed"
 		if choice == "skip" {
 			cardStatus = "canceled"

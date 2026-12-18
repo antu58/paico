@@ -37,11 +37,11 @@ func insertDecision(ctx context.Context, t *sql.Tx, user, session, turn, task, a
 	}
 	display := string(mustJSON(card))
 	// Store the private proposal separately from the public, immutable display.
-	changed(ctx, t, `INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,turn_id,kind,target_kind,target_id,intent_key,target_digest,payload_json,expires_at)
+	changed(ctx, t, `INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,turn_id,kind,target_kind,target_id,target_digest,payload_json,expires_at)
     SELECT $1,$2,i.id,coalesce(w.task_epoch,i.epoch),$4,nullif($5,''),coalesce($6::jsonb->>'decision_kind',$6::jsonb->>'kind'),
       coalesce($6::jsonb->>'target_kind',$6::jsonb->>'kind'),
       coalesce($6::jsonb->>'target_id',$6::jsonb#>>'{worker_decision,worker_id}',$6::jsonb->>'approval_id',$2),
-      $2,$7,jsonb_build_object('card',$6::jsonb,'proposal',$8::jsonb),($6::jsonb->>'expires_at')::timestamptz
+      $7,jsonb_build_object('card',$6::jsonb,'proposal',$8::jsonb),($6::jsonb->>'expires_at')::timestamptz
     FROM items i LEFT JOIN workers w ON (w.user_id,w.task_id,w.id)=(i.user_id,i.id,$6::jsonb#>>'{worker_decision,worker_id}')
     WHERE i.user_id=$1 AND i.id=$3`, user, activity, task, session, turn, display, digest(string(mustJSON([]any{card, payload}))), body)
 	exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,turn_id,content,question_card,decision_payload,execution_route,created_at)
@@ -126,7 +126,7 @@ func (a *app) cancelSessionConfirmation(w http.ResponseWriter, r *http.Request, 
 		a.chatSessionBot(ctx, t, p, session)
 		lockProposal(ctx, t, p.UserID, session, kind, i, nil)
 		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), "canceled")
-		changed(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
+		changed(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, content)
 	})
 	jsonOut(w, 200, map[string]any{"session_id": session, "text": content, "canceled": true})

@@ -18,26 +18,23 @@ import (
 // execution results through the messages that initiated each worker.
 const chatSessionOwner = `user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL)`
 const chatSessionRecent = ` ORDER BY last_message_at DESC,id ASC`
-const chatSessionColumns = `id,user_id,bot_id,title,title_customized,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
+const chatSessionColumns = `id,user_id,bot_id,title,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
     CASE WHEN active_turn_id IS NOT NULL OR EXISTS (
       SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id
         AND w.status IN ('queued','running','waiting_user')) OR EXISTS (
       SELECT 1 FROM task_cards c WHERE c.to_kind='pai' AND c.user_id=bot_sessions.user_id AND
         ((c.origin_session_id=bot_sessions.id AND c.need_callback) OR c.target_session_id=bot_sessions.id) AND c.status IN ('pending','running'))
-    THEN 'running' ELSE status END AS status,chat_engine,chat_model,chat_thinking,active_turn_id,deleting_at,unread_count,has_unread,needs_you,last_read_at,last_message_at,
+    THEN 'running' ELSE status END AS status,chat_engine,chat_model,chat_thinking,active_turn_id,deleting_at,unread_count,unread_count>0 AS has_unread,needs_you,last_read_at,last_message_at,
     last_message_preview,created_at,updated_at,` + eventbus.SessionActivitySQL + ` AS runtime_activity,
-    COALESCE((SELECT jsonb_agg(w.value ORDER BY m.created_at,m.id,w.ordinality) FROM session_messages m
-        CROSS JOIN LATERAL jsonb_array_elements(m.worker_ids) WITH ORDINALITY w WHERE m.session_id=bot_sessions.id),'[]') AS worker_ids,
-    COALESCE((SELECT jsonb_agg(w.value ORDER BY m.created_at,m.id,w.ordinality) FROM session_messages m
-        CROSS JOIN LATERAL jsonb_array_elements(m.workers) WITH ORDINALITY w WHERE m.session_id=bot_sessions.id),'[]') AS workers` + "," + sessionDraftAttachments
+    '[]'::jsonb AS worker_ids,'[]'::jsonb AS workers,` + sessionDraftAttachments
 
 const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
     (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND
       (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND c.target_session_id=m.session_id)) LIMIT 1) card) AS task_card,
     CASE WHEN m.role='assistant' THEN m.queue_input->'secret_export_card' END AS secret_export_card,
     m.thinking,m.question_card,m.execution_route,m.created_project_id,m.created_group_id,m.created_at,
-    m.item_id,m.worker_ids,m.workers,m.card_status,m.status,m.error,m.turn_id,m.attachment_count,
-    m.queue_input->>'client_message_id' AS client_message_id,coalesce(m.reply_to_message_id,m.queue_input->>'failed_source') AS reply_to_message_id,m.queue_input->>'activity_turn_id' AS activity_turn_id,m.webhook_origin,m.queue_input->'retryable' AS retryable,m.interrupted,m.engine_switch,m.queue_input->'source' AS source,
+    m.item_id,'[]'::jsonb AS worker_ids,'[]'::jsonb AS workers,m.card_status,m.status,m.error,m.turn_id,m.attachment_count,
+    m.queue_input->>'client_message_id' AS client_message_id,coalesce(m.reply_to_message_id,m.queue_input->>'failed_source') AS reply_to_message_id,m.queue_input->>'activity_turn_id' AS activity_turn_id,m.queue_input->'retryable' AS retryable,m.interrupted,m.engine_switch,m.queue_input->'source' AS source,
     COALESCE(m.queue_input->'local_files','[]'::jsonb) AS local_files`
 
 func localizedSessionTitle(ctx context.Context, q querier, user, s string) string {
@@ -123,7 +120,7 @@ func (a *app) chatSessionMessages(w http.ResponseWriter, r *http.Request) {
 func (a *app) readChatSession(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	a.chatSessionBot(ctx, a.db, p, key)
-	changed(ctx, a.db, `UPDATE bot_sessions SET unread_count=0,has_unread=false,last_read_at=now(),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)
+	changed(ctx, a.db, `UPDATE bot_sessions SET unread_count=0,last_read_at=now(),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)
 	jsonOut(w, 200, a.chatPreferenceRow(one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)))
 }
 
@@ -164,7 +161,6 @@ func (a *app) updateChatSession(w http.ResponseWriter, r *http.Request) {
 		// manufacture a live turn. Only /stop may interrupt an exact turn.
 		changed(ctx, t, `UPDATE bot_sessions SET
 		status=CASE WHEN $4::text IS NULL THEN status WHEN active_turn_id IS NOT NULL THEN 'running' ELSE `+sessionInactiveStatus+` END,
-		has_unread=COALESCE($5::boolean,has_unread),
 		unread_count=CASE WHEN $5::boolean IS NULL THEN unread_count WHEN $5 THEN GREATEST(1,unread_count) ELSE 0 END,
 		last_read_at=CASE WHEN $5::boolean=false THEN now() ELSE last_read_at END,
 		title=COALESCE($6::text,title),
@@ -397,7 +393,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 		reason := systemMessage(userLanguage(ctx, t, p.UserID), firstConfigured(append(failureReason, "回复失败，请重试")...))
 		feedback := recordReplyFailure(ctx, t, key, turn, reason)
 		exec(ctx, t, `UPDATE bot_sessions SET status=`+sessionInactiveStatus+`,active_turn_id=NULL,active_turn_expires_at=NULL,updated_at=now(),
-			needs_you=skiff_session_pending(id),has_unread=has_unread OR $2,unread_count=unread_count+CASE WHEN $2 THEN 1 ELSE 0 END,
+			needs_you=skiff_session_pending(id),unread_count=unread_count+CASE WHEN $2 THEN 1 ELSE 0 END,
 			last_message_at=CASE WHEN $2 THEN now() ELSE last_message_at END,last_message_preview=CASE WHEN $2 THEN $3 ELSE last_message_preview END WHERE id=$1`, key, feedback != "", textPreview(feedback, 160))
 		finishWorkspaceClose(ctx, t, p.UserID, key, turn, false)
 		return false
@@ -414,7 +410,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 			WHEN engine_handoff IS NOT NULL AND engine_handoff->>'from_engine'=active_turn_engine
 			AND (engine_handoff->>'previous_engine_generation')::integer=active_turn_generation AND $6<>''
 			THEN jsonb_set(engine_handoff,'{previous_external_session_id}',to_jsonb($6::text))
-			ELSE engine_handoff END,status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,needs_you=skiff_session_pending(id),unread_count=unread_count+($5<>'')::int,has_unread=has_unread OR $5<>'',last_message_at=CASE WHEN $5<>'' THEN now() ELSE last_message_at END,last_message_preview=coalesce(nullif($5,''),last_message_preview),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4`, p.UserID, p.Subject, key, turn, textPreview(content, 160), externalID, reply.historyAudience)
+			ELSE engine_handoff END,status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,needs_you=skiff_session_pending(id),unread_count=unread_count+($5<>'')::int,last_message_at=CASE WHEN $5<>'' THEN now() ELSE last_message_at END,last_message_preview=coalesce(nullif($5,''),last_message_preview),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4`, p.UserID, p.Subject, key, turn, textPreview(content, 160), externalID, reply.historyAudience)
 	must(err)
 	n, err := res.RowsAffected()
 	must(err)
@@ -510,7 +506,7 @@ func (a *app) runPlainChatModel(w http.ResponseWriter, ctx context.Context, p ac
 // Both foreground and scheduled turns use the same chat payload, scoped tool
 // capability and persisted transcript. The scheduled route stages filesystem
 // writes without holding the foreground inference/lease queue.
-func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn, messageID, name, persona, prompt string, target cloudChatTarget, externalID string, images []chatImage, scheduled bool, webhook ...webhookTurn) (chatModelReply, error) {
+func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn, messageID, name, persona, prompt string, target cloudChatTarget, externalID string, images []chatImage, scheduled bool) (chatModelReply, error) {
 	im, _ := ctx.Value(imTurnContextKey{}).(bool)
 	payload := plainChatPayload(p, bot, key, name, persona, target.Model, target.Thinking, prompt)
 	payload["session_key"] = chatRuntimeKey(p, key, target.Generation)
@@ -532,11 +528,6 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	collaboration, _ := ctx.Value(collaborationContextKey{}).(bool)
 	handoff := make(chan struct{}, 1)
 	call := callContext{handoff: handoff, Actor: p, Bot: bot, ChatEngine: target.Engine, External: im, IM: im, Collaboration: collaboration, Permission: "plain_chat", Session: key, Turn: turn, SourceMessageID: messageID, Until: until, Scheduled: scheduled}
-	if len(webhook) > 0 {
-		call.Webhook, call.External = webhook[0], true
-		payload["webhook_permission"] = call.Webhook.Permission
-		payload["external"] = true
-	}
 	var pass turnPass
 	var delivery *memoryDelivery
 	var profileSeen int64

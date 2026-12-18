@@ -165,7 +165,7 @@ func TestDeviceAliasProjectSSE(t *testing.T) {
 	project, worker := id(), id()
 	exec(ctx, a.db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Alias project')", p.UserID, project)
 	exec(ctx, a.db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'desk',$2,'Original','desktop')", p.UserID, p.Subject)
-	exec(ctx, a.db, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task) VALUES($1,$2,$3,$4,$5,'desk','claude','task')", p.UserID, worker, bot, p.Subject, project)
+	exec(ctx, a.db, "INSERT INTO workers(user_id,id,bot_id,project_id,node_id,engine,task) VALUES($1,$2,$3,$4,'desk','claude','task')", p.UserID, worker, bot, project)
 	// Discard fixture setup events before the live subscribers connect.
 	exec(ctx, a.db, "DELETE FROM event_outbox")
 	get := func(path, op string) map[string]any {

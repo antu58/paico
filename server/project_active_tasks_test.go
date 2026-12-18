@@ -147,16 +147,16 @@ func TestProjectActiveTaskAuthorizationAndLegacyCards(t *testing.T) {
 	f.tool(f.sender, "list_project_active_tasks", map[string]any{"project_code": "PG-001"}, 400)
 	newCard := func(task string) string {
 		key := id()
-		exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task)
-			VALUES($1,$2,$3,$4,$5,'desk','claude',$6)`, user, key, member, f.p.Subject, f.project, task)
+		exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,project_id,node_id,engine,task)
+			VALUES($1,$2,$3,$4,'desk','claude',$5)`, user, key, member, f.project, task)
 		return key
 	}
 	first := newCard("旧记录 Bearer private-fixture")
 	t.Setenv("FIXTURE_PASSWORD", "dont-expose-fixture")
 	last := newCard("旧卡 https://admin:sensitive-url@host.example/path dont-expose-fixture")
 	key := id()
-	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task)
-		VALUES($1,$2,$3,$4,'desk','claude','unbound')`, user, key, member, f.p.Subject)
+	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task)
+		VALUES($1,$2,$3,'desk','claude','unbound')`, user, key, member)
 	list := f.tool(f.sender, "list_project_active_tasks", nil, 200)["active_tasks"].([]any)
 	if len(list) != 2 || list[0].(map[string]any)["worker_id"] != last || list[1].(map[string]any)["worker_id"] != first || strings.Contains(string(mustJSON(list)), "private-fixture") || strings.Contains(string(mustJSON(list)), "sensitive-url") || strings.Contains(string(mustJSON(list)), "dont-expose-fixture") || list[1].(map[string]any)["session_id"] != nil {
 		t.Fatal("legacy tasks, filtering or sort", list)

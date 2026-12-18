@@ -117,7 +117,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	for !exists(ctx, db, "SELECT 1 FROM workers WHERE id=$1 AND status='succeeded'", worker) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !exists(ctx, db, `SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND s.has_unread AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.status='done') AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id)='任务完成摘要'`, session) {
+	if !exists(ctx, db, `SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND s.unread_count>0 AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.status='done') AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id)='任务完成摘要'`, session) {
 		t.Fatal("terminal summary/session did not converge")
 	}
 	messages := invoke(a.chatSessionMessages, "GET", session, "", 200)
@@ -143,7 +143,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	}
 	// B06: project-scoped worker is protected too.
 	projectWorker := id()
-	exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task) VALUES($1,$2,$3,$4,$5,'cloud','claude','fixture')", p.UserID, projectWorker, member, p.Subject, project)
+	exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,project_id,node_id,engine,task) VALUES($1,$2,$3,$4,'cloud','claude','fixture')", p.UserID, projectWorker, member, project)
 	remove("projects", project, 409)
 	exec(ctx, db, "UPDATE workers SET status='failed' WHERE id=$1", projectWorker)
 	// B05: use scoped lookup helpers and validate only bound data.
@@ -207,8 +207,6 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	if string(firstAfter) != string(firstBefore) || string(secondAfter) != string(secondBefore) || exists(ctx, db, "SELECT 1 FROM project_bots WHERE project_id=$1 AND bot_id=$2", project, other) {
 		t.Fatal("rollback changed project memory or relation")
 	}
-	// B08: deprecated write API is an explicit Gone, not a false success.
-	invoke(a.projectNodes, "POST", project, `{"node_id":"cloud"}`, 410)
 	// B09: cancel execution, preserve other real pending facts.
 	invoke(a.plainChat, "POST", itemBot, `{"session_id":"`+itemSession+`","message":"执行任务","execute":true,"node_id":"choose-device"}`, 200)
 	invoke(a.confirmExecution, "POST", itemSession, decisionInput(db, itemSession, `{"confirm":false}`), 200)

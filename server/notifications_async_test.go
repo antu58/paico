@@ -147,7 +147,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	session := seedSession(keep, "待删除会话")
 	seedWorker := func(bot, session string) string {
 		key := id()
-		exec(ctx, db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status) VALUES($1,$2,$3,$4,'cloud','claude','fixture',$5,'running')`, user, key, bot, owner, session)
+		exec(ctx, db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status) VALUES($1,$2,$3,'cloud','claude','fixture',$4,'running')`, user, key, bot, session)
 		return key
 	}
 	activeWorker := seedWorker(active, activeSession)

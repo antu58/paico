@@ -76,7 +76,7 @@ func (a *app) memoryUpkeepSettings(w http.ResponseWriter, r *http.Request) {
 			require(i["enabled"] != nil, 400, "需要 enabled 布尔值")
 			exec(ctx, t, "UPDATE users SET memory_upkeep_enabled=$2 WHERE id=$1", user, scheduleBool(i, "enabled", false))
 			if !i.yes("enabled") {
-				exec(ctx, t, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", user)
+				exec(ctx, t, "UPDATE memory_upkeep_state SET turn_id=NULL,expires_at=NULL WHERE user_id=$1", user)
 			}
 		}
 		must(t.QueryRowContext(ctx, `SELECT memory_upkeep_enabled,(SELECT count(*) FROM bots WHERE user_id=$1 AND deleted_at IS NULL AND deleting_at IS NULL)
@@ -88,7 +88,7 @@ func (a *app) memoryUpkeepSettings(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, map[string]any{"enabled": enabled && c.enabled, "interval_minutes": c.interval.Minutes(), "active_bots_eligible": bots, "schedule_mode": "nightly", "nightly_hour": c.hour, "timezone": c.zone.String()})
 }
 func (a *app) validMemoryUpkeep(ctx context.Context, q querier, call callContext) bool {
-	return call.Permission == "memory_upkeep" && call.Turn != "" && memoryUpkeepConfig().enabled && exists(ctx, q, `SELECT 1 FROM bot_memory_upkeep_leases l
+	return call.Permission == "memory_upkeep" && call.Turn != "" && memoryUpkeepConfig().enabled && exists(ctx, q, `SELECT 1 FROM memory_upkeep_state l
 		JOIN users u ON u.id=l.user_id JOIN bots b ON (b.user_id,b.id)=(l.user_id,l.bot_id)
 		WHERE l.user_id=$1 AND l.bot_id=$2 AND l.turn_id=$3 AND l.expires_at>clock_timestamp()
 		AND u.subject=$4 AND u.memory_upkeep_enabled AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, call.Actor.UserID, call.Bot, call.Turn, call.Actor.Subject)
@@ -251,9 +251,9 @@ func (a *app) claimMemoryUpkeep(ctx context.Context, c upkeepConfig, user, bot s
 		var name, persona string
 		var p actor
 		var preferredZone string
-		err := t.QueryRowContext(ctx, `SELECT coalesce(pr.preferred_timezone,''),u.subject,b.name,b.persona,b.last_memory_upkeep_message_at,b.last_memory_upkeep_at,
+		err := t.QueryRowContext(ctx, `SELECT coalesce(u.preferred_timezone,''),u.subject,b.name,b.persona,b.last_memory_upkeep_message_at,b.last_memory_upkeep_at,
         coalesce(st.pressure_hash,''),coalesce(st.task_seq,0)
-            FROM bots b JOIN users u ON u.id=b.user_id AND u.deleted_at IS NULL LEFT JOIN user_profiles pr ON pr.user_id=u.id LEFT JOIN memory_upkeep_state st ON (st.user_id,st.bot_id)=(b.user_id,b.id) WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL AND b.deleting_at IS NULL
+            FROM bots b JOIN users u ON u.id=b.user_id AND u.deleted_at IS NULL LEFT JOIN memory_upkeep_state st ON (st.user_id,st.bot_id)=(b.user_id,b.id) WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL AND b.deleting_at IS NULL
 			AND u.memory_upkeep_enabled`, user, bot).Scan(&preferredZone, &p.Subject, &name, &persona, &after, &last, &pressureHash, &attempt.taskSeq)
 		if err == sql.ErrNoRows || !c.enabled {
 			return
@@ -262,15 +262,9 @@ func (a *app) claimMemoryUpkeep(ctx context.Context, c upkeepConfig, user, bot s
 		if loc, ok := region.Zone(preferredZone); ok {
 			c.zone = loc
 		}
-		var leaseTurn string
-		var leaseExpiry time.Time
-		err = t.QueryRowContext(ctx, `SELECT turn_id,expires_at FROM bot_memory_upkeep_leases WHERE user_id=$1 AND bot_id=$2
-			AND expires_at>clock_timestamp()`, user, bot).Scan(&leaseTurn, &leaseExpiry)
-		if err == nil {
+		if exists(ctx, t, "SELECT FROM memory_upkeep_state WHERE user_id=$1 AND bot_id=$2 AND expires_at>clock_timestamp()", user, bot) {
 			claim = upkeepBusy
 			return
-		} else if err != sql.ErrNoRows {
-			must(err)
 		}
 		if !explicit && exists(ctx, t, `SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND active_turn_id IS NOT NULL`, user, bot) {
 			claim = upkeepBusy
@@ -345,7 +339,7 @@ func (a *app) claimMemoryUpkeep(ctx context.Context, c upkeepConfig, user, bot s
 		attempt.payload, attempt.target = payload, target
 		attempt.call = callContext{Actor: p, Bot: bot, Permission: "memory_upkeep", Turn: turn, Until: p.Expires, MemoryTitleSessions: titleSessions, UpkeepBaselineFacts: len(idx.personal), UpkeepGuard: guard}
 		attempt.call.issueTools(payload)
-		exec(ctx, t, `INSERT INTO bot_memory_upkeep_leases(user_id,bot_id,turn_id,expires_at) VALUES($1,$2,$3,$4)
+		exec(ctx, t, `INSERT INTO memory_upkeep_state(user_id,bot_id,turn_id,expires_at) VALUES($1,$2,$3,$4)
 			ON CONFLICT(user_id,bot_id) DO UPDATE SET turn_id=excluded.turn_id,expires_at=excluded.expires_at`, user, bot, turn, p.Expires)
 		claim = upkeepClaimed
 	})
@@ -372,18 +366,15 @@ func (a *app) executeMemoryUpkeep(ctx context.Context, c upkeepConfig, attempt u
 		defer cancel()
 		tx(finishCtx, a.db, func(t *sql.Tx) {
 			userLock(finishCtx, t, user)
-			if !exists(finishCtx, t, "SELECT 1 FROM bot_memory_upkeep_leases WHERE user_id=$1 AND bot_id=$2 AND turn_id=$3", user, bot, turn) {
-				return
-			}
 			if ctx.Err() != nil {
-				exec(finishCtx, t, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1 AND bot_id=$2 AND turn_id=$3", user, bot, turn)
+				exec(finishCtx, t, "UPDATE memory_upkeep_state SET turn_id=NULL,expires_at=NULL WHERE user_id=$1 AND bot_id=$2 AND turn_id=$3", user, bot, turn)
 				return
 			}
 			if !a.validMemoryUpkeep(finishCtx, t, call) {
 				return
 			}
 			if !success {
-				exec(finishCtx, t, "UPDATE bot_memory_upkeep_leases SET expires_at=clock_timestamp()+$3::interval,turn_id='' WHERE user_id=$1 AND bot_id=$2", user, bot, c.cooldown.String())
+				exec(finishCtx, t, "UPDATE memory_upkeep_state SET expires_at=clock_timestamp()+$3::interval,turn_id='' WHERE user_id=$1 AND bot_id=$2 AND turn_id=$4", user, bot, c.cooldown.String(), turn)
 				log.Print("member memory upkeep deferred after model failure")
 				return
 			}
@@ -392,11 +383,9 @@ func (a *app) executeMemoryUpkeep(ctx context.Context, c upkeepConfig, attempt u
 				CASE WHEN $2::int<0 THEN '{"upkeep_consumed":true}'::jsonb ELSE jsonb_build_object('upkeep_offset',$2::int) END
 				WHERE id=$1`, mid, offset)
 			}
-			exec(finishCtx, t, `INSERT INTO memory_upkeep_state(user_id,bot_id,pressure_hash,task_seq) VALUES($1,$2,$3,$4)
-            ON CONFLICT(user_id,bot_id) DO UPDATE SET pressure_hash=excluded.pressure_hash,task_seq=greatest(memory_upkeep_state.task_seq,excluded.task_seq)`,
-				user, bot, attempt.pressureHash, attempt.taskSeq)
+			changed(finishCtx, t, "UPDATE memory_upkeep_state SET pressure_hash=$3,task_seq=greatest(task_seq,$4),turn_id=NULL,expires_at=NULL WHERE user_id=$1 AND bot_id=$2 AND turn_id=$5",
+				user, bot, attempt.pressureHash, attempt.taskSeq, turn)
 			exec(finishCtx, t, "UPDATE bots SET last_memory_upkeep_at=$3,last_memory_upkeep_message_at=$4 WHERE user_id=$1 AND id=$2", user, bot, c.now(), attempt.latest)
-			exec(finishCtx, t, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1 AND bot_id=$2", user, bot)
 		})
 	}()
 	raw, err := a.runtimeRequest(ctx, "/memory-upkeep", attempt.payload)

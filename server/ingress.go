@@ -72,12 +72,12 @@ func (a *app) intake(ctx context.Context, t *sql.Tx, user, bot, channel, key, so
 	if channel == "im" {
 		changed(ctx, t, "UPDATE connector_inbox SET admission_id=$3 WHERE user_id=$1 AND seq=$2", user, source, root)
 	} else {
-		changed(ctx, t, "UPDATE bot_webhook_deliveries SET admission_id=$3,needs_attention=$4 WHERE user_id=$1 AND id=$2", user, source, root, decision != "")
+		changed(ctx, t, "UPDATE bot_webhook_deliveries SET admission_id=$3 WHERE user_id=$1 AND id=$2", user, source, root)
 	}
 	if decision == "" {
 		queueIngress(ctx, t, root, session, goal, origin, root, task)
 	}
-	changed(ctx, t, "UPDATE bot_sessions SET unread_count=1,has_unread=true,last_message_at=now(),last_message_preview=$2 WHERE id=$1", session, title)
+	changed(ctx, t, "UPDATE bot_sessions SET unread_count=1,last_message_at=now(),last_message_preview=$2 WHERE id=$1", session, title)
 }
 
 func queueIngress(ctx context.Context, t *sql.Tx, message, session, goal, origin, grant, task string) {
@@ -201,8 +201,8 @@ func (a *app) settleIngress(ctx context.Context) {
 			if channel == "im" {
 				exec(ctx, t, "UPDATE connector_inbox SET state=CASE WHEN $3 THEN 'revoked' ELSE 'reply' END,reply_text=$4 WHERE user_id=$1 AND seq=$2 AND state='waiting'", r.User, source, stop, reply)
 			} else {
-				exec(ctx, t, `UPDATE bot_webhook_deliveries d SET status=$3,needs_attention=false,completed_at=now(),summary=$4,final_reply=$4,
-      callback_status=CASE WHEN $4<>'' AND EXISTS(SELECT FROM bot_webhooks w WHERE w.id=d.webhook_id AND w.callback_url<>'') THEN 'pending' ELSE '' END
+				exec(ctx, t, `UPDATE bot_webhook_deliveries d SET status=$3,completed_at=now(),final_reply=$4,
+      callback_status=CASE WHEN $4<>'' AND EXISTS(SELECT FROM `+webhookSource+` WHERE (w.user_id,w.bot_id,w.id)=(d.user_id,d.bot_id,d.webhook_id) AND w.callback_url<>'') THEN 'pending' ELSE '' END
       WHERE d.user_id=$1 AND d.id=$2 AND d.status='waiting'`, r.User, source, status, reply)
 				exec(ctx, t, "UPDATE connectors SET last_status=$3 WHERE user_id=$1 AND last_delivery_id=$2", r.User, source, status)
 			}

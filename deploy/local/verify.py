@@ -81,7 +81,7 @@ def main():
     assert set(grant)=={"url","expires_at","filename"} and grant["filename"]==avatar["avatar_filename"]
     with urllib.request.urlopen(API+grant["url"]) as response:
         assert response.status==200 and response.headers["Content-Type"]=="image/png" and response.read()[:8]==b"\x89PNG\r\n\x1a\n"
-    request("/bot-avatar-files/"+avatar["avatar_file_id"],"DELETE",expected=(403,405))
+    request("/bot-avatar-files/"+avatar["avatar_file_id"],"DELETE",expected=(403,404,405))
     request("/bots/"+secretary,"PATCH",{"avatar":"mascot:scallop"})
     changed_avatar=request("/bots/"+secretary)
     assert changed_avatar["avatar_filename"]!=avatar["avatar_filename"] and changed_avatar["avatar_file_id"]!=avatar["avatar_file_id"]
@@ -103,8 +103,8 @@ def main():
     assert len(request("/bots")) == 3
     changed = request("/projects/"+p1["id"],"PATCH",{"name":"项目 A 改名","context_note":"# 共享信息"})
     assert changed["code"] == p1["code"] and changed["context_note"] == "# 共享信息"
-    request("/projects/"+p1["id"]+"/nodes","POST",{"node_id":"cloud"},410)
-    request("/projects/"+p1["id"]+"/nodes/cloud","DELETE",expected=410)
+    request("/projects/"+p1["id"]+"/nodes","POST",{"node_id":"cloud"},(403,404,405))
+    request("/projects/"+p1["id"]+"/nodes/cloud","DELETE",expected=(403,404,405))
     other.request(BASE+"/projects/"+p1["id"],expected=404)
     other.request(BASE+"/bots/"+member["id"]+"/memory",expected=404)
     g = request("/project-groups", "POST", {"name":"测试项目组","project_ids":[p1["id"],p2["id"]]},201)

@@ -33,7 +33,7 @@ func TestMemoryUpkeepSourceModelAndTitleFence(t *testing.T) {
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND title='永久手动标题' AND title_customized", f.origin)
 	// Nightly chooses the latest owner message, not a later assistant reply
 	// associated with an older owner turn in a different session.
-	exec(ctx, a.db, "DELETE FROM bot_memory_upkeep_leases")
+	exec(ctx, a.db, "UPDATE memory_upkeep_state SET turn_id=NULL,expires_at=NULL")
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE user_id=$1", user)
 	now := time.Now().Add(-time.Hour)
 	first, latest := id(), id()

@@ -138,10 +138,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		return
 	}
-	if m.AgentProbes != nil && caps.SupportsAgents {
-		detected = foundProbeEngines(probes)
-		seen = probeReadyEngines(probes)
-	} else if personal {
+	if personal || m.AgentProbes != nil && caps.SupportsAgents {
 		seen = probeReadyEngines(probes)
 	}
 	nid := m.NodeID
@@ -183,7 +180,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			 os_version=COALESCE(NULLIF(excluded.os_version,''),agent_nodes.os_version) WHERE agent_nodes.owner_subject=excluded.owner_subject`,
 				p.UserID, nid, p.Subject, m.Name, n.generation, caps.DeviceType, caps.SupportsAgents, caps.SupportsFileTransfer, caps.SupportsTerminal, caps.SupportsRemoteDesktop, string(caps.MCPCapabilities), p.Expires, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion))
 			require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, nid, p.Subject), 403, "device owner mismatch")
-			exec(ctx, t, "UPDATE agent_nodes SET detected_engines=$3,agent_probes=$4::jsonb WHERE user_id=$1 AND id=$2", p.UserID, nid, pq.Array(detected), probeJSON(probes))
+			exec(ctx, t, "UPDATE agent_nodes SET agent_probes=$3::jsonb WHERE user_id=$1 AND id=$2", p.UserID, nid, probeJSON(probes))
 			if n.toolSupported {
 				storeDeviceTools(ctx, t, p.UserID, nid, m.Tools)
 			}
@@ -413,7 +410,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
 				summary = protocol.BoundWorkerSummary(a.receiptSafeText(summary))
-				if (status == "succeeded" || status == "failed") && (m.ReportUnavailable || m.ReportBytes != 0 && (!verified || !commitReport(ctx, t, p.UserID, nid, n.generation, m, summary))) {
+				if (status == "succeeded" || status == "failed") && (m.ReportUnavailable || m.ReportBytes != 0 && (!verified || !commitReport(ctx, t, p.UserID, nid, n.generation, m))) {
 					// An unavailable attachment must not rewrite the execution outcome.
 					note := localized(userLanguage(ctx, t, p.UserID), "完整报告未保存，请检查存储空间或设备连接。", "Full report not saved. Check storage or the device connection.")
 					summary = protocol.BoundWorkerSummary(note + "\n" + summary)
@@ -511,9 +508,6 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 	if !valid {
 		return false
 	}
-	if m.AgentProbes != nil {
-		detected = foundProbeEngines(probes)
-	}
 	var active []string
 	if m.ActiveWorkerIDs != nil {
 		active = *m.ActiveWorkerIDs
@@ -549,7 +543,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 			storeDeviceTools(ctx, t, user, node, m.Tools)
 		}
 		if m.DetectedEngines != nil || m.AgentProbes != nil {
-			exec(ctx, t, "UPDATE agent_nodes SET detected_engines=$3,agent_probes=$4::jsonb WHERE user_id=$1 AND id=$2", user, node, pq.Array(detected), probeJSON(probes))
+			exec(ctx, t, "UPDATE agent_nodes SET agent_probes=$3::jsonb WHERE user_id=$1 AND id=$2", user, node, probeJSON(probes))
 		}
 		if caps.SupportsAgents && (m.AgentProbes != nil || (personal && m.DetectedEngines != nil)) {
 			// Explicit probes replace external readiness; legacy discovery
@@ -633,7 +627,7 @@ func (a *app) nodeProjection(ctx context.Context, p actor, bot string) json.RawM
 	a.cloudAgentSyncMu.RLock()
 	defer a.cloudAgentSyncMu.RUnlock()
 	snapshot := a.cloudAgentSnapshot()
-	rows := cleanTelemetryRows(many(ctx, a.db, `SELECT n.user_id,n.id AS node_id,n.name,n.alias,(n.online AND (n.device_type NOT IN ('ios','android') OR n.last_seen > now()-interval '90 seconds')) AS online,n.last_seen,n.created_at,n.device_type,CASE WHEN n.id='cloud' THEN 'cloud' ELSE 'device' END AS kind,n.supports_agents,n.supports_file_transfer,n.supports_terminal,n.supports_remote_desktop,n.mcp_capabilities,n.default_worker_engine,n.agent_probes,n.os_version,n.owner_subject=$2 AS owned,
+	rows := cleanTelemetryRows(many(ctx, a.db, `SELECT n.user_id,n.id AS node_id,n.name,n.alias,(n.online AND (n.device_type NOT IN ('ios','android') OR n.last_seen > now()-interval '90 seconds')) AS online,n.last_seen,n.created_at,n.device_type,CASE WHEN n.device_type='cloud' THEN 'cloud' ELSE 'device' END AS kind,n.supports_agents,n.supports_file_transfer,n.supports_terminal,n.supports_remote_desktop,n.mcp_capabilities,n.default_worker_engine,n.agent_probes,n.os_version,n.owner_subject=$2 AS owned,
  CASE WHEN n.id='cloud' THEN jsonb_build_object('tools',n.metrics->'tools') ELSE n.metrics END AS metrics,
  CASE WHEN n.id='cloud' THEN $4::bigint END AS storage_used_bytes, CASE WHEN n.id='cloud' THEN $5::bigint END AS storage_quota_bytes, CASE WHEN n.id='cloud' THEN $6::bigint END AS bot_used_bytes, CASE WHEN n.id='cloud' THEN $7::bigint END AS worker_used_bytes, CASE WHEN n.id='cloud' THEN $8::bigint END AS free_bytes,
  CASE WHEN n.id='cloud' THEN '[]'::json ELSE COALESCE((SELECT json_agg(na.engine ORDER BY na.engine) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND na.enabled AND na.ready),'[]') END AS engines,
@@ -766,7 +760,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			if permission == "plain_chat" {
 				changed(ctx, t, "UPDATE bot_sessions SET updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND deleting_at IS NULL", p.UserID, origin.Session, bot, origin.Turn)
 			} else {
-				changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview=$5,unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4", p.UserID, origin.Session, bot, origin.Turn, localized(userLanguage(ctx, t, p.UserID), "任务已提交", "Task submitted"))
+				changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview=$5,unread_count=unread_count+1,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4", p.UserID, origin.Session, bot, origin.Turn, localized(userLanguage(ctx, t, p.UserID), "任务已提交", "Task submitted"))
 				exec(ctx, t, "UPDATE session_messages SET status='sent' WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sending'", origin.Session, origin.Turn)
 				if origin.Activity != "" {
 					settleDecision(ctx, t, p.UserID, origin.Session, origin.Activity, "confirmed")
@@ -801,7 +795,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			refs = []string{}
 		}
 		exec(ctx, t, "SELECT set_config('paico.grant',$1,true),set_config('paico.callback',$2,true),set_config('paico.refs',$3,true),set_config('paico.attachments',$4,true)", grant, fmt.Sprint(callback), string(mustJSON(refs)), attachments)
-		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,auth_kind,collaboration_id,root_origin) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16,''),$17,nullif($18,''),$19)", p.UserID, job.ID, bot, p.Subject, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, job.AuthKind, parent, source)
+		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,auth_kind,collaboration_id,root_origin) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,''),$16,nullif($17,''),$18)", p.UserID, job.ID, bot, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, job.AuthKind, parent, source)
 		touchTask(ctx, t, p.UserID, job.TaskID, sourceSession)
 		syncWorker(ctx, t, p.UserID, job.ID)
 		rows, err := t.QueryContext(ctx, `SELECT s.id,s.name,s.description,v.version,v.content_hash,v.references_manifest FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND NOT s.builtin AND s.scope IN ('worker','both') ORDER BY s.id,v.version`, p.UserID, bot)
@@ -910,10 +904,14 @@ func deviceDirectoryPath(value string) (string, bool) {
 	return value, strings.HasPrefix(value, "/") && value != "/" && path.Clean(value) == value
 }
 
+const workerSelect = `SELECT x.user_id,x.id,x.bot_id,x.project_id,x.node_id,x.engine,x.task,x.local_path,x.status,x.log_summary,
+ x.created_at,x.updated_at,x.model,x.thinking,x.session_id,x.message_id,x.collaboration_id,x.task_id,x.auth_kind,x.started_at,
+ COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=x.user_id AND ws.worker_id=x.id AND NOT s.builtin),'[]') AS skills FROM workers x WHERE x.user_id=$1`
+
 func (a *app) workers(w http.ResponseWriter, r *http.Request) {
 	p, ctx := who(r), r.Context()
 	args := []any{p.UserID}
-	q := `SELECT x.*,COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=x.user_id AND ws.worker_id=x.id AND NOT s.builtin),'[]') AS skills FROM workers x WHERE x.user_id=$1`
+	q := workerSelect
 	if k := r.PathValue("id"); k != "" {
 		jsonOut(w, 200, one(ctx, a.db, q+" AND x.id=$2", append(args, safeID(k))...))
 		return

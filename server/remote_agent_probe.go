@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
-	"github.com/lib/pq"
 )
 
 const agentProbeTimeout = 15 * time.Second
@@ -178,12 +177,12 @@ func (a *app) storeAgentProbeResult(ctx context.Context, p actor, node string, n
 	updated := false
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET detected_engines=$4,agent_probes=$5::jsonb
+		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET agent_probes=$4::jsonb
 			WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online AND supports_agents
-			AND id<>'cloud' AND device_type IN ('desktop','server') AND owner_subject=$6
+			AND id<>'cloud' AND device_type IN ('desktop','server') AND owner_subject=$5
 			AND connection_expires_at>now()
-			AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$6)`,
-			p.UserID, node, n.generation, pq.Array(foundProbeEngines(probes)), probeJSON(probes), p.Subject)
+			AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$5)`,
+			p.UserID, node, n.generation, probeJSON(probes), p.Subject)
 		must(err)
 		count, err := res.RowsAffected()
 		must(err)

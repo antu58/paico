@@ -18,7 +18,7 @@ type groupData struct {
 }
 
 const groupMembers = `COALESCE((SELECT json_agg(json_build_object('bot_id',b.id,'name',b.name,'summary',b.summary,'relation_description',COALESCE(gb.relation_description,''),'updated_at',gb.updated_at,'direct',gb.bot_id IS NOT NULL) ORDER BY b.name,b.id) FROM bots b LEFT JOIN project_group_bots gb ON (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,b.id) WHERE b.user_id=g.user_id AND b.deleted_at IS NULL AND (gb.bot_id IS NOT NULL OR EXISTS(SELECT 1 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id AND pb.bot_id=b.id))),'[]')`
-const groupSelect = `SELECT g.*,COALESCE((SELECT json_agg(p.id ORDER BY p.name,p.id) FROM projects p WHERE p.user_id=g.user_id AND p.group_id=g.id),'[]') AS project_ids,
+const groupSelect = `SELECT g.user_id,g.id,g.name,g.description,NULL::text AS manager_bot_id,g.created_at,g.updated_at,g.code,g.context_note,COALESCE((SELECT json_agg(p.id ORDER BY p.name,p.id) FROM projects p WHERE p.user_id=g.user_id AND p.group_id=g.id),'[]') AS project_ids,
  COALESCE((SELECT json_agg(bot_id ORDER BY bot_id) FROM project_group_bots gb WHERE gb.user_id=g.user_id AND gb.group_id=g.id),'[]') AS direct_bot_ids,
  COALESCE((SELECT json_agg(bot_id ORDER BY bot_id) FROM (SELECT bot_id FROM project_group_bots gb WHERE gb.user_id=g.user_id AND gb.group_id=g.id UNION SELECT pb.bot_id FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id) b),'[]') AS bot_ids,` + groupMembers + ` AS members FROM project_groups g WHERE g.user_id=$1`
 
@@ -79,7 +79,7 @@ func (a *app) groupResult(ctx context.Context, t *sql.Tx, p actor, key, session 
 	data = a.insertGroup(ctx, t, p, key, data)
 	content := localized(userLanguage(ctx, t, p.UserID), "已创建项目组："+data.Name+"。", "Created project group: "+data.Name+".")
 	exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_group_id,created_at) VALUES($1,$2,'assistant',$3,$4,clock_timestamp())", id(), session, content, key)
-	changed(ctx, t, "UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
+	changed(ctx, t, "UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
 	refreshSessionNeedsYou(ctx, t, p.UserID, session)
 	return content
 }

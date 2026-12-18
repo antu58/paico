@@ -211,7 +211,7 @@ func TestRevokedAdmissionCleanup(t *testing.T) {
 	tx(f.ctx, f.a.db, func(q *sql.Tx) {
 		userLock(f.ctx, q, user)
 		exec(f.ctx, q, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'改挂')", user, project)
-		f.a.proposeAdmission(f.ctx, q, user, c.Bot, "shared", source, originIM, "guest", "公开信息")
+		f.a.proposeAdmission(f.ctx, q, user, c.Bot, "shared", source, "guest", "公开信息")
 		var key string
 		must(q.QueryRow("SELECT task_id FROM admissions WHERE source_id=$1", source).Scan(&key))
 		f.a.changeTask(f.ctx, q, f.p, key, "", "", input{"project_id": mustJSON(project)})

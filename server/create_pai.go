@@ -8,7 +8,7 @@ import (
 )
 
 func isSecretary(ctx context.Context, q querier, user, bot string) bool {
-	return exists(ctx, q, `SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND kind='secretary' AND is_protected AND deleted_at IS NULL AND deleting_at IS NULL`, user, bot)
+	return exists(ctx, q, `SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND kind='secretary' AND deleted_at IS NULL AND deleting_at IS NULL`, user, bot)
 }
 
 // Recheck the authenticated identity and the original turn under the same
@@ -100,7 +100,7 @@ func (a *app) createPaiTool(ctx context.Context, call callContext, i input) json
 		// Existing bot INSERT and project_bots triggers enqueue bot.created
 		// and journal entries in the same transaction, driving all clients'
 		// SSE / workspace-delta refresh without a second event or migration.
-		created = one(ctx, t, "SELECT x.*,"+botProjectRelations+" AS project_relations FROM bots x WHERE x.user_id=$1 AND x.id=$2", p.UserID, key)
+		created = one(ctx, t, botSelect+" AND x.id=$2", p.UserID, key)
 	})
 	return created
 }

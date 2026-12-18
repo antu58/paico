@@ -272,6 +272,7 @@ async function skillReference(userID,s,ref){
 }
 const historyScope=Symbol("historyScope");
 function scopeChat(body,endpoint){
+  if(Object.hasOwn(body,"webhook_permission"))throw publicError("cli_action_denied","Webhook admission required");
   body.background=endpoint!=="/chat";
   const scope=conversationScope(body);
   if(privateMemory(scope)){
@@ -358,10 +359,10 @@ async function stagedChat(body,control,onFrame,{background,collaboration,staged}
   const token=assertID(body.token,64);
   const resultID=body.message_id??body.turn_id;
   const upkeep=body.permission==="memory_upkeep";
-  if(background&&(!upkeep&&body.permission!=="plain_chat" || body.images?.length || (body.webhook_permission!=null&&!["analyze_only","auto_dispatch"].includes(body.webhook_permission))))throw new Error("Invalid background turn");
+  if(background&&(!upkeep&&body.permission!=="plain_chat" || body.images?.length))throw new Error("Invalid background turn");
   if(collaboration){
     assertID(body.turn_id);
-    if(body.external||body.project||body.project_id||body.webhook_permission)throw new Error("Invalid collaboration turn");
+    if(body.external||body.project||body.project_id)throw new Error("Invalid collaboration turn");
   }
   const cacheKey=userID+"/"+bot+"/"+key;
   const stageKey=cacheKey+"/staged";
@@ -490,8 +491,6 @@ const server=http.createServer(async(req,res)=>{
         if((body.permission==="memory_upkeep")!==upkeep)throw new Error("Invalid upkeep capability");
         if(upkeep&&!body.turn_id)throw new Error("Missing upkeep turn");
         scopeChat(body,req.url);
-        // External webhook output is exposed only after final redaction.
-        const rawFrames=body.webhook_permission?null:chatFrames;
         assertID(body.bot_id);assertID(body.token,64);
         const key=userID+":"+assertID(body.session_key,64);
         const turnID=body.turn_id==null?null:assertID(body.turn_id);
@@ -507,7 +506,7 @@ const server=http.createServer(async(req,res)=>{
         runningChats.set(key,control);
         // Delayed redaction timers or CLI output cannot emit an old fragment
         // once abort has marked its exact control canceled.
-        const frames=rawFrames?frame=>{if(!control.signal.aborted)rawFrames(frame)}:null;
+        const frames=chatFrames?frame=>{if(!control.signal.aborted)chatFrames(frame)}:null;
         control.onFrame=frames;
         if((req.headers.accept||"").split(",").some(value=>value.trim().split(";")[0]==="text/event-stream")){
           stream=true;

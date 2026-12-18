@@ -26,7 +26,7 @@ func (a *app) sharedUsers(w http.ResponseWriter, r *http.Request) {
 	secret := os.Getenv("CLOUD_NODE_SECRET")
 	require(len(secret) >= 32 && hmac.Equal([]byte(singleHeader(r, "Authorization")), []byte("Bearer "+secret)), 401, "shared node credential required")
 	var revision string
-	must(a.db.QueryRowContext(r.Context(), "SELECT revision::text FROM cloud_inventory").Scan(&revision))
+	must(a.db.QueryRowContext(r.Context(), "SELECT value FROM platform_settings WHERE key='cloud_inventory'").Scan(&revision))
 	tag := `"` + revision + `"`
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("ETag", tag)

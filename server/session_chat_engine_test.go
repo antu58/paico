@@ -273,7 +273,6 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	unmarked := createSession()
 	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'user','历史消息')", id(), unmarked)
 	admin(true)
-	call("PATCH", "/bots/"+bot+"/chat-defaults", "updateBotChatDefaults", `{"chat_engine":"agy"}`, 409)
 	callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-chat-defaults", "", `{"engine":"agy"}`, true, 200)
 	empty := createSession()
 	probeDefault := createSession()
@@ -443,8 +442,8 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	// A permanent engine failure is acknowledged by the receipt dispatcher
 	// without invoking a different engine or duplicating the terminal result.
 	fallbackWorker := id()
-	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status,log_summary)
-		VALUES($1,$2,$3,$4,'desktop','claude','fixture',$5,'running','fallback fixture')`, user, fallbackWorker, bot, p.Subject, empty)
+	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status,log_summary)
+		VALUES($1,$2,$3,'desktop','claude','fixture',$4,'running','fallback fixture')`, user, fallbackWorker, bot, empty)
 	exec(ctx, a.db, "UPDATE workers SET status='succeeded' WHERE id=$1", fallbackWorker)
 	if j := a.collaborationDispatcher().claim(ctx); j != nil {
 		a.collaborationDispatcher().runJob(ctx, j)

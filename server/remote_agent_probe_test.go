@@ -120,7 +120,7 @@ func TestDeviceOnlineWithoutCLI(t *testing.T) {
 	f.connect("bare-device", true, []string{}, &[]string{}, &probes)
 	if !exists(context.Background(), f.a.db, `SELECT 1 FROM agent_nodes n
 		WHERE user_id=$1 AND id='bare-device' AND online AND supports_agents
-		AND default_worker_engine IS NULL AND cardinality(detected_engines)=0
+		AND default_worker_engine IS NULL AND NOT agent_probes @> '[{"found":true}]'
 		AND NOT EXISTS(SELECT 1 FROM node_agents WHERE user_id=n.user_id AND node_id=n.id)`, f.p.UserID) {
 		t.Fatal("a device without installed CLIs must stay online without a synthetic agent")
 	}
@@ -259,7 +259,7 @@ func TestRemoteAgentProbeRPC(t *testing.T) {
 	}
 	var raw string
 	must(f.a.db.QueryRow("SELECT agent_probes::text FROM agent_nodes WHERE user_id=$1 AND id='desktop'", user).Scan(&raw))
-	if strings.Contains(raw, "private") || strings.Contains(raw, `"path"`) || !exists(ctx, f.a.db, `SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND detected_engines @> ARRAY['claude','agy','codex'] AND NOT ('gemini'=ANY(detected_engines))`, user) {
+	if strings.Contains(raw, "private") || strings.Contains(raw, `"path"`) || !exists(ctx, f.a.db, `SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND agent_probes @> '[{"engine":"claude","found":true},{"engine":"agy","found":true},{"engine":"codex","found":true}]' AND NOT agent_probes @> '[{"engine":"gemini","found":true}]'`, user) {
 		t.Fatalf("unexpected persisted probes: %s", raw)
 	}
 	if !exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND id=$2 AND enabled AND NOT ready", user, codex) ||
@@ -322,7 +322,7 @@ func TestRemoteAgentProbeRPC(t *testing.T) {
 	result, req = start()
 	must(ws.WriteJSON(protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: req.RequestID, DetectedEngines: &[]string{}, AgentProbes: &[]protocol.AgentProbeStatus{}}))
 	w = finish(result, 200, "")
-	if !strings.Contains(w.Body.String(), `"agent_probes":[]`) || !exists(ctx, f.a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND cardinality(detected_engines)=0 AND agent_probes='[]'::jsonb", user) ||
+	if !strings.Contains(w.Body.String(), `"agent_probes":[]`) || !exists(ctx, f.a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND agent_probes='[]'::jsonb", user) ||
 		exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND ready", user) {
 		t.Fatalf("empty scan did not clear external readiness: %s", w.Body)
 	}

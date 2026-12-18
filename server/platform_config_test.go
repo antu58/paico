@@ -237,7 +237,7 @@ func TestPaicoDesignSeedUpgrade(t *testing.T) {
 		fields["slug"] = mustJSON(previousDesignSeedSlug)
 		var cleanup func()
 		tx(ctx, a.db, func(tr *sql.Tx) {
-			exec(ctx, tr, "INSERT INTO recommended_skill_seeds(slug) VALUES($1)", previousDesignSeedSlug)
+			exec(ctx, tr, "INSERT INTO platform_settings(key,value) VALUES('recommended_skill_seed:'||$1,'true')", previousDesignSeedSlug)
 			cleanup = a.saveRecommended(ctx, tr, key, fields, files, "builtin_seed", previousDesignSeedSlug, true)
 		})
 		cleanup()
@@ -292,7 +292,7 @@ func TestPaicoDesignSeedUpgrade(t *testing.T) {
 	})
 	t.Run("keep deleted seed absent", func(t *testing.T) {
 		a := platformTestApp(t)
-		exec(ctx, a.db, "INSERT INTO recommended_skill_seeds(slug) VALUES($1)", previousDesignSeedSlug)
+		exec(ctx, a.db, "INSERT INTO platform_settings(key,value) VALUES('recommended_skill_seed:'||$1,'true')", previousDesignSeedSlug)
 		a.initRecommendedSkills(ctx)
 		a.initRecommendedSkills(ctx)
 		if exists(ctx, a.db, "SELECT 1 FROM recommended_skills WHERE slug=$1", paicoDesignSeedSlug) {

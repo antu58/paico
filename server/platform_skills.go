@@ -624,12 +624,12 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 	for idx, seed := range seeds {
 		var cleanup func()
 		tx(ctx, a.db, func(t *sql.Tx) {
-			res, err := t.ExecContext(ctx, "INSERT INTO recommended_skill_seeds(slug) VALUES($1) ON CONFLICT DO NOTHING", seed.slug)
+			res, err := t.ExecContext(ctx, "INSERT INTO platform_settings(key,value) VALUES('recommended_skill_seed:'||$1,'true') ON CONFLICT DO NOTHING", seed.slug)
 			must(err)
 			n, err := res.RowsAffected()
 			must(err)
 			skipImport := n == 0 || exists(ctx, t, "SELECT 1 FROM recommended_skills WHERE slug=$1", seed.slug)
-			if !skipImport && seed.slug == paicoDesignSeedSlug && exists(ctx, t, "SELECT 1 FROM recommended_skill_seeds WHERE slug=$1", previousDesignSeedSlug) {
+			if !skipImport && seed.slug == paicoDesignSeedSlug && exists(ctx, t, "SELECT 1 FROM platform_settings WHERE key='recommended_skill_seed:'||$1", previousDesignSeedSlug) {
 				cleanup = a.upgradeDesignSeed(ctx, t, seed.description)
 				skipImport = true
 			}

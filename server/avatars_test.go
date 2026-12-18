@@ -411,18 +411,18 @@ func TestEllaAvatarDefaultBackfillPreservesChoices(t *testing.T) {
 		t.Fatal("missing upgrade marker")
 	}
 	var count int
-	must(db.QueryRow("SELECT count(*) FROM bots WHERE is_protected AND avatar=$1 AND avatar_file_id=$2 AND avatar_filename=$3", ellaAvatarID, catalog[ellaAvatarID].FileID, catalog[ellaAvatarID].Filename).Scan(&count))
+	must(db.QueryRow("SELECT count(*) FROM bots WHERE kind='secretary' AND avatar=$1 AND avatar_file_id=$2 AND avatar_filename=$3", ellaAvatarID, catalog[ellaAvatarID].FileID, catalog[ellaAvatarID].Filename).Scan(&count))
 	if count != 4 {
 		t.Fatalf("upgraded %d default avatars, want 4", count)
 	}
 	for _, choice := range []string{"mascot:cat", "mascot:ember"} {
-		if !exists(ctx, db, "SELECT 1 FROM bots WHERE is_protected AND avatar=$1", choice) {
+		if !exists(ctx, db, "SELECT 1 FROM bots WHERE kind='secretary' AND avatar=$1", choice) {
 			t.Fatalf("user selection lost: %s", choice)
 		}
 	}
-	exec(ctx, db, "UPDATE bots SET avatar='mascot:cloudlet' WHERE is_protected AND avatar=$1", ellaAvatarID)
+	exec(ctx, db, "UPDATE bots SET avatar='mascot:cloudlet' WHERE kind='secretary' AND avatar=$1", ellaAvatarID)
 	must(a.backfillBotAvatars(ctx, catalog))
-	must(db.QueryRow("SELECT count(*) FROM bots WHERE is_protected AND avatar='mascot:cloudlet'").Scan(&count))
+	must(db.QueryRow("SELECT count(*) FROM bots WHERE kind='secretary' AND avatar='mascot:cloudlet'").Scan(&count))
 	if count != 4 {
 		t.Fatalf("explicit later cloudlet choice changed: %d", count)
 	}

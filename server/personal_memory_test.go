@@ -28,7 +28,7 @@ func personalFixture(t *testing.T) (*collaborationFixture, string, string) {
 }
 func personalUpkeepToken(f *collaborationFixture, source string) string {
 	turn, token := id(), id()+id()
-	exec(f.ctx, f.a.db, `INSERT INTO bot_memory_upkeep_leases(user_id,bot_id,turn_id,expires_at) VALUES($1,$2,$3,$4)`, f.p.UserID, f.bots[0], turn, f.p.Expires)
+	exec(f.ctx, f.a.db, `INSERT INTO memory_upkeep_state(user_id,bot_id,turn_id,expires_at) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,bot_id) DO UPDATE SET turn_id=excluded.turn_id,expires_at=excluded.expires_at`, f.p.UserID, f.bots[0], turn, f.p.Expires)
 	f.a.callsMu.Lock()
 	body := memoryContents(f.t, filepath.Join(f.a.root, f.p.UserID, "bots", f.bots[0], "MEMORY.md"))
 	f.a.calls[token] = callContext{Actor: f.p, Bot: f.bots[0], Permission: "memory_upkeep", Turn: turn, Until: f.p.Expires, UpkeepGuard: &upkeepMemoryGuard{expectedHash: parsePersonalIndex(body).personalDigest(), version: (revisionStore{f.ctx, f.a.db, f.p.UserID, f.bots[0], f.a}).version()}, UpkeepBaselineFacts: len(parsePersonalIndex(body).personal)}
@@ -88,7 +88,7 @@ func TestPersonalMemoryFacts(t *testing.T) {
 	// removes one row, while a partial match still asks for clarification.
 	old := memoryContents(t, path) + "- 2020-01-01 重复偏好\n- 2021-01-01 重复偏好\n"
 	importTestIndex(f, path, old)
-	exec(f.ctx, f.a.db, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", f.p.UserID)
+	exec(f.ctx, f.a.db, "UPDATE memory_upkeep_state SET turn_id=NULL,expires_at=NULL WHERE user_id=$1", f.p.UserID)
 	token = personalUpkeepToken(f, f.origin)
 	if got := forget("重复偏好", nil, 200); got["matched"] != float64(2) {
 		t.Fatal(got)
@@ -175,7 +175,7 @@ func TestPersonalMemoryLimitsAndProvenance(t *testing.T) {
 	for n, fixture := range []string{raw, "# Memory\n" + strings.Repeat("汉", 400) + "\n"} {
 		writes["fact"] = fmt.Sprintf("新事实%d", n)
 		importTestIndex(f, path, fixture)
-		exec(f.ctx, f.a.db, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", f.p.UserID)
+		exec(f.ctx, f.a.db, "UPDATE memory_upkeep_state SET turn_id=NULL,expires_at=NULL WHERE user_id=$1", f.p.UserID)
 		token = personalUpkeepToken(f, "")
 		f.tool(token, "remember_fact", writes, 200)
 		if !strings.Contains(memoryContents(t, path), "新事实") {
@@ -183,7 +183,7 @@ func TestPersonalMemoryLimitsAndProvenance(t *testing.T) {
 		}
 	}
 	importTestIndex(f, path, "# Memory\n")
-	exec(f.ctx, f.a.db, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", f.p.UserID)
+	exec(f.ctx, f.a.db, "UPDATE memory_upkeep_state SET turn_id=NULL,expires_at=NULL WHERE user_id=$1", f.p.UserID)
 	token = personalUpkeepToken(f, "")
 	denyWrites := func(key string) {
 		for _, tool := range []string{"remember_fact", "forget_fact"} {
@@ -191,7 +191,7 @@ func TestPersonalMemoryLimitsAndProvenance(t *testing.T) {
 		}
 		f.tool(key, "save_memory", map[string]any{"note": "新事实"}, 403)
 	}
-	for _, c := range []callContext{{External: true, IM: true}, {Webhook: webhookTurn{ID: id(), Permission: "analyze_only"}}, {Webhook: webhookTurn{ID: id(), Permission: "auto_dispatch"}}, {Scheduled: true}, {Collaboration: true}, {Permission: "memory_upkeep"}, {Permission: "full"}, {Permission: "read_only"}, {RootOrigin: originWebhook}, {WorkspaceWriteMode: "none"}} {
+	for _, c := range []callContext{{External: true, IM: true}, {External: true, RootOrigin: originWebhook}, {Scheduled: true}, {Collaboration: true}, {Permission: "memory_upkeep"}, {Permission: "full"}, {Permission: "read_only"}, {RootOrigin: originWebhook}, {WorkspaceWriteMode: "none"}} {
 		c.Actor, c.Session, c.Bot, c.Turn, c.Until = f.p, f.origin, f.bots[0], f.turn, f.p.Expires
 		if c.Permission == "" {
 			c.Permission = "plain_chat"
@@ -450,7 +450,7 @@ func TestMemoryPressureLeaseAndFailureBackoff(t *testing.T) {
 	close(release)
 	<-done
 	a.upkeepMember(ctx, config, f.p.UserID, bot)
-	if count.Load() != 1 || !exists(ctx, a.db, "SELECT 1 FROM bot_memory_upkeep_leases WHERE bot_id=$1 AND expires_at>clock_timestamp() AND turn_id=''", bot) {
+	if count.Load() != 1 || !exists(ctx, a.db, "SELECT 1 FROM memory_upkeep_state WHERE bot_id=$1 AND expires_at>clock_timestamp() AND turn_id=''", bot) {
 		t.Fatal("duplicate inference or no backoff")
 	}
 	if exists(ctx, a.db, "SELECT 1 FROM bots WHERE id=$1 AND last_memory_upkeep_at IS NOT NULL", bot) || exists(ctx, a.db, "SELECT 1 FROM bot_memory_events WHERE bot_id=$1", bot) {

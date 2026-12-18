@@ -166,14 +166,13 @@ func TestCloudAgentsLifecycle(t *testing.T) {
 	if scans.Load() != 2 {
 		t.Fatal("stale cache was not refreshed")
 	}
-	admin("DELETE", "/agy", "", 409)
 	for _, body := range []string{`{}`, `{"enabled":null}`, `{"enabled":"true"}`, `{"enabled":1}`} {
 		admin("PATCH", "/agy", body, 400)
 	}
 	admin("PATCH", "/unknown", `{"enabled":true}`, 400)
 	assertCode(admin("PATCH", "/codex", `{"enabled":true}`, 409), "CLOUD_AGENT_UNAVAILABLE")
 	for _, request := range []struct{ method, suffix, body string }{
-		{"GET", "", ""}, {"POST", "/rescan", ""}, {"PATCH", "/agy", `{"enabled":true}`}, {"PATCH", "/claude", `{"enabled":false}`}, {"DELETE", "/agy", ""},
+		{"GET", "", ""}, {"POST", "/rescan", ""}, {"PATCH", "/agy", `{"enabled":true}`}, {"PATCH", "/claude", `{"enabled":false}`},
 	} {
 		callPlatform(t, a, request.method, adminBase+request.suffix, "", request.body, false, 403)
 		r := httptest.NewRequest(request.method, adminBase+request.suffix, strings.NewReader(request.body))
@@ -234,10 +233,10 @@ func TestCloudAgentsAdminScopes(t *testing.T) {
 		{"POST", "/rescan", read, "", 403},
 		{"PATCH", "/agy", read, `{"enabled":false}`, 403},
 		{"PATCH", "/claude", read, `{"enabled":false}`, 403},
-		{"DELETE", "/agy", read, "", 403},
+		{"DELETE", "/agy", read, "", 405},
 		{"POST", "/rescan", write, "", 200},
 		{"PATCH", "/agy", write, `{"enabled":false}`, 200},
-		{"DELETE", "/claude", write, "", 409},
+		{"DELETE", "/claude", write, "", 405},
 	} {
 		for _, trusted := range []bool{false, true} {
 			r := httptest.NewRequest(tc.method, "/api/v1/admin/cloud-agents"+tc.suffix, strings.NewReader(tc.body))

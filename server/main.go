@@ -103,7 +103,6 @@ type callContext struct {
 	Collaboration                  bool
 	IM                             bool
 	External                       bool
-	Webhook                        webhookTurn
 	RootOrigin, WorkspaceWriteMode string
 	ChatEngine                     string
 	AllowOwnerWorkerMemorySave     bool
@@ -416,7 +415,7 @@ func (a *app) account(ctx context.Context, sub string, firstRequest ...http.Head
 	tx(ctx, a.db, func(t *sql.Tx) {
 		exec(ctx, t, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", sub)
 		var active bool
-		err := t.QueryRowContext(ctx, `SELECT u.id,u.deleted_at IS NULL,coalesce(p.preferred_locale,'') FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE u.subject=$1`, sub).Scan(&user, &active, &preferred)
+		err := t.QueryRowContext(ctx, `SELECT u.id,u.deleted_at IS NULL,coalesce(u.preferred_locale,'') FROM users u WHERE u.subject=$1`, sub).Scan(&user, &active, &preferred)
 		if err == sql.ErrNoRows {
 			created = true
 			user = id()
@@ -440,7 +439,7 @@ func (a *app) account(ctx context.Context, sub string, firstRequest ...http.Head
 		title, message := welcomeCopy(chinese, protocol.ClientHint(headers))
 		session := a.createChatSession(ctx, t, actor{UserID: user, Subject: sub}, rootID, title)
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", welcomeMessageID(user), session, message)
-		exec(ctx, t, "UPDATE bot_sessions SET unread_count=1,has_unread=true,last_message_preview=$2 WHERE id=$1", session, textPreview(message, 160))
+		exec(ctx, t, "UPDATE bot_sessions SET unread_count=1,last_message_preview=$2 WHERE id=$1", session, textPreview(message, 160))
 		lang := region.Negotiate(headers.Values("Accept-Language"), "")
 		a.initBuiltin(context.WithValue(ctx, languageKey{}, lang), t, user)
 		a.checkStorage(ctx, t, user, botFileBytes(profile.name, profile.persona, "", profile.summary), true)
@@ -512,7 +511,6 @@ func (a *app) routes() []route {
 	add("POST", "/api/v1/secrets/{id}/reveal", "revealSecret", a.revealSecret)
 	add("GET", "/api/v1/search", "searchWorkspace", a.searchWorkspace)
 	add("GET", "/api/v1/chat-resources", "listChatResources", a.chatResources)
-	add("PATCH", "/api/v1/bots/{id}/chat-defaults", "updateBotChatDefaults", a.botChatDefaults)
 	add("GET", "/api/v1/collaborations", "listCollaborations", a.listCollaborations)
 	add("POST", "/api/v1/collaborations/{id}/cancel", "cancelCollaboration", a.cancelCollaborationHTTP)
 	add("GET", "/api/v1/bots/{id}/sessions", "listChatSessions", a.chatSessions)
@@ -594,10 +592,7 @@ func (a *app) routes() []route {
 	add("GET", base+"/projects/{id}/active-tasks", "listProjectActiveTasks", a.listProjectActiveTasks)
 	add("GET", base+"/projects/{id}/nodes", "listProjectNodes", a.projectNodes)
 	add("PATCH", base+"/projects/{id}/nodes/{nodeId}", "updateProjectNodeRelation", a.projectNodes)
-	add("POST", base+"/projects/{id}/nodes", "addProjectNode", a.projectNodes)
-	add("DELETE", base+"/projects/{id}/nodes/{nodeId}", "removeProjectNode", a.projectNodes)
 	add("POST", base+"/projects/bootstrap", "bootstrapProject", a.bootstrapHTTP)
-	add("POST", base+"/sessions/{id}/question", "answerQuestion", a.answerQuestion)
 	add("POST", base+"/sessions/{id}/project-relation", "answerProjectRelation", a.answerProjectRelation)
 	add("GET", base+"/bots/{id}/collaborators", "lookupBots", a.collaborators)
 	add("GET", base+"/bots/{id}/execution-route", "resolveExecutionRoute", a.executionRouteHTTP)
@@ -614,14 +609,11 @@ func (a *app) routes() []route {
 	add("GET", base+"/bot-avatars", "listBotAvatars", a.avatarPool)
 	add("POST", base+"/bot-avatar-files/{id}/download", "downloadBotAvatar", a.avatarDownload)
 	add("GET", base+"/bot-avatar-content/{id}", "readBotAvatar", a.avatarContent)
-	add("DELETE", base+"/bot-avatar-files/{id}", "protectBotAvatar", a.protectedAvatar)
-	add("DELETE", base+"/bot-avatars/{id}", "protectAvatarPreset", a.protectedAvatar)
 	add("GET", base+"/nodes/{nodeId}/agents", "listNodeAgents", a.nodeAgents)
 	add("POST", base+"/nodes/{nodeId}/agents", "createNodeAgent", a.nodeAgents)
 	add("GET", base+"/nodes/{nodeId}/tools", "listDeviceTools", a.deviceToolsAPI)
 	add("POST", base+"/nodes/{nodeId}/tools/{tool}/login/start", "startDeviceToolLogin", a.deviceToolsAPI)
 	add("GET", base+"/nodes/{nodeId}/tools/login/{session_id}", "getDeviceToolLogin", a.deviceToolsAPI)
-	add("POST", base+"/nodes/{nodeId}/tools/login/{session_id}/callback", "submitDeviceToolLogin", a.deviceToolsAPI)
 	add("POST", base+"/nodes/{nodeId}/tools/login/{session_id}/cancel", "cancelDeviceToolLogin", a.deviceToolsAPI)
 	add("DELETE", base+"/nodes/{nodeId}/tools/{tool}", "logoutDeviceTool", a.deviceToolsAPI)
 	add("POST", base+"/nodes/{nodeId}/probe-agents", "probeNodeAgents", a.probeNodeAgents)
@@ -680,7 +672,7 @@ func (a *app) handler() http.Handler {
 	})
 	for _, rt := range a.routes() {
 		handler := a.auth(rt.Op, rt.Handler)
-		if rt.Op == "readBotAvatar" || rt.Op == "protectBotAvatar" || rt.Op == "protectAvatarPreset" || rt.Op == "receiveBotWebhook" {
+		if rt.Op == "readBotAvatar" || rt.Op == "receiveBotWebhook" {
 			handler = rt.Handler
 		}
 		if rt.Op == "terminalSocket" || rt.Op == "desktopSocket" {
@@ -720,7 +712,7 @@ func (a *app) contract() {
 	sec := map[string]any{"alternatives": []any{map[string]any{"requirements": []any{map[string]any{"scheme": "oauth2", "type": "oauth2", "scopes": []string{"skiff.access"}}}}}}
 	for _, rt := range a.routes() {
 		op := operation{rt.Method, rt.Path, rt.Op, sec}
-		if rt.Op == "readBotAvatar" || rt.Op == "protectBotAvatar" || rt.Op == "protectAvatarPreset" || rt.Op == "receiveBotWebhook" {
+		if rt.Op == "readBotAvatar" || rt.Op == "receiveBotWebhook" {
 			op.Security = map[string]any{"alternatives": []any{map[string]any{"requirements": []any{}}}}
 		}
 		if rt.Op == "terminalSocket" || rt.Op == "desktopSocket" {
@@ -778,7 +770,7 @@ func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
 	}
 	rows, err := t.QueryContext(ctx, `UPDATE workers w SET status='failed',updated_at=now(),
  log_summary=CASE WHEN `+recoveryChinese+` THEN '服务重启，任务中断' ELSE 'Task interrupted by a service restart.' END
- FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id
+ FROM users u
  WHERE w.user_id=u.id AND w.status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(w.user_id,w.node_id,w.id) AND c.command_type='worker_resume' AND c.started_at IS NULL) RETURNING w.user_id,w.id`, recoveryLocale())
 	if err != nil {
 		return err
