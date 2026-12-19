@@ -55,6 +55,13 @@ func TestWorkspaceBaselineFreshAndIdempotent(t *testing.T) {
 		!exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.chat_engine='agy' AND s.external_session_id='native-ref' AND m.content='transcript'", session) {
 		t.Fatal("restart reset workspace generation, agent settings or session history")
 	}
+	exec(ctx, db, "UPDATE schema_migrations SET checksum='old-fixture' WHERE version='001_initial.sql'")
+	if err := migrate(db); err == nil || !strings.Contains(err.Error(), "migration changed: 001_initial.sql") ||
+		!exists(ctx, db, "SELECT FROM schema_migrations WHERE checksum='old-fixture'") {
+		t.Fatal("startup accepted or rewrote a different baseline")
+	}
+	exec(ctx, db, "UPDATE schema_migrations SET checksum=$1", digest(string(body)))
+	must(migrate(db))
 	exec(ctx, db, "UPDATE bot_sessions SET title='after restart' WHERE id=$1", session)
 	exec(ctx, db, "UPDATE session_messages SET content='updated' WHERE id=$1", message)
 	if !exists(ctx, db, "SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND user_id=$1 AND resource_id=$2 AND resource_type='session'", user, session) ||

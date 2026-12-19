@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -58,6 +60,42 @@ func TestPrivateBindingAndImmediateRevocation(t *testing.T) {
 	if exists(f.ctx, f.a.db, "SELECT FROM admissions WHERE actor=$1 AND finalized_at IS NULL", e.ConnectorID) ||
 		exists(f.ctx, f.a.db, "SELECT FROM decisions WHERE status='pending'") || f.a.foregroundDispatcher().claim(f.ctx) != nil || f.a.imDispatcher().workReply(f.ctx) {
 		t.Fatal("reenable resurrected old work")
+	}
+}
+
+func TestAdmissionDuplicateAndConcurrentDecision(t *testing.T) {
+	f := newIMFixture(t)
+	event, _ := f.submit(f.external("wechat", "p2p"), "single decision")
+	must(f.a.SubmitIM(f.ctx, event))
+	var session, task, activity, approval string
+	must(f.a.db.QueryRow("SELECT session_id,task_id,decision_id,id FROM admissions WHERE actor=$1", event.ConnectorID).Scan(&session, &task, &activity, &approval))
+	if !exists(f.ctx, f.a.db, "SELECT FROM admissions WHERE actor=$1 HAVING count(*)=1", event.ConnectorID) ||
+		!exists(f.ctx, f.a.db, "SELECT FROM decisions WHERE task_id=$1 AND status='pending' HAVING count(*)=1", task) ||
+		f.a.foregroundDispatcher().claim(f.ctx) != nil || f.a.collaborationDispatcher().claim(f.ctx) != nil {
+		t.Fatal("duplicate or executable pending admission")
+	}
+	results := make(chan int, 2)
+	for range 2 {
+		go func() {
+			body := string(mustJSON(map[string]string{"task_id": task, "activity_id": activity, "decision": "allow"}))
+			r := httptest.NewRequest("POST", "/", strings.NewReader(body))
+			r.SetPathValue("id", session)
+			r.SetPathValue("approval", approval)
+			w := httptest.NewRecorder()
+			recoverHTTP(http.HandlerFunc(f.a.answerApproval)).ServeHTTP(w, r.WithContext(context.WithValue(f.ctx, contextKey{}, f.p)))
+			results <- w.Code
+		}()
+	}
+	first, second := <-results, <-results
+	if !(first == 200 && second == 409 || first == 409 && second == 200) {
+		t.Fatalf("approval statuses: %d, %d", first, second)
+	}
+	d := f.a.collaborationDispatcher()
+	if job := d.claim(f.ctx); job == nil || job.Task != task || job.Session != session {
+		t.Fatal("approval did not admit a bound task")
+	}
+	if d.claim(f.ctx) != nil || !exists(f.ctx, f.a.db, "SELECT FROM task_cards WHERE task_id=$1 AND from_kind='admission' HAVING count(*)=1", task) {
+		t.Fatal("duplicate execution after concurrent approval")
 	}
 }
 

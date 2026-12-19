@@ -180,7 +180,15 @@ func TestSecretEnvelopeAndGrantLifecycle(t *testing.T) {
 	must(err)
 	connect, disconnect := reauditSocket(t, a, p, "claude", priv.PublicKey().Bytes())
 	ws := connect("device")
+	disconnect(ws, "device")
+	patch(map[string]any{"authorized_bot_ids": []string{}})
+	ws = connect("device")
 	defer disconnect(ws, "device")
+	dispatch(403)
+	if exists(ctx, a.db, "SELECT FROM workers WHERE user_id=$1 UNION ALL SELECT FROM user_secrets WHERE user_id=$1 AND last_used_at IS NOT NULL", p.UserID) {
+		t.Fatal("offline grant survived reconnect")
+	}
+	patch(map[string]any{"authorized_bot_ids": []string{bot}})
 	tool(c, request, 202)
 	frame := readSharedDispatch(t, ws)
 	if !exists(ctx, a.db, `SELECT FROM task_cards WHERE user_id=$1 AND to_kind='device' AND secret_refs='["ci"]'::jsonb`, p.UserID) {

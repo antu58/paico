@@ -25,7 +25,7 @@ class CleanHintsUiTest {
         fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use {
             it.readBytes().toString(Charsets.UTF_8).trim()
         }
-        val path = "/sdcard/Download/skiff-lock-url"
+        val path = "$screenshotRoot/skiff-lock-url"
         shell("mkdir -p $path")
         val destination = "$path/$viewport-$theme-$scene.png"
         shell("screencap -p $destination")

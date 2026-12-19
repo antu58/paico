@@ -47,7 +47,7 @@ class AuditClosureUiTest {
         val viewport = (InstrumentationRegistry.getArguments().getString("viewport") ?: "phone").replace(Regex("[^a-zA-Z0-9_-]"), "_")
         fun shell(cmd: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(cmd))
             .use { it.readBytes().toString(Charsets.UTF_8).trim() }
-        val path = "/sdcard/Download/skiff-audit-fix-android"
+        val path = "$screenshotRoot/skiff-audit-fix-android"
         shell("mkdir -p $path")
         val destination = "$path/$viewport-$theme-$scene.png"
         shell("screencap -p $destination")

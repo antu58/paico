@@ -27,7 +27,7 @@ sources:
     resource: "本仓库 server/migrations/001_initial.sql、server/main.go、deploy/dev/docker-compose.yml"
     title: "数据库基线、校验和与 Core 启动条件"
   - id: beta-smoke
-    resource: "本仓库 scripts/beta-lifeline-smoke.mjs、scripts/beta-lifeline-smoke.test.mjs、scripts/README.md"
+    resource: "本仓库 tests/e2e/lifeline/beta-lifeline-smoke.mjs、tests/e2e/lifeline/beta-lifeline-smoke.test.mjs、tests/e2e/lifeline/README.md"
     title: "正式网关核心链路定向验收"
   - id: push-cutover
     resource: "本仓库 deploy/dev/README.md、apps/mobile/ios/PaiCo.xcodeproj/project.pbxproj、apps/mobile/android/app/build.gradle.kts"
@@ -64,7 +64,7 @@ generated:
 
 `GET` / `HEAD /internal/admin-session` 只读校验 SSO、浏览器会话和账号。启用的管理员返回 204；无效会话 401、普通或禁用账号 403 均由边缘映射为 HTTP 404，不跳转。存储错误返回 503，边缘拒绝放行。`IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS` 登记 `/operations/` 的完整 URL。[^probe]
 
-`/account/` 跳转到工作台并打开账号中心。管理员先在工作台登录，再从账号中心进入管理后台；运维台使用独立的 OIDC 授权码 + PKCE 和 `prompt=none` 静默复用 SSO，授权失败显示中性 404，凭据仅在页面内存中使用；管理接口逐请求校验权限。默认仅提供派派协作站点，未知 Host 返回 404。运维可通过忽略的 `deploy/dev/nginx.extra.conf` 注入独立的 `server` 块；[离线测试](../../../deploy/dev/verify-nginx.py)验证主站、额外域名及两者的路由隔离。[^dev]
+`/account/` 跳转到工作台并打开账号中心。管理员先在工作台登录，再从账号中心进入管理后台；运维台使用独立的 OIDC 授权码 + PKCE 和 `prompt=none` 静默复用 SSO，授权失败显示中性 404，凭据仅在页面内存中使用；管理接口逐请求校验权限。默认仅提供派派协作站点，未知 Host 返回 404。运维可通过忽略的 `deploy/dev/nginx.extra.conf` 注入独立的 `server` 块；[离线测试](../../../tests/security/gateway/verify-nginx.py)验证主站、额外域名及两者的路由隔离。[^dev]
 
 Core 与派派运行时共享 `bot-workspaces`。云电脑编排器独占 `worker-workspaces` 的完整视图，按用户向 Core 上报绝对占用。运行时和节点共用外部 CLI 安装目录，个人登录按用户与引擎隔离。私密材料由部署机保管，密钥文件权限为 `0600`。[^dev]
 
@@ -103,7 +103,7 @@ Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、
 
 用户头像工作负载由完整 `render.py` 注册配置生成（私有文件 workload 与独立只读目录 workload），已有库按 [部署手册](../../../deploy/dev/README.md#单基线数据库) 执行幂等 bootstrap，保留文件服务及 Identity 的既有账号权限。[^dev]
 
-公测定向冒烟按 [scripts/README.md](../../../scripts/README.md) 使用隔离账号与专用执行设备，验证真实记忆、任务及动态生命周期和 SSE 补同步。[^beta-smoke]
+公测定向冒烟按 [tests/e2e/lifeline/README.md](../../../tests/e2e/lifeline/README.md) 使用隔离账号与专用执行设备，验证真实记忆、任务及动态生命周期和 SSE 补同步。[^beta-smoke]
 
 完整部署命令、镜像导入与开户方式见 [deploy/dev/README.md](../../../deploy/dev/README.md)。日常巡检核对 `skiff-dev` 容器健康、公开端口纠偏、相对跳转和多站点隔离、`/__gateway/readyz`、`/login/`、`/account/`、`/operations/`（含「消息推送」及派派协作「云存储」「推荐技能」「云端智能体」三页及 7 项初始化种子技能）、`/` 与 `/callback` 静默 SSO、27 张受保护 PNG 头像初始化与历史 ID 显示及平台默认对话引擎、默认执行模型与 5 GiB 配额生效状态。
 
@@ -115,6 +115,6 @@ Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、
 [^mobile]: `apps/mobile/ios/`、`apps/mobile/android/`。
 [^avatars]: `deploy/dev/web.Dockerfile`、`server/Dockerfile`、`apps/web/vite.config.ts`、`packages/flat-avatars/verify-assets.mjs`、`server/avatar_files.go`。
 
-[^beta-smoke]: [正式接口冒烟脚本](../../../scripts/README.md)及 `scripts/beta-lifeline-smoke.mjs`。
+[^beta-smoke]: [正式接口冒烟脚本](../../../tests/e2e/lifeline/README.md)及 `tests/e2e/lifeline/beta-lifeline-smoke.mjs`。
 [^push-cutover]: [dev 消息推送配置](../../../deploy/dev/README.md#消息推送配置)，iOS 工程与 Android Gradle 应用标识配置。
 [^uploads]: `server/migrations/001_initial.sql`、`deploy/dev/docker-compose.yml`、`node-runner/shared_host.go`。

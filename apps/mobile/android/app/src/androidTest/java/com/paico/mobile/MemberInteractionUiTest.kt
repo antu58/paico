@@ -11,6 +11,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+internal val screenshotRoot by lazy {
+    val id = InstrumentationRegistry.getArguments().getString("runId") ?: java.util.UUID.randomUUID().toString()
+    require(id.matches(Regex("[A-Za-z0-9_-]{1,80}")))
+    "/sdcard/Download/paico-tests/$id"
+}
+
 internal fun captureUxScreenshot(scene: String) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val viewport = (InstrumentationRegistry.getArguments().getString("viewport") ?: "phone")
@@ -18,7 +24,7 @@ internal fun captureUxScreenshot(scene: String) {
     fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
         instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes().toString(Charsets.UTF_8).trim() }
     runCatching { instrumentation.uiAutomation.waitForIdle(120, 2500) }
-    val folder = "/sdcard/Download/skiff-android-ux"
+    val folder = "$screenshotRoot/skiff-android-ux"
     shell("mkdir -p $folder")
     val file = "$folder/$viewport-$scene.png"
     shell("screencap -p $file")

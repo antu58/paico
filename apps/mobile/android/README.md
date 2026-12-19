@@ -26,7 +26,7 @@
 
 ## 测试
 
-在 `apps/mobile/android/` 中执行：
+按[测试导航](../../../TESTING.md#预检与补齐)选测，在 `apps/mobile/android/` 中执行：
 
 ```sh
 ./gradlew testDebugUnitTest testUiTestUnitTest
@@ -38,3 +38,15 @@
 联调[本机服务栈](../../../deploy/local/README.md)时可运行 `SKIFF_GATEWAY_INTEGRATION=1 ./gradlew testDebugUnitTest assembleDebug --rerun-tasks`。若服务栈在另一工作树，设置 `SKIFF_LOCAL_DEPLOY_DIR` 指向它的 `deploy/local`。
 
 测试隔离、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。
+
+### 定向截图
+
+从仓库根目录执行，连接唯一隔离测试设备，传入独立 `runId`，只拉取本轮截图。按需替换末尾的类名或 `类名#方法`。单动作示例只验列表失败重试；空表单用 `McpUiTest#addFormDarkEnglish`。核对报告中该方法通过 1 条、本轮目标图 1 张，零命中不通过。
+
+```sh
+OUT=$(python3 tests/run.py --start) || exit 1
+(cd apps/mobile/android && ./gradlew :app:connectedUiTestAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.runId="${OUT##*/}" \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.paico.mobile.McpUiTest#retryEmptyLightChinese) || exit 1
+adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
+```

@@ -1,4 +1,5 @@
 .git
+tests/.runs/
 **/.env
 **/.env.*
 **/.local

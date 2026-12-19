@@ -21,7 +21,10 @@ class McpUiTest {
     @Test fun lightChinese() = verify(Language.zh, Appearance.light)
     @Test fun darkEnglish() = verify(Language.en, Appearance.dark)
 
-    private fun verify(language: Language, appearance: Appearance) {
+    @Test fun retryEmptyLightChinese() = verify(Language.zh, Appearance.light, "empty")
+    @Test fun addFormDarkEnglish() = verify(Language.en, Appearance.dark, "form")
+
+    private fun verify(language: Language, appearance: Appearance, only: String? = null) {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         val preview = PreviewEndpoint(language == Language.en)
         var loads = 0
@@ -91,16 +94,20 @@ class McpUiTest {
         } else compose.onNodeWithTag("nav-Me").performClick()
         await("entry")
         node("entry").performScrollTo()
-        shot("entry")
+        if (only == null) shot("entry")
         node("entry").performClick()
         await("error")
         click("retry")
         await("add")
-        shot("empty")
+        assertEquals(2, loads)
+        if (only != "form") shot("empty")
+        if (only == "empty") return
         click("add")
         visible("add-header")
         visible("name")
+        node("save").assertIsNotEnabled()
         shot("form")
+        if (only == "form") return
         node("name").performTextInput(model.t("天气", "Weather"))
         node("url").performTextInput("https://weather.example.org/mcp")
         node("add-header").performScrollTo().performClick()

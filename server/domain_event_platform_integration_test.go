@@ -21,7 +21,7 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// Use deploy/events/verify.py: it owns every container and port touched here.
+// Use tests/e2e/events/verify.py: it owns every container and port touched here.
 func TestEventPlatformProcesses(t *testing.T) {
 	env := os.Getenv
 	broker := env("EVENT_TEST_BROKER")

@@ -381,6 +381,15 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
 	if len(replay) != 1 || !strings.Contains(string(replay[0].Payload), notice) || len(recentNotices(ctx, db, "other")) != 0 {
 		t.Fatal("invalid or cross-account replay")
 	}
+	again := recentNotices(ctx, db, "user")
+	if len(again) != 1 || again[0].ID != replay[0].ID || again[0].ResourceID != "two" || !strings.Contains(string(again[0].Payload), notice) {
+		t.Fatal("reconnect changed the notice or destination")
+	}
+	exec("UPDATE notification_intents SET desktop_at=now()-interval '31 seconds' WHERE message_id='ordinary'")
+	if len(recentNotices(ctx, db, "user")) != 0 {
+		t.Fatal("expired notice replayed")
+	}
+	check("event_outbox WHERE type='notice.ready'", 2)
 }
 
 type countedPush struct{ calls int }

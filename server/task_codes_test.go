@@ -28,6 +28,15 @@ func TestPlannedTaskOwnerAndSearch(t *testing.T) {
 	if plan["code"] != "T-001" || plan["status"] != "planned" || plan["session_id"] != "" || plan["closed_at"] != nil {
 		t.Fatal(plan)
 	}
+	nextProject := id()
+	exec(ctx, a.db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Next')", p.UserID, nextProject)
+	for _, target := range []any{nextProject, nil, project} {
+		body := string(mustJSON(map[string]any{"project_id": target}))
+		row := request("PATCH", "/tasks/T-001", "updateTask", body, 200)
+		if row["id"] != plan["id"] || row["code"] != plan["code"] || row["project_id"] != target {
+			t.Fatal("moving or detaching a task changed its permanent identity")
+		}
+	}
 	request("DELETE", "/projects/"+project, "delete_projects", "", 409)
 	request("PATCH", "/tasks/T-001", "updateTask", `{"status":"start"}`, 400)
 	request("POST", "/tasks/T-001/start", "startTask", `{"status":"done"}`, 400)
