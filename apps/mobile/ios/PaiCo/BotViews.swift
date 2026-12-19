@@ -246,7 +246,7 @@ private struct ChatTimelineInteraction: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.onScrollPhaseChange { _, phase in
+            content.defaultScrollAnchor(.bottom, for: .initialOffset).onScrollPhaseChange { _, phase in
                 switch phase {
                 case .interacting, .decelerating: begin()
                 default: end(false)
@@ -338,7 +338,7 @@ struct BotChat: View {
         VStack(spacing: 0) {
             Group {
                 if let current {
-                    if !state.outbox(for: current).isEmpty || !current.realMessages.isEmpty || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
+                    if !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
                         messageList(current).id(current.id)
                     } else {
                         CenteredPanel {
@@ -665,7 +665,7 @@ struct BotChat: View {
                 withTransaction(transaction) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(messages, id: \.timelineKey) { message in
                         if message.system {
                             HStack(spacing: 10) {

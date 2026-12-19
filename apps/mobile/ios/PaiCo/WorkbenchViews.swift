@@ -5,9 +5,9 @@ struct Destination: Hashable {
     var conversation: String?
     var startNewSession = false
 
-    func initialSession(in sessions: [Conversation]) -> String? {
+    func initialSession(in sessions: @autoclosure () -> [Conversation]) -> String? {
         if startNewSession { return nil }
-        return conversation ?? Conversation.defaultConversation(sessions)?.id
+        return conversation ?? Conversation.defaultConversation(sessions())?.id
     }
 
     @MainActor func creatingSessionIfNeeded(in state: AppState) async -> Self? {

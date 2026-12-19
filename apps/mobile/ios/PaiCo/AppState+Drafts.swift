@@ -133,7 +133,8 @@ extension AppState {
         guard !hasDraftContent(id) else { return }
         if let draft = newChatDraft(for: id) {
             if !draft.submitting { discardNewChat(id) }
-        } else if unsentMessages.removeValue(forKey: id) != nil {
+        } else if unsentMessages[id] != nil {
+            unsentMessages.removeValue(forKey: id)
             persistDrafts()
         }
     }

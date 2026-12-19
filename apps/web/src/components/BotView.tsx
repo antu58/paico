@@ -56,6 +56,7 @@ import {
   Field,
   IconButton,
   Markdown,
+  chatMarkdownCache,
   Modal,
   Section,
   Thinking,
@@ -455,6 +456,7 @@ export function BotView({
   const [dragging,setDragging]=useState(false);
   const fileInput=useRef<HTMLInputElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const markdownCache = useMemo(chatMarkdownCache, [state.account?.user_id]);
   const collaborationById = new Map(state.collaborations?.map(c => [c.id, c]));
   const linkedWorkers = session ? sessionWorkers(session, state.workers) : [];
   const activeWorkers = linkedWorkers.filter(w => isActiveWorker(w.status));
@@ -834,6 +836,7 @@ export function BotView({
               const cardOnly = m.role === "assistant" && (m.task_card || approval || collaboration ||
                 !question && trimmed === m.question_card?.worker_decision?.summary);
               const text = trimmed && !cardOnly ? body : undefined;
+              const markdown = text && <Markdown content={text} cache={markdownCache} />;
               const ref = decisionRef(m);
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");
@@ -849,7 +852,7 @@ export function BotView({
                       {m.source && <MessageSource source={m.source} lang={lang}/>}
                       <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                       <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
-                      {text && <Markdown content={text} />}
+                      {markdown}
                       {local?.failed && <div className="send-feedback">
                         <span role="status">{zh?"发送失败":"Send failed"}</span>
                         <button type="button" onClick={()=>retryLocal(local)}>{zh?"重试":"Retry"}</button>
@@ -896,8 +899,8 @@ export function BotView({
                           lang={lang} select={selectSession} openTask={openWorker(collaboration.id,collaboration.task_id)}/>
                       : question && !m.card_status && text
                         ? <button type="button" className="reply-question" onClick={()=>selectReply(m)}>{text}</button>
-                        : text ? <Markdown content={text} /> : null}
-                    {m.status === "failed" && m.resource_card && text && <Markdown content={text}/>}
+                        : markdown}
+                    {m.status === "failed" && m.resource_card && markdown}
                     {m.resource_card && resources && updateResource && <MessageResource
                       key={JSON.stringify([state.account?.user_id, session.session_id, m.message_id, m.resource_card.rev])}
                       card={m.resource_card} body={trimmed} client={resources} update={updateResource} zh={zh} nodes={state.nodes}/>}

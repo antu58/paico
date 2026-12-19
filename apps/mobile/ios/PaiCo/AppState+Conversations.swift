@@ -99,8 +99,8 @@ extension AppState {
     }
     func revealConversation(_ id: String) {
         guard let row = conversations.first(where: { $0.id == id }) else { return }
-        collapsedConversations.removeValue(forKey: id)
-        if row.closed_at != nil { revealedClosedConversations.insert(id) }
+        if collapsedConversations[id] != nil { collapsedConversations.removeValue(forKey: id) }
+        if row.closed_at != nil, !revealedClosedConversations.contains(id) { revealedClosedConversations.insert(id) }
     }
     func sidebarConversations(for botID: String) -> [Conversation] {
         let rows = conversations.filter {

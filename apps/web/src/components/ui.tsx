@@ -4,6 +4,7 @@ import { Check, ChevronDown, Copy } from "lucide-react";
 import type { Root, Element } from "hast";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import type { Parser, Plugin } from "unified";
 import type { AvatarAsset, Bot } from "../api/models";
 import { avatarImage, paiScale, canonicalAvatarId, defaultAvatarId, ellaAvatarId, flatAvatar, isFlatAvatarFile, loadAvatar, mascotAvatars, softAvatar, softAvatarImage } from "../api/avatars";
 import { softAvatarRenderer, type AvatarState } from "./SoftAvatarRenderer";
@@ -229,8 +230,26 @@ function streamCursor() {
   return (tree: Root) => { append(tree); };
 }
 
-export const Markdown = memo(function Markdown({ content, readOnly = false, lang = "zh", streaming = false }: {
-  content: string; readOnly?: boolean; lang?: "zh" | "en"; streaming?: boolean;
+// Only reuse the source tree. Link filtering, code controls and streaming stay per render.
+export function chatMarkdownCache(): Plugin {
+  const trees = new Map<string, ReturnType<Parser>>();
+  return function () {
+    const parse = this.parser!;
+    this.parser = (text, file) => {
+      const hit = trees.get(text);
+      if (hit) return hit;
+      const tree = parse(text, file);
+      if (text.length <= 4096) {
+        if (trees.size >= 512) trees.delete(trees.keys().next().value!);
+        trees.set(text, tree);
+      }
+      return tree;
+    };
+  };
+}
+
+export const Markdown = memo(function Markdown({ content, readOnly = false, lang = "zh", streaming = false, cache }: {
+  content: string; readOnly?: boolean; lang?: "zh" | "en"; streaming?: boolean; cache?: Plugin;
 }) {
   const [paused, setPaused] = useState(false);
   useEffect(() => {
@@ -243,7 +262,7 @@ export const Markdown = memo(function Markdown({ content, readOnly = false, lang
     <div className="markdown">
       <ReactMarkdown
         rehypePlugins={streaming && !paused ? [streamCursor] : []}
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={cache ? [remarkGfm, cache] : [remarkGfm]}
         components={{
           a: ({ children, href }) => (
             <a href={href} target="_blank" rel="noreferrer">

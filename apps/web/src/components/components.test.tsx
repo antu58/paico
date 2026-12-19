@@ -4,7 +4,9 @@ import { previewSeed } from "../api/seed";
 import { SessionWorkerCard, WorkerCard } from "./BotView";
 import { CollaborationCard } from "./CollaborationCard";
 import { SessionStatusRing } from "./SessionStatusRing";
-import { Markdown, Thinking, Toggle } from "./ui";
+import { unified } from "unified";
+import remarkParse from "remark-parse";
+import { chatMarkdownCache, Markdown, Thinking, Toggle } from "./ui";
 describe("core components", () => {
   it("renders Markdown and copyable code without raw HTML execution", () => {
     const html = renderToStaticMarkup(
@@ -17,6 +19,16 @@ describe("core components", () => {
     expect(html).toContain("<strong>重点</strong>");
     expect(html).toContain("复制代码");
     expect(html).not.toContain("<script>");
+  });
+  it("reuses chat Markdown across remounts only for identical text in the same cache", () => {
+    const cache = chatMarkdownCache();
+    const parse = (text: string, plugin = cache) => unified().use(remarkParse).use(plugin).parse(text);
+    const first = parse("**old**");
+    expect(parse("**new**")).not.toBe(first);
+    expect(parse("**old**")).toBe(first);
+    expect(parse("**old**", chatMarkdownCache())).not.toBe(first);
+    const long = "x".repeat(4097);
+    expect(parse(long)).not.toBe(parse(long));
   });
   it("renders collapsible thinking and real Worker state", () => {
     const state = previewSeed();

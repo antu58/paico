@@ -4538,6 +4538,22 @@ final class PaiCoTests: XCTestCase {
         }
     }
 
+    @MainActor func testVisibleConversationDoesNotRepublishUnchangedState() throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        let chat = Conversation(id: "active", botID: "pai")
+        app.conversations = [chat]
+        var changes = 0
+        let observation = app.objectWillChange.sink { changes += 1 }
+        defer { observation.cancel() }
+        app.revealConversation(chat.id)
+        app.discardEmptyComposer(chat.id)
+        XCTAssertEqual(changes, 0)
+        XCTAssertTrue(app.collapseConversation(chat.id))
+        app.revealConversation(chat.id)
+        XCTAssertNil(app.collapsedConversations[chat.id])
+    }
+
     @MainActor func testConversationActivationBelongsToNewestVisibleChat() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
