@@ -796,13 +796,21 @@ final class PreviewRepository: WorkspaceRepository {
         return true
     }
 
-    func send(_ state: AppState, bot: Bot, previous: Conversation, lazySession: Bool, userMessage: ChatMessage, agent: AgentChoice?, dispatch: Bool, interrupt: Bool) async throws -> ChatResponse? {
+    func send(_ state: AppState, bot: Bot, previous: Conversation, lazySession: Bool, userMessage: ChatMessage, reply: ReplyTarget?, agent: AgentChoice?, dispatch: Bool, interrupt: Bool) async throws -> ChatResponse? {
         let conversation = previous.id
         guard let index = state.conversations.firstIndex(where: { $0.id == conversation }) else { throw SkiffError.invalidInput }
         let message = userMessage.content
         let localFiles = userMessage.local_files ?? []
         let attachments = userMessage.attachments ?? []
         var userMessage = userMessage
+        if let reply {
+            userMessage.reply_kind = "message"
+            userMessage.quote = reply.quote(in: previous)
+            if reply.question, let i = previous.messages.firstIndex(where: { $0.id == reply.id }) {
+                state.conversations[index].messages[i].card_status = "confirmed"
+                state.conversations[index].needs_you = state.conversations[index].messages.contains(where: \.awaitingReply)
+            }
+        }
         state.conversations[index].chatEngine = state.workspace.cloudSetup == nil ? "codex" : nil
         state.conversations[index].chat_model = nil
         state.conversations[index].chat_thinking = nil
@@ -1113,6 +1121,9 @@ final class PreviewRepository: WorkspaceRepository {
                 state.conversations[i].receive(reply, isVisible: state.activeConversation == sessionID)
             }
             let last = state.conversations[i].messages.count - 1
+            if state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-replies") {
+                state.conversations[i].messages[last].reply_kind = "message"
+            }
             state.conversations[i].messages[last].created_at = Conversation.now()
             state.conversations[i].messages[last].turn_id = turn
             state.conversations[i].messages[last].reply_to_message_id = messageID

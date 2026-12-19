@@ -258,17 +258,21 @@ extension AppState {
         let key = "chat.drafts." + hash
         guard draftScope != key else { return }
         draftScope = key
+        replyDrafts = preferences.defaults.data(forKey: key + ".replies").flatMap {
+            try? JSONDecoder().decode([String: ReplyTarget].self, from: $0)
+        } ?? [:]
         preferences.defaults.removeObject(forKey: key + ".intents")
         unsentMessages = (preferences.defaults.dictionary(forKey: key + ".text") as? [String: String] ?? [:]).filter { hasDraftText($0.value) }
         preferences.defaults.removeObject(forKey: key)
     }
     func persistDrafts() {
         guard let draftScope else { return }
+        preferences.defaults.set(try? JSONEncoder().encode(replyDrafts), forKey: draftScope + ".replies")
         preferences.defaults.set(unsentMessages.filter { hasDraftText($0.value) }, forKey: draftScope + ".text")
     }
     func reconcileDrafts(_ sessions: [Conversation]) {
         let ids = Set(sessions.map(\.id))
-        for id in Set(attachmentDrafts.keys).union(unsentMessages.keys) where !ids.contains(id) && newChatDraft(for: id) == nil { clearDrafts(sessionID: id) }
+        for id in Set(attachmentDrafts.keys).union(unsentMessages.keys).union(replyDrafts.keys) where !ids.contains(id) && newChatDraft(for: id) == nil { clearDrafts(sessionID: id) }
         for conversation in sessions {
             reconcileDrafts(sessionID: conversation.id, attachments: conversation.draft_attachments)
         }
@@ -276,7 +280,7 @@ extension AppState {
     }
     func reconcileDrafts(sessionID: String, attachments: [Attachment]?) {
         guard let attachments else { return }
-        let inFlight = Set(localSends.filter { $0.sessionID == sessionID }.flatMap { $0.slots.compactMap { $0.attachment?.id } })
+        let inFlight = Set(localSends.filter { $0.sessionID == sessionID && $0.reply == nil }.flatMap { $0.slots.compactMap { $0.attachment?.id } })
         let existing = drafts(for: sessionID)
         let available = attachments.filter { !inFlight.contains($0.id) }
         var remaining = Set(available.map(\.id))
@@ -298,11 +302,15 @@ extension AppState {
         attachmentDrafts.removeValue(forKey: sessionID)
         localSends.removeAll { $0.sessionID == sessionID }
         unsentMessages.removeValue(forKey: sessionID)
+        replyDrafts[sessionID] = nil
         persistDrafts()
     }
     func clearAttachmentReferences() {
         clearNewChats()
-        if let draftScope { preferences.defaults.removeObject(forKey: draftScope); preferences.defaults.removeObject(forKey: draftScope + ".text"); preferences.defaults.removeObject(forKey: draftScope + ".intents") }
+        if let draftScope {
+            for suffix in ["", ".text", ".intents", ".replies"] { preferences.defaults.removeObject(forKey: draftScope + suffix) }
+        }
+        replyDrafts = [:]
         localSends = []
         replacedDraft = nil
         draftScope = nil

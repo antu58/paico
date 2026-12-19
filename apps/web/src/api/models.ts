@@ -137,7 +137,11 @@ export type HandoffCard = {
   description:string; result_summary?:string; reason?:string; output_report_id?:string;
   attachments?:{kind:"report"|"file"; ref:string; display_name:string; task_id?:string}[];
 };
+export type Quote = {message_id:string; role?:"user"|"assistant"; content?:string};
+export type ReplyTarget = {id:string; kind:"message"|"question"; version?:number | null};
 export type Message = {
+  reply_kind?: ReplyTarget["kind"] | null;
+  quote?: Quote | null;
   resource_card?: import("./messageResources").ResourceCard;
   task_card?:HandoffCard;
   message_id: string;
@@ -462,6 +466,7 @@ export type SendMessage = ({
 } | {
   session_id?: never; bot_id: string; new_session_id: string; client_message_id: string;
 }) & {
+  reply?: ReplyTarget;
   content: string;
   agent_id: string;
   dispatch?: boolean;

@@ -23,6 +23,8 @@ import {
   Square,
   PanelLeftOpen,
   Copy,
+  Reply,
+  ChevronsUpDown,
   Forward,
   PanelRightClose,
   PanelRightOpen,
@@ -38,6 +40,8 @@ import {
   type SkiffApi,
   type Bot,
   type Message,
+  type Quote,
+  type ReplyTarget,
   type Session,
   type Workspace,
   type Worker,
@@ -81,6 +85,7 @@ import type { ResourceCard } from "../api/messageResources";
 import type { ResourceClient } from "../api/resourceRequests";
 import { DraftLocalFiles, MessageLocalFiles } from "./ChatLocalFiles";
 import { hasDraftContent, type LocalFileDraft } from "../api/chatDrafts";
+import { isQuestion, replySource, replyTarget, replyText } from "../api/chatReply";
 import type { ChatFileSelection } from "../desktop";
 import { MemberConnectors } from "./MemberConnectors";
 import type { MemberConnectorApi } from "../api/types";
@@ -90,16 +95,19 @@ const messageClocks = {
   en: new Intl.DateTimeFormat("en-US", {hour: "2-digit", minute: "2-digit"}),
 };
 
-function MessageTimestamp({value, lang, text, sending}: {value?: string; sending?: boolean; lang: "zh" | "en"; text?: string}) {
+function MessageTimestamp({value, lang, text, sending, reply}: {value?: string; sending?: boolean; lang: "zh" | "en"; text?: string; reply?:()=>void}) {
   const copy = useCopyText(lang);
   const label = lang === "zh" ? "复制" : "Copy";
   const date = value && /^\d{4}-\d{2}-\d{2}T/.test(value) ? new Date(value) : null;
   const time = date && Number.isFinite(date.getTime()) ? messageClocks[lang].format(date) : null;
-  if (!time && !text) return null;
+  if (!time && !text && !reply) return null;
   const pending = sending ? (lang === "zh" ? "发送中" : "Sending") : undefined;
   return <div className="message-time">
-    {text && <button type="button" className="message-copy" title={label} aria-label={label} onClick={() => copy(text)}>
+    {text && <button type="button" className="message-copy" aria-label={label} onClick={() => copy(text)}>
       <Copy size={14} strokeWidth={1.8} aria-hidden/>
+    </button>}
+    {reply && <button type="button" className="message-reply" aria-label={lang==="zh"?"回复":"Reply"} onClick={reply}>
+      <Reply size={15} strokeWidth={1.8} aria-hidden/>
     </button>}
     {time && <time dateTime={value} title={pending}>
       {pending && <span className="sr-only" role="status">{pending}</span>}
@@ -311,6 +319,7 @@ export function BotView({
   openList,
   openRunning,
   messageJump,
+  jumpToMessage,
   finishMessageJump,
   openNode,
   openProject,
@@ -334,7 +343,8 @@ export function BotView({
   finishComposerFocus?: (request: {targetSessionID: string; requestSeq: number}) => void;
   newDrafts?: Session[];
   draftPreviews?: ReadonlyMap<string, string>;
-  composerDraft?: {text:string;setText:(text:string)=>void;takeText?:()=>((ok:boolean)=>void);temporary?:boolean;submitting?:boolean};
+  composerDraft?: {text:string;setText:(text:string)=>void;takeText?:()=>((ok:boolean)=>void);temporary?:boolean;submitting?:boolean;
+    reply?:ReplyTarget;setReply?:(target?:ReplyTarget)=>void};
   localFileDraft?: LocalFileDraft;
   sessions: Session[];
   selectSession: (id: string) => void;
@@ -370,6 +380,7 @@ export function BotView({
   openList: () => void;
   openRunning?: (id:string,task?:import("../api/models").ProjectTask)=>void;
   messageJump?: {sessionId: string; messageId: string};
+  jumpToMessage?: (id:string)=>void;
   finishMessageJump?: (jump: {sessionId:string; messageId:string}) => void;
   openNode: (id: string) => void;
   openProject: (id: string) => void;
@@ -458,7 +469,10 @@ export function BotView({
       attachments:turn.attachments,local_files:turn.local_files,created_at:turn.startedAt});
   }
   const lastLocal = localRows.get(timeline.at(-1)?.message_id ?? "");
-  const hasActivity = Boolean(activeWorkers.length || activeCollaborations.length || queued.length);
+  const pending=history.filter(m=>isQuestion(m) && !m.card_status);
+  const answers=new Map(timeline.flatMap(m=>m.role==="user" && m.quote?.role==="assistant" && m.quote.content
+    ? [[m.quote.message_id,m.message_id] as const] : []));
+  const hasActivity = Boolean(pending.length || activeWorkers.length || activeCollaborations.length || queued.length);
   const showOverlay = Boolean(session && (hasActivity || memorySave || mentions.panel));
   const pinned=useRef(true),lastScrollSession=useRef<string|undefined>(undefined);
   useLayoutEffect(() => {
@@ -590,7 +604,37 @@ export function BotView({
   const localFiles=localFileDraft?.files??[];
   const selecting=Boolean(uploadingSelections[session?.session_id||""]);
   const hasDraft=hasDraftContent(input,attachmentDrafts,localFiles);
-  const canSend=!composerDisabled&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
+  const reply=composerDraft?.reply;
+  const original=reply && replySource(session,reply);
+  const answering=reply?.kind==="question";
+  const replying=outbox.some(t=>t.reply);
+  const canSend=!composerDisabled&&!replying&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
+  const cursor=useRef<{session?:string;id:string}>(undefined);
+  function selectReply(m:Message, focus=true) {
+    const target=replyTarget(m);
+    if(!target)return;
+    composerDraft?.setReply?.(target);
+    cursor.current={session:session?.session_id,id:m.message_id};
+    if(focus)composerInput.current?.focus({preventScroll:true});
+  }
+  function locateQuestion() {
+    const last=cursor.current?.session===session?.session_id?cursor.current?.id:undefined;
+    const next=pending[(pending.findIndex(m=>m.message_id===last)+1)%pending.length];
+    if(!hasDraft && !selecting && !replying)selectReply(next,false);
+    else {
+      cursor.current={session:session?.session_id,id:next.message_id};
+      if(reply?.id!==next.message_id)showToast(zh?"草稿已保留，点回复可切换引用。":"Draft kept. Choose Reply to change the quote.");
+    }
+    jumpToMessage?.(next.message_id);
+  }
+  function quoteLink(q:Quote) {
+    if(!q.role || !q.content)return <span className="quote-link">{zh?"原文不可用":"Original unavailable"}</span>;
+    const by=q.role==="user"?(zh?"我":"Me"):memberDisplayName(bot,lang);
+    return <button type="button" className="quote-link" aria-label={(zh?"查看原文，":"View original, ")+by+" "+q.content}
+      onClick={()=>jumpToMessage?.(q.message_id)}>
+      <Reply size={14} aria-hidden/><strong>{by}</strong><span>{q.content}</span>
+    </button>;
+  }
   async function runSelection(action:()=>Promise<void>) {
     if(composerDisabled||!session)return;
     const id=session.session_id;
@@ -637,11 +681,16 @@ export function BotView({
     if (!canSend) return;
     const content = input.trim();
     const attachments=attachmentDrafts.flatMap(d=>d.attachment?[d.attachment]:[]);
+    if(answering && (attachmentDrafts.length || localFiles.length || !content)){
+      showToast(zh?"回复问题只能发送文字，请移除附件或取消引用。":"Questions take text only. Remove attachments or cancel the quote.",{tone:"error"});
+      return;
+    }
+    if(answering)delivery="queue";
     if(attachments.filter(a=>a.kind==="image").reduce((bytes,a)=>bytes+a.size_bytes,0)>maxMessageImageBytes) {
       attachmentError(attachmentErrorMessage("CHAT_IMAGE_SIZE_EXCEEDED",lang)!);return;
     }
     // The draft registry owns unsent text until the first durable receipt.
-    const settle=composerDraft?.takeText?.();
+    const settle=reply?undefined:composerDraft?.takeText?.();
     const settleFiles=localFileDraft?.take();
     let ok=false;
     try {ok=localFiles.length
@@ -765,21 +814,25 @@ export function BotView({
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
               const approval = m.question_card?.kind === "agent-approval";
               const collaboration = m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration;
-              const body = m.role === "user" ? m.content : executionCardContent(m,state.nodes,lang);
+              const question=isQuestion(m);
+              const answer=question && m.card_status==="confirmed" && answers.get(m.message_id);
+              const body = question ? replyText(m) : m.role === "user" ? m.content : executionCardContent(m,state.nodes,lang);
               const trimmed = body.trim();
               const cardOnly = m.role === "assistant" && (m.task_card || approval || collaboration ||
-                trimmed === m.question_card?.worker_decision?.summary);
+                !question && trimmed === m.question_card?.worker_decision?.summary);
               const text = trimmed && !cardOnly ? body : undefined;
               const ref = decisionRef(m);
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");
               const timestamp = <MessageTimestamp value={m.created_at} lang={lang} text={settled ? text : undefined}
+                reply={settled && replyTarget(m) ? ()=>selectReply(m) : undefined}
                 sending={m === head || local?.failed === false}/>;
               const rowKey=m.role==="user"&&m.client_message_id?"intent:"+m.client_message_id:m.message_id;
               return <Fragment key={rowKey}>{m.role==="system" ? <div className="date-rule" data-message-id={m.message_id}><span>{m.content}</span></div> : m.role === "user" ? (
                 <div id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} data-local-send={local?(local.failed?"failed":"sending"):undefined} className="user-message">
                   <div className="user-content">
                     <div className="user-bubble">
+                      {m.quote && quoteLink(m.quote)}
                       {m.source && <MessageSource source={m.source} lang={lang}/>}
                       <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                       <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
@@ -805,6 +858,9 @@ export function BotView({
                   <div className="message-content">
                     <div className="message-author">
                       {memberDisplayName(bot, lang)}
+                      {question && !m.card_status && <button type="button" className="reply-status pending" onClick={()=>selectReply(m)}>{zh?"待回复":"Awaiting reply"}</button>}
+                      {question && m.card_status==="confirmed" && <button type="button" className="reply-status" disabled={!answer}
+                        onClick={()=>answer && jumpToMessage?.(answer)}>{zh?"已回复":"Replied"}</button>}
                       {m.interrupted&&<small className="stopped-turn"><Square size={10} fill="currentColor"/>{lang==="zh"?"已停止":"Stopped"}</small>}
                     </div>
                     <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
@@ -825,7 +881,9 @@ export function BotView({
                       ? <CollaborationCard order={collaborationById.get(collaboration.id) ?? collaboration}
                           bot={state.bots.find(b => b.bot_id === collaboration.to_bot_id)}
                           lang={lang} select={selectSession} openTask={openWorker(collaboration.id,collaboration.task_id)}/>
-                      : text ? <Markdown content={text} /> : null}
+                      : question && !m.card_status && text
+                        ? <button type="button" className="reply-question" onClick={()=>selectReply(m)}>{text}</button>
+                        : text ? <Markdown content={text} /> : null}
                     {m.status === "failed" && m.resource_card && text && <Markdown content={text}/>}
                     {m.resource_card && resources && updateResource && <MessageResource
                       key={JSON.stringify([state.account?.user_id, session.session_id, m.message_id, m.resource_card.rev])}
@@ -834,13 +892,13 @@ export function BotView({
                     {m.question_card?.kind==="workspace-action"&&m.question_card.workspace_action&&<WorkspaceActionQuestion key={m.question_card.workspace_action.proposal_id}
                       card={m.question_card} status={m.card_status} state={state} lang={lang} disabled={!ref||disabled||Boolean(running)||!session.needs_you}
                       submit={(choice,onError)=>mutate({...ref!,type:"workspace.action.answer",session_id:session.session_id,proposal_id:m.question_card!.workspace_action!.proposal_id,choice},onError)}/>}
-                    {m.question_card?.kind==="worker-decision" && m.question_card.worker_decision &&
+                    {!question && m.question_card?.kind==="worker-decision" && m.question_card.worker_decision &&
                       <WorkerDecisionQuestion status={m.card_status} key={m.question_card.worker_decision.question_id}
                         card={{...m.question_card.worker_decision,node_name:nodeNameForId(state.nodes,m.question_card.worker_decision.node_id,m.question_card.worker_decision.node_name||"",lang)}}
                         lang={lang} disabled={!ref || disabled || Boolean(running)}
                         submit={(option_id,custom_input)=>mutate({...ref!,type:"worker.decision",session_id:session.session_id,worker_id:m.question_card!.worker_decision!.worker_id,question_id:m.question_card!.worker_decision!.question_id,option_id,custom_input},()=>{})}/>}
                     {m.question_card?.kind==="project-relation"&&!m.card_status&&<ProjectRelationQuestion card={m.question_card} lang={lang} disabled={!ref || disabled || !session.needs_you} submit={(proposal_id,choice)=>mutate({...ref!,type:"project.relation.answer",session_id:session.session_id,proposal_id,choice})}/>}
-                    {m.question_card?.kind==="item-decision" && ref && <TaskQuestion lang={lang} card={m.question_card}
+                    {!question && m.question_card?.kind==="item-decision" && ref && <TaskQuestion lang={lang} card={m.question_card}
                       source={memberDisplayName(bot,lang)} status={m.card_status}
                       submit={(decision,cancel,expected_version)=>mutate({...ref,type:"task.answer",expected_version,decision,cancel})}/>}
                     {m.created_project_id &&
@@ -911,7 +969,12 @@ export function BotView({
               items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
                 id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
                 action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id})
-              }))}/>}
+              }))}>
+              {pending.length>0 && <button type="button" className="running-bookmark reply-bookmark" onClick={locateQuestion}
+                title={zh?"定位待回复的问题，再点切换":"Find a pending question. Press again to cycle."}>
+                <i aria-hidden/>{zh?"需要你":"Needs you"} · {pending.length}<ChevronsUpDown size={13} aria-hidden/>
+              </button>}
+            </ActivityBar>}
             {mentions.panel}
           </div>}
           <form
@@ -926,6 +989,10 @@ export function BotView({
           >
             {!desktop&&selecting&&<div role="status" className="composer-file-status">{lang==="zh"?"正在上传…":"Uploading…"}</div>}
 
+            {reply && <div className="composer-quote">
+              {quoteLink(original?{message_id:original.message_id,role:original.role==="user"?"user":"assistant",content:replyText(original)}:{message_id:reply.id})}
+              <button type="button" className="quote-cancel" aria-label={zh?"取消引用":"Cancel quote"} onClick={()=>{composerDraft?.setReply?.();composerInput.current?.focus();}}><X size={14} aria-hidden/></button>
+            </div>}
             <DraftAttachments lang={lang} drafts={attachmentDrafts} api={attachmentApi} disabled={composerDisabled} remove={removeAttachment}>
               {localFileDraft&&localFiles.length>0&&<DraftLocalFiles draft={localFileDraft} lang={lang} disabled={composerDisabled}/>}
             </DraftAttachments>
@@ -965,7 +1032,7 @@ export function BotView({
               {!desktop&&<input ref={fileInput} type="file" multiple hidden aria-label={lang==="zh"?"选择附件":"Choose attachments"} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void addFiles(files);}}/>}
               <button type="button" className="icon-button composer-attach" aria-label={lang==="zh"?"添加附件":"Add attachment"} title={lang==="zh"?"添加图片或文件":"Add image or file"} disabled={composerDisabled||selecting||Boolean(desktop&&!bridge?.pickChatFiles)||localFiles.length>=maxLocalFiles&&attachmentDrafts.length>=maxMessageAttachments} onClick={pickFiles}><Plus size={20}/></button>
               <div className="composer-actions">
-                {turn && hasDraft && <button type="button" className="composer-queue"
+                {turn && !answering && hasDraft && <button type="button" className="composer-queue"
                   title={mobile?undefined:zh?`Tab / ${queueKey} 排队，${breakKey} 换行`:`Tab / ${queueKey} to queue, ${breakKey} for a new line`}
                   disabled={!canSend} onClick={()=>void submit("queue")}>
                   {zh?"排队":"Queue"}{!mobile && " "+queueKey}

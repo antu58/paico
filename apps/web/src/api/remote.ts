@@ -1,5 +1,6 @@
 import { currentLanguage } from "../preferences";
 import { chatID } from "./chatDrafts";
+import { replySource } from "./chatReply";
 import { searchParams, type SearchResult } from "./search";
 import { publicWorkspace } from "./publicWorkspace";
 import { normalizeSkillMetadata } from "./skillSearch";
@@ -79,6 +80,7 @@ type WorkspaceSnapshot = {
   cursor?: string; session_ids?: string[]; resync_required?: boolean;
 };
 const mapMessage = (m: Row): Message => ({client_message_id:m.client_message_id??undefined,message_id:m.id,
+  reply_kind:m.reply_kind,quote:m.quote,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
   task_card:m.task_card??undefined,secret_export_card:m.secret_export_card??undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card?.kind==="project-bootstrap"?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
 const mapSession = (row: Row): Session => ({session_id:row.id,chat:row.chat,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
@@ -144,7 +146,7 @@ export function createRemoteApi(base: string): SkiffApi {
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }, !protectedRequest || method==="GET");
+    }, method==="GET" || (!protectedRequest && !(body && typeof body==="object" && "quoted_message_id" in body)));
     if (r.status === 401) {
       throw new RemoteRequestError(copy("登录已过期，请重新登录", "Your session expired. Sign in again."),401);
     }
@@ -1000,12 +1002,17 @@ export function createRemoteApi(base: string): SkiffApi {
       const id=req.new_session_id??req.session_id;
       const botId=req.bot_id??cache.sessions.find(s=>s.session_id===id)?.bot_id;
       if(!botId)throw Error(copy("会话不存在", "Chat not found."));
+      const reply=req.reply, answering=reply?.kind==="question";
+      if(reply && (req.dispatch || req.new_session_id || !replySource(cache.sessions.find(s=>s.session_id===req.session_id && s.bot_id===botId),reply) ||
+        answering && (!req.content.trim() || req.attachment_ids?.length || req.local_files?.length)))
+        throw new RemoteRequestError(copy("引用不可用","Reply unavailable"),409);
       const identity=authIdentity();
       const result=await request<{text?:string;queued?:boolean;session?:Row;message?:Row}>(path("/bots/"+encodeURIComponent(botId)+"/chat"),"POST",{
         message:req.content,
         client_message_id:req.client_message_id??=chatID(),
-        ...(req.new_session_id?{new_session_id:req.new_session_id}:{session_id:id,execute:req.dispatch||false}),
-        ...(req.delivery==="interrupt"?{delivery:"interrupt"}:{}),...(req.attachment_ids?.length?{attachment_ids:req.attachment_ids}:{}),
+        ...(req.new_session_id?{new_session_id:req.new_session_id}:{session_id:id,execute:reply?undefined:req.dispatch||false}),
+        ...(reply?{quoted_message_id:reply.id,expected_version:reply.version}:{}),
+        ...(answering?{delivery:"queue"}:req.delivery==="interrupt"?{delivery:"interrupt"}:{}),...(req.attachment_ids?.length?{attachment_ids:req.attachment_ids}:{}),
         ...(req.local_files?.length?{local_files:req.local_files}:{})},req.signal?AbortSignal.any([req.signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000));
       if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
       if(typeof result.queued==="boolean"&&result.message&&result.session) {
@@ -1021,7 +1028,7 @@ export function createRemoteApi(base: string): SkiffApi {
         loading=merge.catch(()=>{});
       }
       if(typeof result.text==="string")onDelta(result.text);
-      return sync({sessionIds:[id!]});
+      return sync({sessionIds:[id!],domains:reply?["projects"]:undefined});
     },
   };
 }

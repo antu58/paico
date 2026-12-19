@@ -165,7 +165,8 @@ internal fun ColumnScope.ChatComposer(
     val submitting = draft != null && model.outbox.has(conversation.id)
     val preparing = draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
     val turn = if (draft == null) model.liveChatStreams.foregroundTurn(conversation) else null
-    val replying = turn != null
+    val reply = model.replyDraft(conversation.id)
+    val replying = turn != null && reply?.question != true
     val action = composerAction(replying, input, drafts.isNotEmpty())
     val canSend = action == ComposerAction.Send && !submitting && !preparing && model.canSendAttachments(conversation.id)
     val target = Selection(conversation.botId, conversation.id)
@@ -246,6 +247,17 @@ internal fun ColumnScope.ChatComposer(
                 tonalElevation = 0.dp
             ) {
                 Column(Modifier.padding(3.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (reply != null) {
+                        val source = reply.source(conversation)
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).testTag("reply-draft"),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            QuoteLink(model, MessageQuote(reply.id, source?.role, source?.draftQuoteText), Modifier.weight(1f))
+                            IconButton({ model.setReply(conversation.id, null) }, Modifier.size(48.dp).testTag("cancel-reply")
+                                .semantics { contentDescription = model.t("取消引用", "Cancel reply") }) {
+                                Text("×", color = linear.secondary)
+                            }
+                        }
+                    }
                     model.uploadError(conversation.id)?.let {
                         Text(it, Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)
                             .testTag("chat-file-upload-error"), color = linear.danger, style = MaterialTheme.typography.bodySmall)
@@ -286,7 +298,7 @@ internal fun ColumnScope.ChatComposer(
                                 Box(Modifier.fillMaxWidth().padding(start = 11.dp, end = 11.dp, top = 9.dp), contentAlignment = Alignment.CenterStart) {
                                     if (input.isBlank()) {
                                         Text(
-                                            model.t("输入消息", "Message"),
+                                            if (reply != null) model.t("输入回复", "Reply") else model.t("输入消息", "Message"),
                                             color = linear.secondary,
                                             style = inputStyle
                                         )
@@ -380,7 +392,8 @@ private fun Modifier.activitySurface(tab: Color? = null): Modifier {
 @Composable
 private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationBackgroundWork, mentioning: Boolean) {
     val queue = chat.waitingQueue
-    if (queue.isEmpty() && work.isEmpty()) return
+    val questions = remember(chat.messages) { chat.messages.filter { it.pendingAnswer } }
+    if (queue.isEmpty() && work.isEmpty() && questions.isEmpty()) return
     val ids = queue.mapTo(mutableSetOf()) { it.id }
     var previous by remember(chat.id) { mutableStateOf(ids) }
     var active by remember(chat.id) { mutableStateOf(if (queue.isEmpty()) "" else "queue") }
@@ -455,6 +468,23 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
         val labelStyle = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
+            if (questions.isNotEmpty()) {
+                var previousQuestion by remember(model.workspace.account?.subject, chat.id) { mutableStateOf<String?>(null) }
+                val count = questions.size
+                val label = model.t("需要你", "Needs you")
+                Row(Modifier.testTag("pending-replies")
+                    .clickable(role = Role.Button, onClickLabel = model.t("定位待回复问题", "Find unanswered question")) {
+                        val next = questions[(questions.indexOfFirst { it.id == previousQuestion } + 1) % count]
+                        previousQuestion = next.id
+                        if (!model.hasDraftContent(model.selection)) model.setReply(chat.id, next, focus = false)
+                        model.locateMessage(next.id)
+                    }.padding(vertical = 10.dp).background(idle, RoundedCornerShape(7.dp))
+                    .heightIn(min = 28.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(6.dp).background(linear.unreadDot, CircleShape))
+                    Text("$label · $count", color = linear.secondary, style = labelStyle)
+                }
+            }
             val tabs = buildMap {
                 if (queue.isNotEmpty()) put("queue", model.t("排队中", "Queued") + " · " + queue.size)
                 if (work.workers.isNotEmpty()) put("device", model.t("设备运行中", "Devices running") + " · " + work.workers.size)

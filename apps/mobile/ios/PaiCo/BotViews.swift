@@ -287,7 +287,7 @@ struct BotChat: View {
     @State private var detailsSheet = false
     @State private var closingChannel: Conversation?
     @State private var runningTask: ProjectTask?
-    @State private var highlightedMessage: String?
+    @State private var questionCursor: String?
     @State private var searchHighlight: SearchMessageJump?
     @State private var showPhotos = false
     @State private var photos: [PhotosPickerItem] = []
@@ -507,7 +507,7 @@ struct BotChat: View {
     }
     private func choose(_ id: String?) {
         if selected != id {
-            highlightedMessage = nil
+            questionCursor = nil
             searchHighlight = nil
             if let old = selected {
                 state.invalidateUpload(sessionID: old)
@@ -568,6 +568,73 @@ struct BotChat: View {
         }
     }
 
+    private func selectReply(_ message: ChatMessage, in session: Conversation) {
+        guard let target = message.replyTarget, selected == session.id else { return }
+        state.selectReply(target, in: session.id)
+        questionCursor = target.question ? target.id : nil
+        composerRef.editor?.becomeFirstResponder()
+    }
+
+    private func locateQuestion(_ questions: [ChatMessage]) {
+        guard let session = current, !questions.isEmpty else { return }
+        let index = questions.firstIndex { $0.id == questionCursor } ?? -1
+        let message = questions[(index + 1) % questions.count]
+        questionCursor = message.id
+        if !state.hasDraftText(draft.wrappedValue), drafts.isEmpty {
+            state.selectReply(message.replyTarget, in: session.id)
+        } else if state.replyDrafts[session.id]?.id != message.id {
+            state.showLocalToast(zh: "已保留草稿。点回复可切换引用", en: "Draft kept. Tap Reply to change the quote.",
+                                 resourceType: "session", resourceID: session.id, informational: true)
+        }
+        state.searchMessageJump = .init(sessionID: session.id, messageID: message.id)
+    }
+
+    @ViewBuilder private func questionBadge(_ message: ChatMessage, in session: Conversation) -> some View {
+        if message.replyQuestion, message.awaitingReply || message.card_status == "confirmed" {
+            let waiting = message.awaitingReply
+            let answer = waiting ? nil : session.messages.first { $0.user && $0.quote?.message_id == message.id && $0.quote?.available == true }
+            Button {
+                if waiting { selectReply(message, in: session) }
+                else if let answer { state.searchMessageJump = .init(sessionID: session.id, messageID: answer.id) }
+            } label: {
+                Text(waiting ? p.text("待回复", "Awaiting reply") : p.text("已回复", "Replied"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(waiting ? SkiffTheme.danger : SkiffTheme.muted)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(waiting ? SkiffTheme.dangerBg : SkiffTheme.surface, in: RoundedRectangle(cornerRadius: 5))
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }.padding(.vertical, -12).buttonStyle(.plain).disabled(!waiting && answer == nil)
+                .accessibilityIdentifier("skiff-reply-status-" + message.id)
+        }
+    }
+
+    private func quoteLine(_ quote: MessageQuote, session: Conversation, editing: Bool = false) -> some View {
+        let author = quote.role == "user" ? p.text("我", "Me") : bot.displayName(chinese: p.chinese)
+        let jump = quote.available && session.messages.contains { $0.id == quote.message_id }
+        return HStack(spacing: 0) {
+            Button {
+                state.searchMessageJump = .init(sessionID: session.id, messageID: quote.message_id)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrowshape.turn.up.left")
+                    if quote.available { Text(author).fontWeight(.medium).foregroundStyle(SkiffTheme.inkMuted) }
+                    Text(quote.available ? quote.content ?? "" : p.text("引用已失效", "Quote unavailable")).lineLimit(1)
+                }.frame(maxWidth: editing ? .infinity : nil, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            }
+            .disabled(!jump)
+            .accessibilityHint(jump ? p.text("查看原文", "Show original") : "")
+            .accessibilityIdentifier(editing ? "skiff-reply-draft" : "skiff-quote-" + quote.message_id)
+            if editing {
+                Button { state.selectReply(nil, in: session.id) } label: {
+                    Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel(p.text("取消引用", "Remove quote")).accessibilityIdentifier("skiff-reply-clear")
+            }
+        }
+        .font(.caption).foregroundStyle(SkiffTheme.muted).buttonStyle(.plain)
+        .padding(.leading, editing ? 10 : 0)
+        .background(editing ? SkiffTheme.card : .clear, in: RoundedRectangle(cornerRadius: 11))
+    }
+
     private func messageList(_ session: Conversation) -> some View {
         let live = state.liveChatStreams.message(for: session.id).flatMap { row in
             row.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : row
@@ -585,7 +652,7 @@ struct BotChat: View {
         return ScrollViewReader { proxy in
             let scroll = {
                 guard selected == session.id, state.searchMessageJump?.sessionID != session.id,
-                      searchHighlight?.sessionID != session.id, highlightedMessage == nil else { return }
+                      searchHighlight?.sessionID != session.id else { return }
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
@@ -626,6 +693,7 @@ struct BotChat: View {
                                                     .font(.caption.weight(.medium))
                                                     .foregroundStyle(SkiffTheme.muted)
                                             }
+                                            questionBadge(message, in: session)
                                             if message.interrupted == true {
                                                 Label(p.text("已停止", "Stopped"), systemImage: "stop.circle")
                                                     .font(.caption)
@@ -634,6 +702,11 @@ struct BotChat: View {
                                             }
                                         }
                                         .padding(.top, message.user ? 0 : 4)
+                                    }
+                                    if let quote = message.quote {
+                                        quoteLine(quote, session: session)
+                                    } else if let reply = local?.reply {
+                                        quoteLine(reply.quote(in: session), session: session)
                                     }
                                     if message.id == waiting?.id {
                                         ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
@@ -669,11 +742,11 @@ struct BotChat: View {
                                             status: message.settledCardStatus,
                                             disabled: state.busy || session.foregroundBusy
                                         )
-                                    } else if let decision = message.workerDecision {
+                                    } else if !message.replyQuestion, let decision = message.workerDecision {
                                         WorkerDecisionCard(sessionID: session.id, messageID: message.id, decision: decision, status: message.settledCardStatus)
-                                    } else if let card = message.question_card, card.kind == "item-decision" {
+                                    } else if !message.replyQuestion, let card = message.question_card, card.kind == "item-decision" {
                                         PendingTaskCard(card: card, message: message, source: bot.displayName(chinese: p.chinese))
-                                    } else if message.question_card != nil || message.execution_route != nil {
+                                    } else if !message.replyQuestion, message.question_card != nil || message.execution_route != nil {
                                         if session.pendingStandardCards.contains(where: { $0.id == message.id }) {
                                             if message.execution_route == nil, let card = message.question_card {
                                                 SessionQuestionView(sessionID: session.id, card: card, disabled: state.busy, messageID: message.id)
@@ -716,7 +789,8 @@ struct BotChat: View {
                                 }
                                 .modifier(MessageTimestamp(message: message, sending: local?.failed == false || message.status == "queued",
                                     canCopy: text != nil && local == nil &&
-                                    message.id != live?.id && message.id != waiting?.id && message.isSettled))
+                                    message.id != live?.id && message.id != waiting?.id && message.isSettled,
+                                    reply: { selectReply(message, in: session) }))
                                 .frame(maxWidth: message.user ? 560 : nil, alignment: .trailing)
                                 if message.user {
                                     let name = state.identityProfile?.name ?? state.workspace.account?.name ?? ""
@@ -724,8 +798,6 @@ struct BotChat: View {
                                                    identifierPrefix: "skiff-chat-avatar")
                                 } else { Spacer(minLength: 0) }
                             }
-                            .background(highlightedMessage == message.id ? SkiffTheme.danger.opacity(0.12) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 8))
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("skiff-chat-message-" + message.id)
                             .id(message.timelineKey)
@@ -786,17 +858,6 @@ struct BotChat: View {
             .onChange(of: scrollRequest) { _, _ in
                 bottomScroll.resume(session.id)
                 bottomScroll.request(session.id, scroll: scroll)
-            }
-            .onChange(of: highlightedMessage) { _, id in
-                if let id {
-                    bottomScroll.pause(session.id)
-                    withAnimation { proxy.scrollTo(messages.first { $0.id == id }?.timelineKey ?? id, anchor: .center) }
-                }
-            }
-            .task(id: highlightedMessage) {
-                guard highlightedMessage != nil else { return }
-                try? await Task.sleep(for: .seconds(1.6))
-                if !Task.isCancelled { highlightedMessage = nil }
             }
             .onChange(of: composerFocused) { _, focused in
                 if focused {
@@ -935,8 +996,10 @@ struct BotChat: View {
         }
     }
 
+    private var answering: Bool { selected.flatMap { state.replyDrafts[$0] }?.question == true }
+
     private var composerField: some View {
-        let prompt = p.text("发送消息", "Message")
+        let prompt = answering ? p.text("输入回答", "Your answer") : p.text("发送消息", "Message")
         return TabletComposer(text: draft, focused: $composerFocused, prompt: prompt, canQueue: replying && canSend,
                               reference: composerRef, onMention: { token in
             if token != mention {
@@ -963,7 +1026,7 @@ struct BotChat: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
             if let current {
-                ChatActivityBar(session: current, work: runningWork, select: openActivity, mentioning: !candidates.isEmpty)
+                ChatActivityBar(session: current, work: runningWork, select: openActivity, mentioning: !candidates.isEmpty, locate: locateQuestion)
                     .id(current.id)
             }
             mentionPanel
@@ -974,6 +1037,9 @@ struct BotChat: View {
 
     private var composer: some View {
         VStack(spacing: 0) {
+            if let current, let reply = state.replyDrafts[current.id] {
+                quoteLine(reply.quote(in: current), session: current, editing: true)
+            }
             composerField
             HStack(alignment: .bottom, spacing: 2) {
                 Menu {
@@ -1019,7 +1085,7 @@ struct BotChat: View {
                 .accessibilityLabel(p.text("添加附件", "Add attachments"))
                 .accessibilityIdentifier("skiff-composer-attachments")
                 Spacer(minLength: 0)
-                if replying && composerAction == .send {
+                if replying && !answering && composerAction == .send {
                     Button { submit(queue: true) } label: {
                         Text(p.text("排队", "Queue")).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
                             .frame(width: 54, height: 44).contentShape(Rectangle())
@@ -1055,7 +1121,7 @@ struct BotChat: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!canSend)
-                    .accessibilityLabel(replying ? p.text("引导发送", "Steer reply") : p.text("发送", "Send"))
+                    .accessibilityLabel(replying && !answering ? p.text("引导发送", "Steer reply") : p.text("发送", "Send"))
                     .accessibilityIdentifier("skiff-send-message")
                 }
             }
@@ -1285,6 +1351,7 @@ private struct ChatActivityBar: View {
     let work: ConversationBackgroundWork
     let select: (String, String?) -> Void
     let mentioning: Bool
+    let locate: ([ChatMessage]) -> Void
     private let idle = LinearStyle.adaptive(dark: 0x1C2029, light: 0xF1F2F6)
 
     private func description(_ item: ChatActivity) -> (name: String, title: String) {
@@ -1400,7 +1467,8 @@ private struct ChatActivityBar: View {
         let visible = rows.filter { $0.kind == active }
         let entries = active == .queue ? queue : []
         let ids = visible.map(\.id) + entries.map(\.id)
-        if !kinds.isEmpty {
+        let questions = session.messages.filter(\.awaitingReply)
+        if !kinds.isEmpty || !questions.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
                 if !ids.isEmpty && !mentioning {
                     ScrollView {
@@ -1413,6 +1481,21 @@ private struct ChatActivityBar: View {
                         .background { ChatFloatingSurface() }
                 }
                 let tabs = HStack(spacing: compact ? 4 : 6) {
+                    if !questions.isEmpty {
+                        Button {
+                            active = nil
+                            locate(questions)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Circle().fill(SkiffTheme.statusAttention).frame(width: 6, height: 6)
+                                Text(p.text("需要你", "Needs you") + " · " + String(questions.count))
+                                Image(systemName: questions.count > 1 ? "chevron.up.chevron.down" : "chevron.up").font(.system(size: 9))
+                            }.padding(.horizontal, 9).frame(height: 28)
+                                .background(idle, in: RoundedRectangle(cornerRadius: 7))
+                                .frame(height: 44).contentShape(Rectangle())
+                        }.accessibilityIdentifier("skiff-reply-next")
+                            .accessibilityHint(p.text("定位下一条待回复的问题", "Show next unanswered question"))
+                    }
                     ForEach(kinds, id: \.self) { kind in
                         tab(kind, count: kind == .queue ? queue.count : rows.filter { $0.kind == kind }.count, compact: compact)
                     }
@@ -2432,32 +2515,43 @@ private struct MessageTimestamp: ViewModifier {
     @EnvironmentObject private var p: Preferences
     @Environment(\.locale) private var locale
     @EnvironmentObject private var state: AppState
-    @State private var hovering = false
+    @State private var hovering: String?
     let message: ChatMessage
     let sending: Bool
     let canCopy: Bool
 
-    private var copyButton: some View {
-        let label = p.text("复制", "Copy")
-        return Button {
-            UIPasteboard.general.string = message.content
-            state.showLocalToast(zh: "已复制", en: "Copied", resourceType: "message", resourceID: message.id)
-        } label: {
-            Image(systemName: "doc.on.doc")
+    let reply: () -> Void
+    private var actions: some View {
+        HStack(spacing: 0) {
+            if canCopy {
+                action("copy", "doc.on.doc", p.text("复制", "Copy")) {
+                    UIPasteboard.general.string = message.transcriptText
+                    state.showLocalToast(zh: "已复制", en: "Copied", resourceType: "message", resourceID: message.id)
+                }
+            }
+            if message.replyTarget != nil {
+                action("reply", "arrowshape.turn.up.left", p.text("回复", "Reply"), reply)
+            }
+        }.padding(.horizontal, -15).padding(.vertical, -8)
+    }
+
+    private func action(_ name: String, _ icon: String, _ label: String, _ perform: @escaping () -> Void) -> some View {
+        let hovering = self.hovering == name
+        return Button(action: perform) {
+            Image(systemName: icon)
                 .font(.system(size: 13))
                 .foregroundStyle(hovering ? SkiffTheme.ink : SkiffTheme.weak)
                 .frame(width: 24, height: 24)
                 .background(hovering ? SkiffTheme.adaptive(dark: 0xFFFFFF, light: 0x0F172A, darkAlpha: 0.08, lightAlpha: 0.06) : .clear,
                             in: RoundedRectangle(cornerRadius: 6))
-                .onHover { hovering = $0 }
-                .frame(width: 32, height: 32)
+                .frame(width: 44, height: 44)
+                .onHover { self.hovering = $0 ? name : nil }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(label)
         .accessibilityLabel(label)
-        .accessibilityIdentifier("skiff-message-copy-" + message.id)
-        .padding(-9)
+        .accessibilityIdentifier("skiff-message-" + name + "-" + message.id)
     }
 
     func body(content: Content) -> some View {
@@ -2473,9 +2567,10 @@ private struct MessageTimestamp: ViewModifier {
                 }
                 #endif
             let date = message.timestamp
-            if canCopy || date != nil {
+            let hasActions = canCopy || message.replyTarget != nil
+            if hasActions || date != nil {
                 HStack(spacing: 8) {
-                    if canCopy && !message.user { copyButton }
+                    if hasActions && !message.user { actions }
                     if let date {
                         Text(date, format: .dateTime.hour().minute().locale(locale))
                             .font(.system(size: 11).monospacedDigit())
@@ -2485,7 +2580,7 @@ private struct MessageTimestamp: ViewModifier {
                             .accessibilityValue(sending ? p.text("发送中", "Sending") : "")
                             .accessibilityIdentifier("skiff-message-time-" + message.id)
                     }
-                    if canCopy && message.user { copyButton }
+                    if hasActions && message.user { actions }
                 }
             }
         }
@@ -2494,6 +2589,10 @@ private struct MessageTimestamp: ViewModifier {
 
 extension ChatMessage {
     var transcriptText: String? {
+        if replyQuestion {
+            return [content, question_card?.description, workerDecision?.summary, question_card?.title]
+                .compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
         guard task_card == nil, question_card?.collaboration == nil, !isApproval,
               content != workerDecision?.summary, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return content

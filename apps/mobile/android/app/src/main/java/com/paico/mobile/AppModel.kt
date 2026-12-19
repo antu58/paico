@@ -395,6 +395,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         private set
     internal fun localSends(row: Conversation) = outbox.visible(draftAccountScope, row)
     private fun forgetSends(id: String) {
+        replyDrafts.remove(id)
         outbox = LocalChatTurns(outbox.rows.filterNot { it.id == id })
     }
     // An uploaded attachment projects a server row, but does not admit a message.
@@ -418,6 +419,19 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 it.preview.isBlank() && it.activeTurnId == null && it.closedAt.isEmpty() }?.let { Selection(bot, id) }
         }
     private var realTextDrafts by mutableStateOf<Map<String, String>>(emptyMap())
+    private val replyDrafts = mutableStateMapOf<String, ReplyTarget>()
+    internal fun replyDraft(id: String) = replyDrafts[id]
+    internal fun setReply(id: String, message: Message?, focus: Boolean = true) {
+        if (selection.conversation != id) return
+        if (message == null) replyDrafts.remove(id)
+        else {
+            replyDrafts[id] = message.replyTarget ?: return
+            if (focus) composerFocusRequest = ComposerFocusRequest(selection, ++focusToken)
+        }
+    }
+    internal fun locateMessage(id: String) {
+        searchMessageTarget = SearchMessageTarget(selection.conversation, id, ++searchTargetSequence)
+    }
     private val textRevisions = mutableMapOf<String, Long>()
     internal fun composerText(target: Selection) = sessionDraft(target)?.text ?: realTextDrafts[target.conversation].orEmpty()
     // Preserve the existing Android saved-state behavior for *real* conversations
@@ -1173,7 +1187,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         recommendedDetailLoading = null; recommendedInstalling = null
         workspace = Workspace(); book = SessionBook(); selection = Selection()
         newSessionDrafts = NewSessionDrafts(); attachmentShellByBot.clear(); attachmentPickerTarget = null
-        realTextDrafts = emptyMap(); textRevisions.clear(); lastEditedHistory.clear()
+        realTextDrafts = emptyMap(); replyDrafts.clear(); textRevisions.clear(); lastEditedHistory.clear()
         cancelingWorkers = emptySet()
         sessionShelf = SessionShelf()
         memberProfileJobs.values.forEach { it.cancel() }; memberProfileJobs.clear()
@@ -1455,7 +1469,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             attachmentDrafts = emptyMap()
             attachmentPickerTarget = null
             newSessionDrafts = NewSessionDrafts()
-            realTextDrafts = emptyMap()
+            realTextDrafts = emptyMap(); replyDrafts.clear()
             textRevisions.clear(); outbox = LocalChatTurns()
             lastEditedHistory.clear()
             attachmentShellByBot.clear()
@@ -2448,6 +2462,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         workspace.account?.let { draftStore.clearSession(gateway.canonical, it.subject, sessionId) }
     }
     private fun reconcileDrafts(sessions: List<Conversation>) {
+        outbox.rows.filter { it.reply != null && it.account == draftAccountScope && sessions.any(it::matches) }
+            .forEach(::acceptReply)
         outbox = outbox.observe(draftAccountScope, sessions)
         val localIds = newSessionDrafts.entries.values.map { it.draftSessionId }.toSet()
         val existing = sessions.map { it.id }.toSet() + localIds
@@ -2455,7 +2471,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         removed.forEach(::clearSessionAttachments)
         attachmentDrafts = (attachmentDrafts.filterKeys { it in localIds } + sessions.associate { session ->
             val local = drafts(session.id)
-            val reserved = outbox.rows.filter { it.id == session.id }.flatMap { it.attachments }.map { it.id }.toSet()
+            val reserved = outbox.rows.filter { it.id == session.id && it.reply == null }.flatMap { it.attachments }.map { it.id }.toSet()
             val authoritative = session.draft_attachments.filterNot { it.id in reserved }
                 .associateBy { it.id }.toMutableMap()
             fun slot(attachment: Attachment, key: String) =
@@ -2753,11 +2769,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val current = book.sessions.firstOrNull { it.id == id && it.botId == turn.target.bot }
         if (message == null) {
             // Legacy synchronous responses require a history read for real IDs.
-            check(current != null && (reply.has("text") || reply.has("messages")))
+            check(current != null && (reply.has("text") || reply.has("messages") || reply.str("message_id").isNotBlank()))
             outbox = outbox.finish(turn)
             return@withLock
         }
         check(message.role == "user" && message.id.isNotBlank() &&
+            message.quote?.message_id == turn.reply?.id &&
             (message.clientMessageId == null || message.clientMessageId == turn.key) &&
             reply.str("message_id").let { it.isEmpty() || it == message.id })
         val base = current ?: checkNotNull(projection?.takeIf { sessionDraft(turn.target) != null })
@@ -2778,18 +2795,55 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         outbox = outbox.finish(turn)
     }
 
+    private fun acceptReply(turn: LocalSend) {
+        if (replyDrafts[turn.id] == turn.reply && textRevisions[turn.id] == turn.revision) {
+            replyDrafts.remove(turn.id)
+            realTextDrafts = turn.submission.clear(realTextDrafts)
+        }
+        if (turn.slots.isNotEmpty()) setDrafts(turn.id, drafts(turn.id) - turn.slots.toSet())
+    }
+
+    private fun currentReply(id: String, reply: ReplyTarget): Boolean {
+        val row = book.sessions.find { it.id == id }
+        if (reply.valid && row != null && reply.source(row) != null) return true
+        requestWorkspaceSync(refreshProjects = true, sessionIds = setOf(id))
+        showOperationToast("引用已失效，请重新选择。", "Reply unavailable. Select a message again.", error = true)
+        return false
+    }
+
     fun send(input: String, execute: Boolean, agent: Agent? = null, interrupt: Boolean = false) {
         if (repository == null) return
         val target = selection
         val id = target.conversation
         val first = sessionDraft(target)
         val slots = drafts(id).toList()
+        val reply = replyDrafts[id]
+        if (reply != null) {
+            if (!currentReply(id, reply)) return
+            if (execute) {
+                showOperationToast("引用消息时不能执行操作。", "Actions cannot run in a reply.", error = true)
+                return
+            }
+            if (reply.question && (slots.isNotEmpty() || agent != null || input.isBlank())) {
+                showOperationToast("回答仅支持文字，请先移除附件。", "Answers must be text only. Remove attachments first.", error = true)
+                return
+            }
+            outbox.rows.find { it.target == target && it.reply == reply && it.text == input && it.slots == slots }?.let {
+                if (it.failed) retrySend(it.key)
+                return
+            }
+        }
         if (first != null && (outbox.has(id) || first.preparingAttachments || interrupt)) return
         if (first == null && book.sessions.none { it.id == id && it.botId == target.bot && it.closedAt.isEmpty() && it.deletingAt.isEmpty() }) return
         if (!canSendAttachments(id) || target.bot.isBlank() || execute && slots.isNotEmpty() ||
             input.isBlank() && slots.isEmpty()) return
-        val turn = LocalSend(draftAccountScope, target, input, slots, execute, agent, interrupt, first, textRevisions[id])
+        val turn = LocalSend(draftAccountScope, target, input, slots, execute, agent, interrupt && reply?.question != true,
+            first, textRevisions[id], reply = reply)
         outbox = outbox.begin(turn)
+        if (reply != null) {
+            deliver(turn)
+            return
+        }
         if (first != null) {
             newSessionDrafts = newSessionDrafts.put(first.copy(submitting = true, clientMessageId = newDraftSessionId(),
                 text = first.text.takeUnless { it == input }.orEmpty()))
@@ -2805,6 +2859,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun retrySend(key: String) {
         val (next, turn) = outbox.retry(key) ?: return
         if (repository == null || turn.account != draftAccountScope) return
+        if (turn.reply != null && !currentReply(turn.id, turn.reply)) return
         outbox = next
         sessionDraft(turn.target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(submitting = true)) }
         deliver(turn)
@@ -2835,11 +2890,25 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             val reply = kotlinx.coroutines.withTimeout(15_000) { turn.post(repo) }
             if (!outbox.owns(turn) || repository !== repo) return@launchChat
             mergeChatReceipt(repo, turn, reply)
+            if (turn.reply != null && repository === repo) acceptReply(turn)
         } catch (e: Exception) {
             // A canceled call is ambiguous; a canceled owner must not touch another account.
             currentCoroutineContext().ensureActive()
             if (repository !== repo || !outbox.owns(turn)) return@launchChat
             val failure = e as? ApiFailure
+            if (turn.reply != null && e !is SessionExpired) {
+                try {
+                    kotlinx.coroutines.withTimeout(5_000) {
+                        syncWorkspace(repo, requestedSessions = setOf(id), forceProjects = true, background = true)
+                    }
+                } catch (_: Exception) { currentCoroutineContext().ensureActive() }
+                if (repository !== repo || !outbox.owns(turn)) return@launchChat
+                if (failure?.status == 409) {
+                    outbox = outbox.finish(turn)
+                    showOperationToast("消息已更新，请核对后再回复。", "Message changed. Review before replying.", error = true)
+                } else outbox = outbox.fail(turn)
+                return@launchChat
+            }
             val code = failure?.body?.let { it.str("code").ifBlank { it.str("error") } }
             val stopped = failure?.status == 409 && code == "session was reset or deleted"
             val saved = failure?.body?.takeIf { it.str("session_id").ifBlank { id } == id }?.str("message_id").orEmpty()
@@ -2871,7 +2940,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (failure?.status == 409 && code in setOf("session busy", "session is busy")) return@launchChat
             throw e
         }
-        if (repository === repo) requestWorkspaceSync(sessionIds = setOf(id))
+        if (repository === repo) requestWorkspaceSync(refreshProjects = turn.reply != null, sessionIds = setOf(id))
     }
 
     private fun chatControl(sessionId: String, key: String, action: suspend (Repository) -> Unit) {

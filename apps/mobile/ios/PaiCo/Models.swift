@@ -1163,7 +1163,7 @@ struct QuestionCard: Codable, Equatable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? worker_decision?.summary ?? ""
         fields = try c.decodeIfPresent([QuestionField].self, forKey: .fields) ?? []
-        version = try c.decodeIfPresent(Int.self, forKey: .version)
+        version = try? c.decode(Int.self, forKey: .version)
         decision = try c.decodeIfPresent(String.self, forKey: .decision)
         relation = kind == "project-relation" ? try c.decodeIfPresent(RelationProposal.self, forKey: .relation) : nil
     }
@@ -1539,7 +1539,44 @@ struct SecretExportCard: Codable, Equatable {
     let items: [Item]
 }
 
+struct MessageQuote: Codable, Equatable {
+    let message_id: String
+    var role: String?
+    var content: String?
+    var available: Bool { (role == "user" || role == "assistant") && content != nil }
+}
+
+// Keep only the identity and original version in a draft. Resolve visible text from this session.
+struct ReplyTarget: Codable, Equatable {
+    let id: String
+    let question: Bool
+    let itemDecision: Bool
+    let version: Int?
+    var valid: Bool { !itemDecision || version.map { $0 > 0 } == true }
+
+    func quote(in session: Conversation) -> MessageQuote {
+        let message = source(in: session)
+        let attachment = message?.attachments?.first { $0.deleting != true && !$0.filename.isEmpty }
+        let text = message?.transcriptText ?? attachment?.filename ?? message?.local_files?.first?.name
+        return MessageQuote(message_id: id, role: message?.role, content: text)
+    }
+
+    func source(in session: Conversation) -> ChatMessage? {
+        session.messages.first { $0.id == id && $0.replyTarget == self }
+    }
+}
+
 struct ChatMessage: Codable, Identifiable, Equatable {
+    var reply_kind: String?
+    var quote: MessageQuote?
+    var replyQuestion: Bool { reply_kind == "question" && role == "assistant" }
+    var awaitingReply: Bool { replyQuestion && (card_status ?? "").isEmpty }
+    var replyTarget: ReplyTarget? {
+        guard !id.isEmpty, isSettled, !system, awaitingReply || reply_kind == "message" else { return nil }
+        let item = awaitingReply && question_card?.kind == "item-decision"
+        return ReplyTarget(id: id, question: awaitingReply, itemDecision: item, version: item ? question_card?.version : nil)
+    }
+
     var resource_card: MessageResource? = nil
     var secret_export_card: SecretExportCard? = nil
     var task_card: HandoffCard? = nil

@@ -1,5 +1,5 @@
 import {useReducer, useRef} from "react";
-import {maxLocalFiles, type LocalFileRef, type Session} from "./models";
+import {maxLocalFiles, type LocalFileRef, type Session, type ReplyTarget} from "./models";
 import {emptySession} from "./sessions";
 import type {AttachmentDraft} from "./attachmentDrafts";
 
@@ -37,16 +37,20 @@ export type ChatDraft = {
   uploadingFiles?: boolean;
 };
 
+type ReplyDraft = {target:ReplyTarget; attempt?:{key:string; clientMessageId:string; text?:string}};
+
 /** Owned by one App instance. Never serialized or included in Workspace. */
 export function useChatDrafts(accountScope: string | undefined) {
   const registry = useRef(new Map<string,ChatDraft>());
   // Replacing this map invalidates pending send callbacks even on re-login as the same user.
   const texts = useRef(new Map<string, string | symbol>());
+  const replies = useRef(new Map<string, ReplyDraft>());
   const fileSlots = useRef(new Map<string, FileSlot>());
   const scope = useRef(accountScope);
   if(scope.current!==accountScope) {
     registry.current.clear();
     texts.current = new Map();
+    replies.current.clear();
     fileSlots.current = new Map();
     scope.current=accountScope;
   }
@@ -89,8 +93,21 @@ export function useChatDrafts(accountScope: string | undefined) {
         changed();
       };
       const current=entries.get(id);
+      const reply=replies.current.get(id);
       return {
         text:typeof current==="string"?current:"", setText,
+        reply:reply?.target,
+        setReply(target?:ReplyTarget) {
+          if(entries!==texts.current)return;
+          if(target && target.id===reply?.target.id && target.kind===reply.target.kind && target.version===reply.target.version)return;
+          if(target)replies.current.set(id,{target});else replies.current.delete(id);
+          changed();
+        },
+        replyKey(key:string) {
+          if(!reply)return;
+          if(reply.attempt?.key!==key)reply.attempt={key,clientMessageId:chatID(),text:typeof current==="string"?current:undefined};
+          return reply.attempt.clientMessageId;
+        },
         takeText() {
           const original=entries.get(id);
           // This marker belongs only to this submission; editing (including deleting
@@ -144,7 +161,17 @@ export function useChatDrafts(accountScope: string | undefined) {
       if(!slot)return;
       fileSlots.current.delete(from);slot.id=to;fileSlots.current.set(to,slot);
     },
-    pruneTexts(ids:Set<string>) {
+    reconcile(sessions:Session[]) {
+      const ids=new Set(sessions.map(s=>s.session_id));
+      for(const [id,{attempt,target}] of replies.current){
+        if(!ids.has(id)){replies.current.delete(id);continue;}
+        if(attempt && sessions.find(s=>s.session_id===id)?.messages.some(m=>m.role==="user" &&
+          m.client_message_id===attempt.clientMessageId && m.quote?.message_id===target.id)){
+          replies.current.delete(id);
+          if(texts.current.get(id)===attempt.text)texts.current.delete(id);
+          changed();
+        }
+      }
       for(const id of texts.current.keys())if(!ids.has(id))texts.current.delete(id);
       for(const id of fileSlots.current.keys())if(!ids.has(id)&&!registry.current.has(id))fileSlots.current.delete(id);
     },
@@ -161,6 +188,6 @@ export function useChatDrafts(accountScope: string | undefined) {
       registry.current.set(draftSessionId,draft);changed();return draft;
     },
     clearBot(botId:string) {for(const draft of registry.current.values())if(draft.botId===botId)remove(draft);},
-    clear() {texts.current=new Map();fileSlots.current=new Map();registry.current.clear();changed();},
+    clear() {texts.current=new Map();replies.current.clear();fileSlots.current=new Map();registry.current.clear();changed();},
   };
 }

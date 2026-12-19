@@ -211,6 +211,24 @@ extension PreviewRepository {
             state.workspace.tasks = [task]
             state.conversations.append(chat)
         }
+        if state.storage.isIsolated, ProcessInfo.processInfo.arguments.contains("--preview-replies"), let bot = state.workspace.bots.first {
+            let p = state.preferences
+            var row = Conversation(id: "replies", botID: bot.id, title: p.text("周末安排", "Weekend plans"), needsYou: true)
+            func add(_ id: String, _ zh: String, _ en: String, user: Bool = false, question: Bool = false) {
+                var m = ChatMessage(id: id, user: user, content: p.text(zh, en))
+                m.created_at = Conversation.now()
+                m.reply_kind = question ? "question" : "message"
+                row.messages.append(m)
+            }
+            add("mine", "帮我整理周日的出行安排。", "Help me plan a Sunday outing.", user: true)
+            add("pai", "推荐上午逛公园，下午看展。", "Try the park in the morning and an exhibition after lunch.")
+            add("time", "周日几点出发？", "When do you want to leave?", question: true)
+            if ProcessInfo.processInfo.arguments.contains("--preview-reply-history") {
+                for i in 1...16 { add("plan-\(i)", "备选路线 \(i)", "Alternative route \(i)") }
+            }
+            add("place", "想看哪一类展览？", "What kind of exhibition do you prefer?", question: true)
+            state.conversations = [row]
+        }
         if state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-timeline") {
             seedTimeline(state)
         }

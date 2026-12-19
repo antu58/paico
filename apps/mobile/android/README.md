@@ -41,6 +41,8 @@
 
 ### 定向截图
 
+消息回复使用 [ChatReplyUiTest](app/src/androidTest/java/com/paico/mobile/ChatReplyUiTest.kt) 的隔离消息数据。按 [MessageResourceUiTest](app/src/androidTest/java/com/paico/mobile/MessageResourceUiTest.kt) 文件头准备独立包和只读模拟器，替换类名、方法和截图名。选择 `ChatReplyUiTest#cycleAndLocate` 核对多问轮换、草稿和双向定位，读取测试包 `files/{draft,sent,jump}.png`。选 `retrySameIntent` 验证失败后原键重试，`conflictPreservesDraft` 验证冲突不会改投其他问题，`ordinaryCannotApprove` 验证聊天不能批准授权。请求字段单测可用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.ChatReplyTest.retryOriginalVersion`。消息数据由测试提供，真实服务读写需另验。
+
 从仓库根目录执行，连接唯一隔离测试设备，传入独立 `runId`，只拉取本轮截图。按需替换末尾的类名或 `类名#方法`。单动作示例只验列表失败重试；空表单用 `McpUiTest#addFormDarkEnglish`。核对报告中该方法通过 1 条、本轮目标图 1 张，零命中不通过。
 
 ```sh
