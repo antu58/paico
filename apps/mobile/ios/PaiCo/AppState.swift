@@ -16,7 +16,15 @@ final class AppState: ObservableObject {
     let auth: AuthService
     let transport: URLSession?
     let notificationTransport: URLSession?
-    @Published var workspace = Workspace()
+    let cloudDirectory = CloudDirectory()
+    @Published var workspace = Workspace() {
+        didSet {
+            if oldValue.account?.user_id != workspace.account?.user_id ||
+                oldValue.cloudSetup?.user_managed_models != workspace.cloudSetup?.user_managed_models {
+                cloudDirectory.reset()
+            }
+        }
+    }
     @Published var savingRegion = false
     @Published var cloudRefresh = 0
 

@@ -12,6 +12,7 @@ export function cloudText(lang: Lang) {
 export function cloudError(error: unknown, lang: Lang) {
   const t = cloudText(lang);
   switch (cloudErrorCode(error)) {
+    case "CLI_AUTH_REQUIRED": return t("请重新连接该账号。","Reconnect this account.");
     case "INVALID_CLI_CALLBACK": return t("回调链接或授权码不正确，请检查后重试。","Check the callback link or authorization code and try again.");
     case "INVALID_CLOUD_SELECTION": return t("模型或思考强度已不可用，请重新选择。","That model or thinking level is no longer available. Choose another.");
     case "CLOUD_ACCOUNT_NOT_FOUND": return t("账号已移除，请刷新。","Account removed. Refresh the list.");

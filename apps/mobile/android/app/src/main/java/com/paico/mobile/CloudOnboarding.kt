@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -29,11 +30,11 @@ internal fun CloudForm(model: AppModel, title: String, close: () -> Unit, valid:
         securePolicy = if (model.preview) SecureFlagPolicy.Inherit else SecureFlagPolicy.SecureOn)) {
         Surface(shape = LinearTokens.floating, color = linear.floating, border = linearFloatingBorder) {
             Column(Modifier.widthIn(max = 480.dp).imePadding()) {
-                LinearSheetTopBar(model, title, "cloud-form-bar") { if (!busy) close() }
+                LinearSheetTopBar(model, title, "cloud-form-bar", enabled = !busy, close = close)
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp), content = fields)
                 LinearPrimaryButton(save, Modifier.fillMaxWidth().padding(16.dp).testTag("cloud-save"), enabled = valid && !busy) {
-                    Text(model.t("保存", "Save"))
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(model.t("保存", "Save"))
                 }
             }
         }
@@ -41,17 +42,19 @@ internal fun CloudForm(model: AppModel, title: String, close: () -> Unit, valid:
 }
 
 @Composable
-internal fun CloudMenu(label: String, value: String?, tag: String, options: List<String>, choose: (Int) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
+internal fun CloudMenu(label: String, value: String?, tag: String, options: List<String>, enabled: Boolean = true, loading: Boolean = false, choose: (Int) -> Unit) {
+    val active = enabled && !loading && options.isNotEmpty()
+    var expanded by remember(active, options) { mutableStateOf(false) }
     Box {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(linear.raised, LinearTokens.md)
-            .testTag(tag).clickable(options.isNotEmpty()) { expanded = true }.padding(horizontal = 12.dp),
+            .testTag(tag).clickable(active) { expanded = true }.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(label, color = linear.muted, style = MaterialTheme.typography.bodySmall)
-            Text(value ?: "—", Modifier.weight(1f), color = linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("⌄", color = linear.muted)
+            Text(value ?: "—", Modifier.weight(1f), textAlign = TextAlign.End, color = if (active) linear.ink else linear.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (loading) CircularProgressIndicator(Modifier.size(16.dp), color = linear.muted, strokeWidth = 2.dp)
+            else if (active) Text("⌄", color = linear.muted)
         }
-        LinearDropdownMenu(expanded && options.isNotEmpty(), { expanded = false }) {
+        LinearDropdownMenu(expanded && active, { expanded = false }) {
             options.forEachIndexed { index, item ->
                 LinearDropdownItem(item, { expanded = false; choose(index) }, selected = value == item)
             }

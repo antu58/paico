@@ -107,3 +107,31 @@ it("distinguishes omitted cloud_setup on a delta from an explicit clear and hand
   expect((await sync()).cloud_setup).toBeNull();
   expect((await api.load()).cloud_setup).toBeUndefined();
 });
+
+it("shares model reads, bounds stale data, and rejects late results from a replaced login",async()=>{
+  const {CloudDirectory,directoryKey,fresh}=await import("./cloudDirectory");
+  const {api}=createPreviewCloud("personal",()=>{});
+  const directory=new CloudDirectory();
+  const account=(await api.listCloudAgents()).accounts.find(a=>a.status==="ready")!;
+  const key=directoryKey(account);
+  const clock=vi.spyOn(performance,"now").mockReturnValue(1);
+  const read=vi.spyOn(api,"cloudModels");
+  try {
+    await Promise.all([directory.models(api,account),directory.models(api,account)]);
+    await directory.models(api,account);
+    expect(read).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(60_001);
+    expect(directory.snapshot(key)).toBeDefined();
+    expect(fresh(directory.snapshot(key))).toBe(false);
+    clock.mockReturnValue(300_001);
+    expect(directory.snapshot(key)).toBeUndefined();
+    let complete!:()=>void;
+    read.mockImplementationOnce(id=>new Promise(resolve=>{complete=()=>resolve({id,models:[{id:"old"}]});}));
+    const late=directory.models(api,account);
+    vi.spyOn(api,"listCloudAgents").mockResolvedValueOnce({accounts:[{...account,revision:"changed"}],chat:null});
+    await directory.catalog(api,2);
+    complete();
+    await expect(late).rejects.toThrow();
+    expect(directory.snapshot(key)).toBeUndefined();
+  } finally {clock.mockRestore();}
+});

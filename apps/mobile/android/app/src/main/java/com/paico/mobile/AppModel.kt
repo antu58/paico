@@ -233,10 +233,17 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }))
     }
+    internal val cloudDirectory = CloudDirectory(viewModelScope)
     internal val cloudRepository get() = repository
     internal val cloudScope get() = viewModelScope
     internal var cloudRefresh by mutableLongStateOf(0)
         private set
+
+    internal fun cloudOverrideSaved(bot: String?, session: String?, value: CloudSelection?) {
+        if (session != null) book = book.copy(sessions = book.sessions.map { if (it.id == session) it.copy(chat = value) else it })
+        else workspace = workspace.copy(bots = workspace.bots.map { if (it.id == bot) it.copy(chat = value) else it })
+        refreshCloudWorkspace()
+    }
 
     internal fun refreshCloudWorkspace() = requestWorkspaceSync(refreshCloud = true)
 
@@ -1051,6 +1058,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         clearMemorySaveHints()
         val device = device(demo)
         val repo = Repository(endpoint, email, device, isForeground = { foreground })
+        cloudDirectory.reset()
         repository = repo
         preview = demo
         previewChatEndpoint = (endpoint as? PreviewEndpoint)?.also { fixture ->
@@ -1109,6 +1117,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         resetWorkspace()
     }
     private fun resetWorkspace() {
+        cloudDirectory.reset()
         deviceTools.detach()
         pendingReadIds.clear()
         push.abandon(); pushLinks.clear()
@@ -1450,6 +1459,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 } else node
             })
         } else next
+        if (!sameAccount || workspace.cloudSetup?.userManagedModels != projection.cloudSetup?.userManagedModels) cloudDirectory.reset()
         if (workspace != projection) workspace = projection
         deviceTools.reconcile()
         if (profileChanged) {

@@ -88,7 +88,8 @@ async function run() {
         await modal.locator("select").nth(2).selectOption("low");
         await snap("thinking","dialog.cloud-modal");
         await modal.locator("select").nth(1).selectOption("anthropic-fast");
-        assert.equal(await modal.locator("select").count(),2);
+        assert.equal(await modal.locator("select").count(),3);
+        assert(await modal.locator("select").nth(2).isDisabled());
         await button("保存","Save",modal).click();
         await page.locator('[data-session-id="session-preview-welcome"]').first().waitFor();
         async function cloudDevice() {

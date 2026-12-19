@@ -272,6 +272,58 @@ describe("personal Pai Engine", () => {
   beforeEach(()=>{ localStorage.clear();localStorage.setItem("skiff.language","en"); });
 
   async function signIn(name:string) {await click(button("Sign in to "+name));}
+  it("keeps a draft through A-B-A and ignores a late failure from B",async()=>{
+    const api=useCloudFixture("personal");
+    const login=await api.startCloudLogin("oauth_anthropic","copy_code");
+    await api.submitCloudLogin(login.session_id,"fixture#state");
+    const list=vi.spyOn(api,"listCloudAgents");
+    const models=api.cloudModels;
+    let reject!:()=>void;
+    const read=vi.spyOn(api,"cloudModels").mockImplementation((id,signal)=>id==="oauth_anthropic"?
+      new Promise((_,fail)=>{reject=()=>fail(Error("late"));}):models(id,signal));
+    await render();await cloudDevice();
+    await click(document.querySelector<HTMLButtonElement>(".cloud-choice")!);
+    const field=(name:string)=>document.querySelector<HTMLSelectElement>(`[aria-label="${name}"]`)!;
+    await change(field("Thinking"),"low");
+    await change(field("Account"),"oauth_anthropic");
+    expect(field("Model").disabled).toBe(true);
+    expect(field("Model").textContent).not.toContain("gemini");
+    await change(field("Account"),"oauth_google");
+    await act(async()=>reject());
+    expect(field("Thinking").value).toBe("low");
+    expect(field("Model").value).toBe("gemini-pro");
+    expect(document.querySelector(".cloud-picker .cloud-error")).toBeNull();
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+  it.each([true,false])("blocks a missing model or unsupported saved level until corrected (%s)",async missing=>{
+    const api=useCloudFixture("personal");
+    vi.spyOn(api,"cloudModels").mockImplementation(async id=>({id,models:[{id:missing?"new":"gemini-pro",thinking:["low"]}]}));
+    await render();await cloudDevice();
+    await click(document.querySelector<HTMLButtonElement>(".cloud-choice")!);
+    expect(document.querySelector(".cloud-picker .cloud-error")?.textContent).toContain(missing?"Model gemini-pro":"Thinking level medium");
+    expect(button("Save").disabled).toBe(true);
+    if(missing)await change(document.querySelector('[aria-label="Model"]')!,"new");
+    else await change(document.querySelector('[aria-label="Thinking"]')!,"low");
+    expect(document.querySelector(".cloud-picker .cloud-error")).toBeNull();
+    expect(button("Save").disabled).toBe(false);
+  });
+  it("keeps the selection after failed save and locks edits while submitting",async()=>{
+    const api=useCloudFixture("personal");
+    let reject!:()=>void;
+    const save=vi.spyOn(api,"updateCloudPreferences").mockImplementationOnce(()=>new Promise((_,fail)=>{reject=()=>fail(Error("offline"));}));
+    await render();await cloudDevice();
+    await click(document.querySelector<HTMLButtonElement>(".cloud-choice")!);
+    await change(document.querySelector('[aria-label="Model"]')!,"gemini-fast");
+    await click(button("Save"));
+    expect([...document.querySelectorAll<HTMLSelectElement>(".cloud-picker select")].every(x=>x.disabled)).toBe(true);
+    await act(async()=>reject());
+    expect(document.querySelector<HTMLSelectElement>('[aria-label="Model"]')?.value).toBe("gemini-fast");
+    await click(button("Save"));
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(document.querySelector(".cloud-picker")).toBeNull();
+  });
+
   it("offers seven accounts and saves chat without touching execution",async()=>{
     const api=useCloudFixture("onboarding"),save=vi.spyOn(api,"updateCloudPreferences");
     await render();
@@ -285,7 +337,7 @@ describe("personal Pai Engine", () => {
     await change(document.querySelector('[aria-label="Model"]')!,"anthropic-pro");
     await change(document.querySelector('[aria-label="Thinking"]')!,"low");
     await change(document.querySelector('[aria-label="Model"]')!,"anthropic-fast");
-    expect(document.querySelector('[aria-label="Thinking"]')).toBeNull();
+    expect(document.querySelector<HTMLSelectElement>('[aria-label="Thinking"]')?.disabled).toBe(true);
     await click(button("Save"));
     expect(save).toHaveBeenCalledExactlyOnceWith({chat:{account_id:"oauth_anthropic",model:"anthropic-fast"}});
     expect(document.querySelector(".composer")).not.toBeNull();
@@ -318,7 +370,7 @@ describe("personal Pai Engine", () => {
       await click(button("Save"));
       expect(choice(index).textContent).toContain("gemini-fast");
       await click(choice(index));
-      await change(document.querySelector('dialog [aria-label="Account"]')!,"");
+      await click(button("Inherit",document.querySelector(".cloud-picker")!));
       await click(button("Save"));
       expect(choice(index).textContent).toContain("Inherit");
     }

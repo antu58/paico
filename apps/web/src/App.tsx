@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { api, nodeApi } from "./api";
 import { isCloudConflict, needsCloudSetup } from "./api/cloudAgents";
+import { CloudDirectory, DirectoryContext } from "./api/cloudDirectory";
 import { CloudOnboarding, type CloudProjectionChange } from "./components/CloudModels";
 import { WindowBar } from "./components/WindowControls";
 import { displayChat, presentOnce, viewing } from "./api/visibility";
@@ -340,6 +341,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const lastCreatedId = useRef<string | undefined>(undefined);
   const revision = useRef(0);
   const authEpoch=useRef(0);
+  const directory=useMemo(()=>new CloudDirectory(),[cloudUser,authEpoch.current,state?.cloud_setup?.user_managed_models]);
+  useEffect(()=>()=>directory.reset(),[directory]);
   const cloudRefreshVersion=useRef(0);
   async function refreshCloudSetup() {
     const account = workspaceRef.current?.account?.user_id, epoch = authEpoch.current;
@@ -1835,13 +1838,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     openAccount: () => setAccountCenterOpen(true),
   };
   const accountDialog = accountCenterOpen && <AccountCenter account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
-  if (showCloudSetup && state.cloud_setup) return <>
+  if (showCloudSetup && state.cloud_setup) return <DirectoryContext.Provider value={directory}>
     {accountDialog}
     <CloudOnboarding key={cloudUser} theme={resolvedTheme} client={api} lang={lang} setup={state.cloud_setup} revision={cloudCatalogRevision} offline={state.offline}
       onDefer={!desktop && cloudUser ? ()=>setCloudDeferredUser({user:cloudUser,workspace:true}) : undefined}
       onProjection={applyCloudProjection} onModeChange={cloudModeChanged} onSignOut={()=>void mutate({type:"account.logout"})}
       chrome={<WindowBar bridge={desktop} lang={lang}/>}/>
-  </>;
+  </DirectoryContext.Provider>;
   const notificationCenter = (profile=false) => <NotificationCenter profile={profile} decisions={attentionEntries(state,lang)} openDecision={entry=>{
     closeProject();selectSession(entry.session,entry.bot);
     if(entry.message)setMessageJump({sessionId:entry.session,messageId:entry.message});
@@ -2043,7 +2046,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       retryingRunner={retryingRunner}
     />
   );
-  return (<>
+  return (<DirectoryContext.Provider value={directory}>
     <div
       data-auth-state="signed-in"
       data-connection-state={state.offline?"offline":"online"}
@@ -2222,7 +2225,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {settingsTab && !engineOpen && !secretsOpen && !accountCenterOpen && <SettingsDialog {...profileProps} engineEntry={engineEntry} secretsEntry={secretsEntry} key={settingsTab} initialTab={settingsTab}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
-  </>);
+  </DirectoryContext.Provider>);
 }
 function adjacentTab(tabs: string[], closing: string, valid: ReadonlySet<string>) {
   const index = tabs.indexOf(closing);

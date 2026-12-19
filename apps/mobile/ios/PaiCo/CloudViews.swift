@@ -34,6 +34,8 @@ struct CloudPanel: View {
     @EnvironmentObject private var p: Preferences
     let onboarding: Bool
     @State private var catalog: CloudCatalog?
+    @State private var catalogError: String?
+    @State private var reading = false
     @State private var login: CloudAccount?
     @State private var edit: CloudAccount?
     @State private var keyForm = false
@@ -57,11 +59,29 @@ struct CloudPanel: View {
                 }.background(SkiffTheme.canvas)
             } else { content }
         }
-        .task(id: revision + state.cloudRefresh) {
+        .task(id: [revision, state.cloudRefresh, personal ? 1 : 0]) {
+            reading = true; catalogError = nil
             do {
-                let result = try await state.cloudClient.cloudAgents()
-                if !Task.isCancelled { catalog = result }
-            } catch { if !Task.isCancelled { failure(error) } }
+                let result = try await state.cloudDirectory.catalog(state.cloudClient, refresh: state.cloudRefresh)
+                guard !Task.isCancelled else { return }
+                catalog = result; reading = false
+                guard personal else { return }
+                let ids = [result.chat?.account_id, result.exec?.account_id]
+                for account in result.accounts where account.ready && ids.contains(account.id) {
+                    guard !Task.isCancelled else { return }
+                    do { _ = try await state.cloudDirectory.models(.init(account), client: state.cloudClient) }
+                    catch {
+                        guard !Task.isCancelled else { return }
+                        if case SkiffError.expired = error { state.cloudSessionExpired(); return }
+                        if case SkiffError.http(401, _) = error { state.cloudSessionExpired(); return }
+                        if error as? CloudFailure == .platformManaged { state.refreshCloudWorkspace(); return }
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                reading = false; catalogError = p.cloudError(error)
+                if case SkiffError.expired = error { state.cloudSessionExpired() }
+            }
         }
         .onChange(of: personal) { _, value in
             if !value { login = nil; keyForm = false; test = nil; confirm = nil }
@@ -98,11 +118,21 @@ struct CloudPanel: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let message { Text(message).font(.footnote).foregroundStyle(SkiffTheme.muted) }
+            if let catalogError {
+                Text(catalogError).foregroundStyle(SkiffTheme.danger)
+                Button(p.text("重试", "Retry")) { revision += 1 }
+            }
             if let catalog {
                 if personal {
-                    CloudChoice(target: .chat, value: catalog.chat, title: p.text("默认对话", "Default chat"), changed: changed)
+                    CloudChoice(target: .chat, value: catalog.chat, title: p.text("默认对话", "Default chat"), source: source) { selection in
+                        self.catalog?.chat = selection
+                        preferencesChanged()
+                    }
                     if !onboarding && (catalog.exec != nil || catalog.accounts.contains { $0.id == "oauth_google" && $0.ready }) {
-                        CloudChoice(target: .exec, value: catalog.exec, title: p.text("云电脑执行", "Cloud execution"), changed: changed)
+                        CloudChoice(target: .exec, value: catalog.exec, title: p.text("云电脑执行", "Cloud execution"), source: source) { selection in
+                            self.catalog?.exec = selection
+                            preferencesChanged()
+                        }
                     }
                     SkiffSectionHeader(p.text("账号登录", "Account sign-in"))
                     ProfileGroup {
@@ -157,9 +187,12 @@ struct CloudPanel: View {
                         if let exec = catalog.exec { SkiffLabeledValueRow(label: p.text("云电脑执行", "Cloud execution"), value: exec.model) }
                     }.accessibilityIdentifier("cloud-platform-models")
                 }
-            } else if message == nil { ProgressView() }
-            else { Button(p.text("重试", "Retry")) { message = nil; revision += 1 } }
+            } else if catalogError == nil { ProgressView() }
         }.foregroundStyle(SkiffTheme.ink).disabled(busy).font(.subheadline)
+    }
+
+    private var source: CloudSource {
+        CloudSource(accounts: catalog?.accounts ?? [], reading: reading, error: catalogError, retry: { revision += 1 })
     }
 
     private func trash(_ a: CloudAccount) -> some View {
@@ -184,9 +217,22 @@ struct CloudPanel: View {
         message = p.cloudError(error)
     }
     private func changed() {
+        state.cloudDirectory.reset()
+        catalog = nil
+        preferencesChanged()
+    }
+    private func preferencesChanged() {
+        state.cloudDirectory.invalidateListing()
         message = nil; revision += 1
         state.cloudChanged()
     }
+}
+
+struct CloudSource {
+    var accounts: [CloudAccount] = []
+    var reading = false
+    var error: String?
+    var retry: () -> Void
 }
 
 struct CloudChoice: View {
@@ -195,7 +241,8 @@ struct CloudChoice: View {
     let target: CloudTarget
     let value: CloudSelection?
     let title: String
-    var changed: (() -> Void)?
+    var source: CloudSource? = nil
+    var changed: ((CloudSelection?) -> Void)? = nil
     @State private var open = false
 
     var body: some View {
@@ -211,7 +258,7 @@ struct CloudChoice: View {
             }
         }.buttonStyle(.plain).accessibilityIdentifier(target == .chat ? "cloud-chat" : "cloud-choice")
         .sheet(isPresented: $open) {
-            CloudPicker(target: target, title: title, changed: changed, value: value)
+            CloudPicker(target: target, title: title, source: source, changed: changed, confirmed: value, value: value)
         }
         .onChange(of: state.workspace.cloudSetup?.user_managed_models) { _, _ in open = false }
     }
@@ -223,100 +270,215 @@ private struct CloudPicker: View {
     @Environment(\.dismiss) private var dismiss
     let target: CloudTarget
     let title: String
-    let changed: (() -> Void)?
+    let source: CloudSource?
+    let changed: ((CloudSelection?) -> Void)?
+    let confirmed: CloudSelection?
     @State var value: CloudSelection?
-    @State private var accounts: [CloudAccount] = []
-    @State private var models: [CloudModel] = []
-    @State private var error: String?
-    @State private var busy = false
+    @State private var drafts: [CloudDirectory.Key: CloudSelection] = [:]
+    @State private var localAccounts: [CloudAccount] = []
+    @State private var reading = true
+    @State private var accountError: String?
+    @State private var accountAttempt = 0
+    @State private var loaded: CloudDirectory.Key?
+    @State private var snapshot: CloudDirectory.Snapshot?
+    @State private var modelError: String?
     @State private var retry = 0
+    @State private var saveError: String?
+    @State private var busy = false
+    @State private var cleared = false
+    private var directory: CloudSource {
+        source ?? CloudSource(accounts: localAccounts, reading: reading, error: accountError, retry: { accountAttempt += 1 })
+    }
+    private var accounts: [CloudAccount] {
+        directory.accounts.filter { $0.ready && (target != .exec || $0.id == "oauth_google") }
+    }
     private var account: CloudAccount? { accounts.first { $0.id == value?.account_id } }
-    private var model: CloudModel? { models.first { $0.id == value?.model } }
+    private var key: CloudDirectory.Key? { account.map(CloudDirectory.Key.init) }
+    private var entry: CloudDirectory.Snapshot? {
+        guard let key else { return nil }
+        if loaded == key, let snapshot { return snapshot }
+        return state.cloudDirectory.snapshot(key)
+    }
+    private var rows: [CloudModel] { entry?.rows ?? [] }
+    private var model: CloudModel? { rows.first { $0.id == value?.model } }
+    private var levels: [String] { model?.thinking ?? [] }
+    private var loading: Bool {
+        guard key != nil, modelError == nil else { return false }
+        if loaded == key, snapshot != nil { return false }
+        return retry > 0 || entry?.fresh != true
+    }
+    private var ready: Bool { !directory.reading && directory.error == nil && !loading && modelError == nil && key != nil }
     private var valid: Bool {
-        guard let value else { return target != .chat }
-        guard account != nil, let model else { return false }
-        return value.thinking.map { model.thinking?.contains($0) == true } ?? true
+        guard let value else { return cleared && target != .chat }
+        return ready && model != nil && (value.thinking.map(levels.contains) ?? true)
+    }
+    private var issue: String? {
+        if let error = directory.error { return error }
+        if directory.reading { return nil }
+        if value != nil && account == nil { return p.text("请重新连接该账号或选择其他账号", "Reconnect this account or choose another") }
+        if accounts.isEmpty { return p.text("暂无已连接账号", "No accounts connected") }
+        guard let value, !loading else { return nil }
+        if let modelError { return modelError }
+        if rows.isEmpty { return p.text("暂无可用模型", "No models available") }
+        if !value.model.isEmpty && model == nil {
+            return p.text("原模型 \(value.model) 已不可用，请重新选择", "Model \(value.model) is unavailable. Choose another.")
+        }
+        if let level = value.thinking, !levels.contains(level) {
+            return p.text("原思考深度 \(level) 已不可用，请重新选择", "Thinking level \(level) is unavailable. Choose again.")
+        }
+        return nil
+    }
+    private var thinkingTitle: String {
+        if let level = value?.thinking { return level }
+        if model != nil && levels.isEmpty { return p.text("不支持", "Not supported") }
+        if value?.model.isEmpty == false { return p.text("默认", "Default") }
+        return loading ? p.text("加载中…", "Loading…") : "—"
+    }
+
+    private func row(_ label: String, _ title: String, _ tag: String, options: [(String, String)],
+                     selected: String?, pending: Bool = false, enabled: Bool = true, choose: @escaping (String) -> Void) -> some View {
+        let active = enabled && !pending && !options.isEmpty
+        return Menu {
+            ForEach(options, id: \.0) { id, name in
+                Button { if selected != id { choose(id); saveError = nil } } label: {
+                    if selected == id { Label(name, systemImage: "checkmark") } else { Text(name) }
+                }
+            }
+        } label: {
+            HStack {
+                Text(label).foregroundStyle(SkiffTheme.ink).fixedSize()
+                Spacer()
+                Text(title).lineLimit(1).foregroundStyle(active ? Color.accentColor : SkiffTheme.muted)
+                if pending { ProgressView().controlSize(.small) }
+                else if active { Image(systemName: "chevron.down").font(.caption) }
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }.disabled(!active).accessibilityIdentifier(tag)
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                Picker(p.text("账号", "Account"), selection: Binding(get: { account?.id ?? "" }, set: { id in
-                    guard id != account?.id else { return }
-                    models = []; error = nil
-                    value = id.isEmpty ? nil : .init(account_id: id, model: "")
-                })) {
-                    Text(p.text("选择账号", "Choose account")).tag("")
-                    ForEach(accounts) { a in Text(a.title).tag(a.id) }
-                }.accessibilityIdentifier("cloud-account")
-                if account != nil {
-                    Picker(p.text("模型", "Model"), selection: Binding(get: { model?.id ?? "" }, set: { id in
+                Section {
+                    let saved = directory.accounts.first { $0.id == value?.account_id }
+                    row(p.text("账号", "Account"), saved?.title ?? (directory.reading ? p.text("加载中…", "Loading…") : p.text("选择账号", "Choose account")),
+                        "cloud-account", options: accounts.map { ($0.id, $0.title) }, selected: value?.account_id,
+                        pending: directory.reading, enabled: directory.error == nil) { id in
+                        guard let next = accounts.first(where: { $0.id == id }) else { return }
+                        if let key { drafts[key] = value }
+                        value = drafts[.init(next)] ?? CloudSelection(account_id: id, model: "")
+                        cleared = false; modelError = nil; retry = 0
+                    }
+                    let placeholder = loading ? p.text("加载中…", "Loading…") : p.text("选择模型", "Choose model")
+                    let title = value.flatMap { $0.model.isEmpty ? nil : $0.model } ?? placeholder
+                    row(p.text("模型", "Model"), title, "cloud-model", options: rows.map { ($0.id, $0.id) },
+                        selected: value?.model, pending: loading, enabled: ready) { id in
                         value?.model = id; value?.thinking = nil
-                    })) {
-                        Text(p.text("选择模型", "Choose model")).tag("")
-                        ForEach(models) { Text($0.id).tag($0.id) }
-                    }.accessibilityIdentifier("cloud-model")
-                    if let levels = model?.thinking, !levels.isEmpty {
-                        Picker(p.text("思考深度", "Thinking"), selection: Binding(get: { value?.thinking ?? "" }, set: { value?.thinking = $0.isEmpty ? nil : $0 })) {
-                            Text(p.text("默认", "Default")).tag("")
-                            ForEach(levels, id: \.self) { Text($0).tag($0) }
-                        }.accessibilityIdentifier("cloud-thinking")
+                    }
+                    row(p.text("思考深度", "Thinking"), thinkingTitle, "cloud-thinking",
+                        options: [("", p.text("默认", "Default"))] + levels.map { ($0, $0) },
+                        selected: value?.thinking ?? "", pending: loading, enabled: ready && !levels.isEmpty) {
+                        value?.thinking = $0.isEmpty ? nil : $0
                     }
                 }
-                if target != .chat {
-                    Button(target == .exec ? p.text("清除", "Clear") : p.text("恢复继承", "Inherit")) { value = nil; error = nil }
+                if let issue {
+                    Section {
+                        Text(issue).foregroundStyle(SkiffTheme.danger)
+                        if directory.error != nil || account == nil {
+                            Button(p.text("重试", "Retry"), action: directory.retry)
+                        } else if modelError != nil || rows.isEmpty {
+                            Button(modelError == nil ? p.text("刷新", "Refresh") : p.text("重试", "Retry")) { retry += 1 }
+                        } else if model != nil && levels.isEmpty && value?.thinking != nil {
+                            Button(p.text("恢复默认", "Use default")) { value?.thinking = nil }
+                        }
+                    }
                 }
-                if let error {
-                    Text(error).foregroundStyle(SkiffTheme.danger)
-                    Button(p.text("重试", "Retry")) { retry += 1 }
+                if let saveError { Text(saveError).foregroundStyle(SkiffTheme.danger) }
+                if target != .chat && value != nil {
+                    Button(target == .exec ? p.text("清除", "Clear") : p.text("恢复继承", "Inherit")) {
+                        value = nil; cleared = true; saveError = nil; modelError = nil
+                    }
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(p.text("取消", "Cancel")) { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { SkiffSheetButton(.cancel) { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(p.text("保存", "Save"), action: save).disabled(!valid || busy).accessibilityIdentifier("cloud-save")
+                    SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: busy, action: save)
+                        .disabled(!valid || busy).accessibilityIdentifier("cloud-save")
                 }
             }
             .disabled(busy).interactiveDismissDisabled(busy)
-            .task(id: state.cloudRefresh + retry) {
+            .onChange(of: confirmed) { old, new in if value == old && !cleared { value = new } }
+            .task(id: [state.cloudRefresh, accountAttempt]) {
+                guard source == nil else { return }
+                reading = true; accountError = nil
+                defer { if !Task.isCancelled { reading = false } }
                 do {
-                    let catalog = try await state.cloudClient.cloudAgents()
-                    guard !Task.isCancelled else { return }
-                    accounts = catalog.accounts.filter { $0.ready && (target != .exec || $0.id == "oauth_google") }
-                    if value != nil && account == nil { error = p.cloudError(CloudFailure.invalidSelection) }
-                    else if accounts.isEmpty { error = p.text("暂无已连接账号", "No accounts connected") }
-                    else { error = nil }
-                } catch { if !Task.isCancelled { self.error = p.cloudError(error) } }
+                    let result = try await state.cloudDirectory.catalog(state.cloudClient, refresh: state.cloudRefresh)
+                    if !Task.isCancelled { localAccounts = result.accounts }
+                } catch { if !Task.isCancelled { accountError = failure(error) } }
             }
-            .task(id: [account?.id ?? "", String(state.cloudRefresh + retry)]) {
-                guard let account else { return }
-                error = nil; models = []
-                do {
-                    let items = try await state.cloudClient.cloudModels(account.id)
-                    guard !Task.isCancelled else { return }
-                    models = items
-                    if items.isEmpty || (value?.model.isEmpty == false && !valid) { error = p.cloudError(CloudFailure.invalidSelection) }
-                } catch { if !Task.isCancelled { self.error = p.cloudError(error) } }
+            .task(id: Request(key: key, attempt: retry)) { await load() }
+            .task(id: snapshot?.at) {
+                guard let snapshot, !snapshot.rows.isEmpty else { return }
+                try? await Task.sleep(until: snapshot.at.advanced(by: .seconds(300)), clock: .continuous)
+                guard !Task.isCancelled else { return }
+                self.snapshot = nil
+                modelError = p.text("模型目录已过期，请刷新", "Model list expired. Refresh to continue.")
             }
         }
     }
+
+    private struct Request: Equatable {
+        let key: CloudDirectory.Key?
+        let attempt: Int
+    }
+    private func load() async {
+        loaded = key; modelError = nil; snapshot = nil
+        guard let key else { return }
+        do {
+            let result = try await state.cloudDirectory.models(key, client: state.cloudClient, force: retry > 0)
+            guard !Task.isCancelled, key == self.key else { return }
+            snapshot = result
+        } catch {
+            guard !Task.isCancelled, key == self.key else { return }
+            snapshot = state.cloudDirectory.snapshot(key)
+            modelError = failure(error, fallback: snapshot == nil ? p.text("模型加载失败", "Failed to load models") :
+                p.text("模型未能刷新，显示上次结果", "Could not refresh. Showing previous models."))
+        }
+    }
+    private func failure(_ error: Error, fallback: String? = nil) -> String {
+        if case SkiffError.expired = error { state.cloudSessionExpired(); return p.text("请重新登录派派协作", "Sign in to PaiCo again") }
+        if case SkiffError.http(401, _) = error { state.cloudSessionExpired(); return p.text("请重新登录派派协作", "Sign in to PaiCo again") }
+        switch error as? CloudFailure {
+        case .platformManaged: snapshot = nil; state.cloudDirectory.reset(); state.refreshCloudWorkspace()
+        case .authRequired, .agentMissing:
+            snapshot = nil; state.cloudDirectory.reset()
+            return p.text("请重新连接该账号", "Reconnect this account")
+        default: return fallback ?? p.cloudError(error)
+        }
+        return p.cloudError(error)
+    }
     private func save() {
-        busy = true
+        guard valid, !busy else { return }
+        let selection = value
+        let owner = state.workspace.account?.user_id
+        busy = true; saveError = nil
         Task {
             defer { busy = false }
             do {
-                try await state.cloudClient.saveCloud(target, value)
+                try await state.cloudClient.saveCloud(target, selection)
+                guard state.workspace.account?.user_id == owner, state.workspace.cloudSetup?.user_managed_models == true else { return }
                 if target == .chat && state.workspace.cloudSetup?.needsSetup == true { state.openExistingCloudWelcome() }
-                if let changed { changed() } else { state.refreshCloudWorkspace() }
-                if state.preview {
-                    if case .bot(let id) = target, let i = state.workspace.bots.firstIndex(where: { $0.id == id }) { state.workspace.bots[i].chat = value }
-                    if case .session(let id) = target, let i = state.conversations.firstIndex(where: { $0.id == id }) { state.conversations[i].chat = value }
-                }
+                if let changed { changed(selection) } else { state.refreshCloudWorkspace() }
+                if case .bot(let id) = target, let i = state.workspace.bots.firstIndex(where: { $0.id == id }) { state.workspace.bots[i].chat = selection }
+                if case .session(let id) = target, let i = state.conversations.firstIndex(where: { $0.id == id }) { state.conversations[i].chat = selection }
                 dismiss()
             } catch {
-                if error as? CloudFailure == .platformManaged { state.refreshCloudWorkspace() }
-                self.error = p.cloudError(error)
+                guard state.workspace.account?.user_id == owner else { return }
+                let message = failure(error)
+                if selection != nil && snapshot == nil { modelError = message }
+                else { saveError = message }
             }
         }
     }

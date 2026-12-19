@@ -3,11 +3,35 @@ package com.paico.mobile
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
 import org.junit.Assert.*
 import org.junit.Test
 
 class CloudModelsTest {
     private fun newRepo(mode: CloudPreviewMode) = Repository(PreviewEndpoint(true, cloudMode = mode), "preview@example.invalid")
+
+    @Test fun directoryCoalescesPerRevisionAndExpires() = runBlocking {
+        var clock = 0L
+        var reads = 0
+        val fixture = PreviewEndpoint(true, cloudMode = CloudPreviewMode.Managed)
+        fixture.modelResponse = { reads++; kotlinx.coroutines.yield(); null }
+        val repo = Repository(fixture, "preview@example.invalid")
+        val cache = CloudDirectory(this) { clock }
+        val key = repo.cloudAgents().accounts.first { it.ready }.directoryKey
+        val first = async { cache.models(repo, key) }
+        val second = async { cache.models(repo, key) }
+        assertEquals(first.await(), second.await())
+        cache.models(repo, key)
+        assertEquals(1, reads)
+        assertNull(cache.snapshot(key.copy(revision = "new")))
+        clock = 60_000
+        assertFalse(cache.fresh(requireNotNull(cache.snapshot(key))))
+        cache.models(repo, key)
+        assertEquals(2, reads)
+        clock += 300_000
+        assertNull(cache.snapshot(key))
+        cache.reset()
+    }
 
     @Test fun workspaceProjectionKeepsAbsentCloudSetupAndClearsExplicitNull() = runBlocking {
         val initial = newRepo(CloudPreviewMode.Onboarding).load()

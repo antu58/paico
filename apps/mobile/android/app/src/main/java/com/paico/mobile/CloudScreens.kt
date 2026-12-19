@@ -34,6 +34,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import java.time.Instant
 import java.util.UUID
 
@@ -54,6 +55,7 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
     val personal = model.workspace.cloudSetup?.userManagedModels == true
     val scope = rememberCoroutineScope()
     var catalog by remember(repo, personal) { mutableStateOf<CloudCatalog?>(null) }
+    var source by remember(repo, personal) { mutableStateOf(CloudSource()) }
     var revision by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -62,9 +64,16 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
     var testing by remember(personal) { mutableStateOf<CloudAccount?>(null) }
     var editing by remember(personal) { mutableStateOf<CloudAccount?>(null) }
     var keyForm by remember(personal) { mutableStateOf(false) }
-    fun changed() {
+    fun preferencesChanged() {
+        model.cloudDirectory.invalidateListing()
         message = ""; revision++
         model.refreshCloudWorkspace()
+    }
+    fun changed() {
+        model.cloudDirectory.reset()
+        catalog = null
+        source = CloudSource(reading = true)
+        preferencesChanged()
     }
     fun failed(e: Exception) {
         if (e is CancellationException) throw e
@@ -84,7 +93,28 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
         catch (e: CloudFailure) { if (e.code == CloudCode.ConfirmLast) confirm = account else throw e }
     }
     LaunchedEffect(repo, personal, revision, model.cloudRefresh) {
-        try { catalog = repo.cloudAgents() } catch (e: Exception) { failed(e) }
+        source = source.copy(reading = true, error = "")
+        message = ""
+        try {
+            val result = model.cloudDirectory.catalog(repo, model.cloudRefresh)
+            currentCoroutineContext().ensureActive()
+            catalog = result
+            source = CloudSource(result.accounts, retry = { revision++ })
+            if (personal) result.accounts.filter { it.ready && (it.id == result.chat?.account_id || it.id == result.exec?.account_id) }
+                .forEach { account ->
+                    launch {
+                        try { model.cloudDirectory.models(repo, account.directoryKey) }
+                        catch (e: Exception) {
+                            currentCoroutineContext().ensureActive()
+                            if (e is SessionExpired || CloudCode.from(e) == CloudCode.PlatformManaged) failed(e)
+                        }
+                    }
+                }
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            failed(e)
+            source = source.copy(reading = false, error = message, retry = { revision++ })
+        }
     }
     val surface = if (onboarding) Modifier.fillMaxSize().background(linear.panel).safeDrawingPadding()
         .verticalScroll(rememberScrollState()).padding(18.dp).testTag("cloud-onboarding") else Modifier.fillMaxWidth()
@@ -94,6 +124,7 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
                 fontSize = 21.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 10.dp))
             if (message.isNotBlank()) Text(message, color = linear.secondary)
             val data = catalog
+            if (data != null && source.error.isNotEmpty()) LinearTextButton(source.retry) { Text(model.t("重试", "Retry")) }
             if (data == null) {
                 if (message.isBlank()) CircularProgressIndicator(Modifier.size(20.dp), color = linear.muted)
                 else LinearTextButton({ revision++ }) { Text(model.t("重试", "Retry")) }
@@ -102,9 +133,9 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
                 Text(data.chat?.model ?: "—", Modifier.testTag("cloud-platform-models"), color = linear.ink)
                 data.exec?.let { Text(model.t("云电脑执行", "Cloud execution") + " · " + it.model, color = linear.muted) }
             } else {
-                CloudChoice(model, model.t("默认对话", "Default chat"), data.chat, changed = ::changed)
+                CloudChoice(model, model.t("默认对话", "Default chat"), data.chat, source = source) { catalog = catalog?.copy(chat = it); preferencesChanged() }
                 if (!onboarding && (data.exec != null || data.accounts.any { it.id == "oauth_google" && it.ready }))
-                    CloudChoice(model, model.t("云电脑执行", "Cloud execution"), data.exec, exec = true, changed = ::changed)
+                    CloudChoice(model, model.t("云电脑执行", "Cloud execution"), data.exec, exec = true, source = source) { catalog = catalog?.copy(exec = it); preferencesChanged() }
                 Heading(model.t("账号登录", "Account sign-in"))
                 Column(Modifier.fillMaxWidth().background(linear.floating, LinearTokens.md)) {
                     data.accounts.filterNot { it.key }.forEachIndexed { index, a ->
@@ -169,9 +200,12 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
     }
 }
 
+internal data class CloudSource(val accounts: List<CloudAccount> = emptyList(), val reading: Boolean = false,
+                               val error: String = "", val retry: () -> Unit = {})
+
 @Composable
 internal fun CloudChoice(model: AppModel, title: String, current: CloudSelection?, bot: String? = null, session: String? = null,
-                         exec: Boolean = false, changed: (() -> Unit)? = null) {
+                         exec: Boolean = false, source: CloudSource? = null, changed: ((CloudSelection?) -> Unit)? = null) {
     val repo = model.cloudRepository ?: return
     val override = bot != null || session != null
     var open by remember(repo, bot, session) { mutableStateOf(false) }
@@ -185,73 +219,148 @@ internal fun CloudChoice(model: AppModel, title: String, current: CloudSelection
         Text("  ›", color = linear.muted)
     }
     if (!open) return
-    var value by remember { mutableStateOf(current) }
-    var accounts by remember { mutableStateOf(emptyList<CloudAccount>()) }
-    var models by remember { mutableStateOf(emptyList<CloudModel>()) }
-    var error by remember { mutableStateOf("") }
+    var local by remember { mutableStateOf(CloudSource(reading = true)) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var edited by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf(current) }
+    val value = if (edited) draft else current
+    val drafts = remember { mutableMapOf<CloudDirectory.Key, CloudSelection>() }
     var busy by remember { mutableStateOf(false) }
-    var retry by remember { mutableIntStateOf(0) }
+    var saveError by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val cache = model.cloudDirectory
+    val data = source ?: local.copy(retry = { attempt++ })
+    val accounts = data.accounts.filter { it.ready && (!exec || it.id == "oauth_google") }
     val account = accounts.find { it.id == value?.account_id }
-    val option = models.find { it.id == value?.model }
-    fun supported(row: CloudModel) = row.id == value?.model && (value?.thinking.isNullOrEmpty() || value?.thinking in row.thinking)
-    val valid = if (value == null) override || exec else account != null && models.any(::supported)
-    fun failed(e: Exception) {
+    val key = account?.directoryKey
+    var retry by remember(key) { mutableIntStateOf(0) }
+    var snapshot by remember(key, retry) { mutableStateOf(key?.let(cache::snapshot)) }
+    var loading by remember(key, retry) { mutableStateOf(key != null && (retry > 0 || snapshot?.let(cache::fresh) != true)) }
+    var modelError by remember(key, retry) { mutableStateOf("") }
+    LaunchedEffect(snapshot, key, retry) {
+        val entry = snapshot ?: return@LaunchedEffect
+        if (entry.rows.isNotEmpty()) {
+            delay(cache.remaining(entry))
+            snapshot = null
+            modelError = model.t("模型目录已过期，请刷新", "Model list expired. Refresh to continue.")
+        }
+    }
+    val rows = snapshot?.rows.orEmpty()
+    val option = rows.find { it.id == value?.model }
+    val levels = option?.thinking.orEmpty()
+    val ready = !data.reading && data.error.isEmpty() && account != null && !loading && modelError.isEmpty()
+    val valid = if (value == null) edited && (override || exec)
+        else ready && option != null && (value.thinking.isEmpty() || value.thinking in levels)
+    fun select(next: CloudSelection?) {
+        draft = next; edited = true; saveError = ""
+    }
+    suspend fun failure(e: Exception, fallback: String = model.cloudError(CloudCode.from(e))): String {
         if (e is CancellationException) throw e
-        if (e is SessionExpired) model.cloudSessionExpired(repo)
-        else if (CloudCode.from(e) == CloudCode.PlatformManaged) model.refreshCloudWorkspace()
-        error = model.cloudError(CloudCode.from(e))
+        currentCoroutineContext().ensureActive()
+        if (e is SessionExpired) {
+            model.cloudSessionExpired(repo)
+            return model.t("请重新登录派派协作", "Sign in to PaiCo again")
+        }
+        when (CloudCode.from(e)) {
+            CloudCode.PlatformManaged -> { snapshot = null; cache.reset(); model.refreshCloudWorkspace() }
+            CloudCode.AgentMissing, CloudCode.AuthRequired -> {
+                snapshot = null; cache.reset()
+                return model.t("请重新连接该账号", "Reconnect this account")
+            }
+            else -> return fallback
+        }
+        return model.cloudError(CloudCode.from(e))
     }
-    LaunchedEffect(repo, model.cloudRefresh, retry) {
+    if (source == null) LaunchedEffect(repo, model.cloudRefresh, attempt) {
+        local = local.copy(reading = true, error = "")
         try {
-            error = ""
-            accounts = repo.cloudAgents().accounts.filter { it.ready && (!exec || it.id == "oauth_google") }
-            if (value != null && accounts.none { it.id == value?.account_id }) error = model.cloudError(CloudCode.InvalidSelection)
-            else if (accounts.isEmpty()) error = model.t("暂无已连接账号", "No accounts connected")
-        } catch (e: Exception) { failed(e) }
-    }
-    LaunchedEffect(account?.id, model.cloudRefresh, retry) {
-        models = emptyList()
-        if (account != null) try {
-            val rows = repo.cloudModels(account.id)
+            val result = cache.catalog(repo, model.cloudRefresh)
             currentCoroutineContext().ensureActive()
-            models = rows
-            if (rows.isEmpty() || (!value?.model.isNullOrBlank() && rows.none(::supported)))
-                error = model.cloudError(CloudCode.InvalidSelection)
-        } catch (e: Exception) { failed(e) }
+            local = CloudSource(result.accounts)
+        } catch (e: Exception) { local = local.copy(reading = false, error = failure(e)) }
+    }
+    LaunchedEffect(repo, key, retry) {
+        if (key != null) try {
+            val result = cache.models(repo, key, force = retry > 0)
+            currentCoroutineContext().ensureActive()
+            snapshot = result
+        } catch (e: Exception) {
+            modelError = failure(e, if (snapshot == null) model.t("模型加载失败", "Failed to load models")
+                else model.t("模型未能刷新，显示上次结果", "Could not refresh. Showing previous models."))
+        } finally { if (currentCoroutineContext().isActive) loading = false }
     }
     fun save() {
-        busy = true
+        if (!valid || busy) return
+        busy = true; saveError = ""
         scope.launch {
             try {
                 repo.saveCloud(value, bot, session, exec)
+                currentCoroutineContext().ensureActive()
                 if (!override && !exec && model.workspace.cloudSetup?.needsSetup == true) model.openExistingCloudWelcome()
-                if (changed != null) changed() else model.refreshCloudWorkspace()
+                if (changed != null) changed(value) else model.cloudOverrideSaved(bot, session, value)
                 open = false
-            } catch (e: Exception) { failed(e) } finally { busy = false }
+            } catch (e: Exception) {
+                val message = failure(e)
+                if (value != null && snapshot == null) modelError = message else saveError = message
+            } finally { busy = false }
         }
     }
+    val wait = model.t("加载中…", "Loading…")
+    val issue = when {
+        data.error.isNotEmpty() -> data.error
+        data.reading -> ""
+        account == null && value != null -> model.t("请重新连接该账号或选择其他账号", "Reconnect this account or choose another")
+        accounts.isEmpty() -> model.t("暂无已连接账号", "No accounts connected")
+        value == null || loading -> ""
+        modelError.isNotEmpty() -> modelError
+        rows.isEmpty() -> model.t("暂无可用模型", "No models available")
+        value.model.isNotBlank() && option == null -> model.t("原模型 ${value.model} 已不可用，请重新选择", "Model ${value.model} is unavailable. Choose another.")
+        value.thinking.isNotEmpty() && value.thinking !in levels -> model.t("原思考深度 ${value.thinking} 已不可用，请重新选择", "Thinking level ${value.thinking} is unavailable. Choose again.")
+        else -> ""
+    }
     CloudForm(model, title, { open = false }, valid, busy, ::save) {
-        CloudMenu(model.t("账号", "Account"), account?.title, "cloud-account", accounts.map { it.title }) {
-            if (accounts[it].id != account?.id) {
-                models = emptyList(); error = ""; value = CloudSelection(accounts[it].id, "")
+        key(key, retry) {
+            val saved = data.accounts.find { it.id == value?.account_id }
+            CloudMenu(model.t("账号", "Account"), saved?.title ?: if (data.reading) wait else model.t("选择账号", "Choose account"),
+                "cloud-account", accounts.map { it.title }, !busy && data.error.isEmpty(), data.reading) {
+                val next = accounts[it]
+                if (next.id != account?.id) {
+                    if (key != null && value != null) drafts[key] = value
+                    select(drafts[next.directoryKey] ?: CloudSelection(next.id, ""))
+                }
+            }
+            CloudMenu(model.t("模型", "Model"), value?.model?.takeIf { it.isNotEmpty() } ?: if (loading) wait else model.t("选择模型", "Choose model"),
+                "cloud-model", rows.map { it.id }, !busy && ready, loading) {
+                if (value != null && rows[it].id != value.model) select(value.copy(model = rows[it].id, thinking = ""))
+            }
+            val default = model.t("默认", "Default")
+            val thinking = when {
+                !value?.thinking.isNullOrEmpty() -> value?.thinking
+                option != null && levels.isEmpty() -> model.t("不支持", "Not supported")
+                !value?.model.isNullOrEmpty() -> default
+                loading -> wait
+                else -> "—"
+            }
+            CloudMenu(model.t("思考深度", "Thinking"), thinking, "cloud-thinking", listOf(default) + levels,
+                !busy && ready && levels.isNotEmpty(), loading) {
+                select(value?.copy(thinking = levels.getOrNull(it - 1).orEmpty()))
             }
         }
-        if (account != null) CloudMenu(model.t("模型", "Model"), option?.id, "cloud-model", models.map { it.id }) {
-            error = ""; value = CloudSelection(account.id, models[it].id)
-        }
-        if (option != null && option.thinking.isNotEmpty()) {
-            val levels = listOf(model.t("默认", "Default")) + option.thinking
-            CloudMenu(model.t("思考深度", "Thinking"), value?.thinking?.ifBlank { levels[0] }, "cloud-thinking", levels) {
-                value = value?.copy(thinking = if (it == 0) "" else levels[it])
+        if (issue.isNotEmpty()) {
+            Text(issue, color = linear.danger)
+            when {
+                data.error.isNotEmpty() || account == null -> LinearTextButton(data.retry, enabled = !busy) { Text(model.t("重试", "Retry")) }
+                modelError.isNotEmpty() || rows.isEmpty() -> LinearTextButton({ retry++ }, enabled = !busy) {
+                    Text(if (modelError.isEmpty()) model.t("刷新", "Refresh") else model.t("重试", "Retry"))
+                }
+                option != null && levels.isEmpty() -> LinearTextButton({ select(value?.copy(thinking = "")) }, enabled = !busy) {
+                    Text(model.t("恢复默认", "Use default"))
+                }
             }
         }
-        if (override || exec) LinearTextButton({ value = null; error = "" }) {
+        if (saveError.isNotEmpty()) Text(saveError, color = linear.danger)
+        if ((override || exec) && value != null) LinearTextButton({ select(null) }, enabled = !busy) {
             Text(if (exec) model.t("清除", "Clear") else model.t("恢复继承", "Inherit"))
-        }
-        if (error.isNotBlank()) {
-            Text(error, color = linear.danger)
-            LinearTextButton({ retry++ }) { Text(model.t("重试", "Retry")) }
         }
     }
 }

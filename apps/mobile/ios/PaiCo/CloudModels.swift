@@ -229,6 +229,7 @@ extension Repository: CloudClient {
     private var session: CloudLoginSession?
     private var account = ""
     private var reads = 0
+    private(set) var modelReads = 0
     private var expireNextLogin: Bool
 
     init(_ mode: Mode, expireNextLogin: Bool = false) {
@@ -254,6 +255,14 @@ extension Repository: CloudClient {
     func cloudAgents() async throws -> CloudCatalog { catalog }
     func cloudModels(_ id: String) async throws -> [CloudModel] {
         guard let a = catalog.accounts.first(where: { $0.id == id && $0.ready }) else { throw CloudFailure.invalidSelection }
+        modelReads += 1
+        if ProcessInfo.processInfo.arguments.contains("--preview-model-retry") {
+            if modelReads == 1 {
+                try await Task.sleep(for: .seconds(8))
+                throw CloudFailure.unavailable
+            }
+            if modelReads == 2 { return [] }
+        }
         if let model = a.model { return [.init(id: model)] }
         let prefix = a.provider == "google" ? "gemini" : a.provider
         return [.init(id: prefix + "-pro", thinking: ["low", "medium", "high"]), .init(id: prefix + "-fast")]
@@ -319,3 +328,85 @@ extension Repository: CloudClient {
     }
 }
 #endif
+
+// Owned by one AppState (fixed gateway). A session or management change drops all entries.
+@MainActor final class CloudDirectory {
+    struct Key: Hashable {
+        let id: String
+        let provider: String
+        let revision: String?
+        init(_ account: CloudAccount) {
+            id = account.id; provider = account.provider; revision = account.revision
+        }
+    }
+    struct Snapshot {
+        let rows: [CloudModel]
+        let at: ContinuousClock.Instant
+        var fresh: Bool { at.duration(to: .now) < .seconds(60) }
+    }
+    private var snapshots: [Key: Snapshot] = [:]
+    private var requests: [Key: Task<Snapshot, Error>] = [:]
+    private var listing: Task<CloudCatalog, Error>?
+    private var generation = 0
+
+    func invalidateListing() {
+        listing?.cancel(); listing = nil
+    }
+
+    func reset() {
+        invalidateListing()
+        for request in requests.values { request.cancel() }
+        requests.removeAll()
+        snapshots.removeAll()
+    }
+
+    func catalog(_ client: any CloudClient, refresh: Int) async throws -> CloudCatalog {
+        if generation != refresh {
+            invalidateListing()
+            generation = refresh
+        }
+        if let listing { return try await listing.value }
+        let task = Task {
+            defer { if !Task.isCancelled { listing = nil } }
+            let result = try await client.cloudAgents()
+            try Task.checkCancellation()
+            let active = Set(result.accounts.filter(\.ready).map(Key.init))
+            snapshots = snapshots.filter { active.contains($0.key) }
+            for (key, request) in requests where !active.contains(key) {
+                request.cancel(); requests[key] = nil
+            }
+            return result
+        }
+        listing = task
+        return try await task.value
+    }
+
+    func snapshot(_ key: Key) -> Snapshot? {
+        guard let entry = snapshots[key], entry.at.duration(to: .now) < .seconds(300) else { return nil }
+        return entry
+    }
+
+    func models(_ key: Key, client: any CloudClient, force: Bool = false) async throws -> Snapshot {
+        if let request = requests[key] { return try await request.value }
+        if !force, let entry = snapshot(key), entry.fresh { return entry }
+        let task = Task {
+            defer { if !Task.isCancelled { requests[key] = nil } }
+            let rows: [CloudModel]
+            do { rows = try await client.cloudModels(key.id) }
+            catch {
+                try Task.checkCancellation()
+                switch error as? CloudFailure {
+                case .authRequired, .agentMissing, .platformManaged: snapshots[key] = nil
+                default: break
+                }
+                throw error
+            }
+            try Task.checkCancellation()
+            let entry = Snapshot(rows: rows, at: .now)
+            snapshots[key] = rows.isEmpty ? nil : entry
+            return entry
+        }
+        requests[key] = task
+        return try await task.value
+    }
+}

@@ -881,6 +881,7 @@ class Repository(
         try { endpoint.request("/api/v1$path", method, body).asJsonObject }
         catch (e: SessionExpired) { throw e }
         catch (e: ApiFailure) {
+            if (e.status == 401 && method == "GET") throw SessionExpired()
             if (e.status == 404 && path.startsWith("/cloud/agents/login/")) throw CloudFailure(CloudCode.LoginMissing)
             throw CloudFailure(CloudCode.from(e) ?: CloudCode.Unavailable)
         }

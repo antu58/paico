@@ -634,6 +634,45 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testModelPickerStates() {
+        continueAfterFailure = false
+        for theme in ["light", "dark"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme,
+                                   "--preview-cloud-managed", "--preview-model-retry"]
+            app.launch()
+            openPaiEngine(app)
+            func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
+            XCTAssertTrue(button("cloud-chat").waitForExistence(timeout: 10))
+            button("cloud-chat").tap()
+            let model = button("cloud-model")
+            XCTAssertTrue(model.waitForExistence(timeout: 5))
+            XCTAssertFalse(model.isEnabled)
+            XCTAssertFalse(button("cloud-save").isEnabled)
+            XCTAssertTrue(model.label.contains("gemini-pro") || model.value as? String == "gemini-pro")
+            screenshot("picker-" + theme + "-loading")
+            XCTAssertTrue(button("重试").waitForExistence(timeout: 12))
+            screenshot("picker-" + theme + "-failed")
+            button("重试").tap()
+            XCTAssertTrue(button("刷新").waitForExistence(timeout: 5))
+            screenshot("picker-" + theme + "-empty")
+            button("刷新").tap()
+            model.tap()
+            XCTAssertTrue(button("gemini-fast").waitForExistence(timeout: 5))
+            XCTAssertFalse(button("选择模型").exists)
+            screenshot("picker-" + theme + "-menu")
+            button("gemini-fast").tap()
+            XCTAssertFalse(button("cloud-thinking").isEnabled)
+            screenshot("picker-" + theme + "-unsupported")
+            button("cloud-save").tap()
+            XCTAssertTrue(model.waitForNonExistence(timeout: 5))
+            button("cloud-chat").tap()
+            XCTAssertTrue(model.waitForExistence(timeout: 5))
+            XCTAssertTrue(model.label.contains("gemini-fast") || model.value as? String == "gemini-fast")
+            app.terminate()
+        }
+    }
+
     @MainActor func testCloudOnboardingAndManagementMatrix() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -676,7 +715,8 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(button("cloud-thinking").exists)
             button("cloud-model").tap()
             app.buttons["anthropic-fast"].firstMatch.tap()
-            XCTAssertFalse(button("cloud-thinking").exists)
+            XCTAssertTrue(button("cloud-thinking").exists)
+            XCTAssertFalse(button("cloud-thinking").isEnabled)
             screenshot("Cloud model " + theme)
             app.buttons[language == "en" ? "Cancel" : "取消"].firstMatch.tap()
             let add = button("cloud-key-add")

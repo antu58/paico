@@ -465,6 +465,23 @@ final class ChatDeviceFilesTests: XCTestCase {
 }
 
 final class CloudPreferencesTests: XCTestCase {
+    @MainActor func testDirectorySharesRequestsAndDropsOldRevisions() async throws {
+        let client = PreviewCloudClient(.managed)
+        let cache = CloudDirectory()
+        var account = try XCTUnwrap(client.catalog.accounts.first(where: { $0.ready }))
+        let key = CloudDirectory.Key(account)
+        let first = Task { try await cache.models(key, client: client) }
+        _ = try await cache.models(key, client: client)
+        _ = try await first.value
+        XCTAssertEqual(client.modelReads, 1)
+        account.revision = "other"
+        XCTAssertNil(cache.snapshot(.init(account)))
+        _ = try await cache.models(key, client: client, force: true)
+        XCTAssertEqual(client.modelReads, 2)
+        cache.reset()
+        XCTAssertNil(cache.snapshot(key))
+    }
+
     func testFutureLoginIsDecodedWithoutExposingAuthorizationMaterial() throws {
         let wire = MockProtocol.json(["session_id": "private-session", "status": "pending",
             "expires_at": "2027-01-01T00:00:00Z", "flow": "device_code", "auth_url": "https://example.invalid/authorize",

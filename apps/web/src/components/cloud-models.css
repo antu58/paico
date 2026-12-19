@@ -45,3 +45,20 @@
 .cloud-spinner { width: 13px; height: 13px; border: 1.5px solid var(--line-strong); border-top-color: var(--muted); border-radius: 50%; animation: cloud-spin 1s linear infinite; }
 @keyframes cloud-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .cloud-spinner { animation: none; } }
+.cloud-picker .field { position: relative; min-width: 0; }
+.cloud-picker select { height: 44px; text-overflow: ellipsis; }
+.cloud-picker select:disabled { color: var(--muted); opacity: 1; appearance: none; background-image:none; padding-right:36px; }
+.cloud-picker .cloud-spinner { position:absolute; right:14px; bottom:15px; }
+.cloud-picker .cloud-error { display:flex; gap:12px; align-items:center; justify-content:space-between; margin:0; overflow-wrap:anywhere; }
+.cloud-picker .cloud-error button { flex:none; }
+@supports (appearance: base-select) {
+  .cloud-picker select:enabled, .cloud-picker select::picker(select) { appearance: base-select; }
+  .cloud-picker select:enabled { align-items:center; }
+  .cloud-picker select::picker-icon { display:none; }
+  .cloud-picker select::picker(select) {
+    background:var(--floating-bg); color:var(--text); padding:4px; border:1px solid var(--line);
+    border-radius:12px; box-shadow:0 12px 36px #0002; max-height:min(45vh,360px); overflow:auto;
+  }
+  .cloud-picker option:not([hidden]) { min-height:44px; padding:6px 10px; border-radius:8px; overflow-wrap:anywhere; }
+  .cloud-picker option:is(:hover,:focus-visible,:checked) { background:var(--surface-hover-soft); }
+}

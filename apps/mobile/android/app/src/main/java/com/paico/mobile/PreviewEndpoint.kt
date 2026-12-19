@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 class PreviewEndpoint(private val english: Boolean, private val storageBaseline: Long = 120L * 1024 * 1024,
                       private val chatDelayMillis: Long = 4_000, cloudMode: CloudPreviewMode? = null,
                       expireNextLogin: Boolean = false) : Endpoint {
+    internal var modelResponse: (suspend (String) -> JsonObject?)? = null
     internal var beforeCloudSave: (suspend () -> Unit)? = null
     private val cloud = cloudMode?.let { PreviewCloud(it, expireNextLogin) }
     private fun t(zh: String, en: String) = if (english) en else zh
@@ -1307,6 +1308,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     }
 
     override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement {
+        if (path.startsWith("/api/v1/cloud/agents?account_id=")) modelResponse?.invoke(path.substringAfter('='))?.let { return it }
         if (path == "/api/v1/cloud/preferences" && method == "PATCH") beforeCloudSave?.invoke()
         if (path.startsWith("/api/v1/cloud/")) return synchronized(this) {
             cloud?.request(path, method, body) ?: throw ApiFailure(404)

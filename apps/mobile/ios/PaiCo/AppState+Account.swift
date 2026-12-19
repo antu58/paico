@@ -191,6 +191,7 @@ extension AppState {
         }
     }
     func resetWorkspace() {
+        cloudDirectory.reset()
         deviceTools.detach()
 
         pendingPush = nil; pushNavigationRevision += 1

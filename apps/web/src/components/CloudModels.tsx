@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { ChevronRight, Trash2 } from "lucide-react";
-import {accountName,customKey,isCloudConflict,keyBrands,loginSlot,modelSelection,
-  type CloudAccount,type CloudAgentsApi,type CloudCatalog,type CloudModel,type CloudSelection,type CloudSetup,type KeyInput} from "../api/cloudAgents";
+import {CloudDirectory, DirectoryContext, directoryKey, fresh, type Snapshot} from "../api/cloudDirectory";
+import {cloudErrorCode,cloudErrorStatus,accountName,customKey,isCloudConflict,keyBrands,loginSlot,modelSelection,
+  type CloudAccount,type CloudAgentsApi,type CloudCatalog,type CloudSelection,type CloudSetup,type KeyInput} from "../api/cloudAgents";
 import { thinkingLabel } from "../api/agentModels";
 import { desktop } from "../desktop";
 import type { Lang, ResolvedTheme } from "../preferences";
@@ -16,89 +17,163 @@ export type CloudProjectionChange = (reason:"preferences"|"onboarding"|"login"|"
 type Panel = {client:CloudAgentsApi;lang:Lang;revision:number;setup:CloudSetup;offline?:boolean;onProjection:CloudProjectionChange;onModeChange:()=>void};
 type Editor = {client:CloudAgentsApi;lang:Lang;close:()=>void};
 
-function useCatalog(client:CloudAgentsApi,revision:number,offline?:boolean) {
-  const [catalog,set]=useState<CloudCatalog>();
-  const [failed,fail]=useState(false);
-  const [read,reload]=useState(0);
-  useEffect(()=>{
-    if(offline)return;
-    const abort=new AbortController();
-    fail(false);
-    client.listCloudAgents(abort.signal).then(c=>{if(!abort.signal.aborted)set(c);},()=>{if(!abort.signal.aborted)fail(true);});
-    return ()=>abort.abort();
-  },[client,revision,offline,read]);
-  return {catalog,failed,retry:()=>reload(x=>x+1)};
+function useDirectory() {
+  const shared=useContext(DirectoryContext);
+  const [local]=useState(()=>new CloudDirectory());
+  return shared??local;
 }
 
-type Picker = Editor & {title:string;value?:CloudSelection|null;catalog?:CloudCatalog;role?:"chat"|"exec";save:(chat:CloudSelection|null)=>Promise<boolean>};
-function ModelPicker({client,lang,title,value,catalog,role,save,close}:Picker) {
+function useCatalog(client:CloudAgentsApi,revision:number,offline?:boolean,warm=false) {
+  const cache=useDirectory();
+  const [catalog,set]=useState<CloudCatalog>();
+  const [failure,fail]=useState<unknown>();
+  const [reading,busy]=useState(true);
+  const [read,reload]=useState(0);
+  const version=useRef(0);
+  useEffect(()=>{
+    if(offline)return;
+    const request=++version.current;
+    fail(undefined);busy(true);
+    cache.catalog(client,revision).then(data=>{
+      if(request!==version.current)return;
+      set(data);
+      if(warm)for(const a of data.accounts){
+        if(a.status==="ready"&&(data.chat?.account_id===a.id||data.exec?.account_id===a.id))
+          void cache.models(client,a).catch(()=>{ /* The editor reports failures. */ });
+      }
+    },error=>{if(request===version.current)fail(error);})
+      .finally(()=>{if(request===version.current)busy(false);});
+    return ()=>{version.current++;};
+  },[client,revision,offline,read,cache,warm]);
+  function commit(role:"chat"|"exec",value:CloudSelection|null){
+    version.current++;
+    set(old=>old&&({...old,[role]:value??(role==="chat"?null:undefined)}));
+  }
+  return {catalog,cache,failure,reading,commit,offline,retry:()=>reload(x=>x+1)};
+}
+
+type Picker = Editor & {title:string;value?:CloudSelection|null;role?:"chat"|"exec";save:(chat:CloudSelection|null)=>Promise<boolean>};
+function ModelPicker({client,lang,title,value,role,save,close,source}:Picker & {source:ReturnType<typeof useCatalog>}) {
   const t=cloudText(lang);
-  const [choice,set]=useState(value);
-  const [models,receive]=useState<CloudModel[]>();
-  const [error,report]=useState("");
+  const {catalog,cache,offline,failure,reading}=source;
+  const [draft,set]=useState<CloudSelection|null>();
+  const choice=draft===undefined?value:draft;
+  const drafts=useRef(new Map<string,CloudSelection>());
   const [attempt,retry]=useState(0);
   const [saving,pending]=useState(false);
+  const [saveError,report]=useState("");
   const options=catalog?.accounts.filter(a=>a.status==="ready"&&(role!=="exec"||a.id==="oauth_google"))??[];
-  const id=options.find(a=>a.id===choice?.account_id)?.id;
+  const account=options.find(a=>a.id===choice?.account_id);
+  const key=account&&directoryKey(account);
+  const [result,receive]=useState<{key:string;attempt:number;snapshot?:Snapshot;error?:unknown}>();
+  const live=useRef(false);
+  useEffect(()=>{live.current=true;return ()=>{live.current=false;};},[cache]);
   useEffect(()=>{
-    if(!id)return;
-    const request=new AbortController();
-    report("");receive(undefined);
-    client.cloudModels(id,request.signal).then(d=>{
-      if(request.signal.aborted)return;
-      if(id!==d.id||!d.models.length)report(t("模型暂不可用","No models available"));
-      else receive(d.models);
-    },()=>{if(!request.signal.aborted)report(t("无法读取模型","Failed to load models"));});
-    return ()=>request.abort();
-  },[client,id,catalog,attempt]);
-  const model=id&&models?.find(m=>m.id===choice?.model)||undefined;
-  const valid=model&&(!choice?.thinking||model.thinking?.includes(choice.thinking));
-  const invalid=choice?.account_id&&(!id||models&&choice.model&&!valid);
+    if(!key||!account||offline)return;
+    let active=true;
+    cache.models(client,account,attempt>0).then(snapshot=>{
+      if(active)receive({key,attempt,snapshot});
+    },error=>{
+      if(active)receive({key,attempt,error,snapshot:cache.snapshot(key)});
+    });
+    return ()=>{active=false;};
+  },[client,cache,key,attempt,offline]);
+  const response=key&&result?.key===key&&result.attempt===attempt?result:undefined;
+  const snapshot=response?.snapshot??(key?cache.snapshot(key):undefined);
+  const [expired,expire]=useState<Snapshot>();
+  useEffect(()=>{
+    if(!snapshot||!snapshot.rows.length)return;
+    const timer=setTimeout(()=>expire(snapshot),Math.max(0,300_000-(performance.now()-snapshot.at)));
+    return ()=>clearTimeout(timer);
+  },[snapshot]);
+  const outdated=!!snapshot&&snapshot===expired;
+  const rows=outdated?[]:snapshot?.rows??[];
+  const model=rows.find(m=>m.id===choice?.model);
+  const levels=model?.thinking??[];
+  const loading=!!key&&!offline&&!response&&(attempt>0||!fresh(snapshot));
+  const locked=saving||offline||reading||!!failure;
+  const ready=!!account&&!locked&&!loading&&!response?.error;
+  const valid=draft===null ? role!=="chat"&&!saving&&!offline : ready&&model&&(!choice?.thinking||levels.includes(choice.thinking));
+  const err=failure||response?.error;
+  const needAccount=!!failure||!account;
+  const reconnect=cloudErrorCode(err)==="CLI_AUTH_REQUIRED"||cloudErrorCode(err)==="CLOUD_ACCOUNT_NOT_FOUND";
+  const problem=offline?t("已离线，连接后重试","Offline. Reconnect to retry.")
+    :cloudErrorStatus(err)===401?t("请重新登录派派协作","Sign in to PaiCo again")
+    :failure?t("账号加载失败","Failed to load accounts")
+    :reading?""
+    :(choice&&!account)||reconnect?t("请重新连接该账号或选择其他账号","Reconnect this account or choose another")
+    :!options.length?t("暂无已连接账号","No accounts connected")
+    :!account||loading?""
+    :outdated?t("模型目录已过期，请刷新","Model list expired. Refresh to continue.")
+    :response?.error?snapshot?t("模型未能刷新，显示上次结果","Could not refresh. Showing previous models."):t("模型加载失败","Failed to load models")
+    :!rows.length?t("暂无可用模型","No models available")
+    :choice?.model&&!model?t(`原模型 ${choice.model} 已不可用，请重新选择`,`Model ${choice.model} is unavailable. Choose another.`)
+    :choice?.thinking&&!levels.includes(choice.thinking)?t(`原思考深度 ${choice.thinking} 已不可用，请重新选择`,`Thinking level ${choice.thinking} is unavailable. Choose again.`):"";
+  function edit(next:CloudSelection|null){set(next);report("");}
   async function submit(){
-    pending(true);
-    try{if(await save(choice??null))close();}
-    catch(e){report(cloudError(e,lang));}
-    finally{pending(false);}
+    if(!valid)return;
+    pending(true);report("");
+    try{if(await save(choice??null)&&live.current)close();}
+    catch(e){
+      if(!live.current)return;
+      cache.invalidate(e,key);
+      if(key&&(cloudErrorStatus(e)===401||["CLOUD_ACCOUNT_NOT_FOUND","CLI_AUTH_REQUIRED","CLOUD_MODE_PLATFORM_MANAGED"].includes(cloudErrorCode(e)??""))){
+        receive({key,attempt,error:e});
+      }else report(cloudError(e,lang));
+    }
+    finally{if(live.current)pending(false);}
   }
+  const wait=t("加载中…","Loading…");
+  const saved=catalog?.accounts.find(a=>a.id===choice?.account_id);
+  const empty=!!account&&!loading&&!err&&!rows.length;
   return <Modal className="cloud-modal" title={title} close={close} dismissible={!saving} closeLabel={t("关闭","Close")} footer={<>
     <button className="secondary" disabled={saving} onClick={close}>{t("取消","Cancel")}</button>
-    <button className="primary" disabled={saving||(!valid&&(role==="chat"||!!choice))} onClick={submit}>{t("保存","Save")}</button>
+    <button className="primary" disabled={!valid} onClick={submit}>{saving?<span className="cloud-spinner" aria-label={t("保存中","Saving")}/>:t("保存","Save")}</button>
   </>}>
-    <div className="cloud-fields">
-      {!options.length&&<span className="cloud-status">{t("暂无已连接账号","No accounts connected")}</span>}
-      <Field label={t("账号","Account")}><select aria-label={t("账号","Account")} value={id??""} disabled={saving} onChange={e=>{
-        receive(undefined);report("");set(e.target.value?{account_id:e.target.value,model:""}:null);
+    <div className="cloud-fields cloud-picker">
+      <Field label={t("账号","Account")}><select aria-label={t("账号","Account")} value={account?.id??""} disabled={locked||!options.length} onChange={e=>{
+        const next=options.find(a=>a.id===e.target.value);
+        if(!next||next===account)return;
+        if(key&&choice)drafts.current.set(key,choice);
+        receive(undefined);retry(0);edit(drafts.current.get(directoryKey(next))??{account_id:next.id,model:""});
       }}>
-        <option value="" disabled={role==="chat"}>{role==="chat"?t("选择账号","Choose account"):role==="exec"?t("未设置","Not set"):t("继承","Inherit")}</option>
+        {!account&&<option value="" disabled hidden>{saved?accountName(saved):reading?wait:t("选择账号","Choose account")}</option>}
         {options.map(a=><option key={a.id} value={a.id}>{accountName(a)}</option>)}
-      </select></Field>
-      {id&&<Field label={t("模型","Model")}><select aria-label={t("模型","Model")} value={model?.id??""} disabled={saving||!models} onChange={e=>set(modelSelection(id,models!.find(m=>m.id===e.target.value)!))}>
-        <option value="" disabled>{models||error?t("选择模型","Choose model"):t("加载中…","Loading…")}</option>
-        {models?.map(m=><option key={m.id}>{m.id}</option>)}
-      </select></Field>}
-      {!!model?.thinking?.length&&<Field label={t("思考深度","Thinking")}><select aria-label={t("思考深度","Thinking")} value={choice?.thinking??""} disabled={saving} onChange={e=>set(modelSelection(id!,model,e.target.value))}>
-        <option value="">{t("默认","Default")}</option>{model.thinking.map(v=><option key={v} value={v}>{thinkingLabel(v,lang)}</option>)}
-      </select></Field>}
-      {invalid&&<div className="cloud-error">{t("原选择已不可用","Previous selection unavailable")}
-        {!id&&role!=="chat"&&<button className="secondary" onClick={()=>set(null)}>{role==="exec"?t("清除","Clear"):t("恢复继承","Inherit")}</button>}</div>}
-      {error&&<div role="alert" className="cloud-error">{error} <button className="secondary" onClick={()=>retry(x=>x+1)}>{t("重试","Retry")}</button></div>}
+      </select>{reading&&!offline&&<span className="cloud-spinner"/>}</Field>
+      <Field label={t("模型","Model")}><select aria-label={t("模型","Model")} value={model?.id??""} disabled={!ready||!rows.length} onChange={e=>{
+        const next=rows.find(m=>m.id===e.target.value);
+        if(next&&account&&next!==model)edit(modelSelection(account.id,next));
+      }}>
+        {!model&&<option value="" disabled hidden>{choice?.model||(loading?wait:t("选择模型","Choose model"))}</option>}
+        {rows.map(m=><option key={m.id}>{m.id}</option>)}
+      </select>{loading&&<span className="cloud-spinner"/>}</Field>
+      <Field label={t("思考深度","Thinking")}><select aria-label={t("思考深度","Thinking")} value={choice?.thinking??""}
+        disabled={!ready||!levels.length} onChange={e=>{if(account&&model)edit(modelSelection(account.id,model,e.target.value));}}>
+        {choice?.thinking&&!levels.includes(choice.thinking)&&<option hidden disabled value={choice.thinking}>{thinkingLabel(choice.thinking,lang)}</option>}
+        <option value="">{model&&!levels.length?t("不支持","Not supported"):choice?.model?t("默认","Default"):loading?wait:"—"}</option>
+        {levels.map(v=><option key={v} value={v}>{thinkingLabel(v,lang)}</option>)}
+      </select>{loading&&<span className="cloud-spinner"/>}</Field>
+      {problem&&<div role="alert" className="cloud-error">{problem}
+        {!offline&&(needAccount||response?.error||empty)?<button className="secondary" disabled={saving} onClick={needAccount?source.retry:()=>retry(x=>x+1)}>{empty?t("刷新","Refresh"):t("重试","Retry")}</button>
+          :ready&&model&&!levels.length&&choice?.thinking&&<button className="secondary" onClick={()=>edit(modelSelection(account!.id,model))}>{t("恢复默认","Use default")}</button>}
+      </div>}
+      {saveError&&<div role="alert" className="cloud-error">{saveError}</div>}
+      {role!=="chat"&&choice&&<button className="secondary" disabled={saving} onClick={()=>edit(null)}>{role==="exec"?t("清除","Clear"):t("恢复继承","Inherit")}</button>}
     </div>
   </Modal>;
 }
 
-export function ChatOverride({client,lang,title,value,save,disabled,revision}:Omit<Picker,"close"|"catalog"|"role">&{disabled?:boolean;revision:number}){
+export function ChatOverride({client,lang,title,value,save,disabled,revision}:Omit<Picker,"close"|"role">&{disabled?:boolean;revision:number}){
   const [open,show]=useState(false);
   const t=cloudText(lang);
   return <>
     <button className="cloud-choice" disabled={disabled} onClick={()=>show(true)}><span>{title}</span><small>{value?.model||t("继承","Inherit")}</small><ChevronRight size={15}/></button>
-    {open&&!disabled&&<OverrideDialog client={client} lang={lang} title={title} value={value} save={save} revision={revision} close={()=>show(false)}/>}
+    {open&&<OverrideDialog offline={disabled} client={client} lang={lang} title={title} value={value} save={save} revision={revision} close={()=>show(false)}/>}
   </>;
 }
-function OverrideDialog(props:Picker&{revision:number}){
-  const {catalog,failed,retry}=useCatalog(props.client,props.revision);
-  return catalog&&!failed?<ModelPicker {...props} catalog={catalog}/>:<Modal title={props.title} close={props.close}>
-    {failed?<button onClick={retry}>{cloudText(props.lang)("重试","Retry")}</button>:<span className="cloud-spinner"/>}
-  </Modal>;
+function OverrideDialog(props:Picker&{revision:number;offline?:boolean}){
+  const source=useCatalog(props.client,props.revision,props.offline);
+  return <ModelPicker {...props} source={source}/>;
 }
 
 function KeyEditor({account,client,lang,close,done,onModeChange}:Editor&{account?:CloudAccount;done:()=>void;onModeChange:()=>void}){
@@ -159,13 +234,21 @@ export function CloudModelSettings(props:Panel&{onboarding?:boolean}){
   const {client,lang,offline,onProjection,onModeChange,setup,onboarding}=props;
   const t=cloudText(lang);
   const {show}=useToast();
-  const {catalog,failed,retry}=useCatalog(client,props.revision,offline);
+  const source=useCatalog(client,props.revision,offline,setup.user_managed_models);
+  const {catalog,failure,retry}=source;
   const [dialog,open]=useState<Dialog>();
   const [busy,pending]=useState(false);
   const close=()=>open(undefined);
-  const locked=busy||offline||!setup.user_managed_models;
-  function changed(reason:Parameters<CloudProjectionChange>[0]){
-    close();retry();onProjection(reason);
+  useEffect(()=>{
+    if(isCloudConflict(failure,"CLOUD_MODE_PLATFORM_MANAGED"))onModeChange();
+  },[failure]);
+  useEffect(()=>{if(!setup.user_managed_models)open(undefined);},[setup.user_managed_models]);
+  const locked=busy||offline||!!failure||!setup.user_managed_models;
+  function changed(reason:Parameters<CloudProjectionChange>[0],preferencesOnly=false){
+    close();
+    if(preferencesOnly)source.cache.resetListing();
+    else source.cache.reset();
+    retry();onProjection(reason);
   }
   async function act(work:()=>Promise<unknown>,remove?:CloudAccount){
     pending(true);
@@ -181,7 +264,7 @@ export function CloudModelSettings(props:Panel&{onboarding?:boolean}){
     if(await act(()=>client.deleteCloudAgent(account.id,confirm?account.revision??"":undefined),confirm?undefined:account))changed("removed");
   }
   const trash=(a:CloudAccount)=><button className="cloud-trash" disabled={locked} aria-label={t("移除 ","Remove ")+accountName(a)} onClick={()=>drop(a)}><Trash2 size={15}/></button>;
-  if(offline||failed)return <button className="secondary" disabled={offline} onClick={retry}>{offline?t("离线","Offline"):t("重试","Retry")}</button>;
+  if(!catalog&&(offline||failure))return <button className="secondary" disabled={offline} onClick={retry}>{offline?t("离线","Offline"):t("重试","Retry")}</button>;
   if(!catalog)return <span className="cloud-spinner"/>;
   const login=catalog.accounts.filter(loginSlot);
   const keys=catalog.accounts.filter(a=>a.id.startsWith("key_"));
@@ -194,6 +277,7 @@ export function CloudModelSettings(props:Panel&{onboarding?:boolean}){
     </button>;
   };
   return <div className="cloud-accounts">
+    {!dialog&&!!failure&&<button className="secondary" onClick={retry}>{t("重试","Retry")}</button>}
     <Section title={setup.user_managed_models?t("对话模型","Chat model"):t("平台统一配置","Managed by the platform")}>
       {choice("chat")}
       {!onboarding&&(catalog.exec||login.some(a=>a.provider==="google"&&a.status==="ready"&&setup.user_managed_models))&&choice("exec")}
@@ -222,10 +306,15 @@ export function CloudModelSettings(props:Panel&{onboarding?:boolean}){
       </Section>
       {dialog?.kind==="login"&&<CloudLogin client={client} account={dialog.account} lang={lang} close={close} onComplete={()=>changed("login")} onModeChange={onModeChange}/>}
       {dialog?.kind==="key"&&<KeyEditor client={client} lang={lang} onModeChange={onModeChange} account={dialog.account} close={close} done={()=>changed("preferences")}/>}
-      {(dialog?.kind==="chat"||dialog?.kind==="exec")&&<ModelPicker client={client} lang={lang} title={title(dialog.kind)} catalog={catalog} value={catalog[dialog.kind]} role={dialog.kind}
+      {setup.user_managed_models&&(dialog?.kind==="chat"||dialog?.kind==="exec")&&<ModelPicker client={client} lang={lang} title={title(dialog.kind)} source={source} value={catalog[dialog.kind]} role={dialog.kind}
         close={close} save={async value=>{
-          if(!await act(()=>client.updateCloudPreferences(dialog.kind==="chat"?{chat:value!}:{exec:value})))return false;
-          changed(onboarding?"onboarding":"preferences");return true;
+          try { await client.updateCloudPreferences(dialog.kind==="chat"?{chat:value!}:{exec:value}); }
+          catch(error){
+            if(isCloudConflict(error,"CLOUD_MODE_PLATFORM_MANAGED"))onModeChange();
+            throw error;
+          }
+          source.commit(dialog.kind,value);
+          changed(onboarding?"onboarding":"preferences",true);return true;
         }}/>}
       {(dialog?.kind==="remove"||dialog?.kind==="test")&&<Modal className="cloud-modal" title={accountName(dialog.account)} close={close} dismissible={!busy}
         footer={<><button className="secondary" disabled={busy} onClick={close}>{t("取消","Cancel")}</button>

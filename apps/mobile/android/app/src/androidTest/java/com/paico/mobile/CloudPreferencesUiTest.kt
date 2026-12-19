@@ -72,7 +72,7 @@ class CloudPreferencesUiTest {
             }
             tag("cloud-model").performClick()
             compose.onNode(hasText("one") and hasAnyAncestor(isPopup())).performClick()
-            tag("cloud-thinking").assertDoesNotExist()
+            tag("cloud-thinking").assertExists().assertIsNotEnabled()
             captureUxScreenshot("cloud-choice-$theme")
             tag("cloud-save").performClick()
             compose.waitUntil(10_000) { model.workspace.cloudSetup?.needsSetup == false }
@@ -95,7 +95,7 @@ class CloudPreferencesUiTest {
         choose("cloud-model", "gemini-pro")
         choose("cloud-thinking", "high")
         choose("cloud-model", "gemini-fast")
-        tag("cloud-thinking").assertDoesNotExist()
+        tag("cloud-thinking").assertExists().assertIsNotEnabled()
         tag("cloud-save").performClick()
         tag("cloud-save").assertIsEnabled()
         compose.runOnIdle { check(attempts == 1) }
@@ -104,6 +104,56 @@ class CloudPreferencesUiTest {
         tag("cloud-exec").assertTextContains("gemini-fast")
         tag("cloud-chat").assertTextContains("gemini-pro")
         compose.runOnIdle { check(attempts == 2) }
+    }
+
+    @Test fun modelLoadingRetryAndReopen() {
+        fun tag(name: String) = compose.onNodeWithTag(name)
+        for (theme in listOf(Appearance.light, Appearance.dark)) {
+            val fixture = enter(CloudPreviewMode.Managed, Language.zh, theme)
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            var reads = 0
+            fixture.modelResponse = { id ->
+                when (++reads) {
+                    1 -> { gate.await(); throw java.io.IOException() }
+                    2 -> json("id" to id, "models" to emptyList<String>())
+                    else -> null
+                }
+            }
+            fun shot(scene: String) { compose.waitForIdle(); captureUxScreenshot("picker-$theme-$scene") }
+            openCloud()
+            waitForTag("cloud-chat")
+            tag("cloud-chat").performScrollTo().performClick()
+            waitForTag("cloud-model")
+            tag("cloud-model").assertTextContains("gemini-pro").assertIsNotEnabled()
+            tag("cloud-save").assertIsNotEnabled()
+            shot("loading")
+            gate.complete(Unit)
+            compose.onNodeWithText("模型加载失败").assertExists()
+            shot("failed")
+            compose.onNodeWithText("重试").performClick()
+            compose.onNodeWithText("暂无可用模型").assertExists()
+            shot("empty")
+            compose.onNodeWithText("刷新").performClick()
+            tag("cloud-model").performClick()
+            compose.onNode(hasText("选择模型") and hasAnyAncestor(isPopup())).assertDoesNotExist()
+            shot("menu")
+            compose.onNode(hasText("gemini-fast") and hasAnyAncestor(isPopup())).performClick()
+            tag("cloud-thinking").assertTextContains("不支持").assertIsNotEnabled()
+            shot("unsupported")
+            val save = kotlinx.coroutines.CompletableDeferred<Unit>()
+            fixture.beforeCloudSave = { save.await() }
+            tag("cloud-save").performClick()
+            listOf("cloud-account", "cloud-model", "cloud-save").forEach { tag(it).assertIsNotEnabled() }
+            save.complete(Unit)
+            compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-save").fetchSemanticsNodes().isEmpty() }
+            tag("cloud-chat").performScrollTo().performClick()
+            tag("cloud-model").assertTextContains("gemini-fast")
+            compose.runOnIdle { check(reads == 3) }
+            androidx.test.espresso.Espresso.pressBack()
+            compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-save").fetchSemanticsNodes().isEmpty() }
+            androidx.test.espresso.Espresso.pressBack()
+            waitForTag("pai-engine")
+        }
     }
 
     @Test fun platformModeHasNoPersonalControls() {
