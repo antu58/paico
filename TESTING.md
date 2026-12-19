@@ -27,9 +27,10 @@ python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs --case C1 --dry-run
 
 | 要验证的行为 | 选测入口 |
 | --- | --- |
-| 编号接口 | [记忆 M-1](tests/api/memory/cases.py) · [任务 T-1](tests/api/tasks/cases.py) · [入站 I-1](tests/api/ingress/cases.py) · [密钥 S-1](tests/api/secrets/cases.py) · [模型 / 对话 / 联网 Q-1～3](tests/api/chat/cases.py) · [技能 SK-1](tests/api/skills/cases.py) · [MCP-1](tests/api/mcp/cases.py) |
+| 编号接口 | [记忆 M-1](tests/api/memory/cases.py) · [任务 T-1](tests/api/tasks/cases.py) · [入站 I-1](tests/api/ingress/cases.py) · [密钥 S-1](tests/api/secrets/cases.py) · [模型 / 对话 / 联网 Q-1～4](tests/api/chat/cases.py) · [技能 SK-1](tests/api/skills/cases.py) · [MCP-1](tests/api/mcp/cases.py) |
 | 手工 API / 真实问答 | [公共步骤](tests/api/README.md#手工验收)、[Skill](tests/api/README.md#skill-加载)、[记忆](tests/api/README.md#记忆)、[MCP](tests/api/README.md#mcp) |
 | [界面](#ui) | 交互和视觉分判。Web / Electron [按业务找脚本](tests/ui)；移动端按类或方法筛选 |
+| 消息引用与待答 | [契约](server/README.md#消息引用与待答) · 隔离 PostgreSQL `go test -count=1 -v ./server -run '^Test(Quoted.*|WorkerDecisionConversationLifecycle|MessageResourceIntegration)$'` · [Q-4 与授权 dev reply](tests/api/README.md#dev-定向问答) |
 | 消息资源 | [文件、传输与作品契约](packages/protocol/message-resources.md) · [隔离服务回归](server/README.md#消息资源) · [四端单动作与本机联调](tests/ui/README.md#消息资源) |
 | 跨功能 E2E | [记忆与设备](tests/e2e/lifeline/README.md)（Node 20+，M1–M4、C1–C6 不同于 API 编号）· [本机工作台](deploy/local/README.md) · [排队与打断](deploy/local/README.md#连发排队停止与打断验收) · [事件](tests/e2e/events/verify.py) |
 | 隔离恢复与稳定性 | [升级、账号隔离、重连、配额、并发与调度](tests/api/README.md#隔离与恢复选测) |

@@ -62,7 +62,7 @@ export function allowedTools(grant){
   if(availableAction(grant,names,catalog["cards.send"])){
     const fields={to:S,description:S,task:{...S,description:cardTask},need_callback:B};
     const hints=[];
-    if(cardBackend(names,"owner"))hints.push("owner(reply,no files)");
+    if(cardBackend(names,"owner"))hints.push(names.has("ask_project_task")?"owner(free-text question)":"owner(approval)");
     if(names.has("send_to_bot"))hints.push("pai:name(files)");
     if(names.has("dispatch_worker")){
       fields.local_path=S;
@@ -109,7 +109,7 @@ function schema(grant,op){
     for(const k of Object.keys(properties))if(!allowed.has(k))delete properties[k];
     properties.to={...properties.to,pattern:"^("+targets.map(k=>({owner:"owner",pai:"pai:.+",device:"device(:.+)?"})[k]).join("|")+")$"};
     description+=" "+
-      targets.map(k=>k+": "+cardTargets[k].filter(f=>allowed.has(f)&&!["task_id","task_code"].includes(f)).join(", ")+(k==="owner"?" (answer required)":"")).join("; ");
+      targets.map(k=>k+": "+cardTargets[k].filter(f=>allowed.has(f)&&!["task_id","task_code"].includes(f)).join(", ")+(k==="owner"?(names.has("ask_project_task")?" (free-text answer; no authorization)":" (approval)"):"")).join("; ");
   }
   if(grant.continuation&&op.backend==="update_project"){
     delete properties.name;

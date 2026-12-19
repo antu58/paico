@@ -50,38 +50,31 @@ func (a *app) askTask(ctx context.Context, t *sql.Tx, user, task, session, quest
 	refreshSessionNeedsYou(ctx, t, user, session)
 }
 
-func (a *app) answerTaskQuestion(ctx context.Context, p actor, session, activity, qid, task, option, note string) {
-	require(qid == activity, 409, "question changed")
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		a.chatSessionBot(ctx, t, p, session)
-		var raw []byte
-
-		err := t.QueryRowContext(ctx, `SELECT d.payload_json#>'{card,worker_decision}' FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
-   WHERE d.user_id=$1 AND d.session_id=$2 AND d.id=$3 AND d.task_id=$4 AND d.kind='task-question' AND d.status='pending' AND i.status='needs-you' FOR UPDATE`, p.UserID, session, activity, task).Scan(&raw)
-		require(err != sql.ErrNoRows, 409, "question no longer pending")
-		must(err)
-		var q protocol.WorkerQuestionPayload
-		must(json.Unmarshal(raw, &q))
-		var answer any
-		status, label := "confirmed", ""
-		for _, o := range q.Options {
-			if o.ID == option {
-				label = o.Label
-			}
+func (a *app) answerTaskQuestion(ctx context.Context, t *sql.Tx, p actor, session, activity, task, option, note string) {
+	var raw []byte
+	err := t.QueryRowContext(ctx, `SELECT d.payload_json#>'{card,worker_decision}' FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
+   WHERE d.user_id=$1 AND d.session_id=$2 AND d.id=$3 AND d.task_id=$4 AND d.kind='task-question' AND d.status='pending' AND i.status='needs-you' AND i.session_id=d.session_id FOR UPDATE`, p.UserID, session, activity, task).Scan(&raw)
+	require(err != sql.ErrNoRows, 409, "question no longer pending")
+	must(err)
+	var q protocol.WorkerQuestionPayload
+	must(json.Unmarshal(raw, &q))
+	var answer any
+	status, label := "confirmed", ""
+	for _, o := range q.Options {
+		if o.ID == option {
+			label = o.Label
 		}
-		if option == "cancel" {
-			status = "canceled"
-			exec(ctx, t, "UPDATE admissions SET outcome='stopped' WHERE user_id=$1 AND task_id=$2 AND policy_version=2 AND status='active'", p.UserID, task)
-		} else {
-			require(label != "" || option == "" && strings.TrimSpace(note) != "", 400, "invalid answer")
-			answer = string(mustJSON(map[string]string{"option_label": label, "custom_input": note}))
-			require(!exists(ctx, t, `SELECT FROM task_cards c WHERE c.user_id=$1 AND c.id=$2 AND c.grant_ref IS NOT NULL
+	}
+	if option == "cancel" {
+		status = "canceled"
+		exec(ctx, t, "UPDATE admissions SET outcome='stopped' WHERE user_id=$1 AND task_id=$2 AND policy_version=2 AND status='active'", p.UserID, task)
+	} else {
+		require(label != "" || option == "" && strings.TrimSpace(note) != "", 400, "invalid answer")
+		answer = string(mustJSON(map[string]string{"option_label": label, "custom_input": note}))
+		require(!exists(ctx, t, `SELECT FROM task_cards c WHERE c.user_id=$1 AND c.id=$2 AND c.grant_ref IS NOT NULL
  AND NOT EXISTS(SELECT FROM live_ingress g WHERE g.user_id=c.user_id AND g.grant_id=c.grant_ref)`, p.UserID, activity), 409, "request expired")
-		}
-		settleDecision(ctx, t, p.UserID, session, activity, status, answer)
-		exec(ctx, t, `UPDATE items SET status='doing' WHERE user_id=$1 AND id=$2 AND status='needs-you' AND NOT EXISTS(SELECT FROM decisions WHERE user_id=$1 AND task_id=$2 AND kind='task-question' AND status='pending')`, p.UserID, task)
-		refreshSessionNeedsYou(ctx, t, p.UserID, session)
-	})
-	a.collaborationDispatcher().signal()
+	}
+	settleDecision(ctx, t, p.UserID, session, activity, status, answer)
+	exec(ctx, t, `UPDATE items SET status='doing' WHERE user_id=$1 AND id=$2 AND status='needs-you' AND NOT EXISTS(SELECT FROM decisions WHERE user_id=$1 AND task_id=$2 AND kind='task-question' AND status='pending')`, p.UserID, task)
+	onTransactionCommit(t, a.collaborationDispatcher().signal)
 }

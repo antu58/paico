@@ -210,6 +210,16 @@ func TestMessageResourceIntegration(t *testing.T) {
 	}
 	cursor := workspaceCursorAt(f.ctx, a.db, f.p.UserID).encode()
 	card := f.files("move", "report.txt", "chart.csv")
+	origin := a.calls[f.sender]
+	api := foregroundTestAPI{t, a, f.p, origin.Bot, f.origin}
+	for _, resource := range []string{card.ID, files.ID, key} {
+		api.replyTo(resource, id(), "confirm", 409)
+	}
+	reply := api.replyTo(origin.SourceMessageID, id(), "confirm", 202)["message_id"].(string)
+	rows := api.history()
+	if rows[reply]["quote"].(map[string]any)["message_id"] != origin.SourceMessageID || rows[card.ID]["reply_kind"] != nil || rows[card.ID]["resource_card"].(map[string]any)["status"] != "pending" || f.get(card.ID).Rev != card.Rev {
+		t.Fatal("chat reply changed a transfer")
+	}
 	r := httptest.NewRequest("POST", resourceAPI+card.ID+"/confirm", strings.NewReader(`{"rev":1}`))
 	r.SetPathValue("id", card.ID)
 	r.SetPathValue("action", "confirm")

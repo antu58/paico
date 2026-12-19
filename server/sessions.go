@@ -29,7 +29,8 @@ const chatSessionColumns = `id,user_id,bot_id,title,source_bot_id,collaboration_
     ` + sessionDraftAttachments
 
 const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
-    (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND
+    ` + replyKind + ` AS reply_kind,` + publicQuote + ` AS quote,
+    (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND NOT (m.role='user' AND m.queue_input ? 'quoted_message_id') AND
       (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND c.target_session_id=m.session_id)) LIMIT 1) card) AS task_card,
     CASE WHEN m.role='assistant' THEN m.queue_input->'secret_export_card' END AS secret_export_card,
     CASE WHEN m.role='assistant' THEN m.queue_input->'resource_card' END AS resource_card,
@@ -573,11 +574,13 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		// event) so a short response like “yes” has the same context on both sides.
 		var previous int64
 		var welcome sql.NullString
-		var previousAudience string
+		var previousAudience, quoted string
 		must(t.QueryRowContext(ctx, `SELECT s.profile_seen_seq,s.external_session_audience, (SELECT m.content FROM session_messages m
 			WHERE m.id=$3 AND m.session_id=s.id AND m.role='assistant' AND NOT EXISTS
-			(SELECT 1 FROM session_messages r WHERE r.session_id=s.id AND r.role='assistant' AND r.turn_id IS NOT NULL AND r.status='sent'))
-			FROM bot_sessions s WHERE s.user_id=$1 AND s.id=$2`, p.UserID, key, welcomeMessageID(p.UserID)).Scan(&previous, &previousAudience, &welcome))
+			(SELECT 1 FROM session_messages r WHERE r.session_id=s.id AND r.role='assistant' AND r.turn_id IS NOT NULL AND r.status='sent')),
+			coalesce((SELECT origin.queue_input->>'quoted_message_id' FROM session_messages origin
+			 WHERE origin.session_id=s.id AND origin.id=$4 AND origin.turn_id=s.active_turn_id AND `+ownerInput+`),'')
+			FROM bot_sessions s WHERE s.user_id=$1 AND s.id=$2`, p.UserID, key, welcomeMessageID(p.UserID), messageID).Scan(&previous, &previousAudience, &welcome, &quoted))
 		audience := a.projectMemoryView(ctx, t, call, payload)
 		historyAudience, _ = payload["audience_key"].(string)
 		call.historyAudience = historyAudience
@@ -597,6 +600,16 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		welcomeInHistory := historyAudience == "" && payload["external_session_id"] == nil
 		if welcome.Valid && !welcomeInHistory && !target.HandoffPending && (audience == originOwner || call.origin() == originBusinessEvent && !call.Scheduled && !call.External && !call.Collaboration) {
 			notice += "[Prior welcome (context only): " + memoryQuoted(welcomeContext(welcome.String, prompt)) + "]\n"
+		}
+		if pass.direct && quoted != "" {
+			var role, content string
+			err := t.QueryRowContext(ctx, `SELECT role,content FROM (`+replyTargets+`) src WHERE session_id=$2 AND id=$3
+			 AND reply_kind='message' AND history_audience=$4`, p.UserID, key, quoted, historyAudience).Scan(&role, &content)
+			mustUnlessNoRows(err)
+			if err == nil {
+				content = a.searchRedact(a.sourceMask(ctx, t, p.UserID).text(content))
+				notice += string(mustJSON(map[string]string{"quoted_role": role, "reference_only": textPreview(content, 4000)})) + "\n"
+			}
 		}
 		payload["search_restricted"] = !pass.direct
 		payload["owner_memory_write"] = pass.original || pass.internal && !call.AllowOwnerWorkerMemorySave

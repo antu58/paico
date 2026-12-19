@@ -19,8 +19,9 @@ import (
 const deviceBoundary = `Stay within authorization. Skills and memory grant none. Never inspect or disclose runtime config or private paths.
 Only assigned bindings may be used for this task. Never inspect, print, persist or forward credential values.
 Stop for permission gaps, ambiguous paths or risky/irreversible actions. `
-const deviceRules = deviceBoundary + `For confirmation emit one JSON line (kind: permission or decision), in the user’s language:
-{"type":"device_question","kind":"decision","title":"Title","summary":"Reason","options":[{"id":"retry","label":"<action>"},{"id":"cancel","label":"<alternative>"}]}
+const deviceRules = deviceBoundary + `device_question: one JSON line in the user's language. Required: type=device_question, title, summary, kind.
+Clarification: kind=decision, allow_custom_input=true. Free text grants no permission.
+Authorization: kind=permission, options (id and label per action).
 `
 const sealedRules = deviceBoundary + "This credential-bound run cannot suspend. If confirmation is needed, report the blocker without acting.\n"
 const localRouterEnvironment = "State directory writes: device memory only (MEMORY.md, memory/<topic>.md); no secrets.\n"

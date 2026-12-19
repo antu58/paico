@@ -254,6 +254,15 @@ Task 字段：`id,code,project_id,project_code,project_name,bot_id,bot_name,sess
 
 IM 和 Webhook 统一使用 [入口信任](../docs/okf/integrations/连接器与飞书机器人.md#入口信任)。旧 `auto_dispatch`、`analyze_only` 以及未知值均为 `require_approval`：一请求一主人会话，原卡批准前不运行派派。`bot_judged` 可读合规记忆、回答或提问；`full_trust` 仅限已验证的本人私聊。批准与本人独占入口可在所绑定的任务、代次和时限内开展工作。向设备挂载 `secret_refs` 另需本派派的有效[密钥授权](../docs/okf/services/密钥库与设备注入.md)；替我判断或未获批准的请求返回 403。原地址与策略版本复验通过才回发公开终态，不把内部消息作为外发正文。
 
+### 消息引用与待答
+
+`POST /bots/{id}/chat` 原请求体可加 `quoted_message_id`，须指定原 `session_id` 和稳定 `client_message_id`，不可搭配 `execute`。只传原消息 ID，不提交引文、任务或选项。示例：`{"session_id":"<sid>","client_message_id":"<key>","quoted_message_id":"<mid>","message":"改用蓝色"}`。
+
+- 消息 `reply_kind: "message" | "question" | null` 由服务端裁定。普通引用走原对话，不结算任何问题；仅显式引用有 `quote: {message_id,role,content}`，预览最多 160 字，原文不可见只留 ID。`reply_to_message_id` 仍是模型回合关联，不能作引文。
+- `question` 仅在 `card_status` 为空时待答。提交非空正文、默认 queue、不附文件。派派问题按原任务和代次续轮，设备自由文本问题按原问题恢复执行（最多 4096 字节），均不授予权限。仅手建任务 `question_card.kind="item-decision"` 另传顶层 `expected_version=question_card.version`，沿用原文本结项。授权、目录选择、创建派派、移动文件等仍走各自确认入口。
+- 200/202 表示已受理，重读会话和任务，`card_status="confirmed"` 的答案用用户消息 `quote.message_id` 定位；旧记录保留原卡结果。同键同体重试返回原 `message_id` 与当前投影，不重复续轮。同键换正文、目标或版本，异键抢答、过期、原文不可用返回 409。断网保留键和原请求，冲突重新同步，不按正文消待答。
+- 服务沿用原卡、回执和会话消息，无新增迁移。旧客户端仍可通过原卡接口提交；不返回 `reply_kind` 的旧服务不能接收显式引用。
+
 ### 会话决策
 
 三类动态共用 `task_id + activity_id`。主人决策取 `session_messages.id`，派派间协作取 `task_cards.id`，设备执行取 `workers.id`。设备执行中的决策有独立消息 ID，不用 Worker ID 代替。客户端从原消息 `question_card` 取两个标识，执行确认也可从 `execution_route` 取同一对 ID。会话的 `needs_you` 是权威待办汇总，不是授权或卡片标识。
@@ -347,7 +356,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | PATCH /sessions/{id}/state | `{title?,status?:"idle"|"running",has_unread?,needs_you?}`；状态按运行中的工作和原卡重算，打断使用 `POST /sessions/{id}/stop`；200 BotSession |
 | DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
 | POST /sessions/{id}/retry | `{message_id}`；按失败的原用户消息重新请求模型（含纯文本），复用已绑定附件，成功响应为 ChatReply；已成功重试返回已有回复，并发 409 |
-| POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,engine?,model?,thinking?}`；个人模式默认入队返回 200 `{session_id,message_id,queued,session,message}`；平台模式带键、懒创建或忙碌入队返回 202 同结构，无键空闲保留同步 200 ChatReply。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
+| POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id?,quoted_message_id?,expected_version?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,engine?,model?,thinking?}`；个人模式默认入队返回 200 `{session_id,message_id,queued,session,message}`；平台模式带键、懒创建或忙碌入队返回 202 同结构，无键空闲保留同步 200 ChatReply。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
 | POST /sessions/{id}/stop | 默认或 `scope:"turn"` 只停止生成，`cancel_queued:true` 可一并取消前台队列及附件。`scope:"all"` 同时停止当前轮次、取消前台队列和本会话未终态 Worker、撤销待处理回执、终止本会话接单；对要求回执的发单递归终止关联协作轮次和设备执行，保留目标会话中无关的工作。可选 `turn_id` 不匹配时不执行。200 `{session,stopped_turn_id,interrupted_message_id,canceled_queued,canceled_workers}`，无对应 ID 时返回空字符串。 |
 | DELETE /sessions/{id}/queue/{messageId} | 取消仍为 queued 的用户消息，释放已绑定附件；成功 204，消息已开始执行返回 409、附件清理失败返回 503 可重试 |
 | POST /sessions/{id}/queue/{messageId}/interrupt | 立即中止当前回复并优先认领指定 queued 消息，其它排队项仍按原顺序保留；202 `{session_id,message_id,queued:false,session,message}`，消息已开始执行返回 409 |

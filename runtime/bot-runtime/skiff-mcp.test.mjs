@@ -185,6 +185,9 @@ test("card contracts normalize empty slots and report paths, not argument values
     assert.match(tools.find(t=>t.name==="tasks").description,/source task.*next_offset/);
     const invoke=async(input,full=false)=>(await rpc(mcp.url,token,"tools/call",full?use("cards.send",input):{name:"send_card",arguments:input})).body.result;
     const owner={to:"owner",description:"question"};
+    assert.match(findActions(complete,"cards.send").actions[0].inputSchema.description,/free-text answer; no authorization/);
+    const admission={...complete,allowed_tools:["request_external_admission"]};
+    assert.match(findActions(admission,"cards.send").actions[0].inputSchema.description,/owner:.*approval/);
     for(const extra of [{task:null},{task:""},{task_code:"T-321"},{task:"T-321",task_code:"T-321"}]){
       assert.equal((await invoke({...owner,...extra,attachments:[],secret_refs:[]})).isError,false);
       assert.deepEqual(calls.at(-1).input,extra.task_code?{...owner,task_code:"T-321"}:owner);

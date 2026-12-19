@@ -90,6 +90,16 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	}
 	newSessionID := optionalSessionID(i, "new_session_id")
 	clientMessageID := optionalClientMessageID(i)
+	if _, quoted := i["quoted_message_id"]; quoted {
+		mid := safeID(i.raw("quoted_message_id"))
+		require(j.session != "" && clientMessageID != "" && !i.yes("execute"), 400, "invalid message reply")
+		j.options["quoted_message_id"] = jsonString(mid)
+		if raw, ok := i["expected_version"]; ok {
+			var version int64
+			require(json.Unmarshal(raw, &version) == nil && version > 0, 400, "invalid expected_version")
+			j.options["expected_version"] = mustJSON(version)
+		}
+	}
 	if newSessionID == "" && j.session == "" && clientMessageID != "" {
 		newSessionID = digest(string(mustJSON([]string{"keyed-chat", p.UserID, bot, clientMessageID})))[:32]
 	}
@@ -147,6 +157,11 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		}
 		if clientMessageID != "" {
 			j.options["client_message_id"] = jsonString(clientMessageID)
+		}
+		if j.options["quoted_message_id"] != nil && a.answerQuote(ctx, t, j, delivery, len(attachmentIDs)+len(localFiles)) {
+			receipt.save(ctx, t, j.messageID)
+			accepted = a.chatAccepted(ctx, t, j)
+			return
 		}
 		if personal {
 			_, err := a.resolveBackgroundChatTarget(ctx, t, p.UserID, bot, j.session)

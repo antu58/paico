@@ -27,10 +27,11 @@ func CleanWorkerQuestion(q WorkerQuestionPayload) (WorkerQuestionPayload, bool) 
 	}
 	q.Title, q.Summary = clean(q.Title, 240), clean(q.Summary, 4096)
 	q.Guide, q.BlockedPath = clean(q.Guide, 4096), clean(q.BlockedPath, 2048)
-	if q.Title == "" || q.Summary == "" || len(q.Options) < 1 || len(q.Options) > 6 {
+	if q.Title == "" || q.Summary == "" || len(q.Options) > 6 ||
+		len(q.Options) == 0 && !(q.Kind == "decision" && q.AllowCustomInput) {
 		return q, false
 	}
-	q.Options = append([]WorkerOption(nil), q.Options...)
+	q.Options = append([]WorkerOption{}, q.Options...)
 	seen := map[string]bool{}
 	for i := range q.Options {
 		o := &q.Options[i]

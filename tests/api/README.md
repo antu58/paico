@@ -24,6 +24,7 @@ python3 tests/run.py api/chat/verify.py check
 PAICO_DEV_ALLOW=memory python3 tests/run.py api/chat/verify.py memory
 ```
 
+- `PAICO_DEV_ALLOW=reply python3 tests/run.py api/chat/verify.py reply`：仅在明确允许临时任务、两次主人发送与一次回答续轮、费用和正常通知时使用。复用隔离 Q-4：核对普通引用不清待答、原问显式回答、同键重放、换目标冲突、异键抢答、唯一续轮及历史。仅取消本轮临时派派会话的未结任务，任务历史可能保留。执行计量可选核对两次直发，非续轮计量。
 - `ask` 检查随机短答；`memory`、`skill` 的代号只在已提交记忆或已挂载技能正文中出现。按主人消息核对唯一回复和会话引擎、模型。临时派派、会话、技能与挂载在退出时逆序回收；清理失败先核对本轮资源，不碰既有对象。
 - **业务命中、模型配置回读、供应商执行、通知送达分别记账**。前两项不证明后两项。专测路由时预先接入 `executions` 并设 `PAICO_DEV_VERIFY_EXECUTION=1`；严格证据缺失退出 4，不补发已通过的普通问答。通知要有独立送达证据，不主动触发。等候超时只说明窗口内未取得匹配回复，不推断引擎能力。
 - `web` 另需获准读取指定 RFC Editor 公开页，原文和引用匹配后再查 `search_sources`。外部 CLI 不继承 Pi 的工具能力；区分不能联网、无回复、未获取独立来源。不得以模型自述代替调用。

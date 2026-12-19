@@ -139,107 +139,106 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 	note := firstConfigured(i.raw("custom_input"), i.raw("note"))
 	require(len(note) <= 4096 && !strings.ContainsRune(note, 0), 400, "invalid custom input")
 	activity := safeID(i.str("activity_id"))
-	safeID(i.str("task_id"))
-	if worker == activity {
-		a.answerTaskQuestion(ctx, p, session, activity, qid, i.str("task_id"), option, note)
-		jsonOut(w, 200, map[string]string{"worker_id": worker, "session_id": session, "status": "running"})
-		return
-	}
-	var job workerJob
-	var cancel bool
+	task := safeID(i.str("task_id"))
+	status := "running"
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		a.chatSessionBot(ctx, t, p, session)
-		var status, questionID string
-		var question, history []byte
-		job.ID, job.UserID, job.TaskID = worker, p.UserID, i.str("task_id")
-		err := t.QueryRowContext(ctx, `SELECT w.bot_id,COALESCE(project_id,''),node_id,engine,local_path,task,model,thinking,w.status,COALESCE(pending_question_id,''),(d.payload_json#>'{card,worker_decision}')-'worker_id',resume_history,session_ref,auth_kind
+		if worker == activity {
+			require(qid == activity, 409, "question changed")
+			a.answerTaskQuestion(ctx, t, p, session, activity, task, option, note)
+		} else if a.applyWorkerDecision(ctx, t, p, session, activity, task, worker, qid, option, note) {
+			status = "canceled"
+		}
+	})
+	jsonOut(w, 200, map[string]string{"worker_id": worker, "status": status, "session_id": session})
+}
+
+func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, session, activity, task, worker, qid, option, note string) bool {
+	var job workerJob
+	var status, questionID string
+	var question, history []byte
+	job.ID, job.UserID, job.TaskID = worker, p.UserID, task
+	err := t.QueryRowContext(ctx, `SELECT w.bot_id,COALESCE(project_id,''),node_id,engine,local_path,task,model,thinking,w.status,COALESCE(pending_question_id,''),(d.payload_json#>'{card,worker_decision}')-'worker_id',resume_history,session_ref,auth_kind
 			FROM workers w JOIN decisions d ON `+pendingWorkerDecision+` WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.task_id=$4 AND d.id=$5 FOR UPDATE OF w,d`, p.UserID, worker, session, job.TaskID, activity).Scan(&job.BotID, &job.ProjectID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &status, &questionID, &question, &history, &job.SessionRef, &job.AuthKind)
-		require(err != sql.ErrNoRows, 409, "task does not belong to this conversation")
-		must(err)
-		require(status == "waiting_user" && questionID == qid, 409, "question is no longer pending")
-		must(json.Unmarshal(history, &job.ResumeHistory))
-		var q protocol.WorkerQuestionPayload
-		must(json.Unmarshal(question, &q))
-		require(option == "cancel" || note == "" || q.AllowCustomInput, 400, "custom input is not allowed")
-		var chosen protocol.WorkerOption
-		for _, o := range q.Options {
-			if o.ID == option {
-				chosen = o
-				break
-			}
+	require(err != sql.ErrNoRows, 409, "task does not belong to this conversation")
+	must(err)
+	require(status == "waiting_user" && questionID == qid, 409, "question is no longer pending")
+	must(json.Unmarshal(history, &job.ResumeHistory))
+	var q protocol.WorkerQuestionPayload
+	must(json.Unmarshal(question, &q))
+	require(option == "cancel" || note == "" || q.AllowCustomInput, 400, "custom input is not allowed")
+	var chosen protocol.WorkerOption
+	for _, o := range q.Options {
+		if o.ID == option {
+			chosen = o
+			break
 		}
-		if chosen.ID == "" && option == "cancel" {
-			chosen = protocol.WorkerOption{ID: "cancel", Label: localized(userLanguage(ctx, t, p.UserID), "取消", "Cancel"), Style: "danger"}
+	}
+	if chosen.ID == "" && option == "cancel" {
+		chosen = protocol.WorkerOption{ID: "cancel", Label: localized(userLanguage(ctx, t, p.UserID), "取消", "Cancel"), Style: "danger"}
+	}
+	// An empty option is a free-form decision, never an implicit approval.
+	if option == "" && q.Kind == "decision" && q.AllowCustomInput && strings.TrimSpace(note) != "" {
+		chosen = protocol.WorkerOption{ID: "custom", Label: localized(userLanguage(ctx, t, p.UserID), "自定义决定", "Custom decision")}
+	}
+	require(chosen.ID != "", 400, "invalid option")
+	if chosen.ID == "choose_task_directory" {
+		path, ok := deviceDirectoryPath(strings.TrimSpace(note))
+		require(ok, 400, "请输入有效的绝对目录路径")
+		note = path
+	}
+	cancel := isWorkerCancellation(chosen)
+	require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, job.NodeID, p.Subject), 403, "device owner mismatch")
+	cardStatus := "confirmed"
+	if cancel {
+		cardStatus = "canceled"
+	}
+	var answer any
+	if !cancel {
+		label := chosen.Label
+		if option == "" {
+			label = ""
 		}
-		// An empty option is a free-form decision, never an implicit approval.
-		if option == "" && q.Kind == "decision" && q.AllowCustomInput && strings.TrimSpace(note) != "" {
-			chosen = protocol.WorkerOption{ID: "custom", Label: localized(userLanguage(ctx, t, p.UserID), "自定义决定", "Custom decision")}
+		answer = string(mustJSON(map[string]string{"option_label": label, "custom_input": note}))
+	}
+	settleDecision(ctx, t, p.UserID, session, activity, cardStatus, answer)
+	decision := workerDecision{WorkerDecisionPayload: protocol.WorkerDecisionPayload{QuestionID: qid, OptionID: chosen.ID, OptionLabel: chosen.Label, CustomInput: note}, QuestionTitle: q.Title, QuestionSummary: q.Summary}
+	if cancel {
+		cancelWorkerTx(ctx, t, job, session, qid)
+		onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
+		return true
+	}
+	if job.NodeID == "cloud" && a.cloudPolicy.Load() != nil {
+		require((job.AuthKind == "cli_login") == a.userManaged(), 409, "cloud account changed")
+		if a.userManaged() {
+			pref, ok := a.cloudPreference(ctx, t, p.UserID)
+			require(ok && pref.Exec != nil && pref.Exec.Engine == job.Engine && pref.Exec.Model == job.Model && pref.Exec.Thinking == job.Thinking, 409, setupRequired)
 		}
-		require(chosen.ID != "", 400, "invalid option")
-		if chosen.ID == "choose_task_directory" {
-			path, ok := deviceDirectoryPath(strings.TrimSpace(note))
-			require(ok, 400, "请输入有效的绝对目录路径")
-			note = path
-		}
-		cancel = isWorkerCancellation(chosen)
-		require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, job.NodeID, p.Subject), 403, "device owner mismatch")
-		cardStatus := "confirmed"
-		if cancel {
-			cardStatus = "canceled"
-		}
-		var answer any
-		if !cancel {
-			label := chosen.Label
-			if option == "" {
-				label = ""
-			}
-			answer = string(mustJSON(map[string]string{"option_label": label, "custom_input": note}))
-		}
-		settleDecision(ctx, t, p.UserID, session, activity, cardStatus, answer)
-		decision := workerDecision{WorkerDecisionPayload: protocol.WorkerDecisionPayload{QuestionID: qid, OptionID: chosen.ID, OptionLabel: chosen.Label, CustomInput: note}, QuestionTitle: q.Title, QuestionSummary: q.Summary}
-		if cancel {
-			cancelWorkerTx(ctx, t, job, session, qid)
-			return
-		}
-		if job.NodeID == "cloud" && a.cloudPolicy.Load() != nil {
-			require((job.AuthKind == "cli_login") == a.userManaged(), 409, "cloud account changed")
-			if a.userManaged() {
-				pref, ok := a.cloudPreference(ctx, t, p.UserID)
-				require(ok && pref.Exec != nil && pref.Exec.Engine == job.Engine && pref.Exec.Model == job.Model && pref.Exec.Thinking == job.Thinking, 409, setupRequired)
-			}
-		}
-		require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
-		job.ResumeHistory = append(job.ResumeHistory, decision)
-		job.Skills = []protocol.Skill{}
-		rows, err := t.QueryContext(ctx, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest FROM worker_skills ws
+	}
+	require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
+	job.ResumeHistory = append(job.ResumeHistory, decision)
+	job.Skills = []protocol.Skill{}
+	rows, err := t.QueryContext(ctx, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest FROM worker_skills ws
 			JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version)
 			JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id)
 			WHERE ws.user_id=$1 AND ws.worker_id=$2 AND NOT s.builtin ORDER BY ws.skill_id,ws.version`, p.UserID, worker)
-		must(err)
-		for rows.Next() {
-			var skill protocol.Skill
-			var refs []byte
-			must(rows.Scan(&skill.ID, &skill.Version, &skill.Hash, &skill.Name, &skill.Description, &refs))
-			must(json.Unmarshal(refs, &skill.References))
-			job.Skills = append(job.Skills, skill)
-		}
-		err = rows.Err()
-		rows.Close()
-		must(err)
-		changed(ctx, t, `UPDATE workers SET status='running',pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking)
-		syncWorker(ctx, t, p.UserID, worker)
-		storeWorkerCommand(ctx, t, job, protocol.WorkerResume, qid, &decision)
-	})
-	// No socket side effects may escape a transaction that has rolled back.
-	status := "running"
-	if cancel {
-		status = "canceled"
-		a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID)
-	} else {
-		a.pushWorkerCommands(context.WithoutCancel(ctx), p.UserID, job.NodeID)
+	must(err)
+	for rows.Next() {
+		var skill protocol.Skill
+		var refs []byte
+		must(rows.Scan(&skill.ID, &skill.Version, &skill.Hash, &skill.Name, &skill.Description, &refs))
+		must(json.Unmarshal(refs, &skill.References))
+		job.Skills = append(job.Skills, skill)
 	}
-	jsonOut(w, 200, map[string]string{"worker_id": worker, "status": status, "session_id": session})
+	err = rows.Err()
+	rows.Close()
+	must(err)
+	changed(ctx, t, `UPDATE workers SET status='running',pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking)
+	syncWorker(ctx, t, p.UserID, worker)
+	storeWorkerCommand(ctx, t, job, protocol.WorkerResume, qid, &decision)
+	onTransactionCommit(t, func() { a.pushWorkerCommands(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
+	return false
 }
 
 // Cancel using the worker's own ID, not a possibly already confirmed card.

@@ -51,4 +51,53 @@ def search(f):
     require(isinstance(sources, list) and url in sources and code in text and url in text, '检索结果或来源不符')
 
 
-CASES = [('Q-1', model), ('Q-2', replay), ('Q-3', search)]
+def replies(f):
+    """普通引用保留待答，明确回答后只续原任务一次；重投幂等、抢答和换目标冲突"""
+    bot, sid = f.pair()
+    check_replies(f, bot, sid)
+
+
+def check_replies(f, bot, sid):
+    path = '/bots/' + bot + '/chat'
+    marker = uid()[:12]
+    origin = f.send(sid, '用一次 send_card 向主人提问“验收代号是什么？”，不要提供选项。'
+                         '收到针对该问题的回答时，只原样回复代号。不要操作设备或外发。')['message_id']
+
+    def pending():
+        rows = [m for m in f.messages(sid) if m.get('reply_kind') == 'question' and not m.get('card_status')]
+        require(len(rows) <= 1, '不应有多条问题')
+        return rows[0] if rows else None
+
+    q = f.until(pending, '未创建可回答问题')
+    card = q['question_card']
+    require(card['decision_kind'] == 'task-question' and card['activity_id'] == q['id']
+            and '验收代号' in q['content'], '问题或原卡绑定不符')
+    body = dict(session_id=sid, client_message_id=uid(), quoted_message_id=origin,
+                message='本条不是回答，不要创建新问题，只回复收到。')
+    ordinary = f.api.post(path, body, 200, 202)
+    require(ordinary['message']['quote']['message_id'] == origin, '普通引用错误')
+    f.reply(sid, ordinary['message_id'])
+    require((pending() or {}).get('id') == q['id'], '普通引用误消待答')
+
+    body = dict(session_id=sid, client_message_id=uid(), quoted_message_id=q['id'], message=marker)
+    mid = f.api.post(path, body, 200, 202)['message_id']
+    require(f.api.post(path, body, 200, 202)['message_id'] == mid, '丢响应重发未复用原答案')
+    f.api.post(path, dict(body, client_message_id=uid()), 409)
+    f.api.post(path, dict(body, quoted_message_id=origin), 409)
+
+    def continued():
+        rows = [c for c in f.cards(card['task_id']) if c.get('reply_to_card_id') == q['id']]
+        require(len(rows) == 1 and rows[0]['message_id'] == mid and rows[0]['session_id'] == sid
+                and rows[0]['status'] not in ('failed', 'canceled'), '续轮未唯一绑定原任务')
+        return rows[0]['status'] == 'done'
+
+    f.until(continued, '原任务未完成答复续轮')
+    rows = f.messages(sid)
+    require(sum(m['id'] == q['id'] and m.get('card_status') == 'confirmed' for m in rows) == 1
+            and [m['id'] for m in rows if (m.get('quote') or {}).get('message_id') == q['id']] == [mid]
+            and any(m['id'] == mid and m['role'] == 'user' and m['content'] == marker for m in rows)
+            and sum(m['role'] == 'assistant' and m['status'] == 'sent' and marker in m['content']
+                    and not m.get('quote') for m in rows) == 1, '原问题、引用、唯一正式答复或历史回放不符')
+
+
+CASES = [('Q-1', model), ('Q-2', replay), ('Q-3', search), ('Q-4', replies)]

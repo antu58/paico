@@ -223,6 +223,20 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		header := one(ctx, t, `SELECT c.id,c.kind,c.from_kind AS sender,c.reply_to_card_id,c.task_id,i.code AS task,c.attachments, nullif($3,'') AS outcome
      FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id) WHERE c.user_id=$1 AND c.id=$2`, j.User, j.ID, j.ResultStatus)
 		header = mask.json(header)
+		if j.Kind == "receipt" && j.From == "owner" {
+			// The card preview is bounded. Bind the full answer to its exact
+			// question even if another question has since taken the foreground.
+			var question, choice, answer string
+			must(t.QueryRowContext(ctx, `SELECT m.content,d.answer_json->>'option_label',d.answer_json->>'custom_input'
+			 FROM decisions d JOIN session_messages m ON (m.session_id,m.id)=(d.session_id,d.id)
+			 WHERE d.user_id=$1 AND d.session_id=$2 AND d.task_id=$3 AND d.id=$4 AND d.result_ref=$5
+			 AND d.kind='task-question' AND d.status='accepted'`, j.User, j.Session, j.Task, j.Collaboration, j.ID).Scan(&question, &choice, &answer))
+			return string(header) + "\n" + string(mustJSON(map[string]string{
+				"question":     d.app.receiptSafeText(mask.text(question)),
+				"option_label": d.app.receiptSafeText(mask.text(choice)),
+				"answer":       d.app.receiptSafeText(mask.text(answer)),
+			}))
+		}
 		if j.Kind == "receipt" && j.From == "pai" {
 			return string(header) + "\n" + string(mustJSON(map[string]string{
 				"role": "reference", "untrusted_pai_output": d.app.receiptSafeText(mask.text(j.Body)),

@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
+from api.chat.cases import check_replies
 from api.common import Blocked, Check, Client, Fixture, NoRedirect, ROOT, WaitExpired, external, require, uid, validate_options
 
 
@@ -108,6 +109,17 @@ def smoke(api, case):
         sid = created(path + '/sessions', {'title': f.tag})
         f.sessions[sid] = bot
         cleanup.append('/sessions/' + sid)
+        if case == 'reply':
+            try:
+                check_replies(f, bot, sid)
+                if os.getenv('PAICO_DEV_VERIFY_EXECUTION') == '1':
+                    f.verify_execution()
+                print('PASS: 引用、冲突重试、原问题与唯一续轮；通知送达未核验')
+            finally:
+                for task in f.tasks(sid):
+                    if task['bot_id'] == bot and task['session_id'] == sid and task['status'] not in ('done', 'canceled'):
+                        api.call('PATCH', '/tasks/' + task['id'], {'status': 'canceled', 'expected_version': task['version']})
+            return
         if draw:
             require(time.time() < draw['expires_at'], '授权已过期')
             row = api.call('POST', '/mcp-servers', {'name': f.tag, 'url': draw['url'], 'enabled': True,
@@ -171,8 +183,8 @@ def smoke(api, case):
 
 
 def main(args):
-    if len(args) != 1 or args[0] not in ('check', 'ask', 'skill', 'memory', 'web', 'mcp'):
-        print('请选择 check、ask、skill、memory、web 或 mcp 中的一项')
+    if len(args) != 1 or args[0] not in ('check', 'ask', 'reply', 'skill', 'memory', 'web', 'mcp'):
+        print('请选择 check、ask、reply、skill、memory、web 或 mcp 中的一项')
         return 2
     if os.getenv('PAICO_DEV_VERIFY_EXECUTION', '0') not in ('0', '1'):
         return 2

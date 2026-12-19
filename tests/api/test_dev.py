@@ -58,12 +58,50 @@ class Dev(unittest.TestCase):
             for args in ([], [''], ['all'], ['ask', 'ask']):
                 self.assertEqual(verify.main(args), 2)
             connect.assert_not_called()
-        for case in ('ask', 'memory', 'skill', 'web', 'mcp'):
+        for case in ('ask', 'reply', 'memory', 'skill', 'web', 'mcp'):
             with self.assertRaises(Blocked):
                 verify.smoke(api, case)
         with patch.dict(os.environ, PAICO_DEV_ALLOW='mcp'), self.assertRaises(Blocked):
             verify.smoke(api, 'mcp')
         self.assertFalse(api.mock_calls)
+
+    def test_reply_rejects_duplicate_or_misrouted_continuation(self):
+        bot, sid, task, origin, qid, mid = [uid() for _ in range(6)]
+        marker = uid()[:12]
+        question = dict(id=qid, reply_kind='question', content='验收代号？', role='assistant', status='sent',
+                        question_card=dict(activity_id=qid, task_id=task, decision_kind='task-question'))
+        receipt = dict(reply_to_card_id=qid, message_id=mid, session_id=sid, status='done')
+        for fault in ('ok', 'duplicate', 'other'):
+            f = Mock()
+            f.until.side_effect = lambda fn, label: fn()
+            f.send.return_value = dict(message_id=origin)
+            f.messages.side_effect = [[question], [question], [
+                dict(question, card_status='confirmed'), dict(role='user', id=mid, quote=dict(message_id=qid), content=marker),
+                dict(role='assistant', id=uid(), status='sent', content=marker)]]
+            f.api.post.side_effect = [dict(message_id=uid(), message=dict(quote=dict(message_id=origin))),
+                                      dict(message_id=mid), dict(message_id=mid), None, None]
+            f.cards.return_value = [dict(receipt, session_id=uid())] if fault == 'other' else [receipt] * (2 if fault == 'duplicate' else 1)
+            with self.subTest(fault=fault), patch('api.chat.cases.uid', side_effect=[marker, uid(), uid(), uid()]):
+                if fault == 'ok':
+                    verify.check_replies(f, bot, sid)
+                else:
+                    with self.assertRaises(Check):
+                        verify.check_replies(f, bot, sid)
+
+    def test_reply_checks_and_cleans_only_own_task(self):
+        bot, sid, task = uid(), uid(), uid()
+        api, f = Mock(), Mock(tag='fixture', sessions={})
+        api.post.side_effect = [dict(id=bot, name=f.tag), dict(id=sid, title=f.tag)]
+        api.call.return_value = dict(name=f.tag, chat=api.target)
+        own = dict(id=task, bot_id=bot, session_id=sid, status='needs-you', version=2)
+        f.tasks.return_value = [own, dict(own, id=uid(), session_id=uid()), dict(own, id=uid(), bot_id=uid())]
+        with patch.object(verify, 'Fixture', return_value=f), patch.dict(os.environ, PAICO_DEV_ALLOW='reply'), \
+                patch.object(verify, 'check_replies', side_effect=Check('failed')), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(Check):
+            verify.smoke(api, 'reply')
+        self.assertEqual(api.call.call_count, 2)
+        api.call.assert_called_with('PATCH', '/tasks/' + task, {'status': 'canceled', 'expected_version': 2})
+        self.assertEqual(api.delete.call_args_list, [call('/sessions/' + sid), call('/bots/' + bot)])
 
     def test_timeout_is_not_a_delivery_failure(self):
         api = Mock(timeout=0, target=None)

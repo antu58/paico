@@ -17,7 +17,7 @@ from api.tasks import cases as tasks
 
 SUITES = {'memory': (memory, 'M', 10), 'tasks': (tasks, 'T', 11),
           'ingress': (ingress, 'I', 6), 'secrets': (secrets, 'S', 4),
-          'chat': (chat, 'Q', 3), 'skills': (skills, 'SK', 1), 'mcp': (mcp, 'MCP', 1)}
+          'chat': (chat, 'Q', 4), 'skills': (skills, 'SK', 1), 'mcp': (mcp, 'MCP', 1)}
 
 
 MEASURED = {'M-4', 'T-3', 'MCP-1', 'Q-1', 'Q-3', 'I-6'}

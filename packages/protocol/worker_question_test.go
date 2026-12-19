@@ -30,7 +30,13 @@ func TestWorkerQuestionTransportAndValidation(t *testing.T) {
 	if got := out.Question.Options[0]; got.Label != q.Options[0].Label || got.Description != "可保留原文" || !got.Recommended {
 		t.Fatalf("option details lost: %+v", got)
 	}
+	free := WorkerQuestionPayload{Kind: "decision", Title: "Format", Summary: "Which format?", AllowCustomInput: true}
+	if got, ok := CleanWorkerQuestion(free); !ok || got.Options == nil || WorkerOptionAllowed(got, "approve") {
+		t.Fatal("free text must not imply any option")
+	}
 	for _, bad := range []WorkerQuestionPayload{
+		{Kind: "permission", Title: "t", Summary: "s", AllowCustomInput: true},
+		{Kind: "decision", Title: "t", Summary: "s"},
 		{Kind: "unknown", Title: "t", Summary: "s", Options: q.Options},
 		{Kind: "permission", Title: "", Summary: "s", Options: q.Options},
 		{Kind: "permission", Title: "t", Summary: "s", Options: []WorkerOption{{ID: "yes", Label: "y"}, {ID: "yes", Label: "z"}}},

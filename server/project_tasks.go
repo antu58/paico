@@ -441,6 +441,11 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 		require(exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND id=$2 AND bot_id=$3", call.Actor.UserID, key, call.Bot), 403, "only task owner can update")
 		var status string
 		scheduleString(i, "status", &status)
+		// A plain turn cannot stand in for the owner's answer, including
+		// when a sibling question has just resumed the same task.
+		if status != "" && status != "needs-you" {
+			require(!exists(ctx, t, `SELECT FROM decisions WHERE user_id=$1 AND task_id=$2 AND kind='task-question' AND status='pending'`, call.Actor.UserID, key), 409, "pending owner question")
+		}
 		if _, link := i["project_code"]; link || scheduleBool(i, "unlink_project", false) {
 			require(link != scheduleBool(i, "unlink_project", false), 400, "choose link or unlink")
 			project := taskProjectID(ctx, t, call.Actor.UserID, i)
@@ -513,19 +518,8 @@ func (a *app) taskHTTP(w http.ResponseWriter, r *http.Request, status string) {
 			}
 		}
 		if answer {
-			activity := safeID(i.str("activity_id"))
-			var session string
-			err := t.QueryRowContext(ctx, `SELECT d.session_id FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
-			 JOIN bot_sessions s ON (s.user_id,s.id)=(d.user_id,d.session_id)
-			 WHERE d.user_id=$1 AND d.task_id=$2 AND d.id=$3 AND d.kind='item-decision' AND d.status='pending' AND s.deleting_at IS NULL
-			 AND i.status IN ('needs-you','blocked') AND i.bot_id='' AND i.session_id='' FOR UPDATE`, p.UserID, key, activity).Scan(&session)
-			require(i.str("task_id") == key && err != sql.ErrNoRows, 409, "task decision no longer active")
-			must(err)
-			outcome := "canceled"
-			if status == "done" {
-				outcome = "confirmed"
-			}
-			settleDecision(ctx, t, p.UserID, session, activity, outcome, nil)
+			require(i.str("task_id") == key, 409, "task decision no longer active")
+			settleItemDecision(ctx, t, p.UserID, key, safeID(i.str("activity_id")), status)
 		}
 		result = a.changeTask(ctx, t, p, key, "", status, i)
 		running = exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND task_id=$2 AND status IN "+collaborationActive, p.UserID, key)
@@ -534,6 +528,21 @@ func (a *app) taskHTTP(w http.ResponseWriter, r *http.Request, status string) {
 	must(json.Unmarshal(result, &row))
 	row["has_active_workers"] = running
 	jsonOut(w, 200, row)
+}
+
+func settleItemDecision(ctx context.Context, t *sql.Tx, user, key, activity, status string) {
+	var session string
+	err := t.QueryRowContext(ctx, `SELECT d.session_id FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
+			 JOIN bot_sessions s ON (s.user_id,s.id)=(d.user_id,d.session_id)
+			 WHERE d.user_id=$1 AND d.task_id=$2 AND d.id=$3 AND d.kind='item-decision' AND d.status='pending' AND s.deleting_at IS NULL
+			 AND i.status IN ('needs-you','blocked') AND i.bot_id='' AND i.session_id='' FOR UPDATE`, user, key, activity).Scan(&session)
+	require(err != sql.ErrNoRows, 409, "task decision no longer active")
+	must(err)
+	outcome := "canceled"
+	if status == "done" {
+		outcome = "confirmed"
+	}
+	settleDecision(ctx, t, user, session, activity, outcome, nil)
 }
 
 func requireDoing(status string) {

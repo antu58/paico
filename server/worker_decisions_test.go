@@ -268,15 +268,24 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Fatal("duplicate decision queued another command")
 	}
 	// A second suspension retains the complete ordered history.
-	must(ws.WriteJSON(workerMessage{Message: protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker}, SessionRef: "engine-session-two", Question: &workerQuestionWire{WorkerQuestionPayload: question}}))
+	free := question
+	free.Options = nil
+	must(ws.WriteJSON(workerMessage{Message: protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker}, SessionRef: "engine-session-two", Question: &workerQuestionWire{WorkerQuestionPayload: free}}))
 	heartbeat()
 	secondQID := qidFor(worker)
 	if secondQID == qid {
 		t.Fatal("reused question ID")
 	}
-	decision(session, worker, secondQID, "retry", "再次确认", 200)
+	api := foregroundTestAPI{t, a, p, bot, session}
+	var activity string
+	must(db.QueryRow("SELECT id FROM decisions WHERE session_id=$1 AND status='pending'", session).Scan(&activity))
+	key := id()
+	if api.history()[activity]["reply_kind"] != "question" || api.replyTo(activity, key, "改用蓝色", 202)["message_id"] != api.replyTo(activity, key, "改用蓝色", 202)["message_id"] {
+		t.Fatal("free-text answer not replayable")
+	}
+	api.replyTo(activity, id(), "another answer", 409)
 	second := readCommand(protocol.WorkerResume)
-	if len(second.Job.ResumeHistory) != 2 || second.Job.ResumeHistory[0].QuestionID != qid || second.Job.ResumeHistory[1].QuestionID != secondQID || second.Job.SessionRef != "engine-session-two" {
+	if second.Decision.OptionID != "custom" || second.Decision.CustomInput != "改用蓝色" || len(second.Job.ResumeHistory) != 2 || second.Job.ResumeHistory[0].QuestionID != qid || second.Job.ResumeHistory[1].QuestionID != secondQID || second.Job.SessionRef != "engine-session-two" {
 		t.Fatalf("resume history %+v", second.Job)
 	}
 	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "测试任务完成"})
@@ -286,7 +295,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	session, turn, worker = dispatch("device")
 	read("dispatch")
 	noCancel := question
-	noCancel.Options = noCancel.Options[:1]
+	noCancel.Options = []protocol.WorkerOption{{ID: "choose_task_directory", Label: "使用目录"}}
 	send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, Question: &noCancel})
 	heartbeat()
 	qid = qidFor(worker)
@@ -295,6 +304,12 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Fatal("planning reply lost while waiting")
 	}
 	wait("SELECT 1 FROM bot_sessions WHERE id=$1 AND status='idle' AND needs_you", session)
+	api.session = session
+	must(db.QueryRow("SELECT id FROM decisions WHERE session_id=$1 AND status='pending'", session).Scan(&activity))
+	if api.history()[activity]["reply_kind"] != nil {
+		t.Fatal("directory authorization became a question")
+	}
+	api.replyTo(activity, id(), "/tmp/fixture", 409)
 	ws.Close()
 	wait("SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='device' AND NOT online", user)
 	decision(session, worker, qid, "cancel", "", 200)

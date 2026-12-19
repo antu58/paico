@@ -103,8 +103,10 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 			t.Fatalf("attention leaked between tasks: %s %v", pair.code, found)
 		}
 	}
-	f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": "doing", "summary": "decision handled"}, 200)
-	exec(ctx, a.db, "UPDATE bot_sessions SET needs_you=false WHERE id=$1", session)
+	f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": "doing", "summary": "decision handled"}, 409)
+	var question string
+	must(a.db.QueryRow("SELECT id FROM decisions WHERE task_id=$1 AND kind='task-question' AND status='pending'", taskA).Scan(&question))
+	foregroundTestAPI{t, a, p, bot, session}.replyTo(question, id(), "continue", 202)
 	// Task-A stays doing after every linked activity finishes, while Task-B
 	// continues in the very same conversation.
 	must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerRunning, WorkerID: workerA}))
