@@ -982,7 +982,11 @@ final class PreviewRepository: WorkspaceRepository {
     }
     private func previewRoute(_ state: AppState, bot: Bot, nodeID: String?) -> ExecutionRoute {
         let nodes = state.workspace.nodes.filter(\.supportsAgents)
+        #if DEBUG
         let cloudSelection = previewCloud?.catalog.exec
+        #else
+        let cloudSelection: CloudSelection? = nil
+        #endif
         func target(_ node: Node) -> String? {
             if node.isCloud && state.workspace.cloudSetup != nil { return cloudSelection?.account_id == "oauth_google" ? "agy" : nil }
             return node.readyWorkerEngine
