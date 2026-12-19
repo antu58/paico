@@ -79,7 +79,7 @@ type WorkspaceSnapshot = {
   schedules?: ScheduledTask[]; schedule_limits?: ScheduleLimits;
   cursor?: string; session_ids?: string[]; resync_required?: boolean;
 };
-const mapMessage = (m: Row): Message => ({client_message_id:m.client_message_id??undefined,message_id:m.id,
+const mapMessage = (m: Row): Message => ({awaiting_claim:m.awaiting_claim,client_message_id:m.client_message_id??undefined,message_id:m.id,
   reply_kind:m.reply_kind,quote:m.quote,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
   task_card:m.task_card??undefined,secret_export_card:m.secret_export_card??undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card?.kind==="project-bootstrap"?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
@@ -1018,7 +1018,7 @@ export function createRemoteApi(base: string): SkiffApi {
         client_message_id:req.client_message_id??=chatID(),
         ...(req.new_session_id?{new_session_id:req.new_session_id}:{session_id:id,execute:reply?undefined:req.dispatch||false}),
         ...(reply?{quoted_message_id:reply.id,expected_version:reply.version}:{}),
-        ...(answering?{delivery:"queue"}:req.delivery==="interrupt"?{delivery:"interrupt"}:{}),...(req.attachment_ids?.length?{attachment_ids:req.attachment_ids}:{}),
+        ...(answering?{delivery:"queue"}:req.delivery==="interrupt"?{delivery:"interrupt"}:req.delivery==="enqueue"?{explicit_queue:true}:{}),...(req.attachment_ids?.length?{attachment_ids:req.attachment_ids}:{}),
         ...(req.local_files?.length?{local_files:req.local_files}:{})},req.signal?AbortSignal.any([req.signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000));
       if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
       if(typeof result.queued==="boolean"&&result.message&&result.session) {

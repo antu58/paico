@@ -1593,6 +1593,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var task_card: HandoffCard? = nil
     var id = UUID().uuidString
     var client_message_id: String? = nil
+    var awaiting_claim: Bool? = nil
     var role: String
     var engine_switch: EngineSwitch? = nil
     var content: String
@@ -1613,7 +1614,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var source: MessageSource? = nil
     var retryable: Bool? = nil
     private var userManaged: Bool { user && source?.kind != "collaboration" }
-    var allowsQueuedActions: Bool { userManaged && status == "queued" }
+    var allowsQueuedActions: Bool { userManaged && status == "queued" && awaiting_claim != true }
     var replyFailed: Bool { role == "assistant" && status == "failed" }
     var allowsRetry: Bool { (replyFailed || userManaged && status == "failed") && retryable != false && source?.kind != "collaboration" }
     var isApproval: Bool { question_card?.kind == "agent-approval" }
@@ -1894,8 +1895,9 @@ struct Conversation: Codable, Identifiable, Equatable {
     }
     // An idle direct send is persisted as queued before its first turn is claimed.
     var waitingQueue: [ChatMessage] {
-        var rows = messages.filter { $0.user && $0.status == "queued" }
-        if !foregroundBusy, let head = rows.first, head.source == nil, head.client_message_id?.isEmpty == false {
+        var rows = messages.filter { $0.user && $0.status == "queued" && $0.awaiting_claim != true }
+        // Legacy servers have no admission fact. Never consult a later stream turn.
+        if let head = rows.first, head.awaiting_claim == nil, head.source == nil, head.client_message_id?.isEmpty == false {
             rows.removeFirst()
         }
         return rows

@@ -596,7 +596,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         return false
     }
 
-    func send(_ state: AppState, bot: Bot, previous: Conversation, lazySession: Bool, userMessage: ChatMessage, reply: ReplyTarget?, agent: AgentChoice?, dispatch: Bool, interrupt: Bool) async throws -> ChatResponse? {
+    func send(_ state: AppState, bot: Bot, previous: Conversation, lazySession: Bool, userMessage: ChatMessage, reply: ReplyTarget?, agent: AgentChoice?, dispatch: Bool, interrupt: Bool, explicitQueue: Bool = false) async throws -> ChatResponse? {
         let conversation = previous.id
         guard let key = userMessage.client_message_id else { throw SkiffError.invalidInput }
         let message = userMessage.content
@@ -604,6 +604,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         let attachments = userMessage.attachments ?? []
         var fields: [String: Any] = ["message": message, (lazySession ? "new_session_id" : "session_id"): conversation, "client_message_id": key, "execute": dispatch,
                                       "attachment_ids": attachments.map(\.id), "delivery": interrupt ? "interrupt" : "queue"]
+        if explicitQueue { fields["explicit_queue"] = true }
         if let reply {
             fields["quoted_message_id"] = reply.id
             fields.removeValue(forKey: "execute")

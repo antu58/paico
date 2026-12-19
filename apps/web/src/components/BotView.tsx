@@ -394,7 +394,7 @@ export function BotView({
     dispatch?: boolean,
     project_id?: string,
     attachments?: Attachment[],
-    delivery?: "queue" | "interrupt",
+    delivery?: "queue" | "interrupt" | "enqueue",
     localFiles?: LocalFileRef[],
   ) => Promise<boolean>;
   outbox: LocalTurn[];
@@ -488,13 +488,14 @@ export function BotView({
     return {message_id:"live:"+activeTurn,role:"assistant",turn_id:activeTurn,reply_to_message_id:parent?.message_id,content:"",created_at:""};
   }, [session?.messages, activeTurn]);
   const history = useMemo(() => chatMessages(session?.messages ?? [],liveRow),[session?.messages,liveRow]);
-  const queued = history.filter(m => m.role === "user" && m.status === "queued");
-  // The idle head gets a queued receipt before its turn is claimed.
-  const head = !session?.active_turn_id && queued[0]?.client_message_id && !queued[0].source ? queued.shift() : undefined;
-  const timeline = history.filter(m => m === head || m.role !== "user" || m.status !== "queued");
+  const queued = history.filter(m => m.role === "user" && m.status === "queued" && !m.awaiting_claim);
+  // A legacy keyed head has no admission flag. Stream state cannot reclassify it.
+  if (queued[0]?.awaiting_claim == null && queued[0]?.client_message_id && !queued[0].source) queued.shift();
+  const waitingRows = new Set(queued);
+  const timeline = history.filter(m => !waitingRows.has(m));
   const localRows = new Map<string,LocalTurn>();
   for(const turn of outbox) {
-    if (!turn.failed && turn.delivery === "queue" && session?.active_turn_id) continue;
+    if (!turn.failed && turn.delivery === "enqueue") continue;
     const message_id="local:"+turn.clientMessageId;
     localRows.set(message_id,turn);
     timeline.push({message_id,client_message_id:turn.clientMessageId,role:"user",content:turn.content,
@@ -692,7 +693,7 @@ export function BotView({
     if(!desktop){void addFiles(files);return;}
     if(bridge?.inspectLocalPaths)void addNativeFiles(()=>bridge.inspectLocalPaths!(files),indices=>indices.map(index=>files[index]).filter(Boolean));
   }
-  async function submit(delivery:"queue"|"interrupt"=turn ? "interrupt" : "queue") {
+  async function submit(delivery:"queue"|"interrupt"|"enqueue"=turn ? "interrupt" : "queue") {
     if (!canSend) return;
     const content = composerDraft?.read().trim() ?? "";
     const attachments=attachmentDrafts.flatMap(d=>d.attachment?[d.attachment]:[]);
@@ -842,7 +843,7 @@ export function BotView({
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");
               const timestamp = <MessageTimestamp value={m.created_at} lang={lang} text={settled ? text : undefined}
                 reply={settled && replyTarget(m) ? ()=>selectReply(m) : undefined}
-                sending={m === head || local?.failed === false}/>;
+                sending={m.status === "queued" || local?.failed === false}/>;
               const rowKey=m.role==="user"&&m.client_message_id?"intent:"+m.client_message_id:m.message_id;
               return <Fragment key={rowKey}>{m.role==="system" ? <div className="date-rule" data-message-id={m.message_id}><span>{m.content}</span></div> : m.role === "user" ? (
                 <div id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} data-local-send={local?(local.failed?"failed":"sending"):undefined} className="user-message">
@@ -1041,7 +1042,7 @@ export function BotView({
                       field.setRangeText("\n",field.selectionStart,field.selectionEnd,"end");
                       composerDraft?.setText(field.value);
                     }
-                  } else if(!e.repeat)void submit(action==="queue"?"queue":undefined);
+                  } else if(!e.repeat)void submit(action==="queue"?"enqueue":undefined);
                 }
               }}
             />
@@ -1051,7 +1052,7 @@ export function BotView({
               <div className="composer-actions">
                 {turn && !answering && hasDraft && <button type="button" className="composer-queue"
                   title={mobile?undefined:zh?`Tab / ${queueKey} 排队，${breakKey} 换行`:`Tab / ${queueKey} to queue, ${breakKey} for a new line`}
-                  disabled={!canSend} onClick={()=>void submit("queue")}>
+                  disabled={!canSend} onClick={()=>void submit("enqueue")}>
                   {zh?"排队":"Queue"}{!mobile && " "+queueKey}
                 </button>}
                 {turn && !hasDraft ? <button type="button" className="send-button stop-response" title={stopLabel}

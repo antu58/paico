@@ -149,6 +149,7 @@ export type Message = {
   task_card?:HandoffCard;
   message_id: string;
   client_message_id?: string;
+  awaiting_claim?: boolean;
   role: "user" | "assistant" | "system";
   engine_switch?: {from_engine:string;to_engine:string;to_model:string} | null;
   source?: {
@@ -478,7 +479,7 @@ export type SendMessage = ({
   signal?: AbortSignal;
   attachment_ids?: string[];
   local_files?: LocalFileRef[];
-  delivery?: "queue" | "interrupt";
+  delivery?: "queue" | "interrupt" | "enqueue";
   onAccepted?: (message: Message, session: Session) => void;
 };
 export type WorkspaceSyncOptions = { signal?: AbortSignal; domains?: string[]; sessionIds?: string[] };

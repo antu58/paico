@@ -107,7 +107,7 @@ protocol WorkspaceRepository: AnyObject {
 
     // MARK: - Message admission and queue
     func prepareDraft(_ state: AppState, conversation: String, bot: Bot) -> Bool
-    func send(_ state: AppState, bot: Bot, previous: Conversation, lazySession: Bool, userMessage: ChatMessage, reply: ReplyTarget?, agent: AgentChoice?, dispatch: Bool, interrupt: Bool) async throws -> ChatResponse?
+    func send(_ state: AppState, bot: Bot, previous: Conversation, lazySession: Bool, userMessage: ChatMessage, reply: ReplyTarget?, agent: AgentChoice?, dispatch: Bool, interrupt: Bool, explicitQueue: Bool) async throws -> ChatResponse?
     func cancelQueued(_ state: AppState, sessionID: String, messageID: String) async throws
     func interrupt(_ state: AppState, sessionID: String, messageID: String, observedTurn: String?) async throws
     func stop(_ state: AppState, sessionID: String, turnID: String) async throws

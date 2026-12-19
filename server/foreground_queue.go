@@ -103,7 +103,13 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	if newSessionID == "" && j.session == "" && clientMessageID != "" {
 		newSessionID = digest(string(mustJSON([]string{"keyed-chat", p.UserID, bot, clientMessageID})))[:32]
 	}
-	receipt := intentReceipt{user: p.UserID, bot: bot, scope: "chat", key: clientMessageID, fingerprint: chatIntentHash(message, delivery, attachmentIDs, j.options, localFiles)}
+	explicitQueue := i.yes("explicit_queue")
+	intent := delivery
+	if explicitQueue {
+		require(delivery == "queue" && clientMessageID != "", 400, "invalid queue intent")
+		intent = "enqueue"
+	}
+	receipt := intentReceipt{user: p.UserID, bot: bot, scope: "chat", key: clientMessageID, fingerprint: chatIntentHash(message, intent, attachmentIDs, j.options, localFiles)}
 	if len(localFiles) > 0 {
 		j.options["local_files"] = mustJSON(localFiles)
 	}
@@ -181,6 +187,14 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 				must(j.engineErr)
 			}
 			queued = true
+			// Freeze the admission fact before inserting this row. A temporarily
+			// unavailable dispatcher slot is not an earlier turn.
+			if !explicitQueue && !active && !exists(ctx, t,
+				"SELECT 1"+a.foregroundReady()+" AND s.user_id=$1 UNION ALL SELECT 1"+
+					runnableCollaborationTurns+a.scheduleSlots()+" AND q.target_session_id=$2", p.UserID, j.session) &&
+				exists(ctx, t, "SELECT 1 FROM bot_sessions s WHERE s.id=$1"+foregroundAccountFree, j.session) {
+				j.options["awaiting_claim"] = mustJSON(true)
+			}
 		} else if delivery == "queue" {
 			queued = active || exists(ctx, t, `SELECT 1 FROM session_messages m WHERE m.session_id=$1 AND `+foregroundRunnable+` UNION ALL SELECT 1`+runnableCollaborationTurns+a.scheduleSlots()+` AND q.target_session_id=$1`, j.session)
 		}

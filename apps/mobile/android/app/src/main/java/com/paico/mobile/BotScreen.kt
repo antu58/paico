@@ -600,7 +600,7 @@ private fun Chat(
     val tasksById = remember(model.workspace.workers) { model.workspace.workers.associateBy { it.id } }
     val workerRows = remember(conversation, tasksById) { conversation?.workerRows(tasksById).orEmpty() }
     val local = conversation?.let(model::localSends).orEmpty().filter {
-        it.failed || it.interrupt || conversation?.activeTurnId.isNullOrBlank()
+        it.failed || !it.explicitQueue
     }
     val waiting = if (live == null) conversation?.let(model.liveChatStreams::waitingRow) else null
     val messages = remember(conversation?.messages, conversation?.activeTurnId, live, waiting) {

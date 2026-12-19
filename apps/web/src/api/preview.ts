@@ -1442,11 +1442,11 @@ export function createPreviewApi(
       const cloud = s.nodes.find(n => n.type === "cloud" || n.node_id === "cloud");
       const implicitAgent = cloud?.agents.some(a => a.agent_id === req.agent_id);
       if(req.agent_id&&!agent&&!implicitAgent&&!req.dispatch&&!executionIntent(req.content)&&bot?.kind!=="secretary")throw Error("该工作 Agent 不在线，请重新选择");
-      const queued=Boolean(req.new_session_id)||req.delivery!=="interrupt"&&(Boolean(session.active_turn_id)||session.messages.some(m=>m.status==="queued"));
+      const queued=req.delivery==="enqueue"||Boolean(req.new_session_id)||req.delivery!=="interrupt"&&(Boolean(session.active_turn_id)||session.messages.some(m=>m.status==="queued"));
       const state=req.delivery==="interrupt"&&!req.new_session_id?stopTurn(s,session):s;
       const latest=state.sessions.find(x=>x.session_id===session.session_id)!;
       const startedAt=now(), preview=req.content.trim()||attachments[0]?.filename||localFiles[0]?.name||"附件";
-      const message:Message={message_id:uid("msg"),role:"user",client_message_id:req.client_message_id,content:req.content,status:"queued",turn_id:null,
+      const message:Message={message_id:uid("msg"),role:"user",client_message_id:req.client_message_id,content:req.content,status:"queued",awaiting_claim:Boolean(req.new_session_id),turn_id:null,
         ...(attachments.length?{attachments}:{}),...(localFiles.length?{local_files:localFiles}:{}),created_at:startedAt};
       queueInputs.set(message.message_id,{dispatch:req.dispatch,agent_id:req.agent_id});
       const updated:Session={...latest,updated_at:startedAt,last_message_at:startedAt,

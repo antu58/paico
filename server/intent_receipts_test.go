@@ -10,6 +10,48 @@ import (
 	"testing"
 )
 
+func TestForegroundAdmissionFact(t *testing.T) {
+	f := newCollaborationFixture(t)
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
+	other := f.a.createChatSession(f.ctx, f.a.db, f.p, api.bot, "Other")
+	send := func(s, key string, explicit, direct bool) string {
+		body := string(mustJSON(map[string]any{"session_id": s, "message": "test", "client_message_id": key, "explicit_queue": explicit, "awaiting_claim": true}))
+		m := api.call(f.a.plainChat, "POST", api.bot, body, "", 202)["message"].(map[string]any)
+		if m["awaiting_claim"] != direct {
+			t.Fatalf("unexpected fact: %v", m)
+		}
+		return m["id"].(string)
+	}
+	key := id()
+	first := send(f.origin, key, false, true)
+	send(other, id(), false, false)
+	send(f.origin, id(), false, false)
+	if send(f.origin, key, false, true) != first {
+		t.Fatal("replay")
+	}
+	job := f.a.foregroundDispatcher().claimAccount(f.ctx, f.p.UserID)
+	if job == nil || job.messageID != first {
+		t.Fatal("not claimed")
+	}
+	send(f.origin, key, false, false)
+	send(other, id(), false, false)
+}
+
+func TestForegroundExplicitQueue(t *testing.T) {
+	f := newCollaborationFixture(t)
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
+	key := id()
+	body := map[string]any{"session_id": f.origin, "message": "test", "client_message_id": key, "explicit_queue": true}
+	m := api.call(f.a.plainChat, "POST", api.bot, string(mustJSON(body)), "", 202)["message"].(map[string]any)
+	if m["awaiting_claim"] != false {
+		t.Fatal("explicit queue became direct")
+	}
+	delete(body, "explicit_queue")
+	api.call(f.a.plainChat, "POST", api.bot, string(mustJSON(body)), "", 409)
+}
+
 func TestChatIntentReceipt(t *testing.T) {
 	f := newCollaborationFixture(t)
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "Test")}

@@ -588,7 +588,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null,
                    val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null, val retryable: Boolean? = null, val task_card: HandoffCard? = null,
                    val secret_export_card: SecretExportCard? = null, val resource: MessageResource? = null,
-                   val replyKind: String? = null, val quote: MessageQuote? = null) {
+                   val replyKind: String? = null, val quote: MessageQuote? = null, val awaitingClaim: Boolean? = null) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" && activityTurnId == null &&
             (turnId == turn || (owner != null && replyToMessageId == owner) || id == messageId)
@@ -625,7 +625,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         }
     }
     val managedByCollaboration get() = source?.kind == "collaboration"
-    val canManageQueue get() = role == "user" && status == "queued" && !managedByCollaboration
+    val canManageQueue get() = role == "user" && status == "queued" && awaitingClaim != true && !managedByCollaboration
     val replyFailed get() = role == "assistant" && status == "failed"
     val canRetryDelivery get() = role == "user" && status == "failed" && !managedByCollaboration && retryable != false
     val canRetryReply get() = replyFailed && retryable != false && !managedByCollaboration
@@ -644,7 +644,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         "execution_route" to execution_route, "created_project_id" to created_project_id, "created_group_id" to created_group_id, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
         "attachment_count" to attachment_count,
-        "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "retryable" to retryable, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "local_files" to localFiles)
+        "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "retryable" to retryable, "awaiting_claim" to awaitingClaim, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "local_files" to localFiles)
     companion object {
         fun from(row: JsonObject) = Message(row.str("role"), row.str("content"), row.str("id"),
             row.obj("question_card")?.let(QuestionCard::from), row.obj("execution_route")?.decode<ExecutionRoute>(),
@@ -659,7 +659,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             if (row.str("role") == "assistant") row.obj("resource_card")?.let { MessageResource.parse(it, row.str("id")) } else null,
             row.str("reply_kind").ifBlank { null }, row.obj("quote")?.let {
                 MessageQuote(it.str("message_id"), it.str("role").ifBlank { null }, it.str("content").ifBlank { null })
-            })
+            }, row.str("awaiting_claim").toBooleanStrictOrNull())
     }
 }
 
@@ -672,9 +672,9 @@ internal fun List<Message>.persistedTurn(turn: String, messageId: String? = null
 // A direct send on an idle chat is persisted as queued before its turn is claimed.
 internal val Conversation.waitingQueue: List<Message>
     get() {
-        val rows = messages.filter { it.role == "user" && it.status == "queued" }
+        val rows = messages.filter { it.role == "user" && it.status == "queued" && it.awaitingClaim != true }
         val head = rows.firstOrNull() ?: return rows
-        return if (activeTurnId.isNullOrBlank() && head.source == null && !head.clientMessageId.isNullOrBlank()) rows.drop(1) else rows
+        return if (head.awaitingClaim == null && head.source == null && !head.clientMessageId.isNullOrBlank()) rows.drop(1) else rows
     }
 
 internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message> {
@@ -1334,13 +1334,14 @@ class Repository(
                                       agent: Agent? = null, attachmentIds: List<String> = emptyList(),
                                       interrupt: Boolean = false, newSessionId: String? = null,
                                       clientMessageId: String? = newDraftSessionId(),
-                                      localFiles: List<DeviceFileRef> = emptyList(), reply: ReplyTarget? = null): JsonObject {
+                                      localFiles: List<DeviceFileRef> = emptyList(), reply: ReplyTarget? = null, explicitQueue: Boolean = false): JsonObject {
         require(!execute || (attachmentIds.isEmpty() && localFiles.isEmpty()))
         require(localFiles.size <= MAX_CHAT_DEVICE_FILES)
         require(newSessionId == null || (conversation.isBlank() && attachmentIds.isEmpty() &&
             newSessionId.matches(Regex("[0-9a-f]{32}")) && !clientMessageId.isNullOrBlank() &&
             clientMessageId.toByteArray(Charsets.UTF_8).size <= 128))
         val payload = json("message" to message, "delivery" to if (interrupt) "interrupt" else "queue")
+        if (explicitQueue) payload.addProperty("explicit_queue", true)
         if (reply != null) {
             require(!execute && conversation.isNotBlank() && !clientMessageId.isNullOrBlank() && reply.valid)
             payload.addProperty("quoted_message_id", reply.id)

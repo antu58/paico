@@ -36,7 +36,8 @@ internal data class LocalSend(
     val key: String = first?.clientMessageId ?: newDraftSessionId(),
     val createdAt: String = Instant.now().toString(),
     val failed: Boolean = false,
-    val reply: ReplyTarget? = null
+    val reply: ReplyTarget? = null,
+    val explicitQueue: Boolean = false
 ) {
     val id get() = target.conversation
     val attachments = slots.mapNotNull { it.attachment }
@@ -51,7 +52,7 @@ internal data class LocalSend(
         val lazy = first?.shellCreated == false
         if (first?.shellCreated == true && !first.shellReady) repo.createConversation(target.bot, id)
         return repo.chatDelivery(target.bot, text, if (lazy) "" else id, execute, agent, attachments.map { it.id },
-            interrupt, newSessionId = id.takeIf { lazy }, clientMessageId = key, localFiles = files, reply = reply)
+            interrupt, newSessionId = id.takeIf { lazy }, clientMessageId = key, localFiles = files, reply = reply, explicitQueue = explicitQueue)
     }
 
     val submission get() = SubmittedDraft(id, text, revision)

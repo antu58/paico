@@ -11,7 +11,7 @@ type Intent = {
   agent_id: string;
   dispatch?: boolean;
   project_id?: string;
-  delivery: "queue" | "interrupt";
+  delivery: "queue" | "interrupt" | "enqueue";
 };
 export type LocalTurn = Intent & {
   controller: AbortController;

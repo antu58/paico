@@ -679,7 +679,7 @@ struct BotChat: View {
         let waiting = live == nil ? state.liveChatStreams.waitingRow(in: session) : nil
         let queued = Set(session.waitingQueue.map(\.id))
         let messages = session.messagesWithLiveReply(live ?? waiting).filter { !queued.contains($0.id) } +
-            outbox.filter { $0.failed || $0.interrupt || !session.foregroundBusy }.map(\.message)
+            outbox.filter { $0.failed || !$0.explicitQueue }.map(\.message)
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
         let standalone = runningWork.workers.filter { !handedOff.contains($0.id) }
@@ -1214,7 +1214,7 @@ struct BotChat: View {
         let member = bot, text = draft.wrappedValue
         let attachments = drafts.compactMap { $0.attachment?.id }
         guard let send = state.beginSend(bot: member, conversation: id, message: text, dispatch: false,
-                                         agent: nil, attachmentIDs: attachments, interrupt: replying && !queue) else { return }
+                                         agent: nil, attachmentIDs: attachments, interrupt: replying && !queue, explicitQueue: queue) else { return }
         mention = nil
         revealLatestReply()
         Task {

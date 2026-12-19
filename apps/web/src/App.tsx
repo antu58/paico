@@ -1461,7 +1461,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     dispatch?: boolean,
     project_id?: string,
     attachments: Attachment[] = [],
-    delivery: "queue" | "interrupt" = "queue",
+    delivery: "queue" | "interrupt" | "enqueue" = "queue",
     localFiles: LocalFileRef[] = [],
   ) {
     if (!bot || !session || state?.offline) return false;
@@ -1474,7 +1474,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     dispatch?:boolean,
     project_id?:string,
     attachments:Attachment[]=[],
-    delivery:"queue"|"interrupt"="queue",
+    delivery:"queue"|"interrupt"|"enqueue"="queue",
     localFiles:LocalFileRef[]=[],
     retry?:LocalTurn,
   ) {

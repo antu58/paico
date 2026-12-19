@@ -9131,15 +9131,21 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         var message = ChatMessage(id: "first", user: true, content: "Hello")
         message.client_message_id = "client"
         message.status = "queued"
+        message.awaiting_claim = true
+        XCTAssertFalse(message.allowsQueuedActions)
         chat.messages = [message]
         XCTAssertTrue(chat.waitingQueue.isEmpty)
         var next = message
         next.id = "next"
         next.client_message_id = "other"
+        next.awaiting_claim = false
         chat.messages.append(next)
         XCTAssertEqual(chat.waitingQueue.map(\.id), ["next"])
         chat.active_turn_id = "busy"
-        XCTAssertEqual(chat.waitingQueue.map(\.id), ["first", "next"])
+        XCTAssertEqual(chat.waitingQueue.map(\.id), ["next"])
+        chat.active_turn_id = nil
+        chat.messages = [next]
+        XCTAssertEqual(chat.waitingQueue, [next])
     }
 
     func testComposerActionKeepsDraftAndAttachmentsSendableDuringReply() {

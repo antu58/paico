@@ -36,6 +36,7 @@ const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
     CASE WHEN m.role='assistant' THEN m.queue_input->'resource_card' END AS resource_card,
     m.thinking,` + publicQuestion + ` AS question_card,d.payload_json->'route' AS execution_route,m.created_project_id,m.created_group_id,m.created_at,
     ` + publicCardStatus + ` AS card_status,m.status,m.error,m.turn_id,m.attachment_count,
+    (m.status='queued' AND m.queue_input ? 'awaiting_claim') AS awaiting_claim,
     m.queue_input->>'client_message_id' AS client_message_id,coalesce(m.reply_to_message_id,m.queue_input->>'failed_source') AS reply_to_message_id,m.queue_input->>'activity_turn_id' AS activity_turn_id,m.queue_input->'retryable' AS retryable,m.interrupted,m.engine_switch,m.queue_input->'source' AS source,
     COALESCE(m.queue_input->'local_files','[]'::jsonb) AS local_files`
 

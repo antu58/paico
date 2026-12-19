@@ -75,6 +75,7 @@ extension AppState {
         let dispatch: Bool
         let agent: AgentChoice?
         let interrupt: Bool
+        let explicitQueue: Bool
         var failed = false
 
         func matches(_ user: ChatMessage) -> Bool {
@@ -102,7 +103,7 @@ extension AppState {
     }
 
     func beginSend(bot: Bot, conversation id: String, message: String, dispatch: Bool, agent: AgentChoice?,
-                   attachmentIDs: [String]? = nil, interrupt: Bool = false) -> LocalSend? {
+                   attachmentIDs: [String]? = nil, interrupt: Bool = false, explicitQueue: Bool = false) -> LocalSend? {
         let slots = drafts(for: id)
         let files = slots.compactMap(\.deviceFile), attachments = slots.compactMap(\.attachment)
         guard let account = workspace.account?.user_id, let row = chatConversation(id), row.botID == bot.id,
@@ -142,7 +143,8 @@ extension AppState {
         user.local_files = files
         let send = LocalSend(id: key, account: account, bot: bot, sessionID: id,
                              lazySession: draft != nil && draft?.shell == nil && draft?.shellRequested == false,
-                             message: user, slots: slots, reply: reply, dispatch: dispatch, agent: agent, interrupt: reply?.question == true ? false : interrupt)
+                             message: user, slots: slots, reply: reply, dispatch: dispatch, agent: agent, interrupt: reply?.question == true ? false : interrupt,
+                             explicitQueue: explicitQueue && reply?.question != true)
         localSends.append(send)
         if let draft { newChatDrafts[draft.storageKey]?.submitting = true }
         if reply == nil { consumeDraft(sessionID: id, message: message, attachments: attachments, localFiles: files) }
@@ -220,7 +222,7 @@ extension AppState {
                     guard current(send) else { return }
                 }
                 guard let result = try await endpoint.send(self, bot: send.bot, previous: previous, lazySession: send.lazySession,
-                    userMessage: send.message, reply: send.reply, agent: send.agent, dispatch: send.dispatch, interrupt: send.interrupt) else {
+                    userMessage: send.message, reply: send.reply, agent: send.agent, dispatch: send.dispatch, interrupt: send.interrupt, explicitQueue: send.explicitQueue) else {
                     admitted(send)
                     return
                 }
@@ -363,7 +365,9 @@ extension AppState {
     func mergeAdmission(_ result: ChatResponse, sessionID: String, observedTurn: String?) {
         guard result.session_id == sessionID, let message = result.message,
               let i = conversations.firstIndex(where: { $0.id == sessionID }) else { return }
-        if let summary = result.session { mergeSessionSummary(summary, sessionID: sessionID, observedTurn: observedTurn) }
+        if let summary = result.session {
+            if message.status == "queued", Conversation.parseDate(conversations[i].updated_at) > Conversation.parseDate(summary.updated_at) { return }
+            mergeSessionSummary(summary, sessionID: sessionID, observedTurn: observedTurn) }
         if let index = conversations[i].messages.firstIndex(where: {
             $0.id == message.id || ($0.user && message.user && message.client_message_id?.isEmpty == false && $0.client_message_id == message.client_message_id)
         }) {

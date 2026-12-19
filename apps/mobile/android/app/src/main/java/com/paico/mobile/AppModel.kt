@@ -464,9 +464,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             realTextDrafts = if (text.isEmpty()) realTextDrafts - target.conversation else realTextDrafts + (target.conversation to text)
         }
     }
-    internal fun submitComposerText(target: Selection, text: String, interrupt: Boolean) {
+    internal fun submitComposerText(target: Selection, text: String, interrupt: Boolean, queue: Boolean = false) {
         if (selection != target) return
-        send(text, execute = false, interrupt = interrupt)
+        send(text, execute = false, interrupt = interrupt, queue = queue)
     }
     // Lists observe membership, not the text or client message ID of each edit.
     private val draftRows by derivedStateOf(structuralEqualityPolicy()) { newSessionDrafts.entries.mapValues { it.value.render() } }
@@ -2794,7 +2794,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val liveTurn = liveChatStreams.entries[id]?.takeUnless { it.ended }?.stream?.turnId
         val summary = projection?.takeUnless { current != null && current.updatedAt > it.updatedAt } ?: base
         val known = base.messages.any { it.id == message.id || it.role == "user" && it.clientMessageId == turn.key }
-        val used = if (known) base else base.copy(
+        val stale = projection != null && base.updatedAt > projection.updatedAt
+        val used = if (known || stale && message.status == "queued") base else base.copy(
             runtimeActivity = summary.runtimeActivity,
             messages = base.messages + message,
             activeTurnId = liveTurn ?: summary.activeTurnId,
@@ -2824,7 +2825,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         return false
     }
 
-    fun send(input: String, execute: Boolean, agent: Agent? = null, interrupt: Boolean = false) {
+    fun send(input: String, execute: Boolean, agent: Agent? = null, interrupt: Boolean = false, queue: Boolean = false) {
         if (repository == null) return
         val target = selection
         val id = target.conversation
@@ -2851,7 +2852,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (!canSendAttachments(id) || target.bot.isBlank() || execute && slots.isNotEmpty() ||
             input.isBlank() && slots.isEmpty()) return
         val turn = LocalSend(draftAccountScope, target, input, slots, execute, agent, interrupt && reply?.question != true,
-            first, textRevisions[id], reply = reply)
+            first, textRevisions[id], reply = reply, explicitQueue = queue && reply?.question != true)
         outbox = outbox.begin(turn)
         if (reply != null) {
             deliver(turn)

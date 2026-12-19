@@ -13,7 +13,9 @@ class ChatQueueTest {
         assertTrue(chat.waitingQueue.isEmpty())
         val next = head.copy(id = "next", clientMessageId = "other")
         assertEquals(listOf(next), chat.copy(messages = listOf(head, next)).waitingQueue)
-        assertEquals(listOf(head), chat.copy(activeTurnId = "turn").waitingQueue)
+        assertTrue(chat.copy(activeTurnId = "turn").waitingQueue.isEmpty())
+        assertFalse(head.copy(awaitingClaim = true).canManageQueue)
+        assertEquals(1, chat.copy(messages = listOf(head.copy(awaitingClaim = false))).waitingQueue.size)
         assertEquals(1, chat.copy(messages = listOf(head.copy(clientMessageId = null))).waitingQueue.size)
     }
 

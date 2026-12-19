@@ -799,7 +799,7 @@ final class PreviewRepository: WorkspaceRepository {
         return true
     }
 
-    func send(_ state: AppState, bot: Bot, previous: Conversation, lazySession: Bool, userMessage: ChatMessage, reply: ReplyTarget?, agent: AgentChoice?, dispatch: Bool, interrupt: Bool) async throws -> ChatResponse? {
+    func send(_ state: AppState, bot: Bot, previous: Conversation, lazySession: Bool, userMessage: ChatMessage, reply: ReplyTarget?, agent: AgentChoice?, dispatch: Bool, interrupt: Bool, explicitQueue: Bool = false) async throws -> ChatResponse? {
         let conversation = previous.id
         guard let index = state.conversations.firstIndex(where: { $0.id == conversation }) else { throw SkiffError.invalidInput }
         let message = userMessage.content
@@ -820,6 +820,7 @@ final class PreviewRepository: WorkspaceRepository {
         state.conversations[index].last_message_at = Conversation.now()
         if state.conversations[index].title.isEmpty { state.conversations[index].title = String((message.isEmpty ? localFiles.first?.name ?? attachments.first?.filename ?? "" : message).prefix(24)) }
         userMessage.status = "queued"
+        userMessage.awaiting_claim = false
         state.conversations[index].messages.append(userMessage)
         refreshRuntime(state, conversation)
         if dispatch && !previous.foregroundBusy && !interrupt {

@@ -158,9 +158,9 @@ internal fun ColumnScope.ChatComposer(
 ) {
     val target = Selection(conversation.botId, conversation.id)
     val input = model.composerText(target)
-    fun send(interrupt: Boolean) {
+    fun send(interrupt: Boolean, queue: Boolean = false) {
         onSubmit()
-        model.submitComposerText(target, input, interrupt)
+        model.submitComposerText(target, input, interrupt, queue)
     }
     val workspace = model.workspace
     val running = remember(conversation, workspace.collaborations, workspace.workers) {
@@ -286,7 +286,7 @@ internal fun ColumnScope.ChatComposer(
                                         value.composition != null, canSend, replying) ?: return@onPreviewKeyEvent false
                                     if (key.repeatCount == 0) when (action) {
                                         ComposerKey.Send -> send(replying)
-                                        ComposerKey.Queue -> send(false)
+                                        ComposerKey.Queue -> send(false, queue = true)
                                         ComposerKey.Newline -> {
                                             val pos = value.selection.min
                                             change(TextFieldValue(input.replaceRange(pos, value.selection.max, "\n"), TextRange(pos + 1)))
@@ -320,7 +320,7 @@ internal fun ColumnScope.ChatComposer(
                     ) {
                         AttachmentPicker(model, enabled = !submitting && !preparing && !model.busy)
                         Spacer(Modifier.weight(1f))
-                        if (replying && action == ComposerAction.Send) TextButton(onClick = { send(false) }, enabled = canSend,
+                        if (replying && action == ComposerAction.Send) TextButton(onClick = { send(false, queue = true) }, enabled = canSend,
                             modifier = Modifier.testTag("composer-queue"), contentPadding = PaddingValues(4.dp)) {
                             Text(model.t("排队", "Queue"), color = linear.secondary, style = MaterialTheme.typography.labelMedium)
                         }
