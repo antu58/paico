@@ -1,5 +1,6 @@
 import { DialogActions } from "./overlays";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import type { DraftText, DraftPreviews } from "../api/chatDrafts";
 import { Trash2 } from "lucide-react";
 import { SessionChannel } from "./SessionChannel";
 import { SessionSource } from "./CollaborationCard";
@@ -10,8 +11,9 @@ import type { Mutate } from "./BotView";
 
 import { SessionStatusRing } from "./SessionStatusRing";
 
-export function DraftPreview({text, lang}: {text: string; lang: "zh" | "en"}) {
-  return <span className="draft-preview"><span className="draft-prefix">{lang === "zh" ? "[草稿]" : "[Draft]"}</span> {text}</span>;
+export function DraftPreview({text, lang}: {text: DraftText; lang: "zh" | "en"}) {
+  const preview = useSyncExternalStore(text.subscribe, text.read).trim().replace(/\s+/g, " ");
+  return <span className="draft-preview"><span className="draft-prefix">{lang === "zh" ? "[草稿]" : "[Draft]"}</span> {preview}</span>;
 }
 
 export function AllSessions({
@@ -25,7 +27,7 @@ export function AllSessions({
   draftSessionIds = [],
   lang = "zh",
 }: {
-  draftPreviews?: ReadonlyMap<string, string>;
+  draftPreviews?: DraftPreviews;
   localRows?: Session[];
   sessions: Session[];
   bots?: Bot[];
@@ -50,7 +52,7 @@ export function AllSessions({
     return <small>{session.last_message_preview || (lang === "zh" ? "暂无消息" : "No messages")}</small>;
   }
   async function remove(session: Session, confirmed = false) {
-    const hasLocalDraft = Boolean(draftPreviews?.get(session.session_id)?.trim()) || draftSessionIds.includes(session.session_id);
+    const hasLocalDraft = draftPreviews?.has(session.session_id) || draftSessionIds.includes(session.session_id);
     if (!confirmed && needsDeleteConfirmation(session, hasLocalDraft)) {
       setPendingId(session.session_id);
       return;

@@ -1537,6 +1537,31 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(app.currentOperationToast?.isError, false)
     }
 
+    @MainActor func testDraftEditsPublishOnlyPresenceToWorkspace() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let history = try XCTUnwrap(app.conversations.first)
+        let temporary = try XCTUnwrap(app.newChat(history.botID))
+        app.draftScope = "typing"
+        var changes = 0
+        let observation = app.objectWillChange.sink { changes += 1 }
+        defer { observation.cancel() }
+        for id in [temporary, history.id] {
+            changes = 0
+            app.setDraftText("你", sessionID: id)
+            XCTAssertEqual(changes, 1)
+            for text in ["你好", "你好  ", "你好  派派"] { app.setDraftText(text, sessionID: id) }
+            XCTAssertEqual(changes, 1)
+            XCTAssertEqual(app.draftPreview(for: id), "你好 派派")
+            let saved = storage.defaults.dictionary(forKey: "typing.text")?[id] as? String
+            XCTAssertEqual(saved, id == history.id ? "你好  派派" : nil)
+            app.setDraftText("  ", sessionID: id)
+            XCTAssertEqual(changes, 2)
+            XCTAssertNil(app.draftPreview(for: id))
+        }
+    }
+
     @MainActor func testUnusedDraftMemoryTabsAndCleanup() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
@@ -3430,7 +3455,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertTrue(firstSent && otherSent && nextSent)
         XCTAssertEqual(lock.withLock { submitted }, ["First":"s","Queued followup":"s","Second":"second"])
         XCTAssertTrue(app.conversations.first { $0.id == "s" }?.messages.contains { $0.id == "queued" && $0.status == "queued" } == true)
-        XCTAssertEqual(app.unsentMessages["s"], "Edited while sending")
+        XCTAssertEqual(app.draftText(for: "s"), "Edited while sending")
         XCTAssertNil(app.unsentMessages["second"])
         let s = try XCTUnwrap(app.conversations.first { $0.id == "s" })
         func event(_ kind: String, seq: Int) throws -> WorkspaceEvent {
@@ -7472,7 +7497,7 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
         await app.setSceneActive(false); await app.restore()
         XCTAssertEqual(app.drafts(for: "session").first?.attachment, file)
-        XCTAssertEqual(app.unsentMessages["session"], "unfinished")
+        XCTAssertEqual(app.draftText(for: "session"), "unfinished")
         let uploadTask = Task { await app.uploadAttachments([input], botID: "member", sessionID: "session") }
         await fulfillment(of: [inflight], timeout: 5)
         let pending = try XCTUnwrap(app.drafts(for: "session").first { $0.attachment == nil })
@@ -7484,7 +7509,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertTrue(result, "Persisted failed message consumes the composer")
         XCTAssertEqual(sent, 1)
         XCTAssertTrue(app.drafts(for: "session").isEmpty)
-        XCTAssertEqual(app.unsentMessages["session"], "unfinished", "Sending just the attachment preserves the unsent text")
+        XCTAssertEqual(app.draftText(for: "session"), "unfinished", "Sending just the attachment preserves the unsent text")
         XCTAssertTrue(app.conversations.first?.messages.first?.attachments?.contains(file) == true)
         XCTAssertEqual(app.conversations.first?.messages.first?.status, "failed")
         let retrySucceeded = await app.retryMessage(sessionID: "session", messageID: "message")
@@ -7614,6 +7639,16 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(draft.skill_ids, ["skill"])
         XCTAssertFalse(Skill(name: "project-bootstrap", builtin: true).isPersonal)
         XCTAssertTrue(Skill(name: "project-bootstrap").isPersonal)
+    }
+
+    func testConversationOrderAcrossTimeZonesAndPrecision() {
+        let times = ["invalid", "2026-01-01T09:00:00+09:00", "2026-01-01T00:00:00.001Z", "2026-01-01T00:00:00Z"]
+        let rows = times.enumerated().map { index, time in
+            var row = Conversation(id: String(index), botID: "b")
+            row.last_message_at = time
+            return row
+        }
+        XCTAssertEqual(Conversation.ordered(rows.reversed()).map(\.id), ["2", "1", "3", "0"])
     }
 
     func testStableOrderForOldHistoryWithEqualTimestamps() {
@@ -7862,7 +7897,7 @@ final class PlatformChatDefaultsTests: XCTestCase {
         XCTAssertEqual(app.conversations.first?.status, "idle")
         XCTAssertEqual(app.conversations.first?.chatEngine, "agy")
         XCTAssertEqual(app.conversations.first?.messages, chat.messages)
-        XCTAssertEqual(app.unsentMessages[chat.id], "Keep this draft")
+        XCTAssertEqual(app.draftText(for: chat.id), "Keep this draft")
         XCTAssertEqual(app.error as? SkiffError, .sessionEngineUnavailable(detail))
         XCTAssertEqual(prefs.message(try XCTUnwrap(app.error)), "当前平台默认对话智能体暂不可用，请稍后重试或联系管理员。")
         prefs.language = .en
@@ -9001,7 +9036,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         app.setDraftText("Older gateway", sessionID: "s")
         let oldBusy = await app.send(bot: bot, conversation: "s", message: "Older gateway", dispatch: false, agent: nil)
         XCTAssertFalse(oldBusy)
-        XCTAssertEqual(app.unsentMessages["s"], "Older gateway")
+        XCTAssertEqual(app.draftText(for: "s"), "Older gateway")
         XCTAssertNil(app.error)
     }
 

@@ -1548,7 +1548,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if(epoch!==authEpoch.current||controller.signal.aborted)return false;
         if(draft)drafts.update(draft,{clientMessageId:undefined,text:draft.text||originalText||content});
         if(retry){
-          if(!draft&&!drafts.composer(id).text)drafts.composer(id).setText(content);
+          if(!draft&&!drafts.composer(id).read())drafts.composer(id).setText(content);
           drafts.localFiles(id).add(localFiles);
         }
         return false;
@@ -1890,12 +1890,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           session={session}
           composerFocus={composerFocus}
           finishComposerFocus={request => setComposerFocus(current => current === request ? undefined : current)}
-          composerDraft={draftSession&&activeDraft?{
-            temporary:true,text:activeDraft.text,submitting:activeDraft.submitting,
-            setText: text => {
-              drafts.update(activeDraft, {text});
-            },
-          }:session?drafts.composer(session.session_id):undefined}
+          composerDraft={draftSession&&activeDraft?drafts.temporary(activeDraft):session?drafts.composer(session.session_id):undefined}
           localFileDraft={session?drafts.localFiles(session.session_id):undefined}
           newDrafts={memberDrafts}
           draftPreviews={draftPreviews}

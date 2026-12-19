@@ -16,7 +16,7 @@ import {
 import { cleanClientError } from "../api/clientErrors";
 import { AgentApproval } from "./AgentApproval";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowUp,
   MoreHorizontal,
@@ -84,7 +84,7 @@ import { MessageResource } from "./MessageResource";
 import type { ResourceCard } from "../api/messageResources";
 import type { ResourceClient } from "../api/resourceRequests";
 import { DraftLocalFiles, MessageLocalFiles } from "./ChatLocalFiles";
-import { hasDraftContent, type LocalFileDraft } from "../api/chatDrafts";
+import { hasDraftContent, type DraftPreviews, type DraftText, type LocalFileDraft } from "../api/chatDrafts";
 import { isQuestion, replySource, replyTarget, replyText } from "../api/chatReply";
 import type { ChatFileSelection } from "../desktop";
 import { MemberConnectors } from "./MemberConnectors";
@@ -184,7 +184,7 @@ export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSumm
   </ActivityDisclosure>;
 }
 export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,cloudRevision=0,connectorSyncVersion=0,openConnectorSession}: {
-  bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];draftPreviews?:ReadonlyMap<string, string>;localRows?:Session[];
+  bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;localRows?:Session[];
   connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; cloudRevision?: number; openConnectorSession?: (id: string) => Promise<boolean>;
 }) {
   const currentChat = sessions.find(s=>s.session_id===selectedSession);
@@ -282,6 +282,40 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
     </>}</div>
   </aside>;
 }
+function Composer({draft, field, session, state, lang, children}: {
+  draft: DraftText & {setText: (value:string) => void};
+  field: React.RefObject<HTMLTextAreaElement | null>;
+  session: Session;
+  state: Workspace;
+  lang: "zh" | "en";
+  children: (text: string, mentions: ReturnType<typeof useComposerMentions>) => React.ReactNode;
+}) {
+  const text = useSyncExternalStore(draft.subscribe, draft.read);
+  const mentions = useComposerMentions(field, session.session_id, text, state, session.bot_id, lang, draft.setText);
+  return <div className="composer-wrap">{children(text, mentions)}</div>;
+}
+
+function ComposerOverlay({scroll, children}: {scroll: React.RefObject<HTMLDivElement | null>; children: React.ReactNode}) {
+  const overlay = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const view = scroll.current, bar = overlay.current;
+    if (!view || !bar) return;
+    const measure = () => {
+      const atEnd = view.scrollHeight - view.clientHeight - view.scrollTop < 2;
+      view.style.setProperty("--overlay-height", bar.offsetHeight + "px");
+      if (atEnd) view.scrollTop = view.scrollHeight;
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(bar);
+    return () => {
+      observer?.disconnect();
+      view.style.removeProperty("--overlay-height");
+    };
+  }, [scroll]);
+  return <div className="composer-overlay" ref={overlay}>{children}</div>;
+}
+
 export function BotView({
   lang = "zh",
   notificationsReady = false,
@@ -342,8 +376,8 @@ export function BotView({
   composerFocus?: {targetSessionID: string; requestSeq: number};
   finishComposerFocus?: (request: {targetSessionID: string; requestSeq: number}) => void;
   newDrafts?: Session[];
-  draftPreviews?: ReadonlyMap<string, string>;
-  composerDraft?: {text:string;setText:(text:string)=>void;takeText?:()=>((ok:boolean)=>void);temporary?:boolean;submitting?:boolean;
+  draftPreviews?: DraftPreviews;
+  composerDraft?: DraftText & {setText:(text:string)=>void;takeText?:()=>((ok:boolean)=>void);temporary?:boolean;submitting?:boolean;
     reply?:ReplyTarget;setReply?:(target?:ReplyTarget)=>void};
   localFileDraft?: LocalFileDraft;
   sessions: Session[];
@@ -405,9 +439,6 @@ export function BotView({
     composerInput.current.focus({preventScroll: true});
     finishComposerFocus?.(composerFocus);
   }, [composerFocus, composerDraft?.temporary, session?.session_id, finishComposerFocus]);
-  const input=composerDraft?.text??"";
-  const mentions = useComposerMentions(composerInput, session?.session_id, input, state, bot.bot_id, lang,
-    text => composerDraft?.setText(text));
   const [sendingSessions, setSendingSessions] = useState<ReadonlySet<string>>(new Set());
   const sending = session && sendingSessions.has(session.session_id);
   function setSending(value: boolean) {
@@ -424,7 +455,6 @@ export function BotView({
   const [dragging,setDragging]=useState(false);
   const fileInput=useRef<HTMLInputElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  const overlay = useRef<HTMLDivElement>(null);
   const collaborationById = new Map(state.collaborations?.map(c => [c.id, c]));
   const linkedWorkers = session ? sessionWorkers(session, state.workers) : [];
   const activeWorkers = linkedWorkers.filter(w => isActiveWorker(w.status));
@@ -473,24 +503,7 @@ export function BotView({
   const answers=new Map(timeline.flatMap(m=>m.role==="user" && m.quote?.role==="assistant" && m.quote.content
     ? [[m.quote.message_id,m.message_id] as const] : []));
   const hasActivity = Boolean(pending.length || activeWorkers.length || activeCollaborations.length || queued.length);
-  const showOverlay = Boolean(session && (hasActivity || memorySave || mentions.panel));
   const pinned=useRef(true),lastScrollSession=useRef<string|undefined>(undefined);
-  useLayoutEffect(() => {
-    const view = scroll.current, bar = overlay.current;
-    if (!view || !bar) return;
-    const measure = () => {
-      const atEnd = view.scrollHeight - view.clientHeight - view.scrollTop < 2;
-      view.style.setProperty("--overlay-height", bar.offsetHeight + "px");
-      if (atEnd) view.scrollTop = view.scrollHeight;
-    };
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    observer?.observe(bar);
-    return () => {
-      observer?.disconnect();
-      view.style.removeProperty("--overlay-height");
-    };
-  }, [showOverlay]);
   useLayoutEffect(() => {
     const switched=lastScrollSession.current!==session?.session_id;
     lastScrollSession.current=session?.session_id;
@@ -603,7 +616,7 @@ export function BotView({
   const localNode=desktop?state.nodes.find(node=>node.local):undefined;
   const localFiles=localFileDraft?.files??[];
   const selecting=Boolean(uploadingSelections[session?.session_id||""]);
-  const hasDraft=hasDraftContent(input,attachmentDrafts,localFiles);
+  const hasDraft=hasDraftContent(composerDraft?.read() ?? "",attachmentDrafts,localFiles);
   const reply=composerDraft?.reply;
   const original=reply && replySource(session,reply);
   const answering=reply?.kind==="question";
@@ -679,7 +692,7 @@ export function BotView({
   }
   async function submit(delivery:"queue"|"interrupt"=turn ? "interrupt" : "queue") {
     if (!canSend) return;
-    const content = input.trim();
+    const content = composerDraft?.read().trim() ?? "";
     const attachments=attachmentDrafts.flatMap(d=>d.attachment?[d.attachment]:[]);
     if(answering && (attachmentDrafts.length || localFiles.length || !content)){
       showToast(zh?"回复问题只能发送文字，请移除附件或取消引用。":"Questions take text only. Remove attachments or cancel the quote.",{tone:"error"});
@@ -962,8 +975,9 @@ export function BotView({
             })}
           </div>
         </div>
-        {session && <div className="composer-wrap">
-          {showOverlay && <div className="composer-overlay" ref={overlay}>
+        {session && composerDraft && <Composer draft={composerDraft} field={composerInput} session={session} state={state} lang={lang}>
+          {(input, mentions) => <>
+          {(hasActivity || memorySave || mentions.panel) && <ComposerOverlay scroll={scroll}>
             {memorySave && <div className="activity-bookmarks"><MemorySaveHint status={memorySave} lang={lang} /></div>}
             {hasActivity && <ActivityBar key={session.session_id}
               items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
@@ -976,7 +990,7 @@ export function BotView({
               </button>}
             </ActivityBar>}
             {mentions.panel}
-          </div>}
+          </ComposerOverlay>}
           <form
             className={"composer"+(dragging?" composer-dragging":"")}
             onDragOver={e=>{if(e.dataTransfer.types.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect=composerDisabled?"none":"copy";if(!composerDisabled)setDragging(true);}}}
@@ -1047,7 +1061,8 @@ export function BotView({
               </div>
             </div>
           </form>
-        </div>}
+          </>}
+        </Composer>}
       </div>
       {panelLayout === "web-drawer" ? (
         <WebMemberDrawer open={panel} label={lang==="zh"?"派派详情":"Pai Details"} close={() => setPanel(false)}>

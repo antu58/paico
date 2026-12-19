@@ -1,5 +1,5 @@
 import { useToast } from "./Toast";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Copy } from "lucide-react";
 import type { Root, Element } from "hast";
 import ReactMarkdown from "react-markdown";
@@ -229,7 +229,7 @@ function streamCursor() {
   return (tree: Root) => { append(tree); };
 }
 
-export function Markdown({ content, readOnly = false, lang = "zh", streaming = false }: {
+export const Markdown = memo(function Markdown({ content, readOnly = false, lang = "zh", streaming = false }: {
   content: string; readOnly?: boolean; lang?: "zh" | "en"; streaming?: boolean;
 }) {
   const [paused, setPaused] = useState(false);
@@ -258,7 +258,7 @@ export function Markdown({ content, readOnly = false, lang = "zh", streaming = f
       </ReactMarkdown>
     </div>
   );
-}
+});
 export function useCopyText(lang: "zh" | "en") {
   const {show} = useToast();
   return async (text: string) => {

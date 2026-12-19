@@ -273,6 +273,13 @@ enum ComposerAction: Equatable {
     }
 }
 
+// Only the composer and its list previews subscribe to edits within a draft.
+struct DraftContent<Content: View>: View {
+    @ObservedObject var input: AppState.DraftText
+    @ViewBuilder var content: () -> Content
+    var body: some View { content() }
+}
+
 struct BotChat: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -358,7 +365,7 @@ struct BotChat: View {
                         .accessibilityIdentifier("skiff-chat-file-upload-error")
                 }
                 if !drafts.isEmpty { draftBar }
-                composer
+                DraftContent(input: state.draftInput(for: selected) ?? AppState.DraftText()) { composer }
                     .task(id: state.draftFocusRequest?.targetDraftID == selected ? state.draftFocusRequest?.token : nil) {
                         guard let request = state.draftFocusRequest, request.targetDraftID == selected else { return }
                         // Wait for the selected draft composer to enter the focus tree.

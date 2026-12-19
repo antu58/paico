@@ -1855,19 +1855,17 @@ struct Conversation: Codable, Identifiable, Equatable {
     }
     static func parseDate(_ raw: String?) -> Date {
         guard let value = raw else { return .distantPast }
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = f.date(from: value) { return date }
-        f.formatOptions = [.withInternetDateTime]
-        return f.date(from: value) ?? .distantPast
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: value.contains(".")).parse(value)) ?? .distantPast
     }
     static func ordered(_ list: [Self]) -> [Self] {
-        list.sorted {
-            if $0.priority != $1.priority { return $0.priority < $1.priority }
-            if $0.needs_you && $0.unread != $1.unread { return $0.unread }
-            if $0.lastMessageDate != $1.lastMessageDate { return $0.lastMessageDate > $1.lastMessageDate }
-            return $0.id < $1.id
-        }
+        guard list.count > 1 else { return list }
+        return list.map { (row: $0, date: $0.lastMessageDate) }.sorted {
+            let a = $0.row, b = $1.row
+            if a.priority != b.priority { return a.priority < b.priority }
+            if a.needs_you && a.unread != b.unread { return a.unread }
+            if $0.date != $1.date { return $0.date > $1.date }
+            return a.id < b.id
+        }.map(\.row)
     }
     static func shortlist(_ list: [Self], draftIDs: Set<String> = [], reservedDrafts: Int = 0) -> [Self] {
         var seen = Set<String>()

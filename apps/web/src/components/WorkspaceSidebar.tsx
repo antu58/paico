@@ -22,6 +22,7 @@ import type {
 } from "../api/models";
 import type { Creation } from "./WorkspaceDialogs";
 import { Avatar, IconButton } from "./ui";
+import type { DraftPreviews } from "../api/chatDrafts";
 import { DraftPreview } from "./SessionList";
 import { SessionSource } from "./CollaborationCard";
 import { ManagedNodeActions } from "./NodeView";
@@ -146,7 +147,7 @@ export function WorkspaceSidebar({
   nodes: Node[];
   select: (page: Page, id: string) => void;
   selectGroup: (id: string) => void;
-  draftPreviews: ReadonlyMap<string, string>;
+  draftPreviews: DraftPreviews;
   selectSession: (id: string) => void;
   newSession: (bot: Bot) => Promise<void>;
   setCreation: (type: Creation) => void;

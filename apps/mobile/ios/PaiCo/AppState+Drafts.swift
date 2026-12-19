@@ -23,17 +23,22 @@ extension AppState {
             return nil
         }
     }
+    final class DraftText: ObservableObject {
+        @Published var value: String
+        init(_ value: String = "") { self.value = value }
+    }
+
     // One unused chat per member in the current account. Its preallocated ID is
     // also the server ID after admission, so navigation and stream ownership
     // never need to change identity during promotion.
-    struct NewChatDraft: Equatable {
+    struct NewChatDraft {
         let accountID: String
         let botID: String
         let draftSessionId: String
         var isDelegation = false
         var storageKey: String { isDelegation ? draftSessionId : botID }
         let createdAt = Conversation.now()
-        var text = ""
+        var text = DraftText()
         var submitting = false
         var shell: Conversation?
         var shellRequested = false
@@ -104,10 +109,11 @@ extension AppState {
         }
         return presentation
     }
-    func draftText(for id: String?) -> String {
-        guard let id else { return "" }
-        return newChatDraft(for: id)?.text ?? unsentMessages[id] ?? ""
+    func draftInput(for id: String?) -> DraftText? {
+        guard let id else { return nil }
+        return newChatDraft(for: id)?.text ?? unsentMessages[id]
     }
+    func draftText(for id: String?) -> String { draftInput(for: id)?.value ?? "" }
     func draftPreview(for id: String) -> String? {
         let text = draftText(for: id).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return text.isEmpty ? nil : text
@@ -117,7 +123,7 @@ extension AppState {
     func conversationRows(for botID: String, sidebar: Bool = false) -> [Conversation] {
         let rows = conversations(for: botID, shortlist: sidebar)
         guard let draft = newChatDrafts[botID], draft.accountID == workspace.account?.user_id,
-              draftPreview(for: draft.draftSessionId) != nil || localSends.contains(where: { $0.sessionID == draft.draftSessionId }),
+              hasDraftText(draft.text.value) || localSends.contains(where: { $0.sessionID == draft.draftSessionId }),
               !rows.contains(where: { $0.id == draft.draftSessionId }),
               let row = chatConversation(draft.draftSessionId) else { return rows }
         return [row] + rows
@@ -168,8 +174,8 @@ extension AppState {
         }
         cancelDraftFocus(for: row.id)
         newChatDrafts.removeValue(forKey: draft.storageKey)
-        if !draft.text.isEmpty {
-            setDraftText(draft.text, sessionID: row.id)
+        if !draft.text.value.isEmpty {
+            setDraftText(draft.text.value, sessionID: row.id)
         }
         if activeConversation == row.id { revealConversation(row.id) }
     }
@@ -179,7 +185,7 @@ extension AppState {
         var draft = NewChatDraft(accountID: account, botID: row.botID, draftSessionId: row.id)
         draft.shell = row
         draft.shell?.draft_attachments = []
-        draft.text = unsentMessages.removeValue(forKey: row.id) ?? ""
+        draft.text = unsentMessages.removeValue(forKey: row.id) ?? DraftText()
         newChatDrafts[row.botID] = draft
         persistDrafts()
     }
@@ -262,13 +268,13 @@ extension AppState {
             try? JSONDecoder().decode([String: ReplyTarget].self, from: $0)
         } ?? [:]
         preferences.defaults.removeObject(forKey: key + ".intents")
-        unsentMessages = (preferences.defaults.dictionary(forKey: key + ".text") as? [String: String] ?? [:]).filter { hasDraftText($0.value) }
+        unsentMessages = (preferences.defaults.dictionary(forKey: key + ".text") as? [String: String] ?? [:]).filter { hasDraftText($0.value) }.mapValues(DraftText.init)
         preferences.defaults.removeObject(forKey: key)
     }
     func persistDrafts() {
         guard let draftScope else { return }
         preferences.defaults.set(try? JSONEncoder().encode(replyDrafts), forKey: draftScope + ".replies")
-        preferences.defaults.set(unsentMessages.filter { hasDraftText($0.value) }, forKey: draftScope + ".text")
+        preferences.defaults.set(unsentMessages.mapValues(\.value).filter { hasDraftText($0.value) }, forKey: draftScope + ".text")
     }
     func reconcileDrafts(_ sessions: [Conversation]) {
         let ids = Set(sessions.map(\.id))
@@ -323,13 +329,17 @@ extension AppState {
         for transfer in pendingTransfers { transfer.cancel() }
     }
     func setDraftText(_ value: String, sessionID: String) {
-        if let draft = newChatDraft(for: sessionID) {
-            newChatDrafts[draft.storageKey]?.text = value
-            return
+        let present = hasDraftText(value)
+        func update(_ text: DraftText) {
+            if hasDraftText(text.value) != present { objectWillChange.send() }
+            text.value = value
         }
+        if let draft = newChatDraft(for: sessionID) { return update(draft.text) }
         guard let row = conversations.first(where: { $0.id == sessionID }) else { return }
-        if hasDraftText(value) { lastEditedHistory[row.botID] = sessionID }
-        if value.isEmpty { unsentMessages.removeValue(forKey: sessionID) } else { unsentMessages[sessionID] = value }
+        if present { lastEditedHistory[row.botID] = sessionID }
+        if value.isEmpty { unsentMessages.removeValue(forKey: sessionID) }
+        else if let text = unsentMessages[sessionID] { update(text) }
+        else { unsentMessages[sessionID] = DraftText(value) }
         persistDrafts()
     }
 }

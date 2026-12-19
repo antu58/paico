@@ -1,4 +1,4 @@
-import {useReducer, useRef} from "react";
+import {useReducer, useRef, useState} from "react";
 import {maxLocalFiles, type LocalFileRef, type Session, type ReplyTarget} from "./models";
 import {emptySession} from "./sessions";
 import type {AttachmentDraft} from "./attachmentDrafts";
@@ -37,6 +37,12 @@ export type ChatDraft = {
   uploadingFiles?: boolean;
 };
 
+export type DraftText = {
+  read: () => string;
+  subscribe: (notify: () => void) => () => void;
+};
+export type DraftPreviews = ReadonlyMap<string, DraftText>;
+
 type ReplyDraft = {target:ReplyTarget; attempt?:{key:string; clientMessageId:string; text?:string}};
 
 /** Owned by one App instance. Never serialized or included in Workspace. */
@@ -55,6 +61,25 @@ export function useChatDrafts(accountScope: string | undefined) {
     scope.current=accountScope;
   }
   const [,changed]=useReducer((n:number)=>n+1,0);
+  // Only the composer and this chat's previews need the text between presence changes.
+  const [edits] = useState(() => new EventTarget());
+  function source(id: string, draft?: ChatDraft): DraftText {
+    const entries = texts.current;
+    return {
+      read() {
+        const text = draft?.text ?? entries.get(id);
+        return typeof text === "string" ? text : "";
+      },
+      subscribe(notify) {
+        edits.addEventListener(id, notify);
+        return () => edits.removeEventListener(id, notify);
+      },
+    };
+  }
+  function edited(id: string, previous: string | symbol | undefined, next: string) {
+    if (typeof previous === "symbol" || Boolean(previous?.trim()) !== Boolean(next.trim())) changed();
+    else edits.dispatchEvent(new Event(id));
+  }
   // A later delegated send must not take over the member’s existing compose slot.
   function get(botId:string) { return [...registry.current.values()].find(d=>d.botId===botId); }
   function byId(id:string) { return registry.current.get(id); }
@@ -76,26 +101,35 @@ export function useChatDrafts(accountScope: string | undefined) {
       return draft.uploadingFiles || hasDraftContent(draft.text, attachments, fileSlots.current.get(draft.draftSessionId)?.files ?? []);
     },
     previews() {
-      const result = new Map<string, string>();
-      function add(id: string, text: string) {
-        const preview = text.trim().replace(/\s+/g, " ");
-        if (preview) result.set(id, preview);
-      }
-      for (const [id, text] of texts.current) if (typeof text === "string") add(id, text);
-      for (const draft of registry.current.values()) add(draft.draftSessionId, draft.text);
+      const result = new Map<string, DraftText>();
+      for (const [id, text] of texts.current) if (typeof text === "string" && text.trim()) result.set(id, source(id));
+      for (const draft of registry.current.values()) if (draft.text.trim()) result.set(draft.draftSessionId, source(draft.draftSessionId, draft));
       return result;
+    },
+    temporary(draft: ChatDraft) {
+      const id = draft.draftSessionId;
+      return {
+        ...source(id, draft), temporary: true, submitting: draft.submitting,
+        setText(text: string) {
+          if (!isCurrent(draft)) return;
+          const previous = draft.text;
+          draft.text = text;
+          edited(id, previous, text);
+        },
+      };
     },
     composer(id:string) {
       const entries=texts.current;
       const setText=(value:string)=>{
         if(entries!==texts.current)return;
+        const previous=entries.get(id);
         if(value)entries.set(id,value);else entries.delete(id);
-        changed();
+        edited(id,previous,value);
       };
       const current=entries.get(id);
       const reply=replies.current.get(id);
       return {
-        text:typeof current==="string"?current:"", setText,
+        ...source(id), setText,
         reply:reply?.target,
         setReply(target?:ReplyTarget) {
           if(entries!==texts.current)return;

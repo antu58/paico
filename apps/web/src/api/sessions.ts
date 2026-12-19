@@ -54,11 +54,9 @@ export function canHideEmptyChat(s:Session):boolean {
 export function recentSessions<
   T extends Pick<Session, "last_message_at" | "session_id">,
 >(sessions: readonly T[]): T[] {
-  return [...sessions].sort(
-    (a, b) =>
-      Date.parse(b.last_message_at) - Date.parse(a.last_message_at) ||
-      a.session_id.localeCompare(b.session_id),
-  );
+  return sessions.map(row => ({row, time: Date.parse(row.last_message_at)}))
+    .sort((a, b) => b.time - a.time || a.row.session_id.localeCompare(b.row.session_id))
+    .map(({row}) => row);
 }
 
 // Sidebar priority is deliberately independent of the shared 15px history/tab
@@ -80,7 +78,7 @@ export function sidebarSessions<
     Session,
     "status" | "unread_count" | "needs_you" | "last_message_at" | "session_id"
   >,
->(sessions: readonly T[], hasDraft = false, previews?: ReadonlyMap<string, string>): T[] {
+>(sessions: readonly T[], hasDraft = false, previews?: ReadonlyMap<string, unknown>): T[] {
   const recent = recentSessions(sessions);
   const unread = recent.filter((s) => !s.needs_you && s.unread_count > 0);
   const attention = recent.filter((s) => s.needs_you).sort((a,b)=>Number(b.unread_count > 0)-Number(a.unread_count > 0));
@@ -93,9 +91,9 @@ export function sidebarSessions<
   const priority = [...attention, ...unread, ...running];
   // Keep draft rows visible without reordering the tabs on every edit.
   const drafts = history.filter(s => previews?.has(s.session_id));
-  const remaining = Math.max(0, 4 - priority.length - Number(hasDraft) - drafts.length);
-  const ordinary = history.filter(s => !previews?.has(s.session_id)).slice(0, remaining);
-  return [...priority, ...recentSessions([...drafts, ...ordinary])];
+  const slots = Math.max(0, 4 - priority.length - Number(hasDraft) - drafts.length);
+  const ordinary = new Set(history.filter(s => !previews?.has(s.session_id)).slice(0, slots));
+  return [...priority, ...history.filter(s => previews?.has(s.session_id) || ordinary.has(s))];
 }
 
 export function needsDeleteConfirmation(

@@ -1783,11 +1783,13 @@ private struct ConversationPreview: View {
     let conversation: Conversation
 
     var body: some View {
-        if let draft = state.draftPreview(for: conversation.id) {
-            Text("\(Text(p.text("[草稿]", "[Draft]")).fontWeight(.medium).foregroundColor(SkiffTheme.draftPrefix)) \(draft)")
-                .fontWeight(.regular)
-                .foregroundStyle(SkiffTheme.muted)
-                .lineLimit(1)
+        if let input = state.draftInput(for: conversation.id), state.hasDraftText(input.value) {
+            DraftContent(input: input) {
+                Text("\(Text(p.text("[草稿]", "[Draft]")).fontWeight(.medium).foregroundColor(SkiffTheme.draftPrefix)) \(state.draftPreview(for: conversation.id) ?? "")")
+                    .fontWeight(.regular)
+                    .foregroundStyle(SkiffTheme.muted)
+                    .lineLimit(1)
+            }
         } else {
             Text(conversation.displayTitle(chinese: p.chinese))
         }

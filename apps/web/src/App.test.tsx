@@ -2040,6 +2040,24 @@ describe("session close and history", () => {
 });
 
 describe("composer toolbar", () => {
+  it("updates the editor and preview without sorting sessions again during typing", async () => {
+    await render();
+    const field = host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    const preview = () => host.querySelector(".sidebar-session-row.selected .draft-preview")?.textContent;
+    await typeText(field, "你");
+    expect(preview()).toBe("[草稿] 你");
+    const parse = vi.spyOn(Date, "parse");
+    try {
+      await typeText(field, "你好  派派");
+      expect(field.value).toBe("你好  派派");
+      expect(preview()).toBe("[草稿] 你好 派派");
+      expect(parse).not.toHaveBeenCalled();
+    } finally { parse.mockRestore(); }
+    await typeText(field, " ");
+    expect(preview()).toBeUndefined();
+    expect(host.querySelector<HTMLButtonElement>(".send-button")?.disabled).toBe(true);
+  });
+
   it("filters mentions at the caret and lets selection consume Enter and Tab", async () => {
     await render();
     const field = host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
@@ -3053,7 +3071,7 @@ it("protects read history and local drafts and translates the entire delete dial
   for (const draft of [false, true]) {
     const messages = draft ? [] : [{message_id:"m", role:"user" as const, content:"Hello", created_at:session.updated_at}];
     await act(async () => root.render(<AllSessions lang="en" sessions={[{...session, messages}]}
-      draftPreviews={draft ? new Map([["history", "Draft"]]) : undefined} select={vi.fn()} mutate={mutate}/>));
+      draftPreviews={draft ? new Map([["history", {read: () => "Draft", subscribe: () => () => {}}]]) : undefined} select={vi.fn()} mutate={mutate}/>));
     await click(host.querySelector<HTMLButtonElement>(".session-delete")!);
     const dialog = document.querySelector<HTMLDialogElement>("dialog.modal[open]")!;
     expect(dialog.textContent).toContain("Delete chat?");
