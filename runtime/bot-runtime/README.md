@@ -16,6 +16,8 @@ Pi 使用固定系统内核和按本轮授权装配的资料、技能与记忆�
 
 工具返回超过 2 MiB 时，桥返回完整的 `result_too_large` 错误和 `isError:true`，不返回截断的文档。启动前若单个 CLI 参数超过 96 KiB，Runtime 返回 HTTP 422 `cli_input_too_large`。Core 以 `CLI_INPUT_TOO_LARGE` 提示分段发送，不截断新消息。
 
+Pi 与 Google Agy 共用同一发现与调用入口。仅在 Core 授权时，`find_actions` 合并账号下[远程 MCP](../../server/README.md#账号级远程-mcp) 的缓存命中，返回 `action`、`server`、`description` 和 `inputSchema`。服务地址、认证头和完整工具目录不随轮次下发。远程动作键为 `mcp.<服务 id>.<工具名>`，参数原样交给 Core 代理，不套用内置动作字段映射。
+
 发现结果每页至多 4 项，按 `next_query` 继续。任务查询可按单项状态、`active`、`in_progress` 或 `all` 筛选；创建必填标题，仅允许 planned、todo、doing；更新须指定任务，另可写 needs-you、done、canceled。历史 blocked 只读。
 
 Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开放工具。Runtime 与 Core 共用 [动作合同](actions/catalog.json)，分别校验闭合字段、类型和参数组合。Core 在 `/internal/tools/use_action` 复核当前授权、资源归属、租约和业务确认。模型使用 `activity`、`device`、`pai`，已有 HTTP 字段和数据表不变。操作键由 MCP 请求 ID 派生，创建任务、设备使用、委托按原始消息去重。

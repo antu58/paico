@@ -56,6 +56,7 @@ type app struct {
 	imQueue                                            *imDispatcher
 	managerOnce                                        sync.Once
 	connectorManager                                   *connector.Manager
+	mcpTransport                                       *http.Transport
 	connectorHTTP                                      connectorHTTPOptions
 	cloudAgentsMu                                      sync.RWMutex
 	cloudAgentSyncMu                                   sync.RWMutex
@@ -535,6 +536,11 @@ func (a *app) routes() []route {
 	add("DELETE", base+"/me/avatar", "deleteUserAvatar", a.deleteUserAvatar)
 	add("GET", base+"/users/{userId}/avatar/{sha256}", "readUserAvatar", a.userAvatarContent)
 	add("HEAD", base+"/users/{userId}/avatar/{sha256}", "headUserAvatar", a.userAvatarContent)
+	add("GET", base+"/mcp-servers", "listMCPServers", a.mcpServersHTTP)
+	add("POST", base+"/mcp-servers", "createMCPServer", a.mcpServersHTTP)
+	add("PATCH", base+"/mcp-servers/{id}", "updateMCPServer", a.mcpServersHTTP)
+	add("POST", base+"/mcp-servers/{id}/refresh", "refreshMCPServer", a.mcpServersHTTP)
+	add("DELETE", base+"/mcp-servers/{id}", "deleteMCPServer", a.mcpServersHTTP)
 	add("GET", base+"/cloud/agents", "listUserCloudAgents", a.userCloudAPI)
 	add("POST", base+"/cloud/agents", "createCloudAccount", a.userCloudAPI)
 	add("PATCH", base+"/cloud/agents/{engine}", "updateCloudAccount", a.userCloudAPI)

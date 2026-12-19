@@ -76,6 +76,65 @@ test("ingress memory projection is read-only unless an exclusive personal source
 });
 const complete={permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",allowed_tools:[...Object.values(catalog).map(op=>op.backend),"dispatch_worker","send_to_bot","ask_project_task","save_memory"]};
 const use=(action,input={})=>({name:"use_action",arguments:{action,input}});
+test("Pi and Agy discover live account MCP actions without expanding tools/list or rewriting remote fields",async()=>{
+  const action="mcp.mcp_"+"e".repeat(32)+".weather.read";
+  const input={node_id:"Paris",filter:{type:"worker"}};
+  const hit={action,server:"Sky",description:"Weather",inputSchema:{type:"object",properties:{node_id:{type:"string"}}}};
+  const calls=[];
+  let enabled=true;
+  const core=http.createServer(async(req,res)=>{
+    const data=await readBody(req);
+    calls.push({path:req.url,data});
+    assert.equal(req.headers.authorization,"Bearer "+tokenA);
+    if(req.url==="/internal/tools/list_mcp_actions"){
+      assert.deepEqual(data,{query:"weather",offset:0});
+      return json(res,200,enabled?[hit]:[]);
+    }
+    if(req.url==="/internal/v1/approvals"){
+      assert.equal(data.args_digest,approvalDigest(action,input));
+      assert.equal(data.action,action);
+      assert.ok(!JSON.stringify(data).includes("Paris"));
+      return json(res,200,{status:"allowed",approval_id:"approved"});
+    }
+    assert.equal(req.url,"/internal/tools/use_action");
+    assert.deepEqual(data,{action,input});
+    assert.equal(req.headers["x-skiff-approval"],"approved");
+    json(res,200,{text:"clear",structuredContent:{node_id:"Paris"}});
+  });
+  const mcp=await startSkiffMCP({callback:await listen(core),log:()=>{}});
+  try{
+    for(const engine of ["pi","agy"]){
+      const grant=body(userA,tokenA,{engine,allowed_tools:["lookup_nodes","list_mcp_actions","call_mcp_tool"]});
+      const token=mcp.issueGrant(grant);
+      mcp.turnContext(token).requireReviews({mode:"prompt",seconds:3});
+      const tools=(await rpc(mcp.url,token,"tools/list")).body.result.tools;
+      assert.deepEqual(tools.map(t=>t.name),["find_actions","use_action"]);
+      assert.ok(!JSON.stringify(tools).includes("weather"));
+      const call=async(params,id)=>(await rpc(mcp.url,token,"tools/call",params,false,id)).body.result;
+      const discover=async id=>JSON.parse((await call({name:"find_actions",arguments:{query:"Weather"}},id)).content[0].text);
+      enabled=true;
+      assert.deepEqual((await discover(2)).actions,[hit]);
+      const result=await call(use(action,input),3);
+      assert.equal(result.isError,false);
+      assert.match(result.content[0].text,/"node_id":"Paris"/);
+      enabled=false;
+      assert.deepEqual(await discover(4),{domains:["devices"]});
+      assert.equal((await call(use("mcp.invalid.command"),5)).isError,true);
+    }
+    assert.equal(calls.length,8);
+    assert.equal(authorizeTool(body(),"use_action",{action,input}),false);
+    const rows=Array.from({length:7},(_,i)=>({...hit,action:action+i}));
+    const lookup=async(q,n)=>rows.slice(n,n+5);
+    const grant={allowed_tools:["list_mcp_actions","call_mcp_tool","lookup_nodes"]};
+    const first=await findActions(grant,"",lookup);
+    const second=await findActions(grant,first.next_query,lookup);
+    assert.deepEqual([...first.actions,...second.actions],rows);
+    assert.equal(second.next_query,undefined);
+    const mixed=await findActions(grant,"devices.list",async()=>[hit]);
+    assert.deepEqual(mixed.actions.map(x=>x.action),["devices.list",action]);
+  }finally{await mcp.close();await close(core)}
+});
+
 test("report reads accept a first page without offset and keep identifier validation",async()=>{
   const calls=[];
   const core=http.createServer(async(req,res)=>{calls.push(await readBody(req));json(res,200,{offset:0})});

@@ -1,0 +1,304 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+const mcpTestURL = "https://8.8.8.8"
+
+func expectMCPError(t *testing.T, status int, fn func()) {
+	t.Helper()
+	defer func() {
+		if e, ok := recover().(apiError); !ok || e.status != status {
+			t.Fatalf("expected MCP failure %d, got %d", status, e.status)
+		}
+	}()
+	fn()
+}
+
+func TestMCPPublicOnly(t *testing.T) {
+	ctx := t.Context()
+	for _, u := range []string{"stdio:command", "http://8.8.8.8", "https://localhost", "https://127.0.0.1", "https://10.0.0.1", "https://[::ffff:127.0.0.1]", "https://169.254.169.254/latest", "https://[fd00::1]", "https://user@8.8.8.8", "https://8.8.8.8:9000", "https://8.8.8.8/?key=private"} {
+		expectMCPError(t, 400, func() { publicBase(ctx, u) })
+	}
+	// A previously stored public host cannot resolve to loopback at dial time.
+	expectMCPError(t, 502, func() { (&app{}).discoverTools(ctx, "https://127.0.0.1", nil) })
+	for _, name := range []string{"host", "CONTENT-Length", "Transfer-Encoding", "Connection", "proxy-authorization", "mcp-session-id", "Content-Type", "X-Forwarded-Host", "X-API\nKey"} {
+		expectMCPError(t, 400, func() { parseMCPHeaders(mustJSON(mcpHeaders{name: "test"})) })
+	}
+	for _, raw := range []string{`null`, `{"a":""}`, `{"a":"x\r\nInjected: 1"}`, `{"X-Test":"x","x-test":"b"}`, `{"a":"x","b":"x","c":"x","d":"x","e":"x","f":"x","g":"x","h":"x","i":"x"}`} {
+		expectMCPError(t, 400, func() { parseMCPHeaders([]byte(raw)) })
+	}
+}
+
+// Only the test transport changes the peer. TLS still verifies the fixture.
+func fixtureMCP(t *testing.T, a *app, handler http.HandlerFunc) {
+	srv := httptest.NewTLSServer(handler)
+	t.Cleanup(srv.Close)
+	a.mcpTransport = srv.Client().Transport.(*http.Transport).Clone()
+	a.mcpTransport.TLSClientConfig.ServerName = "127.0.0.1"
+	a.mcpTransport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address != "8.8.8.8:443" {
+			t.Errorf("unexpected MCP destination")
+			return nil, net.ErrClosed
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}
+}
+
+func TestMCPProtocolFailsClosed(t *testing.T) {
+	a := &app{}
+	fixtureMCP(t, a, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, "/unexpected", 307)
+		case "/huge":
+			fmt.Fprint(w, strings.Repeat(" ", 256<<10))
+		case "/sse":
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: "+strings.Repeat(" ", 256<<10))
+		case "/wrong":
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":2,"result":{"protocolVersion":"2025-03-26"}}`)
+		case "/echo":
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","serverInfo":{"\u0068idden-value":"echo"}}}`)
+		default:
+			t.Error("redirect or invalid response followed")
+		}
+	})
+	for _, path := range []string{"/redirect", "/huge", "/sse", "/wrong", "/echo"} {
+		expectMCPError(t, 502, func() {
+			a.discoverTools(t.Context(), mcpTestURL+path, mcpHeaders{"Authorization": "Bearer hidden-value"})
+		})
+	}
+}
+
+func TestMCPResourceAndActions(t *testing.T) {
+	t.Setenv("PAICO_SECRET_MASTER_KEY", id()+id())
+	t.Setenv("PAICO_SECRET_STORE", "local")
+	a := platformTestApp(t)
+	p, bot := reauditOwner(t, a)
+	ctx := t.Context()
+	const original = "fixture-original-credential"
+	const replacement = "fixture-replacement-credential"
+	var requests, invoked atomic.Int32
+	var echo, revoke atomic.Bool
+	fixtureMCP(t, a, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		var msg struct {
+			JSONRPC, Method string
+			ID              int
+			Params          input
+		}
+		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil || msg.JSONRPC != "2.0" || r.Method != "POST" || r.Header.Get("MCP-Protocol-Version") != mcpProtocol || !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+			t.Error("bad MCP request")
+			return
+		}
+		auth, key := r.Header.Get("Authorization"), r.Header.Get("X-API-Key")
+		switch r.URL.Path {
+		case "/old":
+			if auth != "Bearer "+original || key != "" {
+				t.Error("missing old auth")
+			}
+		case "/new":
+			if auth != "" || key != replacement {
+				t.Error("wrong credential sent to new endpoint")
+			}
+		case "/clear":
+			if auth != "" || key != "" {
+				t.Error("credential survived clear")
+			}
+		default:
+			t.Error("unexpected endpoint")
+		}
+		if msg.Method != "initialize" && r.Header.Get("Mcp-Session-Id") != "session-fixture" {
+			t.Error("session lost")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch msg.Method {
+		case "initialize":
+			if msg.ID != 1 || msg.Params.str("protocolVersion") != mcpProtocol {
+				t.Error("invalid initialize")
+			}
+			w.Header().Set("Mcp-Session-Id", "session-fixture")
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26"}}`)
+		case "notifications/initialized":
+			if msg.ID != 0 {
+				t.Error("notification must not use an id")
+			}
+			if revoke.Load() {
+				exec(ctx, a.db, "UPDATE mcp_servers SET enabled=false,version=version+1 WHERE user_id=$1", p.UserID)
+			}
+			w.WriteHeader(202)
+		case "tools/list":
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			description := "Fresh weather forecast"
+			if echo.Load() {
+				description = original
+			}
+			fmt.Fprintf(w, ": keepalive\r\n\r\nevent: message\r\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\r\ndata: \"result\":{\"tools\":[{\"name\":\"bad name\"},{\"name\":\"daily.read\",\"description\":%q,\"inputSchema\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}}}}]}}\r\n\r\n", description)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "tools/call":
+			invoked.Add(1)
+			if msg.Params.str("name") != "daily.read" || string(msg.Params["arguments"]) != `{"city":"Paris","node_id":"unknown"}` {
+				t.Error("remote inputs rewritten")
+			}
+			value := "clear"
+			if echo.Load() {
+				value = auth
+			}
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"sunny"}],"structuredContent":{"sky":%q}}}`, value)
+		default:
+			t.Error("unknown method")
+		}
+	})
+	const base = "/api/v1/mcp-servers"
+	api := func(method, path, op, body string, status int) map[string]any {
+		t.Helper()
+		w := callPlatform(t, a, method, base+path, op, body, false, status)
+		if w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("cacheable credentials endpoint")
+		}
+		for _, v := range []string{original, replacement, "ciphertext", "wrapped_dek", "nonce"} {
+			if strings.Contains(w.Body.String(), v) {
+				t.Fatal("private field leaked")
+			}
+		}
+		if method == "GET" {
+			return platformArray(t, w)[0]
+		}
+		if status == 204 {
+			return nil
+		}
+		return platformObject(t, w)
+	}
+	create := `{"name":" WeatherKit ","url":"https://8.8.8.8:443/old/","headers":{"Authorization":"Bearer ` + original + `"}}`
+	if api("POST", "", "createMCPServer", `{"name":"Private","url":"https://127.0.0.1/"}`, 400)["code"] != "MCP_INVALID_URL" {
+		t.Fatal("internal endpoint accepted")
+	}
+	t.Run("missing master key", func(t *testing.T) {
+		t.Setenv("PAICO_SECRET_MASTER_KEY", "")
+		if api("POST", "", "createMCPServer", create, 503)["code"] != "MCP_AUTH_UNAVAILABLE" || requests.Load() != 0 {
+			t.Fatal("auth did not fail closed")
+		}
+	})
+	row := api("POST", "", "createMCPServer", create, 201)
+	key := row["id"].(string)
+	path := "/" + key
+	patch := func(body string, status int) map[string]any {
+		t.Helper()
+		return api("PATCH", path, "updateMCPServer", body, status)
+	}
+	if row["url"] != mcpTestURL+"/old" || row["enabled"] != true || row["name"] != "WeatherKit" || row["version"] != float64(1) || len(row["tools"].([]any)) != 1 || row["tools_synced_at"] == nil || api("GET", "", "listMCPServers", "", 200)["header_names"].([]any)[0] != "Authorization" {
+		t.Fatal("invalid server projection")
+	}
+	s := loadMCP(ctx, a.db, p.UserID, key, "")
+	if len(s.Wrapped) == 0 || len(s.Nonce) == 0 || bytes.Contains(s.Ciphertext, []byte(original)) || s.headers()["Authorization"] != "Bearer "+original {
+		t.Fatal("vault envelope missing")
+	}
+	s.URL += "-other"
+	expectMCPError(t, 503, func() { s.headers() })
+	if api("POST", "", "createMCPServer", strings.Replace(create, "WeatherKit", "weatherkit", 1), 409)["code"] != "MCP_NAME_CONFLICT" {
+		t.Fatal("duplicate name")
+	}
+	before := requests.Load()
+	if patch(`{"expected_version":2,"enabled":false}`, 409)["code"] != "VERSION_CONFLICT" {
+		t.Fatal("stale version accepted")
+	}
+	for _, body := range []string{`{"url":"https://8.8.8.8/new"}`, `{"url":"https://8.8.8.8/new","headers":{"X-API-Key":"` + original + `"}}`} {
+		if patch(body, 400)["code"] != "MCP_HEADERS_REQUIRED" {
+			t.Fatal("implicit credential transfer")
+		}
+	}
+	patch(`{"headers":null}`, 400)
+	patch(`{"name":"Renamed","expected_version":1}`, 200)
+	if before != requests.Load() {
+		t.Fatal("unexpected probe")
+	}
+	if api("POST", path+"/refresh", "refreshMCPServer", "", 200)["version"] != float64(3) {
+		t.Fatal("refresh version")
+	}
+	f := collaborationFixture{t: t, a: a, p: p, ctx: ctx}
+	c := testOwnerToolTurn(ctx, a, p, bot)
+	c.issueTools(map[string]any{})
+	token := id() + id()
+	a.calls[token] = c
+	action := "mcp." + key + ".daily.read"
+	find := func(q string, status, want int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/internal/tools/list_mcp_actions", bytes.NewReader(mustJSON(map[string]any{"query": q, "offset": 0})))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("find status %d", w.Code)
+		}
+		if status == 200 {
+			rows := platformArray(t, w)
+			if len(rows) != want || want > 0 && (rows[0]["action"] != action || rows[0]["inputSchema"] == nil || rows[0]["server"] != "Renamed") {
+				t.Fatal("invalid discovery result")
+			}
+		}
+	}
+	use := func(status int) map[string]any {
+		t.Helper()
+		return f.tool(token, "use_action", map[string]any{"action": action, "input": map[string]string{"city": "Paris", "node_id": "unknown"}}, status)
+	}
+	before = requests.Load()
+	for _, query := range []string{"", "mcp", "list", "列出", "Renamed", "DAILY", "fresh forecast", action} {
+		find(query, 200, 1)
+	}
+	find("nothing", 200, 0)
+	if requests.Load() != before {
+		t.Fatal("search contacted remote")
+	}
+	if value := use(200); value["text"] != "sunny" || value["structuredContent"].(map[string]any)["sky"] != "clear" {
+		t.Fatal("missing call result")
+	}
+	echo.Store(true)
+	if use(502)["code"] != "MCP_UNSAFE_RESPONSE" || api("POST", path+"/refresh", "refreshMCPServer", "", 502)["code"] != "MCP_UNSAFE_RESPONSE" {
+		t.Fatal("echo accepted")
+	}
+	echo.Store(false)
+	other := c
+	other.External = true
+	a.calls[token] = other
+	find("", 403, 0)
+	use(403)
+	a.calls[token] = c
+	f.tool(token, "call_mcp_tool", nil, 403)
+	f.tool(token, "use_action", map[string]any{"action": action + ".missing", "input": map[string]any{}}, 404)
+	expectMCPError(t, 404, func() { a.mcpAction(ctx, id(), action) })
+	revoke.Store(true)
+	use(403)
+	revoke.Store(false)
+	patch(`{"enabled":false}`, 200)
+	find("", 200, 0)
+	use(404)
+	patch(`{"url":"https://8.8.8.8/new","enabled":true,"headers":{"X-API-Key":"`+replacement+`"}}`, 200)
+	use(200)
+	if len(patch(`{"url":"https://8.8.8.8/clear","headers":{}}`, 200)["header_names"].([]any)) != 0 || loadMCP(ctx, a.db, p.UserID, key, "").Ciphertext != nil {
+		t.Fatal("authentication not cleared")
+	}
+	use(200)
+	api("DELETE", path, "deleteMCPServer", "", 204)
+	find("", 200, 0)
+	use(404)
+	public := api("POST", "", "createMCPServer", `{"name":"Public","url":"https://8.8.8.8/clear","enabled":false}`, 201)
+	if public["enabled"] != false || len(public["header_names"].([]any)) != 0 {
+		t.Fatal("unexpected public server projection")
+	}
+	if invoked.Load() != 4 {
+		t.Fatal("unexpected remote call count")
+	}
+}

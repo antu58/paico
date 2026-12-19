@@ -2027,6 +2027,27 @@ CREATE TABLE cloud_model_accounts (
           ('openai-codex','anthropic','github-copilot','kimi-coding','xai','openrouter')))
 );
 
+CREATE TABLE mcp_servers (
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id text NOT NULL CHECK (id ~ '^mcp_[0-9a-f]{32}$'),
+    name text NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 80),
+    url text NOT NULL,
+    enabled boolean NOT NULL DEFAULT true,
+    header_names jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_array_length(header_names) <= 8),
+    ciphertext bytea,
+    nonce bytea,
+    wrapped_dek bytea,
+    tools jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_array_length(tools) <= 64),
+    tools_synced_at timestamptz,
+    version bigint NOT NULL DEFAULT 1,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id,id),
+    CHECK ((header_names='[]' AND num_nonnulls(ciphertext,nonce,wrapped_dek)=0)
+        OR (header_names<>'[]' AND num_nonnulls(ciphertext,nonce,wrapped_dek)=3))
+);
+CREATE UNIQUE INDEX mcp_servers_name ON mcp_servers (user_id,lower(btrim(name)));
+
 CREATE TABLE user_secrets (
     user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     id text NOT NULL,

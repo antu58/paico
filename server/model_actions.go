@@ -87,6 +87,11 @@ func (f actionField) validate(key string, v json.RawMessage) {
 
 func (a *app) authorizeAction(ctx context.Context, call callContext, i input) (context.Context, string, input) {
 	action := i.raw("action")
+	if strings.HasPrefix(action, "mcp.") {
+		ctx = a.authorizeTool(ctx, call, "call_mcp_tool")
+		require(len(i) == 2 && len(i["input"]) > 0 && len(i["input"]) <= 128<<10 && i["input"][0] == '{', 400, "expected MCP input object")
+		return ctx, "call_mcp_tool", i
+	}
 	op, ok := actionCatalog[action]
 	require(ok && op.Upkeep == (call.Permission == "memory_upkeep"), 403, "action unavailable")
 	// Only these two actions need validated input to select the actual grant.

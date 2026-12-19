@@ -47,9 +47,18 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 		require(i["name"] == nil && i["summary"] == nil, 400, "unexpected Pai preview")
 	}
 	if target == "skiff" {
+		if strings.HasPrefix(action, "mcp.") {
+			spec.Backend, known = "call_mcp_tool", true
+		}
 		require(op == "tool" && known, 400, "specific action required")
 		require(approvalHash.MatchString(i.raw("args_digest")) && approvalHash.MatchString(i.raw("item_digest")), 400, "approval binding required")
 		a.authorizeTool(ctx, call, spec.Backend)
+		if spec.Backend == "call_mcp_tool" {
+			server, tool := a.mcpAction(ctx, call.Actor.UserID, action)
+			spec.Label = "MCP · " + server.name + " · " + tool
+			spec.LabelEN = spec.Label
+			destination = server.destination()
+		}
 		if pai {
 			spec.Properties["name"].validate("name", i["name"])
 			spec.Properties["summary"].validate("summary", i["summary"])

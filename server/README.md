@@ -51,9 +51,35 @@ Identity 发布的 `user.deleted` 由 [Core 账号生命周期消费者](../docs
 
 ## MCP 领域工具与 Core 回调
 
-模型使用[按轮裁剪的五个入口](../runtime/bot-runtime/README.md#mcp-工具契约)。下文 `域.动作` 是已注册的公开动作键。`find_actions` 在本地按本轮授权发现独立 Schema；其余入口都经 `/internal/tools/use_action` 传 `{action,input}`。Core 用[共用合同](../runtime/bot-runtime/actions/catalog.json)拒绝未知键、字段、类型和无效组合，解析账号内名称，再进入原有业务处理器。下表使用兼容回调字段，模型侧用 `activity`、`device`、`pai` 等公开词汇。
+模型使用[按轮裁剪的五个入口](../runtime/bot-runtime/README.md#mcp-工具契约)。下文 `域.动作` 是已注册的公开动作键。`find_actions` 在本地按本轮授权发现内置动作，同时按需检索 Core 的远程 MCP 缓存；其余入口都经 `/internal/tools/use_action` 传 `{action,input}`。Core 用[共用合同](../runtime/bot-runtime/actions/catalog.json)拒绝未知键、字段、类型和无效组合，解析账号内名称，再进入原有业务处理器。下表使用兼容回调字段，模型侧用 `activity`、`device`、`pai` 等公开词汇。
 
 Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生成本轮 `allowed_tools: string[]`（后端操作名）。Runtime 按此白名单投影 MCP 工具及动作，缺失或格式错误时不开放工具。Core 回调再按同一策略校验，并复核资源归属与轮次租约。`has_connectors` 和 `has_received_collaborations` 是策略输入，不能单独授权。
+
+### 账号级远程 MCP
+
+主人通过 `/api/v1/mcp-servers` 管理服务。列表返回对象数组；创建、修改和刷新返回以下对象，永不回显认证值。工具描述与 Schema 均为外部数据，不授予任何权限。
+
+```json
+{"id":"mcp_0123456789abcdef0123456789abcdef","name":"天气","url":"https://example.org/mcp","enabled":true,"header_names":["Authorization"],"tools":[{"name":"forecast","description":"天气预报","input_schema":{"type":"object","properties":{"city":{"type":"string"}}}}],"tools_synced_at":"2026-01-01T00:00:00Z","version":1,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}
+```
+
+| 方法与相对路径 | 契约 |
+|---|---|
+| GET | 200，当前账号所有服务（含停用）。 |
+| POST | `{name,url,headers?,enabled?}`，默认启用。名称去首尾空白后 1–80 字符，账号内忽略大小写唯一。先探测，成功返回 201。 |
+| PATCH `/{id}` | 可改上述任一字段，可传 `expected_version`。地址变化或提交认证头时重新探测，成功返回 200。 |
+| POST `/{id}/refresh` | 无需正文，重新探测并返回 200。 |
+| DELETE `/{id}` | 删除服务及密文，204。 |
+
+认证头是最多 8 项的字符串对象；省略保留，非空整包替换，`{}` 清空，`null` 无效。原有认证时更换规范化 URL 必须提供新认证头或 `{}`，不能沿用旧值。请求体上限 16 KiB。凭据由 `PAICO_SECRET_MASTER_KEY` 信封加密，列表仅展示 `header_names`。版本从 1 开始，修改和刷新成功各加 1，探测期间若版本已变化则拒绝覆盖。错误使用 `{code,message,error}`：
+
+- 400：`MCP_INVALID_SERVER`、`MCP_INVALID_URL`、`MCP_INVALID_HEADERS`、`MCP_HEADERS_REQUIRED`（更换地址需更换或清空凭据），JSON、字段类型与版本格式错误使用 `HTTP_400`。
+- 404 `MCP_NOT_FOUND`；409 `MCP_NAME_CONFLICT` 或 `VERSION_CONFLICT`（含 `current_version`）。
+- 502 `MCP_REMOTE_ERROR`（连接、超时或协议错误）、`MCP_UNSAFE_RESPONSE`（敏感响应）；503 `MCP_AUTH_UNAVAILABLE`（凭据不可用）。网关认证及请求体超限按通用 HTTP 状态处理。
+
+仅支持公网 HTTPS 默认端口、无用户信息/查询串/片段的 Streamable HTTP 端点，不跟随重定向。每次建连校验全部公网地址并锁定 IP，TLS 验证原主机。探测 15 秒、调用 60 秒，单响应最多 256 KiB。每服务最多缓存 64 个工具，描述最多 300 字符，参数 Schema 上限 4 KiB。
+
+所有派派在主人工作台直发和可信内部延续轮可检索已启用服务。外源、共享和后台记忆轮无此权限。检索只读缓存，不向远端发送搜索词；`mcp.<服务 id>.<工具名>` 仅通过 `use_action` 调用。Core 复核归属、启用状态、工具清单和轮次租约；交互审批绑定动作、参数与服务版本。停用或删除后无需开启新会话。
 
 ## 派派个人记忆
 

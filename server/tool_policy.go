@@ -29,6 +29,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.workspace || p.execute, false, []string{"lookup_nodes"}},
 		{p.workspace || p.execute || p.shared, false, []string{"lookup_bots"}},
 		{p.workspace || p.shared, false, []string{"lookup_projects", "list_project_tasks"}},
+		{p.internal, false, []string{"list_mcp_actions", "call_mcp_tool"}},
 		{p.internal, true, []string{"update_project"}},
 		{p.internal, false, []string{"list_collaborations", "create_project_task"}},
 		{p.internal && f.received, false, []string{"reply_collaboration"}},

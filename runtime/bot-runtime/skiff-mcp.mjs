@@ -77,7 +77,7 @@ export function allowedTools(grant){
   }
   const ops=memoryOps(grant,names);
   if(ops.length)add("memory",ops.map(op=>op+": "+catalog.memory.operations[op]).join(". "),{...catalog.memory.properties,op:choice(...ops)},["op"]);
-  if(Object.values(catalog).some(op=>availableAction(grant,names,op))){
+  if(names.has("call_mcp_tool")||Object.values(catalog).some(op=>availableAction(grant,names,op))){
     add("find_actions","",{query:S},["query"]);
     add("use_action","",{action:S,input:{type:"object"}},["action","input"]);
   }
@@ -120,10 +120,11 @@ function schema(grant,op){
     .map(([kind,field])=>({properties:{schedule_kind:{const:kind}},required:[field]}));
   return schema;
 }
-export function findActions(grant,query){
+const remoteAction=/^mcp\.mcp_[a-f0-9]{32}\.[A-Za-z0-9_.-]{1,128}$/;
+export function findActions(grant,query,lookup){
   const names=grantedNames(grant);
   const [,q,page]=query.trim().toLowerCase().match(/^([\s\S]*?)(?: #(\d+))?$/);
-  if(Buffer.byteLength(q)>96)return {error:"shorter_query_required"};
+  if(Buffer.byteLength(q)>96&&!remoteAction.test(q)||page?.length>9)return {error:"shorter_query_required"};
   const hits=[],available=new Set();
   const match=words=>words.split(" ").some(word=>word&&q.includes(word.toLowerCase()));
   // An explicit handoff intent outranks a verb embedded in a handle like build-save-demo.
@@ -137,7 +138,7 @@ export function findActions(grant,query){
       (action==="secrets.export_card"&&handoff?3:match(verb+" "+(aliases[verb]??""))?2:0);
     if(score)hits.push({score,action,inputSchema:schema(grant,op)});
   }
-  if(!hits.length)return {domains:[...available]};
+
   hits.sort((a,b)=>b.score-a.score);
   const ranked=hits.filter(h=>h.score===hits[0].score),actions=[];
   let index=Number(page)||0;
@@ -147,7 +148,18 @@ export function findActions(grant,query){
     if(actions.length&&Buffer.byteLength(JSON.stringify(candidate))>1500)break;
     actions.push({action,inputSchema});
   }
-  return {actions,...(index<ranked.length?{next_query:q+" #"+index}:{})};
+  if(index<ranked.length)return {actions,next_query:q+" #"+index};
+  const local=ranked.length?{actions}:{domains:[...available]};
+  if(!lookup||!names.has("list_mcp_actions"))return local;
+  return lookup(q,index-ranked.length).then(rows=>{
+    if(!rows.length)return local;
+    for(const row of rows){
+      if(actions.length>=4||actions.length&&Buffer.byteLength(JSON.stringify([...actions,row]))>4096)
+        return {actions,next_query:(q||"mcp")+" #"+index};
+      actions.push(row);index++;
+    }
+    return q?{actions}:{...local,actions};
+  });
 }
 
 const record=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
@@ -221,7 +233,7 @@ function resolveCall(grant,name,args){
   }
   const error=invalid(tool.inputSchema,args);
   if(error)return bad(error,error.match(/^(\w+):/)?.[1]);
-  if(name==="find_actions")return {discovery:findActions(grant,args.query)};
+  if(name==="find_actions")return {discovery:true};
   if(name==="memory"){
     const {op,text,id,rev,query,offset}=args;
     if(id!==undefined&&!id.trim())return bad("Non-empty id","id");
@@ -250,6 +262,8 @@ function resolveCall(grant,name,args){
       action="cards.send";input={...args,...task};delete input.task;
       break;
   }
+  if(name==="use_action"&&remoteAction.test(action)&&grantedNames(grant).has("call_mcp_tool"))
+    return {name:"call_mcp_tool",action,args:input};
   if(!Object.hasOwn(catalog,action))return deny;
   const op=catalog[action];
   if(!availableAction(grant,grantedNames(grant),op))return deny;
@@ -353,7 +367,7 @@ async function readRequest(req){
   }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
-async function responseText(response,clean,preserveTaskPaths,searchResponse,preserveEngineeringText){
+async function responseText(response,clean,preserveTaskPaths,searchResponse,preserveEngineeringText,remote){
   const chunks=[];let bytes=0,truncated=false;
   if(response.body)for await(const chunk of response.body){
     const remaining=maxResponse-bytes;
@@ -361,7 +375,7 @@ async function responseText(response,clean,preserveTaskPaths,searchResponse,pres
     if(chunk.length>remaining){truncated=true;break}
   }
   if(truncated)return toolResult("HTTP "+response.status+': {"error":"result_too_large","truncated":true}',true);
-  let content=Buffer.concat(chunks).toString("utf8");
+  let content=Buffer.concat(chunks).toString("utf8"),remoteError=false;
   try{
     const parsed=JSON.parse(content);
     // The runtime may additionally redact its own secrets or paths from
@@ -369,11 +383,12 @@ async function responseText(response,clean,preserveTaskPaths,searchResponse,pres
     if(searchResponse)for(const [group,field] of [["messages","snippet"],["sessions","title"],["projects","snippet"]]){
       for(const item of parsed?.[group]??[])if(typeof item[field]==="string"&&clean(item[field],{preserveProjectPaths:true})!==item[field])item.highlights=[];
     }
-    content=JSON.stringify(project(parsed),(key,value)=>
+    remoteError=remote&&parsed?.isError===true;
+    content=JSON.stringify(remote?parsed:project(parsed),(key,value)=>
       /^(?:authorization|password|secret|token|(?:access|refresh|id)[_-]?token|api[_-]?key)$/i.test(key)?"[redacted]":
         typeof value==="string"?clean(value,{preserveProjectPaths:searchResponse||preserveTaskPaths,preserveEngineeringText}):value);
   }catch{content=modelTerm(clean(content))}
-  return toolResult("HTTP "+response.status+": "+content,!response.ok);
+  return toolResult("HTTP "+response.status+": "+content,!response.ok||remoteError);
 }
 
 const phases=new Set(["initialize","notifications/initialized","ping","tools/list","tools/call"]);
@@ -538,7 +553,19 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       const {name,args,action}=call;
       if(authorize!==authorizeTool&&!await authorize({...grant,...scope,turnID:turn.turnID,serverCallbackToken:turn.serverCallbackToken,expiresAt:turn.expiresAt},tool,input))return rejectTool(403,"HTTP 403: Tool not permitted in this conversation");
       if(!active(grant,turn)){json(res,401,{error:"inactive MCP turn"});return}
-      if(call.discovery)return respond(toolResult(JSON.stringify(call.discovery)));
+      const headers={Authorization:"Bearer "+turn.serverCallbackToken,"Content-Type":"application/json"};
+      if(call.discovery){
+        const found=await findActions(scope,input.query,async(query,offset)=>{
+          const response=await fetch(callback+"/internal/tools/list_mcp_actions",{
+            method:"POST",redirect:"error",headers,body:JSON.stringify({query,offset}),
+            signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(5000)])
+          });
+          if(!response.ok)throw new Error("Discovery unavailable");
+          return response.json();
+        });
+        if(!active(grant,turn)){json(res,401,{error:"inactive MCP turn"});return}
+        return respond(toolResult(JSON.stringify(found)));
+      }
       const clean=redactor([token,turn.serverCallbackToken,callback,...Object.entries(process.env)
         .filter(([key])=>/(?:SECRET|PASSWORD|TOKEN|_KEY|DATABASE_URL|^FILE_)/i.test(key)).map(([,value])=>value)],paths);
       const redact=(value,options)=>clean(turn.clean?turn.clean(value,options):value,options);
@@ -557,7 +584,6 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
           return respond(match.receipt);
         }
       }
-      const headers={Authorization:"Bearer "+turn.serverCallbackToken,"Content-Type":"application/json"};
       const review=turn.review;
       const internal=internalAction(scope.workspaceWriteMode,action);
       const proofNeeded=(review?.mode==="prompt"&&!internal&&!execSafe.has(name))||action==="connectors.send"||action==="pais.create";
@@ -587,7 +613,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       }
       const response=await fetch(callback+"/internal/tools/use_action",{
         method:"POST",redirect:"error",headers,
-        body:JSON.stringify({action,input:args}),signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(30000)])
+        body:JSON.stringify({action,input:args}),signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(name==="call_mcp_tool"?65000:30000)])
       });
       callbackStatus=response.status;
       const workbench=response.ok&&preserveOwnerProjectPaths(scope);
@@ -595,7 +621,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         (workbench||scope.permission==="memory_upkeep"||scope.permission==="full");
       const preserveTaskPaths=workbench&&["cards.send","cards.finish","projects.list","projects.create","projects.update",
         "tasks.list","tasks.create","tasks.update","tasks.read_report"].includes(action);
-      const result=await responseText(response,redact,preserveTaskPaths,workbench&&name==="search_workspace",preserveMemory);
+      const result=await responseText(response,redact,preserveTaskPaths,workbench&&name==="search_workspace",preserveMemory,name==="call_mcp_tool");
       if(response.ok&&!result.isError&&["ask_project_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card"].includes(name))turn.committedCard=true;
       if(name==="dispatch_worker"&&response.status===202&&!result.isError){
         const data=JSON.parse(result.content[0].text.replace(/^HTTP 202: /,""));
@@ -624,7 +650,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         }catch{/* Preserve transport errors. */}
       }
       if(!active(grant,turn)){json(res,401,{error:"invalid MCP capability"});return}
-      category=!response.ok?"callback_http_error":result.isError?"result_too_large":"ok";
+      category=!response.ok?"callback_http_error":!result.isError?"ok":name==="call_mcp_tool"?"remote_error":"result_too_large";
       toolStatus=response.status;
       return respond(result);
     }catch(error){

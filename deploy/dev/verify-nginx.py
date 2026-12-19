@@ -72,11 +72,10 @@ def check_paths(port_number, host, tls):
         assert request(port_number, host, path, method="HEAD", tls=tls) == (404, None, b"", "no-store")
     assert request(port_number, host, "/api/missing", tls=tls, accept="text/html") == MISSING
     assert request(port_number, host, "/api/missing", tls=tls)[:3] == (404, None, b"{}")
-    cloud = "/api/v1/cloud/agents"
-    login = cloud + "/login/private-session-fixture/callback"
-    assert request(port_number, host, login, "POST", tls, payload=b"x" * 16384) == (200, None, b"identity fixture", "no-store")
-    status, _, _, cache = request(port_number, host, login, "POST", tls, payload=b"x" * 16385)
-    assert (status, cache) == (413, "no-store")
+    for path in ("/api/v1/cloud/agents/login/private-session-fixture/callback", "/api/v1/mcp-servers/private-session-fixture"):
+        assert request(port_number, host, path, "POST", tls, payload=b"x" * 16384) == (200, None, b"identity fixture", "no-store")
+        status, _, _, cache = request(port_number, host, path, "POST", tls, payload=b"x" * 16385)
+        assert (status, cache) == (413, "no-store")
     for prefix in ("/operations", "/skiff/operations"):
         for suffix in ("", "/", "/nested/asset.js", "/?code=fixture"):
             for role in ("guest", "user"):
@@ -175,6 +174,7 @@ def verify(directory, dev, extra=False):
                         assert request(edge_port, HOST, path, tls=True) == MISSING
                     for path in ("/?x=1", "/login/", "/callback", "/skiff/callback", "/api/me"):
                         assert request(edge_port, HOST, path, tls=True)[:2] == (302, f"https://{public_host}{path}")
+                    assert request(edge_port, HOST, "/api/v1/mcp-servers", "POST", tls=True) == MISSING
                     assert request(edge_port, HOST, "/api/v1/cloud/agents", "POST", tls=True) == MISSING
                     other = "extra.example.com:8443"
                     assert request(edge_port, other, "/extra-demo", tls=True)[:2] == (308, "/extra-demo/")

@@ -269,6 +269,13 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		require(modelAction, 403, "use_action required")
 		taskResult(201, a.createPaiTool(ctx, call, envelope, i, token, r))
 		return
+	case "list_mcp_actions":
+		jsonOut(w, 200, a.findMCPActions(ctx, p.UserID, i))
+		return
+	case "call_mcp_tool":
+		require(modelAction, 403, "use_action required")
+		jsonOut(w, 200, a.useMCPAction(ctx, call, token, i, approvedDestination))
+		return
 	case "search_workspace":
 		jsonOut(w, 200, a.searchWorkspaceTool(ctx, call, i))
 		return
