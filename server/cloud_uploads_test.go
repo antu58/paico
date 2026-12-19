@@ -94,8 +94,8 @@ func TestCloudUploadsOwnerLeaseQuotaAndReceipt(t *testing.T) {
 	}))
 	defer node.Close()
 	f.a.cloudUploadURL = node.URL + "/internal/cloud-uploads"
-	uploadID, content := "", "test"
-	upload := func(name, session, bot string, want int) map[string]any {
+	content := "test"
+	send := func(name, session, bot, uploadID string) *httptest.ResponseRecorder {
 		t.Helper()
 		var b bytes.Buffer
 		m := multipart.NewWriter(&b)
@@ -112,6 +112,12 @@ func TestCloudUploadsOwnerLeaseQuotaAndReceipt(t *testing.T) {
 		r.Header.Set("Content-Type", m.FormDataContentType())
 		w := httptest.NewRecorder()
 		recoverHTTP(http.HandlerFunc(f.a.uploadCloudFile)).ServeHTTP(w, r)
+		return w
+	}
+	uploadID := ""
+	upload := func(name, session, bot string, want int) map[string]any {
+		t.Helper()
+		w := send(name, session, bot, uploadID)
 		if w.Code != want {
 			t.Fatalf("want %d got %d %s", want, w.Code, w.Body)
 		}
@@ -132,8 +138,20 @@ func TestCloudUploadsOwnerLeaseQuotaAndReceipt(t *testing.T) {
 	if upload("bad", f.origin, "", 413)["code"] != quotaExceededCode || calls.Load() != 0 {
 		t.Fatal("quota or authorization bypassed")
 	}
-	exec(f.ctx, f.a.db, "UPDATE users SET cloud_storage_quota_bytes=NULL WHERE id=$1", f.p.UserID)
-	uploadID = id()
+	// Room for exactly one upload. The second writer must see the first report.
+	limit := storageSnapshot(f.ctx, f.a.db, f.p.UserID).UsedBytes + 4
+	exec(f.ctx, f.a.db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", f.p.UserID, limit)
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() { results <- send("表 +.pdf", f.origin, f.bots[0], id()) }()
+	}
+	one, two := <-results, <-results
+	if !(one.Code == 201 && two.Code == 413 || one.Code == 413 && two.Code == 201) ||
+		calls.Load() != 1 || storageSnapshot(f.ctx, f.a.db, f.p.UserID).UsedBytes != limit {
+		t.Fatalf("quota race: HTTP %d and %d, node calls %d", one.Code, two.Code, calls.Load())
+	}
+	f.fact("SELECT FROM session_intent_receipts WHERE scope='cloud-upload' HAVING count(*)=1")
+	must(f.a.db.QueryRow("SELECT intent_key FROM session_intent_receipts WHERE scope='cloud-upload'").Scan(&uploadID))
 	res := upload("表 +.pdf", f.origin, f.bots[0], 201)
 	if res["node_id"] != "cloud" || res["name"] != "表 + (1).pdf" || res["path"] != "/uploads/"+f.origin+"/表 + (1).pdf" || res["size_bytes"] != float64(4) || res["is_directory"] != false || storageSnapshot(f.ctx, f.a.db, f.p.UserID).WorkerUsedBytes < 4 {
 		t.Fatal(res)
@@ -146,6 +164,7 @@ func TestCloudUploadsOwnerLeaseQuotaAndReceipt(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatal("retry wrote another file")
 	}
+	exec(f.ctx, f.a.db, "UPDATE users SET cloud_storage_quota_bytes=NULL WHERE id=$1", f.p.UserID)
 	content = "test"
 	uploadID = ""
 	for _, code := range []int{413, 429, 503, 507} {

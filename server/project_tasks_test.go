@@ -251,10 +251,11 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 		t.Helper()
 		var before time.Time
 		var prior int64
-		must(a.db.QueryRow("SELECT updated_at FROM items WHERE id=$1 AND closed_at IS NOT NULL", key).Scan(&before))
+		var code string
+		must(a.db.QueryRow("SELECT updated_at,code FROM items WHERE id=$1 AND closed_at IS NOT NULL", key).Scan(&before, &code))
 		must(a.db.QueryRow("SELECT coalesce(max(event_id),0) FROM event_outbox WHERE user_id=$1", p.UserID).Scan(&prior))
 		row := reopen()
-		if row["id"] != key || row["session_id"] != session || row["status"] != status || row["closed_at"] != nil {
+		if row["id"] != key || row["code"] != code || row["session_id"] != session || row["status"] != status || row["closed_at"] != nil {
 			t.Fatal("reopen failed", row)
 		}
 		f.fact("SELECT 1 FROM items WHERE id=$1 AND status=$2 AND closed_at IS NULL AND updated_at>$3", key, status, before)
