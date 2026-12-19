@@ -50,7 +50,8 @@ test("Pi callbacks require the exact provider, state, loopback port/path and uni
     const s={provider,method,controller:new AbortController(),ready(){}};
     const io=piInteraction(s);
     const router=provider==="openrouter";
-    const url="https://"+host+"/auth?"+(router?"callback_url=":"state="+state+"&redirect_uri=")+encodeURIComponent(redirect);
+    const path=provider!=="openrouter"?"/oauth/authorize":"/auth";
+    const url="https://"+host+path+"?"+(router?"callback_url=":"state="+state+"&redirect_uri=")+encodeURIComponent(redirect);
     assert.throws(()=>io.notify({type:"auth_url",url:url.replace(host,host+".invalid")}));
     io.notify({type:"auth_url",url});
     const callback=method==="copy_code"?"test#example":redirect+"?code=test"+(router?"":"&state=example");
@@ -68,6 +69,101 @@ test("Pi callbacks require the exact provider, state, loopback port/path and uni
     await assert.rejects(io.prompt({type:"secret"}));
     io.notify({type:"device_code",verificationUri:"https://"+host+"/device",userCode:"SAMPLE"});
     assert.equal(s.info.public.user_code,"SAMPLE");
+  }
+});
+
+test("608-1 Codex authorization accepts only known boolean flags, never credentials",()=>{
+  const s={provider:"openai-codex",method:"browser",controller:new AbortController(),ready(){}};
+  const io=piInteraction(s);
+  const base="https://auth.openai.com/oauth/authorize?state=example&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback";
+  const flag="&id_token_add_organizations=";
+  const notify=url=>io.notify({type:"auth_url",url});
+  notify(base+flag+"true");
+  for(const suffix of ["","1","false","TRUE","fixture","true"+flag+"false","true&access_token=x","true&id_token=x","true&refresh%5Ftoken=x",
+    "true&secret=x","true&password=x","true&code=x","true&api_key=x","true&client_secret=x","true&code_verifier=x",
+    "true&next=https://other.invalid","true&codex_cli_simplified_flow=fixture","true&state=second"])
+    assert.throws(()=>notify(base+flag+suffix));
+  for(const bad of [base.replace("authorize","other"),base.replace(".com",".com.invalid"),base.replace("https:","http:"),base.replace("auth.","name@auth.")])
+    assert.throws(()=>notify(bad+flag+"true"));
+  assert.throws(()=>piInteraction({...s,method:"device_code"}).notify({type:"device_code",verificationUri:base+flag+"true",userCode:"SAMPLE"}));
+});
+
+test("608-2 Claude code switch only applies to the exact browser or copy endpoint",()=>{
+  for(const method of ["browser","copy_code"]){
+    const io=piInteraction({provider:"anthropic",method,controller:new AbortController(),ready(){}});
+    const redirect=method==="browser"?"http://localhost:53692/callback":"https://platform.claude.com/oauth/code/callback";
+    const base="https://claude.ai/oauth/authorize?state=example&redirect_uri="+encodeURIComponent(redirect);
+    const notify=url=>io.notify({type:"auth_url",url});
+    notify(base+"&code=true");
+    for(const value of ["false","fixture","true&code=true","true&access_token=fixture"])assert.throws(()=>notify(base+"&code="+value));
+    assert.throws(()=>notify(base.replace("authorize","other")+"&code=true"));
+  }
+});
+
+test("608-3 pinned Pi SDK login, cancel and retry with synthetic endpoints for every Pi method",async t=>{
+  const prior=process.env.SKIFF_CALLBACK_URL;
+  t.after(()=>{if(prior===undefined)delete process.env.SKIFF_CALLBACK_URL;else process.env.SKIFF_CALLBACK_URL=prior});
+  process.env.SKIFF_CALLBACK_URL="http://core.invalid";
+  const {builtinProviders}=await import("@earendil-works/pi-ai/providers/all");
+  const copilot=builtinProviders().find(p=>p.id==="github-copilot").getModels()[0].id;
+  let commits=0,polls=0;
+  const devices={
+    "github.com/login/device/code":"github.com",
+    "auth.kimi.com/api/oauth/device_authorization":"auth.kimi.com",
+    "auth.x.ai/oauth2/device/code":"auth.x.ai"
+  };
+  t.mock.method(globalThis,"fetch",async url=>{
+    const {hostname,pathname}=new URL(url);
+    if(pathname==="/api/accounts/deviceauth/usercode")return Response.json({device_auth_id:"fixture",user_code:"DEMO-CODE",interval:1});
+    const host=devices[hostname+pathname];
+    if(pathname==="/api/accounts/deviceauth/token")return ++polls===1?new Response(null,{status:403}):
+      Response.json({authorization_code:"fixture",code_verifier:"fixture"});
+    if(pathname==="/internal/v1/cloud-model/login"&&hostname==="core.invalid"){commits++;return Response.json({})}
+    if(pathname==="/api/v1/auth/keys")return Response.json({key:"synthetic-access"});
+    if(pathname==="/copilot_internal/v2/token")return Response.json({token:"synthetic-access",expires_at:Date.now()/1000+3600});
+    if(pathname==="/models")return Response.json({data:[{id:copilot,model_picker_enabled:true}]});
+    if(["/oauth/token","/v1/oauth/token","/login/oauth/access_token","/api/oauth/token","/oauth2/token"].includes(pathname)){
+      const claims={"https://api.openai.com/auth":{chatgpt_account_id:"fixture"}};
+      return Response.json({access_token:"synthetic-access."+btoa(JSON.stringify(claims))+".fixture",refresh_token:"fixture",expires_in:3600});
+    }
+    if(!host)throw new Error("Unexpected network");
+    const uri="https://"+host+"/device";
+    return Response.json({device_code:"fixture",user_code:"DEMO-CODE",verification_uri:uri,
+      verification_uri_complete:uri+"?user_code=DEMO-CODE",expires_in:300,interval:1});
+  });
+  const manager=new LoginManager();
+  const call=(method,path,body={})=>manager.handle(method,path,{user_id:user,...body});
+  for(const [provider,method] of [
+    ["openai-codex","browser"],["openai-codex","device_code"],["anthropic","browser"],["anthropic","copy_code"],
+    ["github-copilot","device_code"],["kimi-coding","device_code"],["xai","device_code"],["openrouter","browser"]
+  ]){
+    const start=()=>call("POST","/login/start",{provider,method,lease:"b".repeat(64)});
+    const before=commits;
+    const first=await start();
+    const closed=await call("POST","/login/"+first.session_id+"/cancel");
+    assert.equal(closed.status,"canceled",provider);
+    assert.ok(!closed.auth_url&&!closed.user_code);
+    const s=await start();
+    const path="/login/"+s.session_id;
+    assert.equal(s.status,"pending",provider+" "+method);
+    assert.equal(s.flow,method==="browser"?"callback_url":method);
+    const params=new URL(s.auth_url).searchParams;
+    if(method==="device_code"){
+      assert.equal(s.user_code,"DEMO-CODE");
+      assert.equal(params.has("user_code"),["kimi-coding","xai"].includes(provider));
+    }else{
+      if(provider==="openai-codex")assert.equal(params.get("id_token_add_organizations"),"true");
+      if(provider==="anthropic")assert.equal(params.get("code"),"true");
+      await assert.rejects(call("POST","/login/"+s.session_id+"/callback",{callback:"invalid"}));
+      const callback=provider==="openrouter"?params.get("callback_url")+"?code=fixture":
+        method==="copy_code"?"fixture#"+params.get("state"):params.get("redirect_uri")+"?code=fixture&state="+params.get("state");
+      await call("POST",path+"/callback",{callback});
+    }
+    for(let n=0;n<200&&(await call("GET",path)).status==="pending";n++)await delay(50);
+    const result=await call("GET",path);
+    assert.equal(result.status,"completed",provider+" "+method);
+    assert.equal(commits,before+1);
+    assert.ok(!result.auth_url&&!result.user_code&&!JSON.stringify(result).includes("synthetic-access"));
   }
 });
 

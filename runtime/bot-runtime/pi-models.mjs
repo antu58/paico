@@ -142,7 +142,19 @@ export function piInteraction(s){
       ensure(e.type===(device?"device_code":"auth_url"));
       const url=new URL(device?e.verificationUri:e.url);
       ensure(url.protocol==="https:"&&!url.port&&!url.username&&!url.password&&!url.hash&&domains[provider].includes(url.hostname)&&url.href.length<=8192);
-      ensure(![...url.searchParams.keys()].some(k=>/token|secret|^code$|password/i.test(k)));
+      // The pinned SDK uses boolean switches whose names resemble credentials.
+      // Match the exact endpoint and method, and reject duplicate flags.
+      const codex=provider==="openai-codex"&&method==="browser";
+      const claude=provider==="anthropic"&&["browser","copy_code"].includes(method);
+      if(codex||claude){
+        ensure(e.url.startsWith(url.origin+"/oauth/authorize?"));
+        const flags=codex?["id_token_add_organizations","codex_cli_simplified_flow"]:["code"];
+        const fields=["response_type","client_id","redirect_uri","scope","code_challenge","code_challenge_method","state"];
+        for(const [key,value] of url.searchParams){
+          ensure(url.searchParams.getAll(key).length===1);
+          ensure(flags.includes(key)?value==="true":fields.includes(key)||codex&&key==="originator");
+        }
+      }else ensure(![...url.searchParams.keys()].some(k=>/token|secret|^code$|password|api[_-]?key|credential|code_verifier/i.test(k)));
       const flow=device?"device_code":method==="copy_code"?"copy_code":"callback_url";
       const info={public:{flow,auth_url:url.href}};
       if(device){
