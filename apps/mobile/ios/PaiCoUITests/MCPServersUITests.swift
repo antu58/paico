@@ -37,8 +37,22 @@ final class MCPServersUITests: XCTestCase {
             name.tap()
             name.typeText("Weather")
             let url = app.descendants(matching: .any)["mcp-url"].firstMatch
-            url.tap()
-            url.typeText("https://example.org/mcp")
+            // The iPad sheet moves as the keyboard changes after typeText.
+            var previous = CGRect.null
+            let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let frame = url.frame
+                defer { previous = frame }
+                return !frame.isEmpty && frame == previous && url.isHittable
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 8), .completed)
+            url.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
+            let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: url)
+            XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 5), .completed)
+            let address = "https://example.org/mcp"
+            url.typeText(address)
+            XCTAssertEqual(url.value as? String, address)
+            XCTAssertEqual(name.value as? String, "Weather")
+            snapshot("address")
             tap("mcp-save")
             XCTAssertTrue(app.staticTexts["forecast"].waitForExistence(timeout: 5))
             tap("mcp-refresh")

@@ -5,6 +5,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -332,6 +334,8 @@ private fun McpEditor(model: AppModel, original: McpServer?, busy: Boolean, erro
                     }
                 }
                 fields.forEachIndexed { index, (key, value) ->
+                    val reveal = remember { BringIntoViewRequester() }
+                    LaunchedEffect(Unit) { reveal.bringIntoView() }
                     Row(verticalAlignment = Alignment.Bottom) {
                         LinearInput(key, { fields[index] = it to value }, Modifier.weight(1f).testTag("mcp-key-$index"),
                             enabled = !busy, singleLine = true, label = { Text(t("头名称", "Header name")) })
@@ -342,7 +346,8 @@ private fun McpEditor(model: AppModel, original: McpServer?, busy: Boolean, erro
                             }
                         }
                     }
-                    LinearInput(value, { fields[index] = key to it }, Modifier.fillMaxWidth().testTag("mcp-value-$index"),
+                    LinearInput(value, { fields[index] = key to it },
+                        Modifier.fillMaxWidth().bringIntoViewRequester(reveal).testTag("mcp-value-$index"),
                         enabled = !busy, singleLine = true, label = { Text(t("认证值", "Header value")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         visualTransformation = PasswordVisualTransformation())
@@ -351,7 +356,9 @@ private fun McpEditor(model: AppModel, original: McpServer?, busy: Boolean, erro
                     TextButton({
                         fields.add((if (fields.isEmpty()) "Authorization" else "") to "")
                         mode = HeaderMode.Replace
-                    }, Modifier.testTag("mcp-add-header"), enabled = !busy) { Text(t("添加认证头", "Add header")) }
+                    }, Modifier.testTag("mcp-add-header"), enabled = !busy) {
+                        Text(t("添加认证头", "Add header"), Modifier.fillMaxWidth())
+                    }
             }
         }
     }

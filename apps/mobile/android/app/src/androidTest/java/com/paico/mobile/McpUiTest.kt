@@ -1,5 +1,8 @@
 package com.paico.mobile
 
+import android.view.WindowInsets
+import android.view.inspector.WindowInspector
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -57,6 +60,19 @@ class McpUiTest {
                 .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
         }
         fun click(tag: String) { await(tag); node(tag).performClick() }
+        fun visible(tag: String): SemanticsNodeInteraction {
+            await(tag)
+            val target = node(tag)
+            var previous: androidx.compose.ui.geometry.Rect? = null
+            compose.waitUntil(8_000) {
+                val item = target.fetchSemanticsNode()
+                val rect = item.boundsInWindow
+                val stable = rect == previous
+                previous = rect
+                stable && rect.height >= item.size.height - 1 && rect.width >= item.size.width - 1 && target.isDisplayed()
+            }
+            return target.assertIsEnabled().assertIsDisplayed()
+        }
         fun shot(name: String) {
             compose.waitForIdle()
             captureUxScreenshot("mcp611-${language.name}-$name")
@@ -82,7 +98,8 @@ class McpUiTest {
         await("add")
         shot("empty")
         click("add")
-        await("name")
+        visible("add-header")
+        visible("name")
         shot("form")
         node("name").performTextInput(model.t("天气", "Weather"))
         node("url").performTextInput("https://weather.example.org/mcp")
@@ -115,9 +132,22 @@ class McpUiTest {
         click("Replace")
         node("save").assertIsNotEnabled()
         compose.onNodeWithContentDescription(model.t("移除认证头", "Remove header")).assertDoesNotExist()
-        node("value-0").performTextInput(UUID.randomUUID().toString())
-        node("add-header").performScrollTo().performClick()
-        node("key-1").performTextInput("Host")
+        node("value-0").performScrollTo().performTouchInput { click(center) }
+        node("value-0").assertIsFocused().performTextInput(UUID.randomUUID().toString())
+        compose.waitUntil(8_000) {
+            WindowInspector.getGlobalWindowViews().any {
+                it.hasWindowFocus() && it.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+            }
+        }
+        node("add-header").performScrollTo()
+        val add = visible("add-header")
+        val rowWidth = node("value-0").fetchSemanticsNode().size.width
+        assertEquals(rowWidth, add.fetchSemanticsNode().size.width)
+        add.performTouchInput { click(Offset(width * 0.9f, centerY)) }
+        visible("value-1")
+        visible("key-1").performTouchInput { click(center) }
+        node("key-1").assertIsFocused().performTextInput("Host")
+        node("key-1").assertTextContains("Host")
         node("save").assertIsNotEnabled()
         node("value-1").performTextInput(UUID.randomUUID().toString())
         click("save")
