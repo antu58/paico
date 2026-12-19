@@ -59,6 +59,7 @@ import { subscribeWorkspace } from "./notifications";
 import type { CloudSetup } from "./cloudAgents";
 import { deviceEngineNames } from "./agentModels";
 import type { MemberConnector, MemberConnectorResult, MemberConnectorStatus, ConnectorTestResult, ProbeNodeAgentsResult } from "./types";
+import { mcpClient, mcpPath } from "./mcp";
 import { secretClient } from "./secrets";
 export class RemoteRequestError extends Error {
   constructor(message:string,readonly status:number,readonly message_id?:string,readonly code?:string,readonly responseStatus?:string){super(message);}
@@ -127,7 +128,8 @@ export function createRemoteApi(base: string): SkiffApi {
     signal?: AbortSignal,
   ): Promise<T> {
     const modelRequest = path==="/api/v1/chat-resources" || (!!body && typeof body==="object" && "chat" in body) || /^\/api\/v1\/cloud\/(?:agents(?:\/|\?|$)|preferences$)/.test(path);
-    const personalCloud = modelRequest || path.startsWith("/api/v1/secrets") || /^\/api\/v1\/nodes\/[^/]+\/tools(?:\/|$)/.test(path);
+    const protectedRequest = modelRequest || path.startsWith(mcpPath);
+    const personalCloud = protectedRequest || path.startsWith("/api/v1/secrets") || /^\/api\/v1\/nodes\/[^/]+\/tools(?:\/|$)/.test(path);
     const r = await authorizedFetch(base.replace(/\/$/, "") + path, {
       method,
       signal: path.startsWith("/api/v1/cloud/agents") ? AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(35_000)]) : signal,
@@ -138,7 +140,7 @@ export function createRemoteApi(base: string): SkiffApi {
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }, !modelRequest || method==="GET");
+    }, !protectedRequest || method==="GET");
     if (r.status === 401) {
       throw new RemoteRequestError(copy("登录已过期，请重新登录", "Your session expired. Sign in again."),401);
     }
@@ -699,6 +701,13 @@ export function createRemoteApi(base: string): SkiffApi {
   }
   return {
     mode: "remote",
+    mcp: mcpClient(async <T>(path:string,method:string,body?:unknown,signal?:AbortSignal)=>{
+      const identity=authIdentity();
+      if (!identity || (cacheIdentity && identity!==cacheIdentity)) throw new RemoteRequestError("Account changed",401);
+      const result=await request<T>(path,method,body,signal);
+      if (identity!==authIdentity()) throw new RemoteRequestError("Account changed",401);
+      return result;
+    }),
     secrets: secretClient(request),
     auth,
     load,

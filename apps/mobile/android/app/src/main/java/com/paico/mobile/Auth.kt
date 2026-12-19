@@ -449,11 +449,11 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             if (sessions.value == current) delay(15_000)
         }
     }
-    internal suspend fun <T> authorized(replay: Boolean = true, send: suspend (String) -> T): T {
-        val current = active()
+    internal suspend fun <T> authorized(replay: Boolean = true, owner: Long? = null, send: suspend (String) -> T): T {
+        val current = active(owner = owner)
         return try { send(current.token) } catch (e: ApiFailure) {
             if (e.status != 401 || !replay) throw e
-            send(active(current.token).token)
+            send(active(current.token, owner).token)
         }
     }
     internal suspend fun deviceToolsClient(): DeviceToolsClient {
@@ -564,13 +564,25 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             }
         } }
     }
-    override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+    internal fun mcpEndpoint(): Endpoint = object : Endpoint {
+        private val owner = ownerGeneration
+
+        override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+            require(path.startsWith("/api/v1/mcp-servers"))
+            val result = apiRequest(path, method, body, owner)
+            if (owner != ownerGeneration) throw SessionExpired()
+            return result
+        }
+    }
+    override suspend fun request(path: String, method: String, body: JsonObject?) = apiRequest(path, method, body, null)
+
+    private suspend fun apiRequest(path: String, method: String, body: JsonObject?, owner: Long?): JsonElement {
         require(path.startsWith("/api/") && !path.contains(".."))
-        val cloud = path.startsWith("/api/v1/cloud/agents") || path == "/api/v1/cloud/preferences" ||
+        val sensitive = owner != null || path.startsWith("/api/v1/cloud/agents") || path == "/api/v1/cloud/preferences" ||
             path == "/api/v1/chat-resources" || (method == "PATCH" && body?.has("chat") == true)
-        return authorized(replay = !cloud || method == "GET") { token ->
+        return authorized(replay = !sensitive || method == "GET", owner = owner) { token ->
             val headers = mutableMapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")
-            if (cloud) headers["Cache-Control"] = "no-store"
+            if (sensitive) headers["Cache-Control"] = "no-store"
             http.send(path, method, body?.toString(), headers).value
         }
     }

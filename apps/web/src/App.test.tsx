@@ -1826,7 +1826,7 @@ describe("workspace title bar", () => {
     expect(menu.querySelector(".account-identity strong")?.textContent).toBe("开发派派");
     expect(menu.querySelector(".account-identity small")?.textContent).toBe("preview@skiff.local");
     expect(menu.querySelector(".menu-divider")).toBeTruthy();
-    expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号中心","派派引擎","密钥","设置","退出登录"]);
+    expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号中心","派派引擎","密钥","MCP 服务","设置","退出登录"]);
     expect(menu.querySelector(".pai-engine-header, .cloud-storage")).toBeNull();
     await click([...menu.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="设置")!);
     const themeSelect=document.querySelector<HTMLSelectElement>('.settings-dialog select[aria-label="外观"]')!;

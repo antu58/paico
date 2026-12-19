@@ -1599,7 +1599,7 @@ struct ProfileView: View {
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("skiff-profile-skills")
                             ProfileSeparator(inset: 47)
-                            SecretsEntry()
+                            ExtensionEntries()
                         }
                     }
 
@@ -2044,7 +2044,7 @@ struct PhysicalDevicesEmptyState: View {
     }
 }
 
-private enum SettingsRoute: Hashable { case engine, secrets }
+private enum SettingsRoute: Hashable { case engine, secrets, mcp }
 
 private struct SettingsDestination: View {
     @EnvironmentObject private var p: Preferences
@@ -2054,6 +2054,7 @@ private struct SettingsDestination: View {
     var body: some View {
         switch route {
         case .secrets: SecretsView()
+        case .mcp: MCPServersView().id(state.workspace.account?.user_id)
         case .engine:
             if let node = state.workspace.nodes.first(where: \.isCloud) {
                 NodeDetail(node: node)
@@ -2101,7 +2102,7 @@ private struct PaiEngineCard: View {
     }
 }
 
-private struct SecretsEntry: View {
+private struct ExtensionEntries: View {
     @EnvironmentObject private var p: Preferences
 
     var body: some View {
@@ -2112,6 +2113,14 @@ private struct SecretsEntry: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("skiff-secrets")
+        ProfileSeparator(inset: 47)
+        NavigationLink(value: SettingsRoute.mcp) {
+            SkiffSurfaceRow(title: p.text("MCP 服务", "MCP servers"), chevron: true, leading: {
+                Image(systemName: "server.rack").foregroundStyle(SkiffTheme.muted).frame(width: 22)
+            })
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("skiff-mcp")
     }
 }
 
@@ -2130,7 +2139,7 @@ struct TabletSettingsView: View {
                     PaiEngineCard()
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("扩展", "Extensions")).padding(.horizontal, 10)
-                        ProfileGroup { SecretsEntry() }
+                        ProfileGroup { ExtensionEntries() }
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("通用", "General")).padding(.horizontal, 10)

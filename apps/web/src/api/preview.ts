@@ -569,6 +569,7 @@ function previewProposal(state:Workspace,content:string):QuestionCard|undefined 
 type PreviewIncomingMessage = {botId:string; connectorId:string; externalChatId:string; senderId:string; text:string};
 type PreviewApi = SkiffApi & {receivePreviewIM(message: PreviewIncomingMessage): Session};
 
+import { previewMcp } from "./previewMcp";
 import { previewSecrets } from "./secrets";
 export function createPreviewApi(
   storage: Pick<Storage, "getItem" | "setItem"> = localStorage,
@@ -948,6 +949,7 @@ export function createPreviewApi(
         resource_type:"node",resource_id:id,payload:{},occurred_at:now()}));
     }),
     mode: "preview",
+    mcp: previewMcp(),
     secrets: previewSecrets(),
     ...(scenario ? {sync: async ({signal}: {signal?:AbortSignal} = {}) => {signal?.throwIfAborted();return api.load(signal);}} : {}),
     async search(options, signal) {
@@ -1105,6 +1107,7 @@ export function createPreviewApi(
         return {...load(),created_id:session.session_id};
       }
       if(action.type==="account.logout"){
+        api.mcp=previewMcp();
         prepared.clear();
         await clearUserAvatarCache();
       }

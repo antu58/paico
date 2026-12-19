@@ -22,6 +22,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun gib(value: Long) = value * 1024 * 1024 * 1024
     private fun resetIn(hours: Long, minutes: Long = 0) =
         Instant.now().plusSeconds(hours * 3600 + minutes * 60).toString()
+    private val mcpServers = mutableMapOf<String, McpServer>()
     private val agents = mutableListOf(
         Node("cloud", t("派派引擎", "Pai Engine"), true, listOf("codex", "agy"), owned = true, default_worker_engine = "codex", storage_used_bytes = storageBaseline, storage_quota_bytes = gib(5),
             tools = listOf(DeviceTool.preview(DeviceTool.State.LoggedIn)),
@@ -1307,7 +1308,26 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         }
     }
 
+    // Preview retains only public metadata, even when editing authentication.
+    private fun previewMcp(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement {
+        if (method == "GET") return gson.toJsonTree(mcpServers.values)
+        val create = path == "/api/v1/mcp-servers"
+        val id = if (create) UUID.randomUUID().toString() else path.removeSuffix("/refresh").substringAfterLast('/')
+        val old = if (create) null else mcpServers[id] ?: throw ApiFailure(404)
+        if (method == "DELETE") {
+            mcpServers.remove(id)
+            return json()
+        }
+        val row = McpServer(id, body?.get("name")?.asString ?: old!!.name, body?.get("url")?.asString ?: old!!.url,
+            body?.get("enabled")?.asBoolean ?: old!!.enabled, (old?.version ?: 0) + 1,
+            body?.getAsJsonObject("headers")?.keySet()?.toList() ?: old?.header_names.orEmpty(),
+            Instant.now().toString(), emptyList())
+        mcpServers[id] = row
+        return gson.toJsonTree(row)
+    }
+
     override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement {
+        if (path.startsWith("/api/v1/mcp-servers")) return previewMcp(path, method, body)
         if (path.startsWith("/api/v1/cloud/agents?account_id=")) modelResponse?.invoke(path.substringAfter('=').substringBefore('&'))?.let { return it }
         if (path == "/api/v1/cloud/preferences" && method == "PATCH") beforeCloudSave?.invoke()
         if (path.startsWith("/api/v1/cloud/")) return synchronized(this) {

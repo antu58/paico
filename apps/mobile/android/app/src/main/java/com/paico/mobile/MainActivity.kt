@@ -1178,12 +1178,14 @@ private fun SignOutConfirmation(model: AppModel, close: () -> Unit) {
 @Composable
 internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(TabletSettingsPage.General) }
+    var mcpOpen by remember { mutableStateOf(false) }
     var secretsOpen by remember { mutableStateOf(false) }
     var engineOpen by rememberSaveable { mutableStateOf(false) }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
     if (accountOpen) AccountCenter(model, true) { accountOpen = false }
     val privacy = page == TabletSettingsPage.Privacy
     fun back() {
+        if (mcpOpen) { mcpOpen = false; return }
         if (secretsOpen) { secretsOpen = false; return }
         if (engineOpen) { engineOpen = false; return }
         val previous = page.back()
@@ -1199,7 +1201,8 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
             shadowElevation = if (linear.dark) 16.dp else 10.dp,
             tonalElevation = 0.dp
         ) {
-            if (secretsOpen) SecretsScreen(model, ::back)
+            if (mcpOpen) McpScreen(model, Modifier.fillMaxWidth(), ::back)
+            else if (secretsOpen) SecretsScreen(model, ::back)
             else if (engineOpen) NodeScreen(model, wide = false) { engineOpen = false }
             else Column(Modifier.fillMaxWidth().background(if (privacy) linear.floating else ProfileStyle.canvas)) {
                 LinearTopBar(
@@ -1220,6 +1223,8 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                         PaiEngineEntry(model) { engineOpen = true }
                         ProfileCard(model.t("扩展", "Extensions")) {
                             SecretsEntry(model) { secretsOpen = true }
+                            ProfileDivider(icon = true)
+                            McpEntry(model) { mcpOpen = true }
                         }
                         ProfilePreferences(model, model.t("通用", "General"))
                         ProfileCard(model.t("关于", "About")) {
@@ -1334,7 +1339,13 @@ private fun PaiEngineHeader(model: AppModel) {
 
 @Composable
 fun MeScreen(model: AppModel, wide: Boolean = false) {
+    var mcpOpen by remember { mutableStateOf(false) }
     var secretsOpen by remember { mutableStateOf(false) }
+    if (mcpOpen) {
+        ReportDetailVisibility(true)
+        McpScreen(model) { mcpOpen = false }
+        return
+    }
     if (secretsOpen) {
         ReportDetailVisibility(true)
         SecretsScreen(model) { secretsOpen = false }
@@ -1372,6 +1383,8 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                     MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
                     ProfileDivider(icon = true)
                     SecretsEntry(model) { secretsOpen = true }
+                    ProfileDivider(icon = true)
+                    McpEntry(model) { mcpOpen = true }
                 }
                 if (!wide) ProfilePreferences(model, model.t("偏好设置", "Preferences"))
                 ProfileCard(model.t("关于", "About")) {

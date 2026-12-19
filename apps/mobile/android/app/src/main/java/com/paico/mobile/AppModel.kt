@@ -180,6 +180,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
     internal val secrets = SecretsApi(auth)
+    internal val mcp get() = repository?.mcp
     internal var profileNickname by mutableStateOf("")
         private set
     internal var profileContact by mutableStateOf("")

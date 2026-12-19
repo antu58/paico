@@ -294,7 +294,9 @@ struct HTTPClient {
         let deviceTools = pathParts.count >= 5 && pathParts[0] == "api" && pathParts[1] == "v1" && pathParts[2] == "nodes" && pathParts[4] == "tools"
         var req = URLRequest(url: url)
         let release = url.path == "/release/v1/public/apps/paico/check"
-        if deviceTools || models || release {
+        let mcp = pathParts.prefix(3) == ["api", "v1", "mcp-servers"]
+        let protected = deviceTools || models || release || mcp
+        if protected {
             if deviceTools && (url.query != nil || url.fragment != nil) { throw SkiffError.invalidResponse }
             req.cachePolicy = .reloadIgnoringLocalCacheData
             req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
@@ -318,9 +320,9 @@ struct HTTPClient {
         if path == "/api/logout" { req.timeoutInterval = 5 }
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await transport.data(for: req, delegate: models || deviceTools || cloudUpload || release ? NoRedirect() : nil)
+            (data, response) = try await transport.data(for: req, delegate: protected || cloudUpload ? NoRedirect() : nil)
         } catch {
-            let idempotent = !models && !deviceTools && !release && (method == "GET" ||
+            let idempotent = !protected && (method == "GET" ||
                 (method == "POST" && url.path.hasPrefix("/api/v1/sessions/") && url.path.hasSuffix("/read")))
             guard idempotent, MobileConnectionFailure.canReplay(error), !Task.isCancelled, await isForeground() else { throw error }
             try await Task.sleep(for: .milliseconds(250))
@@ -333,6 +335,7 @@ struct HTTPClient {
         guard (200..<300).contains(http.statusCode) else {
             struct Failure: Decodable { var error: String?; var error_description: String?; var code: String?; var status: String?; var bots: [NamedRef]?; var execution_route: ExecutionRoute?; var session_id: String?; var message_id: String? }
             let failure = try? JSONDecoder().decode(Failure.self, from: data)
+            if mcp { throw SkiffError.http(http.statusCode, failure?.code ?? "") }
             if deviceTools {
                 if http.statusCode == 401 { throw SkiffError.http(401, "") }
                 if http.statusCode == 404 && path.hasSuffix("/cancel") { throw DeviceToolFailure.loginNotFound }
@@ -642,6 +645,24 @@ actor AuthService {
             return result
         }
     }
+    func mcpClient() -> MCPClient {
+        let owner = generation
+        return { request in
+            try await self.sendMCP(request, owner: owner)
+        }
+    }
+
+    private func sendMCP(_ request: MCPRequest, owner: Int) async throws -> Data {
+        guard generation == owner else { throw SkiffError.expired }
+        return try await authorized(replay: request.method == "GET") { token in
+            try Task.checkCancellation()
+            guard generation == owner else { throw SkiffError.expired }
+            let (data, response) = try await http.response(request.path, method: request.method, body: request.body, token: token)
+            guard response.statusCode == request.status else { throw SkiffError.invalidResponse }
+            return data
+        }
+    }
+
     struct DeviceToolsAuthorization: Sendable {
         fileprivate let generation: Int
         fileprivate let fallback: String

@@ -861,7 +861,7 @@ private struct NativeSheetSnapshotHost<Content: View, Sheet: View>: View {
             }
     }
 }
-private final class MockProtocol: URLProtocol {
+final class MockProtocol: URLProtocol {
     static var respond: ((URLRequest) throws -> (Int, Data))?
     static var responseHeaders: [String: String] = [:]
     static var hold: ((String, @escaping () -> Void) -> Bool)?

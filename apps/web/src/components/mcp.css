@@ -1,0 +1,40 @@
+.modal.mcp-dialog { --dialog-width: 548px; }
+.mcp-dialog .modal-title, .mcp-dialog .modal-footer { border: 0; }
+.mcp-dialog .modal-title h2 { flex: 1; max-height: 20dvh; overflow: auto; }
+.mcp-dialog .modal-body { padding-block: 4px 12px; }
+.mcp-dialog .profile-card { margin: 0; }
+.mcp-dialog :is(small,.mcp-progress,.mcp-empty,.mcp-row svg) { color: var(--muted); }
+.mcp-dialog strong { font-weight: 550; color: var(--text); }
+.mcp-dialog small { font-size: 12px; }
+.mcp-dialog .toggle { position: relative; margin-inline: 6px; }
+.mcp-dialog .toggle::after { content: ""; position: absolute; inset: -12px -5px; }
+.mcp-empty { padding: 36px 12px; text-align: center; display: grid; justify-items: center; gap: 10px; }
+.mcp-row, .mcp-line, .mcp-row > button:first-child, .mcp-error { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.mcp-line, .mcp-error { justify-content: space-between; }
+.mcp-row { margin-inline: 16px; }
+.mcp-row > button:first-child { flex: 1; min-width: 0; text-align: left; padding-block: 15px; }
+.mcp-row > button:first-child:hover strong, .mcp-tools button { color: var(--accent-text); }
+.mcp-row > button:first-child span { flex: 1; min-width: 0; display: grid; gap: 5px; }
+.mcp-row + .mcp-row, .mcp-tools li + li { border-top: 1px solid var(--profile-separator); }
+.mcp-info, .mcp-fields { padding: 16px; display: grid; gap: 8px; grid-template-columns: minmax(0,1fr); }
+.mcp-info + .mcp-line { margin: 8px 0 4px 8px; }
+.mcp-tools { list-style: none; padding: 0 16px; }
+.mcp-tools li { padding-block: 14px; }
+.mcp-tools p { color: var(--ink-muted); margin: 5px 0 0; line-height: 1.55; white-space: pre-wrap; }
+.mcp-tools button { min-height: 32px; }
+.mcp-dialog .mcp-delete, .mcp-error { color: var(--danger); }
+.mcp-delete { margin-right: auto; }
+.mcp-error { width: 100%; overflow-wrap: anywhere; }
+.mcp-error button { flex: none; }
+.mcp-stale { color: var(--amber); }
+.mcp-dialog fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 12px; }
+.mcp-fields .field { margin: 0; }
+.mcp-fields :is(input,select) { width: 100%; min-width: 0; }
+.mcp-fields > button { justify-self: start; }
+.mcp-pair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: 8px; }
+@media (max-width: 600px), (pointer: coarse) {
+  .mcp-dialog :is(button:not(.toggle),input,select) { min-height: 44px; min-width: 44px; }
+  .mcp-dialog :is(input,select) { font-size: 16px; }
+  .mcp-pair { grid-template-columns: minmax(0,1fr) auto; }
+  .mcp-pair input[type=password] { grid-column: 1/-1; grid-row: 2; }
+}

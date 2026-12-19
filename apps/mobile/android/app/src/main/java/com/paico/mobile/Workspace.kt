@@ -871,6 +871,7 @@ class Repository(
     private val endpoint: Endpoint, private val email: String, private val device: AndroidDevice? = null,
     private val isForeground: () -> Boolean = { true }
 ) {
+    internal val mcp = McpApi(endpoint)
     private suspend fun request(part: String, method: String = "GET", body: JsonObject? = null) =
         retryMobileRead(method, part.startsWith("/sessions/") && part.endsWith("/read"), isForeground) {
             endpoint.request("/api/v1" + part, method, body)

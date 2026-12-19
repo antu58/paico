@@ -35,7 +35,7 @@ type Props = {
   openAccount?: () => void;
   avatarUrl?: string | null;
   engineEntry?: React.ReactNode;
-  secretsEntry?: React.ReactNode;
+  extensionEntries?: React.ReactNode;
   nodes?:Node[];
   uploadTarget?:string;
   setUploadTarget?:(target:string)=>Promise<boolean>;
@@ -128,9 +128,9 @@ export function SettingsDialog(props: Props) {
         {tab === "general" && <>
           {account && <ProfileHero {...props}/>}
           {engineEntry}
-          {props.secretsEntry && <>
+          {props.extensionEntries && <>
             <h3 className="profile-label">{t("扩展", "Extensions")}</h3>
-            <div className="profile-card">{props.secretsEntry}</div>
+            <div className="profile-card">{props.extensionEntries}</div>
           </>}
           <h3 className="profile-label">{t("偏好设置", "Preferences")}</h3>
           <ProfilePreferences {...props}/>

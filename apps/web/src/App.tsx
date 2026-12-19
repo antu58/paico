@@ -4,6 +4,7 @@ import {
   Box,
   ChevronRight,
   KeyRound,
+  Server,
   Cpu,
   Folder,
   LogOut,
@@ -48,6 +49,7 @@ import {
 import { desktop } from "./desktop";
 import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
 import { CloudStorage } from "./components/CloudStorage";
+import { McpDialog } from "./components/McpDialog";
 import { SecretsDialog } from "./components/SecretsDialog";
 import { AccountCenter } from "./components/AccountCenter";
 import { SettingsDialog, ProfileHero, ProfilePreferences, ProfileAbout, type SettingsTab } from "./components/SettingsDialog";
@@ -164,6 +166,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [page, setPage] = useState<Page>("bots");
   const taskPosition = useMemo(() => createRef<TaskListPosition>(), [state?.account?.user_id]);
   const [cloudCatalogRevision,setCloudCatalogRevision] = useState(0);
+  const [mcpOpen,setMcpOpen] = useState(false);
   const [secretsOpen,setSecretsOpen] = useState(false);
   const [engineOpen,setEngineOpen] = useState(false);
   const [cloudDeferredUser,setCloudDeferredUser] = useState<{user:string; workspace:boolean}>();
@@ -171,7 +174,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const cloudUser = state?.account?.user_id;
   const cloudSuppressed = !!cloudUser && cloudSuppressedUser === cloudUser;
   const showCloudSetup = needsCloudSetup(state?.cloud_setup) && !cloudSuppressed && !(cloudDeferredUser && cloudDeferredUser.user === cloudUser && (cloudDeferredUser.workspace || engineOpen));
-  useEffect(()=>{setSecretsOpen(false);setEngineOpen(false);setCloudDeferredUser(undefined);setCloudSuppressedUser(undefined);},[cloudUser]);
+  useEffect(()=>{setMcpOpen(false);setSecretsOpen(false);setEngineOpen(false);setCloudDeferredUser(undefined);setCloudSuppressedUser(undefined);},[cloudUser]);
   useEffect(()=>{if(state?.cloud_setup?.user_managed_models===false)setCloudSuppressedUser(undefined);},[state?.cloud_setup?.user_managed_models]);
   const [botId, setBotId] = useState("");
   // null means no default selection has been made; empty string is the session guide.
@@ -1751,10 +1754,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     </span>
     <CloudStorage node={cloudNode} lang={lang}/>
   </button>;
-  const secretsEntry = <button type="button" className="profile-link profile-item" onClick={()=>{setAccountPinned(false);setSecretsOpen(true);}}>
-    <KeyRound size={20} aria-hidden="true"/>{lang==="zh"?"密钥":"Secrets"}
-    <ChevronRight size={17} aria-hidden="true"/>
-  </button>;
+  const extensionEntries = <>
+    <button type="button" className="profile-link profile-item" onClick={()=>{setAccountPinned(false);setSecretsOpen(true);}}>
+      <KeyRound size={20} aria-hidden="true"/>{lang==="zh"?"密钥":"Secrets"}
+      <ChevronRight size={17} aria-hidden="true"/>
+    </button>
+    <button type="button" className="profile-link profile-item" onClick={()=>{setAccountPinned(false);setMcpOpen(true);}}>
+      <Server size={20} aria-hidden="true"/>{lang==="zh"?"MCP 服务":"MCP servers"}
+      <ChevronRight size={17} aria-hidden="true"/>
+    </button>
+  </>;
   const accountOptions = (
     <>
       <div className="account-identity">
@@ -1777,7 +1786,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           <Cpu size={16} strokeWidth={1.5} aria-hidden="true"/>
           {engineTitle}<ChevronRight size={14} aria-hidden="true"/>
         </button>
-        {secretsEntry}
+        {extensionEntries}
         <button onClick={()=>openSettings()}>
           <Settings2 size={16} strokeWidth={1.5}/>
           {lang==="zh"?"设置":"Settings"}<ChevronRight size={14}/>
@@ -2007,7 +2016,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                 <ChevronRight size={17} />
               </button>
             ))}
-          {secretsEntry}
+          {extensionEntries}
         </div>
         <h2 className="profile-label">{lang==="zh"?"偏好设置":"Preferences"}</h2>
         <ProfilePreferences {...profileProps}/>
@@ -2221,8 +2230,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               <button className="secondary" onClick={()=>void load()}>{lang==="zh"?"重试":"Retry"}</button>
             </Empty>}
       </Modal>}
+      {mcpOpen && <McpDialog key={cloudUser} client={api.mcp} lang={lang} close={()=>setMcpOpen(false)}/>}
       {secretsOpen && <SecretsDialog client={api.secrets} bots={state.bots} lang={lang} close={()=>setSecretsOpen(false)}/>}
-      {settingsTab && !engineOpen && !secretsOpen && !accountCenterOpen && <SettingsDialog {...profileProps} engineEntry={engineEntry} secretsEntry={secretsEntry} key={settingsTab} initialTab={settingsTab}/>}
+      {settingsTab && !engineOpen && !mcpOpen && !secretsOpen && !accountCenterOpen && <SettingsDialog {...profileProps} engineEntry={engineEntry} extensionEntries={extensionEntries} key={settingsTab} initialTab={settingsTab}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
   </DirectoryContext.Provider>);
