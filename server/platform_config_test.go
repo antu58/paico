@@ -230,6 +230,21 @@ func TestVideoShotcraftRecommendedPackage(t *testing.T) {
 	})
 }
 
+func TestPaicoDesignRecommendedPackage(t *testing.T) {
+	body, files := loadRecommendedSeed(paicoDesignSeedSlug)
+	if !strings.HasPrefix(body, "---\nname: "+paicoDesignSeedSlug+"\n") || !strings.Contains(body, "\n# PaiCo设计风格\n") {
+		t.Fatal("unexpected design slug or title")
+	}
+	if len(skillFileManifest(files)) != 4 {
+		t.Fatal("expected four design references")
+	}
+	for _, name := range []string{"DESIGN", "cross-platform-craft", "visual-craft", "workspace-patterns"} {
+		if len(files["references/"+name+".md"]) == 0 {
+			t.Errorf("missing design reference %s", name)
+		}
+	}
+}
+
 func TestPaicoDesignSeedUpgrade(t *testing.T) {
 	ctx := context.Background()
 	createPrevious := func(a *app, fields input, files map[string][]byte) string {
@@ -245,8 +260,8 @@ func TestPaicoDesignSeedUpgrade(t *testing.T) {
 	}
 	t.Run("refresh stock package and keep personal copy", func(t *testing.T) {
 		a := platformTestApp(t)
-		const original = "# Original personal version"
-		key := createPrevious(a, input{"name": mustJSON("派派协作设计规范"), "content": mustJSON(original)}, nil)
+		const originalName, original = "派派协作设计规范", "# Original personal version"
+		key := createPrevious(a, input{"name": mustJSON(originalName), "content": mustJSON(original)}, nil)
 		const installPath = "/api/v1/recommended-skills/"
 		copyID := platformObject(t, callPlatform(t, a, "POST", installPath+key+"/install", "installRecommendedSkill", "", false, 201))["id"].(string)
 		// The previous release's stored fingerprint identifies the pristine catalog package.
@@ -273,7 +288,7 @@ func TestPaicoDesignSeedUpgrade(t *testing.T) {
 		}
 		copied := platformObject(t, callPlatform(t, a, "POST", installPath+key+"/install", "installRecommendedSkill", "", false, 200))
 		version := platformObject(t, callPlatform(t, a, "GET", "/api/v1/skills/"+copyID+"/versions/1", "getSkillVersion", "", false, 200))
-		if copied["id"] != copyID || version["content"] != original || version["source_ref"] != "recommended:"+previousDesignSeedSlug {
+		if copied["id"] != copyID || copied["name"] != originalName || version["content"] != original || version["source_ref"] != "recommended:"+previousDesignSeedSlug {
 			t.Fatal("upgrade changed the existing personal copy")
 		}
 	})
@@ -358,7 +373,7 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	if len(recs) != seedCount {
 		t.Fatalf("seeds=%d want %d", len(recs), seedCount)
 	}
-	if !exists(ctx, a.db, "SELECT 1 FROM recommended_skills WHERE slug='paico-design' AND name='派派协作设计规范'") {
+	if recs[0]["slug"] != paicoDesignSeedSlug || recs[0]["name"] != "PaiCo设计风格" {
 		t.Fatal("recommended design seed must use the PaiCo display name and retain its technical slug")
 	}
 	seedID := recs[0]["id"].(string)

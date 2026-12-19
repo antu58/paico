@@ -2284,6 +2284,7 @@ describe("member profile autosave and skill picker", () => {
 });
 
 describe("personal skill library and recommendations", () => {
+  const designName = "PaiCo设计风格";
   const dialog = () => document.querySelector<HTMLDialogElement>("dialog.add-skill-modal[open]")!;
   const row = (name: string) => [...dialog().querySelectorAll<HTMLElement>(".recommended-row")].find(r=>r.querySelector(".recommended-name")?.textContent===name)!;
   const skillRow = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(".context-sidebar .list-row")].find(b=>b.querySelector("strong")?.textContent===name)!;
@@ -2301,8 +2302,8 @@ describe("personal skill library and recommendations", () => {
     await api.mutate({type:"skill.save",skill:{...copied,content:"# 阅读指南\n\n## 步骤\n\n- [x] 检查主题\n- `UI`\n\n> 先验证再提交。\n\n```text\nexample\n```"}});
     await render();
     await click(titleButton("技能"));
-    await click(skillRow("paico-design"));
-    expect(detail().querySelector(".detail-title-row h1")?.textContent).toBe("paico-design");
+    await click(skillRow(designName));
+    expect(detail().querySelector(".detail-title-row h1")?.textContent).toBe(designName);
     expect(detail().querySelectorAll("input,textarea")).toHaveLength(0);
     expect(detail().querySelector(".eyebrow,.metadata")).toBeNull();
     expect(detail().textContent).not.toMatch(/技能 · V|个派派使用中|推荐角色/);
@@ -2349,7 +2350,7 @@ describe("personal skill library and recommendations", () => {
     await click(skillRow("技术文档"));
     expect(detail().querySelector(".detail-title-row h1")?.textContent).toBe("技术文档");
     expect(detail().querySelectorAll("input,textarea")).toHaveLength(0);
-    await click(skillRow("paico-design"));
+    await click(skillRow(designName));
     expect(tags()).toEqual(["设计","UI","测试"]);
     await click(titleButton("技能更多操作"));
     await click(menu()!.querySelector<HTMLButtonElement>("button.danger")!);
@@ -2404,12 +2405,12 @@ describe("personal skill library and recommendations", () => {
     expect(row("ui-auto-test")).toBeTruthy();
     await typeText(search,"paico-design");
     expect(dialog().querySelectorAll(".recommended-row")).toHaveLength(1);
-    await click(row("paico-design").querySelector<HTMLButtonElement>(".recommended-name")!);
-    expect(row("paico-design").querySelector(".recommended-preview .markdown")?.textContent).toContain("深浅主题");
-    expect(row("paico-design").querySelectorAll(".skill-reference-list li")).toHaveLength(2);
-    await click(row("paico-design").querySelector<HTMLButtonElement>(".recommended-add")!);
-    expect(row("paico-design").querySelector(".recommended-installed")?.textContent).toContain("已添加");
-    expect(host.querySelector(".context-sidebar .list-row")?.textContent).toContain("paico-design");
+    await click(row(designName).querySelector<HTMLButtonElement>(".recommended-name")!);
+    expect(row(designName).querySelector(".recommended-preview .markdown")?.textContent).toContain("深浅主题");
+    expect(row(designName).querySelectorAll(".skill-reference-list li")).toHaveLength(2);
+    await click(row(designName).querySelector<HTMLButtonElement>(".recommended-add")!);
+    expect(row(designName).querySelector(".recommended-installed")?.textContent).toContain("已添加");
+    expect(host.querySelector(".context-sidebar .list-row")?.textContent).toContain(designName);
     expect(document.querySelector(".toast")?.textContent).toContain("已添加");
     const copied = (await api.load()).skills[0];
     await click(dialog().querySelector<HTMLButtonElement>(".modal-title button")!);
@@ -2417,7 +2418,7 @@ describe("personal skill library and recommendations", () => {
     expect(detail().querySelectorAll("h1")).toHaveLength(1);
     expect(detail().querySelector(".skill-document")?.textContent).toContain("深浅主题");
     await editSkill();
-    expect(detail().querySelector<HTMLTextAreaElement>(".code-editor")?.value).toContain("# paico-design");
+    expect(detail().querySelector<HTMLTextAreaElement>(".code-editor")?.value).toContain(`# ${designName}`);
     await typeText(host.querySelector<HTMLInputElement>(".detail-inner input")!,"My copied skill");
     await click(host.querySelector<HTMLButtonElement>(".detail-inner form .primary")!);
     expect((await api.load()).skills[0]).toMatchObject({name:"My copied skill",skill_id:copied.skill_id});
@@ -2426,19 +2427,19 @@ describe("personal skill library and recommendations", () => {
     await click(document.querySelector<HTMLButtonElement>("dialog[open] .danger")!);
     expect(host.querySelector(".recommended-library")).not.toBeNull();
     await click(titleButton("添加技能"));
-    expect(row("paico-design").querySelector(".recommended-installed")).toBeNull();
-    await click(row("paico-design").querySelector<HTMLButtonElement>(".recommended-add")!);
+    expect(row(designName).querySelector(".recommended-installed")).toBeNull();
+    await click(row(designName).querySelector<HTMLButtonElement>(".recommended-add")!);
     expect((await api.load()).skills[0].skill_id).not.toBe(copied.skill_id);
-    expect(row("paico-design").querySelector(".recommended-installed")).not.toBeNull();
+    expect(row(designName).querySelector(".recommended-installed")).not.toBeNull();
   });
   it("adds a recommendation beside a same-name personal skill and prevents duplicate clicks",async()=>{
-    const fixture=previewSeed(), personal={...fixture.skills[0],name:"paico-design",content:"# Personal"};
+    const fixture=previewSeed(), personal={...fixture.skills[0],name:designName,content:"# Personal"};
     fixture.skills=[personal];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(fixture));
     await render();
     await click(titleButton("技能"));
     await click(host.querySelector<HTMLButtonElement>(".sidebar-head button[aria-label='添加技能']")!);
-    const catalogRow=row("paico-design");
+    const catalogRow=row(designName);
     const install=vi.spyOn(api,"installRecommendedSkill");
     expect(catalogRow.querySelector(".recommended-installed")).toBeNull();
     const add=catalogRow.querySelector<HTMLButtonElement>(".recommended-add")!;
@@ -2447,7 +2448,7 @@ describe("personal skill library and recommendations", () => {
     const state=await api.load();
     expect(state.skills).toHaveLength(2);
     expect(state.skills[0]).toEqual(personal);
-    expect(state.skills[1]).toMatchObject({name:"paico-design",recommended_skill_id:expect.any(String)});
+    expect(state.skills[1]).toMatchObject({name:designName,recommended_skill_id:expect.any(String)});
     expect(catalogRow.querySelector(".recommended-installed")).not.toBeNull();
   });
   it("honors an installed catalog ID even when the installed copy was renamed and the catalog flag is stale",async()=>{
@@ -2495,13 +2496,13 @@ describe("personal skill library and recommendations", () => {
     expect(host.querySelector(".recommended-library [role=alert]")?.textContent).toContain("暂时无法加载");
     await click(host.querySelector<HTMLButtonElement>(".recommended-library .recommended-empty button")!);
     expect(list).toHaveBeenCalledTimes(2);
-    const directRow=()=>[...host.querySelectorAll<HTMLElement>(".recommended-library .recommended-row")].find(r=>r.querySelector(".recommended-name")?.textContent==="paico-design")!;
+    const directRow=()=>[...host.querySelectorAll<HTMLElement>(".recommended-library .recommended-row")].find(r=>r.querySelector(".recommended-name")?.textContent===designName)!;
     await click(directRow().querySelector<HTMLButtonElement>(".recommended-add")!);
     expect(document.querySelector(".toast [role=alert]")?.textContent).toContain("添加失败");
     expect((await api.load()).skills).toHaveLength(2);
     await click(directRow().querySelector<HTMLButtonElement>(".recommended-add")!);
     expect(install).toHaveBeenCalledTimes(2);
-    expect(host.querySelector(".detail-title-row h1")?.textContent).toBe("paico-design");
+    expect(host.querySelector(".detail-title-row h1")?.textContent).toBe(designName);
   });
   it("protects the member picker even when its inputs bypass workspace sanitization",async()=>{
     const fixture=previewSeed();

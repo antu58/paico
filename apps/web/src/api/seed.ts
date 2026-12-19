@@ -118,7 +118,7 @@ export function previewRecommendedSkills(lang: "zh" | "en" = "zh"): RecommendedS
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const hash = (value: string) => bytesToHex(sha256(utf8ToBytes(value)));
   const specs = [
-    {slug:"paico-design", description:t("统一界面风格，打磨深浅主题、布局和交互细节。","Design consistent interfaces with polished themes, layouts, and interactions."), tags:["设计","UI","通用"], roles:["design","developer"], refs:["layout.md","themes.md"], body:t("沿用项目的设计规范，使用克制的配色与细描边。验证深浅主题和不同屏幕尺寸。","Follow the project design system. Use restrained colors and subtle borders; verify both themes and viewport sizes.")},
+    {slug:"paico-design", name:t("PaiCo设计风格","PaiCo Design Style"), description:t("统一界面风格，打磨深浅主题、布局和交互细节。","Design consistent interfaces with polished themes, layouts, and interactions."), tags:["设计","UI","通用"], roles:["design","developer"], refs:["layout.md","themes.md"], body:t("沿用项目的设计规范，使用克制的配色与细描边。验证深浅主题和不同屏幕尺寸。","Follow the project design system. Use restrained colors and subtle borders; verify both themes and viewport sizes.")},
     {slug:"okf-generate", description:t("用结构化格式维护清晰、可追溯的项目文档。","Maintain structured, traceable project documentation."), tags:["文档","开发","通用"], roles:["developer","product"], refs:["format.md"], body:t("记录来源、状态与验证依据，维护概念索引。","Record sources, status, and verification evidence; maintain the concept index.")},
     {slug:"okf-consume", description:t("从项目知识库查找信息，并核对来源与可信度。","Find information in project knowledge bases and check its provenance."), tags:["文档","通用"], roles:["general"], refs:["reading.md"], body:t("根据问题查找相关概念，引用来源并标明时效与可信度。","Find relevant concepts, cite sources, and report freshness and confidence.")},
     {slug:"okf-audit", description:t("检查文档与实际实现的一致性，清理过时内容。","Check documentation against the implementation and remove stale information."), tags:["文档","审查","开发"], roles:["developer","qa"], refs:[], body:t("对照实现核对文档描述，记录实际差异，保留重要约束。","Compare documentation with implementation, record discrepancies, and preserve important constraints.")},
@@ -126,12 +126,13 @@ export function previewRecommendedSkills(lang: "zh" | "en" = "zh"): RecommendedS
     {slug:"flow-closure-audit", description:t("逐页核对业务流程，定位遗漏状态与反馈断点。","Review business flows page by page to find missing states and feedback gaps."), tags:["测试","审查","通用"], roles:["qa","product"], refs:["checklist.md"], body:t("从实际操作出发核对流程，记录可复现的问题与验证依据。","Verify flows through real interactions and record reproducible problems and evidence.")},
   ];
   return specs.map(spec => {
-    const content = `# ${spec.slug}\n\n${spec.body}`;
+    const name = spec.name ?? spec.slug;
+    const content = `# ${name}\n\n${spec.body}`;
     const references = spec.refs.map(path => {
       const text = `# ${path}\n\n${spec.body}`;
       return {path:"references/"+path, size:utf8ToBytes(text).length, content_hash:hash(text)};
     });
-    return {id:"recommended-"+spec.slug, slug:spec.slug, name:spec.slug, description:spec.description,
+    return {id:"recommended-"+spec.slug, slug:spec.slug, name, description:spec.description,
       scope:"both", tags:spec.tags, recommended_roles:spec.roles, content,
       content_hash:hash(content), reference_count:references.length, references, installed:false};
   });

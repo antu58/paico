@@ -231,6 +231,15 @@ it("separates the six recommendations from the personal library and migrates old
   expect((await api.installRecommendedSkill(id)).skill_id).not.toBe(copy.skill_id);
 });
 
+it("localizes the design name and preview title while keeping its slug searchable",()=>{
+  for(const lang of ["zh","en"] as const) {
+    const design=previewRecommendedSkills(lang).find(s=>s.slug==="paico-design")!;
+    expect(design.name).toBe(lang==="zh"?"PaiCo设计风格":"PaiCo Design Style");
+    expect(design.content?.startsWith(`# ${design.name}\n`)).toBe(true);
+    expect(matchesSkillQuery(design,"paico-design")).toBe(true);
+  }
+});
+
 it("normalizes mixed commas and searches all skill metadata, using the same recommendation tags in both locales",()=>{
   expect(parseSkillTags(" 设计，UI, 测试 , UI,，")).toEqual(["设计","UI","测试"]);
   expect(parseSkillTags(" ， ,  ")).toEqual([]);

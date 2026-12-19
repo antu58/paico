@@ -18,6 +18,7 @@ async function run() {
   try {
     for (const platform of ["web","desktop"]) for (const theme of ["dark","light"]) for (const lang of ["zh","en"]) for (const width of platform==="web"?[1440,390]:[1440]) {
       const mobile=width===390, t=(zh,en)=>lang==="zh"?zh:en;
+      const designName=t("PaiCo设计风格","PaiCo Design Style");
       const prefix=[platform,theme,lang,width].join("-");
       const context=await browser.newContext({viewport:{width,height:mobile?844:1000},locale:t("zh-CN","en-US"),colorScheme:theme,hasTouch:mobile,reducedMotion:"reduce",serviceWorkers:"block"});
       await context.addInitScript(({theme,lang,platform})=>{
@@ -81,7 +82,7 @@ async function run() {
         assert.equal(await page.locator(".context-sidebar .list-row").count(),0);
         await shot("empty");
         await openAdd();
-        await row("paico-design").waitFor();
+        await row(designName).waitFor();
         assert.equal(await add().locator(".recommended-row").count(),6);
         assert.equal(await add().locator(".recommended-installed").count(),0);
         await shot("catalog");
@@ -102,22 +103,22 @@ async function run() {
         await add().getByText(t("未找到匹配的技能","No matching skills"),{exact:true}).waitFor();
         await search.fill("paico-design");
         assert.equal(await add().locator(".recommended-row").count(),1);
-        await row("paico-design").locator(".recommended-name").click();
-        await row("paico-design").locator(".recommended-preview .markdown").waitFor();
-        assert.equal(await row("paico-design").locator(".skill-reference-list li").count(),2);
+        await row(designName).locator(".recommended-name").click();
+        await row(designName).locator(".recommended-preview .markdown").waitFor();
+        assert.equal(await row(designName).locator(".skill-reference-list li").count(),2);
         await shot("preview");
-        await row("paico-design").locator(".recommended-add").click();
-        await row("paico-design").locator(".recommended-installed").waitFor();
-        await page.locator(".toast").getByText(t("已添加「paico-design」","Added “paico-design”"),{exact:true}).waitFor();
+        await row(designName).locator(".recommended-add").click();
+        await row(designName).locator(".recommended-installed").waitFor();
+        await page.locator(".toast").getByText(t(`已添加「${designName}」`,`Added “${designName}”`),{exact:true}).waitFor();
         const first=(await stored()).skills[0].skill_id;
         assert.equal((await stored()).skills.length,1);
-        if(!mobile) await page.locator(".context-sidebar .list-row").filter({hasText:"paico-design"}).waitFor({state:"attached"});
+        if(!mobile) await page.locator(".context-sidebar .list-row").filter({hasText:designName}).waitFor({state:"attached"});
         await shot("copied");
         await close(add());
-        await page.locator(".detail-title-row h1").getByText("paico-design",{exact:true}).waitFor();
+        await page.locator(".detail-title-row h1").getByText(designName,{exact:true}).waitFor();
         if(mobile) {
           await page.locator(".mobile-detail-header .mobile-list-button").click();
-          await page.locator(".context-sidebar .list-row").filter({hasText:"paico-design"}).waitFor();
+          await page.locator(".context-sidebar .list-row").filter({hasText:designName}).waitFor();
           await page.locator(".context-sidebar .mobile-close").click();
         }
         const references=page.locator(".detail-inner .skill-reference-list");
@@ -133,9 +134,9 @@ async function run() {
         await page.locator("dialog[open] .danger").click();
         await page.locator(".recommended-library").waitFor();
         await openAdd();
-        await row("paico-design").locator(".recommended-add").waitFor();
-        await row("paico-design").locator(".recommended-add").click();
-        await row("paico-design").locator(".recommended-installed").waitFor();
+        await row(designName).locator(".recommended-add").waitFor();
+        await row(designName).locator(".recommended-add").click();
+        await row(designName).locator(".recommended-installed").waitFor();
         assert.notEqual((await stored()).skills[0].skill_id,first);
         await add().getByRole("tab",{name:t("自定义创建","Create custom")}).click();
         await add().getByRole("textbox",{name:t("正文","Content"),exact:true}).waitFor();
@@ -153,13 +154,13 @@ async function run() {
         assert.equal(await panel.locator(".compact-row").count(),0);
         await panel.getByRole("button",{name:t("添加技能","Add skills"),exact:true}).click();
         const picker=page.locator(".skill-picker-modal[open]");
-        await picker.getByRole("checkbox",{name:"paico-design",exact:true}).waitFor();
+        await picker.getByRole("checkbox",{name:designName,exact:true}).waitFor();
         assert.equal(await picker.getByRole("checkbox").count(),1);
-        assert.equal(await picker.getByRole("checkbox",{name:"paico-design",exact:true}).isEnabled(),true);
+        assert.equal(await picker.getByRole("checkbox",{name:designName,exact:true}).isEnabled(),true);
         await shot("member-picker");
-        await picker.getByRole("checkbox",{name:"paico-design",exact:true}).check();
+        await picker.getByRole("checkbox",{name:designName,exact:true}).check();
         await picker.getByRole("button",{name:t("保存","Save"),exact:true}).click();
-        await panel.locator(".compact-row").filter({hasText:"paico-design"}).waitFor();
+        await panel.locator(".compact-row").filter({hasText:designName}).waitFor();
         assert.equal(await panel.locator(".compact-row").count(),1);
         await shot("member-mounted");
         assert.equal(await page.locator(".rail").getByRole("button",{name:/admin|管理后台|运维控制台/i}).count(),0);

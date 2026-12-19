@@ -44,7 +44,7 @@ class RecommendedSkillsUiTest {
         compose.runOnIdle { model.page = Page.Skills }
         compose.onNodeWithContentDescription(if (english) "Add Skills" else "添加技能").performClick()
         ready { model.recommendedSkills?.size == 6 }
-        assertEquals(if (english) "PaiCo Design" else "派派协作设计规范", item.name)
+        assertEquals(if (english) "PaiCo Design Style" else "PaiCo设计风格", item.name)
         compose.onNode(hasText(item.name) and hasAnyAncestor(hasTestTag("recommended-skill-${item.id}")),
             useUnmergedTree = true).assertIsDisplayed()
         val add = compose.onNodeWithTag("install-${item.id}")
@@ -70,7 +70,10 @@ class RecommendedSkillsUiTest {
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         val preview = PreviewEndpoint(true)
         // Exercise an empty personal library even if an older gateway sends all nine legacy rows.
-        runBlocking { Repository(preview, "test").deleteSkill("skill-1", true) }
+        runBlocking {
+            val repo = Repository(preview, "test")
+            repo.load().userSkills.forEach { repo.deleteSkill(it.id, true) }
+        }
         val legacy = listOf("project-bootstrap", "project-management", "group-management", "development",
             "design", "product", "quality-assurance", "operations", "growth")
         val fixture = object : Endpoint by preview {
@@ -209,7 +212,7 @@ class RecommendedSkillsUiTest {
         compose.runOnIdle { model.page = Page.Skills }
         compose.onNodeWithContentDescription("添加技能").performClick()
         ready { model.recommendedSkills?.size == 6 }
-        compose.onNodeWithText("派派协作设计规范").assertIsDisplayed()
+        compose.onNodeWithText("PaiCo设计风格").assertIsDisplayed()
         shot("catalog-zh-light")
         compose.runOnIdle { model.changeAppearance(Appearance.dark) }
         shot("catalog-zh-dark")

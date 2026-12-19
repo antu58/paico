@@ -571,7 +571,7 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 		slug, name, description, role string
 		tags                          []string
 	}{
-		{paicoDesignSeedSlug, "派派协作设计规范", "面向 Web、Electron、iOS／iPadOS 和 Android 的跨端界面设计规范", "design", []string{"设计", "UI", "通用"}},
+		{paicoDesignSeedSlug, "PaiCo设计风格", "面向 Web、Electron、iOS／iPadOS 和 Android 的跨端界面设计规范", "design", []string{"设计", "UI", "通用"}},
 		{"okf-generate", "OKF 文档生成", "生成与维护 OKF 知识文档", "developer", []string{"文档", "开发", "通用"}},
 		{"okf-consume", "OKF 文档消费", "查询与理解 OKF 知识文档", "general", []string{"文档", "通用"}},
 		{"okf-audit", "OKF 文档审查", "检查文档质量与代码一致性", "developer", []string{"文档", "审查", "开发"}},
@@ -586,7 +586,7 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 			name, description string
 			tags              []string
 		}{
-			paicoDesignSeedSlug:  {"PaiCo design", "Interface guidelines for Web, Electron, iOS, iPadOS and Android", []string{"Design", "UI", "General"}},
+			paicoDesignSeedSlug:  {"PaiCo Design Style", "Interface guidelines for Web, Electron, iOS, iPadOS and Android", []string{"Design", "UI", "General"}},
 			"okf-generate":       {"Write OKF docs", "Create and maintain OKF knowledge bundles", []string{"Docs", "Development", "General"}},
 			"okf-consume":        {"Read OKF docs", "Find and understand OKF knowledge", []string{"Docs", "General"}},
 			"okf-audit":          {"Audit OKF docs", "Check document quality and consistency with code", []string{"Docs", "Review", "Development"}},

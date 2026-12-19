@@ -1923,8 +1923,8 @@ final class PaiCoTests: XCTestCase {
             XCTAssertEqual(notification.displayTitle(chinese: chinese),
                            chinese ? "删除派派「QA」失败" : "Could not delete Pai QA")
             let recommendation = try XCTUnwrap(RecommendedSkill.preview(chinese: chinese).first { $0.id == "paico-design" })
-            XCTAssertEqual(recommendation.name, "paico-design")
-            XCTAssertTrue(recommendation.content?.hasPrefix(chinese ? "# 派派协作设计规范" : "# PaiCo design system") == true)
+            XCTAssertEqual(recommendation.name, chinese ? "PaiCo设计风格" : "PaiCo Design Style")
+            XCTAssertTrue(recommendation.content?.hasPrefix("# \(recommendation.name)\n") == true)
         }
     }
 

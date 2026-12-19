@@ -52,9 +52,9 @@ async function run() {
         await page.goto(url);
         await page.locator('[data-auth-state="signed-in"]').waitFor();
         await page.evaluate(async lang=>{
-          const {previewSeed}=await import("/src/api/seed.ts");
+          const {previewSeed,previewRecommendedSkills}=await import("/src/api/seed.ts");
           const state=previewSeed(lang);
-          state.skills=[{...state.skills[0],name:"paico-design",content:"# Personal skill"}];
+          state.skills=[{...state.skills[0],name:previewRecommendedSkills(lang).find(s=>s.slug==="paico-design").name,content:"# Personal skill"}];
           const first=state.sessions.find(s=>s.session_id==="session-preview-permission");
           const second=state.sessions.find(s=>s.session_id==="session-preview-decision");
           const message=second.messages[1], decision=message.question_card.worker_decision;
@@ -73,7 +73,7 @@ async function run() {
         } else await nav(t("技能","Skills"));
         await page.locator(".sidebar-head.workspace-page-header:visible").getByRole("button",{name:t("添加技能","Add skill"),exact:true}).click();
         const catalog=page.locator(".add-skill-modal[open]");
-        const row=catalog.locator(".recommended-row").filter({has:page.getByRole("button",{name:"paico-design",exact:true})});
+        const row=catalog.locator(".recommended-row").filter({has:page.getByRole("button",{name:t("PaiCo设计风格","PaiCo Design Style"),exact:true})});
         const add=row.locator(".recommended-add");
         await add.waitFor();
         assert.equal(await row.locator(".recommended-installed").count(),0);

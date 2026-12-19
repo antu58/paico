@@ -22,11 +22,12 @@ class RecommendedSkillsTest {
             catalog.map { it.slug }.toSet())
         assertTrue(catalog.all { !it.installed && it.content == null })
         val selected = catalog.single { it.slug == "paico-design" }
+        assertEquals("PaiCo Design Style", selected.name)
         assertTrue(selected.matches(" paico-design "))
         assertTrue(selected.matches("THEMES"))
         assertFalse(selected.matches("missing"))
         val detail = repository.recommendedSkill(selected.id)
-        assertFalse(detail.content.isNullOrBlank())
+        assertTrue(detail.content!!.startsWith("# ${selected.name}\n"))
         assertEquals(2, detail.referenceCount)
         assertEquals(listOf("references/DESIGN.md", "references/cross-platform-craft.md"), detail.references.map { it.path })
         val saved = repository.installRecommendedSkill(selected.id)
@@ -58,7 +59,7 @@ class RecommendedSkillsTest {
     }
 
     @Test fun installedStateUsesImmutableIdOrServerFlagOnly() {
-        val recommendation = RecommendedSkill("rec-123", "paico-design", "PaiCo Design")
+        val recommendation = RecommendedSkill("rec-123", "paico-design", "PaiCo Design Style")
         val unrelated = Skill("own", recommendation.name, source_ref = "recommended:${recommendation.slug}")
         assertFalse(recommendation.reconcile(listOf(unrelated)).installed)
         assertFalse(recommendation.copy(installedSkillId = unrelated.id).reconcile(listOf(unrelated)).installed)

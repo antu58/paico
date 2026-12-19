@@ -3613,7 +3613,7 @@ final class PaiCoUITests: XCTestCase {
         installed.tap()
         XCTAssertTrue(more.waitForExistence(timeout: 8))
         XCTAssertFalse(name.exists, "Selecting a different skill must discard the old edit presentation")
-        XCTAssertEqual(title.label, "paico-design")
+        XCTAssertEqual(title.label, "PaiCo Design Style")
         let reference = app.buttons["skiff-skill-reference-references/guide.md"]
         if !reference.isHittable { app.swipeUp() }
         XCTAssertTrue(reference.waitForExistence(timeout: 8))
@@ -3689,7 +3689,7 @@ final class PaiCoUITests: XCTestCase {
             let detail = app.descendants(matching: .any)["skiff-recommended-detail-paico-design"].firstMatch
             XCTAssertTrue(detail.waitForExistence(timeout: 8))
             detail.tap()
-            XCTAssertTrue(app.staticTexts["paico-design"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts[zh ? "PaiCo设计风格" : "PaiCo Design Style"].firstMatch.waitForExistence(timeout: 8))
             XCTAssertTrue(app.staticTexts["SKILL.md"].exists)
             XCTAssertTrue(app.descendants(matching: .any)["skiff-skill-reference-references/guide.md"].exists)
             screenshot("Skills preview " + suffix)
@@ -3721,7 +3721,7 @@ final class PaiCoUITests: XCTestCase {
             screenshot("Skills personal menu " + suffix)
             app.buttons[zh ? "编辑" : "Edit"].tap()
             XCTAssertTrue(app.textFields["skiff-skill-name"].waitForExistence(timeout: 8))
-            XCTAssertEqual(app.textFields["skiff-skill-name"].value as? String, "paico-design")
+            XCTAssertEqual(app.textFields["skiff-skill-name"].value as? String, zh ? "PaiCo设计风格" : "PaiCo Design Style")
             screenshot("Skills personal editor " + suffix)
             app.buttons[zh ? "公开链接" : "Public link"].tap()
             let publicLink = app.textFields["skiff-skill-source"]

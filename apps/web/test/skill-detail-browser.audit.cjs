@@ -56,7 +56,7 @@ async function run() {
         const catalog=page.locator(".add-skill-modal[open]");
         await catalog.getByRole("searchbox").fill("UI");
         assert.equal(await catalog.locator(".recommended-row").count(),2);
-        await catalog.getByRole("button",{name:t("添加 paico-design","Add paico-design"),exact:true}).click();
+        await catalog.getByRole("button",{name:t("添加 PaiCo设计风格","Add PaiCo Design Style"),exact:true}).click();
         await catalog.locator(".recommended-installed").waitFor();
         await catalog.locator(".modal-title .icon-button").click();
         await edit();
@@ -74,14 +74,14 @@ async function run() {
         // A linked member fixture exercises the real reading layout; storage is isolated per context.
         await page.evaluate(()=>{
           const state=JSON.parse(localStorage.getItem("skiff.preview.v2"));
-          const skill=state.skills.find(s=>s.name==="paico-design");
+          const skill=state.skills.find(s=>s.recommended_skill_id==="recommended-paico-design");
           state.bots[0].skill_ids.push(skill.skill_id);
           localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
         });
         await page.reload();
         await page.locator('[data-auth-state="signed-in"]').waitFor();
         await page.locator(".rail").getByRole("button",{name:t("技能","Skills"),exact:true}).click();
-        await page.locator(".context-sidebar .list-row").filter({hasText:"paico-design"}).click();
+        await page.locator(".context-sidebar .list-row").filter({hasText:t("PaiCo设计风格","PaiCo Design Style")}).click();
         await readOnly();
         const verifyStates = async width => {
           await top();

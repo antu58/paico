@@ -95,7 +95,7 @@ class MilestoneAndroidUiTest {
         ready { model.recommendedSkills?.size == 6 }
         for (appearance in listOf(Appearance.light, Appearance.dark)) {
             compose.runOnIdle { model.changeAppearance(appearance) }
-            compose.onNodeWithText("派派协作设计规范").assertIsDisplayed()
+            compose.onNodeWithText("PaiCo设计风格").assertIsDisplayed()
             shot("skills-empty-zh-${appearance.name}")
         }
         page(Page.Bots)

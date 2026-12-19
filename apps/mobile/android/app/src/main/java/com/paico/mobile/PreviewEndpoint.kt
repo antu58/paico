@@ -121,7 +121,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private val mounts = mutableMapOf("bot-1" to mutableSetOf("skill-1"))
     private val content = mutableMapOf("skill-1" to "# Review\n" + t("检查边界、验证结果并汇报。", "Check scope, validate results and report."))
     private val recommended = listOf(
-        recommendation("paico-design", t("派派协作设计规范", "PaiCo Design"),
+        recommendation("paico-design", t("PaiCo设计风格", "PaiCo Design Style"),
             t("统一深浅主题、紧凑布局与跨端界面体验。", "Consistent themes, compact layouts and cross-platform UI craft."),
             listOf("references/DESIGN.md", "references/cross-platform-craft.md"), listOf("design"), listOf("设计", "UI", "通用")),
         recommendation("okf-generate", "OKF Generate",
@@ -144,7 +144,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         RecommendedSkill(id = slug, slug = slug, name = name, description = description,
             tags = tags, recommendedRoles = roles, contentHash = "preview-$slug",
             referenceCount = files.size, references = files.map { SkillReference(it, previewReferenceContent(it).toByteArray().size.toLong(), "preview") },
-            content = "# ${t("实践指南", "Practice guide")}\n\n" + t("先确认目标和范围，再验证结果并汇报。", "Confirm the goal and scope, then validate and report the results."))
+            content = "# ${if (slug == "paico-design") name else t("实践指南", "Practice guide")}\n\n" + t("先确认目标和范围，再验证结果并汇报。", "Confirm the goal and scope, then validate and report the results."))
 
     private fun previewReferenceContent(file: String) = when (file.substringAfterLast('/')) {
         "DESIGN.md" -> t("## 视觉规范\n\n核对目标、范围与实际结果，记录验证依据。", "## Visual guidelines\n\nCheck goals, scope, and actual results. Record verification evidence.")
