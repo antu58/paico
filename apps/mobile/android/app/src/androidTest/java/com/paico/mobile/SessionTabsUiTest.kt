@@ -1,5 +1,7 @@
 package com.paico.mobile
 
+import android.app.UiAutomation
+import android.content.res.Configuration
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
@@ -79,10 +81,11 @@ class SessionTabsUiTest {
         compose.enterPreviewIfSignedOut(model)
         compose.waitUntil(10_000) { model.preview && !model.busy }
         val width = mutableStateOf(1200.dp)
+        val fold = mutableStateOf<WorkspaceFold?>(null)
         compose.runOnIdle {
             compose.activity.setContent {
                 LinearTheme(dark = false) {
-                    Box(Modifier.wrapContentWidth().width(width.value)) { AppShell(model) }
+                    Box(Modifier.wrapContentWidth().width(width.value)) { AppShell(model, fold.value) }
                 }
             }
         }
@@ -91,23 +94,156 @@ class SessionTabsUiTest {
         compose.waitUntil(10_000) { model.viewedConversation == "s-1" && !model.busy }
         val draft = "Compare the release notes. 保留这段未发送的草稿。"
         val input = compose.onNodeWithTag("composer-input")
-        input.performTextReplacement(draft)
+        fun tag(name: String) = compose.onNodeWithTag(name)
+        val toggle = tag("conversation-list-toggle")
+        tag("member-list").assertIsDisplayed()
+        toggle.performClick()
+        tag("member-list").assertDoesNotExist()
+        toggle.performClick()
+        input.performClick().performTextReplacement(draft)
+        input.assertIsFocused()
         compose.runOnIdle { width.value = 800.dp }
+        input.assertIsFocused()
         compose.onNodeWithTag("tablet-member-details").performClick()
         compose.onNodeWithTag("member-list").assertDoesNotExist()
         compose.onNodeWithTag("chat-pane").assertWidthIsAtLeast(400.dp)
         compose.onNodeWithTag("member-details-sidebar").assertIsDisplayed()
         compose.onNodeWithTag("tablet-member-details").performClick()
-        compose.onNodeWithTag("member-list").assertIsDisplayed()
-        for (next in listOf(640.dp, 360.dp, 800.dp, 1200.dp)) {
+        toggle.performClick()
+        tag("member-list").assertIsDisplayed()
+        tag("conversation-row-s-1").performScrollTo().performClick()
+        tag("member-list").assertDoesNotExist()
+        for (next in listOf(640.dp, 600.dp, 599.dp, 360.dp, 800.dp, 1200.dp)) {
             compose.runOnIdle { width.value = next }
-            if (next < 768.dp) compose.onNodeWithTag("session-tab-bar").assertDoesNotExist()
+            if (next < 600.dp) compose.onNodeWithTag("session-tab-bar").assertDoesNotExist()
             else compose.onNodeWithTag("session-tab-bar").assertIsDisplayed()
             input.assertIsDisplayed().assertTextContains(draft)
             compose.onNodeWithTag("composer-send").assertIsDisplayed().assertIsEnabled()
             compose.onNodeWithTag("chat-history").assertIsDisplayed()
             compose.runOnIdle { assertEquals("s-1", model.viewedConversation) }
         }
+        compose.runOnIdle {
+            compose.activity.window.insetsController?.hide(android.view.WindowInsets.Type.ime())
+            width.value = 860.dp
+            fold.value = WorkspaceFold(true, 420.dp, 440.dp)
+        }
+        val scale = compose.density.density
+        val origin = tag("rail-Bots").fetchSemanticsNode().boundsInRoot.center.x - 28 * scale
+        assertTrue(tag("member-list").fetchSemanticsNode().boundsInRoot.right <= origin + 420 * scale + 1)
+        for (name in listOf("chat-pane", "chat-composer", "session-tab-bar")) {
+            assertTrue(tag(name).fetchSemanticsNode().boundsInRoot.left >= origin + 440 * scale - 1)
+        }
+        input.assertTextContains(draft)
+        compose.waitForIdle()
+        captureUxScreenshot("dual")
+        compose.runOnIdle { fold.value = WorkspaceFold(false, 420.dp, 440.dp) }
+        assertTrue(tag("chat-composer").fetchSemanticsNode().boundsInRoot.bottom <= 420 * scale + 1)
+        input.assertTextContains(draft)
+    }
+
+    @Test fun rotateOpenChat() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("viewport") == "tablet")
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        val preview = PreviewEndpoint(english = true)
+        repeat(24) { preview.receivePreviewIM("c-1", "chat-project", "Review note $it") }
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(preview) } }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.openChat("bot-1", "s-1") }
+        val input = compose.onNodeWithTag("composer-input")
+        compose.runOnIdle { model.updateComposerText(model.selection, "Unsaved rotation draft") }
+        val history = compose.onNodeWithTag("chat-history")
+        history.performScrollToIndex(6)
+        val anchor = compose.onNodeWithText("Review note 2").assertIsDisplayed()
+        captureUxScreenshot("reading-start")
+        val toggle = compose.onNodeWithTag("conversation-list-toggle")
+        toggle.performClick()
+        compose.waitForIdle()
+        android.os.SystemClock.sleep(500)
+        captureUxScreenshot("reading-toggle")
+        anchor.assertIsDisplayed()
+        toggle.performClick()
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        try {
+            for ((angle, orientation) in listOf(
+                UiAutomation.ROTATION_FREEZE_90 to Configuration.ORIENTATION_PORTRAIT,
+                UiAutomation.ROTATION_FREEZE_0 to Configuration.ORIENTATION_LANDSCAPE
+            )) {
+                check(automation.setRotation(angle))
+                compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == orientation }
+                input.assertIsDisplayed().assertTextContains("Unsaved rotation draft")
+                compose.onNodeWithTag("session-tab-s-1").assertIsSelected()
+                if (orientation == Configuration.ORIENTATION_PORTRAIT) compose.onNodeWithTag("member-list").assertDoesNotExist()
+                else compose.onNodeWithTag("member-list").assertIsDisplayed()
+                // The system compositor can still be displaying the pre-rotation image.
+                automation.waitForIdle(500, 5_000)
+                captureUxScreenshot("rotation-$angle")
+                anchor.assertIsDisplayed()
+            }
+        } finally {
+            automation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+        }
+    }
+
+    @Test fun adaptiveChatWindow() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.changeLanguage(Language.zh) }
+        val preview = PreviewEndpoint(false)
+        val fixture = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                val result = preview.request(path, method, body)
+                if (path == "/api/v1/workspace") {
+                    result.asJsonObject.getAsJsonArray("sessions").single { it.asJsonObject.str("id") == "s-1" }
+                        .asJsonObject.addProperty("title", "移动端设计评审和本周发布计划 · Mobile design review")
+                }
+                return result
+            }
+        }
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(fixture) } }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.openChat("bot-1", "s-1") }
+        compose.waitUntil(10_000) { model.viewedConversation == "s-1" && !model.busy }
+        fun tag(name: String) = compose.onNodeWithTag(name)
+        val viewport = InstrumentationRegistry.getArguments().getString("viewport") ?: "phone"
+        val phone = viewport in listOf("phone", "split")
+        val pinned = viewport == "tablet"
+        if (phone) {
+            tag("rail-Bots").assertDoesNotExist()
+            tag("session-tab-bar").assertDoesNotExist()
+        } else {
+            tag("global-search-open").assertIsDisplayed()
+            val tab = tag("session-tab-s-1").assertIsSelected().assertIsDisplayed()
+            val close = tag("session-tab-close-s-1").assertIsDisplayed()
+            tab.assertHeightIsEqualTo(48.dp).assertWidthIsAtLeast(48.dp)
+            close.assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+            assertTrue(tab.fetchSemanticsNode().boundsInRoot.right <= close.fetchSemanticsNode().boundsInRoot.left)
+            if (pinned) tag("member-list").assertIsDisplayed() else tag("member-list").assertDoesNotExist()
+        }
+        for (theme in listOf(Appearance.light, Appearance.dark)) {
+            compose.runOnIdle { model.changeAppearance(theme) }
+            compose.waitForIdle()
+            captureUxScreenshot("chat-${theme.name}")
+        }
+        if (phone) {
+            compose.onNodeWithContentDescription("返回列表").performClick()
+            tag("member-list").assertIsDisplayed()
+            tag("primary-bottom-nav").assertIsDisplayed()
+            return
+        }
+        val toggle = tag("conversation-list-toggle")
+        toggle.performClick()
+        if (pinned) tag("member-list").assertDoesNotExist() else tag("member-list").assertIsDisplayed()
+        captureUxScreenshot("toggle")
+        toggle.performClick()
+        tag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-s-2"))
+        tag("session-tab-s-2").performClick().assertIsSelected()
+        tag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-s-1"))
+        tag("session-tab-s-1").performClick().assertIsSelected()
+        tag("session-tab-close-s-1").performClick()
+        compose.waitUntil(10_000) { "s-1" in model.sessionShelf.hidden }
+        assertTrue(model.book.sessions.any { it.id == "s-1" })
+        assertNotEquals("s-1", model.selection.conversation)
     }
 
     @Test fun ringRowsAndViewportSpecificSessionTabs() {
@@ -188,7 +324,9 @@ class SessionTabsUiTest {
             firstRow.fetchSemanticsNode().boundsInRoot.top)
         val pen = compose.onNodeWithTag("compose-bot-1").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp).fetchSemanticsNode().boundsInRoot
         val plus = compose.onNodeWithTag("create-pai").fetchSemanticsNode().boundsInRoot
-        assertEquals(pen.center.x, plus.center.x, 1f)
+        val trailing = if (wide) compose.onNodeWithTag("conversation-list-toggle").fetchSemanticsNode().boundsInRoot else plus
+        if (wide) assertTrue(plus.right <= trailing.left)
+        assertEquals(pen.center.x, trailing.center.x, 1f)
         assertEquals(pen.width, plus.width, 1f)
         compose.onAllNodes(hasAnyAncestor(hasTestTag("member-list")) and
             (hasText("Unread") or hasText("Recent") or hasText("Running") or hasText("Completed, read") or hasText("Completed, unread") or hasText("Needs you") or
@@ -289,7 +427,7 @@ class SessionTabsUiTest {
         val add = bounds("tablet-new-chat")
         val toggle = bounds("tablet-member-details")
         val bell = bounds("notification-bell")
-        assertTrue(bell.right <= tabs.left && bell.top > tabs.bottom)
+        assertTrue(bell.left >= tabs.left && bell.right <= add.left && bell.top >= tabs.top)
         assertTrue(add.right <= toggle.left + 2f)
         val history = bounds("chat-history")
         val composer = bounds("chat-composer")
@@ -352,7 +490,9 @@ class SessionTabsUiTest {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
-        compose.enterPreviewIfSignedOut(model)
+        val preview = PreviewEndpoint(english = true)
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(preview) } }
+        var unread = ""
         fun ready(predicate: () -> Boolean = { true }) = compose.waitUntil(10_000) { !model.busy && predicate() }
         ready { model.preview }
         val wide = compose.onAllNodesWithTag("session-tab-bar").fetchSemanticsNodes().isNotEmpty()
@@ -362,7 +502,12 @@ class SessionTabsUiTest {
         }
         fun closeTab(id: String) {
             compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-$id"))
-            compose.onNodeWithTag("session-tab-close-$id").assertIsDisplayed().performClick()
+            if (model.selection.conversation == id) {
+                compose.onNodeWithTag("session-tab-close-$id").assertIsDisplayed().performClick()
+            } else {
+                compose.onNodeWithTag("session-tab-$id").performTouchInput { longClick() }
+                compose.onNodeWithTag("tab-menu-close").performClick()
+            }
         }
         fun confirmClose(id: String, warning: String) {
             closeTab(id)
@@ -439,16 +584,13 @@ class SessionTabsUiTest {
             ready { "s-3" in model.sessionShelf.hidden }
             assertFalse(model.memberListCandidates().any { it.id == "s-3" })
             assertTrue(model.sessionTabs.entries.none { it.conversation == "s-3" })
-            // Receive a real preview reply while the app is inactive. Keep the unread tab in the background.
-            compose.runOnIdle { model.setActive(false); model.selectSession("bot-1", "s-4") }
-            ready { model.selection.conversation == "s-4" }
-            compose.runOnIdle { model.send("New activity", execute = false) }
-            ready { model.book.sessions.single { it.id == "s-4" }.unread }
-            compose.runOnIdle { model.selectSession("bot-1", "s-1") }
-            ready { model.selection.conversation == "s-1" }
-            compose.runOnIdle { model.setActive(true) }
-            ready()
-            confirmClose("s-4", "This conversation contains unread replies.")
+            // An archived webhook is read-only. Deliver a fresh offline preview message instead.
+            compose.runOnIdle {
+                unread = preview.receivePreviewIM("c-1", "unread-test", "New activity")
+                model.refresh()
+            }
+            ready { model.book.sessions.any { it.id == unread && it.unread } }
+            confirmClose(unread, "This conversation contains unread replies.")
             open("bot-2", "s-5")
             confirmClose("s-5", "This conversation needs your attention.")
             open("bot-1", "s-1")
@@ -460,7 +602,7 @@ class SessionTabsUiTest {
         protectedDelete("s-2", "This conversation contains unread replies.", "This conversation needs your attention.")
         protectedDelete("s-1", "Conversation attachments will also be deleted")
         if (!wide) protectedDelete("s-3", "This conversation is running.")
-        if (wide) protectedDelete("s-4", "This conversation contains unread replies.")
+        if (wide) protectedDelete(unread, "This conversation contains unread replies.")
         else protectedDelete("s-4", "“Archived design”")
         compose.closeChatMemberDetails()
         open("bot-3", "s-audit-draft")
@@ -475,29 +617,22 @@ class SessionTabsUiTest {
             model.changeLanguage(Language.en)
             model.changeAppearance(Appearance.dark)
         }
-        compose.enterPreviewIfSignedOut(model)
+        val preview = PreviewEndpoint(english = true)
+        val unread = preview.receivePreviewIM("c-1", "unread-test", "Review finished")
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(preview) } }
         fun ready(predicate: () -> Boolean = { true }) = compose.waitUntil(10_000) { !model.busy && predicate() }
         ready { model.signedIn && model.preview }
         val wide = compose.onAllNodesWithTag("session-tab-bar").fetchSemanticsNodes().isNotEmpty()
         fun session(id: String) = model.book.sessions.single { it.id == id }
 
-        // Send from the background without displaying the thread. A tablet would otherwise
-        // open it and enqueue a read receipt before the simulated reply arrives.
-        compose.runOnIdle {
-            model.setActive(false)
-            model.selectSession("bot-1", "s-4")
-            model.send("Review finished", execute = false)
-            model.selectSession("bot-1", "s-1")
-        }
+        compose.runOnIdle { model.selectSession("bot-1", "s-1") }
         // Pin the read fixture in the shortlist alongside the preview's other priority rows.
         compose.runOnIdle { model.updateComposerText(Selection("bot-1", "s-1"), "Planning notes") }
-        ready { session("s-4").unread && !session("s-4").needsYou && session("s-4").status != "running" }
+        ready { session(unread).unread && !session(unread).needsYou && session(unread).status != "running" }
         ready { model.selection.conversation == "s-1" && (!wide || model.viewedConversation == "s-1") }
-        compose.runOnIdle { model.setActive(true) }
-        ready()
 
         val fixtures = listOf(
-            "s-4" to SessionRingState.CompletedUnread,
+            unread to SessionRingState.CompletedUnread,
             "s-2" to SessionRingState.NeedsYou,
             "s-3" to SessionRingState.Running,
             "s-1" to SessionRingState.CompletedRead
@@ -592,31 +727,31 @@ class SessionTabsUiTest {
         if (wide) {
             assertRings("session-tab-bar", LinearDark, english = true)
             // Show the unread indicator alongside a read tab with only its title.
-            compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-s-4"))
+            compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-$unread"))
             screenshot("four-rings-tabs-dark")
             switchTheme(Language.zh, Appearance.light)
             assertRings("session-tab-bar", LinearLight, english = false)
-            compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-s-4"))
+            compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-$unread"))
             screenshot("four-rings-tabs-light")
             switchTheme(Language.en, Appearance.dark)
         }
 
         compose.openChatMemberDetails()
         assertRings("member-details", LinearDark, english = true)
-        compose.onNode(row("s-4", "member-details")).performScrollTo()
+        compose.onNode(row(unread, "member-details")).performScrollTo()
         screenshot("four-rings-details-dark")
         // Settings are outside the conversation screen: dismiss details before changing language.
         compose.closeChatMemberDetails()
         switchTheme(Language.zh, Appearance.light)
         compose.openChatMemberDetails("详情")
         assertRings("member-details", LinearLight, english = false)
-        compose.onNode(row("s-4", "member-details")).performScrollTo()
+        compose.onNode(row(unread, "member-details")).performScrollTo()
         screenshot("four-rings-details-light")
         // The exact same ring changes to gray as soon as its reply is marked read.
-        compose.onNode(hasText("已读") and hasAnyAncestor(row("s-4", "member-details"))).performClick()
-        ready { !session("s-4").unread }
-        compose.onNode(row("s-4", "member-details")).performScrollTo()
-        assertColor(ring("s-4", row("s-4", "member-details")).assertContentDescriptionEquals("已完成，已读"),
+        compose.onNode(hasText("已读") and hasAnyAncestor(row(unread, "member-details"))).performClick()
+        ready { !session(unread).unread }
+        compose.onNode(row(unread, "member-details")).performScrollTo()
+        assertColor(ring(unread, row(unread, "member-details")).assertContentDescriptionEquals("已完成，已读"),
             LinearLight.completedRead)
     }
 

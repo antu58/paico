@@ -52,3 +52,11 @@ OUT=$(python3 tests/run.py --start) || exit 1
   -Pandroid.testInstrumentationRunnerArguments.class=com.paico.mobile.McpUiTest#retryEmptyLightChinese) || exit 1
 adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 ```
+
+### 对话工作台与折叠屏
+
+复用一台空闲的现有只读模拟器。按 [MessageResourceUiTest](app/src/androidTest/java/com/paico/mobile/MessageResourceUiTest.kt) 文件头配置独立包、回环网关和 `ANDROID_SERIAL`，用 `am instrument` 传入 `-e runId "${OUT##*/}" -e viewport tablet -e class com.paico.mobile.SessionTabsUiTest#方法名`。每次只选目标方法，检查 `OK (1 test)`，从本轮截图目录的 `skiff-android-ux` 拉取图片。若临时调整尺寸、密度或旋转，结束后恢复原值。
+
+- `adaptiveChatWindow` 验证长标题、热区、横滚、切换、关闭与历史保留，或手机返回列表。按当前窗口传 `viewport`，例如 1280×800dp 用 `tablet`、800×1200 用 `portrait`、720×800 用 `fold`、520×800 用 `split`、360×800 用 `phone`。
+- `tabletResizeKeepsConversationAndDraft` 用横屏 1280×800dp，连续改变宿主宽度，核对焦点、草稿、详情和侧栏，注入水平和竖直分隔位置。铰链硬件上报需另测。自然方向为横屏且自动旋转开启时，`rotateOpenChat` 验证真实旋转并返回。
+- `hiddenTabLifecycleAndProtectedHistoryDeletion` 验证长按后台标签、取消和确认、从历史恢复及删除保护。纯逻辑用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.SessionTabsTest`。

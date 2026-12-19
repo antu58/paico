@@ -29,13 +29,21 @@ internal data class SessionShelf(
         it.id !in hidden && (it.closedAt.isEmpty() || it.id in reopened)
     }
     fun visible(
-        sessions: List<Conversation>, bot: String, draftIds: Set<String> = emptySet(), reservedDrafts: Int = 0
-    ): List<Conversation> = visibleConversations(listCandidates(sessions.filter { it.botId == bot }), draftIds, reservedDrafts)
+        sessions: List<Conversation>, bot: String, draftIds: Set<String> = emptySet(), reservedDrafts: Int = 0,
+        current: Selection? = null
+    ): List<Conversation> {
+        val candidates = listCandidates(sessions.filter { it.botId == bot })
+        val rows = visibleConversations(candidates, draftIds, reservedDrafts)
+        // History and search may open a session beyond the four ordinary shortcuts.
+        if (current?.bot != bot) return rows
+        return rows + candidates.filter { (it.id == current.conversation || it.id in reopened) && it !in rows }
+            .sortedWith(conversationOrder)
+    }
 
     fun tabs(
         sessions: List<Conversation>, selection: Selection, draftIds: Set<String> = emptySet(), reservedDrafts: Int = 0
     ): SessionTabs {
-        val entries = visible(sessions, selection.bot, draftIds, reservedDrafts).map { Selection(it.botId, it.id) }
+        val entries = visible(sessions, selection.bot, draftIds, reservedDrafts, selection).map { Selection(it.botId, it.id) }
         return SessionTabs(entries, selection.takeIf { it in entries })
     }
 }

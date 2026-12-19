@@ -264,6 +264,7 @@ final class PaiCoUITests: XCTestCase {
             let secrets = app.buttons["skiff-secrets"].firstMatch
             XCTAssertTrue(secrets.waitForExistence(timeout: 5))
             XCTAssertTrue(engine.label.contains("闲置"), engine.label)
+            if !phone { XCTAssertFalse(engine.label.contains("已登录"), engine.label) }
             XCTAssertTrue(secrets.label.contains("密钥"))
             if phone { XCTAssertGreaterThan(secrets.frame.minY, app.buttons["skiff-profile-skills"].frame.minY) }
             capture("me")
@@ -273,12 +274,14 @@ final class PaiCoUITests: XCTestCase {
             if phone { app.swipeDown() }
             app.buttons["skiff-pai-engine"].firstMatch.tap()
             XCTAssertTrue(app.staticTexts["skiff-storage-category-0"].waitForExistence(timeout: 8))
-            XCTAssertTrue(app.buttons["cloud-refresh-codex"].firstMatch.waitForExistence(timeout: 8))
+            let model = app.buttons["cloud-chat"].firstMatch
+            XCTAssertTrue(model.waitForExistence(timeout: 8))
+            XCTAssertTrue(model.label.contains("gemini-pro"), model.label)
             capture("engine")
-            let refresh = app.buttons["cloud-refresh-codex"].firstMatch
+            let account = app.buttons["cloud-linked-google"].firstMatch
             if phone { XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].exists) }
             app.swipeUp()
-            XCTAssertTrue(refresh.isHittable)
+            XCTAssertTrue(account.isHittable)
             capture("models")
             app.navigationBars["派派引擎"].buttons.firstMatch.tap()
             XCTAssertTrue(secrets.waitForExistence(timeout: 5))
@@ -1210,6 +1213,104 @@ final class PaiCoUITests: XCTestCase {
             app.terminate()
         }
     }
+    @MainActor func testCompactChatDrawer() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad compact window") }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-compact-workbench", "--preview-dark",
+                               "--preview-sidebar-pattern-b", "--preview-notifications", "--preview-session-switch", "--preview-running"]
+        app.launch()
+        let window = app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"]
+        XCTAssertTrue(window.waitForExistence(timeout: 15))
+        let toggle = app.buttons["skiff-toggle-sidebar"]
+        let recent = app.buttons["skiff-sidebar-session-preview-recent"]
+        XCTAssertFalse(recent.exists)
+        toggle.tap()
+        XCTAssertTrue(recent.waitForExistence(timeout: 5))
+        XCTAssertEqual(recent.frame.minX - app.buttons["skiff-rail-bots"].frame.midX, 42, accuracy: 2)
+        screenshot("Chat-compact-drawer")
+        recent.tap()
+        XCTAssertTrue(recent.waitForNonExistence(timeout: 5))
+        let tab = app.buttons["skiff-tablet-tab-preview-recent"]
+        let close = app.buttons["skiff-close-session-preview-recent"]
+        XCTAssertTrue(tab.isSelected && close.isHittable)
+        XCTAssertLessThanOrEqual(close.frame.maxX, app.buttons["skiff-notification-bell"].frame.minX)
+        screenshot("Chat-compact-selected")
+        tab.swipeRight()
+        let first = app.buttons["skiff-tablet-tab-pattern-attention"]
+        XCTAssertTrue(first.isHittable)
+        first.tap()
+        XCTAssertTrue(first.isSelected)
+        toggle.tap()
+        XCTAssertTrue(recent.waitForExistence(timeout: 5))
+        recent.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.descendants(matching: .any)["skiff-chat-composer"].value as? String, "Status update")
+    }
+
+    @MainActor func testChatSidebarAndTabTargets() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad conversation tabs") }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let original = XCUIDevice.shared.orientation
+        defer { app.terminate(); XCUIDevice.shared.orientation = original }
+        for theme in ["light", "dark"] {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications", "--preview-session-switch",
+                                   "--preview-sidebar-pattern-b", "--preview-zh", "--preview-" + theme]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let toggle = app.buttons["skiff-toggle-sidebar"]
+            let plus = app.buttons["skiff-add-member"]
+            let recent = app.buttons["skiff-sidebar-session-preview-recent"]
+            XCTAssertTrue(recent.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.buttons["skiff-global-search"].isHittable)
+            XCTAssertFalse(app.buttons["筛选派派"].exists)
+            XCTAssertLessThanOrEqual(app.staticTexts["skiff-workspace-title"].frame.maxX, plus.frame.minX)
+            XCTAssertLessThanOrEqual(plus.frame.maxX, toggle.frame.minX)
+            recent.tap()
+            let tab = app.buttons["skiff-tablet-tab-preview-recent"]
+            let close = app.buttons["skiff-close-session-preview-recent"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            XCTAssertTrue(tab.isSelected)
+            for button in [plus, toggle, tab, close] {
+                XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+                XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+            }
+            XCTAssertLessThanOrEqual(tab.frame.maxX, close.frame.minX)
+            XCTAssertFalse(app.buttons["skiff-close-session-pattern-attention"].exists)
+            screenshot("Chat-wide-" + theme)
+            toggle.tap()
+            XCTAssertTrue(plus.waitForNonExistence(timeout: 4))
+            XCTAssertTrue(tab.isSelected)
+            XCUIDevice.shared.orientation = .portrait
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+            XCTAssertLessThan(app.frame.width, app.frame.height)
+            XCTAssertTrue(close.isHittable)
+            screenshot("Chat-portrait-" + theme)
+            if theme == "light" {
+                let unread = app.buttons["skiff-tablet-tab-pattern-unread"]
+                unread.press(forDuration: 0.8)
+                app.buttons["关闭会话"].firstMatch.tap()
+                let alert = app.alerts.firstMatch
+                XCTAssertTrue(alert.waitForExistence(timeout: 4))
+                XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "未读")).firstMatch.exists)
+                alert.buttons["关闭"].tap()
+                XCTAssertTrue(unread.waitForNonExistence(timeout: 4))
+                XCTAssertTrue(tab.isSelected)
+            }
+            app.buttons["skiff-tablet-tab-pattern-attention"].tap()
+            XCTAssertTrue(app.buttons["skiff-close-session-pattern-attention"].waitForExistence(timeout: 4))
+            XCTAssertFalse(close.exists)
+            toggle.tap()
+            XCTAssertTrue(plus.waitForExistence(timeout: 4))
+            recent.tap()
+            XCTAssertTrue(close.waitForExistence(timeout: 4))
+            app.terminate()
+        }
+    }
+
     @MainActor func testSidebarB2SparseReadOnlyAppearance() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -1860,6 +1961,48 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testTabletAvatarMenuAccountAndCancelLogout() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad avatar menu") }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-light", "--preview-profile",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let signedIn = app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"]
+        XCTAssertTrue(signedIn.waitForExistence(timeout: 15))
+        let menu = app.buttons["skiff-tablet-user-menu"]
+        menu.tap()
+        XCTAssertTrue(app.buttons["设置"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["林峰"].exists)
+        XCTAssertFalse(app.buttons["账号中心"].exists)
+        XCTAssertTrue(app.buttons["退出登录"].exists)
+        screenshot("Tablet-avatar-menu")
+        app.buttons["设置"].tap()
+        let account = app.buttons["skiff-account-center"]
+        XCTAssertTrue(account.waitForExistence(timeout: 5))
+        let engine = app.buttons["skiff-pai-engine"].label
+        XCTAssertTrue(engine.contains("派派引擎") && engine.contains("闲置"), engine)
+        XCTAssertFalse(engine.contains("Codex") || engine.contains("Agy"), engine)
+        screenshot("Tablet-settings")
+        account.tap()
+        XCTAssertTrue(app.buttons["skiff-account-email"].waitForExistence(timeout: 5))
+        screenshot("Tablet-account")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(account.waitForExistence(timeout: 5))
+        app.buttons["关闭"].firstMatch.tap()
+        XCTAssertTrue(account.waitForNonExistence(timeout: 5))
+        menu.tap()
+        app.buttons["退出登录"].tap()
+        XCTAssertTrue(app.buttons["退出"].waitForExistence(timeout: 5))
+        screenshot("Tablet-logout-confirmation")
+        // iPad popovers use a tap outside as the native cancel action.
+        if app.buttons["取消"].exists { app.buttons["取消"].tap() }
+        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap() }
+        XCTAssertTrue(app.buttons["退出"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(signedIn.exists && menu.isHittable)
+    }
+
     @MainActor func testTabletSettingsAndReadOnlyTransferNotification() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -1875,7 +2018,7 @@ final class PaiCoUITests: XCTestCase {
                 menu.tap()
                 let settings = app.buttons["Settings"]
                 XCTAssertTrue(settings.waitForExistence(timeout: 8))
-                XCTAssertTrue(app.buttons["Account center"].exists)
+                XCTAssertFalse(app.buttons["Account center"].exists)
                 XCTAssertTrue(app.buttons["Sign out"].exists)
                 XCTAssertFalse(app.buttons["Language"].exists)
                 screenshot("Tablet user menu " + theme)
@@ -2376,11 +2519,10 @@ final class PaiCoUITests: XCTestCase {
                 button("设置").tap()
                 checkBar("设置")
                 shot("settings")
-                button("关闭").tap()
-                button("skiff-tablet-user-menu").tap()
-                button("账号中心").tap()
+                button("skiff-account-center").tap()
                 checkBar("账号中心")
                 shot("account")
+                app.navigationBars.buttons.firstMatch.tap()
                 button("关闭").tap()
             }
             showProjects(app)
@@ -2966,9 +3108,9 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(storage.waitForExistence(timeout: 5))
                 screenshot("Stage3 profile cloud storage " + suffix)
             } else {
-                app.buttons["skiff-tablet-user-menu"].firstMatch.tap()
+                showPaiSettings(app)
             }
-            let account = app.buttons[UIDevice.current.userInterfaceIdiom == .phone ? "skiff-account-center" : (zh ? "账号中心" : "Account center")].firstMatch
+            let account = app.buttons["skiff-account-center"].firstMatch
             XCTAssertTrue(account.waitForExistence(timeout: 10))
             account.tap()
             let centerTitle = zh ? "账号中心" : "Account center"
@@ -4321,8 +4463,8 @@ final class PhoneAuthUITests: XCTestCase {
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
             if !phone { app.buttons["skiff-rail-projects"].tap() }
-            app.buttons[phone ? "skiff-phone-tab-me" : "skiff-tablet-user-menu"].firstMatch.tap()
-            let center = app.buttons[phone ? "skiff-account-center" : (zh ? "账号中心" : "Account center")].firstMatch
+            showPaiSettings(app)
+            let center = app.buttons["skiff-account-center"].firstMatch
             XCTAssertTrue(center.waitForExistence(timeout: 8))
             center.tap()
             let phoneRow = app.buttons["skiff-account-phone"]

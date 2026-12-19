@@ -97,7 +97,7 @@ class NotificationNavigationUiTest {
             val bell = compose.onNodeWithTag("notification-bell").fetchSemanticsNode().boundsInRoot
             val toggle = compose.onNodeWithTag("tablet-member-details").fetchSemanticsNode().boundsInRoot
             assertTrue(bell.right <= toggle.left + 1f)
-            assertTrue(bell.top > toggle.bottom)
+            assertEquals(toggle.center.y, bell.center.y, 1f)
         }
         fun currentTabs() {
             assertEquals(model.memberShortcuts(model.selection.bot).map { it.id }, model.sessionTabs.entries.map { it.conversation })

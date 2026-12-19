@@ -127,7 +127,7 @@ class Stage3ScreenshotUiTest {
                 val add = compose.onNodeWithTag("tablet-new-chat").fetchSemanticsNode().boundsInRoot
                 val toggle = compose.onNodeWithTag("tablet-member-details").fetchSemanticsNode().boundsInRoot
                 val details = compose.onNodeWithTag("member-details-top-bar").fetchSemanticsNode().boundsInRoot
-                assertTrue(bell.right <= tabs.left && add.right <= toggle.left + 1f)
+                assertTrue(bell.left >= tabs.left && bell.right <= add.left && add.right <= toggle.left + 1f)
                 val divider = compose.onNodeWithTag("member-details-divider").fetchSemanticsNode().boundsInRoot
                 val side = compose.onNodeWithTag("member-details-sidebar").fetchSemanticsNode().boundsInRoot
                 assertEquals(tabs.bottom, divider.top, 2f)

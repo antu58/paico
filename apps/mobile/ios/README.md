@@ -50,3 +50,9 @@
 ```
 
 将测试目标替换为 `-only-testing:PaiCoUITests` 可运行 UI 测试。测试存储、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。
+
+iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包名（如 `SKIFF_BUNDLE_ID=com.paico.app.uitest`），按需替换上面的 `-only-testing:PaiCoTests`。
+
+- `-only-testing:PaiCoTests/PaiCoTests/testChatWindowContinuity` 在同一宿主窗口切换 1000、740、510、600、960 pt，检查当前会话和草稿，并截图长标题与多标签。
+- `-only-testing:PaiCoUITests/PaiCoUITests/testChatSidebarAndTabTargets` 验证横竖屏、明暗主题、折展与标签热区。`testCompactChatDrawer` 在隔离预览中限定 600 pt，验证浮层选取、横滚与草稿。
+- `-only-testing:PaiCoUITests/PaiCoUITests/testTabletAvatarMenuAccountAndCancelLogout` 验证头像菜单、设置进入账号中心和取消退出。

@@ -75,13 +75,15 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 
 @Composable
-fun BotScreen(model: AppModel, wide: Boolean) {
+internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = null) {
     val restoredRealText = rememberSaveable(model.workspace.account?.subject,
         saver = listSaver<List<String>, String>(save = { model.exportRealComposerText() }, restore = { it })) {
         emptyList<String>()
     }
     LaunchedEffect(restoredRealText) { model.importRealComposerText(restoredRealText) }
     var phoneChat by rememberSaveable { mutableStateOf(false) }
+    var collapsed by rememberSaveable { mutableStateOf(false) }
+    var drawer by remember { mutableStateOf(false) }
     val pushNavigation = model.pushNavigationVersion
     var detailsMemberId by rememberSaveable(pushNavigation) { mutableStateOf("") }
     var wideProfileVisible by remember(pushNavigation) { mutableStateOf(false) }
@@ -105,6 +107,7 @@ fun BotScreen(model: AppModel, wide: Boolean) {
             detailsMemberId = ""
             model.consumeChatNavigation()
         } else if (model.chatNavigation > 0) {
+            drawer = false
             phoneChat = true
             detailsMemberId = ""
             model.consumeChatNavigation()
@@ -116,12 +119,16 @@ fun BotScreen(model: AppModel, wide: Boolean) {
     val realConversation = model.book.sessions.find { it.id == model.selection.conversation && it.botId == bot?.id }
     val conversation = realConversation ?: model.activeSessionDraft?.render()
     fun open(id: String, session: String) {
+        drawer = false
         model.selectSession(id, session)
         if (!wide) detailsMemberId = ""
         phoneChat = true
     }
-    LaunchedEffect(bot?.id) {
-        if (wide && detailsMemberId.isNotBlank()) detailsMemberId = bot?.id.orEmpty()
+    LaunchedEffect(wide, bot?.id) {
+        if (wide) {
+            phoneChat = bot != null
+            if (detailsMemberId.isNotBlank()) detailsMemberId = bot?.id.orEmpty()
+        }
     }
     val chatVisible = (wide || phoneChat) && bot != null
     ReportDetailVisibility(!wide && phoneChat)
@@ -135,42 +142,45 @@ fun BotScreen(model: AppModel, wide: Boolean) {
     var visibleRing by remember { mutableStateOf<String?>(null) }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(linear.canvas)) {
-        val listWidth = when {
-            maxWidth >= 1100.dp -> 268.dp
-            maxWidth >= 900.dp -> 244.dp
-            else -> 236.dp
+        val pinned = dual != null || maxWidth + RailWidth >= 960.dp
+        val listWidth = dual?.let { it.start - RailWidth } ?: 280.dp
+        val chatWidth = dual?.let { maxWidth + RailWidth - it.end } ?: maxWidth
+        val detailsWidth = (chatWidth * 0.32f).coerceIn(284.dp, 324.dp)
+        val minChatWidth = 400.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
+        val inlineDetails = chatWidth >= detailsWidth + minChatWidth + 1.dp
+        val roomForList = !details || dual != null || maxWidth >= listWidth + detailsWidth + minChatWidth + 2.dp
+        val showMemberList = if (wide) bot == null || (pinned && !collapsed && roomForList) else !phoneChat
+        val overlay = wide && !pinned && drawer && !showMemberList
+        LaunchedEffect(pinned, wide) { drawer = false }
+        BackHandler(overlay) { drawer = false }
+        val members = @Composable {
+            MemberList(
+                model, wide, open = ::open, create = { createMember = true }, listState = membersState,
+                collapse = if (!wide || bot == null) null else ({ if (pinned) collapsed = true else drawer = false }),
+                onRing = { id, visible -> if (visible) visibleRing = id else if (visibleRing == id) visibleRing = null }
+            )
         }
-        // On portrait tablets trade the member list for details before shrinking the conversation.
-        val detailsWidth = (maxWidth * 0.32f).coerceIn(284.dp, 324.dp)
-        val minChatWidth = 420.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
-        val showMemberList = when {
-            !wide -> !phoneChat
-            !details -> true
-            else -> maxWidth >= listWidth + detailsWidth + minChatWidth + 2.dp
-        }
-        val conversationVisible = chatVisible && (wide || !details)
+        val conversationVisible = chatVisible && (!details || (wide && inlineDetails))
         DisposableEffect(conversationVisible, realConversation?.id) {
             model.viewConversation(if (conversationVisible) realConversation?.id.orEmpty() else "")
             onDispose { model.viewConversation("") }
         }
         Row(Modifier.fillMaxSize()) {
             if (showMemberList) {
-                Box(
-                    if (wide) Modifier.width(listWidth).fillMaxHeight().background(linear.navigation)
-                    else Modifier.fillMaxSize().background(linear.canvas)
-                ) {
-                    MemberList(
-                        model, wide, open = ::open,
-                        create = { createMember = true }, listState = membersState,
-                        onRing = { id, visible -> if (visible) visibleRing = id else if (visibleRing == id) visibleRing = null }
-                    )
-                }
-                if (wide) VerticalDivider(Modifier.fillMaxHeight().testTag("member-list-divider"), color = linear.border)
+                Box(if (wide) Modifier.width(listWidth).fillMaxHeight() else Modifier.fillMaxSize()) { members() }
+                if (wide && dual == null) VerticalDivider(Modifier.testTag("member-list-divider"), color = linear.hairline)
             }
+            if (dual != null) Spacer(Modifier.width(dual.end - dual.start + if (showMemberList) 0.dp else listWidth))
             if (chatVisible && (wide || !details)) {
                 Column(Modifier.weight(1f).fillMaxHeight().background(linear.canvas)) {
                     if (wide) SessionTabBar(
                         model, bot, details, visibleRing = visibleRing.takeIf { showMemberList },
+                        expand = if (showMemberList || overlay) null else ({
+                            if (pinned) {
+                                if (!roomForList) detailsMemberId = ""
+                                collapsed = false
+                            } else drawer = true
+                        }),
                         onSelect = { open(it.bot, it.conversation) },
                         onClose = ::requestCloseTab,
                         onDetails = { detailsMemberId = if (details) "" else bot.id }
@@ -183,14 +193,13 @@ fun BotScreen(model: AppModel, wide: Boolean) {
                                 onDetails = { detailsMemberId = if (details) "" else bot.id },
                                 details = details,
                                 profileVisible = wide && details && wideProfileVisible,
-                                input = model.composerText(model.selection),
                                 updateDraft = { id, value -> model.updateComposerText(Selection(bot.id, id), value) },
                                 submitDraft = { id, submitted, interrupt ->
                                     model.submitComposerText(Selection(bot.id, id), submitted, interrupt)
                                 }
                             )
                         }
-                        if (wide && detailMember != null) {
+                        if (wide && inlineDetails && detailMember != null) {
                             VerticalDivider(Modifier.fillMaxHeight().testTag("member-details-divider"), color = linear.border)
                             Box(
                                 Modifier.width(detailsWidth).fillMaxHeight()
@@ -214,13 +223,20 @@ fun BotScreen(model: AppModel, wide: Boolean) {
                 EmptyState(model.t("选择或新建派派", "Choose or create a Pai"), Modifier.weight(1f))
             }
         }
-        if (detailMember != null && !wide) Column(Modifier.fillMaxSize().background(linear.canvas)) {
+        if (overlay) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .24f))
+                .clickable(onClickLabel = model.t("收起会话列表", "Hide conversations")) { drawer = false })
+            Surface(Modifier.width(listWidth).fillMaxHeight(), color = linear.canvas) { members() }
+        }
+        if (detailMember != null && (!wide || !inlineDetails)) Column(
+            Modifier.align(Alignment.CenterEnd).width(chatWidth).fillMaxHeight().background(linear.canvas)
+        ) {
             PageTopBar(model, model.memberName(detailMember), back = { detailsMemberId = "" })
             Box(Modifier.weight(1f)) {
                 MemberDetails(
                     model, detailMember, { deleteMember = detailMember },
                     ::requestDelete, { detailsMemberId = "" },
-                    select = { open(detailMember.id, it) },
+                    select = { detailsMemberId = ""; open(detailMember.id, it) },
                     showHeader = false
                 )
             }
@@ -303,22 +319,6 @@ private fun sessionWarnings(model: AppModel, session: Conversation) = listOfNotN
     if (session.needsYou) model.t("该会话仍需要你处理。", "This conversation needs your attention.") else null
 )
 
-/** Nested conversation headers share the crisp Skiff single-tier height without redundant status-bar inset. */
-@Composable
-private fun MemberTopBar(
-    title: @Composable () -> Unit,
-    wide: Boolean = false,
-    navigationIcon: @Composable () -> Unit = {},
-    actions: @Composable RowScope.() -> Unit = {}
-) {
-    LinearTopBar(
-        title = title,
-        navigationIcon = navigationIcon,
-        containerColor = if (wide) linear.navigation else linear.canvas,
-        actions = actions
-    )
-}
-
 // Both row trailing slots share the top bar right inset and center line.
 private val SidebarSlot = 48.dp
 // List outer inset (8dp) + this inset (8dp) matches LinearTopBar title.
@@ -327,10 +327,14 @@ private val SidebarLeadingInset = 8.dp
 @Composable
 private fun MemberList(
     model: AppModel, wide: Boolean,
-    open: (String, String) -> Unit, create: () -> Unit, listState: LazyListState, onRing: (String, Boolean) -> Unit
+    open: (String, String) -> Unit, create: () -> Unit, listState: LazyListState,
+    collapse: (() -> Unit)?, onRing: (String, Boolean) -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
-        MemberTopBar(title = { Text(pageTitle(model, Page.Bots)) }, wide = wide, actions = {
+        LinearTopBar(title = {
+            if (wide) Text(pageTitle(model, Page.Bots), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            else Text(pageTitle(model, Page.Bots))
+        }, expandedHeight = if (wide) 52.dp else navigationBarHeight, actions = {
             if (!wide) {
                 NotificationBell(model)
             }
@@ -341,6 +345,7 @@ private fun MemberList(
                 modifier = Modifier.testTag("create-pai"),
                 enabled = !model.busy
             )
+            if (collapse != null) ConversationListToggle(model, true, collapse)
         })
         if (model.workspace.bots.isEmpty()) {
             EmptyState(model.t("暂无派派", "No Pais"), Modifier.weight(1f).testTag("member-list-empty"))
@@ -352,7 +357,7 @@ private fun MemberList(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(model.workspace.bots.sortedByDescending { it.kind == "secretary" }, key = { it.id }) { member ->
-                    val sessions = model.conversationRows(member.id, sidebar = true)
+                    val sessions = model.conversationRows(member.id, sidebar = true, wide = wide)
                     val deleting = member.deletingAt.isNotEmpty()
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(
@@ -439,7 +444,7 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, selec
     val emphasized = selected || state != SessionRingState.CompletedRead
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(LinearTokens.md)
-            .background(if (selected) linear.selectionBg else Color.Transparent)
+            .background(if (!selected) Color.Transparent else if (LocalWide.current) linear.chatSelection else linear.selectionBg)
             .testTag("conversation-row-${session.id}").clickable(onClick = open)
             .padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -574,7 +579,7 @@ internal fun sessionTitle(model: AppModel, s: Conversation) =
 @Composable
 private fun Chat(
     model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, onBack: (() -> Unit)?,
-    onDetails: () -> Unit, details: Boolean, input: String, updateDraft: (String, String) -> Unit,
+    onDetails: () -> Unit, details: Boolean, updateDraft: (String, String) -> Unit,
     submitDraft: (String, String, Boolean) -> Unit, profileVisible: Boolean
 ) {
     val hasDraft = model.hasDraftContent(model.selection)
@@ -624,7 +629,7 @@ private fun Chat(
         messages.indexOfFirst { it.id == target.messageId }.takeIf { it >= 0 }
             ?: unlinkedWorkers.indexOfFirst { it.id == target.messageId }.takeIf { it >= 0 }?.plus(messages.size)
     } ?: -1
-    var followBottom by remember(conversation?.id) { mutableStateOf(searchTarget == null) }
+    var followBottom by rememberSaveable(conversation?.id) { mutableStateOf(searchTarget == null) }
     LaunchedEffect(searchTarget, searchIndex) {
         if (searchTarget != null && searchIndex >= 0) {
             followBottom = false
@@ -644,22 +649,25 @@ private fun Chat(
             }
         }
     }
-    LaunchedEffect(list, conversation?.id) {
-        snapshotFlow { list.canScrollForward }.collect { if (!it && model.searchMessageTarget == null) followBottom = true }
-    }
     val latestContent by rememberUpdatedState(live?.text to local)
     LaunchedEffect(list, conversation?.id) {
-        // Follow measured changes without waiting for a timer or scrolling on an overlay toggle.
-        snapshotFlow { Triple(list.layoutInfo.totalItemsCount, latestContent, list.layoutInfo.viewportSize) }
-            .conflate().collect { (count, _, _) ->
-                if (followBottom && count > 1 && list.canScrollForward &&
-                    model.searchMessageTarget?.sessionId != conversation?.id) {
-                    list.requestScrollToItem(count - 1)
+        fun layout() = Triple(list.layoutInfo.totalItemsCount, latestContent, list.layoutInfo.viewportSize)
+        var previous = layout()
+        // A scroll away from the bottom without a layout change also covers wheel and accessibility scrolling.
+        snapshotFlow { layout() to list.canScrollForward }.conflate().collect { (current, canScroll) ->
+            val count = current.first
+            if (count > 0 && model.searchMessageTarget?.sessionId != conversation?.id) {
+                when {
+                    !canScroll -> followBottom = true
+                    current == previous -> followBottom = false
+                    followBottom && count > 1 -> list.requestScrollToItem(count - 1)
                 }
             }
+            previous = current
+        }
     }
     Column(Modifier.fillMaxSize().background(linear.canvas)) {
-        if (!wide) MemberTopBar(
+        if (!wide) LinearTopBar(
             title = {
                 val source = conversation?.let { sourceLabel(model, it) }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -671,7 +679,6 @@ private fun Chat(
                     source?.let { LinearStatus(it) }
                 }
             },
-            wide = false,
             navigationIcon = {
                 if (onBack != null) LinearIconAction("‹", model.t("返回列表", "Back to list"), onBack)
             },
@@ -719,11 +726,11 @@ private fun Chat(
                 EmptyState(model.t("开启新对话", "Start a conversation"), Modifier.fillMaxSize().testTag("chat-history-empty"))
             } else {
                 LazyColumn(
-                    Modifier.fillMaxSize().testTag("chat-history"),
+                    Modifier.fillMaxSize().testTag("chat-history").padding(top = if (wide) 8.dp else 0.dp),
                     state = list,
                     contentPadding = PaddingValues(
                         start = if (wide) 24.dp else 14.dp, end = if (wide) 24.dp else 14.dp,
-                        top = if (wide) 20.dp else 16.dp, bottom = 52.dp
+                        top = if (wide) 12.dp else 16.dp, bottom = 52.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -871,6 +878,7 @@ private fun Chat(
                 }
             }
         }
+        val input = model.composerText(model.selection)
         ChatComposer(model, conversation, input, { updateDraft(conversation.id, it) }, drafts, history) { interrupt ->
             searchTarget?.let(model::consumeSearchMessageTarget)
             highlighted = null

@@ -58,6 +58,19 @@ class SessionTabsTest {
         assertEquals(6, shelf.visible(history + priority, "a", setOf("h6", "u")).size)
     }
 
+    @Test fun activeHistorySurvivesFullShortlistUntilClosed() {
+        val urgent = (1..5).map { Conversation("r$it", "a", status = "running") }
+        val sessions = urgent + a.session()
+        val tabs = SessionShelf().tabs(sessions, a)
+        assertEquals(a, tabs.active)
+        assertEquals(a, tabs.entries.last())
+        assertEquals(6, tabs.entries.size)
+        val switched = SessionShelf().reopen(a.session()).tabs(sessions, Selection("a", "r1"))
+        assertTrue(a in switched.entries)
+        assertNull(SessionShelf().hide(a.session()).tabs(sessions, a).active)
+        assertNull(SessionShelf().tabs(urgent, a).active)
+    }
+
     @Test fun onlyTextOrAttachmentsSurviveLeavingTheComposer() {
         val draft = NewSessionDraft(SessionDraftKey("account", "a"))
         for (blank in listOf("", " \n\t", "\u3000")) {

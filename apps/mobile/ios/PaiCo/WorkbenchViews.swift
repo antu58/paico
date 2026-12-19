@@ -79,8 +79,6 @@ struct SessionTabs: Equatable {
         if let temporary, !valid.contains(temporary) { self.temporary = nil }
         select(botID: botID, visible: entries.filter { valid.contains($0) && $0 != temporary })
     }
-
-    static func showsTabBar(size: UserInterfaceSizeClass?) -> Bool { size == .regular }
 }
 
 // A pending decision stays visible while background work continues.
@@ -224,24 +222,21 @@ struct WorkspaceList: View {
     @State private var newRecord: NewRecord?
     @State private var localSearch = ""
     @State private var showsSearchBar = false
-    var externalSearch: Binding<String>?
     var isRoot = true
     var embeddedSidebar = false
     var tabletRoot = false
 
-    private var searchBinding: Binding<String> { externalSearch ?? $localSearch }
-    private var search: String { area == .nodes ? "" : searchBinding.wrappedValue }
+    private var search: String { area == .nodes ? "" : localSearch }
     private var w: Workspace { state.workspace }
 
     init(area: Area, selected: String? = nil, selectedSession: String? = nil,
          select: ((String, String?) -> Void)? = nil, chooseArea: ((Area) -> Void)? = nil,
          botPath: Binding<[Destination]> = .constant([]), isRoot: Bool = true,
-         embeddedSidebar: Bool = false, tabletRoot: Bool = false, externalSearch: Binding<String>? = nil) {
+         embeddedSidebar: Bool = false, tabletRoot: Bool = false) {
         self.area = area
         self.selected = selected; self.selectedSession = selectedSession; self.select = select; self.chooseArea = chooseArea
         self.isRoot = isRoot
         self.embeddedSidebar = embeddedSidebar; self.tabletRoot = tabletRoot
-        self.externalSearch = externalSearch
         _botPath = botPath
     }
 
@@ -250,7 +245,7 @@ struct WorkspaceList: View {
             if !embeddedSidebar {
                 if area != .nodes && showsSearchBar {
                     SkiffSearchField(placeholder: area == .bots ? p.text("筛选派派", "Filter Pais") : p.text("搜索", "Search"),
-                                     text: searchBinding,
+                                     text: $localSearch,
                                      clearLabel: p.text("清除搜索", "Clear search"))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
@@ -262,7 +257,7 @@ struct WorkspaceList: View {
             listContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background((embeddedSidebar ? SkiffTheme.sidebar : area == .nodes ? ProfileStyle.canvas : SkiffTheme.canvas).ignoresSafeArea())
+        .background((embeddedSidebar && area != .bots ? SkiffTheme.sidebar : area == .nodes ? ProfileStyle.canvas : SkiffTheme.canvas).ignoresSafeArea())
         .navigationTitle(embeddedSidebar ? "" : area.label(p))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -291,7 +286,7 @@ struct WorkspaceList: View {
                        systemImage: area == .projects ? "line.3.horizontal.decrease" : "magnifyingglass") {
                     withAnimation(.easeInOut(duration: 0.16)) {
                         showsSearchBar.toggle()
-                        if !showsSearchBar { searchBinding.wrappedValue = "" }
+                        if !showsSearchBar { localSearch = "" }
                     }
                 }
             }
@@ -465,7 +460,7 @@ struct WorkspaceList: View {
                 let status = SidebarSessionStatus.resolve(c, collaborations: w.collaborations)
                 target(bot.id, conversation: c.id) {
                     SidebarSessionLabel(conversation: c, status: status, selected: isSelected)
-                        .background(isSelected ? SkiffTheme.selectionBg : Color.clear,
+                        .background(isSelected ? SkiffTheme.chatSelection : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -1815,7 +1810,7 @@ struct SidebarSessionLabel: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     ConversationPreview(conversation: conversation)
-                        .font(.subheadline)
+                        .font(.subheadline.weight(selected ? .medium : .regular))
                         .foregroundStyle(highlighted ? SkiffTheme.ink : SkiffTheme.inkMuted)
                         .lineLimit(1)
                     if let channel = conversation.channelLabel(p) {
