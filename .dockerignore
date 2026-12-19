@@ -1,5 +1,7 @@
 .git
 tests/.runs/
+ops/.runs/
+.ops.local/
 **/.env
 **/.env.*
 **/.local

@@ -5,7 +5,7 @@
 - 用户可见的软件名统一为派派协作（PaiCo），业务文案和提示词直接使用定稿品牌名，AI 协作角色统一称派派（Pai / Pais），设备执行引擎（Agent / Worker）及人类用户、账号、管理员称谓不变。开源仓库为 `antu58/paico`，Go 模块为 `github.com/antu58/paico`。容器与服务名、数据库表及字段、API 路由保留既有标识。
 - 工程包名为 `@paico/web`、`@paico/desktop`、`paico-bot-runtime`。macOS 输出 `apps/desktop/dist-app/派派协作.app`，保留已有 `userData`、Keychain 服务名、会话分区和 IPC 通道。
 - iOS 工程 `apps/mobile/ios/PaiCo.xcodeproj`，Scheme 与主模块 `PaiCo`，测试目标 `PaiCoTests`、`PaiCoUITests`。Android 工程 `PaiCo`，`namespace=com.paico.mobile`，源码位于 `apps/mobile/android/app/src/{main,test,androidTest}/java/com/paico/mobile/`。
-- Apple 全端 Bundle ID 默认 `com.paico.app`（iOS 单测 `.tests`、UI 测试 `.uitests`），Android 默认 `applicationId=com.paico.app`（隔离 UI 测试 `.uitest`、Instrumentation `.test`），FileProvider 使用 `${applicationId}.attachments`。iOS/iPadOS 通过 TestFlight/App Store 分发；macOS 通过 Developer ID 签名和公证分发，保留本机节点执行能力，不启用 App Sandbox。逻辑推送 `app_id="skiff"`、OIDC `/skiff/callback`、`skiff://` 深链不改；正式切新包推送在 `/operations/#push-panel` 安排切换窗口。
+- Apple 全端 Bundle ID 默认 `com.paico.app`（iOS 单测 `.tests`、UI 测试 `.uitests`），Android 默认 `applicationId=com.paico.app`（隔离 UI 测试 `.uitest`、Instrumentation `.test`），FileProvider 使用 `${applicationId}.attachments`。iOS/iPadOS 分发见[签名与测试](apps/mobile/ios/README.md#签名与测试)；macOS 通过 Developer ID 签名和公证分发，保留本机节点执行能力，不启用 App Sandbox。逻辑推送 `app_id="skiff"`、OIDC `/skiff/callback`、`skiff://` 深链不改；正式切新包推送在 `/operations/#push-panel` 安排切换窗口。
 - 以 `skiff.config.example.json` 为模板，网关、安装标识与部署地址只在忽略的 `skiff.local.json` 或构建参数中覆盖。iOS 用可选 `apps/mobile/ios/Config/Local.xcconfig`，额外反代用 `deploy/dev/nginx.extra.conf`。不得提交私有域名、内网地址、签名身份、Team 或凭据。
 
 ## UI 极简与文案红线（搭配 `paico-design`）
@@ -24,9 +24,11 @@
 - 象棋原则：只定规则，不教下棋。内核、工具、事件和内置技能只给身份、基础规则、客观状态、契约和安全红线，不写操作顺序或话术模板。面向用户与派派称设备执行、派派引擎和个人云空间，不暴露内部执行单元名。
 - 首版固定前只维护 `server/migrations/001_initial.sql`；存量 dev 数据库使用仓库外一次性受控升级，停写、备份、核验后同步校验和，不累积 002+ 迁移链。
 
-## 测试
+## 测试与运维
 
 按变更影响选测，单条足够不跑整组。新增或修复高频行为时，同步维护就近的可独立运行断言、反例和选测说明。执行与验收见 [TESTING.md](TESTING.md)；已安装时参考个人技能 `engineering-test`。
+
+连接环境、部署、备份、升级与回退先读 [OPS.md](OPS.md)，按 `engineering-ops` 核对隔离。凭据仅存本地 `.ops.local/` 或受控外部来源，运维与测试记录分开。
 
 ## 密钥安全共责与提示词边界
 

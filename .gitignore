@@ -47,6 +47,8 @@ apps/mobile/android/.gradle/
 
 # Local runtime & caches
 /tests/.runs/
+/ops/.runs/
+/.ops.local/
 .cache/
 .local/
 __pycache__/
