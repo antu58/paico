@@ -67,9 +67,10 @@ async function run() {
         assert.equal(await page.locator(".cloud-services .cloud-choice").count(),7);
         await snap("services",".cloud-services");
         await button("ChatGPT","ChatGPT",modal).click();
-        await snap("methods",".cloud-login-card");
-        await button("使用设备码","Use device code").click();
         await snap("device",".cloud-device-code");
+        await button("浏览器登录","Browser sign-in",modal).click();
+        await snap("chatgpt-browser",".cloud-callback-input");
+        assert((await modal.innerText()).includes("localhost:1455"));
         await button("取消","Cancel",modal).click();
         await add();
         await button("Claude","Claude",modal).click();
@@ -145,7 +146,7 @@ async function run() {
             await go("onboarding");
             await add();
             await button(brand,brand,modal).click();
-            if(method)await button(method,method,modal).click();
+            if(method&&method!=="使用设备码")await button(method,method,modal).click();
             await snap(brand+"-"+(method||"single"),".cloud-auth-link");
             const [auth]=await Promise.all([context.waitForEvent("page"),modal.locator(".cloud-auth-link").click()]);
             await auth.getByText("Offline authorization fixture").waitFor();

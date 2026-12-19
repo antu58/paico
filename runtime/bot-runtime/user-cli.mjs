@@ -281,6 +281,9 @@ export class LoginManager {
     clearTimeout(s.timer);clearTimeout(s.flush);
     if(s.child?.pid)try{process.kill(-s.child.pid,"SIGKILL")}catch{}
     s.child?.stdin.destroy();
+    // Pi errors may contain provider responses or OAuth material. Log only
+    // the controlled phase, never the error or the authorization challenge.
+    if(s.engine==="pi"&&status==="failed")warnLogin(s,s.phase||(s.submitted?"exchange":s.info?"authorize":"start"),"oauth_login_failed");
     delete s.info;
     if(s.engine==="agy"){
       let stage="probe_unavailable",reason;

@@ -696,7 +696,7 @@ final class PaiCoUITests: XCTestCase {
                 tap("cloud-login-" + provider)
                 let device = !browser && ["openai-codex", "github-copilot", "kimi-coding", "xai"].contains(provider)
                 let method = device ? "device_code" : provider == "anthropic" && !browser ? "copy_code" : "browser"
-                if provider == "anthropic" || provider == "openai-codex" { tap("cloud-method-" + method) }
+                if provider == "anthropic" || provider == "openai-codex" && browser { tap("cloud-method-" + method) }
                 XCTAssertTrue(app.buttons["cloud-browser"].waitForExistence(timeout: 4))
                 screenshot("auth-" + provider + "-" + method)
                 if device {
@@ -737,13 +737,22 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(add.waitForExistence(timeout: 10))
             add.tap()
             app.buttons["cloud-login-openai-codex"].firstMatch.tap()
-            app.buttons[mode == "cloud-open-error" ? "cloud-method-browser" : "cloud-method-device_code"].firstMatch.tap()
+            if mode == "cloud-open-error" {
+                let browser = app.buttons["cloud-method-browser"].firstMatch
+                XCTAssertTrue(browser.waitForExistence(timeout: 4))
+                browser.tap()
+            }
             let open = app.buttons["cloud-browser"].firstMatch
             if mode != "cloud-store-error" { XCTAssertTrue(open.waitForExistence(timeout: 4)) }
             if mode == "cloud-open-error" {
                 XCTAssertTrue(app.staticTexts["cloud-open-error"].waitForExistence(timeout: 3))
                 screenshot(mode)
                 open.tap()
+            } else if mode == "cloud-poll-error" {
+                XCTAssertTrue(app.staticTexts["cloud-login-error"].firstMatch.waitForExistence(timeout: 10))
+                XCTAssertTrue(open.exists)
+                XCTAssertFalse(app.buttons["cloud-retry-login"].exists)
+                screenshot(mode)
             } else {
                 let retry = app.buttons["cloud-retry-login"].firstMatch
                 XCTAssertTrue(retry.waitForExistence(timeout: 10))
@@ -938,7 +947,7 @@ final class PaiCoUITests: XCTestCase {
             let chat = app.buttons["cloud-login-openai-codex"].firstMatch
             XCTAssertTrue(chat.waitForExistence(timeout: 4))
             chat.tap()
-            let device = app.buttons["cloud-method-device_code"].firstMatch
+            let device = app.buttons["cloud-copy-code"].firstMatch
             let browser = app.buttons["cloud-method-browser"].firstMatch
             XCTAssertTrue(browser.waitForExistence(timeout: 4))
             XCTAssertTrue(device.wait(for: \.isHittable, toEqual: true, timeout: 4))
@@ -967,8 +976,7 @@ final class PaiCoUITests: XCTestCase {
             }
             screenshot("Cloud accounts " + theme)
             button("cloud-login-openai-codex").tap()
-            XCTAssertTrue(button("cloud-method-device_code").waitForExistence(timeout: 5))
-            button("cloud-method-device_code").tap()
+            XCTAssertTrue(button("cloud-copy-code").waitForExistence(timeout: 5))
             XCTAssertTrue(button("cloud-browser").waitForExistence(timeout: 5))
             screenshot("Cloud device " + theme)
             button("cloud-cancel-login").tap()

@@ -603,6 +603,48 @@ final class CloudPreferencesTests: XCTestCase {
         XCTAssertEqual(count, 7)
     }
 
+    func test649CloudCallbackRequiresExactChallenge() throws {
+        let start = "https://auth.openai.com/oauth/authorize?state=fixture&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
+        let challenge = try XCTUnwrap(CloudChallenge(URL(string: start)!))
+        XCTAssertNil(CloudChallenge(URL(string: start + "&state=other")!))
+        XCTAssertNil(CloudChallenge(URL(string: start.replacingOccurrences(of: "1455", with: "1456"))!))
+        let path = "/auth/callback?code=sample&state=fixture"
+        func parse(_ target: String, _ host: String = "localhost:1455") -> String? {
+            challenge.callback("GET \(target) HTTP/1.1\r\nHost: \(host)")
+        }
+        XCTAssertEqual(parse(path), "http://localhost:1455" + path)
+        XCTAssertNil(parse(path, "untrusted.invalid"))
+        XCTAssertNil(parse("/other" + path))
+        XCTAssertNil(parse(path + "x"))
+        XCTAssertNil(parse(path + "&state=fixture"))
+        XCTAssertNil(parse(path + "&code=other"))
+    }
+
+    @MainActor func test649InterruptedPollKeepsBrowserSession() async throws {
+        defer { MockProtocol.respond = nil }
+        let repo = try await cloudRepository()
+        let id = String(repeating: "c", count: 32)
+        let flow = CloudLoginState()
+        let deadline = ISO8601DateFormatter().string(from: Date().addingTimeInterval(120))
+        flow.accept(CloudLoginSession(session_id: id, status: .pending, expires_at: deadline,
+                                      flow: .callback_url, auth_url: "https://example.invalid/")) { XCTFail() }
+        var reads = 0
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            reads += 1
+            if reads <= 2 { throw URLError(.notConnectedToInternet) }
+            return (200, MockProtocol.json(["session_id": id, "status": "completed", "expires_at": deadline]))
+        }
+        var completed = false
+        await flow.poll(client: repo, usable: { reads < 4 }, accept: { next in
+            XCTAssertEqual(flow.issue, .poll)
+            XCTAssertEqual(flow.session?.pendingID, id)
+            flow.accept(next) { completed = true }
+        }, modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
+        XCTAssertTrue(completed)
+        XCTAssertNil(flow.issue)
+    }
+
     @MainActor func testCanceledLoginCannotPublishAnOldResult() async throws {
         let client = PreviewCloudClient(.onboarding)
         let flow = CloudLoginState()

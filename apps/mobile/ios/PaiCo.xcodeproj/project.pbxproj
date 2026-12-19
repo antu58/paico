@@ -60,6 +60,8 @@
         "BB0000000000000000000032" = { isa = PBXBuildFile; fileRef = "BB0000000000000000000031"; };
         "F55300000000000000000001" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretsView.swift; sourceTree = "<group>"; };
         "F55300000000000000000002" = { isa = PBXBuildFile; fileRef = "F55300000000000000000001"; };
+        "BC6490000000000000000001" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudCallback.swift; sourceTree = "<group>"; };
+        "BC6490000000000000000002" = { isa = PBXBuildFile; fileRef = "BC6490000000000000000001"; };
         "BB0000000000000000000033" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudViews.swift; sourceTree = "<group>"; };
         "BB0000000000000000000034" = { isa = PBXBuildFile; fileRef = "BB0000000000000000000033"; };
         "BA1600000000000000000001" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudOnboarding.swift; sourceTree = "<group>"; };
@@ -253,6 +255,7 @@
                 "BB0000000000000000000031",
                 E50200000000000000000001,
                 E50100000000000000000001,
+                "BC6490000000000000000001",
                 "BB0000000000000000000033",
                 "F55300000000000000000001",
                 "BA1600000000000000000001",
@@ -513,6 +516,7 @@
                 "BB0000000000000000000032",
                 E50200000000000000000002,
                 E50100000000000000000002,
+                "BC6490000000000000000002",
                 "BB0000000000000000000034",
                 "F55300000000000000000002",
                 "BA1600000000000000000002",

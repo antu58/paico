@@ -1,3 +1,4 @@
+import { CloudCallback } from "./cloud-callback";
 import { AppUpdater } from "./app-updater";
 import { updateHealthy } from "./app-install";
 import { NodeUpdate } from "./node-update";
@@ -392,6 +393,7 @@ async function startRunner() {
   });
   return status();
 }
+const cloudCallback = new CloudCallback();
 const ipcChannels: string[] = [];
 function installIpc() {
   const handle = (
@@ -420,6 +422,8 @@ function installIpc() {
         : fn(...args);
     });
   };
+  handle("skiff:cloud-callback", (url: string, expires: number) => cloudCallback.wait(url, expires), false, true);
+  handle("skiff:close-cloud-callback", () => cloudCallback.close(), false, true);
   const avatarCacheRoot = join(app.getPath("userData"), "bot-avatars");
   const userAvatarCacheRoot = join(app.getPath("userData"), "user-avatars");
   handle("skiff:set-titlebar-theme", (theme: unknown) => {
@@ -743,6 +747,12 @@ async function createWindow() {
     if (new URL(url).origin !== trustedOrigin) event.preventDefault();
   });
   const created = window;
+  const closeCallback = () => cloudCallback.close();
+  created.webContents.on("did-start-navigation", details => {
+    if (details.isMainFrame && !details.isSameDocument) closeCallback();
+  });
+  created.webContents.on("render-process-gone", closeCallback);
+  created.on("close", closeCallback);
   const broadcastMaximized = () => {
     if (
       window === created &&

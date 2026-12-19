@@ -186,11 +186,13 @@ export async function piLogin(s,lease){
     const signal=s.controller.signal;
     const rt=await runtime(home,signal);
     const credential=await rt.login(s.provider,"oauth",piInteraction(s));
+    s.phase="verify";
     await rt.settleCredentialWrites();
     ensure(credential.type==="oauth"&&credential.access&&(await rt.getAvailable(s.provider,{signal})).length);
     await serial(s.key,async()=>{
       signal.throwIfAborted();
       ensure(s.status==="pending"&&Date.now()<s.expires);
+      s.phase="publish";
       await bridge(lease,"login",credential,signal);
       s.committed=true;
     });

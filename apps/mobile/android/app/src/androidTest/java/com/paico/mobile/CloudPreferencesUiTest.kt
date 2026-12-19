@@ -54,9 +54,8 @@ class CloudPreferencesUiTest {
             waitForTag("cloud-method-browser")
             captureUxScreenshot("cloud-methods-$theme")
             tag("cloud-method-browser").performClick()
-            waitForTag("cloud-switch-method")
-            tag("cloud-switch-method").performScrollTo().performClick()
-            tag("cloud-method-device_code").performClick()
+            waitForTag("cloud-method-device_code")
+            tag("cloud-method-device_code").performScrollTo().performClick()
             waitForTag("cloud-device-code")
             captureUxScreenshot("cloud-device-$theme")
             tag("cloud-cancel-login").performClick()
@@ -172,10 +171,11 @@ class CloudPreferencesUiTest {
 
     @Test fun allProvidersRetryThenCompleteAndRemove() {
         var failStart = true
+        var target = ""
         enter(CloudPreviewMode.Onboarding, Language.zh, Appearance.light) { fixture ->
             object : Endpoint by fixture {
                 override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
-                    if (path.endsWith("/login/start") && failStart) {
+                    if (path.endsWith("/login/start") && failStart && body?.str("method") == target) {
                         failStart = false
                         throw java.io.IOException()
                     }
@@ -193,9 +193,10 @@ class CloudPreferencesUiTest {
             "xai" to listOf("device_code"), "openrouter" to listOf("browser"), "google" to listOf("browser")
         )
         for ((provider, choices) in methods) for (method in choices) {
+            target = method
             click("cloud-add")
             click("cloud-login-$provider")
-            if (choices.size > 1) click("cloud-method-$method")
+            if (choices.size > 1 && method != "device_code") click("cloud-method-$method")
             waitForTag("cloud-login-error")
             if (provider == "openai-codex" && method == "browser") captureUxScreenshot("cloud-retry")
             click("cloud-retry-login")

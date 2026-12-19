@@ -25,7 +25,7 @@ type loginProvider struct {
 }
 
 var loginProviders = []loginProvider{
-	{"openai-codex", []string{"browser", "device_code"}},
+	{"openai-codex", []string{"device_code", "browser"}},
 	{"anthropic", []string{"browser", "copy_code"}},
 	{"github-copilot", []string{"device_code"}},
 	{"kimi-coding", []string{"device_code"}},

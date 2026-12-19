@@ -354,7 +354,8 @@ describe("personal Pai Engine", () => {
     const api=useCloudFixture("onboarding"),cancel=vi.spyOn(api,"cancelCloudLogin");
     const login=await api.startCloudLogin("oauth_openai-codex","device_code");
     const start=vi.spyOn(api,"startCloudLogin").mockResolvedValueOnce({...login,expires_at:new Date(Date.now()+100).toISOString()});
-    await render();await signIn("ChatGPT");await click(titleButton("Use device code"));
+    await render();await signIn("ChatGPT");await advance(1);
+    expect(start).toHaveBeenCalledWith("oauth_openai-codex","device_code");
     expect(document.body.textContent).toContain("DEMO-CODE");
     await advance(101);
     expect(document.body.textContent).not.toContain("DEMO-CODE");
@@ -371,13 +372,18 @@ describe("personal Pai Engine", () => {
     ["Google","","callback_url"],["OpenRouter","","callback_url"],
   ])("retries %s %s and refreshes the connected account",async(name,method,flow)=>{
     const fixture=useCloudFixture("onboarding");
-    const start=vi.spyOn(fixture,"startCloudLogin").mockRejectedValueOnce(Error("private"));
-    await render();await signIn(name);
-    if(method)await click(titleButton(method));else await advance(1);
+    const original=fixture.startCloudLogin.bind(fixture);
+    const start=vi.spyOn(fixture,"startCloudLogin");
+    const switching=name==="ChatGPT"&&method==="Browser sign-in";
+    if(switching)start.mockImplementationOnce(original);
+    start.mockRejectedValueOnce(Error("private"));
+    await render();await signIn(name);await advance(1);
+    if(method&&method!=="Use device code")await click(titleButton(method));
     expect(document.querySelector(".cloud-login-card")?.textContent).not.toContain("private");
     await click(button("Retry"));
-    expect(start).toHaveBeenCalledTimes(2);
-    expect((await start.mock.results[1].value).flow).toBe(flow);
+    expect(start).toHaveBeenCalledTimes(switching?3:2);
+    expect((await start.mock.results.at(-1)!.value).flow).toBe(flow);
+    if(name==="ChatGPT"&&flow==="callback_url")expect(document.body.textContent).toContain("localhost:1455");
     if(flow==="device_code"){
       expect(document.body.textContent).toContain("DEMO-CODE");
       await advance(3600);
@@ -418,15 +424,16 @@ describe("personal Pai Engine", () => {
   it("cancels unusable authorization URLs, retries and switches methods safely",async()=>{
     const fixture=useCloudFixture("onboarding");
     const cancel=vi.spyOn(fixture,"cancelCloudLogin");
-    vi.spyOn(fixture,"startCloudLogin").mockResolvedValueOnce({session_id:"invalid",expires_at:"",status:"pending",
+    const original=fixture.startCloudLogin.bind(fixture);
+    vi.spyOn(fixture,"startCloudLogin").mockImplementationOnce(original).mockResolvedValueOnce({session_id:"invalid",expires_at:"",status:"pending",
       flow:"callback_url",auth_url:"https://private@example.invalid/auth"});
-    await render();await signIn("ChatGPT");await click(titleButton("Browser sign-in"));
+    await render();await signIn("ChatGPT");await advance(1);await click(button("Browser sign-in"));
     expect(document.querySelector(".cloud-auth-link")).toBeNull();
     expect(cancel).toHaveBeenCalledWith("invalid");
     await click(button("Retry"));
     expect(document.querySelector(".cloud-callback-input")).not.toBeNull();
     await click(button("Use device code"));
-    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(cancel).toHaveBeenCalledTimes(3);
     expect(document.querySelector(".cloud-callback-input")).toBeNull();
     expect(document.querySelector(".cloud-device-code")).not.toBeNull();
   });

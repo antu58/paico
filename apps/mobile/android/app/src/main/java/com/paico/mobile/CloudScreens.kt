@@ -612,7 +612,22 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAc
         state.start(account.id, method, ::accept, modeChanged, expired)
     }
     DisposableEffect(state) { onDispose { callback = ""; clearClip(); state.close() } }
-    LaunchedEffect(state) { account.loginMethods.singleOrNull()?.let(::start) }
+    LaunchedEffect(state) {
+        val methods = account.loginMethods
+        (methods.firstOrNull { it == "device_code" } ?: methods.singleOrNull())?.let(::start)
+    }
+    LaunchedEffect(state.session?.pendingId, state.session?.browserUrl, state.submitted, state.busy) {
+        val session = state.session ?: return@LaunchedEffect
+        if (model.preview || session.flow != CloudLoginSession.Flow.CallbackUrl || state.submitted || state.busy) return@LaunchedEffect
+        val value = awaitCloudCallback(session.browserUrl ?: return@LaunchedEffect, session.expiresAt) ?: return@LaunchedEffect
+        if (state.session?.pendingId == session.id && !state.busy && state.usable()) {
+            callback = value
+            state.submit(value, ::accept, modeChanged, expired)
+        }
+    }
+    LaunchedEffect(state.submitted, state.issue) {
+        if (state.submitted || state.issue == CloudLoginState.Issue.Callback) callback = ""
+    }
     LaunchedEffect(state, state.session?.pendingId, model.foreground, retryPoll) {
         if (model.foreground) state.poll(::accept, modeChanged, expired)
     }
@@ -625,7 +640,7 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAc
         "copy_code" -> model.t("授权后，复制完整授权码并粘贴到这里", "After authorization, copy the complete authorization code and paste it here.")
         else -> if (account.provider == "google")
             model.t("授权后，粘贴 Google 提供的授权码或完整返回链接", "After authorization, paste the code or full redirect URL from Google.")
-            else model.t("授权后，从浏览器地址栏复制完整返回链接，粘贴到这里。", "After authorization, copy the full redirect URL from your browser’s address bar and paste it here.")
+            else model.t("授权后返回派派协作。若未自动连接，即使网页打不开，也请复制浏览器地址栏的完整链接，粘贴到这里。", "Return to PaiCo after authorization. If sign-in doesn’t finish, copy the full address from your browser and paste it here, even if the page won’t load.")
     }
     CloudSheet(model, account.title, ::cancel, closeTag = "cloud-cancel-login") {
         val session = state.session
@@ -679,7 +694,7 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAc
                         }) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                         visualTransformation = PasswordVisualTransformation())
-                    LinearSecondaryButton({ val value = callback.trim(); callback = ""; state.submit(value, ::accept, modeChanged, expired) },
+                    LinearSecondaryButton({ state.submit(callback.trim(), ::accept, modeChanged, expired) },
                         Modifier.testTag("cloud-submit-callback"), !state.busy && CloudLoginSession.validCallback(callback.trim())) {
                         Text(model.t("提交", "Submit"))
                     }
@@ -708,10 +723,15 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAc
         if (state.issue == CloudLoginState.Issue.Poll) LinearTextButton({ retryPoll++ }) {
             Text(model.t("重试", "Retry"))
         }
-        if (state.method != null && account.loginMethods.size > 1 && !state.busy) LinearTextButton({
-            clearClip(); callback = ""; state.reset()
-        }, Modifier.testTag("cloud-switch-method")) {
-            Text(model.t("切换登录方式", "Change sign-in method"))
+        val other = account.loginMethods.firstOrNull { it != state.method }
+        if (state.method != null && other != null && (!state.submitted || session == null) && !state.busy) {
+            LinearTextButton({ state.reset(); start(other) }, Modifier.testTag("cloud-method-$other")) {
+                Text(when (other) {
+                    "browser" -> model.t("改用浏览器登录", "Use browser sign-in")
+                    "device_code" -> model.t("改用设备码登录", "Use device code")
+                    else -> model.t("改用授权码登录", "Use authorization code")
+                })
+            }
         }
     }
 }

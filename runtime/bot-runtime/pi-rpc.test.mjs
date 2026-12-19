@@ -112,7 +112,7 @@ test("608-3 pinned Pi SDK login, cancel and retry with synthetic endpoints for e
     "auth.kimi.com/api/oauth/device_authorization":"auth.kimi.com",
     "auth.x.ai/oauth2/device/code":"auth.x.ai"
   };
-  t.mock.method(globalThis,"fetch",async url=>{
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
     const {hostname,pathname}=new URL(url);
     if(pathname==="/api/accounts/deviceauth/usercode")return Response.json({device_auth_id:"fixture",user_code:"DEMO-CODE",interval:1});
     const host=devices[hostname+pathname];
@@ -123,6 +123,8 @@ test("608-3 pinned Pi SDK login, cancel and retry with synthetic endpoints for e
     if(pathname==="/copilot_internal/v2/token")return Response.json({token:"synthetic-access",expires_at:Date.now()/1000+3600});
     if(pathname==="/models")return Response.json({data:[{id:copilot,model_picker_enabled:true}]});
     if(["/oauth/token","/v1/oauth/token","/login/oauth/access_token","/api/oauth/token","/oauth2/token"].includes(pathname)){
+      if(hostname==="auth.openai.com")assert.equal(new URLSearchParams(options.body).get("redirect_uri"),
+        polls?"https://auth.openai.com/deviceauth/callback":"http://localhost:1455/auth/callback");
       const claims={"https://api.openai.com/auth":{chatgpt_account_id:"fixture"}};
       return Response.json({access_token:"synthetic-access."+btoa(JSON.stringify(claims))+".fixture",refresh_token:"fixture",expires_in:3600});
     }
@@ -150,9 +152,15 @@ test("608-3 pinned Pi SDK login, cancel and retry with synthetic endpoints for e
     const params=new URL(s.auth_url).searchParams;
     if(method==="device_code"){
       assert.equal(s.user_code,"DEMO-CODE");
+      if(provider==="openai-codex")assert.equal(s.auth_url,"https://auth.openai.com/codex/device");
       assert.equal(params.has("user_code"),["kimi-coding","xai"].includes(provider));
     }else{
-      if(provider==="openai-codex")assert.equal(params.get("id_token_add_organizations"),"true");
+      if(provider==="openai-codex"){
+        assert.equal(params.get("id_token_add_organizations"),"true");
+        assert.equal(params.get("redirect_uri"),"http://localhost:1455/auth/callback");
+        assert.ok(Date.parse(s.expires_at) > Date.now()+60000);
+        assert.equal((await call("GET",path)).flow,"callback_url");
+      }
       if(provider==="anthropic")assert.equal(params.get("code"),"true");
       await assert.rejects(call("POST","/login/"+s.session_id+"/callback",{callback:"invalid"}));
       const callback=provider==="openrouter"?params.get("callback_url")+"?code=fixture":
@@ -165,6 +173,27 @@ test("608-3 pinned Pi SDK login, cancel and retry with synthetic endpoints for e
     assert.equal(commits,before+1);
     assert.ok(!result.auth_url&&!result.user_code&&!JSON.stringify(result).includes("synthetic-access"));
   }
+});
+
+test("649-3 failed Pi exchange reports only its phase and permits a fresh device login",async t=>{
+  const logs=[];
+  t.mock.method(console,"warn",(...args)=>logs.push(args));
+  t.mock.method(globalThis,"fetch",async url=>new URL(url).pathname==="/api/accounts/deviceauth/usercode"?
+    Response.json({device_auth_id:"fixture",user_code:"DEMO-CODE",interval:5}):new Response("private-fixture",{status:400}));
+  const manager=new LoginManager();
+  const start=method=>manager.start(user,"openai-codex",method,"b".repeat(64));
+  const session=await start("browser");
+  const params=new URL(session.auth_url).searchParams;
+  const path="/login/"+session.session_id;
+  await manager.handle("POST",path+"/callback",{user_id:user,callback:params.get("redirect_uri")+"?code=sample&state="+params.get("state")});
+  for(let i=0;i<100&&(await manager.handle("GET",path,{user_id:user})).status==="pending";i++)await delay(20);
+  const failed=await manager.handle("GET",path,{user_id:user});
+  assert.equal(failed.status,"failed");
+  assert.ok(!failed.auth_url&&!failed.user_code);
+  assert.deepEqual(logs,[["cli_login",{engine:"pi",stage:"exchange",exit_code:null,reason:"oauth_login_failed"}]]);
+  const retry=await start("device_code");
+  assert.equal(retry.flow,"device_code");
+  await manager.handle("POST","/login/"+retry.session_id+"/cancel",{user_id:user});
 });
 
 test("ModelRuntime OpenRouter: manual loopback, one-shot sealed commit and isolated catalog",async t=>{

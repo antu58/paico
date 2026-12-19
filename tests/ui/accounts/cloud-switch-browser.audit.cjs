@@ -101,7 +101,7 @@ async function check(page, surface, theme, lang) {
     for(const [brand,method] of [["ChatGPT","使用设备码"],["ChatGPT","浏览器登录"],["Claude","浏览器登录"],["Claude","复制授权码"],["GitHub Copilot"],["Kimi Code"],["xAI"],["OpenRouter"],["Google"]]){
       await page.goto(new URL("?previewCloud=onboarding",page.url()).href);
       await panel.getByRole("button",{name:"添加账号"}).click();
-      await page.evaluate(async()=>{
+      await page.evaluate(async browser=>{
         const entry=performance.getEntriesByType("resource").find(item=>new URL(item.name).pathname==="/src/api/index.ts");
         const {api}=await import(entry.name);
         if(api.mode!=="preview")throw Error("Expected preview");
@@ -111,10 +111,13 @@ async function check(page, surface, theme, lang) {
           return submit(...args);
         };
         const start=api.startCloudLogin;
-        api.startCloudLogin=async()=>{api.startCloudLogin=start;throw Error("Fixture offline");};
-      });
+        api.startCloudLogin=async(...args)=>{
+          if(browser&&args[1]==="device_code")return start(...args);
+          api.startCloudLogin=start;throw Error("Fixture offline");
+        };
+      },brand==="ChatGPT"&&method==="浏览器登录");
       await modal.getByRole("button",{name:brand,exact:true}).click();
-      if(method)await modal.getByRole("button",{name:method,exact:true}).click();
+      if(method&&method!=="使用设备码")await modal.getByRole("button",{name:method,exact:true}).click();
       await retry.waitFor();
       if(brand==="ChatGPT"&&method==="使用设备码")await shot("login-failed");
       await retry.click();

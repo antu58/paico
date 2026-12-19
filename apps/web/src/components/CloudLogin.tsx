@@ -43,7 +43,9 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
   onModeChange:()=>void; onComplete:()=>void; close:()=>void;
 }) {
   const t=cloudText(lang);
-  const [method,setMethod]=useState<LoginMethod>();
+  const initial = account.methods?.includes("device_code") ? "device_code" :
+    account.methods?.length === 1 ? account.methods[0] : undefined;
+  const [method,setMethod]=useState<LoginMethod|undefined>(initial);
   const [session,setSession] = useState<CloudLoginSession>();
   const [starting,setStarting] = useState(false);
   const [submitting,setSubmitting] = useState(false);
@@ -172,9 +174,9 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
     return () => control.abort();
   }, [client,session?.session_id,session?.status,submitting,disabled,lang]);
 
-  async function submit() {
+  async function submit(input=callback) {
     if (session?.status !== "pending" || submission.current || submitted || disabled) return;
-    const value = callback.trim();
+    const value = input.trim();
     const bytes = new TextEncoder();
     if (!value || bytes.encode(value).length > 8192 || bytes.encode(JSON.stringify({callback:value})).length > 16384) {
       setError(t("请检查回调链接或授权码的长度。","Check the length of the callback link or authorization code."));
@@ -198,17 +200,31 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
         setCallback(""); setSubmitted(true); // Let the authoritative session read settle it.
       } else if(cloudErrorStatus(cause)===400&&cloudErrorCode(cause)==="CLOUD_LOGIN_FAILED"){
         setError(cloudError({code:"INVALID_CLI_CALLBACK"},lang));
-      } else setError(cloudError(cause,lang));
+      } else {
+        setCallback(value); // Masked retry after an interrupted automatic handoff.
+        setError(cloudError(cause,lang));
+      }
     } finally {
       if (submission.current === control) { submission.current = undefined; setSubmitting(false); }
     }
   }
 
   useEffect(()=>{
-    if(account.methods?.length!==1)return;
-    const id=setTimeout(()=>void start(account.methods![0]),0);
+    if(!initial)return;
+    const id=setTimeout(()=>void start(initial),0);
     return ()=>clearTimeout(id);
   },[]);
+  useEffect(()=>{
+    if(!desktop?.waitCloudCallback || session?.status!=="pending" || session.flow!=="callback_url" ||
+       !session.auth_url || disabled || submitting || submitted)return;
+    const id=session.session_id;
+    let active=true;
+    void desktop.waitCloudCallback(session.auth_url,Date.parse(session.expires_at)).then(value=>{
+      if(active && pending.current===id && value)void submit(value);
+    }).catch(()=>{}); // Older shell or occupied port: the paste form stays available.
+    return ()=>{active=false;void desktop?.closeCloudCallback?.().catch(()=>{});};
+  },[session?.session_id,session?.auth_url,session?.status,session?.flow,session?.expires_at,disabled,submitting,submitted]);
+
   function labelFor(method:LoginMethod){
     return method==="browser"?t("浏览器登录","Browser sign-in"):method==="copy_code"?t("复制授权码","Copy authorization code"):t("使用设备码","Use device code");
   }
@@ -218,7 +234,9 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
     if(method==="device_code")return t("在授权页输入设备码，返回后自动确认","Enter the device code on the authorization page. Return here for automatic confirmation.");
     if(method==="copy_code")return t("授权后，复制完整授权码并粘贴到这里","After authorizing, copy the full code and paste it here.");
     if(account.provider==="google")return t("授权后，粘贴 Google 提供的授权码或完整返回链接","After authorizing, paste the code from Google or the full redirect URL.");
-    return t("授权后，粘贴完整返回链接","Paste the full redirect URL after authorizing.");
+    if(desktop?.waitCloudCallback)return t("授权后返回派派协作。若未自动连接，请复制浏览器地址栏的完整链接，粘贴到下方。","Return to PaiCo after authorizing. If sign-in doesn’t finish, copy the full URL from the browser’s address bar and paste it below.");
+    if(account.provider==="openai-codex")return t("授权后会跳转到 localhost:1455。即使页面打不开，也请复制地址栏的完整链接，粘贴到下方并提交。","After authorization, the browser redirects to localhost:1455. Even if the page won’t load, copy the full URL from the address bar, paste it below and submit.");
+    return t("授权后，即使页面打不开，也请复制浏览器地址栏的完整链接，粘贴到下方并提交。","After authorization, copy the full URL from the browser’s address bar, paste it below and submit, even if the page won’t load.");
   }
   const url=cloudAuthorizationURL(session?.auth_url);
   const code=session?.flow==="device_code"?session.user_code:undefined;
@@ -226,7 +244,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
   const paste=account.provider==="google"?t("授权码或完整返回链接","Code or full redirect URL"):session?.flow==="copy_code"?t("完整授权码","Full authorization code"):t("完整返回链接","Full redirect URL");
   return <Modal className="cloud-modal" title={accountName(account)} close={closeLogin} closeLabel={t("关闭","Close")}>
     <div className="cloud-login-card">
-      {!method && account.methods?.length!==1 && [...(account.methods??[])].sort((a,b)=>Number(b==="device_code")-Number(a==="device_code")).map(m=>{
+      {!method && account.methods?.map(m=>{
         const label=labelFor(m);
         return <button key={m} className="cloud-choice" aria-label={label} disabled={disabled} onClick={()=>void start(m)}>
           {m==="browser"?<Globe size={19}/>:<KeyRound size={19}/>}
@@ -236,9 +254,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
       {starting && <span role="status">{t("正在连接…","Connecting…")}</span>}
       {session?.status==="pending" && <>
         {!confirming&&<>
-          {url && method && <p className="cloud-hint">{instructions(method)}
-            {session.flow==="callback_url"&&t("。即使返回页打不开，也能从浏览器地址栏复制完整链接。"," Even if the redirect page won’t load, you can copy its full URL from the address bar.")}
-          </p>}
+          {url && method && <p className="cloud-hint">{instructions(method)}</p>}
           {code && <div className="cloud-device-code"><code>{code}</code>
             <button className="secondary" onClick={async()=>{
               try{await navigator.clipboard.writeText(code);setCopied(true);}
@@ -261,7 +277,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
       {error && <span className="cloud-error" role="alert">{error}</span>}
       <div className="cloud-login-actions"><button className="secondary ghost" onClick={closeLogin}>{t("取消","Cancel")}</button>
         {method&&!starting&&!confirming&&account.methods?.filter(m=>m!==method).map(m=>
-          <button key={m} className="secondary" onClick={()=>void start(m)}>{labelFor(m)}</button>)}
+          <button key={m} className="secondary" aria-label={labelFor(m)} disabled={disabled} onClick={()=>void start(m)}>{labelFor(m)}</button>)}
         {method&&!starting&&session?.status!=="pending"&&<button className="primary" onClick={()=>void start(method)}>{t("重试","Retry")}</button>}
       </div>
     </div>

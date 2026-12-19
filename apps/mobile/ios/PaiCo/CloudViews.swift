@@ -1,4 +1,5 @@
 import SwiftUI
+import SafariServices
 import UIKit
 
 extension Preferences {
@@ -556,7 +557,7 @@ private struct CloudPicker: View {
 }
 
 @MainActor final class CloudLoginState: ObservableObject {
-    enum Issue { case failed, expired, canceled, callback, network, storeUnavailable }
+    enum Issue { case failed, expired, canceled, callback, network, poll, storeUnavailable }
     @Published private(set) var method: String?
     @Published private(set) var session: CloudLoginSession?
     @Published private(set) var busy = false
@@ -570,7 +571,11 @@ private struct CloudPicker: View {
 
     func start(_ id: String, method: String, client: any CloudClient, usable: @escaping () -> Bool,
                accept: @escaping (CloudLoginSession) async -> Void, modeChanged: @escaping () -> Void, expiredIdentity: @escaping () -> Void) {
-        guard !closed, !busy, session == nil, usable() else { return }
+        guard !closed, !busy, usable() else { return }
+        if let old = session?.pendingID {
+            guard method != self.method else { return }
+            Task { if usable() { _ = try? await client.cancelCloudLogin(old) } }
+        }
         self.method = method
         pollingStarted = false
         issue = nil; session = nil; busy = true; submitted = false; polls = 0; networkFailures = 0
@@ -600,6 +605,7 @@ private struct CloudPicker: View {
     func accept(_ next: CloudLoginSession, completed: () -> Void) {
         guard !closed, session == nil || session?.session_id == next.session_id else { return }
         networkFailures = 0
+        if issue == .poll { issue = nil }
         session = next.status == .pending ? next : nil
         switch next.status {
         case .pending: break
@@ -645,12 +651,7 @@ private struct CloudPicker: View {
                 case .platformManaged: modeChanged(); return
                 default:
                     networkFailures += 1
-                    let storage = error as? CloudFailure == .storeUnavailable
-                    if storage || networkFailures >= 2 {
-                        session = nil; issue = storage ? .storeUnavailable : .network
-                        _ = try? await client.cancelCloudLogin(id)
-                        return
-                    }
+                    if networkFailures >= 2, issue == nil { issue = .poll }
                 }
             }
         }
@@ -745,7 +746,7 @@ private struct CloudAddAccount: View {
     }
 
     @ViewBuilder private func methods(_ account: CloudAccount) -> some View {
-        if account.loginMethods.count == 1, let method = account.loginMethods.first {
+        if let method = account.loginMethods.first, account.loginMethods.count == 1 || method == "device_code" {
             authorize(account, method)
         } else {
             page(account.title) {
@@ -814,11 +815,19 @@ private struct CloudAddAccount: View {
     }
 }
 
+private struct CloudBrowser: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: url) }
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+}
+
 private struct CloudLoginSheet: View {
     @EnvironmentObject private var p: Preferences
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var phase
     @StateObject private var flow = CloudLoginState()
+    @State private var receiver = CloudCallback()
+    @State private var browsing = false
     @State private var callback = ""
     @FocusState private var callbackFocused: Bool
     @State private var copied = false
@@ -862,8 +871,8 @@ private struct CloudLoginSheet: View {
                          p.text("授权后，粘贴 Google 提供的授权码或完整返回链接。", "After authorization, paste the code from Google or the full redirect URL.") :
                          session.flow == .copy_code ?
                          p.text("授权后，复制完整授权码并粘贴到这里。", "Copy the entire authorization code and paste it here.") :
-                         p.text("授权后，即使网页无法打开，也请复制地址栏中的完整返回链接并粘贴到这里。",
-                                "After authorization, copy the full redirect URL from the address bar and paste it here, even if the page cannot load."))
+                         p.text("若未自动连接，即使网页打不开，也请复制浏览器地址栏的完整链接，粘贴到这里。",
+                                "If sign-in doesn’t finish automatically, copy the full URL from the browser’s address bar and paste it here, even if the page won’t load."))
                     callbackField
                     callbackButton
                 }
@@ -888,22 +897,45 @@ private struct CloudLoginSheet: View {
                 Text(message(issue)).font(.subheadline).foregroundStyle(SkiffTheme.danger)
                     .accessibilityIdentifier("cloud-login-error")
                 if flow.session == nil {
-                    SkiffSecondaryButton(title: p.text("重试", "Retry"), fullWidth: true, action: start).disabled(flow.busy)
+                    SkiffSecondaryButton(title: p.text("重试", "Retry"), fullWidth: true) { start(flow.method ?? method) }.disabled(flow.busy)
                         .accessibilityIdentifier("cloud-retry-login")
                 }
+            }
+            if account.provider == "openai-codex", !flow.busy, !flow.submitted || flow.session == nil,
+               let current = flow.method, let other = account.loginMethods.first(where: { $0 != current }) {
+                Button(other == "browser" ? p.text("改用浏览器登录", "Use browser sign-in") : p.text("改用设备码登录", "Use device code")) {
+                    start(other)
+                }.frame(maxWidth: .infinity, minHeight: 44).accessibilityIdentifier("cloud-method-" + other)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay { if phase != .active { ProfileStyle.canvas.ignoresSafeArea() } }
-        .task { if flow.method == nil { start() } }
+        .task { if flow.method == nil { start(method) } }
         .task(id: phase == .active ? flow.session?.pendingID : nil) {
             if phase == .active { await flow.poll(client: client, usable: canUseClient, accept: accept, modeChanged: modeChanged, expiredIdentity: expiredIdentity) }
         }
-        .onChange(of: flow.session?.browserURL) { _, url in
-            if method != "device_code", let url { open(url) }
+        .sheet(isPresented: $browsing) {
+            if let url = flow.session?.browserURL { CloudBrowser(url: url).ignoresSafeArea() }
+        }
+        .onChange(of: flow.session?.flow == .device_code ? nil : flow.session?.browserURL) { _, url in
+            receiver.close()
+            browsing = false
+            guard let url, let session = flow.session else { return }
+            guard !preview, session.flow == .callback_url, let deadline = session.deadline else { open(url); return }
+            receiver.start(url, expires: deadline) { listening in
+                guard flow.session?.pendingID == session.session_id else { return }
+                guard canUseClient() else { receiver.close(); return }
+                if listening { browsing = true } else { open(url) }
+            } submit: { value in
+                guard flow.session?.pendingID == session.session_id, canUseClient() else { return }
+                browsing = false
+                callback = value
+                submitCallback()
+            }
         }
         .onChange(of: flow.session?.pendingID) { _, _ in callback = "" }
-        .onDisappear { callback = ""; flow.close(client: client, usable: canUseClient) }
+        .onChange(of: flow.issue) { _, issue in if issue == .callback { callback = "" } }
+        .onDisappear { receiver.close(); callback = ""; flow.close(client: client, usable: canUseClient) }
     }
 
     private func open(_ url: URL) {
@@ -940,7 +972,7 @@ private struct CloudLoginSheet: View {
         let value = callback.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !flow.busy, CloudLoginSession.validCallback(value) else { return }
         callbackFocused = false
-        callback = ""
+        receiver.close()
         flow.submit(value, client: client, usable: canUseClient, accept: accept, modeChanged: modeChanged, expiredIdentity: expiredIdentity)
     }
 
@@ -949,13 +981,15 @@ private struct CloudLoginSheet: View {
             .foregroundStyle(SkiffTheme.muted)
     }
 
-    private func start() {
+    private func start(_ selected: String) {
+        receiver.close()
         callback = ""; copied = false; openFailed = false
-        flow.start(account.id, method: method, client: client, usable: canUseClient, accept: accept, modeChanged: modeChanged, expiredIdentity: expiredIdentity)
+        flow.start(account.id, method: selected, client: client, usable: canUseClient, accept: accept, modeChanged: modeChanged, expiredIdentity: expiredIdentity)
     }
 
     private func accept(_ next: CloudLoginSession) async {
         guard flow.isOpen, canUseClient() else { return }
+        if flow.submitted { callback = "" }
         flow.accept(next, completed: completed)
     }
 
@@ -966,6 +1000,7 @@ private struct CloudLoginSheet: View {
         case .canceled: p.text("登录已取消。", "Sign-in was canceled.")
         case .callback: p.cloudError(CloudFailure.invalidCallback)
         case .storeUnavailable: p.cloudError(CloudFailure.storeUnavailable)
+        case .poll: p.text("暂时无法确认授权状态，正在重试…", "Unable to check authorization. Retrying…")
         case .network: p.cloudError(CloudFailure.unavailable)
         }
     }
