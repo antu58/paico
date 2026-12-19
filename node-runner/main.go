@@ -1370,6 +1370,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	}
 	registration.SecretPublicKey = conn.secretKey.PublicKey().Bytes()
 	registration.WorkerLiveProgressSupported = true
+	registration.MessageResources = c.shared == nil || c.shared.box != nil
 	registration.ProbeAgentsSupported = c.shared == nil
 	registration.UserCLISupported = c.shared != nil
 	if err = conn.send(registration); err != nil {

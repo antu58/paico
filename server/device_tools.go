@@ -55,7 +55,7 @@ func (n *nodeConn) forwardToolResult(m protocol.Message) {
 	n.sessionMu.Lock()
 	defer n.sessionMu.Unlock()
 	p := n.probePending[m.RequestID]
-	if p == nil || p.kind == protocol.ProbeAgentsRequest || p.received || p.ctx.Err() != nil {
+	if p == nil || p.kind == protocol.ProbeAgentsRequest || (p.kind == protocol.ResourceRequest) != (m.Type == protocol.ResourceResult) || p.received || p.ctx.Err() != nil {
 		return
 	}
 	p.received = true

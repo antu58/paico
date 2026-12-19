@@ -359,6 +359,15 @@ CREATE TABLE session_messages (
 CREATE UNIQUE INDEX collaboration_session_scope ON bot_sessions(user_id, bot_id, id);
 CREATE UNIQUE INDEX collaboration_message_scope ON session_messages(session_id, id);
 
+-- Bodies never enter session projections, model history or event payloads.
+CREATE TABLE artifact_versions (
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message_id text NOT NULL REFERENCES session_messages(id) ON DELETE CASCADE,
+    version integer NOT NULL CHECK (version BETWEEN 1 AND 50),
+    body text NOT NULL CHECK (octet_length(body) BETWEEN 1 AND 65536),
+    PRIMARY KEY (user_id,message_id,version)
+);
+
 -- One durable handoff. Protocol-specific state flows INTO cards only.
 CREATE TABLE task_cards (
     user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1208,6 +1217,7 @@ CREATE INDEX session_attachments_message ON session_attachments USING btree (use
 CREATE INDEX session_attachments_session ON session_attachments USING btree (user_id, session_id);
 CREATE UNIQUE INDEX session_message_single_reply ON session_messages USING btree (session_id, reply_to_message_id) WHERE (reply_to_message_id IS NOT NULL);
 CREATE INDEX session_messages_chronological ON session_messages USING btree (session_id, created_at, id);
+CREATE INDEX session_transfers_running ON session_messages(id) WHERE queue_input @> '{"resource_card":{"kind":"transfer","status":"running"}}';
 CREATE INDEX session_messages_queue_fifo ON session_messages USING btree (session_id, created_at, id) WHERE (status = 'queued');
 CREATE INDEX session_sensitive ON session_messages(session_id) WHERE queue_input ? 'sensitive';
 CREATE INDEX session_messages_turn ON session_messages USING btree (session_id, turn_id) WHERE (turn_id IS NOT NULL);

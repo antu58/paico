@@ -91,6 +91,8 @@ type localSession struct {
 }
 
 type deviceOperations struct {
+	resources       resourceReceivers
+	resourceToken   string
 	ctx             context.Context
 	conn            *connection
 	config          config
@@ -111,7 +113,7 @@ func newDeviceOperations(ctx context.Context, c config, token string, conn *conn
 		c.discovery = &agentDiscovery{}
 	}
 	return &deviceOperations{
-		ctx: ctx, conn: conn,
+		ctx: ctx, conn: conn, resourceToken: token,
 		config:          c,
 		progressReaders: make(chan struct{}, 16),
 		probeReaders:    make(chan struct{}, 4),
@@ -121,6 +123,10 @@ func newDeviceOperations(ctx context.Context, c config, token string, conn *conn
 
 func (d *deviceOperations) handle(m protocol.Message) bool {
 	switch m.Type {
+	case protocol.ResourceRequest:
+		if validID.MatchString(m.RequestID) && m.Resource != nil {
+			d.handleResource(m)
+		}
 	case protocol.ToolLoginStart, protocol.ToolLoginStatus, protocol.ToolLoginCancel, protocol.ToolLogout:
 		if validID.MatchString(m.RequestID) && d.config.shared == nil && m.Tool == "github" {
 			d.handleGithub(m)

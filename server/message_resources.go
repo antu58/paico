@@ -1,0 +1,328 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"mime"
+	"net/http"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+type resourceCard struct {
+	Schema     int               `json:"schema"`
+	ID         string            `json:"id"`
+	Rev        int               `json:"rev"`
+	Kind       string            `json:"kind"`
+	Title      string            `json:"title"`
+	Items      []resourceItem    `json:"items,omitempty"`
+	Versions   []artifactVersion `json:"versions,omitempty"`
+	Operation  string            `json:"operation,omitempty"`
+	Target     string            `json:"target_node_id,omitempty"`
+	TargetName string            `json:"target_name,omitempty"`
+	Status     string            `json:"status,omitempty"`
+}
+type resourceFile struct {
+	Name string `json:"name"`
+	Size int64  `json:"size_bytes"`
+	MIME string `json:"mime_type"`
+}
+type artifactVersion struct {
+	Version int `json:"version"`
+	resourceFile
+}
+type resourceItem struct {
+	ID     string `json:"id"`
+	Node   string `json:"node_id"`
+	Device string `json:"device_name"`
+	resourceFile
+	Status    string `json:"status,omitempty"`
+	Done      int64  `json:"bytes_done"`
+	Error     string `json:"error_code,omitempty"`
+	Retryable bool   `json:"retryable"`
+}
+
+// Only Card is public. No source path, fingerprint, body or capability enters
+// SSE, search, model replies or the session projection.
+type resourceSource struct {
+	Root, Path, Activity, Stamp string
+	Identity, SHA256            string
+	ChunkDigest                 string
+}
+type resourceRecord struct {
+	Card        resourceCard     `json:"resource_card"`
+	Sources     []resourceSource `json:"resource_sources,omitempty"`
+	TargetStamp string           `json:"resource_target,omitempty"`
+	Committing  string           `json:"resource_committing,omitempty"`
+	Turn        string           `json:"activity_turn_id"`
+	Session     string           `json:"-"`
+}
+
+const resourceScope = ` FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
+ JOIN users u ON u.id=s.user_id JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
+ WHERE s.user_id=$1 AND u.subject=$2 AND u.deleted_at IS NULL AND m.id=$3 AND m.role='assistant'
+ AND s.activated_at IS NOT NULL AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL
+ AND m.status='sent' AND NOT m.interrupted AND m.queue_input ? 'resource_card' AND ` + workbenchSession
+
+func loadResource(ctx context.Context, q querier, p actor, key string) resourceRecord {
+	var rec resourceRecord
+	var raw []byte
+	err := q.QueryRowContext(ctx, `SELECT m.session_id,m.queue_input`+resourceScope, p.UserID, p.Subject, key).Scan(&rec.Session, &raw)
+	require(err != sql.ErrNoRows, 404, "NOT_FOUND: resource not found")
+	must(err)
+	must(json.Unmarshal(raw, &rec))
+	require(rec.Card.Schema == 1 && rec.Card.ID == key, 409, "UNSUPPORTED: resource version")
+	return rec
+}
+
+func (rec *resourceRecord) update(ctx context.Context, t *sql.Tx) {
+	rec.Card.Rev++
+	changed(ctx, t, `UPDATE session_messages SET content=$2,queue_input=queue_input-'resource_committing'||$3::jsonb WHERE id=$1`, rec.Card.ID, rec.Card.Title, string(mustJSON(rec)))
+}
+
+func (a *app) createResource(ctx context.Context, c callContext, tool string, i input) map[string]any {
+	user, title := c.Actor.UserID, required(i.str("title"))
+	require(localFileText(title, 120), 400, "invalid title")
+	receipt := toolIntent(ctx)
+	rec := resourceRecord{Session: c.Session, Turn: c.Turn, Card: resourceCard{Schema: 1, ID: id(), Rev: 1, Title: title}}
+	check := func(t *sql.Tx) bool {
+		userLock(ctx, t, user)
+		requireWorkspaceTurn(ctx, t, c)
+		if c.pass().direct {
+			mid, _ := c.directInput(ctx, t)
+			require(mid != "", 403, "owner input expired")
+		}
+		if saved := receipt.lookup(ctx, t); saved != "" {
+			rec = loadResource(ctx, t, c.Actor, saved)
+			return true
+		}
+		return false
+	}
+	result := func() map[string]any { return map[string]any{"message_id": rec.Card.ID, "rev": rec.Card.Rev} }
+	if tool == "publish_artifact" {
+		defer a.releaseWriter(a.storageLease(ctx, user))
+		rec.Card.Kind = "artifact"
+	} else {
+		// A replay must not re-inspect a source that has since moved.
+		var replay bool
+		tx(ctx, a.db, func(t *sql.Tx) { replay = check(t) })
+		if replay {
+			return result()
+		}
+		a.prepareFiles(ctx, c, &rec, i, tool == "propose_transfer")
+	}
+	tx(ctx, a.db, func(t *sql.Tx) {
+		if check(t) {
+			return
+		}
+		a.checkSourceText(ctx, t, user, title, i.raw("content"), i.raw("name"))
+		update := i["message_id"] != nil
+		if rec.Card.Kind == "artifact" {
+			require(update == (i["expected_version"] != nil), 400, "message_id and expected_version required together")
+			if update {
+				rec = loadResource(ctx, t, c.Actor, i.str("message_id"))
+				require(rec.Session == c.Session && rec.Card.Kind == "artifact", 404, "NOT_FOUND: artifact not found")
+				require(int64(len(rec.Card.Versions)) == i.integer("expected_version"), 409, "CONFLICT: stale version")
+				rec.Card.Title, rec.Turn = title, c.Turn
+			}
+			body, name := i.raw("content"), i.raw("name")
+			ext := strings.ToLower(path.Ext(name))
+			types := map[string]string{".html": "text/html", ".htm": "text/html", ".svg": "image/svg+xml", ".txt": "text/plain", ".md": "text/markdown"}
+			require(protocol.ValidUploadName(name) && !strings.HasPrefix(name, ".") && !strings.Contains(name, ":") && types[ext] == i.str("mime_type") && !strings.ContainsRune(body, 0), 400, "invalid artifact")
+			require(len(body) <= 64<<10 && len(rec.Card.Versions) < 50, 413, "TOO_LARGE: artifact limit")
+			a.checkQuota(ctx, t, user, int64(len(body)))
+			rec.Card.Versions = append(rec.Card.Versions, artifactVersion{len(rec.Card.Versions) + 1, resourceFile{name, int64(len(body)), i.str("mime_type")}})
+		} else {
+			for n, item := range rec.Card.Items {
+				a.checkSourceText(ctx, t, user, item.Name)
+				rec.Sources[n].authorize(ctx, t, c.Actor, rec.Session, item.Node)
+			}
+		}
+		if update {
+			rec.update(ctx, t)
+		} else {
+			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,history_audience,created_at)
+ VALUES($1,$2,'assistant',$3,$4,$5,clock_timestamp())`, rec.Card.ID, c.Session, title, string(mustJSON(rec)), originOwner)
+			changed(ctx, t, `UPDATE bot_sessions SET last_message_at=clock_timestamp(),last_message_preview=$3,updated_at=clock_timestamp(),unread_count=unread_count+1 WHERE user_id=$1 AND id=$2`, user, c.Session, title)
+		}
+		if rec.Card.Kind == "artifact" {
+			exec(ctx, t, `INSERT INTO artifact_versions(user_id,message_id,version,body) VALUES($1,$2,$3,$4)`, user, rec.Card.ID, len(rec.Card.Versions), i.raw("content"))
+			exec(ctx, t, storageEventSQL, user)
+		}
+		if c.pass().direct {
+			changed(ctx, t, `UPDATE session_messages SET queue_input=queue_input||'{"effect_attempted":true}' WHERE session_id=$1 AND turn_id=$2 AND role='user'`, c.Session, c.Turn)
+		}
+		receipt.save(ctx, t, rec.Card.ID)
+	})
+	return result()
+}
+
+// File grants are either an exact owner selection or a successful same-chat
+// execution directory. A model's bare path, device name or prior card is not a grant.
+func (s *resourceSource) authorize(ctx context.Context, q querier, p actor, session, node string) {
+	if node == "cloud" && strings.HasPrefix(s.Path, "/uploads/") {
+		require(strings.HasPrefix(s.Path, "/uploads/"+session+"/"), 403, "ACCESS_REVOKED: upload scope")
+	}
+	if s.Activity != "" {
+		var base string
+		err := q.QueryRowContext(ctx, `SELECT local_path FROM workers WHERE user_id=$1 AND session_id=$2 AND id=$3 AND node_id=$4 AND root_origin='owner_workbench' AND status='succeeded'`, p.UserID, session, s.Activity, node).Scan(&base)
+		mustUnlessNoRows(err)
+		if node == "cloud" {
+			base = "/"
+		}
+		prefix := strings.TrimSuffix(strings.ReplaceAll(base, "\\", "/"), "/") + "/"
+		require(err == nil && base != "" && strings.HasPrefix(strings.ReplaceAll(s.Path, "\\", "/"), prefix) && (s.Root == "" || base == s.Root), 403, "ACCESS_REVOKED: activity scope")
+		s.Root = base
+	} else {
+		require(exists(ctx, q, `SELECT FROM session_messages origin WHERE session_id=$1 AND `+ownerInput+` AND status IN ('sent','sending') AND queue_input->'local_files' @> $2::jsonb`, session, string(mustJSON([]any{map[string]any{"node_id": node, "path": s.Path, "is_directory": false}}))), 403, "ACCESS_REVOKED: owner selection required")
+		s.Root = s.Path[:strings.LastIndexAny(s.Path, "/\\")]
+		if node == "cloud" {
+			s.Root = "/"
+		}
+	}
+}
+
+func (a *app) resourceNode(ctx context.Context, p actor, node, expected string) (*nodeConn, string, string) {
+	var stamp, name, generation string
+	var online bool
+	err := a.db.QueryRowContext(ctx, `SELECT extract(epoch from created_at)::text,coalesce(nullif(alias,''),name),coalesce(connection_id,''),online FROM agent_nodes WHERE user_id=$1 AND owner_subject=$2 AND id=$3 AND (device_type='cloud' OR device_type IN ('desktop','server') AND supports_file_transfer)`, p.UserID, p.Subject, node).Scan(&stamp, &name, &generation, &online)
+	mustUnlessNoRows(err)
+	require(err == nil && (expected == "" || stamp == expected), 403, "ACCESS_REVOKED: device unavailable")
+	a.nodesMu.Lock()
+	n := a.nodes[nodeKey(p.UserID, node)]
+	a.nodesMu.Unlock()
+	require(online && n != nil && n.generation == generation && time.Now().UnixNano() < n.expiresAt.Load(), 409, "NODE_OFFLINE: device offline")
+	require(n.messageResources, 409, "UNSUPPORTED: device update required")
+	return n, name, stamp
+}
+
+func resourceRPC(ctx context.Context, n *nodeConn, m protocol.Message) protocol.Message {
+	m.Type = protocol.ResourceRequest
+	out := n.deviceRPC(ctx, m, 15*time.Second, "NODE")
+	if out.Error != "" {
+		status := map[string]int{"NOT_FOUND": 404, "FILE_CHANGED": 409, "TOO_LARGE": 413, "ACCESS_REVOKED": 403, "CONFLICT": 409, "BUSY": 429, "SOURCE_RETAINED": 409, "DELIVERY_UNKNOWN": 409, "INTERRUPTED": 409}[out.Error]
+		require(status != 0, 409, "INTERRUPTED: invalid device reply")
+		fail(status, out.Error+": resource unavailable")
+	}
+	return out
+}
+
+func (a *app) prepareFiles(ctx context.Context, c callContext, rec *resourceRecord, i input, transfer bool) {
+	p, node := c.Actor, i.str("node_id")
+	card := &rec.Card
+	card.Kind = "files"
+	if transfer {
+		card.Kind, card.Status, card.Operation, card.Target = "transfer", "pending", i.str("operation"), i.str("target")
+		require(validNode.MatchString(card.Target) && card.Target != node, 400, "different target device required")
+		_, card.TargetName, rec.TargetStamp = a.resourceNode(ctx, p, card.Target, "")
+	}
+	n, device, stamp := a.resourceNode(ctx, p, node, "")
+	var paths []string
+	must(json.Unmarshal(i["paths"], &paths))
+	for idx, raw := range paths {
+		requireWorkspaceTurn(ctx, a.db, c)
+		file, ok := deviceDirectoryPath(raw)
+		require(ok && !slices.Contains(paths[:idx], raw) && localFileText(file, 2048), 400, "invalid file selection")
+		src := resourceSource{Activity: i.str("worker_id"), Path: file, Stamp: stamp}
+		src.authorize(ctx, a.db, p, c.Session, node)
+		out := resourceRPC(ctx, n, protocol.Message{Resource: &protocol.ResourceRPC{Op: "inspect", Path: file, Root: src.Root}})
+		t, r := out.Transfer, out.Resource
+		name := file[strings.LastIndexAny(file, "/\\")+1:]
+		require(t != nil && r != nil && t.FileName == name && protocol.ValidUploadName(name) && transferHash.MatchString(t.SHA256) && transferHash.MatchString(r.Identity) && t.FileSize >= 0 && t.FileSize <= protocol.MaxCloudUploadBytes && int64(len(r.Chunks)) == (t.FileSize+protocol.ResourceChunk-1)/protocol.ResourceChunk, 409, "INTERRUPTED: invalid snapshot")
+		for _, sum := range r.Chunks {
+			require(transferHash.MatchString(sum), 409, "INTERRUPTED: invalid chunk")
+		}
+		src.Identity, src.SHA256, src.ChunkDigest = r.Identity, t.SHA256, digest(strings.Join(r.Chunks, ","))
+		kind, _, _ := mime.ParseMediaType(mime.TypeByExtension(strings.ToLower(path.Ext(name))))
+		if kind == "" {
+			kind = "application/octet-stream"
+		}
+		card.Items = append(card.Items, resourceItem{ID: id(), Node: node, Device: device, Status: card.Status, resourceFile: resourceFile{name, t.FileSize, kind}})
+		rec.Sources = append(rec.Sources, src)
+	}
+}
+
+func (a *app) messageResource(w http.ResponseWriter, r *http.Request) {
+	a.requireOwner(r)
+	ctx, p, key := r.Context(), who(r), safeID(r.PathValue("id"))
+	if r.Method == "POST" {
+		a.controlTransfer(w, r, p, key)
+		return
+	}
+	rec := loadResource(ctx, a.db, p, key)
+	card := rec.Card
+	if raw := r.PathValue("version"); raw != "" {
+		version, err := strconv.Atoi(raw)
+		require(err == nil && card.Kind == "artifact" && version >= 1 && version <= len(card.Versions), 404, "NOT_FOUND: version not found")
+		var body string
+		must(a.db.QueryRowContext(ctx, `SELECT body FROM artifact_versions WHERE user_id=$1 AND message_id=$2 AND version=$3`, p.UserID, key, version).Scan(&body))
+		resourceHeaders(w, card.Versions[version-1].resourceFile)
+		_, _ = w.Write([]byte(body))
+		return
+	}
+	if file := r.PathValue("file"); file != "" {
+		idx := slices.IndexFunc(card.Items, func(item resourceItem) bool { return item.ID == file })
+		require(card.Kind == "files" && idx >= 0, 404, "NOT_FOUND: file not found")
+		started := false
+		defer func() {
+			if e := recover(); e != nil && !started {
+				panic(e)
+			}
+		}() // Never append JSON to a truncated download.
+		a.streamResource(ctx, p, &rec, idx, func(data []byte) {
+			if !started {
+				resourceHeaders(w, card.Items[idx].resourceFile)
+				started = true
+			}
+			_, err := w.Write(data)
+			must(err)
+		})
+		return
+	}
+	jsonOut(w, 200, card)
+}
+
+func resourceHeaders(w http.ResponseWriter, file resourceFile) {
+	h := w.Header()
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": file.Name}))
+	h.Set("Content-Length", strconv.FormatInt(file.Size, 10))
+	w.WriteHeader(200)
+}
+
+func (a *app) checkResource(ctx context.Context, p actor, rec *resourceRecord, idx int) *nodeConn {
+	require(time.Now().Before(p.Expires), 403, "ACCESS_REVOKED: login expired")
+	require(exists(ctx, a.db, `SELECT`+resourceScope+` AND m.queue_input#>>'{resource_card,rev}'=$4`, p.UserID, p.Subject, rec.Card.ID, strconv.Itoa(rec.Card.Rev)), 409, "CANCELED: resource changed")
+	src, item := &rec.Sources[idx], rec.Card.Items[idx]
+	src.authorize(ctx, a.db, p, rec.Session, item.Node)
+	n, _, _ := a.resourceNode(ctx, p, item.Node, src.Stamp)
+	return n
+}
+
+func (a *app) streamResource(ctx context.Context, p actor, rec *resourceRecord, idx int, write func([]byte)) {
+	src, item := rec.Sources[idx], rec.Card.Items[idx]
+	n := a.checkResource(ctx, p, rec, idx)
+	req := protocol.ResourceRPC{Op: "inspect", Root: src.Root, Path: src.Path, Identity: src.Identity}
+	out := resourceRPC(ctx, n, protocol.Message{Resource: &req})
+	require(out.Resource != nil && out.Transfer != nil && out.Resource.Identity == src.Identity && out.Transfer.SHA256 == src.SHA256 && out.Transfer.FileSize == item.Size && digest(strings.Join(out.Resource.Chunks, ",")) == src.ChunkDigest, 409, "FILE_CHANGED: source changed")
+	if item.Size == 0 {
+		write(nil)
+		return
+	}
+	for i, sum := range out.Resource.Chunks {
+		req.Op, req.Offset = "read", int64(i*protocol.ResourceChunk)
+		b := resourceRPC(ctx, n, protocol.Message{Resource: &req}).Data
+		require(int64(len(b)) == min(int64(protocol.ResourceChunk), item.Size-req.Offset) && digest(string(b)) == sum, 409, "FILE_CHANGED: source changed")
+		require(a.checkResource(ctx, p, rec, idx) == n, 409, "NODE_OFFLINE: source reconnected")
+		write(b)
+	}
+}
