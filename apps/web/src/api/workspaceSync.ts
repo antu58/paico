@@ -1,4 +1,5 @@
 import type {Workspace,Session,Message} from "./models";
+import { reconcileResources } from "./messageResources";
 
 // Snapshot equality ignores object insertion order but preserves array order.
 // A heartbeat or reconnect that carries no new facts must not replace state.
@@ -14,6 +15,8 @@ export function sameSnapshot(a:unknown,b:unknown):boolean{
 // final/interrupted assistant rows must not wait for its HTTP response.
 export function reconcileWorkspace(previous:Workspace|null,next:Workspace):Workspace {
  if(!previous)return next;
+ if(previous.account && previous.account.user_id===next.account?.user_id && previous.sessions!==next.sessions)
+   next={...next,sessions:reconcileResources(previous.sessions,next.sessions)};
  if(sameSnapshot(previous,next))return previous;
  // Background updates to other domains should not reload an open CLI catalog.
  if(next.cloud_setup && next.cloud_setup!==previous.cloud_setup && sameSnapshot(previous.cloud_setup,next.cloud_setup))

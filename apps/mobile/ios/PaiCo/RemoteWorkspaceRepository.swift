@@ -162,11 +162,12 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         guard generation == state.draftGeneration, let index = state.conversations.firstIndex(where: { $0.id == id }) else { return }
         // A history request started before an admission must not erase its receipt.
         guard previous == state.conversations[index].messages else {
+            state.conversations[index].messages = result.items.mergingResources(from: state.conversations[index].messages, keepingRows: true)
             state.requestSync(workspace: true, transfers: false, sessionIDs: [id])
             if state.activeConversation == id { await state.markConversationRead(id) }
             return
         }
-        state.conversations[index].messages = result.items
+        state.conversations[index].messages = result.items.mergingResources(from: previous ?? [])
         state.observeAdmissions([state.conversations[index]])
         state.conversations[index].draft_attachments = result.draft_attachments
         state.reconcileDrafts(sessionID: id, attachments: result.draft_attachments)

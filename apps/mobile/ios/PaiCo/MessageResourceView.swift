@@ -1,0 +1,401 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor @Observable final class MessageResourceControls {
+    var expanded = false
+    var large = false
+    var version: Int?
+    var errors = [String: String]()
+    var preview: ResourcePreview?
+    var previewKey: String?
+    var downloads: [MessageResource.Item] = []
+    var confirming: MessageResource?
+    var work: Task<Void, Never>?
+
+    func stop() {
+        work?.cancel()
+        work = nil
+        confirming = nil
+        downloads = []
+        preview = nil
+        previewKey = nil
+        large = false
+    }
+
+    func read(_ items: [MessageResource.Item], card: MessageResource, state: AppState,
+              sessionID: String, owner: UUID, folder: URL? = nil) {
+        stop()
+        work = Task {
+            defer { if !Task.isCancelled { work = nil } }
+            let scoped = folder?.startAccessingSecurityScopedResource() == true
+            defer { if scoped { folder?.stopAccessingSecurityScopedResource() } }
+            @MainActor func active() -> Bool {
+                !Task.isCancelled && state.isCurrent(card, sessionID, owner)
+            }
+            var failed = 0
+            for item in items {
+                guard active() else { return }
+                errors[item.key] = nil
+                do {
+                    if folder == nil && item.size_bytes > 1_048_576 { throw SkiffError.http(413, "TOO_LARGE") }
+                    let data = try await state.auth.resource(card, item: item, active: active)
+                    guard active() else { return }
+                    if let folder {
+                        try item.save(data, in: folder)
+                    } else {
+                        preview = try ResourcePreview(data: data)
+                        previewKey = item.key
+                    }
+                } catch {
+                    guard active() else { return }
+                    failed += 1
+                    errors[item.key] = Self.code(error)
+                }
+            }
+            if active(), folder != nil {
+                let saved = items.count - failed
+                state.showLocalToast(zh: failed > 0 ? "已保存 \(saved) 项，\(failed) 项失败" : "已保存 \(saved) 项",
+                                     en: failed > 0 ? "\(saved) saved, \(failed) failed" : "\(saved) saved",
+                                     resourceType: "message", resourceID: card.id, error: failed > 0)
+            }
+        }
+    }
+
+    static func code(_ error: Error) -> String {
+        if case SkiffError.http(_, let code) = error { return code }
+        if case SkiffError.expired = error { return "ACCESS_REVOKED" }
+        return ""
+    }
+}
+
+extension AppState {
+    func isCurrent(_ card: MessageResource, _ sessionID: String, _ owner: UUID) -> Bool {
+        !preview && session != nil && draftGeneration == owner &&
+            conversations.first(where: { $0.id == sessionID })?.messages.first(where: { $0.id == card.id })?.resource == card
+    }
+
+    func actOnResource(_ action: MessageResource.Action, card: MessageResource, sessionID: String, owner: UUID) async throws {
+        let key = [owner.uuidString, sessionID, card.id]
+        func active() -> Bool { !Task.isCancelled && isCurrent(card, sessionID, owner) }
+        guard active(), card.actions.contains(action), resourceActions.insert(key).inserted else { return }
+        defer { resourceActions.remove(key) }
+        let data: Data
+        var conflict: String?
+        do {
+            data = try await auth.resource(card, action: action, active: active)
+        } catch SkiffError.http(409, let code) {
+            guard active() else { return }
+            conflict = code.isEmpty ? "CONFLICT" : code
+            data = try await auth.resource(card, active: active)
+        }
+        let next = try JSONDecoder().decode(MessageResource.self, from: data)
+        guard next.valid(for: card.id), next.kind == .transfer else { throw SkiffError.invalidResponse }
+        if let conflict, next.rev <= card.rev { throw SkiffError.http(409, conflict) }
+        guard next.rev > card.rev else { throw SkiffError.invalidResponse }
+        guard owner == draftGeneration, session != nil, !Task.isCancelled,
+              let i = conversations.firstIndex(where: { $0.id == sessionID }),
+              let j = conversations[i].messages.firstIndex(where: { $0.id == card.id }),
+              let current = conversations[i].messages[j].resource, current.rev < next.rev else { return }
+        conversations[i].messages[j].resource_card = next
+        if let conflict {
+            let message = resourceError(conflict)
+            showLocalToast(zh: message.zh, en: message.en, resourceType: "message", resourceID: card.id,
+                           error: conflict != "CONFLICT", informational: conflict == "CONFLICT")
+        }
+    }
+}
+
+struct MessageResourceView: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    let sessionID: String
+    let card: MessageResource
+    let owner: UUID
+    var bodyText: String? = nil
+    let pause: () -> Void
+    @State var controls = MessageResourceControls()
+    @State private var sourceHeight: CGFloat = 144
+
+    private var rows: [MessageResource.Item] { card.visibleItems }
+    private var move: Bool { card.operation == "move" }
+    private var target: String { card.target_name ?? "" }
+    private var working: Bool { controls.work != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Group {
+                switch card.kind {
+                case .files: files
+                case .transfer: transfer
+                case .artifact: artifact
+                }
+            }.disabled(working)
+            if working {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    if card.kind != .transfer {
+                        Button(p.text("取消", "Cancel")) { controls.stop() }.frame(minHeight: 44)
+                    }
+                }
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(LinearStyle.ink)
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .frame(maxWidth: 620, alignment: .leading)
+        .background(LinearStyle.card, in: RoundedRectangle(cornerRadius: 12))
+        .onDisappear { controls.stop() }
+        .onChange(of: state.draftGeneration) { controls.stop() }
+        .onChange(of: card.rev) {
+            controls.stop()
+            controls.errors = [:]
+            controls.version = nil
+        }
+        .fileImporter(isPresented: Binding(get: { !controls.downloads.isEmpty }, set: { _ in }),
+                      allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
+            let items = controls.downloads
+            controls.downloads = []
+            guard !items.isEmpty, state.isCurrent(card, sessionID, owner) else { return }
+            guard case .success(let folders) = result, let folder = folders.first else {
+                state.showLocalToast(zh: "无法访问所选目录", en: "Could not access this folder", resourceType: "message", resourceID: card.id, error: true)
+                return
+            }
+            controls.read(items, card: card, state: state, sessionID: sessionID, owner: owner, folder: folder)
+        } onCancellation: {
+            controls.downloads = []
+        }
+        .alert(p.text("确认移动？", "Move files?"), isPresented: Binding(
+            get: { controls.confirming != nil }, set: { if !$0 { controls.confirming = nil } }
+        ), presenting: controls.confirming) { pending in
+            Button(p.text("移动", "Move"), role: .destructive) { perform(.confirm, pending) }
+            Button(p.text("取消", "Cancel"), role: .cancel) {}
+        } message: { pending in
+            let count = pending.visibleItems.count
+            let name = pending.target_name ?? ""
+            Text(p.text("将 \(count) 项移到 \(name) 的接收目录，逐项校验成功后删除对应源文件。",
+                        "Move \(count) to the receiving folder on \(name)? Each source file will be deleted after verification."))
+        }
+    }
+
+    private func offline(_ item: MessageResource.Item) -> Bool {
+        state.workspace.nodes.first { $0.id == item.node_id }?.online == false
+    }
+
+    private var files: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                pause()
+                controls.expanded.toggle()
+                if !controls.expanded { controls.stop() }
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: rows.count == 1 ? "doc" : "doc.on.doc")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(rows.count == 1 ? rows.first?.name ?? "" : p.text("\(rows.count) 个文件", "\(rows.count) files"))
+                            .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        let devices = Set(rows.compactMap(\.device_name))
+                        caption(devices.count == 1 ? devices.first ?? "" : p.text("来自 \(devices.count) 台设备", "From \(devices.count) devices"))
+                    }
+                    Spacer(minLength: 0)
+                    if rows.contains(where: offline) {
+                        Image(systemName: "wifi.slash").foregroundStyle(LinearStyle.amber)
+                            .accessibilityLabel(p.text("设备离线", "Device offline"))
+                    }
+                    Image(systemName: controls.expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption).foregroundStyle(LinearStyle.muted)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(controls.expanded ? p.text("收起", "Collapse") : p.text("展开", "Expand"))
+            if controls.expanded {
+                ForEach(rows, id: \.key) { item in file(item) }
+                if rows.count > 1 {
+                    actionButton(p.text("全部下载", "Download all")) { controls.downloads = rows }
+                }
+            }
+        }
+    }
+
+    private var artifact: some View {
+        let versions = card.versions ?? []
+        let selected = versions.first(where: { $0.version == controls.version }) ?? versions.last
+        return VStack(alignment: .leading, spacing: 0) {
+            if let selected {
+                HStack {
+                    Label(card.title.isEmpty || card.title == bodyText ? p.text("作品", "Artifact") : card.title, systemImage: "doc.text")
+                        .fontWeight(.medium).lineLimit(2)
+                    Spacer()
+                    Menu {
+                        ForEach(versions.reversed(), id: \.key) { item in
+                            Button("v" + item.key) {
+                                controls.version = item.version
+                                preview(item)
+                            }
+                        }
+                    } label: {
+                        HStack { Text("v" + selected.key); Image(systemName: "chevron.down").font(.caption) }
+                            .frame(minWidth: 44, minHeight: 44)
+                    }.disabled(versions.count == 1)
+                }
+                file(selected)
+            }
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(verbatim: text).font(.caption).foregroundStyle(LinearStyle.muted)
+    }
+
+    private func file(_ item: MessageResource.Item) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if card.kind != .files || rows.count > 1 {
+                        Text(verbatim: item.name).lineLimit(2).truncationMode(.middle)
+                    }
+                    let source = (card.kind == .files && rows.count == 1 ? nil : item.device_name).map { $0 + " · " } ?? ""
+                    caption(source + size(item.size_bytes))
+                }
+                Spacer(minLength: 0)
+                icon(p.text("预览", "Preview"), "eye", item) { preview(item) }
+                icon(p.text("下载", "Download"), "arrow.down.to.line", item) { controls.downloads = [item] }
+            }
+            if let code = controls.errors[item.key] { errorLabel(code) }
+            else if offline(item) { errorLabel("NODE_OFFLINE") }
+            if controls.previewKey == item.key, let preview = controls.preview {
+                HStack {
+                    if case .source = preview { caption(p.text("只读源码", "Read-only source")) }
+                    Spacer()
+                    icon(controls.large ? p.text("收起", "Collapse") : p.text("展开", "Expand"),
+                         controls.large ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", item) {
+                        pause()
+                        controls.large.toggle()
+                    }
+                    icon(p.text("关闭", "Close"), "xmark", item) { controls.stop() }
+                }
+                let height: CGFloat = controls.large ? 420 : 144
+                switch preview {
+                case .source(let text):
+                    ScrollView {
+                        Text(verbatim: text).font(.caption.monospaced())
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sourceHeight = $0 }
+                    }.frame(height: min(height, sourceHeight))
+                case .image(let image):
+                    Image(decorative: image, scale: 1).resizable().scaledToFit().frame(maxHeight: height)
+                }
+            }
+        }
+    }
+
+    private func size(_ bytes: Int64) -> String {
+        bytes.formatted(.byteCount(style: .file, spellsOutZero: false).locale(p.locale))
+    }
+
+    private func preview(_ item: MessageResource.Item) {
+        pause()
+        controls.read([item], card: card, state: state, sessionID: sessionID, owner: owner)
+    }
+
+    private func icon(_ label: String, _ name: String, _ item: MessageResource.Item, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name).frame(width: 44, height: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(label + " " + item.name)
+    }
+
+    private func actionButton(_ title: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.subheadline.weight(.medium))
+                .foregroundStyle(primary ? LinearStyle.onAccent : LinearStyle.ink)
+                .padding(.horizontal, 12).frame(minHeight: 36)
+                .background(primary ? LinearStyle.accent : LinearStyle.raised, in: RoundedRectangle(cornerRadius: 8))
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private var transfer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label((move ? p.text("移动", "Move") : p.text("复制", "Copy")) + " → " + target, systemImage: "arrow.right.square")
+                .fontWeight(.medium)
+            if let status = card.status {
+                let delivered = status == .completed || rows.contains { $0.status == .completed || $0.error_code == "SOURCE_RETAINED" }
+                let destination = delivered ? " · " + p.text("接收目录", "Receiving folder") : ""
+                caption(statusText(status) + destination)
+            }
+            ForEach(rows, id: \.key) { item in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: item.name).lineLimit(2).truncationMode(.middle)
+                    let source = item.device_name ?? ""
+                    let count = item.status == .running ? size(item.bytes_done ?? 0) + " / " : ""
+                    caption(source + " · " + count + size(item.size_bytes))
+                    if item.status == .running, item.size_bytes > 0 {
+                        ProgressView(value: Double(item.bytes_done ?? 0), total: Double(item.size_bytes)).tint(LinearStyle.accent)
+                    }
+                    if let code = item.error_code, !code.isEmpty, code != "CANCELED" || item.status != .canceled { errorLabel(code) }
+                    else if let status = item.status, status != card.status { caption(statusText(status)) }
+                }
+            }
+            HStack {
+                if card.actions.contains(.confirm) {
+                    actionButton(move ? p.text("确认移动", "Confirm move") : p.text("确认复制", "Confirm copy"), primary: true) {
+                        if move { controls.confirming = card } else { perform(.confirm, card) }
+                    }
+                }
+                if card.actions.contains(.cancel) {
+                    Button(p.text("取消", "Cancel")) { perform(.cancel, card) }
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                if card.actions.contains(.retry) {
+                    actionButton(p.text("重试未完成项", "Retry unfinished files")) { perform(.retry, card) }
+                }
+            }
+        }.padding(.vertical, 6)
+    }
+
+    private func perform(_ action: MessageResource.Action, _ pending: MessageResource) {
+        guard !working else { return }
+        controls.work = Task {
+            defer { if !Task.isCancelled { controls.work = nil } }
+            do {
+                try await state.actOnResource(action, card: pending, sessionID: sessionID, owner: owner)
+            } catch {
+                guard state.isCurrent(pending, sessionID, owner), !Task.isCancelled else { return }
+                let message = resourceError(MessageResourceControls.code(error))
+                state.showLocalToast(zh: message.zh, en: message.en, resourceType: "message", resourceID: card.id, error: true)
+            }
+        }
+    }
+
+    private func statusText(_ status: MessageResource.Status) -> String {
+        switch status {
+        case .partial: p.text("部分失败", "Partially failed")
+        case .pending: p.text("待确认", "Awaiting confirmation")
+        default: p.status(status.rawValue)
+        }
+    }
+
+    private func errorLabel(_ code: String) -> some View {
+        let message = resourceError(code)
+        return Text(p.text(message.zh, message.en)).font(.caption)
+            .foregroundStyle(code == "SOURCE_RETAINED" ? LinearStyle.amber : LinearStyle.danger)
+    }
+}
+
+private func resourceError(_ code: String) -> (zh: String, en: String) {
+    switch code {
+    case "NODE_OFFLINE": ("设备离线", "Device offline")
+    case "FILE_CHANGED": ("文件已更改", "File changed")
+    case "NOT_FOUND": ("文件已失效", "File unavailable")
+    case "ACCESS_REVOKED": ("已无权访问", "Access revoked")
+    case "TOO_LARGE": ("文件过大", "File too large")
+    case "UNSUPPORTED": ("不支持此操作或格式", "Unsupported action or format")
+    case "BUSY": ("设备正忙，请稍后重试", "Device busy. Try again later.")
+    case "CLOUD_STORAGE_QUOTA_EXCEEDED": ("个人云空间不足", "Not enough personal cloud storage")
+    case "CONFLICT": ("传输状态已变化，请核对", "Transfer changed. Review the update.")
+    case "INTERRUPTED": ("传输中断", "Transfer interrupted")
+    case "CANCELED": ("已取消", "Canceled")
+    case "SOURCE_RETAINED": ("已送达，源文件保留", "Delivered. Source retained.")
+    case "DELIVERY_UNKNOWN": ("送达未确认，请先核对接收目录", "Delivery unconfirmed. Check the receiving folder first.")
+    default: ("操作失败", "Operation failed")
+    }
+}

@@ -138,6 +138,7 @@ export type HandoffCard = {
   attachments?:{kind:"report"|"file"; ref:string; display_name:string; task_id?:string}[];
 };
 export type Message = {
+  resource_card?: import("./messageResources").ResourceCard;
   task_card?:HandoffCard;
   message_id: string;
   client_message_id?: string;
@@ -517,6 +518,7 @@ export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceTool
   uploadAttachment(file: File, context?: AttachmentContext): Promise<Attachment>;
   deleteAttachment(id: string): Promise<void>;
   attachmentContent(id: string, signal?: AbortSignal): Promise<Blob>;
+  resourceClient?(userId: string): import("./resourceRequests").ResourceClient;
   getProfile?(signal?: AbortSignal): Promise<UserProfile>;
   updateRegion?(patch: RegionPatch): Promise<UserProfile>;
   uploadUserAvatar?(file: Blob, contentType?: string): Promise<UserProfile>;

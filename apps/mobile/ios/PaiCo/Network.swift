@@ -284,7 +284,7 @@ struct HTTPClient {
     }
     func response(_ path: String, method: String = "GET", body: Data? = nil,
                   contentType: String = "application/json", token: String? = nil,
-                  headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
+                  headers: [String: String] = [:], resourceLimit: Int64? = nil) async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("/"), !path.hasPrefix("//"),
               let url = URL(string: gateway.origin + path) else { throw SkiffError.invalidResponse }
         let models = url.path.hasPrefix("/api/v1/cloud/agents") || url.path == "/api/v1/cloud/preferences" || url.path == "/api/v1/chat-resources" ||
@@ -295,7 +295,7 @@ struct HTTPClient {
         var req = URLRequest(url: url)
         let release = url.path == "/release/v1/public/apps/paico/check"
         let mcp = pathParts.prefix(3) == ["api", "v1", "mcp-servers"]
-        let protected = deviceTools || models || release || mcp
+        let protected = deviceTools || models || release || mcp || resourceLimit != nil
         if protected {
             if deviceTools && (url.query != nil || url.fragment != nil) { throw SkiffError.invalidResponse }
             req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -320,7 +320,21 @@ struct HTTPClient {
         if path == "/api/logout" { req.timeoutInterval = 5 }
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await transport.data(for: req, delegate: protected || cloudUpload ? NoRedirect() : nil)
+            if let resourceLimit {
+                let (bytes, reply) = try await transport.bytes(for: req, delegate: NoRedirect())
+                defer { bytes.task.cancel() }
+                let limit = (reply as? HTTPURLResponse)?.statusCode == 200 ? resourceLimit : 16_384
+                guard reply.expectedContentLength <= limit else { throw SkiffError.http(413, "TOO_LARGE") }
+                var content = Data()
+                for try await byte in bytes {
+                    guard content.count < limit else { throw SkiffError.http(413, "TOO_LARGE") }
+                    content.append(byte)
+                }
+                data = content
+                response = reply
+            } else {
+                (data, response) = try await transport.data(for: req, delegate: protected || cloudUpload ? NoRedirect() : nil)
+            }
         } catch {
             let idempotent = !protected && (method == "GET" ||
                 (method == "POST" && url.path.hasPrefix("/api/v1/sessions/") && url.path.hasSuffix("/read")))
@@ -335,7 +349,7 @@ struct HTTPClient {
         guard (200..<300).contains(http.statusCode) else {
             struct Failure: Decodable { var error: String?; var error_description: String?; var code: String?; var status: String?; var bots: [NamedRef]?; var execution_route: ExecutionRoute?; var session_id: String?; var message_id: String? }
             let failure = try? JSONDecoder().decode(Failure.self, from: data)
-            if mcp { throw SkiffError.http(http.statusCode, failure?.code ?? "") }
+            if mcp || resourceLimit != nil { throw SkiffError.http(http.statusCode, failure?.code ?? "") }
             if deviceTools {
                 if http.statusCode == 401 { throw SkiffError.http(401, "") }
                 if http.statusCode == 404 && path.hasSuffix("/cancel") { throw DeviceToolFailure.loginNotFound }
@@ -645,6 +659,25 @@ actor AuthService {
             return result
         }
     }
+    func resource(_ card: MessageResource, item: MessageResource.Item? = nil,
+                  action: MessageResource.Action? = nil, active: @MainActor () -> Bool) async throws -> Data {
+        let current = generation
+        let body = try action.map { _ in try JSONEncoder().encode(["rev": card.rev]) }
+        let suffix = item?.suffix ?? action.map { "/" + $0.rawValue } ?? ""
+        let limit = item?.size_bytes ?? 1_048_576
+        guard card.valid(for: card.id), action.map(card.actions.contains) != false,
+              item.map({ (card.kind == .files ? card.items : card.versions)?.contains($0) == true }) != false
+        else { throw SkiffError.invalidInput }
+        return try await authorized(replay: action == nil) { token in
+            try Task.checkCancellation()
+            guard await active(), current == generation else { throw CancellationError() }
+            let (data, response) = try await http.response(card.path + suffix, method: body == nil ? "GET" : "POST",
+                body: body, token: token, headers: ["Accept": "*/*"], resourceLimit: limit)
+            guard response.statusCode == 200, item == nil || data.count == limit else { throw SkiffError.http(0, "INTERRUPTED") }
+            return data
+        }
+    }
+
     func mcpClient() -> MCPClient {
         let owner = generation
         return { request in

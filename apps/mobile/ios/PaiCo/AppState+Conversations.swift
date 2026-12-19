@@ -280,7 +280,7 @@ extension AppState {
                 let history: ItemsPage<ChatMessage> = try await repository.get(sessionPath(sessionID, suffix: "/messages"))
                 try checkAccount()
                 guard messageID == nil || history.items.contains(where: { $0.id == messageID }) else { throw missing }
-                found.messages = history.items
+                found.messages = history.items.mergingResources(from: conversations.first { $0.id == sessionID }?.messages ?? [])
                 found.draft_attachments = history.draft_attachments
                 conversations.upsert(found)
                 workspace.sessions.upsert(found)
