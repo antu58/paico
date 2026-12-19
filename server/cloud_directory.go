@@ -84,14 +84,7 @@ func (a *app) fetchDirectory(ctx context.Context, base, value string) []modelOpt
 	req.Header.Set("Authorization", "Bearer "+value)
 	req.Header.Set("Cache-Control", "no-store")
 	req.Header.Set("Accept", "application/json")
-	transport := a.directoryTransport
-	if transport == nil {
-		tr := publicTransport()
-		defer tr.CloseIdleConnections()
-		transport = tr
-	}
-	// One RoundTrip. Never follow a redirect, switch endpoints or run inference.
-	resp, err := transport.RoundTrip(req)
+	resp, err := a.modelRoundTrip(req)
 	require(err == nil, 503, directoryFailed)
 	defer resp.Body.Close()
 	switch resp.StatusCode {

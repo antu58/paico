@@ -216,6 +216,18 @@ func requireGoogleIdle(ctx context.Context, t *sql.Tx, user string) {
 	require(!exists(ctx, t, "SELECT FROM workers WHERE user_id=$1 AND node_id='cloud' AND engine='agy' AND auth_kind='cli_login' AND status IN "+collaborationActive, user), 409, "CLOUD_EXECUTION_ACTIVE")
 }
 
+// A fresh transport and a single RoundTrip for each directory or stream.
+// No redirect handling, proxy fallback or reuse of a previous resolution.
+func (a *app) modelRoundTrip(req *http.Request) (*http.Response, error) {
+	if a.modelTransport != nil {
+		return a.modelTransport.RoundTrip(req)
+	}
+	tr := publicTransport()
+	tr.DisableKeepAlives = true
+	tr.ResponseHeaderTimeout = 90 * time.Second
+	return tr.RoundTrip(req)
+}
+
 // Only Pi's two fixed streaming POST shapes can leave Core. Each new
 // connection resolves all addresses and dials a checked IP without proxies.
 func (a *app) forwardModel(w http.ResponseWriter, r *http.Request) {
@@ -262,10 +274,7 @@ func (a *app) forwardModel(w http.ResponseWriter, r *http.Request) {
 	} else {
 		req.Header.Set("Authorization", "Bearer "+string(value))
 	}
-	transport := publicTransport()
-	defer transport.CloseIdleConnections()
-	transport.ResponseHeaderTimeout = 90 * time.Second
-	resp, err := transport.RoundTrip(req)
+	resp, err := a.modelRoundTrip(req)
 	require(err == nil, 503, cliUnavailable)
 	defer resp.Body.Close()
 	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))

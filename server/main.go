@@ -37,7 +37,7 @@ type app struct {
 	cloudPolicy                                        atomic.Pointer[cloudModelPolicy]
 	workspaceCLI                                       workspaceCLICache
 	modelCatalogs                                      modelCatalogCache
-	directoryTransport                                 http.RoundTripper
+	modelTransport                                     http.RoundTripper
 	modelLeases, modelTests                            sync.Map
 	db                                                 *sql.DB
 	leases                                             storageLeases

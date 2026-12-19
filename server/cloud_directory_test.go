@@ -19,7 +19,7 @@ func TestCloudDirectorySafety(t *testing.T) {
 	a.loadCloudPolicy(t.Context())
 	var calls, upstream int
 	var response string
-	a.directoryTransport = webhookRoundTrip(func(r *http.Request) (*http.Response, error) {
+	a.modelTransport = webhookRoundTrip(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.URL.String() != "https://plan.invalid/team/v1/models" || r.Header.Get("Authorization") != "Bearer fixture-only" || r.Header.Get("Cache-Control") != "no-store" || r.Method != "GET" || r.Body != nil {
 			t.Fatal("directory changed the confirmed destination or request")
@@ -88,7 +88,7 @@ func TestCloudDirectoryAccountAndLease(t *testing.T) {
 	var calls int
 	var during func()
 	response := `{"data":[]}`
-	a.directoryTransport = webhookRoundTrip(func(r *http.Request) (*http.Response, error) {
+	a.modelTransport = webhookRoundTrip(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.URL.String() != "https://plan.invalid/team/v1/models" || r.Header.Get("Authorization") != "Bearer fixture-only" {
 			t.Fatal("wrong connection")
@@ -173,23 +173,40 @@ func TestCloudDirectoryAccountAndLease(t *testing.T) {
 	material(other, "second", 409)
 	material(user, "unknown", 409)
 	ticket := material(user, "second", 200)
-	reject := func(model string) {
+	forward := func(model string, status int) {
 		t.Helper()
 		req := httptest.NewRequest("POST", "/internal/v1/cloud-proxy/chat/completions", strings.NewReader(`{"stream":true,"model":"`+model+`"}`))
 		req.Header.Set("Authorization", "Bearer "+ticket)
 		w := httptest.NewRecorder()
 		a.handler().ServeHTTP(w, req)
-		if w.Code != 400 && w.Code != 409 {
-			t.Fatal("accepted mismatched model or stale lease", w.Code)
+		if w.Code != status || status == 200 && !strings.Contains(w.Body.String(), "[DONE]") || strings.Contains(w.Body.String(), "fixture-only") {
+			t.Fatal("wrong model, stale lease or unsafe stream", w.Code)
 		}
 	}
-	reject("first")
+	forward("first", 400)
+	directory := a.modelTransport
+	a.modelTransport = webhookRoundTrip(func(r *http.Request) (*http.Response, error) {
+		b, err := io.ReadAll(r.Body)
+		if err != nil || r.Method != "POST" || r.URL.String() != rec.URL+"/chat/completions" || r.Header.Get("Authorization") != "Bearer fixture-only" || string(b) != `{"model":"second","stream":true}` {
+			t.Fatal("wrong model, credentials or destination")
+		}
+		const stream = `data: {"choices":[{"delta":{"content":"safe"}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(stream))}, nil
+	})
+	forward("second", 200)
+	a.modelTransport = directory
 	response = `{"data":[{"id":"first"}]}`
 	material(user, "second", 409)
 	during = func() { patch(`{"name":"new"}`, 204) }
 	read(409)
 	during = nil
-	reject("second")
+	forward("second", 409)
 	callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", edit, false, 409)
 	patch(`{"enabled":false}`, 204)
 	read(409)
@@ -201,7 +218,7 @@ func TestCloudDirectoryAccountAndLease(t *testing.T) {
 		t.Fatal("legacy account changed")
 	}
 	// A replacement target must receive only the explicitly submitted new key.
-	a.directoryTransport = webhookRoundTrip(func(r *http.Request) (*http.Response, error) {
+	a.modelTransport = webhookRoundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.URL.String() != "https://next.invalid/sub/models" || r.Header.Get("Authorization") != "Bearer new-fixture" {
 			t.Fatal("old credential or different target on connection migration")
 		}
