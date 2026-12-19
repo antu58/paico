@@ -43,7 +43,7 @@ docker cp "$build/." "$container:/tmp/"
 git -C .. archive HEAD skills | docker cp - "$container:/tmp/"
 docker exec -u postgres -w /tmp -e PAICO_SYNTHETIC_CONTAINER=1 \
   -e SKIFF_TEST_DATABASE_URL='postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable' \
-  "$container" /tmp/server.test -test.v -test.timeout=2m -test.run '^TestMessage(ResourceIntegration|TransferRecovery|ResourcePolicy)$'
+  "$container" /tmp/server.test -test.v -test.timeout=2m -test.run '^TestMessage(ResourceIntegration|MoveUnverified|TransferRecovery|ResourcePolicy)$'
 docker exec -u postgres -w /tmp "$container" /tmp/node-runner.test -test.v -test.run '^TestResource(SourceIdentity|CloudPeer)$'
 go test -count=1 -v -run '^TestActionBridgeReplay$'
 node --test ../runtime/bot-runtime/skiff-mcp.test.mjs

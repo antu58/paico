@@ -24,7 +24,7 @@ testMoveRetryThenConfirm     移动重试后仅待确认子集，检查目标和
 testArtifactVersionSwitch    切换后按版本鉴权，检查展开的 v1 源码没有可执行内容。
 testTransferDeliveryErrors   送达未确认、保留源文件、设备忙、配额不足和成功逐项区分，无错误重试入口。检查中英文、深浅主题，断言 10 项各 20 MiB 和 50 版各 64 KiB 的边界不截断。
 testTransferCancelConflict   409 只刷新一次，检查真实字节和进度。
-testLoopbackDownload         本机合成服务，检查真实批量下载字节数和展开的文件。
+testLoopbackDownload         本机合成服务，逐字节核对批量落盘内容和展开的文件。
 testLoopbackVersion          本机合成服务，检查实际作品版本和纯文本预览。
 testLoopbackCancel           本机合成服务，检查消息流初始四卡和移动取消后的原卡回读。每次取消使用新服务。
 在 xcodebuild 前执行 export TEST_RUNNER_RESOURCE_SNAPSHOT="$RESOURCE_SNAPSHOT"，仅允许 127.0.0.1 动态端口的消息地址。
@@ -396,9 +396,12 @@ final class MessageResourceTests: XCTestCase {
         controls.read(file.visibleItems, card: file, state: state, sessionID: "s", owner: owner, folder: folder)
         await controls.work?.value
         XCTAssertTrue(controls.errors.isEmpty)
+        XCTAssertEqual(file.visibleItems.map(\.name), ["draft.md", "notes.txt"])
         for item in file.visibleItems {
             let bytes = try Data(contentsOf: folder.appendingPathComponent(item.name))
             XCTAssertEqual(bytes.count, Int(item.size_bytes))
+            let expected = "示例文件 \(item.name)\n" + String(repeating: "x", count: 70_000)
+            XCTAssertEqual(bytes, Data(expected.utf8), item.name)
         }
         try await render("loopback-files", state, file, controls)
     }

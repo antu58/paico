@@ -1,5 +1,6 @@
 package com.paico.mobile
 
+import android.content.ContentUris
 import android.graphics.Bitmap
 import android.provider.MediaStore
 import com.google.gson.JsonParser
@@ -45,7 +46,7 @@ import org.junit.Test
  *   adb reverse tcp:$PORT tcp:$PORT
  *   adb shell am instrument -w -e snapshot "$RESOURCE_SNAPSHOT" -e class com.paico.mobile.MessageResourceUiTest#fixtureDownload com.paico.resource.case1.test/com.paico.mobile.IsolatedAndroidJUnitRunner
  *   adb reverse --remove tcp:$PORT
- * fixtureDownload — check the saved byte count and expanded source in saved.png.
+ * fixtureDownload — compare saved bytes to the fixture and check expanded source in saved.png.
  * fixtureCancel — check one card, changed rev and canceled state in initial.png and canceled.png.
  * Restore the original size and density and close the temporary emulator session.
  */
@@ -281,11 +282,15 @@ class MessageResourceUiTest {
         shot("saved")
         val resolver = compose.activity.contentResolver
         val dir = "Download/${model.storage.downloads}/"
-        resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.MediaColumns.SIZE),
+        val downloads = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        resolver.query(downloads, arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns._ID),
             "${MediaStore.MediaColumns.RELATIVE_PATH}=?", arrayOf(dir), null)!!.use {
             assertEquals(1, it.count)
             assertTrue(it.moveToFirst())
             assertEquals(entry.size_bytes, it.getLong(0))
+            val uri = ContentUris.withAppendedId(downloads, it.getLong(1))
+            val expected = "示例文件 draft.md\n" + "x".repeat(70_000)
+            assertArrayEquals(expected.toByteArray(), resolver.openInputStream(uri)!!.use { input -> input.readBytes() })
         }
     }
 

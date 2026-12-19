@@ -57,6 +57,7 @@ class MessageResourcePreviewTest {
             val files = cards.single { it.kind == "files" }
             val artifact = cards.single { it.kind == "artifact" }
             val move = cards.single { it.operation == "move" }
+            assertEquals(listOf("draft.md", "notes.txt"), files.items.map { it.name })
             for (card in listOf(files, artifact)) {
                 for (entry in card.items) {
                     val route = card.path(entry)
@@ -65,6 +66,13 @@ class MessageResourcePreviewTest {
                     val output = ByteArrayOutputStream()
                     client.read(card, entry) { copyResource(it, output, entry.size_bytes) }
                     assertEquals(entry.size_bytes, output.size().toLong())
+                    val expected = when {
+                        card == files -> "示例文件 ${entry.name}\n" + "x".repeat(70_000)
+                        entry.version == 1L -> "<h1>v1</h1>"
+                        entry.version == 2L -> "<h1>v2</h1><script>throw 1</script>"
+                        else -> error("Unexpected fixture version")
+                    }
+                    assertArrayEquals(expected.toByteArray(), output.toByteArray())
                 }
             }
             require(move.path.matches(Regex("/api/v1/message-resources/[a-zA-Z0-9_-]+")))

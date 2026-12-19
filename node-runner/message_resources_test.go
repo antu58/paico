@@ -68,6 +68,28 @@ func TestSyntheticResourcePeer(t *testing.T) {
 					if m.Resource.Root != "" && m.Resource.Root != filepath.Join(args.Root, "source") {
 						t.Fatal("unexpected source scope")
 					}
+					if node == "target" && m.Resource.Op == "commit" {
+						switch m.Transfer.FileName {
+						case "corrupt.txt":
+							// Damage staged bytes after the streaming digest, without changing size.
+							d.resources.Lock()
+							_, err := d.resources.active[m.Transfer.ID].file.WriteAt([]byte("!"), 0)
+							d.resources.Unlock()
+							if err != nil {
+								t.Fatal(err)
+							}
+						case "bad-ack.txt":
+							reply := protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID}
+							if code := d.resourceTarget(m, &reply); code != "" {
+								t.Fatal(code)
+							}
+							reply.Transfer.SHA256 = hash([]byte("wrong receipt"))
+							if err := conn.send(reply); err != nil {
+								t.Fatal(err)
+							}
+							continue
+						}
+					}
 					d.handle(m)
 				}
 			}
@@ -156,6 +178,9 @@ func TestResourceSourceIdentity(t *testing.T) {
 	_ = os.Chtimes(file, st.ModTime(), st.ModTime())
 	req.Deadline = time.Now().Add(time.Minute).UnixMilli()
 	call("SOURCE_RETAINED") // size and timestamp alone do not prove content
+	if b, err := os.ReadFile(file); err != nil || string(b) != "xyz" {
+		t.Fatal("modified source not preserved")
+	}
 	if os.Rename(file, file+".old") != nil {
 		t.Fatal("rename")
 	}

@@ -346,6 +346,30 @@ func TestMessageResourcePolicy(t *testing.T) {
 	}
 }
 
+func TestMessageMoveUnverified(t *testing.T) {
+	f := syntheticResources(t)
+	for _, name := range []string{"corrupt.txt", "bad-ack.txt"} {
+		must(os.WriteFile(f.path("source", name), []byte("original"), 0600))
+		card := f.files("move", name)
+		f.control(card, "confirm", 200)
+		failed := f.wait(card, "failed")
+		if failed.Items[0].Error != "DELIVERY_UNKNOWN" || failed.Items[0].Retryable {
+			t.Fatal(failed)
+		}
+		f.control(failed, "retry", 409)
+		if b, err := os.ReadFile(f.path("source", name)); err != nil || string(b) != "original" {
+			t.Fatalf("%s: source not preserved", name)
+		}
+		want := "original"
+		if name == "corrupt.txt" {
+			want = "!riginal"
+		}
+		if b, err := os.ReadFile(f.path("target", name)); err != nil || string(b) != want {
+			t.Fatalf("%s: expected fault did not occur", name)
+		}
+	}
+}
+
 func TestMessageTransferRecovery(t *testing.T) {
 	a := platformTestApp(t)
 	p, bot := reauditOwner(t, a)
