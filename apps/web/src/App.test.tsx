@@ -1199,7 +1199,7 @@ describe("scheduled tasks", () => {
     const mobile = () => [...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")];
     expect(mobile().map(b=>b.textContent)).toEqual(["Chats","Tasks","Devices","Search","Me"]);
     await click(mobile()[4]);
-    expect([...host.querySelectorAll(".profile-link")].map(b=>b.textContent)).toEqual(["Projects","Skills","Secrets"]);
+    expect([...host.querySelectorAll(".profile-link")].map(b=>b.textContent)).toEqual(["Projects","Skills","Secrets","MCP servers"]);
     expect(host.querySelector(".profile-identity")?.getAttribute("aria-label")).toBe("Account Center");
     expect(host.querySelector(".profile-page .user-avatar-trigger")).toBeNull();
     expect(host.querySelector(".profile-identity")?.parentElement?.querySelector(".cloud-storage")).toBeNull();

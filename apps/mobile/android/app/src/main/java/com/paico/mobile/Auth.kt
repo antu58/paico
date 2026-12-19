@@ -194,6 +194,13 @@ class HttpTransport(private val gateway: Gateway) : Transport {
         .readTimeout(30, TimeUnit.SECONDS).build()
     private val toolsHttp = http.newBuilder().callTimeout(25, TimeUnit.SECONDS).build()
     private val chatHttp = http.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
+    private val mcpWriteHttp = http.newBuilder().addNetworkInterceptor { chain ->
+        // OkHttp follows 503 + Retry-After: 0 even for bodyless DELETE with connection retries off.
+        val response = chain.proceed(chain.request())
+        if (response.code == 503 && response.header("Retry-After")?.toIntOrNull() == 0)
+            response.newBuilder().removeHeader("Retry-After").build()
+        else response
+    }.build()
 
     override suspend fun send(path: String, method: String, body: String?, headers: Map<String, String>): HttpReply =
         suspendCancellableCoroutine { continuation ->
@@ -217,6 +224,8 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             }.method(method, payload).build()
             val toolRequest = path.matches(Regex("/api/v1/nodes/[^/]+/tools(?:/.*)?"))
             val client = when {
+                method in setOf("POST", "PATCH", "DELETE") &&
+                    (path == "/api/v1/mcp-servers" || path.startsWith("/api/v1/mcp-servers/")) -> mcpWriteHttp
                 toolRequest -> toolsHttp
                 path.endsWith("/chat") -> chatHttp
                 else -> http

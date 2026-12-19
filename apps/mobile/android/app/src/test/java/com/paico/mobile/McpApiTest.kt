@@ -67,15 +67,65 @@ class McpApiTest {
         assertEquals(1, calls)
     }
 
+    private suspend fun client(server: MockWebServer): McpApi {
+        val gateway = Gateway(server.url("/").toString())
+        val store = MemorySessionStore().apply {
+            value = TokenSession(UUID.randomUUID().toString(), "example@test", Long.MAX_VALUE, gateway.transport, gateway.clientId)
+        }
+        val auth = AuthClient(gateway, store)
+        auth.restore()
+        return McpApi(auth)
+    }
+
+    @Test fun retryAfterZeroRequiresManualRetryForEveryWrite() = runBlocking {
+        MockWebServer().use { server ->
+            val api = client(server)
+            suspend fun checkWrite(method: String, suffix: String, success: Int, write: suspend () -> Unit) {
+                val before = server.requestCount
+                server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0")
+                    .setBody("""{"code":"MCP_AUTH_UNAVAILABLE"}"""))
+                server.enqueue(MockResponse().setResponseCode(success).setBody(if (success == 204) "" else gson.toJson(row)))
+                val error = runCatching { write() }.exceptionOrNull()
+                assertEquals("$method $suffix", before + 1, server.requestCount)
+                assertEquals(503, (error as ApiFailure).status)
+                assertEquals("MCP_AUTH_UNAVAILABLE", error.body.str("code"))
+                assertEquals(0, error.retryAfter)
+                write()
+                assertEquals(before + 2, server.requestCount)
+                repeat(2) {
+                    val request = server.takeRequest()
+                    assertEquals(method, request.method)
+                    assertEquals("/api/v1/mcp-servers" + suffix, request.path)
+                    assertEquals(method == "DELETE" || suffix.endsWith("/refresh"), request.bodySize == 0L)
+                }
+            }
+            fun headers() = listOf("Authorization" to UUID.randomUUID().toString())
+            checkWrite("POST", "", 201) { api.save(null, mcpBody(null, row.name, url, true, headers())) }
+            checkWrite("PATCH", "/mcp_1", 200) { api.save(row, body(headers = headers())) }
+            checkWrite("PATCH", "/mcp_1", 200) { api.save(row, mcpBody(row, row.name, url, false, null)) }
+            checkWrite("POST", "/mcp_1/refresh", 200) { api.refresh(row.id) }
+            checkWrite("DELETE", "/mcp_1", 204) { api.delete(row.id) }
+        }
+    }
+
+    @Test fun retryPolicyPreservesReadsAndPositiveBackoff() = runBlocking {
+        MockWebServer().use { server ->
+            val api = client(server)
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+            server.enqueue(MockResponse().setBody("[]"))
+            assertTrue(api.list().isEmpty())
+            assertEquals(2, server.requestCount)
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "30"))
+            val error = runCatching { api.refresh(row.id) }.exceptionOrNull() as ApiFailure
+            assertEquals(503, error.status)
+            assertEquals(30, error.retryAfter)
+            assertEquals(3, server.requestCount)
+        }
+    }
+
     @Test fun protectedWireContract() = runBlocking {
         MockWebServer().use { server ->
-            val gateway = Gateway(server.url("/").toString())
-            val store = MemorySessionStore().apply {
-                value = TokenSession(UUID.randomUUID().toString(), "example@test", Long.MAX_VALUE, gateway.transport, gateway.clientId)
-            }
-            val auth = AuthClient(gateway, store)
-            auth.restore()
-            val api = McpApi(auth)
+            val api = client(server)
             val path = "/api/v1/mcp-servers"
             fun reply(status: Int = 200, payload: String = gson.toJson(row)) {
                 server.enqueue(MockResponse().setResponseCode(status).setBody(payload))
