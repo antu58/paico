@@ -91,6 +91,7 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	var out any = struct{}{}
+	var warm accountRecord
 	tx(ctx, a.db, func(t *sql.Tx) {
 		// Called back while an owner request may already hold the projection
 		// gate. Fence the mode switch at the database boundary, not recursively.
@@ -177,11 +178,18 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 			rec.Binding = id()
 		}
 		rec.save(ctx, t, plain)
+		if l.Login {
+			warm.Owner, warm.ID, warm.Provider = l.User, l.Account, rec.Provider
+			warm.Binding, warm.Version = rec.Binding, rec.Version
+		}
 		if l.Save {
 			l.written = sha256.Sum256(rec.Ciphertext)
 		}
 		notifyCLI(ctx, t, l.User)
 	})
+	if warm.ID != "" {
+		a.modelCatalog(warm, false)
+	}
 	if l.Login && op != "status" || op == "reauth" {
 		a.workspaceCLI.invalidate(l.User)
 	}

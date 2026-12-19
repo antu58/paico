@@ -4,7 +4,7 @@ import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm,
 import http from "node:http";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { agentConfiguration, agentEnv, googleBinding, hasAgyCredentials, probe, proxyEnv, resolveAgent } from "./cloud-agents.mjs";
+import { agentConfiguration, agentEnv, googleBinding, hasAgyCredentials, probe, proxyEnv, readAgentFile, resolveAgent } from "./cloud-agents.mjs";
 import { publishGoogle, piLogin, piCallback, piModels, serial } from "./pi-models.mjs";
 
 const domains={agy:["accounts.google.com","antigravity.google"]};
@@ -35,15 +35,15 @@ export async function userLocation(user,engine,env=process.env){
 }
 export const personalEnv=proxyEnv;
 
-const catalogs=new Map();
-const loginTTL=60_000, modelTTL=30*60_000;
+const catalogs=new Map(), flights=new Map();
+const loginTTL=60_000, softTTL=8*60_000, modelTTL=30*60_000;
 export function personalAgent(user,engine,env=process.env,refresh=false){
   check(user,engine);
   return serial(user+":"+engine,()=>scanAgent(user,engine,env,refresh));
 }
 function cacheCatalog(home,entry){
   if(!entry){catalogs.delete(home);return}
-  if(catalogs.size>=512)catalogs.delete(catalogs.keys().next().value);
+  if(!catalogs.has(home)&&catalogs.size>=512)catalogs.delete(catalogs.keys().next().value);
   catalogs.set(home,entry);
 }
 async function snapshot(user,engine,location,executable,sourceEnv){
@@ -51,10 +51,11 @@ async function snapshot(user,engine,location,executable,sourceEnv){
   const info=await lstat(home);
   const config=await agentConfiguration(engine,location,sourceEnv);
   const binary=await lstat(executable.resolved);
+  const binding=await googleBinding(home);
   const owner=[user,engine,info.dev,info.ino].join(":");
-  const key=createHash("sha256").update(JSON.stringify([owner,executable.resolved,binary.dev,binary.ino,binary.size,
+  const key=createHash("sha256").update(JSON.stringify([owner,binding,executable.resolved,binary.dev,binary.ino,binary.size,
     binary.mtimeMs,binary.ctimeMs,config.unified,...config.files])).digest("hex");
-  return {owner,key,config};
+  return {owner,key,config,binding};
 }
 // Staging may await quota, skills and history I/O after the account lock
 // was released. Fence dispatch against logout, account replacement or refresh.
@@ -72,76 +73,98 @@ function describe(p){
   return {...p,logged_in};
 }
 
-// Do not queue ordinary reads or chat behind a slow interactive discovery.
-// Only the serialized login/refresh path writes catalogs. The immutable
-// snapshot key binds cached models to this installation and login generation.
+async function catalog(home,key){
+  let entry=catalogs.get(home);
+  if(!entry){
+    const raw=await readAgentFile(home,".paico-models.json");
+    if(!raw)return;
+    // A persisted directory never carries a live login verdict.
+    try{
+      const {key,at,version,models,default_model,default_thinking}=JSON.parse(raw);
+      entry={key,at,version,models,default_model,default_thinking};
+    }catch{return}
+  }
+  const age=Date.now()-entry.at;
+  if(entry.key===key&&age>=0&&age<modelTTL&&typeof entry.version==="string"&&Array.isArray(entry.models)&&entry.models.length)return entry;
+}
+
+function verifiedLogin(entry){
+  const age=Date.now()-entry?.verifiedAt;
+  return age>=0&&age<loginTTL;
+}
+
+// Ordinary settings and turn staging never spawn a CLI or wait for discovery.
 export async function localAgent(user,engine,env=process.env){
   const location=await userLocation(user,engine,env);
-  const executable=await resolveAgent(engine,location,true);
+  const executable=await resolveAgent(engine,location);
   if(!executable)return null;
   const sourceEnv=personalEnv(env);
-  const {config,key}=await snapshot(user,engine,location,executable,sourceEnv);
-  const cached=catalogs.get(location.home);
-  const models=cached?.key===key&&cached.models&&Date.now()-cached.models.at<modelTTL?cached.models:null;
-  const {p,rawAgyFamilies,issue}=await probe(engine,location,false,config,config.secrets,sourceEnv,models,executable);
-  return {agent:describe(p),rawAgyFamilies,location,executable,config,sourceEnv,issue,key};
+  const {config,key,binding}=await snapshot(user,engine,location,executable,sourceEnv);
+  const entry=await catalog(location.home,key);
+  const {p,rawAgyFamilies,issue}=await probe(engine,location,false,config,config.secrets,sourceEnv,entry,executable);
+  return {agent:describe(p),rawAgyFamilies,location,executable,config,sourceEnv,issue,key,binding,entry};
 }
 
 async function scanAgent(user,engine,env,refresh,stage,rechecking=false){
   const location=stage||await userLocation(user,engine,env);
   const {home}=location;
-  const cached=refresh?null:catalogs.get(home);
-  // Drop stale entries even when resolution, discovery or publication fails.
-  catalogs.delete(home);
   const executable=await resolveAgent(engine,location);
-  if(!executable)return null;
+  if(!executable){catalogs.delete(home);return null}
   const sourceEnv=personalEnv(env);
-  const {config,key,owner}=await snapshot(user,engine,location,executable,sourceEnv);
-  const prior=cached?.key===key?cached:null;
-  const now=Date.now();
-  const models=prior?.models&&now-prior.models.at<modelTTL?prior.models:null;
-  let result=prior?.login&&now-prior.login.at<loginTTL&&(!prior.models||models)?prior.login.result:null;
-  let entry=prior,issue;
-  if(!result){
-    const discovery=await probe(engine,location,true,config,config.secrets,sourceEnv,models);
-    const {p,rawAgyFamilies}=discovery;
-    issue=discovery.issue;
-    if(engine==="agy"){
-      // Both status and model discovery can rotate OAuth files. Re-probe
-      // once under the same account lock; never bind old models to new bytes.
-      const current=await snapshot(user,engine,location,executable,sourceEnv);
-      if(current.key!==key){
-        if(!rechecking&&current.owner===owner)return scanAgent(user,engine,env,true,stage,true);
-        p.available=p.runnable=false;p.status="unavailable";issue="login_required";
-      }
-    }
-    if(engine==="agy"&&p.available&&rawAgyFamilies&&!discovery.reusedModels){
-      const models=[...rawAgyFamilies.values()].flatMap(family=>[...family.raw.values()]);
-      const tmp=join(home,".paico-models-"+randomBytes(16).toString("hex"));
-      await writeFile(tmp,JSON.stringify({models}),{mode:0o600,flag:"wx"});
-      await rename(tmp,join(home,".paico-models.json"));
-    }
-    result={agent:describe(p),rawAgyFamilies};
-    entry=undefined;
-    if(!issue&&p.available&&p.models.length){
-      const at=Date.now();
-      const login=discovery.fromStatus?null:{at,result};
-      // Absolute TTL: a steady stream of status checks cannot extend the catalog.
-      const metadata=discovery.reusedModels?models:{at,version:p.version,models:p.models,
-        default_model:p.default_model,default_thinking:p.default_thinking,rawAgyFamilies};
-      entry={key,login,models:metadata};
-    }else if(!discovery.fromStatus&&issue==="no_token_file"){
-      entry={key,login:{at:Date.now(),result}};
-    }
+  const {config,key,owner,binding}=await snapshot(user,engine,location,executable,sourceEnv);
+  let entry=refresh?null:await catalog(home,key);
+  const verified=verifiedLogin(entry)&&config.unified==="absent"&&hasAgyCredentials(config.files,sourceEnv);
+  const {p,rawAgyFamilies,issue,reusedModels}=await probe(engine,location,true,config,config.secrets,sourceEnv,entry,verified?executable:null);
+  // Both status and model discovery can rotate OAuth files. Never bind
+  // results to different credentials, a replacement home or a new binding.
+  const current=await snapshot(user,engine,location,executable,sourceEnv);
+  if(current.key!==key){
+    if(!rechecking&&current.owner===owner&&current.binding===binding)return scanAgent(user,engine,env,true,stage,true);
+    reject(503);
   }
-  if(!stage)cacheCatalog(home,entry);
-  return {...result,location,executable,config,sourceEnv,entry,issue,key};
+  const file=join(home,".paico-models.json");
+  if(!issue&&p.available&&p.models.length){
+    // Keep only validated effort IDs, including unsuffixed Worker models.
+    const models=[...rawAgyFamilies].flatMap(([id,f])=>[...(f.plain?[id]:[]),...f.raw.values()]);
+    const at=reusedModels?entry.at:Date.now();
+    const verifiedAt=verified?entry.verifiedAt:Date.now();
+    entry={key,at,version:p.version,models,default_model:p.default_model,default_thinking:p.default_thinking};
+    if(!reusedModels){
+      const tmp=join(home,".paico-models-"+randomBytes(16).toString("hex"));
+      await writeFile(tmp,JSON.stringify(entry),{mode:0o600,flag:"wx"});
+      await rename(tmp,file);
+    }
+    entry.verifiedAt=verifiedAt;
+    if(!stage)cacheCatalog(home,entry);
+  }else if(issue==="login_required"||issue==="no_token_file"){
+    catalogs.delete(home);
+    await rm(file,{force:true});
+  }
+  return {agent:describe(p),rawAgyFamilies,location,executable,config,sourceEnv,entry,issue,key,binding};
 }
-export async function probeUser(user,env=process.env,refresh=false){
-  try{
-    const e=refresh?await personalAgent(user,"agy",env,true):await localAgent(user,"agy",env);
-    return {google:e?.agent,binding:e?await googleBinding(e.location.home):"",incomplete:["probe_timeout","version_failed"].includes(e?.issue)};
-  }catch{return {incomplete:true}}
+
+export async function probeUser(user,env=process.env,refresh=false,target={}){
+  const models=refresh||target.engine==="agy";
+  const key=JSON.stringify([env.SKIFF_USER_CLI_HOMES_DIR,user,"agy",refresh,target.binding]);
+  if(models&&flights.has(key))return flights.get(key);
+  const run=async()=>{
+    try{
+      let e=await localAgent(user,"agy",env);
+      const disconnected=()=>target.binding!==undefined&&e&&
+        (e.binding!==target.binding||!hasAgyCredentials(e.config.files,e.sourceEnv)||e.config.unified==="invalid");
+      if(models&&e&&!disconnected()&&(refresh||!verifiedLogin(e.entry))){
+        e=await personalAgent(user,"agy",env,refresh);
+      }
+      if(disconnected())return {google:{engine:"agy",found:true,logged_in:false,models:[]},binding:e.binding};
+      if(models&&!refresh&&!e?.issue&&Date.now()-e?.entry?.at>=softTTL)void probeUser(user,env,true,target);
+      const incomplete=models&&!e||!!e?.issue&&!["login_required","no_token_file"].includes(e.issue);
+      return {google:e?.agent,binding:e?.binding||"",incomplete};
+    }catch{return {incomplete:true}}
+  };
+  if(!models)return run();
+  const pending=run().finally(()=>flights.delete(key));
+  flights.set(key,pending);
+  return pending;
 }
 
 // A redirect must be part of the provider request itself. Reject alternate
@@ -265,6 +288,7 @@ export class LoginManager {
       if(status==="failed")warnLogin(s,"exit",s.issue||"cli_exit");
       try{
         if(status==="completed"){
+          if(s.lease)await writeFile(join(s.stage.home,".paico-binding"),s.id,{flag:"wx",mode:0o600});
           const account=await scanAgent(s.user,s.engine,this.env,true,s.stage);
           if(!account?.agent.available){reason=s.issue||account?.issue||"probe_failed";reject()}
           if(s.engine==="agy"&&!hasAgyCredentials(account.config.files,account.sourceEnv)){reason="no_token_file";reject()}
@@ -276,7 +300,6 @@ export class LoginManager {
           catalogs.delete(home);
           const previous=home+".previous";
           if(Date.now()>=s.expires)reject();
-          if(s.lease)await writeFile(join(s.stage.home,".paico-binding"),s.id,{flag:"wx",mode:0o600});
           let moved=false;
           try{
             if(s.lease)await publishGoogle(s.lease,s.id,"stage");
@@ -390,7 +413,7 @@ export class LoginManager {
   async handle(method,path,body,signal){
     const user=body?.user_id;
     if(typeof user!=="string"||!uid.test(user))reject();
-    if(path==="/probe"&&method==="POST")return probeUser(user,this.env,body.validate==="true");
+    if(path==="/probe"&&method==="POST")return probeUser(user,this.env,body.validate==="true",body);
     if(path==="/models"&&method==="POST")return piModels(user,body.provider,body.lease,signal);
     if(path==="/login/start"&&method==="POST")return this.start(user,body.provider,body.method,body.lease,signal);
     const account=path.match(/^\/accounts\/([a-f0-9]{32})\/([a-z]+)$/);

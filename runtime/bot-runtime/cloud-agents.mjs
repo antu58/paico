@@ -372,7 +372,7 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
   // Reserve the public 40-model limit for families, not effort variants.
   const modelLimit=240;
   const d=discovery(clean,modelLimit), cfg=name=>object(json(files.get(name)));
-  let rawAgyFamilies,issue,fromStatus=false;
+  let rawAgyFamilies,issue;
   const run=async(args)=>{
     if(localExecutable)throw new Error("Unexpected command in local catalog");
     const result=await probeCommand(engine,executable.file,location,args,clean,env);
@@ -385,38 +385,22 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
     if(number.length<=64&&clean(number)===number)p.version=number;
     return v;
   });
-  let ready;
-  // Model metadata is not evidence of authorization. Only consult it after
-  // the engine's independent login check and a successful version check.
-  async function reuseModels(){
-    if(!location.personal||!ready||!cachedModels||!(await version).ok||cachedModels.version!==p.version)return;
-    const {models,default_model,default_thinking,rawAgyFamilies}=cachedModels;
-    Object.assign(p,{available:true,runnable:true,status:"available",models,default_model,default_thinking});
-    return {p,executable,clean,rawAgyFamilies,fromStatus,reusedModels:true};
+  let ready=hasAgyCredentials(files,env);
+  if(location.personal){
+    if(configuration.unified==="invalid"){
+      ready=false;issue="login_required";
+    }else if(!localExecutable&&(!ready||configuration.unified==="paired"||cachedModels)){
+      // In particular, a matching file on disk is not proof of login.
+      const status=await run(["login","--status"]);
+      if(!status.ok&&!issue)issue=status.login?"login_required":ready?"status_failed":"no_token_file";
+      ready=status.ok;
+    }
   }
-  ready=hasAgyCredentials(files,env);
-  // File presence alone does not establish a live unified login. Never
-  // let a status-only fallback validate a broken pair or follow its links.
-  if(location.personal&&configuration.unified==="invalid"){
-    ready=false;issue="login_required";
-  }else if(!localExecutable&&location.personal&&(!ready||configuration.unified==="paired")){
-    fromStatus=true;
-    ready=(await run(["login","--status"])).ok;
-    if(!ready&&!issue&&configuration.unified==="paired")issue="login_required";
-  }
-  // Unified and status-only profiles recheck on every access. For legacy
-  // files a stale short-lived login must also be checked
-  // before reusing models; older CLIs may only support the live models call.
-  if(!localExecutable&&location.personal&&ready&&cachedModels&&(fromStatus||(await run(["login","--status"])).ok)){
-    const hit=await reuseModels();
-    if(hit)return hit;
-  }
-  // The raw effort mapping is also staged for Workers; it is not proof
-  // of login and is never passed through as executable configuration.
-  const result=localExecutable?{output:ready&&!cachedModels?await readAgentFile(location.home,".paico-models.json"):""}:
-    location.personal?(ready?await run(["models"]):{output:""}):await agyModels(executable.file,location,files,rescan,clean,env);
+  const reusedModels=!!(ready&&cachedModels&&(await version).ok&&cachedModels.version===p.version);
+  const result=localExecutable||reusedModels||location.personal&&!ready?{output:""}:
+    location.personal?await run(["models"]):await agyModels(executable.file,location,files,rescan,clean,env);
   if(result.login){ready=false;issue="login_required"}
-  const data=json(result.output);
+  const data=reusedModels?cachedModels:json(result.output);
   if(data!==null){
     d.rows(Array.isArray(data)?data:data.models);
     d.defaultModel=field(data,"default_model")||d.defaultModel;d.defaultThinking=field(data,"default_thinking");
@@ -434,7 +418,6 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
     d.defaultThinking=["effort","thinking","thinkingLevel","defaultThinkingLevel","reasoningEffort"].map(k=>field(c,k)).find(Boolean)||field(c.model,"effort")||d.defaultThinking;
   }
   if(!location.personal)ready||=d.models.size>0;
-  if(localExecutable&&ready&&cachedModels)return reuseModels();
   const v=await version;
   if(ready&&v.ok){p.available=p.runnable=true;p.status="available"}
   let model=validModel(d.defaultModel)&&clean(d.defaultModel)===d.defaultModel?d.defaultModel:"";
@@ -456,8 +439,10 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
     if(family)family.defaultThinking=cap.default_thinking;
   }
   if(!location.personal)agyCache.families=rawAgyFamilies;
+  if(!issue&&location.personal&&!localExecutable&&!p.version)issue="version_failed";
   if(!issue&&!p.available)issue=!v.ok?"version_failed":"no_token_file";
-  return {p,executable,clean,rawAgyFamilies,issue,fromStatus};
+  if(!issue&&location.personal&&!localExecutable&&(!reusedModels&&!result.ok||!p.models.length))issue="models_failed";
+  return {p,executable,clean,rawAgyFamilies,issue,reusedModels};
 }
 const percent = v=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=100;
 export function parseAgyQuota(output,now=Date.now(),clean=redactor()) {

@@ -178,11 +178,14 @@ func (a *app) chatChoice(ctx context.Context, user string, raw json.RawMessage) 
 	decoder.DisallowUnknownFields()
 	require(decoder.Decode(d) == nil && accountID(d.ID) && d.Model != "", 400, invalidSelection)
 	validateThinking(d.Thinking)
-	models := a.accountModels(ctx, user, d.ID)
-	require(slices.ContainsFunc(models, func(m modelOption) bool {
-		return m.ID == d.Model && (d.Thinking == "" || slices.Contains(m.Thinking, d.Thinking))
-	}), 400, invalidSelection)
+	d.validateModels(func(refresh bool) []modelOption { return a.accountModels(ctx, user, d.ID, refresh) })
 	return d
+}
+func (d chatChoice) validateModels(load func(bool) []modelOption) {
+	matches := func(m modelOption) bool {
+		return m.ID == d.Model && (d.Thinking == "" || slices.Contains(m.Thinking, d.Thinking))
+	}
+	require(slices.ContainsFunc(load(false), matches) || slices.ContainsFunc(load(true), matches), 400, invalidSelection)
 }
 func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string) {
 	ctx := r.Context()
@@ -227,11 +230,11 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" && r.PathValue("session_id") == "" {
 		require(r.ContentLength == 0, 400, invalidSelection)
 		if r.URL.RawQuery != "" {
-			query := r.URL.Query()
-			key = query.Get("account_id")
-			require(r.URL.RawQuery == "account_id="+key, 400, invalidSelection)
-			require(accountID(key), 400, invalidSelection)
-			jsonOut(w, 200, map[string]any{"id": key, "models": a.accountModels(ctx, user, key)})
+			key = r.URL.Query().Get("account_id")
+			account := "account_id=" + key
+			refresh := r.URL.RawQuery == account+"&refresh=1" || r.URL.RawQuery == "refresh=1&"+account
+			require(accountID(key) && (refresh || r.URL.RawQuery == account), 400, invalidSelection)
+			jsonOut(w, 200, map[string]any{"id": key, "models": a.accountModels(ctx, user, key, refresh)})
 			return
 		}
 		p := a.platformView().cliPreferences

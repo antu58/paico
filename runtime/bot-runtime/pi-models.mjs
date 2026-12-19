@@ -41,31 +41,33 @@ const levels=async model=>{
   const {getSupportedThinkingLevels}=await import("@earendil-works/pi-ai");
   return getSupportedThinkingLevels(model).sort((a,b)=>Number(b==="medium")-Number(a==="medium"));
 };
+async function publicModels(available){
+  const models=[];
+  for(const m of available){
+    if(!validModel(m.id))continue;
+    const thinking=await levels(m);
+    models.push({id:m.id,...(thinking.length&&{thinking})});
+  }
+  ensure(models.length);
+  return {models};
+}
 export async function piModels(user,provider,lease,signal){
   ensure(providers.has(provider));
-  const account=lease?"oauth_"+provider:"key_"+"0".repeat(32);
+  if(!lease){
+    // Same offline builtins as ModelRuntime, without a HOME, auth or lock.
+    // Core retains the public result per provider until an explicit refresh.
+    const {builtinProviders}=await import("@earendil-works/pi-ai/providers/all");
+    return publicModels(builtinProviders().find(p=>p.id===provider).getModels());
+  }
+  const account="oauth_"+provider;
   const home=await piHome(user,account);
   try{
     return await serial(user+":"+account,async()=>{
-      let rt;
-      if(lease){
-        signal?.throwIfAborted();
-        const data=await bridge(lease,"material",null,signal);
-        ensure(data.version===1&&data.provider===provider&&!data.protocol&&data.value);
-        rt=await oauthRuntime(home,provider,data.value,data.writeback,0,signal);
-      }else{
-        rt=await runtime(home,signal);
-        // Only a local catalog filter; never used for an inference.
-        await rt.setRuntimeApiKey(provider,"offline-catalog");
-      }
-      const available=await rt.getAvailable(provider,{signal});
-      const models=[];
-      for(const m of available.length||lease?available:rt.getModels(provider)){
-        if(!validModel(m.id))continue;
-        const thinking=await levels(m);
-        models.push({id:m.id,...(thinking.length&&{thinking})});
-      }
-      return {models};
+      signal?.throwIfAborted();
+      const data=await bridge(lease,"material",null,signal);
+      ensure(data.version===1&&data.provider===provider&&!data.protocol&&data.value);
+      const rt=await oauthRuntime(home,provider,data.value,data.writeback,0,signal);
+      return publicModels(await rt.getAvailable(provider,{signal}));
     });
   }finally{await rm(home,{recursive:true,force:true})}
 }

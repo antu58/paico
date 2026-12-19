@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { join } from "node:path";
 import { readFile, rm, writeFile, readdir } from "node:fs/promises";
-import { piModels, piHome, piInteraction, piCallback } from "./pi-models.mjs";
+import { piModels, piHome, piInteraction, piCallback, serial } from "./pi-models.mjs";
 import { piFrames, piRPC, piHistory } from "./pi-rpc.mjs";
 import { LoginManager } from "./user-cli.mjs";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
@@ -22,6 +22,20 @@ test("locked model catalogs need no provider or ambient login",async()=>{
     for(const model of models)assert.ok(model.id&&(!model.thinking||model.thinking.length));
   }
   await assert.rejects(piModels(user,"arbitrary"));
+});
+
+test("preset discovery is independent of user homes and the former placeholder lock",async()=>{
+  const gate=Promise.withResolvers();
+  const busy=serial(user+":key_"+"0".repeat(32),()=>gate.promise);
+  try{
+    const results=await Promise.race([
+      Promise.all([piModels(user,"openai"),piModels("d".repeat(32),"openai"),piModels(user,"deepseek")]),
+      delay(2000,null,{ref:false})
+    ]);
+    assert.ok(results,"preset lookup queued behind an account");
+    assert.deepEqual(results[0],results[1]);
+    assert.notDeepEqual(results[0],results[2]);
+  }finally{gate.resolve();await busy}
 });
 
 test("Pi callbacks require the exact provider, state, loopback port/path and unique code",async()=>{

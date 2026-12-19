@@ -118,22 +118,6 @@ func (r accountRecord) endpoint() string {
 	}
 	return r.URL
 }
-func (a *app) models(ctx context.Context, r accountRecord) []modelOption {
-	if r.protocol() != "" {
-		return []modelOption{{ID: r.Model}}
-	}
-	var result struct {
-		Models []modelOption `json:"models"`
-	}
-	request := map[string]string{"provider": r.Provider}
-	if loginFor(r.ID).provider != "" {
-		ticket := a.issueModelLease(&modelLease{User: r.Owner, Account: r.ID, Binding: r.Binding})
-		defer a.modelLeases.Delete(ticket)
-		request["lease"] = ticket
-	}
-	require(a.cliCall(ctx, r.Owner, "POST", "/models", request, &result) == 200 && len(result.Models) > 0, 503, cliUnavailable)
-	return slices.DeleteFunc(result.Models, func(m modelOption) bool { return !protocol.ValidAgentModelID(m.ID) || !a.cloudPublicText(m.ID, true) })
-}
 func modelOptions(p protocol.AgentProbeStatus) []modelOption {
 	out := []modelOption{}
 	for _, m := range p.Models {
@@ -141,24 +125,30 @@ func modelOptions(p protocol.AgentProbeStatus) []modelOption {
 	}
 	return out
 }
-func (a *app) accountModels(ctx context.Context, user, key string) []modelOption {
+func (a *app) accountModels(ctx context.Context, user, key string, refresh bool) []modelOption {
 	if !a.userManaged() {
 		s, d := a.chatDefaultsSnapshot()
 		require(key == googleID && d.Engine == "agy", 404, notFoundAccount)
 		return modelOptions(s.probes["agy"])
 	}
 	if key == googleID {
-		c, ok := a.cliProbe(ctx, user, map[string]string{"validate": "true", "engine": "agy"})
-		require(ok, 503, cliUnavailable)
 		p := readCLI(ctx, a.db, user)
-		require(c.googleReady(p), 409, invalidSelection)
+		require(p.googleAvailable(), 409, invalidSelection)
+		target := map[string]string{"engine": "agy", "binding": p.GoogleBinding}
+		if refresh {
+			target["validate"] = "true"
+		}
+		c, ok := a.cliProbe(ctx, user, target)
+		require(ok && len(c.incomplete) == 0 && c.Google != nil && c.Google.Engine == "agy" && c.Google.Found, 503, cliUnavailable)
+		require(c.Binding == p.GoogleBinding && c.googleReady(readCLI(ctx, a.db, user)), 409, invalidSelection)
+		require(len(c.Google.Models) > 0, 503, cliUnavailable)
 		return modelOptions(c.Google.AgentProbeStatus)
 	}
 	r, found := loadAccount(ctx, a.db, user, key, false)
 	require(found, 404, notFoundAccount)
 	require(r.Enabled, 409, invalidSelection)
 	require(cloudStoreAvailable(), 503, cliUnavailable)
-	return a.models(ctx, r)
+	return a.models(ctx, r, refresh)
 }
 
 // Public comparison tag only; never return a login session ID or the binding.
@@ -305,7 +295,8 @@ func (a *app) writeAccount(w http.ResponseWriter, r *http.Request, user, key str
 		require(!changedTarget, 400, "CLOUD_KEY_REQUIRED")
 	}
 	if create || changedTarget || i["model"] != nil {
-		require(slices.ContainsFunc(a.models(ctx, record), func(m modelOption) bool { return m.ID == record.Model }), 400, invalidSelection)
+		require(record.Enabled, 409, invalidSelection)
+		chatChoice{Model: record.Model}.validateModels(func(refresh bool) []modelOption { return a.models(ctx, record, refresh) })
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)

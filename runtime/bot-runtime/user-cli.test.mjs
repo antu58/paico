@@ -79,6 +79,10 @@ test("Google reserves before rename, failed reservation keeps A, stale logout ca
  };
  const a=await login();
  assert.deepEqual(ops.splice(0),[["stage",""],["login",a]]);
+ const first=await call("POST","/probe",{engine:"agy",binding:a});
+ assert.equal(first.google.logged_in,true);
+ assert.equal(first.google.models.length,2);
+ assert.equal(await readFile(join(home,"model-scans"),"utf8"),"m");
  failure="stage";await login();assert.equal(await marker(),a);
  assert.deepEqual(ops.splice(0),[["stage",a],["status",a]]);
  failure="login";const rejected=await login();
@@ -242,6 +246,89 @@ test("Agy model TTL is absolute and reinstalling the CLI invalidates identical v
  await scan();
  assert.equal(await readFile(join(home,"model-scans"),"utf8"),"mmm");
 });
+test("account discovery singleflights, revalidates disk, refreshes softly and fences stale logins",async t=>{
+ const {env,call}=await setup(t);
+ const {home}=await userLocation(alice,"agy",env);
+ const file=name=>join(home,name);
+ const put=(name,value="")=>writeFile(file(name),value);
+ const token=".gemini/antigravity-cli/antigravity-oauth-token-unified";
+ const binary=join(env.CLOUD_AGENTS_DIR,"bin/agy");
+ await mkdir(file(".gemini/antigravity-cli"),{recursive:true});
+ await put(token,"fixture-private");await put(token+"-session");
+ await put(".paico-binding",alice);
+ await writeFile(binary,`#!${process.execPath}
+ const fs=require("fs");
+ if(process.argv[2]==="--version"){console.log("agy 1.5.31");process.exit(0)}
+ if(process.argv[2]==="login"){
+   fs.appendFileSync("status-checks","s");
+   if(fs.existsSync("expired")){console.error("not logged in");process.exit(1)}
+   if(fs.existsSync("unreachable"))process.exit(2);
+   process.exit(0);
+ }
+ if(process.argv[2]!=="models")process.exit(2);
+ fs.appendFileSync("scans","m");
+ if(fs.existsSync("failed"))process.exit(2);
+ if(fs.existsSync("empty"))process.exit(0);
+ const id=fs.existsSync("new")?"gemini-new":"gemini-old";
+ console.log(JSON.stringify({models:[id,"gemini-plain","gemini-variant-low","fixture-private"]}));
+ `);
+ const query={engine:"agy",binding:alice};
+ const read=(refresh=false)=>call("POST","/probe",refresh?{...query,validate:"true"}:query);
+ const scans=()=>readFile(file("scans"),"utf8");
+ const many=async refresh=>{
+   const results=await Promise.all(Array.from({length:10},()=>read(refresh)));
+   for(const item of results)assert.deepEqual(item,results[0]);
+   return results[0];
+ };
+ let now=Date.now();t.mock.method(Date,"now",()=>now);
+ const first=await many(false);
+ assert.equal(first.google.default_model,"gemini-old");
+ assert.deepEqual((await read()).google.models,first.google.models);
+ assert.equal(await scans(),"m");
+ const disk=await readFile(file(".paico-models.json"),"utf8");
+ assert.ok(!disk.includes("fixture-private")&&!disk.includes(alice)&&!disk.includes("verifiedAt"));
+ const cold=async tag=>{
+   const {LoginManager}=await import("./user-cli.mjs?"+tag);
+   return new LoginManager(env).handle("POST","/probe",{...query,user_id:alice});
+ };
+ assert.deepEqual((await cold("restart")).google.models,first.google.models);
+ assert.equal(await scans(),"m");
+ assert.equal(await readFile(file("status-checks"),"utf8"),"ss");
+ await put("unreachable");
+ assert.equal((await cold("status-failed")).incomplete,true);
+ await rm(file("unreachable"));
+ assert.equal((await many(true)).incomplete,false);
+ assert.equal(await scans(),"mm");
+ await put("new");now+=9*60_000;
+ assert.equal((await many(false)).google.default_model,"gemini-old");
+ // Join the in-flight background refresh rather than starting another.
+ assert.equal((await read(true)).google.default_model,"gemini-new");
+ assert.equal(await scans(),"mmm");
+ await put("failed");now+=9*60_000;
+ assert.equal((await read()).google.default_model,"gemini-new");
+ assert.equal((await read(true)).incomplete,true);
+ assert.equal(await scans(),"mmmm");
+ assert.equal(JSON.parse(await readFile(file(".paico-models.json"),"utf8")).default_model,"gemini-new");
+ await rm(file("failed"));await put("empty");
+ assert.equal((await read(true)).incomplete,true);
+ await rm(file("empty"));
+ now+=31*60_000;await rm(file("new"));
+ assert.equal((await read()).google.default_model,"gemini-old");
+ await put(".paico-binding",bob);
+ assert.equal((await read()).google.logged_in,false);
+ await put(".paico-binding",alice);
+ const latest=JSON.parse(await readFile(file(".paico-models.json"),"utf8"));
+ await put("expired");
+ assert.equal((await read(true)).google.logged_in,false);
+ await assert.rejects(lstat(file(".paico-models.json")),{code:"ENOENT"});
+ await put(".paico-models.json",JSON.stringify({...latest,verifiedAt:now}));
+ assert.equal((await cold("expired")).google.logged_in,false);
+ await put(".paico-models.json",JSON.stringify(latest));
+ await rm(file(token+"-session"));
+ assert.equal((await cold("no-marker")).google.logged_in,false);
+ await rm(binary);assert.equal((await read()).incomplete,true);
+});
+
 test("Agy personal status is checked afresh without a file; compatible tokens are redacted and invalidate cache",async t=>{
  const {env}=await setupAgy(t);
  const {home}=await userLocation(alice,"agy",env);
@@ -311,4 +398,5 @@ test("Agy reports a cold probe timeout without discarding valid credentials",asy
  assert.equal(done.status,"completed");
  assert.deepEqual(logs,[["cli_login",{engine:"agy",stage:"probe",exit_code:0,reason:"probe_timeout"}]]);
  assert.equal((await personalAgent(alice,"agy",env)).agent.logged_in,true);
+ assert.equal((await call("POST","/probe",{engine:"agy",binding:""})).incomplete,true);
 });
