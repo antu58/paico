@@ -56,6 +56,9 @@ class Handler(BaseHTTPRequestHandler):
                                  'accounts': [{'id': 'oauth_google', 'status': 'ready'}]}
         elif path == '/cloud/agents?account_id=oauth_google':
             status, data = 200, {'id': 'oauth_google', 'models': [{'id': state.new['model']}]}
+        elif path == '/bots/' + state.bot and self.command == 'PATCH':
+            state.bot_choice = json.loads(body)['chat']
+            status, data = 200, {'id': state.bot, 'chat': state.bot_choice}
         elif path == '/cloud/preferences':
             state.changes.append(json.loads(body))
             status, data = 204, None
@@ -188,6 +191,28 @@ class Harness(unittest.TestCase):
         self.assertIn('| BLOCKED |', out.getvalue())
         self.assertIn('| PASS |', out.getvalue())
 
+    def test_same_account_different_model_and_wrong_execution(self):
+        s = self.server
+        s.old['account_id'] = s.new['account_id']
+        os.environ['PAICO_E2E_MODEL'] = 'new'
+        with self.api.preferences('agy'):
+            f = Fixture(self.api)
+            f.bot()
+            self.assertEqual(getattr(s, 'bot_choice', None), s.new)
+            f.sessions[s.sid] = s.bot
+            mid = uid()
+            s.messages = [{'id': uid(), 'role': 'assistant', 'status': 'sent', 'reply_to_message_id': mid}]
+            with self.assertRaisesRegex(Check, '实际模型'):
+                f.reply(s.sid, mid)
+        self.assertEqual(s.changes, [])
+        os.environ['PAICO_E2E_MODEL'] = 'missing'
+        with self.assertRaises(runner.Blocked), self.api.preferences(None):
+            self.fail('未检查指定模型')
+
+    def test_duplicated_selectors_fail_closed(self):
+        for flag, first, second in [('--case', 'I-1', 'I-2'), ('--suite', 'tasks', 'all')]:
+            self.assertEqual(self.cli(flag, first, flag, second, '--list')[0], 2)
+
     def test_real_http_exchange_markdown_and_preferences(self):
         s = self.server
         os.environ['PAICO_E2E_ENGINE'] = 'agy'
@@ -197,8 +222,9 @@ class Harness(unittest.TestCase):
         self.assertRegex(output, r'\| I-5 \| .* \| PASS \| \d+\.\d{3} \|')
         self.assertIn('PASS 1 · PARTIAL 0 · FAIL 0', output)
         self.assertEqual(s.calls.count(('POST', '/oauth2/token')), 1)
-        self.assertEqual(s.changes, [{'chat': val} for val in (s.new, s.old)])
-        self.assertEqual(s.calls[-1], ('GET', '/cloud/agents'))
+        self.assertEqual(s.bot_choice, s.new)
+        self.assertEqual(s.changes, [])
+        self.assertEqual(self.api.get('/cloud/agents')['chat'], s.old)
         self.assertIn(('DELETE', '/bots/' + s.bot), s.calls)
 
     def test_redacted_failure_partial_and_cleanup_callbacks(self):
@@ -228,7 +254,8 @@ class Harness(unittest.TestCase):
         self.assertIn('HTTP 500', out.getvalue())
         self.assertIn('PARTIAL 1 · FAIL 2', out.getvalue())
         self.assertEqual(calls, [2, 1])
-        self.assertEqual(s.changes[-1]['chat'], s.old)
+        self.assertEqual(s.changes, [])
+        self.assertIsNone(self.api.target)
 
     def test_cleanup_only_owned_resources(self):
         s = self.server
@@ -461,7 +488,9 @@ class Harness(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             with self.api.preferences('agy'):
                 raise KeyboardInterrupt
-        self.assertEqual(self.server.changes[-1], {'chat': self.server.old})
+        self.assertIsNone(self.api.target)
+        self.assertEqual(self.server.changes, [])
+        self.assertEqual(self.api.get('/cloud/agents')['chat'], self.server.old)
 
 
 if __name__ == '__main__':

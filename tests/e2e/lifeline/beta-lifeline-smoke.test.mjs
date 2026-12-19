@@ -147,7 +147,7 @@ test('SSE reconnects after EOF and failed handshake without interrupting waiters
   } finally {await stream.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });
 
-async function fixture({ failMemory = false } = {}) {
+async function fixture({ failMemory = false, fault } = {}) {
   const state = {bots:new Map(),projects:new Map(),sessions:new Map(),tasks:new Map(),workers:new Map(),hooks:new Map(),streams:new Set(),stop:null};
   // An unrelated pre-existing member/project must survive all cleanup.
   state.bots.set('real-bot',{id:'real-bot',name:'unchanged member',memory:'existing'});
@@ -172,19 +172,19 @@ async function fixture({ failMemory = false } = {}) {
     const row={id:id(),role,content,status:'sent',...extra}; s.messages.push(row); emit('message.created',row.id,{session_id:s.id}); return row;
   }
   function project(body) {const row={...body,id:id(),code:'P-'+next};state.projects.set(row.id,row);return row}
-  function task(s,p) {const row={id:id(),bot_id:s.bot_id,session_id:s.id,project_id:p.id,status:'doing',closed_at:null,activities:[]};state.tasks.set(row.id,row);emit('task.updated',row.id);return row}
+  function task(s,p) {const row={id:id(),code:'T-'+next,bot_id:s.bot_id,session_id:s.id,project_id:p.id,status:'doing',closed_at:null,activities:[]};state.tasks.set(row.id,row);emit('task.updated',row.id);return row}
   function worker(s,t,status,summary) {
     const w={id:id(),task_id:t.id,session_id:s.id,node_id:'fixture-node',status,log_summary:summary};
     state.workers.set(w.id,w);t.activities.push({id:w.id,activity_type:'device_run',status});emit('worker.updated',w.id);return w;
   }
   function setWorker(w,status,result) {w.status=status;w.log_summary=result;state.tasks.get(w.task_id).activities.find(x=>x.id===w.id).status=status;emit('worker.updated',w.id);}
-  const snapshot=()=>({cursor:'cursor-'+next,bots:all(state.bots),projects:all(state.projects),sessions:all(state.sessions),tasks:all(state.tasks),workers:all(state.workers),
-    activities:all(state.workers).map(w=>({id:w.id,status:w.status,session_id:w.session_id,task_id:w.task_id}))});
+  const snapshot=()=>({cursor:'cursor-'+next,bots:all(state.bots),projects:all(state.projects),sessions:all(state.sessions),tasks:all(state.tasks).filter(t=>!t.closed_at),workers:all(state.workers)});
   const server=http.createServer(async(req,res)=>{
     try {
       const url=new URL(req.url,'http://fixture'); const path=url.pathname;
       const method=req.method; const tok=req.headers.authorization;
-      if(tok!=='Bearer owner-fixture') return send(res,tok==='Bearer other-fixture'?404:401,{error:'denied'});
+      if(path==='/api/me' && method==='GET')return send(res,200,{user_id:tok==='Bearer other-fixture'?'other':'owner'});
+      if(tok!=='Bearer owner-fixture') return send(res,tok==='Bearer other-fixture'&&method==='GET'?404:401,{error:'denied'});
       if(path==='/notifications/stream') {
         res.writeHead(200,{'Content-Type':'text/event-stream'}); state.streams.add(res);
         res.write('event: re');res.write('ady\r\ndata: {"protocol_version":1,');res.write('"requires_snapshot":true}\r\n\r\n');
@@ -246,12 +246,15 @@ async function fixture({ failMemory = false } = {}) {
               question_card={task_id:w.task_id,kind:'worker-decision',worker_decision:{worker_id:w.id,question_id:w.pending_question_id,allow_custom_input:true,options:[{id:'retry',style:'primary'},{id:'cancel',style:'danger'}]}};
               question_card.activity_id=msg(s,'assistant','需要选择',{question_card,card_status:null}).id;
             } else if(c!=='6'){t.status='done';t.closed_at='now'}
-          } else if(text.startsWith('继续刚才')){const t=rows(state.tasks,s.id)[0];t.status='doing';t.closed_at=null;emit('task.updated',t.id)}
+          } else if(text.startsWith('继续刚才')){const t=rows(state.tasks,s.id)[0];if(fault==='renumber')t.code='T-9900';t.status='doing';t.closed_at=null;emit('task.updated',t.id)}
           else if(text.startsWith('现在这个项目')){task(s,state.projects.get(rows(state.tasks,s.id)[0].project_id))}
-          else if(text.startsWith('我发现两个'))reply='请确认选择哪个项目？';
+          else if(text.startsWith('我发现两个')){
+            if(fault==='relink')all(state.projects).at(-1).bot_ids=[];
+            reply=fault==='vague'?'确认。':'请确认归属，选择晨星开发还是晨星改造？';
+          }
           else if(text.startsWith('C6 前台')){state.stop={res,s,user};emit('chat.stream.start',s.id,{session_id:s.id});return}
           else if(text.includes(' C6-queue-')){user.status='queued';return send(res,202,{message_id:user.id,session_id:s.id,queued:true})}
-          msg(s,'assistant',reply);
+          msg(s,'assistant',reply,{reply_to_message_id:user.id});
           return send(res,200,{message_id:user.id,text:reply,session_id:s.id,question_card});
         }
       }
@@ -279,7 +282,14 @@ async function fixture({ failMemory = false } = {}) {
         if(method==='DELETE'){state.sessions.delete(key);return send(res,204)}
         if(method==='GET'&&sub==='messages')return send(res,200,{items:s.messages});
         if(method==='POST'&&sub==='stop'){
-          if(state.stop?.s.id===key){const stopped=state.stop;state.stop=null;send(stopped.res,200,{message_id:stopped.user.id,text:'stopped'});for(const m of s.messages)if(m.status==='queued')m.status='sent';const w=rows(state.workers,s.id)[0];setWorker(w,'succeeded','C6-OK');}
+          if(state.stop?.s.id===key){const stopped=state.stop;state.stop=null;send(stopped.res,200,{message_id:stopped.user.id,text:'stopped'});for(const m of s.messages.filter(row=>row.status==='queued')){
+              m.status='sent';
+              msg(s,'assistant','确认',{reply_to_message_id:m.id});
+              if(fault==='duplicate reply')msg(s,'assistant','重复',{reply_to_message_id:m.id});
+            }
+            const w=rows(state.workers,s.id)[0];setWorker(w,'succeeded','C6-OK');
+            if(fault==='missing activity')state.tasks.get(w.task_id).activities=[];
+          }
           return send(res,200,{});
         }
         if(method==='POST'&&sub==='worker-decision'){
@@ -294,6 +304,21 @@ async function fixture({ failMemory = false } = {}) {
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const env={SKIFF_BASE_URL:'http://127.0.0.1:'+server.address().port,SKIFF_ACCESS_TOKEN:'owner-fixture',SKIFF_OTHER_ACCESS_TOKEN:'other-fixture'};
   return {state,env,close:async()=>{for(const res of state.streams)res.destroy();server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}};
+}
+
+test('duplicate selectors cannot silently broaden the run', () => {
+  assert.throws(()=>parseArgs(['--case','C1','--case','C6','--list'],{}));
+  assert.throws(()=>parseArgs(['--suite','control','--suite','all','--list'],{}));
+});
+
+for (const [id,fault] of [['C3','renumber'],['C4','vague'],['C4','relink'],['C6','missing activity'],['C6','duplicate reply']]) {
+  test(id+' rejects '+fault,async()=>{
+    const f=await fixture({fault});
+    try {
+      const opts=parseArgs([id,'--node','fixture-node','--timeout-ms','2000'],f.env);
+      await assert.rejects(new Smoke(opts,{log:()=>{}}).run(),new RegExp(id));
+    } finally { await f.close(); }
+  });
 }
 
 test('all ten cases exercise formal HTTP and SSE contracts, with cleanup', async()=>{

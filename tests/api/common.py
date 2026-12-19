@@ -68,6 +68,7 @@ class Client:
     def __init__(self, base, pat, timeout):
         self.base, self.pat, self.timeout = base, pat, timeout
         self.opener = build_opener(NoRedirect())
+        self.target = None
         self.expires = 0
 
     @classmethod
@@ -143,37 +144,27 @@ class Client:
 
     @contextmanager
     def preferences(self, engine):
-        view = self.get('/cloud/agents')
-        old = view['chat']
-        if not old:
-            raise Blocked('请先配置隔离账号的对话模型')
-        account = 'oauth_google' if engine == 'agy' else engine
-        if not account or old['account_id'] == account:
-            yield
-            return
-        selected = next((x for x in view['accounts'] if x['id'] == account), None)
-        if not selected or selected['status'] != 'ready':
-            raise Blocked('请在隔离账号连接选定引擎')
-        models = self.get('/cloud/agents?account_id=' + account)['models']
-        model = os.getenv('PAICO_E2E_MODEL') or selected.get('model')
-        if not model and len(models) == 1:
-            model = models[0]['id']
-        if not any(x['id'] == model for x in models):
-            raise Blocked('请明确指定可用的 PAICO_E2E_MODEL')
-        new = {'account_id': account, 'model': model}
-
-        def apply(chat):
-            self.call('PATCH', '/cloud/preferences', {'chat': chat}, (204,))
-            require(self.get('/cloud/agents')['chat'] == chat, '偏好回读不一致')
-
+        # Set the target only on disposable Pais, never on the owner's defaults.
+        model = os.getenv('PAICO_E2E_MODEL')
+        self.target = None
+        if engine or model:
+            view = self.get('/cloud/agents')
+            old = view.get('chat') or {}
+            account = 'oauth_google' if engine == 'agy' else engine or old.get('account_id')
+            selected = next((x for x in view['accounts'] if x['id'] == account), None)
+            if not selected or selected['status'] != 'ready' or not ACCOUNT.fullmatch(account):
+                raise Blocked('请在隔离账号连接选定引擎')
+            models = self.get('/cloud/agents?account_id=' + account)['models']
+            if not model and account == old.get('account_id'):
+                model = old.get('model')
+            model = model or selected.get('model') or (models[0]['id'] if len(models) == 1 else None)
+            if not model or not any(x['id'] == model for x in models):
+                raise Blocked('请明确指定可用的 PAICO_E2E_MODEL')
+            self.target = {'account_id': account, 'model': model}
         try:
-            apply(new)
             yield
         finally:
-            try:
-                apply(old)
-            except Exception:
-                raise Check('偏好恢复失败，请人工核对隔离账号') from None
+            self.target = None
 
 
 class Fixture:
@@ -206,6 +197,9 @@ class Fixture:
                              '隔离测试派派。只做指定测试，设备仅用云电脑，不改文件或配置。'}, 201)
         self.bots.add(data['id'])
         self.unconfirmed.remove(name)
+        if self.api.target:
+            row = self.api.call('PATCH', '/bots/' + data['id'], {'chat': self.api.target})
+            require(row.get('chat') == self.api.target, '临时派派模型回读不一致')
         return data['id']
 
     def session(self, bot):
@@ -247,7 +241,13 @@ class Fixture:
                     sessions = self.api.get(f'/bots/{self.sessions[sid]}/sessions')['items']
                     if any(s['id'] == sid and s['active_turn_id'] != turn for s in sessions):
                         return card
-        return self.until(find, '未收到本轮回复')
+        reply = self.until(find, '未收到本轮回复')
+        if self.api.target:
+            sessions = self.api.get(f'/bots/{self.sessions[sid]}/sessions')['items']
+            row = next((s for s in sessions if s['id'] == sid), {})
+            require(row.get('chat_engine') == self.api.target['account_id']
+                    and row.get('chat_model') == self.api.target['model'], '会话实际模型与指定目标不符')
+        return reply
 
     def chat(self, sid, message):
         return self.reply(sid, self.send(sid, message)['message_id'])['content']

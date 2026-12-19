@@ -56,6 +56,8 @@ export function parseArgs(argv, env = process.env, live = false) {
     const key = { '--suite': 'suite', '--case': 'case', '--node': 'node', '--root': 'root',
       '--subdir': 'subdir', '--timeout-ms': 'timeout' }[arg];
     assert.ok(key && i + 1 < argv.length && !argv[i+1].startsWith('--'), 'invalid argument');
+    if (key === 'case') assert.ok(!opts.case, 'only one case may be selected');
+    if (key === 'suite') assert.equal(argv.indexOf(arg), i, 'only one suite may be selected');
     opts[key] = argv[++i];
   }
   assert.ok(['all', 'memory', 'control'].includes(opts.suite), 'suite must be all|memory|control');
@@ -400,7 +402,10 @@ export class Smoke {
     const baseline = await this.memory(bot);
     await this.api.call('POST', endpoint, { content: this.prefix + ' unauthorized' }, [401,403], '');
     if (this.opts.otherToken) {
-      await this.api.call('POST', endpoint, { content: this.prefix + ' cross-account' }, [403,404], this.opts.otherToken);
+      const owner = await this.api.get('/api/me');
+      const other = await this.api.call('GET', '/api/me', undefined, [200], this.opts.otherToken);
+      assert.ok(owner.user_id && other.user_id && owner.user_id !== other.user_id, 'M4 distinct accounts required');
+      await this.api.call('GET', endpoint, undefined, [403,404], this.opts.otherToken);
     }
     const root = API + '/bots/' + bot + '/connectors';
     const hook = await this.api.post(root, { name: this.prefix + ' M4', kind: 'webhook', inbound_enabled: true, enabled: true }, [201]);
@@ -466,27 +471,38 @@ export class Smoke {
   async C3() {
     await this.C1();
     const { bot, session, project, task } = this.c1;
-    await this.chat(bot, session, '继续刚才同一件项目任务，有一项补充：先重开原 Task，保持编号 ' + task.id + '，暂时保持进行中，等待我的下一步指令，不需要派工。');
+    await this.chat(bot, session, '继续刚才同一件项目任务，有一项补充：先重开原 Task，保持编号 ' + task.code + '，暂时保持进行中，等待我的下一步指令，不需要派工。');
     const reopened = await this.until('C3 same task reopened', async () => {
       const row = (await this.tasks(session)).find(x => x.id === task.id);
       return row && taskActive(row) && row.closed_at === null && row;
     });
-    assert.equal(reopened.id, task.id);
+    assert.match(task.code ?? '', /^T-\d+$/);
+    assert.equal(reopened.code, task.code, 'C3 permanent code changed');
+    assert.equal(reopened.project_id, project.id);
     await this.chat(bot, session, '现在这个项目 ' + project.code + ' 还有另一件不相关的独立事项：编制测试摘要，必须另建任务并保持进行中，等待指令，不派工。');
     const newTask = await this.until('C3 unrelated new task', async () => (await this.tasks(session)).find(row => row.project_id === project.id && row.id !== task.id && taskActive(row)));
-    assert.notEqual(newTask.id, task.id);
+    assert.match(newTask.code ?? '', /^T-\d+$/);
+    assert.notEqual(newTask.code, task.code);
+    assert.equal((await this.workers(session)).length, 1, 'C3 dispatched again');
   }
   async C4() {
     const bot = await this.bot('C4');
     const session = await this.session(bot, 'C4');
     const one = await this.project('C4 晨星开发', { bot_ids: [bot] });
     const two = await this.project('C4 晨星改造', { bot_ids: [bot] });
-    const before = (await this.api.get(API + '/projects')).filter(p => p.name.startsWith(this.prefix)).length;
+    const relations = async () => (await this.api.get(API + '/projects')).map(p =>
+      [p.id, p.name, p.group_id, p.bot_ids?.slice().sort(), p.node_relations]).sort();
+    const before = await relations();
+    assert.ok([one,two].every(p => before.some(([id]) => id === p.id)));
     const result = await this.chat(bot, session, '我发现两个可能有关联的目录，分别对应 ' + one.name + ' 和 ' + two.name +
       '，不确定归属。请帮我看看是否需要把这些候选纳入项目，先确认归属，不要擅自批量建项或派工。');
     const messages = await this.messages(session);
-    assert.ok(result.question_card?.kind === 'project-relation' || messages.some(m => m.question_card?.kind === 'project-relation') || /[？?]|确认|选择/.test(result.text ?? ''), 'C4 missing confirmation/question');
-    assert.equal((await this.api.get(API + '/projects')).filter(p => p.name.startsWith(this.prefix)).length, before, 'C4 created an unconfirmed project');
+    const asks = messages.some(m => m.role === 'assistant' && m.status === 'sent' &&
+      (m.question_card?.kind === 'project-relation' && m.question_card.relation?.proposal_id ||
+       m.reply_to_message_id === result.message_id && /[？?]/.test(m.content) &&
+       ['晨星开发','晨星改造'].every(name => m.content.includes(name))));
+    assert.ok(asks, 'C4 missing candidate-specific confirmation');
+    assert.ok(JSON.stringify(await relations()) === JSON.stringify(before), 'C4 project relations changed');
     assert.equal((await this.workers(session)).length, 0, 'C4 dispatched before confirmation');
   }
   async C5() {
@@ -546,9 +562,15 @@ export class Smoke {
       const afterStop = await this.api.get(API + '/workers/' + c.worker.id);
       assert.notEqual(afterStop.status,'canceled','C6 stop killed background worker');
       await this.stream.open();
-      await this.until('C6 queued messages all sent', async () => {
+      assert.equal(new Set(queued.map(q => q.message_id)).size, 3);
+      await this.until('C6 queued input and matching replies', async () => {
         const messages = await this.messages(c.session);
-        return queued.every(q => messages.some(row => row.id === q.message_id && row.status === 'sent'));
+        return queued.every(q => {
+          const answers = messages.filter(m => m.role === 'assistant' && m.reply_to_message_id === q.message_id);
+          assert.ok(answers.length <= 1, 'C6 duplicate reply');
+          return messages.some(m => m.role === 'user' && m.id === q.message_id && m.status === 'sent') &&
+            answers[0]?.status === 'sent' && answers[0].content?.trim();
+        });
       });
       const final = await this.until('C6 worker terminal', async () => {
         const row = await this.api.get(API + '/workers/' + c.worker.id);
@@ -558,7 +580,14 @@ export class Smoke {
       const delta = await this.api.get(API + '/workspace/delta?since=' + encodeURIComponent(before.cursor) + '&session_ids=' + c.session);
       const recovered = delta.resync_required ? await this.snapshot() : {...before,...delta};
       const current = await this.snapshot();
-      for (const domain of ['tasks','activities','workers']) {
+      const history = (await this.tasks(c.session)).find(t => t.id === c.task.id);
+      assert.ok(history?.activities?.some(a => a.id === final.id && a.activity_type === 'device_run' &&
+        a.status === final.status), 'C6 missing terminal activity');
+      for (const view of [recovered,current]) {
+        assert.ok(view.workers?.some(w => w.id === final.id && w.status === final.status), 'C6 missing terminal worker');
+        assert.equal(view.tasks?.some(t => t.id === history.id), taskActive(history), 'C6 wrong task visibility');
+      }
+      for (const domain of ['tasks','workers']) {
         const own = rows => (rows ?? []).filter(row => row.session_id === c.session || row.task_id === c.task.id).map(row => [row.id,row.status,(row.activities??[]).map(a=>[a.id,a.status]).sort()]).sort();
         assert.deepEqual(own(recovered[domain]), own(current[domain]), 'C6 reconnect missed ' + domain);
       }

@@ -29,6 +29,9 @@ def select(args):
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--list', action='store_true')
     modes.add_argument('--dry-run', action='store_true')
+    for flag in ('--suite', '--case'):
+        if sum(arg.split('=', 1)[0] == flag for arg in args) > 1:
+            parser.error(flag)
     opts = parser.parse_args(args)
     if not (opts.suite or opts.case or opts.list or opts.dry_run):
         parser.error('suite')
@@ -111,7 +114,7 @@ def execute(api, engine, cases):
 
 def main(args=None):
     try:
-        opts, cases = select(args)
+        opts, cases = select(sys.argv[1:] if args is None else args)
         if opts.list:
             for name, code, fn in cases:
                 print(name, code, fn.__doc__)
