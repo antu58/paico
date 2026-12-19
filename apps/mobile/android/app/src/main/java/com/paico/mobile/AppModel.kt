@@ -494,9 +494,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         updateSessionShelf(sessionShelf.reopen(session))
     }
     internal fun memberListCandidates() = sessionShelf.listCandidates(book.sessions)
-    internal fun memberShortcuts(bot: String) = sessionShelf.visible(book.sessions, bot, draftIds, reservedDrafts(bot))
-    internal fun conversationRows(bot: String, sidebar: Boolean = false): List<Conversation> {
-        val rows = if (sidebar) memberShortcuts(bot) else book.sessions.filter { it.botId == bot }.sortedWith(conversationOrder)
+    internal fun memberShortcuts(bot: String, keepTabs: Boolean = true) =
+        sessionShelf.visible(book.sessions, bot, draftIds, reservedDrafts(bot), selection.takeIf { keepTabs })
+    internal fun conversationRows(bot: String, sidebar: Boolean = false, wide: Boolean = false): List<Conversation> {
+        val rows = if (sidebar) memberShortcuts(bot, keepTabs = wide) else book.sessions.filter { it.botId == bot }.sortedWith(conversationOrder)
         val local = localDraft(bot)?.takeIf { it.text.isNotBlank() || outbox.has(it.draftSessionId) } ?: return rows
         return if (rows.any { it.id == local.draftSessionId }) rows else listOf(local.render()) + rows
     }

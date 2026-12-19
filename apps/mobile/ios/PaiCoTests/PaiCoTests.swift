@@ -2668,7 +2668,6 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
         XCTAssertFalse(Area.tabletAreas.contains(.me))
         XCTAssertFalse(Area.tabletAreas.contains(.search))
-        XCTAssertEqual(TabletUserMenu.Destination.settings.id, "settings")
         await app.signOut()
     }
 
@@ -4528,10 +4527,12 @@ final class PaiCoTests: XCTestCase {
         XCTAssertNil(app.activeConversation)
     }
 
-    func testConversationTabBarOnlyInRegularSizeClass() {
-        XCTAssertTrue(SessionTabs.showsTabBar(size: .regular))
-        XCTAssertFalse(SessionTabs.showsTabBar(size: .compact))
-        XCTAssertFalse(SessionTabs.showsTabBar(size: nil))
+    func testConversationLayoutUsesAvailableWindow() {
+        XCTAssertEqual(WorkbenchLayout(width: 599, shortWindow: false), .phone)
+        XCTAssertEqual(WorkbenchLayout(width: 600, shortWindow: false), .compact)
+        XCTAssertEqual(WorkbenchLayout(width: 959, shortWindow: false), .compact)
+        XCTAssertEqual(WorkbenchLayout(width: 960, shortWindow: false), .wide)
+        XCTAssertEqual(WorkbenchLayout(width: 932, shortWindow: true), .phone)
     }
 
     func testSSEParserIncrementalFramesIDsAndHeartbeat() throws {
@@ -6567,6 +6568,52 @@ final class PaiCoTests: XCTestCase {
             XCTAssertTrue(deleted)
             try await Task.sleep(for: .milliseconds(650))
             XCTAssertEqual(app.activeConversation, running, "Deleting a different member leaves the current conversation untouched")
+        }
+    }
+
+    @MainActor func testChatWindowContinuity() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        p.language = .zh
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        try await AuthAcceptance.preparePreview(app)
+        let bot = try XCTUnwrap(app.workspace.orderedMembers.first)
+        app.conversations = (1...8).map { index in
+            Conversation(id: "chat-\(index)", botID: bot.id, title: "第\(index)次产品设计方案讨论和评审意见汇总", needsYou: true)
+        }
+        let id = "history"
+        app.conversations.append(Conversation(id: id, botID: bot.id, title: "这次的评审意见"))
+        XCTAssertFalse(app.sidebarConversations(for: bot.id).contains { $0.id == id })
+        app.conversations[app.conversations.count - 1].messages = [
+            .init(user: true, content: "整理一下今天的评审意见。"),
+            .init(user: false, content: "大家确认了两项改动。\n\n1. 保留全局搜索。\n2. 分屏时给对话多留一些空间。")
+        ]
+        var tabs = SessionTabs()
+        tabs.open(SessionTab(botID: bot.id, sessionID: id))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let host = UIHostingController(rootView: Workbench(initialTabs: tabs)
+            .environmentObject(p).environmentObject(app).environment(\.scenePhase, .active).tint(LinearStyle.accent))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        for width: CGFloat in [1000, 740, 510, 600, 960] {
+            window.overrideUserInterfaceStyle = width >= 600 && width < 960 ? .dark : .light
+            window.frame = CGRect(x: 0, y: 0, width: width, height: 900)
+            try await Task.sleep(for: .milliseconds(650))
+            window.layoutIfNeeded()
+            XCTAssertEqual(host.view.bounds.width, width, accuracy: 1)
+            XCTAssertEqual(app.activeConversation, id)
+            if width == 1000 { app.setDraftText("保留这条草稿", sessionID: id) }
+            XCTAssertEqual(app.draftText(for: id), "保留这条草稿")
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Chat-window-\(Int(width))"
+            attachment.lifetime = .keepAlways
+            add(attachment)
         }
     }
 

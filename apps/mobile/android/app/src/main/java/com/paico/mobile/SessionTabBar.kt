@@ -3,17 +3,17 @@ package com.paico.mobile
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -22,14 +22,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** Shared 15dp indicator for history, tablet tabs and running bookmarks. */
 @Composable
@@ -86,13 +89,29 @@ internal fun SidebarStatusGlyph(
     }
 }
 
-/**
- * Tablet single-member multi-session tab bar matching Skiff Web `.workspace-titlebar-center`:
- * No avatars inside tabs — crisp status ring + title + close × + new chat + & member details drawer toggle.
- */
+@Composable
+internal fun ConversationListToggle(model: AppModel, expanded: Boolean, toggle: () -> Unit) {
+    IconButton(onClick = toggle, modifier = Modifier.size(48.dp).testTag("conversation-list-toggle").semantics {
+        contentDescription = if (expanded) model.t("收起会话列表", "Hide conversations")
+            else model.t("展开会话列表", "Show conversations")
+    }) {
+        val color = linear.secondary
+        Canvas(Modifier.size(18.dp)) {
+            val stroke = 1.5.dp.toPx()
+            val inset = stroke / 2
+            drawRoundRect(
+                color, Offset(inset, inset), Size(size.width - stroke, size.height - stroke),
+                CornerRadius(2.5.dp.toPx()), style = Stroke(stroke)
+            )
+            val divider = size.width * .34f
+            drawLine(color, Offset(divider, inset), Offset(divider, size.height - inset), stroke)
+        }
+    }
+}
+
 @Composable
 internal fun SessionTabBar(
-    model: AppModel, member: Bot, details: Boolean, visibleRing: String? = null,
+    model: AppModel, member: Bot, details: Boolean, visibleRing: String?, expand: (() -> Unit)?,
     onSelect: (Selection) -> Unit, onClose: (Selection) -> Unit, onDetails: () -> Unit
 ) {
     val tabs = model.sessionTabs
@@ -111,17 +130,23 @@ internal fun SessionTabBar(
     }
     LinearTopBar(
         tag = "session-tab-bar",
-        containerColor = linear.navigation,
+        expandedHeight = 52.dp,
+        navigationIcon = { if (expand != null) ConversationListToggle(model, false, expand) },
         actions = {
-            Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(20.dp).background(linear.border))
+            NotificationBell(model)
             LinearIconAction(
                 glyph = "+",
                 description = model.t("新建会话", "New conversation"),
                 onClick = model::addConversation,
                 modifier = Modifier.testTag("tablet-new-chat")
             )
-            Spacer(Modifier.width(2.dp))
-            MemberDetailsToggle(model, details = details, onClick = onDetails)
+            LinearIconAction(
+                glyph = "⋯",
+                description = if (details) model.t("收起派派详情", "Hide Pai Details")
+                    else model.t("展开派派详情", "Show Pai Details"),
+                modifier = Modifier.testTag("tablet-member-details"),
+                onClick = onDetails
+            )
         },
         title = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -135,7 +160,10 @@ internal fun SessionTabBar(
                         overflow = TextOverflow.Ellipsis
                     )
                 } else {
-                    val edge = linear.navigation
+                    val edge = linear.canvas
+                    val tabLimit = with(LocalDensity.current) {
+                        viewportWidth.toDp().coerceIn(104.dp, 188.dp)
+                    }
                     LazyRow(
                         Modifier.weight(1f).testTag("session-tabs-scroll").drawWithContent {
                             drawContent()
@@ -162,67 +190,65 @@ internal fun SessionTabBar(
                                 if (index > 0 && !active && tabs.entries[index - 1] != tabs.active) {
                                     Box(Modifier.width(1.dp).height(16.dp).background(linear.hairline))
                                 }
+                                val selection = linear.chatSelection
+                                val title = sessionTitle(model, session)
+                                val close = model.t("关闭会话：", "Close conversation: ") + title
+                                var menu by remember { mutableStateOf(false) }
                                 Row(
-                                    Modifier.widthIn(min = 112.dp, max = 204.dp)
-                                        .heightIn(min = 48.dp)
-                                        .clip(LinearTokens.md)
-                                        .background(if (active) linear.selectionBg else Color.Transparent)
-                                        .testTag("session-tab-${session.id}")
-                                        .semantics { if (read) stateDescription = readLabel }
-                                        .selectable(selected = active, onClick = { onSelect(tab) }, role = Role.Tab)
-                                        .padding(start = 9.dp, end = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    Modifier.widthIn(max = tabLimit).height(48.dp).drawBehind {
+                                        if (active) drawRoundRect(
+                                            selection, Offset(0f, 8.dp.toPx()), Size(size.width, 32.dp.toPx()),
+                                            CornerRadius(8.dp.toPx())
+                                        )
+                                    },
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (draft == null && ring.showsInTab(active, visibleRing == session.id)) {
-                                        SessionStatusRing(model, session)
-                                    }
-                                    Row(
-                                        Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Text(
-                                            sessionTitle(model, session),
-                                            Modifier.weight(1f, fill = false),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontWeight = when {
+                                    Box(Modifier.weight(1f, fill = false)) {
+                                        Row(
+                                            Modifier.widthIn(min = 48.dp).height(48.dp)
+                                                .testTag("session-tab-${session.id}")
+                                                .semantics {
+                                                    selected = active
+                                                    if (read) stateDescription = readLabel
+                                                }
+                                                .combinedClickable(
+                                                    role = Role.Tab, onClick = { onSelect(tab) },
+                                                    onLongClickLabel = close, onLongClick = { menu = true }
+                                                )
+                                                .padding(start = 10.dp, end = if (active) 0.dp else 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            if (draft == null && ring.showsInTab(active, visibleRing == session.id)) {
+                                                SessionStatusRing(model, session)
+                                            }
+                                            Text(
+                                                title, Modifier.weight(1f, fill = false),
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                fontSize = 13.sp, lineHeight = 18.sp, fontWeight = when {
                                                     session.unread -> FontWeight.SemiBold
                                                     active -> FontWeight.Medium
                                                     else -> FontWeight.Normal
-                                                }
-                                            ),
-                                            color = if (active || session.unread) linear.ink else linear.secondary
-                                        )
-                                        sourceLabel(model, session)?.let {
-                                            Text(
-                                                it,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = linear.weak,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                },
+                                                color = if (active || session.unread) linear.ink else linear.secondary
+                                            )
+                                            sourceLabel(model, session)?.let {
+                                                Text(it, Modifier.widthIn(max = 44.dp), style = MaterialTheme.typography.labelSmall,
+                                                    color = linear.weak, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                        // Closing an unread background tab must not mark it read first.
+                                        LinearDropdownMenu(menu, { menu = false }) {
+                                            DropdownMenuItem(
+                                                text = { Text(model.t("关闭会话", "Close conversation")) },
+                                                modifier = Modifier.testTag("tab-menu-close"),
+                                                onClick = { menu = false; onClose(tab) }
                                             )
                                         }
                                     }
-                                    // Foundation clickable avoids Material3 parent/child semantics invalidation on removal.
-                                    Box(
-                                        Modifier.size(48.dp).clip(LinearTokens.sm)
-                                            .testTag("session-tab-close-${session.id}")
-                                            .clickable(role = Role.Button, onClick = { onClose(tab) })
-                                            .semantics {
-                                                contentDescription = model.t("关闭会话：", "Close conversation: ") + sessionTitle(model, session)
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        val closeTint = if (active) linear.secondary else linear.weak
-                                        Canvas(Modifier.size(13.dp)) {
-                                            val stroke = 1.4.dp.toPx()
-                                            drawLine(closeTint, Offset(size.width * 0.2f, size.height * 0.2f), Offset(size.width * 0.8f, size.height * 0.8f), stroke, StrokeCap.Round)
-                                            drawLine(closeTint, Offset(size.width * 0.8f, size.height * 0.2f), Offset(size.width * 0.2f, size.height * 0.8f), stroke, StrokeCap.Round)
-                                        }
-                                    }
+                                    if (active) LinearIconAction("×", close,
+                                        modifier = Modifier.testTag("session-tab-close-${session.id}"),
+                                        onClick = { onClose(tab) })
                                 }
                             }
                         }
@@ -231,32 +257,4 @@ internal fun SessionTabBar(
             }
         }
     )
-}
-
-@Composable
-private fun MemberDetailsToggle(model: AppModel, details: Boolean, onClick: () -> Unit) {
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier.size(48.dp).testTag("tablet-member-details").semantics {
-            contentDescription = if (details) model.t("收起派派详情", "Hide Pai Details")
-            else model.t("展开派派详情", "Show Pai Details")
-        }
-    ) {
-        val color = if (details) linear.ink else linear.secondary
-        Canvas(Modifier.size(18.dp)) {
-            val stroke = 1.5.dp.toPx()
-            val inset = stroke / 2
-            drawRoundRect(
-                color, Offset(inset, inset), Size(size.width - stroke, size.height - stroke),
-                CornerRadius(2.5.dp.toPx()), style = Stroke(stroke)
-            )
-            val divider = size.width * 0.64f
-            drawLine(color, Offset(divider, inset), Offset(divider, size.height - inset), stroke)
-            if (details) drawRoundRect(
-                color.copy(alpha = 0.20f),
-                Offset(divider, inset), Size(size.width - divider - inset, size.height - stroke),
-                CornerRadius(1.dp.toPx())
-            )
-        }
-    }
 }

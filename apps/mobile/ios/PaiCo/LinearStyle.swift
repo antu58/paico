@@ -19,7 +19,11 @@ enum LinearStyle {
     // Surfaces (aligned with apps/web/src/styles.css)
     static let canvas = adaptive(dark: 0x08090A, light: 0xFFFFFF)
     static let sidebar = adaptive(dark: 0x0F1011, light: 0xF7F8F9)
-    static let rail = sidebar
+    static let rail = LinearGradient(colors: [
+        adaptive(dark: 0x191C30, light: 0xEEF1FF),
+        adaptive(dark: 0x11131F, light: 0xF4F6FF)
+    ], startPoint: .top, endPoint: .bottom)
+    static let chatSelection = adaptive(dark: 0x282D49, light: 0xECEFFF)
     static let surface = adaptive(dark: 0x141517, light: 0xF0F1F4)
     static let card = adaptive(dark: 0x141517, light: 0xF7F8F9)
     static let input = adaptive(dark: 0x141517, light: 0xFFFFFF)
@@ -27,7 +31,6 @@ enum LinearStyle {
     static let hover = adaptive(dark: 0x181A1D, light: 0xEEF0F3)
     static let selected = adaptive(dark: 0x1F2023, light: 0xE9EBEF)
     static let selectionBg = adaptive(dark: 0x242630, light: 0xDFE3EC)
-    static let railActiveBg = adaptive(dark: 0x22242D, light: 0xE2E5EE)
     static let userBubble = adaptive(dark: 0x17181C, light: 0xF2F3F6)
     static let railActiveFg = adaptive(dark: 0xA4AAFF, light: 0x5E6AD2)
     static let paiHeading = adaptive(dark: 0x969DAC, light: 0x5E6575)

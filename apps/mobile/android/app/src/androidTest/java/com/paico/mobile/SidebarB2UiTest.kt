@@ -80,7 +80,7 @@ class SidebarB2UiTest {
         tag("member-row-bot-2").assertHasClickAction()
         val avatarSize = 24.dp
         val title = compose.onNode(hasText("对话") and hasAnyAncestor(hasTestTag("page-top-bar")), useUnmergedTree = true)
-        val plus = tag("create-pai").fetchSemanticsNode().boundsInRoot
+        val trailing = tag(if (wide) "conversation-list-toggle" else "create-pai").fetchSemanticsNode().boundsInRoot
         for (member in members) {
             val avatar = tag("pai-avatar-${member.id}").assertWidthIsEqualTo(avatarSize)
                 .assertHeightIsEqualTo(avatarSize).fetchSemanticsNode().boundsInRoot
@@ -88,7 +88,7 @@ class SidebarB2UiTest {
             tag("member-row-${member.id}").assertHeightIsAtLeast(48.dp)
             val pen = tag("compose-${member.id}").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
                 .fetchSemanticsNode().boundsInRoot
-            assertEquals(plus.center.x, pen.center.x, 1f)
+            assertEquals(trailing.center.x, pen.center.x, 1f)
             tag("member-indicator-${member.id}").assertDoesNotExist()
             tag("pai-aggregate-${member.id}").assertDoesNotExist()
             compose.onNodeWithText(member.summary, useUnmergedTree = true).assertDoesNotExist()
@@ -113,7 +113,7 @@ class SidebarB2UiTest {
                 val row = hasTestTag("conversation-row-$id")
                 val glyph = compose.onNode(hasTestTag("session-ring-$id") and hasAnyAncestor(row), useUnmergedTree = true)
                     .assertIsDisplayed().assertContentDescriptionEquals(state.label(false))
-                assertEquals(plus.center.x, glyph.fetchSemanticsNode().boundsInRoot.center.x, 1f)
+                assertEquals(trailing.center.x, glyph.fetchSemanticsNode().boundsInRoot.center.x, 1f)
             }
         }
         if (busy) compose.runOnIdle { model.updateComposerText(Selection("bot-1", "b2-intro"), "整理本周测试结果") }

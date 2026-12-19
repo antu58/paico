@@ -85,6 +85,7 @@ dependencies {
     implementation(project(":network-base-push"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
+    implementation("androidx.window:window:1.5.0")
     implementation("com.google.code.gson:gson:2.13.2")
     implementation("org.commonmark:commonmark:0.24.0")
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.24.0")
