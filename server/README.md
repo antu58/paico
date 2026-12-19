@@ -117,7 +117,7 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 
 ## 云端模型与受控登录
 
-开源默认 `user_managed_models=true`。`GET /api/v1/cloud/agents` 投影七个授权入口和本人的 Key；按 `account_id` 读取目录。`PATCH /api/v1/cloud/preferences` 保存 `chat:{account_id,model,thinking?}`，无需配置 `exec` 即可对话。详见[云端模型与受控登录](../docs/okf/services/云端模型与受控登录.md)。
+开源默认 `user_managed_models=true`。`GET /api/v1/cloud/agents` 投影七个授权入口和本人的 Key。按 `account_id` 读取目录。自定义 OpenAI 兼容连接通过 `POST /api/v1/cloud/agents/discover` 发现模型，只在请求体传入确认的地址和凭据。`PATCH /api/v1/cloud/preferences` 保存 `chat:{account_id,model,thinking?}`，无需配置 `exec` 即可对话。详见[云端模型与受控登录](../docs/okf/services/云端模型与受控登录.md)。
 
 `SKIFF_CLOUD_AUTH_MODE` 仅初始化未配置的部署，默认 `user_cli`。首次启动指定 `platform_managed` 但模型不可用时保持个人模式；之后以 `platform_settings` 的持久开关和双模型为准。关闭用户自管前须同时有可用的对话、执行目标。统一模式保护正在使用的模型与云端智能体，拒绝切空（409 `PLATFORM_MODEL_REQUIRED`），普通用户无需引导。
 

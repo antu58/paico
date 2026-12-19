@@ -168,7 +168,7 @@ func (a *app) cloudPreference(ctx context.Context, q querier, user string) (cliP
 	return p, p.Completed && p.Exec != nil && validChatEngine(p.Exec.Engine) && p.Exec.Model != ""
 }
 
-func (a *app) chatChoice(ctx context.Context, user string, raw json.RawMessage) *chatChoice {
+func (a *app) chatChoice(ctx context.Context, user string, raw json.RawMessage, execution bool) *chatChoice {
 	require(a.userManaged(), 409, managedMode)
 	if string(raw) == "null" {
 		return nil
@@ -176,7 +176,7 @@ func (a *app) chatChoice(ctx context.Context, user string, raw json.RawMessage) 
 	d := new(chatChoice)
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	require(decoder.Decode(d) == nil && accountID(d.ID) && d.Model != "", 400, invalidSelection)
+	require(decoder.Decode(d) == nil && accountID(d.ID) && (!execution || d.ID == googleID) && d.Model != "", 400, invalidSelection)
 	validateThinking(d.Thinking)
 	d.validateModels(func(refresh bool) []modelOption { return a.accountModels(ctx, user, d.ID, refresh) })
 	return d
@@ -185,7 +185,9 @@ func (d chatChoice) validateModels(load func(bool) []modelOption) {
 	matches := func(m modelOption) bool {
 		return m.ID == d.Model && (d.Thinking == "" || slices.Contains(m.Thinking, d.Thinking))
 	}
-	require(slices.ContainsFunc(load(false), matches) || slices.ContainsFunc(load(true), matches), 400, invalidSelection)
+	// API key selections use a fresh connection directory or an immutable
+	// preset. Only login catalogs and preset edits can need revalidation.
+	require(slices.ContainsFunc(load(false), matches) || !keyID.MatchString(d.ID) && slices.ContainsFunc(load(true), matches), 400, invalidSelection)
 }
 func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string) {
 	ctx := r.Context()
@@ -195,13 +197,12 @@ func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string
 	for k, raw := range i {
 		switch k {
 		case "chat":
-			d := a.chatChoice(ctx, user, raw)
+			d := a.chatChoice(ctx, user, raw, false)
 			require(d != nil, 400, invalidSelection)
 			patch["chat_selection"] = d
 		case "exec":
 			var e *platformChatDefaults
-			if d := a.chatChoice(ctx, user, raw); d != nil {
-				require(d.ID == googleID, 400, invalidSelection)
+			if d := a.chatChoice(ctx, user, raw, true); d != nil {
 				e = &platformChatDefaults{"agy", d.Model, d.Thinking}
 			}
 			patch["exec_selection"] = e
@@ -253,6 +254,10 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" || r.Method == "DELETE" || strings.HasSuffix(r.URL.Path, "/test") || strings.HasSuffix(r.URL.Path, "/cancel") {
 		require(r.ContentLength == 0, 400, invalidSelection)
 	}
+	if strings.HasSuffix(r.URL.Path, "/discover") && r.Method == "POST" {
+		a.discoverCloudModels(w, r, user)
+		return
+	}
 	if strings.Contains(r.URL.Path, "/login/") {
 		a.loginAPI(w, r, user, key)
 		return
@@ -293,7 +298,7 @@ func (a *app) loginAPI(w http.ResponseWriter, r *http.Request, user, key string)
 		if key == googleID {
 			binding = readCLI(ctx, a.db, user).GoogleBinding
 		} else {
-			require(cloudStoreAvailable(), 503, cliUnavailable)
+			require(cloudStoreAvailable(), 503, storeUnavailable)
 			rec, _ := loadAccount(ctx, a.db, user, key, false)
 			binding = rec.Binding
 		}
@@ -323,6 +328,10 @@ func (a *app) loginAPI(w http.ResponseWriter, r *http.Request, user, key string)
 	code := a.cliCall(ctx, user, r.Method, path, body, &s)
 	if code != 200 && lease != "" {
 		a.modelLeases.Delete(lease)
+	}
+	if strings.HasSuffix(path, "/callback") {
+		require(code != 400, 400, "INVALID_CLI_CALLBACK: 请检查回调链接或授权码")
+		require(code != 409, 409, "CLI_LOGIN_NOT_PENDING: 登录状态已变化")
 	}
 	require(code == 200, code, "CLOUD_LOGIN_FAILED: 登录请求失败")
 	require(validID.MatchString(s.ID) && (key == "" && s.ID == r.PathValue("session_id") || key == "oauth_"+s.Provider) && loginFor("oauth_"+s.Provider).provider != "" && slices.Contains([]string{"pending", "completed", "failed", "expired", "canceled"}, s.Status), 503, cliUnavailable)

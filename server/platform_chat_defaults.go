@@ -187,7 +187,7 @@ func (a *app) personalChat(ctx context.Context, q querier, user string, prefs cl
 		target.Binding = digest("personal:agy:" + prefs.GoogleBinding)
 	} else {
 		r, ok := loadAccount(ctx, q, user, d.Engine, false)
-		if !ok || !r.Enabled || !cloudStoreAvailable() || r.protocol() != "" && r.Model != d.Model {
+		if !ok || !r.Enabled || !cloudStoreAvailable() || r.protocol() != "" && !r.discovered() && r.Model != d.Model {
 			return target, unavailable
 		}
 		target.AccountBinding = r.Binding

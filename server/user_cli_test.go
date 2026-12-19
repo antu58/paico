@@ -140,10 +140,48 @@ func TestPlatformModelPolicy(t *testing.T) {
 		t.Fatal(view)
 	}
 	callPlatform(t, a, "POST", "/api/v1/cloud/agents/codex/login/start", "startCloudLogin", "", false, 409)
+	callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", directoryDraft, false, 409)
 	change(`{"user_managed_models":true}`, 200)
 	t.Setenv("SKIFF_CLOUD_AUTH_MODE", "platform_managed")
 	a.loadCloudPolicy(ctx)
 	if !a.userManaged() {
 		t.Fatal("environment overrode saved policy")
+	}
+}
+
+// 608-4: failed probes do not create accounts. A known binding must stay
+// visible while the runtime is unavailable and until the user reconnects.
+func TestCloudLoginProjectionAndCallback(t *testing.T) {
+	a := platformTestApp(t)
+	ctx := t.Context()
+	a.loadCloudPolicy(ctx)
+	user := a.initUser(ctx, "platform-owner")
+	a.runtimeURL = ""
+	google := func(status string, added bool) {
+		t.Helper()
+		accounts := a.accounts(ctx, user)
+		row := accounts[len(accounts)-1]
+		if len(accounts) != 7 || row.ID != googleID || row.Status != status || row.Added != added {
+			t.Fatal("incorrect login slot projection", row.Status, row.Added)
+		}
+	}
+	google("unavailable", false)
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"verified"}' WHERE id=$1`, user)
+	google("unavailable", true)
+	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/callback") {
+			http.Error(w, "private-callback", 400)
+			return
+		}
+		jsonOut(w, 200, cliCatalog{Google: &cliEngine{AgentProbeStatus: protocol.AgentProbeStatus{Engine: "agy", Found: true}}, Binding: "verified"})
+	}))
+	defer rt.Close()
+	a.runtimeURL = rt.URL
+	google("reauth", true)
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"disconnected"}' WHERE id=$1`, user)
+	google("disconnected", false)
+	w := callPlatform(t, a, "POST", "/api/v1/cloud/agents/login/"+id()+"/callback", "submitCloudLogin", `{"callback":"private-callback"}`, false, 400)
+	if platformObject(t, w)["code"] != "INVALID_CLI_CALLBACK" || strings.Contains(w.Body.String(), "private-callback") {
+		t.Fatal("callback error was ambiguous or unsafe")
 	}
 }

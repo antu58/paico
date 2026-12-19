@@ -15,13 +15,21 @@ import (
 )
 
 func TestCloudOperationNoStoreAndPrivateAccessLog(t *testing.T) {
-	const path = "/api/v1/cloud/agents/login/{session_id}/callback"
+	for _, tc := range []struct{ path, op, field string }{
+		{"/api/v1/cloud/agents/login/{session_id}/callback", "submitCloudLogin", "callback"},
+		{"/api/v1/cloud/agents/discover", "discoverCloudModels", "api_key"},
+	} {
+		t.Run(tc.op, func(t *testing.T) { checkCloudOperation(t, tc.path, tc.op, tc.field) })
+	}
+}
+
+func checkCloudOperation(t *testing.T, path, op, field string) {
 	const code = "callback-fixture"
 	const session = "login-reference-fixture"
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil || !bytes.Contains(body, []byte(code)) || r.Header.Get("Authorization") != "" ||
-			r.Header.Get("X-Gateway-Operation-ID") != "submitCloudLogin" {
+			r.Header.Get("X-Gateway-Operation-ID") != op {
 			t.Error("wrong callback forwarding")
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -38,7 +46,7 @@ func TestCloudOperationNoStoreAndPrivateAccessLog(t *testing.T) {
 	cfg.Identity.ResourceServerClientID = "gateway-data-plane"
 	cfg.Identity.ResourceServerClientSecretEnv = "TEST_MODEL_RESOURCE_SECRET"
 	cfg.SystemRoutes[0].ResourceURI = "https://api.example.com/skiff"
-	cfg.SystemRoutes[0].Operations = []config.OperationConfig{{Method: "POST", PathTemplate: path, OperationID: "submitCloudLogin",
+	cfg.SystemRoutes[0].Operations = []config.OperationConfig{{Method: "POST", PathTemplate: path, OperationID: op,
 		Security: config.OperationSecurityConfig{Alternatives: []config.SecurityAlternativeConfig{{Requirements: []config.SecurityRequirementConfig{
 			{Scheme: "oauth2", Type: "oauth2", Scopes: []string{"skiff.access"}},
 		}}}}}}
@@ -49,7 +57,7 @@ func TestCloudOperationNoStoreAndPrivateAccessLog(t *testing.T) {
 	}
 	for _, status := range []int{401, 204} {
 		req := httptest.NewRequest("POST", "http://orders.api.test"+strings.Replace(path, "{session_id}", session, 1),
-			strings.NewReader(`{"callback":"`+code+`"}`))
+			strings.NewReader(`{"`+field+`":"`+code+`"}`))
 		if status == 204 {
 			req.Header.Set("Authorization", "Bearer fixture-access")
 		}

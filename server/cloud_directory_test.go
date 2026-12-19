@@ -1,0 +1,219 @@
+package main
+
+import (
+	"database/sql"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/antu58/paico/server/secrets"
+)
+
+const directoryRoot = "/api/v1/cloud/agents"
+const directoryDraft = `{"provider":"openai-completions","base_url":"https://PLAN.invalid:443/team/v1/","api_key":"fixture-only"}`
+
+func TestCloudDirectorySafety(t *testing.T) {
+	a := platformTestApp(t)
+	a.loadCloudPolicy(t.Context())
+	var calls, upstream int
+	var response string
+	a.directoryTransport = webhookRoundTrip(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.String() != "https://plan.invalid/team/v1/models" || r.Header.Get("Authorization") != "Bearer fixture-only" || r.Header.Get("Cache-Control") != "no-store" || r.Method != "GET" || r.Body != nil {
+			t.Fatal("directory changed the confirmed destination or request")
+		}
+		return &http.Response{StatusCode: upstream, Header: http.Header{"Location": {"https://other.invalid/"}}, Body: io.NopCloser(strings.NewReader(response))}, nil
+	})
+	discover := func(body string, status int) map[string]any {
+		t.Helper()
+		w := callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", body, false, status)
+		if w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "fixture-only") {
+			t.Fatal("directory disclosed private data")
+		}
+		return platformObject(t, w)
+	}
+	t.Setenv("PAICO_SECRET_MASTER_KEY", "")
+	if discover(directoryDraft, 503)["code"] != "CLOUD_STORE_UNAVAILABLE" {
+		t.Fatal("store failure hidden")
+	}
+	t.Setenv("PAICO_SECRET_MASTER_KEY", strings.Repeat("a", 64))
+	for _, url := range []string{"http://invalid", "https://user@invalid", "https://invalid/v1?key=x", "https://invalid:8443", "https://invalid/../v1", "https://invalid/%2f", "https://invalid/fixture-only"} {
+		discover(strings.Replace(directoryDraft, "https://PLAN.invalid:443/team/v1/", url, 1), 400)
+	}
+	discover(directoryDraft+strings.Repeat(" ", 16384), 400)
+	callPlatform(t, a, "POST", directoryRoot+"/discover?extra=x", "discoverCloudModels", directoryDraft, false, 400)
+	if calls != 0 {
+		t.Fatal("invalid directory request reached a provider")
+	}
+	for _, tc := range []struct {
+		status, want int
+		code         string
+	}{
+		{401, 403, "CLOUD_DIRECTORY_DENIED"}, {403, 403, "CLOUD_DIRECTORY_DENIED"}, {404, 422, "CLOUD_DIRECTORY_UNSUPPORTED"}, {405, 422, "CLOUD_DIRECTORY_UNSUPPORTED"}, {307, 503, "CLOUD_DIRECTORY_FAILED"}, {500, 503, "CLOUD_DIRECTORY_FAILED"},
+	} {
+		upstream, response = tc.status, "fixture-only"
+		before := calls
+		if discover(directoryDraft, tc.want)["code"] != tc.code || calls != before+1 {
+			t.Fatal("unsafe retry or error mapping", tc.status)
+		}
+	}
+	upstream, response = 200, strings.Repeat("x", 1<<20+1)
+	discover(directoryDraft, 503)
+	response = `{"unexpected":"fixture-only"}`
+	discover(directoryDraft, 422)
+	response = `{"data":[{"id":"fixture-"},{"id":"only"}]}`
+	discover(directoryDraft, 503)
+	response = `{"data":[]}`
+	if len(discover(directoryDraft, 200)["models"].([]any)) != 0 {
+		t.Fatal("invented models")
+	}
+	response = `{"data":[{"id":"first","owner":"fixture-only"},{"id":"first"},{"id":"bad/fixture-only"},{"id":"sk-secretcanary"},{"id":"../no"},{"id":"second"}]}`
+	if string(mustJSON(discover(directoryDraft, 200))) != `{"models":[{"id":"first"},{"id":"second"}]}` {
+		t.Fatal("untrusted model metadata")
+	}
+	if exists(t.Context(), a.db, "SELECT FROM cloud_model_accounts") {
+		t.Fatal("draft persisted")
+	}
+}
+
+func TestCloudDirectoryAccountAndLease(t *testing.T) {
+	t.Setenv("PAICO_SECRET_MASTER_KEY", strings.Repeat("b", 64))
+	a := platformTestApp(t)
+	ctx := t.Context()
+	a.loadCloudPolicy(ctx)
+	user := a.initUser(ctx, "platform-owner")
+	other := a.initUser(ctx, "other")
+	var calls int
+	var during func()
+	response := `{"data":[]}`
+	a.directoryTransport = webhookRoundTrip(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.String() != "https://plan.invalid/team/v1/models" || r.Header.Get("Authorization") != "Bearer fixture-only" {
+			t.Fatal("wrong connection")
+		}
+		if during != nil {
+			during()
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(response))}, nil
+	})
+	create := func(model string, status int) string {
+		t.Helper()
+		w := callPlatform(t, a, "POST", directoryRoot, "createCloudAccount", strings.TrimSuffix(directoryDraft, "}")+`,"name":"Plan","model":"`+model+`"}`, false, status)
+		if status != 201 {
+			return ""
+		}
+		return platformObject(t, w)["id"].(string)
+	}
+	create("invented", 400)
+	create("", 422)
+	response = `{"data":[{"id":"first"},{"id":"second"}]}`
+	key := create("", 201)
+	rec, _ := loadAccount(ctx, a.db, user, key, false)
+	if !rec.discovered() || rec.URL != "https://plan.invalid/team/v1" {
+		t.Fatal("connection pinned or misdirected")
+	}
+	patch := func(body string, status int) {
+		t.Helper()
+		callPlatform(t, a, "PATCH", directoryRoot+"/"+key, "updateCloudAccount", body, false, status)
+	}
+	read := func(status int) *httptest.ResponseRecorder {
+		t.Helper()
+		return callPlatform(t, a, "GET", directoryRoot+"?account_id="+key, "listUserCloudAgents", "", false, status)
+	}
+	if len(platformObject(t, read(200))["models"].([]any)) != 2 {
+		t.Fatal("missing models")
+	}
+	edit := `{"provider":"openai-completions","account_id":"` + key + `","revision":"` + rec.revision() + `","base_url":"https://plan.invalid/team/v1"}`
+	callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", edit, false, 200)
+	before := calls
+	callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", strings.TrimSuffix(edit, "}")+`,"api_key":null}`, false, 400)
+	for _, url := range []string{"other.invalid", "plan.invalid/other"} {
+		changed := strings.Replace(edit, "plan.invalid", url, 1)
+		callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", changed, false, 400)
+		callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", strings.TrimSuffix(changed, "}")+`,"api_key":"fixture-only"}`, false, 400)
+	}
+	patch(`{"model":"first"}`, 400)
+	patch(`{"model":"","api_key":"fixture-only","base_url":"https://other.invalid","revision":"`+rec.revision()+`"}`, 400)
+	patch(`{"model":"","revision":"wrong"}`, 409)
+	if calls != before {
+		t.Fatal("unexpected request to changed connection")
+	}
+	choose := func(role, model string, status int) {
+		t.Helper()
+		callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", `{"`+role+`":{"account_id":"`+key+`","model":"`+model+`"}}`, false, status)
+	}
+	choose("chat", "first", 204)
+	choose("chat", "second", 204)
+	before = calls
+	choose("chat", "other", 400)
+	choose("exec", "second", 400)
+	if calls != before+1 {
+		t.Fatal("retried directory or sent credential for invalid execution scope")
+	}
+	prefs := readCLI(ctx, a.db, user)
+	if _, err := a.personalChat(ctx, a.db, user, prefs, *prefs.Chat); err != nil || prefs.Chat.Model != "second" {
+		t.Fatal("selected model is not routable")
+	}
+	material := func(owner, model string, want int) string {
+		t.Helper()
+		l := &modelLease{User: owner, Account: key, Binding: rec.Binding, Model: model}
+		ticket := a.issueModelLease(l)
+		req := httptest.NewRequest("POST", "/internal/v1/cloud-model/material", nil)
+		req.Header.Set("X-Model-Lease", ticket)
+		req.Header.Set("Authorization", "Bearer "+a.runtimeSecret)
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, req)
+		if w.Code != want || (l.version.Load() != 0) != (want == 200) || strings.Contains(w.Body.String(), "fixture-only") || strings.Contains(w.Body.String(), "sealed") {
+			t.Fatal("lease membership or isolation", w.Code)
+		}
+		return ticket
+	}
+	material(other, "second", 409)
+	material(user, "unknown", 409)
+	ticket := material(user, "second", 200)
+	reject := func(model string) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/internal/v1/cloud-proxy/chat/completions", strings.NewReader(`{"stream":true,"model":"`+model+`"}`))
+		req.Header.Set("Authorization", "Bearer "+ticket)
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, req)
+		if w.Code != 400 && w.Code != 409 {
+			t.Fatal("accepted mismatched model or stale lease", w.Code)
+		}
+	}
+	reject("first")
+	response = `{"data":[{"id":"first"}]}`
+	material(user, "second", 409)
+	during = func() { patch(`{"name":"new"}`, 204) }
+	read(409)
+	during = nil
+	reject("second")
+	callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", edit, false, 409)
+	patch(`{"enabled":false}`, 204)
+	read(409)
+	material(user, "first", 409)
+	legacy := accountRecord{CloudModel: secrets.CloudModel{Owner: user, ID: "key_" + id(), Provider: "openai-completions", URL: rec.URL, Binding: id()}, Enabled: true, Model: "legacy"}
+	tx(ctx, a.db, func(tx *sql.Tx) { legacy.save(ctx, tx, []byte("fixture-only")) })
+	before = calls
+	if models := a.accountModels(ctx, user, legacy.ID, true); len(models) != 1 || models[0].ID != "legacy" || calls != before {
+		t.Fatal("legacy account changed")
+	}
+	// A replacement target must receive only the explicitly submitted new key.
+	a.directoryTransport = webhookRoundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != "https://next.invalid/sub/models" || r.Header.Get("Authorization") != "Bearer new-fixture" {
+			t.Fatal("old credential or different target on connection migration")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"next-only"}]}`))}, nil
+	})
+	callPlatform(t, a, "PATCH", directoryRoot+"/"+legacy.ID, "updateCloudAccount", `{"model":"","revision":"`+legacy.revision()+`","base_url":"https://next.invalid/sub","api_key":"new-fixture"}`, false, 204)
+	next, _ := loadAccount(ctx, a.db, user, legacy.ID, false)
+	if next.Binding == legacy.Binding || next.revision() == legacy.revision() || !next.discovered() {
+		t.Fatal("old binding reused")
+	}
+	if models := a.accountModels(ctx, user, legacy.ID, false); len(models) != 1 || models[0].ID != "next-only" {
+		t.Fatal("stale directory after rotation")
+	}
+	callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", strings.ReplaceAll(strings.Replace(edit, key, legacy.ID, 1), rec.revision(), legacy.revision()), false, 409)
+}

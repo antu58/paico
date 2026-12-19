@@ -11,6 +11,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -90,6 +91,19 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 
+	// Verify membership before opening the transaction. Only publish the
+	// forwarding version after the same account revision has been checked.
+	var verified int64
+	if op == "material" && keyID.MatchString(l.Account) {
+		rec, ok := loadAccount(ctx, a.db, l.User, l.Account, false)
+		require(ok && rec.Enabled && rec.Binding == l.Binding && l.version.Load() == 0, 409, invalidSelection)
+		if rec.discovered() {
+			require(a.userManaged() && !l.Test, 409, invalidSelection)
+			models := a.models(ctx, rec, true)
+			require(slices.ContainsFunc(models, func(m modelOption) bool { return m.ID == l.Model }), 409, invalidSelection)
+			verified = rec.Version
+		}
+	}
 	var out any = struct{}{}
 	var warm accountRecord
 	tx(ctx, a.db, func(t *sql.Tx) {
@@ -138,12 +152,14 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 		require(rec.Binding == l.Binding && (found && rec.Enabled || l.Login), 409, invalidSelection)
 		if op == "material" {
 			current, _ := a.modelLeases.Load(ticket)
-			require(current == l && l.version.CompareAndSwap(0, rec.Version), 409, cliUnavailable)
+			require(current == l && l.version.Load() == 0, 409, cliUnavailable)
 			result := map[string]any{"provider": rec.Provider, "protocol": rec.protocol(), "version": 1}
 			if rec.protocol() == "" {
 				b := rec.open(t)
 				defer clear(b)
 				result["sealed"] = a.modelPacket(ticket, op).Seal(nil, nil, b, nil)
+			} else if rec.discovered() {
+				require(verified == rec.Version, 409, invalidSelection)
 			} else {
 				require(rec.Model == l.Model, 409, invalidSelection)
 			}
@@ -156,6 +172,7 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 				time.AfterFunc(35*time.Second, func() { a.modelLeases.Delete(key) })
 				result["writeback"] = key
 			}
+			require(l.version.CompareAndSwap(0, rec.Version), 409, cliUnavailable)
 			out = result
 			return
 		}
@@ -224,7 +241,7 @@ func (a *app) forwardModel(w http.ResponseWriter, r *http.Request) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		var ok bool
 		rec, ok = loadAccount(ctx, t, l.User, l.Account, true)
-		require(ok && rec.Enabled && rec.Binding == l.Binding && rec.Version == l.version.Load() && rec.Model == model && rec.protocol() != "", 409, invalidSelection)
+		require(ok && rec.Enabled && rec.Binding == l.Binding && rec.Version == l.version.Load() && (rec.discovered() || rec.Model == model) && rec.protocol() != "", 409, invalidSelection)
 		value = rec.open(t)
 	})
 	defer clear(value)
@@ -266,7 +283,7 @@ func (a *app) proxyStream(w http.ResponseWriter, ticket string, body io.Reader, 
 func (a *app) testModel(w http.ResponseWriter, r *http.Request, user, key string) {
 	rec, ok := loadAccount(r.Context(), a.db, user, key, false)
 	require(ok && keyID.MatchString(key), 404, notFoundAccount)
-	require(rec.Enabled, 409, invalidSelection)
+	require(rec.Enabled && !rec.discovered(), 409, invalidSelection)
 	_, busy := a.modelTests.LoadOrStore(user, true)
 	require(!busy, 429, "CLOUD_TEST_LIMIT")
 	time.AfterFunc(30*time.Second, func() { a.modelTests.Delete(user) })

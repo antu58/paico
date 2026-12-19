@@ -72,9 +72,11 @@ def check_paths(port_number, host, tls):
         assert request(port_number, host, path, method="HEAD", tls=tls) == (404, None, b"", "no-store")
     assert request(port_number, host, "/api/missing", tls=tls, accept="text/html") == MISSING
     assert request(port_number, host, "/api/missing", tls=tls)[:3] == (404, None, b"{}")
-    for path in ("/api/v1/cloud/agents/login/private-session-fixture/callback", "/api/v1/mcp-servers/private-session-fixture"):
-        assert request(port_number, host, path, "POST", tls, payload=b"x" * 16384) == (200, None, b"identity fixture", "no-store")
-        status, _, _, cache = request(port_number, host, path, "POST", tls, payload=b"x" * 16385)
+    cloud = "/api/v1/cloud/agents"
+    for path in (cloud + "/login/private-session-fixture/callback", cloud + "/discover", "/api/v1/mcp-servers/private-session-fixture"):
+        payload = b"private-directory-fixture".ljust(16384, b"x")
+        assert request(port_number, host, path, "POST", tls, payload=payload) == (200, None, b"identity fixture", "no-store")
+        status, _, _, cache = request(port_number, host, path, "POST", tls, payload=payload+b"x")
         assert (status, cache) == (413, "no-store")
     for prefix in ("/operations", "/skiff/operations"):
         for suffix in ("", "/", "/nested/asset.js", "/?code=fixture"):
@@ -176,6 +178,7 @@ def verify(directory, dev, extra=False):
                         assert request(edge_port, HOST, path, tls=True)[:2] == (302, f"https://{public_host}{path}")
                     assert request(edge_port, HOST, "/api/v1/mcp-servers", "POST", tls=True) == MISSING
                     assert request(edge_port, HOST, "/api/v1/cloud/agents", "POST", tls=True) == MISSING
+                    assert request(edge_port, HOST, "/api/v1/cloud/agents/discover", "POST", tls=True) == MISSING
                     other = "extra.example.com:8443"
                     assert request(edge_port, other, "/extra-demo", tls=True)[:2] == (308, "/extra-demo/")
                     assert request(edge_port, other, "/extra-demo/", tls=True)[2] == b"demo fixture"
@@ -184,7 +187,7 @@ def verify(directory, dev, extra=False):
                 else:
                     assert request(edge_port, "extra.example.com", "/extra-demo/", tls=True)[0] == 404
         logs = subprocess.check_output(["docker", "logs", container], stderr=subprocess.STDOUT)
-        assert b"private-session-fixture" not in logs
+        assert b"private-session-fixture" not in logs and b"private-directory-fixture" not in logs
         print("PASS:", public_host if dev else "local edge", "+ static server")
     finally:
         subprocess.run(["docker", "rm", "-f", container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

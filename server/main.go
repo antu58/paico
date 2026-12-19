@@ -37,6 +37,7 @@ type app struct {
 	cloudPolicy                                        atomic.Pointer[cloudModelPolicy]
 	workspaceCLI                                       workspaceCLICache
 	modelCatalogs                                      modelCatalogCache
+	directoryTransport                                 http.RoundTripper
 	modelLeases, modelTests                            sync.Map
 	db                                                 *sql.DB
 	leases                                             storageLeases
@@ -543,6 +544,7 @@ func (a *app) routes() []route {
 	add("DELETE", base+"/mcp-servers/{id}", "deleteMCPServer", a.mcpServersHTTP)
 	add("GET", base+"/cloud/agents", "listUserCloudAgents", a.userCloudAPI)
 	add("POST", base+"/cloud/agents", "createCloudAccount", a.userCloudAPI)
+	add("POST", base+"/cloud/agents/discover", "discoverCloudModels", a.userCloudAPI)
 	add("PATCH", base+"/cloud/agents/{engine}", "updateCloudAccount", a.userCloudAPI)
 	add("POST", base+"/cloud/agents/{engine}/test", "testCloudAccount", a.userCloudAPI)
 	add("POST", base+"/cloud/agents/{engine}/login/start", "startCloudLogin", a.userCloudAPI)

@@ -146,6 +146,7 @@ def verify_session_engine_switch_contract(contract):
         ("DELETE", "/api/v1/mcp-servers/{id}", "deleteMCPServer"),
         ("GET", "/api/v1/cloud/agents", "listUserCloudAgents"),
         ("POST", "/api/v1/cloud/agents", "createCloudAccount"),
+        ("POST", "/api/v1/cloud/agents/discover", "discoverCloudModels"),
         ("PATCH", "/api/v1/cloud/agents/{engine}", "updateCloudAccount"),
         ("DELETE", "/api/v1/cloud/agents/{engine}", "deleteUserCloudAgent"),
         ("POST", "/api/v1/cloud/agents/{engine}/test", "testCloudAccount"),

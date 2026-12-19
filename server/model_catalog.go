@@ -111,6 +111,9 @@ func (a *app) probeModels(r accountRecord, oauth bool) []modelOption {
 }
 
 func (a *app) models(ctx context.Context, r accountRecord, refresh bool) []modelOption {
+	if r.discovered() {
+		return a.connectionModels(ctx, r.Owner, r.ID, r.revision(), r.URL, "")
+	}
 	if r.protocol() != "" {
 		return []modelOption{{ID: r.Model}}
 	}

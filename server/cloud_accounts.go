@@ -53,6 +53,7 @@ type modelAccount struct {
 	Provider string   `json:"provider"`
 	Name     string   `json:"name,omitempty"`
 	Status   string   `json:"status"`
+	Added    bool     `json:"added,omitempty"`
 	Methods  []string `json:"methods,omitempty"`
 	URL      string   `json:"base_url,omitempty"`
 	Model    string   `json:"model,omitempty"`
@@ -83,13 +84,13 @@ func loadAccount(ctx context.Context, q querier, user, key string, lock bool) (a
 
 func (r accountRecord) open(t *sql.Tx) []byte {
 	b, err := r.Open(openVault(t))
-	require(err == nil, 503, cliUnavailable)
+	require(err == nil, 503, storeUnavailable)
 	return b
 }
 
 func (r *accountRecord) save(ctx context.Context, t *sql.Tx, value []byte) {
 	r.Version++
-	require(r.Seal(openVault(t), value) == nil, 503, cliUnavailable)
+	require(r.Seal(openVault(t), value) == nil, 503, storeUnavailable)
 	result, err := t.ExecContext(ctx, `INSERT INTO cloud_model_accounts(user_id,id,provider,name,base_url,model,enabled,binding,version,ciphertext,nonce,wrapped_dek)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
  ON CONFLICT(user_id,id) DO UPDATE SET provider=$3,name=$4,base_url=$5,model=$6,enabled=$7,binding=$8,version=$9,ciphertext=$10,nonce=$11,wrapped_dek=$12
@@ -147,7 +148,7 @@ func (a *app) accountModels(ctx context.Context, user, key string, refresh bool)
 	r, found := loadAccount(ctx, a.db, user, key, false)
 	require(found, 404, notFoundAccount)
 	require(r.Enabled, 409, invalidSelection)
-	require(cloudStoreAvailable(), 503, cliUnavailable)
+	require(cloudStoreAvailable(), 503, storeUnavailable)
 	return a.models(ctx, r, refresh)
 }
 
@@ -178,10 +179,15 @@ func (a *app) accounts(ctx context.Context, user string) []modelAccount {
 	google.Revision = cloudRevision(user, googleID, p.GoogleBinding, 0)
 	if p.GoogleBinding == "disconnected" {
 		google.Status = "disconnected"
-	} else if !p.googleAvailable() || !ok || len(catalog.incomplete) > 0 {
+	} else if !p.googleAvailable() || !ok || len(catalog.incomplete) > 0 || p.GoogleBinding != "" && (catalog.Google == nil || !catalog.Google.Found) {
 		google.Status = "unavailable"
+		google.Added = p.GoogleBinding != ""
 	} else if catalog.googleReady(p) {
 		google.Status = "ready"
+		google.Added = true
+	} else if p.GoogleBinding != "" {
+		google.Status = "reauth"
+		google.Added = true
 	}
 	rows, err := a.db.QueryContext(ctx, `SELECT id,provider,name,base_url,model,enabled,binding,version FROM cloud_model_accounts WHERE user_id=$1 ORDER BY id`, user)
 	must(err)
@@ -208,6 +214,7 @@ func (a *app) accounts(ctx context.Context, user string) []modelAccount {
 		} else {
 			for i := range accounts {
 				if accounts[i].ID == item.ID {
+					accounts[i].Added = true
 					accounts[i].Status = item.Status
 					accounts[i].Revision = item.Revision
 					break
@@ -222,20 +229,28 @@ func (a *app) accounts(ctx context.Context, user string) []modelAccount {
 var cloudKeyMarker = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:sk-|github_pat_|gh[pousr]_|AIza|ya29\.|xox[baprs]-)[a-z0-9_.-]{6,}`)
 var basePath = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)*/?$`)
 
-func publicBase(ctx context.Context, raw string) string {
-	return checkedPublicBase(ctx, raw, "public HTTPS URL required")
-}
+const invalidPublicBase = "public HTTPS URL required"
 
-func checkedPublicBase(ctx context.Context, raw, problem string) string {
+func normalizedBase(raw, problem string) string {
 	u, err := url.Parse(raw)
 	require(err == nil && len(raw) <= 512 && u.Scheme == "https" && u.User == nil && u.Hostname() != "" && (u.Port() == "" || u.Port() == "443") && !strings.ContainsAny(raw, "%?#\\") && basePath.MatchString(u.Path) && !strings.Contains("/"+u.Path+"/", "/../") && !strings.Contains("/"+u.Path+"/", "/./"), 400, problem)
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	_, err = publicAddresses(ctx, u.Hostname())
-	require(err == nil, 400, problem)
 	require(!strings.HasSuffix(u.Host, ":"), 400, problem)
 	u.Host = strings.ToLower(strings.TrimSuffix(u.Host, ":443"))
 	return strings.TrimSuffix(u.String(), "/")
+}
+
+func publicBase(ctx context.Context, raw string) string {
+	return checkedPublicBase(ctx, raw, invalidPublicBase)
+}
+
+func checkedPublicBase(ctx context.Context, raw, problem string) string {
+	base := normalizedBase(raw, problem)
+	u, _ := url.Parse(base)
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	_, err := publicAddresses(ctx, u.Hostname())
+	require(err == nil, 400, problem)
+	return base
 }
 
 func (a *app) writeAccount(w http.ResponseWriter, r *http.Request, user, key string) {
@@ -253,12 +268,15 @@ func (a *app) writeAccount(w http.ResponseWriter, r *http.Request, user, key str
 	i := readInputLimit(w, r, 16384)
 	defer clear(i["api_key"])
 	const invalid = "INVALID_CLOUD_ACCOUNT"
-	require(len(i) > 0 && (!create || i["name"] != nil), 400, invalid)
-	oldProvider, oldURL := record.Provider, record.URL
-	var value string
+	require(len(i) > 0 && (len(i) > 1 || i["revision"] == nil) && (!create || i["name"] != nil), 400, invalid)
+	oldProvider, oldURL, oldModel := record.Provider, record.URL, record.Model
+	var value, revision string
 	for k, raw := range i {
 		var dest any
 		switch k {
+		case "revision":
+			require(!create, 400, invalid)
+			dest = &revision
 		case "provider":
 			dest = &record.Provider
 		case "name":
@@ -281,24 +299,44 @@ func (a *app) writeAccount(w http.ResponseWriter, r *http.Request, user, key str
 	metadata := record.Name + " " + record.URL + " " + record.Model
 	require(!cloudKeyMarker.MatchString(metadata) && !privateMemoryContent.MatchString(metadata) && (value == "" || !strings.Contains(metadata, value)), 400, invalid)
 	require(!create || value != "", 400, "CLOUD_KEY_REQUIRED")
-	require(cloudStoreAvailable(), 503, cliUnavailable)
-	require(protocol.ValidAgentModelID(record.Model) && a.cloudPublicText(record.Model, true) && len(record.Name) <= 120 && a.cloudPublicText(record.Name, false) && a.cloudPublicText(record.URL, true), 400, invalid)
+	require(cloudStoreAvailable(), 503, storeUnavailable)
+	if i["revision"] != nil {
+		require(revision == record.revision(), 409, accountChanged)
+	}
+	require(record.discovered() || protocol.ValidAgentModelID(record.Model) && a.cloudPublicText(record.Model, true), 400, invalid)
+	require(len(record.Name) <= 120 && a.cloudPublicText(record.Name, false) && a.cloudPublicText(record.URL, true), 400, invalid)
+	if record.Provider == "openai-completions" && !record.discovered() {
+		// Existing pinned connections can be kept, never used to bypass discovery.
+		require(oldProvider == record.Provider && oldURL == record.URL && oldModel == record.Model && i["api_key"] == nil, 400, invalid)
+	}
 	if record.Provider == "openai-completions" || record.Provider == "anthropic-messages" {
 		if create || oldProvider != record.Provider || oldURL != record.URL {
 			require(value != "", 400, "CLOUD_KEY_REQUIRED")
-			record.URL = publicBase(ctx, record.URL)
+			if record.discovered() {
+				record.URL = normalizedBase(record.URL, invalidPublicBase)
+			} else {
+				record.URL = publicBase(ctx, record.URL)
+			}
 		}
 	} else {
 		require(record.URL == "", 400, invalid)
 	}
 	changedTarget := oldURL != record.URL || oldProvider != record.Provider
 	if i["api_key"] != nil {
-		require(len(value) >= 6 && len(value) <= 8192 && strings.IndexFunc(value, func(r rune) bool { return r < 33 || r > 126 }) < 0, 400, invalid)
+		require(validCloudKey(value), 400, invalid)
 		record.Binding = id()
 	} else {
 		require(!changedTarget, 400, "CLOUD_KEY_REQUIRED")
 	}
-	if create || changedTarget || i["model"] != nil {
+	if record.discovered() && (create || changedTarget || i["model"] != nil || i["api_key"] != nil) {
+		require(record.Enabled && i["model"] != nil, 400, invalid)
+		account := key
+		if create {
+			account = ""
+		}
+		models := a.connectionModels(ctx, user, account, revision, record.URL, value)
+		require(len(models) > 0, 422, "CLOUD_DIRECTORY_EMPTY: 暂无可用模型")
+	} else if create || changedTarget || i["model"] != nil {
 		require(record.Enabled, 409, invalidSelection)
 		chatChoice{Model: record.Model}.validateModels(func(refresh bool) []modelOption { return a.models(ctx, record, refresh) })
 	}

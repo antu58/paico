@@ -164,7 +164,7 @@ func (a *app) updateChatSession(w http.ResponseWriter, r *http.Request) {
 		a.cloudAgentSyncMu.RLock()
 		defer a.cloudAgentSyncMu.RUnlock()
 		defer a.cliSettingsLocks.lock(p.UserID)()
-		if choice := a.chatChoice(ctx, p.UserID, raw); choice != nil {
+		if choice := a.chatChoice(ctx, p.UserID, raw, false); choice != nil {
 			override = string(mustJSON(choice))
 		}
 	}
