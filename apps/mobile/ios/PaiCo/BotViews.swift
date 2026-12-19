@@ -172,6 +172,7 @@ struct ChatTimelineFollow {
 
 @MainActor
 private final class ChatBottomScroll {
+    var lastRowID: String?
     private var sessionID: String?
     private var follow = ChatTimelineFollow()
     private var task: Task<Void, Never>?
@@ -697,15 +698,16 @@ struct BotChat: View {
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
         let standalone = runningWork.workers.filter { !handedOff.contains($0.id) }
+        let lastRowID = standalone.last.map { "run-" + $0.id } ?? messages.last?.timelineKey
         let jumpReady = jump?.sessionID == session.id && (messages.contains(where: { $0.id == jump?.messageID }) ||
             standalone.contains { "run-" + $0.id == jump?.messageID })
         return ScrollViewReader { proxy in
             let scroll = {
-                guard selected == session.id, state.searchMessageJump?.sessionID != session.id,
+                guard let target = bottomScroll.lastRowID, selected == session.id, state.searchMessageJump?.sessionID != session.id,
                       searchHighlight?.sessionID != session.id else { return }
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
-                withTransaction(transaction) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                withTransaction(transaction) { proxy.scrollTo(target, anchor: .bottom) }
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
@@ -871,12 +873,9 @@ struct BotChat: View {
                 }
                 .scrollTargetLayout()
                 .padding(.horizontal, 16)
-                .padding(.top, 20).padding(.bottom, 48)
+                .padding(.top, 20)
                 .frame(maxWidth: 772, alignment: .leading)
                 .frame(maxWidth: .infinity)
-                .overlay(alignment: .bottom) {
-                    Color.clear.frame(height: 1).id("chat-bottom")
-                }
                 .onGeometryChange(for: ChatTimelineLayout.self) { geometry in
                     ChatTimelineLayout(viewportHeight: geometry.bounds(of: .scrollView)?.height ?? 0,
                                        contentHeight: geometry.size.height,
@@ -891,6 +890,15 @@ struct BotChat: View {
                     }
                 }
             }
+            .contentMargins(.bottom, 48, for: .scrollContent)
+            // LazyVStack can overestimate an inserted row by more than a viewport.
+            // Keep the current offset until we can align the actual last row.
+            .transaction(value: lastRowID) { transaction in
+                if #available(iOS 18.0, *), !bottomScroll.readingHistory {
+                    transaction.scrollContentOffsetAdjustmentBehavior = .disabled
+                }
+            }
+            .onChange(of: lastRowID, initial: true) { _, id in bottomScroll.lastRowID = id }
             .modifier(ChatTimelineInteraction(begin: { bottomScroll.beginUserScroll(session.id) },
                                               end: { bottomScroll.endUserScroll(session.id, legacyMomentum: $0) }))
             .scrollDismissesKeyboard(.interactively)

@@ -945,11 +945,15 @@ extension PreviewRepository {
     private func seedPreviewStreamResize(_ state: AppState) {
         guard let bot = state.workspace.bots.first else { return }
         var session = Conversation(id: "preview-stream-resize", botID: bot.id, title: "Release review")
-        for index in 1...9 {
+        for index in 1...24 {
+            session.messages.append(.init(id: "request-\(index)", user: true, content: "Review the next milestone."))
             let content = """
             ### History checkpoint \(index)
 
             The release review tracks the long-form notes for each milestone. Check the revised interaction, contrast in both appearances, and whether the conversation can be read without leaving the current tab. Repeated checks deliberately wrap at different widths.
+
+            1. Verify the complete release notes and the last request.
+            2. Compare the keyboard and preview states.
 
             | Area | Review |
             | --- | --- |
@@ -961,7 +965,8 @@ extension PreviewRepository {
             Scroll upward to keep reading while the reply grows.
             ```
             """
-            session.messages.append(.init(id: "resize-history-\(index)", user: false, content: content))
+            let sections = Array(repeating: content, count: 1 + index % 5)
+            session.messages.append(.init(id: "resize-history-\(index)", user: false, content: sections.joined(separator: "\n\n")))
         }
         state.conversations.append(session)
     }

@@ -6621,6 +6621,78 @@ final class PaiCoTests: XCTestCase {
         }
     }
 
+    @MainActor func testSendKeepsRichHistoryVisibleUntilFirstToken() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        try await AuthAcceptance.preparePreview(app)
+        let bot = try XCTUnwrap(app.workspace.orderedMembers.first)
+        var session = Conversation(id: "history", botID: bot.id, title: "Release review")
+        for i in 1...24 {
+            session.messages.append(.init(user: true, content: "Review \(i)"))
+            let block = """
+            ### Checkpoint \(i)
+
+            1. Verify the previous release.
+            2. Review the migration.
+
+            | Device | Status |
+            | --- | --- |
+            | Phone | Ready |
+            | Tablet | Ready |
+
+            ```text
+            Check both themes.
+            Scroll to the latest reply.
+            ```
+
+            """
+            session.messages.append(.init(user: false, content: String(repeating: block, count: 4 + i % 6)))
+        }
+        app.conversations = [session]
+        var tabs = SessionTabs()
+        tabs.open(SessionTab(botID: bot.id, sessionID: session.id))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        window.rootViewController = UIHostingController(rootView: Workbench(initialTabs: tabs)
+            .environmentObject(p).environmentObject(app).environment(\.scenePhase, .active))
+        window.makeKeyAndVisible()
+        window.overrideUserInterfaceStyle = .light
+        window.frame = CGRect(x: 0, y: 0, width: 1150, height: 800)
+
+        // Accessibility and estimated scroll bounds can both report visible rows
+        // while the middle of the transcript is entirely white. Check the pixels.
+        func check(_ name: String) async throws {
+            try await Task.sleep(for: .milliseconds(450))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            let area = CGRect(x: 390, y: 110, width: 710, height: 540)
+            let crop = try XCTUnwrap(image.cgImage?.cropping(to: area.applying(.init(scaleX: image.scale, y: image.scale))))
+            let context = try XCTUnwrap(CGContext(data: nil, width: 320, height: 240, bitsPerComponent: 8,
+                                                bytesPerRow: 320, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: 320, height: 240))
+            let pixels = Data(bytes: try XCTUnwrap(context.data), count: 320 * 240)
+            XCTAssertTrue(pixels.contains { $0 < 170 }, name)
+        }
+        try await check("Rich history")
+        let send = try XCTUnwrap(app.beginSend(bot: bot, conversation: session.id, message: "Compare the results", dispatch: false, agent: nil))
+        try await check("Local send")
+        var message = send.message
+        message.turn_id = "turn"
+        message.status = "sending"
+        app.conversations[0].messages.append(message)
+        app.conversations[0].active_turn_id = message.turn_id
+        app.conversations[0].status = "running"
+        try await check("Waiting for first token")
+    }
+
     @MainActor func testChatWindowContinuity() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let p = Preferences(defaults: storage.defaults)
@@ -7577,6 +7649,7 @@ final class PaiCoTests: XCTestCase {
         let input = AppState.UploadInput(bytes: Data("test".utf8), filename: "draft.txt", mime: "text/plain")
         await first?.uploadAttachments([input], botID: "member", sessionID: "session")
         first?.setDraftText("unfinished", sessionID: "session")
+        await first?.setSceneActive(false) // Flush the coalesced edit before recreating the app.
         XCTAssertTrue(defaults.persistentDomain(forName: key)?.contains(where: { entry in
             entry.key.hasPrefix("chat.drafts.") && (entry.value as? [String: String])?["session"] == "unfinished"
         }) == true, "Drafts must persist in the injected suite, not standard defaults")

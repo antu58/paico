@@ -2969,10 +2969,13 @@ final class PaiCoUITests: XCTestCase {
             return XCTWaiter.wait(for: [condition], timeout: seconds) == .completed
         }
 
+        screenshot("Long history")
         composer.tap(); composer.typeText("Check the release")
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         app.buttons["skiff-send-message"].tap()
+        screenshot("Send")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-stop-reply-")).firstMatch.waitForExistence(timeout: 5))
+        screenshot("Running")
         XCTAssertTrue(wait(8) { tailNumber() != nil }, "The growing reply's tail is visible with the keyboard open")
         let first = tailNumber() ?? 0
         XCTAssertTrue(wait(7) { (tailNumber() ?? 0) > first }, "Streaming growth keeps the latest content in the viewport")
