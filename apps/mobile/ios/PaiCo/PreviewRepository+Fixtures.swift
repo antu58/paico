@@ -221,7 +221,8 @@ extension PreviewRepository {
                 row.messages.append(m)
             }
             add("mine", "帮我整理周日的出行安排。", "Help me plan a Sunday outing.", user: true)
-            add("pai", "推荐上午逛公园，下午看展。", "Try the park in the morning and an exhibition after lunch.")
+            add("pai", "**推荐路线**\n上午逛公园，下午看展。公园东门步行到美术馆约十五分钟，途中可以在湖边休息。",
+                "**Sunday plan**\nTry the park in the morning and an exhibition after lunch. The gallery is a fifteen-minute walk from the east gate.")
             add("time", "周日几点出发？", "When do you want to leave?", question: true)
             if ProcessInfo.processInfo.arguments.contains("--preview-reply-history") {
                 for i in 1...16 { add("plan-\(i)", "备选路线 \(i)", "Alternative route \(i)") }
@@ -926,9 +927,16 @@ extension PreviewRepository {
             conversation.messages[1].id = "progress"
             conversation.messages[2].id = "summary"
             conversation.messages.insert(contentsOf: [first, reply, next], at: 0)
-            let start = Date.now.addingTimeInterval(-300)
+            conversation.source_bot_id = "preview-manager"
+            state.conversations.append(.init(id: "timestamp-draft", botID: bot.id, title: p.text("待确认", "To confirm")))
+            state.setDraftText(p.text("明天上午确认", "Confirm tomorrow"), sessionID: "timestamp-draft")
+            state.conversations.append(.init(id: "timestamp-long", botID: bot.id,
+                title: p.text("核对各团队本周交付时间与下周的评审安排", "Review delivery dates and next week’s schedule")))
+            let now = Calendar.current.startOfDay(for: .now).addingTimeInterval(12 * 3600)
             for i in conversation.messages.indices {
-                conversation.messages[i].created_at = start.addingTimeInterval(Double(i * 60)).ISO8601Format()
+                if conversation.messages[i].task_card == nil { conversation.messages[i].reply_kind = "message" }
+                let date = Calendar.current.date(byAdding: i == 0 ? .year : .day, value: i < 2 ? -1 : 0, to: now) ?? now
+                conversation.messages[i].created_at = date.addingTimeInterval(Double(i * 60 - 300)).ISO8601Format()
             }
         }
         state.conversations.append(conversation)

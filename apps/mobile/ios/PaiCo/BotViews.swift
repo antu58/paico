@@ -305,6 +305,7 @@ struct BotChat: View {
     @State private var visible = false
     @State private var activationOwner = UUID()
     @State private var hasAppeared = false
+    @State private var today = Calendar.current.startOfDay(for: .now)
     @State private var bottomScroll = ChatBottomScroll()
     @State private var scrollRequest = 0
     @State private var composerFocused = false
@@ -478,6 +479,7 @@ struct BotChat: View {
             addProviders(providers); return true
         }
         .onAppear {
+            today = Calendar.current.startOfDay(for: .now)
             visible = true
             if hasAppeared {
                 choose(selected)
@@ -500,6 +502,15 @@ struct BotChat: View {
         .onChange(of: current != nil) { _, exists in
             if !exists, let replacement = state.replacedDraft, replacement.old == selected { choose(replacement.new) }
             else if showsConversationToolbar, selected != nil, !exists { choose(nil) }
+        }
+        .task(id: today) {
+            guard let midnight = Calendar.current.dateInterval(of: .day, for: today)?.end else { return }
+            try? await Task.sleep(for: .seconds(max(0, midnight.timeIntervalSinceNow)))
+            if !Task.isCancelled { today = Calendar.current.startOfDay(for: .now) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+            .merge(with: NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification))) { _ in
+            today = Calendar.current.startOfDay(for: .now)
         }
         .onChange(of: phase) { _, phase in
             if let selected {
@@ -623,11 +634,29 @@ struct BotChat: View {
                 state.searchMessageJump = .init(sessionID: session.id, messageID: quote.message_id)
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "arrowshape.turn.up.left")
-                    if quote.available { Text(author).fontWeight(.medium).foregroundStyle(SkiffTheme.inkMuted) }
-                    Text(quote.available ? quote.content ?? "" : p.text("引用已失效", "Quote unavailable")).lineLimit(1)
-                }.frame(maxWidth: editing ? .infinity : nil, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    if editing {
+                        Image(systemName: "arrowshape.turn.up.left")
+                        if quote.available { Text(author).fontWeight(.medium).foregroundStyle(SkiffTheme.inkMuted) }
+                    } else {
+                        MessageTimestamp.replyIcon
+                            .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+                            .frame(width: 14, height: 14)
+                            .accessibilityLabel(jump ? author : "")
+                    }
+                    if editing && quote.available {
+                        Text(quote.content ?? "")
+                    } else if jump, let content = quote.content {
+                        QuoteSummary(content: content).equatable()
+                    } else {
+                        Text(p.text("引用已失效", "Quote unavailable"))
+                    }
+                }
+                .lineLimit(1)
+                .frame(minWidth: 44, maxWidth: editing ? .infinity : 220, minHeight: 44, alignment: .leading)
+                .fixedSize(horizontal: !editing, vertical: false)
+                .contentShape(Rectangle())
             }
+            .padding(.vertical, editing ? 0 : -7)
             .disabled(!jump)
             .accessibilityHint(jump ? p.text("查看原文", "Show original") : "")
             .accessibilityIdentifier(editing ? "skiff-reply-draft" : "skiff-quote-" + quote.message_id)
@@ -794,7 +823,7 @@ struct BotChat: View {
                                             .allowsHitTesting(false)
                                     }
                                 }
-                                .modifier(MessageTimestamp(message: message, sending: local?.failed == false || message.status == "queued",
+                                .modifier(MessageTimestamp(message: message, today: today, sending: local?.failed == false || message.status == "queued",
                                     canCopy: text != nil && local == nil &&
                                     message.id != live?.id && message.id != waiting?.id && message.isSettled,
                                     reply: { selectReply(message, in: session) }))
@@ -2518,39 +2547,75 @@ private struct TaskStatusBadge: View {
     }
 }
 
+private struct QuoteSummary: View, Equatable {
+    let content: String
+    var body: some View { Text(verbatim: NativeMarkdown.summary(content)) }
+}
+
+func messageTimeStyle(_ date: Date, today: Date, locale: Locale, calendar: Calendar = .current) -> Date.FormatStyle {
+    var style = Date.FormatStyle.dateTime.hour().minute().locale(locale)
+    style.timeZone = calendar.timeZone
+    if calendar.isDate(date, inSameDayAs: today) { return style }
+    style = style.month(.abbreviated).day()
+    return calendar.isDate(date, equalTo: today, toGranularity: .year) ? style : style.year()
+}
+
 private struct MessageTimestamp: ViewModifier {
     @EnvironmentObject private var p: Preferences
     @Environment(\.locale) private var locale
     @EnvironmentObject private var state: AppState
     @State private var hovering: String?
     let message: ChatMessage
+    let today: Date
     let sending: Bool
     let canCopy: Bool
 
     let reply: () -> Void
+    private static let copyIcon = Path { path in
+        path.addRoundedRect(in: CGRect(x: 5, y: 5, width: 8, height: 8), cornerSize: CGSize(width: 1.8, height: 1.8))
+        path.move(to: CGPoint(x: 2.5, y: 9))
+        path.addQuadCurve(to: CGPoint(x: 1, y: 7.5), control: CGPoint(x: 1, y: 9))
+        path.addLine(to: CGPoint(x: 1, y: 2.5))
+        path.addQuadCurve(to: CGPoint(x: 2.5, y: 1), control: CGPoint(x: 1, y: 1))
+        path.addLine(to: CGPoint(x: 7.5, y: 1))
+        path.addQuadCurve(to: CGPoint(x: 9, y: 2.5), control: CGPoint(x: 9, y: 1))
+    }
+    static let replyIcon = Path { path in
+        path.addLines([CGPoint(x: 6, y: 2), CGPoint(x: 1, y: 6.5), CGPoint(x: 6, y: 11)])
+        path.move(to: CGPoint(x: 1, y: 6.5))
+        path.addLine(to: CGPoint(x: 7.5, y: 6.5))
+        path.addQuadCurve(to: CGPoint(x: 13, y: 12), control: CGPoint(x: 13, y: 6.5))
+    }
+
+    private var paired: Bool { canCopy && message.replyTarget != nil }
+
     private var actions: some View {
         HStack(spacing: 0) {
             if canCopy {
-                action("copy", "doc.on.doc", p.text("复制", "Copy")) {
+                action("copy", Self.copyIcon, p.text("复制", "Copy")) {
                     UIPasteboard.general.string = message.transcriptText
                     state.showLocalToast(zh: "已复制", en: "Copied", resourceType: "message", resourceID: message.id)
                 }
             }
             if message.replyTarget != nil {
-                action("reply", "arrowshape.turn.up.left", p.text("回复", "Reply"), reply)
+                action("reply", Self.replyIcon, p.text("回复", "Reply"), reply)
             }
-        }.padding(.horizontal, -15).padding(.vertical, -8)
+        }
+        .padding(.horizontal, paired ? -22 : -15)
+        .padding(.vertical, -8)
     }
 
-    private func action(_ name: String, _ icon: String, _ label: String, _ perform: @escaping () -> Void) -> some View {
+    private func action(_ name: String, _ icon: Path, _ label: String, _ perform: @escaping () -> Void) -> some View {
         let hovering = self.hovering == name
         return Button(action: perform) {
-            Image(systemName: icon)
-                .font(.system(size: 13))
+            icon.stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+                .frame(width: 14, height: 14)
                 .foregroundStyle(hovering ? SkiffTheme.ink : SkiffTheme.weak)
                 .frame(width: 24, height: 24)
                 .background(hovering ? SkiffTheme.adaptive(dark: 0xFFFFFF, light: 0x0F172A, darkAlpha: 0.08, lightAlpha: 0.06) : .clear,
                             in: RoundedRectangle(cornerRadius: 6))
+                // Move only the ink inward. The adjacent targets stay 44 pt apart.
+                .offset(x: paired ? (name == "copy" ? 7 : -7) : 0)
                 .frame(width: 44, height: 44)
                 .onHover { self.hovering = $0 ? name : nil }
                 .contentShape(Rectangle())
@@ -2576,16 +2641,25 @@ private struct MessageTimestamp: ViewModifier {
             let date = message.timestamp
             let hasActions = canCopy || message.replyTarget != nil
             if hasActions || date != nil {
-                HStack(spacing: 8) {
+                HStack(spacing: paired ? 15 : 8) {
                     if hasActions && !message.user { actions }
                     if let date {
-                        Text(date, format: .dateTime.hour().minute().locale(locale))
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(SkiffTheme.weak)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .accessibilityValue(sending ? p.text("发送中", "Sending") : "")
-                            .accessibilityIdentifier("skiff-message-time-" + message.id)
+                        let style = messageTimeStyle(date, today: today, locale: locale)
+                        Group {
+                            if date < today {
+                                ViewThatFits(in: .horizontal) {
+                                    Text(date, format: style)
+                                    Text(date, format: style.month(.defaultDigits))
+                                }
+                            } else {
+                                Text(date, format: style)
+                            }
+                        }
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(SkiffTheme.weak)
+                        .lineLimit(1)
+                        .accessibilityValue(sending ? p.text("发送中", "Sending") : "")
+                        .accessibilityIdentifier("skiff-message-time-" + message.id)
                     }
                     if hasActions && message.user { actions }
                 }

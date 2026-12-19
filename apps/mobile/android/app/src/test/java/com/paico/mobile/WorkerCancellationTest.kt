@@ -17,6 +17,19 @@ class WorkerCancellationTest {
         for (status in listOf("queued", "sending", "failed", "streaming")) assertFalse(reply.copy(status = status).isSettled)
     }
 
+    @Test fun localMessageDates() {
+        val zone = java.time.ZoneOffset.ofHours(8)
+        val day = java.time.LocalDate.of(2026, 12, 19)
+        val before = "2026-12-18T15:59:00Z"
+        assertEquals("23:59", messageTime(before, zone, day.minusDays(1)))
+        assertEquals("12月18日 23:59", messageTime(before, zone, day))
+        assertEquals("00:00", messageTime("2026-12-18T16:00:00Z", zone, day))
+        assertEquals("Dec 18 23:59", messageTime(before, zone, day, english = true))
+        assertEquals("2026年12月18日 23:59", messageTime(before, zone, day.plusYears(1)))
+        assertEquals("Dec 18, 2026 23:59", messageTime(before, zone, day.plusYears(1), english = true))
+        assertEquals("2026/12/18 23:59", messageTime(before, zone, day.plusYears(1), compact = true))
+    }
+
     @Test fun messageTimestampSurvivesHistoryAndCache() {
         val raw = "2026-12-14T08:05:01.123456789+08:00"
         val message = Message.from(json("role" to "user", "created_at" to raw))

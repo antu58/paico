@@ -36,7 +36,7 @@ class ChatReplyUiTest {
         bitmap.recycle()
     }
 
-    private fun open(dark: Boolean = false, attachments: Boolean = false, history: Boolean = false) {
+    private fun open(dark: Boolean = false, attachments: Boolean = false, history: Boolean = false, timestamps: Boolean = false) {
         val fixture = PreviewEndpoint(dark)
         val card = QuestionCard("item-decision", "Review", "", "", emptyList(), version = 9)
         fun line(id: String, zh: String, en: String, user: Boolean = false) =
@@ -46,6 +46,20 @@ class ChatReplyUiTest {
             listOf(line("u", "下午有空。", "Afternoons work.", true),
                 line("p", "我记下了。", "I’ve made a note."),
                 line("q2", "预计留多长时间？", "How much time should we allow?").copy(replyKind = "question"))
+        if (timestamps) {
+            val now = java.time.ZonedDateTime.now()
+            rows = rows.map { row ->
+                val date = when (row.id) {
+                    "q1" -> now.minusYears(1)
+                    "u" -> now.minusDays(1)
+                    else -> now
+                }
+                row.copy(createdAt = date.toInstant().toString(),
+                    text = if (row.id != "p") row.text else if (dark)
+                        "**Interview plan**\nAllow time for introductions, a walkthrough of the prototype and open discussion. I’ll send a short summary afterwards."
+                    else "**访谈安排**\n先介绍原型，再请参与者试用新版会话列表，最后留出时间讨论体验。我会把建议整理好，在明天的例会上同步。")
+            }
+        }
         val drafts = if (attachments) listOf(Attachment("f", "Notes.txt", "text/plain", 20, "file", "")) else emptyList()
         val endpoint = object : Endpoint by fixture {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
@@ -58,7 +72,7 @@ class ChatReplyUiTest {
                     }
                     if (fail == 503) throw IOException()
                     val target = rows.find { it.id == post.str("quoted_message_id") }
-                    val sent = Message("user", post.str("message"), "sent${posts.size}", createdAt = time,
+                    val sent = Message("user", post.str("message"), "sent${posts.size}", createdAt = if (timestamps) java.time.Instant.now().toString() else time,
                         clientMessageId = post.str("client_message_id"), replyKind = "message",
                         quote = target?.let { MessageQuote(it.id, it.role, it.text) })
                     rows = rows.map { if (it == target && it.pendingAnswer) it.copy(card_status = "confirmed") else it } + sent
@@ -74,6 +88,12 @@ class ChatReplyUiTest {
                 }
                 if (path == "/api/v1/workspace") {
                     reads++
+                    if (timestamps) response.asJsonObject.rows("sessions").forEach {
+                        when (it.str("id")) {
+                            "s-1" -> it.addProperty("source_bot_id", "bot-2")
+                            "s-5" -> it.addProperty("title", if (dark) "Review delivery dates and next week’s schedule" else "核对各团队本周交付时间与下周的评审安排")
+                        }
+                    }
                     response.asJsonObject.rows("sessions").first { it.str("id") == "s-1" }.apply {
                         add("messages", gson.toJsonTree(rows.map { it.wire() }))
                         add("draft_attachments", gson.toJsonTree(drafts))
@@ -99,6 +119,58 @@ class ChatReplyUiTest {
     private fun draft(text: String) = tag("composer-input").performTextReplacement(text)
     private fun accepted(count: Int = 1) = waitFor { posts.size == count && !model.outbox.has("s-1") &&
         model.replyDraft("s-1") == null && model.composerText(model.selection).isEmpty() }
+
+    @Test fun timestampsLight() = timestamps(false)
+    @Test fun timestampsDark() = timestamps(true)
+
+    private fun timestamps(dark: Boolean) {
+        open(dark = dark, timestamps = true)
+        compose.runOnIdle { model.updateComposerText(Selection("bot-1", "s-2"), if (dark) "Confirm tomorrow" else "明天上午确认") }
+        val session = tag("conversation-row-s-1")
+        if (session.isDisplayed()) {
+            assertEquals("bot-2", model.book.sessions.single { it.id == "s-1" }.sourceBotId)
+            session.assert(hasAnyDescendant(hasText(if (dark) "From " else "来自 ", substring = true)).not())
+            tag("conversation-row-s-2").assert(hasAnyDescendant(hasText(if (dark) "[Draft]" else "[草稿]", substring = true)))
+        }
+        shot("timestamps")
+        for (id in listOf("u", "p")) {
+            tag("chat-history").performScrollToNode(hasTestTag("message-time-$id"))
+            val copy = compose.onNodeWithTag("message-copy-$id").assertTouchTarget()
+                .assertContentDescriptionEquals(if (dark) "Copy" else "复制")
+            val reply = compose.onNodeWithTag("message-reply-$id").assertTouchTarget()
+                .assertContentDescriptionEquals(if (dark) "Reply" else "回复")
+            assertTrue(copy.fetchSemanticsNode().touchBoundsInRoot.right <= reply.fetchSemanticsNode().touchBoundsInRoot.left)
+            reply.performTouchInput { click() }
+            tag("quote-$id").assertIsDisplayed()
+            if (id == "u") click("cancel-reply")
+        }
+        draft(if (dark) "OK" else "好")
+        click("composer-send")
+        accepted()
+        assertEquals("p", posts.single().str("quoted_message_id"))
+        compose.runOnIdle { compose.activity.window.insetsController?.hide(android.view.WindowInsets.Type.ime()) }
+        tag("chat-history").performScrollToNode(hasTestTag("message-sent1"))
+        val quote = tag("quote-p").assertTouchTarget()
+        val bounds = quote.getUnclippedBoundsInRoot()
+        assertTrue((bounds.right - bounds.left).value <= 241)
+        val speaker = model.memberName(model.selection.bot)
+        quote.assert(hasAnyDescendant(hasContentDescription(speaker)))
+        quote.assert(hasAnyDescendant(hasText(speaker)).not())
+        val summary = markdownSummary(rows.single { it.id == "p" }.text)
+        quote.assert(hasAnyDescendant(hasText(summary)))
+        assertFalse(summary.contains("**") || summary.contains('\n'))
+        shot("sent-short")
+        quote.performTouchInput { click() }
+        waitFor { compose.onAllNodesWithTag("search-message-highlight-p").fetchSemanticsNodes().isNotEmpty() }
+        for (id in listOf("u", "p", "sent1")) {
+            tag("chat-history").performScrollToNode(hasTestTag("message-time-$id"))
+            val copy = tag("message-copy-$id")
+            copy.performTouchInput { click() }
+            compose.onNodeWithText(if (dark) "Copied" else "已复制").assertIsDisplayed()
+            val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+            assertEquals(rows.single { it.id == id }.text, clipboard.primaryClip?.getItemAt(0)?.text.toString())
+        }
+    }
 
     @Test fun ordinaryReplies() {
         open()

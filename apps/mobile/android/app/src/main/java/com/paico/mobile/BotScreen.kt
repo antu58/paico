@@ -1,6 +1,10 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.paico.mobile
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
@@ -49,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -64,9 +69,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZonedDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -418,7 +426,7 @@ private fun MemberList(
 }
 
 @Composable
-private fun DraftPreview(model: AppModel, session: Conversation, compact: Boolean) {
+private fun DraftPreview(model: AppModel, session: Conversation, compact: Boolean, modifier: Modifier = Modifier) {
     val text by remember(model, session.botId, session.id) {
         derivedStateOf { model.composerText(Selection(session.botId, session.id)) }
     }
@@ -431,6 +439,7 @@ private fun DraftPreview(model: AppModel, session: Conversation, compact: Boolea
             append(" ")
             append(text.trim().lineSequence().joinToString(" ") { it.trim() })
         },
+        modifier = modifier,
         style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelSmall,
         color = linear.secondary, fontWeight = FontWeight.Normal,
         maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -448,19 +457,15 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, selec
             .padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-            if (session.id in model.textDraftIds) DraftPreview(model, session, compact = true)
-            else Text(sessionTitle(model, session), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            val title = Modifier.weight(1f, fill = false)
+            if (session.id in model.textDraftIds) DraftPreview(model, session, compact = true, modifier = title)
+            else Text(sessionTitle(model, session), title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 15.sp, fontWeight = FontWeight.Normal
                 ), color = if (emphasized) linear.ink else linear.secondary)
-            val origin = model.workspace.bots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
-            val source = listOfNotNull(sourceLabel(model, session),
-                origin?.let { model.t("来自 $it", "From $it") }).joinToString(" · ")
-            if (source.isNotBlank()) {
-                Text(source, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelSmall, color = linear.secondary)
-            }
+            ConnectorSource(model, session)
         }
         Box(Modifier.size(SidebarSlot).testTag("sidebar-status-slot-${session.id}"),
             contentAlignment = Alignment.Center) {
@@ -796,7 +801,7 @@ private fun Chat(
                                             CollaborationCard(model, model.workspace.collaborations.firstOrNull { it.id == embedded.id } ?: embedded)
                                             return@AssistantMessageContent
                                         }
-                                        message.quote?.let { QuoteLink(model, it) }
+                                        message.quote?.let { QuoteLink(model, it, session = conversation) }
                                         if (message.id == waiting?.id) ChatThinkingLabel(model.t("正在思考", "Thinking"))
                                         else if (message.pendingAnswer && text != null) {
                                             Box(Modifier.clickable(role = Role.Button, onClickLabel = model.t("回复", "Reply")) {
@@ -874,10 +879,12 @@ private fun Chat(
                 }
             }
         }
-        ChatComposer(model, conversation, drafts, history) {
-            searchTarget?.let(model::consumeSearchMessageTarget)
-            highlighted = null
-            followBottom = true
+        CompositionLocalProvider(LocalMessageDay provides messageDay(model.foreground)) {
+            ChatComposer(model, conversation, drafts, history) {
+                searchTarget?.let(model::consumeSearchMessageTarget)
+                highlighted = null
+                followBottom = true
+            }
         }
     }
 }
@@ -907,27 +914,73 @@ private fun ReplyBadge(model: AppModel, message: Message, answer: String?) {
 }
 
 @Composable
-internal fun QuoteLink(model: AppModel, quote: MessageQuote, modifier: Modifier = Modifier) {
-    val available = quote.content != null && quote.role != null
+internal fun QuoteLink(model: AppModel, quote: MessageQuote, modifier: Modifier = Modifier, session: Conversation? = null) {
+    val editing = session == null
+    val available = quote.content != null && quote.role != null &&
+        (session == null || session.messages.any { it.id == quote.message_id })
     val speaker = if (quote.role == "user") model.t("我", "Me") else model.memberName(model.selection.bot)
-    Row(modifier.testTag("quote-${quote.message_id}")
+    val text = when {
+        !available -> model.t("原文不可用", "Original unavailable")
+        editing -> quote.content.orEmpty()
+        else -> remember(quote.content) { markdownSummary(quote.content.orEmpty()) }
+    }
+    Row(modifier.then(if (editing) Modifier else Modifier.widthIn(min = 48.dp, max = 240.dp))
+        .testTag("quote-${quote.message_id}")
         .clickable(enabled = available, role = Role.Button, onClickLabel = model.t("查看原文", "View original")) {
             model.locateMessage(quote.message_id)
-        }.heightIn(min = 48.dp).background(linear.panel, LinearTokens.md).padding(horizontal = 8.dp),
+        }.heightIn(min = 48.dp)
+        .then(if (editing) Modifier.background(linear.panel, LinearTokens.md).padding(horizontal = 8.dp) else Modifier),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(painterResource(R.drawable.ic_reply), null, tint = linear.secondary)
-        if (available) Text(speaker, Modifier.widthIn(max = 96.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Icon(painterResource(if (editing) R.drawable.ic_reply else R.drawable.ic_message_reply),
+            speaker.takeIf { available && !editing }, tint = linear.secondary)
+        if (editing && available) Text(speaker, Modifier.widthIn(max = 96.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
             color = linear.ink, style = MaterialTheme.typography.labelMedium)
-        Text(if (available) quote.content.orEmpty() else model.t("原文不可用", "Original unavailable"),
+        Text(text,
             maxLines = 1, overflow = TextOverflow.Ellipsis, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
     }
 }
 
-private val messageClock = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+private fun startOfToday() = LocalDate.now().atStartOfDay(ZoneId.systemDefault())
+private val LocalMessageDay = compositionLocalOf { startOfToday() }
 
-internal fun messageTime(value: String, zone: ZoneId = ZoneId.systemDefault()): String? {
+@Composable
+private fun messageDay(foreground: Boolean): ZonedDateTime {
+    val context = LocalContext.current
+    var today by remember(foreground) { mutableStateOf(startOfToday()) }
+    DisposableEffect(context, foreground) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { today = startOfToday() }
+        }
+        context.registerReceiver(receiver, IntentFilter().apply {
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        })
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    return today
+}
+
+private val messageClock = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+private enum class MessageDate(short: String, full: String) {
+    Chinese("M月d日", "yyyy年M月d日"), English("MMM d", "MMM d, yyyy"), Compact("M/d", "yyyy/M/d");
+
+    val monthDay = DateTimeFormatter.ofPattern(short, Locale.ENGLISH)
+    val yearMonthDay = DateTimeFormatter.ofPattern(full, Locale.ENGLISH)
+}
+
+internal fun messageTime(value: String, zone: ZoneId = ZoneId.systemDefault(), today: LocalDate? = null,
+                         english: Boolean = false, compact: Boolean = false): String? {
     if (value.isBlank()) return null
-    return runCatching { messageClock.format(Instant.parse(value).atZone(zone)) }.getOrNull()
+    val date = runCatching { Instant.parse(value).atZone(zone) }.getOrNull() ?: return null
+    val time = messageClock.format(date)
+    if (today == null || date.toLocalDate() == today) return time
+    val format = when {
+        compact -> MessageDate.Compact
+        english -> MessageDate.English
+        else -> MessageDate.Chinese
+    }
+    return date.format(if (date.year == today.year) format.monthDay else format.yearMonthDay) + " " + time
 }
 
 internal val Message.transcriptText: String?
@@ -942,17 +995,25 @@ internal val Message.isSettled: Boolean
 @Composable
 private fun MessageTimestamp(model: AppModel, id: String, value: String, copyText: String? = null, user: Boolean = false,
                              modifier: Modifier = Modifier, message: Message? = null) {
-    val time = remember(value) { messageTime(value) }
+    val day = LocalMessageDay.current
+    val english = model.display.english()
+    val compact = LocalConfiguration.current.run { screenWidthDp < 360 * fontScale }
+    val time = remember(value, day, english, compact) { messageTime(value, day.zone, day.toLocalDate(), english, compact) }
     val canReply = message?.replyTarget != null
     if (time == null && copyText == null && !canReply) return
-    Row(modifier.testTag("message-time-$id"), verticalAlignment = Alignment.CenterVertically) {
+    // The glyphs move inward, while the two buttons retain separate 48 dp targets.
+    val inset = if (canReply && copyText != null) 8.dp else 0.dp
+    val edge = if (inset != 0.dp) 24.dp else if (canReply || copyText != null) 17.dp else 0.dp
+    Row(modifier.testTag("message-time-$id").offset(x = if (user) edge else -edge),
+        verticalAlignment = Alignment.CenterVertically) {
         @Composable fun stamp() {
-            if (time != null) Text(time, color = linear.weak, maxLines = 1,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum"))
+            if (time != null) Text(time, Modifier.weight(1f, fill = false).offset(x = if (user) inset else -inset),
+                color = linear.weak, maxLines = 1,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum"))
         }
         if (user) stamp()
-        if (copyText != null) MessageCopy(model, id, copyText)
-        if (canReply) MessageAction("message-reply-$id", model.t("回复", "Reply"), R.drawable.ic_reply) {
+        if (copyText != null) MessageCopy(model, id, copyText, inset)
+        if (canReply) MessageAction("message-reply-$id", model.t("回复", "Reply"), R.drawable.ic_message_reply, -inset) {
             model.setReply(model.selection.conversation, message)
         }
         if (!user) stamp()
@@ -960,20 +1021,20 @@ private fun MessageTimestamp(model: AppModel, id: String, value: String, copyTex
 }
 
 @Composable
-private fun MessageAction(tag: String, label: String, icon: Int, action: () -> Unit) {
+private fun MessageAction(tag: String, label: String, icon: Int, inset: Dp, action: () -> Unit) {
     TooltipBox(positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
         tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
         IconButton(action, Modifier.size(48.dp).testTag(tag)) {
-            Icon(painterResource(icon), label, tint = linear.weak)
+            Icon(painterResource(icon), label, Modifier.offset(x = inset, y = 1.dp), tint = linear.weak)
         }
     }
 }
 
 @Composable
-private fun MessageCopy(model: AppModel, id: String, text: String) {
+private fun MessageCopy(model: AppModel, id: String, text: String, inset: Dp) {
     val context = LocalContext.current
     val label = model.t("复制", "Copy")
-    MessageAction("message-copy-$id", label, R.drawable.ic_copy) {
+    MessageAction("message-copy-$id", label, R.drawable.ic_copy, inset) {
             try {
                 context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, text))
                 model.showOperationToast("已复制", "Copied")
@@ -1008,7 +1069,7 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                     Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    message.quote?.let { QuoteLink(model, it) }
+                    message.quote?.let { QuoteLink(model, it, session = conversation) }
                     if (text != null) SharedMarkdown(text)
                     MessageAttachments(model, conversation.id, message.attachments)
                     message.localFiles.forEach { DeviceFileChip(model, it) }

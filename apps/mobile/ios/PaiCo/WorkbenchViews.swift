@@ -1798,7 +1798,6 @@ struct VisibleRunningSession: PreferenceKey {
 
 struct SidebarSessionLabel: View {
     @State private var visible = false
-    @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     var conversation: Conversation
     var status: SessionRingState
@@ -1807,28 +1806,20 @@ struct SidebarSessionLabel: View {
     var body: some View {
         let highlighted = selected || status != .completedRead
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    ConversationPreview(conversation: conversation)
-                        .font(.subheadline.weight(selected ? .medium : .regular))
-                        .foregroundStyle(highlighted ? SkiffTheme.ink : SkiffTheme.inkMuted)
-                        .lineLimit(1)
-                    if let channel = conversation.channelLabel(p) {
-                        Text(channel)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(SkiffTheme.muted)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 4))
-                    }
-                }
-                if let source = state.workspace.bots.first(where: { $0.id == conversation.source_bot_id }) {
-                    Text(p.text("来自 ", "From ") + source.displayName(chinese: p.chinese))
-                        .font(.system(size: 11.5))
+            HStack(spacing: 5) {
+                ConversationPreview(conversation: conversation)
+                    .font(.subheadline.weight(selected ? .medium : .regular))
+                    .foregroundStyle(highlighted ? SkiffTheme.ink : SkiffTheme.inkMuted)
+                    .lineLimit(1)
+                if let channel = conversation.channelLabel(p) {
+                    Text(channel)
+                        .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(SkiffTheme.muted)
                         .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 4))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

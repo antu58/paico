@@ -7285,6 +7285,22 @@ final class PaiCoTests: XCTestCase {
         XCTAssertNil(message.transcriptText)
     }
 
+    func testLocalMessageDates() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+        let midnight = try Date("2026-12-18T16:00:00Z", strategy: .iso8601)
+        let previous = midnight.addingTimeInterval(-60)
+        func label(_ date: Date, today: Date = midnight, language: String = "zh_CN") -> String {
+            messageTimeStyle(date, today: today, locale: Locale(identifier: language), calendar: calendar).format(date)
+        }
+        XCTAssertEqual(label(previous, today: previous), "23:59")
+        XCTAssertEqual(label(previous), "12月18日 23:59")
+        XCTAssertEqual(label(midnight), "00:00")
+        XCTAssertEqual(label(previous.addingTimeInterval(-365 * 86400)), "2025年12月18日 23:59")
+        XCTAssertTrue(label(previous, language: "en_US").hasPrefix("Dec 18"))
+        XCTAssertTrue(label(midnight, language: "en_US").hasPrefix("12:00"))
+    }
+
     func testTranscriptTimestamp() {
         var message = ChatMessage(user: true, content: "Hello")
         XCTAssertNil(message.timestamp)

@@ -3591,6 +3591,12 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(next.label.contains("2"))
                 let quote = app.buttons["skiff-quote-" + id]
                 XCTAssertTrue(quote.waitForExistence(timeout: 3))
+                XCTAssertLessThanOrEqual(quote.frame.width, 240)
+                XCTAssertGreaterThanOrEqual(quote.frame.height, 44)
+                XCTAssertFalse(quote.label.contains("**"))
+                XCTAssertTrue(quote.label.contains(dark ? "Ella" : "我"))
+                if id == "pai" { XCTAssertTrue(quote.label.contains("Sunday plan")) }
+                screenshot("sent-" + id)
                 quote.tap()
                 replyDestination(reply, above: next, capture: "ordinary-" + id)
                 return
@@ -3639,6 +3645,10 @@ final class PaiCoUITests: XCTestCase {
             app.launch()
             let session = app.buttons["skiff-sidebar-session-preview-active-workers"]
             XCTAssertTrue(session.waitForExistence(timeout: 15))
+            XCTAssertEqual(session.label, zh ? "任务进度" : "Task progress")
+            let ordinary = app.buttons["skiff-sidebar-session-timestamp-long"]
+            XCTAssertEqual(session.frame.height, ordinary.frame.height, accuracy: 1)
+            XCTAssertTrue(app.buttons["skiff-sidebar-session-timestamp-draft"].label.contains(zh ? "[草稿]" : "[Draft]"))
             session.tap()
             XCTAssertTrue(app.staticTexts["skiff-message-time-summary"].waitForExistence(timeout: 10))
             screenshot("timestamps-" + suffix)
@@ -3648,6 +3658,9 @@ final class PaiCoUITests: XCTestCase {
                 let times = app.staticTexts.matching(identifier: "skiff-message-time-" + id)
                 XCTAssertEqual(times.count, 1)
                 let stamp = times.firstMatch.frame
+                let label = times.firstMatch.label
+                if id == "request" { XCTAssertTrue(label.contains(String(Calendar.current.component(.year, from: .now) - 1))) }
+                if id == "summary" { XCTAssertFalse(label.contains(zh ? "日" : " at ")) }
                 let rect = body.frame
                 let user = id == "request" || id == "follow-up"
                 print("Timestamp \(device) \(theme) \(id) body \(rect) time \(stamp)")
@@ -3658,11 +3671,16 @@ final class PaiCoUITests: XCTestCase {
                     XCTAssertEqual(stamp.minX, rect.minX, accuracy: 1)
                 } else {
                     XCTAssertEqual(copy.label, zh ? "复制" : "Copy")
-                    let icon = copy.frame
-                    XCTAssertEqual(icon.height, 44, accuracy: 0.01)
-                    XCTAssertEqual(icon.midY, stamp.midY, accuracy: 1)
-                    XCTAssertEqual(user ? rect.maxX - icon.midX : icon.midX - rect.minX, 7, accuracy: 1)
-                    XCTAssertGreaterThan(user ? icon.midX - stamp.maxX : stamp.minX - icon.midX, 10)
+                    let reply = app.buttons["skiff-message-reply-" + id]
+                    XCTAssertEqual(reply.label, zh ? "回复" : "Reply")
+                    for icon in [copy.frame, reply.frame] {
+                        XCTAssertEqual(icon.width, 44, accuracy: 0.01)
+                        XCTAssertEqual(icon.height, 44, accuracy: 0.01)
+                        XCTAssertEqual(icon.midY, stamp.midY, accuracy: 1)
+                    }
+                    XCTAssertLessThanOrEqual(copy.frame.maxX, reply.frame.minX + 0.1)
+                    XCTAssertEqual(user ? rect.maxX - reply.frame.midX : copy.frame.midX - rect.minX, 0, accuracy: 1)
+                    XCTAssertGreaterThan(user ? copy.frame.midX - stamp.maxX : stamp.minX - reply.frame.midX, 10)
                 }
                 if !user {
                     XCTAssertEqual(rect.minX, axis ?? rect.minX, accuracy: 1)

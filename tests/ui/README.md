@@ -31,6 +31,8 @@ python3 tests/run.py ui/chat/reply.audit.cjs electron dark 1152 en retry
 
 - 换末项：`plain` 普通发送不消待答，`cycle` 逐问定位，`lost` 丢回执，`conflict` 抢答保稿，`boundary` 不代授权或资源操作，`legacy` 旧卡。
 - [iOS 隔离命令](../../apps/mobile/ios/PaiCoTests/PaiCoTests.swift)单选 `PaiCoUITests/PaiCoUITests/testReplyDraftLight`（草稿、点击区、双向回跳）或 `testReplyHistory`；[Android](../../apps/mobile/android/app/src/androidTest/java/com/paico/mobile/ChatReplyUiTest.kt) 单选 `ChatReplyUiTest#cycleAndLocate` 或 `#retrySameIntent`，核对各 1 项。
+- 移动端侧栏与消息操作单选 Apple `PaiCoUITests/PaiCoUITests/testMessageTimestamps`、`testReplyToPai` 或 `testReplyToSelf`，Android `ChatReplyUiTest#timestampsLight` 或 `#timestampsDark`。平板核对带来源的会话与普通行等高、草稿保留，宽窄屏核对两侧复制和回复互不重叠、已发引用只显示一行摘要且可点回原文。Android 截图在隔离包的 `files/timestamps.png` 和 `files/sent-short.png`。
+- 跨日单测选 Apple `PaiCoTests/PaiCoTests/testLocalMessageDates` 或 Android `WorkerCancellationTest.localMessageDates`。本地今天只显示时间，其他日加月日，跨年再加年。另在午夜保持会话打开、切后台后返回，各验一次日期刷新。
 - 上述合成响应不证明真实落库。服务事务、重放和设备恢复见[选测](../../TESTING.md)，真实续轮按 [Q-4](../api/README.md#dev-定向问答) 单独授权验证。
 
 ## 消息资源
