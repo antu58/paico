@@ -18,6 +18,7 @@ import {
 import { sha256 as hashSha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { authorizedFetch, authIdentity, desktopAuthIdentity, getAuth, getDesktopAuthState, isDesktopAuthRestoring, validAuth, RemoteAuth, gateway, signOut } from "./auth";
+import { createResourceClient } from "./resourceRequests";
 import {
   type Action,
   type Attachment,
@@ -55,6 +56,7 @@ import { desktop, type RunnerState } from "../desktop";
 import { cleanClientError, type RunnerNotice } from "./clientErrors";
 import { recentSessions } from "./sessions";
 import { mergeChatReceipt, mergeSessionDelta } from "./workspaceSync";
+import { parseResourceCard, reconcileResources } from "./messageResources";
 import { subscribeWorkspace } from "./notifications";
 import type { CloudSetup } from "./cloudAgents";
 import { deviceEngineNames } from "./agentModels";
@@ -76,7 +78,9 @@ type WorkspaceSnapshot = {
   schedules?: ScheduledTask[]; schedule_limits?: ScheduleLimits;
   cursor?: string; session_ids?: string[]; resync_required?: boolean;
 };
-const mapMessage = (m: Row): Message => ({client_message_id:m.client_message_id??undefined,message_id:m.id,task_card:m.task_card??undefined,secret_export_card:m.secret_export_card??undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:m.content,attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card?.kind==="project-bootstrap"?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
+const mapMessage = (m: Row): Message => ({client_message_id:m.client_message_id??undefined,message_id:m.id,
+  resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
+  task_card:m.task_card??undefined,secret_export_card:m.secret_export_card??undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card?.kind==="project-bootstrap"?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
 const mapSession = (row: Row): Session => ({session_id:row.id,chat:row.chat,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
 const publicModels = (rows: unknown): AgentModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
 const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,...(typeof p.interactive_approval==="boolean"?{interactive_approval:p.interactive_approval}:{}),found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,status:["available","unavailable","not_installed"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
@@ -419,7 +423,7 @@ export function createRemoteApi(base: string): SkiffApi {
       })),
     ):previous.projects;
     const mappedSkills=Array.isArray(skills)?skills.filter(s=>s && s.builtin!==true).map(mapSkill):previous.skills;
-    const ordinary:Session[]=(snapshot.sessions||[]).map(mapSession);
+    const ordinary=reconcileResources(unfilteredCache.account?.user_id===userId?unfilteredCache.sessions:[],(snapshot.sessions||[]).map(mapSession));
     const sessions=snapshot.sessions||snapshot.session_ids?recentSessions(mergeSessionDelta(previous.sessions,snapshot.sessions?ordinary:undefined,snapshot.session_ids)):previous.sessions;
     if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
     signal?.throwIfAborted();
@@ -745,6 +749,11 @@ export function createRemoteApi(base: string): SkiffApi {
       return result.streams||[];
     },
     retryLocalRunner:()=>initializeRunner(authIdentity(),userId,readRunnerStatus(),true),
+    resourceClient(owner) {
+      const identity = cacheIdentity;
+      return createResourceClient(base, () => !!identity && identity === authIdentity() &&
+        identity === cacheIdentity && owner === cache.account?.user_id);
+    },
     listBotConnectors: async botId => await request<MemberConnector[] | null>(connectorPath(botId)) ?? [],
     createBotConnector: (botId, input) => request<MemberConnectorResult>(connectorPath(botId), "POST", input),
     updateBotConnector: (botId, id, patch) => request<MemberConnectorResult>(connectorPath(botId, id), "PATCH", patch),

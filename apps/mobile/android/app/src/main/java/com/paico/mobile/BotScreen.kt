@@ -793,6 +793,11 @@ private fun Chat(
                                             SharedMarkdown(text, streaming = message.id == live?.id &&
                                                 model.liveChatStreams.entries[conversation.id]?.ended == false)
                                         }
+                                        message.resource?.let { card ->
+                                            key(model.cloudRepository, model.workspace.account?.user_id, conversation.id, card.id) {
+                                                MessageResourceCard(model, conversation.id, card, text)
+                                            }
+                                        }
                                         MessageAttachments(model, conversation.id, message.attachments)
                                         message.localFiles.forEach { DeviceFileChip(model, it) }
                                         MessageStatusFooter(model, conversation, message, user = false)

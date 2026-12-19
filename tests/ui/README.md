@@ -20,6 +20,23 @@ python3 tests/run.py ui/chat/session-switch-browser.audit.cjs mobile light tempo
 
 仅需整个模块时，省略后三项。例如 `SKIFF_QA_TARGET=electron python3 tests/run.py ui/mcp/mcp-browser.audit.cjs`；同时省略目标平台才是该脚本原完整矩阵。旧[空态布局](workspace/empty-center-browser.audit.cjs)按 `SKIFF_QA_CASE=web-light-zh-390` 筛视口，仍覆盖多个空态，不是单动作。无精确入口时先拆目标或定点手测，不传猜测参数。`python3 -B -m unittest discover -s tests/ui -p test_selection.py` 检查空选、错选和零命中。
 
+## 消息资源
+
+[Web / Electron 驱动](../../apps/web/src/components/MessageResource.audit.cjs)自带回环预览，无需 `SKIFF_QA_URL`。按上文准备 Chrome、Playwright 和依赖，先构建 Web，测 Electron 再构建桌面端。每次指定 `chrome|electron light|dark 组/动作`，核对完整动作名、通过 1、跳过 0；操作前后可有多张截图。
+
+```sh
+VITE_MODE=remote VITE_API_BASE=/ npm --prefix apps/web run build
+npm --prefix apps/desktop run build
+python3 tests/run.py ui/chat/message-resource.audit.cjs chrome light transfer/retry
+python3 tests/run.py ui/chat/message-resource.audit.cjs electron dark artifact/version
+```
+
+样例分别验移动只重试失败项且重新确认、恶意 SVG 仅展示源码。联调另开终端运行 [`sh server/test-message-resources.sh preview`](../../server/README.md#消息资源)，把本次 `Synthetic message snapshot` 完整回环 URL 导出为 `RESOURCE_SNAPSHOT`。仅用合成身份和文件，每次写操作使用新实例。核对外层脚本退出码和临时容器回收；预览不含真实登录、通知链路，也不替代 `sh server/test-message-resources.sh test`。
+
+- 同一入口换为 `live/download`（逐字节比对）、`live/version`（旧版源码）、`live/partial`（部分失败）或 `live/move`（二次确认、原卡完成，通知为模拟）。
+- [iOS](../../apps/mobile/ios/PaiCoTests/MessageResourceTests.swift) 按文件头单选 `testMoveRetryThenConfirm` 或联调 `testLoopbackDownload`、`testLoopbackVersion`、`testLoopbackCancel`。核对原卡取消后 rev 增大且读回一致。
+- [Android](../../apps/mobile/android/app/src/androidTest/java/com/paico/mobile/MessageResourceUiTest.kt) 按文件头单选 `retryMove`、`switchVersion` 或联调 `fixtureDownload`、`fixtureCancel`，核对保存长度与原卡更新，撤销本次端口转发。鉴权请求、旧 rev 冲突与回读见 [JVM 联调](../../apps/mobile/android/app/src/test/java/com/paico/mobile/MessageResourcePreviewTest.kt)。
+
 ## 原生与视觉
 
 - [iOS / iPadOS](../../apps/mobile/ios/README.md#签名与测试)：选一个现有目标，`-only-testing:PaiCoUITests/MCPServersUITests/testAddFormDarkEnglish` 验空表单不可提交；`testEmptyLightChinese` 验空态；`testManagement` 保留双主题流程。看 xcresult 实际方法和附件。

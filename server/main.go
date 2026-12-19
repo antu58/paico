@@ -517,6 +517,11 @@ func (a *app) routes() []route {
 	add("POST", "/api/v1/collaborations/{id}/cancel", "cancelCollaboration", a.cancelCollaborationHTTP)
 	add("GET", "/api/v1/bots/{id}/sessions", "listChatSessions", a.chatSessions)
 	add("POST", "/api/v1/bots/{id}/sessions", "createChatSession", a.chatSessions)
+	const resource = "/api/v1/message-resources/{id}"
+	add("GET", resource, "getMessageResource", a.messageResource)
+	add("GET", resource+"/files/{file}", "readMessageFile", a.messageResource)
+	add("GET", resource+"/versions/{version}", "readArtifactVersion", a.messageResource)
+	add("POST", resource+"/{action}", "controlMessageTransfer", a.messageResource)
 	add("GET", "/api/v1/sessions/{id}/messages", "listChatSessionMessages", a.chatSessionMessages)
 	add("POST", "/api/v1/sessions/{id}/retry", "retryChatSession", a.retryChatSession)
 	add("POST", "/api/v1/sessions/{id}/stop", "stopChatSession", a.stopChatSession)
@@ -782,6 +787,7 @@ func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
 	if err = rows.Err(); err != nil {
 		return err
 	}
+	interruptMessageTransfers(ctx, t)
 	for _, row := range failed {
 		syncWorker(ctx, t, row[0], row[1])
 	}

@@ -24,6 +24,7 @@ import (
 const nodeHeartbeatTimeout = 45 * time.Second
 
 type nodeConn struct {
+	messageResources      bool
 	secretPublicKey       []byte
 	userCLISupported      bool
 	ws                    *websocket.Conn
@@ -146,6 +147,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	n := &nodeConn{
 		ws: ws, generation: id(), engines: seen, secretPublicKey: m.SecretPublicKey,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
+		messageResources:      m.MessageResources && (sharedNodeRequest(r) || personal && caps.SupportsFileTransfer),
 		userCLISupported:      sharedNodeRequest(r) && m.UserCLISupported,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
 		toolSupported:         m.NodeID != "cloud" && hardwareDevice(caps.DeviceType) && len(m.Tools) > 0,
@@ -329,7 +331,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			a.forwardCodexResetResult(ctx, p.UserID, nid, n, m)
 		case protocol.WorkerProgressResult:
 			n.forwardWorkerProgress(m)
-		case protocol.ToolResult:
+		case protocol.ToolResult, protocol.ResourceResult:
 			n.forwardToolResult(m)
 		case protocol.ProbeAgentsResult:
 			a.forwardAgentProbeResult(p, nid, n, m)

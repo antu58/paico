@@ -29,6 +29,7 @@ import { isChatImage, uploadDeviceFile } from "./api/deviceFiles";
 import { nodeNameForId } from "./api/nodeNames";
 import { useLocalChatTurns, type LocalTurn } from "./api/localChatTurns";
 import {mergeChatReceipt,reconcileWorkspace} from "./api/workspaceSync";
+import {applyResourceCard} from "./api/messageResources";
 import {useChatDrafts,type ChatDraft} from "./api/chatDrafts";
 import {paiCreationMessage} from "./api/paiCreation";
 import {applyActiveStreams,applyStreamEvent,settleLiveChats,streamEvent,visibleChat,conversationReply,type LiveChats} from "./api/chatStreams";
@@ -814,7 +815,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         });
       }
       if (afterLogin && !data.account) throw new AuthRequestError("Sign-in session expired", 400, 0, "login_context_expired", "", "/login");
-      if(epoch===authEpoch.current)setState(data);
+      if(epoch===authEpoch.current)setState(prev=>reconcileWorkspace(prev,data));
     } catch (e) {
       if(afterLogin)throw e;
       if(epoch===authEpoch.current)setError(cleanClientError(e,lang));
@@ -889,7 +890,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if (await handleCloudConflict(e)) return false;
       if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "project.relation.answer" || action.type === "session.retry") {
         // A rejected route can persist a fresh choice card with actual ready alternatives.
-        try { const refreshed=await (api.sync?.(action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined)??api.load());if(epoch===authEpoch.current)setState(refreshed); } catch { /* retain original failure */ }
+        try { const refreshed=await (api.sync?.(action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined)??api.load());if(epoch===authEpoch.current)setState(prev=>reconcileWorkspace(prev,refreshed)); } catch { /* retain original failure */ }
         // An explicit expired response is authoritative even if a follow-up
         // snapshot is delayed or unavailable.
         if(action.type==="workspace.action.answer"&&e instanceof RemoteRequestError&&e.responseStatus==="expired"&&epoch===authEpoch.current)
@@ -1863,10 +1864,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const mobileNotification = mobile ? notificationCenter() : undefined;
   const compactDevices = mobile && page === "nodes" && (drawer || !currentNode);
   const mobileEmptyHeader = mobile && ((page === "bots" && !bot) || (page === "skills" && !currentSkill) || compactDevices);
+  const resourceEpoch = authEpoch.current, owner = state.account.user_id;
   const detail =
     page === "bots" ? (
       bot ? (
         <BotView
+          resources={api.resourceClient?.(owner)}
+          updateResource={card => {
+            if (session && resourceEpoch === authEpoch.current)
+              setState(prev => applyResourceCard(prev, owner, session.session_id, card));
+          }}
           notificationsReady={api.mode==="preview"||readyAccount===state.account.user_id}
           lang={lang}
           state={state}

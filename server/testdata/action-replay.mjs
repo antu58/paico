@@ -35,6 +35,15 @@ try {
   await invoke("memory.remember",{fact:"hello"},403);
   await invoke("memory.forget",{fact:"hello"},403);
   await invoke("devices.list");
+  const ref={title:"Example",device:"missing",paths:["/example.txt"]};
+  await invoke("resources.files",ref,404);
+  await invoke("resources.transfer",{...ref,target:"cloud",operation:"copy"},404);
+  const draft={title:"Design",name:"design.html",mime_type:"text/html",content:"<p>version 1</p>"};
+  const artifact=await invoke("resources.artifact",draft);
+  assert.equal(artifact.rev,1);
+  const update=await invoke("resources.artifact",{...draft,content:"<p>version 2</p>",message_id:artifact.message_id,expected_version:1});
+  assert.equal(update.rev,2);
+  assert.equal(update.message_id,artifact.message_id);
   assert.deepEqual(await invoke("secrets.list"),[]);
   const credential={handle:"bridge",kind:"env",target_name:"BRIDGE_AUTH",value:crypto.randomUUID()};
   const result=await invoke("secrets.save",credential,201);

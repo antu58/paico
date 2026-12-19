@@ -25,6 +25,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Response
 import java.io.IOException
+import java.io.InputStream
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.resumeWithException
 import okhttp3.OkHttpClient
@@ -208,7 +209,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.toMediaTypeOrNull()
             val payload = when {
                 // OkHttp may replay a 503 with Retry-After: 0 even when connection retries are off.
-                body != null && path.startsWith("/api/v1/cloud/agents") -> object : okhttp3.RequestBody() {
+                body != null && (path.startsWith("/api/v1/cloud/agents") || path.startsWith("/api/v1/message-resources/")) -> object : okhttp3.RequestBody() {
                     override fun contentType() = contentType
                     override fun contentLength() = body.toByteArray().size.toLong()
                     override fun writeTo(sink: okio.BufferedSink) { sink.writeUtf8(body) }
@@ -573,6 +574,46 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             }
         } }
     }
+    internal fun resourceClient(): ResourceClient = object : ResourceClient {
+        private val owner = ownerGeneration
+
+        override suspend fun update(card: MessageResource, action: String?): MessageResource {
+            require(action == null || action in card.actions)
+            val result = if (action == null) apiRequest(card.path, "GET", null, owner)
+                else apiRequest("${card.path}/$action", "POST", json("rev" to card.rev), owner)
+            if (owner != ownerGeneration) throw SessionExpired()
+            return requireNotNull(MessageResource.parse(result.asJsonObject, card.id))
+        }
+
+        override suspend fun read(card: MessageResource, item: ResourceItem, receive: (InputStream) -> Unit) {
+            val path = card.path(item)
+            authorized<Unit>(owner = owner) { token ->
+                suspendCancellableCoroutine { continuation ->
+                    val request = attachmentRequest(path, token).header("Cache-Control", "no-store").build()
+                    val call = cloudUploadHttp.newCall(request)
+                    continuation.invokeOnCancellation { call.cancel() }
+                    call.enqueue(object : Callback {
+                        override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+                        override fun onResponse(call: Call, response: Response) {
+                            continuation.resumeWith(runCatching {
+                                response.use {
+                                    if (!it.isSuccessful) throw attachmentFailure(it)
+                                    if (it.code != 200) throw ApiFailure(it.code, json("code" to "INTERRUPTED"))
+                                    if (owner != ownerGeneration) throw SessionExpired()
+                                    val body = requireNotNull(it.body)
+                                    if (body.contentLength() >= 0 && body.contentLength() != item.size_bytes)
+                                        throw ApiFailure(400, json("code" to "INTERRUPTED"))
+                                    receive(body.byteStream())
+                                    if (owner != ownerGeneration) throw SessionExpired()
+                                }
+                            })
+                        }
+                    })
+                }
+            }
+        }
+    }
+
     internal fun mcpEndpoint(): Endpoint = object : Endpoint {
         private val owner = ownerGeneration
 

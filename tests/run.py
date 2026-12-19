@@ -44,12 +44,13 @@ def main():
     if not (api or valid) or not script.is_file() or script.resolve() != script:
         sys.exit('请选择 TESTING.md 中的测试入口')
     scene = target in ('ui/mcp/mcp-browser.audit.cjs', 'ui/chat/session-switch-browser.audit.cjs')
+    resource = target == 'ui/chat/message-resource.audit.cjs'
     if parts[0] == 'ui' and script.suffix in ('.js', '.cjs'):
         if not scene:
             flag = {'soft-avatars-browser.audit.cjs': '--with-download-preview',
                     'sidebar-b2-scenes-browser.audit.cjs': '--with-download-preview',
                     'desktop-window-audit.cjs': '--legacy-overlay'}.get(script.name)
-            if (args and args != [flag]) or 'SKIFF_QA_TARGET' in os.environ:
+            if (args and not resource and args != [flag]) or 'SKIFF_QA_TARGET' in os.environ:
                 sys.exit('该脚本不支持此选择器，不回退全量')
         if 'SKIFF_QA_CASE' in os.environ and script.name != 'empty-center-browser.audit.cjs':
             sys.exit('该脚本不支持 SKIFF_QA_CASE')
@@ -104,6 +105,9 @@ def main():
                 sys.stdout.buffer.flush()
     else:
         result = subprocess.run(command + args, env=env)
+    if result.returncode == 0 and resource and not any((run / 'screenshots').glob('*/*.png')):
+        report.write_text(f'{target}\nFAIL: missing resource screenshots\n')
+        sys.exit('资源动作未产生截图')
     if result.returncode == 0 and scene and args and len(list((run / 'screenshots').glob('*.png'))) != 1:
         report.write_text(f'{target}\nFAIL: expected one screenshot\n')
         sys.exit('目标场景未产生唯一截图')

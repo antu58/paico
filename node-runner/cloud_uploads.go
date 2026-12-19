@@ -69,7 +69,7 @@ func (h *cloudUploads) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(503)
 		return
 	}
-	result, err := t.store(r, session, name)
+	result, err := t.store(r, session, name, nil)
 	if err != nil {
 		switch {
 		case errors.Is(err, syscall.ENOSPC):
@@ -158,7 +158,7 @@ func placeUpload(dir *os.Root, name string, body io.Reader, size int64, rename b
 	return "", err
 }
 
-func (t uploadTenant) store(r *http.Request, session, name string) (result protocol.CloudUpload, err error) {
+func (t uploadTenant) store(r *http.Request, session, name string, transfer *protocol.Transfer) (result protocol.CloudUpload, err error) {
 	s := t.cfg.shared
 	s.reportMu.Lock()
 	defer s.reportMu.Unlock()
@@ -167,7 +167,7 @@ func (t uploadTenant) store(r *http.Request, session, name string) (result proto
 		return result, err
 	}
 	defer dir.Close()
-	final, err := placeUpload(dir, name, r.Body, r.ContentLength, true)
+	final, err := placeUpload(dir, name, r.Body, r.ContentLength, transfer == nil)
 	if err != nil {
 		return result, err
 	}
@@ -176,6 +176,9 @@ func (t uploadTenant) store(r *http.Request, session, name string) (result proto
 			_ = dir.Remove(final)
 		}
 	}()
+	if transfer != nil && !verifiedResource(dir, transfer) {
+		return result, errors.New("destination readback failed")
+	}
 	// Warm sandboxes use a separate writable copy; a hard link to the
 	// billable tree would let an unadmitted turn edit committed bytes.
 	if box := s.box; box.id != "" {

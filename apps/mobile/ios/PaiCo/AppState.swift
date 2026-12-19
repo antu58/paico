@@ -176,6 +176,7 @@ final class AppState: ObservableObject {
     var notificationRevision = 0
     var deletedBotIDs: Set<String> = []
     var toastTask: Task<Void, Never>?
+    var resourceActions = Set<[String]>()
 
     convenience init(preferences: Preferences, store: SessionStore? = nil,
                      transport: URLSession? = nil, notificationTransport: URLSession? = nil,

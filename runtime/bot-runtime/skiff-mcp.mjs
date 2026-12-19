@@ -88,10 +88,11 @@ const domains={
   memory:"记忆 笔记 长期 偏好 memory facts notes",tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",
   secrets:"密钥 密码 代号 凭据 交接 secret password credential handle",devices:"设备 电脑 引擎 device agent engine",projects:"项目 project",pais:"派派 成员 pai",
   cards:"协作 委托 回复 设备 提问 主人 collaboration reply decision device",schedules:"定时 日程 提醒 schedule timer reminder cron",
-  sessions:"会话 聊天 session chat",
+  sessions:"会话 聊天 session chat",resources:"文件 作品 传输 附件 预览 下载 file artifact transfer preview download",
   connectors:"连接器 渠道 飞书 企微 connector channel",search:"搜索 检索 历史 search history",
 };
 const aliases={
+  files:"引用 下载 预览 reference download preview",artifact:"作品 图表 设计稿 原型 网页 chart html svg mockup",transfer:"传输 复制 移动 copy move",
   ask:"提问 决策 选择 decision approval",request:"申请 执行 admission",index:"索引 热层 核实 全量 MEMORY.md",
   list:"列表 查找 查看 查询 find",update:"更新 修改 笔记 编辑 edit",create:"创建 新建 add",delete:"删除 移除 remove",
   use:"使用 执行 run execute",send:"发送 委托 通知 delegate notify",reply:"答复 回复 respond",
@@ -605,7 +606,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         headers["X-Skiff-Approval"]=proof.approval_id;
         headers["X-Skiff-Item"]=proof.item_digest;
       }
-      if(["send_to_bot","dispatch_worker","create_project_task","ask_project_task","export_secret_card","create_pai"].includes(name)){
+      if(["send_to_bot","dispatch_worker","create_project_task","ask_project_task","export_secret_card","create_pai","reference_files","propose_transfer","publish_artifact"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
           return rejectTool(400,"HTTP 400: Missing tool operation ID");
@@ -622,7 +623,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       const preserveTaskPaths=workbench&&["cards.send","cards.finish","projects.list","projects.create","projects.update",
         "tasks.list","tasks.create","tasks.update","tasks.read_report"].includes(action);
       const result=await responseText(response,redact,preserveTaskPaths,workbench&&name==="search_workspace",preserveMemory,name==="call_mcp_tool");
-      if(response.ok&&!result.isError&&["ask_project_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card"].includes(name))turn.committedCard=true;
+      if(response.ok&&!result.isError&&["ask_project_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card","reference_files","propose_transfer","publish_artifact"].includes(name))turn.committedCard=true;
       if(name==="dispatch_worker"&&response.status===202&&!result.isError){
         const data=JSON.parse(result.content[0].text.replace(/^HTTP 202: /,""));
         if(data.accepted===true && data.activity){

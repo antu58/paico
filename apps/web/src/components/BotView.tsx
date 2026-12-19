@@ -76,6 +76,9 @@ import type { AttachmentDraft } from "../api/attachmentDrafts";
 import { isChatImage } from "../api/deviceFiles";
 import { attachmentErrorMessage, imageMimeTypes, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
 import { DraftAttachments, MessageAttachments } from "./ChatAttachments";
+import { MessageResource } from "./MessageResource";
+import type { ResourceCard } from "../api/messageResources";
+import type { ResourceClient } from "../api/resourceRequests";
 import { DraftLocalFiles, MessageLocalFiles } from "./ChatLocalFiles";
 import { hasDraftContent, type LocalFileDraft } from "../api/chatDrafts";
 import type { ChatFileSelection } from "../desktop";
@@ -294,6 +297,8 @@ export function BotView({
   outbox, retryLocal, discardLocal,
   chatOperation,
   attachmentApi,
+  resources,
+  updateResource,
   connectorApi,
   connectorSyncVersion,
   cloudRevision,
@@ -352,6 +357,8 @@ export function BotView({
   discardLocal: (turn:LocalTurn)=>void;
   chatOperation: (action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) => Promise<boolean>;
   attachmentApi: Pick<SkiffApi,"attachmentContent"|"taskReport"|"taskCards"|"secrets">;
+  resources?: ResourceClient;
+  updateResource?: (card: ResourceCard) => void;
   connectorApi?: MemberConnectorApi;
   connectorSyncVersion?: number; cloudRevision?: number;
   openConnectorSession?: (id: string) => Promise<boolean>;
@@ -819,6 +826,10 @@ export function BotView({
                           bot={state.bots.find(b => b.bot_id === collaboration.to_bot_id)}
                           lang={lang} select={selectSession} openTask={openWorker(collaboration.id,collaboration.task_id)}/>
                       : text ? <Markdown content={text} /> : null}
+                    {m.status === "failed" && m.resource_card && text && <Markdown content={text}/>}
+                    {m.resource_card && resources && updateResource && <MessageResource
+                      key={JSON.stringify([state.account?.user_id, session.session_id, m.message_id, m.resource_card.rev])}
+                      card={m.resource_card} body={trimmed} client={resources} update={updateResource} zh={zh} nodes={state.nodes}/>}
                     {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!approval&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&m.question_card?.kind!=="workspace-action"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {m.question_card?.kind==="workspace-action"&&m.question_card.workspace_action&&<WorkspaceActionQuestion key={m.question_card.workspace_action.proposal_id}
                       card={m.question_card} status={m.card_status} state={state} lang={lang} disabled={!ref||disabled||Boolean(running)||!session.needs_you}

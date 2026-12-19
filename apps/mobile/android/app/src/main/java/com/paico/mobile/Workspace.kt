@@ -581,7 +581,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val attachment_count: Int = attachments.size, val turnId: String? = null, val replyToMessageId: String? = null,
                    val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null,
                    val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null, val retryable: Boolean? = null, val task_card: HandoffCard? = null,
-                   val secret_export_card: SecretExportCard? = null) {
+                   val secret_export_card: SecretExportCard? = null, val resource: MessageResource? = null) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" && activityTurnId == null &&
             (turnId == turn || (owner != null && replyToMessageId == owner) || id == messageId)
@@ -633,7 +633,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     }
     val pendingWorkspaceAction get() = isPendingCard && question_card?.kind == "workspace-action" && question_card.workspace_action != null
     val pendingWorkerDecision get() = isPendingCard && question_card?.kind == "worker-decision" && question_card.worker_decision?.actionable == true
-    fun wire() = json("id" to id, "role" to role, "content" to text, "created_at" to createdAt, "question_card" to question_card, "task_card" to task_card, "secret_export_card" to secret_export_card,
+    fun wire() = json("id" to id, "role" to role, "content" to text, "created_at" to createdAt, "question_card" to question_card, "task_card" to task_card, "secret_export_card" to secret_export_card, "resource_card" to resource?.wire(),
         "execution_route" to execution_route, "created_project_id" to created_project_id, "created_group_id" to created_group_id, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
         "attachment_count" to attachment_count,
@@ -648,7 +648,8 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             row.str("turn_id").ifBlank { null }, row.str("reply_to_message_id").ifBlank { null },
             row.str("interrupted") == "true", row.obj("source")?.let(MessageSource::from), row.obj("engine_switch")?.decode<EngineSwitch>(),row.str("client_message_id").ifBlank { null }, row.rows("local_files").map(DeviceFileRef::from),
             row.str("created_at"), row.str("activity_turn_id").ifBlank { null }, row.str("retryable").toBooleanStrictOrNull(), row.obj("task_card")?.decode<HandoffCard>(),
-            row.obj("secret_export_card")?.decode<SecretExportCard>())
+            row.obj("secret_export_card")?.decode<SecretExportCard>(),
+            if (row.str("role") == "assistant") row.obj("resource_card")?.let { MessageResource.parse(it, row.str("id")) } else null)
     }
 }
 
@@ -721,10 +722,20 @@ internal fun Conversation.workerRows(workspaceWorkers: Map<String, Worker>): Map
 }
 
 private fun List<Message>.uniqueMessages(): List<Message> {
-    val ids = mutableSetOf<String>()
+    val ids = mutableMapOf<String, Int>()
     val keys = mutableSetOf<String>()
-    return filter { (it.id.isBlank() || ids.add(it.id)) &&
-        (it.role != "user" || it.clientMessageId.isNullOrBlank() || keys.add(it.clientMessageId)) }
+    return buildList {
+        for (row in this@uniqueMessages) {
+            val index = ids[row.id]
+            if (index != null) {
+                if (row.resource != null && get(index).role == "assistant") set(index, row.mergeResource(get(index)))
+                continue
+            }
+            if (row.role == "user" && !row.clientMessageId.isNullOrBlank() && !keys.add(row.clientMessageId)) continue
+            if (row.id.isNotBlank()) ids[row.id] = size
+            add(row)
+        }
+    }
 }
 internal fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
 internal fun JsonObject.strings(key: String) = get(key)?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty()
@@ -837,7 +848,8 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
         if (has("skills")) it.copy(skills = it.skills - internalSkillIds) else it
     }
     val sessions = if (!has("sessions")) previous.sessions else {
-        val rows = snapshot.rows("sessions").map(Conversation::from)
+        val known = previous.sessions.associateBy { it.id }
+        val rows = snapshot.rows("sessions").map { Conversation.from(it).mergeResources(known[it.str("id")]) }
         if (!has("session_ids")) rows else {
             val ids = snapshot.strings("session_ids").toSet() + rows.map { it.id }
             (previous.sessions.filterNot { it.id in ids } + rows)
@@ -872,6 +884,7 @@ class Repository(
     private val isForeground: () -> Boolean = { true }
 ) {
     internal val mcp = McpApi(endpoint)
+    internal val resources = (endpoint as? AuthClient)?.resourceClient() ?: endpoint as? ResourceClient
     private suspend fun request(part: String, method: String = "GET", body: JsonObject? = null) =
         retryMobileRead(method, part.startsWith("/sessions/") && part.endsWith("/read"), isForeground) {
             endpoint.request("/api/v1" + part, method, body)
@@ -960,7 +973,7 @@ class Repository(
             request("/nodes/register-device", "POST", it.payload(identity.subject))
             registered = true
         }
-        val old = previous?.takeIf { it.account?.user_id == identity.user_id }
+        val old = previous?.takeIf { it.account?.user_id == identity.user_id && it.account.subject == identity.subject }
         if (!old?.cursor.isNullOrBlank()) {
             val domains = buildList {
                 if (refreshNodes) add("nodes")
@@ -981,7 +994,9 @@ class Repository(
                 return mergeWorkspace(old!!.copy(account = identity), delta)
             }
         }
-        return mergeWorkspace(Workspace(account = identity), objectAt("/workspace"), full = true)
+        val snapshot = objectAt("/workspace")
+        val known = if (snapshot.has("sessions")) old?.sessions.orEmpty() else emptyList()
+        return mergeWorkspace(Workspace(account = identity, sessions = known), snapshot, full = true)
     }
     internal suspend fun activeChatStreams(): List<LiveChatStream> =
         try { objectAt("/workspace/streams").rows("streams").mapNotNull(LiveChatStream::from) }

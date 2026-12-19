@@ -229,7 +229,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "send_to_bot", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card", "create_pai":
+	case "send_to_bot", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card", "create_pai", "reference_files", "publish_artifact", "propose_transfer":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -265,6 +265,10 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch tool {
+	case "reference_files", "publish_artifact", "propose_transfer":
+		require(modelAction, 403, "use_action required")
+		jsonOut(w, 200, a.createResource(ctx, call, tool, i))
+		return
 	case "create_pai":
 		require(modelAction, 403, "use_action required")
 		taskResult(201, a.createPaiTool(ctx, call, envelope, i, token, r))

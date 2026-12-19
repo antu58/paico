@@ -142,9 +142,13 @@ internal class ReceiveVerifier(private val record: TransferRecord, private val o
 internal class DownloadPublisher(context: Context, private val storage: AppStorage = AppStorage.current(context)) {
     private val resolver = context.contentResolver
     @Synchronized fun publish(file: File, name: String, tree: String?): String =
-        if (tree == null) downloads(file, name) else document(file, name, Uri.parse(tree))
+        if (tree == null) downloads(name) { copy(file, it) } else document(file, name, Uri.parse(tree))
 
-    private fun downloads(file: File, name: String): String {
+    fun saveResource(name: String, write: (OutputStream) -> Unit) = downloads(name) { uri ->
+        resolver.openOutputStream(uri, "w")?.use(write) ?: error("Cannot write file")
+    }
+
+    private fun downloads(name: String, write: (Uri) -> Unit): String {
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val directory = "${Environment.DIRECTORY_DOWNLOADS}/${storage.downloads}/"
         val names = resolver.query(collection, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
@@ -159,7 +163,7 @@ internal class DownloadPublisher(context: Context, private val storage: AppStora
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }) ?: error("Cannot create download")
         try {
-            copy(file, uri)
+            write(uri)
             check(resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) == 1)
             // Provider may further disambiguate a concurrent external insertion.
             val actual = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {

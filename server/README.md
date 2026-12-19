@@ -389,6 +389,18 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 `GET /api/v1/tasks?task_id=…&before_card=0` 返回最近 50 张卡；取最后一条 `created_seq` 作排他游标，或以 `card_id` 精确定位。主人凭任务 ID、`report_id` 和 `offset` 分块读取已提交报告，下一块使用 `next_offset`。消息的 `task_card` 来自只读投影，旧消息仍可读。只把引用写入卡，不复制报告正文、密钥或审批私有载荷。
 
+### 消息资源
+
+[消息资源 v1：三类样例、接口与预览隔离](../packages/protocol/message-resources.md)。按需发现 `resources.files`、`resources.artifact`、`resources.transfer`，只接受当前主人工作台直发轮次。主人设备结果回执也可发引用和作品，不可发传输提案。创建、更新以工具操作 ID 去重；传输由主人在消息卡上确认，工具本身不能执行。
+
+文件每批同源 1–10 个，每个 ≤20 MiB。Core 只保存引用与指纹：来源限本会话主人选定的单个文件或已成功设备执行的工作目录（`activity`），不接受目录打包。下载和跨设备复制复用已认证的设备 WebSocket 与接收器，按 64 KiB 分块校验和转发，不在 Core 落盘；既有 WebRTC 由发送客户端发起，不具备远端按引用读取能力。云电脑仅在明确作为目的地时写入本会话接收目录并计入云空间。移动逐项要求目标回读校验、授权仍有效、源文件身份和内容未变；提交结果不明不会重放或补删。作品版本独立存储，每版上限 64 KiB、每卡 50 版，计入个人云空间。
+
+**隔离接口回归**（仓库根目录，Go 1.26 及模块缓存、Node 22.12+、本地 Docker 缓存 `postgres:16-alpine`）：
+
+- `sh server/test-message-resources.sh test`：断言 MCP 授权和重放、原始字节与版本、跨账号与撤权、混合批次同卡增量、取消、掉线重试、移动二次确认与源保护、重启不重传、云电脑隔离。Core 与设备 Go 测试交叉编译后在临时 Linux 容器内运行；本机 MCP 桥接回放使用同一容器的独立临时库和合成文件；无真实移动、模型或共享服务。关注实际收集数、跳过和退出码。
+- `sh server/test-message-resources.sh preview`：本机 Go 服务对接独立 Docker 数据库，仅联调，**不能替代断言回归**。终端输出 5 分钟有效的回环随机端口和完整会话消息 URL；读取 `items`，同源调用资源路由，重新 GET 按 rev 对比。测试代理只转发这两类路径，Host 为目标回环地址，不携带 Origin、Cookie、Authorization；测试层注入固定合成身份，不开放跨域或生产调试入口。四端 UI、真实网关登录及通知链路需另验。
+- 两种模式均自动回收本次容器、schema 和文件。重启脚本即重建样例；异常退出仅对终端显示的本次临时容器执行 `docker stop <ID>`，不清理其他实例。
+
 ### 会话附件
 
 `Attachment = {id, filename, mime_type, size_bytes, kind:"image"|"file", content_url, deleting?}`；`content_url` 为 `/api/v1/attachments/{id}/content`，不含访问令牌。所有接口须当前账户 Bearer 鉴权。

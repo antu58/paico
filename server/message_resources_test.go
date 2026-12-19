@@ -1,0 +1,429 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	process "os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const resourceAPI = "/api/v1/message-resources/"
+
+type resourceFixture struct {
+	*collaborationFixture
+	root, activity string
+}
+
+func syntheticResources(t *testing.T) *resourceFixture {
+	t.Helper()
+	a := platformTestApp(t)
+	p, bot := reauditOwner(t, a)
+	ctx := context.Background()
+	c := testOwnerToolTurn(ctx, a, p, bot)
+	c.SourceMessageID = id()
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content,queue_input) VALUES($1,$2,'user',$3,'请预览并传输这些示例文件','{"owner_workbench":true}')`, c.SourceMessageID, c.Session, c.Turn)
+	c.issueTools(map[string]any{})
+	token := digest(id())
+	a.calls[token] = c
+	f := &resourceFixture{collaborationFixture: &collaborationFixture{t: t, a: a, ctx: ctx, p: p, origin: c.Session, turn: c.Turn, sender: token}}
+	var err error
+	f.root, err = os.MkdirTemp("", "paico-synthetic-")
+	must(err)
+	t.Cleanup(func() { _ = os.RemoveAll(f.root) })
+	for _, node := range []string{"source", "target"} {
+		must(os.Mkdir(f.path(node, ""), 0700))
+	}
+	for _, name := range []string{"report.txt", "chart.csv", "draft.md", "notes.txt"} {
+		must(os.WriteFile(f.path("source", name), []byte("示例文件 "+name+"\n"+strings.Repeat("x", 70000)), 0600))
+	}
+	must(os.WriteFile(f.path("target", "chart.csv"), []byte("original"), 0600))
+	// Separate unprivileged loopback node connection. Never expose the node route through the UI preview.
+	addr := "/" + id()
+	var connections sync.WaitGroup
+	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != addr || r.Header.Get("Origin") != "" {
+			http.NotFound(w, r)
+			return
+		}
+		connections.Add(1)
+		defer connections.Done()
+		a.nodeSocket(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
+	})))
+	t.Cleanup(func() { srv.Close(); connections.Wait() })
+	cmd := process.Command("go", "test", "../node-runner", "-run", "^TestSyntheticResourcePeer$", "-count=1", "-timeout=9m")
+	if os.Getenv("PAICO_SYNTHETIC_CONTAINER") == "1" {
+		cmd = process.Command("/tmp/node-runner.test", "-test.run=^TestSyntheticResourcePeer$", "-test.timeout=9m")
+	}
+	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"), "TMPDIR=" + os.TempDir(), "GOPROXY=off", "PAICO_SYNTHETIC_PEER=" + string(mustJSON(map[string]string{"URL": "ws" + strings.TrimPrefix(srv.URL, "http") + addr, "User": p.UserID, "Root": f.root}))}
+	cmd.Stderr = os.Stderr
+	cmd.Stdout = os.Stdout
+	must(cmd.Start())
+	t.Cleanup(func() {
+		a.nodesMu.Lock()
+		for _, n := range a.nodes {
+			_ = n.ws.Close()
+		}
+		a.nodesMu.Unlock()
+		if err := cmd.Wait(); err != nil {
+			t.Error(err)
+		}
+	})
+	deadline := time.Now().Add(time.Minute)
+	for {
+		a.nodesMu.Lock()
+		ready := len(a.nodes) == 2
+		a.nodesMu.Unlock()
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("synthetic devices unavailable")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	f.activity = reauditInsertWorker(a, p, bot, "source", "codex", "succeeded", c.Session)
+	exec(ctx, a.db, "UPDATE workers SET local_path=$2,root_origin='owner_workbench' WHERE id=$1", f.activity, f.path("source", ""))
+	return f
+}
+func (f *resourceFixture) path(node, name string) string { return filepath.Join(f.root, node, name) }
+func (f *resourceFixture) action(kind string, args map[string]any, status int, op ...string) string {
+	f.t.Helper()
+	m := f.tool(f.sender, "use_action", map[string]any{"action": "resources." + kind, "input": args}, status, op...)
+	key, _ := m["message_id"].(string)
+	return key
+}
+func (f *resourceFixture) files(mode string, names ...string) resourceCard {
+	f.t.Helper()
+	paths := []string{}
+	for _, name := range names {
+		paths = append(paths, f.path("source", name))
+	}
+	args := map[string]any{"device": "source", "title": "示例文件", "activity": f.activity, "paths": paths}
+	kind := "files"
+	if mode != "" {
+		kind = "transfer"
+		args["operation"] = mode
+		args["target"] = "target"
+	}
+	return f.get(f.action(kind, args, 200))
+}
+func (f *resourceFixture) get(key string) resourceCard {
+	f.t.Helper()
+	w := callPlatform(f.t, f.a, "GET", resourceAPI+key, "getMessageResource", "", false, 200)
+	var card resourceCard
+	must(json.Unmarshal(w.Body.Bytes(), &card))
+	return card
+}
+func (f *resourceFixture) control(card resourceCard, action string, status int) resourceCard {
+	f.t.Helper()
+	w := callPlatform(f.t, f.a, "POST", resourceAPI+card.ID+"/"+action, "controlMessageTransfer", fmt.Sprintf(`{"rev":%d}`, card.Rev), false, status)
+	var result resourceCard
+	must(json.Unmarshal(w.Body.Bytes(), &result))
+	return result
+}
+func (f *resourceFixture) wait(card resourceCard, status string) resourceCard {
+	f.t.Helper()
+	reauditWait(f.t, f.a, `SELECT FROM session_messages WHERE id=$1 AND queue_input#>>'{resource_card,status}'<>'running'`, card.ID)
+	got := f.get(card.ID)
+	if got.Status != status || got.Rev <= card.Rev {
+		f.t.Fatalf("expected %s after rev %d: %+v", status, card.Rev, got)
+	}
+	return got
+}
+func (f *resourceFixture) artifact() string {
+	args := map[string]any{"name": "design.html", "title": "界面草稿", "mime_type": "text/html", "content": "<h1>v1</h1>"}
+	op := digest(id())
+	key := f.action("artifact", args, 200, op)
+	if f.action("artifact", args, 200, op) != key {
+		f.t.Fatal("replayed creation")
+	}
+	args["message_id"], args["expected_version"], args["content"] = key, 1, "<h1>v2</h1><script>throw 1</script>"
+	if f.action("artifact", args, 200) != key {
+		f.t.Fatal("update changed ID")
+	}
+	f.action("artifact", args, 409)
+	return key
+}
+func TestMessageResourceIntegration(t *testing.T) {
+	f := syntheticResources(t)
+	a := f.a
+	f.action("files", map[string]any{"device": "source", "title": "denied", "paths": []string{f.path("source", "draft.md")}}, 403)
+	f.action("files", map[string]any{"device": "source", "title": "denied", "paths": []string{f.path("target", "chart.csv")}, "activity": f.activity}, 403)
+	files := f.files("", "report.txt", "chart.csv")
+	read := func(i int, status int) *httptest.ResponseRecorder {
+		return callPlatform(t, a, "GET", resourceAPI+files.ID+"/files/"+files.Items[i].ID, "readMessageFile", "", false, status)
+	}
+	for i, item := range files.Items {
+		w := read(i, 200)
+		b, err := os.ReadFile(f.path("source", item.Name))
+		must(err)
+		if w.Body.String() != string(b) || w.Body.Len() != int(item.Size) {
+			t.Fatal("truncated")
+		}
+	}
+	f.action("artifact", map[string]any{"title": "size", "name": "large.txt", "content": strings.Repeat("界", 22000), "mime_type": "text/plain"}, 413)
+	f.action("artifact", map[string]any{"title": "format", "name": "large.sh", "content": "not run", "mime_type": "text/plain"}, 400)
+	before := storageSnapshot(f.ctx, a.db, f.p.UserID)
+	key := f.artifact()
+	artifact := f.get(key)
+	after := storageSnapshot(f.ctx, a.db, f.p.UserID)
+	if after.BotUsedBytes-before.BotUsedBytes != artifact.Versions[0].Size+artifact.Versions[1].Size {
+		t.Fatal("artifact versions not charged")
+	}
+	if len(artifact.Versions) != 2 || artifact.Rev != 2 {
+		t.Fatal(artifact)
+	}
+	for i, body := range []string{"<h1>v1</h1>", "<h1>v2</h1><script>throw 1</script>"} {
+		w := callPlatform(t, a, "GET", resourceAPI+key+fmt.Sprintf("/versions/%d", i+1), "readArtifactVersion", "", false, 200)
+		if w.Body.String() != body || !strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment") || !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox") {
+			t.Fatal("unsafe artifact")
+		}
+	}
+	msgs := callPlatform(t, a, "GET", "/api/v1/sessions/"+f.origin+"/messages", "listChatSessionMessages", "", false, 200).Body.String()
+	if !strings.Contains(msgs, "resource_card") || strings.Contains(msgs, "<script>") || strings.Contains(msgs, "resource_sources") || strings.Contains(msgs, f.root) || !strings.Contains(msgs, `"resource_card":null`) {
+		t.Fatal("message projection")
+	}
+	other := actor{UserID: a.initUser(f.ctx, "synthetic-other"), Subject: "synthetic-other"}
+	for _, endpoint := range []string{files.ID, files.ID + "/files/" + files.Items[0].ID, key + "/versions/1"} {
+		r := httptest.NewRequest("GET", resourceAPI+endpoint, nil)
+		parts := strings.Split(endpoint, "/")
+		r.SetPathValue("id", parts[0])
+		if len(parts) == 3 {
+			r.SetPathValue(strings.TrimSuffix(parts[1], "s"), parts[2])
+		}
+		w := httptest.NewRecorder()
+		recoverHTTP(http.HandlerFunc(a.messageResource)).ServeHTTP(w, r.WithContext(context.WithValue(f.ctx, contextKey{}, other)))
+		if w.Code != 404 {
+			t.Fatal("cross-account read", w.Code)
+		}
+	}
+	cursor := workspaceCursorAt(f.ctx, a.db, f.p.UserID).encode()
+	card := f.files("move", "report.txt", "chart.csv")
+	r := httptest.NewRequest("POST", resourceAPI+card.ID+"/confirm", strings.NewReader(`{"rev":1}`))
+	r.SetPathValue("id", card.ID)
+	r.SetPathValue("action", "confirm")
+	w := httptest.NewRecorder()
+	recoverHTTP(http.HandlerFunc(a.messageResource)).ServeHTTP(w, r.WithContext(context.WithValue(f.ctx, contextKey{}, other)))
+	if w.Code != 404 || f.get(card.ID).Status != "pending" {
+		t.Fatal("cross-account confirmation")
+	}
+	card = f.control(card, "cancel", 200)
+	card = f.control(card, "retry", 200)
+	if card.Status != "pending" {
+		t.Fatal("move auto-confirmed")
+	}
+	f.control(card, "confirm", 200)
+	f.control(card, "confirm", 409)
+	batch := f.wait(card, "partial")
+	if batch.Items[0].Retryable || batch.Items[0].Done != batch.Items[0].Size || batch.Items[1].Error != "CONFLICT" || !batch.Items[1].Retryable {
+		t.Fatal(batch)
+	}
+	if _, e := os.Stat(f.path("source", "report.txt")); !os.IsNotExist(e) {
+		t.Fatal("verified source not moved")
+	}
+	if b, _ := os.ReadFile(f.path("target", "chart.csv")); string(b) != "original" {
+		t.Fatal("overwrote target")
+	}
+	if _, e := os.Stat(f.path("source", "chart.csv")); e != nil {
+		t.Fatal("failed source removed")
+	}
+	read(0, 404)
+	must(os.Remove(f.path("target", "chart.csv")))
+	retry := f.control(batch, "retry", 200)
+	f.control(batch, "retry", 409)
+	if retry.Status != "pending" || retry.Items[0] != batch.Items[0] || retry.Items[1].Status != "pending" {
+		t.Fatal(retry)
+	}
+	f.control(retry, "confirm", 200)
+	done := f.wait(retry, "completed")
+	f.control(done, "retry", 409)
+	delta := callPlatform(t, a, "GET", "/api/v1/workspace/delta?since="+cursor, "workspaceDelta", "", false, 200).Body.String()
+	if !strings.Contains(delta, card.ID) || !strings.Contains(delta, "completed") || strings.Contains(delta, "resource_sources") {
+		t.Fatal("delta omitted updated transfer")
+	}
+	if !exists(f.ctx, a.db, `SELECT FROM event_outbox WHERE type='message.created' AND resource_id=$1 AND payload->>'session_id'=$2 AND payload->>'operation'='update'`, card.ID, f.origin) {
+		t.Fatal("missing message invalidation")
+	}
+	// Stall the destination writer at the start of a real run. A rev-fenced
+	// cancellation must beat all later acknowledgements and never publish.
+	cancelCard := f.files("move", "notes.txt")
+	target, _, _ := a.resourceNode(f.ctx, f.p, "target", "")
+	func() {
+		target.mu.Lock()
+		defer target.mu.Unlock()
+		f.control(cancelCard, "confirm", 200)
+		reauditWait(t, a, `SELECT FROM session_messages WHERE id=$1 AND queue_input#>>'{resource_card,items,0,status}'='running'`, cancelCard.ID)
+		canceled := f.control(f.get(cancelCard.ID), "cancel", 200)
+		if canceled.Status != "canceled" || !canceled.Items[0].Retryable {
+			t.Fatal(canceled)
+		}
+	}()
+	copy := f.files("copy", "draft.md")
+	exec(f.ctx, a.db, "UPDATE agent_nodes SET online=false WHERE user_id=$1 AND id='source'", f.p.UserID)
+	if !strings.Contains(read(1, 409).Body.String(), "NODE_OFFLINE") {
+		t.Fatal("offline code")
+	}
+	f.control(copy, "confirm", 200)
+	blocked := f.wait(copy, "failed")
+	if !blocked.Items[0].Retryable || blocked.Items[0].Error != "NODE_OFFLINE" {
+		t.Fatal(blocked)
+	}
+	exec(f.ctx, a.db, "UPDATE agent_nodes SET online=true WHERE user_id=$1 AND id='source'", f.p.UserID)
+	resumed := f.control(blocked, "retry", 200)
+	if resumed.Status != "running" {
+		t.Fatal("copy retry requires an extra confirmation")
+	}
+	f.wait(resumed, "completed")
+	if f.get(cancelCard.ID).Status != "canceled" {
+		t.Fatal("late acknowledgement revived canceled generation")
+	}
+	if _, err := os.Stat(f.path("source", "notes.txt")); err != nil {
+		t.Fatal("canceled source removed")
+	}
+	if _, err := os.Stat(f.path("target", "notes.txt")); !os.IsNotExist(err) {
+		t.Fatal("canceled delivery published")
+	}
+	if _, err := os.Stat(f.path("source", "draft.md")); err != nil {
+		t.Fatal("copy removed source")
+	}
+	must(os.WriteFile(f.path("source", "draft.md"), []byte("changed"), 0600))
+	files = f.files("", "draft.md")
+	must(os.WriteFile(f.path("source", "draft.md"), []byte("changed again"), 0600))
+	read(0, 409)
+	exec(f.ctx, a.db, `UPDATE workers SET status='failed' WHERE id=$1`, f.activity)
+	read(0, 403)
+	local := localFileRef{NodeID: "source", DeviceName: "source", Path: f.path("source", "notes.txt"), Name: "notes.txt"}
+	exec(f.ctx, a.db, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('local_files',$2::jsonb) WHERE role='user' AND session_id=$1`, f.origin, string(mustJSON([]localFileRef{local})))
+	files = f.get(f.action("files", map[string]any{"title": "选中的文件", "device": "source", "paths": []string{local.Path}}, 200))
+	read(0, 200)
+	exec(f.ctx, a.db, `UPDATE session_messages SET queue_input=queue_input-'local_files' WHERE role='user' AND session_id=$1`, f.origin)
+	read(0, 403)
+}
+
+func TestMessageResourcePolicy(t *testing.T) {
+	direct := callContext{Permission: "plain_chat", Session: id(), Turn: id(), RootOrigin: originOwner, WorkspaceWriteMode: "direct"}
+	for _, tc := range []struct {
+		kind            string
+		files, transfer bool
+	}{{"owner", true, true}, {"device", true, false}, {"external", false, false}, {"ingress", false, false}, {"scheduled", false, false}, {"stale", false, false}} {
+		c := direct
+		switch tc.kind {
+		case "device":
+			c.WorkspaceWriteMode = "continuation"
+			c.Collaboration = true
+			c.AllowOwnerWorkerMemorySave = true
+		case "external":
+			c.External = true
+		case "ingress":
+			c.IngressID = id()
+			c.WorkspaceWriteMode = "ingress"
+			c.TrustMode = fullTrust
+			c.SourceMessageID = c.IngressID
+		case "scheduled":
+			c.WorkspaceWriteMode = "continuation"
+			c.Scheduled = true
+			c.RootOrigin = originSchedule
+		case "stale":
+			c.WorkspaceWriteMode = "none"
+		}
+		payload := map[string]any{}
+		c.issueTools(payload)
+		tools := payload["allowed_tools"].([]string)
+		if slices.Contains(tools, "reference_files") != tc.files || slices.Contains(tools, "publish_artifact") != tc.files || slices.Contains(tools, "propose_transfer") != tc.transfer {
+			t.Fatal(tc.kind, tools)
+		}
+	}
+}
+
+func TestMessageMoveUnverified(t *testing.T) {
+	f := syntheticResources(t)
+	for _, name := range []string{"corrupt.txt", "bad-ack.txt"} {
+		must(os.WriteFile(f.path("source", name), []byte("original"), 0600))
+		card := f.files("move", name)
+		f.control(card, "confirm", 200)
+		failed := f.wait(card, "failed")
+		if failed.Items[0].Error != "DELIVERY_UNKNOWN" || failed.Items[0].Retryable {
+			t.Fatal(failed)
+		}
+		f.control(failed, "retry", 409)
+		if b, err := os.ReadFile(f.path("source", name)); err != nil || string(b) != "original" {
+			t.Fatalf("%s: source not preserved", name)
+		}
+		want := "original"
+		if name == "corrupt.txt" {
+			want = "!riginal"
+		}
+		if b, err := os.ReadFile(f.path("target", name)); err != nil || string(b) != want {
+			t.Fatalf("%s: expected fault did not occur", name)
+		}
+	}
+}
+
+func TestMessageTransferRecovery(t *testing.T) {
+	a := platformTestApp(t)
+	p, bot := reauditOwner(t, a)
+	ctx := context.Background()
+	c := testOwnerToolTurn(ctx, a, p, bot)
+	rec := resourceRecord{Card: resourceCard{ID: id(), Schema: 1, Kind: "transfer", Rev: 4, Status: "running", Operation: "copy", Items: []resourceItem{{ID: "a", Status: "completed"}, {ID: "b", Status: "running"}, {ID: "c", Status: "pending"}, {ID: "d", Status: "failed", Error: "SOURCE_RETAINED"}}}, Committing: "b"}
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input) VALUES($1,$2,'assistant','transfer',$3)`, rec.Card.ID, c.Session, string(mustJSON(rec)))
+	tx(ctx, a.db, func(t *sql.Tx) { interruptMessageTransfers(ctx, t) })
+	rec = loadResource(ctx, a.db, p, rec.Card.ID)
+	if rec.Card.Status != "partial" || rec.Card.Rev != 5 || rec.Card.Items[1].Retryable || rec.Card.Items[1].Error != "DELIVERY_UNKNOWN" || !rec.Card.Items[2].Retryable {
+		t.Fatal(rec.Card)
+	}
+	rec.control("retry", 5)
+	if rec.Card.Status != "running" || rec.Card.Items[0].Status != "completed" || rec.Card.Items[1].Status != "failed" || rec.Card.Items[2].Status != "pending" || rec.Card.Items[3].Status != "failed" {
+		t.Fatal("unsafe replay")
+	}
+}
+
+func TestMessageResourcePreview(t *testing.T) {
+	if os.Getenv("PAICO_RESOURCE_PREVIEW") != "1" {
+		t.Skip("opt-in preview, not a regression test")
+	}
+	f := syntheticResources(t)
+	f.files("", "draft.md", "notes.txt")
+	f.artifact()
+	batch := f.files("copy", "report.txt", "chart.csv")
+	f.control(batch, "confirm", 200)
+	f.wait(batch, "partial")
+	f.files("move", "notes.txt")
+	mux := http.NewServeMux()
+	for _, rt := range f.a.routes() {
+		if !strings.HasPrefix(rt.Path, resourceAPI) && rt.Op != "listChatSessionMessages" {
+			continue
+		}
+		mux.HandleFunc(rt.Method+" "+rt.Path, func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.Host, "127.0.0.1:") || r.Header.Get("Origin") != "" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+				http.NotFound(w, r)
+				return
+			}
+			r.Header = make(http.Header)
+			r.RemoteAddr = f.a.gatewayIP + ":1"
+			for k, v := range map[string]string{"X-Gateway-Service": "skiff", "X-Gateway-Operation-ID": rt.Op, "X-Gateway-Authenticated": "true", "X-Gateway-Context-Version": "1", "X-Gateway-Principal-Type": "user", "X-Gateway-Issuer": f.a.issuer, "X-User-Subject": f.p.Subject, "X-User-Token-Expires-At": f.p.Expires.Format(time.RFC3339Nano)} {
+				r.Header.Set(k, v)
+			}
+			f.a.auth(rt.Op, rt.Handler)(w, r)
+		})
+	}
+	srv := httptest.NewServer(recoverHTTP(mux))
+	defer srv.Close()
+	t.Logf("Synthetic message snapshot (5 minutes): %s/api/v1/sessions/%s/messages", srv.URL, f.origin)
+	ctx, stop := signal.NotifyContext(t.Context(), os.Interrupt)
+	defer stop()
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Minute):
+	}
+}

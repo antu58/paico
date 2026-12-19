@@ -20,7 +20,7 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-const transferChunk = 64 << 10
+const transferChunk = protocol.ResourceChunk
 
 type fileReceiveError struct {
 	reason string
@@ -53,6 +53,7 @@ func validTransfer(t protocol.Transfer) bool {
 }
 
 type fileReceiver struct {
+	done     chan struct{}
 	root     *os.Root
 	file     *os.File
 	path     string
@@ -103,6 +104,9 @@ func (r *fileReceiver) write(data []byte) error {
 	return nil
 }
 func (r *fileReceiver) finish() (string, error) {
+	return r.publish(true)
+}
+func (r *fileReceiver) publish(rename bool) (string, error) {
 	if r.written != r.transfer.FileSize || hex.EncodeToString(r.digest.Sum(nil)) != r.transfer.SHA256 {
 		return "", &fileReceiveError{reason: protocol.TransferChecksumFailure}
 	}
@@ -120,7 +124,7 @@ func (r *fileReceiver) finish() (string, error) {
 			name = fmt.Sprintf("%s (%d)%s", base, suffix, ext)
 		}
 		err := r.root.Link(r.path, name)
-		if errors.Is(err, os.ErrExist) {
+		if rename && errors.Is(err, os.ErrExist) {
 			continue
 		}
 		if err != nil {

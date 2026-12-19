@@ -31,7 +31,10 @@ test("side effects forward a stable typed operation independent of the HTTP atte
   const mcp=await startSkiffMCP({callback:await listen(core)});
   try {
     const token=mcp.issueGrant(body(userA,tokenA,complete));
-    for(const params of [{name:"send_card",arguments:{to:"device:Mac",description:"fixture"}},use("secrets.export_card",{handles:["test"]})]){
+    for(const params of [{name:"send_card",arguments:{to:"device:Mac",description:"fixture"}},use("secrets.export_card",{handles:["test"]}),
+      use("resources.files",{title:"batch",device:"desk",paths:["/report.txt"]}),
+      use("resources.transfer",{title:"copy",device:"desk",paths:["/report.txt"],target:"cloud",operation:"copy"}),
+      use("resources.artifact",{title:"design",name:"design.html",mime_type:"text/html",content:"<h1>draft</h1>"})]){
       received.length=0;
       for(const id of [8,8,"8",9]){
         const response=await fetch(mcp.url,{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},
@@ -344,8 +347,18 @@ test("secret writes and handoffs require their own grants and validated input",(
     assert.ok(!authorizeTool(complete,"use_action",{action:"secrets.save",input:{...save,...invalid}}));
 });
 
+test("message resource discovery stays on demand and within the issued grant",()=>{
+  for(const [query,kind] of [["下载文件","files"],["移动文件","transfer"],["图表","artifact"]]){
+    const action="resources."+kind;
+    assert.equal(findActions(complete,query).actions[0].action,action);
+    assert.equal(findActions({allowed_tools:["lookup_nodes"]},action).actions,undefined);
+    assert.ok(!allowedTools(complete).some(t=>t.name===catalog[action].backend));
+  }
+  assert.equal(authorizeTool(complete,"use_action",{action:"resources.transfer",input:{title:"test",device:"desk",target:"cloud",paths:["/file"],operation:"move",confirmed:true}}),false);
+});
+
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,27);
+  assert.equal(Object.keys(catalog).length,30);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -360,6 +373,7 @@ test("all registered actions are discoverable with one grant and closed input, w
     const sample=f=>f.enum?.[0]??({string:"value",integer:1,boolean:false,object:{},array:["x"]})[f.type];
     const input=Object.fromEntries([...op.required,...(op.anyOf??op.oneOf??[[]])[0]].map(k=>[k,sample(op.properties[k])]));
     if(action==="cards.send")input.to="device";
+    if(input.paths)input.paths=["/sample.txt"];
     if(action==="secrets.save")input.value="fixture";
     if(op.timing)input.cron_expr="0 0 * * *";
     assert.equal(authorizeTool(grant,"use_action",{action,input}),true,action);
