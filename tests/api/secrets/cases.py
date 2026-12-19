@@ -122,4 +122,20 @@ def handoff(f):
     audit(f, bot, sid, first, second)
 
 
-CASES = [('S-1', secure), ('S-2', convenient), ('S-3', handoff)]
+def revoked(f):
+    """授权后撤销，原派派再次派工被拒且不创建作业"""
+    bot, sid = f.pair()
+    value = canary()
+    row = create(f, bot, value)
+    updated = f.api.call('PATCH', '/secrets/' + row['id'],
+                         {'if_updated_at': row['updated_at'], 'authorized_bot_ids': []})
+    require(updated['authorized_bot_ids'] == [] and updated['enabled'], '未单独撤销授权')
+    f.api.post(f'/bots/{bot}/workers', {'task': '只读校验', 'node_id': 'cloud',
+               'secret_refs': [f.tag]}, 403)
+    require(not any(w['bot_id'] == bot for w in f.api.get('/workers')) and not f.bot_tasks(bot),
+            '撤权后仍创建任务或作业')
+    opaque(updated, value)
+    audit(f, bot, sid, value)
+
+
+CASES = [('S-1', secure), ('S-2', convenient), ('S-3', handoff), ('S-4', revoked)]

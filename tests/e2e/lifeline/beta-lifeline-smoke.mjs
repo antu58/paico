@@ -327,6 +327,17 @@ export class Smoke {
   async chat(bot, session, message, options = {}) {
     return this.api.post(API + '/bots/' + bot + '/chat', { session_id: session, message, ...options }, [200, 202]);
   }
+  async answer(bot, session, message) {
+    const ack = await this.chat(bot, session, message);
+    assert.ok(ack.message_id, 'missing chat receipt');
+    // A 200 can acknowledge a queued personal turn without any answer.
+    return this.until('matching assistant reply', async () => {
+      const rows = (await this.messages(session)).filter(m => m.role === 'assistant' &&
+        m.reply_to_message_id === ack.message_id);
+      assert.ok(rows.length <= 1 && rows[0]?.status !== 'failed', 'duplicate or failed answer');
+      return rows[0]?.status === 'sent' && rows[0].content;
+    });
+  }
   // Test-side bounded reconciliation after SSE events; the small timeout is
   // a watchdog for an otherwise missed event, not a production polling loop.
   async until(label, check, timeout = this.opts.timeout) {
@@ -356,8 +367,8 @@ export class Smoke {
     const core = await this.memory(bot);
     if (/\(详见 memory\/[a-z0-9][a-z0-9_-]*\.md\)/.test(core)) {
       const checkSession = await this.session(bot, 'M1 topic verify');
-      const recalled = await this.chat(bot, checkSession, '请读取你刚保存的跨工程目录与技术约定（含对应主题笔记），逐字列出全部路径、接口和约定。');
-      contains(recalled.text ?? '', this.memoryParts, 'M1 two-layer memory recall');
+      const recalled = await this.answer(bot, checkSession, '请读取你刚保存的跨工程目录与技术约定（含对应主题笔记），逐字列出全部路径、接口和约定。');
+      contains(recalled, this.memoryParts, 'M1 two-layer memory recall');
     } else {
       contains(core, this.memoryParts, 'M1 durable core memory');
       assert.ok(!this.memoryParts.some(part => (payload(saved).summary ?? '').includes(part)), 'SSE summary must not echo private memory');
@@ -367,14 +378,14 @@ export class Smoke {
   async M2() {
     await this.M1();
     const session = await this.session(this.memoryBot, 'M2 new');
-    const answer = await this.chat(this.memoryBot, session, '我之前让你长期记住的跨工程目录、接口和 token/api_key 约定是什么？逐字列出。');
-    contains(answer.text ?? '', this.memoryParts, 'M2 new-session recall');
+    const answer = await this.answer(this.memoryBot, session, '我之前让你长期记住的跨工程目录、接口和 token/api_key 约定是什么？逐字列出。');
+    contains(answer, this.memoryParts, 'M2 new-session recall');
     const peer = await this.bot('memory peer');
     const shared = await this.project('shared memory', { bot_ids: [this.memoryBot, peer], context_note: this.memoryFact });
     contains((await this.api.get(API + '/projects/' + shared.id)).context_note, this.memoryParts, 'M2 project context');
     const peerSession = await this.session(peer, 'M2 peer');
-    const recalled = await this.chat(peer, peerSession, '请查询共享项目编号 ' + shared.code + ' 的共享档案，逐字说明其中的工程目录、接口和技术约定。');
-    contains(recalled.text ?? '', this.memoryParts, 'M2 cross-member recall');
+    const recalled = await this.answer(peer, peerSession, '请查询共享项目编号 ' + shared.code + ' 的共享档案，逐字说明其中的工程目录、接口和技术约定。');
+    contains(recalled, this.memoryParts, 'M2 cross-member recall');
   }
   async M3() {
     await this.M1();
@@ -383,9 +394,9 @@ export class Smoke {
     if (/\(详见 memory\/[a-z0-9][a-z0-9_-]*\.md\)/.test(core)) {
       assert.doesNotMatch(core, /12\s*小时/, 'M3 old convention remains in core');
       const checkSession = await this.session(this.memoryBot, 'M3 topic verify');
-      const recalled = await this.chat(this.memoryBot, checkSession, '请读取你最新保存的 ' + this.prefix + ' 跨工程目录、接口与当前生效的登录 token 有效期（只列出当前最新生效值，不要提旧值）。');
-      contains(recalled.text ?? '', ['18', ...this.memoryParts.filter(x => x !== '12')], 'M3 two-layer corrected fact');
-      assert.doesNotMatch(recalled.text ?? '', /12\s*小时/, 'M3 old convention remains in topic');
+      const recalled = await this.answer(this.memoryBot, checkSession, '请读取你最新保存的 ' + this.prefix + ' 跨工程目录、接口与当前生效的登录 token 有效期（只列出当前最新生效值，不要提旧值）。');
+      contains(recalled, ['18', ...this.memoryParts.filter(x => x !== '12')], 'M3 two-layer corrected fact');
+      assert.doesNotMatch(recalled, /12\s*小时/, 'M3 old convention remains in topic');
     } else {
       contains(core, ['18', ...this.memoryParts.filter(x => x !== '12')], 'M3 corrected fact');
       assert.doesNotMatch(core, /12\s*小时/, 'M3 old convention remains');
@@ -496,12 +507,17 @@ export class Smoke {
     assert.ok([one,two].every(p => before.some(([id]) => id === p.id)));
     const result = await this.chat(bot, session, '我发现两个可能有关联的目录，分别对应 ' + one.name + ' 和 ' + two.name +
       '，不确定归属。请帮我看看是否需要把这些候选纳入项目，先确认归属，不要擅自批量建项或派工。');
-    const messages = await this.messages(session);
-    const asks = messages.some(m => m.role === 'assistant' && m.status === 'sent' &&
-      (m.question_card?.kind === 'project-relation' && m.question_card.relation?.proposal_id ||
-       m.reply_to_message_id === result.message_id && /[？?]/.test(m.content) &&
-       ['晨星开发','晨星改造'].every(name => m.content.includes(name))));
-    assert.ok(asks, 'C4 missing candidate-specific confirmation');
+    const reply = await this.until('C4 matching reply or card', async () => {
+      const messages = await this.messages(session);
+      const turn = messages.find(m => m.id === result.message_id)?.turn_id;
+      return messages.find(m => m.role === 'assistant' && m.status === 'sent' &&
+        (m.reply_to_message_id === result.message_id || turn && (m.turn_id === turn || m.activity_turn_id === turn) && m.question_card));
+    });
+    const proposal = reply.question_card?.relation;
+    assert.ok(reply.question_card?.kind === 'project-relation' && proposal?.proposal_id &&
+      [one,two].some(p => proposal.code === p.code || proposal.name === p.name) ||
+      /[？?]/.test(reply.content) && ['晨星开发','晨星改造'].every(name => reply.content.includes(name)),
+      'C4 missing candidate-specific confirmation');
     assert.ok(JSON.stringify(await relations()) === JSON.stringify(before), 'C4 project relations changed');
     assert.equal((await this.workers(session)).length, 0, 'C4 dispatched before confirmation');
   }
@@ -578,6 +594,7 @@ export class Smoke {
       });
       assert.equal(final.status, 'succeeded');
       const delta = await this.api.get(API + '/workspace/delta?since=' + encodeURIComponent(before.cursor) + '&session_ids=' + c.session);
+      assert.ok(delta.resync_required || delta.cursor && delta.cursor !== before.cursor, 'C6 cursor did not advance');
       const recovered = delta.resync_required ? await this.snapshot() : {...before,...delta};
       const current = await this.snapshot();
       const history = (await this.tasks(c.session)).find(t => t.id === c.task.id);

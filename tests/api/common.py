@@ -23,6 +23,10 @@ class Check(Exception):
     """Only pass literal, public labels here, never response or input text."""
 
 
+class WaitExpired(Check):
+    pass
+
+
 class Partial(Check):
     """A required measurement is unavailable, not a pass."""
 
@@ -106,6 +110,7 @@ class Client:
             }).encode()
             with self.open(Request(self.base + '/oauth2/token', form), (200,)) as r:
                 data = json.load(r)
+            require(set(data.get('scope', '').split()) == {'openid', 'profile', 'skiff.access'}, '业务票据权限不符')
             ttl = float(data['expires_in'])
             token = data['access_token']
             require(math.isfinite(ttl) and ttl > 0 and isinstance(token, str) and token,
@@ -152,7 +157,7 @@ class Client:
             old = view.get('chat') or {}
             account = 'oauth_google' if engine == 'agy' else engine or old.get('account_id')
             selected = next((x for x in view['accounts'] if x['id'] == account), None)
-            if not selected or selected['status'] != 'ready' or not ACCOUNT.fullmatch(account):
+            if not account or not selected or selected['status'] != 'ready' or not ACCOUNT.fullmatch(account):
                 raise Blocked('请在隔离账号连接选定引擎')
             models = self.get('/cloud/agents?account_id=' + account)['models']
             if not model and account == old.get('account_id'):
@@ -176,6 +181,7 @@ class Fixture:
         self.unconfirmed = set()
         self.prior_secrets = None
         self.callbacks, self.metrics = [], []
+        self.sent = set()
 
     def defer(self, fn, *args):
         self.callbacks.append((fn, args))
@@ -187,7 +193,7 @@ class Fixture:
             if result:
                 return result
             if time.monotonic() >= end:
-                raise Check(label)
+                raise WaitExpired(label)
             time.sleep(1)
 
     def bot(self, suffix='A'):
@@ -215,9 +221,16 @@ class Fixture:
         return self.api.get(f'/sessions/{sid}/messages')['items']
 
     def send(self, sid, message):
-        return self.api.post(f'/bots/{self.sessions[sid]}/chat', {
+        ack = self.api.post(f'/bots/{self.sessions[sid]}/chat', {
             'session_id': sid, 'message': message, 'client_message_id': uid(),
             'delivery': 'queue'}, 200, 202)
+        self.sent.add(ack['message_id'])
+        return ack
+
+    def verify_execution(self):
+        if self.api.target and self.sent:
+            actual = self.evidence('executions', self.sent)
+            require(all(row == self.api.target for row in actual), '独立执行记录与指定模型不符')
 
     def reply(self, sid, mid, heartbeat=None):
         def find():
@@ -241,8 +254,9 @@ class Fixture:
                     sessions = self.api.get(f'/bots/{self.sessions[sid]}/sessions')['items']
                     if any(s['id'] == sid and s['active_turn_id'] != turn for s in sessions):
                         return card
-        reply = self.until(find, '未收到本轮回复')
+        reply = self.until(find, '等待本轮回复超时')
         if self.api.target:
+            self.sent.add(mid)
             sessions = self.api.get(f'/bots/{self.sessions[sid]}/sessions')['items']
             row = next((s for s in sessions if s['id'] == sid), {})
             require(row.get('chat_engine') == self.api.target['account_id']
@@ -291,7 +305,7 @@ class Fixture:
         require(result['last_run_status'] == 'succeeded', '周期执行失败')
         return result
 
-    def webhook(self, bot, mode, goal):
+    def webhook(self, bot, mode, goal, *, replay=False):
         path = f'/bots/{bot}/connectors'
         hook = self.api.post(path, {'name': self.tag, 'trust_mode': mode, 'kind': 'webhook',
                              'adapter': 'standard', 'inbound_enabled': True, 'enabled': True}, 201)
@@ -304,10 +318,17 @@ class Fixture:
         headers = {'webhook-id': delivery, 'webhook-timestamp': stamp,
                    'webhook-signature': 'v1,' + base64.b64encode(mac).decode()}
         prior = {r['id'] for r in self.bot_tasks(bot)}
-        self.api.call('POST', '/webhooks/inbound/' + hook['config']['public_id'], body, (202,), public_headers=headers)
+        endpoint = '/webhooks/inbound/' + hook['config']['public_id']
+        ack = self.api.call('POST', endpoint, body, (202,), public_headers=headers)
+        if replay:
+            retry = self.api.call('POST', endpoint, body, (202,), public_headers=headers)
+            require(ack['deduplicated'] is False and retry == dict(ack, deduplicated=True),
+                    '同一投递未返回唯一原回执')
         # The accepted session is the connector thread, not the owner's admission session.
         tasks = [t for t in self.bot_tasks(bot) if t['id'] not in prior]
         require(len(tasks) == 1 and tasks[0]['bot_id'] == bot, '一次入站必须只有一个新任务')
+        if replay:
+            require(ack['task_id'] == tasks[0]['id'], '重投未绑定原任务')
         self.sessions[tasks[0]['session_id']] = bot
         return tasks[0]
 
@@ -344,7 +365,7 @@ class Fixture:
                 values = external('PAICO_E2E_EVIDENCE_FILE').get(field, {})
             except (Check, OSError, ValueError, AttributeError):
                 raise Blocked('请修复仓库外的只读计量文件') from None
-            if all(i in values for i in ids):
+            if isinstance(values, dict) and ids and all(i and i in values for i in ids):
                 return [values[i] for i in ids]
         if not optional:
             raise Blocked('请接入只读计量观测器并补跑，缺少 ' + field)

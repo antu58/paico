@@ -195,7 +195,7 @@ async function fixture({ failMemory = false, fault } = {}) {
       const [type,key,sub,action,decisionAction]=p;
       if(method==='GET' && type==='me')return send(res,200,{enabled:true});
       if(method==='GET' && type==='nodes')return send(res,200,[{id:'fixture-node',online:true,device_type:'desktop'}]);
-      if(method==='GET' && type==='workspace')return send(res,200,sub?null:key==='delta'?{...snapshot(),resync_required:false}:snapshot());
+      if(method==='GET' && type==='workspace')return send(res,200,sub?null:key==='delta'?(fault==='expired'?{resync_required:true}:{...snapshot(),resync_required:false}):snapshot());
       if(method==='GET' && type==='collaborations')return send(res,200,{items:[]});
       if(type==='bots') {
         if(!key) {
@@ -255,7 +255,7 @@ async function fixture({ failMemory = false, fault } = {}) {
           else if(text.startsWith('C6 前台')){state.stop={res,s,user};emit('chat.stream.start',s.id,{session_id:s.id});return}
           else if(text.includes(' C6-queue-')){user.status='queued';return send(res,202,{message_id:user.id,session_id:s.id,queued:true})}
           msg(s,'assistant',reply,{reply_to_message_id:user.id});
-          return send(res,200,{message_id:user.id,text:reply,session_id:s.id,question_card});
+          return send(res,200,{message_id:user.id,queued:true,session_id:s.id});
         }
       }
       if(type==='projects') {
@@ -320,6 +320,14 @@ for (const [id,fault] of [['C3','renumber'],['C4','vague'],['C4','relink'],['C6'
     } finally { await f.close(); }
   });
 }
+
+test('C6 reloads authoritative history on expired cursor', async()=>{
+  const f=await fixture({fault:'expired'});
+  try {
+    const opts=parseArgs(['C6','--node','fixture-node','--timeout-ms','2000'],f.env);
+    await new Smoke(opts,{log:()=>{}}).run();
+  } finally { await f.close(); }
+});
 
 test('all ten cases exercise formal HTTP and SSE contracts, with cleanup', async()=>{
   const f=await fixture();

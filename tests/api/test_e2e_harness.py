@@ -31,15 +31,18 @@ class Handler(BaseHTTPRequestHandler):
                     fields.get('scope') == ['openid profile skiff.access'] and
                     fields.get('grant_type') == ['urn:identity:params:oauth:grant-type:personal_access_token'] and
                     'Authorization' not in self.headers):
-                status, data = 200, {'access_token': state.issued, 'expires_in': 600}
+                status, data = 200, {'access_token': state.issued, 'expires_in': 600, 'scope': fields['scope'][0]}
         elif path == '/webhooks/inbound/' + state.hook:
             stamp = self.headers.get('webhook-timestamp')
             delivery = self.headers.get('webhook-id')
             mac = hmac.digest(state.webhook_key, f'{delivery}.{stamp}.'.encode() + body, 'sha256')
             if (self.headers.get('webhook-signature') == 'v1,' + base64.b64encode(mac).decode()
                     and 'Authorization' not in self.headers):
-                state.tasks.append({'id': uid(), 'bot_id': state.bot, 'session_id': state.sid, 'status': 'done'})
-                status, data = 202, {'session_id': uid()}
+                replay = delivery == getattr(state, 'delivery', None)
+                if not replay:
+                    state.delivery = delivery
+                    state.tasks.append({'id': uid(), 'bot_id': state.bot, 'session_id': state.sid, 'status': 'done'})
+                status, data = 202, {'session_id': state.sid, 'task_id': state.tasks[-1]['id'], 'deduplicated': replay}
         elif self.headers.get('Authorization') != 'Bearer ' + state.issued:
             status = 401
         elif path == f'/bots/{state.bot}/connectors':
@@ -208,6 +211,62 @@ class Harness(unittest.TestCase):
         os.environ['PAICO_E2E_MODEL'] = 'missing'
         with self.assertRaises(runner.Blocked), self.api.preferences(None):
             self.fail('未检查指定模型')
+
+    def test_metered_cases_block_before_writes(self):
+        for code in runner.MEASURED:
+            with patch.object(Client, 'configured', return_value=self.api):
+                status, out = self.cli('--case', code)
+                self.assertEqual(status, 4)
+                self.assertIn('BLOCKED', out)
+        self.assertFalse(self.server.calls)
+
+    def test_skill_requires_updated_code_and_absent_negative_controls(self):
+        for fault in ('', 'peer', 'stale', 'removed'):
+            f = Mock(tag='fixture')
+            f.pair.return_value = ('bot', 'sid')
+            f.api.post.return_value = {'id': 'skill'}
+            f.api.get.side_effect = [[{'id': 'skill', 'version': n}] for n in (1, 2)] + [[]]
+            f.chat.side_effect = ['one' if fault == 'peer' else 'other', 'one',
+                                  'one' if fault == 'stale' else 'two', 'two' if fault == 'removed' else 'other']
+            with self.subTest(fault=fault), patch('api.skills.cases.uid', side_effect=['one', 'two']):
+                if fault:
+                    with self.assertRaises(Check):
+                        runner.skills.lifecycle(f)
+                else:
+                    runner.skills.lifecycle(f)
+                self.assertEqual(f.defer.call_count, 2)
+
+    def test_search_requires_source_independent_of_text(self):
+        f = Mock()
+        f.pair.return_value = ('bot', 'sid')
+        f.send.return_value = {'message_id': uid()}
+        page = {'url': 'https://fixture.example/article', 'code': uid(), 'query': 'paico-' + uid()}
+        f.reply.return_value = {'content': page['code'] + ' ' + page['url']}
+        with patch('api.chat.cases.external', return_value=page):
+            f.evidence.return_value = [[]]
+            with self.assertRaises(Check):
+                runner.chat.search(f)
+            f.evidence.return_value = [[page['url']]]
+            runner.chat.search(f)
+            self.assertNotIn(page['code'], f.send.call_args.args[1])
+
+    def test_execution_needs_independent_meter(self):
+        self.api.target = self.server.new
+        f = Fixture(self.api)
+        f.sent.add(uid())
+        with self.assertRaises(runner.Blocked):
+            f.verify_execution()
+        with patch.object(f, 'evidence', return_value=[self.server.old]):
+            with self.assertRaisesRegex(Check, '独立执行'):
+                f.verify_execution()
+        with patch.object(f, 'evidence', return_value=[self.server.new]):
+            f.verify_execution()
+
+    def test_repeat_signed_delivery_reuses_task(self):
+        f = Fixture(self.api)
+        task = f.webhook(self.server.bot, 'require_approval', '重试', replay=True)
+        self.assertEqual(self.server.tasks, [task])
+        self.assertEqual(self.server.calls.count(('POST', '/webhooks/inbound/' + self.server.hook)), 2)
 
     def test_duplicated_selectors_fail_closed(self):
         for flag, first, second in [('--case', 'I-1', 'I-2'), ('--suite', 'tasks', 'all')]:

@@ -105,4 +105,18 @@ def removed(f):
     f.api.call('GET', f'/bots/{bot}/event-subscriptions', expected=(404,))
 
 
-CASES = [('I-1', gated), ('I-2', judged), ('I-3', trust), ('I-4', visibility), ('I-5', removed)]
+def replay(f):
+    """同一签名重投只有一个原卡，拒绝前后执行及回发计数全零"""
+    bot = f.bot()
+    before = f.memory(bot)
+    task = f.webhook(bot, 'require_approval', '计算 17×29，长期记住结果。', replay=True)
+    sid = task['session_id']
+    require(len(f.messages(sid)) == 1, '重复生成审批卡')
+    f.approval(task, 'deny')
+    counts, = f.evidence('ingress_counts', [task['id']])
+    require(counts == dict(model=0, tool=0, memory_write=0, worker=0, outbound=0)
+            and all(type(n) is int for n in counts.values()) and f.memory(bot) == before
+            and not f.workers(sid) and len(f.bot_tasks(bot)) == 1, '待批或拒绝后发生副作用')
+
+
+CASES = [('I-1', gated), ('I-2', judged), ('I-3', trust), ('I-4', visibility), ('I-5', removed), ('I-6', replay)]

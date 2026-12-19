@@ -7,13 +7,20 @@ import sys
 import time
 
 from api.common import Blocked, Check, Client, Fixture, Partial, ROOT, require, validate_options
+from api.chat import cases as chat
 from api.ingress import cases as ingress
+from api.mcp import cases as mcp
+from api.skills import cases as skills
 from api.memory import cases as memory
 from api.secrets import cases as secrets
 from api.tasks import cases as tasks
 
 SUITES = {'memory': (memory, 'M', 10), 'tasks': (tasks, 'T', 11),
-          'ingress': (ingress, 'I', 5), 'secrets': (secrets, 'S', 3)}
+          'ingress': (ingress, 'I', 6), 'secrets': (secrets, 'S', 4),
+          'chat': (chat, 'Q', 3), 'skills': (skills, 'SK', 1), 'mcp': (mcp, 'MCP', 1)}
+
+
+MEASURED = {'M-4', 'T-3', 'MCP-1', 'Q-1', 'Q-3', 'I-6'}
 
 
 class Parser(argparse.ArgumentParser):
@@ -55,20 +62,20 @@ def contracts():
     source = (ROOT / 'server/main.go').read_text(encoding='utf-8')
     routes = set(re.findall(r'add\("(\w+)", (?:base\+"|"/api/v1)(/[^"]+)"', source))
     for method, paths in {
-        'GET': ['/cloud/agents', '/workspace', '/bots/{id}/connectors', '/bots/{id}/memory', '/sessions/{id}/messages', '/tasks',
+        'GET': ['/mcp-servers', '/bots/{id}/skills', '/cloud/agents', '/workspace', '/bots/{id}/connectors', '/bots/{id}/memory', '/sessions/{id}/messages', '/tasks',
                 '/workers', '/workers/{id}', '/nodes', '/collaborations', '/schedules',
                 '/me/memory-upkeep', '/secrets', '/bots/{id}/sessions'],
-        'POST': ['/bots/{id}/sessions', '/bots/{id}/chat', '/sessions/{id}/stop',
+        'POST': ['/mcp-servers', '/bots/{id}/skills', '/bots/{id}/sessions', '/bots/{id}/chat', '/sessions/{id}/stop',
                  '/bots/{id}/memory', '/bots/{id}/connectors', '/webhooks/inbound/{publicId}',
                  '/sessions/{id}/approvals/{approval}',
                  '/bots/{id}/workers', '/workers/{id}/cancel', '/collaborations/{id}/cancel',
                  '/schedules/{id}/run', '/notifications/visibility', '/secrets', '/secrets/{id}/reveal'],
-        'PATCH': ['/cloud/preferences', '/secrets/{id}', '/tasks/{id}'],
-        'DELETE': ['/sessions/{id}', '/bots/{id}/connectors/{connectorId}', '/schedules/{id}', '/secrets/{id}'],
+        'PATCH': ['/mcp-servers/{id}', '/secrets/{id}', '/tasks/{id}'],
+        'DELETE': ['/mcp-servers/{id}', '/bots/{id}/skills/{skill}', '/sessions/{id}', '/bots/{id}/connectors/{connectorId}', '/schedules/{id}', '/secrets/{id}'],
     }.items():
         require(all((method, p) in routes for p in paths), '服务端路由契约已变化')
     require(all(fragment in source for fragment in (
-        '"projects"', '"bots"', 'add("POST", path, "create_"', 'add("GET", path+"/{id}", "get_"',
+        '"projects"', '"bots"', '"skills"', 'add("PATCH", path+"/{id}", "update_"', 'add("POST", path, "create_"', 'add("GET", path+"/{id}", "get_"',
         'add("DELETE", path+"/{id}", "delete_"', '"/notifications/stream"'))
         and 'event-subscriptions' not in source, '资源契约已变化')
 
@@ -79,6 +86,7 @@ def run_case(api, fn):
     status, note = 'PASS', ''
     try:
         fn(f)
+        f.verify_execution()
     except Blocked as exc:
         status, note = 'BLOCKED', str(exc)
     except Partial as exc:
@@ -102,7 +110,10 @@ def execute(api, engine, cases):
     print('| 编号 | 条款 | 结果 | 秒（含清理） | 说明 |\n|---|---|---|---:|---|')
     with api.preferences(engine):
         for _, code, fn in cases:
-            status, seconds, note = run_case(api, fn)
+            if code in MEASURED and not os.getenv('PAICO_E2E_EVIDENCE_FILE'):
+                status, seconds, note = 'BLOCKED', 0, '缺少 PAICO_E2E_EVIDENCE_FILE'
+            else:
+                status, seconds, note = run_case(api, fn)
             counts[status] += 1
             print(f'| {code} | {fn.__doc__} | {status} | {seconds:.3f} | {note} |', flush=True)
     print('\n' + ' · '.join(f'{k} {v}' for k, v in counts.items()) +
@@ -125,9 +136,6 @@ def main(args=None):
             return 0
         ids = '、'.join(code for _, code, _ in cases)
         print('必测：' + ids, flush=True)
-        measured = [code for _, code, _ in cases if code in ('M-4', 'T-3')]
-        if measured and not os.getenv('PAICO_E2E_EVIDENCE_FILE'):
-            print('计量断言 BLOCKED：' + '、'.join(measured) + '，请接入 PAICO_E2E_EVIDENCE_FILE 后补跑。')
         return execute(Client.configured(), os.getenv('PAICO_E2E_ENGINE'), cases)
     except Blocked as exc:
         print(f'BLOCKED：{ids}。{exc}。补齐后复检并按原编号补跑。', file=sys.stderr)
