@@ -444,6 +444,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     if(!active(grant))throw new Error("Inactive MCP turn");
     const turn=grant.activeTurn;
     return {committedCard:()=>turn.committedCard===true,mcpToolNames:allowedTools(grant.scope).map(tool=>tool.name),correlationID:turn.correlationID,
+      webAllowed:["plain_chat","full"].includes(grant.scope.permission),
       // CLI service trust permits transport, not an action. For adapters
       // without native item events the bridge itself owns the request ID.
       async mcpReady(signal){

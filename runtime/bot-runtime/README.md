@@ -8,7 +8,7 @@
 
 Core 校验会话和所有权后传入图片或文本附件，运行时按外部 CLI 的原生能力构造输入，临时文件不会跨用户共享。未声明长度或超过 8 MiB 的请求逐个接收和解码。
 
-Pi 使用固定系统内核和按本轮授权装配的资料、技能与记忆，不开放内置工具、插件、项目配置或文件读取。Agy 沿用只读快照、流式输出与单参数 96 KiB 预算。
+Pi 使用固定系统内核和按本轮授权装配的资料、技能与记忆，不开放内置工具、用户插件、项目配置或本地文件读取。Agy 沿用只读快照、流式输出与单参数 96 KiB 预算。
 
 ### MCP 工具契约
 
@@ -67,6 +67,15 @@ Core 通过内部鉴权的 `POST /internal/user-cli/device-tools` 发送主人 I
 Compose 为 Runtime 和云节点挂载同一 `user-cli-homes` 卷。默认 `SKIFF_USER_CLI_HOMES_DIR=/data/user-cli-homes`，根、用户和引擎目录属 UID 1000、权限 0700；只有 Runtime 可写。不要把卷放入工作区、静态目录或版本库。登录管理器使用单个 Runtime 进程，重启后应重新发起未完成的会话。
 
 镜像按 lock 安装 Pi 1.10.0。六个登录槽使用 ModelRuntime，凭据和多条 API Key 由 Core 独立密封。需单 Runtime 实例，`/run/paico-pi` 使用 512 MiB 私有 tmpfs，UID 1000、0700。每轮仅在独立 HOME 物化一个账号，使用固定依赖树和清空后的环境，结束即销毁。启动前核对模型、档位、会话 ID，等待本轮 MCP 握手；只有最终助手消息成功且 `agent_settled` 未取消才接受回复。
+
+### Pi 公网工具
+
+有 MCP 工具授权的 `plain_chat` / `full` 回合额外开放 `web_search`、`fetch_content`、`get_search_content`。连接测试、无工具对话和记忆维护不加载。镜像按 lock 安装 MIT 版 `pi-web-access@0.48.0`，固定 `linkedom@0.18.15` 以使用修复版 CSS 解析器。运行时保持 `PI_OFFLINE=1`，不安装或更新扩展。
+
+- 搜索默认使用本轮已登录的 ChatGPT 订阅（仅 `openai-codex` OAuth），没有订阅或遇到可回退错误时依次尝试免 Key 的 Exa 和 DuckDuckGo。查询会发给搜索源。网页只用 HTTP(S) 读取，PDF 由 unpdf 本地解析；不转交第三方提取服务。
+- `web/extension.mjs` 只注册白名单参数。扩展在受限 Node 子进程运行，不继承 MCP、服务密钥或模型 API Key；订阅搜索只按需经 IPC 取本轮访问令牌，仅发送到固定的 ChatGPT HTTPS 接口，拒绝凭据重定向。无命令执行、浏览器 Cookie、仓库克隆、视频或本地文件工具。
+- 配置在本轮 `agent/web/web-search.json`，仅 `agent/web/cache` 可写。插件不向 Pi 追加缓存日志；Node 权限模式禁用文件描述符改权时，原生缓存回退至回合内存。进程和临时目录随回合销毁，跨回合不能用旧 responseId。
+- 继承容器的 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`，回环、内部服务和回调地址直连。扩展原生 DNS 预检不固定连接地址，故另在传输层拒绝单标签主机和非公网 IP，校验全部 DNS 结果，直连与代理隧道均连接已校验的 IP。代理需支持按 IP 建隧道；本地 DNS 不可用或返回保留地址时拒绝请求。网页重定向仅限同源，逐跳校验。
 
 Agy 1.5.31 个人对话从 `.gemini/antigravity-cli/` 成对读取非空的 `antigravity-oauth-token-unified` 和零字节的 `antigravity-oauth-token-unified-session`。只复制验证过的文件，不补造标记；仍兼容旧版凭据。登录或显式探测时可经 `login --status` 核验统一登录，若凭据轮换则重新核验，派发前复查账号和凭据摘要。登录材料缺失或出现交互授权等待时，返回 `cli_auth_required`，不记录授权链接或原始输出。
 

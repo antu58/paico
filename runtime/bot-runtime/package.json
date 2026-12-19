@@ -4,6 +4,13 @@
   "type": "module",
   "dependencies": {
     "@earendil-works/pi-ai": "1.10.0",
-    "@earendil-works/pi-coding-agent": "1.10.0"
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "ipaddr.js": "2.5.0",
+    "pi-web-access": "0.48.0",
+    "proxy-from-env": "2.1.0",
+    "undici": "8.12.4"
+  },
+  "overrides": {
+    "pi-web-access": { "linkedom": "0.18.15" }
   }
 }

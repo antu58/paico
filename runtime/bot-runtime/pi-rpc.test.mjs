@@ -189,7 +189,7 @@ test("real Pi RPC: isolated direct MCP subset, exact resume, no credentials in h
   });
   const model="exact-model",key="synthetic-pi-canary";
   async function run(ref){
-    const mcpToken=mcp.issueGrant({engine:"pi",turn_id:"turn",allowed_tools:["lookup_nodes"]});
+    const mcpToken=mcp.issueGrant({engine:"pi",permission:"plain_chat",turn_id:"turn",allowed_tools:["lookup_nodes"]});
     const ctx={...mcp.turnContext(mcpToken),mcpURL:mcp.url,mcpToken,timeout:12000};
     const controller=new AbortController();
     try{
@@ -200,7 +200,7 @@ test("real Pi RPC: isolated direct MCP subset, exact resume, no credentials in h
       assert.equal(request.url,"/internal/v1/cloud-proxy/chat/completions");
       assert.equal(request.body.model,model);
       assert.ok(ctx.mcpToolNames.length);
-      assert.deepEqual(request.body.tools.map(t=>t.function.name).sort(),ctx.mcpToolNames.map(n=>"mcp__skiff__"+n).sort());
+      assert.deepEqual(request.body.tools.map(t=>t.function.name).sort(),[...ctx.mcpToolNames.map(n=>"mcp__skiff__"+n),"web_search","fetch_content","get_search_content"].sort());
       const data=await readFile(await piHistory(home,reply.ref),"utf8");
       assert.ok(!data.includes(mcpToken)&&!data.includes(key));
       return reply.ref;

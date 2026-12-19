@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs/promises";
+import childProcess from "node:child_process";
 import { createServer } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { piAccount, piHome, piModels } from "./pi-models.mjs";
@@ -104,6 +105,7 @@ test("connection tests: no provider or agent retries, including direct preset",{
   const url="http://127.0.0.1:"+server.address().port;
   fixture(t,url);
   // Change only the test child's destination and timeout, never a wire field.
+  const spawn=t.mock.method(childProcess,"spawn");
   const write=fs.writeFile;
   const mock=t.mock.method(fs,"writeFile",async(path,data,opts)=>{
     if(path.endsWith("/agent/models.json")&&!protocol){
@@ -114,13 +116,16 @@ test("connection tests: no provider or agent retries, including direct preset",{
     }
     return write(path,data,opts);
   });
-  syncBuiltinESMExports();t.after(()=>{mock.mock.restore();syncBuiltinESMExports()});
+  syncBuiltinESMExports();t.after(()=>{spawn.mock.restore();mock.mock.restore();syncBuiltinESMExports()});
   const preset=(await piModels(user,"deepseek")).models[0].id;
   for(protocol of ["openai-completions","anthropic-messages",""]){
     for(failure of [503,429,"timeout","disconnect"]){
       posts=0;received="";
       const body={user_id:user,account_id:"key_"+user,model:protocol?"fixture-model":preset,lease};
       await assert.rejects(testModel(body,AbortSignal.timeout(7500)));
+      const [,args,{env}]=spawn.mock.calls.at(-1).arguments;
+      assert.ok(args.includes("--no-tools")&&args.includes("--no-mcp")&&!args.includes("-e"));
+      assert.equal(env.PI_OFFLINE,"1");
       assert.equal(posts,1,`${protocol||"deepseek"} ${failure}`);
       assert.equal(received,protocol==="anthropic-messages"?lease:"Bearer "+(protocol?lease:"fixture-direct"));
     }
