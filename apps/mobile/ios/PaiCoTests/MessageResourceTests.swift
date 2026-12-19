@@ -6,11 +6,7 @@
 set -e
 xcrun simctl list devices available | grep -F "(${UDID:?}) (Shutdown)"
 CASE=testFilesBatchDownload
-ROOT="$(git rev-parse --show-toplevel)/apps/.cache/resource-tests"
-git check-ignore -q "$ROOT/ios-check/report.png"
-test -z "$(git ls-files "$ROOT")"
-mkdir -p "$ROOT"
-RUN=$(mktemp -d "$ROOT/ios-XXXXXXXX")
+RUN=$(python3 ../../../tests/run.py --start) || exit 1
 trap 'xcrun simctl shutdown "$UDID"' EXIT
 xcodebuild test -project PaiCo.xcodeproj -scheme PaiCo -destination "id=${UDID:?}" \
   -derivedDataPath "$RUN/dd" -resultBundlePath "$RUN/results.xcresult" \

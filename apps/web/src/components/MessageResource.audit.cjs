@@ -8,7 +8,8 @@
  * RESOURCE_PLATFORM=electron node --test --test-name-pattern='^messages/artifact/version$' src/components/MessageResource.audit.cjs
  * 核对命中指定名称、tests 1、pass 1、skipped 0 和当次截图，零命中无效。
  * 分别核对折叠与键盘预览、ZIP 和离线项、仅失败子集再次确认、版本与无执行源码。
- * 每项独立回环服务、合成登录和临时 profile。仅用已忽略的 apps/.cache/resource-tests/。
+ * 每项独立回环服务、合成登录和临时 profile，记录在 tests/.runs/。推荐根目录单动作入口：
+ * python3 tests/run.py ui/chat/message-resource.audit.cjs chrome light files/preview
  * 逐张检查长名扩展名、错误与按钮热区、弹窗边界、源码滚动与时间位置。
  * 可选 RESOURCE_THEME=light|dark RESOURCE_LANG=zh|en RESOURCE_WIDTH=390|1280。
  * 本机 TestMessageResourcePreview 打印的 Synthetic message snapshot URL 放入 RESOURCE_SNAPSHOT。
@@ -29,13 +30,15 @@ const assert = require("node:assert/strict");
 const {createServer} = require("node:http");
 const {once} = require("node:events");
 const {execFileSync} = require("node:child_process");
-const {mkdtempSync,mkdirSync,readFileSync,openSync,readSync,closeSync,statSync} = require("node:fs");
-const {resolve,join} = require("node:path");
+const {mkdtempSync,realpathSync,readFileSync,openSync,readSync,closeSync,statSync} = require("node:fs");
+const {resolve,join,sep} = require("node:path");
 const {chromium,_electron} = require("playwright");
 const {unzipSync} = require("fflate");
 const desktop = process.env.RESOURCE_PLATFORM === "electron";
 assert.ok(["chrome","electron"].includes(process.env.RESOURCE_PLATFORM));
-const root = resolve(__dirname,"../../../.cache/resource-tests");
+const tests = resolve(__dirname,"../../../../tests");
+const root = realpathSync(process.env.SKIFF_QA_DIR || execFileSync("python3",[join(tests,"run.py"),"--start"],{encoding:"utf8"}).trim());
+assert.ok(root.startsWith(join(tests,".runs")+sep));
 const base = resolve(__dirname,"../../../desktop");
 const {resolveDesktopTestUserData,assertDesktopUserData} = require(join(base,"test/auth-session-harness.cjs"));
 const file = {id:"f",name:"report.txt",node_id:"mac",device_name:"Mac",size_bytes:5,mime_type:"text/plain"};
@@ -140,7 +143,6 @@ function audit(name, spec, action) {
   test("messages/"+name, {timeout:60000}, async t => {
     execFileSync("git",["check-ignore","-q",join(root,"check.png")]);
     assert.equal(execFileSync("git",["ls-files",root]).length,0);
-    mkdirSync(root,{recursive:true});
     const dir = mkdtempSync(join(root,process.env.RESOURCE_PLATFORM+"-"+name.replace("/","-")+"-"));
     t.diagnostic(dir);
     const theme = process.env.RESOURCE_THEME || (desktop ? "dark" : "light");

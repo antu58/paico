@@ -9,6 +9,7 @@ import unittest
 class Selection(unittest.TestCase):
     def test_invalid_and_empty(self):
         mcp = 'mcp/mcp-browser'
+        resource = 'chat/message-resource'
         empty = 'workspace/empty-center-browser'
         env = {k: v for k, v in os.environ.items() if not k.startswith('SKIFF_QA_')}
         for script, args, extra, expected in (
@@ -20,6 +21,15 @@ class Selection(unittest.TestCase):
             (empty, [], {'SKIFF_QA_CASE': ''}, 'No matching SKIFF_QA_CASE'),
             ('skills/member-skills-browser', ['unknown'], {}, '不支持'),
             (mcp, [], {'SKIFF_QA_CASE': 'x'}, '不支持'),
+            (resource, [], {}, 'Expected:'),
+            (resource, ['mobile', 'light', 'files/preview'], {}, 'Expected:'),
+            (resource, ['chrome', 'invalid', 'files/preview'], {}, 'Expected:'),
+            (resource, ['chrome', 'dark', ''], {}, 'Expected:'),
+            (resource, ['chrome', 'dark', 'files/preview', 'files/batch'], {}, 'Expected:'),
+            (resource, ['chrome', 'dark', 'files/.*'], {}, 'Expected:'),
+            (resource, ['chrome', 'dark', 'files/unknown'], {}, 'Expected exactly one matching'),
+            (resource, ['electron', 'light', 'live/move'], {'RESOURCE_SNAPSHOT': ''}, 'BLOCKED:'),
+            (resource, ['chrome', 'dark', 'files/preview'], {'SKIFF_QA_TARGET': ''}, '不支持'),
         ):
             with self.subTest(script=script, args=args, extra=extra):
                 result = subprocess.run([sys.executable, '-B', 'tests/run.py', f'ui/{script}.audit.cjs', *args],
