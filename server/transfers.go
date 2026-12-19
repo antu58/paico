@@ -91,6 +91,7 @@ func (a *app) transfers(w http.ResponseWriter, r *http.Request) {
 	t := transferEntry{Transfer: protocol.Transfer{ID: id(), FileName: name, FileSize: size, SHA256: sum, Status: "connecting"}, UserID: p.UserID, Subject: p.Subject, TargetNodeID: target, SourceName: "Web", CreatedAt: now, UpdatedAt: now}
 	tx(ctx, a.db, func(q *sql.Tx) {
 		userLock(ctx, q, p.UserID)
+		requireNotDraining(ctx, q, p.UserID, source, target)
 		err := q.QueryRowContext(ctx, "SELECT COALESCE(NULLIF(alias, ''), name) FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3 AND online AND supports_file_transfer AND device_type IN ('desktop','server','ios','android')", p.UserID, target, p.Subject).Scan(&t.TargetName)
 		require(err != sql.ErrNoRows, 409, "NODE_OFFLINE: 目标设备当前离线，无法点对点传输")
 		must(err)

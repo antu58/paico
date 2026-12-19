@@ -210,7 +210,9 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		ctx, tool, i = a.authorizeAction(ctx, call, i)
 		if tool != "create_pai" { // Pai creation consumes approval in its insert transaction.
 			approvedDestination = consumeApproval(ctx, a.db, call, envelope, r)
-			resolveActionTarget(ctx, a.db, call, i)
+			if tool != "trigger_update" { // Restart only the exact device ID, never a matching alias.
+				resolveActionTarget(ctx, a.db, call, i)
+			}
 		}
 	}
 	if call.IngressID != "" {
@@ -229,7 +231,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "send_to_bot", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card", "create_pai", "reference_files", "publish_artifact", "propose_transfer":
+	case "send_to_bot", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -392,6 +394,9 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		a.secretAction(ctx, w, call, tool, i)
 	case "list_secrets":
 		jsonOut(w, 200, many(ctx, a.db, "SELECT s.handle,s.kind,s.description"+grantedSecrets+" ORDER BY s.handle", p.UserID, bot))
+	case "trigger_update":
+		require(modelAction && pass.direct, 403, "direct owner request required")
+		jsonOut(w, 202, a.triggerUpdate(ctx, call, i.str("node_id")))
 	case "lookup_nodes":
 		scheduleFields(i, "online_only")
 		jsonOut(w, 200, a.lookupNodes(ctx, a.db, p, i.yes("online_only")))

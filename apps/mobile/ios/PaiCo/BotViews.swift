@@ -1932,6 +1932,7 @@ struct WorkspaceActionCard: View {
 
     private var targetDisplay: String {
         let quoted = quotedParts
+        if action.action == "trigger_update" { return "" }
         if action.action == "disable_device_agent" {
             let matchedNode = state.workspace.nodes.first { node in
                 node.registeredAgents.contains { $0.id == action.target_id || "\(node.node_id):\($0.engine)" == action.target_id }
@@ -1954,6 +1955,7 @@ struct WorkspaceActionCard: View {
     private var riskNote: String? {
         guard status == nil else { return nil }
         switch action.action {
+        case "trigger_update": return card.description
         case "disable_device_agent":
             return p.text("其他派派或定时任务可能无法再使用此智能体。", "Other Pais or scheduled tasks may lose access to this agent.")
         case "delete_skill":

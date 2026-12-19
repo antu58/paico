@@ -84,7 +84,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Helper()
 		conn, _, err := websocket.DefaultDialer.Dial(strings.Replace(socketServer.URL, "http", "ws", 1), nil)
 		must(err)
-		must(conn.WriteJSON(protocol.Message{Type: "register", UserID: user, NodeID: "device", Name: "Device", Engines: []string{"claude"}}))
+		must(conn.WriteJSON(protocol.Message{Type: "register", NodeVersion: currentTestNode, UserID: user, NodeID: "device", Name: "Device", Engines: []string{"claude"}}))
 		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 		var m protocol.Message
 		must(conn.ReadJSON(&m))

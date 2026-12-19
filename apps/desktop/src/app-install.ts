@@ -1,17 +1,29 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { access, lstat, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
-import { constants } from "node:fs";
+import { constants, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
 export type Build = { version: string; build_number: number };
-export type InstallTarget = { packaged: boolean; exe: string; bundleId: string };
+export type InstallTarget = { packaged: boolean; exe: string; bundleId: string; userData?: string };
+
+// The helper, not the new process, owns both the deadline and the backup.
+export function updateHealthy(connected: boolean) {
+  const stage = process.env.PAICO_HEALTH_STAGE;
+  if (!stage || !/^\.paico-update-[a-zA-Z0-9]{6}$/.test(stage) || (!connected && process.env.PAICO_WAIT_NODE === "1")) return;
+  delete process.env.PAICO_HEALTH_STAGE;
+  const root = process.platform === "darwin" ? resolve(dirname(process.execPath), "../../..") : dirname(process.execPath);
+  try { writeFileSync(join(root, stage, "healthy"), String(process.pid), {flag:"wx", mode:0o600}); }
+  catch { /* A missing receipt is a failed health check. */ }
+}
 
 export const macHelper = `set -eu
 pid=$1; target=$2; source=$3; stage=$4; download=$5
 backup="$stage/previous"
+exe="$target/Contents/MacOS/$6"
+shift 6
 i=0
 while kill -0 "$pid" 2>/dev/null; do
   [ "$i" -lt 150 ] || exit 1
@@ -19,16 +31,26 @@ while kill -0 "$pid" 2>/dev/null; do
 done
 if mv "$target" "$backup"; then
   if mv "$source" "$target"; then
-    if open -n "$target"; then
-      rm -rf "$stage" "$download"
-      exit 0
-    fi
+    PAICO_HEALTH_STAGE="$(basename "$stage")" "$exe" "$@" &
+    child=$!
+    i=0
+    while kill -0 "$child" 2>/dev/null && [ "$i" -lt 450 ]; do
+      if [ -f "$stage/healthy" ] && [ "$(cat "$stage/healthy")" = "$child" ]; then
+        rm -rf "$stage" "$download"
+        exit 0
+      fi
+      sleep 0.2; i=$((i+1))
+    done
+    kill -TERM "$child" 2>/dev/null || :
+    sleep 1
+    kill -KILL "$child" 2>/dev/null || :
+    wait "$child" 2>/dev/null || :
     mv "$target" "$source"
   fi
   mv "$backup" "$target"
 fi
 rm -rf "$stage" "$download"
-open -n "$target"
+"$exe" "$@" &
 exit 1`;
 
 // Only swap shipped program entries. A portable install can share its parent with other files.
@@ -46,6 +68,8 @@ while ((Get-Process -Id $env:PAICO_PID -ErrorAction SilentlyContinue) -or
 [IO.Directory]::CreateDirectory($backup) | Out-Null
 $installed = @()
 $exe = Join-Path $target 'PaiCo.exe'
+$launch = @{ FilePath=$exe; WorkingDirectory=$target }
+if ($env:PAICO_USER_DATA) { $launch.ArgumentList = '--user-data-dir="' + $env:PAICO_USER_DATA + '"' }
 try {
   foreach ($item in Get-ChildItem -LiteralPath $source -Force) {
     $dest = Join-Path $target $item.Name
@@ -56,12 +80,25 @@ try {
     Move-Item -LiteralPath $item.FullName -Destination $target
     $installed += $dest
   }
-  Start-Process -FilePath $exe -WorkingDirectory $target
+  $env:PAICO_HEALTH_STAGE = Split-Path $env:PAICO_STAGE -Leaf
+  $marker = Join-Path $env:PAICO_STAGE 'healthy'
+  $child = Start-Process @launch -PassThru
+  $deadline = (Get-Date).AddSeconds(90)
+  while (!$child.HasExited -and (Get-Date) -lt $deadline) {
+    if ((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw) -eq "$($child.Id)") { break }
+    Start-Sleep -Milliseconds 200
+  }
+  if ($child.HasExited -or (Get-Date) -ge $deadline) { throw 'Update health check failed' }
 } catch {
+  Remove-Item Env:PAICO_HEALTH_STAGE -ErrorAction SilentlyContinue
+  if ($child -and !$child.HasExited) {
+    & taskkill.exe /PID $child.Id /T /F | Out-Null
+    $child.WaitForExit(5000) | Out-Null
+  }
   foreach ($dest in $installed) { Move-Item -LiteralPath $dest -Destination $source }
   Get-ChildItem -LiteralPath $backup -Force | Move-Item -Destination $target
   Remove-Item -LiteralPath $env:PAICO_STAGE,$env:PAICO_DOWNLOAD -Recurse -Force
-  Start-Process -FilePath $exe -WorkingDirectory $target
+  Start-Process @launch
   exit 1
 }
 Remove-Item -LiteralPath $env:PAICO_STAGE,$env:PAICO_DOWNLOAD -Recurse -Force`;
@@ -87,10 +124,12 @@ async function verifyMac(source: string, target: string, current: InstallTarget,
     return id;
   };
   const previous = await team(target);
-  if (previous !== "not set" && previous !== await team(source)) throw Error("identity");
+  if (previous === "not set" || previous !== await team(source)) throw Error("identity");
   const certificate = async (path: string) =>
     JSON.parse(await readFile(join(path, "Contents/Resources/skiff-signing.json"), "utf8")).certificate;
-  if (await certificate(target) !== await certificate(source)) throw Error("identity");
+  const fingerprint = await certificate(target);
+  if (!/^[a-f0-9]{40}$/i.test(fingerprint) || fingerprint !== await certificate(source)) throw Error("identity");
+  await run("/usr/bin/codesign", ["--verify", '-R=certificate leaf = H"' + fingerprint + '"', source]);
 }
 
 export async function windowsSource(stage: string, build: Build) {
@@ -110,7 +149,7 @@ export async function windowsSource(stage: string, build: Build) {
   return source;
 }
 
-export async function installArchive(zip: string, build: Build, current: InstallTarget) {
+export async function installArchive(zip: string, build: Build, current: InstallTarget, drain?: () => Promise<boolean>) {
   const mac = process.platform === "darwin";
   const target = mac ? resolve(dirname(current.exe), "../..") : dirname(current.exe);
   if (current.packaged) {
@@ -134,14 +173,27 @@ export async function installArchive(zip: string, build: Build, current: Install
       await run(ps(), powershell("$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath $env:PAICO_ZIP -DestinationPath $env:PAICO_UNPACK"),
         { windowsHide: true, env: { ...process.env, PAICO_ZIP: zip, PAICO_UNPACK: unpack } });
       source = await windowsSource(unpack, build);
+      if (current.packaged) await run(ps(), powershell(String.raw`
+        $ErrorActionPreference='Stop'
+        $installed = Get-AuthenticodeSignature -LiteralPath $env:PAICO_EXE
+        if ($installed.Status -ne 'Valid') { throw 'Unsigned install' }
+        foreach ($file in 'PaiCo.exe','resources\node-runner.exe','resources\paico.cat') {
+          $next = Get-AuthenticodeSignature -LiteralPath (Join-Path $env:PAICO_SOURCE $file)
+          if ($next.Status -ne 'Valid' -or $next.SignerCertificate.Thumbprint -ne $installed.SignerCertificate.Thumbprint) { throw 'Invalid signer' }
+        }
+        $catalog = Join-Path $env:PAICO_STAGE 'paico.cat'
+        Move-Item -LiteralPath (Join-Path $env:PAICO_SOURCE 'resources\paico.cat') -Destination $catalog
+        if ((Test-FileCatalog -Path $env:PAICO_SOURCE -CatalogFilePath $catalog) -ne 'Valid') { throw 'Invalid package catalog' }
+        `), { windowsHide:true, env:{...process.env, PAICO_STAGE:stage, PAICO_EXE:current.exe, PAICO_SOURCE:source} }).catch(() => { throw Error("identity"); });
     }
     if (!current.packaged) throw Error("development");
+    const waitNode = await drain?.() ? "1" : "0";
     const pid = String(process.pid);
     const helper = spawn(mac ? "/bin/sh" : ps(), mac
-      ? ["-c", macHelper, "paico-update", pid, target, source, stage, download]
+      ? ["-c", macHelper, "paico-update", pid, target, source, stage, download, basename(current.exe), ...(current.userData ? ["--user-data-dir=" + current.userData] : [])]
       : powershell(windowsHelper), {
       detached: true, stdio: "ignore", windowsHide: true, cwd: dirname(target),
-      env: mac ? { PATH: "/usr/bin:/bin" } : { ...process.env, PAICO_TARGET: target, PAICO_SOURCE: source,
+      env: mac ? { PATH: "/usr/bin:/bin", HOME:process.env.HOME, TMPDIR:process.env.TMPDIR, PAICO_WAIT_NODE:waitNode } : { ...process.env, PAICO_WAIT_NODE:waitNode, PAICO_USER_DATA:current.userData, PAICO_TARGET: target, PAICO_SOURCE: source,
         PAICO_STAGE: stage, PAICO_DOWNLOAD: download, PAICO_PID: pid },
     });
     await once(helper, "spawn");

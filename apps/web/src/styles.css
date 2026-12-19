@@ -3336,6 +3336,9 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 }
 
 .linear-pill { display:inline-flex; align-items:center; padding:1px 5px; background: var(--subtle-fill); border-radius:5px; color:var(--muted); font-size:10px; line-height:15px; font-weight:400; white-space:nowrap; flex-shrink:0; }
+.device-update { display:grid; gap:8px; margin-top:10px; font-size:13px; color:var(--ink-muted); }
+.device-update:empty { display:none; }
+.device-update > div { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .device-original-name { display:flex; gap:8px; font-size:13px; margin:6px 0 12px; overflow-wrap:anywhere; }
 .device-original-name > span:first-child { flex:none; }
 .device-original-name > span:last-child { min-width:0; }

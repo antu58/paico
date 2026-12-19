@@ -1259,6 +1259,7 @@ internal fun workspaceActionHeading(model: AppModel, card: QuestionCard, action:
     val skill = model.workspace.skills.firstOrNull { it.id == action.target_id }
     val sourceText = card.description
     val quoted = remember(sourceText) { Regex("「([^」]+)」").findAll(sourceText).map { it.groupValues[1] }.toList() }
+    if (action.action == "trigger_update") return model.t("更新并重启设备", "Update and restart device")
     val target = when (action.action) {
         "disable_device_agent" -> listOfNotNull(
             node?.let(model::nodeDisplayName) ?: quoted.getOrNull(0),
@@ -1371,6 +1372,9 @@ private fun WorkspaceActionCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = linear.muted
                     )
+                }
+                if (settledStatus == null && action.action == "trigger_update") {
+                    Text(card.description, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
                 }
                 if (settledStatus == null && action.action == "disable_device_agent") {
                     Text(

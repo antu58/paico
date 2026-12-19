@@ -3260,6 +3260,26 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testRemoteUpdatePreference() {
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            app.buttons[UIDevice.current.userInterfaceIdiom == .phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
+            app.buttons["skiff-node-row-preview-mac"].tap()
+            let toggle = app.switches["node-auto-update"].firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts["有新版本"].exists)
+            XCTAssertEqual(toggle.value as? String, "0")
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+            XCTAssertEqual(toggle.value as? String, "1")
+            screenshot("Remote update " + theme)
+            app.terminate()
+        }
+    }
+
     @MainActor func testDeviceAliasRenameMatrix() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

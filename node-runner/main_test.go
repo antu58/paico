@@ -100,7 +100,7 @@ esac
 	if elapsed := time.Since(start); elapsed >= time.Second {
 		t.Fatalf("register took %s", elapsed)
 	}
-	if register.Type != "register" || register.DetectedEngines == nil || !slices.Equal(register.Engines, []string{"agy", "codex"}) || register.AgentQuotas["agy"] != nil || register.Metrics == nil {
+	if register.ProtocolVersion != protocol.NodeProtocol || register.ClientVersion == "" || register.SelfUpdate || register.Type != "register" || register.DetectedEngines == nil || !slices.Equal(register.Engines, []string{"agy", "codex"}) || register.AgentQuotas["agy"] != nil || register.Metrics == nil {
 		t.Fatalf("unexpected registration: %+v", register)
 	}
 	if p := agyProbe(register); !p.Found || !p.Available || !p.Runnable || p.Version != "" || p.DefaultModel != "gemini-local" || p.DefaultThinking != "high" || len(p.Models) != 1 {

@@ -21,6 +21,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -41,6 +42,7 @@ type engine struct {
 	Args []string `json:"args,omitempty"`
 }
 type config struct {
+	protocol.NodeVersion
 	shared              *sharedTenant
 	turnDir             string
 	workerID            string
@@ -619,6 +621,7 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 }
 
 type connection struct {
+	generation         string
 	secretKey          *ecdh.PrivateKey
 	liveProgress       liveProgressStore
 	discovery          *agentDiscovery
@@ -1284,6 +1287,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 }
 
 type tokenSource struct {
+	updater     atomic.Pointer[connection]
 	current     atomic.Value
 	updates     chan struct{}
 	maintenance *desktopCacheMaintenance
@@ -1310,12 +1314,18 @@ func (t *tokenSource) read(r io.Reader) {
 	scanner.Buffer(make([]byte, 4096), 64<<10)
 	for scanner.Scan() {
 		var update struct {
-			Token       string `json:"token"`
-			CacheID     string `json:"cache_id"`
-			CacheAction string `json:"cache_action"`
+			Token        string `json:"token"`
+			UpdateStatus string `json:"update_status"`
+			ConnectionID string `json:"connection_id"`
+			RequestID    string `json:"request_id"`
+			CacheID      string `json:"cache_id"`
+			CacheAction  string `json:"cache_action"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &update) == nil {
 			t.set(update.Token)
+			if c := t.updater.Load(); c != nil && update.UpdateStatus != "" && c.generation == update.ConnectionID {
+				_ = c.send(protocol.Message{Type: "update_status", Status: update.UpdateStatus, RequestID: update.RequestID})
+			}
 			if update.CacheID != "" {
 				respondCacheMaintenance(t.maintenance, update.CacheID, update.CacheAction)
 			}
@@ -1364,6 +1374,12 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	sort.Strings(names)
 	registration.Type, registration.UserID, registration.NodeID, registration.Name = "register", c.UserID, c.NodeID, c.Name
 	registration.Engines, registration.Capabilities = names, c.capabilities()
+	registration.NodeVersion = c.NodeVersion
+	registration.ProtocolVersion = protocol.NodeProtocol
+	if registration.ClientVersion == "" {
+		registration.ClientVersion = "1.0.2"
+	}
+	registration.SelfUpdate = c.SelfUpdate && c.DeviceType == "desktop" && (runtime.GOOS == "darwin" || runtime.GOOS == "windows")
 	conn.secretKey, err = ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return errors.New("credential channel unavailable")
@@ -1449,6 +1465,15 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		return err
 	}
 	generation := m.ConnectionID
+	if registration.SelfUpdate && validID.MatchString(generation) {
+		conn.generation = generation
+		tokens.updater.Store(conn)
+		fmt.Println("SKIFF_UPDATE registered", generation)
+		defer func() {
+			tokens.updater.Store(nil)
+			fmt.Println("SKIFF_UPDATE disconnected", generation)
+		}()
+	}
 	// Renew the authenticated WS generation via a fresh bearer REST request.
 	// Older servers omit the generation, in which case reconnect uses the latest token.
 	if generation != "" {
@@ -1518,6 +1543,18 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 			return err
 		}
 		if m.Type == "heartbeat" {
+			continue
+		}
+		if m.Type == "trigger_update" || m.Type == "update_idle" {
+			if !registration.SelfUpdate {
+				_ = conn.send(protocol.Message{Type: "update_status", Status: "failed", Error: "automatic update unsupported"})
+			} else if m.ConnectionID == conn.generation && conn.generation != "" {
+				if m.Type == "trigger_update" {
+					fmt.Println("SKIFF_UPDATE trigger", conn.generation)
+				} else if validID.MatchString(m.RequestID) && operations.idleForUpdate() {
+					fmt.Println("SKIFF_UPDATE idle", conn.generation, m.RequestID)
+				}
+			}
 			continue
 		}
 		if m.Type == "worker_workspace_cleanup" && c.shared != nil && validID.MatchString(m.WorkerID) {
@@ -1636,7 +1673,13 @@ func main() {
 		defer lock.Close()
 		tokens.maintenance = &desktopCacheMaintenance{stateDir: c.StateDir, stateInfo: info}
 	}
-	go tokens.read(os.Stdin)
+	go func() {
+		tokens.read(os.Stdin)
+		// A failed desktop startup must release the device lock before rollback.
+		if c.DeviceType == "desktop" && c.SelfUpdate {
+			cancel()
+		}
+	}()
 	for ctx.Err() == nil {
 		if err = connectWithTokens(ctx, c, tokens, samples); err != nil && ctx.Err() == nil {
 			log.Printf("connection lost: %v", err)

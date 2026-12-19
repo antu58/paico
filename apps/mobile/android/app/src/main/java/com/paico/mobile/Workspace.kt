@@ -101,6 +101,8 @@ internal fun selectedAgent(agents: List<Agent>, key: String): Agent? {
     val engine = key.substringAfter(':', "")
     return if (node.isNotBlank() && engine.isNotBlank()) Agent(node, engine, "$node / $engine", false) else null
 }
+data class NodeUpdate(val compatibility: String, val self_update: Boolean = false, val result: String? = null)
+
 data class Node(val node_id: String, val name: String, val online: Boolean, val engines: List<String>,
                 val device_type: String = if (node_id == "cloud") "cloud" else "server",
                 val supports_agents: Boolean = engines.isNotEmpty(),
@@ -115,7 +117,8 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 val default_worker_engine: String? = null, val ephemeral: Boolean = false,
                 val agent_probes: List<AgentProbe> = emptyList(),
                 @SerializedName("os_version") val osVersion: String? = null,
-                val alias: String = "", val tools: List<DeviceTool> = emptyList()) {
+                val alias: String = "", val tools: List<DeviceTool> = emptyList(),
+                val node_update: NodeUpdate? = null, val auto_update: Boolean = false, val update_status: String? = null) {
     val showsDeviceTools get() = owned == true && !isTemporary && device_type in setOf("cloud", "desktop", "server")
     val displayName get() = alias.trim().ifBlank { name }
     val canRename get() = owned == true && !isTemporary
@@ -151,7 +154,8 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 row.str("default_worker_engine").ifBlank { null }, row.str("ephemeral") == "true",
                 row.rows("agent_probes").map(AgentProbe::from),
                 row.get("os_version")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
-                    ?.asString?.trim()?.takeIf { it.isNotEmpty() }, row.str("alias"), row.deviceTools().orEmpty())
+                    ?.asString?.trim()?.takeIf { it.isNotEmpty() }, row.str("alias"), row.deviceTools().orEmpty(),
+                row.obj("node_update")?.decode<NodeUpdate>(), row.str("auto_update") == "true", row.str("update_status").ifBlank { null })
         }
     }
 }
@@ -1087,6 +1091,10 @@ class Repository(
         val selected = engine?.ifBlank { null }
         require(selected == null || node.defaultWorkerCandidates.any { it.engine == selected })
         objectAt("/nodes/${enc(node.node_id)}", "PATCH", json("default_worker_engine" to selected))
+    }
+    suspend fun setAutoUpdate(node: Node, enabled: Boolean) {
+        require(node.owned == true && node.node_update?.self_update == true)
+        objectAt("/nodes/${enc(node.node_id)}", "PATCH", json("auto_update" to enabled))
     }
     suspend fun renameNode(node: Node, alias: String): String {
         require(node.canRename && validNodeAlias(alias))

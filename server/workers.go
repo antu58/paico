@@ -143,6 +143,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 		seen = probeReadyEngines(probes)
 	}
 	nid := m.NodeID
+	update := versionSnapshot(m.NodeVersion, caps.DeviceType)
 	key := nodeKey(p.UserID, nid)
 	n := &nodeConn{
 		ws: ws, generation: id(), engines: seen, secretPublicKey: m.SecretPublicKey,
@@ -176,11 +177,17 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			exec(ctx, t, "DELETE FROM deleted_node_sessions WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
 			wasOnline := exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online", p.UserID, nid)
 			exec(ctx, t, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,connection_id,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,connection_expires_at,metrics,allowed_repos,os_version)
-			 VALUES($1,$2,$3,$4,true,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,'{}',$14) ON CONFLICT(user_id,id) DO UPDATE SET name=excluded.name,online=true,last_seen=now(),connection_id=excluded.connection_id,connection_expires_at=excluded.connection_expires_at,
+			 VALUES($1,$2,$3,$4,true,$5,$6,$7,$8,$9,$10,$11,$12,CASE WHEN $15::jsonb IS NULL THEN $13::jsonb ELSE COALESCE($13::jsonb,'{}') || jsonb_build_object('node_update',$15::jsonb) END,'{}',$14) ON CONFLICT(user_id,id) DO UPDATE SET name=excluded.name,online=true,last_seen=now(),connection_id=excluded.connection_id,connection_expires_at=excluded.connection_expires_at,
 			 device_type=excluded.device_type,supports_agents=excluded.supports_agents,supports_file_transfer=excluded.supports_file_transfer,supports_terminal=excluded.supports_terminal,
-			 supports_remote_desktop=excluded.supports_remote_desktop,mcp_capabilities=excluded.mcp_capabilities,metrics=CASE WHEN excluded.id='cloud' THEN agent_nodes.metrics ELSE excluded.metrics END,allowed_repos='{}',
+			 supports_remote_desktop=excluded.supports_remote_desktop,mcp_capabilities=excluded.mcp_capabilities,metrics=CASE WHEN excluded.id='cloud' THEN agent_nodes.metrics
+			 WHEN excluded.device_type IN ('desktop','server') THEN COALESCE(excluded.metrics,'{}') ||
+			 jsonb_build_object('auto_update', COALESCE(agent_nodes.metrics->'auto_update','false'),
+			    'node_update', $15::jsonb || CASE WHEN agent_nodes.metrics->>'update_status'='installing' THEN
+			    jsonb_build_object('result',CASE WHEN (agent_nodes.metrics->'node_update')-'result'=$15::jsonb THEN 'rolled_back' ELSE 'updated' END)
+			    ELSE '{}'::jsonb END)
+			 ELSE excluded.metrics END,allowed_repos='{}',
 			 os_version=COALESCE(NULLIF(excluded.os_version,''),agent_nodes.os_version) WHERE agent_nodes.owner_subject=excluded.owner_subject`,
-				p.UserID, nid, p.Subject, m.Name, n.generation, caps.DeviceType, caps.SupportsAgents, caps.SupportsFileTransfer, caps.SupportsTerminal, caps.SupportsRemoteDesktop, string(caps.MCPCapabilities), p.Expires, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion))
+				p.UserID, nid, p.Subject, m.Name, n.generation, caps.DeviceType, caps.SupportsAgents, caps.SupportsFileTransfer, caps.SupportsTerminal, caps.SupportsRemoteDesktop, string(caps.MCPCapabilities), p.Expires, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion), update)
 			require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, nid, p.Subject), 403, "device owner mismatch")
 			exec(ctx, t, "UPDATE agent_nodes SET agent_probes=$3::jsonb WHERE user_id=$1 AND id=$2", p.UserID, nid, probeJSON(probes))
 			if n.toolSupported {
@@ -327,6 +334,10 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch m.Type {
+		case "update_status":
+			if caps.DeviceType == "desktop" {
+				a.updateProgress(ctx, p.UserID, nid, n, m)
+			}
 		case protocol.CodexResetCreditsResult:
 			a.forwardCodexResetResult(ctx, p.UserID, nid, n, m)
 		case protocol.WorkerProgressResult:
@@ -533,7 +544,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		metrics := hardwareDevice(caps.DeviceType) && m.Metrics != nil
-		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET last_seen=now(),metrics=CASE WHEN $4 THEN CASE WHEN metrics ? 'tools' THEN COALESCE($5::jsonb,'{}') || jsonb_build_object('tools',metrics->'tools') ELSE $5::jsonb END ELSE metrics END,allowed_repos='{}',os_version=COALESCE(NULLIF($6,''),os_version) WHERE user_id=$1 AND id=$2 AND connection_id=$3`, user, node, n.generation, metrics, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion))
+		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET last_seen=now(),metrics=CASE WHEN $4 THEN CASE WHEN metrics ?| array['tools','node_update'] THEN COALESCE($5::jsonb,'{}') || jsonb_strip_nulls(jsonb_build_object('tools',metrics->'tools','node_update',metrics->'node_update','auto_update',metrics->'auto_update','update_status',metrics->'update_status')) ELSE $5::jsonb END ELSE metrics END,allowed_repos='{}',os_version=COALESCE(NULLIF($6,''),os_version) WHERE user_id=$1 AND id=$2 AND connection_id=$3`, user, node, n.generation, metrics, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion))
 		must(err)
 		count, err := res.RowsAffected()
 		must(err)

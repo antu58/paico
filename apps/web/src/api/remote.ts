@@ -371,6 +371,9 @@ export function createRemoteApi(base: string): SkiffApi {
       online: Boolean(n.online),
       local: n.node_id===localNodeId,
       device_type: n.device_type as DeviceType,
+      node_update: n.node_update,
+      auto_update: n.auto_update === true,
+      update_status: n.update_status,
       os_version: typeof n.os_version === "string" && n.os_version.trim() ? n.os_version.trim() : undefined,
       supports_agents: Boolean(n.supports_agents),
       supports_file_transfer: Boolean(n.supports_file_transfer),
@@ -678,6 +681,9 @@ export function createRemoteApi(base: string): SkiffApi {
         await write("/nodes/"+encodeURIComponent(a.node_id)+"/agents/"+encodeURIComponent(agent.record_id),"PATCH",{model:agent.model||"",thinking:agent.thinking||""});
         break;
       }
+      case "node.auto-update":
+        await write("/nodes/"+encodeURIComponent(a.node_id),"PATCH",{auto_update:a.enabled});
+        break;
       case "node.rename":
         await write("/nodes/"+encodeURIComponent(a.node_id),"PATCH",{alias:a.alias});
         break;

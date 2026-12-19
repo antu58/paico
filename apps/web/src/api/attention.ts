@@ -6,6 +6,7 @@ export function workspaceActionLabel(action: WorkspaceAction["action"], lang: La
   switch (action) {
     case "update_skill": return zh ? "修改技能" : "Update skill";
     case "delete_skill": return zh ? "删除技能" : "Delete skill";
+    case "trigger_update": return zh ? "更新并重启设备" : "Update and restart device";
     case "disable_device_agent": return zh ? "关停设备智能体" : "Disable device agent";
     default: return zh ? "确认更改" : "Review change";
   }

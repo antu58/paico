@@ -500,6 +500,9 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         try await DeviceAPI(repository: state.repository).delete(nodeID: node.id)
     }
 
+    func autoUpdate(_ state: AppState, nodeID: String, index: Int, value: Bool) async throws {
+        try await state.repository.change(state.path("nodes", nodeID), "PATCH", ["auto_update": value])
+    }
     func renameNode(_ state: AppState, nodeID: String, index: Int, value: String) async throws {
         try await state.repository.change(state.path("nodes", nodeID), "PATCH", ["alias": value])
     }

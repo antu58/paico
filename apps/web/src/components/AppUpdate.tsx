@@ -42,7 +42,7 @@ export function LoginUpdate({zh}: {zh: boolean}) {
   return state?.release ? <UpdateCard state={state} zh={zh}/> : null;
 }
 
-const busy = (state: UpdateState) => ["downloading", "verifying", "installing"].includes(state.status);
+const busy = (state: UpdateState) => ["downloading", "verifying", "draining", "installing"].includes(state.status);
 
 export function BetaUpdatesSetting({zh}: {zh: boolean}) {
   const update = useAppUpdate();
@@ -78,6 +78,7 @@ export function UpdateCard({state, zh}: {state: UpdateState; zh: boolean}) {
       <progress className="progress" aria-label={zh ? "下载进度" : "Download progress"} value={progress} max={100}/>{progress}%
     </div>}
     {status === "verifying" && <p role="status">{zh ? "正在验证更新…" : "Verifying update…"}</p>}
+    {status === "draining" && <p role="status">{zh ? "正在等待设备空闲…" : "Waiting for the device to be idle…"}</p>}
     {status === "installing" && <p role="status">{zh ? "正在替换并重启…" : "Installing and restarting…"}</p>}
     {error && <p role="alert">{message[error]}</p>}
     {(!busy(state) || download) && <div className="notification-actions">

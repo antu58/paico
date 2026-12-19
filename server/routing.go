@@ -12,6 +12,8 @@ import (
 )
 
 type executionNode struct {
+	UpdateRequired      bool     `json:"update_required,omitempty"`
+	Draining            bool     `json:"draining,omitempty"`
 	ID                  string   `json:"id"`
 	Name                string   `json:"name"`
 	Online              bool     `json:"online"`
@@ -110,7 +112,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		require(a.projectAccess(ctx, q, p, project), 403, "project access denied")
 	}
 	var nodes []executionNode
-	must(json.Unmarshal(many(ctx, q, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.online,(n.id='cloud') AS recommended,COALESCE((SELECT json_agg(a.engine ORDER BY a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') AS engines FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') ORDER BY (n.id='cloud') DESC,n.name,n.id`, p.UserID), &nodes))
+	must(json.Unmarshal(many(ctx, q, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.online,n.metrics#>>'{node_update,compatibility}'='update_required' AS update_required,n.metrics->>'update_status' IN ('draining','installing') AS draining,(n.id='cloud') AS recommended,COALESCE((SELECT json_agg(a.engine ORDER BY a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') AS engines FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') ORDER BY (n.id='cloud') DESC,n.name,n.id`, p.UserID), &nodes))
 	// The live connection is authoritative; an enabled registration alone
 	// cannot make an external engine runnable.
 	var cloud *platformChatDefaults
@@ -137,6 +139,10 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 					nodes[idx].Engines = []string{cloud.Engine}
 				}
 			}
+			continue
+		}
+		if nodes[idx].UpdateRequired || nodes[idx].Draining {
+			nodes[idx].Engines = nil
 			continue
 		}
 		available := []string{}
@@ -175,6 +181,12 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 	selected, status := selectExecutionNode(candidates, explicit, last.String)
 	if status != "ready" {
 		return executionRoute{Status: status, Message: localized(lang, "请选择本次设备；成功执行后将记住该选择。", "Select a device. Your choice will be saved after a successful run."), Options: options}
+	}
+	if selected.Online && selected.UpdateRequired {
+		return executionRoute{Status: "update_required", NodeID: selected.ID, Message: localized(lang, "设备版本过低，请先更新。", "Update this device before starting new work."), Options: options}
+	}
+	if selected.Online && selected.Draining {
+		return executionRoute{Status: "updating", NodeID: selected.ID, Message: localized(lang, "设备正在更新。", "Device updating."), Options: options}
 	}
 	if selected.ID == "cloud" && a.cloudPolicy.Load() != nil {
 		route := executionRoute{NodeID: selected.ID, NodeName: selected.Name, Options: options}

@@ -399,6 +399,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
     },
     {
       node_id: "node-mac",
+      node_update: {compatibility:"update_available",self_update:true}, owned:true,
       tools:[previewGithub("logged_out")],
       name: "MacBook Pro",
       alias: "",

@@ -163,6 +163,24 @@ class NodeScreenUiTest {
         }
     }
 
+    @Test fun remoteUpdatePreference() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.changeLanguage(Language.zh); model.page = Page.Nodes }
+        compose.onNodeWithTag("node-row-demo-mac").performScrollTo().performClick()
+        for (theme in listOf(Appearance.light, Appearance.dark)) {
+            compose.runOnIdle { model.changeAppearance(theme) }
+            compose.onNodeWithText("有新版本").assertIsDisplayed()
+            val enabled = model.workspace.nodes.first { it.node_id == "demo-mac" }.auto_update
+            compose.onNodeWithTag("node-auto-update").performClick()
+            compose.waitUntil(10_000) { model.workspace.nodes.first { it.node_id == "demo-mac" }.auto_update != enabled }
+            compose.waitForIdle()
+            captureUxScreenshot("node-update-${theme.name}")
+        }
+    }
+
     @Test fun desktopWithoutCLIAndAuthenticationFailure() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"

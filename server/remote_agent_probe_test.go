@@ -68,7 +68,7 @@ func (f *agentProbeFixture) connect(node string, supported bool, engines []strin
 		_ = ws.Close()
 		<-done
 	})
-	must(ws.WriteJSON(protocol.Message{Type: "register", NodeID: node, UserID: f.p.UserID, Name: node,
+	must(ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: currentTestNode, NodeID: node, UserID: f.p.UserID, Name: node,
 		Engines: engines, DetectedEngines: detected, AgentProbes: probes, ProbeAgentsSupported: supported, Tools: tools,
 		Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
 	if m := readAgentProbeFrame(f.t, ws); m.Type != "registered" {

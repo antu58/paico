@@ -415,7 +415,17 @@ type AgentProbeStatus struct {
 	DefaultThinking     string                 `json:"default_thinking,omitempty"`
 }
 
+const NodeProtocol = 1
+
+type NodeVersion struct {
+	ClientVersion   string `json:"client_version,omitempty"`
+	BuildNumber     int    `json:"build_number,omitempty"`
+	ProtocolVersion int    `json:"protocol_version,omitempty"`
+	SelfUpdate      bool   `json:"self_update,omitempty"`
+}
+
 type Message struct {
+	NodeVersion
 	MessageResources            bool                `json:"message_resources,omitempty"`
 	Resource                    *ResourceRPC        `json:"resource,omitempty"`
 	SecretPublicKey             []byte              `json:"secret_public_key,omitempty"`

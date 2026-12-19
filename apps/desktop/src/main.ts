@@ -1,4 +1,6 @@
 import { AppUpdater } from "./app-updater";
+import { updateHealthy } from "./app-install";
+import { NodeUpdate } from "./node-update";
 import type { UpdateState } from "../../web/src/update-state";
 import { NativePushNotices } from "./push-notifications";
 import {
@@ -154,6 +156,7 @@ let runnerConfig:
   | { server: string; user_id: string; token: string }
   | undefined;
 let runnerMessage = "";
+const nodeUpdate = new NodeUpdate(line => runner?.stdin?.write(line), () => !!runner);
 const skillCache = new SkillCacheControl();
 const folderPermissions = new FolderPermissions({ openExternal: url => shell.openExternal(url) });
 const runnerBinary = () =>
@@ -311,6 +314,9 @@ async function startRunner() {
       node_id: settings.node_id,
       name: hostname(),
       device_type: "desktop",
+      client_version: desktopBuild.version,
+      build_number: desktopBuild.build_number,
+      self_update: app.isPackaged && (process.platform === "win32" || process.platform === "darwin" && !storagePolicy.useMockKeychain),
       state_dir: stateDir,
       engines: selected,
     }),
@@ -339,12 +345,18 @@ async function startRunner() {
     windowsHide: true,
   });
   const child = runner;
+  nodeUpdate.disconnect();
+  child.once("exit", () => { if (runner === child) nodeUpdate.disconnect(); });
   child.stdin?.on("error",()=>{});
   runnerMessage = probes
     ? "node-runner 已启动；连接状态以云端注册表为准。"
     : "启动时扫描本机 Agent 超时或失败，已先启动本机设备并将在后台继续探测。";
   child.stderr?.resume();
   if(child.stdout)createInterface({input:child.stdout}).on("line",line=>{
+    if (line.startsWith("SKIFF_UPDATE ")) {
+      if (runner === child && nodeUpdate.receive(line)) updateHealthy(true);
+      return;
+    }
     if(skillCache.receiveLine(child,line))return;
     if(!line.startsWith("SKIFF_TRANSFER_EVENT "))return;
     try {
@@ -623,13 +635,14 @@ function installIpc() {
       activeUpdateNotice?.close();
       activeUpdateNotice = undefined;
     });
-    const updater = new AppUpdater({
+    const updater = nodeUpdate.updater = new AppUpdater({
+      drain: () => nodeUpdate.drain(),
       gateway: () => gateway().replace(/\/+$/, ""), settings: desktopSettingsPath(),
       platform: process.platform === "darwin" ? "macos" : "windows",
       arch: process.arch, current: desktopBuild,
-      target: { packaged: app.isPackaged, exe: process.execPath, bundleId: loadBuildConfig(app.isPackaged).apple_bundle_id },
+      target: { packaged: app.isPackaged, exe: process.execPath, userData: app.getPath("userData"), bundleId: loadBuildConfig(app.isPackaged).apple_bundle_id },
       request: (url, options) => desktopSession().fetch(url, options),
-      publish,
+      publish: state => { nodeUpdate.publish(state); publish(state); },
       notify: (release, beta) => {
         if (!Notification.isSupported()) return false;
         const zh = /^zh(?:[-_]|$)/i.test(systemLocale());
@@ -910,6 +923,7 @@ if (!primaryInstance) {
       tray.setToolTip(name);
       refreshTrayMenu();
       tray.on("click", showWindow);
+      updateHealthy(false);
     })
     .catch((error) => {
       dialog.showErrorBox(/^zh(?:[-_]|$)/i.test(systemLocale()) ? "派派协作启动失败" : "Could not start PaiCo", String(error));

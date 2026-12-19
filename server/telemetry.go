@@ -155,6 +155,15 @@ func cleanNodeRow(row map[string]json.RawMessage) {
 	var typ string
 	var metrics *protocol.NodeMetrics
 	_ = json.Unmarshal(row["device_type"], &typ)
+	if typ == "desktop" || typ == "server" {
+		var meta input
+		_ = json.Unmarshal(row["metrics"], &meta)
+		for _, key := range []string{"node_update", "auto_update", "update_status"} {
+			if v := meta[key]; v != nil {
+				row[key] = v
+			}
+		}
+	}
 	if hardwareDevice(typ) {
 		var snapshot struct {
 			Tools []protocol.DeviceTool `json:"tools"`

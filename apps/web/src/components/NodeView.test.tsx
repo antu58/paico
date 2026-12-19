@@ -63,6 +63,21 @@ describe("Agent model and thinking configuration",()=>{
   });
 });
 
+it("requires explicit remote update opt-in and hides it for unsupported devices",async()=>{
+ const {NodeView}=await import("./NodeView");const {previewSeed}=await import("../api/seed");const seed=previewSeed();
+ const node=seed.nodes.find(n=>n.node_id==="node-mac")!;
+ const mutate=vi.fn(async()=>true);
+ const draw=(self_update:boolean)=>act(async()=>root.render(<NodeView node={{...node,node_update:{compatibility:"update_required",self_update}}} state={seed} lang="zh" mutate={mutate} openList={()=>{}}/>));
+ await draw(true);
+ expect(host.textContent).toContain("版本过低需更新");
+ const toggle=host.querySelector<HTMLButtonElement>('.device-update [role="switch"]')!;
+ expect(toggle.getAttribute("aria-checked")).toBe("false");
+ await act(async()=>toggle.click());
+ expect(mutate).toHaveBeenCalledWith({type:"node.auto-update",node_id:"node-mac",enabled:true});
+ await draw(false);
+ expect(host.querySelector(".device-update button")).toBeNull();
+});
+
 it("renders only real device capabilities and independent agent cards in the required order",async()=>{
  const {NodeView}=await import("./NodeView");const {previewSeed}=await import("../api/seed");const seed=previewSeed();
  const online=seed.nodes.find(n=>n.device_type==="desktop")!;

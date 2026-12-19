@@ -612,6 +612,22 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                                                 Text(it, style = MaterialTheme.typography.bodySmall, color = linear.ink)
                                             }
                                         }
+                                        n.node_update?.let { update ->
+                                            when (update.compatibility) {
+                                                "update_required" -> LinearStatus(model.t("版本过低需更新", "Update required"), color = linear.warning)
+                                                "update_available" -> LinearStatus(model.t("有新版本", "Update available"), color = linear.secondary)
+                                            }
+                                            if (n.online) when (n.update_status ?: update.result) {
+                                                "draining" -> Text(model.t("等待设备空闲", "Waiting for idle"))
+                                                "failed", "rolled_back" -> Text(model.t("更新未完成", "Update unsuccessful"))
+                                                "checking", "downloading", "verifying", "installing" -> Text(model.t("正在更新…", "Updating…"))
+                                            }
+                                            if (update.self_update && n.owned == true) Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(model.t("允许远程自动更新", "Allow automatic remote updates"), Modifier.weight(1f))
+                                                LinearSwitch(checked = n.auto_update, onCheckedChange = { model.autoUpdate(n, it) },
+                                                    enabled = !model.busy, modifier = Modifier.testTag("node-auto-update"))
+                                            }
+                                        }
                                         val parts = hardwareLine(n, model.display.english())?.parts.orEmpty()
                                         if (parts.isNotEmpty()) FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),

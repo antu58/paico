@@ -140,7 +140,7 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(socketServer.URL, "http", "ws", 1), nil)
 	must(err)
 	defer ws.Close()
-	must(ws.WriteJSON(protocol.Message{Type: "register", UserID: user, NodeID: "desktop", Name: "Desktop", Engines: []string{"claude"},
+	must(ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: currentTestNode, UserID: user, NodeID: "desktop", Name: "Desktop", Engines: []string{"claude"},
 		Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
 	must(ws.SetReadDeadline(time.Now().Add(5 * time.Second)))
 	var registration protocol.Message

@@ -186,7 +186,39 @@ test("a translocated macOS app only reveals the verified download", { skip: proc
   assert.deepEqual(readFileSync(zip), fixture);
 });
 
-for (const mode of ["success", "move failure", "launch failure"]) {
+test("drain accepts only this generation's idle receipt and aborts on reconnect",async()=>{
+  const {NodeUpdate}=require("../dist/node-update");
+  const sent=[],bridge=new NodeUpdate(line=>sent.push(JSON.parse(line)),()=>true);
+  const gen="a".repeat(32), other="b".repeat(32);
+  bridge.receive("SKIFF_UPDATE registered "+gen);
+  bridge.publish({status:"downloading",progress:0});
+  const wait=bridge.drain();
+  const req=sent.at(-1);
+  assert.equal(req.update_status,"draining");
+  bridge.receive("SKIFF_UPDATE idle "+other+" "+req.request_id);
+  bridge.receive("SKIFF_UPDATE idle "+gen+" "+other);
+  bridge.receive("SKIFF_UPDATE disconnected "+gen);
+  await assert.rejects(wait,/drain/);
+  bridge.receive("SKIFF_UPDATE registered "+other);
+  await assert.rejects(bridge.drain(),/disconnected/);
+  bridge.publish({status:"downloading",progress:0});
+  const next=bridge.drain();
+  bridge.receive("SKIFF_UPDATE idle "+other+" "+sent.at(-1).request_id);
+  assert.equal(await next,true);
+});
+
+test("remote check ignores a dismissed banner but cannot install a cached release after a failed check",async t=>{
+  const {updater,config}=setup(t,async()=>Response.json(release()));
+  config.target.packaged=true;
+  await updater.check();
+  updater.dismiss("r12");
+  assert.equal((await updater.check(true)).id,"r12");
+  config.request=async()=>new Response(null,{status:503});
+  assert.equal(await updater.remote(()=>true),"failed");
+  assert.equal(updater.verifiedZip,undefined);
+});
+
+for (const mode of ["success", "move failure", "launch failure", "unhealthy", "timeout"]) {
   test(`macOS helper: 1.0.2 (8) -> (12), ${mode}`, { skip: process.platform === "win32" }, t => {
     const root = temporary(t), stage = join(root, "stage"), download = join(root, "download");
     const target = join(root, "派派协作.app"), source = join(stage, "new.app");
@@ -196,9 +228,16 @@ for (const mode of ["success", "move failure", "launch failure"]) {
       mkdirSync(source);
       writeFileSync(join(source, "version"), JSON.stringify(build));
     }
-    writeFileSync(join(root, "open"), `#!/bin/sh\n[ "$1" = -n ] && [ "$2" = "$TARGET" ] && [ "$FAIL" != yes ]\n`, {mode:0o700});
-    const result = spawnSync("/bin/sh", ["-c", macHelper, "update", "99999999", target, source, stage, download], {
-      env: { PATH: root + ":/usr/bin:/bin", TARGET: target, FAIL: mode === "launch failure" ? "yes" : "no" },
+    const executable = (dir, script) => {
+      mkdirSync(join(dir, "Contents/MacOS"), {recursive:true});
+      writeFileSync(join(dir, "Contents/MacOS/test"), "#!/bin/sh\n"+script+"\n", {mode:0o700});
+    };
+    executable(target, "exit 0");
+    if (mode === "success") executable(source, 'echo "$$" > "$STAGE/healthy"; sleep 0.5');
+    if (mode === "unhealthy") executable(source, "exit 1");
+    if (mode === "timeout") executable(source, "exec sleep 5");
+    const result = spawnSync("/bin/sh", ["-c", macHelper.replace("-lt 450", "-lt 5"), "update", "99999999", target, source, stage, download, "test"], {
+      env: { PATH: "/usr/bin:/bin", STAGE:stage },
     });
     const ok = mode === "success";
     assert.equal(result.status === 0, ok, result.stderr.toString());
@@ -237,6 +276,8 @@ test("Windows accepts flat or wrapped programs with the correct runner and versi
     await assert.rejects(windowsSource(stage, build), /identity/);
   }
   assert.match(windowsHelper, /Get-Process -Id/);
+  assert.match(windowsHelper, /AddSeconds\(90\)/);
+  assert.match(windowsHelper, /Update health check failed/);
   assert.match(windowsHelper, /\$_\.Path -eq \$runner/);
   assert.match(windowsHelper, /catch \{[\s\S]*\$backup -Force \| Move-Item -Destination \$target/);
   assert.doesNotMatch(windowsHelper, /APPDATA|Remove-Item -LiteralPath \$target/i);

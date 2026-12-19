@@ -121,6 +121,18 @@ func newDeviceOperations(ctx context.Context, c config, token string, conn *conn
 	}
 }
 
+func (d *deviceOperations) idleForUpdate() bool {
+	d.conn.mu.Lock()
+	active := len(d.conn.activeWorkers)
+	d.conn.mu.Unlock()
+	d.mu.Lock()
+	active += len(d.transfers) + len(d.sessions)
+	d.mu.Unlock()
+	d.resources.Lock()
+	defer d.resources.Unlock()
+	return active == 0 && len(d.resources.active) == 0
+}
+
 func (d *deviceOperations) handle(m protocol.Message) bool {
 	switch m.Type {
 	case protocol.ResourceRequest:

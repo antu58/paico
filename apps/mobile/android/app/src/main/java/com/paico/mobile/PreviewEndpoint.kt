@@ -39,7 +39,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 ModelCapability("claude-sonnet-4.6", supported_thinking_levels = listOf("medium", "high"), default_thinking = "medium")),
                 default_model = "gemini-3", default_thinking = "high"))),
         Node("demo-mac", "Mac Studio", true, listOf("codex"), "desktop", true, true, true, true, owned = true, default_worker_engine = "codex",
-            osVersion = "macOS 15.4", tools = listOf(DeviceTool.preview(DeviceTool.State.LoggedOut)),
+            osVersion = "macOS 15.4", node_update = NodeUpdate("update_available", true), tools = listOf(DeviceTool.preview(DeviceTool.State.LoggedOut)),
             metrics = NodeMetrics(cpu_percent = 18.0, disk_used_bytes = gib(86), disk_total_bytes = gib(117), memory_used_bytes = gib(16), memory_total_bytes = gib(32), scope = "user"),
             agents = listOf(NodeAgent("codex", "codex", "Codex", ready = true, quota = AgentQuota(scope = "user", label = "Codex",
                     windows = listOf(QuotaWindow("5小时窗口", 22.0, resetIn(3)), QuotaWindow("7天窗口", 54.0, resetIn(113))))),
@@ -2036,7 +2036,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     if (it != null && n.defaultWorkerCandidates.none { agent -> agent.engine == it }) throw ApiFailure(400)
                 }
             } else n.default_worker_engine
-            agents[index] = n.copy(default_worker_engine = target, alias = alias)
+            agents[index] = n.copy(default_worker_engine = target, alias = alias, auto_update = input.str("auto_update").toBooleanStrictOrNull() ?: n.auto_update)
             return gson.toJsonTree(agents[index])
         }
         if (type == "bots" && sub == "skills") {

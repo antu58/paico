@@ -450,6 +450,27 @@ struct NodeDetail: View {
                                                 .accessibilityIdentifier("skiff-node-os-version")
                                         }
                                     }
+                                    if let update = node.node_update {
+                                        if update.compatibility == "update_required" {
+                                            Text(p.text("版本过低需更新", "Update required")).foregroundStyle(SkiffTheme.amber)
+                                        } else if update.compatibility == "update_available" {
+                                            Text(p.text("有新版本", "Update available")).foregroundStyle(SkiffTheme.muted)
+                                        }
+                                        if node.online, let status = node.update_status ?? update.result {
+                                            switch status {
+                                            case "draining": Text(p.text("等待设备空闲", "Waiting for idle"))
+                                            case "failed", "rolled_back": Text(p.text("更新未完成", "Update unsuccessful"))
+                                            case "checking", "downloading", "verifying", "installing": Text(p.text("正在更新…", "Updating…"))
+                                            default: EmptyView()
+                                            }
+                                        }
+                                        if update.self_update == true && node.owned == true {
+                                            Toggle(p.text("允许远程自动更新", "Allow automatic remote updates"), isOn: Binding(
+                                                get: { node.auto_update == true },
+                                                set: { value in Task { _ = await state.setAutoUpdate(node, enabled: value) } }
+                                            )).accessibilityIdentifier("node-auto-update")
+                                        }
+                                    }
                                     if let load = node.hardwareLoad(chinese: p.chinese) {
                                         LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 9) {
                                             ForEach(Array(load.parts.enumerated()), id: \.offset) { _, part in

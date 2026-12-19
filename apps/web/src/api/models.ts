@@ -46,6 +46,9 @@ export type Node = {
   default_worker_engine?: AgentKind | null;
   device_type?: DeviceType;
   os_version?: string;
+  node_update?: {compatibility:"compatible"|"update_available"|"update_required"; self_update?:boolean; result?:string};
+  auto_update?: boolean;
+  update_status?: string;
   supports_agents?: boolean;
   supports_file_transfer?: boolean;
   supports_terminal?: boolean;
@@ -227,7 +230,7 @@ export type WorkerDecisionCard = {
   answer?: {option_label:string; custom_input:string};
   allow_custom_input?: boolean;
 };
-export type WorkspaceAction = {proposal_id:string; action:"update_skill"|"delete_skill"|"disable_device_agent"; target_id:string; affected_members?:string[]|null};
+export type WorkspaceAction = {proposal_id:string; action:"update_skill"|"delete_skill"|"disable_device_agent"|"trigger_update"; target_id:string; affected_members?:string[]|null};
 export type DecisionRef = { task_id?:string; activity_id?:string };
 export type QuestionCard = DecisionRef & { version?:number; decision?:string; approval_id?:string; expires_at?:string; action_label?:string; action_label_en?:string; engine_name?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; name?: string; description?: string; fields?: QuestionField[]; relation?:RelationProposal; worker_decision?:WorkerDecisionCard };
 export type MemberRelation={bot_id:string;relation_description:string;name?:string;summary?:string;updated_at?:string|null;direct?:boolean};
@@ -235,7 +238,7 @@ export type ProjectRelation={entity_id:string;kind:"project"|"project_group";pro
 export type ProjectInput = {name:string;description:string;context_note?:string;group_id?:string;bot_ids?:string[];member_relations?:MemberRelation[]};
 export type GroupInput = {name:string;description:string;project_ids:string[];bot_ids?:string[];context_note?:string;member_relations?:MemberRelation[]};
 export type ProjectGroup = GroupInput & {group_id:string;code?:string;direct_bot_ids?:string[];members?:MemberRelation[];created_at?:string;updated_at?:string};
-export type ExecutionRoute = DecisionRef & {status:"ready"|"select_node"|"agent_unavailable"|"node_offline";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;can_associate?:boolean;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
+export type ExecutionRoute = DecisionRef & {status:"ready"|"select_node"|"agent_unavailable"|"node_offline"|"update_required"|"updating";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;can_associate?:boolean;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
 export type WorkerSummary = DecisionRef & {id:string;status:"queued"|"running"|"waiting_user"|"succeeded"|"failed"|"canceled"|"cancelled";summary?:string;error?:string;updated_at?:string};
 export type Worker = {
   session_id?: string | null;
@@ -447,6 +450,7 @@ export type Action =
   | { type: "skill.save"; skill: Skill }
   | { type: "skill.delete"; skill_id: string }
   | { type: "node.save"; node: Node }
+  | { type: "node.auto-update"; node_id: string; enabled: boolean }
   | { type: "node.rename"; node_id: string; alias: string }
   | {type:"node.delete";node_id:string}
   | { type: "node.agent.enable"; node_id: string; engine: AgentKind; enabled: boolean }

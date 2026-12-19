@@ -80,6 +80,7 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 	if choice == "confirm" && actionType == "update_skill" {
 		defer a.quotaWriteLock(ctx, p.UserID)()
 	}
+	var update *nodeConn
 	var retired int
 	var cleanup func()
 	var action workspaceAction
@@ -111,6 +112,15 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 					_, hasBody := action.Args["content"]
 					retired, cleanup = a.updateSkillTx(ctx, t, p, action.Target, action.Args, action.Args.raw("content"), "manual", "", hasBody, false)
 				}
+			case "trigger_update":
+				n, _, _ := a.updateTarget(ctx, t, p, action.Target)
+				if action.Fingerprint != n.generation {
+					stale = true
+					break
+				}
+				setUpdateStatus(ctx, t, p.UserID, action.Target, n, "checking")
+				update = n
+				result = localized(userLanguage(ctx, t, p.UserID), "已请求设备空闲时更新并重启派派协作。", "Requested a PaiCo update and restart when idle.")
 			case "disable_device_agent":
 				if !exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id=$2 AND engine=$3 AND id=$4", p.UserID, action.Node, action.Engine, action.Target) {
 					stale = true
@@ -137,6 +147,9 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 		changed(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, session, result)
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, result)
 	})
+	if update != nil {
+		sendUpdate(update)
+	}
 	a.finishSkillUpdate(p.UserID, action.Target, retired, cleanup)
 	if choice == "confirm" && !stale && action.Action == "delete_skill" {
 		a.cleanupDeletedSkills(context.WithoutCancel(ctx), p.UserID)

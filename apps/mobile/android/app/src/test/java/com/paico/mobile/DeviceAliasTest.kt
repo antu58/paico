@@ -5,6 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DeviceAliasTest {
+    @Test fun updatePreferenceDefaultsOff() {
+        val node = Node.from(json("node_id" to "desk", "node_update" to json("compatibility" to "update_required", "self_update" to true)))
+        assertEquals("update_required", node.node_update?.compatibility)
+        assertTrue(node.node_update?.self_update == true)
+        assertFalse(node.auto_update)
+        assertNull(Node.from(json("node_id" to "cloud")).node_update)
+    }
+
     @Test fun aliasProjectionAndUnicodeValidation() {
         val original = Node.from(json("node_id" to "test", "name" to "Original"))
         assertEquals("", original.alias)

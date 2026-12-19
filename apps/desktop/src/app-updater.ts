@@ -66,7 +66,7 @@ export class AppUpdater {
 
   constructor(private config: {
     gateway: () => string; settings: string; platform: "macos" | "windows"; arch: string; current: Build;
-    target: InstallTarget; request: Request; publish: (state: UpdateState) => void;
+    target: InstallTarget; drain?: () => Promise<boolean>; request: Request; publish: (state: UpdateState) => void;
     notify: (release: NonNullable<UpdateState["release"]>, beta: boolean) => boolean; quit: () => void;
   }) {
     this.state = { status: "idle", beta: readDesktopSettings(config.settings).betaUpdates === true };
@@ -81,9 +81,18 @@ export class AppUpdater {
     if (!this.state.required) this.set({ ...this.state, required: true });
   }
 
-  private get busy() { return ["downloading", "verifying", "installing"].includes(this.state.status); }
+  private get busy() { return ["downloading", "verifying", "draining", "installing"].includes(this.state.status); }
 
-  async check() {
+  async remote(connected: () => boolean) {
+    if (this.busy || !this.config.target.packaged) return "failed";
+    const result = await this.check(true);
+    if (!connected() || !result) return "failed";
+    if (result === "current") return result;
+    await this.install(result.id);
+    return this.state.status === "installing" ? "installing" : "failed";
+  }
+
+  async check(remote = false) {
     if (this.busy) return;
     const generation = ++this.generation;
     const { current, gateway, platform, arch, request, settings, notify } = this.config;
@@ -105,10 +114,10 @@ export class AppUpdater {
       if (generation !== this.generation || origin !== gateway()) return;
       const prefs = readDesktopSettings(settings);
       if (has_update !== true || !latest || latest.channel !== channel || !latest.release_id || !newer(current, latest) ||
-          (prefs.dismissedUpdate === latest.release_id && !force_update && !this.state.required)) {
+          (!remote && prefs.dismissedUpdate === latest.release_id && !force_update && !this.state.required)) {
         this.candidate = undefined;
         this.set({ beta, status: "idle" });
-        return;
+        return has_update === false && !force_update ? "current" as const : undefined;
       }
       if (force_update === true) {
         this.candidate = undefined;
@@ -123,8 +132,9 @@ export class AppUpdater {
       this.candidate = { build: latest, artifact: { ...artifact, download_url } };
       this.set({ beta, release, status: "available" });
       const notified = Array.isArray(prefs.notifiedUpdates) ? prefs.notifiedUpdates : [];
-      if (!notified.includes(release.id) && notify(release, beta))
+      if (!remote && !notified.includes(release.id) && notify(release, beta))
         patchDesktopSettings(settings, { notifiedUpdates: [...notified, release.id] });
+      return release;
     } catch { /* The release service is optional on self-hosted gateways. */ }
     finally {
       if (generation === this.generation && this.state.status === "checking") this.set({ beta, status: "idle" });
@@ -165,7 +175,10 @@ export class AppUpdater {
       await download(artifact, origin, request, zip, progress);
       if (origin !== gateway()) throw Error("download");
       this.set({ beta, release, status: "verifying" });
-      await installArchive(zip, build, target);
+      await installArchive(zip, build, target, async () => {
+        this.set({ beta, release, status: "draining" });
+        return await this.config.drain?.() ?? false;
+      });
       this.set({ beta, release, status: "installing" });
       quit();
     } catch (err) {

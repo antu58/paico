@@ -73,6 +73,13 @@ extension AppState {
             try await reload(refreshNodes: true, refreshProfile: true)
         }
     }
+    func setAutoUpdate(_ node: Node, enabled: Bool) async -> Bool {
+        await perform {
+            guard let index = workspace.nodes.firstIndex(where: { $0.id == node.id && $0.owned == true && $0.node_update?.self_update == true }) else { throw SkiffError.invalidInput }
+            try await endpoint.autoUpdate(self, nodeID: node.id, index: index, value: enabled)
+            try await reload(refreshNodes: true)
+        }
+    }
     func renameNode(nodeID: String, alias: String) async -> Bool {
         await perform {
             guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }) else {

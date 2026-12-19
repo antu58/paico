@@ -85,6 +85,9 @@ export function NodeView({
   const writable = Boolean(desktop?.isDesktop && runnerState?.node_id===node.node_id && deviceType(node)==="desktop" && !node.ephemeral && node.owned!==false);
   const manageable = node.type!=="cloud"&&!node.ephemeral&&node.owned!==false&&node.supports_agents!==false;
   const localScan = writable&&api.mode==="remote"&&Boolean(desktop?.probeLocalAgents);
+  const autoLabel=t("允许远程自动更新","Allow automatic remote updates");
+  const update=node.node_update;
+  const stage=node.online && (node.update_status || update?.result);
   const runnerLabel=t("本机设备","Local device");
   async function runner(start: boolean) {
     if (!desktop || !writable || runnerBusy.current) return;
@@ -134,6 +137,15 @@ export function NodeView({
               <Section title={node.type==="cloud" ? t("个人云空间","Personal Cloud Space") : t("设备信息", "Device Info")}>
                 {node.type!=="cloud"&&node.alias?.trim()&&node.alias.trim()!==node.name&&<p className="device-original-name muted"><span>{t("原名称","Original name")}</span><span>{node.name}</span></p>}
                 {node.type==="cloud" ? <CloudStorage node={node} lang={lang}/> : <DeviceRuntime node={node} lang={lang}/>}
+                {update && <div className="device-update">
+                  {update.compatibility==="update_required" && <span style={{color:"var(--amber)"}}>{t("版本过低需更新","Update required")}</span>}
+                  {update.compatibility==="update_available" && <span>{t("有新版本","Update available")}</span>}
+                  {stage==="draining" ? t("等待设备空闲","Waiting for idle") :
+                    stage==="failed" || stage==="rolled_back" ? t("更新未完成","Update unsuccessful") :
+                    stage && ["checking","downloading","verifying","installing"].includes(stage) && t("正在更新…","Updating…")}
+                  {update.self_update && node.owned && <div>{autoLabel}<Toggle label={autoLabel} checked={!!node.auto_update} disabled={state.offline}
+                    onChange={enabled=>void mutate({type:"node.auto-update",node_id:node.node_id,enabled})}/></div>}
+                </div>}
               </Section>
               {cloudSuppressed && modernCloud && <Section title={t("模型","Models")}>
                 <button type="button" className="secondary" disabled={state.offline} onClick={onCloudModeChange}>{t("刷新派派引擎设置","Refresh Pai Engine settings")}</button>

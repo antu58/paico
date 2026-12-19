@@ -32,6 +32,7 @@ test("side effects forward a stable typed operation independent of the HTTP atte
   try {
     const token=mcp.issueGrant(body(userA,tokenA,complete));
     for(const params of [{name:"send_card",arguments:{to:"device:Mac",description:"fixture"}},use("secrets.export_card",{handles:["test"]}),
+      use("devices.trigger_update",{node_id:"desk"}),
       use("resources.files",{title:"batch",device:"desk",paths:["/report.txt"]}),
       use("resources.transfer",{title:"copy",device:"desk",paths:["/report.txt"],target:"cloud",operation:"copy"}),
       use("resources.artifact",{title:"design",name:"design.html",mime_type:"text/html",content:"<h1>draft</h1>"})]){
@@ -44,6 +45,15 @@ test("side effects forward a stable typed operation independent of the HTTP atte
       assert.match(received[0],/^[0-9a-f]{64}$/);assert.equal(received[0],received[1]);assert.equal(new Set(received).size,3);
     }
   }finally{await mcp.close();await close(core)}
+});
+
+test("remote device update requires a grant and accepts only a device id",()=>{
+  const action="devices.trigger_update",input={node_id:"desk"};
+  assert.equal(findActions(complete,"升级电脑").actions[0].action,action);
+  assert.equal(findActions(complete,action).actions[0].action,action);
+  assert.ok(authorizeTool(complete,"use_action",{action,input}));
+  assert.ok(!authorizeTool(body(),"use_action",{action,input}));
+  assert.ok(!authorizeTool(complete,"use_action",{action,input:{...input,url:"https://example.org"}}));
 });
 
 test("legacy full reads owner memory only outside a project and never saves",()=>{
@@ -361,7 +371,7 @@ test("message resource discovery stays on demand and within the issued grant",()
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,30);
+  assert.equal(Object.keys(catalog).length,31);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};

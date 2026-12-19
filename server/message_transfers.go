@@ -94,6 +94,11 @@ func (a *app) controlTransfer(w http.ResponseWriter, r *http.Request, p actor, k
 		userLock(ctx, t, p.UserID)
 		rec = loadResource(ctx, t, p, key)
 		rec.control(r.PathValue("action"), i.integer("rev"))
+		if rec.Card.Status == "running" {
+			for _, item := range rec.Card.Items {
+				requireNotDraining(ctx, t, p.UserID, item.Node, rec.Card.Target)
+			}
+		}
 		rec.update(ctx, t)
 	})
 	jsonOut(w, 200, rec.Card)

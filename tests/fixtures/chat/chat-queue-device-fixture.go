@@ -34,7 +34,7 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	write(protocol.Message{Type: "register", UserID: os.Args[2], NodeID: "queue-test-device",
+	write(protocol.Message{Type: "register", NodeVersion: protocol.NodeVersion{ProtocolVersion: protocol.NodeProtocol, ClientVersion: "1.0.2"}, UserID: os.Args[2], NodeID: "queue-test-device",
 		Name: "Queue test desktop", Engines: []string{"codex"},
 		DetectedEngines: &[]string{"codex"}, AgentProbes: &[]protocol.AgentProbeStatus{{Engine: "codex", Found: true, Runnable: true, Available: true}},
 		Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true,

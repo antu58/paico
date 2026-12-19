@@ -20,9 +20,9 @@ func TestToolGrantCeiling(t *testing.T) {
 		allow, deny []string
 	}{
 		{"direct", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: id(), Turn: id()},
-			[]string{"save_memory", "create_project_task", "search_workspace", "create_pai"}, []string{"remember_fact", "update_item", "forward_to_session", "list_workers", "update_collaboration_progress", "rename_device", "mount_skill"}},
+			[]string{"save_memory", "create_project_task", "search_workspace", "create_pai", "trigger_update"}, []string{"remember_fact", "update_item", "forward_to_session", "list_workers", "update_collaboration_progress", "rename_device", "mount_skill"}},
 		{"stateless", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct"},
-			nil, []string{"dispatch_worker", "rename_device", "mount_skill", "save_memory", "create_schedule"}},
+			nil, []string{"dispatch_worker", "rename_device", "mount_skill", "save_memory", "create_schedule", "trigger_update"}},
 		{"forwarded", callContext{Permission: "plain_chat", RootOrigin: originIM, Collaboration: true, Session: id(), Turn: id()},
 			nil, []string{"list_project_tasks", "lookup_projects", "lookup_bots", "create_pai", "save_memory", "update_project_task", "search_workspace", "mount_skill"}},
 		{"unadmitted owner root", callContext{Permission: "plain_chat", RootOrigin: originOwner, Session: id(), Turn: id()},
@@ -30,7 +30,7 @@ func TestToolGrantCeiling(t *testing.T) {
 		{"shared project", callContext{Permission: "read_only", Project: id(), RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: id(), Turn: id()},
 			[]string{"lookup_projects", "list_project_tasks"}, []string{"read_memory_index", "save_memory", "save_secret", "export_secret_card", "update_project", "dispatch_worker", "send_to_bot"}},
 		{"webhook", callContext{Permission: "plain_chat", External: true, RootOrigin: originWebhook},
-			nil, []string{"request_external_admission", "dispatch_worker", "send_to_bot", "read_memory_index", "update_project_task"}},
+			nil, []string{"request_external_admission", "dispatch_worker", "send_to_bot", "read_memory_index", "update_project_task", "trigger_update"}},
 		{"upkeep", callContext{Permission: "memory_upkeep", Turn: id()},
 			[]string{"remember_fact", "forget_fact"}, []string{"update_session_title", "save_memory", "create_skill"}},
 	} {

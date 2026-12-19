@@ -323,11 +323,20 @@ struct MemberSkillSelection: Equatable {
     }
 }
 struct NamedRef: Codable, Identifiable, Equatable { var id: String; var name: String }
+struct NodeUpdate: Codable, Equatable {
+    let compatibility: String
+    let self_update: Bool?
+    var result: String?
+}
+
 struct Node: Codable, Identifiable, Equatable {
     var node_id: String; var name: String; var online: Bool; var engines: [String]
     var alias: String? = nil
     var device_type: String? = nil
     var osVersion: String? = nil
+    var node_update: NodeUpdate? = nil
+    var auto_update: Bool? = nil
+    var update_status: String? = nil
     var supports_agents: Bool? = nil
     var supports_file_transfer: Bool? = nil
     var supports_terminal: Bool? = nil
@@ -350,6 +359,7 @@ struct Node: Codable, Identifiable, Equatable {
         case supports_terminal, supports_remote_desktop, owned, last_seen, created_at, agents
         case storage_used_bytes, storage_quota_bytes, kind, metrics, default_worker_engine, ephemeral, agent_probes, tools
         case osVersion = "os_version"
+        case node_update, auto_update, update_status
     }
     var trimmedAlias: String { (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     var displayName: String { trimmedAlias.isEmpty ? name : trimmedAlias }
@@ -1015,6 +1025,7 @@ struct WorkspaceAction: Codable, Equatable {
         switch action {
         case "update_skill": chinese ? "修改技能" : "Update skill"
         case "delete_skill": chinese ? "删除技能" : "Delete skill"
+        case "trigger_update": chinese ? "更新并重启设备" : "Update and restart device"
         case "disable_device_agent": chinese ? "关停设备智能体" : "Disable device agent"
         default: chinese ? "确认更改" : "Review change"
         }
@@ -2151,7 +2162,7 @@ struct Workspace: Equatable {
                          default_worker_engine: "codex",
                          agent_probes: [.preview("codex", found: true, available: true), .preview("agy", found: true, available: true)], tools: [.preview(.loggedIn)]),
                    .init(node_id: "preview-mac", name: "Mac Studio", online: true, engines: ["agy", "codex", "claude"],
-                         alias: "Studio Workspace", device_type: "desktop", osVersion: "macOS 15.4", supports_agents: true, supports_file_transfer: true, supports_terminal: true, supports_remote_desktop: true, owned: true,
+                         alias: "Studio Workspace", device_type: "desktop", osVersion: "macOS 15.4", node_update: .init(compatibility: "update_available", self_update: true), supports_agents: true, supports_file_transfer: true, supports_terminal: true, supports_remote_desktop: true, owned: true,
                          agents: [.init(id: "preview-agy", engine: "agy", name: "Agy", ready: true, quota: agyQuota, model: "gemini-4-neon-high", thinking: "high"),
                                   .init(id: "preview-codex", engine: "codex", name: "Codex — Long-running engineering workspace assistant", ready: true, quota: codexQuota, model: "gpt-6.2-sol", thinking: "xhigh"),
                                   .init(id: "preview-claude", engine: "claude", name: CloudEngine.claude.title, ready: true),
