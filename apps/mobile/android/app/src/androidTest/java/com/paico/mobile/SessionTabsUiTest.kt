@@ -215,7 +215,7 @@ class SessionTabsUiTest {
         val fixture = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
                 val result = preview.request(path, method, body)
-                if (path == "/api/v1/workspace") {
+                if (path.substringBefore('?') == "/api/v1/workspace") {
                     result.asJsonObject.getAsJsonArray("sessions").single { it.asJsonObject.str("id") == "s-1" }
                         .asJsonObject.addProperty("title", "移动端设计评审和本周发布计划 · Mobile design review")
                 }
@@ -281,7 +281,7 @@ class SessionTabsUiTest {
         val fixture = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
                 val result = preview.request(path, method, body)
-                if (path == "/api/v1/workspace") {
+                if (path.substringBefore('?') == "/api/v1/workspace") {
                     val sessions = result.asJsonObject.getAsJsonArray("sessions")
                     val ids = setOf("s-1", "s-2", "s-3", "s-4", "s-5")
                     for (i in sessions.size() - 1 downTo 0) {

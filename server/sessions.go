@@ -116,6 +116,11 @@ func (a *app) chatSessions(w http.ResponseWriter, r *http.Request) {
 func (a *app) chatSessionMessages(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	a.chatSessionBot(ctx, a.db, p, key)
+	if limit := messageLimit(r); limit > 0 {
+		items, next := historyPage(ctx, a.db, p.UserID, key, limit, r.URL.Query().Get("before_cursor"))
+		jsonOut(w, 200, map[string]any{"items": items, "has_more": next != "", "next_before_cursor": next, "draft_attachments": chatDrafts(ctx, a.db, p, key)})
+		return
+	}
 	jsonOut(w, 200, map[string]any{"items": many(ctx, a.db, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m`+messageDecision+`JOIN bot_sessions s ON s.id=m.session_id WHERE s.id=$3 AND s.user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2) ORDER BY m.created_at ASC,m.id ASC`, p.UserID, p.Subject, key), "draft_attachments": chatDrafts(ctx, a.db, p, key)})
 }
 

@@ -101,7 +101,7 @@ it("distinguishes omitted cloud_setup on a delta from an explicit clear and hand
   vi.stubGlobal("fetch",vi.fn(async(path:string)=>{
     if(path==="/api/me")return Response.json({user_id:"fixture",subject:"fixture"});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/workspace")return Response.json(fullResponses.shift());
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json(fullResponses.shift());
     expect(path).toContain("domains=cloud_setup");
     return Response.json(deltas.shift());
   }));

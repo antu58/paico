@@ -84,7 +84,7 @@ class ChatDeviceFilesTest {
         val refs = listOf(first, peer)
         repo.chatDelivery("bot-1", "", session, localFiles = refs, clientMessageId = "stable")
         repo.chatDelivery("bot-1", "", session, localFiles = refs, clientMessageId = "stable")
-        assertEquals(refs, repo.conversationHistory(session).first.single { it.role == "user" }.localFiles)
+        assertEquals(refs, repo.conversationHistory(session).messages.single { it.role == "user" }.localFiles)
     }
 
     @Test fun fullPreviewQuotaRejectsWithoutAllocatingAReference() = runBlocking {

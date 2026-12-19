@@ -1406,7 +1406,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             previewProfile = UserProfile(user_id = "preview")
             gson.toJsonTree(previewProfile)
         }
-        if (path == "/api/v1/workspace") return snapshot()
+        if (path.substringBefore('?') == "/api/v1/workspace") return snapshot()
         if (path == "/api/v1/workspace/streams") return json("streams" to liveTurns.map { (id, live) ->
             json("session_id" to id, "bot_id" to previewSession(id).botId, "turn_id" to live.turnId, "seq" to 1, "text" to live.partial)
         })
@@ -1587,7 +1587,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                         return previewReceipt(id, messageId)
                     }
                 }
-                if (sub == "messages") return json("items" to (conversations.sessions.find { it.id == id } ?: throw ApiFailure(404)).messages.map { it.previewBinding().wire() },
+                if (sub.substringBefore('?') == "messages") return json("items" to (conversations.sessions.find { it.id == id } ?: throw ApiFailure(404)).messages.map { it.previewBinding().wire() },
                     "draft_attachments" to drafts(id))
                 if (sub == "retry" && method == "POST") {
                     val session = conversations.sessions.find { it.id == id } ?: throw ApiFailure(404)

@@ -129,6 +129,8 @@ export type Session = ChatDefaults & {
   last_message_preview: string;
   last_read_at?: string | null;
   messages: Message[];
+  history_pending?: boolean;
+  next_before_cursor?: string;
   draft_attachments?: Attachment[];
 };
 export type HandoffCard = {
@@ -482,7 +484,7 @@ export type SendMessage = ({
   delivery?: "queue" | "interrupt" | "enqueue";
   onAccepted?: (message: Message, session: Session) => void;
 };
-export type WorkspaceSyncOptions = { signal?: AbortSignal; domains?: string[]; sessionIds?: string[] };
+export type WorkspaceSyncOptions = { signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; history?: { id: string; before?: string; through?: string } };
 export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: string; seq: number; text: string };
 export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceToolsApi {
   mcp: import("./mcp").McpClient;

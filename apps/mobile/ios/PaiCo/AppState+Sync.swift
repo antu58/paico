@@ -109,8 +109,15 @@ extension AppState {
         authRefreshTask?.cancel(); authRefreshTask = nil
         if let account = workspace.account {
             startNotifications()
-            requestSync(workspace: true, transfers: true, immediate: true, refreshNodes: true, refreshProjects: true,
-                        recoverStreams: true, refreshIdentity: true, refreshCloud: true, sessionIDs: Set([activeConversation].compactMap { $0 }))
+            // The ready handshake normally owns recovery. Preserve an offline
+            // fallback if the subscription cannot establish promptly.
+            let generation = streamGeneration
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(450))
+                guard let self, self.streamGeneration == generation, !self.notificationReady else { return }
+                self.requestSync(workspace: true, transfers: true, immediate: true, refreshNodes: true,
+                                 refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: true)
+            }
             try? await registerDevice(account)
         } else {
             await refresh(automatic: true)
@@ -118,7 +125,6 @@ extension AppState {
         guard sceneActive else { return }
         startAuthRefresh()
         startNotifications()
-        requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true)
     }
 
     func expireSession(_ expected: AuthSession) async {
@@ -400,7 +406,7 @@ extension AppState {
                         let checkedTurns = self.liveChatStreams.activeTurns
                         sessionIDs.formUnion(ended.keys)
                         let baseTools = AppState.deviceToolSnapshots(self.workspace.nodes)
-                        var fresh = try await self.repository.loadChanges(from: self.workspace, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, refreshCloud: refreshCloud, sessionIDs: sessionIDs)
+                        var fresh = try await self.repository.loadChanges(from: self.syncBase, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, refreshCloud: refreshCloud, sessionIDs: sessionIDs)
                         if refreshIdentity {
                             let account: Account = try await self.repository.get("/api/me")
                             guard account.user_id == fresh.account?.user_id else { throw SkiffError.expired }
@@ -530,17 +536,19 @@ extension AppState {
         }
         if projectsChanged { projectHistoryRevision += 1 }
         if skillsChanged { reconcileRecommendedSkills() }
-        deletingBotIDs = Set(fresh.bots.filter { $0.deleting_at != nil }.map(\.id))
+        let deleting = Set(fresh.bots.filter { $0.deleting_at != nil }.map(\.id))
+        if deletingBotIDs != deleting { deletingBotIDs = deleting }
         for draft in Array(newChatDrafts.values) where !fresh.bots.contains(where: { $0.id == draft.botID && $0.deleting_at == nil }) {
             discardNewChat(draft.draftSessionId)
         }
         let deletingSessionIDs = Set(fresh.sessions.filter { $0.deleting_at != nil }.map(\.id))
-        pendingNotificationActions = Set(fresh.notifications.filter { notice in
+        let actions = Set(fresh.notifications.filter { notice in
             notice.pending && (
                 (notice.resource_type == "bot" && deletingBotIDs.contains(notice.resource_id)) ||
                 (notice.resource_type == "session" && deletingSessionIDs.contains(notice.resource_id))
             )
         }.map(\.id))
+        if pendingNotificationActions != actions { pendingNotificationActions = actions }
         restoreDraftsIfNeeded()
         // Node-only and other unrelated deltas must not overwrite freshly
         // read history, newly created local sessions or their draft state.
@@ -605,6 +613,7 @@ extension AppState {
         else { reconcileCollapsedConversations() }
         if !localNodeID.isEmpty, !fresh.nodes.contains(where: { $0.id == localNodeID }) { deviceRemoved = true; transfers.stopConnection() }
         if let id = activeConversation, chatConversation(id) == nil { activeConversation = nil; conversationOwner = nil }
+        if let id = activeConversation, chatConversation(id)?.history_pending == true { try await loadHistory(id) }
         if let id = activeConversation, conversations.first(where: { $0.id == id })?.unread == true,
            !pendingReadIDs.contains(id) {
             await markConversationRead(id)

@@ -14,7 +14,7 @@ describe("chat reply",()=>{
     vi.stubGlobal("fetch",async (url:string,init:RequestInit)=>{
       if(url==="/api/me")return Response.json({user_id:"u",subject:"s"});
       if(url==="/api/v1/bot-avatars")return Response.json([]);
-      if(url==="/api/v1/workspace")return Response.json(snapshot);
+      if(url==="/api/v1/workspace?message_limit=48")return Response.json(snapshot);
       if(url.startsWith("/api/v1/workspace/delta?")){reads.push(url);return Response.json(snapshot);}
       if(url==="/api/v1/bots/bot/chat"){
         posts.push(JSON.parse(String(init.body)));
@@ -80,7 +80,7 @@ it("patches the upload preference, preserves it across unrelated deltas and send
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/workspace")return Response.json({cursor:"initial",default_upload_node_id:"node-mac"});
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json({cursor:"initial",default_upload_node_id:"node-mac"});
     if(path==="/api/v1/account/upload-target"){
       expect(init.method).toBe("PATCH");expect(JSON.parse(String(init.body))).toEqual({node_id:"cloud"});
       patched=true;
@@ -134,7 +134,7 @@ it("rescans a remote server with the user bearer, caches only public probe field
     expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture");
     if(path==="/api/me")return Response.json({user_id:"user",subject:"subject"});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/workspace")return Response.json({nodes:[node],cursor:"initial"});
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json({nodes:[node],cursor:"initial"});
     if(path.startsWith("/api/v1/workspace/delta?"))return Response.json({cursor:"next"});
     expect(path).toBe("/api/v1/nodes/server%20id/probe-agents");
     expect(init.method).toBe("POST");expect(init.body).toBeUndefined();
@@ -163,7 +163,7 @@ it("preserves optional chat snapshots in workspace and session mutation snapshot
   ]};
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
-    if(path==="/api/v1/workspace")return Response.json(snapshot);
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json(snapshot);
     if(path==="/api/v1/bot-avatars")return Response.json([]);
     if(path==="/api/v1/chat-resources") {
       expect(init.method).toBe("GET");
@@ -216,7 +216,7 @@ it("manages member connectors over authenticated member-scoped routes", async ()
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture-connectors");
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
-    if(path==="/api/v1/workspace")return Response.json(snapshot);
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json(snapshot);
     if(path==="/api/v1/bot-avatars")return Response.json([]);
     calls.push([init.method,path,init.body ? JSON.parse(String(init.body)) : undefined]);
     if(path.endsWith("/test"))return Response.json(tested);
@@ -251,7 +251,7 @@ it("normalizes malformed skill metadata and bindings without dropping usable ski
   vi.stubGlobal("fetch", async (path:string) => {
     if (path === "/api/me") return Response.json({user_id:"u",subject:"s"});
     if (path === "/api/v1/bot-avatars") return Response.json([]);
-    if (path === "/api/v1/workspace") return Response.json({
+    if (path === "/api/v1/workspace?message_limit=48") return Response.json({
       bots:[{id:"one",skill_ids:{}},{id:"two",skill_ids:[null, "s", "unknown"]}],
       skills:[null, {}, {id:"s",name:"Review",description:{},tags:{},version:1}],
     });
@@ -280,7 +280,7 @@ it("filters internal skills and bindings; calls the recommended catalog, detail 
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture-skills");
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
-    if(path==="/api/v1/workspace")return Response.json(snapshot);
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json(snapshot);
     if(path==="/api/v1/bot-avatars")return Response.json([]);
     calls.push(init.method+" "+path);
     if(path==="/api/v1/recommended-skills")return Response.json([rec,{...rec,id:"hidden",slug:"project-bootstrap",builtin:true}]);
@@ -344,7 +344,7 @@ it("posts worker decisions with only the agreed fields, and reloads the handled 
   const writes: unknown[] = [];
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
-    if(path==="/api/v1/workspace")return Response.json(snapshot);
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json(snapshot);
     if(path==="/api/v1/bot-avatars")return Response.json([]);
     expect(path).toBe("/api/v1/sessions/session/worker-decision");
     writes.push([init.method,JSON.parse(String(init.body))]);
@@ -383,7 +383,7 @@ it("loads scheduled tasks and limits in the workspace snapshot and uses the thre
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture-schedules");
     if(path==="/api/me")return Response.json({user_id:"user-owner",subject:"s"});
-    if(path==="/api/v1/workspace")return Response.json(snapshot);
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json(snapshot);
     if(path==="/api/v1/bot-avatars")return Response.json([]);
     if(conflict)return Response.json({code:conflict,error:"Conflict"},{status:409});
     writes.push([path,init.method,init.body ? JSON.parse(String(init.body)) : undefined]);
@@ -430,7 +430,7 @@ describe("CLI model and Worker settings wire contract",()=>{
     vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
       expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture-login");
       if(path==="/api/me")return Response.json({user_id:"user",subject:"subject"});
-      if(path==="/api/v1/workspace")return Response.json(snapshot);
+      if(path==="/api/v1/workspace?message_limit=48")return Response.json(snapshot);
       if(path==="/api/v1/bot-avatars")return Response.json([]);
       const body=JSON.parse(String(init.body));calls.push([init.method,path,body]);
       if(path==="/api/v1/nodes/cloud/agents/agy%20record"&&init.method==="PATCH"){
@@ -468,7 +468,7 @@ describe("CLI model and Worker settings wire contract",()=>{
     const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
       expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture-login");
       if(path==="/api/me")return Response.json({user_id:"user",subject:"subject"});
-      if(path==="/api/v1/workspace")return Response.json(snapshot);
+      if(path==="/api/v1/workspace?message_limit=48")return Response.json(snapshot);
       if(path==="/api/v1/bot-avatars")return Response.json([]);
       if(path==="/api/v1/nodes/desktop/agents"&&init.method==="POST"){
         expect(JSON.parse(String(init.body))).toEqual({engine:"codex",enabled:true});
@@ -519,7 +519,7 @@ describe("chat attachment wire contract",()=>{
       expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture-login");
       expect(path).not.toContain("access_token");expect(path).not.toContain("fixture-login");
       if(path==="/api/me")return Response.json({user_id:"user",subject:"subject"});
-      if(path==="/api/v1/workspace")return Response.json(snapshot);
+      if(path==="/api/v1/workspace?message_limit=48")return Response.json(snapshot);
       if(path==="/api/v1/bot-avatars")return Response.json([]);
       if(path==="/api/v1/attachments"&&init.method==="POST"){
         expect(init.body).toBeInstanceOf(FormData);
@@ -567,7 +567,7 @@ it("ignores legacy items, answers the bound task and distinguishes approval expi
   let chatStatus=409;
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
-    if(path==="/api/v1/workspace")return Response.json({items});
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json({items});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
     if(path==="/api/v1/bots/bot/chat")return Response.json({code:"APPROVAL_EXPIRED",message_id:"turn"},{status:chatStatus});
     writes.push([path,init.method,JSON.parse(String(init.body))]);
@@ -596,7 +596,7 @@ it("normalizes Worker cards, failed turns and server drafts before retry and can
   const writes:unknown[]=[];
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
-    if(path==="/api/v1/workspace")return Response.json(snapshot);
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json(snapshot);
     if(path==="/api/v1/bot-avatars")return Response.json([]);
     writes.push([path,init.method,JSON.parse(String(init.body))]);return new Response(null,{status:204});
   });
@@ -616,7 +616,7 @@ it("initializes notifications and deletion markers from workspace and sends acce
   const fetcher=vi.fn(async (url:string,init:RequestInit) => {
     expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture");
     if(url==="/api/me")return Response.json({user_id:"u",subject:"s"});
-    if(url==="/api/v1/workspace"){snapshots++;return Response.json({bots:[{id:"b",name:"B",deleting_at:"now"}],notifications:[failure,{...failure,id:"resolved",status:"resolved"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[]});}
+    if(url==="/api/v1/workspace?message_limit=48"){snapshots++;return Response.json({bots:[{id:"b",name:"B",deleting_at:"now"}],notifications:[failure,{...failure,id:"resolved",status:"resolved"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[]});}
     if(url==="/api/v1/bot-avatars")return Response.json([]);
     if(url==="/api/v1/bots/b?async=1" && init.method==="DELETE")return Response.json({status:"accepted",bot_id:"b",bot_name:"B"},{status:202});
     if(url==="/api/v1/notifications/n/retry" && init.method==="POST")return Response.json({status:"accepted",notification_id:"n"},{status:202});
@@ -646,7 +646,7 @@ it("registers the desktop OS version without legacy allowed_repos and ignores in
     if(path==="/api/me")return Response.json({user_id:"user",subject:"subject"});
     if(path==="/api/v1/nodes/register-device"){register(JSON.parse(String(init.body)));return Response.json({});}
     if(path==="/api/v1/nodes/desktop/agents"||path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/workspace")return Response.json({bots:[],projects:[],groups:[],skills:[],nodes,items:[],workers:[],connectors:[],sessions:[]});
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json({bots:[],projects:[],groups:[],skills:[],nodes,items:[],workers:[],connectors:[],sessions:[]});
     throw Error("Unexpected request "+path);
   });
   const {createRemoteApi}=await import("./remote");
@@ -682,7 +682,7 @@ describe("desktop runner boot",()=>{
     const snapshot={bots:[{id:"bot",name:"Fixture"}],projects:[],groups:[],skills:[],nodes:[{node_id:"desktop",name:"Local",device_type:"desktop",owned:true,online:false}],items:[],workers:[],connectors:[],sessions:[]};
     const fetcher=vi.fn(async(path:string,_init:RequestInit)=>{
       if(path==="/api/me")return Response.json({user_id:"user",subject:"subject"});
-      if(path==="/api/v1/workspace")return Response.json(snapshot);
+      if(path==="/api/v1/workspace?message_limit=48")return Response.json(snapshot);
       if(path==="/api/v1/bot-avatars")return Response.json([{id:"mascot:cloudlet",file_id:"avatar-file",filename:"cloudlet-"+"a".repeat(64)+".png",protected:true}]);
       if(path==="/api/v1/nodes/register-device")return Response.json({});
       if(path==="/api/v1/nodes/desktop/agents")return Response.json([]);
@@ -749,7 +749,7 @@ describe("desktop runner boot",()=>{
   it("keeps the local shell usable on a failed cloud snapshot without starting or registering the runner",async()=>{
     const {api,bridge,fetcher}=await fixture();
     const normal=fetcher.getMockImplementation()!;
-    fetcher.mockImplementation(async(path,init)=>path==="/api/v1/workspace"?Response.json({},{status:503}):normal(path,init));
+    fetcher.mockImplementation(async(path,init)=>path==="/api/v1/workspace?message_limit=48"?Response.json({},{status:503}):normal(path,init));
     const offline=await api.load();
     expect(offline.offline).toBe(true);
     expect(offline.account?.email).toBe("fixture@test");
@@ -771,7 +771,7 @@ describe("desktop runner boot",()=>{
       ?new Promise((_,fail)=>{reject=fail;}):normal(path,init));
     await api.load();
     await vi.waitFor(()=>expect(reject).toBeTypeOf("function"));
-    fetcher.mockImplementation(async(path,init)=>path==="/api/v1/workspace"?Response.json({},{status:503}):normal(path,init));
+    fetcher.mockImplementation(async(path,init)=>path==="/api/v1/workspace?message_limit=48"?Response.json({},{status:503}):normal(path,init));
     expect((await api.load()).offline).toBe(true);
     fetcher.mockImplementation(normal);
     expect((await api.load()).offline).toBeUndefined();
@@ -784,7 +784,7 @@ describe("desktop runner boot",()=>{
     const {api,bridge,fetcher}=await fixture();
     const normal=fetcher.getMockImplementation()!;
     fetcher.mockImplementation(async(path,init)=>{
-      if(path==="/api/v1/workspace")return Response.json({...await (await normal(path,init)).json(),cursor:"0"});
+      if(path==="/api/v1/workspace?message_limit=48")return Response.json({...await (await normal(path,init)).json(),cursor:"0"});
       if(path.startsWith("/api/v1/workspace/delta"))return Response.json({cursor:"1",nodes:[]});
       return normal(path,init);
     });
@@ -795,7 +795,7 @@ describe("desktop runner boot",()=>{
     expect((await api.sync!({domains:["nodes"]})).nodes).toEqual([]);
     await vi.waitFor(()=>expect(bridge.stopRunner).toHaveBeenCalledOnce());
     finish({running:false,configured:true,node_id:"desktop",name:"Local"});
-    expect(fetcher.mock.calls.filter(([path])=>path==="/api/v1/workspace")).toHaveLength(1);
+    expect(fetcher.mock.calls.filter(([path])=>path==="/api/v1/workspace?message_limit=48")).toHaveLength(1);
   });
   it("never reuses another user's in-memory workspace after sign-out",async()=>{
     const {api,authSession,session,fetcher}=await fixture();
@@ -854,7 +854,7 @@ it("A-1 drops late workspace, search and attachment responses after a login swit
     if(path==="/api/me")return Response.json({user_id:owner,subject:owner});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
     if(owner==="first")await new Promise<void>(resolve=>pending.push(resolve));
-    if(path==="/api/v1/workspace")return Response.json({cursor:owner,sessions:[]});
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json({cursor:owner,sessions:[]});
     if(path==="/api/v1/search?q=fixture")return Response.json({query:owner});
     if(path==="/api/v1/attachments/file/content")return new Response(owner);
     throw Error("Unexpected route");
@@ -924,7 +924,7 @@ it("uses the authoritative 202 queue receipt and precise stop/interrupt/cancel w
   const calls:unknown[]=[];
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
-    if(path==="/api/v1/workspace")return Response.json(snapshot);
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json(snapshot);
     if(path==="/api/v1/bot-avatars")return Response.json([]);
     const body=init.body===undefined?undefined:JSON.parse(String(init.body));calls.push([path,init.method,body]);
     if(path==="/api/v1/bots/bot/chat"){
@@ -986,7 +986,7 @@ it("retains task and source projections across unrelated deltas and reads projec
   vi.stubGlobal("fetch", async (path:string) => {
     if(path==="/api/me") return Response.json({user_id:"u", subject:"s"});
     if(path==="/api/v1/bot-avatars") return Response.json([]);
-    if(path==="/api/v1/workspace") return Response.json({cursor:"1",projects:[project],sessions:[session]});
+    if(path==="/api/v1/workspace?message_limit=48") return Response.json({cursor:"1",projects:[project],sessions:[session]});
     if(path.startsWith("/api/v1/workspace/delta?")) return Response.json(delta.shift());
     if(path==="/api/v1/projects/project%2Fone/active-tasks") return Response.json({active_tasks:project.active_tasks});
     throw Error("Unexpected " + path);
@@ -1014,7 +1014,7 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
   const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/workspace")return Response.json({cursor:"1",projects:[project],tasks:project.tasks,sessions:[row],items:[{id:"legacy-closed",title:"Closed",status:"canceled"}]});
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json({cursor:"1",projects:[project],tasks:project.tasks,sessions:[row],items:[{id:"legacy-closed",title:"Closed",status:"canceled"}]});
     if(path.startsWith("/api/v1/workspace/delta?"))return Response.json({cursor:String(++cursor),projects:[project],tasks:project.tasks,sessions:[row]});
     if(path==="/api/v1/tasks?status=all"||path==="/api/v1/tasks?status=all&project_id=project-web")return Response.json({tasks:[...project.tasks!,...(fixture.closed_project_tasks||[])]});
     writes.push([init.method,path,JSON.parse(String(init.body))]);
@@ -1100,7 +1100,7 @@ it("posts an encoded task reopen with optional summary and projects the returned
   const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/workspace")return Response.json({cursor:"1",projects:[project],tasks:project.tasks});
+    if(path==="/api/v1/workspace?message_limit=48")return Response.json({cursor:"1",projects:[project],tasks:project.tasks});
     if(path.startsWith("/api/v1/workspace/delta?")){
       if(failDelta)return Response.json({error:"network unavailable"},{status:503});
       // The task event may not be reflected in the delta yet.
@@ -1161,7 +1161,7 @@ it("posts a hidden upload shell and an idempotent lazy first message, then uses 
  vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
   if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
   if(path==="/api/v1/bot-avatars")return Response.json([]);
-  if(path==="/api/v1/workspace")return Response.json({cursor:"0",bots:[{id:"bot",name:"Bot"}],items:[],skills:[],projects:[],groups:[],nodes:[],workers:[],sessions});
+  if(path==="/api/v1/workspace?message_limit=48")return Response.json({cursor:"0",bots:[{id:"bot",name:"Bot"}],items:[],skills:[],projects:[],groups:[],nodes:[],workers:[],sessions});
   if(path.startsWith("/api/v1/workspace/delta")){
     return Response.json({cursor:String(++delta),session_ids:[id],sessions});
   }

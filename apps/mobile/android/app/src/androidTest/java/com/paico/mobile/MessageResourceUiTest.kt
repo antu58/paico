@@ -79,9 +79,9 @@ class MessageResourceUiTest {
         val endpoint = object : Endpoint by fixture, ResourceClient {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 val result = fixture.request(path, method, body)
-                if (path == "/api/v1/workspace") result.asJsonObject.rows("sessions").first { it.str("id") == "s-1" }
+                if (path.substringBefore('?') == "/api/v1/workspace") result.asJsonObject.rows("sessions").first { it.str("id") == "s-1" }
                     .add("messages", gson.toJsonTree(listOf(row)))
-                if (path == "/api/v1/sessions/s-1/messages") return json("items" to listOf(row))
+                if (path.substringBefore('?') == "/api/v1/sessions/s-1/messages") return json("items" to listOf(row))
                 return result
             }
 
@@ -244,9 +244,9 @@ class MessageResourceUiTest {
         val fixture = PreviewEndpoint(false)
         val endpoint = object : Endpoint by fixture, ResourceClient {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
-                if (path == "/api/v1/sessions/s-1/messages") return json("items" to messages)
+                if (path.substringBefore('?') == "/api/v1/sessions/s-1/messages") return json("items" to messages)
                 return fixture.request(path, method, body).also { value ->
-                    if (path == "/api/v1/workspace") value.asJsonObject.rows("sessions").first { it.str("id") == "s-1" }
+                    if (path.substringBefore('?') == "/api/v1/workspace") value.asJsonObject.rows("sessions").first { it.str("id") == "s-1" }
                         .add("messages", gson.toJsonTree(messages))
                 }
             }

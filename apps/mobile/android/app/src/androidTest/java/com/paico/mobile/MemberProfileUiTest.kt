@@ -122,7 +122,7 @@ class MemberProfileUiTest {
         val fixture = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
                 val result = preview.request(path, method, body)
-                if (path == "/api/v1/workspace") {
+                if (path.substringBefore('?') == "/api/v1/workspace") {
                     result.asJsonObject.getAsJsonArray("sessions").asList().removeAll { it.asJsonObject.str("id") != "s-3" }
                     val bots = result.asJsonObject.getAsJsonArray("bots")
                     bots.add(gson.toJsonTree(Bot("design", "设计助手", avatar = "mascot:crescent")))

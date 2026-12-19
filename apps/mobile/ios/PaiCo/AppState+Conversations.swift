@@ -138,8 +138,9 @@ extension AppState {
         if let previous = activeConversation, previous != id { discardEmptyComposer(previous) }
         revealConversation(id)
         conversationOwner = owner
-        activeConversation = id
+        if activeConversation != id { activeConversation = id }
         if newChatDraft(for: id) != nil { pendingConversationActivation = nil; return }
+        if !preview, let row = chatConversation(id), row.next_before_cursor != nil, !row.unread { return }
         if busy {
             endpoint.deferRead(self, id: id)
             return
@@ -173,6 +174,48 @@ extension AppState {
         }
         conversations[index] = read
     }
+    func historyPage(_ id: String, before: String = "", through target: String? = nil) async throws -> ItemsPage<ChatMessage> {
+        let path = sessionPath(id, suffix: "/messages?message_limit=48")
+        var cursor = before
+        var page = ItemsPage<ChatMessage>(items: [])
+        repeat {
+            let part: ItemsPage<ChatMessage> = try await repository.get(path + (cursor.isEmpty ? "" : "&before_cursor=" + HTTPClient.segment(cursor)))
+            try Task.checkCancellation()
+            if cursor == before { page.draft_attachments = part.draft_attachments }
+            page.items.insert(contentsOf: part.items, at: 0)
+            page.next_before_cursor = part.next_before_cursor ?? ""
+            guard let target, !page.items.contains(where: { $0.id == target }),
+                  let next = page.next_before_cursor, !next.isEmpty, next != cursor else { break }
+            cursor = next
+        } while true
+        return page
+    }
+
+    func loadHistory(_ id: String, before: String = "", through target: String? = nil) async throws {
+        guard let old = chatConversation(id), (old.next_before_cursor ?? "") == before,
+              !before.isEmpty || old.next_before_cursor == nil, loadingHistory.insert(id).inserted else { return }
+        let generation = draftGeneration
+        defer { loadingHistory.remove(id) }
+        let page = try await historyPage(id, before: before, through: target)
+        guard generation == draftGeneration, let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+        var row = conversations[index]
+        guard row.next_before_cursor == old.next_before_cursor else { return }
+        let keep = !before.isEmpty || row.messages != old.messages
+        let known = Set((keep ? row.messages : []).map(\.id))
+        let removed = Set(old.messages.map(\.id)).subtracting(row.messages.map(\.id))
+        let rows = page.items.filter { !known.contains($0.id) && !removed.contains($0.id) } + (keep ? row.messages : [])
+        row.messages = rows.mergingResources(from: row.messages)
+        row.next_before_cursor = page.next_before_cursor
+        row.history_pending = nil
+        if before.isEmpty, row.draft_attachments == old.draft_attachments {
+            row.draft_attachments = page.draft_attachments
+            reconcileDrafts(sessionID: id, attachments: page.draft_attachments)
+        }
+        revision += 1
+        conversations[index] = row
+        observeAdmissions([row])
+    }
+
     func loadMessagesAndRead(_ id: String) async throws {
         try await endpoint.loadMessages(self, id: id)
     }
@@ -277,7 +320,8 @@ extension AppState {
                 guard workspace.bots.contains(where: { $0.id == botID && $0.deleting_at == nil }),
                       var found = metadata.items.first(where: { $0.id == sessionID && $0.botID == botID && $0.deleting_at == nil })
                     else { throw missing }
-                let history: ItemsPage<ChatMessage> = try await repository.get(sessionPath(sessionID, suffix: "/messages"))
+                let history = try await historyPage(sessionID, through: messageID)
+                found.next_before_cursor = history.next_before_cursor
                 try checkAccount()
                 guard messageID == nil || history.items.contains(where: { $0.id == messageID }) else { throw missing }
                 found.messages = history.items.mergingResources(from: conversations.first { $0.id == sessionID }?.messages ?? [])

@@ -267,7 +267,7 @@ class GatewayIntegrationTest {
         val uploaded = repository.uploadAttachment(botId, session.id, "integration.txt", "text/plain", payload, uploadKey)
         assertEquals(uploaded, repository.uploadAttachment(botId, session.id, "integration.txt", "text/plain", payload, uploadKey))
         val otherClient = Repository(renewedClient, email)
-        assertEquals(listOf(uploaded), otherClient.conversationHistory(session.id).second)
+        assertEquals(listOf(uploaded), otherClient.conversationHistory(session.id).drafts)
         assertEquals(listOf(uploaded), otherClient.load().sessions.single { it.id == session.id }.draft_attachments)
         assertTrue(otherClient.load().sessions.single { it.id == session.id }.needsDeleteConfirmation)
         assertArrayEquals(payload, repository.attachmentContent(uploaded))

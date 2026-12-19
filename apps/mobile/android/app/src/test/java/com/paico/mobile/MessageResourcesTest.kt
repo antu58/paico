@@ -73,11 +73,11 @@ class MessageResourcesTest {
         val endpoint = object : Endpoint {
             override suspend fun request(path: String, method: String, body: JsonObject?) = when {
                 path == "/api/me" -> json("subject" to account, "user_id" to account)
-                path == "/api/v1/workspace" -> {
+                path.substringBefore('?') == "/api/v1/workspace" -> {
                     val row = message(files).apply { obj("resource_card")!!.addProperty("rev", rev) }
                     json("cursor" to "c1", "sessions" to listOf(json("id" to "s", "messages" to listOf(row))))
                 }
-                path == "/api/v1/workspace/delta?since=c1&session_ids=s" -> json("resync_required" to true)
+                path == "/api/v1/workspace/delta?since=c1&message_limit=48&session_ids=s" -> json("resync_required" to true)
                 else -> error(path)
             }
         }

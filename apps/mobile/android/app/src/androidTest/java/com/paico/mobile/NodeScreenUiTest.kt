@@ -32,7 +32,7 @@ class NodeScreenUiTest {
                     addProperty("quota_bytes", quota)
                     addProperty("free_bytes", quota - get("used_bytes").asLong)
                 }
-                if (path == "/api/v1/workspace" && empty.get()) result.asJsonObject.apply {
+                if (path.substringBefore('?') == "/api/v1/workspace" && empty.get()) result.asJsonObject.apply {
                     val nodes = getAsJsonArray("nodes")
                     add("nodes", com.google.gson.JsonArray().apply {
                         nodes.filter { it.asJsonObject.str("node_id") == "cloud" }.forEach { add(it) }

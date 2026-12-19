@@ -71,6 +71,68 @@ func TestWorkspaceBaselineFreshAndIdempotent(t *testing.T) {
 	}
 }
 
+func TestWorkspaceWindow(t *testing.T) {
+	f := newCollaborationFixture(t)
+	for n := 0; n < 20; n++ {
+		s, count := f.origin, 64
+		if n > 0 {
+			s = f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "Other")
+			count = 4
+		}
+		exec(f.ctx, f.a.db, "UPDATE bot_sessions SET activated_at=now() WHERE id=$1", s)
+		exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,created_at)
+			SELECT md5($1||n::text),$1,'user',repeat('a',1400),now() FROM generate_series(1,$2::int) n`, s, count)
+	}
+	call := func(handler http.HandlerFunc, path string) map[string]any {
+		r := httptest.NewRequest("GET", path, nil).WithContext(context.WithValue(f.ctx, contextKey{}, f.p))
+		r.SetPathValue("id", f.origin)
+		w := httptest.NewRecorder()
+		handler(w, r)
+		if w.Code != 200 {
+			t.Fatal(w.Code)
+		}
+		var result map[string]any
+		must(json.Unmarshal(w.Body.Bytes(), &result))
+		return result
+	}
+	full := call(f.a.workspaceSnapshot, "/workspace?message_limit=48&history_id="+f.origin)
+	base := "/workspace/delta?since=" + full["cursor"].(string) + "&domains=sessions&session_ids=" + f.origin
+	count := func(body map[string]any) int {
+		total := 0
+		for _, v := range body["sessions"].([]any) {
+			items, _ := v.(map[string]any)["messages"].([]any)
+			total += len(items)
+		}
+		return total
+	}
+	legacy := call(f.a.workspaceDelta, base)
+	delta := call(f.a.workspaceDelta, base+"&message_limit=48")
+	t.Logf("20 sessions: legacy=%dB windowed=%dB", len(mustJSON(legacy)), len(mustJSON(delta)))
+	if count(full) != 48 || count(legacy) != 140 || count(delta) != 0 || len(delta["sessions"].([]any)) != 20 {
+		t.Fatal(count(full), count(legacy), count(delta))
+	}
+	path := "/messages?message_limit=48"
+	first := call(f.a.chatSessionMessages, path)
+	second := call(f.a.chatSessionMessages, path+"&before_cursor="+url.QueryEscape(first["next_before_cursor"].(string)))
+	if first["has_more"] != true || second["has_more"] != false || len(second["items"].([]any)) != 16 {
+		t.Fatal("bad pagination")
+	}
+	all := call(f.a.chatSessionMessages, "/messages")["items"]
+	if !reflect.DeepEqual(append(second["items"].([]any), first["items"].([]any)...), all) {
+		t.Fatal("gap/overlap")
+	}
+	mid := all.([]any)[0].(map[string]any)["id"]
+	exec(f.ctx, f.a.db, "UPDATE session_messages SET content='edited' WHERE id=$1", mid)
+	if count(call(f.a.workspaceDelta, base+"&message_limit=48")) != 1 {
+		t.Fatal("missing old edit")
+	}
+	exec(f.ctx, f.a.db, "DELETE FROM session_messages WHERE id=$1", mid)
+	deleted := call(f.a.workspaceDelta, base+"&message_limit=48")
+	if count(deleted) != 0 || !strings.Contains(string(mustJSON(deleted)), mid.(string)) {
+		t.Fatal("missing tombstone")
+	}
+}
+
 func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 	db := connectorTestDB(t)
 	must(migrate(db))

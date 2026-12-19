@@ -355,6 +355,7 @@ export function BotView({
   openRunning,
   messageJump,
   jumpToMessage,
+  earlier,
   finishMessageJump,
   openNode,
   openProject,
@@ -416,6 +417,7 @@ export function BotView({
   openRunning?: (id:string,task?:import("../api/models").ProjectTask)=>void;
   messageJump?: {sessionId: string; messageId: string};
   jumpToMessage?: (id:string)=>void;
+  earlier?: (id:string,before:string)=>Promise<void>;
   finishMessageJump?: (jump: {sessionId:string; messageId:string}) => void;
   openNode: (id: string) => void;
   openProject: (id: string) => void;
@@ -506,13 +508,19 @@ export function BotView({
   const answers=new Map(timeline.flatMap(m=>m.role==="user" && m.quote?.role==="assistant" && m.quote.content
     ? [[m.quote.message_id,m.message_id] as const] : []));
   const hasActivity = Boolean(pending.length || activeWorkers.length || activeCollaborations.length || queued.length);
+  const prepend=useRef<{id:string;before:string;height:number;top:number} | null>(null);
   const pinned=useRef(true),lastScrollSession=useRef<string|undefined>(undefined);
   useLayoutEffect(() => {
     const switched=lastScrollSession.current!==session?.session_id;
     lastScrollSession.current=session?.session_id;
-    if(switched)pinned.current=true;
+    if(switched){pinned.current=true;prepend.current=null;}
+    const anchor=prepend.current, view=scroll.current;
+    if(view && anchor && anchor.id===session?.session_id && anchor.before!==session.next_before_cursor){
+      if(!pinned.current)view.scrollTop=anchor.top + view.scrollHeight-anchor.height;
+      prepend.current=null;
+    }
     if(pinned.current)scroll.current?.scrollTo({top:scroll.current.scrollHeight,behavior:"instant"});
-  }, [session?.session_id,timeline.length,running?.reply,lastLocal?.clientMessageId,lastLocal?.failed]);
+  }, [session?.session_id,session?.next_before_cursor,timeline.length,running?.reply,lastLocal?.clientMessageId,lastLocal?.failed]);
   // Keep the tail visible as the keyboard, a wrapped draft or a side panel
   // changes the space for messages. Respect a reader browsing older turns.
   useEffect(() => {
@@ -799,7 +807,14 @@ export function BotView({
             </IconButton>
           </div>
         </header>}
-        <div className="chat-scroll" ref={scroll}>
+        <div className="chat-scroll" ref={scroll} onScroll={({currentTarget:view})=>{
+          if(!earlier || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || pinned.current)return;
+          const anchor={id:session.session_id,before:session.next_before_cursor,height:view.scrollHeight,top:view.scrollTop};
+          prepend.current=anchor;
+          void earlier(anchor.id,anchor.before).finally(()=>requestAnimationFrame(()=>{
+            if(prepend.current===anchor)prepend.current=null;
+          }));
+        }}>
           <div className="chat-inner">
             {session && hasTranscript ? (
               <div className="date-rule">

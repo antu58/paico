@@ -56,7 +56,7 @@ import {
 import { desktop, type RunnerState } from "../desktop";
 import { cleanClientError, type RunnerNotice } from "./clientErrors";
 import { recentSessions } from "./sessions";
-import { mergeChatReceipt, mergeSessionDelta } from "./workspaceSync";
+import { mergeChatReceipt, mergeSessionDelta, mergeMessageChanges } from "./workspaceSync";
 import { parseResourceCard, reconcileResources } from "./messageResources";
 import { subscribeWorkspace } from "./notifications";
 import type { CloudSetup } from "./cloudAgents";
@@ -83,7 +83,7 @@ const mapMessage = (m: Row): Message => ({awaiting_claim:m.awaiting_claim,client
   reply_kind:m.reply_kind,quote:m.quote,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
   task_card:m.task_card??undefined,secret_export_card:m.secret_export_card??undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card?.kind==="project-bootstrap"?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
-const mapSession = (row: Row): Session => ({session_id:row.id,chat:row.chat,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
+const mapSession = (row: Row): Session => ({session_id:row.id,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,chat:row.chat,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
 const publicModels = (rows: unknown): AgentModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
 const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,...(typeof p.interactive_approval==="boolean"?{interactive_approval:p.interactive_approval}:{}),found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,status:["available","unavailable","not_installed"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
 // The skill write endpoints may return skill_id while snapshots use id.
@@ -253,12 +253,39 @@ export function createRemoteApi(base: string): SkiffApi {
   }
   let loading: Promise<unknown> = Promise.resolve();
   function queueLoad(signal?: AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
-    const next = loading.then(()=>loadSnapshot(signal, options));
+    const history = options?.history;
+    const next = loading.then(()=>history ? loadHistory(history, signal) : loadSnapshot(signal, options));
     loading = next.catch(() => {});
     return next;
   }
   function load(signal?:AbortSignal): Promise<Workspace> { return queueLoad(signal); }
   function sync(options: WorkspaceSyncOptions = {}): Promise<Workspace> { return queueLoad(options.signal, options); }
+  async function loadHistory({id,before,through}:NonNullable<WorkspaceSyncOptions["history"]>, signal?:AbortSignal) {
+    const identity=authIdentity();
+    const original=unfilteredCache.sessions.find(s=>s.session_id===id);
+    if(!original || identity!==cacheIdentity || (before ? original.next_before_cursor!==before : !original.history_pending)) return cache;
+    let cursor=before;
+    const older:Message[]=[];
+    do {
+      const params=new URLSearchParams({message_limit:"48"});
+      if(cursor)params.set("before_cursor",cursor);
+      const page=await request<Row>(path("/sessions/"+encodeURIComponent(id)+"/messages?"+params),"GET",undefined,signal);
+      if(authIdentity()!==identity || cacheIdentity!==identity)throw new DOMException("Account changed","AbortError");
+      older.unshift(...page.items.map(mapMessage));
+      if(page.next_before_cursor===cursor)break;
+      cursor=page.next_before_cursor;
+    } while(cursor && through && !older.some(m=>m.message_id===through));
+    const sessions=unfilteredCache.sessions.map(s=>{
+      if(s.session_id!==id)return s;
+      const keep=before || s!==original ? s.messages : [];
+      const ids=new Set(keep.map(m=>m.message_id));
+      return {...s,history_pending:undefined,next_before_cursor:cursor,
+        messages:[...older.filter(m=>!ids.has(m.message_id)),...keep]};
+    });
+    unfilteredCache={...unfilteredCache,sessions:reconcileResources(unfilteredCache.sessions,sessions)};
+    cache=publicWorkspace(unfilteredCache);
+    return cache;
+  }
   async function offlineWorkspace():Promise<Workspace> {
     offlineSinceLastLoad=true;
     // If registration was interrupted by the outage, permit a fresh attempt
@@ -328,7 +355,7 @@ export function createRemoteApi(base: string): SkiffApi {
     // The cursor is private to this in-memory account cache. A gap or an old
     // server can request a fresh snapshot without discarding the visible cache.
     if (options && cursor && cache.account && userId && subject) {
-      const params=new URLSearchParams({since:cursor});
+      const params=new URLSearchParams({since:cursor,message_limit:"48"});
       if(options.domains?.length)params.set("domains",[...new Set(options.domains)].join(","));
       if(options.sessionIds?.length)params.set("session_ids",[...new Set(options.sessionIds)].join(","));
       try {
@@ -350,7 +377,7 @@ export function createRemoteApi(base: string): SkiffApi {
       if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
       usage=me.cloud_storage;
       userId=me.user_id;subject=me.subject;
-      snapshot=await request<WorkspaceSnapshot>("/api/v1/workspace","GET",undefined,signal);
+      snapshot=await request<WorkspaceSnapshot>("/api/v1/workspace?message_limit=48","GET",undefined,signal);
     }
     const previous=partial?unfilteredCache:blank();
     const {bots,projects,groups,skills,nodes,workers}=snapshot;
@@ -428,7 +455,9 @@ export function createRemoteApi(base: string): SkiffApi {
       })),
     ):previous.projects;
     const mappedSkills=Array.isArray(skills)?skills.filter(s=>s && s.builtin!==true).map(mapSkill):previous.skills;
-    const ordinary=reconcileResources(unfilteredCache.account?.user_id===userId?unfilteredCache.sessions:[],(snapshot.sessions||[]).map(mapSession));
+    const known=new Map(previous.sessions.map(s=>[s.session_id,s]));
+    const ordinary=reconcileResources(unfilteredCache.account?.user_id===userId?unfilteredCache.sessions:[],
+      (snapshot.sessions||[]).map(row=>mergeMessageChanges(known.get(row.id),mapSession(row),row.changed_message_ids)));
     const sessions=snapshot.sessions||snapshot.session_ids?recentSessions(mergeSessionDelta(previous.sessions,snapshot.sessions?ordinary:undefined,snapshot.session_ids)):previous.sessions;
     if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
     signal?.throwIfAborted();

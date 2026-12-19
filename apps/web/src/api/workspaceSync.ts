@@ -24,6 +24,21 @@ export function reconcileWorkspace(previous:Workspace|null,next:Workspace):Works
  return next;
 }
 
+export function mergeMessageChanges(old: Session | undefined, row: Session, changed?: string[]): Session {
+ if (!changed) return row;
+ const base = old?.messages ?? [];
+ const updates = new Map(row.messages.map(m => [m.message_id,m]));
+ const removed = new Set(changed);
+ const messages = !changed.length ? base : base.flatMap(m => {
+   if (!removed.has(m.message_id)) return [m];
+   const update = updates.get(m.message_id);
+   updates.delete(m.message_id);
+   if (m.status==="sent" && update?.status==="queued") return [m];
+   return update ? [update] : [];
+ }).concat([...updates.values()]);
+ return {...row, messages, history_pending:old ? old.history_pending : true, next_before_cursor:old?.next_before_cursor};
+}
+
 /** A targeted delta can explicitly invalidate a session without a replacement row. */
 export function mergeSessionDelta(previous:Session[], rows:Session[]|undefined, ids:string[]|undefined):Session[] {
  if(ids)return [...previous.filter(s=>!ids.includes(s.session_id)),...(rows||[])];

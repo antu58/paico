@@ -42,6 +42,10 @@ func (a *app) workspaceSnapshot(w http.ResponseWriter, r *http.Request) {
 	p, ctx := who(r), r.Context()
 	snapshot := map[string]any{}
 	selection := newWorkspaceSelection()
+	selection.limit, selection.snapshot = messageLimit(r), true
+	if history := r.URL.Query().Get("history_id"); history != "" && selection.limit > 0 {
+		selection.historyID = safeID(history)
+	}
 	for _, domain := range workspaceDomains {
 		selection.add(domain)
 	}
@@ -134,7 +138,11 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 		snapshot["collaborations"] = many(ctx, t, `SELECT id,purpose AS kind,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,project_id,task_id,depends_on_id,root_id,parent_id,depth,CASE status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE status END AS status,title,progress_note,left(result_summary,1200) AS result_summary,CASE WHEN status='failed' THEN left(result_summary,1200) ELSE '' END AS error_message,created_at,started_at,updated_at,completed_at,need_callback AS expect_reply FROM task_cards WHERE user_id=$1 AND from_kind='pai' AND to_kind='pai' AND kind='request' ORDER BY status IN ('running','pending') DESC,created_seq DESC LIMIT (500+(SELECT count(*) FROM task_cards WHERE user_id=$1 AND status IN ('running','pending')))`, p.UserID)
 	}
 	if selection.domains["sessions"] {
-		query := `SELECT ` + chatSessionColumns + `,COALESCE((SELECT json_agg(m ORDER BY m.created_at,m.id) FROM (SELECT ` + publicSessionMessageColumns + `,` + messageAttachments + ` FROM session_messages m` + messageDecision + `WHERE m.session_id=bot_sessions.id) m),'[]') AS messages FROM bot_sessions WHERE bot_sessions.user_id=$1` + visibleChatSessionSQL("bot_sessions")
+		query := "SELECT " + chatSessionColumns
+		if selection.limit == 0 {
+			query += `,COALESCE((SELECT json_agg(m ORDER BY m.created_at,m.id) FROM (` + projectedMessages + `WHERE m.session_id=bot_sessions.id) m),'[]') AS messages`
+		}
+		query += " FROM bot_sessions WHERE bot_sessions.user_id=$1" + visibleChatSessionSQL("bot_sessions")
 		args := []any{p.UserID}
 		if !selection.allSessions {
 			ids := selection.sortedSessionIDs()
@@ -142,6 +150,10 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 			query += " AND bot_sessions.id=ANY($2::text[])"
 			args = append(args, pq.Array(ids))
 		}
-		snapshot["sessions"] = a.chatPreferenceRows(many(ctx, t, query+chatSessionRecent, args...))
+		rows := a.chatPreferenceRows(many(ctx, t, query+chatSessionRecent, args...))
+		if selection.limit > 0 {
+			rows = selection.windowSessions(ctx, t, p.UserID, rows)
+		}
+		snapshot["sessions"] = rows
 	}
 }

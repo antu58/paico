@@ -185,6 +185,7 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   expect(sync).toHaveBeenCalledTimes(3);
   hidden = false;
   await act(async () => { document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("focus")); });
+  await advance(100);
   expect(sync).toHaveBeenCalledTimes(4);
   await advance(25_150);
   expect(sync).toHaveBeenCalledTimes(5);
@@ -684,7 +685,7 @@ describe("remote browser silent SSO", () => {
       if (path === "/api/logout") return Response.json({});
       expect((init.headers as Record<string,string>).Authorization).toMatch(/^Bearer (sso-access|initial-access)$/);
       if (path === "/api/me") return Response.json({user_id:"user",subject:"fixture"});
-      if (path === "/api/v1/workspace") return Response.json({bots:[],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[]});
+      if (path === "/api/v1/workspace?message_limit=48") return Response.json({bots:[],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[]});
       if (path === "/api/v1/bot-avatars") return Response.json([]);
       throw Error("Unexpected request " + path);
     });
@@ -732,7 +733,7 @@ describe("remote browser silent SSO", () => {
     expect(host.querySelector('[data-auth-state="signed-in"]')).not.toBeNull();
     expect(host.querySelector(".login-screen")).toBeNull();
     expect(fetcher).toHaveBeenCalledWith("/oauth2/token",expect.anything());
-    expect(fetcher).toHaveBeenCalledWith("/api/v1/workspace",expect.anything());
+    expect(fetcher).toHaveBeenCalledWith("/api/v1/workspace?message_limit=48",expect.anything());
     expect(page.assign).toHaveBeenCalledOnce();
   });
 
@@ -853,7 +854,7 @@ describe("desktop cold boot",()=>{
     bridge.apiOverride.subscribe=subscribe;
     const fetcher=vi.fn(async(path:string)=>{
       if(path==="/api/me")return Response.json({user_id:"user",subject:"subject"});
-      if(path==="/api/v1/workspace")return Response.json({bots:[],projects:[],groups:[],skills:[],nodes:[{node_id:"local-device",name:"Local",device_type:"desktop",owned:true,online:false}],items:[],workers:[],connectors:[],sessions:[]});
+      if(path==="/api/v1/workspace?message_limit=48")return Response.json({bots:[],projects:[],groups:[],skills:[],nodes:[{node_id:"local-device",name:"Local",device_type:"desktop",owned:true,online:false}],items:[],workers:[],connectors:[],sessions:[]});
       if(path==="/api/v1/nodes/register-device")return Response.json({});
       if(path==="/api/v1/nodes/local-device/agents"||path==="/api/v1/bot-avatars")return Response.json([]);
       throw Error("Unexpected request "+path);
@@ -882,7 +883,7 @@ describe("desktop cold boot",()=>{
     expect(host.querySelector('[data-auth-state="signed-in"][data-connection-state="online"]')).not.toBeNull();
     expect(host.querySelector(".offline-connection")).toBeNull();
     expect(host.querySelector(".login-screen")).toBeNull();
-    expect(fetcher).toHaveBeenCalledWith("/api/v1/workspace",expect.anything());
+    expect(fetcher).toHaveBeenCalledWith("/api/v1/workspace?message_limit=48",expect.anything());
     expect(subscribe).toHaveBeenCalledOnce();
     expect(startRunner).toHaveBeenCalledOnce();
   });
@@ -911,7 +912,7 @@ describe("desktop cold boot",()=>{
   it("falls back to the local shell after an authenticated workspace request fails and recovers on online",async()=>{
     const {fetcher,retryAuthRestore,subscribe,startRunner}=await fixture("authenticated");
     const normal=fetcher.getMockImplementation()!;
-    fetcher.mockImplementation(async path=>{if(path==="/api/v1/workspace")throw new TypeError("Failed to fetch");return normal(path);});
+    fetcher.mockImplementation(async path=>{if(path==="/api/v1/workspace?message_limit=48")throw new TypeError("Failed to fetch");return normal(path);});
     await render();
     expect(host.querySelector('[data-auth-state="signed-in"][data-connection-state="offline"]')).not.toBeNull();
     expect(host.querySelector(".login-screen")).toBeNull();
@@ -4903,7 +4904,7 @@ describe("unused chat drafts",()=>{
    const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
      if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
      if(path==="/api/v1/bot-avatars")return Response.json([]);
-     if(path==="/api/v1/workspace")return Response.json({cursor:"1",bots,sessions});
+     if(path==="/api/v1/workspace?message_limit=48")return Response.json({cursor:"1",bots,sessions});
      if(path.startsWith("/api/v1/workspace/delta?")){
        const domains=new URLSearchParams(path.split("?")[1]).get("domains")?.split(",");
        return Response.json({cursor:String(++cursor),sessions,...(domains?.includes("bots")?{bots}:{})});

@@ -30,7 +30,7 @@ class ProjectActiveTasksUiTest {
         return object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 val res = preview.request(path, method, body)
-                return if (path == "/api/v1/workspace" && res.isJsonObject) stripStructured(res.asJsonObject) else res
+                return if (path.substringBefore('?') == "/api/v1/workspace" && res.isJsonObject) stripStructured(res.asJsonObject) else res
             }
         }
     }
@@ -42,10 +42,10 @@ class ProjectActiveTasksUiTest {
         val id = "s-project-review"
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
-                if (path == "/api/v1/workspace" || path.startsWith("/api/v1/workspace/delta?")) {
+                if (path.substringBefore('?') == "/api/v1/workspace" || path.startsWith("/api/v1/workspace/delta?")) {
                     val snapshot = preview.request("/api/v1/workspace", "GET", null).asJsonObject
                     val sessions = snapshot.rows("sessions")
-                    if (path == "/api/v1/workspace") return snapshot.apply {
+                    if (path.substringBefore('?') == "/api/v1/workspace") return snapshot.apply {
                         addProperty("cursor", "c1")
                         add("sessions", gson.toJsonTree(sessions.filterNot { it.str("id") == id }))
                     }
@@ -53,7 +53,7 @@ class ProjectActiveTasksUiTest {
                     return if (path.contains("session_ids=$id")) json("cursor" to "c2", "session_ids" to listOf(id),
                         "sessions" to sessions.filter { it.str("id") == id }) else json("cursor" to "c1")
                 }
-                if (path == "/api/v1/sessions/$id/messages") {
+                if (path.substringBefore('?') == "/api/v1/sessions/$id/messages") {
                     val original = preview.request(path, method, body).asJsonObject
                     original.rows("items").filter { it.has("source") && it.obj("source") != null }.forEach {
                         it.addProperty("status", "failed")

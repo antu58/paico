@@ -631,6 +631,13 @@ private fun Chat(
             ?: unlinkedWorkers.indexOfFirst { it.id == target.messageId }.takeIf { it >= 0 }?.plus(messages.size)
     } ?: -1
     var followBottom by rememberSaveable(conversation?.id) { mutableStateOf(searchTarget == null) }
+    LaunchedEffect(list, conversation?.id, conversation?.beforeCursor, searchTarget) {
+        val row = conversation ?: return@LaunchedEffect
+        val before = row.beforeCursor?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        if (searchTarget != null && searchIndex < 0) model.loadEarlier(row.id, before, searchTarget.messageId)
+        else snapshotFlow { !followBottom && list.isScrollInProgress && list.firstVisibleItemIndex == 0 }
+            .collect { if (it) model.loadEarlier(row.id, before) }
+    }
     LaunchedEffect(searchTarget, searchIndex) {
         if (searchTarget != null && searchIndex >= 0) {
             followBottom = false
@@ -917,7 +924,7 @@ private fun ReplyBadge(model: AppModel, message: Message, answer: String?) {
 internal fun QuoteLink(model: AppModel, quote: MessageQuote, modifier: Modifier = Modifier, session: Conversation? = null) {
     val editing = session == null
     val available = quote.content != null && quote.role != null &&
-        (session == null || session.messages.any { it.id == quote.message_id })
+        (session == null || !session.beforeCursor.isNullOrEmpty() || session.messages.any { it.id == quote.message_id })
     val speaker = if (quote.role == "user") model.t("我", "Me") else model.memberName(model.selection.bot)
     val text = when {
         !available -> model.t("原文不可用", "Original unavailable")

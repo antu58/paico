@@ -57,7 +57,7 @@ class SidebarB2UiTest {
                     }
                 }
                 val result = preview.request(path, method, body)
-                if (path == "/api/v1/workspace") result.asJsonObject.apply {
+                if (path.substringBefore('?') == "/api/v1/workspace") result.asJsonObject.apply {
                     add("bots", gson.toJsonTree(members))
                     add("sessions", gson.toJsonTree(sessions.map { it.wire() }))
                     listOf("workers", "collaborations", "notifications", "tasks", "activities").forEach { add(it, JsonArray()) }

@@ -30,7 +30,7 @@ class WorkerCancellationUiTest {
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 val result = preview.request(path, method, body)
-                if (path == "/api/v1/sessions/s-3/messages") {
+                if (path.substringBefore('?') == "/api/v1/sessions/s-3/messages") {
                     // Hold the old response while the cancellation request updates the server fixture.
                     historyStarted.complete(Unit)
                     releaseHistory.await()

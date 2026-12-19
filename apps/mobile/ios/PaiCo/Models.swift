@@ -1739,6 +1739,9 @@ struct Conversation: Codable, Identifiable, Equatable {
     var created_at: String?
     var updated_at: String?
     var messages: [ChatMessage] = []
+    var next_before_cursor: String?
+    var changed_message_ids: [String]?
+    var history_pending: Bool?
     var draft_attachments: [Attachment]? = nil
     var pendingStandardCards: [ChatMessage] {
         messages.filter { message in
@@ -1825,7 +1828,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         created_at = Self.now(); updated_at = created_at
     }
     enum CodingKeys: String, CodingKey {
-        case id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments
+        case id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments, next_before_cursor, changed_message_ids, history_pending
         case chat_model, chat_thinking, chat
         case chatEngine = "chat_engine"
     }
@@ -1856,6 +1859,9 @@ struct Conversation: Codable, Identifiable, Equatable {
         created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
         updated_at = try c.decodeIfPresent(String.self, forKey: .updated_at)
         messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
+        next_before_cursor = try c.decodeIfPresent(String.self, forKey: .next_before_cursor)
+        changed_message_ids = try c.decodeIfPresent([String].self, forKey: .changed_message_ids)
+        history_pending = try c.decodeIfPresent(Bool.self, forKey: .history_pending)
         draft_attachments = try c.decodeIfPresent([Attachment].self, forKey: .draft_attachments)
     }
     static func now() -> String {
@@ -1893,6 +1899,25 @@ struct Conversation: Codable, Identifiable, Equatable {
         if let status { self.status = status }
         if let needsYou { needs_you = needsYou }
     }
+    mutating func applyMessageChanges(to previous: Conversation?) {
+        guard let ids = changed_message_ids else { return }
+        changed_message_ids = nil
+        next_before_cursor = previous?.next_before_cursor
+        history_pending = previous == nil || previous?.history_pending == true ? true : nil
+        let old = previous?.messages ?? []
+        if ids.isEmpty { messages = old; return }
+        let changed = Set(ids)
+        let incoming = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        var remaining = Set(incoming.keys)
+        let retained = old.compactMap { message -> ChatMessage? in
+            guard changed.contains(message.id) else { return message }
+            remaining.remove(message.id)
+            let update = incoming[message.id]
+            return message.status == "sent" && update?.status == "queued" ? message : update
+        }
+        messages = retained + messages.filter { remaining.contains($0.id) }
+    }
+
     // An idle direct send is persisted as queued before its first turn is claimed.
     var waitingQueue: [ChatMessage] {
         var rows = messages.filter { $0.user && $0.status == "queued" && $0.awaiting_claim != true }
@@ -1966,6 +1991,7 @@ struct Conversation: Codable, Identifiable, Equatable {
 }
 struct ItemsPage<T: Decodable>: Decodable {
     var items: [T]
+    var next_before_cursor: String? = nil
     var draft_attachments: [Attachment]? = nil
 }
 struct BotDetails: Equatable {

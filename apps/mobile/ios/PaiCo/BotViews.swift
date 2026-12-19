@@ -217,6 +217,8 @@ private final class ChatBottomScroll {
         follow.resume()
     }
 
+    var readingHistory: Bool { !follow.follows }
+
     func update(_ layout: ChatTimelineLayout, session id: String, scroll: @escaping () -> Void) {
         guard sessionID == id, follow.update(layout) else { return }
         request(id, scroll: scroll)
@@ -243,17 +245,18 @@ private struct ChatTimelineInteraction: ViewModifier {
     let begin: () -> Void
     let end: (Bool) -> Void
     @GestureState private var legacyDragging = false
+    @State private var readingAnchor: String?
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.defaultScrollAnchor(.bottom, for: .initialOffset).onScrollPhaseChange { _, phase in
+            content.scrollPosition(id: $readingAnchor).defaultScrollAnchor(.bottom, for: .initialOffset).onScrollPhaseChange { _, phase in
                 switch phase {
                 case .interacting, .decelerating: begin()
                 default: end(false)
                 }
             }
         } else {
-            content
+            content.scrollPosition(id: $readingAnchor)
                 .simultaneousGesture(DragGesture(minimumDistance: 8)
                     .updating($legacyDragging) { _, dragging, _ in dragging = true })
                 .onChange(of: legacyDragging) { _, dragging in
@@ -628,10 +631,17 @@ struct BotChat: View {
 
     private func quoteLine(_ quote: MessageQuote, session: Conversation, editing: Bool = false) -> some View {
         let author = quote.role == "user" ? p.text("我", "Me") : bot.displayName(chinese: p.chinese)
-        let jump = quote.available && session.messages.contains { $0.id == quote.message_id }
+        let jump = quote.available && (session.messages.contains { $0.id == quote.message_id } || session.next_before_cursor?.isEmpty == false)
         return HStack(spacing: 0) {
             Button {
-                state.searchMessageJump = .init(sessionID: session.id, messageID: quote.message_id)
+                Task {
+                    if !session.messages.contains(where: { $0.id == quote.message_id }), let before = session.next_before_cursor {
+                        try? await state.loadHistory(session.id, before: before, through: quote.message_id)
+                    }
+                    guard state.activeConversation == session.id,
+                          state.chatConversation(session.id)?.messages.contains(where: { $0.id == quote.message_id }) == true else { return }
+                    state.searchMessageJump = .init(sessionID: session.id, messageID: quote.message_id)
+                }
             } label: {
                 HStack(spacing: 6) {
                     if editing {
@@ -852,6 +862,7 @@ struct BotChat: View {
                         .id("run-" + worker.id)
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 16)
                 .padding(.top, 20).padding(.bottom, 48)
                 .frame(maxWidth: 772, alignment: .leading)
@@ -867,6 +878,10 @@ struct BotChat: View {
                     guard selected == session.id else { return }
                     bottomScroll.open(session.id, followLatest: state.searchMessageJump?.sessionID != session.id)
                     bottomScroll.update(layout, session: session.id, scroll: scroll)
+                    if bottomScroll.readingHistory, layout.contentHeight - layout.bottomY < 60,
+                       let before = session.next_before_cursor, !before.isEmpty {
+                        Task { try? await state.loadHistory(session.id, before: before) }
+                    }
                 }
             }
             .modifier(ChatTimelineInteraction(begin: { bottomScroll.beginUserScroll(session.id) },

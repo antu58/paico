@@ -170,7 +170,7 @@ class GlobalSearchUiTest {
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 requests += "$method $path"
-                if (path == "/api/v1/workspace") {
+                if (path.substringBefore('?') == "/api/v1/workspace") {
                     val snapshot = preview.request(path, method, body).asJsonObject
                     snapshot.add("sessions", gson.toJsonTree(snapshot.rows("sessions").filterNot { it.str("id") == "s-search-history" }))
                     return snapshot

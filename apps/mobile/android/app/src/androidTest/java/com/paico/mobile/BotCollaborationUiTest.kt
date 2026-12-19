@@ -60,7 +60,7 @@ class BotCollaborationUiTest {
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 return when {
-                    path == "/api/v1/workspace" -> preview.request(path, method, body).asJsonObject.apply {
+                    path.substringBefore('?') == "/api/v1/workspace" -> preview.request(path, method, body).asJsonObject.apply {
                         fullReads++
                         addProperty("cursor", "c1")
                         add("sessions", gson.toJsonTree(sessions()))
@@ -68,7 +68,7 @@ class BotCollaborationUiTest {
                     }
                     path.startsWith("/api/v1/workspace/delta?") -> json("cursor" to "c2", "sessions" to sessions(),
                         "session_ids" to listOf("s-1", "s-5"), "collaborations" to listOf(collaboration()))
-                    path == "/api/v1/sessions/s-1/messages" -> json("items" to messages())
+                    path.substringBefore('?') == "/api/v1/sessions/s-1/messages" -> json("items" to messages())
                     path == "/api/v1/bots/bot-1/chat" && method == "POST" -> {
                         assertEquals("s-1", body?.str("session_id")); assertEquals(inquiry, body?.str("message")); assertFalse(workerDone)
                         asked = true

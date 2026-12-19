@@ -45,7 +45,7 @@ class EmptyCenterUiTest {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 if (path == "/api/v1/recommended-skills") return JsonArray()
                 val result = preview.request(path, method, body)
-                if (path == "/api/v1/workspace") result.asJsonObject.apply {
+                if (path.substringBefore('?') == "/api/v1/workspace") result.asJsonObject.apply {
                     listOf("projects", "groups", "skills", "nodes", "connectors", "sessions", "schedules").forEach {
                         add(it, JsonArray())
                     }

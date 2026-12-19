@@ -155,6 +155,12 @@ final class AppState: ObservableObject {
             renewViewLease()
         }
     }
+    var syncBase: Workspace {
+        var base = workspace
+        base.sessions = conversations
+        return base
+    }
+    var loadingHistory = Set<String>()
     var conversationOwner: UUID?
     @Published var conversationToDelete: Conversation?
     @Published var memberDeletionRequest: Bot?

@@ -812,7 +812,12 @@ struct Repository {
             if let nodes { w.nodes = nodes }
             if let workers { w.workers = workers }
             if let collaborations { w.collaborations = collaborations }
-            if let sessions = sessions ?? (session_ids == nil ? nil : []) {
+            if var sessions = sessions ?? (session_ids == nil ? nil : []) {
+                let known = Dictionary(previous.sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                for index in sessions.indices {
+                    let previous = known[sessions[index].id]
+                    sessions[index].applyMessageChanges(to: previous)
+                }
                 if let session_ids {
                     let changed = Set(session_ids).union(sessions.map(\.id))
                     w.sessions.removeAll { changed.contains($0.id) }
@@ -843,7 +848,7 @@ struct Repository {
     func load(account existing: Account? = nil) async throws -> Workspace {
         let account: Account
         if let existing { account = existing } else { account = try await get("/api/me") }
-        let snapshot: Snapshot = try await get(Self.base + "/workspace")
+        let snapshot: Snapshot = try await get(Self.base + "/workspace?message_limit=48")
         guard snapshot.isFull else { throw SkiffError.invalidResponse }
         return snapshot.applying(to: Workspace(account: account))
     }
@@ -851,12 +856,11 @@ struct Repository {
         guard let account = previous.account, let cursor = previous.cursor, !cursor.isEmpty else {
             return try await load(account: previous.account)
         }
-        var path = Self.base + "/workspace/delta?since=" + HTTPClient.segment(cursor)
+        var path = Self.base + "/workspace/delta?since=" + HTTPClient.segment(cursor) + "&message_limit=48"
         var domains: [String] = []
         if refreshNodes { domains.append("nodes") }
         if refreshCloud { domains.append("cloud_setup") }
         if refreshProjects { domains.append("projects") }
-        if refreshProjects && !sessionIDs.isEmpty { domains.append("sessions") }
         if refreshProfile { domains.append("profile") }
         if !domains.isEmpty { path += "&domains=" + domains.joined(separator: ",") }
         if !sessionIDs.isEmpty { path += "&session_ids=" + sessionIDs.sorted().map(HTTPClient.segment).joined(separator: ",") }

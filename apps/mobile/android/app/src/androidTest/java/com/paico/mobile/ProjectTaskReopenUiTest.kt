@@ -41,7 +41,7 @@ class ProjectTaskReopenUiTest {
                     if (reopenRequests == 1) throw ApiFailure(503)
                     if (reopenRequests == 2) releaseReopen.await()
                 }
-                if (path == "/api/v1/workspace" && reopenRequests >= 2) releaseRefresh.await()
+                if (path.substringBefore('?') == "/api/v1/workspace" && reopenRequests >= 2) releaseRefresh.await()
                 return preview.request(path, method, body)
             }
         }

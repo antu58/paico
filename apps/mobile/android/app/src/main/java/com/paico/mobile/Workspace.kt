@@ -771,7 +771,8 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
                         val sourceBotId: String? = null, val collaborationId: String? = null,
                         val connectorKind: String = "", val closedAt: String = "",
                         val connectorId: String = "", val externalChatId: String = "", val deletingAt: String = "",
-                        val runtimeActivity: RuntimeActivity? = null, val chat: CloudSelection? = null) {
+                        val runtimeActivity: RuntimeActivity? = null, val chat: CloudSelection? = null,
+                        val beforeCursor: String? = null) {
     val realMessages get() = messages.filter { it.role != "system" }
     val unread get() = unreadCount > 0
     val needsCloseConfirmation get() = status == "running" || unread || needsYou
@@ -784,13 +785,14 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
     @Transient val latest = if (lastMessageAt.isBlank()) Instant.MIN else runCatching { Instant.parse(lastMessageAt) }.getOrDefault(Instant.MIN)
     fun wire() = json("id" to id, "bot_id" to botId, "title" to title, "status" to status,
         "unread_count" to unreadCount, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
-        "updated_at" to updatedAt, "last_message_preview" to preview, "messages" to messages.map { it.wire() },
+        "updated_at" to updatedAt, "next_before_cursor" to beforeCursor, "last_message_preview" to preview, "messages" to messages.map { it.wire() },
         "draft_attachments" to draft_attachments, "active_turn_id" to activeTurnId, "chat_engine" to chatEngine, "chat_model" to chat_model, "chat_thinking" to chat_thinking, "chat" to chat?.wire(),
         "source_bot_id" to sourceBotId, "collaboration_id" to collaborationId, "connector_kind" to connectorKind, "closed_at" to closedAt,
         "connector_id" to connectorId, "external_chat_id" to externalChatId, "runtime_activity" to runtimeActivity)
     companion object {
         fun from(row: JsonObject) = Conversation(
-            id = row.str("id"), botId = row.str("bot_id"), title = row.str("title"), messages = row.rows("messages").map(Message::from).uniqueMessages(),
+            id = row.str("id"), botId = row.str("bot_id"), title = row.str("title"),
+            beforeCursor = row.str("next_before_cursor").takeIf { row.has("next_before_cursor") && !row.get("next_before_cursor").isJsonNull }, messages = row.rows("messages").map(Message::from).uniqueMessages(),
             status = row.str("status", "idle"), unreadCount = row.str("unread_count").toIntOrNull() ?: 0,
             needsYou = row.str("needs_you") == "true", lastMessageAt = row.str("last_message_at"),
             updatedAt = row.str("updated_at"), preview = row.str("last_message_preview"),
@@ -859,7 +861,22 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
     }
     val sessions = if (!has("sessions")) previous.sessions else {
         val known = previous.sessions.associateBy { it.id }
-        val rows = snapshot.rows("sessions").map { Conversation.from(it).mergeResources(known[it.str("id")]) }
+        val rows = snapshot.rows("sessions").map { data ->
+            val row = Conversation.from(data)
+            val old = known[row.id]
+            if (old == null || !data.has("changed_message_ids")) row.mergeResources(old)
+            else {
+                val changed = data.strings("changed_message_ids").toSet()
+                val updates = row.messages.associateBy { it.id }.toMutableMap()
+                val merged = if (changed.isEmpty()) old.messages else old.messages.mapNotNull { message ->
+                    if (message.id !in changed) message else {
+                        val update = updates.remove(message.id)
+                        if (message.status == "sent" && update?.status == "queued") message else update
+                    }
+                } + updates.values
+                row.copy(messages = merged, beforeCursor = old.beforeCursor).mergeResources(old)
+            }
+        }
         if (!has("session_ids")) rows else {
             val ids = snapshot.strings("session_ids").toSet() + rows.map { it.id }
             (previous.sessions.filterNot { it.id in ids } + rows)
@@ -989,11 +1006,10 @@ class Repository(
                 if (refreshNodes) add("nodes")
                 if (refreshCloud) add("cloud_setup")
                 if (refreshProjects) add("projects")
-                if (refreshProjects && sessionIds.isNotEmpty()) add("sessions")
                 if (refreshProfile) add("profile")
             }
             val path = buildString {
-                append("/workspace/delta?since=").append(enc(old!!.cursor!!))
+                append("/workspace/delta?since=").append(enc(old!!.cursor!!)).append("&message_limit=48")
                 if (domains.isNotEmpty()) append("&domains=").append(domains.joinToString(","))
                 if (sessionIds.isNotEmpty()) append("&session_ids=").append(sessionIds.sorted().joinToString(",") { enc(it) })
             }
@@ -1004,7 +1020,7 @@ class Repository(
                 return mergeWorkspace(old!!.copy(account = identity), delta)
             }
         }
-        val snapshot = objectAt("/workspace")
+        val snapshot = objectAt("/workspace?message_limit=48")
         val known = if (snapshot.has("sessions")) old?.sessions.orEmpty() else emptyList()
         return mergeWorkspace(Workspace(account = identity, sessions = known), snapshot, full = true)
     }
@@ -1310,12 +1326,23 @@ class Repository(
         val row = objectAt("/bots/${enc(bot)}/sessions", "POST", json("session_id" to sessionId))
         return Conversation.from(row.obj("session") ?: row).also { require(it.id == sessionId && it.botId == bot) }
     }
-    suspend fun conversationHistory(id: String): Pair<List<Message>, List<Attachment>> {
-        val history = objectAt("/sessions/${enc(id)}/messages")
-        return history.rows("items").map(Message::from).uniqueMessages() to
-            history.rows("draft_attachments").map { it.decode<Attachment>() }
+    data class History(val messages: List<Message>, val drafts: List<Attachment>, val before: String)
+    suspend fun conversationHistory(id: String, before: String = "", through: String? = null): History {
+        var cursor = before
+        var drafts = emptyList<Attachment>()
+        val rows = mutableListOf<Message>()
+        do {
+            val path = "/sessions/${enc(id)}/messages?message_limit=48"
+            val page = objectAt(if (cursor.isBlank()) path else "$path&before_cursor=${enc(cursor)}")
+            if (cursor == before) drafts = page.rows("draft_attachments").map { it.decode<Attachment>() }
+            rows.addAll(0, page.rows("items").map(Message::from))
+            val next = page.str("next_before_cursor")
+            if (next == cursor) break
+            cursor = next
+        } while (cursor.isNotEmpty() && through != null && rows.none { it.id == through })
+        return History(rows.uniqueMessages(), drafts, cursor)
     }
-    suspend fun conversationMessages(id: String): List<Message> = conversationHistory(id).first
+    suspend fun conversationMessages(id: String): List<Message> = conversationHistory(id).messages
     suspend fun retryMessage(sessionId: String, messageId: String) =
         objectAt("/sessions/${enc(sessionId)}/retry", "POST", json("message_id" to messageId))
     suspend fun markRead(id: String) { request("/sessions/${enc(id)}/read", "POST", json()) }

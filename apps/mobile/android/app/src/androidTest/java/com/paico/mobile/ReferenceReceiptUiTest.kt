@@ -38,15 +38,15 @@ class ReferenceReceiptUiTest {
             status = "doing", activities = listOf(activity), code = "T-137", created_at = "2026-12-17T03:20:00Z")
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement = when {
-                path == "/api/v1/workspace" -> preview.request(path, method, body).asJsonObject.apply {
+                path.substringBefore('?') == "/api/v1/workspace" -> preview.request(path, method, body).asJsonObject.apply {
                     getAsJsonArray("bots").first { it.asJsonObject.str("id") == "bot-2" }.asJsonObject.addProperty("name", "开发派派")
                     add("tasks", gson.toJsonTree(listOf(task)))
                     add("sessions", gson.toJsonTree(listOf(
                         json("id" to "s-1", "bot_id" to "secretary", "title" to "发布准备", "status" to "idle", "messages" to outgoing),
                         json("id" to "s-2", "bot_id" to "bot-2", "title" to task.title, "status" to "idle", "messages" to incoming))))
                 }
-                path == "/api/v1/sessions/s-1/messages" -> json("items" to outgoing)
-                path == "/api/v1/sessions/s-2/messages" -> json("items" to incoming)
+                path.substringBefore('?') == "/api/v1/sessions/s-1/messages" -> json("items" to outgoing)
+                path.substringBefore('?') == "/api/v1/sessions/s-2/messages" -> json("items" to incoming)
                 path == "/api/v1/tasks?task_id=task&before_card=0&card_id=peer" ->
                     json("cards" to listOf(peer.copy(description = "发布目录暂时无法读取，已完成其余条目的校对。")))
                 else -> preview.request(path, method, body)

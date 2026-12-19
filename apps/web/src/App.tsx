@@ -665,11 +665,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       clearTimeout(timer);timer=undefined;
       pending=true;domains.add("nodes");domains.add("profile");
       if(workspaceRef.current?.cloud_setup !== undefined)domains.add("cloud_setup");
+      // Ready shares this pending refresh; a stalled handshake must not
+      // prevent foreground recovery.
       if(refreshing){immediatePending=true;snapshotController?.abort();}
+      else if(api.sync)timer=setTimeout(refresh,100);
       else void refresh();
-      setConnectorSyncVersion(value=>value+1);
-      setProjectHistoryRevision(value=>value+1);
-      void nodeApi.resyncActive();
       // A suspended tab can retain a half-open fetch without receiving EOF.
       // Abort its watchdog/backoff and start a new subscription immediately.
       restartStream();
@@ -1087,6 +1087,17 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const draftSession=activeDraft&&activeDraft.botId===bot?.bot_id?(selectedSession??activeDraft.session):undefined;
   const visibleMemberSessions = sessionsByBot.get(bot?.bot_id ?? "") ?? [];
   const session = sessionId === null ? defaultSession(visibleMemberSessions) : selectedSession??draftSession;
+  const loadHistory = async (id:string, before?:string, through?:string) => {
+    if(!api.sync)return;
+    const epoch=authEpoch.current;
+    try {
+      const next=await api.sync({history:{id,before,through}});
+      if(epoch===authEpoch.current)setState(prev=>reconcileWorkspace(prev,next));
+    } catch(error) { if(epoch===authEpoch.current)noticeError(cleanClientError(error,lang)); }
+  };
+  useEffect(()=>{
+    if(page==="bots" && session?.history_pending)void loadHistory(session.session_id);
+  },[page,session?.session_id,session?.history_pending]);
   useEffect(()=>{
     if(composerFocus && (page!=="bots" || draftSession?.session_id!==composerFocus.targetSessionID))
       setComposerFocus(undefined);
@@ -1273,7 +1284,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const options = hit.group === "projects"
       ? {domains:["projects", "groups"], signal}
       : {domains:["bots"], sessionIds:[hit.item.session_id], signal};
-    const next = await (api.sync?.(options) ?? api.load(signal));
+    let next = await (api.sync?.(options) ?? api.load(signal));
+    if (api.sync && hit.group!=="projects") {
+      const id=hit.item.session_id, row=next.sessions.find(s=>s.session_id===id);
+      const through=hit.group==="messages"?hit.item.message_id:undefined;
+      if(row?.history_pending || (through && row?.next_before_cursor && !row.messages.some(m=>m.message_id===through)))
+        next=await api.sync({history:{id,before:row.history_pending?undefined:row.next_before_cursor,through},signal});
+    }
     signal.throwIfAborted();
     if (epoch !== authEpoch.current || account !== workspaceRef.current?.account?.user_id || account !== next.account?.user_id)
       throw new DOMException("Account changed", "AbortError");
@@ -1928,7 +1945,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             }
           }}
           messageJump={searchOpen ? undefined : messageJump}
-          jumpToMessage={messageId=>{if(session)setMessageJump({sessionId:session.session_id,messageId});}}
+          earlier={loadHistory}
+          jumpToMessage={async messageId=>{
+            if(!session)return;
+            const id=session.session_id;
+            if(session.next_before_cursor&&!session.messages.some(m=>m.message_id===messageId))
+              await loadHistory(id,session.next_before_cursor,messageId);
+            setMessageJump({sessionId:id,messageId});
+          }}
           finishMessageJump={jump => setMessageJump(current => current === jump ? undefined : current)}
           openNode={(id) => select("nodes", id)}
           openProject={(id) => select("projects", id)}

@@ -121,7 +121,7 @@ class RecommendedSkillsTest {
         val fixture = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 val result = preview.request(path, method, body)
-                if (path == "/api/v1/workspace") result.asJsonObject.apply {
+                if (path.substringBefore('?') == "/api/v1/workspace") result.asJsonObject.apply {
                     getAsJsonArray("skills").add(json("id" to "legacy", "name" to "project-bootstrap", "builtin" to true))
                     getAsJsonArray("bots").first().asJsonObject.getAsJsonArray("skill_ids").add("legacy")
                 }

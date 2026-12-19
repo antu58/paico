@@ -196,7 +196,7 @@ extension AppState {
     private func recover(_ send: LocalSend, messageID: String? = nil) async {
         let id = send.sessionID
         guard let fresh = try? await ChatRecovery.$reading.withValue(true, operation: {
-            try await repository.loadChanges(from: workspace, refreshProjects: send.reply != nil, sessionIDs: [id])
+            try await repository.loadChanges(from: syncBase, refreshProjects: send.reply != nil, sessionIDs: [id])
         }), current(send), let row = fresh.sessions.first(where: { $0.id == id && $0.botID == send.bot.id }),
               let user = row.messages.first(where: { send.matches($0) || (send.reply == nil && $0.user && $0.id == messageID) }) else { return }
         if newChatDraft(for: id) != nil { promoteNewChat(row, admittedMessage: true) }
@@ -351,6 +351,8 @@ extension AppState {
         if let responseTurn = summary.active_turn_id, liveChatStreams.isFinished(sessionID, turn: responseTurn) { return false }
         var next = summary
         next.messages = local.messages
+        next.next_before_cursor = local.next_before_cursor
+        next.history_pending = local.history_pending
         // Admission can arrive from a prior engine after a settings receipt.
         next.chat = local.chat
         next.chatEngine = local.chatEngine ?? summary.chatEngine

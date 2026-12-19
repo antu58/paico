@@ -24,7 +24,7 @@ class ProjectOverviewUiTest {
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 val result = preview.request(path, method, body)
-                if (path == "/api/v1/workspace") {
+                if (path.substringBefore('?') == "/api/v1/workspace") {
                     val projects = result.asJsonObject.getAsJsonArray("projects")
                     val labels = if (english) listOf("Design system", "Release notes", "Documentation", "Onboarding", "Research")
                         else listOf("设计规范", "发布日志", "团队文档", "新手引导", "用户研究")

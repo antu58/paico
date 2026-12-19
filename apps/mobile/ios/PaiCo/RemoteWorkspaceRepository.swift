@@ -44,7 +44,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
             var base: Workspace
             var historyRevision: Int
             repeat {
-                base = state.workspace
+                base = state.syncBase
                 baseTools = AppState.deviceToolSnapshots(base.nodes)
                 historyRevision = state.projectHistoryRevision
                 fresh = try await state.repository.loadChanges(from: base, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, sessionIDs: Set(ended.keys).union(sessionIDs))
@@ -156,24 +156,8 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
     }
 
     func loadMessages(_ state: AppState, id: String) async throws {
-        let generation = state.draftGeneration
-        let previous = state.conversations.first { $0.id == id }?.messages
-        let result: ItemsPage<ChatMessage> = try await state.repository.get(state.sessionPath(id, suffix: "/messages"))
-        guard generation == state.draftGeneration, let index = state.conversations.firstIndex(where: { $0.id == id }) else { return }
-        // A history request started before an admission must not erase its receipt.
-        guard previous == state.conversations[index].messages else {
-            state.conversations[index].messages = result.items.mergingResources(from: state.conversations[index].messages, keepingRows: true)
-            state.requestSync(workspace: true, transfers: false, sessionIDs: [id])
-            if state.activeConversation == id { await state.markConversationRead(id) }
-            return
-        }
-        state.conversations[index].messages = result.items.mergingResources(from: previous ?? [])
-        state.observeAdmissions([state.conversations[index]])
-        state.conversations[index].draft_attachments = result.draft_attachments
-        state.reconcileDrafts(sessionID: id, attachments: result.draft_attachments)
-        guard state.activeConversation == id else { return }
-        // Viewing a conversation always records read, even if the previous list snapshot was stale.
-        await state.markConversationRead(id)
+        try await state.loadHistory(id)
+        if state.activeConversation == id, state.chatConversation(id)?.unread == true { await state.markConversationRead(id) }
     }
 
     func recordRead(_ state: AppState, id: String) async throws {

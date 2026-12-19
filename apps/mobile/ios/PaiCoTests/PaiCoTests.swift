@@ -972,7 +972,7 @@ final class ChatReplyTests: XCTestCase {
         MockProtocol.respond = { request in
             if request.url?.path == "/api/v1/workspace/delta" {
                 reads += 1
-                XCTAssertTrue(request.url?.query?.contains("domains=projects,sessions") == true)
+                XCTAssertTrue(request.url?.query?.contains("domains=projects") == true)
                 return (200, MockProtocol.json(["cursor": "b", "sessions": []]))
             }
             XCTAssertEqual(request.url?.path, "/api/v1/bots/b/chat")
@@ -3503,7 +3503,7 @@ final class PaiCoTests: XCTestCase {
                 calls.append("cancel")
                 return (200, MockProtocol.json(["status": "canceled"]))
             case "/api/v1/workspace/delta":
-                XCTAssertEqual(request.url?.query, "since=before")
+                XCTAssertEqual(request.url?.query, "since=before&message_limit=48")
                 calls.append("delta")
                 return (200, MockProtocol.json(["cursor": "after","collaborations": [collaboration.merging(["status": "canceled"]) { _, new in new }]]))
             default: XCTFail("Unexpected request"); return (500, Data())
@@ -9126,6 +9126,27 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertTrue(SessionRingState.needsYou.showsInTab(active: true, sidebarRingVisible: true))
     }
 
+    func testMessageWindowChanges() {
+        var old = Conversation(id: "s", botID: "b")
+        var message = ChatMessage(id: "sent", user: true, content: "test")
+        message.status = "sent"
+        old.messages = [message]
+        old.next_before_cursor = "older"
+        var change = Conversation(id: "s", botID: "b")
+        change.changed_message_ids = []
+        change.applyMessageChanges(to: old)
+        XCTAssertEqual(change.messages, old.messages)
+        XCTAssertEqual(change.next_before_cursor, "older")
+        change.messages[0].status = "queued"
+        change.changed_message_ids = ["sent"]
+        change.applyMessageChanges(to: old)
+        XCTAssertEqual(change.messages, old.messages)
+        change.messages = []
+        change.changed_message_ids = ["sent"]
+        change.applyMessageChanges(to: old)
+        XCTAssertTrue(change.messages.isEmpty)
+    }
+
     func testIdleReceiptKeepsBubbleUntilClaimWithoutOpeningQueue() {
         var chat = Conversation(id: "s", botID: "b", title: "")
         var message = ChatMessage(id: "first", user: true, content: "Hello")
@@ -9457,12 +9478,12 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             lock.withLock { requests.append(path) }
             switch path {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
-            case "/api/v1/workspace": return (200, MockProtocol.json(full))
-            case "/api/v1/workspace/delta?since=c1&domains=nodes":
+            case "/api/v1/workspace?message_limit=48": return (200, MockProtocol.json(full))
+            case "/api/v1/workspace/delta?since=c1&message_limit=48&domains=nodes":
                 return (200, MockProtocol.json(["cursor": "c2", "nodes": [["node_id": "node", "name": "Device", "online": true, "engines": []]]]))
-            case "/api/v1/workspace/delta?since=c2&session_ids=a":
+            case "/api/v1/workspace/delta?since=c2&message_limit=48&session_ids=a":
                 return (200, MockProtocol.json(["cursor": "c3", "session_ids": ["a"], "sessions": [["id": "a", "bot_id": "b", "chat_engine": "agy", "messages": [["id": "reply", "role": "assistant", "content": "Answer"]]]]]))
-            case "/api/v1/workspace/delta?since=c3&session_ids=b":
+            case "/api/v1/workspace/delta?since=c3&message_limit=48&session_ids=b":
                 if lock.withLock({ expire }) { return (200, MockProtocol.json(["resync_required": true])) }
                 return (200, MockProtocol.json(["cursor": "c4", "session_ids": ["b"], "sessions": []]))
             default: XCTFail("Unexpected request: \(path)"); return (500, Data())
@@ -9480,14 +9501,14 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertEqual(updated.sessions.first { $0.id == "b" }, initial.sessions.first { $0.id == "b" })
         XCTAssertEqual(updated.nodes, online.nodes)
         XCTAssertEqual(lock.withLock { requests }, [
-            "/api/me", "/api/v1/workspace", "/api/v1/workspace/delta?since=c1&domains=nodes", "/api/v1/workspace/delta?since=c2&session_ids=a"
+            "/api/me", "/api/v1/workspace?message_limit=48", "/api/v1/workspace/delta?since=c1&message_limit=48&domains=nodes", "/api/v1/workspace/delta?since=c2&message_limit=48&session_ids=a"
         ])
         let deleted = try await repo.loadChanges(from: updated, sessionIDs: ["b"])
         XCTAssertEqual(deleted.sessions.map(\.id), ["a"])
         lock.withLock { expire = true }
         let fallback = try await repo.loadChanges(from: updated, sessionIDs: ["b"])
         XCTAssertEqual(fallback, initial)
-        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace" }.count }, 2)
+        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace?message_limit=48" }.count }, 2)
     }
 
     @MainActor func testLiveStreamBubbleRendersOnEnteringConversation() async throws {
@@ -9557,29 +9578,29 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             case "/api/v1/nodes/register-device": return (200, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data())
-            case "/api/v1/workspace":
+            case "/api/v1/workspace?message_limit=48":
                 let bot = Bot(id: "b", name: "Bot")
                 let bots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([bot]))
                 return (200, MockProtocol.json(["cursor": "c1", "bots": bots, "projects": [], "groups": [], "skills": [], "tasks": [],
                     "workers": [], "connectors": [], "nodes": [localNode], "sessions": [["id": "s", "bot_id": "b"], ["id": "other", "bot_id": "b"]]]))
-            case "/api/v1/workspace/delta?since=c1&domains=nodes":
+            case "/api/v1/workspace/delta?since=c1&message_limit=48&domains=nodes":
                 return (200, MockProtocol.json(["cursor": "c2", "nodes": [localNode]]))
-            case "/api/v1/workspace/delta?since=c2&session_ids=s":
+            case "/api/v1/workspace/delta?since=c2&message_limit=48&session_ids=s":
                 return (200, MockProtocol.json(["cursor": "c3", "session_ids": ["s"], "sessions": [["id": "s", "bot_id": "b", "status": "running", "chat_engine": "agy", "active_turn_id": "turn"]]]))
-            case "/api/v1/workspace/delta?since=c3&session_ids=s":
+            case "/api/v1/workspace/delta?since=c3&message_limit=48&session_ids=s":
                 return (200, MockProtocol.json(["cursor": "c4", "session_ids": ["s"], "sessions": [["id": "s", "bot_id": "b", "chat_engine": "agy",
                     "messages": [["id": "reply", "role": "assistant", "content": "hello world", "turn_id": "turn"]]]]]))
-            case "/api/v1/workspace/delta?since=c4&domains=projects", "/api/v1/workspace/delta?since=c5&domains=projects":
+            case "/api/v1/workspace/delta?since=c4&message_limit=48&domains=projects", "/api/v1/workspace/delta?since=c5&message_limit=48&domains=projects":
                 let active = path.contains("since=c4")
                 let task = ProjectActiveTask(worker_id: "w", bot_id: "b", bot_name: "Ella", node_name: "Mac", session_id: "s",
                                              title: "Review", description: "Prepare the brief", status: "running")
                 let projects = [Project(id: "p", active_tasks: active ? [task] : [])]
                 let rows = try JSONSerialization.jsonObject(with: JSONEncoder().encode(projects))
                 return (200, MockProtocol.json(["cursor": active ? "c5" : "c6", "projects": rows]))
-            case "/api/v1/workspace/delta?since=c6&session_ids=archived":
+            case "/api/v1/workspace/delta?since=c6&message_limit=48&session_ids=archived":
                 return (200, MockProtocol.json(["cursor": "c7", "session_ids": ["archived"],
                     "sessions": [["id": "archived", "bot_id": "b", "title": "Earlier research"]]]))
-            case "/api/v1/workspace/delta?since=c7":
+            case "/api/v1/workspace/delta?since=c7&message_limit=48":
                 let bots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([Bot(id: "b", name: "Bot"), Bot(id: "new-pai", name: "Design assistant")]))
                 return (200, MockProtocol.json(["cursor": "c8", "bots": bots]))
             default: XCTFail("Unexpected request: \(path)"); return (500, Data())
@@ -9614,7 +9635,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.messages.map(\.content), ["hello world"])
         XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.chatEngine, "agy")
         XCTAssertEqual(Set(app.conversations.map(\.id)), ["s", "other"])
-        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace" }.count }, 1)
+        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace?message_limit=48" }.count }, 1)
         for (kind, resource, cursor) in [("project", "p", "c5"), ("worker", "w", "c6")] {
             let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
                 "event_id": kind == "project" ? "8" : "9", "type": kind + ".updated", "resource_type": kind, "resource_id": resource,
@@ -9627,7 +9648,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         }
         try await app.prepareSourceConversation("b", sessionID: "archived")
         XCTAssertTrue(app.conversations.contains { $0.id == "archived" && $0.botID == "b" })
-        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace" }.count }, 1)
+        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace?message_limit=48" }.count }, 1)
         let botEvent = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
             "event_id": "10", "type": "bot.created", "resource_type": "bot", "resource_id": "new-pai",
             "user_id": "account", "occurred_at": Conversation.now(), "payload": [:]

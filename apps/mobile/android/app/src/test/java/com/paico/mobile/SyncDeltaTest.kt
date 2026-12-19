@@ -11,6 +11,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SyncDeltaTest {
+    @Test fun windowedDeltaPreservesHistoryAndRemovesOnlyExplicitIds() {
+        val sent = Message("user", "Hi", "sent", turnId = "claimed")
+        val row = Conversation("s", "b", messages = listOf(sent), beforeCursor = "older")
+        fun patch(ids: List<String>, messages: List<JsonObject> = emptyList()) =
+            mergeWorkspace(Workspace(sessions = listOf(row)), json("sessions" to listOf(
+                session("s", messages).apply { add("changed_message_ids", gson.toJsonTree(ids)) }
+            ))).sessions.single()
+        assertEquals(listOf(sent), patch(emptyList()).messages)
+        assertEquals("older", patch(emptyList()).beforeCursor)
+        assertEquals(listOf(sent), patch(listOf("sent"), listOf(sent.copy(status = "queued").wire())).messages)
+        assertTrue(patch(listOf("sent")).messages.isEmpty())
+    }
+
     @Test fun devicesResumeAndCoalesceWithRealtimeEvents() = runBlocking {
         assertTrue((null as WorkspaceEvent?).refreshesNodes())
         for (type in listOf("node.updated", "node.deleted", "cloud_storage.updated")) {
@@ -53,14 +66,14 @@ class SyncDeltaTest {
                 calls += path
                 return when {
                     path == "/api/me" -> json("subject" to "subject", "user_id" to "account")
-                    path == "/api/v1/workspace" -> json("cursor" to "c1",
+                    path.substringBefore('?') == "/api/v1/workspace" -> json("cursor" to "c1",
                         "nodes" to listOf(json("node_id" to "node", "name" to "Device", "device_type" to "desktop", "online" to false)),
                         "sessions" to listOf(session("a"), session("b", engine = "codex")))
-                    path == "/api/v1/workspace/delta?since=c1&domains=nodes" ->
+                    path == "/api/v1/workspace/delta?since=c1&message_limit=48&domains=nodes" ->
                         json("cursor" to "c2", "nodes" to listOf(json("node_id" to "node", "name" to "Device", "device_type" to "desktop", "online" to true)))
-                    path == "/api/v1/workspace/delta?since=c2&session_ids=a" ->
+                    path == "/api/v1/workspace/delta?since=c2&message_limit=48&session_ids=a" ->
                         json("cursor" to "c3", "session_ids" to listOf("a"), "sessions" to listOf(session("a", listOf(json("id" to "message", "role" to "assistant", "content" to "Answer")), "agy")))
-                    path == "/api/v1/workspace/delta?since=c3&session_ids=b" ->
+                    path == "/api/v1/workspace/delta?since=c3&message_limit=48&session_ids=b" ->
                         if (expire) json("resync_required" to true)
                         else json("cursor" to "c4", "session_ids" to listOf("b"), "sessions" to emptyList<Any>())
                     else -> error("Unexpected path: $path")
@@ -78,12 +91,12 @@ class SyncDeltaTest {
         assertEquals("codex", updated.sessions.single { it.id == "b" }.chatEngine)
         assertEquals(initial.sessions.single { it.id == "b" }, updated.sessions.single { it.id == "b" })
         assertEquals(online.nodes, updated.nodes)
-        assertEquals(listOf("/api/me", "/api/v1/workspace", "/api/v1/workspace/delta?since=c1&domains=nodes",
-            "/api/v1/workspace/delta?since=c2&session_ids=a"), calls)
+        assertEquals(listOf("/api/me", "/api/v1/workspace?message_limit=48", "/api/v1/workspace/delta?since=c1&message_limit=48&domains=nodes",
+            "/api/v1/workspace/delta?since=c2&message_limit=48&session_ids=a"), calls)
         assertEquals(listOf("a"), repo.load(updated, sessionIds = setOf("b"), refreshIdentity = false).sessions.map { it.id })
         expire = true
         assertEquals(initial, repo.load(updated, sessionIds = setOf("b"), refreshIdentity = false))
-        assertEquals(2, calls.count { it == "/api/v1/workspace" })
+        assertEquals(2, calls.count { it == "/api/v1/workspace?message_limit=48" })
     }
 
     private fun event(type: String, seq: Int, delta: String? = null, text: String? = null, turn: String = "t") =

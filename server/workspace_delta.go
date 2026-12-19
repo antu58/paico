@@ -124,10 +124,14 @@ type workspaceSelection struct {
 	domains     map[string]bool
 	sessionIDs  map[string]bool
 	allSessions bool
+	limit       int
+	snapshot    bool
+	historyID   string
+	messageIDs  map[string][]string
 }
 
 func newWorkspaceSelection() workspaceSelection {
-	return workspaceSelection{domains: map[string]bool{}, sessionIDs: map[string]bool{}}
+	return workspaceSelection{domains: map[string]bool{}, sessionIDs: map[string]bool{}, messageIDs: map[string][]string{}}
 }
 
 func (s *workspaceSelection) add(domains ...string) {
@@ -175,6 +179,7 @@ func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 			return false
 		}
 		s.addSession(session)
+		s.messageIDs[session] = append(s.messageIDs[session], id)
 	case "attachment":
 		s.add("nodes") // Cloud storage includes retained attachments.
 		if session != "" {
@@ -212,7 +217,7 @@ func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 func readWorkspaceChanges(ctx context.Context, t *sql.Tx, before, after workspaceCursor, selection *workspaceSelection) bool {
 	rows, err := t.QueryContext(ctx, `SELECT type,CASE WHEN task_projection THEN 'task_projection' ELSE resource_type END,resource_id,COALESCE(delta_session_id,''),
 		CASE WHEN resource_type='task' THEN ARRAY(
-			SELECT d.session_id FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
+			SELECT d.session_id || '/' || d.id FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
 			WHERE d.user_id=e.user_id AND d.task_id=e.resource_id AND d.kind='item-decision' AND d.status='pending'
 		) END FROM event_outbox e
 		WHERE user_id=$1 AND transaction_id >= pg_snapshot_xmin($2::pg_snapshot)
@@ -231,8 +236,10 @@ func readWorkspaceChanges(ctx context.Context, t *sql.Tx, before, after workspac
 			return false
 		}
 		// Pending owner cards project the current task text and version.
-		for _, sid := range cardSessions {
+		for _, card := range cardSessions {
+			sid, mid, _ := strings.Cut(card, "/")
 			selection.addSession(sid)
+			selection.messageIDs[sid] = append(selection.messageIDs[sid], mid)
 		}
 	}
 	must(rows.Err())
@@ -244,6 +251,11 @@ func (a *app) workspaceDelta(w http.ResponseWriter, r *http.Request) {
 	p, ctx := who(r), r.Context()
 	query := r.URL.Query()
 	selection := newWorkspaceSelection()
+	selection.limit = messageLimit(r)
+	if history := query.Get("history_id"); history != "" && selection.limit > 0 {
+		selection.historyID = safeID(history)
+		selection.addSession(history)
+	}
 	// Force ephemeral projections after notification reconnect/foreground or
 	// when a browser presence event has no corresponding committed journal row.
 	for _, domain := range strings.Split(query.Get("domains"), ",") {

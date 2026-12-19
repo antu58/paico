@@ -270,7 +270,7 @@ describe("userAvatar private cache & preparation", () => {
       if (url.endsWith("/api/me")) {
         return new Response(JSON.stringify({ user_id: "usr_1", subject: "sub_1" }), { status: 200 });
       }
-      if (url.endsWith("/api/v1/workspace")) {
+      if (url.endsWith("/api/v1/workspace?message_limit=48")) {
         return new Response(JSON.stringify({
           profile: { user_id: "usr_1", avatar_url: `/api/v1/users/usr_1/avatar/${sha}`, avatar_sha256: sha, avatar_updated_at: "2026-12-10T10:00:00Z" },
           bots: [], projects: [], groups: [], skills: [], nodes: [], items: [], workers: [], sessions: [], schedules: [],

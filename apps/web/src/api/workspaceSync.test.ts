@@ -2,8 +2,17 @@ import {describe,it,expect} from "vitest";
 import {emptySession} from "./sessions";
 
 import {previewSeed} from "./seed";
-import {reconcileWorkspace,sameSnapshot,mergeSessionDelta,mergeChatReceipt} from "./workspaceSync";
+import {reconcileWorkspace,sameSnapshot,mergeSessionDelta,mergeChatReceipt,mergeMessageChanges} from "./workspaceSync";
 describe("SSE snapshot reconciliation",()=>{
+ it("preserves the loaded window, never regresses sent and applies explicit tombstones",()=>{
+  const row=previewSeed().sessions.find(s=>s.messages.length)!;
+  const sent={...row.messages[0],role:"user" as const,status:"sent" as const,turn_id:"claimed"};
+  const old={...row,messages:[sent],next_before_cursor:"older"};
+  const summary={...row,messages:[]};
+  expect(mergeMessageChanges(old,summary,[]).messages).toBe(old.messages);
+  expect(mergeMessageChanges(old,{...row,messages:[{...sent,status:"queued"}]},[sent.message_id]).messages).toEqual([sent]);
+  expect(mergeMessageChanges(old,summary,[sent.message_id])).toMatchObject({messages:[],next_before_cursor:"older"});
+ });
  it("keeps the original React state on equivalent ready/heartbeat snapshots",()=>{const state=previewSeed();expect(reconcileWorkspace(state,structuredClone(state))).toBe(state);expect(sameSnapshot({a:1,b:2},{b:2,a:1})).toBe(true);});
  it("updates actual device and session changes while a reply is active",()=>{const previous=previewSeed(),next=structuredClone(previous),session=previous.sessions[0];next.nodes[1].online=false;next.sessions[0].title="server title";const updated=reconcileWorkspace(previous,next);expect(updated).not.toBe(previous);expect(updated.nodes[1].online).toBe(false);expect(updated.sessions[0]).toEqual({...session,title:"server title"});});
  it("keeps a server-side close while the local chat is still streaming", () => {

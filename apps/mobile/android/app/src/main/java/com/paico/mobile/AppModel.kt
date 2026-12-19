@@ -589,14 +589,14 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         val sessionId = when (hit) { is SearchHit.MessageHit -> hit.sessionId; is SearchHit.SessionHit -> hit.id; else -> error("group") }
                         val session = repo.memberSessions(botId).find { it.id == sessionId && it.botId == botId }
                             ?: throw ApiFailure(404)
-                        val (messages, drafts) = repo.conversationHistory(sessionId)
                         val messageId = (hit as? SearchHit.MessageHit)?.id
+                        val (messages, drafts, before) = repo.conversationHistory(sessionId, through = messageId)
                         if (messageId != null && messages.none { it.id == messageId }) throw ApiFailure(404)
                         val member = repo.searchMember(botId)
                         if (member.id != botId) throw ApiFailure(404)
                         if (repository !== repo) throw CancellationException("Workspace changed")
                         if (!allowConversation()) return@withLock
-                        val loaded = session.copy(messages = messages, draft_attachments = drafts)
+                        val loaded = session.copy(messages = messages, draft_attachments = drafts, beforeCursor = before)
                             .mergeResources(book.sessions.find { it.id == sessionId })
                         if (workspace.bots.none { it.id == botId }) workspace = workspace.copy(bots = workspace.bots + member)
                         workspace = workspace.copy(sessions = workspace.sessions.filterNot { it.id == sessionId } + loaded)
@@ -1236,9 +1236,14 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val generation = realtimeGeneration
         cloudRefresh++
         fun current() = repository === repo && realtimeGeneration == generation
-        requestWorkspaceSync(refreshNodes = true, refreshProjects = true, refreshProfile = true,
-            recoverStreams = !preview, refreshIdentity = true, refreshCloud = true, sessionIds = setOfNotNull(viewedConversation.takeIf(String::isNotBlank)))
-        nodeOperations?.requestSync()
+        viewModelScope.launch {
+            if (notifications != null) delay(450)
+            if (current() && !notificationConnected) {
+                requestWorkspaceSync(refreshNodes = true, refreshProjects = true, refreshProfile = true,
+                    recoverStreams = !preview, refreshIdentity = true, refreshCloud = true)
+                nodeOperations?.requestSync()
+            }
+        }
         if (refreshJob?.isActive != true) refreshJob = viewModelScope.launch {
             invalidations.run(5_000, onError = { e ->
                 if (e is SessionExpired && current()) {
@@ -1388,7 +1393,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             val checkedTurns = liveChatStreams.activeTurns
             sessionIds = sessionIds + ended.keys
             val baseTools = workspace.nodes.filter { it.showsDeviceTools }.associate { it.node_id to it.tools }
-            val next = repo.load(workspace, refreshNodes, sessionIds, refreshIdentity = !background || refreshIdentity,
+            val next = repo.load(workspace.copy(sessions = book.sessions), refreshNodes, sessionIds, refreshIdentity = !background || refreshIdentity,
                 refreshProjects = refreshProjects, refreshProfile = refreshProfile, refreshCloud = refreshCloud)
             if (repository !== repo) return@withLock
             if (background && (revision != actionRevision || (busy && !liveChatInFlight))) {
@@ -1540,8 +1545,35 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         reconcileSelection()
         syncViewed(repo)
     }
+    internal suspend fun loadEarlier(id: String, cursor: String, target: String? = null) {
+        val repo = repository ?: return
+        try {
+            snapshotLock.withLock {
+                val session = book.sessions.firstOrNull { it.id == id } ?: return
+                if (repository !== repo || session.beforeCursor != cursor || cursor.isEmpty()) return
+                val page = repo.conversationHistory(id, cursor, target)
+                if (repository !== repo) return
+                book = book.copy(sessions = book.sessions.map { row ->
+                    if (row.id != id) row else {
+                        val ids = row.messages.mapTo(mutableSetOf()) { it.id }
+                        row.copy(messages = page.messages.filterNot { it.id in ids } + row.messages, beforeCursor = page.before)
+                    }
+                })
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { if (repository === repo) error = e }
+    }
     private suspend fun syncViewed(repo: Repository) {
         val id = viewedConversation
+        val current = book.sessions.firstOrNull { it.id == id }
+        if (current != null && current.beforeCursor == null && !preview) {
+            val (messages, drafts, before) = repo.conversationHistory(id)
+            if (repository !== repo) return
+            book = book.copy(sessions = book.sessions.map { row ->
+                if (row.id == id) row.copy(messages = messages, draft_attachments = drafts, beforeCursor = before).mergeResources(row) else row
+            })
+            reconcileDrafts(book.sessions)
+        }
         if (active && id.isNotBlank() && id !in pendingReadIds && book.sessions.firstOrNull { it.id == id }?.unread == true) {
             markReadSilently(repo, id)
         }
@@ -1747,7 +1779,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (busy || !pendingConversationView) return
         val id = viewedConversation
         pendingConversationView = false
-        if (book.sessions.none { it.id == id }) return
+        val current = book.sessions.firstOrNull { it.id == id } ?: return
+        if (current.beforeCursor != null && !current.unread) return
         launchAction(retryAutomatic = {
             if (viewedConversation == id) {
                 pendingReadIds += id
@@ -1759,13 +1792,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 // overwriting the subsequent authoritative workspace refresh.
                 snapshotLock.withLock {
                     if (repository !== repo) return@withLock
-                    val (messages, drafts) = repo.conversationHistory(id)
-                    if (repository !== repo) return@withLock
-                    book = book.copy(sessions = book.sessions.map { session ->
-                        if (session.id == id) session.copy(messages = messages, draft_attachments = drafts).mergeResources(session) else session
-                    })
-                    reconcileDrafts(book.sessions)
-                    if (viewedConversation == id) markReadSilently(repo, id)
+                    syncViewed(repo)
                 }
             }
         }
@@ -3008,7 +3035,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 current.messages.filterNot { stopped && it.role == "user" && it.status == "queued" }
             }
             book = book.copy(sessions = book.sessions.map {
-                if (it.id == id) summary.copy(messages = messages).mergeResources(it) else it
+                if (it.id == id) summary.copy(messages = messages, beforeCursor = it.beforeCursor).mergeResources(it) else it
             })
         }
 

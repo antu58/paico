@@ -79,14 +79,14 @@ class ChatReplyUiTest {
                     if (fail == 504) throw IOException()
                     return json("session_id" to "s-1", "message_id" to sent.id, "message" to sent.wire())
                 }
-                if (path == "/api/v1/sessions/s-1/messages")
+                if (path.substringBefore('?') == "/api/v1/sessions/s-1/messages")
                     return json("items" to rows.map { it.wire() }, "draft_attachments" to drafts)
                 val response = fixture.request(path, method, body)
                 if (path == "/api/me") response.asJsonObject.apply {
                     addProperty("user_id", account)
                     addProperty("subject", account)
                 }
-                if (path == "/api/v1/workspace") {
+                if (path.substringBefore('?') == "/api/v1/workspace") {
                     reads++
                     if (timestamps) response.asJsonObject.rows("sessions").forEach {
                         when (it.str("id")) {

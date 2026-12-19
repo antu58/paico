@@ -173,8 +173,8 @@ class Stage2TasksWorkspaceTest {
                 calls += path
                 return when {
                     path == "/api/me" -> json("subject" to "sub", "user_id" to "u1")
-                    path == "/api/v1/workspace" -> json("cursor" to "c1", "projects" to emptyList<Any>())
-                    path == "/api/v1/workspace/delta?since=c1&domains=projects" -> json("cursor" to "c2",
+                    path.substringBefore('?') == "/api/v1/workspace" -> json("cursor" to "c1", "projects" to emptyList<Any>())
+                    path == "/api/v1/workspace/delta?since=c1&message_limit=48&domains=projects" -> json("cursor" to "c2",
                         "tasks" to listOf(json("id" to "t-delta", "project_id" to "p-1", "title" to "Delta task", "status" to "doing")),
                         "activities" to emptyList<Any>())
                     else -> error("Unexpected: $path")
@@ -184,7 +184,7 @@ class Stage2TasksWorkspaceTest {
         val base = deltaRepo.load()
         val synced = deltaRepo.load(base, refreshProjects = true, refreshIdentity = false)
         assertEquals(listOf("t-delta"), synced.tasks?.map { it.id })
-        assertTrue(calls.contains("/api/v1/workspace/delta?since=c1&domains=projects"))
+        assertTrue(calls.contains("/api/v1/workspace/delta?since=c1&message_limit=48&domains=projects"))
 
         assertTrue(projectTaskErrorText(ApiFailure(409), false).contains("已结项"))
         assertTrue(projectTaskErrorText(ApiFailure(404), true).contains("no longer exists"))

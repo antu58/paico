@@ -393,7 +393,7 @@ class UnusedSessionUiTest {
         var hidAttachmentByDelta = false
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
-                if (path.startsWith("/api/v1/workspace/delta?") || path == "/api/v1/workspace") {
+                if (path.startsWith("/api/v1/workspace/delta?") || path.substringBefore('?') == "/api/v1/workspace") {
                     val snapshot = preview.request("/api/v1/workspace", "GET", null).asJsonObject
                     val visible = snapshot.rows("sessions").map { it.str("id") }.toSet()
                     snapshot.addProperty("cursor", "fixture-${++cursor}")
