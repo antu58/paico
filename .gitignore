@@ -46,6 +46,7 @@ apps/mobile/ios/Pods/
 apps/mobile/android/.gradle/
 
 # Local runtime & caches
+/tests/.runs/
 .cache/
 .local/
 __pycache__/

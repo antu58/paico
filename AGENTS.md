@@ -26,8 +26,9 @@
 
 ## 模块化端到端回归规范
 
-- 日常开发与修 Bug 只跑受影响模块：`./scripts/e2e/run.sh --suite <memory|tasks|ingress|secrets>`，可加 `--case <id>` 定向复测。`--suite all` 仅在准备正式发版或负责人、开发者明确要求时按需运行，不作为每次任务的收尾条件。
-- 每修复一个真实线上或集成 Bug，必须在对应模块追加一条独立编号的回归用例。用 `--list` 查编号、`--dry-run` 离线校验；实跑仅用[隔离环境和仓库外凭据](scripts/e2e/README.md)。
+- 选测、执行与验收见 [TESTING.md](TESTING.md)；已安装时参考个人技能 `engineering-test`。
+- 日常开发与修 Bug 只跑受影响模块：`python3 tests/run.py api --suite <memory|tasks|ingress|secrets>`，可加 `--case <id>` 定向复测。`--suite all` 仅在准备正式发版或负责人、开发者明确要求时按需运行，不作为每次任务的收尾条件。
+- 每修复一个真实线上或集成 Bug，必须在对应模块追加一条独立编号的回归用例。用 `--list` 查编号、`--dry-run` 离线校验；实跑仅用[隔离环境和仓库外凭据](tests/api/README.md)。
 
 ## 密钥安全共责与提示词边界
 

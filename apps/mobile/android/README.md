@@ -26,7 +26,7 @@
 
 ## 测试
 
-在 `apps/mobile/android/` 中执行：
+从[测试导航](../../../TESTING.md#预检与补齐)确认范围后，在 `apps/mobile/android/` 中执行。取图按[原生 UI 示例](../../../TESTING.md#mcp-ui)传入独立 `runId`，只导出该次截图：
 
 ```sh
 ./gradlew testDebugUnitTest testUiTestUnitTest

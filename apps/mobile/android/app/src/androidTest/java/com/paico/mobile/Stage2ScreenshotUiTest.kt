@@ -22,7 +22,7 @@ class Stage2ScreenshotUiTest {
         compose.waitForIdle()
         // Wait for the real window to settle (sheet, keyboard and popup transitions).
         runCatching { instrumentation.uiAutomation.waitForIdle(120, 2500) }
-        val path = "/sdcard/Download/skiff-stage2"
+        val path = "$screenshotRoot/skiff-stage2"
         fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use {
             it.readBytes().toString(Charsets.UTF_8).trim()
         }

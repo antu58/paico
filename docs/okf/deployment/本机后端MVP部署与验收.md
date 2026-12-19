@@ -12,13 +12,13 @@ sources:
     resource: "本仓库 scripts/sync-platform-base.py、platform/SYNC_MANIFEST.json、deploy/build-platform.sh、apps/web/src/operations/IdentityPage.tsx"
     title: "平台源码同步、本地构建和前端入口"
   - id: avatars
-    resource: "本仓库 server/Dockerfile、server/avatar_files.go、packages/flat-avatars/verify-assets.mjs、deploy/local/verify.py"
+    resource: "本仓库 server/Dockerfile、server/avatar_files.go、packages/flat-avatars/verify-assets.mjs、tests/e2e/workspace/verify.py"
     title: "头像构建、初始化及本机验收"
   - id: e2e
-    resource: "本仓库 AGENTS.md、scripts/e2e/README.md、scripts/e2e/runner.py、scripts/e2e/common.py"
+    resource: "本仓库 AGENTS.md、tests/api/README.md、tests/api/runner.py、tests/api/common.py"
     title: "模块化回归规范与隔离执行契约"
   - id: beta-smoke
-    resource: "本仓库 scripts/beta-lifeline-smoke.mjs、scripts/beta-lifeline-smoke.test.mjs、scripts/README.md"
+    resource: "本仓库 tests/e2e/lifeline/beta-lifeline-smoke.mjs、tests/e2e/lifeline/beta-lifeline-smoke.test.mjs、tests/e2e/lifeline/README.md"
     title: "正式网关核心链路定向验收"
   - id: uploads
     resource: "本仓库 server/cloud_uploads.go、node-runner/shared_host.go、deploy/local/docker-compose.yml"
@@ -68,36 +68,36 @@ go test -race ./...
 curl -fsS http://127.0.0.1:28130/__gateway/readyz
 
 # 3. 运行全链路端到端验收脚本
-python3 deploy/local/verify_quota_registration.py # 未开通邮箱拒绝登录、管理员开户、合并计量及配额拦截（隔离测试用户）
-python3 deploy/local/verify.py               # 身份隔离、建项/建组、路由、协作、Skill 与系统头像
-python3 deploy/local/verify_sessions.py      # 会话归属、未读与待办独立性、状态复位与并发保护
-python3 deploy/local/verify_nodes.py         # 设备注册、点对点文件、PTY 终端与 noVNC 远程桌面
-python3 deploy/local/verify_notifications.py # 跨客户端实时 SSE 推送、用户隔离与节点硬删重登
-python3 deploy/local/verify_push.py          # 真实管理员权限与设备注册/心跳/注销
+python3 tests/run.py api/quota/verify_quota_registration.py # 未开通邮箱拒绝登录、管理员开户、合并计量及配额拦截（隔离测试用户）
+python3 tests/run.py e2e/workspace/verify.py               # 身份隔离、建项/建组、路由、协作、Skill 与系统头像
+python3 tests/run.py api/chat/verify_sessions.py      # 会话归属、未读与待办独立性、状态复位与并发保护
+python3 tests/run.py api/devices/verify_nodes.py         # 设备注册、点对点文件、PTY 终端与 noVNC 远程桌面
+python3 tests/run.py api/notifications/verify_notifications.py # 跨客户端实时 SSE 推送、用户隔离与节点硬删重登
+python3 tests/run.py api/notifications/verify_push.py          # 真实管理员权限与设备注册/心跳/注销
 ```
 
-API 验收可执行 `python3 deploy/local/verify_all.py` 共享本机管理员会话；对话用例需独立测试 CLI。启动 preview 与 remote 前端服务后可加 `--browser`，覆盖云节点空间、登录提示与实时渲染；实时通知协议详见 [工作台事件广播与通知服务](../services/工作台事件广播与通知服务.md)。
+API 验收可执行 `python3 tests/run.py e2e/workspace/verify_all.py` 共享本机管理员会话；对话用例需独立测试 CLI。启动 preview 与 remote 前端服务后可加 `--browser`，覆盖云节点空间、登录提示与实时渲染；实时通知协议详见 [工作台事件广播与通知服务](../services/工作台事件广播与通知服务.md)。
 
 用户个人资料与头像的后端用例使用独立 PostgreSQL 16、Redis 7.4 及文件控制/数据面 HTTP fixture，覆盖规范化、本人鉴权、内容指纹缓存、失败补偿与 SSE；部署渲染同时校验文件及 Identity 只读目录 workload。见[头像契约](../data-models/个人工作台与项目模型.md#用户资料与自定义头像)。[^deploy]
 
-会话附件验收在独立测试栈进行。`verify_attachments.py` 覆盖文件保留、鉴权、配额与对象回收。CLI 附件格式和会话历史由运行时单元测试覆盖。
+会话附件验收在独立测试栈进行。`python3 tests/run.py api/chat/verify_attachments.py` 覆盖文件保留、鉴权、配额与对象回收。CLI 附件格式和会话历史由运行时单元测试覆盖。
 
 前台消息排队、精确停止、附件取消与重启续跑采用独立测试环境；网关契约由本机 `render.py` 生成，校验聊天、停止、取消排队及队列立即打断四个操作的 Core 上游与 `skiff.access` 鉴权。接口见 [前台会话排队与打断](../services/前台会话排队与打断.md)。[^deploy]
 
-公测记忆与任务操控生命线通过 [scripts/beta-lifeline-smoke.mjs](../../../scripts/beta-lifeline-smoke.mjs) 调用正式网关 REST/SSE；隔离账号、专用设备、参数和验收条件见 [脚本说明](../../../scripts/README.md)。[^beta-smoke]
+公测记忆与任务操控生命线通过 [tests/e2e/lifeline/beta-lifeline-smoke.mjs](../../../tests/e2e/lifeline/beta-lifeline-smoke.mjs) 调用正式网关 REST/SSE；隔离账号、专用设备、参数和验收条件见 [脚本说明](../../../tests/e2e/lifeline/README.md)。[^beta-smoke]
 
 本机推送服务使用独立 push 角色、数据库和持久加密密钥；`/operations/#push-panel` 配证书，与 [dev 部署](dev服务器部署与统一登录.md) 使用相同推送接口和安全边界。[^deploy]
 
 ## 模块化端到端回归
 
-日常只跑受影响的记忆、任务、入口或[密钥](../services/密钥库与设备注入.md)模块，例如 `./scripts/e2e/run.sh --suite memory --case M-3`。每修复一个线上或集成 Bug，向对应模块追加编号用例。准备正式发版或负责人、开发者明确要求时才按需跑 `--suite all`。[^e2e]
+日常只跑受影响的记忆、任务、入口或[密钥](../services/密钥库与设备注入.md)模块，例如 `python3 tests/run.py api --suite memory --case M-3`。每修复一个线上或集成 Bug，向对应模块追加编号用例。准备正式发版或负责人、开发者明确要求时才按需跑 `--suite all`。[^e2e]
 
 `--list` 和 `--dry-run` 离线可用。实跑使用独立测试账号、隔离 HTTPS 网关和仓库外凭据，按例清理资源、结束时恢复改动的偏好。Markdown 成绩单区分通过、缺少实测证据和失败；离线检查不代替实跑。[^e2e]
 
-[^e2e]: [使用说明](../../../scripts/e2e/README.md)、`scripts/e2e/runner.py`、`scripts/e2e/common.py` 和根目录 `AGENTS.md`。
+[^e2e]: [使用说明](../../../tests/api/README.md)、`tests/api/runner.py`、`tests/api/common.py` 和根目录 `AGENTS.md`。
 [^snapshot]: `scripts/sync-platform-base.py`、`platform/SYNC_MANIFEST.json`、`deploy/build-platform.sh` 和 `apps/web/src/operations/IdentityPage.tsx`。
-[^deploy]: `deploy/local/render.py`、`deploy/local/nginx.conf`、`deploy/contract_checks.py`、`deploy/local/docker-compose.yml`、`deploy/local/up.sh`、`deploy/local/verify*.py`、`deploy/local/register_user.py`。
-[^avatars]: `server/Dockerfile`、`server/avatar_files.go`、`packages/flat-avatars/verify-assets.mjs`、`deploy/local/verify.py`。
+[^deploy]: `deploy/local/render.py`、`deploy/local/nginx.conf`、`deploy/contract_checks.py`、`deploy/local/docker-compose.yml`、`deploy/local/up.sh`、`tests/{api,ui,e2e}/*/verify*.py`、`deploy/local/register_user.py`。
+[^avatars]: `server/Dockerfile`、`server/avatar_files.go`、`packages/flat-avatars/verify-assets.mjs`、`tests/e2e/workspace/verify.py`。
 
-[^beta-smoke]: [正式接口冒烟脚本](../../../scripts/README.md)及 `scripts/beta-lifeline-smoke.mjs`。
+[^beta-smoke]: [正式接口冒烟脚本](../../../tests/e2e/lifeline/README.md)及 `tests/e2e/lifeline/beta-lifeline-smoke.mjs`。
 [^uploads]: `server/cloud_uploads.go`、`node-runner/shared_host.go`、`deploy/local/docker-compose.yml`。
