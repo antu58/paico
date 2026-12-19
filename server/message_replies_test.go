@@ -222,6 +222,13 @@ func TestQuotedExpiredQuestion(t *testing.T) {
 		}
 	})
 	api.replyTo(stale, id(), "late", 409)
+	// Historical links to a revoked question retain only the source ID.
+	link := id()
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input)
+ VALUES($1,$2,'user','old reply',jsonb_build_object('quoted_message_id',$3::text))`, link, api.session, stale)
+	if got := api.history()[link]["quote"].(map[string]any); len(got) != 1 || got["message_id"] != stale {
+		t.Fatal("stale question still has a preview")
+	}
 	f.fact("SELECT FROM decisions WHERE task_id=$1 AND task_epoch=2 AND status='pending'", task)
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", api.session)
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE reply_to_card_id=$1)", stale)

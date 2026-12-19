@@ -280,12 +280,15 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	var activity string
 	must(db.QueryRow("SELECT id FROM decisions WHERE session_id=$1 AND status='pending'", session).Scan(&activity))
 	key := id()
-	if api.history()[activity]["reply_kind"] != "question" || api.replyTo(activity, key, "改用蓝色", 202)["message_id"] != api.replyTo(activity, key, "改用蓝色", 202)["message_id"] {
+	answer := strings.Repeat("蓝", 1365) + "!" // 4096 UTF-8 bytes
+	api.replyTo(activity, key, answer+"!", 400)
+	wait("SELECT FROM decisions WHERE id=$1 AND status='pending' AND NOT EXISTS (SELECT FROM worker_commands WHERE worker_id=$2 AND decision_id=$3)", activity, worker, secondQID)
+	if api.history()[activity]["reply_kind"] != "question" || api.replyTo(activity, key, answer, 202)["message_id"] != api.replyTo(activity, key, answer, 202)["message_id"] {
 		t.Fatal("free-text answer not replayable")
 	}
 	api.replyTo(activity, id(), "another answer", 409)
 	second := readCommand(protocol.WorkerResume)
-	if second.Decision.OptionID != "custom" || second.Decision.CustomInput != "改用蓝色" || len(second.Job.ResumeHistory) != 2 || second.Job.ResumeHistory[0].QuestionID != qid || second.Job.ResumeHistory[1].QuestionID != secondQID || second.Job.SessionRef != "engine-session-two" {
+	if second.Decision.OptionID != "custom" || second.Decision.CustomInput != answer || len(second.Job.ResumeHistory) != 2 || second.Job.ResumeHistory[1].CustomInput != answer || second.Job.ResumeHistory[0].QuestionID != qid || second.Job.ResumeHistory[1].QuestionID != secondQID || second.Job.SessionRef != "engine-session-two" {
 		t.Fatalf("resume history %+v", second.Job)
 	}
 	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "测试任务完成"})

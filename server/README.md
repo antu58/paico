@@ -258,7 +258,7 @@ IM 和 Webhook 统一使用 [入口信任](../docs/okf/integrations/连接器与
 
 `POST /bots/{id}/chat` 原请求体可加 `quoted_message_id`，须指定原 `session_id` 和稳定 `client_message_id`，不可搭配 `execute`。只传原消息 ID，不提交引文、任务或选项。示例：`{"session_id":"<sid>","client_message_id":"<key>","quoted_message_id":"<mid>","message":"改用蓝色"}`。
 
-- 消息 `reply_kind: "message" | "question" | null` 由服务端裁定。普通引用走原对话，不结算任何问题；仅显式引用有 `quote: {message_id,role,content}`，预览最多 160 字，原文不可见只留 ID。`reply_to_message_id` 仍是模型回合关联，不能作引文。
+- 消息 `reply_kind: "message" | "question" | null` 由服务端裁定。普通引用走原对话，不结算任何问题；仅显式引用有 `quote: {message_id,role,content}`，预览最多 160 字，原文不可见或原问题已过期、取消时只留 ID。`reply_to_message_id` 仍是模型回合关联，不能作引文。
 - `question` 仅在 `card_status` 为空时待答。提交非空正文、默认 queue、不附文件。派派问题按原任务和代次续轮，设备自由文本问题按原问题恢复执行（最多 4096 字节），均不授予权限。仅手建任务 `question_card.kind="item-decision"` 另传顶层 `expected_version=question_card.version`，沿用原文本结项。授权、目录选择、创建派派、移动文件等仍走各自确认入口。
 - 200/202 表示已受理，重读会话和任务，`card_status="confirmed"` 的答案用用户消息 `quote.message_id` 定位；旧记录保留原卡结果。同键同体重试返回原 `message_id` 与当前投影，不重复续轮。同键换正文、目标或版本，异键抢答、过期、原文不可用返回 409。断网保留键和原请求，冲突重新同步，不按正文消待答。
 - 服务沿用原卡、回执和会话消息，无新增迁移。旧客户端仍可通过原卡接口提交；不返回 `reply_kind` 的旧服务不能接收显式引用。

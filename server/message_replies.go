@@ -22,7 +22,7 @@ const replyTargets = `SELECT m.id,m.session_id,m.role,
    AND a.session_id=m.session_id AND a.message_id=m.id AND NOT a.deleting ORDER BY a.created_at,a.id LIMIT 1),
    m.queue_input#>>'{local_files,0,name}','') AS content,m.history_audience,` + replyKind + ` AS reply_kind,
  d.kind,d.task_id,d.target_id,d.payload_json#>>'{card,worker_decision,question_id}' AS question_id
- FROM session_messages m` + messageDecision
+ FROM session_messages m` + messageDecision + ` WHERE d.id IS NULL OR d.status IN ('pending','accepted')`
 
 // Resolve previews on read, never from supplied prose or a durable copy. Keep
 // the link without any text if the source is no longer available.

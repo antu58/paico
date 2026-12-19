@@ -20,6 +20,19 @@ python3 tests/run.py ui/chat/session-switch-browser.audit.cjs mobile light tempo
 
 仅需整个模块时，省略后三项。例如 `SKIFF_QA_TARGET=electron python3 tests/run.py ui/mcp/mcp-browser.audit.cjs`；同时省略目标平台才是该脚本原完整矩阵。旧[空态布局](workspace/empty-center-browser.audit.cjs)按 `SKIFF_QA_CASE=web-light-zh-390` 筛视口，仍覆盖多个空态，不是单动作。无精确入口时先拆目标或定点手测，不传猜测参数。`python3 -B -m unittest discover -s tests/ui -p test_selection.py` 检查空选、错选和零命中。
 
+## 消息引用与待答
+
+按下节构建，使用[引用驱动](../../apps/web/src/components/ChatReply.audit.cjs)的回环样例。单选平台、主题、宽度、语言和动作，核对完整用例名、通过 1、跳过 0 与截图。
+
+```sh
+python3 tests/run.py ui/chat/reply.audit.cjs chrome light 390 zh question
+python3 tests/run.py ui/chat/reply.audit.cjs electron dark 1152 en retry
+```
+
+- 换末项：`plain` 普通发送不消待答，`cycle` 逐问定位，`lost` 丢回执，`conflict` 抢答保稿，`boundary` 不代授权或资源操作，`legacy` 旧卡。
+- [iOS 隔离命令](../../apps/mobile/ios/PaiCoTests/PaiCoTests.swift)单选 `PaiCoUITests/PaiCoUITests/testReplyDraftLight`（草稿、点击区、双向回跳）或 `testReplyHistory`；[Android](../../apps/mobile/android/app/src/androidTest/java/com/paico/mobile/ChatReplyUiTest.kt) 单选 `ChatReplyUiTest#cycleAndLocate` 或 `#retrySameIntent`，核对各 1 项。
+- 上述合成响应不证明真实落库。服务事务、重放和设备恢复见[选测](../../TESTING.md)，真实续轮按 [Q-4](../api/README.md#dev-定向问答) 单独授权验证。
+
 ## 消息资源
 
 [Web / Electron 驱动](../../apps/web/src/components/MessageResource.audit.cjs)自带回环预览，无需 `SKIFF_QA_URL`。按上文准备 Chrome、Playwright 和依赖，先构建 Web，测 Electron 再构建桌面端。每次指定 `chrome|electron light|dark 组/动作`，核对完整动作名、通过 1、跳过 0；操作前后可有多张截图。

@@ -10,6 +10,7 @@ class Selection(unittest.TestCase):
     def test_invalid_and_empty(self):
         mcp = 'mcp/mcp-browser'
         resource = 'chat/message-resource'
+        reply = 'chat/reply'
         empty = 'workspace/empty-center-browser'
         env = {k: v for k, v in os.environ.items() if not k.startswith('SKIFF_QA_')}
         for script, args, extra, expected in (
@@ -21,6 +22,11 @@ class Selection(unittest.TestCase):
             (empty, [], {'SKIFF_QA_CASE': ''}, 'No matching SKIFF_QA_CASE'),
             ('skills/member-skills-browser', ['unknown'], {}, '不支持'),
             (mcp, [], {'SKIFF_QA_CASE': 'x'}, '不支持'),
+            (reply, [], {}, 'AssertionError'),
+            (reply, ['chrome', 'dark', '390', 'zh', ''], {}, 'AssertionError'),
+            (reply, ['electron', 'dark', '390', 'en', 'retry'], {}, 'AssertionError'),
+            (reply, ['chrome', 'light', '390', 'zh', 'unknown'], {}, 'AssertionError'),
+            (reply, ['chrome', 'light', '390', 'zh', 'lost', 'retry'], {}, 'AssertionError'),
             (resource, [], {}, 'Expected:'),
             (resource, ['mobile', 'light', 'files/preview'], {}, 'Expected:'),
             (resource, ['chrome', 'invalid', 'files/preview'], {}, 'Expected:'),
