@@ -1568,7 +1568,7 @@ struct ProfileView: View {
                             NavigationLink(value: ProfileRoute.account) { ProfileIdentityRow() }
                         }
                     }
-                    PaiEngineCard()
+                    PaiEngineCard(showsSummary: true)
 
                     // Extensions section
                     VStack(alignment: .leading, spacing: 8) {
@@ -2048,6 +2048,7 @@ private struct SettingsDestination: View {
 private struct PaiEngineCard: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
+    let showsSummary: Bool
     private var node: Node? { state.workspace.nodes.first(where: \.isCloud) }
     private var summary: String {
         let setup = state.workspace.cloudSetup
@@ -2063,7 +2064,7 @@ private struct PaiEngineCard: View {
         ProfileGroup {
             NavigationLink(value: SettingsRoute.engine) {
                 VStack(spacing: 0) {
-                    SkiffSurfaceRow(title: p.text("派派引擎", "Pai Engine"), subtitle: summary, chevron: true, leading: {
+                    SkiffSurfaceRow(title: p.text("派派引擎", "Pai Engine"), subtitle: showsSummary ? summary : nil, chevron: true, leading: {
                         Image(systemName: "cpu").foregroundStyle(SkiffTheme.muted).frame(width: 22)
                     })
                     ProfileSeparator().padding(.trailing, 15)
@@ -2112,7 +2113,7 @@ struct TabletSettingsView: View {
                     ProfileCard {
                         NavigationLink { AccountCenterView() } label: { ProfileIdentityRow() }
                     }
-                    PaiEngineCard()
+                    PaiEngineCard(showsSummary: false)
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("扩展", "Extensions")).padding(.horizontal, 10)
                         ProfileGroup { ExtensionEntries() }

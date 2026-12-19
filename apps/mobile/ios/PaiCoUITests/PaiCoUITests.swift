@@ -264,6 +264,7 @@ final class PaiCoUITests: XCTestCase {
             let secrets = app.buttons["skiff-secrets"].firstMatch
             XCTAssertTrue(secrets.waitForExistence(timeout: 5))
             XCTAssertTrue(engine.label.contains("闲置"), engine.label)
+            if !phone { XCTAssertFalse(engine.label.contains("已登录"), engine.label) }
             XCTAssertTrue(secrets.label.contains("密钥"))
             if phone { XCTAssertGreaterThan(secrets.frame.minY, app.buttons["skiff-profile-skills"].frame.minY) }
             capture("me")
@@ -273,12 +274,14 @@ final class PaiCoUITests: XCTestCase {
             if phone { app.swipeDown() }
             app.buttons["skiff-pai-engine"].firstMatch.tap()
             XCTAssertTrue(app.staticTexts["skiff-storage-category-0"].waitForExistence(timeout: 8))
-            XCTAssertTrue(app.buttons["cloud-refresh-codex"].firstMatch.waitForExistence(timeout: 8))
+            let model = app.buttons["cloud-chat"].firstMatch
+            XCTAssertTrue(model.waitForExistence(timeout: 8))
+            XCTAssertTrue(model.label.contains("gemini-pro"), model.label)
             capture("engine")
-            let refresh = app.buttons["cloud-refresh-codex"].firstMatch
+            let account = app.buttons["cloud-linked-google"].firstMatch
             if phone { XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].exists) }
             app.swipeUp()
-            XCTAssertTrue(refresh.isHittable)
+            XCTAssertTrue(account.isHittable)
             capture("models")
             app.navigationBars["派派引擎"].buttons.firstMatch.tap()
             XCTAssertTrue(secrets.waitForExistence(timeout: 5))
@@ -1978,6 +1981,9 @@ final class PaiCoUITests: XCTestCase {
         app.buttons["设置"].tap()
         let account = app.buttons["skiff-account-center"]
         XCTAssertTrue(account.waitForExistence(timeout: 5))
+        let engine = app.buttons["skiff-pai-engine"].label
+        XCTAssertTrue(engine.contains("派派引擎") && engine.contains("闲置"), engine)
+        XCTAssertFalse(engine.contains("Codex") || engine.contains("Agy"), engine)
         screenshot("Tablet-settings")
         account.tap()
         XCTAssertTrue(app.buttons["skiff-account-email"].waitForExistence(timeout: 5))
