@@ -673,6 +673,279 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testCloudLoginMethods() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        func tap(_ id: String) {
+            let button = app.buttons[id].firstMatch
+            if !button.exists { XCTAssertTrue(button.waitForExistence(timeout: 5)) }
+            button.tap()
+        }
+        let providers = ["openai-codex", "anthropic", "github-copilot", "kimi-coding", "xai", "openrouter", "google"]
+        for browser in [false, true] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-cloud-onboarding",
+                                   browser ? "--preview-dark" : "--preview-light", browser ? "--preview-en" : "--preview-zh"]
+            app.launch()
+            XCTAssertTrue(app.buttons["cloud-account-add"].waitForExistence(timeout: 10))
+            for provider in (browser ? Array(providers.prefix(2)) : providers) {
+                tap("cloud-account-add")
+                tap("cloud-login-" + provider)
+                let device = !browser && ["openai-codex", "github-copilot", "kimi-coding", "xai"].contains(provider)
+                let method = device ? "device_code" : provider == "anthropic" && !browser ? "copy_code" : "browser"
+                if provider == "anthropic" || provider == "openai-codex" { tap("cloud-method-" + method) }
+                XCTAssertTrue(app.buttons["cloud-browser"].waitForExistence(timeout: 4))
+                screenshot("auth-" + provider + "-" + method)
+                if device {
+                    tap("cloud-copy-code")
+                    tap("cloud-browser")
+                } else {
+                    let callback = app.secureTextFields["cloud-callback"].firstMatch
+                    XCTAssertTrue(callback.exists)
+                    callback.tap()
+                    if provider == "openai-codex" {
+                        callback.typeText("bad")
+                        XCTAssertTrue(app.buttons["cloud-submit-callback"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 4))
+                        tap("cloud-submit-callback")
+                        XCTAssertTrue(app.staticTexts["cloud-login-error"].waitForExistence(timeout: 4))
+                        screenshot("auth-invalid")
+                        callback.tap()
+                    }
+                    callback.typeText("fixture")
+                    XCTAssertTrue(app.buttons["cloud-submit-callback"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 4))
+                    tap("cloud-submit-callback")
+                    XCTAssertTrue(callback.waitForNonExistence(timeout: 4))
+                }
+                XCTAssertTrue(app.buttons["cloud-linked-" + provider].waitForExistence(timeout: 9))
+            }
+            app.terminate()
+        }
+    }
+
+    @MainActor func testCloudLoginRecovery() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for mode in ["cloud-store-error", "expire-login", "cloud-open-error", "cloud-poll-error"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-cloud-onboarding", "--preview-zh",
+                                   "--preview-dark", "--preview-" + mode]
+            app.launch()
+            let add = app.buttons["cloud-account-add"].firstMatch
+            XCTAssertTrue(add.waitForExistence(timeout: 10))
+            add.tap()
+            app.buttons["cloud-login-openai-codex"].firstMatch.tap()
+            app.buttons[mode == "cloud-open-error" ? "cloud-method-browser" : "cloud-method-device_code"].firstMatch.tap()
+            let open = app.buttons["cloud-browser"].firstMatch
+            if mode != "cloud-store-error" { XCTAssertTrue(open.waitForExistence(timeout: 4)) }
+            if mode == "cloud-open-error" {
+                XCTAssertTrue(app.staticTexts["cloud-open-error"].waitForExistence(timeout: 3))
+                screenshot(mode)
+                open.tap()
+            } else {
+                let retry = app.buttons["cloud-retry-login"].firstMatch
+                XCTAssertTrue(retry.waitForExistence(timeout: 10))
+                if mode == "cloud-store-error" {
+                    XCTAssertTrue(app.staticTexts["cloud-login-error"].firstMatch.label.contains("密钥存储"))
+                }
+                screenshot(mode)
+                retry.tap()
+                XCTAssertTrue(open.waitForExistence(timeout: 4))
+            }
+            app.buttons["cloud-cancel-login"].firstMatch.tap()
+            XCTAssertTrue(open.waitForNonExistence(timeout: 4))
+            XCTAssertFalse(app.buttons["cloud-linked-openai-codex"].exists)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testCloudKeyDiscovery() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-cloud-managed", "--preview-zh", "--preview-light", "--preview-cloud-reauth"]
+        app.launch()
+        defer { app.terminate() }
+        openPaiEngine(app)
+        func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
+        XCTAssertTrue(button("cloud-linked-anthropic").waitForExistence(timeout: 8))
+        XCTAssertTrue(button("cloud-linked-google").exists)
+        XCTAssertFalse(button("cloud-login-openai-codex").exists)
+        screenshot("engine-accounts")
+        button("cloud-key-add").tap()
+        let key = app.secureTextFields["cloud-key"].firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["cloud-key-model"].exists)
+        func type(_ name: String, _ text: String) {
+            let field = app.descendants(matching: .any)[name].firstMatch
+            field.tap()
+            field.typeText(text)
+        }
+        type("cloud-alias", "Fixture")
+        type("cloud-base", "https://empty.invalid")
+        key.tap()
+        key.typeText("fixture")
+        let discover = button("cloud-discover")
+        let save = button("cloud-key-save")
+        func connect(at x: CGFloat = 0.5) {
+            XCTAssertTrue(discover.wait(for: \.isEnabled, toEqual: true, timeout: 4))
+            if !discover.isHittable { app.swipeUp() }
+            discover.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+        }
+        XCTAssertFalse(save.isEnabled)
+        connect()
+        XCTAssertTrue(app.staticTexts["cloud-key-error"].waitForExistence(timeout: 4))
+        XCTAssertFalse(save.isEnabled)
+        screenshot("engine-empty")
+        let base = app.textFields["cloud-base"].firstMatch
+        base.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        base.typeText("/v1")
+        XCTAssertFalse(discover.isEnabled)
+        key.tap()
+        key.typeText("fixture")
+        connect(at: 0.90)
+        XCTAssertTrue(app.staticTexts["demo-large"].waitForExistence(timeout: 5))
+        XCTAssertTrue(save.isEnabled)
+        screenshot("engine-discovery")
+        key.tap()
+        key.typeText("9")
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertFalse(app.staticTexts["demo-large"].exists)
+        connect()
+        XCTAssertTrue(app.staticTexts["demo-large"].waitForExistence(timeout: 5))
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+        if !button("cloud-chat").isHittable { app.swipeDown() }
+        button("cloud-chat").tap()
+        XCTAssertTrue(button("cloud-account").waitForExistence(timeout: 5))
+        XCTAssertTrue(button("cloud-account").wait(for: \.isHittable, toEqual: true, timeout: 4))
+        button("cloud-account").tap()
+        screenshot("engine-switch")
+        let fixtures = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Fixture'"))
+        try XCTUnwrap(fixtures.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        XCTAssertTrue(button("cloud-save").wait(for: \.isEnabled, toEqual: false, timeout: 3))
+        let model = button("cloud-model")
+        XCTAssertTrue(model.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        model.tap()
+        XCTAssertTrue(button("demo-small").exists)
+        XCTAssertFalse(button("gemini-pro").exists)
+        screenshot("engine-models")
+        button("demo-large").tap()
+        XCTAssertFalse(button("cloud-thinking").isEnabled)
+        button("cloud-save").tap()
+        XCTAssertTrue(model.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(button("cloud-chat").label.contains("demo-large"))
+    }
+
+    @MainActor func testCloudKeyPinnedAndDisabled() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-cloud-managed", "--preview-zh",
+                               "--preview-dark", "--preview-cloud-pinned-key"]
+        app.launch()
+        defer { app.terminate() }
+        func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
+        openPaiEngine(app)
+        let edit = button("cloud-key-edit")
+        XCTAssertTrue(edit.waitForExistence(timeout: 6))
+        if !edit.isHittable { app.swipeUp() }
+        edit.tap()
+        let save = button("cloud-key-save")
+        let discover = button("cloud-discover")
+        XCTAssertTrue(discover.waitForExistence(timeout: 4))
+        XCTAssertFalse(save.isEnabled)
+        discover.tap()
+        XCTAssertTrue(app.staticTexts["cloud-key-error"].waitForExistence(timeout: 4))
+        XCTAssertFalse(save.isEnabled)
+        screenshot("engine-denied")
+        let name = app.textFields["cloud-alias"].firstMatch
+        name.tap()
+        name.typeText("2")
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(edit.label.contains("demo-pinned"))
+        button("cloud-key-menu").tap()
+        button("停用").tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 4))
+        XCTAssertFalse(discover.exists)
+        XCTAssertFalse(app.secureTextFields["cloud-key"].firstMatch.isEnabled)
+        screenshot("engine-disabled")
+    }
+
+    @MainActor func testCloudAccountManagement() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-cloud-managed", "--preview-zh",
+                               "--preview-dark", "--preview-cloud-reauth"]
+        app.launch()
+        defer { app.terminate() }
+        func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
+        openPaiEngine(app)
+        let claude = button("cloud-linked-anthropic")
+        XCTAssertTrue(claude.waitForExistence(timeout: 10))
+        screenshot("engine-dark")
+        button("cloud-choice").tap()
+        XCTAssertTrue(button("cloud-account").waitForExistence(timeout: 5))
+        XCTAssertFalse(button("cloud-account").isEnabled)
+        screenshot("engine-execution")
+        button("取消").tap()
+        claude.tap()
+        button("重新登录").tap()
+        button("cloud-method-copy_code").tap()
+        let callback = app.secureTextFields["cloud-callback"].firstMatch
+        XCTAssertTrue(callback.waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(callback.waitForExistence(timeout: 5))
+        screenshot("engine-reconnect")
+        callback.tap()
+        callback.typeText("fixture")
+        XCTAssertTrue(button("cloud-submit-callback").wait(for: \.isEnabled, toEqual: true, timeout: 4))
+        button("cloud-submit-callback").tap()
+        XCTAssertTrue(callback.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(claude.waitForExistence(timeout: 4))
+        XCTAssertTrue(claude.label.contains("已连接"))
+        claude.tap()
+        button("移除账号").tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 4))
+        screenshot("engine-remove")
+        app.alerts.buttons["移除"].tap()
+        XCTAssertTrue(claude.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(button("cloud-linked-google").waitForExistence(timeout: 5))
+        screenshot("engine-single")
+    }
+
+    @MainActor func testChatGPTMethods() {
+        continueAfterFailure = false
+        for theme in ["light", "dark", "large"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-cloud-onboarding",
+                                   theme == "dark" ? "--preview-dark" : "--preview-light"]
+            if theme == "large" {
+                app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
+            }
+            app.launch()
+            defer { app.terminate() }
+            let add = app.buttons["cloud-account-add"].firstMatch
+            XCTAssertTrue(add.waitForExistence(timeout: 10))
+            XCTAssertEqual(app.buttons.matching(identifier: "cloud-account-add").count, 1)
+            screenshot("accounts-empty-" + theme)
+            add.tap()
+            let chat = app.buttons["cloud-login-openai-codex"].firstMatch
+            XCTAssertTrue(chat.waitForExistence(timeout: 4))
+            chat.tap()
+            let device = app.buttons["cloud-method-device_code"].firstMatch
+            let browser = app.buttons["cloud-method-browser"].firstMatch
+            XCTAssertTrue(browser.waitForExistence(timeout: 4))
+            XCTAssertTrue(device.wait(for: \.isHittable, toEqual: true, timeout: 4))
+            XCTAssertTrue(browser.isHittable)
+            XCTAssertGreaterThan(device.frame.width, 250)
+            XCTAssertLessThan(device.frame.midY, browser.frame.midY)
+            screenshot("chatgpt-methods-" + theme)
+        }
+    }
+
     @MainActor func testCloudOnboardingAndManagementMatrix() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -682,6 +955,10 @@ final class PaiCoUITests: XCTestCase {
             app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-\(language)", "--preview-\(theme)", "--preview-cloud-onboarding"]
             app.launch()
             XCTAssertTrue(button("cloud-chat").waitForExistence(timeout: 12))
+            XCTAssertFalse(button("cloud-login-openai-codex").exists)
+            screenshot("Cloud empty " + theme)
+            button("cloud-account-add").tap()
+            XCTAssertTrue(button("cloud-login-openai-codex").waitForExistence(timeout: 4))
             for provider in ["openai-codex", "anthropic", "github-copilot", "kimi-coding", "xai", "openrouter", "google"] {
                 XCTAssertTrue(button("cloud-login-" + provider).exists)
             }
@@ -693,6 +970,7 @@ final class PaiCoUITests: XCTestCase {
             screenshot("Cloud device " + theme)
             button("cloud-cancel-login").tap()
             XCTAssertTrue(button("cloud-browser").waitForNonExistence(timeout: 5))
+            button("cloud-account-add").tap()
             button("cloud-login-anthropic").tap()
             button("cloud-method-copy_code").tap()
             XCTAssertTrue(app.secureTextFields["cloud-callback"].waitForExistence(timeout: 5))
@@ -708,8 +986,8 @@ final class PaiCoUITests: XCTestCase {
             submit.tap()
             XCTAssertTrue(submit.waitForNonExistence(timeout: 5))
             button("cloud-chat").tap()
-            button("cloud-account").tap()
-            app.buttons["Claude"].firstMatch.tap()
+            XCTAssertTrue(button("cloud-account").waitForExistence(timeout: 5))
+            XCTAssertFalse(button("cloud-account").isEnabled)
             button("cloud-model").tap()
             app.buttons["anthropic-pro"].firstMatch.tap()
             XCTAssertTrue(button("cloud-thinking").exists)

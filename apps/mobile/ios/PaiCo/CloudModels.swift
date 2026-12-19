@@ -85,7 +85,16 @@ struct CloudAccount: Decodable, Identifiable {
     var model: String?
     var base_url: String?
     var revision: String?
+    var added: Bool?
     var ready: Bool { status == "ready" }
+    private var login: Bool { id == "oauth_" + provider && Self.logins.contains { $0.0 == provider } }
+    var linked: Bool { login && (ready || status == "reauth" || (status == "unavailable" && added == true)) }
+    var loginMethods: [String] {
+        login ? ["device_code", "browser", "copy_code"].filter { methods?.contains($0) == true } : []
+    }
+    func usable(for target: CloudTarget) -> Bool {
+        ready && (key || login) && (target != .exec || id == "oauth_google")
+    }
     var key: Bool { id.hasPrefix("key_") }
     var title: String {
         if !key { return Self.logins.first { $0.0 == provider }?.1 ?? "—" }
@@ -167,11 +176,18 @@ enum CloudFailure: String, Error {
     case testLimit = "CLOUD_TEST_LIMIT"
     case testFailed = "CLOUD_TEST_FAILED"
     case unavailable = "CLOUD_AGENT_UNAVAILABLE"
+    case storeUnavailable = "CLOUD_STORE_UNAVAILABLE"
+    case directoryEmpty = "CLOUD_DIRECTORY_EMPTY"
+    case accountChanged = "CLOUD_ACCOUNT_CHANGED"
+    case directoryFailed = "CLOUD_DIRECTORY_FAILED"
+    case directoryDenied = "CLOUD_DIRECTORY_DENIED"
+    case directoryUnsupported = "CLOUD_DIRECTORY_UNSUPPORTED"
 }
 
 @MainActor protocol CloudClient {
     func cloudAgents() async throws -> CloudCatalog
-    func cloudModels(_ id: String) async throws -> [CloudModel]
+    func cloudModels(_ id: String, refresh: Bool) async throws -> [CloudModel]
+    func discoverModels(_ fields: [String: String]) async throws -> [CloudModel]
     func startCloudLogin(_ id: String, method: String) async throws -> CloudLoginSession
     func cloudLogin(_ id: String) async throws -> CloudLoginSession
     func submitCloudCallback(_ id: String, callback: String) async throws -> CloudLoginSession
@@ -189,9 +205,14 @@ extension Repository: CloudClient {
         return Self.cloudPath + "/login/" + id
     }
     func cloudAgents() async throws -> CloudCatalog { try await get(Self.cloudPath) }
-    func cloudModels(_ id: String) async throws -> [CloudModel] {
+    func discoverModels(_ fields: [String: String]) async throws -> [CloudModel] {
+        struct Result: Decodable { let models: [CloudModel] }
+        let result: Result = try await write(Self.cloudPath + "/discover", "POST", fields)
+        return result.models
+    }
+    func cloudModels(_ id: String, refresh: Bool = false) async throws -> [CloudModel] {
         struct Result: Decodable { let id: String; let models: [CloudModel] }
-        let result: Result = try await get(Self.cloudPath + "?" + HTTPClient.form(["account_id": id]))
+        let result: Result = try await get(Self.cloudPath + "?" + HTTPClient.form(["account_id": id]) + (refresh ? "&refresh=1" : ""))
         guard result.id == id else { throw CloudFailure.invalidSelection }
         return result.models
     }
@@ -227,6 +248,7 @@ extension Repository: CloudClient {
     private let mode: Mode
     private(set) var catalog: CloudCatalog
     private var session: CloudLoginSession?
+    private var failStorage = ProcessInfo.processInfo.arguments.contains("--preview-cloud-store-error")
     private var account = ""
     private var reads = 0
     private(set) var modelReads = 0
@@ -243,9 +265,15 @@ extension Repository: CloudClient {
             case "openrouter", "google": ["browser"]
             default: ["device_code"]
             }
-            return .init(id: "oauth_" + provider, provider: provider, status: mode != .onboarding && provider == "google" ? "ready" : "disconnected", methods: mode == .platform ? nil : methods, revision: "preview")
+            let status = mode != .onboarding && provider == "google" ? "ready" :
+                (provider == "anthropic" && ProcessInfo.processInfo.arguments.contains("--preview-cloud-reauth") ? "reauth" : "disconnected")
+            return .init(id: "oauth_" + provider, provider: provider, status: status, methods: mode == .platform ? nil : methods, revision: "preview")
         }
         catalog = .init(accounts: accounts, chat: mode == .onboarding ? nil : .init(account_id: "oauth_google", model: "gemini-pro"))
+        if ProcessInfo.processInfo.arguments.contains("--preview-cloud-pinned-key") {
+            catalog.accounts.append(.init(id: "key_fixture", provider: "openai-completions", status: "ready",
+                name: "Example", model: "demo-pinned", base_url: "https://denied.invalid", revision: "pinned"))
+        }
     }
     var setup: CloudSetup {
         let ready = catalog.accounts.filter(\.ready)
@@ -253,7 +281,15 @@ extension Repository: CloudClient {
                      setup_required: mode != .platform && !ready.contains { $0.id == catalog.chat?.account_id }, logged_in_count: ready.count)
     }
     func cloudAgents() async throws -> CloudCatalog { catalog }
-    func cloudModels(_ id: String) async throws -> [CloudModel] {
+    func discoverModels(_ fields: [String: String]) async throws -> [CloudModel] {
+        try await Task.sleep(for: .milliseconds(500))
+        switch fields["base_url"] {
+        case "https://denied.invalid": throw CloudFailure.directoryDenied
+        case "https://empty.invalid": return []
+        default: return [.init(id: "demo-small"), .init(id: "demo-large")]
+        }
+    }
+    func cloudModels(_ id: String, refresh: Bool = false) async throws -> [CloudModel] {
         guard let a = catalog.accounts.first(where: { $0.id == id && $0.ready }) else { throw CloudFailure.invalidSelection }
         modelReads += 1
         if ProcessInfo.processInfo.arguments.contains("--preview-model-retry") {
@@ -263,12 +299,14 @@ extension Repository: CloudClient {
             }
             if modelReads == 2 { return [] }
         }
-        if let model = a.model { return [.init(id: model)] }
+        if let model = a.model, !model.isEmpty { return [.init(id: model)] }
+        if a.provider == "openai-completions" { return try await discoverModels([:]) }
         let prefix = a.provider == "google" ? "gemini" : a.provider
         return [.init(id: prefix + "-pro", thinking: ["low", "medium", "high"]), .init(id: prefix + "-fast")]
     }
     func startCloudLogin(_ id: String, method: String) async throws -> CloudLoginSession {
         guard mode != .platform, catalog.accounts.contains(where: { $0.id == id && $0.methods?.contains(method) == true }) else { throw CloudFailure.platformManaged }
+        if failStorage && id != "oauth_google" { failStorage = false; throw CloudFailure.storeUnavailable }
         account = id
         reads = 0
         let device = method == "device_code"
@@ -290,6 +328,7 @@ extension Repository: CloudClient {
     }
     func cloudLogin(_ id: String) async throws -> CloudLoginSession {
         guard let session, session.session_id == id else { throw CloudFailure.loginMissing }
+        if ProcessInfo.processInfo.arguments.contains("--preview-cloud-poll-error") { throw CloudFailure.unavailable }
         if expireNextLogin { expireNextLogin = false; return try finish(id, .expired) }
         reads += 1
         return session.deviceCode != nil && reads >= 3 ? try finish(id, .completed) : session
@@ -315,6 +354,7 @@ extension Repository: CloudClient {
         a.model = fields["model"] as? String ?? a.model
         a.base_url = fields["base_url"] as? String ?? a.base_url
         if let enabled = fields["enabled"] as? Bool { a.status = enabled ? "ready" : "disabled" }
+        a.revision = UUID().uuidString
         catalog.accounts[i] = a
     }
     func testKey(_ id: String) async throws {
@@ -392,11 +432,12 @@ extension Repository: CloudClient {
         let task = Task {
             defer { if !Task.isCancelled { requests[key] = nil } }
             let rows: [CloudModel]
-            do { rows = try await client.cloudModels(key.id) }
+            do { rows = try await client.cloudModels(key.id, refresh: force) }
             catch {
                 try Task.checkCancellation()
                 switch error as? CloudFailure {
-                case .authRequired, .agentMissing, .platformManaged: snapshots[key] = nil
+                case .authRequired, .agentMissing, .platformManaged, .invalidSelection, .accountChanged,
+                     .directoryDenied, .directoryEmpty, .directoryUnsupported, .storeUnavailable: snapshots[key] = nil
                 default: break
                 }
                 throw error
