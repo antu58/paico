@@ -585,22 +585,24 @@ data: {"event_id":"123","type":"node.registered","user_id":"0123456789abcdef0123
 
 ## 本机验证
 
-公测定向验收使用 [scripts/beta-lifeline-smoke.mjs](../scripts/beta-lifeline-smoke.mjs) 和[运行说明](../scripts/README.md)，通过真实网关 REST/SSE 验证记忆、任务、原生项目归属、确认卡、停止生成和重连补偿；仅使用隔离测试账号及专用执行设备。
+仅在[预检](../TESTING.md#预检与补齐)确认独立栈、测试账号和写入授权后设 `PAICO_E2E_ISOLATED=1`；开户、模型费用和部署另需授权。
+
+公测定向验收使用 [tests/e2e/lifeline/beta-lifeline-smoke.mjs](../tests/e2e/lifeline/beta-lifeline-smoke.mjs) 和[运行说明](../tests/e2e/lifeline/README.md)，通过真实网关 REST/SSE 验证记忆、任务、原生项目归属、确认卡、停止生成和重连补偿；仅使用隔离测试账号及专用执行设备。
 
 ```sh
 go test -race ./...
 ./deploy/local/up.sh
 curl -fsS http://127.0.0.1:28130/__gateway/readyz
-python3 deploy/local/verify.py
-python3 deploy/local/verify_quota_registration.py # 隔离测试用户的管理员开户及空间配额
-python3 deploy/local/verify_sessions.py
-python3 deploy/local/verify_nodes.py
-python3 deploy/local/verify_notifications.py
+python3 tests/run.py e2e/workspace/verify.py
+python3 tests/run.py api/quota/verify_quota_registration.py # 隔离测试用户的管理员开户及空间配额
+python3 tests/run.py api/chat/verify_sessions.py
+python3 tests/run.py api/devices/verify_nodes.py
+python3 tests/run.py api/notifications/verify_notifications.py
 # 启动 remote-mode Vite preview（默认验收端口 5194）后：
-python3 deploy/local/verify_notifications_browser.py
+python3 tests/run.py ui/notifications/verify_notifications_browser.py
 ```
 
-`verify_all.py` 将 API 验收脚本在同一进程执行，共享本机管理员会话；启动 preview 与 remote Web 服务后可加 `--browser` 检查所有浏览器流程。对话回归仅在配置测试 CLI 的隔离栈执行；通过 `SKIFF_PORT`、`SKIFF_MAIL_PORT`、`SKIFF_BACKEND_SUBNET`、`SKIFF_GATEWAY_IP` 和验收脚本的 `SKIFF_COMPOSE_PROJECT` 区分并行测试栈。新库由唯一基线 `server/migrations/001_initial.sql` 初始化，启动迁移以校验和确认已应用基线；见[基线校验](../deploy/dev/README.md#单基线数据库)。
+`python3 tests/run.py e2e/workspace/verify_all.py` 将 API 验收脚本在同一进程执行，共享本机管理员会话；启动 preview 与 remote Web 服务后可加 `--browser` 检查所有浏览器流程。对话回归仅在配置测试 CLI 的隔离栈执行；通过 `SKIFF_PORT`、`SKIFF_MAIL_PORT`、`SKIFF_BACKEND_SUBNET`、`SKIFF_GATEWAY_IP` 和验收脚本的 `SKIFF_COMPOSE_PROJECT` 区分并行测试栈。新库由唯一基线 `server/migrations/001_initial.sql` 初始化，启动迁移以校验和确认已应用基线；见[基线校验](../deploy/dev/README.md#单基线数据库)。
 
 附件回归使用 `node --test runtime/bot-runtime/attachments.test.mjs` 和 `go test ./server -run Attachment`。
 

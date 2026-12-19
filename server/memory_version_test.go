@@ -162,6 +162,12 @@ func TestMemoryOpenSessionSeesWithdrawalWithoutRotation(t *testing.T) {
 			t.Fatal("unexpected page on same version", n)
 		}
 	}
+	peer := f.bots[1]
+	isolated := foregroundTestAPI{t, f.a, f.p, peer, f.a.createChatSession(f.ctx, f.a.db, f.p, peer, "isolated")}
+	isolated.send("核对", "queue", nil, 200)
+	if strings.Contains(string(mustJSON(<-messages)), note) {
+		t.Fatal("memory crossed Pai boundary")
+	}
 	f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "note": note}, 200)
 	api.send("核对最新约定", "queue", nil, 200)
 	removed := <-messages

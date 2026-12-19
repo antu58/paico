@@ -1,0 +1,184 @@
+// Run with NODE_PATH resolving Playwright after a remote build using VITE_BASE_PATH=/skiff/.
+// Isolated local fixtures. Intercept every request, including the initial navigation.
+const assert=require("node:assert/strict");
+const {chromium}=require("playwright");
+const {mkdirSync,writeFileSync}=require("node:fs");
+const {join,resolve}=require("node:path");
+const origin="https://paico.example.test";
+const dist=resolve(__dirname,"../../../apps/web/dist"),out=process.env.SKIFF_QA_DIR;
+mkdirSync(out,{recursive:true});
+const results=[];
+
+async function audit(browser,width,height,theme,lang){
+  const page=await browser.newPage({viewport:{width,height},colorScheme:theme,serviceWorkers:"block",reducedMotion:"reduce"});
+  const t=(zh,en)=>lang==="zh"?zh:en,prefix=["ops",theme,lang,width].join("-");
+  const loc=s=>page.locator(s);
+  const button=(scope,name)=>scope.getByRole("button",{name,exact:true});
+  const errors=[],writes=[];
+  const result={prefix,errors};
+  const skill={id:"example",name:t("发布检查","Release check"),slug:"release-check",scope:"both",content:"# Checklist",sort_order:20,
+    description:t("整理发布前的检查项。","Review a release before publishing."),enabled:true,files:[{path:"references/check.md",content:"Checklist"}]};
+  const push="/push/v1/admin/apps/skiff/channels",skills="/api/v1/admin/recommended-skills";
+  const contact=lang==="zh"?"a***@example.test":"12******0000";
+  let sends=0,changes=0,attempts=0;
+  page.setDefaultTimeout(5000);
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.clock.install();
+  await page.addInitScript(({theme,lang})=>{
+    localStorage.setItem("skiff.theme",theme);
+    localStorage.setItem("skiff.language",lang);
+    sessionStorage.setItem("paico.operations.pending",JSON.stringify({state:"sample",verifier:"sample",created:Date.now()}));
+  },{theme,lang});
+  await page.route("**/*",async route=>{
+    const req=route.request(),url=new URL(req.url()),path=url.pathname;
+    assert.equal(url.origin,origin);
+    const json=(body,status=200)=>route.fulfill({json:body,status});
+    if(path==="/oauth2/token")return json({access_token:"sample"});
+    if(path==="/identity-api/api/me")return json({id:"me",is_admin:true});
+    if(path==="/admin/users")return json({users:[{id:"sample",name:t("示例用户","Demo user")}],total:1,offset:0});
+    if(path==="/admin/users/sample"){
+      changes++;
+      return changes===1?json({error:"reauthentication_required"},428):json({});
+    }
+    if(path==="/api/reauth/verification-codes"){
+      sends++;
+      return sends===2?json({},429):json({status:"sent",identifier:contact});
+    }
+    if(path==="/api/reauth")return ++attempts===1?json({error:"reauthentication_failed"},401):json({});
+    if(path===push)return json({channels:[{channel:"apns",environment:"production",enabled:true,credentials_configured:true,
+      public_config:{bundle_id:"com.paico.app",sandbox_key_id:"",other:"keep"}}]});
+    if([push+"/apns",skills,skills+"/example"].includes(path) && req.method()!=="GET"){
+      writes.push(req.postDataJSON());
+      return json({});
+    }
+    if(path===skills)return json({skills:[skill]});
+    if(path===skills+"/example")return json(skill);
+    if(path.startsWith("/skiff/")){
+      const file=resolve(dist,path==="/skiff/operations/"?"index.html":path.slice(7));
+      assert.ok(file.startsWith(dist+"/"));
+      return route.fulfill({path:file});
+    }
+    errors.push("Unexpected route "+path);
+    return route.abort();
+  });
+  const shot=async scene=>{
+    await page.mouse.move(1,1);
+    await page.screenshot({path:join(out,prefix+"-"+scene+".png"),animations:"disabled"});
+  };
+  const panel=id=>loc('a[href="#'+id+'"]').click();
+  const closeToast=async()=>{
+    await loc(".toast-close").first().click();
+    // Independent saves have the same success label. Advance past duplicate suppression.
+    await page.clock.fastForward(5000);
+  };
+  const modal=loc("dialog.ops-modal[open]:visible");
+  try {
+    await page.goto(origin+"/skiff/operations/?code=sample&state=sample");
+    await button(page,t("禁用","Disable")).click();
+    await modal.locator("button.danger").click();
+    const verify=loc(".ops-verify");
+    await verify.waitFor();
+    assert.equal(await modal.count(),1);
+    assert.ok((await verify.innerText()).includes(contact));
+    const resend=verify.locator(".text-button"),code=verify.locator("input");
+    assert.ok(await resend.isDisabled());
+    await shot("verify");
+    await code.fill("000000");
+    await verify.locator(".primary").click();
+    await verify.locator("[role=alert]").waitFor();
+    assert.equal(changes,1);
+    await page.clock.fastForward(61000);
+    await code.clear();
+    await shot("verify-retry");
+    await resend.click();
+    await verify.getByText(t("请求频繁，请稍后重试","Too many requests. Try again later.")).waitFor();
+    await resend.click();
+    await page.waitForFunction(()=>document.querySelector(".ops-verify .text-button").textContent.includes("s)"));
+    assert.equal(await code.inputValue(),"");
+    await code.fill("000000");
+    await verify.locator(".primary").click();
+    await closeToast();
+    assert.deepEqual([sends,changes,attempts],[3,2,2]);
+    await panel("skiff-skills-panel");
+    for(const edit of [false,true]){
+      if(edit) await button(page,t("编辑","Edit")).click();
+      else await button(page,t("新建推荐技能","New skill")).click();
+      const editor=loc(".ops-skill-editor");
+      await editor.waitFor();
+      if(!edit){
+        await editor.locator(".form-grid input").first().fill(t("界面验收","UI review"));
+        await editor.locator('[placeholder="skill-name"]').fill("ui-review");
+        await editor.locator(".code-textarea").fill("# Review");
+        await editor.locator(".ops-skill-scroll").evaluate(el=>el.scrollTop=0);
+        await shot("skill");
+      }
+      await editor.locator(".task-filters button").last().click();
+      await button(editor,t("新增文件","Add file")).click();
+      const path=editor.locator(".ops-file-editor input");
+      await path.waitFor();
+      assert.ok(await path.evaluate(el=>el===document.activeElement));
+      await path.fill("references/guide.md");
+      await editor.locator(".code-textarea").fill(t("检查浅色、深色主题和常用屏幕尺寸。","Check both themes and common screen sizes."));
+      const gap=await editor.evaluate(el=>{
+        const footer=el.querySelector("footer").getBoundingClientRect();
+        const content=el.querySelector(".code-textarea").getBoundingClientRect();
+        const path=el.querySelector(".ops-file-editor input").getBoundingClientRect();
+        const body=el.querySelector(".ops-skill-scroll");
+        if(body.scrollWidth>body.clientWidth || body.parentElement.scrollWidth>body.parentElement.clientWidth) return -1;
+        const scroll=body.getBoundingClientRect();
+        return Math.round(Math.min(footer.top-content.bottom,scroll.bottom-content.bottom,path.top-scroll.top,innerHeight-footer.bottom));
+      });
+      assert.ok(gap>=0,String(gap));
+      result[edit?"editGap":"newGap"]=gap;
+      await shot(edit?"skill-edit-file":"skill-new-file");
+      await editor.locator(".task-filters button").first().click();
+      await editor.locator(".modal-footer .primary").click();
+      await closeToast();
+      const saved=writes.at(-1);
+      assert.equal(saved.files.length,1);
+      assert.equal(saved.files[0].path,"references/guide.md");
+      assert.equal(saved.content,edit?skill.content:"# Review");
+    }
+    await panel("push-panel");
+    await button(page,t("配置","Configure")).first().click();
+    const switchTo=env=>button(modal,env).click();
+    const field=name=>modal.locator('[name="'+name+'"]');
+    await field("key_id").waitFor();
+    assert.ok(!await field("sandbox_key_id").isVisible());
+    await shot("production");
+    await switchTo(t("沙箱环境","Sandbox"));
+    assert.ok(!await field("key_id").isVisible());
+    await shot("sandbox");
+    // Use distinct disposable strings only after capturing empty credential fields.
+    await field("sandbox_key_id").fill("second");
+    await field("sandbox_private_key_p8").fill("sample B");
+    await switchTo(t("生产环境","Production"));
+    await field("key_id").fill("first");
+    await field("private_key_p8").fill("sample A");
+    await switchTo(t("沙箱环境","Sandbox"));
+    assert.equal(await field("sandbox_key_id").inputValue(),"second");
+    await modal.locator(".modal-footer .primary").click();
+    await closeToast();
+    const saved=writes.at(-1);
+    assert.equal(saved.environment,"sandbox");
+    assert.equal(saved.public_config.other,"keep");
+    assert.equal(saved.public_config.key_id,"first");
+    assert.equal(saved.public_config.sandbox_key_id,"second");
+    assert.equal(saved.credentials.private_key_p8,"sample A");
+    assert.equal(saved.credentials.sandbox_private_key_p8,"sample B");
+    assert.deepEqual(errors,[]);
+    results.push({...result,changes,sends,attempts});
+    console.log("PASS",prefix);
+  }finally{await page.close();}
+}
+
+(async()=>{
+  const browser=await chromium.launch({channel:"chrome"});
+  try{
+    for(const [width,height,lang] of [[1440,900,"zh"],[1280,800,"en"],[390,844,"zh"],[390,844,"en"]])
+      for(const theme of ["light","dark"])await audit(browser,width,height,theme,lang);
+  }finally{
+    writeFileSync(join(out,"operations.json"),JSON.stringify(results,null,2));
+    await browser.close();
+  }
+})().catch(e=>{console.error(e);process.exitCode=1;});

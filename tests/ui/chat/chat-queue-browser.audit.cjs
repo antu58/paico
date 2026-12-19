@@ -1,0 +1,306 @@
+// Real Chrome and real Electron; start VITE_MODE=preview vite dev with an
+// isolated loopback URL and build apps/desktop. NODE_PATH must resolve Playwright.
+const { chromium, _electron } = require("playwright");
+const assert = require("node:assert/strict");
+const { mkdirSync, writeFileSync } = require("node:fs");
+const { join, resolve } = require("node:path");
+const { resolveDesktopTestUserData, assertDesktopUserData } = require("../../../apps/desktop/test/auth-session-harness.cjs");
+const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:38132/";
+const out = process.env.SKIFF_QA_DIR;
+mkdirSync(out, { recursive: true });
+async function prepare(page, theme, lang) {
+  page.setDefaultTimeout(15000);
+  // Electron serves the renderer on its own trusted private loopback origin.
+  // Navigating directly to Vite would be rejected by its navigation guard.
+  if(!await page.evaluate(()=>Boolean(window.skiffDesktop)).catch(()=>false))await page.goto(url);
+  await page.locator('[data-auth-state=signed-in]').waitFor();
+  await page.evaluate(async ({theme,lang}) => {
+    const {previewSeed}=await import("/src/api/seed.ts");
+    const state=previewSeed(lang), stamp=new Date().toISOString(), zh=lang==="zh";
+    state.sessions=[{session_id:"qa-queue",bot_id:"bot-secretary",title:zh?"发布准备":"Release preparation",status:"running",active_turn_id:null,
+      updated_at:stamp,last_message_at:stamp,last_message_preview:"",has_unread:false,unread_count:0,needs_you:false,
+      messages:[],worker_ids:["worker-web"]}];
+    state.workers=state.workers.filter(w=>w.worker_id==="worker-web").map(w=>({...w,bot_id:"bot-secretary",title:zh?"准备发布资料":"Prepare release materials",detail:zh?"正在整理交付物":"Organizing deliverables"}));
+    state.collaborations=[];state.items=[];state.schedules=[];state.notifications=[];
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+    localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);
+  },{theme,lang});
+  await page.reload();
+  await page.locator('.bot-workspace[data-session-id=qa-queue]').waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
+}
+async function review(page,theme,prefix) {
+  for(const scene of ["idle","reply","multi","decision"]) {
+    await page.evaluate(async scene=>{
+      const {previewSeed}=await import("/src/api/seed.ts");
+      const s=previewSeed("zh"), stamp=new Date().toISOString();
+      const w=s.workers.find(w=>w.worker_id==="worker-web");
+      const decision=s.sessions.find(c=>c.session_id==="session-preview-decision").messages[1];
+      const reply=scene==="reply"||scene==="multi", device=scene==="device"||scene==="multi", collab=scene==="collab"||scene==="multi";
+      const order={id:"review",kind:"delegate",status:"running",origin_session_id:"qa-queue",target_session_id:"receiver",
+        title:"复核发布说明",from_bot_id:"bot-secretary",to_bot_id:"bot-orange",progress_note:"正在核对更新清单",expect_reply:true};
+      const messages=[{message_id:"ask",role:"user",content:({idle:"请核对发布清单。",reply:"帮我梳理一下本周的工作重点。",device:"请帮我整理发布资料。",collab:"请帮我复核发布说明。",multi:"请帮我准备本周的发布。",decision:"请帮我整理项目报告。"})[scene],created_at:stamp,turn_id:reply?"turn":null}];
+      if(scene==="idle")messages.push({message_id:"answer",role:"assistant",content:"清单已经核对完毕。",created_at:stamp});
+      if(scene==="multi")messages.push({message_id:"next",role:"user",content:"再加上下一周的安排。",status:"queued",created_at:stamp});
+      if(device)messages.push({message_id:"work",role:"assistant",content:"",worker_ids:[w.worker_id],created_at:stamp});
+      if(collab)messages.push({message_id:"order",role:"assistant",content:"",question_card:{kind:"bot-collaboration",collaboration:order},created_at:stamp});
+      if(scene==="decision"){
+        Object.assign(decision.question_card.worker_decision.options[0],{
+          label:"合并为一份完整的项目报告，按优先级列出本周进展、需要团队确认的风险和下周计划",
+          recommended:true,description:"保留每项工作的负责人和时间安排。"
+        });
+        messages.push({...decision,created_at:stamp});
+      }
+      s.sessions=[{session_id:"qa-queue",bot_id:"bot-secretary",title:"本周发布准备",status:reply?"running":"idle",
+        active_turn_id:reply?"turn":null,last_message_at:stamp,updated_at:stamp,needs_you:scene==="decision",messages}];
+      s.collaborations=collab?[order]:[];
+      Object.assign(w,{bot_id:"bot-secretary",title:"整理发布资料",detail:"正在生成任务结果",agent_id:"agent-mac-codex"});
+      s.workers=s.workers.filter(row=>row.status==="waiting_user"||device&&row===w);
+      s.items=[];s.tasks=[];s.notifications=[];s.schedules=[];
+      localStorage.setItem("skiff.preview.v2",JSON.stringify(s));
+    },scene);
+    await page.reload();
+    await page.locator(".composer").waitFor();
+    const wide=await page.evaluate(()=>innerWidth>=768);
+    const capture=name=>page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
+    const stop=page.getByRole("button",{name:"停止回复",exact:true});
+    const input=page.locator(".composer textarea");
+    const dots=page.locator(".stream-thinking");
+    assert.equal(await page.locator('.runtime-tabs [data-kind="reply"]').count(),0);
+    if(scene==="idle" || scene==="reply"){
+      assert.equal(await page.locator(".session-runtime").count(),0);
+      if(scene==="idle"){
+        assert.equal(await page.locator(".send-button").isDisabled(),true);
+        await capture("idle");
+        await input.fill("@");
+        const panel = page.locator(".mention-panel");
+        await panel.waitFor();
+        const box = await panel.boundingBox(), frame = await page.locator(".composer").boundingBox();
+        assert.equal(box.width, frame.width);
+        assert.equal(box.x, frame.x);
+        assert.ok(box.y >= 0 && box.y + box.height <= frame.y);
+        assert.equal((await panel.locator(".avatar").first().boundingBox()).width, 20);
+        await capture("mention");
+        await input.press("ArrowDown");
+        assert.equal(await input.getAttribute("aria-activedescendant"), "mention-1");
+        await input.press("ArrowUp");
+        await input.press("Escape");
+        await panel.waitFor({state:"hidden"});
+        await input.fill("@开");
+        await panel.waitFor();
+        await input.press("Backspace");
+        await panel.waitFor({state:"hidden"});
+        await input.fill("@开");
+        const option = panel.getByRole("option");
+        assert.equal(await option.count(), 1);
+        await capture("filter");
+        if (wide) await input.press("Enter"); else await option.tap();
+        await panel.waitFor({state:"hidden"});
+        assert.equal(await input.inputValue(), "@开发派派 ");
+        assert.equal(await input.evaluate(el=>el.selectionStart===el.value.length && document.activeElement===el), true);
+        assert.equal(await page.locator(".user-message").count(),1);
+        await capture("insert");
+        await input.fill("问 @OrAnGe 后续");
+        await input.evaluate(el=>el.setSelectionRange(9,9));
+        await panel.waitFor();
+        await input.press("Tab");
+        assert.equal(await input.inputValue(), "问 @开发派派  后续");
+        await input.fill("user@163.example.test");
+        assert.equal(await panel.count(),0);
+        await input.fill("请整理本周的工作重点。");
+        await input.press("Enter");
+        await page.locator(".stream-cursor").waitFor({state:"attached"});
+        await page.waitForFunction(()=>document.querySelector("[data-live-stream=true] .markdown")?.textContent.length>=20);
+        await stop.waitFor();
+        await capture("stream");
+        await stop.click();
+        await stop.waitFor({state:"detached"});
+        assert.equal(await dots.count(),0);
+      }else{
+        await stop.waitFor();
+        assert.equal(await dots.locator("i").count(),3);
+        await capture("reply");
+        await input.fill("按优先级排序");
+        assert.equal(await page.locator(".send-button").isEnabled(),true);
+        assert.equal(await stop.count(),0);
+        await page.locator(".composer-queue").waitFor();
+        await capture("typing");
+        await input.fill("");
+        await stop.waitFor();
+      }
+      continue;
+    }
+    if(scene==="multi"){
+      await stop.waitFor();
+      await dots.waitFor();
+      assert.equal(await page.locator(".queued-turn").count(),1);
+      if(wide){
+        const mark=page.locator(".session-tab.active .session-status-ring.running");
+        await mark.waitFor({state:"detached"});
+        await page.getByRole("button",{name:"收起左侧栏",exact:true}).click();
+        await mark.waitFor();await capture("folded");
+        await page.getByRole("button",{name:"展开左侧栏",exact:true}).click();
+        await mark.waitFor({state:"detached"});
+      }
+    }
+    if(scene==="multi"){
+      const tab=kind=>page.locator(".runtime-tabs [data-kind="+kind+"]");
+      const panel=page.locator(".runtime-panel");
+      assert.equal(await page.locator(".runtime-tabs .running-bookmark").count(),3);
+      const check=async()=>{
+        const [top,bottom]=await Promise.all([panel.boundingBox(),page.locator(".composer").boundingBox()]);
+        assert.equal(top.x,bottom.x);assert.equal(top.width,bottom.width);
+        const stop=panel.locator(".runtime-stop > span");
+        if(await stop.count()) assert.equal(await stop.evaluate(el=>getComputedStyle(el,"::after").width),"8.5px");
+      };
+      await check();assert.equal(await page.locator(".user-message").count(),1);
+      await capture("multi");
+      await input.fill("先通知，@开");
+      const mentions = page.locator(".mention-panel");
+      await mentions.waitFor();
+      assert.equal(await panel.isVisible(),false);
+      const [tabs,list,frame] = await Promise.all([page.locator(".runtime-tabs").boundingBox(),
+        mentions.boundingBox(),page.locator(".composer").boundingBox()]);
+      assert.ok(tabs.y + tabs.height <= list.y && list.y + list.height <= frame.y);
+      await capture("queued-mention");
+      await input.press("Tab");
+      assert.equal(await input.inputValue(),"先通知，@开发派派 ");
+      await panel.waitFor();
+      assert.equal(await page.locator(".queued-turn").count(),1);
+      await input.fill("");
+      await tab("queue").click();await panel.waitFor({state:"detached"});
+      assert.equal(await stop.isVisible(),true);
+      for(const kind of ["device","collaboration"]){
+        await tab(kind).click();await check();await capture(kind);
+      }
+      await panel.locator(".runtime-stop").click();
+      await tab("collaboration").waitFor({state:"detached"});
+      await tab("device").click();await panel.locator(".runtime-stop").click();
+      await tab("device").waitFor({state:"detached"});
+    } else {
+      const card=page.locator(".worker-decision-card");
+      const choice=card.locator(".decision-option").first(), confirm=card.locator("button.primary");
+      assert.equal(await confirm.isEnabled(),false);
+      await choice.click();await choice.click();assert.equal(await confirm.isEnabled(),false);
+      await choice.click();await capture("decision");
+      await card.locator("input").fill("请按周一到周五的顺序整理。");
+      await confirm.click();await card.locator(".completed").waitFor();
+      assert.match(await card.innerText(),/周一到周五/);await capture("done");
+    }
+  }
+}
+async function flow(page,theme,lang,prefix) {
+  const errors=[];page.on("pageerror", e=>errors.push(e.message));
+  const zh=lang==="zh", t=(a,b)=>zh?a:b;
+  const input=page.locator(".composer textarea");
+  const bar=page.locator(".composer-bar");
+  const stop=()=>page.locator(".stop-response");
+  const stopReply=async()=>{await stop().click();};
+  const interrupt=()=>bar.getByRole("button",{name:t("打断并发送","Interrupt"),exact:true});
+  const send=()=>bar.getByRole("button",{name:t("发送消息","Send message"),exact:true});
+  const queued=text=>page.locator('.queued-turn').filter({hasText:text});
+  const live=page.locator("[data-live-stream=true]");
+  const stopped=page.locator(".stopped-turn");
+  const task=page.locator(".runtime-tabs [data-kind=device]");
+  const snap=async(name)=>{await page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});};
+  const inside=async(locator)=>{
+    const box=await locator.boundingBox(),viewport=await page.evaluate(()=>({w:innerWidth,h:innerHeight}));
+    assert.ok(box&&box.x>=-1&&box.y>=-1&&box.x+box.width<=viewport.w+1&&box.y+box.height<=viewport.h+1,JSON.stringify({box,viewport}));
+  };
+  const current=()=>page.evaluate(()=>JSON.parse(localStorage.getItem("skiff.preview.v2")).sessions.find(s=>s.session_id==="qa-queue"));
+  const waitPartial=()=>page.waitForFunction(()=>{const p=document.querySelector('[data-live-stream=true] .markdown');return p&&p.textContent.length>8;});
+  async function sendText(text) {await input.fill(text);await input.press("Enter");}
+  await prepare(page,theme,lang);
+  if (zh) await review(page,theme,prefix);
+  await prepare(page,theme,lang);
+  await task.waitFor();assert.equal(await stop().count(),0);
+  const firstText=t("整理一份发布清单","Draft a release checklist");
+  const cancelText=t("这条先不处理","Don't process this one");
+  const nextText=t("优先检查附件","Review the attached notes first");
+  await sendText(firstText);await waitPartial();
+  const firstTurn=(await current()).active_turn_id;
+  await input.fill(cancelText);
+  assert.equal(await input.isEnabled(),true);assert.equal(await send().isEnabled(),true);assert.equal(await interrupt().count(),0);
+  assert.equal(await bar.getByRole("button",{name:t("添加附件","Add attachment")}).isEnabled(),true);
+  await inside(bar.locator(".composer-queue"));await inside(send());await snap("active-compose");
+  await input.press("Alt+Enter");
+  await queued(cancelText).waitFor();
+  if (prefix.startsWith("electron")) await page.locator(".composer-attach").click();
+  else await page.locator('.composer input[type=file]').setInputFiles({name:"release-notes.txt",mimeType:"text/plain",buffer:Buffer.from("Local UI audit fixture")});
+  await page.locator(".composer").getByText("release-notes.txt",{exact:true}).waitFor();
+  await input.fill(nextText);await bar.locator(".composer-queue").click();await queued(nextText).waitFor();
+  const nextId=await queued(nextText).getAttribute("data-message-id");
+  assert.equal((await current()).messages.find(m=>m.content===nextText).message_id,nextId);
+  assert.equal(await page.locator(".user-message").count(),1);
+  assert.equal(await input.inputValue(),"");
+  await queued(nextText).scrollIntoViewIfNeeded();
+  await inside(queued(nextText));await inside(queued(nextText).getByRole("button",{name:t("引导","Steer")}));
+  const actions = queued(nextText).locator(".queue-actions button");
+  const minHeight = await page.evaluate(() => matchMedia("(pointer: coarse), (max-width: 767px)").matches ? 44 : 30);
+  for (const button of await actions.all()) {
+    const box = await button.boundingBox();
+    assert.ok(box.width >= 44 && box.height >= minHeight, JSON.stringify(box));
+  }
+  await snap("queued");
+  await queued(cancelText).getByRole("button",{name:t("取消排队","Cancel queued message"),exact:true}).click();
+  await queued(cancelText).waitFor({state:"detached"});
+  await queued(nextText).getByRole("button",{name:t("引导","Steer"),exact:true}).click();
+  await stopped.first().waitFor();await waitPartial();
+  const secondTurn=(await current()).active_turn_id;
+  assert.notEqual(firstTurn,secondTurn);
+  assert.equal((await current()).messages.find(m=>m.message_id===nextId).status,"sending");
+  assert.equal((await current()).messages.some(m=>m.content===cancelText),false);
+  await stopReply();await stopped.nth(1).waitFor();await stop().waitFor({state:"detached"});
+  assert.equal((await current()).active_turn_id,null);
+  assert.equal((await current()).status,"running");
+  assert.equal(await input.inputValue(),"");assert.equal(await live.count(),0);assert.equal(await task.isVisible(),true);
+  await stopped.last().scrollIntoViewIfNeeded();await inside(stopped.last());await snap("stopped");
+  await sendText(t("复核方案","Review the plan"));
+  await waitPartial();
+  await input.fill(t("改成简报","Switch to a brief"));await send().click();
+  await page.locator(".user-message").filter({hasText:t("改成简报","Switch to a brief")}).waitFor();
+  await stopped.nth(2).waitFor();
+  assert.equal(await page.locator(".queued-turn").count(),0);
+  await snap("steered");
+  await stopReply();
+  await stop().waitFor({state:"detached"});
+  assert.equal((await current()).active_turn_id,null);
+  assert.equal((await current()).messages.some(m=>m.status==="failed"),false);
+  assert.equal(await page.getByText(/发送失败|Could not send:/).count(),0);
+  assert.equal(await task.isVisible(),true);assert.deepEqual(errors,[]);
+  console.log(prefix,"PASS");
+}
+(async()=>{
+  const surface=process.env.SKIFF_QA_SURFACE;
+  if(surface!=="electron"){
+  const chrome=await chromium.launch({channel:"chrome",executablePath:process.env.CHROME_PATH,headless:true});
+  try{
+    for(const theme of ["light","dark"])for(const lang of ["zh","en"])for(const width of [1440,390]){
+      const context=await chrome.newContext({hasTouch:width < 768,viewport:{width,height:width<768?844:900},locale:lang==="zh"?"zh-CN":"en-US",colorScheme:theme,deviceScaleFactor:1,reducedMotion:"reduce"});
+      try{await flow(await context.newPage(),theme,lang,`chrome-${theme}-${lang}-${width}`);}finally{await context.close();}
+    }
+  }finally{await chrome.close();}
+  }
+  if(surface==="chrome")return;
+  const electronPath = require("../../../apps/desktop/node_modules/electron");
+  for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
+    const {userData,cleanup}=resolveDesktopTestUserData();
+    let app;
+    try{
+      app=await _electron.launch({executablePath:electronPath,args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+userData],
+        env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:url,SKIFF_RUNNER_BINARY:join(userData,"nonexistent-runner")},timeout:30000});
+      await assertDesktopUserData(app,userData);
+      // Electron uses a native picker. Only return a file in this test profile.
+      const sample = join(userData,"release-notes.txt");
+      writeFileSync(sample,"Local UI audit fixture");
+      await app.evaluate(({dialog},file) => {
+        dialog.showOpenDialog = async () => ({canceled:false,filePaths:[file]});
+      },sample);
+      const page=await app.firstWindow();
+      await page.waitForURL(/^http:\/\/127\.0\.0\.1:/);
+      const width=lang==="zh"?1440:1024;
+      await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,900),width);
+      await flow(page,theme,lang,`electron-${theme}-${lang}-${width}`);
+    }finally{await app?.close();cleanup();}
+  }
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -776,6 +776,35 @@ it("cancels an active Worker by encoded ID with an authenticated bodyless POST",
 });
 
 
+it("A-1 drops late workspace, search and attachment responses after a login switch",async()=>{
+  const mem=new Map<string,string>();
+  const login=(id:string)=>mem.set("skiff.auth.session",JSON.stringify({token:id,email:id+"@test",loginId:id,expiresAt:Date.now()+900_000}));
+  const store={getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)};
+  vi.stubGlobal("sessionStorage",store);vi.stubGlobal("localStorage",store);
+  const pending:Array<()=>void>=[];
+  vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
+    const owner=new Headers(init.headers).get("Authorization")?.slice(7);
+    if(path==="/api/me")return Response.json({user_id:owner,subject:owner});
+    if(path==="/api/v1/bot-avatars")return Response.json([]);
+    if(owner==="first")await new Promise<void>(resolve=>pending.push(resolve));
+    if(path==="/api/v1/workspace")return Response.json({cursor:owner,sessions:[]});
+    if(path==="/api/v1/search?q=fixture")return Response.json({query:owner});
+    if(path==="/api/v1/attachments/file/content")return new Response(owner);
+    throw Error("Unexpected route");
+  });
+  login("first");
+  const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
+  const late=Promise.allSettled([api.load(),api.search({q:"fixture"}),api.attachmentContent("file")]);
+  await vi.waitFor(()=>expect(pending).toHaveLength(3));
+  login("second");
+  const second=api.load(); // Workspace reads serialize; unblock the old requests first.
+  pending.forEach(release=>release());
+  expect((await second).account?.user_id).toBe("second");
+  for(const result of await late)expect(result).toMatchObject({status:"rejected",reason:{name:"AbortError"}});
+  expect((await api.search({q:"fixture"})).query).toBe("second");
+  expect(await (await api.attachmentContent("file")).text()).toBe("second");
+});
+
 it("uses an account-scoped cursor for session merge/deletion and node-only refresh, falling back once on expiry",async()=>{
   const mem=new Map([["skiff.auth.session",JSON.stringify({token:"delta-fixture",email:"first@test",loginId:"first",expiresAt:Date.now()+900_000})]]);
   const store={getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)};

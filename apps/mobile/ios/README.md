@@ -39,10 +39,11 @@
   set -e
   : "${SIMULATOR_ID:?请选择已有模拟器}"
   trap 'xcrun simctl shutdown "$SIMULATOR_ID"' EXIT
+  OUT=$(python3 tests/run.py --start)
   xcrun simctl bootstatus "$SIMULATOR_ID" -b
   xcodebuild -project apps/mobile/ios/PaiCo.xcodeproj -scheme PaiCo \
     -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
-    -derivedDataPath apps/mobile/ios/DerivedData -parallel-testing-enabled NO \
+    -derivedDataPath "$OUT/DerivedData" -resultBundlePath "$OUT/tests.xcresult" -parallel-testing-enabled NO \
     -maximum-concurrent-test-simulator-destinations 1 -only-testing:PaiCoTests \
     CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test
 )

@@ -4,7 +4,7 @@
 
 部署机上在仓库根目录复制 `cp -n skiff.config.example.json skiff.local.json`，设置 `deploy_public_origin`，或导出优先级更高的 `SKIFF_PUBLIC_ORIGIN`。仅填 HTTPS 源站（可带端口），不要附加路径。默认 `https://paico.example.com` 不提供实际服务。`render.py` 和 `register_user.py` 共用此值，开户也可传 `--origin`。已有部署须保持原公开地址及路径，渲染器不会静默迁移。运行 `python3 deploy/dev/render.py --public-clients` 可离线核对回调。
 
-公网端口经 NAT 转发时以原始 Host 为准，缺少或不匹配公开端口时，首页、登录、账号、回调和协议入口跳转到配置的源站，其余路径直接返回 404。站内保持相对跳转（`absolute_redirect off; port_in_redirect off;`）。默认拒绝未知域名；需要额外站点时，由运维在忽略的 `deploy/dev/nginx.extra.conf` 中提供独立的完整 `server { ... }` 块（含独立域名、TLS 和访问控制），渲染时原样插入 `http` 作用域，缺省为空。使用 [Nginx 离线测试](verify-nginx.py) 验证隔离。
+公网端口经 NAT 转发时以原始 Host 为准，缺少或不匹配公开端口时，首页、登录、账号、回调和协议入口跳转到配置的源站，其余路径直接返回 404。站内保持相对跳转（`absolute_redirect off; port_in_redirect off;`）。默认拒绝未知域名；需要额外站点时，由运维在忽略的 `deploy/dev/nginx.extra.conf` 中提供独立的完整 `server { ... }` 块（含独立域名、TLS 和访问控制），渲染时原样插入 `http` 作用域，缺省为空。使用 [Nginx 离线测试](../../tests/security/gateway/verify-nginx.py) 验证隔离。
 
 ## 首次准备
 
@@ -89,4 +89,4 @@ Web 浏览器登录态初始化、恢复可见与成功刷新 OAuth2 令牌时�
 - 在派派协作域名核对 `/__gateway/readyz`、`/login/`、`/account/`、`/operations/`、`/`、`/callback`、`/skiff/callback`；核对未授权的后台路径及缺失的 JS 均直接返回 404，Web 活跃 SSO 续期不中断应用会话；登录后检查 27 张可选静态派派头像、既有派派规范 ID 与文件引用、SSE、外部 CLI、云空间配额。
 - 使用部署域名检查 `/__gateway/readyz`；如有额外站点，确认双方路由相互隔离。所有密钥只保存在服务目录的私密路径，不进入 Git 或日志。
 
-公测核心链路使用 [正式网关 REST/SSE 冒烟脚本](../../scripts/README.md)，按记忆或任务操控套件使用隔离测试账号与专用在线执行设备；不使用生产主人的账号或设备。
+公测核心链路使用 [正式网关 REST/SSE 冒烟脚本](../../tests/e2e/lifeline/README.md)，按记忆或任务操控套件使用隔离测试账号与专用在线执行设备；不使用生产主人的账号或设备。

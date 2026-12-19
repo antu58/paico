@@ -262,7 +262,7 @@ func TestMCPResourceAndActions(t *testing.T) {
 	if requests.Load() != before {
 		t.Fatal("search contacted remote")
 	}
-	if value := use(200); value["text"] != "sunny" || value["structuredContent"].(map[string]any)["sky"] != "clear" {
+	if value := use(200); value["text"] != "sunny" || value["structuredContent"].(map[string]any)["sky"] != "clear" || invoked.Load() != 1 {
 		t.Fatal("missing call result")
 	}
 	echo.Store(true)
@@ -278,14 +278,39 @@ func TestMCPResourceAndActions(t *testing.T) {
 	a.calls[token] = c
 	f.tool(token, "call_mcp_tool", nil, 403)
 	f.tool(token, "use_action", map[string]any{"action": action + ".missing", "input": map[string]any{}}, 404)
-	expectMCPError(t, 404, func() { a.mcpAction(ctx, id(), action) })
+	peer := a.initUser(ctx, "other-mcp-owner")
+	peerKey := "mcp_" + id()
+	exec(ctx, a.db, `INSERT INTO mcp_servers(user_id,id,name,url,tools)
+        SELECT $1,$2,name,url,tools FROM mcp_servers WHERE user_id=$3 AND id=$4`, peer, peerKey, p.UserID, key)
+	peerAction := "mcp." + peerKey + ".daily.read"
+	if server, _ := a.mcpAction(ctx, peer, peerAction); server.Owner != peer {
+		t.Fatal("missing peer positive control")
+	}
+	before = requests.Load()
+	expectMCPError(t, 404, func() { a.mcpAction(ctx, peer, action) })
+	f.tool(token, "use_action", map[string]any{"action": peerAction, "input": map[string]any{}}, 404)
+	find("Renamed", 200, 1)
+	if requests.Load() != before {
+		t.Fatal("cross-account action contacted peer")
+	}
+	stale := loadMCP(ctx, a.db, p.UserID, key, "").destination()
 	revoke.Store(true)
 	use(403)
 	revoke.Store(false)
+	if invoked.Load() != 2 {
+		t.Fatal("revoked during initialize but tools/call reached the peer")
+	}
 	patch(`{"enabled":false}`, 200)
 	find("", 200, 0)
 	use(404)
 	patch(`{"url":"https://8.8.8.8/new","enabled":true,"headers":{"X-API-Key":"`+replacement+`"}}`, 200)
+	before = requests.Load()
+	expectMCPError(t, 403, func() {
+		a.useMCPAction(ctx, c, token, input{"action": mustJSON(action)}, stale)
+	})
+	if requests.Load() != before {
+		t.Fatal("old approval reached replacement destination")
+	}
 	use(200)
 	if len(patch(`{"url":"https://8.8.8.8/clear","headers":{}}`, 200)["header_names"].([]any)) != 0 || loadMCP(ctx, a.db, p.UserID, key, "").Ciphertext != nil {
 		t.Fatal("authentication not cleared")

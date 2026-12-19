@@ -34,7 +34,7 @@ class UserAvatarUiTest {
         compose.waitForIdle()
         runCatching { instrumentation.uiAutomation.waitForIdle(120, 2500) }
         SystemClock.sleep(350)
-        val directory = "/sdcard/Download/paico-user-avatar-android-shots"
+        val directory = "$screenshotRoot/paico-user-avatar-android-shots"
         shell("mkdir -p $directory")
         val path = "$directory/$name.png"
         shell("screencap -p $path")
