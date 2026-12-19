@@ -1,0 +1,386 @@
+/*
+ * 在 apps/web 中设置 NODE_PATH 指向 Playwright，先构建：
+ * VITE_MODE=remote VITE_API_BASE=/ npm run build && npm --prefix ../desktop run build
+ * node src/components/ChatReply.audit.cjs chrome light 390 zh question
+ * node src/components/ChatReply.audit.cjs electron dark 1152 en retry
+ * 末项从下方 actions 选一项。真实客户端 + 本地合成 HTTP 与 SSE，不能证明服务端落库。
+ * 核对所选动作 pass 1、跳过 0，按输出目录检查按钮、引文、状态及浮层边界。
+ */
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const {createServer} = require("node:http");
+const {once} = require("node:events");
+const {execFileSync} = require("node:child_process");
+const {mkdtempSync,realpathSync} = require("node:fs");
+const {resolve,join,sep} = require("node:path");
+const {chromium,_electron} = require("playwright");
+const {resolveDesktopTestUserData,assertDesktopUserData} = require("../../../desktop/test/auth-session-harness.cjs");
+
+const [platform,theme,size,lang,action] = process.argv.slice(2);
+const desktop = platform==="electron", width = Number(size), zh = lang==="zh";
+const t = (cn,en)=>zh?cn:en;
+const now = new Date().toISOString();
+const row = (id,role,content,fields)=>({id,role,content,created_at:now,reply_kind:"message",...fields});
+const mine = row("mine","user",t("周末去看展。","Let's visit the exhibition."));
+const pai = row("pai","assistant",t("我查了开放时间。","I checked the opening hours."));
+const first = row("first","assistant",t("想去哪个展馆？","Which gallery?"),{reply_kind:"question",
+  question_card:{kind:"item-decision",task_id:"legacy",activity_id:"first",version:6,title:"Private title"}});
+const second = row("second","assistant",t("几点出发？","When shall we leave?"),{reply_kind:"question",
+  question_card:{kind:"worker-decision",task_id:"event",activity_id:"second",worker_decision:{
+    worker_id:"worker",question_id:"time",kind:"decision",title:"Hidden",summary:t("几点出发？","When shall we leave?"),options:[]}}});
+const messages = [mine,pai,first,second];
+const draft = action==="retry"?t("十点见。","Let's meet at ten."):t("先看东馆。","East Gallery first.");
+if (action==="long") pai.content+=t("本月每周一至周五，从上午九点开放到下午五点。","Open Monday through Friday, from nine in the morning until five.").repeat(3);
+if (action==="legacy") {
+  for (const message of messages) delete message.reply_kind;
+  first.question_card.title=t("确认展馆","Choose gallery");
+  second.question_card.worker_decision.title=t("出发时间","Departure");
+}
+if (action==="cycle") for(let i=0;i<10;i++) messages.push(row("note"+i,"user",String(i+1)));
+if (action==="boundary") messages.push(
+  row("approval","assistant","",{reply_kind:null,question_card:{kind:"agent-approval",activity_id:"approval",
+    task_id:"sensitive",approval_id:"open",description:t("请求访问文件","Request file access"),
+    expires_at:new Date(Date.now()+600000).toISOString()}}),
+  row("resource","assistant","",{reply_kind:null,resource_card:{schema:1,id:"resource",kind:"files",rev:1,title:"Notes",
+    items:[{id:"file",name:"notes.txt",node_id:"mac",device_name:"Mac",size_bytes:5,mime_type:"text/plain"}]}}));
+const chat = {id:"chat",bot_id:"mia",title:"Gallery",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
+if (action==="attachment") chat.draft_attachments=[{kind:"file",id:"f",filename:"map.txt",size_bytes:32}];
+const other = {...chat,id:"other",title:"Notes",needs_you:false,messages:[row("other","assistant","Notes")]};
+const calls = [], unexpected = [], clients = new Set();
+let reread = 0;
+const server = createServer(async (req,res)=>{
+  const path = new URL(req.url,"http://localhost").pathname;
+  const json = (data,status=200)=>res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify(data));
+  if (path==="/oauth2/browser-session") return json({protocol_version:1,active:true});
+  const account = req.headers.authorization==="Bearer synthetic-two"?"two":"one";
+  if (account==="one" && req.headers.authorization!=="Bearer synthetic-one") return json({},401);
+  if (path==="/api/me") return json({subject:account,user_id:account});
+  if (path==="/notifications/stream") {
+    clients.add(res);
+    res.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-cache"});
+    res.write('event: ready\ndata: {"protocol_version":1,"requires_snapshot":true}\n\n');
+    res.on("close",()=>clients.delete(res));
+    return;
+  }
+  if (path==="/api/v1/workspace/streams") return json({streams:[]});
+  if (path==="/api/v1/workspace" || path==="/api/v1/workspace/delta") {
+    reread=calls.length;
+    const sessions = account==="two"?[{...chat,messages:[row("fresh","assistant","Welcome")]}]:action==="session"?[chat,other]:[chat];
+    return json({cursor:"1",bots:[{id:"mia",kind:"secretary",name:"Mia",avatar:"mascot:A1",skill_ids:[]}],
+      nodes:[],projects:[],groups:[],skills:[],items:[],workers:[],connectors:[],schedules:[],notifications:[],sessions});
+  }
+  if (req.method==="POST" && path==="/api/v1/bots/mia/chat") {
+    const request=await new Response(req).json();
+    calls.push(request);
+    if (action==="late" || action==="retry" && calls.length===1) return json({},502);
+    const source=messages.find(m=>m.id===request.quoted_message_id);
+    const conflict=(action==="conflict" || action==="change") && calls.length===1;
+    const answer=row(calls.length===2 && action==="change"?"changed":"sent","user",conflict?t("西馆。","West Gallery."):request.message,{
+      client_message_id:conflict?"other-client":request.client_message_id,
+      quote:source?{message_id:source.id,role:source.role,content:source.content}:null});
+    if (source?.reply_kind==="question") source.card_status="confirmed";
+    messages.push(answer);
+    if (conflict) return json({},409);
+    if (action==="lost") return json({},502);
+    return json({queued:false,message:answer,session:chat},action==="question"?202:200);
+  }
+  if (req.method!=="GET" && /\/(approvals|worker-decision|execution|tasks|message-resources|workspace-action)\b/.test(path))
+    unexpected.push(path);
+  return json([]);
+});
+
+async function signIn(page,account) {
+  await page.evaluate(async ({desktop,account})=>{
+    const auth={token:"synthetic-"+account,loginId:account,email:account+"@example.test",expiresAt:Date.now()+900000};
+    if (desktop) {
+      const {baseUrl,clientId}=await window.skiffDesktop.serverSettings();
+      await window.skiffDesktop.storeAuthSession({...auth,gateway:baseUrl,clientId});
+    } else {
+      const key="skiff.auth.session",oldValue=localStorage.getItem(key),newValue=JSON.stringify(auth);
+      localStorage.setItem(key,newValue);
+      if (account==="two") window.dispatchEvent(new StorageEvent("storage",{key,oldValue,newValue}));
+    }
+  },{desktop,account});
+}
+
+async function verify(page,shot) {
+  const loc=selector=>page.locator(selector);
+  const msg=id=>loc("#message-"+id);
+  const input=loc(".composer textarea"),send=loc(".composer .send-button");
+  const cancel=loc(".composer .quote-cancel"),quote=loc(".composer .quote-link");
+  const pill=loc(".composer-overlay .reply-bookmark");
+  const count=async n=>pill.filter({hasText:String(n)}).waitFor();
+  const highlight=async id=>loc("#message-"+id+".search-message-highlight").waitFor();
+  async function select(source) {
+    const reply=msg(source.id).locator(".message-reply");
+    const copy=msg(source.id).locator(".message-copy");
+    assert.equal(await reply.getAttribute("aria-label"),t("回复","Reply"));
+    assert.equal(await copy.getAttribute("aria-label"),t("复制","Copy"));
+    const l=await copy.boundingBox(),r=await reply.boundingBox();
+    assert.ok(l.x+l.width<=r.x+0.5 && Math.abs(l.y-r.y)<1,"Copy must precede reply");
+    if (!desktop && width<768) assert.ok([l.width,l.height,r.width,r.height].every(v=>v>=44));
+    if (action==="mine") {
+      await copy.press("Tab");
+      assert.ok(await reply.evaluate(el=>el===document.activeElement));
+    } else if (action==="pai" && width>=768) await reply.hover();
+    if (action==="mine" || (action==="pai" && width>=768)) {
+      await page.waitForFunction(el=>getComputedStyle(el,"::after").opacity==="1",await reply.elementHandle());
+      assert.equal(await reply.evaluate(el=>getComputedStyle(el,"::after").content),JSON.stringify(t("回复","Reply")));
+      await shot("tooltip");
+    }
+    if (action==="mine") await reply.press("Enter");
+    else await reply.click();
+    await quote.filter({hasText:source.content}).waitFor();
+    assert.equal(await quote.locator("strong").innerText(),source.role==="assistant"?"Mia":t("我","Me"));
+    assert.equal(await input.inputValue(),draft);
+  }
+  if (action==="legacy") {
+    assert.equal(await loc(".worker-decision-card").count(),2);
+    assert.equal(await loc(".message-reply,.reply-bookmark,.reply-status").count(),0);
+    await shot("legacy");
+    return;
+  }
+  await count(2);
+  const mark=await pill.locator("i").boundingBox(),box=await pill.boundingBox();
+  assert.ok(mark.x>box.x && Math.abs(mark.y+mark.height/2-box.y-box.height/2)<1,"Pending indicator outside pill");
+  assert.equal(await quote.count(),0);
+  assert.equal(await loc("#message-first .question-card,#message-second .question-card").count(),0);
+  assert.equal(await loc(".message-author .reply-status").count(),2);
+  assert.equal(await loc(".topbar .reply-bookmark,.workspace-titlebar .reply-bookmark").count(),0);
+  if (action==="cycle") {
+    assert.ok((await msg("first").boundingBox()).y<0);
+    await pill.click();
+    await highlight("first");
+    await quote.filter({hasText:first.content}).waitFor();
+    await page.waitForFunction(()=>document.querySelector("#message-first").getBoundingClientRect().top>50);
+    await pill.click();
+    await highlight("second");
+    await quote.filter({hasText:second.content}).waitFor();
+    await input.fill(draft);
+    await pill.click();
+    await highlight("first");
+    assert.equal(await input.inputValue(),draft);
+    assert.ok((await quote.innerText()).includes(second.content));
+    await page.waitForFunction(async ()=>{
+      const top=()=>document.querySelector("#message-first").getBoundingClientRect().top;
+      const start=top();
+      for(let i=0;i<5;i++) await new Promise(requestAnimationFrame);
+      return start===top() && start>(document.querySelector(".toast")?.getBoundingClientRect().bottom??0);
+    });
+    await shot("cycle");
+    return;
+  }
+  await input.fill(draft);
+  if (action==="session" || action==="account") {
+    const switchChat=title=>width<768?loc(".session-select").selectOption({label:title}):loc('.sidebar-session-row[title="'+title+'"]').click();
+    await select(pai);
+    if (action==="session") {
+      await switchChat("Notes");
+      await msg("other").waitFor();
+    } else {
+      await signIn(page,"two");
+      await msg("fresh").waitFor();
+    }
+    assert.equal(await quote.count(),0);
+    assert.equal(await input.inputValue(),"");
+    await shot("switched");
+    if (action==="session") {
+      await switchChat("Gallery");
+      await quote.filter({hasText:pai.content}).waitFor();
+      assert.equal(await input.inputValue(),draft);
+    }
+    return;
+  }
+  if (action==="attachment") {
+    await select(first);
+    const file=loc(".draft-attachment").filter({hasText:"map.txt"});
+    await file.waitFor();
+    await send.click();
+    await loc(".toast").filter({hasText:t("附件","attachment")}).waitFor();
+    await shot("blocked");
+    await cancel.click();
+    assert.equal(await quote.count(),0);
+    assert.equal(await input.inputValue(),draft);
+    assert.ok(await file.isVisible());
+    assert.deepEqual(calls,[]);
+    return;
+  }
+  if (action==="reconnect") {
+    await select(mine);
+    messages.push(row("sent","user","See you!",{quote:{message_id:mine.id}}));
+    first.card_status="expired";
+    assert.ok(clients.size);
+    clients.forEach(res=>res.end());
+    await count(1);
+    await msg("sent").waitFor();
+    assert.ok(!(await msg("sent").innerText()).includes(mine.content));
+    assert.equal(await msg("sent").locator("button.quote-link:enabled").count(),0);
+    assert.equal(await msg("first").locator(".message-reply").count(),0);
+    assert.equal(await input.inputValue(),draft);
+    await shot("reconnected");
+    return;
+  }
+  const source=({mine,pai,long:pai,question:first,body:first,late:first,lost:first,conflict:first,change:first,retry:second})[action];
+  if (action==="body") {
+    await msg(first.id).getByRole("button",{name:first.content,exact:true}).click();
+    await quote.filter({hasText:first.content}).waitFor();
+    assert.ok(await input.evaluate(el=>el===document.activeElement));
+    assert.equal(await input.inputValue(),draft);
+    await shot("selected");
+  } else if (source) await select(source);
+  const text=action==="boundary"?t("同意","I agree"):draft;
+  if (action==="boundary") {
+    await input.fill(text);
+    assert.equal(await loc("#message-approval .message-reply,#message-resource .message-reply").count(),0);
+    await loc(".resource-summary").click();
+    await loc(".resource-name").filter({hasText:"notes.txt"}).waitFor();
+  }
+  if (["mine","pai","question","long"].includes(action)) await shot("selected");
+  async function post(number,target=source) {
+    const read=page.waitForResponse(r=>r.url().includes("/workspace") && reread===number);
+    await send.click();
+    await read;
+    assert.equal(calls.length,number);
+    const req=calls.at(-1);
+    assert.ok(req.client_message_id);
+    assert.equal(req.message,text);
+    assert.equal(req.session_id,"chat");
+    assert.equal(req.quoted_message_id,target?.id);
+    assert.equal(req.expected_version,target===first?6:undefined);
+    assert.ok(!("reply_to_message_id" in req));
+    if (target) assert.ok(!("execute" in req));
+    if (target?.reply_kind==="question") {
+      assert.equal(req.delivery,"queue");
+      for(const key of ["attachment_ids","local_files"]) assert.ok(!(key in req));
+    }
+  }
+  await post(1);
+  if (action==="late") {
+    await loc(".toast").filter({hasText:t("未能确认","unconfirmed")}).waitFor();
+    await count(2);
+    assert.equal(await input.inputValue(),draft);
+    assert.ok((await quote.innerText()).includes(first.content));
+    await shot("unconfirmed");
+    assert.ok(clients.size);
+    first.card_status="confirmed";
+    messages.push(row("sent","user",draft,{client_message_id:calls[0].client_message_id,
+      quote:{message_id:first.id,role:first.role,content:first.content}}));
+    clients.forEach(res=>res.end());
+  }
+  if (action==="retry") {
+    await page.waitForFunction(()=>document.querySelector(".composer textarea").value);
+    await count(2);
+    assert.equal(await input.inputValue(),draft);
+    assert.ok((await quote.innerText()).includes(second.content));
+    await shot("failed-send");
+    await post(2);
+    assert.deepEqual(calls[1],calls[0]);
+  }
+  await msg("sent").waitFor();
+  await count(source?.reply_kind==="question"?1:2);
+  if (action==="conflict" || action==="change") {
+    assert.equal(await input.inputValue(),draft);
+    assert.ok(!(await loc(".composer").innerText()).includes(second.content));
+    assert.equal(calls.length,1);
+    if (action==="change") {
+      await select(second);
+      await post(2,second);
+      await msg("changed").waitFor();
+      await pill.waitFor({state:"detached"});
+      assert.notEqual(calls[0].client_message_id,calls[1].client_message_id);
+    }
+    await shot(action);
+  } else {
+    await quote.waitFor({state:"detached"});
+    assert.equal(await input.inputValue(),"");
+    assert.equal(await loc(".user-bubble").filter({hasText:text}).count(),1);
+    if (action==="boundary") {
+      assert.equal(await loc(".agent-approval button").count(),2);
+      assert.ok(await loc(".resource-name").isVisible());
+    }
+    await shot("sent");
+    if (source) {
+      await msg("sent").locator(".quote-link").filter({hasText:source.content}).click();
+      await highlight(source.id);
+      if (source.reply_kind==="question") {
+        assert.equal(await msg(source.id).locator(".reply-question").count(),0);
+        await msg(source.id).locator(".reply-status").click();
+        await highlight("sent");
+      }
+    }
+  }
+  assert.equal(calls.length,action==="retry" || action==="change"?2:1);
+}
+
+const actions = ["mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
+  ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
+test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
+  const tests=resolve(__dirname,"../../../../tests");
+  const root=realpathSync(process.env.SKIFF_QA_DIR || execFileSync("python3",[join(tests,"run.py"),"--start"],{encoding:"utf8"}).trim());
+  assert.ok(root.startsWith(join(tests,".runs")+sep));
+  execFileSync("git",["check-ignore","-q",join(root,"check.png")]);
+  assert.equal(execFileSync("git",["ls-files",root]).length,0);
+  const dir=mkdtempSync(join(root,process.argv.slice(2).join("-")+"-"));
+  t.diagnostic(dir);
+  const tmp=process.env.TMPDIR;
+  let app,profile,context,page,vite;
+  try {
+    server.listen(0,"127.0.0.1");
+    await once(server,"listening");
+    const url="http://127.0.0.1:"+server.address().port;
+    if (desktop) {
+      process.env.TMPDIR=dir;
+      profile=resolveDesktopTestUserData();
+      const base=resolve(__dirname,"../../../desktop");
+      app=await _electron.launch({executablePath:require(join(base,"node_modules/electron")),
+        args:[base,"--user-data-dir="+profile.userData,"--use-mock-keychain"],
+        env:{...process.env,SKIFF_WEB_URL:"",SKIFF_GATEWAY_URL:url,SKIFF_RUNNER_BINARY:join(dir,"no-runner")}});
+      await assertDesktopUserData(app,profile.userData);
+      page=await app.firstWindow();
+      await app.evaluate(({BrowserWindow},w)=>BrowserWindow.getAllWindows()[0].setContentSize(w,820),width);
+    } else {
+      process.env.VITE_GATEWAY_URL=url;
+      vite=await (await import("vite")).preview({root:resolve(__dirname,"../.."),preview:{port:0,host:"127.0.0.1"}});
+      context=await chromium.launchPersistentContext(join(dir,"profile"),{channel:"chrome",headless:true,viewport:{width,height:820},
+        serviceWorkers:"block",hasTouch:width<768});
+      page=context.pages()[0];
+      await page.goto("http://127.0.0.1:"+vite.httpServer.address().port);
+    }
+    page.setDefaultTimeout(7000);
+    page.on("pageerror",e=>unexpected.push(e.name));
+    page.on("request",req=>{
+      const target=new URL(req.url());
+      if (["http:","https:"].includes(target.protocol)&&target.hostname!=="127.0.0.1") unexpected.push(target.protocol);
+    });
+    await page.waitForLoadState();
+    await page.addInitScript(({theme,lang})=>{
+      localStorage.setItem("skiff.theme",theme);
+      localStorage.setItem("skiff.language",lang);
+    },{theme,lang});
+    await signIn(page,"one");
+    await page.reload();
+    await page.locator('[data-auth-state="signed-in"]').waitFor();
+    if(width<768 && !await page.locator("#message-mine").count()) await page.locator('.sidebar-session-row[title="Gallery"]').click();
+    await page.locator("#message-mine").waitFor();
+    assert.deepEqual(await page.evaluate(()=>[innerWidth,document.documentElement.dataset.theme,localStorage.getItem("skiff.language")]),[width,theme,lang]);
+    if(desktop) await page.locator(".toast-close").first().click({timeout:700}).catch(()=>{});
+    await verify(page,async id=>{
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1 &&
+        [...document.querySelectorAll(".composer,.chat-scroll,.user-bubble,.quote-link")].every(el=>el.scrollWidth<=el.clientWidth+1)));
+      await page.screenshot({path:join(dir,id+".png"),animations:"disabled",scale:"css"});
+    });
+    assert.deepEqual(unexpected,[]);
+  } catch (error) {
+    await page?.screenshot({path:join(dir,"failed.png"),timeout:2000}).catch(()=>{});
+    throw error;
+  } finally {
+    clients.forEach(res=>res.end());
+    server.closeAllConnections();
+    server.close();
+    if (app) await app.close(); else await context?.close();
+    profile?.cleanup();
+    if (tmp===undefined) delete process.env.TMPDIR; else process.env.TMPDIR=tmp;
+    await vite?.close();
+  }
+});

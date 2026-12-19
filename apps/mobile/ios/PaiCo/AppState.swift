@@ -140,6 +140,7 @@ final class AppState: ObservableObject {
     var shellRequests: [String: ShellRequest] = [:]
     @Published var attachmentDrafts: [String: [PendingAttachment]] = [:]
     @Published var unsentMessages: [String: String] = [:]
+    @Published var replyDrafts: [String: ReplyTarget] = [:]
     @Published var localSends: [LocalSend] = []
     @Published var replacedDraft: (old: String, new: String)?
     var draftScope: String?

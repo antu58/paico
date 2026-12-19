@@ -910,6 +910,207 @@ private func body(_ request: URLRequest) -> Data {
     return data
 }
 
+/*
+在 apps/mobile/ios 按一条方法运行。只用现有且空闲的模拟器，iPhone 与 iPad 串行。
+CASE=PaiCoUITests/PaiCoUITests/testReplyDraftLight
+# 可选 PaiCoUITests/PaiCoUITests/testReplyDraftDark 或 PaiCoTests/ChatReplyTests/testRetryAndAdmission
+RUN=$(python3 ../../../tests/run.py --start) || exit 1
+xcrun simctl list devices available | grep -F "(${UDID:?}) (Shutdown)" || exit 1
+trap 'xcrun simctl shutdown "$UDID"' EXIT
+xcodebuild test -project PaiCo.xcodeproj -scheme PaiCo -destination "id=$UDID" \
+ -derivedDataPath "$RUN/dd" -resultBundlePath "$RUN/result.xcresult" \
+ -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
+ SKIFF_BUNDLE_ID=com.paico.replyuitest SKIFF_GATEWAY_ORIGIN=https://example.invalid \
+ "-only-testing:$CASE" > "$RUN/log" 2>&1
+xcrun simctl shutdown "$UDID"
+trap - EXIT
+xcrun xcresulttool export attachments --path "$RUN/result.xcresult" --output-path "$RUN/shots"
+核对 log 中命中一条、跳过零条。UI 是隔离预览，以下请求断言用本机 URLProtocol，不代表后端联调。
+*/
+@MainActor
+final class ChatReplyTests: XCTestCase {
+    private let bot = Bot(id: "b", name: "Pai")
+
+    override func tearDown() {
+        MockProtocol.respond = nil
+        super.tearDown()
+    }
+
+    private func fixture(_ kind: String = "question", card: String = "item-decision", version: Int? = 7) async throws -> AppState {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let store = storage.makeSessionStore()
+        let gateway = try Gateway("https://fixture.invalid")
+        try store.write(.init(token: "synthetic", email: "", expiresAt: .distantFuture, origin: gateway.origin))
+        let state = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway, store: store,
+                             transport: MockProtocol.session(), storage: storage)
+        state.session = try await state.auth.restore()
+        state.workspace.account = .init(subject: "test", user_id: "test")
+        state.workspace.cursor = "a"
+        state.workspace.bots = [bot]
+        var row = Conversation(id: "s", botID: bot.id, needsYou: true)
+        var m = ChatMessage(id: "q", user: false, content: "When?")
+        m.question_card = .init(kind: card, title: "", name: "", description: "", fields: [])
+        m.question_card?.version = version
+        m.reply_kind = kind
+        row.messages = [m]
+        state.conversations = [row, .init(id: "other", botID: bot.id)]
+        state.workspace.sessions = state.conversations
+        state.restoreDraftsIfNeeded()
+        state.selectReply(m.replyTarget, in: row.id)
+        state.setDraftText("Noon", sessionID: row.id)
+        return state
+    }
+
+    private func begin(_ state: AppState) -> AppState.LocalSend? {
+        state.beginSend(bot: bot, conversation: "s", message: "Noon", dispatch: false, agent: nil, interrupt: true)
+    }
+
+    func testRetryAndAdmission() async throws {
+        let state = try await fixture()
+        var keys = [String]()
+        var reads = 0
+        MockProtocol.respond = { request in
+            if request.url?.path == "/api/v1/workspace/delta" {
+                reads += 1
+                XCTAssertTrue(request.url?.query?.contains("domains=projects,sessions") == true)
+                return (200, MockProtocol.json(["cursor": "b", "sessions": []]))
+            }
+            XCTAssertEqual(request.url?.path, "/api/v1/bots/b/chat")
+            let f = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+            let key = try XCTUnwrap(f["client_message_id"] as? String)
+            keys.append(key)
+            XCTAssertEqual(f["quoted_message_id"] as? String, "q")
+            XCTAssertEqual(f["session_id"] as? String, "s")
+            XCTAssertEqual(f["expected_version"] as? Int, 7)
+            XCTAssertEqual(f["delivery"] as? String, "queue")
+            for field in ["execute", "attachment_ids", "local_files", "reply_to_message_id"] { XCTAssertNil(f[field]) }
+            if keys.count == 1 { throw URLError(.timedOut) }
+            let row: [String: Any] = ["id":"u", "client_message_id": key, "role":"user", "content":"Noon", "quote":["message_id":"q"]]
+            return (202, MockProtocol.json(["session_id":"s", "message_id":"u", "message":row]))
+        }
+        let initial = try XCTUnwrap(begin(state))
+        let first = await state.deliver(initial)
+        XCTAssertFalse(first)
+        XCTAssertEqual(keys, [initial.id])
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(state.draftText(for: "s"), "Noon")
+        XCTAssertEqual(state.replyDrafts["s"], initial.reply)
+        var row = state.conversations[0], wrong = initial.message
+        wrong.quote = .init(message_id: "other")
+        row.messages.append(wrong)
+        state.observeAdmissions([row])
+        XCTAssertEqual(state.localSends.count, 1)
+        let retried = await state.retrySend(initial.id)
+        XCTAssertTrue(retried)
+        XCTAssertEqual(keys, [initial.id, initial.id])
+        XCTAssertTrue(state.draftText(for: "s").isEmpty)
+        XCTAssertNil(state.replyDrafts["s"])
+        XCTAssertTrue(state.conversations[0].messages[0].awaitingReply)
+        XCTAssertEqual(state.conversations[0].messages.filter(\.user).count, 1)
+        XCTAssertTrue(state.pendingProjects && state.pendingSessions.contains("s"))
+    }
+
+    func testVersionBoundaries() async throws {
+        for version in [nil, 0, -1] as [Int?] {
+            let state = try await fixture(version: version)
+            XCTAssertNil(begin(state))
+            XCTAssertTrue(state.pendingProjects && state.pendingSessions.contains("s"))
+            XCTAssertEqual(state.draftText(for: "s"), "Noon")
+        }
+        let state = try await fixture()
+        state.conversations[0].messages[0].question_card?.version = 8
+        XCTAssertNil(begin(state))
+        XCTAssertEqual(state.replyDrafts["s"]?.version, 7)
+        for invalid in ["1.5", "\"1\""] {
+            let data = Data("{\"kind\":\"item-decision\",\"version\":\(invalid)}".utf8)
+            XCTAssertNil(try JSONDecoder().decode(QuestionCard.self, from: data).version)
+        }
+    }
+
+    func testConflictAndVersionOmission() async throws {
+        for (kind, card) in [("message","item-decision"), ("question","worker-decision")] {
+            let state = try await fixture(kind, card: card)
+            XCTAssertNil(state.beginSend(bot: bot, conversation: "s", message: "Noon", dispatch: true, agent: nil))
+            var posts = 0
+            MockProtocol.respond = { request in
+                posts += 1
+                let f = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                XCTAssertNil(f["execute"])
+                XCTAssertNil(f["expected_version"])
+                XCTAssertEqual(f["delivery"] as? String, kind == "message" ? "interrupt" : "queue")
+                return (409, MockProtocol.json(["message_id":"old", "session_id":"s"]))
+            }
+            let send = try XCTUnwrap(begin(state))
+            let ok = await state.deliver(send)
+            XCTAssertFalse(ok)
+            XCTAssertEqual(posts, 1)
+            XCTAssertTrue(state.pendingProjects && state.pendingSessions.contains("s"))
+            XCTAssertEqual(state.draftText(for: "s"), "Noon")
+            XCTAssertEqual(state.replyDrafts["s"], send.reply)
+            XCTAssertTrue(state.conversations[0].needs_you)
+            XCTAssertEqual(state.conversations[0].messages.count, 1)
+        }
+    }
+
+    func testDraftIsolationAndAttachmentGuard() async throws {
+        let state = try await fixture()
+        let file = DeviceFileRef(node_id: "local", device_name: "Mac", name: "x", path: "x", size_bytes: 1, is_directory: false)
+        state.attachmentDrafts["s"] = [.init(filename: "x", size: 1, image: false, deviceFile: file)]
+        XCTAssertNil(begin(state))
+        XCTAssertNil(state.replyDrafts["other"])
+        XCTAssertEqual(state.replyDrafts["s"]?.id, "q")
+        state.selectReply(nil, in: "s")
+        XCTAssertEqual(state.drafts(for: "s").first?.deviceFile, file)
+        XCTAssertEqual(state.draftText(for: "s"), "Noon")
+        state.selectReply(state.conversations[0].messages[0].replyTarget, in: "s")
+        let uploaded = Attachment(id: "a", filename: "note", mime_type: "text/plain", size_bytes: 1, kind: "file", content_url: "")
+        state.attachmentDrafts["s"] = [.init(filename: "note", size: 1, image: false, attachment: uploaded)]
+        XCTAssertNil(begin(state))
+        XCTAssertEqual(state.drafts(for: "s").first?.attachment, uploaded)
+        state.workspace.account = .init(subject: "other", user_id: "other")
+        state.restoreDraftsIfNeeded()
+        XCTAssertNil(state.replyDrafts["s"])
+        XCTAssertTrue(state.draftText(for: "s").isEmpty)
+        state.workspace.account = .init(subject: "test", user_id: "test")
+        state.restoreDraftsIfNeeded()
+        XCTAssertEqual(state.replyDrafts["s"]?.id, "q")
+        XCTAssertEqual(state.draftText(for: "s"), "Noon")
+        state.clearAttachmentReferences()
+        XCTAssertTrue(state.replyDrafts.isEmpty)
+        XCTAssertTrue(state.draftText(for: "s").isEmpty)
+    }
+
+    func testReconnectAndUnavailableQuote() async throws {
+        let state = try await fixture()
+        let send = try XCTUnwrap(begin(state))
+        var row = state.conversations[0], user = send.message
+        user.quote = .init(message_id: "q")
+        row.messages.append(user)
+        state.observeAdmissions([row])
+        XCTAssertTrue(state.localSends.isEmpty)
+        XCTAssertTrue(state.replyDrafts.isEmpty)
+        XCTAssertFalse(try XCTUnwrap(user.quote).available)
+        XCTAssertNil(user.quote?.content)
+        var file = ChatMessage(id: "f", user: true, content: "")
+        file.reply_kind = "message"
+        file.attachments = [.init(id: "a", filename: "notes.pdf", mime_type: "application/pdf", size_bytes: 15, kind: "file", content_url: "")]
+        row.messages.append(file)
+        XCTAssertEqual(file.replyTarget?.quote(in: row).content, "notes.pdf")
+        file.attachments?[0].deleting = true
+        file.local_files = [.init(node_id: "local", device_name: "Mac", name: "agenda", path: "/private/agenda", size_bytes: 1, is_directory: false)]
+        row.messages[2] = file
+        XCTAssertEqual(file.replyTarget?.quote(in: row).content, "agenda")
+        row.messages[0].card_status = "confirmed"
+        XCTAssertNil(send.reply?.source(in: row))
+        for kind in ["agent-approval", "workspace-action", "worker-decision"] {
+            row.messages[0].reply_kind = nil
+            row.messages[0].question_card?.kind = kind
+            XCTAssertNil(row.messages[0].replyTarget)
+            XCTAssertFalse(row.messages[0].replyQuestion)
+        }
+    }
+}
+
 final class ChatTimelineFollowTests: XCTestCase {
     func testKeyboardResizeAndStreamingGrowWithoutUnpinningBottom() {
         var follow = ChatTimelineFollow()

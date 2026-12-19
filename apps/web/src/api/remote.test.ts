@@ -1,7 +1,74 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {previewProjectTasks, previewSeed} from "./seed";
 import {emptySession} from "./sessions";
+import {replyTarget,replyText} from "./chatReply";
 afterEach(()=>{vi.unstubAllGlobals();vi.resetModules()});
+
+describe("chat reply",()=>{
+  async function load(reply_kind:string|null,kind?:string,version?:unknown){
+    const auth=JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000});
+    vi.stubGlobal("sessionStorage",{getItem:(k:string)=>k==="skiff.auth.session"?auth:null});
+    const message={id:"original",role:"assistant",content:"Details?",reply_kind,question_card:kind?{kind,version}:null};
+    const snapshot={cursor:"first",bots:[{id:"bot",name:"Member"}],sessions:[{id:"s",bot_id:"bot",messages:[message]}]};
+    const posts:unknown[]=[],reads:string[]=[];
+    vi.stubGlobal("fetch",async (url:string,init:RequestInit)=>{
+      if(url==="/api/me")return Response.json({user_id:"u",subject:"s"});
+      if(url==="/api/v1/bot-avatars")return Response.json([]);
+      if(url==="/api/v1/workspace")return Response.json(snapshot);
+      if(url.startsWith("/api/v1/workspace/delta?")){reads.push(url);return Response.json(snapshot);}
+      if(url==="/api/v1/bots/bot/chat"){
+        posts.push(JSON.parse(String(init.body)));
+        return Response.json({queued:true,message:{id:"answer",role:"user",quote:{message_id:"original"}},session:{id:"s",bot_id:"bot"}},{status:202});
+      }
+      throw Error(url);
+    });
+    const api=(await import("./remote")).createRemoteApi("");
+    const source=(await api.load()).sessions[0].messages[0];
+    const request={session_id:"s",content:"Details",agent_id:"",client_message_id:"stable",reply:replyTarget(source),delivery:"interrupt" as const};
+    return {api,request,posts,reads,message};
+  }
+  it.each([
+    ["question","item-decision",7],["question","worker-decision",undefined],
+    ["message","item-decision",undefined],["message",undefined,undefined],
+  ] as const)("sends %s with %s and only its applicable version",async (type,kind,version)=>{
+    const {api,request,posts,reads}=await load(type,kind,7);
+    const onAccepted=vi.fn();
+    await api.send({...request,onAccepted},()=>{});
+    expect(posts).toEqual([{session_id:"s",client_message_id:"stable",message:"Details",quoted_message_id:"original",
+      ...(type==="question"?{delivery:"queue"}:{delivery:"interrupt"}),...(version?{expected_version:version}:{})}]);
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).toContain("domains=projects");
+    expect(reads[0]).toContain("session_ids=s");
+    expect(onAccepted.mock.calls[0][0].quote).toEqual({message_id:"original"});
+  });
+  it.each(["message","question"])("never dispatches or creates a session with a %s quote",async type=>{
+    const {api,request,posts}=await load(type);
+    for (const patch of [{dispatch:true},{session_id:undefined,new_session_id:"other",bot_id:"bot"}])
+      await expect(api.send({...request,...patch},()=>{})).rejects.toMatchObject({status:409});
+    expect(posts).toHaveLength(0);
+  });
+  it("previews only the available file name for attachment-only messages",()=>{
+    const message={message_id:"file",content:"",role:"user" as const,created_at:"",reply_kind:"message" as const,
+      local_files:[{device_name:"phone",name:"notes.txt",path:"/private/notes.txt",size_bytes:4,is_directory:false}]};
+    const file={id:"doc",filename:"doc.txt",kind:"file" as const,mime_type:"text/plain",size_bytes:3,content_url:""};
+    expect(replyText({...message,attachments:[file]})).toBe("doc.txt");
+    expect(replyText({...message,attachments:[{...file,deleting:true}]})).toBe("notes.txt");
+  });
+  it.each([undefined,null,0,-1,"7",2.5])("rejects invalid item version %s",async version=>{
+    const {api,request,posts}=await load("question","item-decision",version);
+    await expect(api.send(request,()=>{})).rejects.toMatchObject({status:409});
+    expect(posts).toHaveLength(0);
+  });
+  it("rejects stale targets, wrong sessions, attachments and empty answers",async()=>{
+    const {api,request,posts,message}=await load("question","item-decision",7);
+    for(const patch of [{content:" "},{attachment_ids:["file"]},{session_id:"other",bot_id:"bot"}])
+      await expect(api.send({...request,...patch},()=>{})).rejects.toMatchObject({status:409});
+    message.question_card!.version=8;
+    await api.sync!({sessionIds:["s"]});
+    await expect(api.send(request,()=>{})).rejects.toMatchObject({status:409});
+    expect(posts).toHaveLength(0);
+  });
+});
 
 it("patches the upload preference, preserves it across unrelated deltas and sends a single multipart cloud file",async()=>{
   const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);

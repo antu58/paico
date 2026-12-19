@@ -3,6 +3,25 @@ package com.paico.mobile
 import com.google.gson.JsonObject
 import java.time.Instant
 
+// Pin the original version, but never keep a copy of text that might be revoked.
+internal data class ReplyTarget(val id: String, val question: Boolean, val item: Boolean, val version: Long?) {
+    val valid get() = id.isNotBlank() && if (item) question && version != null && version > 0 else version == null
+    fun source(row: Conversation) = row.messages.firstOrNull { it.id == id && it.replyTarget == this }
+}
+
+internal val Message.isQuestion get() = replyKind == "question"
+internal val Message.pendingAnswer get() = isQuestion && card_status == null
+internal val Message.draftQuoteText: String?
+    get() = transcriptText ?: attachments.firstOrNull { !it.deleting && validUploadName(it.filename) }?.filename
+        ?: localFiles.firstOrNull { validUploadName(it.name) }?.name
+
+internal val Message.replyTarget: ReplyTarget?
+    get() {
+        if (id.isBlank() || !isSettled || (!pendingAnswer && replyKind != "message")) return null
+        val item = pendingAnswer && question_card?.kind == "item-decision"
+        return ReplyTarget(id, pendingAnswer, item, if (item) question_card?.version else null)
+    }
+
 /** Only this immutable request owns the submitted text and references until admission. */
 internal data class LocalSend(
     val account: String,
@@ -16,7 +35,8 @@ internal data class LocalSend(
     val revision: Long?,
     val key: String = first?.clientMessageId ?: newDraftSessionId(),
     val createdAt: String = Instant.now().toString(),
-    val failed: Boolean = false
+    val failed: Boolean = false,
+    val reply: ReplyTarget? = null
 ) {
     val id get() = target.conversation
     val attachments = slots.mapNotNull { it.attachment }
@@ -25,13 +45,13 @@ internal data class LocalSend(
         localFiles = files, createdAt = createdAt)
 
     fun matches(row: Conversation) = row.id == id && row.botId == target.bot &&
-        row.messages.any { it.role == "user" && it.clientMessageId == key }
+        row.messages.any { it.role == "user" && it.clientMessageId == key && it.quote?.message_id == reply?.id }
 
     suspend fun post(repo: Repository): JsonObject {
         val lazy = first?.shellCreated == false
         if (first?.shellCreated == true && !first.shellReady) repo.createConversation(target.bot, id)
         return repo.chatDelivery(target.bot, text, if (lazy) "" else id, execute, agent, attachments.map { it.id },
-            interrupt, newSessionId = id.takeIf { lazy }, clientMessageId = key, localFiles = files)
+            interrupt, newSessionId = id.takeIf { lazy }, clientMessageId = key, localFiles = files, reply = reply)
     }
 
     val submission get() = SubmittedDraft(id, text, revision)

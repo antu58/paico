@@ -192,7 +192,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }
   useEffect(()=>{
     if(!state?.account)return;
-    drafts.pruneTexts(new Set(state.sessions.map(s=>s.session_id)));
+    drafts.reconcile(state.sessions);
     for(const draft of drafts.values()){
       const owner=state.bots.find(b=>b.bot_id===draft.botId&&!b.deleting_at);
       if(!owner){drafts.remove(draft);continue;}
@@ -1480,7 +1480,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   ) {
     const id = session.session_id;
     if(draft?.submitting||draft?.preparing||draft&&!retry&&localTurns.has(id))return false;
-    const turn = localTurns.begin({session_id:id,content,attachments,local_files:localFiles,agent_id,dispatch,project_id,delivery},retry);
+    const composer=drafts.composer(id);
+    const reply=!retry && !draft ? composer.reply : undefined;
+    const replyKey=reply && composer.replyKey(JSON.stringify([content,attachments.map(a=>a.id),localFiles,delivery]));
+    const turn = localTurns.begin({session_id:id,content,attachments,local_files:localFiles,agent_id,dispatch,project_id,delivery,reply},retry,replyKey);
     if(!turn)return false;
     const {controller,clientMessageId} = turn;
     const originalText = draft?.text;
@@ -1495,7 +1498,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const sent = await api.send(
         {
           ...(lazy?{new_session_id:id,bot_id:bot.bot_id}:{session_id:id,bot_id:bot.bot_id}),client_message_id:clientMessageId,
-          content, agent_id, dispatch, project_id, delivery,
+          content, agent_id, dispatch, project_id, delivery, reply,
           signal:controller.signal, attachment_ids:attachments.map(a=>a.id),
           ...(localFiles.length?{local_files:localFiles}:{}),
           onAccepted(message, authoritative) {
@@ -1556,12 +1559,18 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       // the exact intent, even if this was the first send in a new session.
       try {
         const signal=AbortSignal.timeout(5000);
-        const refreshed=await (api.sync?.({sessionIds:[id],signal})??api.load(signal));
+        const refreshed=await (api.sync?.({sessionIds:[id],domains:reply?["projects"]:undefined,signal})??api.load(signal));
         if(turn.accepted||controller.signal.aborted||epoch!==authEpoch.current||workspaceRef.current?.account?.user_id!==state?.account?.user_id)return true;
         localTurns.observe(refreshed.sessions);
         setState(prev => reconcileWorkspace(prev,refreshed.offline&&turn.accepted&&prev?{...prev,offline:true}:refreshed));
         updateLiveChats(settleLiveChats(liveChatsRef.current,new Map(),refreshed));
       } catch { /* preserve last known authoritative state */ }
+      if(reply && !turn.accepted && !controller.signal.aborted && epoch===authEpoch.current){
+        noticeError(e instanceof RemoteRequestError && e.status===409
+          ? (lang==="zh"?"引用已变化，请重新选择。":"The original changed. Select it again.")
+          : (lang==="zh"?"未能确认发送结果，请核对后重试。":"Delivery is unconfirmed. Check the chat before retrying."));
+        return false;
+      }
       const stopped=e instanceof RemoteRequestError&&e.status===409&&/session was reset or deleted|会话已重置或删除/i.test(e.message);
       if(turn.accepted||stopped||(e instanceof RemoteRequestError&&e.message_id)){
         if(draft&&turn.accepted)promoteDraft(id);
@@ -1924,6 +1933,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             }
           }}
           messageJump={searchOpen ? undefined : messageJump}
+          jumpToMessage={messageId=>{if(session)setMessageJump({sessionId:session.session_id,messageId});}}
           finishMessageJump={jump => setMessageJump(current => current === jump ? undefined : current)}
           openNode={(id) => select("nodes", id)}
           openProject={(id) => select("projects", id)}

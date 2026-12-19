@@ -42,6 +42,26 @@ extension AppState {
         }
     }
 
+    func selectReply(_ target: ReplyTarget?, in sessionID: String) {
+        replyDrafts[sessionID] = target
+        persistDrafts()
+    }
+
+    private func replyUnavailable(_ id: String) {
+        showLocalToast(zh: "引用已失效，请重新选择", en: "This quote is unavailable. Choose another message.",
+                       resourceType: "session", resourceID: id, error: true)
+        requestSync(workspace: true, transfers: false, refreshProjects: true, sessionIDs: [id])
+    }
+
+    private func admitted(_ send: LocalSend) {
+        localSends.removeAll { $0.id == send.id }
+        guard let reply = send.reply, replyDrafts[send.sessionID] == reply,
+              workspace.account?.user_id == send.account else { return }
+        if draftText(for: send.sessionID) == send.message.content { selectReply(nil, in: send.sessionID) }
+        consumeDraft(sessionID: send.sessionID, message: send.message.content,
+                     attachments: send.message.attachments ?? [], localFiles: send.message.local_files ?? [])
+    }
+
     // Outbox entries never enter the authoritative workspace or assistant streams.
     struct LocalSend: Identifiable {
         let id: String
@@ -51,20 +71,25 @@ extension AppState {
         let lazySession: Bool
         let message: ChatMessage
         let slots: [PendingAttachment]
+        let reply: ReplyTarget?
         let dispatch: Bool
         let agent: AgentChoice?
         let interrupt: Bool
         var failed = false
 
+        func matches(_ user: ChatMessage) -> Bool {
+            user.user && user.client_message_id == id && user.quote?.message_id == reply?.id
+        }
+
         func matches(_ row: Conversation) -> Bool {
             row.id == sessionID && row.botID == bot.id &&
-                row.messages.contains { $0.user && $0.client_message_id == id }
+                row.messages.contains(where: matches)
         }
     }
 
     func observeAdmissions(_ rows: [Conversation]) {
         guard !localSends.isEmpty else { return }
-        localSends.removeAll { send in rows.contains(where: send.matches) }
+        for send in localSends where rows.contains(where: send.matches) { admitted(send) }
     }
 
     func outbox(for row: Conversation) -> [LocalSend] {
@@ -85,6 +110,24 @@ extension AppState {
               !slots.contains(where: { $0.pending || $0.attachment?.deleting == true }),
               hasDraftText(message) || !slots.isEmpty, files.count <= DeviceFileRef.maximum,
               !dispatch || slots.isEmpty, attachmentIDs == nil || attachmentIDs == attachments.map(\.id) else { return nil }
+        let reply = replyDrafts[id]
+        if let reply {
+            guard reply.valid, reply.source(in: row) != nil else { replyUnavailable(id); return nil }
+            guard !dispatch else { error = SkiffError.invalidInput; return nil }
+            if reply.question && !slots.isEmpty {
+                showLocalToast(zh: "回答只支持文字，请先移除附件", en: "Answers must be text only. Remove attachments first.",
+                               resourceType: "session", resourceID: id, error: true)
+                return nil
+            }
+            if let index = localSends.firstIndex(where: {
+                $0.account == account && $0.sessionID == id && $0.reply == reply && $0.message.content == message &&
+                $0.slots == slots && $0.dispatch == dispatch && $0.agent == agent
+            }) {
+                guard localSends[index].failed else { return nil }
+                localSends[index].failed = false
+                return localSends[index]
+            }
+        }
         if dispatch && row.pendingCard != nil { error = SkiffError.http(409, "PENDING_CONFIRMATION"); return nil }
         if newChatDraft(for: id) != nil {
             guard !interrupt else { return nil }
@@ -99,10 +142,10 @@ extension AppState {
         user.local_files = files
         let send = LocalSend(id: key, account: account, bot: bot, sessionID: id,
                              lazySession: draft != nil && draft?.shell == nil && draft?.shellRequested == false,
-                             message: user, slots: slots, dispatch: dispatch, agent: agent, interrupt: interrupt)
+                             message: user, slots: slots, reply: reply, dispatch: dispatch, agent: agent, interrupt: reply?.question == true ? false : interrupt)
         localSends.append(send)
         if let draft { newChatDrafts[draft.storageKey]?.submitting = true }
-        consumeDraft(sessionID: id, message: message, attachments: attachments, localFiles: files)
+        if reply == nil { consumeDraft(sessionID: id, message: message, attachments: attachments, localFiles: files) }
         return send
     }
 
@@ -151,19 +194,24 @@ extension AppState {
     private func recover(_ send: LocalSend, messageID: String? = nil) async {
         let id = send.sessionID
         guard let fresh = try? await ChatRecovery.$reading.withValue(true, operation: {
-            try await repository.loadChanges(from: workspace, sessionIDs: [id])
+            try await repository.loadChanges(from: workspace, refreshProjects: send.reply != nil, sessionIDs: [id])
         }), current(send), let row = fresh.sessions.first(where: { $0.id == id && $0.botID == send.bot.id }),
-              let user = row.messages.first(where: { $0.user && ($0.client_message_id == send.id || $0.id == messageID) }) else { return }
+              let user = row.messages.first(where: { send.matches($0) || (send.reply == nil && $0.user && $0.id == messageID) }) else { return }
         if newChatDraft(for: id) != nil { promoteNewChat(row, admittedMessage: true) }
         mergeAdmission(ChatResponse(session_id: id, session: row, message: user), sessionID: id, observedTurn: nil)
-        localSends.removeAll { $0.id == send.id }
-        requestSync(workspace: true, transfers: false, sessionIDs: [id])
+        admitted(send)
+        requestSync(workspace: true, transfers: false, refreshProjects: send.reply != nil, sessionIDs: [id])
     }
 
     @discardableResult
     func deliver(_ send: LocalSend) async -> Bool {
         let id = send.sessionID
         guard current(send), let previous = chatConversation(id) else { return false }
+        if let reply = send.reply, reply.source(in: previous) == nil {
+            localSends.removeAll { $0.id == send.id }
+            replyUnavailable(id)
+            return false
+        }
         var accepted = true
         let succeeded = await perform(chatSession: id, concurrentChat: true) {
             do {
@@ -172,12 +220,13 @@ extension AppState {
                     guard current(send) else { return }
                 }
                 guard let result = try await endpoint.send(self, bot: send.bot, previous: previous, lazySession: send.lazySession,
-                    userMessage: send.message, agent: send.agent, dispatch: send.dispatch, interrupt: send.interrupt) else {
-                    localSends.removeAll { $0.id == send.id }
+                    userMessage: send.message, reply: send.reply, agent: send.agent, dispatch: send.dispatch, interrupt: send.interrupt) else {
+                    admitted(send)
                     return
                 }
                 guard current(send) else { return }
-                guard result.message != nil || result.messages?.isEmpty == false || result.text != nil,
+                guard send.reply == nil || (result.message.map(send.matches) ?? result.messages?.contains(where: send.matches)) == true,
+                      result.message != nil || result.messages?.isEmpty == false || result.text != nil,
                       result.session_id == id, result.session.map({ $0.id == id && $0.botID == send.bot.id }) != false,
                       result.message.map({ $0.user && !$0.id.isEmpty && ($0.client_message_id ?? send.id) == send.id &&
                           (result.message_id ?? $0.id) == $0.id }) != false else { throw SkiffError.invalidResponse }
@@ -186,10 +235,10 @@ extension AppState {
                     promoteNewChat(row, admittedMessage: true)
                 }
                 revision += 1
-                localSends.removeAll { $0.id == send.id }
+                admitted(send)
                 if result.message != nil {
                     mergeAdmission(result, sessionID: id, observedTurn: previous.active_turn_id)
-                    requestSync(workspace: true, transfers: false, sessionIDs: [id])
+                    requestSync(workspace: true, transfers: false, refreshProjects: send.reply != nil, sessionIDs: [id])
                     return
                 }
                 // Older synchronous servers can return a reply without a receipt.
@@ -208,10 +257,21 @@ extension AppState {
                         conversations[index].status = hasBackgroundWork(id) ? "running" : "idle"
                     }
                 }
-                try? await reload(sessionIDs: [id])
+                try? await reload(refreshProjects: send.reply != nil, sessionIDs: [id])
             } catch {
                 guard current(send) else { return }
-                if case SkiffError.persistedMessageFailure(_, _, let sid, let messageID) = error,
+                if send.reply != nil {
+                    switch error {
+                    case SkiffError.http(409, _), SkiffError.persistedMessageFailure(409, _, _, _),
+                         SkiffError.workspaceActionExpired, SkiffError.executionRoute, SkiffError.sessionEngineUnavailable:
+                        localSends.removeAll { $0.id == send.id }
+                        replyUnavailable(id)
+                        accepted = false
+                        return
+                    default: break
+                    }
+                }
+                if send.reply == nil, case SkiffError.persistedMessageFailure(_, _, let sid, let messageID) = error,
                    sid.isEmpty || sid == id {
                     await recover(send, messageID: messageID)
                     guard current(send) else { return }
@@ -224,7 +284,7 @@ extension AppState {
                         conversations[index].messages.append(sent)
                         requestSync(workspace: true, transfers: false, sessionIDs: [id])
                     }
-                    localSends.removeAll { $0.id == send.id }
+                    admitted(send)
                     return
                 }
                 if case SkiffError.http(409, "session was reset or deleted") = error {
@@ -247,6 +307,10 @@ extension AppState {
                     if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
                     accepted = false
                     return
+                }
+                if send.reply != nil, let index = localSends.firstIndex(where: { $0.id == send.id }) {
+                    localSends[index].failed = true
+                    throw error
                 }
                 localSends.removeAll { $0.id == send.id }
                 if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }

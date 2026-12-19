@@ -1,8 +1,9 @@
 import { useReducer, useRef } from "react";
-import type { Attachment, LocalFileRef, Session } from "./models";
+import type { Attachment, LocalFileRef, Session, ReplyTarget } from "./models";
 import { chatID } from "./chatDrafts";
 
 type Intent = {
+  reply?: ReplyTarget;
   session_id: string;
   content: string;
   attachments: Attachment[];
@@ -36,9 +37,10 @@ export function useLocalChatTurns() {
     finish(turn);
   }
   return {
-    begin(intent:Intent, retry?:LocalTurn) {
+    begin(intent:Intent, retry?:LocalTurn, replyKey?:string) {
       if (retry && (!retry.failed || turns.current.get(retry.clientMessageId) !== retry)) return;
-      const turn:LocalTurn = {...intent, clientMessageId:retry?.clientMessageId ?? chatID(),
+      if(replyKey && turns.current.has(replyKey))return;
+      const turn:LocalTurn = {...intent, clientMessageId:retry?.clientMessageId ?? replyKey ?? chatID(),
         startedAt:retry?.startedAt ?? new Date().toISOString(), controller:new AbortController(), failed:false};
       turns.current.set(turn.clientMessageId, turn);
       render();
@@ -52,7 +54,7 @@ export function useLocalChatTurns() {
       if (!turns.current.size) return;
       for (const session of sessions) for (const m of session.messages) {
         const turn = m.role === "user" && m.client_message_id && turns.current.get(m.client_message_id);
-        if (turn && turn.session_id === session.session_id) accepted(turn, m.message_id);
+        if (turn && turn.session_id === session.session_id && (!turn.reply || turn.reply.id===m.quote?.message_id)) accepted(turn, m.message_id);
       }
     },
     visible(session:Session) {

@@ -601,6 +601,10 @@ private fun Chat(
         val queued = conversation?.waitingQueue.orEmpty().mapTo(mutableSetOf()) { it.id }
         chatTimeline(conversation?.messages.orEmpty(), live ?: waiting).filterNot { it.id in queued }
     }
+    val answers = remember(messages) {
+        messages.filter { it.role == "user" && it.quote?.content != null }
+            .associate { it.quote!!.message_id to it.id }
+    }
     val linkedWorkerIds = messages.mapNotNullTo(mutableSetOf()) { it.task_card?.takeIf { c -> c.to_kind == "device" }?.id }
     // A pending decision may already show this device and task. Keep rows with any extra progress or errors.
     messages.forEach { message ->
@@ -624,6 +628,7 @@ private fun Chat(
     LaunchedEffect(searchTarget, searchIndex) {
         if (searchTarget != null && searchIndex >= 0) {
             followBottom = false
+            highlighted = null
             list.animateScrollToItem(searchIndex)
             highlighted = searchTarget.messageId
             delay(1500)
@@ -718,13 +723,13 @@ private fun Chat(
                     state = list,
                     contentPadding = PaddingValues(
                         start = if (wide) 24.dp else 14.dp, end = if (wide) 24.dp else 14.dp,
-                        top = if (wide) 20.dp else 16.dp, bottom = 34.dp
+                        top = if (wide) 20.dp else 16.dp, bottom = 52.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     itemsIndexed(messages, key = { index, message ->
-                        message.clientMessageId?.takeIf { message.role == "user" && it.isNotBlank() }?.let { "intent:$it" }
+                        message.clientMessageId?.takeIf { message.role == "user" && it.isNotBlank() }?.let { "intent:$it:${message.quote?.message_id.orEmpty()}" }
                             ?: message.id.ifBlank { "local-$index" }
                     }) { _, message ->
                         Box(Modifier.widthIn(max = 756.dp).fillMaxWidth()) {
@@ -753,9 +758,8 @@ private fun Chat(
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .then(
-                                            if (highlighted == message.id) Modifier.clip(LinearTokens.md)
-                                                .border(1.5.dp, linear.link.copy(alpha = highlightPulse.value), LinearTokens.md)
-                                                .padding(8.dp)
+                                            if (highlighted == message.id) Modifier.background(
+                                                linear.selectionBg.copy(alpha = .65f * highlightPulse.value), LinearTokens.md)
                                             else Modifier
                                         )
                                         .testTag(messageTag),
@@ -766,11 +770,12 @@ private fun Chat(
                                     val text = message.transcriptText
                                     AssistantMessageContent(model, message, Modifier.weight(1f),
                                         copyText = text.takeIf { message.id != live?.id && message.id != waiting?.id && message.isSettled }) {
-                                        Text(
-                                            model.memberName(member),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = linear.muted
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                            Text(model.memberName(member), Modifier.weight(1f, fill = false),
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.labelMedium, color = linear.muted)
+                                            if (message.isQuestion) ReplyBadge(model, message, answers[message.id])
+                                        }
                                         message.task_card?.let { card ->
                                             HandoffRow(model, card, conversation.id) { id ->
                                                 val index = messages.indexOfFirst { it.id == id }
@@ -788,7 +793,13 @@ private fun Chat(
                                             CollaborationCard(model, model.workspace.collaborations.firstOrNull { it.id == embedded.id } ?: embedded)
                                             return@AssistantMessageContent
                                         }
+                                        message.quote?.let { QuoteLink(model, it) }
                                         if (message.id == waiting?.id) ChatThinkingLabel(model.t("正在思考", "Thinking"))
+                                        else if (message.pendingAnswer && text != null) {
+                                            Box(Modifier.clickable(role = Role.Button, onClickLabel = model.t("回复", "Reply")) {
+                                                model.setReply(conversation.id, message)
+                                            }.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { SharedMarkdown(text) }
+                                        }
                                         else if (text != null) {
                                             SharedMarkdown(text, streaming = message.id == live?.id &&
                                                 model.liveChatStreams.entries[conversation.id]?.ended == false)
@@ -802,7 +813,7 @@ private fun Chat(
                                         message.localFiles.forEach { DeviceFileChip(model, it) }
                                         MessageStatusFooter(model, conversation, message, user = false)
                                         message.secret_export_card?.let { SecretHandoff(model, it) }
-                                        message.question_card?.let { card ->
+                                        message.question_card?.takeUnless { message.isQuestion }?.let { card ->
                                             when {
                                                 message.isApproval -> ApprovalCard(model, conversation.id, message, card)
                                                 card.kind == "workspace-action" && card.workspace_action != null -> WorkspaceActionCard(
@@ -853,7 +864,7 @@ private fun Chat(
                             }
                         }
                     }
-                    items(local, key = { "intent:${it.key}" }) { turn ->
+                    items(local, key = { "intent:${it.key}:${it.reply?.id.orEmpty()}" }) { turn ->
                         UserMessageBubble(model, conversation, turn.bubble, wide, turn = turn)
                     }
                     item(key = "chat-bottom") { Spacer(Modifier.height(2.dp)) }
@@ -861,6 +872,8 @@ private fun Chat(
             }
         }
         ChatComposer(model, conversation, input, { updateDraft(conversation.id, it) }, drafts, history) { interrupt ->
+            searchTarget?.let(model::consumeSearchMessageTarget)
+            highlighted = null
             followBottom = true
             submitDraft(conversation.id, input, interrupt)
         }
@@ -874,7 +887,37 @@ private fun AssistantMessageContent(model: AppModel, message: Message, modifier:
         Column(Modifier.testTag("message-body-${message.id}"),
             verticalArrangement = Arrangement.spacedBy(7.dp),
             content = body)
-        MessageTimestamp(model, message.id, message.createdAt, copyText)
+        MessageTimestamp(model, message.id, message.createdAt, copyText, message = message)
+    }
+}
+
+@Composable
+private fun ReplyBadge(model: AppModel, message: Message, answer: String?) {
+    val pending = message.pendingAnswer
+    if (!pending && message.card_status != "confirmed") return
+    val action = if (answer != null && !pending) Modifier.clickable(role = Role.Button,
+        onClickLabel = model.t("查看回答", "View answer")) { model.locateMessage(answer) } else Modifier
+    Text(if (pending) model.t("待回复", "Awaiting reply") else model.t("已回复", "Replied"),
+        Modifier.testTag("reply-status-${message.id}").then(action)
+            .background(if (pending) linear.dangerSurface else linear.composerControlBg, RoundedCornerShape(5.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        color = if (pending) linear.danger else linear.secondary, style = MaterialTheme.typography.labelSmall)
+}
+
+@Composable
+internal fun QuoteLink(model: AppModel, quote: MessageQuote, modifier: Modifier = Modifier) {
+    val available = quote.content != null && quote.role != null
+    val speaker = if (quote.role == "user") model.t("我", "Me") else model.memberName(model.selection.bot)
+    Row(modifier.testTag("quote-${quote.message_id}")
+        .clickable(enabled = available, role = Role.Button, onClickLabel = model.t("查看原文", "View original")) {
+            model.locateMessage(quote.message_id)
+        }.heightIn(min = 48.dp).background(linear.panel, LinearTokens.md).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(painterResource(R.drawable.ic_reply), null, tint = linear.secondary)
+        if (available) Text(speaker, Modifier.widthIn(max = 96.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = linear.ink, style = MaterialTheme.typography.labelMedium)
+        Text(if (available) quote.content.orEmpty() else model.t("原文不可用", "Original unavailable"),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -886,7 +929,9 @@ internal fun messageTime(value: String, zone: ZoneId = ZoneId.systemDefault()): 
 }
 
 internal val Message.transcriptText: String?
-    get() = text.takeIf { it.isNotBlank() && (role == "user" ||
+    get() = if (isQuestion) listOf(text, question_card?.description, question_card?.worker_decision?.summary,
+        question_card?.title).firstOrNull { !it.isNullOrBlank() }
+    else text.takeIf { it.isNotBlank() && (role == "user" ||
         (task_card == null && question_card?.collaboration == null && !isApproval && it != question_card?.worker_decision?.summary)) }
 
 internal val Message.isSettled: Boolean
@@ -894,15 +939,31 @@ internal val Message.isSettled: Boolean
 
 @Composable
 private fun MessageTimestamp(model: AppModel, id: String, value: String, copyText: String? = null, user: Boolean = false,
-                             modifier: Modifier = Modifier) {
+                             modifier: Modifier = Modifier, message: Message? = null) {
     val time = remember(value) { messageTime(value) }
-    if (time == null && copyText == null) return
-    Row(modifier.testTag("message-time-$id"), horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        if (copyText != null && !user) MessageCopy(model, id, copyText)
-        if (time != null) Text(time, color = linear.weak, maxLines = 1,
+    val canReply = message?.replyTarget != null
+    if (time == null && copyText == null && !canReply) return
+    Row(modifier.testTag("message-time-$id"), verticalAlignment = Alignment.CenterVertically) {
+        @Composable fun stamp() {
+            if (time != null) Text(time, color = linear.weak, maxLines = 1,
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum"))
-        if (copyText != null && user) MessageCopy(model, id, copyText)
+        }
+        if (user) stamp()
+        if (copyText != null) MessageCopy(model, id, copyText)
+        if (canReply) MessageAction("message-reply-$id", model.t("回复", "Reply"), R.drawable.ic_reply) {
+            model.setReply(model.selection.conversation, message)
+        }
+        if (!user) stamp()
+    }
+}
+
+@Composable
+private fun MessageAction(tag: String, label: String, icon: Int, action: () -> Unit) {
+    TooltipBox(positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
+        IconButton(action, Modifier.size(48.dp).testTag(tag)) {
+            Icon(painterResource(icon), label, tint = linear.weak)
+        }
     }
 }
 
@@ -910,16 +971,14 @@ private fun MessageTimestamp(model: AppModel, id: String, value: String, copyTex
 private fun MessageCopy(model: AppModel, id: String, text: String) {
     val context = LocalContext.current
     val label = model.t("复制", "Copy")
-    // Compose expands the touch target of a clickable icon to the system minimum.
-    Icon(painterResource(R.drawable.ic_copy), label, tint = linear.weak,
-        modifier = Modifier.size(14.dp).testTag("message-copy-$id").clickable(role = Role.Button) {
+    MessageAction("message-copy-$id", label, R.drawable.ic_copy) {
             try {
                 context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, text))
                 model.showOperationToast("已复制", "Copied")
             } catch (_: SecurityException) {
                 model.showOperationToast("复制失败，请手动复制。", "Copy failed. Copy manually.", error = true)
             }
-        })
+    }
 }
 
 @Composable
@@ -938,9 +997,8 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
             }
             Surface(
                 shape = LinearTokens.lg,
-                color = linear.userBubble,
-                border = if (highlighted) BorderStroke(1.5.dp, linear.link.copy(alpha = pulse))
-                else BorderStroke(1.dp, linear.hairline),
+                color = if (highlighted) androidx.compose.ui.graphics.lerp(linear.userBubble, linear.selectionBg, pulse) else linear.userBubble,
+                border = BorderStroke(1.dp, linear.hairline),
                 tonalElevation = 0.dp,
                 modifier = Modifier.widthIn(max = if (wide) 580.dp else 320.dp).testTag(if (highlighted) "search-message-highlight-${message.id}" else "message-${message.id}")
             ) {
@@ -948,6 +1006,7 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                     Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    message.quote?.let { QuoteLink(model, it) }
                     if (text != null) SharedMarkdown(text)
                     MessageAttachments(model, conversation.id, message.attachments)
                     message.localFiles.forEach { DeviceFileChip(model, it) }
@@ -957,7 +1016,7 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
             }
             val sending = turn?.failed == false || message.status == "queued" || (message.status == "sending" && message.turnId.isNullOrBlank())
             MessageTimestamp(model, message.id, message.createdAt, text.takeIf { turn == null && message.isSettled }, user = true,
-                modifier = if (sending) Modifier.testTag("local-sending")
+                message = message, modifier = if (sending) Modifier.testTag("local-sending")
                 .semantics { stateDescription = model.t("发送中", "Sending") } else Modifier)
         }
         UserAvatar(model, size = 28.dp, fallbackInitial = model.profileNickname.firstOrNull()?.uppercase(),

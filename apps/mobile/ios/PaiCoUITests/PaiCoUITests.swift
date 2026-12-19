@@ -3382,6 +3382,109 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    // Run one action on a shut-down iPhone or iPad with the isolated command in ChatReplyTests.
+    @MainActor func testReplyDraftLight() { replyDraft(dark: false) }
+    @MainActor func testReplyDraftDark() { replyDraft(dark: true) }
+
+    @MainActor func testReplyHistory() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-replies", "--preview-reply-history", "--preview-zh", "--preview-light"]
+        app.launch()
+        let session = app.buttons["skiff-sidebar-session-replies"]
+        XCTAssertTrue(session.waitForExistence(timeout: 15))
+        session.tap()
+        let next = app.buttons["skiff-reply-next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        for id in ["time", "place"] {
+            let destination = app.buttons["skiff-message-reply-" + id]
+            XCTAssertFalse(destination.isHittable)
+            next.tap()
+            replyDestination(destination, above: next, capture: "history-" + id)
+        }
+    }
+
+    @MainActor private func replyDestination(_ target: XCUIElement, above pill: XCUIElement, capture: String) {
+        // Capture after the scroll animation, inside the 1.5 s highlight.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.55))
+        XCTAssertTrue(target.isHittable)
+        XCTAssertLessThanOrEqual(target.frame.midY, pill.frame.minY)
+        screenshot(capture)
+    }
+
+    @MainActor func testReplyToSelf() { replyDraft(dark: false, sendTo: "mine") }
+    @MainActor func testReplyToPai() { replyDraft(dark: true, sendTo: "pai") }
+
+    @MainActor private func replyDraft(dark: Bool, sendTo: String? = nil) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        let style = dark ? "dark" : "light"
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-replies", "--preview-" + style,
+                               dark ? "--preview-en" : "--preview-zh"]
+        app.launch()
+        let session = app.buttons["skiff-sidebar-session-replies"]
+        XCTAssertTrue(session.waitForExistence(timeout: 15))
+        session.tap()
+        let next = app.buttons["skiff-reply-next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        XCTAssertTrue(next.label.contains("2"))
+        let draft = app.buttons["skiff-reply-draft"]
+        XCTAssertFalse(draft.exists)
+        for id in sendTo.map({ [$0] }) ?? ["mine", "pai"] {
+            let reply = app.buttons["skiff-message-reply-" + id]
+            let copy = app.buttons["skiff-message-copy-" + id]
+            XCTAssertGreaterThanOrEqual(reply.frame.height, 44)
+            XCTAssertLessThanOrEqual(copy.frame.maxX, reply.frame.minX + 0.1)
+            reply.tap()
+            XCTAssertTrue(draft.waitForExistence(timeout: 3))
+            XCTAssertTrue(draft.label.contains(id == "mine" ? (dark ? "Me" : "我") : (dark ? "park" : "公园")))
+            if sendTo != nil {
+                let editor = app.textViews["skiff-chat-composer"]
+                editor.tap()
+                editor.typeText("Sunday")
+                app.buttons["skiff-send-message"].tap()
+                XCTAssertTrue(draft.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(next.label.contains("2"))
+                let quote = app.buttons["skiff-quote-" + id]
+                XCTAssertTrue(quote.waitForExistence(timeout: 3))
+                quote.tap()
+                replyDestination(reply, above: next, capture: "ordinary-" + id)
+                return
+            }
+            app.buttons["skiff-reply-clear"].tap()
+            XCTAssertFalse(draft.exists)
+        }
+        next.tap()
+        XCTAssertTrue(draft.label.contains(dark ? "leave" : "出发"))
+        next.tap()
+        let target = dark ? "exhibition" : "展览"
+        XCTAssertTrue(draft.label.contains(target))
+        let editor = app.textViews["skiff-chat-composer"]
+        editor.tap()
+        editor.typeText("Art")
+        next.tap()
+        XCTAssertTrue(draft.label.contains(target))
+        XCTAssertEqual(editor.value as? String, "Art")
+        next.tap()
+        replyDestination(app.buttons["skiff-reply-status-place"], above: next, capture: "draft-" + style)
+        app.buttons["skiff-reply-clear"].tap()
+        XCTAssertFalse(draft.exists)
+        XCTAssertEqual(editor.value as? String, "Art")
+        app.buttons["skiff-message-reply-place"].tap()
+        app.buttons["skiff-send-message"].tap()
+        let quote = app.buttons["skiff-quote-place"]
+        XCTAssertTrue(quote.waitForExistence(timeout: 6))
+        XCTAssertTrue(next.label.contains("1"))
+        XCTAssertTrue(draft.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["skiff-reply-status-place"].label, dark ? "Replied" : "已回复")
+        quote.tap()
+        replyDestination(app.buttons["skiff-reply-status-place"], above: next, capture: "original-" + style)
+        app.buttons["skiff-reply-status-place"].tap()
+        replyDestination(quote, above: next, capture: "answer-" + style)
+    }
+
     @MainActor func testMessageTimestamps() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -3406,7 +3509,7 @@ final class PaiCoUITests: XCTestCase {
                 let rect = body.frame
                 let user = id == "request" || id == "follow-up"
                 print("Timestamp \(device) \(theme) \(id) body \(rect) time \(stamp)")
-                XCTAssertEqual(stamp.minY - rect.maxY, 4, accuracy: 1)
+                XCTAssertEqual(stamp.minY - rect.maxY, (id == "notes" || id == "progress") ? 4 : 11, accuracy: 1)
                 let copy = app.buttons["skiff-message-copy-" + id]
                 if id == "notes" || id == "progress" {
                     XCTAssertFalse(copy.exists)
@@ -3414,7 +3517,7 @@ final class PaiCoUITests: XCTestCase {
                 } else {
                     XCTAssertEqual(copy.label, zh ? "复制" : "Copy")
                     let icon = copy.frame
-                    XCTAssertEqual(icon.height, 32, accuracy: 0.01)
+                    XCTAssertEqual(icon.height, 44, accuracy: 0.01)
                     XCTAssertEqual(icon.midY, stamp.midY, accuracy: 1)
                     XCTAssertEqual(user ? rect.maxX - icon.midX : icon.midX - rect.minX, 7, accuracy: 1)
                     XCTAssertGreaterThan(user ? icon.midX - stamp.maxX : stamp.minX - icon.midX, 10)

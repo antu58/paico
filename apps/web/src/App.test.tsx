@@ -3631,6 +3631,73 @@ describe("workspace delta and multi-device streaming renderer",()=>{
   });
 });
 
+it("chat reply keeps a question open until the service confirms it",async()=>{
+  const state=await api.load(),session=state.sessions[0];
+  session.messages=[{message_id:"q",role:"assistant",reply_kind:"question",created_at:session.updated_at,content:"When?"}];
+  let admit!:()=>void;
+  const send=vi.fn<SkiffApi["send"]>(req=>new Promise(resolve=>{
+    admit=()=>{
+      session.messages.push({message_id:"answer",role:"user",created_at:session.updated_at,content:req.content,
+        client_message_id:req.client_message_id,quote:{message_id:"q",role:"assistant",content:"When?"}});
+      resolve(structuredClone(state));
+    };
+  }));
+  bridge.apiOverride={...api,load:async()=>structuredClone(state),send};
+  await render();
+  const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+  await click(host.querySelector<HTMLButtonElement>(".reply-bookmark")!);
+  await typeText(input,"Monday");
+  await click(host.querySelector<HTMLButtonElement>(".send-button")!);
+  expect(host.querySelector(".reply-status")?.textContent).toBe("待回复");
+  await typeText(input,"Different draft");
+  await act(async()=>admit());
+  expect(input.value).toBe("Different draft");
+  expect(host.querySelector(".reply-status")?.textContent).toBe("待回复");
+  expect(host.querySelector(".reply-bookmark")?.textContent).toContain("1");
+  expect(host.querySelectorAll("#message-answer")).toHaveLength(1);
+});
+
+it.each(["retry","lost","same-key conflict","second client","changed version"])("chat reply handles %s without retargeting",async scenario=>{
+  const state=await api.load(),session=state.sessions[0];
+  session.messages=["one","two"].map(message_id=>({message_id,role:"assistant",reply_kind:"question",
+    created_at:session.updated_at,content:message_id,question_card:{kind:"item-decision",version:7}}));
+  const sync=vi.fn(async()=>structuredClone(state));
+  const send=vi.fn<SkiffApi["send"]>().mockImplementation(async req=>{
+    const conflict=scenario==="same-key conflict" || scenario==="second client";
+    if(scenario==="changed version")session.messages[0].question_card!.version=8;
+    if(scenario==="lost" || conflict || send.mock.calls.length===2){
+      const id=scenario==="same-key conflict"?"two":req.reply!.id;
+      session.messages.find(m=>m.message_id===id)!.card_status="confirmed";
+      session.messages.push({message_id:"answer",role:"user",created_at:session.updated_at,content:req.content,
+        client_message_id:scenario==="second client"?"other":req.client_message_id,quote:{message_id:id,role:"assistant",content:id}});
+    }
+    if(send.mock.calls.length===1)throw new RemoteRequestError("failure",conflict || scenario==="changed version"?409:502);
+    return structuredClone(state);
+  });
+  bridge.apiOverride={...api,load:async()=>structuredClone(state),sync,send};
+  await render();
+  const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+  const submit=()=>click(host.querySelector<HTMLButtonElement>(".send-button")!);
+  await click(host.querySelector<HTMLButtonElement>("#message-one .message-reply")!);
+  await typeText(input,"ok");
+  await submit();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(sync).toHaveBeenCalledWith(expect.objectContaining({sessionIds:[session.session_id],domains:["projects"]}));
+  const first=send.mock.calls[0][0];
+  expect(first.reply).toEqual({id:"one",kind:"question",version:7});
+  expect(input.value).toBe(scenario==="lost"?"":"ok");
+  const quote=host.querySelector(".composer .quote-link");
+  if(scenario==="lost")expect(quote).toBeNull();
+  else expect(quote?.textContent).toContain(scenario==="changed version" || scenario==="second client"?"原文不可用":"one");
+  if(scenario==="retry"){
+    await submit();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][0]).toMatchObject({reply:first.reply,client_message_id:first.client_message_id});
+    expect(input.value).toBe("");
+  }
+  if(scenario==="lost" || scenario==="retry")expect(host.querySelectorAll("#message-answer")).toHaveLength(1);
+});
+
 it.each([false,true])("keeps failed sends, retrying the immutable intent or reconciling a lost receipt (%s)",async committed=>{
   let state=await api.load(),reject!:(e:Error)=>void;
   const send=vi.fn<SkiffApi["send"]>().mockImplementationOnce(()=>new Promise((_resolve,no)=>{reject=no;}));

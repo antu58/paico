@@ -480,7 +480,7 @@ data class QuestionCard(val kind: String, val title: String, val name: String, v
             row.obj("workspace_action")?.takeIf { row.str("kind") == "workspace-action" && it.str("proposal_id").isNotBlank() }?.let(WorkspaceAction::from),
             row.str("task_id").ifBlank { null }, row.str("activity_id").ifBlank { null }, row.str("approval_id").ifBlank { null },
             row.str("expires_at").ifBlank { null }, row.str("operation").ifBlank { null }, row.str("target").ifBlank { null },
-            row.str("version").toLongOrNull(), row.str("decision"))
+            row["version"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toLongOrNull(), row.str("decision"))
     }
 }
 data class RouteOption(val id: String, val name: String, val online: Boolean, val engines: List<String>, val recommended: Boolean = false)
@@ -574,6 +574,8 @@ data class SecretExportCard(val items: List<Item>, val note: String? = null) {
     data class Item(val id: String, val handle: String)
 }
 
+data class MessageQuote(val message_id: String, val role: String? = null, val content: String? = null)
+
 data class Message(val role: String, val text: String, val id: String = "", val question_card: QuestionCard? = null,
                    val execution_route: ExecutionRoute? = null, val created_project_id: String? = null, val created_group_id: String? = null,
                    val attachments: List<Attachment> = emptyList(),
@@ -581,7 +583,8 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val attachment_count: Int = attachments.size, val turnId: String? = null, val replyToMessageId: String? = null,
                    val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null,
                    val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null, val retryable: Boolean? = null, val task_card: HandoffCard? = null,
-                   val secret_export_card: SecretExportCard? = null, val resource: MessageResource? = null) {
+                   val secret_export_card: SecretExportCard? = null, val resource: MessageResource? = null,
+                   val replyKind: String? = null, val quote: MessageQuote? = null) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" && activityTurnId == null &&
             (turnId == turn || (owner != null && replyToMessageId == owner) || id == messageId)
@@ -633,7 +636,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     }
     val pendingWorkspaceAction get() = isPendingCard && question_card?.kind == "workspace-action" && question_card.workspace_action != null
     val pendingWorkerDecision get() = isPendingCard && question_card?.kind == "worker-decision" && question_card.worker_decision?.actionable == true
-    fun wire() = json("id" to id, "role" to role, "content" to text, "created_at" to createdAt, "question_card" to question_card, "task_card" to task_card, "secret_export_card" to secret_export_card, "resource_card" to resource?.wire(),
+    fun wire() = json("id" to id, "role" to role, "content" to text, "reply_kind" to replyKind, "quote" to quote, "created_at" to createdAt, "question_card" to question_card, "task_card" to task_card, "secret_export_card" to secret_export_card, "resource_card" to resource?.wire(),
         "execution_route" to execution_route, "created_project_id" to created_project_id, "created_group_id" to created_group_id, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
         "attachment_count" to attachment_count,
@@ -649,7 +652,10 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             row.str("interrupted") == "true", row.obj("source")?.let(MessageSource::from), row.obj("engine_switch")?.decode<EngineSwitch>(),row.str("client_message_id").ifBlank { null }, row.rows("local_files").map(DeviceFileRef::from),
             row.str("created_at"), row.str("activity_turn_id").ifBlank { null }, row.str("retryable").toBooleanStrictOrNull(), row.obj("task_card")?.decode<HandoffCard>(),
             row.obj("secret_export_card")?.decode<SecretExportCard>(),
-            if (row.str("role") == "assistant") row.obj("resource_card")?.let { MessageResource.parse(it, row.str("id")) } else null)
+            if (row.str("role") == "assistant") row.obj("resource_card")?.let { MessageResource.parse(it, row.str("id")) } else null,
+            row.str("reply_kind").ifBlank { null }, row.obj("quote")?.let {
+                MessageQuote(it.str("message_id"), it.str("role").ifBlank { null }, it.str("content").ifBlank { null })
+            })
     }
 }
 
@@ -1320,14 +1326,21 @@ class Repository(
                                       agent: Agent? = null, attachmentIds: List<String> = emptyList(),
                                       interrupt: Boolean = false, newSessionId: String? = null,
                                       clientMessageId: String? = newDraftSessionId(),
-                                      localFiles: List<DeviceFileRef> = emptyList()): JsonObject {
+                                      localFiles: List<DeviceFileRef> = emptyList(), reply: ReplyTarget? = null): JsonObject {
         require(!execute || (attachmentIds.isEmpty() && localFiles.isEmpty()))
         require(localFiles.size <= MAX_CHAT_DEVICE_FILES)
         require(newSessionId == null || (conversation.isBlank() && attachmentIds.isEmpty() &&
             newSessionId.matches(Regex("[0-9a-f]{32}")) && !clientMessageId.isNullOrBlank() &&
             clientMessageId.toByteArray(Charsets.UTF_8).size <= 128))
-        val payload = json("message" to message, "execute" to execute, "attachment_ids" to attachmentIds,
-            "delivery" to if (interrupt) "interrupt" else "queue")
+        val payload = json("message" to message, "delivery" to if (interrupt) "interrupt" else "queue")
+        if (reply != null) {
+            require(!execute && conversation.isNotBlank() && !clientMessageId.isNullOrBlank() && reply.valid)
+            payload.addProperty("quoted_message_id", reply.id)
+        } else payload.addProperty("execute", execute)
+        if (reply?.question == true) {
+            require(message.isNotBlank() && !interrupt && agent == null && attachmentIds.isEmpty() && localFiles.isEmpty())
+            reply.version?.let { payload.addProperty("expected_version", it) }
+        } else payload.add("attachment_ids", gson.toJsonTree(attachmentIds))
         if (localFiles.isNotEmpty()) payload.add("local_files", gson.toJsonTree(localFiles.distinctBy(DeviceFileRef::key)))
         payload.addProperty("client_message_id", clientMessageId ?: newDraftSessionId())
         if (newSessionId != null) {
