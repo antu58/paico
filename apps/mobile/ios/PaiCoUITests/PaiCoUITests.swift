@@ -1384,7 +1384,7 @@ final class PaiCoUITests: XCTestCase {
             let developer = row("preview-member")
             let oldOnly = row("preview-independent-manager")
             let pen = compose("preview-manager")
-            let header = app.buttons["skiff-add-member"]
+            let plus = app.buttons["skiff-add-member"]
             let statuses = [
                 ("running", zh ? "进行中" : "Running"),
                 ("attention", zh ? "需要你" : "Needs you"),
@@ -1392,10 +1392,11 @@ final class PaiCoUITests: XCTestCase {
                 ("read", zh ? "已完成，已读" : "Completed, read")
             ]
             XCTAssertTrue(secretary.waitForExistence(timeout: 10))
-            XCTAssertTrue(header.exists)
+            XCTAssertTrue(plus.exists)
             XCTAssertTrue(pen.exists)
-            XCTAssertGreaterThanOrEqual(pen.frame.width, 43)
-            XCTAssertGreaterThanOrEqual(pen.frame.height, 43)
+            XCTAssertGreaterThanOrEqual(pen.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(pen.frame.height, 44)
+            XCTAssertEqual(pen.frame.midY, manager.frame.midY, accuracy: 1.5)
             XCTAssertGreaterThanOrEqual(secretary.frame.height, 44)
             XCTAssertEqual(secretary.label, zh ? "艾拉" : "Ella")
             XCTAssertEqual(manager.label, zh ? "项目助手" : "Project assistant")
@@ -1409,15 +1410,36 @@ final class PaiCoUITests: XCTestCase {
                 let session = thread(id)
                 XCTAssertTrue(session.exists, id)
                 XCTAssertEqual(session.value as? String, label, id)
-                XCTAssertGreaterThanOrEqual(session.frame.height, 43)
+                XCTAssertGreaterThanOrEqual(session.frame.height, 44)
                 XCTAssertEqual(session.frame.minX - secretary.frame.minX, 0, accuracy: 1.5, id)
                 // Its fixed 44pt status column ends at the row trailing edge.
                 XCTAssertEqual(session.frame.maxX - 22, pen.frame.midX, accuracy: 1.5, id)
             }
-            XCTAssertEqual(header.frame.midX, pen.frame.midX, accuracy: 1.5)
+            if phone {
+                XCTAssertEqual(plus.frame.midX, pen.frame.midX, accuracy: 1.5)
+            } else {
+                let title = app.staticTexts["skiff-workspace-title"].frame
+                let toggle = app.buttons["skiff-toggle-sidebar"]
+                for button in [plus, toggle] {
+                    XCTAssertTrue(button.isHittable)
+                    XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+                    XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+                    XCTAssertEqual(button.frame.midY, title.midY, accuracy: 1.5)
+                }
+                XCTAssertLessThanOrEqual(title.maxX, plus.frame.minX)
+                XCTAssertLessThanOrEqual(plus.frame.maxX, toggle.frame.minX)
+                // The header ends 6 pt from the sidebar edge, the rows 8 pt.
+                XCTAssertEqual(toggle.frame.maxX, pen.frame.maxX + 2, accuracy: 1.5)
+                print("Sidebar metrics \(suffix) title \(title) add \(plus.frame) toggle \(toggle.frame) pen \(pen.frame)")
+            }
             screenshot("B2 four states " + suffix)
 
             if !phone {
+                plus.tap()
+                let form = app.textViews["skiff-member-description"]
+                XCTAssertTrue(form.waitForExistence(timeout: 5))
+                app.buttons[zh ? "取消" : "Cancel"].tap()
+                XCTAssertTrue(form.waitForNonExistence(timeout: 5))
                 thread("read").tap()
                 XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-read"].isSelected)
                 XCTAssertFalse(app.keyboards.firstMatch.exists, "History selection must not request composer focus")
