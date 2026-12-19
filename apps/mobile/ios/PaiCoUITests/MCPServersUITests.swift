@@ -56,6 +56,9 @@ final class MCPServersUITests: XCTestCase {
             tap(zh ? "编辑" : "Edit")
             XCTAssertTrue(name.waitForExistence(timeout: 5))
             XCTAssertFalse(app.buttons["mcp-save"].isEnabled)
+            snapshot("edit")
+            tap(zh ? "添加认证头" : "Add header")
+            XCTAssertFalse(app.buttons["mcp-save"].isEnabled)
             tap(zh ? "取消" : "Cancel")
             for confirm in [false, true] {
                 tap("mcp-menu")

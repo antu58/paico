@@ -31,6 +31,31 @@ final class MCPServersTests: XCTestCase {
         XCTAssertThrowsError(try edit.request())
     }
 
+    func testIncompleteReplacementNeverBecomesKeepOrClear() throws {
+        var draft = MCPDraft(server())
+        draft.name = "Changed"
+        draft.setMode(.replace)
+        let valid = MCPDraft.Header(value: UUID().uuidString)
+        for invalid in [MCPDraft.Header(name: "", value: UUID().uuidString),
+                        .init(name: "X-Test"), .init(name: "X-Test", value: " "),
+                        .init(name: "X-Test", value: "a\nb"), .init(name: "Host", value: UUID().uuidString),
+                        .init(name: "authorization", value: UUID().uuidString)] {
+            draft.headers = [valid, invalid]
+            XCTAssertFalse(draft.canSave)
+            XCTAssertThrowsError(try draft.request()) { XCTAssertEqual(MCPFailure($0), .headers) }
+        }
+        draft.headers = []
+        XCTAssertFalse(draft.canSave)
+        XCTAssertThrowsError(try draft.request())
+        draft.headers = [valid]
+        XCTAssertTrue(draft.canSave)
+        _ = try draft.request()
+        draft.setURL("https://example.org/other")
+        XCTAssertFalse(draft.canSave)
+        draft.setMode(.clear)
+        XCTAssertTrue(draft.canSave)
+    }
+
     func testValidationAndRequestLimit() throws {
         for raw in ["http://example.org", "https://user@example.org", "https://example.org?", "https://example.org#",
                     "https://example.org:444", "https://example.org/../mcp", "https://example.org/x%20y",

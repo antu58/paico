@@ -63,6 +63,13 @@ struct MCPDraft: Identifiable {
     var target: String { url.trimmingCharacters(in: .whitespacesAndNewlines) }
     var probing: Bool { original?.url != target || mode != .keep }
     var changed: Bool { probing || original?.name != trimmedName || original?.enabled != enabled }
+    var invalidHeaders: Bool { mode == .replace && (try? values()) == nil }
+
+    var canSave: Bool {
+        guard changed, !trimmedName.isEmpty, !target.isEmpty else { return false }
+        return !invalidHeaders && !(mode == .keep && authenticated && probing)
+    }
+
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     mutating func setURL(_ value: String) {
@@ -409,7 +416,7 @@ struct MCPServersView: View {
             Section {
                 if directory.stale.contains(row.id) {
                     Text(p.text("刷新失败，显示上次同步的清单。", "Refresh failed. Showing the last synced tools."))
-                        .font(.subheadline).foregroundStyle(ProfileStyle.danger)
+                        .font(.subheadline).foregroundStyle(SkiffTheme.muted)
                 }
                 if row.tools.isEmpty {
                     Text(p.text("暂无工具", "No tools yet")).foregroundStyle(SkiffTheme.muted)
@@ -480,12 +487,18 @@ private struct MCPEditor: View {
     var body: some View {
         Form {
             Section {
-                TextField(p.text("名称", "Name"), text: $draft.name)
-                    .accessibilityIdentifier("mcp-name")
-                TextField("https://example.org/mcp", text: Binding(get: { draft.url }, set: { draft.setURL($0) }),
-                          axis: .vertical)
-                    .keyboardType(.URL).accessibilityLabel(p.text("服务地址", "Server URL"))
-                    .accessibilityIdentifier("mcp-url")
+                VStack(alignment: .leading, spacing: 4) {
+                    SkiffFieldLabel(p.text("名称", "Name")).accessibilityHidden(true)
+                    TextField(p.text("服务名称", "Server name"), text: $draft.name)
+                        .accessibilityIdentifier("mcp-name")
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    SkiffFieldLabel(p.text("公网 HTTPS 地址", "Public HTTPS URL")).accessibilityHidden(true)
+                    TextField("https://example.org/mcp", text: Binding(get: { draft.url }, set: { draft.setURL($0) }),
+                              axis: .vertical)
+                        .keyboardType(.URL).accessibilityLabel(p.text("公网 HTTPS 地址", "Public HTTPS URL"))
+                        .accessibilityIdentifier("mcp-url")
+                }
                 Toggle(p.text("启用", "Enabled"), isOn: $draft.enabled)
             }.listRowBackground(ProfileStyle.card)
             authentication
@@ -518,7 +531,7 @@ private struct MCPEditor: View {
                 SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: directory.busy) {
                     if draft.mode == .clear { clearing = true } else { submit() }
                 }
-                .disabled(directory.busy || draft.name.isEmpty || draft.target.isEmpty || !draft.changed || directory.failure?.needsReload == true)
+                .disabled(directory.busy || !draft.canSave || directory.failure?.needsReload == true)
                 .accessibilityIdentifier("mcp-save")
             }
         }
@@ -528,7 +541,7 @@ private struct MCPEditor: View {
             Button(p.text("取消", "Cancel"), role: .cancel) {}
         } message: { Text(p.text("服务将不再使用原有认证。", "This server will no longer use the saved credentials.")) }
         .onChange(of: phase) { _, phase in
-            if phase == .background { draft.setMode(.keep) }
+            if phase == .background { clearValues() }
         }
         .onDisappear {
             draft.setMode(.keep)
@@ -539,8 +552,10 @@ private struct MCPEditor: View {
     private var authentication: some View {
         Section {
             if draft.authenticated {
-                Text(verbatim: draft.original?.header_names.joined(separator: ", ") ?? "")
-                    .font(.callout).foregroundStyle(SkiffTheme.muted)
+                LabeledContent(p.text("已保存", "Saved")) {
+                    Text(verbatim: draft.original?.header_names.joined(separator: ", ") ?? "")
+                        .foregroundStyle(SkiffTheme.muted)
+                }.font(.callout)
                 Picker(p.text("处理方式", "Action"), selection: Binding(get: { draft.mode }, set: { draft.setMode($0) })) {
                     Text(p.text("不修改", "Keep")).tag(MCPDraft.Mode.keep)
                     Text(p.text("全部替换", "Replace all")).tag(MCPDraft.Mode.replace)
@@ -551,20 +566,27 @@ private struct MCPEditor: View {
                 }
             }
             ForEach($draft.headers) { $header in
-                VStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 4) {
+                    SkiffFieldLabel(p.text("新认证头名称", "New header name")).accessibilityHidden(true)
                     HStack {
-                        TextField(p.text("认证头名称", "Header name"), text: $header.name).keyboardType(.asciiCapable)
-                        Button(role: .destructive) {
-                            draft.headers.removeAll { $0.id == header.id }
-                            if draft.headers.isEmpty { draft.mode = .keep }
-                        } label: {
-                            Image(systemName: "trash").frame(width: 44, height: 44)
+                        TextField(p.text("新认证头名称", "New header name"), text: $header.name)
+                            .keyboardType(.asciiCapable)
+                        if !draft.authenticated || draft.headers.count > 1 {
+                            Button(role: .destructive) {
+                                draft.headers.removeAll { $0.id == header.id }
+                                if draft.headers.isEmpty { draft.mode = .keep }
+                            } label: {
+                                Image(systemName: "trash").frame(width: 44, height: 44)
+                            }
+                            .buttonStyle(.borderless).accessibilityLabel(p.text("移除认证头", "Remove header"))
                         }
-                        .buttonStyle(.borderless).accessibilityLabel(p.text("移除认证头", "Remove header"))
                     }
-                    SecureField(p.text("认证值", "Header value"), text: $header.value)
+                    SecureField(p.text("新认证值", "New header value"), text: $header.value)
                         .textContentType(.oneTimeCode).privacySensitive().keyboardType(.asciiCapable).frame(minHeight: 44)
                 }
+            }
+            if draft.invalidHeaders && draft.headers.allSatisfy({ !$0.name.isEmpty && !$0.value.isEmpty }) {
+                Text(MCPFailure.headers.message(p)).font(.footnote).foregroundStyle(ProfileStyle.danger)
             }
             if draft.headers.count < 8 && (!draft.authenticated || draft.mode == .replace) {
                 Button(p.text("添加认证头", "Add header"), systemImage: "plus") {
@@ -572,15 +594,19 @@ private struct MCPEditor: View {
                     else { draft.headers.append(.init(name: "")) }
                 }.frame(minHeight: 44)
             }
-        } header: { Text(p.text("认证头", "Authentication headers")).textCase(nil) }
+        } header: { Text(p.text("认证头（可选）", "Authentication headers (optional)")).textCase(nil) }
         .listRowBackground(ProfileStyle.card)
+    }
+
+    private func clearValues() {
+        for index in draft.headers.indices { draft.headers[index].value = "" }
     }
 
     private func submit() {
         guard !directory.busy else { return }
         do {
             let request = try draft.request()
-            for index in draft.headers.indices { draft.headers[index].value = "" }
+            clearValues()
             Task {
                 if let row = await directory.perform(request) { saved(row.id) }
             }

@@ -280,7 +280,7 @@ private fun McpEditor(model: AppModel, original: McpServer?, busy: Boolean, erro
                         save(name.trim(), url.trim(), enabled, when (mode) {
                             HeaderMode.Keep -> null
                             HeaderMode.Clear -> emptyList()
-                            HeaderMode.Replace -> fields.toList()
+                            HeaderMode.Replace -> fields.toList().ifEmpty { return@TextButton }
                         })
                         clearValues()
                     }, Modifier.testTag("mcp-save"), enabled = changed && name.isNotBlank() && url.isNotBlank() &&
@@ -335,9 +335,11 @@ private fun McpEditor(model: AppModel, original: McpServer?, busy: Boolean, erro
                     Row(verticalAlignment = Alignment.Bottom) {
                         LinearInput(key, { fields[index] = it to value }, Modifier.weight(1f).testTag("mcp-key-$index"),
                             enabled = !busy, singleLine = true, label = { Text(t("头名称", "Header name")) })
-                        LinearIconAction("×", t("移除认证头", "Remove header"), enabled = !busy) {
-                            fields.removeAt(index)
-                            if (fields.isEmpty()) reset()
+                        if (stored.isEmpty() || fields.size > 1) {
+                            LinearIconAction("×", t("移除认证头", "Remove header"), enabled = !busy) {
+                                fields.removeAt(index)
+                                if (fields.isEmpty()) reset()
+                            }
                         }
                     }
                     LinearInput(value, { fields[index] = key to it }, Modifier.fillMaxWidth().testTag("mcp-value-$index"),

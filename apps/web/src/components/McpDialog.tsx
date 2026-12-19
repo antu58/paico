@@ -273,8 +273,8 @@ function Editor({row,t,back,pending,conflict,error,save}:{
               defaultValue={row?.header_names[i]??(i===0?"Authorization":"")} placeholder={t("名称","Name")}/>
             <input type="password" autoComplete="new-password" aria-label={t("认证值","Header value")+" "+(i+1)}
               placeholder={t("认证值","Value")} onCopy={e=>e.preventDefault()} onCut={e=>e.preventDefault()}/>
-            <button type="button" className="icon-button" aria-label={t("移除认证头","Remove header")+" "+(i+1)}
-              onClick={()=>keys.length===1?changeMode("keep"):setKeys(keys.filter(k=>k!==id))}><Trash2 size={16}/></button>
+            {(!hasAuth || keys.length>1) && <button type="button" className="icon-button" aria-label={t("移除认证头","Remove header")+" "+(i+1)}
+              onClick={()=>keys.length===1?changeMode("keep"):setKeys(keys.filter(k=>k!==id))}><Trash2 size={16}/></button>}
           </div>)}
           {(!hasAuth || mode==="replace") && keys.length<8 && <button type="button" className="secondary ghost"
             onClick={()=>{setMode("replace");setKeys([...keys,next.current++]);}}><Plus size={16}/>{t("添加认证头","Add header")}</button>}
