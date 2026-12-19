@@ -32,7 +32,7 @@ import {mergeChatReceipt,reconcileWorkspace} from "./api/workspaceSync";
 import {applyResourceCard} from "./api/messageResources";
 import {useChatDrafts,type ChatDraft} from "./api/chatDrafts";
 import {paiCreationMessage} from "./api/paiCreation";
-import {applyActiveStreams,applyStreamEvent,settleLiveChats,streamEvent,visibleChat,conversationReply,type LiveChats} from "./api/chatStreams";
+import {applyActiveStreams,applyStreamEvent,settleLiveChats,streamEvent,visibleChat,conversationReply,LiveChatStore,type LiveChats} from "./api/chatStreams";
 import {createMemorySaveStatusStore,previewMemorySaveMode,previewMemorySaveSample,type MemorySaveStatusStore,type MemorySaveStatuses} from "./api/memorySaveStatus";
 import {
   type Action,
@@ -329,11 +329,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     else setAccountPinned(false);
   }, [mobile]);
   const localTurns = useLocalChatTurns();
-  const [liveChats,setLiveChats]=useState<LiveChats>(()=>new Map());
-  const liveChatsRef=useRef(liveChats);
+  const [liveChatsRef]=useState(()=>new LiveChatStore());
+  const [,bumpStreams]=useState(0);
+  const liveChats=liveChatsRef.current;
   function updateLiveChats(next:LiveChats) {
-    if(next===liveChatsRef.current)return;
-    liveChatsRef.current=next;setLiveChats(next);
+    if(liveChatsRef.update(next))bumpStreams(v=>v+1);
   }
   const [memorySaveStatuses,setMemorySaveStatuses]=useState<MemorySaveStatuses>(()=>new Map());
   const memorySaveStoreRef=useRef<MemorySaveStatusStore|undefined>(undefined);
@@ -1963,6 +1963,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           requestDeleteMember={member => { if (!member.deleting_at) setPendingDeleteMember({id: member.bot_id, name: member.name}); }}
           setPanel={setPanel}
           stream={visibleStream}
+          streamStore={liveChatsRef}
           memorySave={visibleMemorySave}
           userAvatarUrl={userAvatarUrl}
           userName={accountProfile?.name}

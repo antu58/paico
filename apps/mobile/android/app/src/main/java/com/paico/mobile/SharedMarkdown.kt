@@ -148,14 +148,35 @@ private fun InlineMarkdown(node: MarkdownNode, modifier: Modifier = Modifier, bo
     MarkdownLine(rendered, streaming, modifier, weight = if (bold) FontWeight.SemiBold else null)
 }
 
+// References and container blocks may change preceding paragraphs.
+internal class StreamingMarkdown {
+    private var prefix = ""
+    private val sealedBlocks = mutableListOf<MarkdownNode>()
+    private val complex = Regex("^(?:[ \\t>]|[-+*]\\s|\\d+[.)]\\s|`{3}|~{3})|<|\\[", RegexOption.MULTILINE)
+
+    fun blocks(source: String): List<MarkdownNode> {
+        if (!source.startsWith(prefix)) { prefix = ""; sealedBlocks.clear() }
+        val tail = source.substring(prefix.length)
+        if (complex.containsMatchIn(tail)) return parseMarkdown(source).children().toList()
+        val end = tail.lastIndexOf("\n\n")
+        if (end >= 0) {
+            val complete = tail.substring(0, end + 2)
+            sealedBlocks.addAll(parseMarkdown(complete).children())
+            prefix += complete
+        }
+        return sealedBlocks + parseMarkdown(source.substring(prefix.length)).children()
+    }
+}
+
 @Composable
 internal fun SharedMarkdown(note: String, readingMode: Boolean = false, streaming: Boolean = false) {
-    val root = remember(note) { parseMarkdown(note) }
+    val parser = if (streaming) remember { StreamingMarkdown() } else null
+    val blocks = remember(note, streaming) { parser?.blocks(note) ?: parseMarkdown(note).children().toList() }
     var paused by remember(note) { mutableStateOf(false) }
     if (streaming) LaunchedEffect(note) { delay(2000); paused = true }
     SelectionContainer {
         Column(verticalArrangement = Arrangement.spacedBy(if (readingMode) 10.dp else 7.dp)) {
-            root.children().forEach { MarkdownBlock(it, readingMode, streaming && !paused && it.next == null) }
+            blocks.forEachIndexed { index, block -> MarkdownBlock(block, readingMode, streaming && !paused && index == blocks.lastIndex) }
         }
     }
 }

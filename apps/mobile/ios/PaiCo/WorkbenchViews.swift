@@ -227,7 +227,7 @@ struct WorkspaceList: View {
     var tabletRoot = false
 
     private var search: String { area == .nodes ? "" : localSearch }
-    private var w: Workspace { state.workspace }
+    private var w: Workspace { area == .nodes ? state.deviceWorkspace : state.workspace }
 
     init(area: Area, selected: String? = nil, selectedSession: String? = nil,
          select: ((String, String?) -> Void)? = nil, chooseArea: ((Area) -> Void)? = nil,
@@ -758,7 +758,7 @@ struct ProjectActivityListView: View {
         switch activity.activity_type {
         case "device_run":
             if let nodeID = activity.node_id,
-               let node = state.workspace.nodes.first(where: { $0.id == nodeID }) {
+               let node = state.deviceWorkspace.nodes.first(where: { $0.id == nodeID }) {
                 return node.localizedDisplayName(chinese: p.chinese)
             }
             if activity.node_id == "cloud" { return p.text("派派引擎", "Pai Engine") }
@@ -1012,7 +1012,7 @@ private struct TaskTimeline: View {
     private func action(_ item: ProjectActivity) -> String {
         switch item.activity_type {
         case "device_run":
-            let node = state.workspace.nodes.first { $0.id == item.node_id }
+            let node = state.deviceWorkspace.nodes.first { $0.id == item.node_id }
             let device = node?.localizedDisplayName(chinese: p.chinese) ?? item.node_alias ?? item.node_name ?? p.text("设备", "device")
             let title = item.action_title ?? p.text("任务", "a task")
             return p.text("使用 \(device) 执行\(title)", "ran \(title) on \(device)")
@@ -1658,7 +1658,7 @@ struct ProjectActiveTaskRow: View {
 
     private var label: some View {
         let nodeID = task.node_id ?? state.workspace.workers.first(where: { $0.id == task.worker_id })?.node_id
-        let nodeName = state.workspace.nodes.first { $0.id == nodeID }?.localizedDisplayName(chinese: p.chinese) ?? task.node_name
+        let nodeName = state.deviceWorkspace.nodes.first { $0.id == nodeID }?.localizedDisplayName(chinese: p.chinese) ?? task.node_name
         return HStack(alignment: .top, spacing: 8) {
             Group {
                 switch task.status {
@@ -1934,7 +1934,7 @@ struct WorkspaceDetail: View {
                                     showsBackButton: showsBackButton).id(skill.id)
                 } else { unavailable }
             case .nodes:
-                if let node = state.workspace.nodes.first(where: { $0.id == id }) {
+                if let node = state.deviceWorkspace.nodes.first(where: { $0.id == id }) {
                     NodeDetail(node: node, showsBackButton: showsBackButton)
                 } else { unavailable }
             case .tasks, .me, .search, .schedules: unavailable

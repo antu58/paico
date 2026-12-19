@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {applyActiveStreams,applyStreamEvent,settleLiveChats,conversationReply,visibleChat,type LiveChats} from "./chatStreams";
+import {LiveChatStore,applyActiveStreams,applyStreamEvent,settleLiveChats,conversationReply,visibleChat,type LiveChats} from "./chatStreams";
 import {previewSeed} from "./seed";
 import {emptySession} from "./sessions";
 import type {WorkspaceEvent} from "./notifications";
@@ -10,6 +10,23 @@ const session={...emptySession("s","b"),status:"running" as const,active_turn_id
 const workspace={...previewSeed(),sessions:[session]};
 
 describe("cross-device streamed replies",()=>{
+  it("routes 100 deltas only to the same session and turn",()=>{
+    const store=new LiveChatStore();
+    store.update(applyStreamEvent(store.current,piece("delta",1,{delta:"first"})));
+    let active=0, other=0;
+    const body=store.body("s","turn");
+    const unsubscribe=body.subscribe(()=>active++);
+    store.body("s","retired").subscribe(()=>other++);
+    store.body("other","turn").subscribe(()=>other++);
+    for(let seq=2;seq<=101;seq++)
+      expect(store.update(applyStreamEvent(store.current,piece("delta",seq,{delta:"x"})))).toBe(false);
+    expect([active,other,store.current.get("s")?.seq]).toEqual([100,0,101]);
+    expect(body.read()).toBe("first"+"x".repeat(100));
+    unsubscribe();
+    store.update(applyStreamEvent(store.current,piece("snapshot",101,{text:"rewrite"})));
+    expect(body.read()).toBe("rewrite");
+    expect(active).toBe(100);
+  });
   it("shows only a live foreground reply before its first frame and fences stale session summaries",()=>{
     const chats:LiveChats=new Map();
     expect(conversationReply(chats,session)).toMatchObject({turn_id:"turn",reply:""});

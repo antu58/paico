@@ -1061,8 +1061,8 @@ struct Workbench: View {
 
     private var tabletNodesArea: some View {
         let selected = nodePath.last.flatMap { destination in
-            state.workspace.physicalNodes.first { $0.id == destination.id }
-        } ?? state.workspace.nodesByName(p).first
+            state.deviceWorkspace.physicalNodes.first { $0.id == destination.id }
+        } ?? state.deviceWorkspace.nodesByName(p).first
         return HStack(spacing: 0) {
             VStack(spacing: 0) {
                 TabletSidebarHeader(leading: {
@@ -1946,7 +1946,7 @@ private struct UploadTargetSetting: View {
     @EnvironmentObject private var state: AppState
     @State private var saving = false
 
-    private var computers: [Node] { state.workspace.nodes.filter(\.isUploadComputer) }
+    private var computers: [Node] { state.deviceWorkspace.nodes.filter(\.isUploadComputer) }
     private var cloud: String { p.text("个人云空间", "Personal Cloud Space") }
     private func title(_ node: Node) -> String {
         node.displayName + " · " + (node.online ? p.text("在线", "Online") : p.text("离线", "Offline"))
@@ -2032,7 +2032,7 @@ private struct SettingsDestination: View {
         case .secrets: SecretsView()
         case .mcp: MCPServersView().id(state.workspace.account?.user_id)
         case .engine:
-            if let node = state.workspace.nodes.first(where: \.isCloud) {
+            if let node = state.deviceWorkspace.nodes.first(where: \.isCloud) {
                 NodeDetail(node: node)
             } else {
                 ContentUnavailableView {
@@ -2049,7 +2049,7 @@ private struct PaiEngineCard: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     let showsSummary: Bool
-    private var node: Node? { state.workspace.nodes.first(where: \.isCloud) }
+    private var node: Node? { state.deviceWorkspace.nodes.first(where: \.isCloud) }
     private var summary: String {
         let setup = state.workspace.cloudSetup
         if setup?.user_managed_models == false { return p.text("平台统一配置", "Managed by the platform") }

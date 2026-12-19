@@ -1573,7 +1573,8 @@ struct ReplyTarget: Codable, Equatable {
     }
 
     func source(in session: Conversation) -> ChatMessage? {
-        session.messages.first { $0.id == id && $0.replyTarget == self }
+        guard let row = session.history.byID[id], row.replyTarget == self else { return nil }
+        return row
     }
 }
 
@@ -1712,6 +1713,106 @@ struct RuntimeActivity: Codable, Equatable {
     }
 }
 
+// Immutable message versions share one derived index across value copies.
+// Only structural stream changes supply a different placeholder.
+final class ChatHistory: Equatable {
+    let messages: [ChatMessage]
+    init(_ messages: [ChatMessage]) { self.messages = messages }
+    static func == (lhs: ChatHistory, rhs: ChatHistory) -> Bool { lhs === rhs || lhs.messages == rhs.messages }
+
+    lazy var byID = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    lazy var questions = messages.filter(\.awaitingReply)
+    lazy var answers = Dictionary(messages.compactMap { row -> (String, ChatMessage)? in
+        guard row.user, let quote = row.quote, quote.available else { return nil }
+        return (quote.message_id, row)
+    }, uniquingKeysWith: { first, _ in first })
+    lazy var blocking = Set(messages.filter(\.pendingCard).flatMap { [$0.turn_id, $0.activity_turn_id].compactMap { $0 } })
+    private lazy var completed: Set<String> = {
+        var turns = Set<String>()
+        for row in messages {
+            if row.user, row.status == "failed", let turn = row.turn_id { turns.insert(turn) }
+            guard row.completes(nil, messageID: row.id) else { continue }
+            if let turn = row.turn_id { turns.insert(turn) }
+            if let id = row.reply_to_message_id, let owner = byID[id], owner.user, let turn = owner.turn_id { turns.insert(turn) }
+        }
+        return turns
+    }()
+    func persisted(_ turn: String, messageID: String? = nil) -> Bool {
+        completed.contains(turn) || messageID.flatMap { byID[$0] }?.completes(turn, messageID: messageID) == true
+    }
+    // An idle direct send is persisted as queued before its first turn is claimed.
+    lazy var waitingQueue: [ChatMessage] = {
+        var rows = messages.filter { $0.user && $0.status == "queued" && $0.awaiting_claim != true }
+        // Legacy servers have no admission fact. Never consult a later stream turn.
+        if let head = rows.first, head.awaiting_claim == nil, head.source == nil, head.client_message_id?.isEmpty == false {
+            rows.removeFirst()
+        }
+        return rows
+    }()
+
+    private lazy var ordered: [ChatMessage] = {
+        // Sort once per row, not once per comparison. Swift's sort is stable.
+        var seen = Set<String>()
+        var keys = Set<String>()
+        let rows = messages.filter {
+            guard seen.insert($0.id).inserted, !$0.system || $0.engine_switch == nil else { return false }
+            if $0.user, let key = $0.client_message_id, !key.isEmpty { return keys.insert(key).inserted }
+            return true
+        }
+            .map { ($0, $0.timelineMicros) }.sorted { $0.1 < $1.1 }.map(\.0)
+        return rows
+    }()
+
+    private var last: (live: ChatMessage?, rows: [ChatMessage])?
+    func timeline(_ live: ChatMessage?) -> [ChatMessage] {
+        if let last, last.live == live { return last.rows }
+        let rows = arrange(live)
+        last = (live, rows)
+        return rows
+    }
+    private func arrange(_ live: ChatMessage?) -> [ChatMessage] {
+        var rows = ordered
+        var users: [String: Int] = [:], turns: [String: Int] = [:], nextUser: [Int: Int] = [:]
+        var previous: Int?
+        for (index, row) in rows.enumerated() where row.user {
+            users[row.id] = index
+            if let turn = row.turn_id, !turn.isEmpty { turns[turn] = index }
+            if let previous { nextUser[previous] = index }
+            previous = index
+        }
+        if let live, live.turn_id.map({ rows.persistedTurn($0) }) != true { rows.append(live) }
+
+        // Only products crossing the next user need moving. For legacy cards
+        // without a turn, the next explicit reply supplies the boundary.
+        var before: [Int: [ChatMessage]] = [:], moved = Set<Int>()
+        var legacyOwner: Int?
+        for index in rows.indices.reversed() where rows[index].role == "assistant" {
+            let row = rows[index]
+            let turn = row.activity_turn_id.flatMap { $0.isEmpty ? nil : $0 } ?? row.turn_id
+            var owner = turn.flatMap { turns[$0] }
+            if let reply = row.reply_to_message_id, !reply.isEmpty {
+                owner = users[reply]
+                legacyOwner = owner
+            } else if row.id == live?.id, owner != nil {
+                legacyOwner = owner
+            } else if (turn ?? "").isEmpty, row.task_card?.kind == "request" ||
+                        row.question_card?.kind == "bot-collaboration" {
+                owner = legacyOwner
+            }
+            guard let owner, let boundary = nextUser[owner], index >= boundary else { continue }
+            before[boundary, default: []].append(row)
+            moved.insert(index)
+        }
+        guard !moved.isEmpty else { return rows }
+        var result: [ChatMessage] = []
+        for index in rows.indices where !moved.contains(index) {
+            if let group = before[index] { result.append(contentsOf: group.reversed()) }
+            result.append(rows[index])
+        }
+        return result
+    }
+}
+
 struct Conversation: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var bot_id: String
@@ -1738,7 +1839,10 @@ struct Conversation: Codable, Identifiable, Equatable {
     var chat: CloudSelection? = nil
     var created_at: String?
     var updated_at: String?
-    var messages: [ChatMessage] = []
+    private(set) var history = ChatHistory([])
+    var messages: [ChatMessage] = [] {
+        didSet { if messages != oldValue { history = ChatHistory(messages) } }
+    }
     var next_before_cursor: String?
     var changed_message_ids: [String]?
     var history_pending: Bool?
@@ -1859,6 +1963,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
         updated_at = try c.decodeIfPresent(String.self, forKey: .updated_at)
         messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
+        history = ChatHistory(messages)
         next_before_cursor = try c.decodeIfPresent(String.self, forKey: .next_before_cursor)
         changed_message_ids = try c.decodeIfPresent([String].self, forKey: .changed_message_ids)
         history_pending = try c.decodeIfPresent(Bool.self, forKey: .history_pending)
@@ -1905,7 +2010,11 @@ struct Conversation: Codable, Identifiable, Equatable {
         next_before_cursor = previous?.next_before_cursor
         history_pending = previous == nil || previous?.history_pending == true ? true : nil
         let old = previous?.messages ?? []
-        if ids.isEmpty { messages = old; return }
+        if ids.isEmpty {
+            messages = old
+            if let previous { history = previous.history }
+            return
+        }
         let changed = Set(ids)
         let incoming = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         var remaining = Set(incoming.keys)
@@ -1918,65 +2027,8 @@ struct Conversation: Codable, Identifiable, Equatable {
         messages = retained + messages.filter { remaining.contains($0.id) }
     }
 
-    // An idle direct send is persisted as queued before its first turn is claimed.
-    var waitingQueue: [ChatMessage] {
-        var rows = messages.filter { $0.user && $0.status == "queued" && $0.awaiting_claim != true }
-        // Legacy servers have no admission fact. Never consult a later stream turn.
-        if let head = rows.first, head.awaiting_claim == nil, head.source == nil, head.client_message_id?.isEmpty == false {
-            rows.removeFirst()
-        }
-        return rows
-    }
-
-    func messagesWithLiveReply(_ live: ChatMessage?) -> [ChatMessage] {
-        // Sort once per row, not once per comparison. Swift's sort is stable.
-        var seen = Set<String>()
-        var keys = Set<String>()
-        var rows = messages.filter {
-            guard seen.insert($0.id).inserted, !$0.system || $0.engine_switch == nil else { return false }
-            if $0.user, let key = $0.client_message_id, !key.isEmpty { return keys.insert(key).inserted }
-            return true
-        }
-            .map { ($0, $0.timelineMicros) }.sorted { $0.1 < $1.1 }.map(\.0)
-        var users: [String: Int] = [:], turns: [String: Int] = [:], nextUser: [Int: Int] = [:]
-        var previous: Int?
-        for (index, row) in rows.enumerated() where row.user {
-            users[row.id] = index
-            if let turn = row.turn_id, !turn.isEmpty { turns[turn] = index }
-            if let previous { nextUser[previous] = index }
-            previous = index
-        }
-        if let live, live.turn_id.map({ rows.persistedTurn($0) }) != true { rows.append(live) }
-
-        // Only products crossing the next user need moving. For legacy cards
-        // without a turn, the next explicit reply supplies the boundary.
-        var before: [Int: [ChatMessage]] = [:], moved = Set<Int>()
-        var legacyOwner: Int?
-        for index in rows.indices.reversed() where rows[index].role == "assistant" {
-            let row = rows[index]
-            let turn = row.activity_turn_id.flatMap { $0.isEmpty ? nil : $0 } ?? row.turn_id
-            var owner = turn.flatMap { turns[$0] }
-            if let reply = row.reply_to_message_id, !reply.isEmpty {
-                owner = users[reply]
-                legacyOwner = owner
-            } else if row.id == live?.id, owner != nil {
-                legacyOwner = owner
-            } else if (turn ?? "").isEmpty, row.task_card?.kind == "request" ||
-                        row.question_card?.kind == "bot-collaboration" {
-                owner = legacyOwner
-            }
-            guard let owner, let boundary = nextUser[owner], index >= boundary else { continue }
-            before[boundary, default: []].append(row)
-            moved.insert(index)
-        }
-        guard !moved.isEmpty else { return rows }
-        var result: [ChatMessage] = []
-        for index in rows.indices where !moved.contains(index) {
-            if let group = before[index] { result.append(contentsOf: group.reversed()) }
-            result.append(rows[index])
-        }
-        return result
-    }
+    var waitingQueue: [ChatMessage] { history.waitingQueue }
+    func messagesWithLiveReply(_ live: ChatMessage?) -> [ChatMessage] { history.timeline(live) }
 
     mutating func markRead() { unread_count = 0; last_read_at = Self.now() }
     mutating func receive(_ text: String, isVisible: Bool) {

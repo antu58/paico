@@ -170,7 +170,9 @@ internal fun ColumnScope.ChatComposer(
     val draft = model.sessionDraft(target)
     val submitting = draft != null && model.outbox.has(conversation.id)
     val preparing = draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
-    val turn = if (draft == null) model.liveChatStreams.foregroundTurn(conversation) else null
+    val turn = remember(conversation.id, conversation.messages, conversation.activeTurnId, model.streamRow(conversation.id), draft == null) {
+        if (draft == null) model.liveChatStreams.foregroundTurn(conversation) else null
+    }
     val reply = model.replyDraft(conversation.id)
     val replying = turn != null && reply?.question != true
     val action = composerAction(replying, input, drafts.isNotEmpty())
@@ -396,7 +398,7 @@ private fun Modifier.activitySurface(tab: Color? = null): Modifier {
 
 @Composable
 private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationBackgroundWork, mentioning: Boolean) {
-    val queue = chat.waitingQueue
+    val queue = remember(chat.messages) { chat.waitingQueue }
     val questions = remember(chat.messages) { chat.messages.filter { it.pendingAnswer } }
     if (queue.isEmpty() && work.isEmpty() && questions.isEmpty()) return
     val ids = queue.mapTo(mutableSetOf()) { it.id }

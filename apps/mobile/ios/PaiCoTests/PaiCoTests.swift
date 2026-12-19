@@ -1554,12 +1554,21 @@ final class PaiCoTests: XCTestCase {
             for text in ["你好", "你好  ", "你好  派派"] { app.setDraftText(text, sessionID: id) }
             XCTAssertEqual(changes, 1)
             XCTAssertEqual(app.draftPreview(for: id), "你好 派派")
+            XCTAssertNil(storage.defaults.dictionary(forKey: "typing.text")?[id])
+            if id == history.id { try await Task.sleep(for: .milliseconds(350)) }
             let saved = storage.defaults.dictionary(forKey: "typing.text")?[id] as? String
             XCTAssertEqual(saved, id == history.id ? "你好  派派" : nil)
             app.setDraftText("  ", sessionID: id)
             XCTAssertEqual(changes, 2)
             XCTAssertNil(app.draftPreview(for: id))
         }
+        app.setDraftText("保留", sessionID: history.id)
+        app.flushDrafts()
+        XCTAssertEqual(storage.defaults.dictionary(forKey: "typing.text")?[history.id] as? String, "保留")
+        app.setDraftText("已发送", sessionID: history.id)
+        app.setDraftText("", sessionID: history.id)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(storage.defaults.dictionary(forKey: "typing.text")?[history.id])
     }
 
     @MainActor func testUnusedDraftMemoryTabsAndCleanup() async throws {
@@ -4710,7 +4719,7 @@ final class PaiCoTests: XCTestCase {
         var observedPeer = false
         var observedUsage = false
         var observedSchedule = false
-        let observer = app.$workspace.sink { snapshot in
+        let observer = app.feed.$value.sink { snapshot in
             observedPeer = observedPeer || snapshot.nodes.contains { $0.id == "peer" }
             observedUsage = observedUsage || snapshot.account?.cloud_storage?.used_bytes == 42
             observedSchedule = observedSchedule || snapshot.schedules.contains(where: \.running)
@@ -9137,6 +9146,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         change.applyMessageChanges(to: old)
         XCTAssertEqual(change.messages, old.messages)
         XCTAssertEqual(change.next_before_cursor, "older")
+        XCTAssertTrue(change.history === old.history)
         change.messages[0].status = "queued"
         change.changed_message_ids = ["sent"]
         change.applyMessageChanges(to: old)
@@ -9291,6 +9301,52 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertTrue(streams.event(try streamEvent("end", 3)))
         XCTAssertNil(streams.foregroundTurn(in: chat))
         XCTAssertNil(streams.waitingRow(in: chat))
+    }
+
+    @MainActor func testBodyOnlyDeltasDoNotPublishWorkspace() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        var chat = Conversation(id: "s", botID: "b")
+        chat.messages = (0..<140).map { ChatMessage(id: String($0), user: true, content: "old") }
+        app.conversations = [chat]
+        app.activeConversation = "other"
+        await app.receiveWorkspaceEvent(try streamEvent("start", 0))
+        await app.receiveWorkspaceEvent(try streamEvent("delta", 1, delta: "首"))
+        let signal = try XCTUnwrap(app.liveChatStreams.entries["s"]?.signal)
+        var shell = 0, bubble = 0
+        let root = app.objectWillChange.sink { shell += 1 }
+        let leaf = signal.objectWillChange.sink { bubble += 1 }
+        defer { root.cancel(); leaf.cancel() }
+        for seq in 2...101 { await app.receiveWorkspaceEvent(try streamEvent("delta", seq, delta: "字")) }
+        XCTAssertEqual(shell, 0)
+        XCTAssertEqual(bubble, 100)
+        XCTAssertEqual(app.liveChatStreams.entries["s"]?.stream.seq, 101)
+        XCTAssertTrue(app.conversations[0].history === chat.history)
+        XCTAssertEqual(app.activeReply(in: chat), "turn")
+        await app.receiveWorkspaceEvent(try streamEvent("snapshot", 101, text: "重写"))
+        XCTAssertEqual(app.liveChatStreams.entries["s"]?.stream.text, "重写")
+        XCTAssertEqual(bubble, 101)
+        XCTAssertEqual(shell, 0)
+    }
+
+    func testStreamBlocksReuseClosedParagraphs() {
+        var prefix = "", fullCount = 0, parsedCount = 0
+        let parser = StreamingBlocks()
+        for n in 1...100 {
+            prefix += "第\(n)段 **正文**\n\n"
+            let whole = NativeMarkdown.blocks(prefix)
+            fullCount += whole.count
+            XCTAssertEqual(parser.blocks(prefix) { text in
+                let part = NativeMarkdown.blocks(text)
+                parsedCount += part.count
+                return part
+            }, whole)
+        }
+        XCTAssertEqual(fullCount, 5050)
+        XCTAssertEqual(parsedCount, 100)
+        for snapshot in ["改写", "改写\n\n```swift\na\n\nb", "改写\n\n```swift\na\n\nb\n```", "|a|b|\n|---|---|\n|1|2|"] {
+            XCTAssertEqual(parser.blocks(snapshot), NativeMarkdown.blocks(snapshot))
+        }
     }
 
     func testStreamRecoverySequenceAndDurableReplacement() throws {

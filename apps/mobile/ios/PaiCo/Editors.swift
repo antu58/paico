@@ -378,14 +378,14 @@ struct ProjectDevicesSectionView: View {
     @State private var editTarget: EditTarget? = nil
 
     private var relations: [ProjectNodeRelation] { project.node_relations ?? [] }
-    private var availableNodes: [Node] { state.workspace.availablePurposeNodes(for: project) }
+    private var availableNodes: [Node] { state.deviceWorkspace.availablePurposeNodes(for: project) }
 
     private func displayName(for relation: ProjectNodeRelation) -> String {
-        state.workspace.nodes.first(where: { $0.id == relation.node_id })?.localizedDisplayName(chinese: p.chinese) ?? relation.node_name
+        state.deviceWorkspace.nodes.first(where: { $0.id == relation.node_id })?.localizedDisplayName(chinese: p.chinese) ?? relation.node_name
     }
 
     private func symbol(for nodeID: String) -> String {
-        guard let node = state.workspace.nodes.first(where: { $0.id == nodeID }) else { return "desktopcomputer" }
+        guard let node = state.deviceWorkspace.nodes.first(where: { $0.id == nodeID }) else { return "desktopcomputer" }
         if node.isCloud { return "cloud" }
         switch node.device_type {
         case "ios": return "iphone"
@@ -478,9 +478,9 @@ struct ProjectDevicePurposeSheet: View {
         _purpose = State(initialValue: initialDescription)
     }
 
-    private var availableNodes: [Node] { state.workspace.availablePurposeNodes(for: project) }
+    private var availableNodes: [Node] { state.deviceWorkspace.availablePurposeNodes(for: project) }
     private var selectedNodeName: String {
-        if let node = state.workspace.nodes.first(where: { $0.id == selectedNodeID }) {
+        if let node = state.deviceWorkspace.nodes.first(where: { $0.id == selectedNodeID }) {
             return node.localizedDisplayName(chinese: p.chinese)
         }
         return project.node_relations?.first(where: { $0.node_id == selectedNodeID })?.node_name ?? selectedNodeID

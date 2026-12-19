@@ -1051,7 +1051,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             else t("先整理「${input.take(40)}」的重点。", "I’ll start with the key points of “${input.take(40)}”.")
         updatePreviewSession(session.copy(
             activeTurnId = turn, status = "running", chatEngine = previewChatEngine, chat_model = "", chat_thinking = "",
-            messages = session.messages.map { if (it.id == messageId) it.copy(status = "sending", turnId = turn) else it }))
+            messages = session.messages.map { if (it.id == messageId) it.copy(status = "sending", turnId = turn, awaitingClaim = false) else it }))
         val job = scope.launch {
             delay(chatDelayMillis)
             if (liveTurns[id]?.turnId == turn) {
@@ -1097,7 +1097,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                                            refs: List<JsonObject> = emptyList()): JsonObject {
         val session = previewSession(id)
         val user = Message.from(json("id" to UUID.randomUUID().toString(), "role" to "user", "content" to input,
-            "attachments" to files, "local_files" to refs, "client_message_id" to clientId, "status" to "queued"))
+            "attachments" to files, "local_files" to refs, "client_message_id" to clientId, "status" to "queued", "awaiting_claim" to lazyFirst))
         val immediate = !interrupt && session.activeTurnId == null && session.messages.none { it.status == "queued" }
         val waiter = if (immediate && !lazyFirst) CompletableDeferred<JsonObject>() else null
         queuedReplies[user.id] = PreviewReply(reply, card, waiter)

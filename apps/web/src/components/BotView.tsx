@@ -1,3 +1,4 @@
+import type { LiveChatStore } from "../api/chatStreams";
 import { useComposerMentions } from "./ComposerMentions";
 import { Handoff } from "./Handoff";
 import { SecretHandoff } from "./SecretHandoff";
@@ -296,6 +297,16 @@ function Composer({draft, field, session, state, lang, children}: {
   return <div className="composer-wrap">{children(text, mentions)}</div>;
 }
 
+function StreamMarkdown({body,ended,scroll,pinned}:{body:ReturnType<LiveChatStore["body"]>;ended:boolean;
+  scroll:React.RefObject<HTMLDivElement|null>;pinned:React.RefObject<boolean>}) {
+  const content=useSyncExternalStore(body.subscribe,body.read);
+  useLayoutEffect(()=>{
+    const view=scroll.current;
+    if(view && pinned.current)view.scrollTop=view.scrollHeight;
+  },[content,scroll,pinned]);
+  return <Markdown content={content} streaming={!ended}/>;
+}
+
 function ComposerOverlay({scroll, children}: {scroll: React.RefObject<HTMLDivElement | null>; children: React.ReactNode}) {
   const overlay = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -356,6 +367,7 @@ export function BotView({
   messageJump,
   jumpToMessage,
   earlier,
+  streamStore,
   finishMessageJump,
   openNode,
   openProject,
@@ -427,6 +439,7 @@ export function BotView({
   requestDeleteMember: (bot: Bot) => void;
   notificationEntry?: React.ReactNode;
   setPanel: (v: boolean) => void;
+  streamStore?: LiveChatStore;
   stream?: { session_id: string; turn_id: string; ended?: boolean; showedBody?: boolean; reply: string };
   memorySave?: MemorySaveStatus;
   userAvatarUrl?: string | null;
@@ -489,12 +502,19 @@ export function BotView({
     const parent = session?.messages.find(m=>m.role==="user" && m.turn_id===activeTurn);
     return {message_id:"live:"+activeTurn,role:"assistant",turn_id:activeTurn,reply_to_message_id:parent?.message_id,content:"",created_at:""};
   }, [session?.messages, activeTurn]);
-  const history = useMemo(() => chatMessages(session?.messages ?? [],liveRow),[session?.messages,liveRow]);
-  const queued = history.filter(m => m.role === "user" && m.status === "queued" && !m.awaiting_claim);
-  // A legacy keyed head has no admission flag. Stream state cannot reclassify it.
-  if (queued[0]?.awaiting_claim == null && queued[0]?.client_message_id && !queued[0].source) queued.shift();
-  const waitingRows = new Set(queued);
-  const timeline = history.filter(m => !waitingRows.has(m));
+  const {rows,queued,pending,answers} = useMemo(() => {
+    const history = chatMessages(session?.messages ?? [],liveRow);
+    const queued = history.filter(m => m.role === "user" && m.status === "queued" && !m.awaiting_claim);
+    // A legacy keyed head has no admission flag. Stream state cannot reclassify it.
+    if (queued[0]?.awaiting_claim == null && queued[0]?.client_message_id && !queued[0].source) queued.shift();
+    const waitingRows = new Set(queued);
+    const rows = history.filter(m => !waitingRows.has(m));
+    const pending = history.filter(m=>isQuestion(m) && !m.card_status);
+    const answers = new Map(rows.flatMap(m=>m.role==="user" && m.quote?.role==="assistant" && m.quote.content
+      ? [[m.quote.message_id,m.message_id] as const] : []));
+    return {rows,queued,pending,answers};
+  },[session?.messages,liveRow]);
+  const timeline = outbox.length ? [...rows] : rows;
   const localRows = new Map<string,LocalTurn>();
   for(const turn of outbox) {
     if (!turn.failed && turn.delivery === "enqueue") continue;
@@ -504,9 +524,6 @@ export function BotView({
       attachments:turn.attachments,local_files:turn.local_files,created_at:turn.startedAt});
   }
   const lastLocal = localRows.get(timeline.at(-1)?.message_id ?? "");
-  const pending=history.filter(m=>isQuestion(m) && !m.card_status);
-  const answers=new Map(timeline.flatMap(m=>m.role==="user" && m.quote?.role==="assistant" && m.quote.content
-    ? [[m.quote.message_id,m.message_id] as const] : []));
   const hasActivity = Boolean(pending.length || activeWorkers.length || activeCollaborations.length || queued.length);
   const prepend=useRef<{id:string;before:string;height:number;top:number} | null>(null);
   const pinned=useRef(true),lastScrollSession=useRef<string|undefined>(undefined);
@@ -722,6 +739,8 @@ export function BotView({
       : await send(content, "", false, undefined, attachments, delivery);}
     finally {settle?.(ok);settleFiles?.(ok);}
   }
+  const liveBody=useMemo(()=>activeTurn&&session ? streamStore?.body(session.session_id,activeTurn) : undefined,
+    [streamStore,session?.session_id,activeTurn]);
   const liveBubble=running&&activeTurn&&(
     <>
       <div className="assistant-message" data-live-stream="true">
@@ -730,7 +749,8 @@ export function BotView({
           <div className="message-author">{memberDisplayName(bot,lang)}</div>
           {waiting ? <div className="stream-thinking" role="status" aria-label={zh?"正在思考":"Thinking"}>
             <i/><i/><i/>
-          </div> : <Markdown content={running.reply} streaming={!running.ended} />}
+          </div> : liveBody ? <StreamMarkdown key={activeTurn} body={liveBody} ended={!!running.ended} scroll={scroll} pinned={pinned}/>
+            : <Markdown content={running.reply} streaming={!running.ended} />}
         </div>
       </div>
     </>
@@ -808,7 +828,7 @@ export function BotView({
           </div>
         </header>}
         <div className="chat-scroll" ref={scroll} onScroll={({currentTarget:view})=>{
-          if(!earlier || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || pinned.current)return;
+          if(!earlier || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || view.scrollHeight-view.clientHeight-view.scrollTop<96)return;
           const anchor={id:session.session_id,before:session.next_before_cursor,height:view.scrollHeight,top:view.scrollTop};
           prepend.current=anchor;
           void earlier(anchor.id,anchor.before).finally(()=>requestAnimationFrame(()=>{

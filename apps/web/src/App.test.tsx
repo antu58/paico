@@ -3631,10 +3631,14 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     const bubble = host.querySelector(".user-bubble");
     expect(bubble?.querySelector(".send-feedback")).toBeNull();
     const admitted={...userMessage(),client_message_id:send.mock.calls[0][0].client_message_id,content:"本端问题"};
-    f.revise({status:"idle",active_turn_id:null,messages:[{...admitted,status:"queued",turn_id:null}]});
+    f.revise({status:"idle",active_turn_id:null,messages:[{...admitted,status:"queued",awaiting_claim:true,turn_id:null}]});
     await f.sendEvent(undefined,150);
     expect(host.querySelector(".user-bubble")).toBe(bubble);
     expect(host.querySelector(".composer-overlay,.stream-thinking")).toBeNull();
+    await f.sendEvent(event("start",0,{}));
+    await f.sendEvent(event("delta",1,{delta:"第"}));
+    expect(host.querySelector(".user-bubble")).toBe(bubble);
+    expect(host.querySelector(".queued-turn,.queue-actions")).toBeNull();
     f.revise({status:"running",active_turn_id:turn,messages:[admitted]});
     f.activeStreams.mockResolvedValue([{session_id:streamID,bot_id:"bot-orange",turn_id:turn,seq:3,text:"第一段"}]);
     await f.sendEvent(undefined,150);

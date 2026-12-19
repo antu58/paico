@@ -178,7 +178,7 @@ struct MessageResourceView: View {
     }
 
     private func offline(_ item: MessageResource.Item) -> Bool {
-        state.workspace.nodes.first { $0.id == item.node_id }?.online == false
+        state.deviceWorkspace.nodes.first { $0.id == item.node_id }?.online == false
     }
 
     private var files: some View {

@@ -149,6 +149,7 @@ extension AppState {
         if activeConversation == id { leaveConversation(id, owner: conversationOwner) }
     }
     func clearNewChats() {
+        flushDrafts()
         draftFocusRequest = nil
         draftGeneration = UUID()
         attachmentShellByBot.removeAll()
@@ -272,9 +273,17 @@ extension AppState {
         unsentMessages = (preferences.defaults.dictionary(forKey: key + ".text") as? [String: String] ?? [:]).filter { hasDraftText($0.value) }.mapValues(DraftText.init)
         preferences.defaults.removeObject(forKey: key)
     }
-    func persistDrafts() {
+    func persistReplies() {
         guard let draftScope else { return }
         preferences.defaults.set(try? JSONEncoder().encode(replyDrafts), forKey: draftScope + ".replies")
+    }
+    func flushDrafts() {
+        if draftWrite != nil { persistDrafts() }
+    }
+    func persistDrafts() {
+        draftWrite?.cancel()
+        draftWrite = nil
+        guard let draftScope else { return }
         preferences.defaults.set(unsentMessages.mapValues(\.value).filter { hasDraftText($0.value) }, forKey: draftScope + ".text")
     }
     func reconcileDrafts(_ sessions: [Conversation]) {
@@ -283,7 +292,6 @@ extension AppState {
         for conversation in sessions {
             reconcileDrafts(sessionID: conversation.id, attachments: conversation.draft_attachments)
         }
-        persistDrafts()
     }
     func reconcileDrafts(sessionID: String, attachments: [Attachment]?) {
         guard let attachments else { return }
@@ -309,7 +317,7 @@ extension AppState {
         attachmentDrafts.removeValue(forKey: sessionID)
         localSends.removeAll { $0.sessionID == sessionID }
         unsentMessages.removeValue(forKey: sessionID)
-        replyDrafts[sessionID] = nil
+        if replyDrafts.removeValue(forKey: sessionID) != nil { persistReplies() }
         persistDrafts()
     }
     func clearAttachmentReferences() {
@@ -341,6 +349,13 @@ extension AppState {
         if value.isEmpty { unsentMessages.removeValue(forKey: sessionID) }
         else if let text = unsentMessages[sessionID] { update(text) }
         else { unsentMessages[sessionID] = DraftText(value) }
-        persistDrafts()
+        guard draftScope != nil else { return }
+        guard present else { persistDrafts(); return }
+        draftWrite?.cancel()
+        draftWrite = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.persistDrafts()
+        }
     }
 }

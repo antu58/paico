@@ -189,7 +189,7 @@ internal fun rememberSoftAvatarState(model: AppModel, member: Bot, conversation:
             timestamp = SystemClock.elapsedRealtime()
         }
     }
-    val live = conversation?.id?.let { model.liveChatStreams.entries[it] }
+    val live = conversation?.id?.let(model::streamRow)
     val activeLive = live?.takeUnless { it.ended }
     val workers = model.workspace.workers
     val working = if (conversation != null) {
@@ -198,8 +198,8 @@ internal fun rememberSoftAvatarState(model: AppModel, member: Bot, conversation:
     return softAvatarState(
         pendingSend = model.avatarSendPending(member.id, conversation?.id),
         needsYou = conversation?.needsYou == true,
-        activeTurnId = activeLive?.stream?.turnId ?: conversation?.activeTurnId,
-        liveText = activeLive?.stream?.text?.isNotEmpty() == true,
+        activeTurnId = activeLive?.turn ?: conversation?.activeTurnId,
+        liveText = activeLive?.visible == true,
         workerRunning = working, feedback = feedback, now = now
     )
 }

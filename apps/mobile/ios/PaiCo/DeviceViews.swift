@@ -406,7 +406,7 @@ struct NodeDetail: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        if let node = state.workspace.nodes.first(where: { $0.id == self.node.id && $0.visible }) {
+        if let node = state.deviceWorkspace.nodes.first(where: { $0.id == self.node.id && $0.visible }) {
             detail(node)
         } else {
             VStack(spacing: 0) {
@@ -1035,7 +1035,7 @@ struct ManageAgentsView: View {
     @State private var working = false
     @State private var scanning = false
     @State private var issue: String?
-    private var node: Node? { state.workspace.nodes.first { $0.id == nodeID } }
+    private var node: Node? { state.deviceWorkspace.nodes.first { $0.id == nodeID } }
 
     private func status(_ engine: String) -> String {
         switch node?.availability(engine) ?? .notInstalled {
@@ -1132,7 +1132,7 @@ struct NodeAgentEditor: View {
     let nodeID: String
     @State var agent: NodeAgent
     @State private var catalog: AgentModelCatalog?
-    private var node: Node? { state.workspace.nodes.first { $0.id == nodeID } }
+    private var node: Node? { state.deviceWorkspace.nodes.first { $0.id == nodeID } }
     private var selected: AgentModelCatalog.Model? { catalog?.models.first { $0.id == agent.model } }
     private var model: Binding<String> {
         Binding(get: { agent.model ?? "" }, set: { value in

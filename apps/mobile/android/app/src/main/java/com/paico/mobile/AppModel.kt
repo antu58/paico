@@ -858,8 +858,29 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         private set
     internal var taskActionsInFlight by mutableStateOf(emptySet<String>())
         private set
-    internal var liveChatStreams by mutableStateOf(LiveChatStreams())
-        private set
+    // Entries retain the protocol cursor; only a visible turn reads its text.
+    internal class StreamRow(entry: LiveChatStreams.Entry) {
+        val turn = entry.stream.turnId
+        val ended = entry.ended
+        val visible = entry.stream.text.isNotBlank()
+        val showedBody = entry.showedBody
+        var text by mutableStateOf(entry.stream.text)
+    }
+    private val streamRows = mutableStateMapOf<String, StreamRow>()
+    internal fun streamRow(id: String) = streamRows[id]
+    internal var liveChatStreams = LiveChatStreams()
+        private set(value) {
+            for (id in field.entries.keys - value.entries.keys) streamRows.remove(id)
+            for ((id, entry) in value.entries) {
+                if (entry === field.entries[id]) continue
+                val row = streamRows[id]
+                if (row == null || row.turn != entry.stream.turnId || row.ended != entry.ended ||
+                    row.visible != entry.stream.text.isNotBlank() || row.showedBody != entry.showedBody)
+                    streamRows[id] = StreamRow(entry)
+                else row.text = entry.stream.text
+            }
+            field = value
+        }
     internal var avatarFeedback by mutableStateOf<Map<String, AvatarTurnFeedback>>(emptyMap())
         private set
     internal var memorySaveHints by mutableStateOf<Map<String, MemorySaveHint>>(emptyMap())
@@ -1332,17 +1353,14 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val id = event.resourceId
         val turn = event.payload.str("turn_id")
         val messageId = event.payload.str("message_id").ifBlank { null }
-        if (book.sessions.find { it.id == id }?.messages?.persistedTurn(turn, messageId) == true) {
-            if (liveChatStreams.entries[id]?.stream?.turnId == turn) liveChatStreams = liveChatStreams.retire(id)
-            return
-        }
         val previous = liveChatStreams.entries[id]
+        if (previous?.stream?.turnId != turn && book.sessions.find { it.id == id }?.messages?.persistedTurn(turn, messageId) == true) return
         val hadStream = previous != null
         val updated = liveChatStreams.accept(event)
         if (updated == liveChatStreams) return
         liveChatStreams = updated
         val entry = updated.entries[id]
-        if (entry != null) {
+        if (entry != null && (previous?.stream?.turnId != turn || previous.stream.text.isEmpty() || entry.ended)) {
             val now = android.os.SystemClock.elapsedRealtime()
             var feedback = avatarFeedback[id]?.takeIf { it.turnId == turn } ?: AvatarTurnFeedback(turn)
             if (event.type in setOf("chat.stream.delta", "chat.stream.snapshot") && entry.stream.text.isNotEmpty() &&

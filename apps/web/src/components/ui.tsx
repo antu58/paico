@@ -248,20 +248,14 @@ export function chatMarkdownCache(): Plugin {
   };
 }
 
-export const Markdown = memo(function Markdown({ content, readOnly = false, lang = "zh", streaming = false, cache }: {
-  content: string; readOnly?: boolean; lang?: "zh" | "en"; streaming?: boolean; cache?: Plugin;
-}) {
-  const [paused, setPaused] = useState(false);
-  useEffect(() => {
-    if (!streaming) return;
-    setPaused(false);
-    const timer = setTimeout(() => setPaused(true), 2000);
-    return () => clearTimeout(timer);
-  }, [content, streaming]);
+type MarkdownProps = {
+  content:string; readOnly?:boolean; lang?:"zh"|"en"; streaming?:boolean; cache?:Plugin;
+};
+
+const MarkdownPart = memo(function MarkdownPart({content,readOnly,lang="zh",streaming,cache}:MarkdownProps) {
   return (
-    <div className="markdown">
       <ReactMarkdown
-        rehypePlugins={streaming && !paused ? [streamCursor] : []}
+        rehypePlugins={streaming ? [streamCursor] : []}
         remarkPlugins={cache ? [remarkGfm, cache] : [remarkGfm]}
         components={{
           a: ({ children, href }) => (
@@ -275,6 +269,25 @@ export const Markdown = memo(function Markdown({ content, readOnly = false, lang
       >
         {content}
       </ReactMarkdown>
+  );
+});
+
+export const Markdown = memo(function Markdown({ content, readOnly = false, lang = "zh", streaming = false, cache }: MarkdownProps) {
+  // References, HTML, indented blocks, lists and fences can cross blank lines.
+  // Fall back to a single document for them and for the durable handoff.
+  const parts = streaming && !/^(?:[ \t>]|[-+*]\s|\d+[.)]\s|`{3}|~{3})|<|\[/m.test(content)
+    ? content.split(/\n{2,}/).filter(Boolean) : [content];
+  const [paused, setPaused] = useState(false);
+  useEffect(() => {
+    if (!streaming) return;
+    setPaused(false);
+    const timer = setTimeout(() => setPaused(true), 2000);
+    return () => clearTimeout(timer);
+  }, [content, streaming]);
+  return (
+    <div className="markdown">
+      {parts.map((part,i)=><MarkdownPart key={i} content={part} lang={lang} readOnly={readOnly}
+        streaming={streaming && !paused && i===parts.length-1} cache={cache}/>)}
     </div>
   );
 });

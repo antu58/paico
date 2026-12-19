@@ -1787,19 +1787,20 @@ final class PaiCoUITests: XCTestCase {
             screenshot("Chat queue replying " + suffix)
             func type(_ text: String) {
                 composer.tap()
-                composer.typeText(text)
+                composer.typeText(text + ".")
                 XCTAssertTrue(send.isEnabled)
                 XCTAssertTrue(stop.exists)
                 XCTAssertFalse(interrupt.exists)
             }
+            let cancel = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-queue-cancel-"))
             type("Queue one")
             stop.tap()
+            XCTAssertTrue(cancel.firstMatch.waitForExistence(timeout: 5))
             type("Queue two")
             stop.tap()
-            let cancel = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-queue-cancel-"))
             let sendNow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-queue-interrupt-"))
             let canceled = cancel.firstMatch
-            XCTAssertTrue(canceled.waitForExistence(timeout: 5))
+            XCTAssertTrue(cancel.element(boundBy: 1).waitForExistence(timeout: 5))
             XCTAssertEqual(cancel.count, 2)
             XCTAssertGreaterThanOrEqual(canceled.frame.height, 44)
             XCTAssertGreaterThanOrEqual(sendNow.firstMatch.frame.height, 44)

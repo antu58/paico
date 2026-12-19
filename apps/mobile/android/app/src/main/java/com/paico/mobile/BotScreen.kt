@@ -596,13 +596,18 @@ private fun Chat(
             highlightPulse.animateTo(0f, tween(850))
         }
     }
-    val live = conversation?.id?.let(model.liveChatStreams::message)?.takeIf { it.text.isNotBlank() }
+    val slot = conversation?.id?.let(model::streamRow)
+    val live = remember(slot) {
+        slot?.takeIf { it.visible }?.let { Message("assistant", "", "stream-${it.turn}", turnId = it.turn) }
+    }
     val tasksById = remember(model.workspace.workers) { model.workspace.workers.associateBy { it.id } }
     val workerRows = remember(conversation, tasksById) { conversation?.workerRows(tasksById).orEmpty() }
     val local = conversation?.let(model::localSends).orEmpty().filter {
         it.failed || !it.explicitQueue
     }
-    val waiting = if (live == null) conversation?.let(model.liveChatStreams::waitingRow) else null
+    val waiting = remember(slot, conversation?.messages, conversation?.activeTurnId) {
+        if (live == null) conversation?.let(model.liveChatStreams::waitingRow) else null
+    }
     val messages = remember(conversation?.messages, conversation?.activeTurnId, live, waiting) {
         val queued = conversation?.waitingQueue.orEmpty().mapTo(mutableSetOf()) { it.id }
         chatTimeline(conversation?.messages.orEmpty(), live ?: waiting).filterNot { it.id in queued }
@@ -657,9 +662,9 @@ private fun Chat(
             }
         }
     }
-    val latestContent by rememberUpdatedState(live?.text to local)
+    val latestContent by rememberUpdatedState(local)
     LaunchedEffect(list, conversation?.id) {
-        fun layout() = Triple(list.layoutInfo.totalItemsCount, latestContent, list.layoutInfo.viewportSize)
+        fun layout() = Triple(list.layoutInfo.totalItemsCount, latestContent, list.layoutInfo.viewportSize to list.layoutInfo.visibleItemsInfo.lastOrNull()?.size)
         var previous = layout()
         // A scroll away from the bottom without a layout change also covers wheel and accessibility scrolling.
         snapshotFlow { layout() to list.canScrollForward }.conflate().collect { (current, canScroll) ->
@@ -810,15 +815,13 @@ private fun Chat(
                                         }
                                         message.quote?.let { QuoteLink(model, it, session = conversation) }
                                         if (message.id == waiting?.id) ChatThinkingLabel(model.t("正在思考", "Thinking"))
+                                        else if (message.id == live?.id && slot != null) LiveReply(slot)
                                         else if (message.pendingAnswer && text != null) {
                                             Box(Modifier.clickable(role = Role.Button, onClickLabel = model.t("回复", "Reply")) {
                                                 model.setReply(conversation.id, message)
                                             }.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { SharedMarkdown(text) }
                                         }
-                                        else if (text != null) {
-                                            SharedMarkdown(text, streaming = message.id == live?.id &&
-                                                model.liveChatStreams.entries[conversation.id]?.ended == false)
-                                        }
+                                        else if (text != null) SharedMarkdown(text)
                                         message.resource?.let { card ->
                                             key(model.cloudRepository, model.workspace.account?.user_id, conversation.id, card.id) {
                                                 MessageResourceCard(model, conversation.id, card, text)
@@ -918,6 +921,11 @@ private fun ReplyBadge(model: AppModel, message: Message, answer: String?) {
             .background(if (pending) linear.dangerSurface else linear.composerControlBg, RoundedCornerShape(5.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
         color = if (pending) linear.danger else linear.secondary, style = MaterialTheme.typography.labelSmall)
+}
+
+@Composable
+private fun LiveReply(row: AppModel.StreamRow) {
+    SharedMarkdown(row.text, streaming = !row.ended)
 }
 
 @Composable

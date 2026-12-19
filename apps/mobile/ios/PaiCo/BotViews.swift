@@ -613,7 +613,7 @@ struct BotChat: View {
     @ViewBuilder private func questionBadge(_ message: ChatMessage, in session: Conversation) -> some View {
         if message.replyQuestion, message.awaitingReply || message.card_status == "confirmed" {
             let waiting = message.awaitingReply
-            let answer = waiting ? nil : session.messages.first { $0.user && $0.quote?.message_id == message.id && $0.quote?.available == true }
+            let answer = waiting ? nil : session.history.answers[message.id]
             Button {
                 if waiting { selectReply(message, in: session) }
                 else if let answer { state.searchMessageJump = .init(sessionID: session.id, messageID: answer.id) }
@@ -631,7 +631,7 @@ struct BotChat: View {
 
     private func quoteLine(_ quote: MessageQuote, session: Conversation, editing: Bool = false) -> some View {
         let author = quote.role == "user" ? p.text("我", "Me") : bot.displayName(chinese: p.chinese)
-        let jump = quote.available && (session.messages.contains { $0.id == quote.message_id } || session.next_before_cursor?.isEmpty == false)
+        let jump = quote.available && (session.history.byID[quote.message_id] != nil || session.next_before_cursor?.isEmpty == false)
         return HStack(spacing: 0) {
             Button {
                 Task {
@@ -682,8 +682,12 @@ struct BotChat: View {
     }
 
     private func messageList(_ session: Conversation) -> some View {
-        let live = state.liveChatStreams.message(for: session.id).flatMap { row in
-            row.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : row
+        let entry = state.liveChatStreams.entries[session.id]
+        let live = entry.flatMap { entry -> ChatMessage? in
+            guard entry.visible else { return nil }
+            var row = ChatMessage(id: "stream-" + entry.stream.turn_id, user: false, content: "")
+            row.turn_id = entry.stream.turn_id
+            return row
         }
         let outbox = state.outbox(for: session)
         let waiting = live == nil ? state.liveChatStreams.waitingRow(in: session) : nil
@@ -756,8 +760,11 @@ struct BotChat: View {
                                     }
                                     if message.id == waiting?.id {
                                         ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
+                                    } else if message.id == live?.id, let entry {
+                                        StreamText(signal: entry.signal, state: state, sessionID: session.id)
+                                            .id(ObjectIdentifier(entry.signal))
                                     } else if let text {
-                                        MarkdownText(content: text, streaming: message.id == live?.id && state.liveChatStreams.entries[session.id]?.ended == false)
+                                        MarkdownText(content: text)
                                             .font(.callout)
                                             .foregroundStyle(SkiffTheme.ink)
                                     }
@@ -1409,7 +1416,7 @@ private struct ChatActivityBar: View {
         switch item {
         case .device(let worker):
             let record = state.workspace.workers.first { $0.id == worker.id }
-            let device = state.workspace.nodes.first { $0.id == record?.node_id }
+            let device = state.deviceWorkspace.nodes.first { $0.id == record?.node_id }
             let name = device?.localizedDisplayName(chinese: p.chinese) ?? p.text("设备", "Device")
             let summary = NativeMarkdown.summary(worker.summary ?? "")
             let title = record?.task ?? (summary.isEmpty ? p.text("设备任务", "Device task") : summary)
@@ -1518,7 +1525,7 @@ private struct ChatActivityBar: View {
         let visible = rows.filter { $0.kind == active }
         let entries = active == .queue ? queue : []
         let ids = visible.map(\.id) + entries.map(\.id)
-        let questions = session.messages.filter(\.awaitingReply)
+        let questions = session.history.questions
         if !kinds.isEmpty || !questions.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
                 if !ids.isEmpty && !mentioning {
@@ -1949,7 +1956,7 @@ struct WorkspaceActionCard: View {
         let quoted = quotedParts
         if action.action == "trigger_update" { return "" }
         if action.action == "disable_device_agent" {
-            let matchedNode = state.workspace.nodes.first { node in
+            let matchedNode = state.deviceWorkspace.nodes.first { node in
                 node.registeredAgents.contains { $0.id == action.target_id || "\(node.node_id):\($0.engine)" == action.target_id }
             }
             let matchedAgent = matchedNode?.registeredAgents.first {
@@ -2121,7 +2128,7 @@ struct WorkerDecisionCard: View {
     @State private var submitting = false
 
     private var nodeName: String? {
-        if let node = state.workspace.nodes.first(where: { $0.id == decision.node_id }) { return node.localizedDisplayName(chinese: p.chinese) }
+        if let node = state.deviceWorkspace.nodes.first(where: { $0.id == decision.node_id }) { return node.localizedDisplayName(chinese: p.chinese) }
         if decision.node_id == "cloud" { return p.text("派派引擎", "Pai Engine") }
         if let name = decision.node_name, !name.isEmpty { return name }
         return nil
@@ -2242,7 +2249,7 @@ struct ExecutionRouteView: View {
             Text(p.text("选择设备", "Choose device"))
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(SkiffTheme.ink)
-            let options = route.options ?? state.workspace.nodes.filter {
+            let options = route.options ?? state.deviceWorkspace.nodes.filter {
                 $0.supportsAgents && $0.online && $0.readyWorkerEngine != nil
             }.map { ExecutionRoute.Option(id: $0.id, name: $0.displayName, online: $0.online, engines: $0.engines) }
             let online = options.filter(\.online)
@@ -2252,13 +2259,13 @@ struct ExecutionRouteView: View {
                 Picker(p.text("设备", "Device"), selection: $selected) {
                     Text(p.text("请选择", "Select")).tag("")
                     ForEach(online) { node in
-                        let name = state.workspace.nodes.first { $0.id == node.id }?.localizedDisplayName(chinese: p.chinese) ?? node.name
+                        let name = state.deviceWorkspace.nodes.first { $0.id == node.id }?.localizedDisplayName(chinese: p.chinese) ?? node.name
                         Text(name + (node.recommended == true ? p.text("（推荐）", " (Recommended)") : "")).tag(node.id)
                     }
                 }
             } label: {
                 let selectedLabel = online.first { $0.id == selected }.map { node in
-                    let name = state.workspace.nodes.first { $0.id == node.id }?.localizedDisplayName(chinese: p.chinese) ?? node.name
+                    let name = state.deviceWorkspace.nodes.first { $0.id == node.id }?.localizedDisplayName(chinese: p.chinese) ?? node.name
                     return name + (node.recommended == true ? p.text("（推荐）", " (Recommended)") : "")
                 } ?? p.text("请选择", "Select")
                 HStack {
@@ -2274,7 +2281,7 @@ struct ExecutionRouteView: View {
             if online.isEmpty {
                 Text(p.text("暂无可执行的在线设备", "No available work devices")).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
             }
-            if !selected.isEmpty, state.workspace.nodes.first(where: { $0.id == selected })?.isCloud == false {
+            if !selected.isEmpty, state.deviceWorkspace.nodes.first(where: { $0.id == selected })?.isCloud == false {
                 SkiffTextField(placeholder: p.text("工作目录（可选）", "Working directory (optional)"), text: $directory, fill: SkiffTheme.canvas)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -2709,7 +2716,7 @@ struct SessionWorkerCard: View {
     var openTask: ((ProjectTask) -> Void)?
     var body: some View {
         let task = state.workspace.workers.first { $0.id == worker.id }
-        let node = state.workspace.nodes.first { $0.id == task?.node_id }
+        let node = state.deviceWorkspace.nodes.first { $0.id == task?.node_id }
         let title = NativeMarkdown.summary(task?.task ?? "")
         let name = node?.localizedDisplayName(chinese: p.chinese) ?? p.text("设备", "Device")
         ActivityDisclosure(id: worker.id, heading: p.text("调用 ", "Using ") + name + (title.isEmpty ? "" : " · " + title),
@@ -3012,11 +3019,46 @@ private struct StreamingText: View {
     }
 }
 
-struct MarkdownText: View {
-    let content: String
-    var reading = false
-    var streaming = false
-    @State private var paused = false
+// NativeMarkdown closes paragraphs, quotes, lists and tables at a blank
+// line. A fence may span that boundary, so keep it in the reparsed tail.
+final class StreamingBlocks {
+    private var prefix = ""
+    private var sealed: [MarkdownBlock] = []
+
+    func blocks(_ source: String, parse: (String) -> [MarkdownBlock] = NativeMarkdown.blocks) -> [MarkdownBlock] {
+        if !source.utf8.starts(with: prefix.utf8) { prefix = ""; sealed = [] }
+        let tail = source[String.Index(utf16Offset: prefix.utf16.count, in: source)...]
+        if let end = tail.range(of: "\n\n", options: .backwards)?.upperBound {
+            let complete = tail[..<end]
+            if !complete.contains("```") && !complete.contains("~~~") {
+                sealed += parse(String(complete))
+                prefix += complete
+                return tail[end...].isEmpty ? sealed : sealed + parse(String(tail[end...]))
+            }
+        }
+        return sealed + parse(String(tail))
+    }
+}
+
+private struct StreamText: View {
+    @State private var parser = StreamingBlocks()
+    @ObservedObject var signal: StreamSignal
+    let state: AppState
+    let sessionID: String
+
+    var body: some View {
+        if let entry = state.liveChatStreams.entries[sessionID], entry.signal === signal {
+            MarkdownText(content: entry.stream.text, streaming: !entry.ended, parser: parser)
+                .font(.callout)
+                .foregroundStyle(SkiffTheme.ink)
+        }
+    }
+}
+
+private struct MarkdownBlockView: View, Equatable {
+    let block: MarkdownBlock
+    let reading: Bool
+    let tail: Bool
 
     private func inlineText(_ source: String) -> Text {
         var value = NativeMarkdown.inline(source)
@@ -3028,50 +3070,62 @@ struct MarkdownText: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: reading ? 12 : 8) {
-            let blocks = NativeMarkdown.blocks(content)
-            ForEach(Array(blocks.enumerated()), id: \.offset) { offset, block in
-                let tail = streaming && !paused && offset == blocks.count - 1
-                switch block {
-                case .paragraph(let text): StreamingText(text: inlineText(text), streaming: tail).textSelection(.enabled)
-                case .heading(let level, let text):
-                    StreamingText(text: inlineText(text), streaming: tail)
-                        .font(level == 1 ? .system(size: 20, weight: .semibold) : level == 2 ? .system(size: 17, weight: .semibold) : .system(size: 15, weight: .semibold))
-                        .padding(.top, reading ? 4 : 0)
-                        .accessibilityAddTraits(.isHeader).textSelection(.enabled)
-                case .listItem(let marker, let text):
-                    HStack(alignment: .top, spacing: 8) {
-                        Text(marker).foregroundStyle(SkiffTheme.muted)
-                        StreamingText(text: inlineText(text), streaming: tail).textSelection(.enabled)
-                    }
-                case .quote(let text):
-                    HStack(alignment: .top, spacing: 10) {
-                        UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 2)
-                            .fill(SkiffTheme.lineStrong).frame(width: 3)
-                        StreamingText(text: inlineText(text), streaming: tail).foregroundStyle(SkiffTheme.muted).textSelection(.enabled)
-                            .padding(.vertical, 3)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                case .code(let code): CodeBlock(content: code, streaming: tail)
-                case .table(let rows):
-                    ScrollView(.horizontal) {
-                        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                                GridRow {
-                                    ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
-                                        StreamingText(text: Text(NativeMarkdown.inline(cell)), streaming: tail && index == rows.count - 1 && column == row.count - 1)
-                                            .font(index == 0 ? .system(size: 13, weight: .semibold) : .system(size: 13))
-                                            .textSelection(.enabled)
-                                            .padding(8)
-                                            .frame(minWidth: 72, maxWidth: 200, alignment: .leading)
-                                    }
-                                }
-                                SkiffHairlineDivider().gridCellUnsizedAxes(.horizontal)
+        switch block {
+        case .paragraph(let text): StreamingText(text: inlineText(text), streaming: tail).textSelection(.enabled)
+        case .heading(let level, let text):
+            StreamingText(text: inlineText(text), streaming: tail)
+                .font(level == 1 ? .system(size: 20, weight: .semibold) : level == 2 ? .system(size: 17, weight: .semibold) : .system(size: 15, weight: .semibold))
+                .padding(.top, reading ? 4 : 0)
+                .accessibilityAddTraits(.isHeader).textSelection(.enabled)
+        case .listItem(let marker, let text):
+            HStack(alignment: .top, spacing: 8) {
+                Text(marker).foregroundStyle(SkiffTheme.muted)
+                StreamingText(text: inlineText(text), streaming: tail).textSelection(.enabled)
+            }
+        case .quote(let text):
+            HStack(alignment: .top, spacing: 10) {
+                UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 2)
+                    .fill(SkiffTheme.lineStrong).frame(width: 3)
+                StreamingText(text: inlineText(text), streaming: tail).foregroundStyle(SkiffTheme.muted).textSelection(.enabled)
+                    .padding(.vertical, 3)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        case .code(let code): CodeBlock(content: code, streaming: tail)
+        case .table(let rows):
+            ScrollView(.horizontal) {
+                Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                        GridRow {
+                            ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
+                                StreamingText(text: Text(NativeMarkdown.inline(cell)), streaming: tail && index == rows.count - 1 && column == row.count - 1)
+                                    .font(index == 0 ? .system(size: 13, weight: .semibold) : .system(size: 13))
+                                    .textSelection(.enabled)
+                                    .padding(8)
+                                    .frame(minWidth: 72, maxWidth: 200, alignment: .leading)
                             }
                         }
+                        SkiffHairlineDivider().gridCellUnsizedAxes(.horizontal)
                     }
-                    .linearPanel(SkiffTheme.card, radius: 8)
                 }
+            }
+            .linearPanel(SkiffTheme.card, radius: 8)
+        }
+    }
+}
+
+struct MarkdownText: View {
+    let content: String
+    var reading = false
+    var streaming = false
+    var parser: StreamingBlocks? = nil
+    @State private var paused = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: reading ? 12 : 8) {
+            let blocks = (streaming ? parser?.blocks(content) : nil) ?? NativeMarkdown.blocks(content)
+            ForEach(Array(blocks.enumerated()), id: \.offset) { offset, block in
+                let tail = streaming && !paused && offset == blocks.count - 1
+                MarkdownBlockView(block: block, reading: reading, tail: tail).equatable()
             }
         }
         .lineSpacing(reading ? 4 : 3)

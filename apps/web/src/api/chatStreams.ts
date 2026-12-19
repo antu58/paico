@@ -17,6 +17,38 @@ export type LiveChat = ActiveChatStream & {
 };
 export type LiveChats = ReadonlyMap<string, LiveChat>;
 
+// Keep reducer state authoritative. The shell observes membership and phase;
+// the leaf subscribes to a single session/turn and reads the latest prefix.
+export class LiveChatStore {
+  current: LiveChats = new Map();
+  private listeners = new Map<string,Set<()=>void>>();
+  body(id:string, turn:string) {
+    const key=JSON.stringify([id,turn]);
+    return {
+      read:()=>{const row=this.current.get(id);return row?.turn_id===turn ? row.text : "";},
+      subscribe:(listener:()=>void)=>{
+        const set=this.listeners.get(key)??new Set();
+        set.add(listener);this.listeners.set(key,set);
+        return ()=>{set.delete(listener);if(!set.size)this.listeners.delete(key);};
+      }
+    };
+  }
+  update(next:LiveChats) {
+    const previous=this.current;
+    if(previous===next)return false;
+    this.current=next;
+    let structural=next.size!==previous.size;
+    for(const [id,row] of next) {
+      const old=previous.get(id);
+      if(row===old)continue;
+      if(old?.turn_id!==row.turn_id || old.ended!==row.ended || old.closed!==row.closed ||
+          old.showedBody!==row.showedBody || !!old.text.trim()!==!!row.text.trim()) structural=true;
+      else if(old.text!==row.text)this.listeners.get(JSON.stringify([id,row.turn_id]))?.forEach(notify=>notify());
+    }
+    return structural;
+  }
+}
+
 export function streamEvent(event: WorkspaceEvent): LiveChat | undefined {
   const p=event.payload;
   if(!["chat.stream.start","chat.stream.delta","chat.stream.snapshot","chat.stream.end"].includes(event.type)
@@ -96,12 +128,25 @@ export function applyActiveStreams(chats:LiveChats, before:LiveChats, snapshots:
   return next;
 }
 
+const completed = new WeakMap<Session["messages"], {turns:Set<string>; replies:Set<string>}>();
+
 export function persistedTurn(session:Session|undefined, stream:Pick<LiveChat,"turn_id"|"message_id">):boolean {
   if(!session)return false;
-  const user=session.messages.find(m=>m.role==="user"&&m.turn_id===stream.turn_id);
-  return session.messages.some(m=>m.role==="assistant"&&!m.task_card&&!m.activity_turn_id&&m.question_card?.kind!=="bot-collaboration"&&m.question_card?.kind!=="agent-approval"&&
-    (m.turn_id===stream.turn_id||m.message_id===stream.message_id||!!user&&m.reply_to_message_id===user.message_id))
-    ||user?.status==="failed";
+  let index=completed.get(session.messages);
+  if(!index){
+    const turns=new Set<string>(), replies=new Set<string>(), parents=new Set<string>();
+    for(const m of session.messages){
+      if(m.role!=="assistant"||m.task_card||m.activity_turn_id||m.question_card?.kind==="bot-collaboration"||m.question_card?.kind==="agent-approval")continue;
+      replies.add(m.message_id);
+      if(m.turn_id)turns.add(m.turn_id);
+      if(m.reply_to_message_id)parents.add(m.reply_to_message_id);
+    }
+    for(const m of session.messages)
+      if(m.role==="user"&&m.turn_id&&(m.status==="failed"||parents.has(m.message_id)))turns.add(m.turn_id);
+    index={turns,replies};
+    completed.set(session.messages,index);
+  }
+  return index.turns.has(stream.turn_id)||!!stream.message_id&&index.replies.has(stream.message_id);
 }
 
 // Once an authoritative refresh fences the stream, drop its text and keep only

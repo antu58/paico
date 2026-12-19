@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -249,9 +250,16 @@ struct LiveChatStream: Decodable, Equatable {
     var seq: Int
     var text: String
 }
+final class StreamSignal: ObservableObject, Equatable {
+    let objectWillChange = ObservableObjectPublisher()
+    static func == (lhs: StreamSignal, rhs: StreamSignal) -> Bool { lhs === rhs }
+}
+
 struct LiveChatStreams: Equatable {
     struct Entry: Equatable {
+        let signal = StreamSignal()
         var stream: LiveChatStream
+        var visible: Bool { showedBody && !stream.text.isEmpty }
         var ended = false
         var messageID: String?
         var pending: [Int: String] = [:]
@@ -336,7 +344,7 @@ struct LiveChatStreams: Equatable {
         for (id, entry) in entries {
             let turn = entry.stream.turn_id
             let session = sessions.first { $0.id == id }
-            let persisted = session?.messages.persistedTurn(turn, messageID: entry.messageID) == true
+            let persisted = session?.history.persisted(turn, messageID: entry.messageID) == true
             // A durable session whose active turn is gone also fences a
             // missed end frame. Only use this check for turns observed before
             // the request and sessions actually refreshed by it.
@@ -365,13 +373,13 @@ struct LiveChatStreams: Equatable {
     func foregroundTurn(in chat: Conversation) -> String? {
         let entry = entries[chat.id]
         guard let turn = entry?.ended == false ? entry?.stream.turn_id : chat.active_turn_id,
-              !turn.isEmpty, !isFinished(chat.id, turn: turn), !chat.messages.persistedTurn(turn) else { return nil }
+              !turn.isEmpty, !isFinished(chat.id, turn: turn), !chat.history.persisted(turn) else { return nil }
         return turn
     }
 
     func waitingRow(in chat: Conversation) -> ChatMessage? {
         guard let turn = foregroundTurn(in: chat),
-              !chat.messages.contains(where: { $0.pendingCard && ($0.turn_id == turn || $0.activity_turn_id == turn) }),
+              !chat.history.blocking.contains(turn),
               !(entries[chat.id].map { $0.stream.turn_id == turn && $0.showedBody } ?? false) else { return nil }
         var row = ChatMessage(id: "stream-" + turn, user: false, content: "")
         row.turn_id = turn

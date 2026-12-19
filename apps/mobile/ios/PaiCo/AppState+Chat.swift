@@ -43,8 +43,9 @@ extension AppState {
     }
 
     func selectReply(_ target: ReplyTarget?, in sessionID: String) {
+        guard replyDrafts[sessionID] != target else { return }
         replyDrafts[sessionID] = target
-        persistDrafts()
+        persistReplies()
     }
 
     private func replyUnavailable(_ id: String) {

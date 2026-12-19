@@ -8,6 +8,12 @@ final class MobileSceneActivity {
     var active = true
 }
 
+@MainActor @Observable
+final class WorkspaceFeed {
+    @ObservationIgnored @Published var value = Workspace()
+    var deviceRevision = 0
+}
+
 @MainActor
 final class AppState: ObservableObject {
     let preferences: Preferences
@@ -17,12 +23,30 @@ final class AppState: ObservableObject {
     let transport: URLSession?
     let notificationTransport: URLSession?
     let cloudDirectory = CloudDirectory()
-    @Published var workspace = Workspace() {
-        didSet {
-            if oldValue.account?.user_id != workspace.account?.user_id ||
-                oldValue.cloudSetup?.user_managed_models != workspace.cloudSetup?.user_managed_models {
+    let feed = WorkspaceFeed()
+    var deviceWorkspace: Workspace {
+        _ = feed.deviceRevision
+        return feed.value
+    }
+    var workspace: Workspace {
+        get { feed.value }
+        set {
+            let old = feed.value
+            if old.account?.user_id != newValue.account?.user_id ||
+                old.cloudSetup?.user_managed_models != newValue.cloudSetup?.user_managed_models {
                 cloudDirectory.reset()
             }
+            // Advance cursor bookkeeping silently. Only device consumers
+            // observe telemetry, while adding/removing a device affects navigation.
+            var visible = newValue
+            visible.cursor = old.cursor
+            visible.sessionChanges = old.sessionChanges
+            visible.nodes = old.nodes
+            if old != visible || old.physicalNodes.map(\.id) != newValue.physicalNodes.map(\.id) {
+                objectWillChange.send()
+            }
+            feed.value = newValue
+            if old.nodes != newValue.nodes { feed.deviceRevision += 1 }
         }
     }
     @Published var savingRegion = false
@@ -93,7 +117,23 @@ final class AppState: ObservableObject {
 
     @Published var workspaceActionsInFlight = Set<String>()
     @Published var taskActionsInFlight = Set<String>()
-    @Published var liveChatStreams = LiveChatStreams()
+    var liveChatStreams = LiveChatStreams() {
+        didSet {
+            var structureChanged = oldValue.entries.count != liveChatStreams.entries.count
+            for (id, next) in liveChatStreams.entries {
+                guard let old = oldValue.entries[id], old.signal === next.signal else {
+                    structureChanged = true
+                    continue
+                }
+                if old.ended != next.ended || old.visible != next.visible || old.showedBody != next.showedBody {
+                    structureChanged = true
+                } else if old.stream.text != next.stream.text {
+                    next.signal.objectWillChange.send()
+                }
+            }
+            if structureChanged { objectWillChange.send() }
+        }
+    }
     @Published var avatarPulses: [String: SoftAvatarPulse] = [:]
     var avatarPulseTasks: [String: Task<Void, Never>] = [:]
 
@@ -143,7 +183,10 @@ final class AppState: ObservableObject {
     @Published var replyDrafts: [String: ReplyTarget] = [:]
     @Published var localSends: [LocalSend] = []
     @Published var replacedDraft: (old: String, new: String)?
-    var draftScope: String?
+    var draftWrite: Task<Void, Never>?
+    var draftScope: String? {
+        willSet { if draftScope != newValue { flushDrafts() } }
+    }
     var uploadScopes: [String: UUID] = [:]
     var outgoingChatTransfers: [String: Task<DeviceFileRef, Error>] = [:]
     @Published var uploadErrors: [String: String] = [:]
@@ -151,7 +194,7 @@ final class AppState: ObservableObject {
     @Published var uploadPreferenceError: String?
     @Published var activeConversation: String? {
         didSet {
-            if let oldValue, oldValue != activeConversation { clearMemorySaveHint(for: oldValue) }
+            if let oldValue, oldValue != activeConversation { flushDrafts(); clearMemorySaveHint(for: oldValue) }
             renewViewLease()
         }
     }

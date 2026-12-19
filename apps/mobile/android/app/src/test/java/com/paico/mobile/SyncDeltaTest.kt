@@ -103,6 +103,20 @@ class SyncDeltaTest {
         WorkspaceEvent("1", "chat.stream.$type", "s", json("session_id" to "s", "bot_id" to "b",
             "turn_id" to turn, "seq" to seq, "delta" to delta, "text" to text), "session")
 
+    @Test fun streamParserRetainsClosedNodesAndResetsOnRewrite() {
+        val parser = StreamingMarkdown()
+        val first = parser.blocks("段落\n\n").single()
+        var source = "段落\n\n"
+        repeat(100) {
+            source += "正文 $it\n\n"
+            val next = parser.blocks(source)
+            assertTrue(first === next.first())
+            assertEquals(it + 2, next.size)
+        }
+        assertTrue(first !== parser.blocks("改写").single())
+        assertEquals(1, parser.blocks("```\ncode\n\ncode\n```").size)
+    }
+
     @Test fun firstDeltaWithoutStartReplacesWaitingRow() {
         val chat = Conversation("s", "b", activeTurnId = "t")
         var state = LiveChatStreams()

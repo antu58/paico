@@ -81,6 +81,7 @@ extension AppState {
         scene.active = active
         deviceTools.setForeground(active)
         if !active {
+            flushDrafts()
             authRefreshTask?.cancel(); authRefreshTask = nil
             stopNotifications()
             pushRetryTask?.cancel(); pushRetryTask = nil
@@ -255,8 +256,8 @@ extension AppState {
         }
         if event.type.hasPrefix("chat.stream.") {
             let id = event.resource_id
-            if let turn = event.payload.turn_id, conversations.first(where: { $0.id == id })?.messages
-                .persistedTurn(turn, messageID: event.payload.message_id) == true {
+            if let turn = event.payload.turn_id, liveChatStreams.entries[id]?.stream.turn_id != turn,
+               conversations.first(where: { $0.id == id })?.history.persisted(turn, messageID: event.payload.message_id) == true {
                 liveChatStreams.retire(id, turn: turn)
                 return
             }

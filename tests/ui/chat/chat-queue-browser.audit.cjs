@@ -20,7 +20,7 @@ async function prepare(page, theme, lang) {
     state.sessions=[{session_id:"qa-queue",bot_id:"bot-secretary",title:zh?"发布准备":"Release preparation",status:"running",active_turn_id:null,
       updated_at:stamp,last_message_at:stamp,last_message_preview:"",has_unread:false,unread_count:0,needs_you:false,
       messages:[],worker_ids:["worker-web"]}];
-    state.workers=state.workers.filter(w=>w.worker_id==="worker-web").map(w=>({...w,bot_id:"bot-secretary",title:zh?"准备发布资料":"Prepare release materials",detail:zh?"正在整理交付物":"Organizing deliverables"}));
+    state.workers=state.workers.filter(w=>w.worker_id==="worker-web").map(w=>({...w,session_id:"qa-queue",bot_id:"bot-secretary",title:zh?"准备发布资料":"Prepare release materials",detail:zh?"正在整理交付物":"Organizing deliverables"}));
     state.collaborations=[];state.items=[];state.schedules=[];state.notifications=[];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
     localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);
@@ -54,7 +54,7 @@ async function review(page,theme,prefix) {
       s.sessions=[{session_id:"qa-queue",bot_id:"bot-secretary",title:"本周发布准备",status:reply?"running":"idle",
         active_turn_id:reply?"turn":null,last_message_at:stamp,updated_at:stamp,needs_you:scene==="decision",messages}];
       s.collaborations=collab?[order]:[];
-      Object.assign(w,{bot_id:"bot-secretary",title:"整理发布资料",detail:"正在生成任务结果",agent_id:"agent-mac-codex"});
+      Object.assign(w,{session_id:"qa-queue",bot_id:"bot-secretary",title:"整理发布资料",detail:"正在生成任务结果",agent_id:"agent-mac-codex"});
       s.workers=s.workers.filter(row=>row.status==="waiting_user"||device&&row===w);
       s.items=[];s.tasks=[];s.notifications=[];s.schedules=[];
       localStorage.setItem("skiff.preview.v2",JSON.stringify(s));
@@ -159,7 +159,7 @@ async function review(page,theme,prefix) {
       const mentions = page.locator(".mention-panel");
       await mentions.waitFor();
       assert.equal(await panel.isVisible(),false);
-      const [tabs,list,frame] = await Promise.all([page.locator(".runtime-tabs").boundingBox(),
+      const [tabs,list,frame] = await Promise.all([page.locator(".runtime-tabs .running-bookmark").first().boundingBox(),
         mentions.boundingBox(),page.locator(".composer").boundingBox()]);
       assert.ok(tabs.y + tabs.height <= list.y && list.y + list.height <= frame.y);
       await capture("queued-mention");
