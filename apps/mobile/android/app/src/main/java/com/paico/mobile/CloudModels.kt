@@ -57,14 +57,19 @@ internal val keyProviders = mapOf("deepseek" to "DeepSeek", "qwen" to "Qwen", "z
     "openai-completions" to "OpenAI · Completions", "anthropic-messages" to "Anthropic · Messages")
 
 internal data class CloudAccount(val id: String, val provider: String, val status: String, val methods: List<String>,
-                                val name: String = "", val model: String = "", val base_url: String = "", val revision: String = "") {
+                                val name: String = "", val model: String = "", val base_url: String = "", val revision: String = "",
+                                val added: Boolean = false) {
     val ready get() = status == "ready"
     val key get() = id.startsWith("key_")
+    val linked get() = !key && (ready || status == "reauth" || status == "unavailable" && added)
+    val dynamic get() = key && provider == "openai-completions" && model.isEmpty()
+    val loginMethods get() = methods.filter { it in listOf("device_code", "browser", "copy_code") }
+        .sortedBy { it != "device_code" }
     val title get() = if (key) listOfNotNull(name, keyProviders[provider]).joinToString(" · ") else loginProviders[provider] ?: "—"
 
     companion object {
         fun from(row: JsonObject) = CloudAccount(row.str("id"), row.str("provider"), row.str("status"), row.strings("methods"),
-            row.str("name"), row.str("model"), row.str("base_url"), row.str("revision"))
+            row.str("name"), row.str("model"), row.str("base_url"), row.str("revision"), row.str("added") == "true")
     }
 }
 internal data class CloudModel(val id: String, val thinking: List<String>)
@@ -129,6 +134,9 @@ internal enum class CloudCode(val wire: String) {
     PlatformManaged("CLOUD_MODE_PLATFORM_MANAGED"), InvalidCallback("INVALID_CLI_CALLBACK"),
     InvalidSelection("INVALID_CLOUD_SELECTION"), LoginMissing("CLI_LOGIN_NOT_FOUND"),
     LoginNotPending("CLI_LOGIN_NOT_PENDING"), AgentMissing("CLOUD_ACCOUNT_NOT_FOUND"),
+    AccountChanged("CLOUD_ACCOUNT_CHANGED"), DirectoryEmpty("CLOUD_DIRECTORY_EMPTY"),
+    StoreUnavailable("CLOUD_STORE_UNAVAILABLE"), DirectoryFailed("CLOUD_DIRECTORY_FAILED"),
+    DirectoryUnsupported("CLOUD_DIRECTORY_UNSUPPORTED"), DirectoryDenied("CLOUD_DIRECTORY_DENIED"),
     TestLimit("CLOUD_TEST_LIMIT"), TestFailed("CLOUD_TEST_FAILED"), Unavailable("CLOUD_AGENT_UNAVAILABLE");
 
     companion object {
@@ -184,13 +192,17 @@ internal class PreviewCloud(mode: CloudPreviewMode, var expireNextLogin: Boolean
         val base = "/api/v1/cloud/agents"
         if (path == base && method == "GET") return json("accounts" to accounts, "chat" to chat?.wire(), "exec" to exec?.wire())
         if (path.startsWith("$base?account_id=")) {
-            val a = account(path.substringAfter('='))
+            val a = account(path.substringAfter('=').substringBefore('&'))
             if (!a.ready) fail(CloudCode.InvalidSelection)
             val prefix = if (a.provider == "google") "gemini" else a.provider
-            return json("id" to a.id, "models" to if (a.key) listOf(json("id" to a.model)) else
-                listOf(json("id" to "$prefix-pro", "thinking" to listOf("low", "medium", "high")), json("id" to "$prefix-fast")))
+            return json("id" to a.id, "models" to if (a.key && !a.dynamic) listOf(json("id" to a.model)) else
+                listOf(json("id" to "$prefix-pro", "thinking" to if (a.dynamic) emptyList() else listOf("low", "medium", "high")), json("id" to "$prefix-fast")))
         }
         if (platform) fail(CloudCode.PlatformManaged)
+        if (path == "$base/discover" && method == "POST") {
+            val provider = body?.str("provider") ?: fail(CloudCode.InvalidSelection)
+            return json("models" to listOf(json("id" to "$provider-pro"), json("id" to "$provider-fast")))
+        }
         if (path == "/api/v1/cloud/preferences" && method == "PATCH") {
             if (body?.has("chat") == true) chat = body.obj("chat")?.let(CloudSelection::from)
             if (body?.has("exec") == true) exec = body.obj("exec")?.let(CloudSelection::from)

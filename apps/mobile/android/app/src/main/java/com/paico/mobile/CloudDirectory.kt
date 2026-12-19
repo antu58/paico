@@ -60,7 +60,7 @@ internal class CloudDirectory(private val scope: CoroutineScope, private val now
         if (!force) snapshot(key)?.takeIf(::fresh)?.let { return it }
         val request = scope.async(start = CoroutineStart.LAZY) {
             try {
-                val rows = repo.cloudModels(key.id)
+                val rows = repo.cloudModels(key.id, refresh = force)
                 currentCoroutineContext().ensureActive()
                 Snapshot(rows, now()).also {
                     if (rows.isEmpty()) snapshots.remove(key) else snapshots[key] = it

@@ -18,7 +18,9 @@
 
 - 搜索历史消息，切换会话时保留输入中的草稿。
 - 从任务页新建个人任务或项目任务，关联、更换或解除项目；查看派派协作与设备动态，在原会话逐卡确认。
-- 在「派派引擎」登录模型账号或添加 API Key，选择默认对话模型。可在派派详情的「信息」中单独设置此派派或当前会话，云电脑执行模型独立设置。
+- 在「派派引擎」的「账号」分组点「添加」，选择服务，再按提示授权。已添加的账号可重新登录或移除。
+- 添加自定义 OpenAI 兼容 API 时，确认 HTTPS 接口地址并提交密钥后获取可用模型。更改地址需重新输入密钥。已有的固定模型连接可继续使用，也可重新获取模型并保存。
+- 「默认对话模型」可选已连接的账号或已启用的 API Key。可在派派详情的「信息」中单独设置此派派或当前会话。「默认执行模型」独立设置，目前仅支持 Google 登录账号。
 - 管理在线电脑的执行工具。
 - 发送图片和文件，为其他设备直传过来的文件选择保存目录。
 
@@ -29,6 +31,8 @@
 ```sh
 ./gradlew testDebugUnitTest testUiTestUnitTest
 ./gradlew connectedDebugAndroidTest   # 需要模拟器或测试设备，使用独立测试包
+./gradlew :app:testDebugUnitTest --tests com.paico.mobile.CloudModelsTest
+./gradlew :app:connectedUiTestAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.paico.mobile.CloudPreferencesUiTest
 ```
 
 联调[本机服务栈](../../../deploy/local/README.md)时可运行 `SKIFF_GATEWAY_INTEGRATION=1 ./gradlew testDebugUnitTest assembleDebug --rerun-tasks`。若服务栈在另一工作树，设置 `SKIFF_LOCAL_DEPLOY_DIR` 指向它的 `deploy/local`。

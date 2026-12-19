@@ -893,10 +893,21 @@ class Repository(
     }
 
     internal suspend fun cloudAgents() = CloudCatalog.from(cloudObject("/cloud/agents"))
-    internal suspend fun cloudModels(id: String): List<CloudModel> {
-        val result = cloudObject("/cloud/agents?account_id=" + enc(id))
+    internal suspend fun cloudModels(id: String, refresh: Boolean = false): List<CloudModel> {
+        val result = cloudObject("/cloud/agents?account_id=" + enc(id) + if (refresh) "&refresh=1" else "")
         if (result.str("id") != id) throw CloudFailure(CloudCode.InvalidSelection)
         return result.rows("models").map { CloudModel(it.str("id"), it.strings("thinking")) }
+    }
+    internal suspend fun discoverModels(account: CloudAccount?, baseUrl: String, secret: String): List<String> {
+        require(account?.status != "disabled")
+        require(secret.isNotEmpty() || account?.provider == "openai-completions" && account.base_url == baseUrl)
+        val body = json("provider" to "openai-completions", "base_url" to baseUrl)
+        if (account != null) {
+            body.addProperty("account_id", account.id)
+            body.addProperty("revision", account.revision)
+        }
+        if (secret.isNotEmpty()) body.addProperty("api_key", secret)
+        return cloudObject("/cloud/agents/discover", "POST", body).rows("models").map { it.str("id") }.filter { it.isNotBlank() }
     }
     internal suspend fun startCloudLogin(id: String, method: String) =
         CloudLoginSession.from(cloudObject("/cloud/agents/${enc(id)}/login/start", "POST", json("method" to method)))

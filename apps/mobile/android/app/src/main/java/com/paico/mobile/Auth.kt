@@ -200,6 +200,13 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             require(path.startsWith("/") && !path.startsWith("//"))
             val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.toMediaTypeOrNull()
             val payload = when {
+                // OkHttp may replay a 503 with Retry-After: 0 even when connection retries are off.
+                body != null && path.startsWith("/api/v1/cloud/agents") -> object : okhttp3.RequestBody() {
+                    override fun contentType() = contentType
+                    override fun contentLength() = body.toByteArray().size.toLong()
+                    override fun writeTo(sink: okio.BufferedSink) { sink.writeUtf8(body) }
+                    override fun isOneShot() = true
+                }
                 body != null -> body.toRequestBody(contentType)
                 method in setOf("POST", "PUT", "PATCH") -> ByteArray(0).toRequestBody(contentType)
                 else -> null

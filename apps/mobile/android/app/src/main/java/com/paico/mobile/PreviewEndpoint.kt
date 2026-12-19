@@ -1308,7 +1308,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     }
 
     override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement {
-        if (path.startsWith("/api/v1/cloud/agents?account_id=")) modelResponse?.invoke(path.substringAfter('='))?.let { return it }
+        if (path.startsWith("/api/v1/cloud/agents?account_id=")) modelResponse?.invoke(path.substringAfter('=').substringBefore('&'))?.let { return it }
         if (path == "/api/v1/cloud/preferences" && method == "PATCH") beforeCloudSave?.invoke()
         if (path.startsWith("/api/v1/cloud/")) return synchronized(this) {
             cloud?.request(path, method, body) ?: throw ApiFailure(404)

@@ -10,35 +10,47 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CloudSheet(model: AppModel, title: String, close: () -> Unit, busy: Boolean = false,
+                        closeTag: String = "cloud-close", actions: @Composable RowScope.() -> Unit = {},
+                        content: @Composable ColumnScope.() -> Unit) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = close, sheetState = sheet, sheetGesturesEnabled = !busy,
+        containerColor = linear.floating, properties = ModalBottomSheetProperties(
+            securePolicy = if (model.preview) SecureFlagPolicy.Inherit else SecureFlagPolicy.SecureOn,
+            shouldDismissOnBackPress = !busy, shouldDismissOnClickOutside = !busy)) {
+        Column(Modifier.fillMaxWidth().imePadding().dismissKeyboardOnBlankTap()) {
+            LinearTopBar(title = { Text(title) }, containerColor = linear.floating, actions = actions,
+                navigationIcon = { LinearIconAction("×", model.t("关闭", "Close"), Modifier.testTag(closeTag), enabled = !busy, onClick = close) })
+            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        }
+    }
+}
 
 @Composable
 internal fun CloudForm(model: AppModel, title: String, close: () -> Unit, valid: Boolean, busy: Boolean,
                        save: () -> Unit, fields: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = { if (!busy) close() }, properties = DialogProperties(
-        securePolicy = if (model.preview) SecureFlagPolicy.Inherit else SecureFlagPolicy.SecureOn)) {
-        Surface(shape = LinearTokens.floating, color = linear.floating, border = linearFloatingBorder) {
-            Column(Modifier.widthIn(max = 480.dp).imePadding()) {
-                LinearSheetTopBar(model, title, "cloud-form-bar", enabled = !busy, close = close)
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp), content = fields)
-                LinearPrimaryButton(save, Modifier.fillMaxWidth().padding(16.dp).testTag("cloud-save"), enabled = valid && !busy) {
-                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(model.t("保存", "Save"))
-                }
-            }
+    CloudSheet(model, title, close, busy, actions = {
+        TextButton(save, Modifier.testTag("cloud-save"), enabled = valid && !busy) {
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Text(model.t("保存", "Save"))
         }
-    }
+    }, content = fields)
 }
 
 @Composable
@@ -70,47 +82,113 @@ internal fun CloudKeyForm(model: AppModel, repo: Repository, account: CloudAccou
     var variant by remember { mutableStateOf(account?.model.orEmpty()) }
     var url by remember { mutableStateOf(account?.base_url.orEmpty()) }
     var secret by remember { mutableStateOf("") }
-    var failed by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var checking by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var models by remember { mutableStateOf<List<String>?>(null) }
     val custom = provider == "openai-completions" || provider == "anthropic-messages"
+    val discover = provider == "openai-completions"
     val needKey = provider != account?.provider || url != account.base_url
-    val valid = alias.isNotBlank() && variant.isNotBlank() && (!needKey || secret.isNotBlank()) && (!custom || url.startsWith("https://"))
+    val disabled = account?.status == "disabled"
+    val canConnect = !disabled && (!needKey || secret.isNotBlank()) && (!custom || url.startsWith("https://"))
+    val rename = alias != account?.name && !needKey && secret.isEmpty() && models == null && error.isEmpty()
+    val valid = alias.isNotBlank() && when {
+        discover -> rename || canConnect && !models.isNullOrEmpty()
+        disabled -> rename
+        else -> canConnect && variant.isNotBlank()
+    }
+
+    fun invalidate() { models = null; error = "" }
+    fun failure(e: Exception) {
+        if (e is CancellationException) throw e
+        if (e is SessionExpired) { model.cloudSessionExpired(repo); return }
+        error = when (CloudCode.from(e)) {
+            CloudCode.AccountChanged -> model.t("连接已变化，请关闭后重新打开。", "Connection changed. Close and reopen this form.")
+            CloudCode.DirectoryEmpty -> model.t("此连接暂无可用模型", "No models available for this connection")
+            CloudCode.StoreUnavailable -> model.t("密钥存储暂不可用，请稍后重试。", "Key storage is unavailable. Try again later.")
+            CloudCode.DirectoryFailed -> model.t("模型列表加载失败，请检查地址后重试。", "Couldn’t load models. Check the URL and retry.")
+            CloudCode.DirectoryUnsupported -> model.t("此接口不支持获取模型列表。", "This endpoint does not support model listing.")
+            CloudCode.DirectoryDenied -> model.t("无权获取模型，请检查密钥和套餐权限。", "Access denied. Check your key and plan permissions.")
+            CloudCode.PlatformManaged -> { model.refreshCloudWorkspace(); "" }
+            else -> if (checking) model.t("未能获取模型，请检查地址和网络后重试。", "Couldn’t load models. Check the URL and connection, then retry.")
+                else model.t("保存失败，请检查连接后重试。", "Couldn’t save. Check your connection and retry.")
+        }
+    }
+    fun connect() {
+        if (busy || checking || !canConnect) return
+        val target = url
+        val key = secret
+        checking = true; invalidate()
+        scope.launch {
+            try {
+                val result = repo.discoverModels(account, target, key)
+                coroutineContext.ensureActive()
+                if (target == url && key == secret && provider == "openai-completions") models = result
+            } catch (e: Exception) { failure(e) }
+            finally { checking = false }
+        }
+    }
     fun save() {
+        if (busy || checking || !valid) return
         val fields = JsonObject().apply {
             if (alias != account?.name) addProperty("name", alias)
             if (provider != account?.provider) addProperty("provider", provider)
-            if (variant != account?.model) addProperty("model", variant)
+            if (discover && models != null) {
+                addProperty("model", "")
+                if (account != null) addProperty("revision", account.revision)
+            } else if (!discover && variant != account?.model) addProperty("model", variant)
             if (url != account?.base_url.orEmpty()) addProperty("base_url", url)
             if (secret.isNotEmpty()) addProperty("api_key", secret)
         }
-        secret = ""
+        secret = ""; invalidate()
         if (fields.size() == 0) { close(); return }
         busy = true
         scope.launch {
-            try { repo.saveKey(account?.id, fields); changed(); close() }
-            catch (e: CancellationException) { throw e }
-            catch (_: SessionExpired) { model.cloudSessionExpired(repo) }
-            catch (e: Exception) {
-                if (CloudCode.from(e) == CloudCode.PlatformManaged) model.refreshCloudWorkspace()
-                failed = true
-            } finally { busy = false }
+            try {
+                repo.saveKey(account?.id, fields)
+                coroutineContext.ensureActive()
+                changed(); close()
+            } catch (e: Exception) { failure(e) }
+            finally { busy = false }
         }
     }
-    CloudForm(model, "API Key", close, valid, busy, ::save) {
-        val options = keyProviders.map { (id, name) -> if ('-' in id) model.t("自定义 · ", "Custom · ") + name else name }
-        CloudMenu(model.t("厂商", "Provider"), options.getOrNull(keyProviders.keys.indexOf(provider)), "cloud-provider", options) {
-            provider = keyProviders.keys.elementAt(it); secret = ""; url = ""; variant = ""
+    CloudForm(model, if (discover) model.t("自定义 API", "Custom API") else "API Key", close, valid && !checking, busy, ::save) {
+        val focus = LocalFocusManager.current
+        val editable = !busy && !checking && !disabled
+        val options = keyProviders.map { (id, name) -> when (id) {
+            "openai-completions" -> model.t("自定义 · OpenAI 兼容", "Custom · OpenAI compatible")
+            "anthropic-messages" -> model.t("自定义 · ", "Custom · ") + name
+            else -> name
+        } }
+        CloudMenu(model.t("协议", "Protocol"), options.getOrNull(keyProviders.keys.indexOf(provider)), "cloud-provider", options, editable) {
+            provider = keyProviders.keys.elementAt(it); secret = ""; url = ""; variant = ""; invalidate()
         }
-        LinearInput(alias, { alias = it }, Modifier.fillMaxWidth().testTag("cloud-alias"), singleLine = true,
-            placeholder = { Text(model.t("别名", "Alias")) })
-        if (custom) LinearInput(url, { url = it; secret = "" }, Modifier.fillMaxWidth(), singleLine = true,
-            placeholder = { Text("HTTPS Base URL") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
-        LinearInput(variant, { variant = it }, Modifier.fillMaxWidth().testTag("cloud-key-model"), singleLine = true,
-            placeholder = { Text(model.t("模型 ID", "Model ID")) }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
-        LinearInput(secret, { secret = it }, Modifier.fillMaxWidth().testTag("cloud-key"), singleLine = true,
-            placeholder = { Text(if (needKey) "API Key" else model.t("留空保留原密钥", "Leave blank to keep existing key")) },
+        LinearInput(alias, { alias = it }, Modifier.fillMaxWidth().testTag("cloud-alias"), enabled = !busy && !checking, singleLine = true,
+            label = { Text(model.t("名称", "Name")) })
+        if (custom) LinearInput(url, { url = it.trim(); secret = ""; invalidate() }, Modifier.fillMaxWidth().testTag("cloud-url"),
+            enabled = editable, maxLines = 3, label = { Text(model.t("接口地址", "Base URL")) }, placeholder = { Text("https://…") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+        if (!discover) LinearInput(variant, { variant = it }, Modifier.fillMaxWidth().testTag("cloud-key-model"), enabled = editable,
+            singleLine = true, label = { Text(model.t("模型 ID", "Model ID")) }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+        LinearInput(secret, { secret = it; invalidate() }, Modifier.fillMaxWidth().testTag("cloud-key"), singleLine = true, enabled = editable,
+            label = { Text("API Key") }, placeholder = { if (!needKey) Text(model.t("留空保留原密钥", "Leave blank to keep existing key")) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
             visualTransformation = PasswordVisualTransformation())
-        if (failed) Text(model.t("请检查账号、模型和密钥。", "Check the account, model and key."), color = linear.danger)
+        if (disabled) Text(model.t("请先启用此连接，再更新连接设置。", "Enable this connection before changing its settings."), color = linear.secondary)
+        else if (discover) {
+            if (checking) LoginStatus(model.t("正在获取可用模型…", "Loading available models…"))
+            else LinearSecondaryButton({ focus.clearFocus(); connect() }, Modifier.fillMaxWidth().testTag("cloud-discover"), enabled = canConnect && editable) {
+                Text(if (error.isNotEmpty() || models?.isEmpty() == true) model.t("重试", "Retry")
+                    else model.t("确认向此地址发送密钥并获取模型", "Send key to this URL and load models"))
+            }
+            models?.let {
+                if (it.isEmpty()) Text(model.t("此连接暂无可用模型", "No models available for this connection"), color = linear.muted)
+                else {
+                    Text(model.t("已获取 ${it.size} 个可用模型", "Available models · ${it.size}"), color = linear.success)
+                    Text(it.joinToString(" · "), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (error.isNotEmpty()) Text(error, color = linear.danger)
     }
 }

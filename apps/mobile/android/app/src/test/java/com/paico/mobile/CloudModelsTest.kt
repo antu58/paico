@@ -2,10 +2,17 @@ package com.paico.mobile
 
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.async
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 
 class CloudModelsTest {
     private fun newRepo(mode: CloudPreviewMode) = Repository(PreviewEndpoint(true, cloudMode = mode), "preview@example.invalid")
@@ -98,5 +105,103 @@ class CloudModelsTest {
     @Test fun cloudErrorsUseOnlyDedicatedCodeNotBackendText() {
         assertEquals(CloudCode.SetupRequired, CloudCode.from(ApiFailure(409, json("code" to "CLOUD_AGENT_SETUP_REQUIRED", "error" to "ignored"))))
         assertNull(CloudCode.from(ApiFailure(409, json("error" to "LAST_CLOUD_AGENT_CONFIRM_REQUIRED"))))
+    }
+
+    @Test fun onlyBoundAccountsAndExplicitMethods() {
+        fun account(status: String, added: Boolean = false) = CloudAccount.from(json(
+            "provider" to "openai-codex", "id" to "oauth_openai-codex", "status" to status, "added" to added,
+            "methods" to listOf("browser", "unknown", "device_code")))
+        assertFalse(account("disconnected").linked)
+        assertFalse(account("unavailable").linked)
+        assertTrue(account("unavailable", true).linked)
+        assertTrue(account("reauth").linked)
+        assertTrue(account("ready").linked)
+        assertEquals(listOf("device_code", "browser"), account("ready").loginMethods)
+    }
+
+    @Test fun closingBeforeLoginStartsCancelsLateSession() = runBlocking {
+        val preview = PreviewEndpoint(true, cloudMode = CloudPreviewMode.Onboarding)
+        val gate = CompletableDeferred<Unit>()
+        var canceled = false
+        val repo = Repository(object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonObject {
+                if (path.endsWith("/start")) gate.await()
+                if (path.endsWith("/cancel")) canceled = true
+                return preview.request(path, method, body).asJsonObject
+            }
+        }, "fixture")
+        val state = CloudLoginState(repo, this) { true }
+        state.start("oauth_google", "browser", { fail() }, { fail() }, { fail() })
+        yield()
+        state.close()
+        gate.complete(Unit)
+        yield()
+        assertTrue(canceled)
+        assertNull(state.session)
+    }
+
+    @Test fun resumedPollShowsPersistentFailureAndRecoversAfterRetry() = runBlocking {
+        val preview = PreviewEndpoint(true, cloudMode = CloudPreviewMode.Onboarding)
+        var failures = 2
+        val repo = Repository(object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonObject {
+                if (method == "GET" && failures-- > 0) throw java.io.IOException()
+                return preview.request(path, method, body).asJsonObject
+            }
+        }, "fixture")
+        val state = CloudLoginState(repo, this) { true }
+        val session = repo.startCloudLogin("oauth_google", "browser")
+        state.accept(session) { fail() }
+        suspend fun resume() {
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                state.poll({ state.accept(it) { fail() } }, { fail() }, { fail() })
+            }.cancelAndJoin()
+        }
+        resume() // Starts with a delay. Foreground resumes check immediately.
+        repeat(2) { resume() }
+        assertEquals(CloudLoginState.Issue.Poll, state.issue)
+        resume()
+        assertNull(state.issue)
+        assertEquals(session.id, state.session?.pendingId)
+        state.close()
+    }
+
+    @Test fun discoverUsesConfirmedTargetAndNeverReplays() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val gateway = Gateway(server.url("/").toString())
+            val auth = AuthClient(gateway, object : SessionStore {
+                override fun read() = TokenSession("synthetic", "test@example.invalid", System.currentTimeMillis() + 600_000,
+                    gateway.transport, gateway.clientId)
+                override fun write(session: TokenSession) {}
+                override fun clear() {}
+            })
+            assertNotNull(auth.restore())
+            val repo = Repository(auth, "fixture")
+            val url = "https://api.example.invalid/v1"
+            val saved = CloudAccount("key_one", "openai-completions", "ready", emptyList(), base_url = url, revision = "version")
+            assertTrue(runCatching { repo.discoverModels(saved, "$url/other", "") }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching { repo.discoverModels(saved.copy(status = "disabled"), url, "") }.exceptionOrNull() is IllegalArgumentException)
+            assertEquals(0, server.requestCount)
+            server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", "/unexpected"))
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+            server.enqueue(MockResponse().setBody("""{"models":[{"id":"one"},{"id":"two"}]}"""))
+            repeat(2) {
+                val error = runCatching { repo.discoverModels(null, url, "synthetic") }.exceptionOrNull()
+                assertEquals(CloudCode.Unavailable, CloudCode.from(requireNotNull(error)))
+                assertEquals(it + 1, server.requestCount)
+                val request = server.takeRequest()
+                assertEquals("POST", request.method)
+                assertEquals("/api/v1/cloud/agents/discover", request.path)
+                assertEquals("no-store", request.getHeader("Cache-Control"))
+                assertTrue(request.body.readUtf8().contains("synthetic"))
+            }
+            assertEquals(listOf("one", "two"), repo.discoverModels(saved, url, ""))
+            val edit = com.google.gson.JsonParser.parseString(server.takeRequest().body.readUtf8()).asJsonObject
+            assertEquals("version", edit.str("revision"))
+            assertEquals(saved.id, edit.str("account_id"))
+            assertEquals(url, edit.str("base_url"))
+            assertFalse(edit.has("api_key"))
+        }
     }
 }
