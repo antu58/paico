@@ -13,7 +13,7 @@ export class CloudDirectory {
 
   invalidate(error:unknown,key?:string) {
     if(cloudErrorStatus(error)===401||cloudErrorCode(error)==="CLOUD_MODE_PLATFORM_MANAGED")this.reset();
-    else if(key&&["CLI_AUTH_REQUIRED","CLOUD_ACCOUNT_NOT_FOUND"].includes(cloudErrorCode(error)??"")){
+    else if(key&&["CLI_AUTH_REQUIRED","CLOUD_ACCOUNT_NOT_FOUND","INVALID_CLOUD_SELECTION","CLOUD_DIRECTORY_DENIED","CLOUD_ACCOUNT_CHANGED"].includes(cloudErrorCode(error)??"")){
       this.entries.delete(key);
       this.requests.get(key)?.abort.abort();
       this.requests.delete(key);
@@ -59,7 +59,7 @@ export class CloudDirectory {
     const cached=this.snapshot(key);
     if(cached && fresh(cached) && !force)return Promise.resolve(cached);
     const abort=new AbortController();
-    const promise=client.cloudModels(account.id,abort.signal).then(result=>{
+    const promise=client.cloudModels(account.id,abort.signal,force).then(result=>{
       abort.signal.throwIfAborted();
       if(result.id!==account.id||!Array.isArray(result.models))throw new Error("Invalid model directory");
       const snapshot={rows:result.models,at:performance.now()};

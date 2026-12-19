@@ -41,14 +41,21 @@ export function createPreviewCloud(scenario: PreviewCloudScenario | undefined, c
     if(row.login.status==="pending"&&Date.parse(row.login.expires_at)<=Date.now())finish(id,"expired");
     return row;
   }
+  const customModels=[{id:"preview-chat"},{id:"preview-fast"}];
   const api:CloudAgentsApi={
+    async discoverCloudModels({base_url},signal){
+      writable();
+      signal.throwIfAborted();
+      if(base_url==="https://denied.example.invalid")throw fail("CLOUD_DIRECTORY_DENIED",403);
+      return {models:customModels};
+    },
     async listCloudAgents(signal){signal?.throwIfAborted();return {accounts:accounts.map(a=>({...a})),chat,exec};},
     async cloudModels(id,signal){
       signal?.throwIfAborted();
       const a=account(id);
       if(a.status!=="ready")throw fail("INVALID_CLOUD_SELECTION");
       const prefix=id===google?"gemini":a.provider;
-      return {id,models:a.model?[{id:a.model}]:[{id:prefix+"-pro",thinking:["medium","low","high"]},{id:prefix+"-fast"}]};
+      return {id,models:a.model?[{id:a.model}]:a.provider==="openai-completions"?customModels:[{id:prefix+"-pro",thinking:["medium","low","high"]},{id:prefix+"-fast"}]};
     },
     async startCloudLogin(id,method){
       writable();
@@ -87,7 +94,11 @@ export function createPreviewCloud(scenario: PreviewCloudScenario | undefined, c
       writable();
       const d="chat" in value?value.chat:value.exec;
       if(d&&!(await api.cloudModels(d.account_id)).models.some(m=>m.id===d.model&&(!d.thinking||m.thinking?.includes(d.thinking))))throw fail("INVALID_CLOUD_SELECTION");
-      if("chat" in value)chat=value.chat;else exec=value.exec??undefined;
+      if("chat" in value)chat=value.chat;
+      else {
+        if(d&&d.account_id!==google)throw fail("INVALID_CLOUD_SELECTION");
+        exec=value.exec??undefined;
+      }
       changed();
     },
     async deleteCloudAgent(id,confirm){

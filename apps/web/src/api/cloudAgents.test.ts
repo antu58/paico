@@ -54,6 +54,9 @@ it("sends cloud account requests with exact methods, bodies and no-store handlin
   const agents = "/api/v1/cloud/agents", login = `${agents}/login/${id}`;
   expect(await api.listCloudAgents()).toEqual(catalog);
   await api.cloudModels("oauth_google");
+  const discover={provider:"openai-completions" as const,base_url:"https://fixture.invalid/v1",api_key:"fixture"};
+  await api.discoverCloudModels(discover,new AbortController().signal);
+  await api.cloudModels("key_one",undefined,true);
   await api.createCloudAccount(input);
   await api.updateCloudAccount("key_one",{name:"Two"});
   await api.testCloudAccount("key_one");
@@ -67,6 +70,7 @@ it("sends cloud account requests with exact methods, bodies and no-store handlin
   await api.deleteCloudAgent("oauth_google","revision2");
   expect(requests).toEqual([
     ["GET",agents,undefined],["GET",`${agents}?account_id=oauth_google`,undefined],
+    ["POST",agents+"/discover",discover],["GET",agents+"?account_id=key_one&refresh=1",undefined],
     ["POST",agents,input],["PATCH",`${agents}/key_one`,{name:"Two"}],["POST",`${agents}/key_one/test`,undefined],
     ["GET","/api/v1/chat-resources",undefined],["POST",`${agents}/oauth_google/login/start`,{method:"browser"}],["GET",login,undefined],
     ["POST",`${login}/callback`,{callback:"synthetic-code"}],["POST",`${login}/cancel`,undefined],
@@ -83,6 +87,9 @@ it("does not replay credential writes or pass through diagnostics on rejection",
   const api=createRemoteApi("");
   await expect(api.updateCloudAccount("key_fixture",{api_key:"fixture"})).rejects.toMatchObject({status:401});
   expect(fetcher).toHaveBeenCalledOnce();
+  await expect(api.discoverCloudModels({provider:"openai-completions",base_url:"https://fixture.invalid/v1",api_key:"fixture"},new AbortController().signal))
+    .rejects.toMatchObject({status:401});
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
 it("distinguishes omitted cloud_setup on a delta from an explicit clear and handles older snapshots",async()=>{

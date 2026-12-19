@@ -21,7 +21,7 @@
 .cloud-modal { max-width:min(430px, 100%); }
 @media (max-width:680px) { .cloud-trash, .cloud-key .secondary { min-width:44px; min-height:44px; } }
 .cloud-error { color: var(--danger); margin: 10px 0 0; font-size: 13px; }
-.cloud-login-card { display:grid; gap:12px; padding:14px; }
+.cloud-login-card { display:grid; gap:10px; }
 .cloud-auth-link { justify-self: start; text-decoration: none; }
 .cloud-device-code, .cloud-inline-form { display: flex; align-items: stretch; gap: 8px; }
 .cloud-device-code code {
@@ -61,4 +61,27 @@
   }
   .cloud-picker option:not([hidden]) { min-height:44px; padding:6px 10px; border-radius:8px; overflow-wrap:anywhere; }
   .cloud-picker option:is(:hover,:focus-visible,:checked) { background:var(--surface-hover-soft); }
+}
+.cloud-add { display:flex; gap:4px; align-items:center; border:0; color:var(--accent-text); background:transparent; padding:4px; font-size:13px; font-weight:550; }
+.cloud-add-empty, .cloud-empty { margin:0; width:100%; display:flex; justify-content:center; align-items:center; min-height:44px; font-size:14px; }
+.cloud-empty { color:var(--muted); }
+.cloud-connection { display:flex; gap:6px; align-items:center; }
+.cloud-connection::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--muted); }
+.cloud-connection.ready::before { background:var(--success); }
+.cloud-connection.reauth::before { background:var(--amber); }
+.cloud-choice.cloud-remove, .cloud-choice.cloud-remove svg { color:var(--danger); }
+.cloud-modal .modal-footer:empty { display:none; }
+.cloud-modal .cloud-choice { padding:10px 4px; gap:12px; }
+.cloud-modal .cloud-choice:hover { background:var(--surface-hover-soft); }
+.cloud-login-card .cloud-choice span { flex:1; }
+.cloud-login-card .cloud-choice small { display:block; white-space:normal; margin-top:4px; }
+.cloud-hint { margin:0; font-size:13px; color:var(--muted); line-height:1.5; overflow-wrap:anywhere; }
+.cloud-picker .field .cloud-placeholder { position:absolute; bottom:0; left:12px; line-height:44px; pointer-events:none; color:var(--muted); font-size:14px; }
+.cloud-key-fields { margin:0; padding:0; border:none; }
+.cloud-directory { padding:0; margin:6px 0 0; overflow:auto; max-height:180px; color:var(--text); list-style:none; }
+.cloud-directory li { padding-block:6px; }
+.cloud-directory li + li { border-top:1px solid var(--line); }
+@media (max-width:680px) {
+  .cloud-add, .cloud-modal :is(input,select,.primary,.secondary) { min-height:44px; }
+  .cloud-login-actions { flex-wrap:wrap; }
 }

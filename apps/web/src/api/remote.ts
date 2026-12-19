@@ -130,7 +130,7 @@ export function createRemoteApi(base: string): SkiffApi {
     const personalCloud = modelRequest || path.startsWith("/api/v1/secrets") || /^\/api\/v1\/nodes\/[^/]+\/tools(?:\/|$)/.test(path);
     const r = await authorizedFetch(base.replace(/\/$/, "") + path, {
       method,
-      signal,
+      signal: path.startsWith("/api/v1/cloud/agents") ? AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(35_000)]) : signal,
       ...(personalCloud ? {cache:"no-store",redirect:"error",keepalive:path.endsWith("/cancel")} as const : {}),
       ...((path.startsWith("/api/v1/workspace")||path.startsWith("/api/v1/search?")||path==="/api/v1/me/profile")?{cache:"no-store" as const}:{}),
       headers: {
@@ -791,7 +791,8 @@ export function createRemoteApi(base: string): SkiffApi {
     cancelDeviceToolLogin: (node,id) => request(toolPath(node)+"/login/"+encodeURIComponent(id)+"/cancel","POST"),
     logoutDeviceTool: (node,tool) => request(toolPath(node)+"/"+encodeURIComponent(tool),"DELETE"),
     listCloudAgents: signal => request("/api/v1/cloud/agents","GET",undefined,signal),
-    cloudModels: (id,signal) => request("/api/v1/cloud/agents?account_id="+encodeURIComponent(id),"GET",undefined,signal),
+    discoverCloudModels: (input,signal) => request("/api/v1/cloud/agents/discover","POST",input,signal),
+    cloudModels: (id,signal,refresh) => request("/api/v1/cloud/agents?account_id="+encodeURIComponent(id)+(refresh?"&refresh=1":""),"GET",undefined,signal),
     startCloudLogin: (id,method) => request("/api/v1/cloud/agents/"+encodeURIComponent(id)+"/login/start","POST",{method}),
     createCloudAccount: input => request("/api/v1/cloud/agents","POST",input),
     updateCloudAccount: (id,input) => request("/api/v1/cloud/agents/"+encodeURIComponent(id),"PATCH",input),

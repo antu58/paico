@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { ChevronRight, Trash2 } from "lucide-react";
+import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import {CloudDirectory, DirectoryContext, directoryKey, fresh, type Snapshot} from "../api/cloudDirectory";
-import {cloudErrorCode,cloudErrorStatus,accountName,customKey,isCloudConflict,keyBrands,loginSlot,modelSelection,
+import {cloudErrorCode,cloudErrorStatus,accountName,customKey,isCloudConflict,keyBrands,linkedAccount,loginSlot,modelSelection,
   type CloudAccount,type CloudAgentsApi,type CloudCatalog,type CloudSelection,type CloudSetup,type KeyInput} from "../api/cloudAgents";
 import { thinkingLabel } from "../api/agentModels";
 import { desktop } from "../desktop";
@@ -52,17 +52,39 @@ function useCatalog(client:CloudAgentsApi,revision:number,offline?:boolean,warm=
   return {catalog,cache,failure,reading,commit,offline,retry:()=>reload(x=>x+1)};
 }
 
+function usable(a:CloudAccount,role?:"chat"|"exec"){
+  return a.status==="ready"&&(role==="exec"?a.id==="oauth_google":loginSlot(a)||a.id.startsWith("key_"));
+}
+
+function ModelField({label,placeholder,value,options,disabled,loading,select}:{
+  label:string; placeholder:string;value?:string;options:[string,string][];
+  disabled:boolean; loading?:boolean; select:(value:string)=>void;
+}){
+  return <Field label={label}>
+    <select aria-label={label} value={value??""} disabled={disabled||!options.length}
+      ref={el=>{if(el&&value===undefined)el.selectedIndex=-1;}} onChange={e=>select(e.target.value)}>
+      {options.map(([id,name])=><option key={id} value={id}>{name}</option>)}
+    </select>
+    {value===undefined&&<small className="cloud-placeholder">{placeholder}</small>}
+    {loading&&<span className="cloud-spinner"/>}
+  </Field>;
+}
+
 type Picker = Editor & {title:string;value?:CloudSelection|null;role?:"chat"|"exec";save:(chat:CloudSelection|null)=>Promise<boolean>};
-function ModelPicker({client,lang,title,value,role,save,close,source}:Picker & {source:ReturnType<typeof useCatalog>}) {
+function ModelPicker({client,lang,title,value,role,save,close,source,connect}:Picker & {
+  source:ReturnType<typeof useCatalog>;connect?:(account?:CloudAccount)=>void;
+}) {
   const t=cloudText(lang);
   const {catalog,cache,offline,failure,reading}=source;
   const [draft,set]=useState<CloudSelection|null>();
-  const choice=draft===undefined?value:draft;
+
   const drafts=useRef(new Map<string,CloudSelection>());
   const [attempt,retry]=useState(0);
   const [saving,pending]=useState(false);
   const [saveError,report]=useState("");
-  const options=catalog?.accounts.filter(a=>a.status==="ready"&&(role!=="exec"||a.id==="oauth_google"))??[];
+  const options=catalog?.accounts.filter(a=>usable(a,role))??[];
+  const current=draft===undefined?value:draft;
+  const choice=!current&&draft!==null&&options.length===1?{account_id:options[0].id,model:""}:current;
   const account=options.find(a=>a.id===choice?.account_id);
   const key=account&&directoryKey(account);
   const [result,receive]=useState<{key:string;attempt:number;snapshot?:Snapshot;error?:unknown}>();
@@ -96,15 +118,17 @@ function ModelPicker({client,lang,title,value,role,save,close,source}:Picker & {
   const valid=draft===null ? role!=="chat"&&!saving&&!offline : ready&&model&&(!choice?.thinking||levels.includes(choice.thinking));
   const err=failure||response?.error;
   const needAccount=!!failure||!account;
-  const reconnect=cloudErrorCode(err)==="CLI_AUTH_REQUIRED"||cloudErrorCode(err)==="CLOUD_ACCOUNT_NOT_FOUND";
+  const code=cloudErrorCode(err);
+  const reconnect=code==="CLI_AUTH_REQUIRED"||code==="CLOUD_ACCOUNT_NOT_FOUND";
   const problem=offline?t("已离线，连接后重试","Offline. Reconnect to retry.")
     :cloudErrorStatus(err)===401?t("请重新登录派派协作","Sign in to PaiCo again")
     :failure?t("账号加载失败","Failed to load accounts")
     :reading?""
     :(choice&&!account)||reconnect?t("请重新连接该账号或选择其他账号","Reconnect this account or choose another")
-    :!options.length?t("暂无已连接账号","No accounts connected")
+    :!options.length?role==="exec"?t("请先连接 Google 账号。","Connect a Google account first."):t("请先添加账号或 API Key。","Add an account or API key first.")
     :!account||loading?""
     :outdated?t("模型目录已过期，请刷新","Model list expired. Refresh to continue.")
+    :code?.startsWith("CLOUD_DIRECTORY_")||code==="CLOUD_STORE_UNAVAILABLE"?cloudError(err,lang)
     :response?.error?snapshot?t("模型未能刷新，显示上次结果","Could not refresh. Showing previous models."):t("模型加载失败","Failed to load models")
     :!rows.length?t("暂无可用模型","No models available")
     :choice?.model&&!model?t(`原模型 ${choice.model} 已不可用，请重新选择`,`Model ${choice.model} is unavailable. Choose another.`)
@@ -117,44 +141,49 @@ function ModelPicker({client,lang,title,value,role,save,close,source}:Picker & {
     catch(e){
       if(!live.current)return;
       cache.invalidate(e,key);
-      if(key&&(cloudErrorStatus(e)===401||["CLOUD_ACCOUNT_NOT_FOUND","CLI_AUTH_REQUIRED","CLOUD_MODE_PLATFORM_MANAGED"].includes(cloudErrorCode(e)??""))){
+      if(key&&cloudErrorCode(e)==="INVALID_CLOUD_SELECTION"){
+        retry(x=>x+1);
+      }else if(key&&(cloudErrorStatus(e)===401||["CLOUD_ACCOUNT_NOT_FOUND","CLI_AUTH_REQUIRED","CLOUD_MODE_PLATFORM_MANAGED"].includes(cloudErrorCode(e)??""))){
         receive({key,attempt,error:e});
       }else report(cloudError(e,lang));
     }
     finally{if(live.current)pending(false);}
   }
   const wait=t("加载中…","Loading…");
-  const saved=catalog?.accounts.find(a=>a.id===choice?.account_id);
+  const reconnectAccount=catalog?.accounts.find(a=>linkedAccount(a)&&(a.status==="reauth"||reconnect&&a===account)&&a.methods?.length&&
+    (role!=="exec"||a.id==="oauth_google")&&(!choice||a.id===choice.account_id));
+  const canAdd=catalog?.accounts.some(a=>loginSlot(a)&&!linkedAccount(a)&&a.methods?.length&&(role!=="exec"||a.id==="oauth_google"));
+  const notSelected=t("未选择","Not selected");
   const empty=!!account&&!loading&&!err&&!rows.length;
   return <Modal className="cloud-modal" title={title} close={close} dismissible={!saving} closeLabel={t("关闭","Close")} footer={<>
     <button className="secondary" disabled={saving} onClick={close}>{t("取消","Cancel")}</button>
     <button className="primary" disabled={!valid} onClick={submit}>{saving?<span className="cloud-spinner" aria-label={t("保存中","Saving")}/>:t("保存","Save")}</button>
   </>}>
     <div className="cloud-fields cloud-picker">
-      <Field label={t("账号","Account")}><select aria-label={t("账号","Account")} value={account?.id??""} disabled={locked||!options.length} onChange={e=>{
-        const next=options.find(a=>a.id===e.target.value);
-        if(!next||next===account)return;
-        if(key&&choice)drafts.current.set(key,choice);
-        receive(undefined);retry(0);edit(drafts.current.get(directoryKey(next))??{account_id:next.id,model:""});
-      }}>
-        {!account&&<option value="" disabled hidden>{saved?accountName(saved):reading?wait:t("选择账号","Choose account")}</option>}
-        {options.map(a=><option key={a.id} value={a.id}>{accountName(a)}</option>)}
-      </select>{reading&&!offline&&<span className="cloud-spinner"/>}</Field>
-      <Field label={t("模型","Model")}><select aria-label={t("模型","Model")} value={model?.id??""} disabled={!ready||!rows.length} onChange={e=>{
-        const next=rows.find(m=>m.id===e.target.value);
-        if(next&&account&&next!==model)edit(modelSelection(account.id,next));
-      }}>
-        {!model&&<option value="" disabled hidden>{choice?.model||(loading?wait:t("选择模型","Choose model"))}</option>}
-        {rows.map(m=><option key={m.id}>{m.id}</option>)}
-      </select>{loading&&<span className="cloud-spinner"/>}</Field>
-      <Field label={t("思考深度","Thinking")}><select aria-label={t("思考深度","Thinking")} value={choice?.thinking??""}
-        disabled={!ready||!levels.length} onChange={e=>{if(account&&model)edit(modelSelection(account.id,model,e.target.value));}}>
-        {choice?.thinking&&!levels.includes(choice.thinking)&&<option hidden disabled value={choice.thinking}>{thinkingLabel(choice.thinking,lang)}</option>}
-        <option value="">{model&&!levels.length?t("不支持","Not supported"):choice?.model?t("默认","Default"):loading?wait:"—"}</option>
-        {levels.map(v=><option key={v} value={v}>{thinkingLabel(v,lang)}</option>)}
-      </select>{loading&&<span className="cloud-spinner"/>}</Field>
+      {role&&<p className="cloud-hint">{role==="chat"?t("派派默认使用这个模型回复你的消息。","Pai uses this model to reply to your messages by default."):
+        t("派派默认使用这个模型在云电脑上执行任务。目前仅支持 Google 账号。","Pai uses this model for cloud tasks by default. Only Google accounts are supported.")}</p>}
+      <ModelField label={t("账号","Account")} value={account?.id} loading={reading&&!offline}
+        placeholder={reading?wait:options.length?notSelected:t("无可用账号","No accounts available")}
+        options={options.map(a=>[a.id,accountName(a)])} disabled={!!locked||(options.length===1&&!!account)} select={id=>{
+          const next=options.find(a=>a.id===id);
+          if(!next||next===account)return;
+          if(key&&choice)drafts.current.set(key,choice);
+          receive(undefined);retry(0);edit(drafts.current.get(directoryKey(next))??{account_id:id,model:""});
+        }}/>
+      <ModelField label={t("模型","Model")} value={model?.id} loading={loading} disabled={!ready}
+        placeholder={loading?choice?.model||wait:rows.length?notSelected:"—"} options={rows.map(m=>[m.id,m.id])} select={id=>{
+          const next=rows.find(m=>m.id===id);
+          if(next&&account&&next!==model)edit(modelSelection(account.id,next));
+        }}/>
+      <ModelField label={t("思考深度","Thinking")} disabled={!ready||!levels.length}
+        placeholder={loading?wait:model?levels.length?notSelected:t("不支持","Not supported"):"—"}
+        value={levels.length&&(!choice?.thinking||levels.includes(choice.thinking))?choice?.thinking??"":undefined}
+        options={levels.length?[["",t("默认","Default")],...levels.map((v):[string,string]=>[v,thinkingLabel(v,lang)])]:[]}
+        select={level=>{if(account&&model)edit(modelSelection(account.id,model,level));}}/>
       {problem&&<div role="alert" className="cloud-error">{problem}
-        {!offline&&(needAccount||response?.error||empty)?<button className="secondary" disabled={saving} onClick={needAccount?source.retry:()=>retry(x=>x+1)}>{empty?t("刷新","Refresh"):t("重试","Retry")}</button>
+        {!offline&&!failure&&connect&&(reconnectAccount||!account&&canAdd)?
+          <button className="secondary" disabled={saving} onClick={()=>connect(reconnectAccount)}>{reconnectAccount?t("重新登录","Sign in again"):t("添加账号","Add account")}</button>
+          :!offline&&(needAccount||response?.error||empty)?<button className="secondary" disabled={saving} onClick={needAccount?source.retry:()=>retry(x=>x+1)}>{empty?t("刷新","Refresh"):t("重试","Retry")}</button>
           :ready&&model&&!levels.length&&choice?.thinking&&<button className="secondary" onClick={()=>edit(modelSelection(account!.id,model))}>{t("恢复默认","Use default")}</button>}
       </div>}
       {saveError&&<div role="alert" className="cloud-error">{saveError}</div>}
@@ -178,58 +207,112 @@ function OverrideDialog(props:Picker&{revision:number;offline?:boolean}){
 
 function KeyEditor({account,client,lang,close,done,onModeChange}:Editor&{account?:CloudAccount;done:()=>void;onModeChange:()=>void}){
   const t=cloudText(lang);
-  const [provider,choose]=useState(account?.provider??"deepseek");
+  const [provider,choose]=useState(account?.provider??"openai-completions");
   const [name,alias]=useState(account?.name??"");
   const [model,select]=useState(account?.model??"");
   const [url,address]=useState(account?.base_url??"");
   const key=useRef<HTMLInputElement>(null);
+  const [hasKey,filled]=useState(false);
   const [busy,pending]=useState(false);
   const [error,report]=useState("");
-  useEffect(()=>{
-    const clear=()=>{if(key.current)key.current.value="";};
-    window.addEventListener("pagehide",clear);
-    const unlisten=desktop?.onWindowHidden?.(clear);
-    return ()=>{window.removeEventListener("pagehide",clear);unlisten?.();};
-  },[]);
+  const [models,received]=useState<string[]>();
+  const [loading,reading]=useState(false);
+  const request=useRef<AbortController>(undefined);
   const base_url=customKey(provider)?url.trim():"";
   const needKey=!account||provider!==account.provider||base_url!==(account.base_url??"");
+  const compatible=provider==="openai-completions";
+  const unchanged=!!account&&!needKey&&!hasKey;
+  const target=URL.canParse(base_url)?new URL(base_url):undefined;
+  const host=target&&base_url.startsWith("https://")&&!target.username&&!target.password&&!/[?#\\\s]/.test(base_url)?target.host:"";
+  const disabled=account?.status==="disabled";
+  const canRead=!disabled&&host&&(hasKey||!needKey)&&!loading&&!busy;
+  const renamed=account&&name.trim()!==account.name;
+  const canSave=!busy&&!loading&&name.trim()&&(disabled?renamed:(!needKey||hasKey)&&
+    (compatible?models?.length||unchanged&&renamed:model.trim()));
+  function reset(clearKey=false){
+    request.current?.abort();
+    if(clearKey&&key.current)key.current.value="";
+    filled(!!key.current?.value);
+    received(undefined);report("");reading(false);
+  }
+  useEffect(()=>{
+    const clear=()=>reset(true);
+    window.addEventListener("pagehide",clear);
+    const unlisten=desktop?.onWindowHidden?.(clear);
+    return ()=>{window.removeEventListener("pagehide",clear);unlisten?.();request.current?.abort();};
+  },[]);
+  function failed(e:unknown){
+    if(isCloudConflict(e,"CLOUD_MODE_PLATFORM_MANAGED")){close();onModeChange();}
+    else report(cloudError(e,lang));
+  }
+  async function discover(){
+    if(!canRead)return;
+    const control=new AbortController();
+    request.current=control;
+    reading(true);report("");received(undefined);
+    try{
+      const api_key=key.current!.value;
+      const result=await client.discoverCloudModels({provider:"openai-completions",base_url,...(api_key&&{api_key}),
+        ...(account&&{account_id:account.id,revision:account.revision})},control.signal);
+      if(!control.signal.aborted)received(result.models.map(m=>m.id));
+    }catch(e){
+      if(!control.signal.aborted)failed(e);
+    }finally{if(!control.signal.aborted)reading(false);}
+  }
   async function save(){
-    const api_key=key.current!.value;
-    key.current!.value="";
-    const fields={provider,name:name.trim(),model:model.trim(),base_url};
+    if(!canSave)return;
+    const api_key=key.current?.value??"";
+    const fields={provider,name:name.trim(),model:compatible?"":model.trim(),base_url};
+    reset(true);
     pending(true);
     try{
-      if(account){
-        const patch:Partial<KeyInput>={};
-        for(const field of Object.keys(fields) as (keyof typeof fields)[])if(fields[field]!== (account[field]??""))patch[field]=fields[field];
+      if(disabled)await client.updateCloudAccount(account.id,{name:fields.name});
+      else if(account){
+        const patch:Partial<KeyInput>&{revision?:string}={};
+        if(renamed)patch.name=fields.name;
+        if(needKey){patch.provider=provider;patch.base_url=base_url;}
+        if(compatible){
+          if(!unchanged||account.model&&models?.length){patch.model="";patch.revision=account.revision;}
+        }else if(fields.model!==account.model)patch.model=fields.model;
         if(api_key)patch.api_key=api_key;
         if(Object.keys(patch).length)await client.updateCloudAccount(account.id,patch);
       }else await client.createCloudAccount({...fields,base_url:base_url||undefined,api_key});
       done();
-    }catch(e){
-      if(isCloudConflict(e,"CLOUD_MODE_PLATFORM_MANAGED")){close();onModeChange();}
-      else report(cloudError(e,lang));
-    }finally{pending(false);}
+    }catch(e){failed(e);}
+    finally{pending(false);}
   }
   return <Modal className="cloud-modal" title={account?t("编辑 API Key","Edit API key"):t("添加 API Key","Add API key")} close={close} dismissible={!busy}
     onSubmit={e=>{e.preventDefault();void save();}} footer={<>
       <button type="button" className="secondary" disabled={busy} onClick={close}>{t("取消","Cancel")}</button>
-      <button type="submit" className="primary" disabled={busy||!name.trim()||!model.trim()}>{t("保存","Save")}</button>
+      <button type="submit" className="primary" disabled={!canSave}>{busy?t("保存中…","Saving…"):t("保存","Save")}</button>
     </>}>
-    <div className="cloud-fields">
-      <Field label={t("厂商","Provider")}><select value={provider} onChange={e=>{choose(e.target.value);address("");select("");key.current!.value="";}}>
-        {Object.entries(keyBrands).map(([k,v])=><option value={k} key={k}>{customKey(k)?t("自定义 · ","Custom · "):""}{v}</option>)}
-      </select></Field>
-      <Field label={t("别名","Alias")}><input required value={name} onChange={e=>alias(e.target.value)}/></Field>
-      {customKey(provider)&&<Field label="Base URL"><input required type="url" pattern="https://.+" placeholder="https://…" autoComplete="off" value={url} onChange={e=>{address(e.target.value);key.current!.value="";}}/></Field>}
-      <Field label={t("模型 ID","Model ID")}><input required autoComplete="off" spellCheck={false} value={model} onChange={e=>select(e.target.value)}/></Field>
-      <Field label="API Key"><input type="password" autoComplete="new-password" required={needKey} ref={key} placeholder={needKey?"":t("留空保留原密钥","Leave blank to keep existing key")}/></Field>
-      {error&&<div className="cloud-error" role="alert">{error}</div>}
-    </div>
+    <fieldset className="cloud-fields cloud-key-fields" disabled={busy}>
+      {!disabled&&<Field label={t("厂商或协议","Provider or protocol")}><select value={provider} onChange={e=>{choose(e.target.value);address("");select("");reset(true);}}>
+        {Object.entries(keyBrands).map(([k,v])=><option value={k} key={k}>{k==="openai-completions"?t("自定义 · OpenAI 兼容","Custom · OpenAI compatible"):(customKey(k)?t("自定义 · ","Custom · "):"")+v}</option>)}
+      </select></Field>}
+      <Field label={t("名称","Name")}><input required autoComplete="off" value={name} onChange={e=>alias(e.target.value)}/></Field>
+      {disabled?<small className="cloud-hint">{t("此连接已停用。请先启用，再更改连接设置。","Enable this connection before changing its settings.")}</small>:<>
+        {customKey(provider)&&<Field label={t("接口地址","Base URL")}><input required type="url" pattern="https://.+" placeholder="https://…" autoComplete="off" value={url} onChange={e=>{address(e.target.value);reset(true);}}/></Field>}
+        {!compatible&&<Field label={t("模型 ID","Model ID")}><input required autoComplete="off" spellCheck={false} value={model} onChange={e=>select(e.target.value)}/></Field>}
+        <Field label="API Key"><input type="password" autoComplete="new-password" required={needKey} ref={key} onChange={()=>reset()} placeholder={needKey?"":t("留空保留原密钥","Leave blank to keep existing key")}/></Field>
+        {compatible&&<>
+          {unchanged&&account.model&&!models&&<small className="cloud-hint">{t("当前模型","Current model")} · {account.model}</small>}
+          {canRead&&!models?.length&&<small className="cloud-hint">{t("将密钥发送至 ","Send the key to ")}<bdi>{host}</bdi></small>}
+          {!models?.length&&<button type="button" className="secondary" disabled={!canRead} onClick={discover}>
+            {loading?<><span className="cloud-spinner"/>{t("正在获取模型…","Fetching models…")}</>:error||models?t("重新获取","Retry"):t("连接并获取模型","Connect and fetch models")}
+          </button>}
+          {models&&<div role="status" className="cloud-hint">{models.length?t("已获取 "+models.length+" 个可用模型","Available models · "+models.length):t("此连接未返回可用模型。","This connection returned no models.")}
+            {!!models.length&&<ul className="cloud-directory">{models.map(id=><li key={id}>{id}</li>)}</ul>}
+          </div>}
+        </>}
+      </>}
+      {error&&<div role="alert" className="cloud-error">{error}</div>}
+    </fieldset>
   </Modal>;
 }
 
-type Dialog = {kind:"login"|"remove"|"test";account:CloudAccount}|{kind:"key";account?:CloudAccount}|{kind:"chat"|"exec"};
+type Role = "chat"|"exec";
+type Dialog = {kind:"login";account:CloudAccount;back?:Role}|{kind:"add";back?:Role}|{kind:"remove"|"test"|"manage";account:CloudAccount}|{kind:"key";account?:CloudAccount}|{kind:"chat"|"exec"};
 export function CloudModelSettings(props:Panel&{onboarding?:boolean}){
   const {client,lang,offline,onProjection,onModeChange,setup,onboarding}=props;
   const t=cloudText(lang);
@@ -250,63 +333,88 @@ export function CloudModelSettings(props:Panel&{onboarding?:boolean}){
     else source.cache.reset();
     retry();onProjection(reason);
   }
-  async function act(work:()=>Promise<unknown>,remove?:CloudAccount){
+  async function act(work:()=>Promise<unknown>){
     pending(true);
     try{await work();return true;}
     catch(e){
-      if(remove&&isCloudConflict(e,"LAST_CLOUD_AGENT_CONFIRM_REQUIRED"))open({kind:"remove",account:remove});
-      else if(isCloudConflict(e,"CLOUD_MODE_PLATFORM_MANAGED"))onModeChange();
+      if(isCloudConflict(e,"CLOUD_MODE_PLATFORM_MANAGED"))onModeChange();
       else show(cloudError(e,lang),{tone:"error"});
       return false;
     }finally{pending(false);}
   }
-  async function drop(account:CloudAccount,confirm=false){
-    if(await act(()=>client.deleteCloudAgent(account.id,confirm?account.revision??"":undefined),confirm?undefined:account))changed("removed");
+  async function drop(account:CloudAccount){
+    if(await act(()=>client.deleteCloudAgent(account.id,account.revision)))changed("removed");
   }
-  const trash=(a:CloudAccount)=><button className="cloud-trash" disabled={locked} aria-label={t("移除 ","Remove ")+accountName(a)} onClick={()=>drop(a)}><Trash2 size={15}/></button>;
+  const trash=(a:CloudAccount)=><button className="cloud-trash" disabled={locked} aria-label={t("移除 ","Remove ")+accountName(a)} onClick={()=>open({kind:"remove",account:a})}><Trash2 size={15}/></button>;
   if(!catalog&&(offline||failure))return <button className="secondary" disabled={offline} onClick={retry}>{offline?t("离线","Offline"):t("重试","Retry")}</button>;
   if(!catalog)return <span className="cloud-spinner"/>;
-  const login=catalog.accounts.filter(loginSlot);
+  const login=catalog.accounts.filter(linkedAccount);
+  const available=catalog.accounts.filter(a=>loginSlot(a)&&!linkedAccount(a)&&a.methods?.length);
+  const addLabel=t("添加账号","Add account");
+  const add=<button className={login.length?"cloud-add":"cloud-add cloud-add-empty"} aria-label={addLabel} disabled={locked||!available.length} onClick={()=>open({kind:"add"})}>
+    <Plus size={16}/>{login.length?t("添加","Add"):addLabel}
+  </button>;
   const keys=catalog.accounts.filter(a=>a.id.startsWith("key_"));
-  const title=(role:"chat"|"exec")=>role==="chat"?t("默认对话","Default chat"):t("云电脑执行","Cloud execution");
+  const title=(role:"chat"|"exec")=>role==="chat"?t("默认对话模型","Default chat model"):t("默认执行模型","Default execution model");
   const choice=(role:"chat"|"exec")=>{
     const value=catalog[role],a=catalog.accounts.find(a=>a.id===value?.account_id);
     return <button className="cloud-choice" disabled={locked} onClick={()=>open({kind:role})}>
-      <span>{title(role)}</span><small>{!value?setup.user_managed_models?t("选择模型","Choose model"):t("暂不可用","Unavailable"):a?.status==="ready"?accountName(a)+" · "+value.model:t("需重新选择","Choose again")}</small>
+      <span>{title(role)}</span><small>{!value?setup.user_managed_models?t("未设置","Not set"):t("暂不可用","Unavailable"):a&&usable(a,role)?accountName(a)+" · "+value.model:t("需重新选择","Choose again")}</small>
       {setup.user_managed_models&&<ChevronRight size={15}/>}
     </button>;
   };
   return <div className="cloud-accounts">
     {!dialog&&!!failure&&<button className="secondary" onClick={retry}>{t("重试","Retry")}</button>}
-    <Section title={setup.user_managed_models?t("对话模型","Chat model"):t("平台统一配置","Managed by the platform")}>
+    <section className="section">
+      {!setup.user_managed_models&&<div className="section-heading"><h3>{t("平台统一配置","Managed by the platform")}</h3></div>}
       {choice("chat")}
-      {!onboarding&&(catalog.exec||login.some(a=>a.provider==="google"&&a.status==="ready"&&setup.user_managed_models))&&choice("exec")}
-    </Section>
+      {!onboarding&&(catalog.exec||setup.user_managed_models)&&choice("exec")}
+    </section>
     {setup.user_managed_models&&<>
-      <Section title={t("账号登录","Account sign-in")}>
-        {login.map(a=>{
-          const name=accountName(a);
-          return <div key={a.id} className="cloud-account-row">
-            <button className="cloud-choice" disabled={locked||!a.methods?.length} onClick={()=>open({kind:"login",account:a})}>
-              <span>{t("登录 "+name+" 账号","Sign in to "+name)}</span>
-              <small>{a.status==="ready"?t("已连接","Connected"):a.status==="reauth"?t("重新登录","Sign in again"):a.status==="unavailable"?t("暂不可用","Unavailable"):""}</small><ChevronRight size={15}/>
-            </button>
-            {a.status!=="disconnected"&&trash(a)}
-          </div>;
-        })}
+      <Section title={t("账号","Accounts")} action={login.length>0&&add}>
+        {!login.length&&add}
+        {login.map(a=><div key={a.id} className="cloud-account-row">
+          <button className="cloud-choice" disabled={locked} onClick={()=>open({kind:"manage",account:a})}>
+            <span>{accountName(a)}</span>
+            <small className={"cloud-connection "+a.status}>{a.status==="ready"?t("已连接","Connected"):a.status==="reauth"?t("需要重新登录","Sign in again"):t("暂不可用","Unavailable")}</small>
+            <ChevronRight size={15}/>
+          </button>
+        </div>)}
       </Section>
-      <Section title="API Key" action={<button className="secondary" disabled={locked} onClick={()=>open({kind:"key"})}>{t("添加 API Key","Add API key")}</button>}>
+      <Section title="API Key" action={<button className="cloud-add" aria-label={t("添加 API Key","Add API key")} disabled={locked} onClick={()=>open({kind:"key"})}><Plus size={16}/>{t("添加","Add")}</button>}>
+        {!keys.length&&<p className="cloud-empty">{t("暂无 API Key","No API keys")}</p>}
         {keys.map(a=><div className="cloud-account-row cloud-key" key={a.id}>
-          <button className="cloud-key-edit" disabled={locked} onClick={()=>open({kind:"key",account:a})}>{accountName(a)}<small>{a.model}</small></button>
-          {a.status==="ready"&&<button className="secondary" disabled={locked} onClick={()=>open({kind:"test",account:a})}>{t("测试","Test")}</button>}
+          <button className="cloud-key-edit" disabled={locked} onClick={()=>open({kind:"key",account:a})}>{accountName(a)}<small>{a.status==="disabled"?t("已停用","Disabled"):a.status==="unavailable"?t("暂不可用","Unavailable"):a.model||t("已连接","Connected")}</small></button>
+          {a.status==="ready"&&a.model&&<button className="secondary" disabled={locked} onClick={()=>open({kind:"test",account:a})}>{t("测试","Test")}</button>}
           <button className="secondary" disabled={locked} onClick={async()=>{
             if(await act(()=>client.updateCloudAccount(a.id,{enabled:a.status==="disabled"})))changed("preferences");
           }}>{a.status==="disabled"?t("启用","Enable"):t("停用","Disable")}</button>{trash(a)}
         </div>)}
       </Section>
-      {dialog?.kind==="login"&&<CloudLogin client={client} account={dialog.account} lang={lang} close={close} onComplete={()=>changed("login")} onModeChange={onModeChange}/>}
+      {dialog?.kind==="add"&&<Modal className="cloud-modal" title={addLabel} close={close} closeLabel={t("关闭","Close")}>
+        <div className="cloud-services">
+          {available.filter(a=>dialog.back!=="exec"||a.id==="oauth_google").map(account=>
+            <button key={account.id} className="cloud-choice" disabled={locked} onClick={()=>open({kind:"login",account,back:dialog.back})}>
+              {accountName(account)}<ChevronRight size={16}/>
+            </button>)}
+        </div>
+      </Modal>}
+      {dialog?.kind==="manage"&&<Modal className="cloud-modal" title={accountName(dialog.account)} close={close} closeLabel={t("关闭","Close")}>
+        {dialog.account.status!=="ready"&&!!dialog.account.methods?.length&&<button className="cloud-choice" disabled={locked} onClick={()=>open({kind:"login",account:dialog.account})}>
+          {t("重新登录","Sign in again")}<ChevronRight size={15}/>
+        </button>}
+        <button className="cloud-choice cloud-remove" disabled={locked} onClick={()=>open({kind:"remove",account:dialog.account})}>
+          {t("移除账号","Remove account")}<Trash2 size={16}/>
+        </button>
+      </Modal>}
+      {dialog?.kind==="login"&&<CloudLogin client={client} account={dialog.account} lang={lang} close={close} onComplete={()=>{
+        changed("login");
+        if(dialog.back)open({kind:dialog.back});
+        show(t(accountName(dialog.account)+" 已连接",accountName(dialog.account)+" connected"),{tone:"success"});
+      }} onModeChange={onModeChange}/>}
       {dialog?.kind==="key"&&<KeyEditor client={client} lang={lang} onModeChange={onModeChange} account={dialog.account} close={close} done={()=>changed("preferences")}/>}
       {setup.user_managed_models&&(dialog?.kind==="chat"||dialog?.kind==="exec")&&<ModelPicker client={client} lang={lang} title={title(dialog.kind)} source={source} value={catalog[dialog.kind]} role={dialog.kind}
+        connect={account=>open(account?{kind:"login",account,back:dialog.kind}:{kind:"add",back:dialog.kind})}
         close={close} save={async value=>{
           try { await client.updateCloudPreferences(dialog.kind==="chat"?{chat:value!}:{exec:value}); }
           catch(error){
@@ -318,7 +426,7 @@ export function CloudModelSettings(props:Panel&{onboarding?:boolean}){
         }}/>}
       {(dialog?.kind==="remove"||dialog?.kind==="test")&&<Modal className="cloud-modal" title={accountName(dialog.account)} close={close} dismissible={!busy}
         footer={<><button className="secondary" disabled={busy} onClick={close}>{t("取消","Cancel")}</button>
-        {dialog.kind==="remove"?<button className="danger" disabled={busy} onClick={()=>drop(dialog.account,true)}>{t("确认移除","Remove")}</button>
+        {dialog.kind==="remove"?<button className="danger" disabled={busy} onClick={()=>drop(dialog.account)}>{t("确认移除","Remove")}</button>
         :<button className="primary" disabled={busy} onClick={async()=>{
           if(await act(()=>client.testCloudAccount(dialog.account.id))){close();show(t("连接成功","Connected"),{tone:"success"});}
         }}>{busy?t("测试中…","Testing…"):t("测试连接","Test connection")}</button>}</>}>

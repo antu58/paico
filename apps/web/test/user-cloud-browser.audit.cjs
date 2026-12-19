@@ -43,7 +43,7 @@ async function run() {
             setTitleBarTheme:async()=>{},runnerStatus:async()=>({running:false,configured:false}),
             readAvatarCache:async()=>null,writeAvatarCache:async()=>false};
         },{lang,theme,shell});
-        await context.grantPermissions(["clipboard-read","clipboard-write"],{origin:base.origin});
+
         page.on("pageerror",error=>errors.push(error.message));
         const go = scenario => page.goto(new URL(`?previewCloud=${scenario}`,base).href);
         const button = (zh,en,scope=page) => scope.getByRole("button",{name:t(zh,en),exact:true});
@@ -60,13 +60,19 @@ async function run() {
         page.setDefaultTimeout(6000);
         const modal=page.locator("dialog.cloud-modal");
         await snap("accounts",".cloud-wizard .cloud-accounts");
-        assert.equal(await page.locator(".cloud-account-row").count(),7);
-        assert(!/Codex|CLI|Agy|Cursor/.test(await page.locator(".cloud-wizard").innerText()));
-        await button("登录 ChatGPT 账号","Sign in to ChatGPT").click();
+        assert.equal(await page.locator(".cloud-account-row").count(),0);
+        assert(!/Codex|CLI|Agy|Cursor|ChatGPT/.test(await page.locator(".cloud-wizard").innerText()));
+        const add=()=>button("添加账号","Add account").click();
+        await add();
+        assert.equal(await page.locator(".cloud-services .cloud-choice").count(),7);
+        await snap("services",".cloud-services");
+        await button("ChatGPT","ChatGPT",modal).click();
+        await snap("methods",".cloud-login-card");
         await button("使用设备码","Use device code").click();
         await snap("device",".cloud-device-code");
         await button("取消","Cancel",modal).click();
-        await button("登录 Claude 账号","Sign in to Claude").click();
+        await add();
+        await button("Claude","Claude",modal).click();
         await button("复制授权码","Copy authorization code").click();
         await snap("callback",".cloud-callback-input");
         await modal.locator(".cloud-callback-input").fill("preview-code#state");
@@ -77,13 +83,31 @@ async function run() {
         await modal.locator("select").selectOption("openai-completions");
         await snap("custom","dialog.cloud-modal");
         await fields.nth(0).fill("Fixture");
+        await fields.nth(1).fill("https://denied.example.invalid");
+        await fields.nth(2).fill("preview-key-material");
+        await button("连接并获取模型","Connect and fetch models",modal).click();
+        await snap("directory-denied",".cloud-key-fields .cloud-error");
         await fields.nth(1).fill("https://models.example.invalid/v1");
-        await fields.nth(2).fill("single-model");
-        await fields.nth(3).fill("preview-key-material");
+        assert.equal(await fields.nth(2).inputValue(),"");
+        assert.equal(await fields.count(),3);
+        await fields.nth(2).fill("preview-key-material");
+        assert(await button("保存","Save",modal).isDisabled());
+        await button("连接并获取模型","Connect and fetch models",modal).click();
+        await snap("directory",".cloud-directory");
+        assert.equal(await modal.locator(".cloud-directory li").count(),2);
         await button("保存","Save",modal).click();
         await page.locator(".cloud-key-edit").waitFor();
         await page.locator(".cloud-choice").first().click();
-        await modal.locator("select").first().selectOption("oauth_anthropic");
+        const account=modal.locator("select").first();
+        const ids=await account.locator("option").evaluateAll(options=>options.map(o=>o.value));
+        assert.equal(ids.length,2);
+        assert(ids[1].startsWith("key_"));
+        assert.equal(await account.inputValue(),"");
+        await account.selectOption(ids[1]);
+        await modal.locator("select").nth(1).selectOption("preview-fast");
+        assert(await modal.locator("select").nth(2).isDisabled());
+        await snap("custom-selection","dialog.cloud-modal");
+        await account.selectOption("oauth_anthropic");
         await modal.locator("select").nth(1).selectOption("anthropic-pro");
         await modal.locator("select").nth(2).selectOption("low");
         await snap("thinking","dialog.cloud-modal");
@@ -102,15 +126,41 @@ async function run() {
         await page.locator(".cloud-key-edit").click();
         assert.equal(await modal.locator('input[type="password"]').inputValue(),"");
         await button("取消","Cancel",modal).click();
-        await button("测试","Test").click();
-        await button("测试连接","Test connection",modal).click();
+        assert.equal(await button("测试","Test").count(),0);
         await button("停用","Disable").click();
+        await button("启用","Enable").waitFor();
+        await page.locator(".cloud-key-edit").click();
+        await snap("disabled-key",".cloud-key-fields .cloud-hint");
+        assert.equal(await modal.locator("select,input").count(),1);
+        await button("取消","Cancel",modal).click();
         await button("启用","Enable").click();
-        await button("移除 Claude","Remove Claude").click();
+        await page.locator(".cloud-account-row .cloud-choice").click();
+        await button("移除账号","Remove account",modal).click();
         await snap("confirm","dialog.cloud-modal");
         await button("取消","Cancel",modal).click();
         const persisted=await page.evaluate(()=>JSON.stringify([...Object.entries(localStorage),...Object.entries(sessionStorage)]));
         assert(!/DEMO-CODE|preview-key-material|preview-code|example\.invalid|auth_url|available_engines/.test(persisted),"Authorization data was persisted");
+        if(width===390&&lang==="zh"&&theme==="light"){
+          for(const [brand,method] of [["ChatGPT","浏览器登录"],["ChatGPT","使用设备码"],["Claude","浏览器登录"],["Claude","复制授权码"],["GitHub Copilot"],["Kimi Code"],["xAI"],["Google"],["OpenRouter"]]){
+            await go("onboarding");
+            await add();
+            await button(brand,brand,modal).click();
+            if(method)await button(method,method,modal).click();
+            await snap(brand+"-"+(method||"single"),".cloud-auth-link");
+            const [auth]=await Promise.all([context.waitForEvent("page"),modal.locator(".cloud-auth-link").click()]);
+            await auth.getByText("Offline authorization fixture").waitFor();
+            await auth.close();
+            await modal.getByText(/未打开？/).waitFor();
+            if(brand==="ChatGPT")await snap(method+"-help",".cloud-auth-link");
+            if(await modal.locator(".cloud-callback-input").count()){
+              await modal.locator(".cloud-callback-input").fill("preview-code#state");
+              await button("提交","Submit",modal).click();
+            }
+            await modal.waitFor({state:"hidden"});
+            await page.locator(".cloud-account-row .cloud-connection.ready").waitFor();
+            assert((await page.locator(".cloud-account-row").textContent()).includes(brand));
+          }
+        }
         await go("platform");
         await cloudDevice();
         await snap("platform",".cloud-accounts");

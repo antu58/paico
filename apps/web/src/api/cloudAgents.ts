@@ -21,6 +21,7 @@ export type LoginMethod = "browser" | "device_code" | "copy_code";
 export type CloudAccount = {
   id: string;
   revision?: string;
+  added?: boolean;
   provider: string;
   status: "disconnected" | "ready" | "disabled" | "reauth" | "unavailable";
   methods?: LoginMethod[];
@@ -32,6 +33,7 @@ export type CloudSelection = {account_id:string;model:string;thinking?:string};
 export type CloudModel = {id:string;thinking?:string[]};
 export type CloudCatalog = {accounts:CloudAccount[];chat:CloudSelection|null;exec?:CloudSelection};
 export type KeyInput = {name:string;provider:string;model:string;base_url?:string;api_key:string};
+export type DirectoryInput = {provider:"openai-completions";base_url:string;api_key?:string;account_id?:string;revision?:string};
 export type CloudLoginSession = {
   session_id:string;
   expires_at:string;
@@ -41,20 +43,22 @@ export type CloudLoginSession = {
   user_code?:string;
 };
 export const loginSlot = (a:CloudAccount) => a.id==="oauth_"+a.provider && Object.hasOwn(loginBrands,a.provider);
+export const linkedAccount = (a:CloudAccount) => loginSlot(a) && (a.status==="ready" || a.status==="reauth" || (a.status==="unavailable" && a.added===true));
 export const accountName = (a:CloudAccount) => loginSlot(a) ? loginBrands[a.provider] : [a.name,keyBrands[a.provider]].filter(Boolean).join(" · ");
 export function modelSelection(id:string, model:CloudModel, thinking?:string):CloudSelection {
   return {account_id:id,model:model.id,...(thinking && model.thinking?.includes(thinking) ? {thinking} : {})};
 }
 export interface CloudAgentsApi {
   listCloudAgents(signal?:AbortSignal):Promise<CloudCatalog>;
-  cloudModels(id:string,signal?:AbortSignal):Promise<{id:string;models:CloudModel[]}>;
+  discoverCloudModels(input:DirectoryInput,signal:AbortSignal):Promise<{models:CloudModel[]}>;
+  cloudModels(id:string,signal?:AbortSignal,refresh?:boolean):Promise<{id:string;models:CloudModel[]}>;
   startCloudLogin(id:string,method:LoginMethod):Promise<CloudLoginSession>;
   getCloudLogin(id:string,signal?:AbortSignal):Promise<CloudLoginSession>;
   submitCloudLogin(id:string,callback:string,signal?:AbortSignal):Promise<CloudLoginSession>;
   cancelCloudLogin(id:string):Promise<CloudLoginSession>;
   updateCloudPreferences(value:{chat:CloudSelection}|{exec:CloudSelection|null}):Promise<void>;
   createCloudAccount(input:KeyInput):Promise<{id:string}>;
-  updateCloudAccount(id:string,patch:Partial<KeyInput>&{enabled?:boolean}):Promise<void>;
+  updateCloudAccount(id:string,patch:Partial<KeyInput>&{enabled?:boolean;revision?:string}):Promise<void>;
   testCloudAccount(id:string):Promise<void>;
   deleteCloudAgent(id:string,confirm?:string):Promise<void>;
 }
