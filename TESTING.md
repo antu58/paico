@@ -7,7 +7,7 @@
 
 ## 预检与补齐
 
-- 只查所选用例需要的版本、服务、设备、样例与授权是否就绪。实跑独占可丢弃的隔离栈和专用账号，串行执行；不碰共享 dev、生产、个人会话、真实密钥或业务回调。开户、外访、写入、模型费用另获授权。
+- 只查所选用例的版本、服务、设备、样例和授权。共享 dev 只做获准的[专用账号定向问答](tests/api/README.md#dev-定向问答)，允许正常通知；个人账号仅按需切换只读或反馈排查。破坏性、跨号写入、真实回调与设备故障必须独占隔离，不碰生产。
 - 编号接口按[隔离实跑](tests/api/README.md#隔离实跑)确认 HTTPS 网关 `/__gateway/readyz` 就绪、仓库外授权文件和双引擎可用，再设 `PAICO_E2E_ISOLATED=1`。按编号核对[整理、计量与设备条件](tests/api/README.md#怎样读成绩单)。UI 用独立存储，确认驱动、构建与截图能力。
 - 条件不足时，**主动一次列出缺口、受阻用例和推荐补法**，只询问必要信息或授权，敏感值由用户安全注入，不索取或展示。必测项保留 `BLOCKED`，独立项继续；补齐后复检并补跑原项。
 
@@ -21,14 +21,17 @@ python3 tests/run.py api --case M-1 --dry-run
 python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs --case C1 --dry-run
 ```
 
+直接断言与问答分开：独占临时 PostgreSQL 已就绪时 `go test -count=1 -v ./server -run '^TestMCPResourceAndActions$'`；dev 只读预检 `python3 tests/run.py api/chat/verify.py check`。核对实际命中、断言和跳过数，不只看退出码。
+
 ## 分组索引
 
 | 要验证的行为 | 选测入口 |
 | --- | --- |
-| 编号接口 | [记忆 M-1](tests/api/memory/cases.py) · [任务 T-1](tests/api/tasks/cases.py) · [入站 I-1](tests/api/ingress/cases.py) · [密钥 S-1](tests/api/secrets/cases.py)，替换 `--case` 后的编号 |
+| 编号接口 | [记忆 M-1](tests/api/memory/cases.py) · [任务 T-1](tests/api/tasks/cases.py) · [入站 I-1](tests/api/ingress/cases.py) · [密钥 S-1](tests/api/secrets/cases.py) · [模型 / 对话 / 联网 Q-1～3](tests/api/chat/cases.py) · [技能 SK-1](tests/api/skills/cases.py) · [MCP-1](tests/api/mcp/cases.py) |
 | 手工 API / 真实问答 | [公共步骤](tests/api/README.md#手工验收)、[Skill](tests/api/README.md#skill-加载)、[记忆](tests/api/README.md#记忆)、[MCP](tests/api/README.md#mcp) |
 | [界面](#ui) | 交互和视觉分判。Web / Electron [按业务找脚本](tests/ui)；移动端按类或方法筛选 |
 | 跨功能 E2E | [记忆与设备](tests/e2e/lifeline/README.md)（Node 20+，M1–M4、C1–C6 不同于 API 编号）· [本机工作台](deploy/local/README.md) · [排队与打断](deploy/local/README.md#连发排队停止与打断验收) · [事件](tests/e2e/events/verify.py) |
+| 隔离恢复与稳定性 | [升级、账号隔离、重连、配额、并发与调度](tests/api/README.md#隔离与恢复选测) |
 | Go / Node 单测 | [服务](server) / [设备](node-runner) / [协议](packages/protocol) 按 Go 包和 `-run`；[派派引擎](runtime/bot-runtime) / [桌面](apps/desktop/test) 用 `--test-name-pattern` |
 | 客户端单测 | [Web](apps/web/src) 用文件名和 `-t`；[Apple](apps/mobile/ios/PaiCoTests) 用 `-only-testing`，[Android](apps/mobile/android/app/src/test) 用 `--tests` |
 | 专项 | [网关与钥匙串](tests/security) · [Linux 沙箱](runtime/bot-runtime/test-linux.sh) · [部署契约](deploy/test_contract_checks.py) · [平台同步](scripts/test_sync_platform_base.py) · [图标](tests/ui/branding/verify-icon-pack.py)。容器、数据库和 macOS 测试用户须隔离 |
@@ -54,9 +57,9 @@ node --test --test-name-pattern='discover live account MCP|discovery pages bound
 按 [DESIGN.md](DESIGN.md) 用真实 Chrome、模拟器或真机看深浅色、宽窄屏和浮层边界。交互另验操作前后、失败重试与重开。拦截或预览样例不证明后端生效。
 
 - Web / Electron：按脚本开头准备本机预览、`SKIFF_QA_URL` 和能解析 Playwright 的 `NODE_PATH`。入口：[技能挂载](tests/ui/skills/member-skills-browser.audit.cjs) · [任务编号](tests/ui/tasks/task-codes-browser.audit.cjs) · [入站](tests/ui/ingress/member-connectors-browser.audit.cjs) · [会话与模型](tests/ui/chat/session-switch-browser.audit.cjs)。
-- 头像菜单或「我的 / 设置 → 扩展 → MCP 服务」：[Web + Electron](tests/ui/mcp/mcp-browser.audit.cjs) 共用脚本，构建桌面并按文件头启动预览后运行 `python3 tests/run.py ui/mcp/mcp-browser.audit.cjs`。只看局部状态可在隔离预览手工取图，不必跑整个交互矩阵。
-- [iOS / iPadOS](apps/mobile/ios/README.md#签名与测试)：把单测参数替换为 `-only-testing:PaiCoUITests/MCPServersUITests/testManagement`。
-- [Android 定向截图](apps/mobile/android/README.md#定向截图)：选 `McpUiTest`、`MemorySaveHintUiTest#captureAndVerifyMemorySaveHintsInLightAndDark` 或 `SecretsUiTest`。
+- [单动作与定点截图](tests/ui/README.md)：`python3 tests/run.py ui/mcp/mcp-browser.audit.cjs chrome dark refresh`。按业务 → 页面 → 动作在启动前选定，只跑受影响端、主题和视口；共用组件再补代表调用方。
+- [iOS / iPadOS](apps/mobile/ios/README.md#签名与测试)：把单测参数替换为 `-only-testing:PaiCoUITests/MCPServersUITests/testAddFormDarkEnglish`。
+- [Android 定向截图](apps/mobile/android/README.md#定向截图)：选 `McpUiTest#retryEmptyLightChinese`、`MemorySaveHintUiTest#captureAndVerifyMemorySaveHintsInLightAndDark` 或 `SecretsUiTest`。
 
 ## 记录与验收
 

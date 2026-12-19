@@ -37,7 +37,7 @@ async function run() {
     for (const platform of ["web","desktop"]) for (const theme of ["light","dark"])
       for (const lang of ["zh","en"]) for (const [width,height] of platform==="web"?[[1440,900],[1024,768],[390,844]]:[[1440,900],[1024,768]]) {
         const prefix = [platform,theme,lang,width].join("-");
-        if (process.env.SKIFF_QA_CASE && prefix !== process.env.SKIFF_QA_CASE) continue;
+        if (process.env.SKIFF_QA_CASE !== undefined && prefix !== process.env.SKIFF_QA_CASE) continue;
         const mobile = width < 768, t = (zh,en) => lang==="zh"?zh:en;
         const context = await browser.newContext({viewport:{width,height},locale:t("zh-CN","en-US"),colorScheme:theme,hasTouch:mobile,reducedMotion:"reduce",serviceWorkers:"block"});
         await context.addInitScript(({theme,lang,platform}) => {
@@ -243,6 +243,7 @@ async function run() {
           await context.close();
         }
       }
+    assert(results.length > 0, "No matching SKIFF_QA_CASE");
   } finally { await browser.close(); }
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

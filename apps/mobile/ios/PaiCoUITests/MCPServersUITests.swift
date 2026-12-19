@@ -2,12 +2,16 @@ import XCTest
 import UIKit
 
 final class MCPServersUITests: XCTestCase {
-    @MainActor func testManagement() {
+    @MainActor func testManagement() { verify([true, false]) }
+    @MainActor func testEmptyLightChinese() { verify([true], only: "empty") }
+    @MainActor func testAddFormDarkEnglish() { verify([false], only: "form") }
+
+    @MainActor private func verify(_ languages: [Bool], only: String? = nil) {
         continueAfterFailure = false
         let app = XCUIApplication()
         defer { app.terminate() }
         let phone = UIDevice.current.userInterfaceIdiom == .phone
-        for zh in [true, false] {
+        for zh in languages {
             let language = zh ? "zh" : "en"
             let theme = zh ? "light" : "dark"
             app.launchArguments = ["--ui-testing-fresh", "--preview", "--preview-" + language, "--preview-" + theme,
@@ -29,22 +33,28 @@ final class MCPServersUITests: XCTestCase {
             showPaiSettings(app)
             tap("skiff-mcp")
             XCTAssertTrue(app.buttons["mcp-add"].waitForExistence(timeout: 5))
-            snapshot("empty")
+            if only != "form" { snapshot("empty") }
+            if only == "empty" { return }
             tap("mcp-add")
             let name = app.textFields["mcp-name"].firstMatch
             XCTAssertTrue(name.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["mcp-save"].isEnabled)
             snapshot("form")
+            if only == "form" { return }
             name.tap()
             name.typeText("Weather")
             let url = app.descendants(matching: .any)["mcp-url"].firstMatch
-            // The iPad sheet moves as the keyboard changes after typeText.
-            var previous = CGRect.null
-            let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                let frame = url.frame
-                defer { previous = frame }
-                return !frame.isEmpty && frame == previous && url.isHittable
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 8), .completed)
+            // On iPad the sheet can move after typing in either field.
+            func waitForStableFrame(_ element: XCUIElement) {
+                var previous = CGRect.null
+                let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    let frame = element.frame
+                    defer { previous = frame }
+                    return !frame.isEmpty && frame == previous && element.isHittable && element.isEnabled
+                }, object: nil)
+                XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 8), .completed)
+            }
+            waitForStableFrame(url)
             url.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
             let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: url)
             XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 5), .completed)
@@ -53,7 +63,9 @@ final class MCPServersUITests: XCTestCase {
             XCTAssertEqual(url.value as? String, address)
             XCTAssertEqual(name.value as? String, "Weather")
             snapshot("address")
-            tap("mcp-save")
+            let save = app.buttons["mcp-save"].firstMatch
+            waitForStableFrame(save)
+            save.tap()
             XCTAssertTrue(app.staticTexts["forecast"].waitForExistence(timeout: 5))
             tap("mcp-refresh")
             tap(zh ? "展开" : "Show more")

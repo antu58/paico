@@ -41,12 +41,12 @@
 
 ### 定向截图
 
-从仓库根目录执行，连接唯一隔离测试设备，传入独立 `runId`，只拉取本轮截图。按需替换末尾的类名或 `类名#方法`，换平板视口后恢复。
+从仓库根目录执行，连接唯一隔离测试设备，传入独立 `runId`，只拉取本轮截图。按需替换末尾的类名或 `类名#方法`。单动作示例只验列表失败重试；空表单用 `McpUiTest#addFormDarkEnglish`。核对报告中该方法通过 1 条、本轮目标图 1 张，零命中不通过。
 
 ```sh
 OUT=$(python3 tests/run.py --start) || exit 1
 (cd apps/mobile/android && ./gradlew :app:connectedUiTestAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.runId="${OUT##*/}" \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.paico.mobile.McpUiTest) || exit 1
+  -Pandroid.testInstrumentationRunnerArguments.class=com.paico.mobile.McpUiTest#retryEmptyLightChinese) || exit 1
 adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 ```

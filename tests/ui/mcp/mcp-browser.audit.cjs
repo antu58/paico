@@ -7,6 +7,16 @@ const { mkdirSync, mkdtempSync, rmSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { tmpdir } = require("node:os");
 
+// No arguments: existing release matrix. Otherwise select exactly one scene.
+const args = process.argv.slice(2);
+const [platform, appearance, scene] = args;
+const target = process.env.SKIFF_QA_TARGET ?? "both";
+assert(["chrome", "electron", "both"].includes(target));
+assert(!args.length || args.length === 3 && process.env.SKIFF_QA_TARGET === undefined &&
+  ["chrome", "mobile", "electron"].includes(platform) && ["light", "dark"].includes(appearance) &&
+  ["retry", "add", "refresh", "toggle", "delete"].includes(scene),
+  "Expected: <chrome|mobile|electron> <light|dark> <retry|add|refresh|toggle|delete>");
+
 const base = new URL(process.env.SKIFF_QA_URL || "http://127.0.0.1:46119/");
 assert(base.protocol === "http:" && base.hostname === "127.0.0.1");
 const out = process.env.SKIFF_QA_DIR;
@@ -51,7 +61,10 @@ async function fixture(page, app, theme, lang) {
   ];
   // Keep only metadata, never request bodies or authentication values.
   const qa = { requests: [], error: null };
-  let row;
+  let row = ["refresh", "toggle", "delete"].includes(scene) ? {
+    id: "mcp_a", name: "Weather", url: "https://weather.example.org/mcp", enabled: true,
+    version: 1, header_names: [], tools, tools_synced_at: new Date().toISOString()
+  } : undefined;
   await page.route(url.origin + path + "**", async route => {
     const req = route.request(), method = req.method();
     const suffix = new URL(req.url()).pathname.slice(path.length);
@@ -112,16 +125,60 @@ async function check(page, app, mobile, theme, lang) {
   else await page.locator(".account-button").click();
   const entry = page.getByRole("button", { name: t("MCP 服务", "MCP servers"), exact: true });
   await entry.waitFor();
-  if (theme === "light") await shot("entry", entry);
-  qa.error = [0];
+  if (!scene && theme === "light") await shot("entry", entry);
+  if (!scene || scene === "retry") qa.error = [0];
   if (mobile) await entry.tap();
   else await entry.press("Enter");
-  await button("重试", "Retry").click();
+  if (!scene || scene === "retry") await button("重试", "Retry").click();
   const add = button("添加服务", "Add server");
+  const toggle = dialog.getByRole("switch");
+  const tools = dialog.getByText("forecast", { exact: true });
+  const refresh = button("刷新", "Refresh");
+  const remove = button("删除", "Delete");
+  const confirm = page.getByRole("button", { name: t("确认删除", "Delete server"), exact: true });
+  const latest = () => qa.requests.at(-1);
+  const refreshFailure = async () => {
+    qa.error = [502, "MCP_REMOTE_ERROR"];
+    await refresh.click();
+    await dialog.getByRole("alert").waitFor();
+    await tools.waitFor();
+    assert.doesNotMatch(await dialog.innerText(), /private-upstream-error/);
+    await dialog.locator(".mcp-stale").waitFor();
+    if (scene || theme === "dark") await shot("refresh-failed");
+    await refresh.click();
+    await dialog.locator(".mcp-stale").waitFor({ state: "hidden" });
+    assert.equal(latest().suffix, "/mcp_a/refresh");
+    assert.equal(latest().fields, null);
+  };
   await add.waitFor();
   assert.equal(qa.requests[0]?.method, "GET");
   assert.equal(await add.count(), 1);
-  await shot("empty");
+  if (scene === "retry") {
+    assert.deepEqual(qa.requests.map(r => r.method), ["GET", "GET"]);
+    assert.equal(await toggle.count(), 0);
+    return shot("empty");
+  }
+  if (scene === "toggle") {
+    await toggle.click();
+    await dialog.locator('[role="switch"][aria-checked=false]').waitFor();
+    assert.equal(latest().method, "PATCH");
+    assert.equal(latest().expected_version, 1);
+    return shot("disabled");
+  }
+  if (scene === "refresh" || scene === "delete") {
+    await dialog.getByText("Weather", { exact: true }).click();
+    await tools.waitFor();
+    if (scene === "refresh") return refreshFailure();
+    await remove.click();
+    await confirm.waitFor();
+    await shot("delete", confirm);
+    await confirm.click();
+    await add.waitFor();
+    assert.equal(latest().method, "DELETE");
+    assert.equal(await toggle.count(), 0);
+    return;
+  }
+  if (!scene) await shot("empty");
   await add.click();
   const name = dialog.getByLabel(t("名称", "Name"), { exact: true });
   const endpoint = dialog.getByLabel(t("服务地址", "Server URL"), { exact: true });
@@ -136,17 +193,14 @@ async function check(page, app, mobile, theme, lang) {
   await button("添加认证头", "Add header").click();
   await password.waitFor();
   await shot("add");
+  if (scene === "add") return;
   const fillSecret = () => password.evaluate(input => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     set.call(input, crypto.randomUUID());
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  const latest = () => qa.requests.at(-1);
-  const tools = dialog.getByText("forecast", { exact: true });
   const back = button("返回", "Back");
   const edit = button("编辑", "Edit");
-  const refresh = button("刷新", "Refresh");
-  const toggle = dialog.getByRole("switch");
   await fillSecret();
   qa.error = [502, "MCP_UNSAFE_RESPONSE"];
   await save.click();
@@ -169,17 +223,7 @@ async function check(page, app, mobile, theme, lang) {
   await shot("tools");
   await button("展开", "Show more").click();
   await button("收起", "Show less").click();
-  qa.error = [502, "MCP_REMOTE_ERROR"];
-  await refresh.click();
-  await dialog.getByRole("alert").waitFor();
-  await tools.waitFor();
-  assert.doesNotMatch(await dialog.innerText(), /private-upstream-error/);
-  if (theme === "dark") await shot("refresh-failed");
-  await dialog.locator(".mcp-stale").waitFor();
-  await refresh.click();
-  await dialog.locator(".mcp-stale").waitFor({ state: "hidden" });
-  assert.equal(latest().suffix, "/mcp_a/refresh");
-  assert.equal(latest().fields, null);
+  await refreshFailure();
   await edit.click();
   assert.equal(await password.count(), 0);
   const mode = dialog.locator("select");
@@ -256,9 +300,7 @@ async function check(page, app, mobile, theme, lang) {
   const large = await page.addStyleTag({ content: ".mcp-dialog :is(h2,button,span,small,strong,div) { font-size: 20px !important; }" });
   if (theme === "dark" || mobile) await shot("large-text");
   await large.evaluate(el => el.remove());
-  const remove = button("删除", "Delete");
   await remove.click();
-  const confirm = page.getByRole("button", { name: t("确认删除", "Delete server"), exact: true });
   await confirm.waitFor();
   if (theme === "light") await shot("delete", confirm);
   await page.keyboard.press("Escape");
@@ -285,10 +327,10 @@ async function check(page, app, mobile, theme, lang) {
   console.log(key, "passed");
 }
 
-async function run() {
+async function web() {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
-    for (const mobile of [false, true]) for (const theme of ["light", "dark"]) {
+    for (const mobile of platform ? [platform === "mobile"] : [false, true]) for (const theme of themes) {
       const page = await browser.newPage({
         viewport: mobile ? { width: 375, height: 740 } : { width: 1280, height: 840 },
         hasTouch: mobile, colorScheme: theme, reducedMotion: "reduce"
@@ -297,22 +339,33 @@ async function run() {
       finally { await page.close(); }
     }
   } finally { await browser.close(); }
+}
 
+async function electron() {
   const desktop = resolve(__dirname, "../../../apps/desktop");
   const profile = mkdtempSync(join(tmpdir(), "paico-mcp-"));
-  const app = await _electron.launch({
-    executablePath: require(join(desktop, "node_modules/electron")),
-    args: [desktop, "--user-data-dir=" + profile],
-    env: { ...process.env, SKIFF_WEB_URL: base.href, SKIFF_GATEWAY_URL: "http://127.0.0.1:1" }
-  });
+  let app;
   try {
+    app = await _electron.launch({
+      executablePath: require(join(desktop, "node_modules/electron")),
+      args: [desktop, "--user-data-dir=" + profile],
+      env: { ...process.env, SKIFF_WEB_URL: base.href, SKIFF_GATEWAY_URL: "http://127.0.0.1:1" },
+      timeout: 30000
+    });
     const page = await app.firstWindow();
     await page.waitForURL("http://127.0.0.1:**");
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1210, 820));
-    for (const theme of ["light", "dark"]) {
+    for (const theme of themes) {
       try { await check(page, app, false, theme, theme === "light" ? "en" : "zh"); }
       finally { await page.unrouteAll({ behavior: "wait" }); }
     }
-  } finally { await app.close(); rmSync(profile, { recursive: true, force: true }); }
+  } finally { await app?.close(); rmSync(profile, { recursive: true, force: true }); }
+}
+const themes = appearance ? [appearance] : ["light", "dark"];
+async function run() {
+  const selected = platform || target;
+  if (selected !== "electron") await web();
+  if (selected === "electron" || selected === "both") await electron();
+  if (scene) console.log("PASS", platform, appearance, scene);
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });
