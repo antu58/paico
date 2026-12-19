@@ -354,8 +354,9 @@ class UnusedSessionUiTest {
         compose.openChatMemberDetails()
         compose.onAllNodesWithText("[Draft] accepted first 226").assertCountEquals(0)
         compose.closeChatMemberDetails()
+        ready(model) { model.book.sessions.any { it.id == chosen.conversation && it.activeTurnId != null } }
         input.performTextInput("queued second 226")
-        compose.onNodeWithTag("composer-send").performClick()
+        compose.onNodeWithTag("composer-queue").assertIsEnabled().performClick()
         ready(model) { model.book.sessions.any { it.id == chosen.conversation &&
             it.messages.any { m -> m.text == "queued second 226" && m.status == "queued" } } }
         assertEquals(2, model.book.sessions.single { it.id == chosen.conversation }.messages.count { it.role == "user" })

@@ -777,7 +777,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
     fun pendingConfirmation(message: Message): Boolean = message.isPendingCard &&
         (message.isApproval || message.execution_route != null || message.question_card?.kind in setOf("project-relation", "item-decision"))
     val priority get() = when { needsYou -> 1; unread -> 2; status == "running" -> 3; else -> 4 }
-    val latest get() = runCatching { Instant.parse(lastMessageAt) }.getOrDefault(Instant.MIN)
+    @Transient val latest = if (lastMessageAt.isBlank()) Instant.MIN else runCatching { Instant.parse(lastMessageAt) }.getOrDefault(Instant.MIN)
     fun wire() = json("id" to id, "bot_id" to botId, "title" to title, "status" to status,
         "unread_count" to unreadCount, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
         "updated_at" to updatedAt, "last_message_preview" to preview, "messages" to messages.map { it.wire() },

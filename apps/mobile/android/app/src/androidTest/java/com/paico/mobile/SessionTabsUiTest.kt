@@ -75,6 +75,28 @@ class SessionTabsUiTest {
         }
     }
 
+    @Test fun draftEditsReuseShortcutsAndKeepPreviewLive() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("viewport") == "tablet")
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.openChat("bot-1", "s-1") }
+        val input = compose.onNodeWithTag("composer-input")
+        input.performTextReplacement("你")
+        val rows = compose.runOnIdle { model.memberShortcuts("bot-1") }
+        input.performTextReplacement("你好")
+        compose.runOnIdle {
+            assertSame(rows, model.memberShortcuts("bot-1"))
+            assertEquals("你好", model.composerText(model.selection))
+        }
+        val row = compose.onNodeWithTag("conversation-row-s-1")
+        row.assertTextContains("你好", substring = true)
+        input.performTextReplacement("  ")
+        compose.runOnIdle { assertFalse(model.hasDraftContent(model.selection)) }
+        row.assert(hasText("你好", substring = true).not())
+    }
+
     @Test fun tabletResizeKeepsConversationAndDraft() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }

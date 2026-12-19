@@ -12,6 +12,17 @@ class SessionTabsTest {
     private val c = Selection("a", "a-2")
     private fun Selection.session() = Conversation(id = conversation, botId = bot, lastMessageAt = now.minusSeconds(60).toString())
 
+    private fun SessionShelf.tabs(rows: List<Conversation>, current: Selection) =
+        visible(rows, current.bot, current = current).asTabs(current)
+
+    @Test fun sortKeysFollowTimestampChangesAndKeepStableTies() {
+        val row = a.session().copy(lastMessageAt = "2026-01-01T00:00:00Z")
+        val rows = listOf(row.copy(id = "broken", lastMessageAt = "bad"),
+            row.copy(id = "b", lastMessageAt = "2026-01-01T09:00:00+09:00"),
+            row.copy(id = "z", lastMessageAt = "2026-01-01T00:00:00.001Z"), row.copy(id = "a"))
+        assertEquals(listOf("z", "a", "b", "broken"), visibleConversations(rows).map { it.id })
+    }
+
     @Test fun defaultTabsEqualOnlyCurrentBotShortcutsIncludingAllUrgentStates() {
         val old = c.session().copy(lastMessageAt = now.minusSeconds(72 * 3600).toString())
         val sessions = listOf(a.session(), b.session(), old,
@@ -173,11 +184,11 @@ class SessionTabsTest {
         val (memory, draft) = NewSessionDrafts().getOrCreate(SessionDraftKey("account", a.bot))
         val sessions = listOf(a.session(), c.session(), b.session())
         val shelf = SessionShelf()
-        val tabs = shelf.tabs(sessions, draft.selection).withActiveDraft(draft, draft.selection)
+        val tabs = shelf.tabs(sessions, draft.selection).withActiveDraft(draft.render(), draft.selection)
         assertEquals(listOf(a, c, draft.selection), tabs.entries)
         assertEquals(draft.selection, tabs.active)
-        assertEquals(listOf(a, c), shelf.tabs(sessions, a).withActiveDraft(draft, a).entries)
-        assertEquals(listOf(b), shelf.tabs(sessions, b).withActiveDraft(draft, b).entries)
+        assertEquals(listOf(a, c), shelf.tabs(sessions, a).withActiveDraft(draft.render(), a).entries)
+        assertEquals(listOf(b), shelf.tabs(sessions, b).withActiveDraft(draft.render(), b).entries)
         assertEquals(setOf(a.conversation, c.conversation), shelf.visible(sessions, a.bot).map { it.id }.toSet())
         assertFalse(SessionBook(sessions).sessions.any { it.id == draft.draftSessionId })
         assertEquals(c, tabs.close(draft.selection).active)

@@ -39,13 +39,11 @@ internal data class SessionShelf(
         return rows + candidates.filter { (it.id == current.conversation || it.id in reopened) && it !in rows }
             .sortedWith(conversationOrder)
     }
+}
 
-    fun tabs(
-        sessions: List<Conversation>, selection: Selection, draftIds: Set<String> = emptySet(), reservedDrafts: Int = 0
-    ): SessionTabs {
-        val entries = visible(sessions, selection.bot, draftIds, reservedDrafts, selection).map { Selection(it.botId, it.id) }
-        return SessionTabs(entries, selection.takeIf { it in entries })
-    }
+internal fun List<Conversation>.asTabs(selection: Selection): SessionTabs {
+    val entries = map { Selection(it.botId, it.id) }
+    return SessionTabs(entries, selection.takeIf { it in entries })
 }
 
 /** Unused conversations are scoped to this ViewModel, never a session projection. */
@@ -86,8 +84,8 @@ internal data class NewSessionDrafts(val entries: Map<SessionDraftKey, NewSessio
         copy(entries = entries.filterKeys { it.accountScope == accountScope && it.botId in bots })
 }
 
-internal fun SessionTabs.withActiveDraft(draft: NewSessionDraft?, selection: Selection): SessionTabs =
-    if (draft?.selection == selection && selection !in entries)
+internal fun SessionTabs.withActiveDraft(draft: Conversation?, selection: Selection): SessionTabs =
+    if (draft?.id == selection.conversation && draft.botId == selection.bot && selection !in entries)
         SessionTabs(entries + selection, selection) else this
 
 /** Ring priority is independent of list ordering and selection. */

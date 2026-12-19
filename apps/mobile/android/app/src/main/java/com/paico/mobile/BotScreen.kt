@@ -117,7 +117,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
     val detailMember = model.workspace.bots.find { it.id == detailsMemberId }
     val details = detailMember != null
     val realConversation = model.book.sessions.find { it.id == model.selection.conversation && it.botId == bot?.id }
-    val conversation = realConversation ?: model.activeSessionDraft?.render()
+    val conversation = realConversation ?: model.draftRow(model.selection)
     fun open(id: String, session: String) {
         drawer = false
         model.selectSession(id, session)
@@ -192,11 +192,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                                 onBack = if (!wide) ::backToList else null,
                                 onDetails = { detailsMemberId = if (details) "" else bot.id },
                                 details = details,
-                                profileVisible = wide && details && wideProfileVisible,
-                                updateDraft = { id, value -> model.updateComposerText(Selection(bot.id, id), value) },
-                                submitDraft = { id, submitted, interrupt ->
-                                    model.submitComposerText(Selection(bot.id, id), submitted, interrupt)
-                                }
+                                profileVisible = wide && details && wideProfileVisible
                             )
                         }
                         if (wide && inlineDetails && detailMember != null) {
@@ -422,7 +418,10 @@ private fun MemberList(
 }
 
 @Composable
-private fun DraftPreview(model: AppModel, text: String, compact: Boolean) {
+private fun DraftPreview(model: AppModel, session: Conversation, compact: Boolean) {
+    val text by remember(model, session.botId, session.id) {
+        derivedStateOf { model.composerText(Selection(session.botId, session.id)) }
+    }
     val prefixColor = linear.draftPrefix
     Text(
         buildAnnotatedString {
@@ -450,8 +449,7 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, selec
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-            val draft = model.composerText(Selection(session.botId, session.id))
-            if (draft.isNotBlank()) DraftPreview(model, draft, compact = true)
+            if (session.id in model.textDraftIds) DraftPreview(model, session, compact = true)
             else Text(sessionTitle(model, session), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 15.sp, fontWeight = FontWeight.Normal
@@ -521,9 +519,8 @@ private fun ConversationRow(
                 }
                 val summary = session.preview.ifBlank { session.realMessages.lastOrNull()?.text.orEmpty() }.trim()
                 val source = model.workspace.bots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
-                val draft = model.composerText(Selection(session.botId, session.id))
-                if (draft.isNotBlank()) {
-                    DraftPreview(model, draft, compact = false)
+                if (session.id in model.textDraftIds) {
+                    DraftPreview(model, session, compact = false)
                 } else if (source != null) {
                     Text(
                         model.t("来自 $source", "From $source"),
@@ -579,11 +576,10 @@ internal fun sessionTitle(model: AppModel, s: Conversation) =
 @Composable
 private fun Chat(
     model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, onBack: (() -> Unit)?,
-    onDetails: () -> Unit, details: Boolean, updateDraft: (String, String) -> Unit,
-    submitDraft: (String, String, Boolean) -> Unit, profileVisible: Boolean
+    onDetails: () -> Unit, details: Boolean, profileVisible: Boolean
 ) {
     val hasDraft = model.hasDraftContent(model.selection)
-    val pending = model.activeSessionDraft != null || model.pendingNewChat(member.id) == model.selection
+    val pending = model.draftRow(model.selection) != null || model.pendingNewChat(member.id) == model.selection
     val drafts = model.drafts(conversation?.id.orEmpty())
     val scope = rememberCoroutineScope()
     var highlighted by remember(conversation?.id) { mutableStateOf<String?>(null) }
@@ -878,12 +874,10 @@ private fun Chat(
                 }
             }
         }
-        val input = model.composerText(model.selection)
-        ChatComposer(model, conversation, input, { updateDraft(conversation.id, it) }, drafts, history) { interrupt ->
+        ChatComposer(model, conversation, drafts, history) {
             searchTarget?.let(model::consumeSearchMessageTarget)
             highlighted = null
             followBottom = true
-            submitDraft(conversation.id, input, interrupt)
         }
     }
 }
@@ -1114,7 +1108,7 @@ private fun MemberDetails(
             ) {
                 if (!info) {
                     sessions.forEach { session ->
-                        val local = model.sessionDraft(Selection(member.id, session.id)) != null
+                        val local = model.draftRow(Selection(member.id, session.id)) != null
                         ConversationRow(
                             model, session, session.id == model.selection.conversation,
                             { select(session.id) },

@@ -8,12 +8,14 @@ import android.net.Uri
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -401,7 +403,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     // An uploaded attachment projects a server row, but does not admit a message.
     private val attachmentShellByBot = mutableStateMapOf<String, String>()
     private val lastEditedHistory = mutableMapOf<String, String>()
-    internal fun hasDraftContent(target: Selection) = composerText(target).isNotBlank() || hasDrafts(target.conversation) || outbox.has(target.conversation)
+    internal fun hasDraftContent(target: Selection) = target.conversation in textDraftIds || hasDrafts(target.conversation) || outbox.has(target.conversation)
     internal fun resumableChat(bot: String): Selection? {
         pendingNewChat(bot)?.let { return it }
         val candidates = book.sessions.filter {
@@ -411,10 +413,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val row = candidates.find { it.id == lastEditedHistory[bot] } ?: candidates.minWithOrNull(conversationOrder)
         return row?.let { Selection(bot, it.id) }
     }
-    private fun localDraft(bot: String) = newSessionDrafts.ordinary(draftAccountScope, bot)
-        ?.takeIf { it.hasContent(hasDrafts(it.draftSessionId)) || outbox.has(it.draftSessionId) }
+    private fun localDraft(bot: String) = draftRows[SessionDraftKey(draftAccountScope, bot)]
+        ?.takeIf { hasDraftContent(Selection(bot, it.id)) }
     internal fun pendingNewChat(bot: String): Selection? =
-        localDraft(bot)?.selection ?: attachmentShellByBot[bot]?.let { id ->
+        localDraft(bot)?.let { Selection(bot, it.id) } ?: attachmentShellByBot[bot]?.let { id ->
             book.sessions.firstOrNull { it.id == id && it.botId == bot && it.realMessages.isEmpty() && hasDraftContent(Selection(bot, id)) &&
                 it.preview.isBlank() && it.activeTurnId == null && it.closedAt.isEmpty() }?.let { Selection(bot, id) }
         }
@@ -466,10 +468,16 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (selection != target) return
         send(text, execute = false, interrupt = interrupt)
     }
-    private val draftIds get() = realTextDrafts.filterValues { it.isNotBlank() }.keys + attachmentDrafts.keys
-    private fun reservedDrafts(bot: String) = if (localDraft(bot) == null) 0 else 1
-    internal val sessionTabs get() = sessionShelf.tabs(book.sessions, selection, draftIds, reservedDrafts(selection.bot))
-        .withActiveDraft(activeSessionDraft, selection).includingPending(pendingNewChat(selection.bot))
+    // Lists observe membership, not the text or client message ID of each edit.
+    private val draftRows by derivedStateOf(structuralEqualityPolicy()) { newSessionDrafts.entries.mapValues { it.value.render() } }
+    internal fun draftRow(target: Selection) = draftRows.values.find { it.id == target.conversation && it.botId == target.bot }
+    internal val textDraftIds by derivedStateOf(structuralEqualityPolicy()) {
+        realTextDrafts.filterValues { it.isNotBlank() }.keys +
+            newSessionDrafts.entries.values.filter { it.text.isNotBlank() }.map { it.draftSessionId }
+    }
+    private val activeShortcuts by derivedStateOf { shortcuts(selection.bot, selection) }
+    internal val sessionTabs get() = activeShortcuts.asTabs(selection)
+        .withActiveDraft(draftRow(selection), selection).includingPending(pendingNewChat(selection.bot))
     private fun beginDraft(bot: String): NewSessionDraft? {
         if (workspace.bots.none { it.id == bot && it.deletingAt.isEmpty() } || workspace.account == null) return null
         val (next, draft) = newSessionDrafts.getOrCreate(SessionDraftKey(draftAccountScope, bot))
@@ -494,12 +502,15 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         updateSessionShelf(sessionShelf.reopen(session))
     }
     internal fun memberListCandidates() = sessionShelf.listCandidates(book.sessions)
+    private fun shortcuts(bot: String, current: Selection?) = sessionShelf.visible(
+        book.sessions, bot, textDraftIds + attachmentDrafts.keys, if (localDraft(bot) == null) 0 else 1, current
+    )
     internal fun memberShortcuts(bot: String, keepTabs: Boolean = true) =
-        sessionShelf.visible(book.sessions, bot, draftIds, reservedDrafts(bot), selection.takeIf { keepTabs })
+        if (keepTabs && selection.bot == bot) activeShortcuts else shortcuts(bot, null)
     internal fun conversationRows(bot: String, sidebar: Boolean = false, wide: Boolean = false): List<Conversation> {
         val rows = if (sidebar) memberShortcuts(bot, keepTabs = wide) else book.sessions.filter { it.botId == bot }.sortedWith(conversationOrder)
-        val local = localDraft(bot)?.takeIf { it.text.isNotBlank() || outbox.has(it.draftSessionId) } ?: return rows
-        return if (rows.any { it.id == local.draftSessionId }) rows else listOf(local.render()) + rows
+        val local = localDraft(bot)?.takeIf { it.id in textDraftIds || outbox.has(it.id) } ?: return rows
+        return if (rows.any { it.id == local.id }) rows else listOf(local) + rows
     }
     private fun updateSessionShelf(next: SessionShelf) { sessionShelf = next }
     private var pendingConversationView = false

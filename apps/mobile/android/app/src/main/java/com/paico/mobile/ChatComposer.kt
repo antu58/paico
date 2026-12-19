@@ -153,15 +153,21 @@ internal fun composerKey(key: Int, shift: Boolean, ctrl: Boolean, alt: Boolean, 
 
 @Composable
 internal fun ColumnScope.ChatComposer(
-    model: AppModel, conversation: Conversation, input: String, update: (String) -> Unit,
-    drafts: List<AttachmentDraft>, history: @Composable () -> Unit, send: (Boolean) -> Unit
+    model: AppModel, conversation: Conversation, drafts: List<AttachmentDraft>,
+    history: @Composable () -> Unit, onSubmit: () -> Unit
 ) {
+    val target = Selection(conversation.botId, conversation.id)
+    val input = model.composerText(target)
+    fun send(interrupt: Boolean) {
+        onSubmit()
+        model.submitComposerText(target, input, interrupt)
+    }
     val workspace = model.workspace
     val running = remember(conversation, workspace.collaborations, workspace.workers) {
         conversation.backgroundWork(workspace)
     }
     val memoryHint = model.memorySaveHintFor(conversation.id)
-    val draft = model.sessionDraft(Selection(conversation.botId, conversation.id))
+    val draft = model.sessionDraft(target)
     val submitting = draft != null && model.outbox.has(conversation.id)
     val preparing = draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
     val turn = if (draft == null) model.liveChatStreams.foregroundTurn(conversation) else null
@@ -169,7 +175,6 @@ internal fun ColumnScope.ChatComposer(
     val replying = turn != null && reply?.question != true
     val action = composerAction(replying, input, drafts.isNotEmpty())
     val canSend = action == ComposerAction.Send && !submitting && !preparing && model.canSendAttachments(conversation.id)
-    val target = Selection(conversation.botId, conversation.id)
     val focusRequester = remember(target) { FocusRequester() }
     val editorInteraction = remember(target) { MutableInteractionSource() }
     val editorFocused by editorInteraction.collectIsFocusedAsState()
@@ -184,7 +189,7 @@ internal fun ColumnScope.ChatComposer(
             dismissed = next.text.length < value.text.length && next.text.getOrNull(next.selection.start - 1) == '@'
         }
         editor = next
-        if (input != next.text) update(next.text)
+        if (input != next.text) model.updateComposerText(target, next.text)
     }
     val query = if (editorFocused && !dismissed && value.selection.collapsed)
         mentionQuery(input, value.selection.start) else null

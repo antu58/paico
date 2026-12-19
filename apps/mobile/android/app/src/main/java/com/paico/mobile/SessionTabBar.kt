@@ -180,8 +180,8 @@ internal fun SessionTabBar(
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         itemsIndexed(tabs.entries, key = { _, tab -> tab.conversation }) { index, tab ->
-                            val draft = model.sessionDraft(tab)
-                            val session = sessions[tab.conversation] ?: draft?.render() ?: return@itemsIndexed
+                            val draft = model.draftRow(tab)
+                            val session = sessions[tab.conversation] ?: draft ?: return@itemsIndexed
                             val active = tab == tabs.active
                             val ring = sessionRingState(session.status, session.needsYou, session.unread)
                             val read = draft == null && ring == SessionRingState.CompletedRead
