@@ -644,6 +644,12 @@ struct BotChat: View {
                                     }
                                     ForEach(message.attachments ?? []) { AttachmentRow(attachment: $0) }
                                     ForEach(message.local_files ?? []) { DeviceFileChip(file: $0) }
+                                    if let card = message.resource {
+                                        MessageResourceView(sessionID: session.id, card: card, owner: state.draftGeneration, bodyText: text) {
+                                            bottomScroll.pause(session.id)
+                                        }
+                                        .id([state.draftGeneration.uuidString, session.id, card.id])
+                                    }
                                     if let card = message.secret_export_card {
                                         SecretHandoffView(card: card)
                                     } else if let card = message.task_card {

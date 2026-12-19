@@ -62,6 +62,17 @@ internal fun nodeAliasErrorText(e: Throwable, english: Boolean): String? {
     }
 }
 
+internal suspend fun ResourceClient.submitTransfer(
+    card: MessageResource, action: String, onConflict: (Pair<String, String>) -> Unit
+): MessageResource = try {
+    update(card, action)
+} catch (e: ApiFailure) {
+    if (e.status != 409) throw e
+    currentCoroutineContext().ensureActive()
+    onConflict(resourceError(e.body.str("code").ifBlank { "CONFLICT" }))
+    update(card, null)
+}
+
 internal fun workspaceActionErrorText(e: Throwable, english: Boolean): String {
     fun t(zh: String, en: String) = if (english) en else zh
     if (e is ApiFailure && e.status == 409) {
@@ -560,6 +571,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         if (repository !== repo) throw CancellationException("Workspace changed")
                         if (!allowConversation()) return@withLock
                         val loaded = session.copy(messages = messages, draft_attachments = drafts)
+                            .mergeResources(book.sessions.find { it.id == sessionId })
                         if (workspace.bots.none { it.id == botId }) workspace = workspace.copy(bots = workspace.bots + member)
                         workspace = workspace.copy(sessions = workspace.sessions.filterNot { it.id == sessionId } + loaded)
                         book = book.copy(sessions = book.sessions.filterNot { it.id == sessionId } + loaded)
@@ -1109,6 +1121,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         startRealtime()
     }
     fun logout() = launchAction {
+        cancelResourceJobs()
         deviceTools.detach()
         stopRealtime()
         authJob?.cancel(); authJob = null
@@ -1118,6 +1131,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         resetWorkspace()
     }
     private fun resetWorkspace() {
+        cancelResourceJobs()
         cloudDirectory.reset()
         deviceTools.detach()
         pendingReadIds.clear()
@@ -1278,7 +1292,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         pendingStreams = pendingStreams || recoverStreams
         pendingIdentity = pendingIdentity || refreshIdentity
         pendingSessionIds = pendingSessionIds + sessionIds
-        if (recoverStreams) pendingSessionIds = pendingSessionIds + outbox.rows.map { it.id }
+        if (recoverStreams) pendingSessionIds = pendingSessionIds + outbox.rows.map { it.id } +
+            book.sessions.filter { session -> session.messages.any { it.resource != null } }.map { it.id } +
+            listOfNotNull(viewedConversation.takeIf(String::isNotBlank))
         invalidations.request()
     }
     internal fun receiveLiveStream(event: WorkspaceEvent) {
@@ -1386,19 +1402,19 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         removedBots.forEach { id -> memberProfileJobs.remove(id)?.cancel() }
         memberProfileDrafts = memberProfileDrafts - removedBots
         memberProfileErrors = memberProfileErrors - removedBots
-        val incoming = next.sessionChanges?.let { changed ->
+        val sameAccount = workspace.account?.subject == next.account?.subject && workspace.account?.user_id == next.account?.user_id
+        val known = if (sameAccount) book.sessions.associateBy { it.id } else emptyMap()
+        val incoming = next.sessionChanges?.takeIf { sameAccount }?.let { changed ->
             (book.sessions.filterNot { it.id in changed } + next.sessions.filter { it.id in changed })
                 .filter { session -> next.bots.any { it.id == session.botId } }
                 .sortedWith(compareByDescending<Conversation> { it.latest }.thenBy { it.id })
         } ?: next.sessions
-        val projectedSessions = incoming.filterNot { row ->
-            workspace.account?.user_id == next.account?.user_id && workspace.account?.subject == next.account?.subject &&
-                outbox.rows.any { it.first != null && it.id == row.id && !it.matches(row) }
+        val projectedSessions = incoming.map { it.mergeResources(known[it.id]) }.filterNot { row ->
+            sameAccount && outbox.rows.any { it.first != null && it.id == row.id && !it.matches(row) }
         }
         val removedSessions = book.sessions.map { it.id }.toSet() - projectedSessions.map { it.id }.toSet()
         // Removing the last unbound attachment hides an otherwise unused shell.
         // Keep owned composers (including background Pais) without navigating away.
-        val sameAccount = workspace.account?.subject == next.account?.subject && workspace.account?.user_id == next.account?.user_id
         val hiddenComposers = book.sessions.filter {
             sameAccount && it.id in removedSessions && it.id !in sessionShelf.hidden &&
                 (attachmentShellByBot[it.botId] == it.id || it.id == selection.conversation && it.botId == selection.bot) &&
@@ -1435,6 +1451,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val nextUserId = next.account?.user_id
         if (!sameAccount) deviceTools.detach()
         if (previousUserId != null && !sameAccount) {
+            cancelResourceJobs()
             attachmentDrafts = emptyMap()
             attachmentPickerTarget = null
             newSessionDrafts = NewSessionDrafts()
@@ -1719,7 +1736,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     val (messages, drafts) = repo.conversationHistory(id)
                     if (repository !== repo) return@withLock
                     book = book.copy(sessions = book.sessions.map { session ->
-                        if (session.id == id) session.copy(messages = messages, draft_attachments = drafts) else session
+                        if (session.id == id) session.copy(messages = messages, draft_attachments = drafts).mergeResources(session) else session
                     })
                     reconcileDrafts(book.sessions)
                     if (viewedConversation == id) markReadSilently(repo, id)
@@ -1835,6 +1852,56 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         chatNavigation++
         send(NewPaiDelegation.message(description, display.english()), execute = false)
     }
+    internal val resourceJobs = mutableStateMapOf<Pair<String, String>, Job>()
+    private fun cancelResourceJobs() {
+        resourceJobs.values.toList().forEach { it.cancel() }
+        resourceJobs.clear()
+    }
+
+    internal fun resourceRequest(session: String, card: MessageResource, block: suspend (ResourceClient) -> Unit) {
+        val repo = repository ?: return
+        val client = repo.resources ?: return
+        val key = session to card.id
+        if (key in resourceJobs || book.sessions.find { it.id == session }?.messages
+                ?.singleOrNull { it.id == card.id }?.resource != card) return
+        val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                block(client)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SessionExpired) {
+                if (repository === repo) resetWorkspace()
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                val error = resourceError(e)
+                showOperationToast(error.first, error.second, true)
+            } finally {
+                if (resourceJobs[key] === currentCoroutineContext()[Job]) resourceJobs.remove(key)
+            }
+        }
+        resourceJobs[key] = job
+        job.start()
+    }
+
+    internal fun transferAction(session: String, card: MessageResource, action: String) {
+        if (action !in card.actions) return
+        resourceRequest(session, card) { client ->
+            val newer = client.submitTransfer(card, action) { error ->
+                showOperationToast(error.first, error.second, true)
+            }
+            currentCoroutineContext().ensureActive()
+            if (newer.id != card.id || newer.rev <= card.rev || newer.kind != "transfer") return@resourceRequest
+            fun replace(rows: List<Conversation>) = rows.map { row ->
+                if (row.id != session) row else row.copy(messages = row.messages.map { message ->
+                    if (message.id == card.id && message.resource?.kind == newer.kind && message.resource.rev < newer.rev)
+                        message.copy(resource = newer) else message
+                })
+            }
+            book = book.copy(sessions = replace(book.sessions))
+            workspace = workspace.copy(sessions = replace(workspace.sessions))
+        }
+    }
+
     private fun settleDecision(sessionId: String, taskId: String, activityId: String, status: String) {
         if (taskId.isBlank() || activityId.isBlank()) return
         fun settle(rows: List<Conversation>) = rows.map { session ->
@@ -2858,7 +2925,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 current.messages.filterNot { stopped && it.role == "user" && it.status == "queued" }
             }
             book = book.copy(sessions = book.sessions.map {
-                if (it.id == id) summary.copy(messages = messages) else it
+                if (it.id == id) summary.copy(messages = messages).mergeResources(it) else it
             })
         }
 

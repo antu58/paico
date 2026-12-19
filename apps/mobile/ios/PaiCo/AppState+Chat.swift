@@ -195,7 +195,7 @@ extension AppState {
                 // Older synchronous servers can return a reply without a receipt.
                 if let index = conversations.firstIndex(where: { $0.id == id }), let messages = result.messages {
                     let reply = messages.last(where: { !$0.user })?.id
-                    for var item in messages {
+                    for var item in messages.mergingResources(from: conversations[index].messages) {
                         if let turn = item.turn_id, item.completes(turn) { liveChatStreams.retire(id, turn: turn) }
                         if item.id == reply {
                             if let card = result.question_card { item.question_card = card }

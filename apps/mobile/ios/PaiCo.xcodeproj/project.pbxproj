@@ -5,6 +5,12 @@
 	};
 	"objectVersion" = 56;
 	 "objects" = {
+        E50300000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageResourceTests.swift; sourceTree = "<group>"; };
+        E50300000000000000000002 = { isa = PBXBuildFile; fileRef = E50300000000000000000001; };
+        E50200000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageResourceView.swift; sourceTree = "<group>"; };
+        E50200000000000000000002 = { isa = PBXBuildFile; fileRef = E50200000000000000000001; };
+        E50100000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageResource.swift; sourceTree = "<group>"; };
+        E50100000000000000000002 = { isa = PBXBuildFile; fileRef = E50100000000000000000001; };
         F10000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
         F10000000000000000000002 = { isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
         F10000000000000000000003 = { isa = PBXVariantGroup; children = (F10000000000000000000001, F10000000000000000000002,); name = InfoPlist.strings; sourceTree = "<group>"; };
@@ -245,6 +251,8 @@
                 "BB0000000000000000000017",
                 "BB0000000000000000000019",
                 "BB0000000000000000000031",
+                E50200000000000000000001,
+                E50100000000000000000001,
                 "BB0000000000000000000033",
                 "F55300000000000000000001",
                 "BA1600000000000000000001",
@@ -286,6 +294,7 @@
 				"C20C7C6D8072BE2041F350BD",
 				DD3900000000000000000003,
 				DA6110000000000000000003,
+				E50300000000000000000001,
                 F20000000000000000000001,
 			);
 			"path" = "PaiCoTests";
@@ -502,6 +511,8 @@
                 DD3900000000000000000002,
                 DA6110000000000000000002,
                 "BB0000000000000000000032",
+                E50200000000000000000002,
+                E50100000000000000000002,
                 "BB0000000000000000000034",
                 "F55300000000000000000002",
                 "BA1600000000000000000002",
@@ -600,6 +611,7 @@
 				"D188FD5FD420DEBC1B4478A0",
 				DD3900000000000000000004,
 				DA6110000000000000000004,
+				E50300000000000000000002,
 			);
 			"runOnlyForDeploymentPostprocessing" = 0;
 		};

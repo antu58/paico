@@ -1540,6 +1540,7 @@ struct SecretExportCard: Codable, Equatable {
 }
 
 struct ChatMessage: Codable, Identifiable, Equatable {
+    var resource_card: MessageResource? = nil
     var secret_export_card: SecretExportCard? = nil
     var task_card: HandoffCard? = nil
     var id = UUID().uuidString

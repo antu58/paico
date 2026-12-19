@@ -160,7 +160,8 @@ extension AppState {
             initialCloudSnapshotAt = nil
             if !freshCloud { cloudRefresh += 1 }
             notificationReady = true
-            requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: !freshCloud)
+            requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: !freshCloud,
+                        sessionIDs: Set([activeConversation].compactMap { $0 }))
         case .disconnected:
             viewGeneration = ""
             viewLeaseTask?.cancel()
@@ -491,7 +492,7 @@ extension AppState {
         let currentRevision = revision
         let previousAccountID = workspace.account?.user_id
         let nextAccountID = fresh.account?.user_id
-        let accountSwitched = previousAccountID != nil && nextAccountID != nil && previousAccountID != nextAccountID
+        let accountSwitched = previousAccountID != nil && (previousAccountID != nextAccountID || workspace.account?.subject != fresh.account?.subject)
         let profileChanged = workspace.profile != fresh.profile
         if previousAccountID != nextAccountID || workspace.account?.subject != fresh.account?.subject {
             deviceTools.detach()
@@ -508,7 +509,9 @@ extension AppState {
             }
         }
         if accountSwitched {
+            conversations = []
             await userAvatarCache.clearAll()
+            guard currentSession == session else { return }
         }
         if workspace.notifications != fresh.notifications { notificationRevision += 1 }
         if !preview, profileChanged, let profile = fresh.profile, profile.user_id == nextAccountID,
@@ -522,6 +525,7 @@ extension AppState {
             if !targetUserID.isEmpty {
                 await userAvatarCache.reconcile(userID: targetUserID, currentSHA256: fresh.profile?.avatar_sha256)
             }
+            guard currentSession == session else { return }
             userAvatarVersion += 1
         }
         if projectsChanged { projectHistoryRevision += 1 }
@@ -574,8 +578,12 @@ extension AppState {
             next.contains { $0.botID == bot && $0.id == id && !$0.hasHistory && $0.closed_at == nil }
         }
         reconcileDrafts(next)
+        let oldRows = Dictionary(conversations.map { ($0.id, $0.messages) }, uniquingKeysWith: { first, _ in first })
         for i in next.indices {
             let id = next[i].id
+            if fresh.sessionChanges?.contains(id) != false {
+                next[i].messages = next[i].messages.mergingResources(from: oldRows[id] ?? [])
+            }
             // A start may have arrived while the delta request was in flight.
             // Preserve that observed turn, never infer it from background status.
             if let entry = reconciledStreams.entries[id] {
