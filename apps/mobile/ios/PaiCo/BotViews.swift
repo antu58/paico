@@ -312,6 +312,7 @@ struct BotChat: View {
     @State private var today = Calendar.current.startOfDay(for: .now)
     @State private var bottomScroll = ChatBottomScroll()
     @State private var scrollRequest = 0
+    @State private var timelineOrigin = 0
     @State private var composerFocused = false
     @State private var mention: ComposerMention?
     @State private var highlighted = 0
@@ -902,6 +903,7 @@ struct BotChat: View {
             .modifier(ChatTimelineInteraction(begin: { bottomScroll.beginUserScroll(session.id) },
                                               end: { bottomScroll.endUserScroll(session.id, legacyMomentum: $0) }))
             .scrollDismissesKeyboard(.interactively)
+            .id(timelineOrigin)
             .accessibilityIdentifier("skiff-chat-message-list")
             .onDisappear { bottomScroll.close(session.id) }
             .task(id: jumpReady ? jump : nil) {
@@ -1253,6 +1255,9 @@ struct BotChat: View {
     }
 
     private func revealLatestReply() {
+        // A drag pins the old reading row across history prepends. Returning from
+        // history needs a fresh bottom anchor, not a jump through estimated rows.
+        if bottomScroll.readingHistory { timelineOrigin += 1 }
         scrollRequest += 1
     }
 

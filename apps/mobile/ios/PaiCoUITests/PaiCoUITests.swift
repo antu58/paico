@@ -2942,6 +2942,59 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func test652SendFromHistoryWithKeyboard() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-stream-resize", "--preview-en", "--preview-light"]
+        app.launch()
+        let row = app.buttons["skiff-sidebar-session-preview-stream-resize"]
+        XCTAssertTrue(row.waitForExistence(timeout: 12))
+        row.tap()
+        let editor = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        let history = app.scrollViews["skiff-chat-message-list"].firstMatch
+        let send = app.buttons["skiff-send-message"]
+        editor.tap()
+        for i in 1...3 {
+            editor.typeText("Round \(i)")
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            send.tap()
+        }
+        // Type before dragging: XCUI typing can resize the keyboard and restore the tail.
+        editor.typeText("Return to the latest")
+        history.swipeDown(velocity: .fast)
+        if !keyboard.exists { editor.tap() }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let viewport = history.frame
+        let area = CGRect(x: viewport.minX + 16, y: viewport.maxY - 190, width: viewport.width - 32, height: 170)
+        send.tap()
+
+        // A lazy stack can report visible accessibility elements while rendering a blank frame.
+        let gray = try XCTUnwrap(CGContext(data: nil, width: 320, height: 100, bitsPerComponent: 8,
+                                          bytesPerRow: 320, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        for _ in 0..<5 {
+            let shot = XCUIScreen.main.screenshot()
+            let image = shot.image
+            let crop = try XCTUnwrap(image.cgImage?.cropping(to: area.applying(.init(scaleX: image.scale, y: image.scale))))
+            gray.draw(crop, in: CGRect(x: 0, y: 0, width: 320, height: 100))
+            if !Data(bytes: try XCTUnwrap(gray.data), count: 32000).contains(where: { $0 < 170 }) {
+                add(XCTAttachment(screenshot: shot))
+                XCTFail("Empty transcript after sending from history")
+            }
+        }
+        XCTAssertTrue(keyboard.exists)
+        let tails = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Stream tail "))
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            tails.allElementsBoundByIndex.contains { viewport.contains($0.frame) }
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed)
+    }
+
     @MainActor func testGrowingTranscriptStaysVisibleWithKeyboardAndDoesNotPullHistoryDown() {
         continueAfterFailure = false
         let app = XCUIApplication()
