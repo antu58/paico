@@ -18,13 +18,19 @@ export const webConfig={
   githubClone:disabled,githubPrIssue:disabled,video:disabled,youtube:disabled,image:disabled,allowBrowserCookies:false
 };
 
+export function noProxy(env){
+  const hosts=new Set([env.NO_PROXY,env.no_proxy].join(",").split(/[,\s]+/).filter(Boolean));
+  if(hosts.has("*"))return "*";
+  for(const url of [env.SKIFF_CALLBACK_URL,env.SKIFF_CORE_URL,env.CORE_URL])if(url)hosts.add(new URL(url).hostname);
+  for(const host of ["127.0.0.1","localhost","::1","[::1]","skiff-server","skiff-bot-runtime","skiff-cloud-node",
+    "identity-provider","gateway","file-service","push-service","postgres","redis","event-broker"])hosts.add(host);
+  return [...hosts].join(",");
+}
+
 export function proxyEnv(env){
-  const {HTTP_PROXY,http_proxy,HTTPS_PROXY,https_proxy,ALL_PROXY,all_proxy,NO_PROXY,no_proxy}=env;
-  const bypass=NO_PROXY||no_proxy||"";
-  const callback=env.SKIFF_CALLBACK_URL&&new URL(env.SKIFF_CALLBACK_URL).hostname;
+  const {HTTP_PROXY,http_proxy,HTTPS_PROXY,https_proxy,ALL_PROXY,all_proxy}=env;
   return {HTTP_PROXY:HTTP_PROXY||http_proxy,HTTPS_PROXY:HTTPS_PROXY||https_proxy||ALL_PROXY||all_proxy||HTTP_PROXY||http_proxy,
-    ALL_PROXY:ALL_PROXY||all_proxy,NO_PROXY:bypass.trim()==="*"?"*":
-      [bypass,callback,"127.0.0.1","localhost","::1","[::1]","skiff-server","skiff-bot-runtime","identity-provider","gateway","postgres","redis"].filter(Boolean).join(",")};
+    ALL_PROXY:ALL_PROXY||all_proxy,NO_PROXY:noProxy(env)};
 }
 
 // Pi retains its MCP grant and account. The package gets only a separate

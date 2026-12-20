@@ -70,6 +70,8 @@ Compose 为 Runtime 和云节点挂载同一 `user-cli-homes` 卷。默认 `SKIF
 
 镜像按 lock 安装 Pi 1.10.0。六个登录槽使用 ModelRuntime，凭据和多条 API Key 由 Core 独立密封。需单 Runtime 实例，`/run/paico-pi` 使用 512 MiB 私有 tmpfs，UID 1000、0700。每轮仅在独立 HOME 物化一个账号，使用固定依赖树和清空后的环境，结束即销毁。启动前核对模型、档位、会话 ID，等待本轮 MCP 握手；只有最终助手消息成功且 `agent_settled` 未取消才接受回复。
 
+Pi SDK 登录、换票和刷新由主进程的 Undici 环境代理处理；Pi RPC（含连接测试）使用同一组容器代理设置。配置 `HTTP_PROXY`、`HTTPS_PROXY` 时，合并 `NO_PROXY` 和 `no_proxy`，补齐回环、Compose 内部服务及 `SKIFF_CALLBACK_URL`、`SKIFF_CORE_URL`、`CORE_URL` 的主机名。`*` 保持全直连。
+
 ### Pi 公网工具
 
 有 MCP 工具授权的 `plain_chat` / `full` 回合额外开放 `web_search`、`fetch_content`、`get_search_content`。连接测试、无工具对话和记忆维护不加载。镜像按 lock 安装 MIT 版 `pi-web-access@0.48.0`，固定 `linkedom@0.18.15` 以使用修复版 CSS 解析器。运行时保持 `PI_OFFLINE=1`，不安装或更新扩展。

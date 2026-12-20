@@ -57,7 +57,8 @@ export async function piRPC({home,ref,model,prompt,images,account,ctx,control,pr
   if(ref)await piHistory(home,ref);
   else{ref=randomUUID();await mkdir(sessions,{mode:0o700})}
   const env={PATH:"/usr/local/bin:/usr/bin:/bin"+(process.platform==="darwin"?":/opt/homebrew/bin":""),LANG:"C.UTF-8",
-    HOME:home,TMPDIR:home,XDG_CONFIG_HOME:home,XDG_DATA_HOME:home,XDG_CACHE_HOME:home,PI_OFFLINE:"1",NO_PROXY:"*"};
+    HOME:home,TMPDIR:home,XDG_CONFIG_HOME:home,XDG_DATA_HOME:home,XDG_CACHE_HOME:home,PI_OFFLINE:"1"};
+  if(!protocol||ctx.webAllowed)Object.assign(env,proxyEnv(process.env));
   if(ctx.connectionTest)await writePrivate(join(dir,"settings.json"),{retry:{enabled:false,provider:{maxRetries:0}}});
   if(apiKey){
     env.PAICO_TURN_KEY=apiKey;
@@ -75,7 +76,6 @@ export async function piRPC({home,ref,model,prompt,images,account,ctx,control,pr
   const tools=ctx.connectionTest?[]:ctx.mcpToolNames.map(name=>"mcp__skiff__"+name);
   if(tools.length){
     if(ctx.webAllowed){
-      Object.assign(env,proxyEnv(process.env));
       await mkdir(join(dir,"web","cache"),{recursive:true,mode:0o700});
       await writePrivate(join(dir,"web","web-search.json"),webConfig);
       readOnly.push(web,join(web,"../package.json"));

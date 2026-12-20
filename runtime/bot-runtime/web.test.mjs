@@ -26,11 +26,29 @@ test("only public HTTP(S); no credential redirects, private/mixed DNS answers or
     await assert.rejects(publicFetch(url,{},async()=>[{address:ip,family:4},{address,family:address.includes(":")?6:4}]),
       err=>err.cause?.message==="Blocked non-public address");
   }
+  assert.equal(proxyEnv({NO_PROXY:"other.invalid",no_proxy:" * "}).NO_PROXY,"*");
   const env=proxyEnv({http_proxy:"http://proxy.invalid",HTTPS_PROXY:"https://proxy.invalid",ALL_PROXY:"socks5://proxy.invalid",
     NO_PROXY:"bypass.invalid",SKIFF_CALLBACK_URL:"http://callback.invalid",BOT_RUNTIME_SECRET:"fixture",PAICO_SECRET_MASTER_KEY:"fixture"});
   assert.deepEqual(Object.keys(env).sort(),["ALL_PROXY","HTTPS_PROXY","HTTP_PROXY","NO_PROXY"]);
-  for(const host of ["bypass.invalid","localhost","::1","127.0.0.1","callback.invalid","skiff-server","skiff-bot-runtime"])
+  for(const host of ["bypass.invalid","localhost","::1","[::1]","127.0.0.1","callback.invalid","skiff-server","skiff-bot-runtime"])
     assert.ok(env.NO_PROXY.split(",").includes(host));
+});
+
+test("650-2 tool-free Pi provider probes inherit proxy settings without loading web tools",async t=>{
+  const home=await piHome("e".repeat(32),"key_"+"e".repeat(32)),prior=process.env.HTTPS_PROXY;
+  const stop=new Error("stop before network"),spawn=t.mock.method(childProcess,"spawn",()=>{throw stop});
+  syncBuiltinESMExports();
+  t.after(async()=>{
+    spawn.mock.restore();syncBuiltinESMExports();
+    if(prior===undefined)delete process.env.HTTPS_PROXY;else process.env.HTTPS_PROXY=prior;
+    await rm(home,{recursive:true,force:true});
+  });
+  process.env.HTTPS_PROXY="http://proxy.invalid";
+  await assert.rejects(piRPC({home,model:"fixture",images:[],control:new AbortController(),ctx:{connectionTest:true},
+    account:{provider:"openai",apiKey:"fixture",thinking:"off"}}),stop);
+  const [,args,{env}]=spawn.mock.calls[0].arguments;
+  assert.equal(env.HTTPS_PROXY,process.env.HTTPS_PROXY);
+  assert.ok(args.includes("--no-tools")&&!args.some(a=>a.endsWith("/web/extension.mjs")));
 });
 
 test("real web worker: no ambient credentials, commands, file paths, private URLs or unsafe arguments",async t=>{

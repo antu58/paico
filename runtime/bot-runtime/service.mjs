@@ -17,11 +17,16 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { validatedImages, promptBytes, maxMessageBody, maxChatBody } from "./attachments.mjs";
 import { readChecked, pinnedDirectory } from "./files.mjs";
 import { probeCloudAgents } from "./cloud-agents.mjs";
+import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
+import { noProxy } from "./web/extension.mjs";
 import { testModel } from "./pi-rpc.mjs";
 import { chatStreamResponse } from "./chat-stream.mjs";
 import { externalChat, publishExternalHistory } from "./external-chat.mjs";
 import { conversationScope, privateMemory } from "./bot-context.mjs";
 import { startSkiffMCP } from "./skiff-mcp.mjs";
+
+// Pi's lazy Undici 8 import can replace Node's --use-env-proxy dispatcher.
+setGlobalDispatcher(new EnvHttpProxyAgent({noProxy:noProxy(process.env)}));
 
 const configuredRoot = process.env.BOT_WORKSPACES_DIR || process.env.WORKSPACE_ROOT || "/data/bot-workspaces";
 await mkdir(configuredRoot,{recursive:true,mode:0o700});
