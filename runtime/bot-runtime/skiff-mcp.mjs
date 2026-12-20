@@ -624,7 +624,8 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       const preserveTaskPaths=workbench&&["cards.send","cards.finish","projects.list","projects.create","projects.update",
         "tasks.list","tasks.create","tasks.update","tasks.read_report"].includes(action);
       const result=await responseText(response,redact,preserveTaskPaths,workbench&&name==="search_workspace",preserveMemory,name==="call_mcp_tool");
-      if(response.ok&&!result.isError&&["ask_project_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card","reference_files","propose_transfer","publish_artifact","trigger_update"].includes(name))turn.committedCard=true;
+      const closedSchedule=scope.rootOrigin==="schedule"&&action==="tasks.update"&&args.status==="done";
+      if(response.ok&&!result.isError&&(closedSchedule||["ask_project_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card","reference_files","propose_transfer","publish_artifact","trigger_update"].includes(name)))turn.committedCard=true;
       if(name==="dispatch_worker"&&response.status===202&&!result.isError){
         const data=JSON.parse(result.content[0].text.replace(/^HTTP 202: /,""));
         if(data.accepted===true && data.activity){

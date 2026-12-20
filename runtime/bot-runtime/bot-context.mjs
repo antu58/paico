@@ -62,7 +62,8 @@ export function botTurnRules(body,trustedChannel=false,projection={mode:"full"})
     if(!body.memory_sync&&Buffer.byteLength(quoted)>48<<10)quoted=quote({name:data.name,"read_only":snapshots});
   }
   const context=quoted&&"Data: "+quoted;
-  return [!trustedChannel&&botKernel(body),body.permission==="memory_upkeep"&&"Memory review:",context].filter(Boolean).join("\n");
+  const schedule=body.root_origin==="schedule"&&"Closing the scheduled task ends tool access. Final text in that turn can notify the owner; an empty reply stays silent.";
+  return [!trustedChannel&&botKernel(body),body.permission==="memory_upkeep"&&"Memory review:",schedule,context].filter(Boolean).join("\n");
 }
 
 // Rename a fresh, quota-accounted file rather than editing an existing

@@ -35,6 +35,7 @@ func TestCollaborationRequestFailureAfterDispatch(t *testing.T) {
 	if !d.saveOutcome(receipt, chatModelReply{Text: "已回读核验，结果正确"}, nil) {
 		t.Fatal("receipt")
 	}
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND content<>'')", receipt.Session, receipt.Turn)
 	d.saveOutcome(j, chatModelReply{}, errors.New("late failure"))
 	f.fact("SELECT 1 FROM task_cards WHERE id=$1 AND status='done' AND result_summary='已回读核验，结果正确'", j.Collaboration)
 	f.fact("SELECT 1 WHERE (SELECT count(*) FROM workers)=1 AND (SELECT count(*) FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND kind='receipt')=1")

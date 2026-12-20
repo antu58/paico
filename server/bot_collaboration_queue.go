@@ -354,16 +354,25 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 		if state != "running" || blocked {
 			runErr = nil
 		}
-		if runErr == nil && state == "running" && strings.TrimSpace(reply.Text) == "" && !blocked && !committedCard(ctx, t, j.Session, j.Turn) {
+		empty := strings.TrimSpace(reply.Text) == ""
+		if runErr == nil && state == "running" && empty && !blocked && !committedCard(ctx, t, j.Session, j.Turn) {
 			runErr = modelEmpty
 		}
 		category := failureClass(runErr)
 		// Keep the sanitized source intact. Activity lists and chat previews
 		// have their own bounds; they must never become continuation input.
 		summary := d.app.receiptSafeText(reply.Text)
-		// Internal results are card content. Only a final answer to the owner
-		// gets the separate visible-message / notification path.
-		if j.Kind == "request" && j.From != "admission" || j.Parent != "" || state != "running" || runErr != nil {
+		// Keep intermediate summaries on their cards. Recheck the closure
+		// under the account lock before publishing the original, uncut reply.
+		visible := state == "running" && runErr == nil && !empty
+		if visible && (j.Parent != "" || j.Kind == "request" && j.From != "admission") {
+			visible = (j.Schedule != "" || j.WorkerID != "") && exists(ctx, t, "SELECT"+cardBinding+` AND j.id=$6 AND `+scheduleConclusion+`
+			 AND (j.id=j.root_id OR j.parent_id=j.root_id)
+			 AND NOT EXISTS(SELECT FROM task_cards child WHERE child.user_id=j.user_id AND child.parent_id IN (j.root_id,j.id)
+			 AND child.id<>j.id AND (`+pendingChild+` OR child.kind='receipt' AND child.status='failed'))`,
+				j.User, j.Bot, j.Session, j.Turn, j.Actor.Subject, j.ID)
+		}
+		if !visible {
 			reply.Text = ""
 			reply.Thinking = ""
 		}

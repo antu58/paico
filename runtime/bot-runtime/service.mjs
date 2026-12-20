@@ -378,12 +378,12 @@ async function stagedChat(body,control,onFrame,{background,collaboration,staged}
   let staging;
   try {
     checkChatAbort(control);
-    const validate=async()=>{
+    const validate=async(commit=false)=>{
       if(!background)return;
       const validateTool=collaboration?"collaboration_turn_valid":"schedule_turn_valid";
       const valid=await fetch(process.env.SKIFF_CALLBACK_URL+"/internal/tools/"+validateTool,{
         method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},
-        body:"{}",signal:deadlineSignal(10000,control?.signal),
+        body:JSON.stringify({commit}),signal:deadlineSignal(10000,control?.signal),
       });
       if(!valid.ok)throw publicError("session_unavailable","会话已不可用");
     };
@@ -410,7 +410,7 @@ async function stagedChat(body,control,onFrame,{background,collaboration,staged}
     if(reply.memory_need_full)return reply;
     const stagedFiles=await fileSizes(dir);
     await leaseQuota(userID,async()=>{
-      await validate();
+      await validate(true);
       checkChatAbort(control);
       const current=await fileSizes(target);
       const destination=file=>join(target,relative(dir,file));

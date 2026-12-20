@@ -17,7 +17,8 @@ func turnCollaboration(ctx context.Context, t *sql.Tx, user, session, turn strin
 
 // A reverse edge is itself pending work for the original parent. One-way
 // children and unrelated decisions in the same conversation never block it.
-const collaborationHasPending = `EXISTS(SELECT FROM task_cards child WHERE child.user_id=c.user_id AND child.parent_id=c.id AND child.status IN ('pending','running') AND (child.need_callback OR child.kind='receipt'))`
+const pendingChild = `child.status IN ('pending','running') AND (child.need_callback OR child.kind='receipt')`
+const collaborationHasPending = `EXISTS(SELECT FROM task_cards child WHERE child.user_id=c.user_id AND child.parent_id=c.id AND ` + pendingChild + `)`
 
 // Never accept an assertion about an attachment's owner, digest or version.
 func cardAttachments(ctx context.Context, t *sql.Tx, c callContext, i input) string {

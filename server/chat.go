@@ -175,10 +175,12 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	tool := r.PathValue("tool")
 	if tool == "schedule_turn_valid" || tool == "collaboration_turn_valid" {
 		require(call.Scheduled && call.Collaboration == (tool == "collaboration_turn_valid"), 403, "invalid background turn")
-		require(exists(ctx, a.db, "SELECT"+cardTurn+`
+		commit := pass.internal && call.RootOrigin == originSchedule && i.yes("commit")
+		require(exists(ctx, a.db, "SELECT"+cardBinding+`
+            AND (`+openCard+` OR $8 AND `+scheduleConclusion+`)
             AND j.id=$6 AND (`+runningCard+` OR j.status='done' AND j.kind='request' AND j.from_kind='pai' AND $7)
             AND (j.grant_ref IS NULL OR EXISTS(SELECT FROM `+executableIngress+` g WHERE (g.user_id,g.grant_id)=(j.user_id,j.grant_ref)))`,
-			append(call.liveArgs(), call.SourceMessageID, pass.internal)...), 403, "background turn expired")
+			append(call.liveArgs(), call.SourceMessageID, pass.internal, commit)...), 403, "background turn expired")
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

@@ -404,6 +404,7 @@ func committedCard(ctx context.Context, q querier, session, turn string) bool {
 	return exists(ctx, q, `SELECT FROM decisions WHERE session_id=$1 AND turn_id=$2
  UNION ALL SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND queue_input->>'activity_turn_id'=$2
  UNION ALL SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2 AND kind='request' AND from_kind='pai' AND status='done'
+ UNION ALL SELECT FROM task_cards j WHERE j.target_session_id=$1 AND j.turn_id=$2 AND `+scheduleConclusion+`
  UNION ALL SELECT FROM task_cards c JOIN admissions a ON (a.user_id,a.id)=(c.user_id,c.grant_ref)
  JOIN items i ON (i.user_id,i.id,i.epoch)=(a.user_id,a.task_id,a.task_epoch)
  WHERE c.target_session_id=$1 AND c.turn_id=$2 AND i.status='done' AND a.outcome='succeeded'`, session, turn)

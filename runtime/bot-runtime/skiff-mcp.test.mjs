@@ -509,6 +509,28 @@ test("pais.create requires a granted action and a single review even in full_aut
   assert.equal(calls.length,4);
 });
 
+test("653: only a successful schedule closure can replace a text reply to tasks.update",async()=>{
+  const core=http.createServer(async(req,res)=>{
+    const {input}=await readBody(req);
+    json(res,input.task_code==="T-001"?200:403,{});
+  });
+  const mcp=await startSkiffMCP({callback:await listen(core),log(){}});
+  try{
+    for(const background of [false,true]){
+      const input=body(userA,tokenA,{allowed_tools:["update_project_task"],
+        ...background&&{background,root_origin:"schedule",workspace_write_mode:"continuation"}});
+      assert.equal(botTurnRules(input).includes("an empty reply stays silent"),background);
+      const grant=mcp.issueGrant(input);
+      const {committedCard}=mcp.turnContext(grant);
+      for(const [task_code,status] of [["T-002","done"],["T-001","doing"],["T-001","done"]]){
+        const result=await rpc(mcp.url,grant,"tools/call",use("tasks.update",{task_code,status}));
+        assert.equal(result.body.result.isError,task_code==="T-002");
+        assert.equal(committedCard(),background&&task_code==="T-001"&&status==="done");
+      }
+    }
+  }finally{await mcp.close();await close(core)}
+});
+
 test("internal task operations skip generic review; outbound always requires review",async()=>{
   const reviews=[],calls=[];
   const core=http.createServer(async(req,res)=>{

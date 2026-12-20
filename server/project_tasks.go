@@ -315,10 +315,10 @@ func (a *app) createTaskTool(ctx context.Context, call callContext, i input) jso
 }
 
 func (a *app) changeTask(ctx context.Context, t *sql.Tx, p actor, key, bot, status string, i input) json.RawMessage {
-	return a.changeTaskWithGrant(ctx, t, p, key, bot, status, i, "")
+	return a.changeTaskWithGrant(ctx, t, p, key, bot, status, i, "", "")
 }
 
-func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, bot, status string, i input, grant string) json.RawMessage {
+func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, bot, status string, i input, grant, turn string) json.RawMessage {
 	user := p.UserID
 	var current, session, title, summary string
 	var version int64
@@ -393,6 +393,13 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 		}
 		exec(ctx, t, "SELECT set_config('paico.task_actor',$1,true)", actor)
 		changed(ctx, t, "UPDATE items SET "+strings.Join(assignments, ",")+" WHERE user_id=$1 AND id=$2", args...)
+		// The row lock and transition (not an idempotent update) identify
+		// exactly the task.done event just emitted by task_history.
+		if turn != "" && status == "done" && !terminal {
+			changed(ctx, t, `UPDATE task_events e SET evidence_ref='turn:'||$3 FROM items i
+			 WHERE (i.user_id,i.id) = ($1,$2) AND (e.user_id,e.task_id,e.epoch)=(i.user_id,i.id,i.epoch)
+			 AND e.event_type='task.done' AND e.actor_kind='pai' AND e.actor_id=i.bot_id`, user, key, turn)
+		}
 	}
 
 	if status == "done" || status == "canceled" || (current == "needs-you" || current == "blocked") && status != "" && status != "needs-you" {
@@ -460,7 +467,11 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 			 AND (turn_id IS DISTINCT FROM $3 AND NOT (to_kind='pai' AND status='running' AND turn_id IS NULL))`, call.Actor.UserID, call.IngressID, call.Turn), 409, "pending downstream results")
 			grant = call.IngressID
 		}
-		result = a.changeTaskWithGrant(ctx, t, call.Actor, key, call.Bot, status, i, grant)
+		turn := ""
+		if call.RootOrigin == originSchedule && key == call.SourceTaskID {
+			turn = call.Turn
+		}
+		result = a.changeTaskWithGrant(ctx, t, call.Actor, key, call.Bot, status, i, grant, turn)
 		receipt.save(ctx, t, key)
 	})
 	if call.IngressID != "" {

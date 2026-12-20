@@ -476,7 +476,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
   const base=await realpath(await mkdtemp(join(tmpdir(),"skiff-external-chat-")));
   const root=join(base,"workspaces"),agents=join(base,"cloud-agents"),other=join(root,"d".repeat(32),"private.txt");
   const calls=[],quotaChecks=[],otherUser="e".repeat(32),markers=[];
-  let collaborationChecks=0;
+  const phases=[];
   let leases=0,leaseFailure=0,rejectPublish=false;
   const liveHome=async()=>{
     let home;
@@ -500,8 +500,9 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
         name=data.action==="memory"?(data.input.op==="add"?"save_memory":"read_memory_index"):({"memory.index":"read_memory_index","devices.list":"lookup_nodes","cards.send":"dispatch_worker"})[data.action];
         data=data.input;
       }
-      if(name==="schedule_turn_valid")return json(200,{});
-      if(name==="collaboration_turn_valid"){collaborationChecks++;return json(200,{})}
+      if(name==="schedule_turn_valid"||name==="collaboration_turn_valid"){
+        phases.push([name,data.commit]);return json(200,{});
+      }
       if(name==="read_memory_index" && data.query==="fixture")return json(200,{entries:[{entry_id:"entry",revision:1,body:"memory fixture detail"}]});
       if(name==="save_memory"){assert.deepEqual(data,{op:"add",text:"fixture durable preference"});return json(200,{queued:false,async:false,saved:true,save_id:"5".repeat(32),status:"saved",summary:"已保存长期记忆",count:1})}
       if(name==="lookup_nodes"&&data.online_only===false){
@@ -736,6 +737,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
 
     const scheduled=await ok("/scheduled-chat",payload("agy","9","scheduled fixture"));
     assert.equal(scheduled.external_session_id,ref);
+    assert.deepEqual(phases.slice(-2),[["schedule_turn_valid",false],["schedule_turn_valid",true]]);
     assert.equal(await exists(join(dir("9"),"external-history")),false);
     assert.match((await ok("/chat",payload("agy","9","owner after schedule",{turn_id:"2".repeat(32)}))).text,/first agy/);
     assert.match((await ok("/scheduled-chat",payload("agy","9","scheduled fixture",{turn_id:"3".repeat(32),external_session_id:ref}))).text,/resumed agy/);
@@ -757,10 +759,10 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     const neverStarted="8".repeat(32);
     assert.equal((await ok("/chat/abort",{user_id:user,session_key:retry.session_key,turn_id:neverStarted})).aborted,false);
     assert.equal((await post("/chat",{...retry,turn_id:neverStarted,message:"too late"})).body.code,"chat_canceled");
-    const before=collaborationChecks;
+    const before=phases.length;
     const delivered=await ok("/collaboration-chat",payload("agy","0","member collaboration",{session_key:sha("external collaboration")}));
     assert.equal(delivered.external_session_id,ref);
-    assert.equal(collaborationChecks-before,2,"one admission and one committed turn");
+    assert.deepEqual(phases.slice(before),[["collaboration_turn_valid",false],["collaboration_turn_valid",true]]);
     assert.ok(quotaChecks.includes(3),"image bytes must be quota-accounted");
     assert.equal(await readFile(other,"utf8"),"other tenant");
   }finally{

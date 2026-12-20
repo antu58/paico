@@ -124,6 +124,7 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 			if !strings.Contains(memoryContents(t, filepath.Join(dir, "MEMORY.md")), fact) {
 				t.Fatal("missing saved memory")
 			}
+			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' AND content='已汇总发布规范' HAVING count(*)=1", f.origin, job.Turn)
 			f.fact(`SELECT FROM bot_sessions s WHERE s.id=$1 AND s.active_turn_id IS NULL
 				AND s.external_session_id='new-native' AND s.memory_seen_seq>0 AND NOT EXISTS(SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$2)`, f.origin, worker)
 		})
