@@ -81,6 +81,11 @@ func TestModelTaskStatusesAndActionBoundary(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"planned", "todo", "doing", "needs-you", "done"} {
+		if s == "done" {
+			// A Pai cannot close a task while its owner question is pending.
+			use("tasks.update", map[string]any{"task_code": "T-001", "status": s}, 409)
+			callPlatform(t, a, "PATCH", "/api/v1/tasks/T-001", "updateTask", `{"status":"doing"}`, false, 200)
+		}
 		row := use("tasks.update", map[string]any{"task_code": "T-001", "status": s}, 200)
 		if row["code"] != "T-001" || row["status"] != s {
 			t.Fatal(row)

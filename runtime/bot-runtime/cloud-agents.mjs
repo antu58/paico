@@ -125,9 +125,24 @@ function proxySecrets(value,secrets){
   for(const item of [value,url.password,password,url.username+":"+url.password,user+":"+password,...(!url.password?[url.username,user]:[])])
     if(item)secrets.add(item);
 }
+function validAgyCredential(name,body){
+  return agyTokens.includes(name)?!!agyToken(body):hasAuth(json(body));
+}
 export function hasAgyCredentials(files,env){
   return engineKeys.agy.some(key=>!!env[key]?.trim())||(files.has(agyUnified)&&files.get(agySession)==="")||
-    agyCredentials.some(name=>agyTokens.includes(name)?!!agyToken(files.get(name)||""):hasAuth(json(files.get(name))));
+    agyCredentials.some(name=>validAgyCredential(name,files.get(name)||""));
+}
+// Offline promotion: only owned login files, never settings or environment fallbacks.
+export async function stagedAgyFiles(home){
+  const files=new Map();
+  for(const name of agyCredentials){
+    const body=await checkedFile(home,name,2<<20,true);
+    if(body===undefined)continue;
+    if(!body||!validAgyCredential(name,body))throw Error();
+    files.set(name,body);
+  }
+  if(await readUnified({home,personal:true},files,new Set())==="invalid"||!files.size)throw Error();
+  return files;
 }
 async function readUnified(location,files,secrets){
   const [body,marker]=await Promise.all([

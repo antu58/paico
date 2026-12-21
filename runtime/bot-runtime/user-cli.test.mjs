@@ -3,7 +3,7 @@ import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {providerPool} from "./pi-models.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm, mkdir, writeFile, symlink, lstat, readFile } from "node:fs/promises";
+import { chmod, mkdtemp, realpath, readdir, rm, mkdir, writeFile, symlink, lstat, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -25,6 +25,57 @@ async function setup(t,ttl){
  return {env,call,start,status,completed,manager};
 }
 
+function stageGoogle(env,mode,status,...options){
+ const r=spawnSync(process.execPath,[fileURLToPath(new URL("./stage-google.mjs",import.meta.url)),mode,alice,...options],{env,encoding:"utf8"});
+ assert.equal(r.status,status);
+ assert.doesNotMatch(r.stdout+r.stderr,/synthetic-only|private settings|private chat|[0-9a-f]{32}/);
+ return r.stdout;
+}
+
+test("677 offline Google staging only binds an explicitly approved, intact legacy profile",async t=>{
+ const {env}=await setup(t);
+ const {home}=await userLocation(alice,"agy",env);
+ const target=join(env.SKIFF_USER_CLI_HOMES_DIR,providerPool,"agy");
+ const flag="--allow-legacy-unbound-google";
+ const dir=".gemini/antigravity-cli",main=dir+"/antigravity-oauth-token";
+ const token=join(home,main),marker=join(home,".paico-binding");
+ stageGoogle(env,"--check",1,flag);
+ await mkdir(join(home,dir),{recursive:true,mode:0o700});
+ await writeFile(join(home,"history"),"private chat");
+ await writeFile(join(home,".gemini/settings.json"),"private settings");
+ await writeFile(token,'{"token":',{mode:0o600});
+ stageGoogle(env,"--stage",1,flag);
+ await rm(token);
+ await symlink(join(home,"history"),token);
+ stageGoogle(env,"--check",1,flag);
+ await rm(token);
+ await writeFile(token,"synthetic-only",{mode:0o600});
+ await writeFile(marker,"corrupt");
+ stageGoogle(env,"--stage",1,flag);
+ await rm(marker);
+ await chmod(home,0o755);
+ stageGoogle(env,"--check",1,flag);
+ await chmod(home,0o700);
+ const before=await lstat(home),original=await lstat(token);
+ stageGoogle(env,"--check",1);
+ stageGoogle(env,"--stage",1);
+ stageGoogle(env,"--check",1,flag,flag);
+ assert.match(stageGoogle(env,"--check",0,flag),/--stage.*32-hex .paico-binding.*staged copy only/);
+ await assert.rejects(lstat(target),{code:"ENOENT"});
+ stageGoogle(env,"--stage",0,flag);
+ const binding=join(target,".paico-binding");
+ assert.match(await readFile(binding,"utf8"),/^[0-9a-f]{32}$/);
+ for(const path of [target,join(target,".gemini"),join(target,dir)])assert.equal((await lstat(path)).mode&0o777,0o700);
+ for(const path of [binding,join(target,main)])assert.equal((await lstat(path)).mode&0o777,0o600);
+ assert.deepEqual((await readdir(target,{recursive:true})).sort(),[".gemini",dir,main,".paico-binding"]);
+ stageGoogle(env,"--check",1,flag);
+ stageGoogle(env,"--stage",1,flag);
+ await assert.rejects(lstat(marker),{code:"ENOENT"});
+ assert.equal((await lstat(home)).ctimeMs,before.ctimeMs);
+ assert.equal((await lstat(token)).ctimeMs,original.ctimeMs);
+ for(const base of [home,target])assert.equal(await readFile(join(base,main),"utf8"),"synthetic-only");
+});
+
 test("665 offline Google staging verifies the pair, excludes private data and never overwrites",async t=>{
  const {env}=await setup(t);
  const {home}=await userLocation(alice,"agy",env);
@@ -36,17 +87,13 @@ test("665 offline Google staging verifies the pair, excludes private data and ne
  await writeFile(join(home,".gemini/settings.json"),"private settings");
  await writeFile(join(home,"history"),"private chat");
  await writeFile(join(home,main),body);
- const invoke=(mode,status)=>{
-   const r=spawnSync(process.execPath,[fileURLToPath(new URL("./stage-google.mjs",import.meta.url)),mode,alice],{env,encoding:"utf8"});
-   assert.equal(r.status,status);
-   assert.doesNotMatch(r.stdout+r.stderr,/synthetic-only|private settings|private chat/);
- };
- invoke("--stage",1);
+ stageGoogle(env,"--stage",1,"--allow-legacy-unbound-google");
+ stageGoogle(env,"--stage",1);
  await writeFile(join(home,main+"-session"),"");
- invoke("--check",0);
+ stageGoogle(env,"--check",0);
  await assert.rejects(lstat(target),{code:"ENOENT"});
- invoke("--stage",0);
- invoke("--stage",1);
+ stageGoogle(env,"--stage",0);
+ stageGoogle(env,"--stage",1);
  for(const dir of [home,target]){
    assert.equal(await readFile(join(dir,main),"utf8"),body);
    assert.equal((await lstat(join(dir,main+"-session"))).size,0);

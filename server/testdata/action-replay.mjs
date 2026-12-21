@@ -35,6 +35,7 @@ try {
   await invoke("memory.remember",{fact:"hello"},403);
   await invoke("memory.forget",{fact:"hello"},403);
   await invoke("devices.list");
+  await invoke("devices.trigger_update",{node_id:"missing"},409);
   const ref={title:"Example",device:"missing",paths:["/example.txt"]};
   await invoke("resources.files",ref,404);
   await invoke("resources.transfer",{...ref,target:"cloud",operation:"copy"},404);
