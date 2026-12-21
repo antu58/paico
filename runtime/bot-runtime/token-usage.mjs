@@ -1,11 +1,8 @@
-import { randomBytes } from "node:crypto";
-
 const count=n=>Number.isSafeInteger(n)&&n>=0;
 
 // One CLI launch can make many model calls. Each report replaces the
 // previous snapshot, so concurrent deliveries never need to be serialized.
-export function usageReporter({user_id,bot_id,engine,model=""},send=postUsage){
-  const run_id=randomBytes(16).toString("hex");
+export function usageReporter({engine,model=""},send){
   model=typeof model==="string"?model.trim():"";
   let input_tokens=0,output_tokens=0,seq=0;
   return (u,provider,final)=>{
@@ -26,15 +23,13 @@ export function usageReporter({user_id,bot_id,engine,model=""},send=postUsage){
     input_tokens+=input;
     output_tokens+=output;
     const usage={model,input_tokens,output_tokens,seq:++seq,final};
-    void Promise.resolve().then(()=>send({user_id,bot_id,engine,provider,run_id,usage})).catch(()=>{});
+    void Promise.resolve().then(()=>send(usage,provider)).catch(()=>{});
   };
 }
 
-async function postUsage(data){
-  const res=await fetch(process.env.SKIFF_CALLBACK_URL+"/internal/v1/token-usage",{
-    method:"POST",redirect:"error",signal:AbortSignal.timeout(3000),
-    headers:{Authorization:"Bearer "+process.env.BOT_RUNTIME_SECRET,"Content-Type":"application/json"},
-    body:JSON.stringify(data)
-  });
-  await res.body?.cancel();
+export function piUsageEvent(e,report,provider){
+  if(e.type==="message_end"&&e.message?.role==="assistant")
+    report(e.message.usage,provider,e.message.stopReason==="stop");
+  else if(e.type==="compaction_end"||e.type==="auto_compaction_end")
+    report(e.result?.usage,provider,false);
 }

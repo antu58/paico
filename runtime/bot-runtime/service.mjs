@@ -20,6 +20,7 @@ import { probeCloudAgents } from "./cloud-agents.mjs";
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import { noProxy } from "./web/extension.mjs";
 import { testModel } from "./pi-rpc.mjs";
+import { usageReporter } from "./token-usage.mjs";
 import { chatStreamResponse } from "./chat-stream.mjs";
 import { externalChat, publishExternalHistory } from "./external-chat.mjs";
 import { conversationScope, privateMemory } from "./bot-context.mjs";
@@ -304,6 +305,15 @@ function historyPath(userID,bot,key,body){
   if(body[historyScope])parts.push("audiences",body[historyScope]);
   return parts;
 }
+async function postUsage(data){
+  const res=await fetch(process.env.SKIFF_CALLBACK_URL+"/internal/v1/token-usage",{
+    method:"POST",redirect:"error",signal:AbortSignal.timeout(3000),
+    headers:{Authorization:"Bearer "+secret,"Content-Type":"application/json"},
+    body:JSON.stringify(data)
+  });
+  await res.body?.cancel();
+}
+
 async function chat(body, staging, control=null, onFrame=null, staged) {
   const userID=assertID(body.user_id);
   const turnID=body.turn_id==null?null:assertID(body.turn_id);
@@ -327,7 +337,9 @@ async function chat(body, staging, control=null, onFrame=null, staged) {
       stopChat(control);
     });
     await ensureDescendant(dirname(dir),basename(dir));
+    const run_id=randomUUID().replaceAll("-","");
     return await externalChat(body,control,{
+      usage:usageReporter(body,(usage,provider)=>postUsage({user_id:userID,bot_id:body.bot_id,engine:body.engine,provider,run_id,usage})),
       dir,root,images,staged,turnID:resultID,timeout,
       checkAbort:()=>checkChatAbort(control),checkQuota:bytes=>checkQuota(userID,bytes,control.signal),
       ensureDescendant,runtimeRead,

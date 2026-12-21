@@ -3,6 +3,7 @@ import { text } from "node:stream/consumers";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
+import { piUsageEvent, usageReporter } from "./token-usage.mjs";
 import { publicURL, pinnedFetch } from "./web/network.mjs";
 
 const emit = event => process.stdout.write(JSON.stringify(event)+"\n");
@@ -35,7 +36,9 @@ async function run(){
     const before = session.agent.beforeToolCall;
     session.agent.beforeToolCall = async (call,signal)=>JSON.stringify(call.args).includes(secret)
       ? {block:true,terminate:true} : before?.(call,signal);
+    const report=usageReporter({engine:"pi"},usage=>emit({type:"worker_usage",usage}));
     session.subscribe(e=>{
+      piUsageEvent(e,report);
       if(e.type==="tool_execution_start")emit({tool:e.toolName});
       if(e.type==="message_update" && e.assistantMessageEvent.type==="text_delta")emit({text:e.assistantMessageEvent.delta});
     });

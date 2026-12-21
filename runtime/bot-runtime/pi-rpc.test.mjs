@@ -284,7 +284,8 @@ test("locked Pi: tool-free Anthropic stream, refusal of images, and prompt cance
   });
   const control=new AbortController();
   const reports=[];
-  const run=(ref,images=[])=>piRPC({home,ref,model,prompt:"Reply OK.",images,control,usage:(u,provider,final)=>reports.push([u?.input,u?.output,provider,final]),ctx:{timeout:8000,mcpToolNames:[]},
+  const run=(ref,images=[])=>piRPC({home,ref,model,prompt:"Reply OK.",images,control,
+    ctx:{timeout:8000,mcpToolNames:[],usage:(u,provider,final)=>reports.push([u?.input,u?.output,provider,final])},
     account:{provider:"paico",protocol:"anthropic-messages",apiKey:key,thinking:"off"}});
   await assert.rejects(run(null,[{}]),{publicCode:"model_image_unsupported"});
   const reply=await run();

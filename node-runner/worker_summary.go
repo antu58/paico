@@ -401,7 +401,9 @@ func (s *workerSummary) event(line []byte) {
 		s.usageModel(event.Message.Model)
 	case s.engine == "claude" && event.Type == "system":
 		s.usageModel(event.Model)
-	case s.engine == "codex" && event.Type == "turn.completed", s.engine == "claude" && event.Type == "result":
+	case s.engine == "codex" && event.Type == "turn.completed",
+		s.engine == "claude" && event.Type == "result",
+		s.engine == "pi" && event.Type == "worker_usage":
 		s.usage.read(s.engine, event.Usage)
 	}
 	var finalText string

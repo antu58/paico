@@ -13,6 +13,7 @@ func TestWorkerUsage(t *testing.T) {
 		engine, event string
 		input, output int64
 	}{
+		{"pi", `{"type":"worker_usage","usage":{"input_tokens":14,"output_tokens":1,"seq":2,"final":true}}`, 14, 1},
 		{"codex", `{"type":"turn.completed","usage":{"input_tokens":30,"cached_input_tokens":11,"output_tokens":6,"reasoning_output_tokens":4}}`, 30, 6},
 		{"claude", `{"type":"result","usage":{"input_tokens":3,"cache_read_input_tokens":10,"cache_creation_input_tokens":5,"output_tokens":4},"modelUsage":{"other":{"inputTokens":50}}}`, 18, 4},
 		{"gemini", `{"type":"result","stats":{"input_tokens":25,"cached":7,"output_tokens":1,"total_tokens":32}}`, 25, 7},

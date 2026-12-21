@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sandbox } from "./external-cli.mjs";
 import { piAccount, piHome, writePrivate } from "./pi-models.mjs";
+import { piUsageEvent } from "./token-usage.mjs";
 import { botKernel } from "./bot-context.mjs";
 import { fields, proxyEnv, webConfig } from "./web/extension.mjs";
 
@@ -48,7 +49,7 @@ export async function* piFrames(stdout){
   check(!tail);
 }
 const content=(parts,kind)=>parts.filter(p=>p.type===kind&&!p.redacted&&!p.hidden).map(p=>p[kind]).join("\n");
-export async function piRPC({home,ref,model,prompt,images,account,ctx,control,usage,project}){
+export async function piRPC({home,ref,model,prompt,images,account,ctx,control,project}){
   const {provider,apiKey,protocol,thinking,vision}=account;
   if(images.length&&!vision)throw Object.assign(new Error("模型不支持图片"),{publicCode:"model_image_unsupported"});
   const dir=join(home,"agent");
@@ -123,6 +124,7 @@ export async function piRPC({home,ref,model,prompt,images,account,ctx,control,us
   try{
     await send({id:"state",type:"get_state"});
     for await(const e of piFrames(child.stdout)){
+      if(ctx.usage)piUsageEvent(e,ctx.usage,provider);
       if(stopped)continue;
       if(e.type==="response"){
         const d=e.data;
@@ -151,16 +153,12 @@ export async function piRPC({home,ref,model,prompt,images,account,ctx,control,us
         }
       }else if(e.type==="message_end"&&e.message?.role==="assistant"){
         const m=e.message;
-        usage?.(m.usage,provider,m.stopReason==="stop");
         final=m.stopReason==="stop"&&!m.errorMessage;
         text=content(m.content,"text");
         thinkingText=m.content.map((part,i)=>part.type==="thinking"&&!part.hidden&&!part.redacted?
           (part.thinking??thoughts.get(i)):"").filter(Boolean).join("\n");
         check(Buffer.byteLength(text+thinkingText)<=2<<20);
-      }else if(e.type==="compaction_end"||e.type==="auto_compaction_end"){
-        contextReset=true;
-        usage?.(e.result?.usage,provider,false);
-      }
+      }else if(e.type==="compaction_end"||e.type==="auto_compaction_end")contextReset=true;
       else if(e.type==="agent_settled"){
         check(accepted&&final&&e.aborted===false&&!settled);
         settled=true;

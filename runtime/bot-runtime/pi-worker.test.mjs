@@ -45,7 +45,7 @@ test("659 Pi runs native workspace tools via the proxy without persisting creden
       else assert.ok(req.headers.authorization==="Bearer sk-ant-oat-"+secret);
       res.writeHead(200,{"Content-Type":"text/event-stream"});
       const emit=(type,data={})=>res.write("event: "+type+"\ndata: "+JSON.stringify({type,...data})+"\n\n");
-      emit("message_start",{message:{id:"msg",model:body.model,role:"assistant",content:[],usage:{input_tokens:4,output_tokens:0}}});
+      emit("message_start",{message:{id:"msg",model:body.model,role:"assistant",content:[],usage:{input_tokens:4,cache_read_input_tokens:8,cache_creation_input_tokens:2,output_tokens:0}}});
       emit("content_block_start",{index:0,content_block:{type:"text",text:""}});
       emit("content_block_delta",{index:0,delta:{type:"text_delta",text:"claude done"}});
       emit("content_block_stop",{index:0});
@@ -58,7 +58,7 @@ test("659 Pi runs native workspace tools via the proxy without persisting creden
     if(!next)assert.match(JSON.stringify(body.messages),/worker done/);
     res.writeHead(200,{"Content-Type":"text/event-stream"});
     function chunk(delta,finish_reason=null){
-      res.write("data: "+JSON.stringify({id:"turn-"+step,object:"chat.completion.chunk",model:body.model,choices:[{index:0,delta,finish_reason}]})+"\n\n");
+      res.write("data: "+JSON.stringify({id:"turn-"+step,object:"chat.completion.chunk",model:body.model,choices:[{index:0,delta,finish_reason}],usage:finish_reason?{prompt_tokens:10,completion_tokens:2,total_tokens:12}:undefined})+"\n\n");
     }
     chunk({role:"assistant",content:"step"});
     if(next)chunk({tool_calls:[{index:0,id:"call_"+step,type:"function",function:{name:next[0],arguments:JSON.stringify(next[1])}}]});
@@ -87,6 +87,8 @@ test("659 Pi runs native workspace tools via the proxy without persisting creden
   assert.deepEqual(events.filter(e=>e.tool).map(e=>e.tool),["write","bash","read"]);
   assert.equal(events[0].text,"step");
   assert.equal(events.at(-1).summary,"step done");
+  assert.deepEqual(events.filter(e=>e.type==="worker_usage").map(({usage:u})=>[u.input_tokens,u.output_tokens,u.seq,u.final]),
+    [[10,2,1,false],[20,4,2,false],[30,6,3,false],[40,8,4,true]]);
   assert.equal(await readFile(join(cwd,"test.txt"),"utf8"),"worker done");
   assert.deepEqual([...new Set(tunnels)],["1.1.1.1:443"]);
   for(const [provider,model,access,expected] of [["openai-codex","gpt-5.6-luna",codex,"codex done"],["anthropic","claude-fable-5","sk-ant-oat-"+secret,"claude done"]]){
@@ -99,7 +101,9 @@ test("659 Pi runs native workspace tools via the proxy without persisting creden
   const custom=run({provider:"paico",credential:{type:"api_key",key:secret},api:"anthropic-messages",base_url:"https://1.1.1.1",model:"fixture",thinking:"off"});
   const anthropic=text(custom.stdout);
   assert.equal((await once(custom,"close"))[0],0);
-  assert.equal(JSON.parse((await anthropic).trim().split("\n").at(-1)).summary,"claude done");
+  const answers=(await anthropic).trim().split("\n").map(line=>JSON.parse(line));
+  assert.equal(answers.at(-1).summary,"claude done");
+  assert.equal(answers.find(e=>e.type==="worker_usage").usage.input_tokens,14);
   step=0;
   const canceled=run();
   await once(canceled.stdout,"data");
