@@ -26,7 +26,7 @@ export IDENTITY_BOOTSTRAP_ADMIN_IDENTIFIER="admin@example.com" # 替换为有权
 
 `SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
 
-Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，使用 `CLOUD_NODE_SECRET` 校验共享节点。按[安装说明](../../runtime/bot-runtime/README.md)向运行时和云节点提供外部 CLI。个人模式受控登录；平台模式需先配置可用对话与执行目标。
+Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，使用 `CLOUD_NODE_SECRET` 校验共享节点。按[安装说明](../../runtime/bot-runtime/README.md)向运行时和云节点提供外部 CLI。管理员在 `/operations/` 添加 OAuth 或 API Key 服务提供商，设置全站默认对话和执行模型。
 
 Google 与设备 CLI 需要出站代理时，启动前导出 `SKIFF_OUTBOUND_PROXY`，使用运行时和用户容器均可访问的地址。未设置时分别沿用 `HTTP_PROXY`、`HTTPS_PROXY`；`ALL_PROXY` 独立透传。默认绕过内部服务和回环地址；如用 `SKIFF_OUTBOUND_NO_PROXY` 覆盖，请保留 `skiff-server` 和回环地址。代理配置对任务进程可见，请勿包含凭据。
 

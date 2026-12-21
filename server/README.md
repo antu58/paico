@@ -119,47 +119,25 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 
 ## 云端模型与受控登录
 
-开源默认 `user_managed_models=true`。`GET /api/v1/cloud/agents` 投影七个授权入口和本人的 Key。就绪的个人 ChatGPT 和 Google 账号可带 `accounts[].quota`（同 `agents[].quota`，`scope: "user"`）：前者只采集 Pi 对话的官方限额事件或响应头，后者异步读取个人 `agy usage`。快照按用户、账号、绑定与版本隔离，内存保留至多 15 分钟，过期窗口省略。按 `account_id` 读取目录。自定义 OpenAI 兼容连接通过 `POST /api/v1/cloud/agents/discover` 发现模型，只在请求体传入确认的地址和凭据。`PATCH /api/v1/cloud/preferences` 保存 `chat:{account_id,model,thinking?}`，无需配置 `exec` 即可对话。详见[云端模型与受控登录](../docs/okf/services/云端模型与受控登录.md)。
+开源和商业部署共用[服务提供商目录](../docs/okf/services/云端模型与受控登录.md)。管理员通过 `/operations/#skiff-cloud-agents-panel` 管理 OAuth、API Key、连接测试、额度和系统默认值。未授权访问运维台返回 404。API 前缀 `/api/v1`，管理员写操作要求 `admin:write`。
 
-`SKIFF_CLOUD_AUTH_MODE` 仅初始化未配置的部署，默认 `user_cli`。首次启动指定 `platform_managed` 但模型不可用时保持个人模式；之后以 `platform_settings` 的持久开关和双模型为准。关闭用户自管前须同时有可用的对话、执行目标。统一模式保护正在使用的模型与云端智能体，拒绝切空（409 `PLATFORM_MODEL_REQUIRED`），普通用户无需引导。
+| 接口 | 契约 |
+| --- | --- |
+| `/admin/cloud-providers` | 管理账号、授权、目录与连接测试。凭据只写不返，授权会话只在管理端可查。 |
+| `PATCH /admin/cloud-providers/defaults` | 分别保存系统 `chat`、`exec`，每项为 `{account_id,model,thinking?}`，成功 204。 |
+| `GET /cloud/agents`、`GET /chat-resources` | 返回可用账号摘要、有效的 `chat`、`exec` 和对应的 `chat_inherited`、`exec_inherited`。带 `account_id` 读取模型及思考档位。 |
+| `PATCH /cloud/preferences` | 同结构独立覆盖个人默认，显式 null 恢复继承，省略保持原值。 |
+| `PATCH /bots/{id}` | 仅覆盖该派派的 `chat`；`chat:null` 跟随默认。 |
 
-新库使用 `migrations/001_initial.sql`。运行服务前校验基线摘要。`users.cloud_preferences` 只存偏好与确认标记，`workers.auth_kind` 固定任务来源。`cloud_model_accounts` 使用独立 AAD 保存密文；Google 登录保留[专用卷](../runtime/bot-runtime/README.md#用户登录目录与安装)。
+前台、定时、协作与回执按派派、个人、系统依次选择对话目标。会话记录实际模型与绑定，不保存第四层偏好。云电脑按个人、系统依次选择执行目标；物理节点继续使用设备配置。禁用、删除或换绑清除受影响的选择并取消对应云任务。无可用目标时明确报错。
 
-## 云电脑外部智能体
-
-基线 `001_initial.sql` 定义平台级开关 `platform_cloud_agents`，平台的 Codex、Claude Code、Gemini CLI、Agy、ZCode、GitHub Copilot CLI、Cursor CLI、Kimi Code CLI 默认关闭。Core 启动时及每 60 秒向派派对话服务的 `/cloud-agents/probe` 读取对话引擎、模型和共享用量（`quota.scope="shared"`）。云 Worker 宿主通过节点连接独立上报本机 CLI 状态和模型。平台外部开关只约束统一模式的云电脑执行，派派对话使用独立的对话配置。
-
-管理员接口（`/api/v1/admin/cloud-agents`，写操作需 `admin:write`）：
-
-- GET：返回 `{scanned_at,runtime_reachable,agents,chat_defaults,exec_defaults,user_managed_models}`，外部引擎含平台开关、探测状态、模型能力及共享用量。
-- POST `/rescan`：立即重新探测派派对话服务并重新应用平台策略。派派对话服务不可达时返回 `runtime_reachable:false`。
-- PATCH `/{engine}`：显式 `{enabled:boolean}`；仅已安装且可用的外部引擎可以开放，否则 409 `CLOUD_AGENT_UNAVAILABLE`。
-- DELETE `/{engine}`：不支持删除。
-
-云节点的 `agents` 与 `default_worker_engine` 只投影执行选择。排队任务启动前检查模式、任务归属与所选引擎，个人模式与已保存的执行选择比对。个人电脑配置不受切换影响。
-
-
-<a id="平台默认-bot-对话配置"></a>
-
-## 平台默认派派对话配置
-
-运维台 `/operations/#skiff-cloud-agents-panel` 分别设置平台默认对话和执行目标。`platform_settings` 的 `platform_chat_defaults`、`platform_exec_defaults` 均保存 `{engine,model,thinking}`；无配置时须选择已就绪的 CLI。管理员保存后热更新，只有统一模式采用这些配置。
+`users.cloud_preferences` 中的 `shared` 保存个人选择。独立的不可登录主体保存系统默认、Google 绑定和 `cloud_model_accounts` 密文；不自动引入存量个人凭据。离线提升指定账号须先检查授权和备份，按[存量授权说明](../docs/okf/services/云端模型与受控登录.md#会话与平台设置)试跑并核对绑定。无需改动 `001_initial.sql`。工作区、原生会话、记忆和 Token 统计按实际用户归属。Google 使用[专用授权卷](../runtime/bot-runtime/README.md#用户登录目录与安装)。
 
 同步执行时，登录失效、缺少二进制、模型不可用和额度不足分别返回 HTTP 409 `CLI_AUTH_REQUIRED`、`CLI_NOT_FOUND`、`CLI_MODEL_UNAVAILABLE`、`CLI_QUOTA_EXHAUSTED`。已异步入库的消息通过权威投影显示失败原因，不自动重试。
 
 Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core 在当前对应探测目录存在且支持后缀档位时，将存量和提交的 `gemini-4-neon-high` 规范为 `gemini-4-neon` + `high`（显式指定的其他合法档位保持不变）；配置展示、后台目标解析和设备路由均使用规范化值，已有数据无需迁移。精确匹配仍上报原始 ID 的节点按原目录处理；非法模型/档位及权限校验保持独立。
 
-| 接口 | 契约 |
-| --- | --- |
-| `GET /api/v1/admin/cloud-agents`、`POST /api/v1/admin/cloud-agents/rescan`、`PATCH /api/v1/admin/cloud-agents/{engine}` | 顶层新增 `chat_defaults:{engine,model,thinking,effective_engine,effective_model,effective_thinking,available}`，展示当前配置值（Agy 变体按目录规范化）和实际生效值。 |
-| `PATCH /api/v1/admin/cloud-chat-defaults` | 管理员 `admin:write`；独立提交 `{"user_managed_models":true}`、`{"exec":{"engine":"codex","model":"","thinking":""}}` 或对话配置 `{"engine":"agy","model":"","thinking":""}`，执行项以共享节点实际探测为准，省略或空模型/思考强度表示跟随默认。返回 200 与完整云端智能体目录；未认证 401、非管理员/缺写作用域 403、非法引擎/模型/思考 400、未就绪 409。 |
-| `GET /api/v1/chat-resources` | 与 `GET /api/v1/cloud/agents` 共用账号目录。 |
-| `PATCH /api/v1/bots/{id}`、`PATCH /api/v1/sessions/{id}/state` | 个人模式可写 `chat`，设为 null 恢复继承。 |
-| `GET /api/v1/workspace`、`GET /api/v1/bots/{id}` | 保留 `Bot` 和会话的 chat_* 快照字段；各轮按当前模式解析对话目标。物理节点仍使用 default_worker_engine 与 agents[].model、thinking 配置设备任务。 |
-
-外部引擎须运行时可达、已安装且就绪，空 model 跟随探针默认模型；空 thinking 使用探针默认值或模型支持的默认档位。显式模型须命中已上报的模型清单（外部引擎没有清单时允许指定），显式思考强度须为所选模型支持的档位。当前配置失效时返回 `SESSION_ENGINE_UNAVAILABLE`，不改选其他引擎、不暴露运行时诊断。
-
-个人对话按会话、派派、本人默认依次解析，平台统一时只用平台目标。前台、重试、定时、协作、连接器和记忆整理共用解析规则，不改在途轮次。切换登录身份、模式或不兼容模型后，下一轮按新代次启动，交接同受众最多 200 条、96 KiB 的脱敏历史，成功后消费交接。沿用 `session.updated`，不插入系统分割线。
+保存时按就绪账号的目录验证模型和思考档位。缺少有效选择返回 `CLOUD_AGENT_SETUP_REQUIRED`。切换登录身份或不兼容模型后，下一轮按新代次启动，交接同受众最多 200 条、96 KiB 的脱敏历史，成功后消费交接。沿用 `session.updated`，不插入系统分割线。
 
 ## 定时任务
 
@@ -359,7 +337,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | PATCH /sessions/{id}/state | `{title?,status?:"idle"|"running",has_unread?,needs_you?}`；状态按运行中的工作和原卡重算，打断使用 `POST /sessions/{id}/stop`；200 BotSession |
 | DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
 | POST /sessions/{id}/retry | `{message_id}`；按失败的原用户消息重新请求模型（含纯文本），复用已绑定附件，成功响应为 ChatReply；已成功重试返回已有回复，并发 409 |
-| POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id?,quoted_message_id?,expected_version?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,engine?,model?,thinking?}`；个人模式默认入队返回 200 `{session_id,message_id,queued,session,message}`；平台模式带键、懒创建或忙碌入队返回 202 同结构，无键空闲保留同步 200 ChatReply。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
+| POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id?,quoted_message_id?,expected_version?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,engine?,model?,thinking?}`；带键、懒创建或忙碌入队返回 202 `{session_id,message_id,queued,session,message}`，无键空闲保留同步 200 ChatReply。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
 | POST /sessions/{id}/stop | 默认或 `scope:"turn"` 只停止生成，`cancel_queued:true` 可一并取消前台队列及附件。`scope:"all"` 同时停止当前轮次、取消前台队列和本会话未终态 Worker、撤销待处理回执、终止本会话接单；对要求回执的发单递归终止关联协作轮次和设备执行，保留目标会话中无关的工作。可选 `turn_id` 不匹配时不执行。200 `{session,stopped_turn_id,interrupted_message_id,canceled_queued,canceled_workers}`，无对应 ID 时返回空字符串。 |
 | DELETE /sessions/{id}/queue/{messageId} | 取消仍为 queued 的用户消息，释放已绑定附件；成功 204，消息已开始执行返回 409、附件清理失败返回 503 可重试 |
 | POST /sessions/{id}/queue/{messageId}/interrupt | 立即中止当前回复并优先认领指定 queued 消息，其它排队项仍按原顺序保留；202 `{session_id,message_id,queued:false,session,message}`，消息已开始执行返回 409 |
@@ -433,7 +411,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 QuestionCard 支持 `kind,title,name,description,fields`；字段 `mode` 为 single 或 multiple，`options` 可选 `reason/online/agent_count`，`custom_input` 可补充输入。事项与明确执行在对应会话确认。建组通过 `projects.create_group` 或 REST `POST /api/v1/project-groups` 发起，普通对话不按关键词触发建组。
 
-ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/cloud_agent_setup_required/update_required/updating，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。云电脑使用当前模式的 `exec_selection`；物理节点使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法核验，设备独立校验存在性与原生权限，并按原生项目主目录执行；云电脑保留沙箱隔离。
+ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/cloud_agent_setup_required/update_required/updating，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。云电脑使用生效的 `exec_selection`；物理节点使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法核验，设备独立校验存在性与原生权限，并按原生项目主目录执行；云电脑保留沙箱隔离。
 
 ## Skills、Items、连接器
 

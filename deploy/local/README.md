@@ -1,6 +1,6 @@
 # 本机 Docker 联调
 
-运行 `./deploy/local/up.sh` 启动 `skiff-local`。用 `admin@skiff.test` 登录 [Web 工作台](http://127.0.0.1:28130/)，在[本机测试收件箱](http://127.0.0.1:28135/) 查看验证码。首次登录可在云电脑设置中选择「进入工作台」，再从「账号中心 → [管理后台](http://127.0.0.1:28130/operations/) → 用户管理」开通普通账号。
+运行 `./deploy/local/up.sh` 启动 `skiff-local`。用 `admin@skiff.test` 登录 [Web 工作台](http://127.0.0.1:28130/)，在[本机测试收件箱](http://127.0.0.1:28135/) 查看验证码。从「账号中心 → [管理后台](http://127.0.0.1:28130/operations/) → 用户管理」开通普通账号。管理员在「服务提供商」添加 OAuth 账号或 API Key，并选好系统默认对话、执行模型及思考强度。
 
 准备 Python 3、Docker Compose v2 和 BuildKit（支持 `volume-subpath`）。默认从仓库 `platform/` 与公开依赖构建。可通过 `NETWORK_BASE_DIR` 指向兼容源码，或通过 `IDENTITY_IMAGE`、`GATEWAY_IMAGE`、`FILE_SERVICE_IMAGE`、`PUSH_SERVICE_IMAGE` 复用指定镜像。配置保存在本目录忽略的 `.env` 和 `.local/` 中；不要提交。仅在[预检](../../TESTING.md#预检与补齐)确认可丢弃栈、临时开户及写入授权并设 `PAICO_E2E_ISOLATED=1` 后，执行 `python3 tests/run.py e2e/workspace/verify.py` 验收（验收脚本另需 Git、Go 和 Node.js）。
 
@@ -8,7 +8,7 @@ Core 通过 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，�
 
 `SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
 
-`skiff-bot-runtime` 与 `skiff-cloud-node` 共用外部 CLI 安装卷和按用户隔离的登录目录，详见[运行时](../../runtime/bot-runtime/README.md)。未安装 CLI 时仍可启动和接入设备。用 `docker compose -p skiff-local --env-file deploy/local/.env -f deploy/local/docker-compose.yml ps` 查看健康状态。
+`skiff-bot-runtime` 与 `skiff-cloud-node` 共用外部 CLI 安装卷和Google 授权卷；用户工作区独立，详见[运行时](../../runtime/bot-runtime/README.md)。未安装 CLI 时仍可启动和接入设备。用 `docker compose -p skiff-local --env-file deploy/local/.env -f deploy/local/docker-compose.yml ps` 查看健康状态。
 
 Google 与设备 CLI 需要出站代理时，启动前导出 `SKIFF_OUTBOUND_PROXY`，使用运行时和用户容器均可访问的地址。未设置时分别沿用 `HTTP_PROXY`、`HTTPS_PROXY`；`ALL_PROXY` 独立透传。默认绕过内部服务和回环地址；如用 `SKIFF_OUTBOUND_NO_PROXY` 覆盖，请保留 `skiff-server` 和回环地址。代理配置对任务进程可见，请勿包含凭据。
 

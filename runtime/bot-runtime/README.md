@@ -66,9 +66,9 @@ Core 通过内部鉴权的 `POST /internal/user-cli/device-tools` 发送主人 I
 
 ## 用户登录目录与安装
 
-Compose 为 Runtime 和云节点挂载同一 `user-cli-homes` 卷。默认 `SKIFF_USER_CLI_HOMES_DIR=/data/user-cli-homes`，根、用户和引擎目录属 UID 1000、权限 0700；只有 Runtime 可写。不要把卷放入工作区、静态目录或版本库。登录管理器使用单个 Runtime 进程，重启后应重新发起未完成的会话。
+Compose 为 Runtime 和云节点挂载同一 `user-cli-homes` 卷。默认 `SKIFF_USER_CLI_HOMES_DIR=/data/user-cli-homes`，根、保留的服务提供商命名空间和引擎目录属 UID 1000、权限 0700；只有 Runtime 可写。不要把卷放入工作区、静态目录或版本库。登录管理器使用单个 Runtime 进程，重启后应重新发起未完成的会话。
 
-镜像按 lock 安装 Pi 1.10.0。六个登录槽使用 ModelRuntime，凭据和多条 API Key 由 Core 独立密封。需单 Runtime 实例，`/run/paico-pi` 使用 512 MiB 私有 tmpfs，UID 1000、0700。每轮仅在独立 HOME 物化一个账号，使用固定依赖树和清空后的环境，结束即销毁。启动前核对模型、档位、会话 ID，等待本轮 MCP 握手；只有最终助手消息成功且 `agent_settled` 未取消才接受回复。
+镜像按 lock 安装 Pi 1.10.0。管理员管理的六个登录槽使用 ModelRuntime，凭据和多条 API Key 由 Core 独立密封。需单 Runtime 实例，`/run/paico-pi` 使用 512 MiB 私有 tmpfs，UID 1000、0700。每轮仅在独立 HOME 物化一个账号，使用固定依赖树和清空后的环境，结束即销毁。启动前核对模型、档位、会话 ID，等待本轮 MCP 握手；只有最终助手消息成功且 `agent_settled` 未取消才接受回复。
 
 Pi SDK 登录、换票和刷新由主进程的 Undici 环境代理处理；Pi RPC（含连接测试）使用同一组容器代理设置。配置 `HTTP_PROXY`、`HTTPS_PROXY` 时，合并 `NO_PROXY` 和 `no_proxy`，补齐回环、Compose 内部服务及 `SKIFF_CALLBACK_URL`、`SKIFF_CORE_URL`、`CORE_URL` 的主机名。`*` 保持全直连。
 
@@ -81,11 +81,11 @@ Pi SDK 登录、换票和刷新由主进程的 Undici 环境代理处理；Pi RP
 - 配置在本轮 `agent/web/web-search.json`，仅 `agent/web/cache` 可写。插件不向 Pi 追加缓存日志；Node 权限模式禁用文件描述符改权时，原生缓存回退至回合内存。进程和临时目录随回合销毁，跨回合不能用旧 responseId。
 - 继承容器的 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`，回环、内部服务和回调地址直连。扩展原生 DNS 预检不固定连接地址，故另在传输层拒绝单标签主机和非公网 IP，校验全部 DNS 结果，直连与代理隧道均连接已校验的 IP。代理需支持按 IP 建隧道；本地 DNS 不可用或返回保留地址时拒绝请求。网页重定向仅限同源，逐跳校验。
 
-Agy 1.5.31 个人对话从 `.gemini/antigravity-cli/` 成对读取非空的 `antigravity-oauth-token-unified` 和零字节的 `antigravity-oauth-token-unified-session`。只复制验证过的文件，不补造标记；仍兼容旧版凭据。登录或显式探测时可经 `login --status` 核验统一登录，若凭据轮换则重新核验，派发前复查账号和凭据摘要。登录材料缺失或出现交互授权等待时，返回 `cli_auth_required`，不记录授权链接或原始输出。
+Agy 1.5.31 从共享授权目录的 `.gemini/antigravity-cli/` 成对读取非空的 `antigravity-oauth-token-unified` 和零字节的 `antigravity-oauth-token-unified-session`。只复制验证过的文件，不补造标记；仍兼容旧版凭据。登录或显式探测时可经 `login --status` 核验统一登录，若凭据轮换则重新核验，派发前复查账号和凭据摘要。登录材料缺失或出现交互授权等待时，返回 `cli_auth_required`，不记录授权链接或原始输出。
 
 ## 服务器对话引擎
 
-平台 Google 使用 `/data/cloud-agents/bin` 和私有 `home`。`POST /cloud-agents/probe` 仅探测 Agy 的登录、模型和共享用量。旧 Worker 安装物仍归设备执行使用，不能按对话目录清理卷。
+独立的宿主探测使用 `/data/cloud-agents/bin` 和私有 `home`。`POST /cloud-agents/probe` 仅探测 Agy 的登录、模型和共享用量。旧 Worker 安装物仍归设备执行使用，不能按对话目录清理卷。
 
 ## 云上派派对话
 

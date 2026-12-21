@@ -29,18 +29,18 @@ SKIFF_QA_URL=http://127.0.0.1:4664/ python3 tests/run.py ui/chat/repeat-copy.aud
 SKIFF_QA_URL=http://127.0.0.1:4664/ python3 tests/run.py ui/chat/repeat-copy.audit.cjs electron dark
 ```
 
-浅色走中文首次添加，深色走英文设置双层弹窗，Chrome 深色用窄屏。独立用户目录和内存剪贴板只验应用行为。设备码、双方正文和代码块连点三次，中间覆盖后读回原文，失败再试。检查一条提示、上沿不动、点击穿透、选区、草稿和引用。移动端仅用隔离包，Apple 使用独立命名剪贴板，Android 注入测试剪贴板。设备工具和凭据另选 `DeviceToolsUiTest#repeatGitHubCodeCopy`、`MemberConnectorsUiTest#repeatWebhookCopy`、`Stage3ScreenshotUiTest#repeatCreatedTokenCopy`。不打开厂商网页，不读写人工剪贴板。
+浅色中文、深色英文，Chrome 深色用窄屏。独立用户目录和内存剪贴板只验应用行为。双方正文和代码块连点三次，中间覆盖后读回原文，失败再试。检查一条提示、上沿不动、点击穿透、选区、草稿和引用。移动端仅用隔离包，Apple 使用独立命名剪贴板，Android 注入测试剪贴板。设备工具和凭据另选 `DeviceToolsUiTest#repeatGitHubCodeCopy`、`MemberConnectorsUiTest#repeatWebhookCopy`、`Stage3ScreenshotUiTest#repeatCreatedTokenCopy`。不打开厂商网页，不读写人工剪贴板。
 
 ## 派派引擎与 ChatGPT 登录
 
-沿用上节本机预览、桌面构建和 Playwright。最后一项选 `engine` 验证派派引擎详情与设备码异常，选 `copy`（默认）验证反复复制、浏览器回填及顶部提示。
+沿用上节本机预览、桌面构建和 Playwright。最后一项选 `engine` 验证派派引擎详情与设备码异常，选 `copy`（默认）验证消息反复复制及顶部提示。
 
 ```sh
 SKIFF_QA_URL=http://127.0.0.1:4664/ python3 tests/run.py ui/chat/repeat-copy.audit.cjs chrome dark engine
 SKIFF_QA_URL=http://127.0.0.1:4664/ python3 tests/run.py ui/chat/repeat-copy.audit.cjs electron light engine
 ```
 
-`engine` 在隔离预览中检查默认对话和执行、同名模型切换、长账号名与额度条同屏、工具与断开按钮的间距。用内存剪贴板和假回执验证拒绝复制、网页被拦、同一请求在另一个 Chrome 完成、断网重查与恢复、过期换码和迟到结果。桌面拦截系统外链，并检查非法网址不会传到系统。Chrome 的 `long.png` 为放宽弹窗高度后的全景图，实际滚动边界看 `engine.png` 和 `tools.png`。未连接厂商。
+`engine` 检查普通用户不出现登录或密钥输入，默认对话、执行、设备工具、单派派模型与跟随默认。管理台使用合成回执和内存剪贴板，检查系统默认、添加 Key、ChatGPT 设备码重复复制、断网保留原码和恢复。未连接厂商。
 
 ## 消息引用与待答
 

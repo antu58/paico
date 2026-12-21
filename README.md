@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/d7915512-2bca-4181-a2a2-c8fc6f46c036
 - **Shared projects, lasting memory.** Pais working on the same project share its context. Each Pai also remembers your preferences and working habits across projects through its own long-term memory.
 - **[Tasks and activities](./docs/okf/data-models/个人工作台与项目模型.md#项目任务与动态).** Start without a project and link, move, or unlink the task later. Its number (e.g. `T-001`) stays the same. Track handoffs, device runs, and decisions together. Answer each request in the original conversation.
 - **The right machine for each job.** Use a single workspace to run tasks locally on your Mac, compute-intensive jobs on a GPU workstation, and server-side tasks on Linux. Access conversation attachments across clients and send files directly to connected computers and mobile devices.
-- **Separate models for chat and execution.** Install and sign in to any of eight supported CLIs: Codex, Claude Code, Gemini CLI, Agy, ZCode, GitHub Copilot CLI, Cursor CLI, and Kimi Code CLI. Run jobs on the isolated cloud computer included with your account or on your own machine.
+- **Separate chat and execution models.** Administrators manage providers and defaults. Users can override both models and pick a chat model for each Pai. Each account gets an isolated cloud computer; local jobs use your own CLI setup.
 - **One workspace across platforms.** Pick up conversations, projects, and approvals on the web (including PWA), desktop (Electron), iOS/iPadOS, or Android. Connect a Pai to Feishu, WeCom, or a webhook, and schedule one-off or recurring tasks.
 
 <a name="本机快速启动"></a>
@@ -46,7 +46,7 @@ curl -fsS http://127.0.0.1:28130/__gateway/readyz
 - [Operations](http://127.0.0.1:28130/operations/) — Sign in to the workspace as the [local administrator](./deploy/local/README.md), then choose **Account Center → Operations**. Guests, non-admins and disabled accounts receive HTTP 404, not a login redirect.
 - [Local test inbox](http://127.0.0.1:28135/) — Retrieve email sign-in codes.
 
-For chat and cloud execution, [install a supported CLI](./runtime/bot-runtime/README.md#用户登录目录与安装) and complete guided sign-in.
+For chat and cloud execution, add a [provider](./docs/okf/services/云端模型与受控登录.md) in `/operations/` and set both system defaults. New users can start without a provider sign-in.
 
 ### Preview the web app
 
