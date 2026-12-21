@@ -853,17 +853,8 @@ export function createRemoteApi(base: string): SkiffApi {
     cancelDeviceToolLogin: (node,id) => request(toolPath(node)+"/login/"+encodeURIComponent(id)+"/cancel","POST"),
     logoutDeviceTool: (node,tool) => request(toolPath(node)+"/"+encodeURIComponent(tool),"DELETE"),
     listCloudAgents: signal => request("/api/v1/cloud/agents","GET",undefined,signal),
-    discoverCloudModels: (input,signal) => request("/api/v1/cloud/agents/discover","POST",input,signal),
     cloudModels: (id,signal,refresh) => request("/api/v1/cloud/agents?account_id="+encodeURIComponent(id)+(refresh?"&refresh=1":""),"GET",undefined,signal),
-    startCloudLogin: (id,method) => request("/api/v1/cloud/agents/"+encodeURIComponent(id)+"/login/start","POST",{method}),
-    createCloudAccount: input => request("/api/v1/cloud/agents","POST",input),
-    updateCloudAccount: (id,input) => request("/api/v1/cloud/agents/"+encodeURIComponent(id),"PATCH",input),
-    testCloudAccount: id => request("/api/v1/cloud/agents/"+encodeURIComponent(id)+"/test","POST"),
-    getCloudLogin: (id,signal) => request(`/api/v1/cloud/agents/login/${encodeURIComponent(id)}`,"GET",undefined,signal),
-    submitCloudLogin: (id,callback,signal) => request(`/api/v1/cloud/agents/login/${encodeURIComponent(id)}/callback`,"POST",{callback},signal),
-    cancelCloudLogin: id => request(`/api/v1/cloud/agents/login/${encodeURIComponent(id)}/cancel`,"POST"),
     updateCloudPreferences: value => request("/api/v1/cloud/preferences","PATCH",value),
-    deleteCloudAgent: (id,confirm) => request(`/api/v1/cloud/agents/${encodeURIComponent(id)}${confirm===undefined ? "" : "?confirm="+encodeURIComponent(confirm)}`,"DELETE"),
     chatResources: signal => request("/api/v1/chat-resources","GET",undefined,signal),
     async manageNodeCLI(nodeId,engine,action) {
       await request(path("/nodes/"+encodeURIComponent(nodeId)+"/cli/"+encodeURIComponent(engine)),"POST",{action});

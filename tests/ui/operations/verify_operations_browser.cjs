@@ -115,7 +115,7 @@ async function operations(ctx, link) {
   await page.locator(".ops-toast").waitFor({state:"detached"});
   for (const [id,path] of [
     ["users","/admin/users"], ["skiff-cloud-storage","/api/v1/admin/cloud-storage"],
-    ["skiff-cloud-agents","/api/v1/admin/cloud-agents"], ["skiff-skills","/api/v1/admin/recommended-skills"],
+    ["skiff-cloud-agents","/api/v1/admin/cloud-providers"], ["skiff-skills","/api/v1/admin/recommended-skills"],
     ["push","/push/v1/admin/apps/skiff/channels"],
   ]) {
     const loaded = () => page.waitForResponse(r => new URL(r.url()).pathname === path && r.status() === 200);

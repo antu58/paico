@@ -5,14 +5,14 @@ export const directoryKey = (a:CloudAccount)=>JSON.stringify([a.id,a.provider,a.
 export type Snapshot = {rows:CloudModel[];at:number};
 export const fresh = (s?:Snapshot)=>!!s && performance.now()-s.at<60_000;
 
-// One instance per gateway client, owner, auth epoch and management mode.
+// One instance per gateway client, owner and auth epoch.
 export class CloudDirectory {
   private entries=new Map<string,Snapshot>();
   private requests=new Map<string,{promise:Promise<Snapshot>;abort:AbortController}>();
   private listing?:{revision:number;promise:Promise<CloudCatalog>;abort:AbortController};
 
   invalidate(error:unknown,key?:string) {
-    if(cloudErrorStatus(error)===401||cloudErrorCode(error)==="CLOUD_MODE_PLATFORM_MANAGED")this.reset();
+    if(cloudErrorStatus(error)===401)this.reset();
     else if(key&&["CLI_AUTH_REQUIRED","CLOUD_ACCOUNT_NOT_FOUND","INVALID_CLOUD_SELECTION","CLOUD_DIRECTORY_DENIED","CLOUD_ACCOUNT_CHANGED"].includes(cloudErrorCode(error)??"")){
       this.entries.delete(key);
       this.requests.get(key)?.abort.abort();

@@ -1,11 +1,12 @@
 import { useCopyText } from "./useCopyText";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUpRight, ChevronRight, Copy, Globe, KeyRound } from "lucide-react";
-import { cloudErrorCode, cloudErrorStatus, accountName, isCloudConflict, type CloudAccount, type CloudAgentsApi, type LoginMethod, type CloudLoginSession } from "../api/cloudAgents";
+import { cloudErrorCode, cloudErrorStatus, accountName, isCloudConflict, type CloudAccount, type LoginMethod, type CloudLoginSession } from "../api/cloudAgents";
 import { loginPoll } from "./loginPoll";
 import { desktop } from "../desktop";
 import { Modal } from "./ui";
 import { ServiceMark } from "./ServiceMark";
+import type { ProviderClient } from "../operations/SkiffCloudAgentsPanel";
 import { ChatGPTLogin } from "./ChatGPTLogin";
 import type { Lang } from "../preferences";
 
@@ -41,9 +42,9 @@ export function cloudAuthorizationURL(raw?: string) {
   } catch { /* An unusable link is never rendered. */ }
 }
 
-export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete,close}: {
-  client:CloudAgentsApi; account:CloudAccount; lang:Lang; disabled?:boolean;
-  onModeChange:()=>void; onComplete:()=>void; close:()=>void;
+export function CloudLogin({client,account,lang,disabled,onComplete,close}: {
+  client:ProviderClient; account:CloudAccount; lang:Lang; disabled?:boolean;
+  onComplete:()=>void; close:()=>void;
 }) {
   const t=cloudText(lang);
   const chatGPT=account.provider==="openai-codex";
@@ -63,8 +64,8 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
   const check = useRef<()=>void>(undefined);
   const pending = useRef<string | undefined>(undefined);
   const submission = useRef<AbortController | undefined>(undefined);
-  const props = useRef({onModeChange,onComplete,close});
-  props.current = {onModeChange,onComplete,close};
+  const props = useRef({onComplete,close});
+  props.current = {onComplete,close};
   const cancel = (id: string) => { void client.cancelCloudLogin(id).catch(() => {}); };
   function invalidate() {
     operation.current++;
@@ -117,12 +118,6 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
     setSubmitting(false);
     accept({session_id:value.session_id,expires_at:value.expires_at,status:"expired"});
   }
-  function blocked(cause: unknown) {
-    if (!isCloudConflict(cause,"CLOUD_MODE_PLATFORM_MANAGED")) return false;
-    closeLogin();
-    props.current.onModeChange();
-    return true;
-  }
   async function start(target: LoginMethod) {
     invalidate();
     const current = operation.current;
@@ -136,7 +131,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
       }
       accept(value,target);
     } catch (cause) {
-      if (current === operation.current && !blocked(cause)) setError(cloudError(cause,lang));
+      if (current === operation.current) setError(cloudError(cause,lang));
     } finally { if (current === operation.current) setStarting(false); }
   }
   useEffect(() => {
@@ -170,7 +165,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
         accept(result);
         if (result.status !== "pending") return;
       } catch (cause) {
-        if (!alive() || submission.current || blocked(cause)) return;
+        if (!alive() || submission.current) return;
         const status = cloudErrorStatus(cause);
         if (status === 404) { expire(value); return; }
         if (status === 401 || status === 403) {
@@ -208,7 +203,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
       setSubmitted(result.status === "pending");
       accept(result);
     } catch (cause) {
-      if (current !== operation.current || blocked(cause)) return;
+      if (current !== operation.current) return;
       if (cloudErrorStatus(cause) === 404) {
         expire(session);
       } else if (isCloudConflict(cause,"CLI_LOGIN_NOT_PENDING")) {

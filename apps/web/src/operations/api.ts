@@ -5,8 +5,7 @@ import { operationsPath as path } from "../routes";
 export const t = (zh: string, en: string) => currentLanguage() === "zh" ? zh : en;
 export const ADMIN_CLOUD_STORAGE = "/api/v1/admin/cloud-storage";
 export const ADMIN_SKILLS = "/api/v1/admin/recommended-skills";
-export const ADMIN_CLOUD_CHAT_DEFAULTS = "/api/v1/admin/cloud-chat-defaults";
-export const ADMIN_CLOUD_AGENTS = "/api/v1/admin/cloud-agents";
+export const ADMIN_PROVIDERS = "/api/v1/admin/cloud-providers";
 const clientID = "identity-account-frontend";
 const pendingKey = "paico.operations.pending";
 
@@ -22,6 +21,7 @@ export interface PanelProps {
   onError: (error: unknown) => void;
 }
 export class AccountError extends Error {
+  get code() { return this.payload?.code; }
   constructor(message: string, readonly status = 0, readonly payload?: Record<string, unknown>) { super(message); }
 }
 

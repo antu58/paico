@@ -19,7 +19,7 @@ import "./operations.css";
 const panels = [
   {id: "users-panel", label: t("用户管理", "Users"), icon: Users, Panel: UsersPanel},
   {id: "skiff-cloud-storage-panel", label: t("云存储", "Cloud storage"), icon: HardDrive, Panel: SkiffCloudStoragePanel},
-  {id: "skiff-cloud-agents-panel", label: t("云端智能体", "Cloud agents"), icon: Cpu, Panel: SkiffCloudAgentsPanel},
+  {id: "skiff-cloud-agents-panel", label: t("服务提供商", "Service providers"), icon: Cpu, Panel: SkiffCloudAgentsPanel},
   {id: "skiff-skills-panel", label: t("推荐技能", "Recommended skills"), icon: Puzzle, Panel: SkiffRecommendedSkillsPanel},
   {id: "push-panel", label: t("消息推送", "Push notifications"), icon: Bell, Panel: PushPanel},
 ];

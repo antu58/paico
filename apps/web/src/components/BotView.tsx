@@ -278,7 +278,7 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
         {editError&&<p className="member-save-error" role="alert">{editError}</p>}
       </Modal>}
       {avatarOpen&&<Modal title={zh?"选择派派头像":"Choose avatar"} close={()=>setAvatarOpen(false)}><AvatarPicker ella={bot.kind==="secretary"} lang={lang} value={bot.avatar} pool={state.avatar_pool} onChange={async avatar=>{const asset=state.avatar_pool.find(a=>a.id===avatar);if(await saveBot(current=>({...current,avatar,avatar_file_id:asset?.file_id,avatar_filename:asset?.filename}),"avatar"))setAvatarOpen(false);}}/></Modal>}
-      {state.cloud_setup?.user_managed_models&&<Section title={zh?"对话模型":"Chat model"}>
+      {state.cloud_setup&&<Section title={zh?"对话模型":"Chat model"}>
         <ChatOverride key={bot.bot_id} title={zh?"此派派":"This Pai"} value={bot.chat} client={api} lang={lang} disabled={state.offline}
           revision={cloudRevision} save={chat=>mutate({type:"bot.profile",bot_id:bot.bot_id,patch:{chat}})}/>
         {selectedSession&&currentChat&&

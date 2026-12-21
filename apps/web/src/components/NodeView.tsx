@@ -34,9 +34,7 @@ export function NodeView({
   transferRevision = 0,
   notificationEntry,
   cloudRevision = 0,
-  cloudSuppressed = false,
   onCloudProjection = () => {},
-  onCloudModeChange = () => {},
   mobile = false,
   titledDialog = false,
 }: {
@@ -48,16 +46,14 @@ export function NodeView({
   transferRevision?: number;
   notificationEntry?: React.ReactNode;
   cloudRevision?: number;
-  cloudSuppressed?: boolean;
   onCloudProjection?: CloudProjectionChange;
-  onCloudModeChange?: () => void;
   mobile?: boolean;
   titledDialog?: boolean;
 }) {
   const {show} = useToast();
   const [probeOpen,setProbeOpen]=useState(false);
   const cloudSetup = node.type === "cloud" ? state.cloud_setup : undefined;
-  const modernCloud = node.type === "cloud" && (cloudSetup !== undefined || cloudSuppressed);
+  const modernCloud = node.type === "cloud" && cloudSetup !== undefined;
   const [runnerState,setRunnerState]=useState<RunnerState>();
   const [busy, setBusy] = useState(false);
   const runnerBusy=useRef(false);
@@ -149,11 +145,8 @@ export function NodeView({
                     onChange={enabled=>void mutate({type:"node.auto-update",node_id:node.node_id,enabled})}/></div>}
                 </div>}
               </Section>
-              {cloudSuppressed && modernCloud && <Section title={t("模型","Models")}>
-                <button type="button" className="secondary" disabled={state.offline} onClick={onCloudModeChange}>{t("刷新派派引擎设置","Refresh Pai Engine settings")}</button>
-              </Section>}
-              {modernCloud && !cloudSuppressed && cloudSetup && <CloudModelSettings key={state.account?.user_id} client={api} setup={cloudSetup} lang={lang} revision={cloudRevision} offline={state.offline}
-                  onProjection={onCloudProjection} onModeChange={onCloudModeChange}/>}
+              {modernCloud && cloudSetup && <CloudModelSettings key={state.account?.user_id} client={api} lang={lang} revision={cloudRevision} offline={state.offline}
+                  onProjection={onCloudProjection}/>}
               {!modernCloud && node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={manageable&&<button type="button" className="icon-button node-add-agent" title={t("管理智能体","Manage agents")} aria-label={t("管理智能体","Manage agents")} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}>
                 {managed.map(row=>{
                   const a=node.agents.find(agent=>agent.kind===row.engine);

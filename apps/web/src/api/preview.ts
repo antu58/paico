@@ -6,7 +6,6 @@ import { memberDisplayName } from "./memberNames";
 import { hasPendingCard, needsAttention } from "./attention";
 import { isUploadComputer, previewUploadName } from "./deviceFiles";
 import { publicWorkspace } from "./publicWorkspace";
-import { needsCloudSetup } from "./cloudAgents";
 import { createPreviewCloud, previewCloudScenario, type PreviewCloudScenario } from "./previewCloud";
 import { type Action, type Bot, type ProjectTask, type ProjectActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type QuestionCard, type RelationProposal, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
 import { sha256 as hashSha256 } from "@noble/hashes/sha256";
@@ -1395,7 +1394,7 @@ export function createPreviewApi(
     },
     async send(req, onDelta) {
       let s = load();
-      if (needsCloudSetup(s.cloud_setup)) throw new RemoteRequestError("CLOUD_AGENT_SETUP_REQUIRED",409,undefined,"CLOUD_AGENT_SETUP_REQUIRED");
+      if (s.cloud_setup?.setup_required) throw new RemoteRequestError("CLOUD_AGENT_SETUP_REQUIRED",409,undefined,"CLOUD_AGENT_SETUP_REQUIRED");
       const id=req.new_session_id??req.session_id;
       const refs=req.local_files??[];
       if(refs.length>maxLocalFiles)throw new RemoteRequestError("每条消息最多添加 10 个文件或文件夹。",400);

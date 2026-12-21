@@ -17,10 +17,9 @@ import {
   Search,
 } from "lucide-react";
 import { api, nodeApi } from "./api";
-import { isCloudConflict, needsCloudSetup } from "./api/cloudAgents";
+import { isCloudConflict } from "./api/cloudAgents";
 import { CloudDirectory, DirectoryContext } from "./api/cloudDirectory";
-import { CloudOnboarding, type CloudProjectionChange } from "./components/CloudModels";
-import { WindowBar } from "./components/WindowControls";
+import type { CloudProjectionChange } from "./components/CloudModels";
 import { displayChat, presentOnce, viewing } from "./api/visibility";
 import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageActive, resolvePushTarget, eventPush, shouldSuppress } from "./api/push";
 import type { WorkspaceEvent } from "./api/notifications";
@@ -174,13 +173,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [mcpOpen,setMcpOpen] = useState(false);
   const [secretsOpen,setSecretsOpen] = useState(false);
   const [engineOpen,setEngineOpen] = useState(false);
-  const [cloudDeferredUser,setCloudDeferredUser] = useState<{user:string; workspace:boolean}>();
-  const [cloudSuppressedUser,setCloudSuppressedUser] = useState<string>();
   const cloudUser = state?.account?.user_id;
-  const cloudSuppressed = !!cloudUser && cloudSuppressedUser === cloudUser;
-  const showCloudSetup = needsCloudSetup(state?.cloud_setup) && !cloudSuppressed && !(cloudDeferredUser && cloudDeferredUser.user === cloudUser && (cloudDeferredUser.workspace || engineOpen));
-  useEffect(()=>{setUsageOpen(false);setMcpOpen(false);setSecretsOpen(false);setEngineOpen(false);setCloudDeferredUser(undefined);setCloudSuppressedUser(undefined);},[cloudUser]);
-  useEffect(()=>{if(state?.cloud_setup?.user_managed_models===false)setCloudSuppressedUser(undefined);},[state?.cloud_setup?.user_managed_models]);
+  useEffect(()=>{setUsageOpen(false);setMcpOpen(false);setSecretsOpen(false);setEngineOpen(false);},[cloudUser]);
   const [botId, setBotId] = useState("");
   // null means no default selection has been made; empty string is the session guide.
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -313,7 +307,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     setAccountPinned(false);setAccountCenterOpen(false);setSettingsTab(current=>current||tab);
   }
   useEffect(()=>{
-    if(!state?.account||showCloudSetup)return;
+    if(!state?.account)return;
     const shortcut=(event:KeyboardEvent)=>{
       if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key===","){
         event.preventDefault();openSettings();
@@ -324,7 +318,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     };
     window.addEventListener("keydown",shortcut);
     return()=>window.removeEventListener("keydown",shortcut);
-  },[state?.account?.user_id, showCloudSetup]);
+  },[state?.account?.user_id]);
   const mobile = useMediaQuery("(max-width: 767px)");
   const narrowPanel = useMediaQuery("(max-width: 1199px)");
   const overlayPanel = !desktop || narrowPanel;
@@ -349,7 +343,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const lastCreatedId = useRef<string | undefined>(undefined);
   const revision = useRef(0);
   const authEpoch=useRef(0);
-  const directory=useMemo(()=>new CloudDirectory(),[cloudUser,authEpoch.current,state?.cloud_setup?.user_managed_models]);
+  const directory=useMemo(()=>new CloudDirectory(),[cloudUser,authEpoch.current]);
   useEffect(()=>()=>directory.reset(),[directory]);
   const cloudRefreshVersion=useRef(0);
   async function refreshCloudSetup() {
@@ -361,34 +355,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if (!current() || account !== next.account?.user_id || next.offline) return;
       revision.current++;
       setState(prev=>prev?reconcileWorkspace(prev,{...prev,cloud_setup:next.cloud_setup}):prev);
-      setCloudSuppressedUser(undefined);
       setCloudCatalogRevision(value=>value+1);
       return next.cloud_setup;
     } catch { /* A later notification or foreground refresh can recover. */ }
   }
-  function cloudModeChanged() {
-    setCloudSuppressedUser(workspaceRef.current?.account?.user_id);
-    void refreshCloudSetup();
-  }
-  const applyCloudProjection: CloudProjectionChange = reason => {
-    const user = workspaceRef.current?.account?.user_id;
-    if (!user || cloudUser !== user) return;
-    if (reason === "removed") setCloudDeferredUser({user,workspace:false});
-    if (reason === "onboarding") {
-      // Reuse the existing default Ella chat. No message or session write.
-      setPage("bots");setDrawer(false);setBotId("");setSessionId(null);
-      setCloudDeferredUser(undefined);setEngineOpen(false);setSettingsTab(undefined);clearToasts();
-    }
-    void refreshCloudSetup();
-  };
+  const applyCloudProjection: CloudProjectionChange = () => { void refreshCloudSetup(); };
   async function handleCloudConflict(error: unknown) {
-    if (isCloudConflict(error,"CLOUD_MODE_PLATFORM_MANAGED")) {
-      cloudModeChanged();
-      noticeError(lang === "zh" ? "派派引擎设置已更新，请重试。" : "Pai Engine settings changed. Try again.");
-      return true;
-    }
     if (!isCloudConflict(error,"CLOUD_AGENT_SETUP_REQUIRED")) return false;
-    setCloudDeferredUser(undefined);
+    setEngineOpen(true);
     const hint = lang === "zh" ? "请配置派派引擎模型后重试。" : "Set up your Pai Engine models, then try again.";
     await refreshCloudSetup();
     noticeError(hint);
@@ -594,7 +568,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           if(requestedDomains.includes("projects"))setProjectHistoryRevision(value=>value+1);
           if(requestedDomains.includes("cloud_setup")) {
             setCloudCatalogRevision(value=>value+1);
-            if(!next.offline)setCloudSuppressedUser(undefined);
           }
           updateLiveChats(settleLiveChats(liveChatsRef.current,streamsBefore,next));
         } else pending = true;
@@ -1137,7 +1110,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const titleTabs = [...openTabs, ...memberDrafts];
   const previousTabs = useRef<{bot?: string; ids: string[]}>({ids: []});
   useEffect(() => {
-    if (!state?.account || showCloudSetup) return;
+    if (!state?.account) return;
     const valid = openedTabs.filter(id => allSessions.some(s => s.session_id === id));
     if (sessionId === null && bot) {
       if (previewMemoryMode && !session && sidebar[0]) {
@@ -1156,7 +1129,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if (session && !draftSession && !collapsedIds.has(session.session_id) && !valid.includes(session.session_id)) valid.push(session.session_id);
     if (valid.length !== openedTabs.length || valid.some((id, i) => id !== openedTabs[i])) setOpenedTabs(valid);
     previousTabs.current = {bot: bot?.bot_id, ids: openTabs.map(s => s.session_id)};
-  }, [state, bot?.bot_id, sessionId, selectedSession, session?.session_id, openedTabs, showCloudSetup]);
+  }, [state, bot?.bot_id, sessionId, selectedSession, session?.session_id, openedTabs]);
   useEffect(() => {
     const listener = () => setDocumentVisible(!document.hidden);
     document.addEventListener("visibilitychange", listener);
@@ -1166,7 +1139,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if (
       !session ||
       !session.unread_count ||
-      showCloudSetup ||
       page !== "bots" ||
       drawer ||
       !documentVisible ||
@@ -1203,7 +1175,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     page,
     drawer,
     documentVisible,
-    showCloudSetup,
     visibleStream?.session_id,
   ]);
   const currentGroup = state?.groups.find((g) => g.group_id === groupId);
@@ -1217,7 +1188,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       collator.compare(nodeListName(a,lang),nodeListName(b,lang)) || a.node_id.localeCompare(b.node_id));
   }, [state?.nodes,lang]);
   const currentNode = nodesByName.find(n => n.node_id === selected.nodes) || nodesByName[0];
-  useEffect(()=>{if(!engineOpen)setCloudDeferredUser(prev=>prev?.workspace ? prev : undefined);},[engineOpen]);
   const closeProject = () => {setTaskFocus(undefined);setGroupId("");setSelected(s=>({...s,projects:undefined}));};
   const switchPage = (p: Page) => {
     setMessageJump(undefined);
@@ -1772,8 +1742,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   );
   const cloudNode = state?.nodes.find(node => node.type === "cloud");
   const setup = state?.cloud_setup;
-  const summary = setup?.user_managed_models === false ? (lang==="zh"?"平台统一配置":"Managed by the platform") : setup?.logged_in_count
-    ? (lang==="zh" ? `已连接 ${setup.logged_in_count} 个账号` : `${setup.logged_in_count} connected`) : "";
+  const summary = setup?.logged_in_count
+    ? (lang==="zh" ? `${setup.logged_in_count} 个可用账号` : `${setup.logged_in_count} available`) : "";
   const engineTitle = lang==="zh" ? "派派引擎" : "Pai Engine";
   function openEngine() {
     setAccountPinned(false);
@@ -1882,13 +1852,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     openAccount: () => setAccountCenterOpen(true),
   };
   const accountDialog = accountCenterOpen && <AccountCenter account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
-  if (showCloudSetup && state.cloud_setup) return <DirectoryContext.Provider value={directory}>
-    {accountDialog}
-    <CloudOnboarding key={cloudUser} theme={resolvedTheme} client={api} lang={lang} setup={state.cloud_setup} revision={cloudCatalogRevision} offline={state.offline}
-      onDefer={!desktop && cloudUser ? ()=>setCloudDeferredUser({user:cloudUser,workspace:true}) : undefined}
-      onProjection={applyCloudProjection} onModeChange={cloudModeChanged} onSignOut={()=>void mutate({type:"account.logout"})}
-      chrome={<WindowBar bridge={desktop} lang={lang}/>}/>
-  </DirectoryContext.Provider>;
   const notificationCenter = (profile=false) => <NotificationCenter profile={profile} decisions={attentionEntries(state,lang)} openDecision={entry=>{
     closeProject();selectSession(entry.session,entry.bot);
     if(entry.message)setMessageJump({sessionId:entry.session,messageId:entry.message});
@@ -2021,9 +1984,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           transferRevision={transferRevision}
           mutate={mutate}
           cloudRevision={cloudCatalogRevision}
-          cloudSuppressed={cloudSuppressed}
           onCloudProjection={applyCloudProjection}
-          onCloudModeChange={cloudModeChanged}
           openList={() => setDrawer(true)}
         />
       ) : (
@@ -2274,7 +2235,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {engineOpen && <Modal className="pai-engine-dialog" title={engineTitle} close={()=>setEngineOpen(false)} closeLabel={lang==="zh"?"关闭":"Close"}>
         {cloudNode ? <NodeView key={cloudNode.node_id} node={cloudNode} state={state} lang={lang} titledDialog
           mutate={mutate} openList={()=>setEngineOpen(false)} cloudRevision={cloudCatalogRevision}
-          cloudSuppressed={cloudSuppressed} onCloudProjection={applyCloudProjection} onCloudModeChange={cloudModeChanged}/>
+          onCloudProjection={applyCloudProjection}/>
           : <Empty title={lang==="zh"?"派派引擎暂时不可用":"Pai Engine unavailable"}>
               <button className="secondary" onClick={()=>void load()}>{lang==="zh"?"重试":"Retry"}</button>
             </Empty>}

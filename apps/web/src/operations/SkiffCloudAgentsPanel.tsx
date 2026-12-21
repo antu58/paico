@@ -1,306 +1,204 @@
-import { ScanLine } from "lucide-react";
-import { Button, Field, Switch, Refresh, PageHeader, ResponsiveTable, Status, PaginatedList, formatDate } from "./ui";
-import { AccountError, type PanelProps } from "./api";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { t, ADMIN_CLOUD_AGENTS, ADMIN_CLOUD_CHAT_DEFAULTS, resourcePath } from "./api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { accountName, customKey, keyBrands, loginSlot, type CloudAccount, type CloudLoginSession, type CloudModel, type DirectoryInput, type KeyInput, type LoginMethod } from "../api/cloudAgents";
+import { ServiceMark } from "../components/ServiceMark";
+import { CloudLogin, cloudError, cloudText } from "../components/CloudLogin";
+import { AgentQuotaLine } from "../components/NodeTelemetry";
+import { Field, Modal } from "../components/ui";
+import { currentLanguage, type Lang } from "../preferences";
+import { ADMIN_PROVIDERS, type AccountClient, type PanelProps, t } from "./api";
+import { Button, ConfirmDialog, PageHeader, PaginatedList, Refresh, ResponsiveTable, Status, Switch } from "./ui";
+import "../components/cloud-models.css";
 
-export interface CloudAgentQuotaWindow {
-  group?: string;
-  name: string;
-  used_percent?: number;
-  window_minutes?: number;
-  resets_at?: string;
+function providers(client: AccountClient) {
+  const request = <T,>(path: string, method = "GET", input?: object, signal?: AbortSignal) =>
+    client.request<T>(ADMIN_PROVIDERS + path, {method, body: JSON.stringify(input), signal:
+      signal ? AbortSignal.any([signal,AbortSignal.timeout(35000)]) : AbortSignal.timeout(35000)});
+  const session = (id:string) => "/login/"+encodeURIComponent(id);
+  const item = (id:string) => "/"+encodeURIComponent(id);
+  return {
+    list: (signal:AbortSignal) => request<{accounts:CloudAccount[]}>("", "GET", undefined, signal),
+    startCloudLogin: (id:string,method:LoginMethod) => request<CloudLoginSession>(item(id)+"/login/start","POST",{method}),
+    getCloudLogin: (id:string,signal?:AbortSignal) => request<CloudLoginSession>(session(id),"GET",undefined,signal),
+    submitCloudLogin: (id:string,callback:string,signal?:AbortSignal) => request<CloudLoginSession>(session(id)+"/callback","POST",{callback},signal),
+    cancelCloudLogin: (id:string) => request<CloudLoginSession>(session(id)+"/cancel","POST"),
+    discoverCloudModels: (input:DirectoryInput,signal:AbortSignal) => request<{models:CloudModel[]}>("/discover","POST",input,signal),
+    createCloudAccount: (input:KeyInput) => request("", "POST", input),
+    updateCloudAccount: (id:string,input:Partial<KeyInput>&{enabled?:boolean;revision?:string}) => request(item(id),"PATCH",input),
+    test: (id:string) => request(item(id)+"/test","POST"),
+    remove: (a:CloudAccount) => request(item(a.id)+"?confirm="+encodeURIComponent(a.revision!),"DELETE"),
+  };
 }
-export interface CloudAgentQuota {
-  scope?: "shared" | "user";
-  label?: string;
-  summary?: string;
-  updated_at?: string;
-  windows?: CloudAgentQuotaWindow[];
-}
-export interface CloudAgentModel {
-  id: string;
-  name?: string;
-  supported_thinking_levels?: string[];
-  default_thinking?: string;
-}
-export interface CloudAgentEntry {
-  engine: string;
-  name: string;
-  enabled: boolean;
-  found: boolean;
-  runnable: boolean;
-  available: boolean;
-  status: string;
-  version?: string;
-  default_model?: string;
-  default_thinking?: string;
-  model_count: number;
-  models?: CloudAgentModel[];
-  quota?: CloudAgentQuota | null;
-}
-interface ChatDefaults {
-  engine: string;
-  model: string;
-  thinking: string;
-}
-interface ChatDefaultsView extends ChatDefaults {
-  effective_engine: string;
-  effective_model: string;
-  effective_thinking: string;
-  available: boolean;
-}
-export interface CloudAgentsResponse {
-  scanned_at?: string;
-  runtime_reachable: boolean;
-  agents: CloudAgentEntry[];
-  chat_defaults: ChatDefaultsView;
-  exec_defaults?: ChatDefaultsView;
-  user_managed_models?: boolean;
-}
+export type ProviderClient = ReturnType<typeof providers>;
 
+type Dialog = {kind:"add"} | {kind:"key";account?:CloudAccount} | {kind:"login"|"remove"|"test"|"disable";account:CloudAccount};
 
-function remainingPercent(used?: number) {
-  return typeof used === "number" && used >= 0 && used <= 100 ? 100 - used : undefined;
-}
-
-function quotaTimestamp(value?: string) {
-  return !value || value.startsWith("0001-") ? NaN : Date.parse(value);
-}
-
-function resetCountdown(time: number, now: number) {
-  if (!Number.isFinite(time)) return "";
-  const minutes = Math.ceil((time - now) / 60000);
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor(minutes % 1440 / 60);
-  const rest = minutes % 60;
-  if (t("zh", "en") === "en") return `Resets in ${days ? `${days}d ` : ""}${hours}h ${rest}m`;
-  return `${days ? `${days}天${hours ? `${hours}小时` : ""}` : `${hours ? `${hours}小时` : ""}${rest ? `${rest}分钟` : ""}`}后重置`;
-}
-
-function quotaWindowLabel(window: CloudAgentQuotaWindow) {
-  const minutes = window.window_minutes;
-  if (!minutes || minutes < 1) return window.name;
-  if (minutes % 1440 === 0) return `${minutes / 1440}${t("天", "d")}`;
-  if (minutes % 60 === 0) return `${minutes / 60}${t("小时", "h")}`;
-  return `${minutes}${t("分钟", "m")}`;
-}
-
-function QuotaWindow({ window, label, now, stale = false }: { window: CloudAgentQuotaWindow; label: string; now: number; stale?: boolean }) {
-  const remaining = remainingPercent(window.used_percent);
-  const resetTime = quotaTimestamp(window.resets_at);
-  const expired = resetTime <= now;
-  const reset = stale || expired ? "" : resetCountdown(resetTime, now);
-  const percent = remaining === undefined ? t("额度未知", "Unknown quota") : `${Number(remaining.toFixed(1))}%`;
-  const usage = remaining === undefined ? "" : `${t("已使用", "Used")} ${Number((100 - remaining).toFixed(1))}%`;
-  return <div className="cloud-agent-quota-window">
-    <span className="cloud-agent-quota-label" title={window.name}>{quotaWindowLabel(window)}</span>
-    {remaining !== undefined && !expired && !stale ? <progress max={1} value={remaining / 100} aria-label={`${label} ${window.name} ${t("剩余用量", "remaining")}`} aria-valuetext={percent} /> : null}
-    <span className="cloud-agent-quota-value" title={usage || undefined}>{percent}</span>
-    {expired && !stale ? <span className="cloud-agent-secondary cloud-agent-quota-reset" title={formatDate(window.resets_at)}>{t("上次记录 · 已过重置时间", "Previous usage · reset time passed")}</span> : null}
-    {reset ? <span className="cloud-agent-secondary cloud-agent-quota-reset" title={formatDate(window.resets_at)}>{reset}</span> : null}
-  </div>;
-}
-
-
-function SharedQuota({ agent, now }: { agent: CloudAgentEntry; now: number }) {
-  if (!agent.quota?.windows?.length || agent.quota.scope === "user") return <>—</>;
-  const groups = new Map<string, CloudAgentQuotaWindow[]>();
-  for (const window of agent.quota.windows) {
-    const group = window.group?.trim() || "";
-    groups.set(group, [...(groups.get(group) || []), window]);
+export function SkiffCloudAgentsPanel({client,notify,onError}:PanelProps) {
+  const api=useMemo(()=>providers(client),[client]);
+  const lang=currentLanguage();
+  const [accounts,setAccounts]=useState<CloudAccount[]>();
+  const [dialog,open]=useState<Dialog>();
+  const [busy,setBusy]=useState(false);
+  const [revision,reload]=useState(0);
+  const close=()=>open(undefined);
+  const refresh=useCallback(()=>{open(undefined);reload(v=>v+1);},[]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    setBusy(true);
+    api.list(controller.signal).then(data=>{
+      if(!controller.signal.aborted)setAccounts(data.accounts);
+    }).catch(e=>{if(!controller.signal.aborted)onError(e);})
+      .finally(()=>{if(!controller.signal.aborted)setBusy(false);});
+    return ()=>controller.abort();
+  },[api,revision,onError]);
+  const active=accounts?.filter(a=>!loginSlot(a)||a.added)??[];
+  const available=accounts?.filter(a=>loginSlot(a)&&!a.added)??[];
+  const headers=[t("提供商","Provider"),t("状态","Status"),t("剩余额度","Quota remaining"),t("开放","Enabled"),t("操作","Actions")];
+  async function act(action:()=>Promise<unknown>,success:string) {
+    setBusy(true);
+    try { await action(); notify(success); refresh(); }
+    catch(e){onError(cloudError(e,lang));}
+    finally {setBusy(false);}
   }
-  return <div className="cloud-agent-quota">
-    {[...groups].map(([group, windows]) => <div className="cloud-agent-quota-group" key={group}>
-      {group ? <span  className="ops-strong">{group}</span> : null}
-      {windows.map((window, index) => <QuotaWindow key={`${window.name}-${index}`} window={window} label={group ? `${agent.name} ${group}` : agent.name} now={now} />)}
-    </div>)}
-  </div>;
-}
-
-function AgentStatus({ agent }: { agent: CloudAgentEntry }) {
-  return <Status active={agent.found && agent.available}>
-    {!agent.found ? t("未安装", "Not installed") : agent.available ? t("已就绪", "Ready") : t("已安装 · 未就绪", "Not ready")}
-  </Status>;
-}
-
-// Runtime failures can include local paths or credentials. Keep the account
-// session handling, but never pass backend diagnostic text into the UI.
-function safeError(cause: unknown, message: string) {
-  return new AccountError(message, cause instanceof AccountError ? cause.status : 0);
-}
-
-const thinkingNames: Record<string, string> = { off: t("关闭", "Off"), minimal: t("极低", "Minimal"), low: t("低", "Low"), medium: t("中", "Medium"), high: t("高", "High"), xhigh: t("极高", "Extra high"), max: t("最高", "Max") };
-const engineName = (agent?: CloudAgentEntry) => agent?.engine === "agy" ? "Google" : agent?.name || "—";
-const chatReady = (agent?: CloudAgentEntry) => !!agent?.found && agent.available;
-function chatUnavailableReason(agent: CloudAgentEntry) {
-  return agent.found ? t("未就绪", "Not ready") : t("未安装", "Not installed");
-}
-function modelName(agent: CloudAgentEntry | undefined, id: string) {
-  return agent?.models?.find(model => model.id === id)?.name || id || "—";
-}
-function ChatDefaultsForm({ data, busy, save, execution, children }: { children: ReactNode; data: CloudAgentsResponse; busy: boolean; save: (value: ChatDefaults) => void; execution: boolean }) {
-  const config = execution && data.exec_defaults ? data.exec_defaults : data.chat_defaults;
-  const [draft, setDraft] = useState<ChatDefaults>(config);
-  const { engine, model, thinking } = config;
-  useEffect(() => setDraft({ engine, model, thinking }), [engine, model, thinking]);
-  const choices = data.agents.filter(agent => execution ? agent.enabled || agent.engine === draft.engine : agent.engine === "agy");
-  const active = choices.find(agent => agent.engine === config.effective_engine);
-  const selected = choices.find(agent => agent.engine === draft.engine);
-  const models = selected?.models || [];
-  const selectedModel = models.find(model => model.id === (draft.model || selected?.default_model));
-  const levels = selectedModel?.supported_thinking_levels || [];
-  const missingModel = !!draft.model && !models.some(model => model.id === draft.model);
-  const missingThinking = !!draft.thinking && !levels.includes(draft.thinking);
-  const ready = chatReady(selected) && (!execution || !!selected?.enabled);
-  const dirty = draft.engine !== engine || draft.model !== model || draft.thinking !== thinking;
-  const blocked = busy || !ready || (missingModel && models.length > 0) || missingThinking || !dirty;
-  return <section className="cloud-chat-defaults" aria-labelledby="cloud-chat-defaults-title">
-    <div className="cloud-config-header">
-    <div className="cloud-chat-defaults-heading">
-      <h2 id="cloud-chat-defaults-title">{execution ? t("平台默认执行引擎", "Execution defaults") : t("平台默认对话引擎", "Chat defaults")}</h2>
-      <span className="cloud-agent-secondary">{config.available && !data.user_managed_models ? t("当前生效", "Active") : t("当前配置", "Configured")}{t("：", ": ")}{engineName(active)} / {modelName(active, config.effective_model)}{config.effective_thinking ? ` / ${thinkingNames[config.effective_thinking] || config.effective_thinking}` : ""}</span>
-    </div>
-    {children}
-    </div>
-    {!config.available && !data.user_managed_models ? <p className="ops-warning">{t("当前平台默认配置暂不可用，请选择就绪的智能体和模型。", "Select an available agent and model.")}</p> : null}
-    <div className="cloud-chat-defaults-form">
-      <Field label={execution ? t("默认执行引擎", "Execution engine") : t("默认对话引擎", "Chat engine")}>
-        <select value={draft.engine} disabled={busy} onChange={event => setDraft({ engine: event.target.value, model: "", thinking: "" })}>
-          {!selected && <option value={draft.engine} disabled>{t("请选择", "Choose")}</option>}
-          {choices.map(agent => <option key={agent.engine} value={agent.engine} disabled={!chatReady(agent)}>
-            {engineName(agent)}{chatReady(agent) ? "" : ` · ${chatUnavailableReason(agent)}`}
-          </option>)}
-        </select>
-      </Field>
-      <Field label={t("默认模型", "Default model")}>
-        <select value={draft.model} disabled={busy || !ready} onChange={event => setDraft({ ...draft, model: event.target.value, thinking: "" })}>
-          <option value="">{selected?.default_model ? modelName(selected, selected.default_model) : t("选择模型", "Select a model")}</option>
-          {models.map(model => <option key={model.id} value={model.id}>{model.name || model.id}</option>)}
-          {missingModel ? <option value={draft.model} disabled={models.length > 0}>{draft.model}{models.length ? t(" · 不可用", " · Unavailable") : ""}</option> : null}
-        </select>
-      </Field>
-      {(levels.length > 0 || missingThinking) && <Field label={t("思考强度", "Reasoning effort")}>
-        <select value={draft.thinking} disabled={busy || !ready || (!levels.length && !missingThinking)} onChange={event => setDraft({ ...draft, thinking: event.target.value })}>
-          <option value="">{levels.length ? (thinkingNames[selectedModel?.default_thinking || ""] || t("选择思考强度", "Select effort")) : t("不可调节", "Not adjustable")}</option>
-          {levels.map(level => <option key={level} value={level}>{thinkingNames[level] || level}</option>)}
-          {missingThinking ? <option value={draft.thinking} disabled>{thinkingNames[draft.thinking] || draft.thinking}{t(" · 不可用", " · Unavailable")}</option> : null}
-        </select>
-      </Field>}
-      <Button appearance="primary" disabled={blocked} onClick={() => save({ engine: draft.engine, model: draft.model, thinking: draft.thinking })}>{t("保存默认配置", "Save defaults")}</Button>
-    </div>
-  </section>;
-}
-
-export function SkiffCloudAgentsPanel({ client, notify, onError }: PanelProps) {
-  const [data, setData] = useState<CloudAgentsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [execution, setExecution] = useState(false);
-  const [mutating, setMutating] = useState(false);
-  const [now, setNow] = useState(Date.now);
-  const pending = useRef(false);
-  const busy = loading || mutating;
-
-  const load = useCallback(async () => {
-    if (pending.current) return;
-    pending.current = true;
-    setLoading(true);
-    try { setData(await client.request<CloudAgentsResponse>(ADMIN_CLOUD_AGENTS)); }
-    catch (error) { onError(safeError(error, t("无法读取云端智能体，请稍后重试", "Unable to load agents. Try again."))); }
-    finally { pending.current = false; setLoading(false); }
-  }, [client, onError]);
-  useEffect(() => { void load(); }, [load]);
-
-  // Only update the displayed countdown; no timer requests or list polling.
-  useEffect(() => {
-    const timer = window.setTimeout(() => setNow(Date.now()), 60000 - now % 60000);
-    return () => window.clearTimeout(timer);
-  }, [now]);
-
-  async function rescan() {
-    if (busy || pending.current) return;
-    pending.current = true;
-    setMutating(true);
-    try {
-      const result = await client.request<CloudAgentsResponse>(`${ADMIN_CLOUD_AGENTS}/rescan`, { method: "POST" });
-      setData(result);
-      setNow(Date.now());
-      if (result.runtime_reachable) notify(`${t("扫描完成", "Scan complete")} · ${formatDate(result.scanned_at) === "-" ? t("扫描时间未知", "Unknown scan time") : formatDate(result.scanned_at)}`);
-      else notify(t("扫描未完成，云端运行时暂不可达", "Scan incomplete. Runtime unavailable."), "warning");
-    } catch (error) { onError(safeError(error, t("重新扫描失败，请稍后重试", "Scan failed. Try again."))); }
-    finally { pending.current = false; setMutating(false); }
-  }
-
-  async function toggle(agent: CloudAgentEntry, enabled: boolean) {
-    if (busy || pending.current || (enabled && !agent.available) || agent.enabled === enabled) return;
-    pending.current = true;
-    setMutating(true);
-    try {
-      const result = await client.request<CloudAgentsResponse>(resourcePath(ADMIN_CLOUD_AGENTS, agent.engine), { method: "PATCH", body: JSON.stringify({ enabled }) });
-      setData(result);
-      notify(enabled ? t("已开放派派引擎智能体", "Agent enabled") : t("已关闭派派引擎智能体", "Agent disabled"));
-    } catch (error) {
-      if (error instanceof AccountError && error.payload?.code === "PLATFORM_MODEL_REQUIRED") onError(t("请先选择替代模型，或切回用户自行配置", "Select a replacement model or switch to personal configuration."));
-      else onError(safeError(error, enabled ? t("开放智能体失败，请稍后重试", "Could not enable agent") : t("关闭智能体失败，请稍后重试", "Could not disable agent")));
-    }
-    finally { pending.current = false; setMutating(false); }
-  }
-
-  async function saveDefaults(value: ChatDefaults | {exec: ChatDefaults} | {user_managed_models: boolean}) {
-    if (busy || pending.current) return;
-    pending.current = true;
-    setMutating(true);
-    try {
-      setData(await client.request<CloudAgentsResponse>(ADMIN_CLOUD_CHAT_DEFAULTS, { method: "PATCH", body: JSON.stringify(value) }));
-      notify("user_managed_models" in value ? (value.user_managed_models ? t("已切换为用户自行配置", "Personal configuration enabled") : t("已切换为平台统一配置", "Platform configuration enabled")) :
-        "exec" in value ? t("已保存平台默认执行引擎", "Execution defaults saved") : data?.user_managed_models ? t("已保存平台默认对话引擎", "Chat defaults saved") : t("已保存平台默认对话引擎，所有派派后续对话将自动生效", "Chat defaults saved for future conversations"));
-    } catch (error) {
-      if (error instanceof AccountError && error.payload?.code === "PLATFORM_MODEL_REQUIRED") {
-        onError(t("请先配置可用的对话和执行模型，并开放执行引擎", "Configure both models and enable the execution engine first."));
-        return;
-      }
-      onError(safeError(error, t("保存失败，请确认智能体和模型仍然可用", "Check that the agent and model are still available.")));
-    } finally {
-      pending.current = false;
-      setMutating(false);
-    }
-  }
-
-  return <PaginatedList items={data?.agents || []} loading={loading} label={t("云端智能体列表", "Cloud agents")} emptyText={t("暂无云端智能体", "No cloud agents")} className="cloud-agents-panel" header={<>
-    <PageHeader title={t("云端智能体", "Cloud agents")} loading={busy} description={data?.scanned_at && formatDate(data.scanned_at) !== "-" ? `${t("扫描时间：", "Scanned: ")}${formatDate(data.scanned_at)}` : undefined} actions={<>
-      <Refresh onClick={() => void load()} disabled={busy} />
-      <Button icon={<ScanLine />} disabled={busy} onClick={() => void rescan()}>{t("重新扫描", "Rescan")}</Button>
-    </>} />
-    {data?.runtime_reachable === false ? <div className="cloud-agent-runtime-notice"><p className="ops-warning">{t("云端运行时暂不可达，当前显示持久化配置", "Runtime unavailable. Showing saved settings.")}</p></div> : null}
-  </>}>
-    {rows => <>
-      {data?.chat_defaults ? <ChatDefaultsForm key={String(execution)} data={data} busy={busy} execution={execution}
-        save={value => void saveDefaults(execution ? { exec: value } : value)}>
-      {data.exec_defaults ? <div className="cloud-model-mode">
-        <Switch label={t("用户自行配置模型", "Personal models")} checked={!!data.user_managed_models} disabled={busy}
-          onChange={user_managed_models => void saveDefaults({user_managed_models})} />
-        <div role="group" aria-label={t("平台默认模型", "Platform defaults")}>
-          <Button aria-pressed={!execution} disabled={busy} onClick={() => setExecution(false)}>{t("对话", "Chat")}</Button>
-          <Button aria-pressed={execution} disabled={busy} onClick={() => setExecution(true)}>{t("执行", "Execution")}</Button>
-        </div>
-      </div> : null}
-      </ChatDefaultsForm> : null}
-      <ResponsiveTable headers={[t("智能体", "Agent"), t("状态", "Status"), t("版本", "Version"), t("可用模型", "Models"), t("共享剩余用量", "Shared quota remaining"), t("对用户开放", "Enabled")]}>
-      {rows.map(agent => {
-        return <tr key={agent.engine}>
-          <td data-label={t("智能体", "Agent")}><div className="cloud-agent-cell">
-            <span className="ops-strong">{engineName(agent)}</span>
-            </div></td>
-          <td data-label={t("状态", "Status")}><AgentStatus agent={agent} /></td>
-          <td data-label={t("版本", "Version")}>{agent.version || "—"}</td>
-          <td data-label={t("可用模型", "Models")}><div className="cloud-agent-cell">
-            <span>{agent.model_count > 0 ? String(agent.model_count) : "—"}</span>
-            {agent.default_model ? <span className="cloud-agent-secondary">{agent.default_model}</span> : null}
+  const toggle=(a:CloudAccount,enabled:boolean)=>act(()=>api.updateCloudAccount(a.id,{enabled,revision:a.revision}),enabled?t("已启用","Enabled"):t("已停用","Disabled"));
+  return <>
+    <PaginatedList items={active} label={t("服务提供商","Service providers")} loading={busy} emptyText={t("暂无服务提供商","No service providers")}
+      header={<PageHeader title={t("服务提供商","Service providers")} loading={busy} actions={<>
+        <Refresh disabled={busy} onClick={refresh}/>
+        <Button disabled={busy||!available.length} onClick={()=>open({kind:"add"})} icon={<Plus/>}>{t("登录账号","Sign in")}</Button>
+        <Button disabled={busy} appearance="primary" onClick={()=>open({kind:"key"})} icon={<Plus/>}>{t("添加 API Key","Add API key")}</Button>
+      </>}/>}>
+      {rows=><ResponsiveTable headers={headers}>{rows.map(a=>{
+        const name=accountName(a),oauth=loginSlot(a),ready=a.status==="ready";
+        return <tr key={a.id}>
+          <td data-label={headers[0]}><div className="ops-strong"><ServiceMark provider={a.provider}/>{name}</div><small>{oauth?"OAuth":a.model||"API Key"}</small></td>
+          <td data-label={headers[1]}><Status active={ready}>{ready?t("已连接","Connected"):a.status==="disabled"?t("已停用","Disabled"):a.status==="reauth"?t("需重新登录","Sign in again"):t("暂不可用","Unavailable")}</Status></td>
+          <td data-label={headers[2]}>{a.quota?<AgentQuotaLine agent={{enabled:true,quota:a.quota}} lang={lang}/>:"—"}</td>
+          <td data-label={headers[3]}><Switch aria-label={headers[3]+" "+name} disabled={busy} checked={a.status!=="disabled"} onChange={enabled=>enabled?void toggle(a,true):open({kind:"disable",account:a})}/></td>
+          <td data-label={headers[4]}><div className="ops-actions">
+            <Button disabled={busy||!ready} onClick={()=>open({kind:"test",account:a})}>{t("测试","Test")}</Button>
+            <Button disabled={busy} onClick={()=>open({kind:oauth?"login":"key",account:a})}>{oauth?t("重新登录","Reconnect"):t("编辑","Edit")}</Button>
+            <Button appearance="quiet" icon={<Trash2/>} aria-label={t("删除 ","Delete ")+name} disabled={busy} onClick={()=>open({kind:"remove",account:a})}/>
           </div></td>
-          <td data-label={t("共享剩余用量", "Shared quota remaining")}><SharedQuota agent={agent} now={now} /></td>
-          <td data-label={t("对用户开放", "Enabled")}><Switch checked={agent.enabled} disabled={busy || (!agent.enabled && !agent.available)} aria-label={`${t("对用户开放", "Enable")} ${engineName(agent)}`} onChange={enabled => void toggle(agent, enabled)} /></td>
         </tr>;
-      })}
-    </ResponsiveTable></>}
-  </PaginatedList>;
+      })}</ResponsiveTable>}
+    </PaginatedList>
+    {dialog?.kind==="add"&&<Modal className="cloud-modal" title={t("登录账号","Sign in")} close={close} closeLabel={t("关闭","Close")}>
+      {available.map(a=><button className="cloud-choice" key={a.id} onClick={()=>open({kind:"login",account:a})}><ServiceMark provider={a.provider}/>{accountName(a)}</button>)}
+    </Modal>}
+    {dialog?.kind==="login"&&<CloudLogin client={api} lang={lang} account={dialog.account} close={close} onComplete={refresh}/>}
+    {dialog?.kind==="key"&&<KeyEditor account={dialog.account} client={api} lang={lang} close={close} done={refresh}/>}
+    {dialog?.kind==="test"&&<Modal className="cloud-modal" title={accountName(dialog.account)} close={close} dismissible={!busy} closeLabel={t("关闭","Close")}
+      footer={<Button disabled={busy} appearance="primary" onClick={()=>act(()=>api.test(dialog.account.id),t("连接正常","Connection successful"))}>{busy?t("测试中…","Testing…"):t("测试连接","Test connection")}</Button>}>
+      {dialog.account.provider==="google"&&loginSlot(dialog.account)?t("验证登录并刷新模型目录。","Verify sign-in and refresh available models."):t("发送一条测试请求，可能产生少量费用。","Send one test request. A small charge may apply.")}
+    </Modal>}
+    {(dialog?.kind==="remove"||dialog?.kind==="disable")&&<ConfirmDialog open title={accountName(dialog.account)} busy={busy} onCancel={close}
+      detail={t("所有用户将无法再使用此账号，相关的云电脑任务会停止。","This account will be unavailable to all users and its cloud tasks will stop.")}
+      confirmLabel={dialog.kind==="remove"?t("删除","Delete"):t("停用","Disable")}
+      onConfirm={()=>dialog.kind==="remove"?act(()=>api.remove(dialog.account),t("已删除","Deleted")):toggle(dialog.account,false)}/>}
+  </>;
+}
+
+function KeyEditor({account,client,lang,close,done}:{account?:CloudAccount;client:ProviderClient;lang:Lang;close:()=>void;done:()=>void}){
+  const t=cloudText(lang);
+  const [provider,choose]=useState(account?.provider??"openai-completions");
+  const [name,alias]=useState(account?.name??"");
+  const [model,select]=useState(account?.model??"");
+  const [url,address]=useState(account?.base_url??"");
+  const key=useRef<HTMLInputElement>(null);
+  const [hasKey,filled]=useState(false);
+  const [busy,pending]=useState(false);
+  const [error,report]=useState("");
+  const [models,received]=useState<string[]>();
+  const [loading,reading]=useState(false);
+  const request=useRef<AbortController>(undefined);
+  const base_url=customKey(provider)?url.trim():"";
+  const needKey=!account||provider!==account.provider||base_url!==(account.base_url??"");
+  const compatible=provider==="openai-completions";
+  const unchanged=!!account&&!needKey&&!hasKey;
+  const target=URL.canParse(base_url)?new URL(base_url):undefined;
+  const host=target&&base_url.startsWith("https://")&&!target.username&&!target.password&&!/[?#\\\s]/.test(base_url)?target.host:"";
+  const disabled=account?.status==="disabled";
+  const canRead=!disabled&&host&&(hasKey||!needKey)&&!loading&&!busy;
+  const renamed=account&&name.trim()!==account.name;
+  const canSave=!busy&&!loading&&name.trim()&&(disabled?renamed:(!needKey||hasKey)&&
+    (compatible?models?.length||unchanged&&renamed:model.trim()));
+  function reset(clearKey=false){
+    request.current?.abort();
+    if(clearKey&&key.current)key.current.value="";
+    filled(!!key.current?.value);
+    received(undefined);report("");reading(false);
+  }
+  useEffect(()=>{
+    const clear=()=>reset(true);
+    window.addEventListener("pagehide",clear);
+    return ()=>{window.removeEventListener("pagehide",clear);request.current?.abort();};
+  },[]);
+  function failed(e:unknown){
+    report(cloudError(e,lang));
+  }
+  async function discover(){
+    if(!canRead)return;
+    const control=new AbortController();
+    request.current=control;
+    reading(true);report("");received(undefined);
+    try{
+      const api_key=key.current!.value;
+      const result=await client.discoverCloudModels({provider:"openai-completions",base_url,...(api_key&&{api_key}),
+        ...(account&&{account_id:account.id,revision:account.revision})},control.signal);
+      if(!control.signal.aborted)received(result.models.map(m=>m.id));
+    }catch(e){
+      if(!control.signal.aborted)failed(e);
+    }finally{if(!control.signal.aborted)reading(false);}
+  }
+  async function save(){
+    if(!canSave)return;
+    const api_key=key.current?.value??"";
+    const fields={provider,name:name.trim(),model:compatible?"":model.trim(),base_url};
+    reset(true);
+    pending(true);
+    try{
+      if(disabled)await client.updateCloudAccount(account.id,{name:fields.name,revision:account.revision});
+      else if(account){
+        const patch:Partial<KeyInput>&{revision?:string}={};
+        if(renamed)patch.name=fields.name;
+        if(needKey){patch.provider=provider;patch.base_url=base_url;}
+        if(compatible){
+          if(!unchanged||account.model&&models?.length){patch.model="";patch.revision=account.revision;}
+        }else if(fields.model!==account.model)patch.model=fields.model;
+        if(api_key)patch.api_key=api_key;
+        if(Object.keys(patch).length)await client.updateCloudAccount(account.id,{...patch,revision:account.revision});
+      }else await client.createCloudAccount({...fields,base_url:base_url||undefined,api_key});
+      done();
+    }catch(e){failed(e);}
+    finally{pending(false);}
+  }
+  return <Modal className="cloud-modal" title={account?t("编辑 API Key","Edit API key"):t("添加 API Key","Add API key")} close={close} dismissible={!busy}
+    onSubmit={e=>{e.preventDefault();void save();}} footer={<>
+      <button type="button" className="secondary" disabled={busy} onClick={close}>{t("取消","Cancel")}</button>
+      <button type="submit" className="primary" disabled={!canSave}>{busy?t("保存中…","Saving…"):t("保存","Save")}</button>
+    </>}>
+    <fieldset className="cloud-fields cloud-key-fields" disabled={busy}>
+      {!disabled&&<Field label={t("厂商或协议","Provider or protocol")}><select value={provider} onChange={e=>{choose(e.target.value);address("");select("");reset(true);}}>
+        {Object.entries(keyBrands).map(([k,v])=><option value={k} key={k}>{k==="openai-completions"?t("自定义 · OpenAI 兼容","Custom · OpenAI compatible"):(customKey(k)?t("自定义 · ","Custom · "):"")+v}</option>)}
+      </select></Field>}
+      <Field label={t("公开名称","Public name")}><input required autoComplete="off" value={name} onChange={e=>alias(e.target.value)}/></Field>
+      {disabled?<small className="cloud-hint">{t("此连接已停用。请先启用，再更改连接设置。","Enable this connection before changing its settings.")}</small>:<>
+        {customKey(provider)&&<Field label={t("接口地址","Base URL")}><input required type="url" pattern="https://.+" placeholder="https://…" autoComplete="off" value={url} onChange={e=>{address(e.target.value);reset(true);}}/></Field>}
+        {!compatible&&<Field label={t("模型 ID","Model ID")}><input required autoComplete="off" spellCheck={false} value={model} onChange={e=>select(e.target.value)}/></Field>}
+        <Field label="API Key"><input type="password" autoComplete="new-password" required={needKey} ref={key} onChange={()=>reset()} placeholder={needKey?"":t("留空保留原密钥","Leave blank to keep existing key")}/></Field>
+        {compatible&&<>
+          {unchanged&&account.model&&!models&&<small className="cloud-hint">{t("当前模型","Current model")} · {account.model}</small>}
+          {canRead&&!models?.length&&<small className="cloud-hint">{t("将密钥发送至 ","Send the key to ")}<bdi>{host}</bdi></small>}
+          {!models?.length&&<button type="button" className="secondary" disabled={!canRead} onClick={discover}>
+            {loading?<><span className="cloud-spinner"/>{t("正在获取模型…","Fetching models…")}</>:error||models?t("重新获取","Retry"):t("连接并获取模型","Connect and fetch models")}
+          </button>}
+          {models&&<div role="status" className="cloud-hint">{models.length?t("已获取 "+models.length+" 个可用模型","Available models · "+models.length):t("此连接未返回可用模型。","This connection returned no models.")}
+            {!!models.length&&<ul className="cloud-directory">{models.map(id=><li key={id}>{id}</li>)}</ul>}
+          </div>}
+        </>}
+      </>}
+      {error&&<div role="alert" className="cloud-error">{error}</div>}
+    </fieldset>
+  </Modal>;
 }
