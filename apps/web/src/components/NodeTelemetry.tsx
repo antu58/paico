@@ -72,7 +72,7 @@ type QuotaSource = Pick<Agent,"enabled"|"quota">;
 export function quotaParts(agent: QuotaSource, lang: Lang, now = Date.now()) {
   if (!agent.enabled || !Array.isArray(agent.quota?.windows)) return [];
   return agent.quota.windows.flatMap(w=>{
-    if (!w || typeof w.name !== "string" || !w.name.trim() || !percent(w.used_percent)) return [];
+    if (!w || typeof w.name !== "string" || !w.name.trim() || !percent(w.used_percent) || (w.resets_at && !(Date.parse(w.resets_at)>now))) return [];
     const {group,name} = quotaWindowName(w);
     const {short,full} = windowName(name,lang);
     const remaining = Math.max(0,Math.min(100,Math.round(100-w.used_percent)));
@@ -113,8 +113,7 @@ export function AgentQuotaLine({agent,lang}: {agent: QuotaSource;lang: Lang}) {
     const timer=setTimeout(()=>setNow(Date.now()),Math.min(60_000,Math.max(1,next-Date.now())));
     return ()=>clearTimeout(timer);
   },[windows,now]);
-  const active=Array.isArray(windows)?windows.filter(w=>!w?.resets_at||Date.parse(w.resets_at)>now):[];
-  const groups = groupQuotaParts(quotaParts({enabled:agent.enabled,quota:{windows:active}},lang,now));
+  const groups = groupQuotaParts(quotaParts(agent,lang,now));
   if (!groups.length) return null;
   const shared = agent.quota?.scope==="shared";
   const label = shared?(lang==="zh"?"共享额度":"Shared quota"):(lang==="zh"?"剩余用量":"Remaining usage");

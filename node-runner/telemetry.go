@@ -81,7 +81,7 @@ func (s *nodeTelemetry) codexChanged(login bool) {
 	if login {
 		s.setCodex(nil, time.Now())
 		s.codexNext = time.Time{}
-	} else if next := s.codex.at.Add(time.Minute); next.Before(s.codexNext) {
+	} else if next := s.codex.at.Add(time.Minute); next.Before(s.codexNext) && s.codexNext.After(time.Now().Add(time.Minute)) {
 		s.codexNext = next
 	}
 }
@@ -111,16 +111,14 @@ func (s *nodeTelemetry) refreshCodex(ctx context.Context, c config, ready bool) 
 	}
 	now = time.Now()
 	if current != auth {
+		s.codexAuth = current
 		s.setCodex(nil, now)
-		s.codexNext = time.Time{}
+		s.codexNext = now.Add(time.Minute)
 	} else if err == nil {
 		s.setCodex(result.Quota, now)
 	} else {
 		// A temporary failure is not an authoritative empty response.
 		s.codexNext = now.Add(time.Minute)
-		if now.Sub(s.codex.at) >= 2*cliQuotaInterval {
-			s.setCodex(nil, now)
-		}
 	}
 }
 
@@ -128,6 +126,10 @@ func (s *nodeTelemetry) refreshCodex(ctx context.Context, c config, ready bool) 
 func (s *nodeTelemetry) applyCodex(m *protocol.Message) {
 	if s.codex.at.IsZero() {
 		return
+	}
+	now := time.Now()
+	if now.Sub(s.codex.at) >= 2*cliQuotaInterval {
+		s.codex.value = nil
 	}
 	quotas := make(map[string]*protocol.AgentQuota, len(m.AgentQuotas)+1)
 	for name, q := range m.AgentQuotas {
@@ -145,10 +147,11 @@ func (s *nodeTelemetry) heartbeat(conn *connection, m protocol.Message) error {
 }
 
 func (s *nodeTelemetry) publishCodexResult(conn *connection, m protocol.Message) error {
+	auth := codexAuthTime()
 	s.codexMu.Lock()
 	defer s.codexMu.Unlock()
 	if result := m.ResetCreditResult; result != nil && result.CodexResetCredits != nil {
-		s.codexAuth = codexAuthTime()
+		s.codexAuth = auth
 		s.setCodex(result.Quota, time.Now())
 	}
 	return conn.send(m)
@@ -197,7 +200,12 @@ func (s *nodeTelemetry) snapshot(ctx context.Context, c config, includeCached, l
 		}
 	}
 	if localOnly {
+		auth := codexAuthTime()
 		s.codexMu.Lock()
+		if auth != s.codexAuth {
+			s.setCodex(nil, now)
+			s.codexNext = time.Time{}
+		}
 		s.applyCodex(&m)
 		s.codexMu.Unlock()
 	}
@@ -231,9 +239,11 @@ func (s *nodeTelemetry) nodeSnapshot(ctx context.Context, c config, localOnly bo
 		}
 	}
 	wg.Wait()
-	s.codexMu.Lock()
-	s.applyCodex(&m)
-	s.codexMu.Unlock()
+	if !localOnly {
+		s.codexMu.Lock()
+		s.applyCodex(&m)
+		s.codexMu.Unlock()
+	}
 	m.DetectedEngines, m.AgentProbes, m.Tools = detected, probes, tools
 	return m
 }

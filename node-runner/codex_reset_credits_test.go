@@ -127,7 +127,7 @@ func TestCodexResetCreditProtocolAndCleanup(t *testing.T) {
 func TestCodexResetCreditTimeoutReapsChild(t *testing.T) {
 	c, pid, _ := mockCodexConfig(t, "hang")
 	start := time.Now()
-	_, err := codexAccountRead(context.Background(), c, nil, true, 500*time.Millisecond)
+	_, err := codexAccountRead(context.Background(), c, nil, true, 1500*time.Millisecond)
 	if !errors.Is(err, errCodexResetTimeout) || time.Since(start) > 3*time.Second {
 		t.Fatalf("timeout failed: %v, %v", err, time.Since(start))
 	}

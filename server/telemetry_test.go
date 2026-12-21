@@ -18,6 +18,15 @@ import (
 
 func telemetryPtr[T any](v T) *T { return &v }
 
+func Test660OfflineCodexExpiry(t *testing.T) {
+	var row map[string]json.RawMessage
+	must(json.Unmarshal([]byte(`{"enabled":true,"engine":"codex","quota":{"updated_at":"2020-01-01T00:00:00Z","windows":[{"name":"5小时窗口","used_percent":0}]}}`), &row))
+	cleanAgentRow(row, "user")
+	if row["quota"] != nil {
+		t.Fatal("offline Codex quota persisted without reset")
+	}
+}
+
 func TestTelemetryValidation(t *testing.T) {
 	m := &protocol.NodeMetrics{CPUPercent: telemetryPtr(0.0), GPUPercent: telemetryPtr(102.0), DiskUsedBytes: telemetryPtr(uint64(90)), DiskTotalBytes: telemetryPtr(uint64(100)), Scope: "shared"}
 	for _, typ := range []string{"ios", "android", ""} {

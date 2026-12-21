@@ -46,14 +46,14 @@ describe("agent quota",()=>{
     expect(html).toContain("共享额度");expect(html).toContain("width:46%");expect(html).toContain("quota-fill low");expect(html).toContain(">46%</span>");expect(html).not.toContain("已用");
     expect(html).not.toContain("quota-group-title");
   });
-  it("formats future reset durations and omits invalid/past times without hiding real usage",()=>{
+  it("formats future reset durations and omits expired quota windows",()=>{
     const date=(minutes:number)=>new Date(now+minutes*60000).toISOString();
     expect(resetLabel(date(4*1440+17*60),"zh",now)).toBe("4天17小时后重置");
     expect(resetLabel(date(3*60+20),"en",now)).toBe("Resets in 3h 20m");
     expect(resetLabel(date(45),"zh",now)).toBe("45分钟后重置");
     expect(resetLabel("bad","en",now)).toBe("");
     const a:Agent={...agent,quota:{windows:[{name:"5-hour window",used_percent:20,resets_at:date(135)},{name:"7d",used_percent:54,resets_at:date(-1)}]}};
-    expect(quotaParts(a,"zh",now)).toEqual([{group:"",short:"5h",remaining:80,reset:"2小时15分钟后重置",description:"5小时剩余 80% · 2小时15分钟后重置"},{group:"",short:"7d",remaining:46,reset:"",description:"7天剩余 46%"}]);
+    expect(quotaParts(a,"zh",now)).toEqual([{group:"",short:"5h",remaining:80,reset:"2小时15分钟后重置",description:"5小时剩余 80% · 2小时15分钟后重置"}]);
     expect(quotaParts(a,"en",now)[0].description).toBe("5-hour window: 80% remaining · Resets in 2h 15m");
   });
   it("groups valid windows in first-seen order for any agent and accepts old prefixed names",()=>{

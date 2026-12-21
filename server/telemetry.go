@@ -126,6 +126,10 @@ func cleanAgentRow(row map[string]json.RawMessage, scope string) {
 	_ = json.Unmarshal(row["enabled"], &enabled)
 	_ = json.Unmarshal(row["quota"], &quota)
 	delete(row, "quota")
+	// A disconnected computer cannot send the explicit cache eviction.
+	if quota != nil && string(row["engine"]) == `"codex"` && quota.UpdatedAt != nil && time.Since(*quota.UpdatedAt) >= 10*time.Minute {
+		return
+	}
 	if enabled {
 		if value := cleanQuota(quota, scope, time.Now()); value != nil {
 			row["quota"], _ = json.Marshal(value)

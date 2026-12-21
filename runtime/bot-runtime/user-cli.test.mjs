@@ -34,6 +34,11 @@ async function setupAgy(t,{redirect="https://antigravity.google/oauth-callback",
    console.error('private-account@example.invalid');
    process.exit(fs.existsSync('alternate-store')?0:1);
  }
+ if(process.argv[2]==='usage'){
+   if(process.env.OPENAI_API_KEY||process.env.BOT_RUNTIME_SECRET)process.exit(1);
+   console.log("Gemini Models\\tFive Hour Limit Remaining\\t78%\\t2099-01-01T00:00:00Z");
+   process.exit(0);
+ }
  if(process.argv[2]==='models'){
    fs.appendFileSync('model-scans','m');
    const models=fs.existsSync('version')?['gemini-5-flash-low']:['gemini-4-neon-high','gemini-3-flash-low'];
@@ -51,6 +56,19 @@ async function setupAgy(t,{redirect="https://antigravity.google/oauth-callback",
  `);
  return ctx;
 }
+test("660 personal Google usage must match owner and live binding",async t=>{
+ const {env,call}=await setupAgy(t);
+ const {home}=await userLocation(alice,"agy",env);
+ await mkdir(join(home,".gemini/antigravity-cli"),{recursive:true});
+ await writeFile(join(home,".gemini/antigravity-cli/antigravity-oauth-token"),"fixture-login");
+ await writeFile(join(home,".paico-binding"),alice,{mode:0o600});
+ assert.ok((await personalAgent(alice,"agy",env)).agent.logged_in);
+ const quota=await call("POST","/usage",{binding:alice});
+ assert.equal(quota.scope,"user");
+ assert.equal(quota.windows[0].used_percent,22);
+ await assert.rejects(call("POST","/usage",{binding:bob}));
+ await assert.rejects(call("POST","/usage",{binding:alice},bob));
+});
 test("Google reserves before rename, failed reservation keeps A, stale logout cannot delete B",async t=>{
  const {call,env,status,completed}=await setupAgy(t);
  const {home}=await userLocation(alice,"agy",env);

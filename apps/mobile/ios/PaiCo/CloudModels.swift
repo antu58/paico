@@ -269,6 +269,13 @@ extension Repository: CloudClient {
             return .init(id: "oauth_" + provider, provider: provider, status: status, methods: mode == .platform ? nil : methods, revision: "preview")
         }
         catalog = .init(accounts: accounts, chat: mode == .onboarding ? nil : .init(account_id: "oauth_google", model: "gemini-pro"))
+        if ProcessInfo.processInfo.arguments.contains("--preview-cloud-quota"),
+           let index = catalog.accounts.firstIndex(where: { $0.provider == "google" }) {
+            catalog.accounts[index].quota = AgentQuota(scope: "user", windows: [
+                .init(name: "5小时窗口", group: "Gemini Models", used_percent: 22),
+                .init(name: "7天窗口", group: "Gemini Models", used_percent: 100)
+            ])
+        }
         if ProcessInfo.processInfo.arguments.contains("--preview-cloud-pinned-key") {
             catalog.accounts.append(.init(id: "key_fixture", provider: "openai-completions", status: "ready",
                 name: "Example", model: "demo-pinned", base_url: "https://denied.invalid", revision: "pinned"))

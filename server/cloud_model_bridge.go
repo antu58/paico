@@ -171,10 +171,8 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 				save := &modelLease{User: l.User, Account: l.Account, Binding: l.Binding, Save: true}
 				save.version.Store(rec.Version)
 				if l.Account == codexAccount && l.Model != "" {
-					l.quotaVersion = &atomic.Int64{}
-					l.quotaVersion.Store(rec.Version)
-					save.quotaVersion = l.quotaVersion
-					a.quotaSlot(cloudRevision(l.User, l.Account, l.Binding, rec.Version))
+					save.quotaVersion = &l.version
+					a.quotaSlot(l.User, cloudRevision(l.User, l.Account, l.Binding, rec.Version))
 				}
 				key := a.issueModelLease(save)
 				time.AfterFunc(35*time.Second, func() { a.modelLeases.Delete(key) })
@@ -215,7 +213,7 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 			l.written = sha256.Sum256(rec.Ciphertext)
 			if l.quotaVersion != nil {
 				l.quotaVersion.Store(rec.Version)
-				a.quotaSlot(cloudRevision(l.User, l.Account, l.Binding, rec.Version))
+				a.quotaSlot(l.User, cloudRevision(l.User, l.Account, l.Binding, rec.Version))
 			}
 		}
 		notifyCLI(ctx, t, l.User)

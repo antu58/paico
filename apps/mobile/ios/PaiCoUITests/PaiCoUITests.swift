@@ -897,6 +897,23 @@ final class PaiCoUITests: XCTestCase {
         screenshot("engine-disabled")
     }
 
+    @MainActor func test660PersonalQuota() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for (language, theme) in [("zh", "light"), ("en", "dark")] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-cloud-managed",
+                                   "--preview-cloud-quota", "--preview-" + language, "--preview-" + theme]
+            app.launch()
+            defer { app.terminate() }
+            openPaiEngine(app)
+            let row = app.staticTexts["skiff-agent-quota-oauth_google-0-percentage"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 8))
+            XCTAssertTrue(row.label.contains("78%"))
+            if !row.isHittable { app.swipeUp() }
+            screenshot("quota-660-" + theme)
+        }
+    }
+
     @MainActor func testCloudAccountManagement() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -3,16 +3,18 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"github.com/antu58/paico/packages/protocol"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 const fakeCodexUsage = `#!/bin/sh
-if [ "$1" = "--version" ]; then echo 'codex 1.2.3'; exit; fi
+if [ "$1" = "--version" ]; then echo 'codex-cli 1.2.3'; exit; fi
+if [ "$*" = "login status" ]; then echo 'Logged in using ChatGPT'; exit; fi
 [ "$*" = "app-server --listen stdio://" ] || exit 1
 read -r init
 echo '{"id":1,"result":{}}'
@@ -20,6 +22,7 @@ read -r ready
 read -r request
 case "$request" in *account/rateLimits/read*'"excludeResetCreditDetails":true'*) ;; *) exit 1;; esac
 echo invoked >> "$HOME/usage-calls"
+[ ! -f "$HOME/fail" ] || exit 1
 [ ! -f "$HOME/slow" ] || /bin/sleep 0.25
 if [ -f "$HOME/empty" ]; then echo '{"id":2,"result":{"rateLimits":{}}}'; exit; fi
 echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":0,"windowDurationMins":300},"secondary":{"usedPercent":100,"windowDurationMins":10080}},"rateLimitResetCredits":"never decode me"}}'
@@ -28,6 +31,7 @@ echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":0,"windowDuration
 func TestCodexQuotaNeverReadsPrivateHistory(t *testing.T) {
 	home := isolatedAgentHome(t)
 	b := newToolbox(home)
+	b.checked["codex"] = time.Now()
 	writeAgentFixture(t, b.root, "codex/current", "v-1\n", 0600)
 	writeAgentFixture(t, b.root, "codex/v-1/bin/codex", fakeCodexUsage, 0700)
 	writeAgentFixture(t, home, ".codex/sessions/rollout.jsonl", `{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":22,"window_minutes":300}}}}`, 0600)
@@ -40,9 +44,8 @@ func TestCodexQuotaNeverReadsPrivateHistory(t *testing.T) {
 	if _, err := os.Stat(calls); !os.IsNotExist(err) {
 		t.Fatal("queried before registration")
 	}
+	q := s.nodeSnapshot(t.Context(), c, false).AgentQuotas["codex"]
 	s.refreshCodex(t.Context(), c, true)
-	s.refreshCodex(t.Context(), c, true)
-	q := s.codex.value
 	if v, _ := os.ReadFile(calls); string(v) != "invoked\n" || q == nil || len(q.Windows) != 2 || *q.Windows[0].UsedPercent != 0 || *q.Windows[1].UsedPercent != 100 {
 		t.Fatal("missing or uncached official read")
 	}
@@ -51,6 +54,43 @@ func TestCodexQuotaNeverReadsPrivateHistory(t *testing.T) {
 	s.refreshCodex(t.Context(), c, true)
 	if s.codex.value != nil {
 		t.Fatal("empty official response must clear")
+	}
+}
+
+func TestCodexQuotaBackoffAndExpiry(t *testing.T) {
+	home := isolatedAgentHome(t)
+	writeAgentFixture(t, home, "bin/codex", fakeCodexUsage, 0700)
+	c := config{DeviceType: "server", StateDir: home, Engines: map[string]engine{"codex": {Executable: filepath.Join(home, "bin/codex")}}}
+	s := nodeTelemetry{}
+	s.refreshCodex(t.Context(), c, true)
+	first := s.codex.value
+	if first == nil {
+		t.Fatal("no initial measurement")
+	}
+	writeAgentFixture(t, home, "fail", "", 0600)
+	s.codexNext = time.Time{}
+	s.refreshCodex(t.Context(), c, true)
+	if s.codex.value != first || time.Until(s.codexNext) < 50*time.Second {
+		t.Fatal("temporary outage lost cached quota or did not back off")
+	}
+	s.codex.at = time.Now().Add(-11 * time.Minute)
+	m := protocol.Message{}
+	s.applyCodex(&m)
+	if q, ok := m.AgentQuotas["codex"]; !ok || q != nil {
+		t.Fatal("unbounded snapshot without reset")
+	}
+	now := time.Now()
+	used := 42.
+	limits := codexAccountRateLimits{}
+	limits.RateLimits.Primary = &codexAccountWindow{&used, 300, now.Unix() - 1}
+	limits.RateLimits.Secondary = &codexAccountWindow{&used, 60, now.Unix() + 3600}
+	if limits.quota(now, true) != nil {
+		t.Fatal("expired or unrelated window")
+	}
+	s.setCodex(first, now)
+	writeAgentFixture(t, home, ".codex/auth.json", "{}", 0600)
+	if s.snapshot(t.Context(), c, true, true).AgentQuotas["codex"] != nil {
+		t.Fatal("reconnect inherited previous login")
 	}
 }
 

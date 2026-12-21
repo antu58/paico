@@ -119,7 +119,7 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 
 ## 云端模型与受控登录
 
-开源默认 `user_managed_models=true`。`GET /api/v1/cloud/agents` 投影七个授权入口和本人的 Key。按 `account_id` 读取目录。自定义 OpenAI 兼容连接通过 `POST /api/v1/cloud/agents/discover` 发现模型，只在请求体传入确认的地址和凭据。`PATCH /api/v1/cloud/preferences` 保存 `chat:{account_id,model,thinking?}`，无需配置 `exec` 即可对话。详见[云端模型与受控登录](../docs/okf/services/云端模型与受控登录.md)。
+开源默认 `user_managed_models=true`。`GET /api/v1/cloud/agents` 投影七个授权入口和本人的 Key。就绪的个人 ChatGPT 和 Google 账号可带 `accounts[].quota`（同 `agents[].quota`，`scope: "user"`）：前者只采集 Pi 对话的官方限额事件或响应头，后者异步读取个人 `agy usage`。快照按用户、账号、绑定与版本隔离，内存保留至多 15 分钟，过期窗口省略。按 `account_id` 读取目录。自定义 OpenAI 兼容连接通过 `POST /api/v1/cloud/agents/discover` 发现模型，只在请求体传入确认的地址和凭据。`PATCH /api/v1/cloud/preferences` 保存 `chat:{account_id,model,thinking?}`，无需配置 `exec` 即可对话。详见[云端模型与受控登录](../docs/okf/services/云端模型与受控登录.md)。
 
 `SKIFF_CLOUD_AUTH_MODE` 仅初始化未配置的部署，默认 `user_cli`。首次启动指定 `platform_managed` 但模型不可用时保持个人模式；之后以 `platform_settings` 的持久开关和双模型为准。关闭用户自管前须同时有可用的对话、执行目标。统一模式保护正在使用的模型与云端智能体，拒绝切空（409 `PLATFORM_MODEL_REQUIRED`），普通用户无需引导。
 
@@ -523,7 +523,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 `GET /api/v1/nodes` 与 `GET /api/v1/workspace` 的 `nodes` 返回相同的可选字段（数值为 JSON number，时间为 RFC3339）。旧客户端及未升级 runner 可以忽略：
 
 - `metrics?: {cpu_percent?, gpu_percent?, gpu_name?, gpu_memory_used_mb?, gpu_memory_total_mb?, disk_used_bytes?, disk_total_bytes?, memory_used_bytes?, memory_total_bytes?, scope?: "shared"|"user", sampled_at?}`。使用率 0–100；容量按字节（GPU 显存按 MiB）。desktop/server 每 30 秒随原有心跳采集 CPU、runner 状态目录所在分区容量与内存；Linux/Windows 可用 NVIDIA GPU 每 60 秒缓存查询最忙的卡。iOS/Android 与浏览器不返回硬件指标。云电脑不返回宿主机指标；个人云空间单列 `storage_used_bytes/storage_quota_bytes`（默认 5 GiB）。
-- `agents[].quota?: {scope?: "shared"|"user",label?,windows?: [{name,group?,used_percent,resets_at?}],summary?,updated_at?}`。`group` 为可选模型分组名（去除首尾空白后不超过 128 字节），`name` 为窗口名，如 `7天窗口`；无分组则省略 `group`。旧快照中的 `模型分组 · 窗口名` 自动拆分。百分比表示已使用的额度，0 是有效测量值；到期窗口和未取得有效数据的 Agent 省略。Codex 每 60 秒从本机最新 rollout `rate_limits` 读取仍有效的窗口；Agy 每 5 分钟执行带 5 秒超时的 `agy usage`，按模型分组上报窗口并换算官方剩余比例为已用比例。其他 Agent 暂无已验证余额来源，保持无 `quota` 字段。
+- `agents[].quota?: {scope?: "shared"|"user",label?,windows?: [{name,group?,used_percent,resets_at?}],summary?,updated_at?}`。`group` 为可选模型分组名（去除首尾空白后不超过 128 字节），`name` 为窗口名，如 `7天窗口`；无分组则省略 `group`。旧快照中的 `模型分组 · 窗口名` 自动拆分。百分比表示已使用的额度，0 是有效测量值；到期窗口和未取得有效数据的 Agent 省略。实体电脑和服务器在注册后通过托管 Codex 的 `account/rateLimits/read` 后台读取 5 小时和 7 天窗口（`excludeResetCreditDetails: true`），通常缓存 5 分钟，不读本地转录；Agy 每 5 分钟执行带 5 秒超时的 `agy usage`，按模型分组上报窗口并换算官方剩余比例为已用比例。其他 Agent 暂无已验证余额来源，保持无 `quota` 字段。
 
 ### WebSocket
 

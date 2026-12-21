@@ -40,6 +40,36 @@ class CloudPreferencesUiTest {
         compose.onNodeWithTag("pai-engine").performScrollTo().performClick()
     }
 
+    @Test fun personalQuota660() {
+        enter(CloudPreviewMode.Managed, Language.zh, Appearance.light) { preview ->
+            object : Endpoint by preview {
+                override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                    val result = preview.request(path, method, body)
+                    if (path == "/api/v1/cloud/agents" && method == "GET") {
+                        val account = result.asJsonObject.rows("accounts").first { it.str("provider") == "google" }
+                        account.add("quota", json("scope" to "user", "windows" to listOf(
+                            QuotaWindow("5小时窗口", 22.0, group = "Gemini Models"),
+                            QuotaWindow("7天窗口", 100.0, group = "Gemini Models"))))
+                    }
+                    return result
+                }
+            }
+        }
+        openCloud()
+        val state = model
+        for ((lang, theme) in listOf(Language.zh to Appearance.light, Language.en to Appearance.dark)) {
+            compose.runOnIdle {
+                state.changeLanguage(lang)
+                state.changeAppearance(theme)
+            }
+            val tag = "agent-quota-oauth_google"
+            waitForTag(tag)
+            compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("78%", useUnmergedTree = true).assertIsDisplayed()
+            captureUxScreenshot("quota-660-$theme")
+        }
+    }
+
     @Test fun onboardingAndManagementThemeLanguageMatrix() {
         fun tag(id: String) = compose.onNodeWithTag(id)
         for ((lang, theme) in listOf(Language.en to Appearance.light, Language.zh to Appearance.dark)) {

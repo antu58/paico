@@ -431,7 +431,11 @@ func (d *deviceOperations) loginCLI(ctx context.Context, input <-chan protocol.M
 	}
 	if d.ctx.Err() == nil {
 		reportAgentProbesWithCache(d.ctx, d.config, false, d.config.agyModels)
-		_ = d.conn.heartbeat(protocol.Message{})
+		if m.Tool == "codex" && d.telemetry != nil {
+			_ = d.telemetry.heartbeat(d.conn, protocol.Message{})
+		} else {
+			_ = d.conn.heartbeat(protocol.Message{})
+		}
 	}
 	return err
 }

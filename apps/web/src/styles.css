@@ -5212,7 +5212,7 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .profile-item select option { background: var(--profile-card); }
 /* Fixed popovers are positioned against the viewport, so the dialog must
    not create a containing block using transforms or backdrop filters. */
-.modal.profile-dialog[open] { animation: none; backdrop-filter: none; }
+.modal.profile-dialog[open], .modal.pai-engine-dialog[open] { animation: none; backdrop-filter: none; }
 .profile-dialog { --dialog-width: 560px; height: fit-content; }
 .profile-item.profile-card { border-radius: 16px; }
 .profile-dialog > .modal-body { flex: auto; overflow: auto; }

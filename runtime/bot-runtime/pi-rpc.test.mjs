@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { join } from "node:path";
 import { readFile, rm, writeFile, readdir } from "node:fs/promises";
 import { piModels, piHome, piInteraction, piCallback, serial } from "./pi-models.mjs";
+import codexQuota from "./codex-quota.mjs";
 import { piFrames, piRPC, piHistory } from "./pi-rpc.mjs";
 import { LoginManager } from "./user-cli.mjs";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
@@ -289,6 +292,82 @@ test("locked Pi: tool-free Anthropic stream, refusal of images, and prompt cance
   const pending=assert.rejects(run(reply.ref));
   await promise;control.abort();await pending;
   assert.equal(calls,2);
+});
+
+test("660 isolated Pi RPC loads only the explicit quota hook and never echoes raw provider data",{timeout:15000},async t=>{
+  const provider="openai-codex",home=await piHome(user,"oauth_"+provider);
+  const model=(await piModels(user,provider)).models[0].id;
+  const claims={"https://api.openai.com/auth":{chatgpt_account_id:"synthetic-canary"}};
+  const access="fixture."+Buffer.from(JSON.stringify(claims)).toString("base64url")+".fixture";
+  let requests=0;
+  const server=createServer((req,res)=>{
+    requests++;
+    res.writeHead(200,{"Content-Type":"text/event-stream","x-codex-primary-used-percent":"4","x-codex-primary-window-minutes":"300","x-private":"synthetic-canary"});
+    const emit=(type,data)=>res.write("data: "+JSON.stringify({type,...data})+"\n\n");
+    emit("codex.rate_limits",{private:"synthetic-canary",rate_limits:{primary:{window_minutes:300,used_percent:22}}});
+    const item={type:"message",id:"msg",role:"assistant",content:[]};
+    emit("response.output_item.added",{item});
+    emit("response.content_part.added",{part:{type:"output_text",text:""}});
+    emit("response.output_text.delta",{delta:"OK"});
+    emit("response.output_item.done",{item:{...item,content:[{type:"output_text",text:"OK",annotations:[]}]}});
+    emit("response.completed",{response:{status:"completed",usage:{input_tokens:2,output_tokens:1,total_tokens:3}}});
+    res.end();
+  });
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  t.after(async()=>{server.closeAllConnections();server.close();await rm(home,{recursive:true,force:true})});
+  const config=(name,data)=>writeFile(join(home,name+".json"),JSON.stringify(data),{mode:0o600});
+  await config("settings",{transport:"sse",retry:{enabled:false}});
+  await config("models",{providers:{[provider]:{baseUrl:"http://127.0.0.1:"+server.address().port}}});
+  await config("auth",{[provider]:{type:"oauth",access,refresh:"fixture",expires:Date.now()+3600000}});
+  const local=path=>fileURLToPath(new URL(path,import.meta.url));
+  const child=spawn(local("./node_modules/.bin/pi"),["--mode","rpc","--offline","--agent-dir",home,"--no-session",
+    "--provider",provider,"--model",model,"--no-tools","--no-mcp","--no-extensions","-e",local("./codex-quota.mjs"),
+    "--no-context-files","--no-skills","--no-prompt-templates","--no-themes"],{cwd:home,env:{HOME:home,PATH:process.env.PATH,PI_OFFLINE:"1"},timeout:5000});
+  t.after(()=>child.kill());
+  child.stderr.resume();
+  const closed=once(child,"close");
+  child.stdin.write(JSON.stringify({type:"prompt",id:"turn",message:"Reply OK."})+"\n");
+  let answer=false;
+  for await(const event of piFrames(child.stdout)){
+    if(event.success===false)child.stdin.end();
+    assert.ok(!JSON.stringify(event).includes("synthetic-canary"));
+    if(event.type==="message_end"&&event.message.role==="assistant")answer=event.message.content.some(p=>p.text==="OK");
+    if(event.type==="agent_settled")child.stdin.end();
+  }
+  assert.equal((await closed)[0],0);
+  assert.equal(requests,1);
+  assert.ok(answer);
+  const raw=await readFile(join(home,".codex-quota"),"utf8");
+  assert.ok(!raw.includes("synthetic-canary"));
+  assert.equal(JSON.parse(raw).windows[0].used_percent,22);
+});
+
+test("660 Codex passive quota: HTTP and WS, event priority, redaction and nonfatal errors",async t=>{
+  const home=await piHome(user,"oauth_openai-codex"),previous=process.env.HOME;
+  process.env.HOME=home;
+  t.after(async()=>{process.env.HOME=previous;await rm(home,{recursive:true,force:true})});
+  const hooks={};
+  codexQuota({on:(name,fn)=>hooks[name]=fn});
+  const path=join(home,".codex-quota");
+  const header=(used,reset="")=>hooks.after_provider_response({headers:{
+    "authorization":"fixture-canary","x-codex-primary-used-percent":used,"x-codex-primary-window-minutes":"300",
+    ...(reset&&{"x-codex-primary-reset-at":reset})
+  }});
+  const event=(primary,provider="openai-codex")=>hooks.provider_stream_event({provider,data:{type:"codex.rate_limits",
+    rate_limits:{primary},account_id:"fixture-canary",credits:{balance:"fixture-canary"}}});
+  for(const raw of ["","101","-1","Infinity","1e2","0x01"])header(raw);
+  header("0","1");event({used_percent:33,window_minutes:300},"anthropic");
+  event({used_percent:null,window_minutes:300});
+  await assert.rejects(readFile(path),{code:"ENOENT"});
+  header("0");
+  assert.deepEqual(JSON.parse(await readFile(path)).windows,[{name:"5小时窗口",used_percent:0}]);
+  const reset_at=Math.floor(Date.now()/1000)+3600;
+  event({used_percent:100,window_minutes:10080,reset_at});header("42");
+  const raw=await readFile(path,"utf8");
+  assert.ok(!raw.includes("fixture-canary"));
+  assert.deepEqual(JSON.parse(raw).windows,[{name:"7天窗口",used_percent:100,resets_at:new Date(reset_at*1000).toISOString()}]);
+  await rm(home,{recursive:true,force:true});
+  assert.doesNotThrow(()=>event({used_percent:1,window_minutes:300}));
 });
 
 test("LF framing does not split UTF-8 or Unicode separators",async()=>{

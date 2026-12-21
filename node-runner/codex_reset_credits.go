@@ -37,7 +37,7 @@ func (c *codexRPC) call(method string, params any, result any) error {
 		if json.Unmarshal(c.out.Bytes(), &frame) != nil || frame.ID != c.nextID {
 			continue
 		}
-		if len(frame.Error) > 0 && string(frame.Error) != "null" || len(frame.Result) == 0 || json.Unmarshal(frame.Result, result) != nil {
+		if len(frame.Error) > 0 && string(frame.Error) != "null" || len(frame.Result) == 0 || string(frame.Result) == "null" || json.Unmarshal(frame.Result, result) != nil {
 			return errCodexResetUnavailable
 		}
 		return nil
@@ -148,7 +148,7 @@ func codexAccountRead(ctx context.Context, c config, request *protocol.CodexRese
 	if !background {
 		result.CodexResetCredits = limits.credits()
 	}
-	result.Quota = limits.quota(time.Now().UTC())
+	result.Quota = limits.quota(time.Now().UTC(), background)
 	return result, nil
 }
 
@@ -217,14 +217,17 @@ func (r codexAccountRateLimits) credits() *protocol.CodexResetCredits {
 	}
 	return c
 }
-func (r codexAccountRateLimits) quota(now time.Time) *protocol.AgentQuota {
+func (r codexAccountRateLimits) quota(now time.Time, background bool) *protocol.AgentQuota {
 	snapshot := r.RateLimits
 	if s, ok := r.ByLimitID["codex"]; ok {
 		snapshot = s
 	}
 	q := &protocol.AgentQuota{Scope: "user", UpdatedAt: &now}
 	for _, w := range []*codexAccountWindow{snapshot.Primary, snapshot.Secondary} {
-		if w == nil || w.UsedPercent == nil || !validPercent(*w.UsedPercent) || w.WindowMinutes <= 0 {
+		if w == nil || w.UsedPercent == nil || !validPercent(*w.UsedPercent) || w.WindowMinutes <= 0 || w.WindowMinutes > 525600 || w.ResetsAt < 0 || w.ResetsAt > now.Add(366*24*time.Hour).Unix() {
+			continue
+		}
+		if background && w.WindowMinutes != 300 && w.WindowMinutes != 10080 {
 			continue
 		}
 		window := protocol.QuotaWindow{Name: windowName(w.WindowMinutes), UsedPercent: w.UsedPercent}
