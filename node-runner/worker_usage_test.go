@@ -1,0 +1,73 @@
+package main
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+func TestWorkerUsage(t *testing.T) {
+	for _, tc := range []struct {
+		engine, event string
+		input, output int64
+	}{
+		{"codex", `{"type":"turn.completed","usage":{"input_tokens":30,"cached_input_tokens":11,"output_tokens":6,"reasoning_output_tokens":4}}`, 30, 6},
+		{"claude", `{"type":"result","usage":{"input_tokens":3,"cache_read_input_tokens":10,"cache_creation_input_tokens":5,"output_tokens":4},"modelUsage":{"other":{"inputTokens":50}}}`, 18, 4},
+		{"gemini", `{"type":"result","stats":{"input_tokens":25,"cached":7,"output_tokens":1,"total_tokens":32}}`, 25, 7},
+		{"agy", `{"event":"result","result":{"usage":{"input_tokens":10,"cached_input_tokens":5,"output_tokens":1}}}`, 10, 1},
+		{"agy", `{"event":"result","result":{"usage":{"inputTokens":3,"outputTokens":1}}}`, 3, 1},
+		{"agy", `{"event":"result","result":{}}`, 0, 0},
+		{"claude", `{"type":"assistant","message":{"usage":{"input_tokens":5,"output_tokens":3}}}`, 0, 0},
+		{"codex", `{"type":"turn.completed","usage":{"input_tokens":0,"output_tokens":0}}`, 0, 0},
+		{"gemini", `{"type":"result","stats":{"input_tokens":2}}`, 0, 0},
+	} {
+		s := newWorkerSummary(tc.engine, nil, "")
+		s.event([]byte(tc.event))
+		got := s.usage.snapshot(workerSession{}, 0)
+		if tc.input == 0 && got == nil {
+			continue
+		}
+		if got == nil || got.Input != tc.input || got.Output != tc.output {
+			t.Errorf("%s: %+v", tc.event, got)
+		}
+	}
+}
+
+func TestWorkerUsageResume(t *testing.T) {
+	var u workerUsage
+	u.read("codex", []byte(`{"input_tokens":20,"output_tokens":7}`))
+	prev := workerSession{Ref: "thread", Usage: u.baseline()}
+	if u.snapshot(prev, 1) != nil {
+		t.Fatal("replayed total")
+	}
+	u.read("codex", []byte(`{"input_tokens":30,"cached_input_tokens":10,"output_tokens":10}`))
+	if s := u.snapshot(prev, 1); s == nil || s.Input != 10 || s.Output != 3 || s.ResumeIndex != 1 {
+		t.Fatal(s)
+	}
+	u.read("claude", []byte(`{"input_tokens":30,"output_tokens":10}`))
+	if s := u.snapshot(prev, 2); s == nil || s.Input != 30 || s.Output != 10 || s.ResumeIndex != 2 {
+		t.Fatal(s)
+	}
+}
+
+func TestWorkerUsageBeforeCancellation(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		c, j, _ := localFixture(t, "codex", `printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":9,"output_tokens":2}}'
+sleep 10`)
+		conn, frames := workerSocket(t)
+		conn.workerUsage = enabled
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		runJob(ctx, c, &cache{}, conn, j)
+		cancel()
+		requireFrame(t, frames, protocol.WorkerRunning, j.ID)
+		if enabled {
+			m := requireFrame(t, frames, "worker_usage", j.ID)
+			if m.Usage == nil || m.Usage.Input != 9 || m.Usage.Output != 2 {
+				t.Fatal(m)
+			}
+		}
+		requireFrame(t, frames, protocol.WorkerResult, j.ID)
+	}
+}

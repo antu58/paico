@@ -939,6 +939,8 @@ class Repository(
     private val endpoint: Endpoint, private val email: String, private val device: AndroidDevice? = null,
     private val isForeground: () -> Boolean = { true }
 ) {
+    internal suspend fun tokenUsage(days: Int, zone: String = java.util.TimeZone.getDefault().id) =
+        objectAt("/me/token-usage?days=$days&tz=${enc(zone)}").decode<TokenUsage>()
     internal val mcp = McpApi(endpoint)
     internal val resources = (endpoint as? AuthClient)?.resourceClient() ?: endpoint as? ResourceClient
     private suspend fun request(part: String, method: String = "GET", body: JsonObject? = null) =

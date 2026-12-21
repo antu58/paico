@@ -951,6 +951,7 @@ export function createPreviewApi(
         resource_type:"node",resource_id:id,payload:{},occurred_at:now()}));
     }),
     mode: "preview",
+    tokenUsage: async () => ({bots:[],nodes:[]}),
     mcp: previewMcp(),
     secrets: previewSecrets(),
     ...(scenario ? {sync: async ({signal}: {signal?:AbortSignal} = {}) => {signal?.throwIfAborted();return api.load(signal);}} : {}),

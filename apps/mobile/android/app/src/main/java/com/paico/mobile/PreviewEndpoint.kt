@@ -1329,6 +1329,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     }
 
     override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement {
+        if (path.startsWith("/api/v1/me/token-usage?")) return json("bots" to emptyList<Any>(), "nodes" to emptyList<Any>())
         if (path.startsWith("/api/v1/mcp-servers")) return previewMcp(path, method, body)
         if (path.startsWith("/api/v1/cloud/agents?account_id=")) modelResponse?.invoke(path.substringAfter('=').substringBefore('&'))?.let { return it }
         if (path == "/api/v1/cloud/preferences" && method == "PATCH") beforeCloudSave?.invoke()

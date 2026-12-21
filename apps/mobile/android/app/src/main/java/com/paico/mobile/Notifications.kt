@@ -57,7 +57,7 @@ internal val WorkspaceEvent.runtimeActivity: RuntimeActivity?
 
 /** Live text and memory save hints have their own ephemeral reducers; only durable events require REST sync. */
 internal fun WorkspaceEvent?.invalidatesWorkspace() =
-    this == null || (!type.startsWith("transfer.") && !type.startsWith("chat.stream.") && type != MEMORY_SAVE_EVENT_TYPE)
+    this == null || (!type.startsWith("transfer.") && !type.startsWith("chat.stream.") && type != MEMORY_SAVE_EVENT_TYPE && type != "token_usage.updated")
 internal fun WorkspaceEvent?.refreshesNodes() = this == null || resourceType in setOf("node", "node_agent") ||
     type.startsWith("node.") || type == "cloud_storage.updated"
 internal fun WorkspaceEvent?.refreshesProjects() = this == null || resourceType in setOf("project", "task") ||

@@ -12,9 +12,10 @@ import (
 var sessionIDPattern = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$")
 
 type workerSession struct {
-	Engine    string `json:"engine"`
-	Ref       string `json:"session_ref"`
-	PreLaunch bool   `json:"pre_launch,omitempty"`
+	Engine    string       `json:"engine"`
+	Ref       string       `json:"session_ref"`
+	PreLaunch bool         `json:"pre_launch,omitempty"`
+	Usage     *usageCounts `json:"usage,omitempty"`
 }
 
 func workerSessionDir(c config, id string) string {
@@ -88,11 +89,11 @@ func readSessionRef(c config, id, engine string) (string, error) {
 	s, err := readWorkerSession(c, id, engine)
 	return s.Ref, err
 }
-func saveSessionRef(c config, id, engine, ref string) error {
+func saveWorkerSession(c config, id, engine, ref string, usage *usageCounts) error {
 	if !validID.MatchString(id) || !sessionIDPattern.MatchString(ref) {
 		return errors.New("invalid worker session")
 	}
-	body, _ := json.Marshal(workerSession{Engine: engine, Ref: ref})
+	body, _ := json.Marshal(workerSession{Engine: engine, Ref: ref, Usage: usage})
 	return writePrivateFile(c.StateDir, sessionRefPath(c, id), body)
 }
 func cleanupWorkerSessions(c config, id string) {

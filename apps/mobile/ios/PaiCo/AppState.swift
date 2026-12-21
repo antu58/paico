@@ -51,6 +51,7 @@ final class AppState: ObservableObject {
     }
     @Published var savingRegion = false
     @Published var cloudRefresh = 0
+    @Published var usageRefresh = 0
 
     @Published var recommendedSkills: [RecommendedSkill] = []
     @Published var recommendedSkillsLoaded = false

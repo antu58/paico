@@ -318,6 +318,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 
 | 接口 | 契约 |
 | --- | --- |
+| `GET /api/v1/me/token-usage?days=7&tz=Asia%2FShanghai` | 仅主人。按 IANA 时区取含今天的 1、7 或 30 个自然日。返回 `total_tokens`、`input_tokens`、`output_tokens` 和 `bots`、`nodes` 两组，每项含 `id,name,total_tokens,models[{series,model,total_tokens}]`。未收到计数时仅返回两个空数组。按段首份快照归日，保留 90 天，与上游剩余配额无关。 |
 | `GET /api/v1/me/profile` | 返回 `user_id`、`avatar_url`、`avatar_sha256`、`avatar_updated_at`、`preferred_locale`、`preferred_timezone`、`default_locale`、`default_timezone`，无头像或偏好时对应字段为 null。 |
 | `PATCH /api/v1/me/profile` | 本人更新 `preferred_locale`（BCP-47）、`preferred_timezone`（IANA），省略保留、null 清除。通过 `profile.updated` 同步。请求语言按有效 `Accept-Language`、个人偏好、部署默认依次选择；离线决策推送优先采用个人偏好；未指定时按推送设备登记语言选择，设备缺失语言则使用部署默认。 |
 | `PUT /api/v1/me/avatar` | 单个 multipart `file` 或二进制 PNG/JPEG/WebP，原图 ≤2 MiB，宽高分别 ≤4096、≤16777216 像素；中心正方形裁切、最大 256×256，不放大，重新编码 PNG（≤512 KiB），剥离所有元数据。非法图像 400，超大请求 413；同规范化内容幂等返回当前 profile（200）。 |
@@ -593,6 +594,7 @@ data: {"event_id":"123","type":"node.registered","user_id":"0123456789abcdef0123
 | collaboration.updated | collaboration | 协作状态或进度更新，载荷为 `operation`、来源 `session_id` 与 `expect_reply`。 |
 | message.created | message | 消息新增、状态/卡片修改或删除；operation、session_id、role（不广播正文） |
 | attachment.updated | attachment | 上传、绑定、草稿/排队消息删除或级联清理；operation、session_id；补同步受影响会话与云空间 |
+| token_usage.updated | token_usage | 仅刷新已打开的 Token 统计页 |
 | cloud_storage.updated | workspace | 会话/派派/项目运行文件清理完成；重新读取云空间快照 |
 | question.updated | session | 决策消息事件携带 `task_id,activity_id,status`，按原卡刷新 |
 | transfer.updated / transfer.signal | transfer | 内存会话创建、状态、字节进度和信令可读；source_node_id、target_node_id、file_name、status、file_size、bytes_transferred |

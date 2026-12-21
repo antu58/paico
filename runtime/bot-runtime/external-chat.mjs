@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import { lstat, mkdir, realpath, rename, rm, writeFile, copyFile, readdir, readFile } from "node:fs/promises";
 import { constants, createReadStream } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
+import { usageReporter } from "./token-usage.mjs";
 import { randomUUID } from "node:crypto";
 import { agyAuthWatcher, agySession, agyUnified, googleBinding, hasAgyCredentials, agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, redactor, cachedAgyFamilies } from "./cloud-agents.mjs";
 import { botKernel, botTurnRules, syncBotContext, withoutCapability, conversationScope, preserveOwnerProjectPaths } from "./bot-context.mjs";
@@ -158,6 +159,7 @@ class ChatResult {
     if(e.method==="thread/compacted"||e.type==="context_compacted"||e.type==="session.reset"||e.subtype==="compact_boundary"||e.params?.item?.type==="contextCompaction")this.contextReset=true;
     if(this.engine==="agy"){
       // Native action details can contain file paths, URLs and whole commands.
+      if(e.event==="result"&&!this.terminal)this.usage(e.result?.usage,"google",true);
       const denied=e.result?.denied_actions??e.denied_actions;
       const actions=Array.isArray(denied)?denied:denied&&typeof denied==="object"?Object.keys(denied):[];
       for(const action of actions){
@@ -508,7 +510,7 @@ export async function externalChat(body,control,ctx){
       prompt=externalPrompt(body,prefix,"",true);
       if(Buffer.byteLength(prefix)>1<<20||Buffer.byteLength(prompt)>8<<20)throw cliError("cli_input_too_large");
       await checkQuota(Buffer.byteLength(prompt));checkAbort();
-      result=await piRPC({home,ref,model,prompt,images,account,ctx,control,project:(text,final)=>projection?.update(text,final)}).catch(error=>{
+      result=await piRPC({home,ref,model,prompt,images,account,ctx,control,usage:usageReporter(body),project:(text,final)=>projection?.update(text,final)}).catch(error=>{
         if(expired)throw Object.assign(new Error("审批已超时，请重新发起。"),{publicCode:"approval_expired"});
         throw error;
       });
@@ -569,6 +571,7 @@ export async function externalChat(body,control,ctx){
       checkArgumentBudget(args);
       const [program,argv]=sandbox(bin,args,{workspace,home,readOnly,workspaceReadOnly:true});
       result=new ChatResult(engine,ref,diagnostics);
+      result.usage=usageReporter(body);
       if(personal&&engine==="agy"&&!await currentAgyAccount(body.user_id,account))rejectAuth();
       await run(program,argv,env,workspace,control,checkAbort,timeout,result,async text=>{
         if(!onDelta)return;

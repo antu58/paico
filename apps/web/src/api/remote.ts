@@ -742,6 +742,13 @@ export function createRemoteApi(base: string): SkiffApi {
   }
   return {
     mode: "remote",
+    async tokenUsage(days,signal) {
+      const identity=authIdentity();
+      const tz=Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const usage=await request<import("./models").TokenUsage>(path("/me/token-usage?days="+days+"&tz="+encodeURIComponent(tz)), "GET", undefined, signal);
+      if (identity!==authIdentity()) throw new DOMException("Account changed","AbortError");
+      return usage;
+    },
     mcp: mcpClient(async <T>(path:string,method:string,body?:unknown,signal?:AbortSignal)=>{
       const identity=authIdentity();
       if (!identity || (cacheIdentity && identity!==cacheIdentity)) throw new RemoteRequestError("Account changed",401);

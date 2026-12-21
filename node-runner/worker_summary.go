@@ -25,6 +25,7 @@ type workerSummary struct {
 	agyStepType        string
 	firstOutput        func()
 	engine             string
+	usage              workerUsage
 	task               string
 	line               []byte
 	dropping           bool
@@ -314,6 +315,8 @@ func (s *workerSummary) event(line []byte) {
 	if s.engine == "gemini" {
 		var e struct {
 			Type, Role, Content, Status string
+			Model                       json.RawMessage
+			Stats                       json.RawMessage
 			SessionID                   string `json:"session_id"`
 			Delta                       bool
 		}
@@ -322,6 +325,7 @@ func (s *workerSummary) event(line []byte) {
 		}
 		switch e.Type {
 		case "init":
+			s.usageModel(e.Model)
 			if sessionIDPattern.MatchString(e.SessionID) {
 				s.sessionRef = e.SessionID
 			}
@@ -334,6 +338,7 @@ func (s *workerSummary) event(line []byte) {
 				s.live.delta(e.Content)
 			}
 		case "result":
+			s.usage.read(s.engine, e.Stats)
 			s.failed = e.Status != "success"
 			if !s.failed {
 				if s.geminiText.file != nil || s.geminiText.err != nil {
@@ -353,6 +358,8 @@ func (s *workerSummary) event(line []byte) {
 	var event struct {
 		Type                  string
 		Summary, Response     string
+		Model                 json.RawMessage
+		Usage                 json.RawMessage
 		Result                json.RawMessage
 		IsError               bool   `json:"is_error"`
 		ToolCallID            string `json:"toolCallId"`
@@ -369,6 +376,7 @@ func (s *workerSummary) event(line []byte) {
 		ThreadID  string `json:"thread_id"`
 		SessionID string `json:"session_id"`
 		Message   struct {
+			Model      json.RawMessage
 			Role       string
 			StopReason string
 			ToolCallID string `json:"toolCallId"`
@@ -387,6 +395,14 @@ func (s *workerSummary) event(line []byte) {
 	if json.Unmarshal(line, &event) != nil {
 		s.observeText(line)
 		return
+	}
+	switch {
+	case s.engine == "claude" && event.Type == "assistant":
+		s.usageModel(event.Message.Model)
+	case s.engine == "claude" && event.Type == "system":
+		s.usageModel(event.Model)
+	case s.engine == "codex" && event.Type == "turn.completed", s.engine == "claude" && event.Type == "result":
+		s.usage.read(s.engine, event.Usage)
 	}
 	var finalText string
 	_ = json.Unmarshal(event.Result, &finalText)
@@ -591,6 +607,7 @@ func (s *workerSummary) agyEvent(line []byte) {
 		Type, Status, Text, Command, Tool, Name string
 		Result                                  struct {
 			ConversationID string `json:"conversation_id"`
+			Usage          json.RawMessage
 			Status         string
 			ExitCode       int `json:"exit_code"`
 			Response       string
@@ -601,6 +618,9 @@ func (s *workerSummary) agyEvent(line []byte) {
 	if json.Unmarshal(line, &event) != nil {
 		s.observeText(line)
 		return
+	}
+	if event.Event == "result" {
+		s.usage.read(s.engine, event.Result.Usage)
 	}
 	if s.profileHome != "" && event.Event == "result" {
 		s.secrets = append(s.secrets, cliSecrets(s.profileHome, s.engine)...)

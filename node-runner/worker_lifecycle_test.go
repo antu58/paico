@@ -121,6 +121,8 @@ func TestWorkerSessionRefsForExternalAdapters(t *testing.T) {
 			if kind == "codex" {
 				first = `{"type":"thread.started","thread_id":"` + ref + `"}` + "\n" + `{"type":"item.completed","item":{"type":"agent_message","text":"` + escaped + `"}}`
 				second = `{"type":"thread.started","thread_id":"` + ref + `"}` + "\n" + `{"type":"item.completed","item":{"type":"agent_message","text":"resumed"}}`
+				first += "\n" + `{"type":"turn.completed","usage":{"input_tokens":30,"output_tokens":12}}`
+				second += "\n" + `{"type":"turn.completed","usage":{"input_tokens":80,"output_tokens":15}}`
 				check = `[ "$1" = exec ] && [ "$2" = resume ] && [ "$3" = ` + ref + ` ]`
 			} else if kind == "claude" {
 				first = `{"type":"system","subtype":"init","session_id":"` + ref + `"}` + "\n" + `{"type":"result","result":"` + escaped + `","session_id":"` + ref + `"}`
@@ -133,8 +135,14 @@ func TestWorkerSessionRefsForExternalAdapters(t *testing.T) {
 			}
 			c, j, _ := localFixture(t, kind, "if "+check+"; then\n  printf '%s\\n' '"+second+"'\nelse\n  printf '%s\\n' '"+first+"'\nfi")
 			conn, frames := workerSocket(t)
+			conn.workerUsage = true
 			q := runJob(context.Background(), c, &cache{}, conn, j)
 			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
+			if kind == "codex" {
+				if u := requireFrame(t, frames, "worker_usage", j.ID).Usage; u == nil || u.ResumeIndex != 0 || u.Input != 30 || u.Output != 12 {
+					t.Fatal(u)
+				}
+			}
 			if q == nil || q.SessionRef != ref {
 				t.Fatalf("session was not captured: %+v", q)
 			}
@@ -147,6 +155,11 @@ func TestWorkerSessionRefsForExternalAdapters(t *testing.T) {
 				t.Fatal(q)
 			}
 			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
+			if kind == "codex" {
+				if u := requireFrame(t, frames, "worker_usage", j.ID).Usage; u == nil || u.ResumeIndex != 1 || u.Input != 50 || u.Output != 3 {
+					t.Fatal(u)
+				}
+			}
 			result := requireFrame(t, frames, protocol.WorkerResult, j.ID)
 			if result.Status != "succeeded" || result.Log != "resumed" {
 				t.Fatal(result)
@@ -168,7 +181,7 @@ func TestAgyResumeRequiresRecordedConversation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c, j, _ := localFixture(t, "agy", "touch unexpected-launch")
 			if tc.saved != "" {
-				if err := saveSessionRef(c, j.ID, j.Engine, tc.saved); err != nil {
+				if err := saveWorkerSession(c, j.ID, j.Engine, tc.saved, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -440,7 +453,7 @@ func TestExternalWorkerResumeRequiresMatchingPublicRef(t *testing.T) {
 				c, j, _ := localFixture(t, kind, `printf x >> launched.txt
 printf '%s\n' '{"type":"result","result":"not a confirmation","session_id":"foreign"}'`)
 				if mode != "missing" {
-					mustSave := saveSessionRef(c, j.ID, kind, "own")
+					mustSave := saveWorkerSession(c, j.ID, kind, "own", nil)
 					if mustSave != nil {
 						t.Fatal(mustSave)
 					}

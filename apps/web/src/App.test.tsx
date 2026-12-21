@@ -3163,6 +3163,32 @@ it("opens the embedded account center in preview without navigating or signing o
   expect(external).not.toHaveBeenCalled();
 });
 
+it("loads Token Usage independently, switches periods and only invalidates usage on SSE",async()=>{
+  let emit:(event?:WorkspaceEvent)=>void=()=>{};
+  vi.spyOn(api as Required<SkiffApi>,"subscribe").mockImplementation(async (_user,_signal,listener)=>{emit=listener;});
+  const load=vi.spyOn(api,"load");
+  const group={id:"one",name:"Ella",total_tokens:1200,models:[{model:"gpt-5",series:"GPT",total_tokens:1200}]};
+  const usage=vi.spyOn(api,"tokenUsage").mockResolvedValue({bots:[group],nodes:[{...group,name:"Mac"}],total_tokens:2400})
+    .mockResolvedValueOnce({bots:[],nodes:[]}).mockRejectedValueOnce(new Error());
+  localStorage.setItem("skiff.language","en");
+  await render();
+  await act(async()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:",",ctrlKey:true,bubbles:true,cancelable:true})));
+  const dialog=document.querySelector(".settings-dialog")!;
+  const button=(label:string)=>[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!;
+  await click(button("Token Usage"));
+  expect(dialog.textContent).toContain("No token usage reported");
+  await click(button("7 days"));
+  await click(button("Retry"));
+  expect(dialog.textContent).toContain("2,400");
+  expect(dialog.textContent).toContain("gpt-5");
+  expect(dialog.textContent).toContain("Mac");
+  await click(button("30 days"));
+  const loads=load.mock.calls.length;
+  await act(async()=>{emit({event_id:"1",type:"token_usage.updated",user_id:"fixture",resource_type:"token_usage",resource_id:"fixture",occurred_at:"",payload:{}});});
+  expect(usage.mock.calls.map(([n])=>n)).toEqual([1,7,7,30,30]);
+  expect(load).toHaveBeenCalledTimes(loads);
+});
+
 it("opens the central settings dialog by shortcut, switches language and tabs without exposing retired directory controls",async()=>{
   bridge.desktop={isDesktop:true,hostname:"Local",appVersion:"0.1.0",runnerStatus:async()=>({running:true,configured:true,node_id:"node-mac",allowed_repos:["/test/desktop"]})} as unknown as DesktopBridge;
   await render();
@@ -3172,7 +3198,7 @@ it("opens the central settings dialog by shortcut, switches language and tabs wi
   expect(document.querySelectorAll(".settings-dialog")).toHaveLength(1);
   expect(dialog.open).toBe(true);expect(dialog.classList.contains("account-center-modal")).toBe(true);
   const button=(label:string)=>[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!;
-  expect(dialog.querySelectorAll(".account-center-nav button")).toHaveLength(3);
+  expect(dialog.querySelectorAll(".account-center-nav button")).toHaveLength(4);
   const language=dialog.querySelector<HTMLSelectElement>('[aria-label="语言"]')!;
   await act(async()=>{language.value="en";language.dispatchEvent(new Event("change",{bubbles:true}));});
   expect(localStorage.getItem("skiff.language")).toBe("en");expect(dialog.textContent).toContain("Settings");

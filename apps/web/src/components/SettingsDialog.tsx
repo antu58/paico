@@ -1,6 +1,6 @@
 import { useToast } from "./Toast";
 import { useState } from "react";
-import { ChevronRight, Info, Laptop, Settings2, Globe, Clock, SunMoon, FolderDown, ShieldCheck } from "lucide-react";
+import { ChartColumn, ChevronRight, Info, Laptop, Settings2, Globe, Clock, SunMoon, FolderDown, ShieldCheck } from "lucide-react";
 import { desktop } from "../desktop";
 import type { Lang, LanguagePreference, Theme } from "../preferences";
 import { isUploadComputer } from "../api/deviceFiles";
@@ -15,7 +15,7 @@ import { UserAvatar } from "./UserAvatar";
 import { SkillCacheSetting, useSkillCacheSetting } from "./SkillCacheSetting";
 import { FolderPermissionsSetting, useFolderPermissionsSetting } from "./FolderPermissionsSetting";
 
-export type SettingsTab = "general" | "device" | "about";
+export type SettingsTab = "general" | "usage" | "device" | "about";
 type Props = {
   lang: Lang;
   preview: boolean;
@@ -34,6 +34,7 @@ type Props = {
   accountEmail?: string;
   openAccount?: () => void;
   avatarUrl?: string | null;
+  usage?: React.ReactNode;
   engineEntry?: React.ReactNode;
   extensionEntries?: React.ReactNode;
   nodes?:Node[];
@@ -115,6 +116,7 @@ export function SettingsDialog(props: Props) {
   const folderPermissions = useFolderPermissionsSetting(preview, tab === "device", lang);
   const tabs = [
     {id: "general", title: t("通用", "General"), icon: Settings2},
+    ...(props.usage ? [{id:"usage", title:t("Token 统计","Token Usage"), icon:ChartColumn}] : []),
     ...(showDevice ? [{id: "device", title: t("本机设备", "Local Device"), icon: Laptop}] : []),
     {id: "about", title: t("关于", "About"), icon: Info},
   ];
@@ -124,6 +126,7 @@ export function SettingsDialog(props: Props) {
         {tabs.map(({id,title,icon:Icon}) => <button key={id} className={tab===id ? "selected" : ""} aria-current={tab===id ? "page" : undefined} onClick={()=>setTab(id as SettingsTab)}><Icon size={17}/>{title}</button>)}
       </nav>
       <section className={"account-center-content settings-content" + (tab === "device" ? "" : " profile-canvas")}>
+        {tab === "usage" && props.usage}
         {tab === "device" && <h3>{tabs.find(item=>item.id===tab)?.title}</h3>}
         {tab === "general" && <>
           {account && <ProfileHero {...props}/>}

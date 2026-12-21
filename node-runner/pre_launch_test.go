@@ -129,7 +129,7 @@ esac`, next, first)
 
 func TestPreLaunchMarkerNeverOverwritesRealSession(t *testing.T) {
 	c, j, _ := localFixture(t, "codex", "exit 0")
-	if err := saveSessionRef(c, j.ID, j.Engine, "real-session"); err != nil {
+	if err := saveWorkerSession(c, j.ID, j.Engine, "real-session", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := savePreLaunchSession(c, j.ID, j.Engine); err != nil {

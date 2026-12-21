@@ -66,7 +66,7 @@ const emit=(text,thinking="fixture reasoning")=>{
     console.log(JSON.stringify({type:"result",result:text,session_id:ref}));
   }else if(engine==="agy"){
     console.log(JSON.stringify({event:"init",conversation_id:ref}));
-    console.log(JSON.stringify({event:"result",result:{status:"SUCCESS",conversation_id:ref,response:text,thinking}}));
+    console.log(JSON.stringify({event:"result",result:{status:"SUCCESS",conversation_id:ref,response:text,thinking,usage:{input_tokens:10,cached_input_tokens:6,output_tokens:3}}}));
   }else console.log(JSON.stringify({type:"result",session_id:ref,text,thinking:"fixture reasoning"}));
 };
 (async()=>{try{
@@ -476,7 +476,7 @@ test("only managed bin installations bypass copying and user quota",async t=>{
 test("member chat isolates native engines, bridges authorized tools, continues, streams, cancels and stages", {timeout:60000},async t=>{
   const base=await realpath(await mkdtemp(join(tmpdir(),"skiff-external-chat-")));
   const root=join(base,"workspaces"),agents=join(base,"cloud-agents"),other=join(root,"d".repeat(32),"private.txt");
-  const calls=[],quotaChecks=[],otherUser="e".repeat(32),markers=[];
+  const usage=[],calls=[],quotaChecks=[],otherUser="e".repeat(32),markers=[];
   const phases=[];
   let leases=0,leaseFailure=0,rejectPublish=false;
   const liveHome=async()=>{
@@ -516,6 +516,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       return json(403,{});
     }
     assert.equal(req.headers.authorization,"Bearer "+secret);
+    if(req.url.endsWith("/token-usage")){usage.push(data);return json(503,{})}
     if(req.url.endsWith("/check")){assert.ok([user,otherUser].includes(data.user_id));quotaChecks.push(data.incoming_bytes)}
     if(req.url.endsWith("/lease")&&leaseFailure)return json(leaseFailure,{error:"callback-private"});
     if(req.url.endsWith("/lease"))leases++;
@@ -573,7 +574,11 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal((await lstat(rules)).mode&0o777,0o400);
       assert.equal(await readFile(rules,"utf8"),"");
       assert.equal((await readFile(join(workspace,"CLAUDE.md"),"utf8")).trim(),"");
+      await wait(()=>usage.length>=2);
       assert.deepEqual(await ok("/chat",body),first);
+      assert.equal(usage.length,2); // upkeep + first chat; no cached replay
+      assert.notEqual(usage[0].run_id,usage[1].run_id);
+      assert.deepEqual(usage[1].usage,{model:"model-one",input_tokens:10,output_tokens:3,seq:1,final:true});
       const second=payload(engine,key,"second fixture",{turn_id:"2".repeat(32),external_session_id:ref,model:" model-two ",thinking:" high ",memory:"updated fixture memory"});
       const resumed=await ok("/chat",second);assert.match(resumed.text,new RegExp("resumed "+engine));redacted(resumed);
       assert.equal(await readFile(join(workspace,"MEMORY.md"),"utf8"),"updated fixture memory");
@@ -627,7 +632,9 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
           memory_sync:{boot:"core",generation:0,current:i>=2?"1":"0",seen:i>=3?"1":"0"}});
         if(mode==="delta")body.memory_delta=[{at:1,remove:0,lines:["new line"]}];
         if(i===4){
+          const before=usage.length;
           const ask=await ok("/chat",{...body,memory:undefined,model:"model-two"});
+          assert.equal(usage.length,before);
           assert.deepEqual(ask,{memory_need_full:true});
           body.model="model-two";
         }

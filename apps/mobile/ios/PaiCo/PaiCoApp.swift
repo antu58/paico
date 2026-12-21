@@ -2020,7 +2020,7 @@ struct PhysicalDevicesEmptyState: View {
     }
 }
 
-private enum SettingsRoute: Hashable { case engine, secrets, mcp }
+private enum SettingsRoute: Hashable { case engine, usage, secrets, mcp }
 
 private struct SettingsDestination: View {
     @EnvironmentObject private var p: Preferences
@@ -2030,6 +2030,12 @@ private struct SettingsDestination: View {
     var body: some View {
         switch route {
         case .secrets: SecretsView()
+        case .usage:
+            TokenUsageView { days in
+                if state.preview { return TokenUsage(total_tokens: nil, bots: [], nodes: []) }
+                let query = HTTPClient.form(["days": String(days), "tz": TimeZone.current.identifier])
+                return try await state.repository.get(Repository.base + "/me/token-usage?" + query)
+            }.id(state.workspace.account?.user_id)
         case .mcp: MCPServersView().id(state.workspace.account?.user_id)
         case .engine:
             if let node = state.deviceWorkspace.nodes.first(where: \.isCloud) {
@@ -2075,6 +2081,15 @@ private struct PaiEngineCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("skiff-pai-engine")
+        }
+        ProfileGroup {
+            NavigationLink(value: SettingsRoute.usage) {
+                SkiffSurfaceRow(title: p.text("Token 统计", "Token Usage"), chevron: true, leading: {
+                    Image(systemName: "chart.bar").foregroundStyle(SkiffTheme.muted).frame(width: 22)
+                })
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("skiff-token-usage")
         }
     }
 }

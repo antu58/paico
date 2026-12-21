@@ -746,6 +746,25 @@ CREATE TABLE memory_tombstones (
 );
 CREATE INDEX memory_withdrawals ON memory_tombstones(user_id,bot_id,withdrawn_at DESC);
 
+CREATE TABLE token_usage (
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    source text NOT NULL CHECK (source IN ('chat','worker')),
+    run_id text NOT NULL,
+    occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    subject_id text NOT NULL,
+    name_snapshot text NOT NULL,
+    engine text NOT NULL,
+    provider text NOT NULL,
+    model text NOT NULL,
+    input_tokens bigint NOT NULL CHECK (input_tokens >= 0),
+    output_tokens bigint NOT NULL CHECK (output_tokens >= 0),
+    seq bigint NOT NULL CHECK (seq > 0),
+    final boolean NOT NULL,
+    PRIMARY KEY (user_id,source,run_id),
+    CHECK (input_tokens + output_tokens > 0)
+);
+CREATE INDEX token_usage_user_time ON token_usage(user_id,occurred_at);
+
 CREATE TABLE workers (
     task_epoch bigint,
     user_id text NOT NULL,

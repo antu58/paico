@@ -166,6 +166,7 @@ extension AppState {
             firstHandshake = false
             initialCloudSnapshotAt = nil
             if !freshCloud { cloudRefresh += 1 }
+            usageRefresh += 1
             notificationReady = true
             requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: !freshCloud,
                         sessionIDs: Set([activeConversation].compactMap { $0 }))
@@ -251,6 +252,7 @@ extension AppState {
         }
     }
     func receiveWorkspaceEvent(_ event: WorkspaceEvent) async {
+        if event.type == "token_usage.updated" { usageRefresh += 1; return }
         if event.type == "question.updated", event.resource_type == "session" {
             if let task = event.payload.task_id, let activity = event.payload.activity_id, let status = event.payload.status {
                 settleDecision(sessionID: event.resource_id, task: task, activity: activity, status: status)

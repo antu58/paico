@@ -273,7 +273,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}()
-	if n.send(protocol.Message{Type: "registered", WorkerProgress: true, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
+	if n.send(protocol.Message{Type: "registered", WorkerProgress: true, SupportsWorkerUsage: true, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
 		return
 	}
 	n.commandMu.Lock()
@@ -354,6 +354,8 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			if nid == "cloud" && validID.MatchString(m.WorkerID) {
 				exec(ctx, a.db, "DELETE FROM worker_workspace_cleanups c USING agent_nodes n WHERE c.user_id=$1 AND c.worker_id=$2 AND c.remove_workspace=$3 AND (n.user_id,n.id,n.connection_id)=(c.user_id,'cloud',$4)", p.UserID, m.WorkerID, m.RemoveWorkspace, n.generation)
 			}
+		case "worker_usage":
+			a.workerTokenUsage(ctx, p.UserID, nid, n.generation, m.WorkerID, m.Usage)
 		case "worker_progress":
 			lang := userLanguage(ctx, a.db, p.UserID)
 			summary := map[string]string{"skills": localized(lang, "正在准备任务技能", "Preparing task skills"), "launch": localized(lang, "正在启动执行器", "Starting execution"), "output": localized(lang, "正在生成任务结果", "Generating results")}[m.Status]

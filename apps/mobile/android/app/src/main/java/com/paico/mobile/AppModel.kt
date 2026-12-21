@@ -193,6 +193,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
     internal val secrets = SecretsApi(auth)
+    internal var usageRefresh by mutableLongStateOf(0)
+        private set
+    internal suspend fun tokenUsage(days: Int) = repository?.tokenUsage(days) ?: throw ApiFailure(401)
     internal val mcp get() = repository?.mcp
     internal var profileNickname by mutableStateOf("")
         private set
@@ -1302,6 +1305,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 onEvent = { event ->
                     if (current()) {
                         if (event == null || (event.type == "node.updated" && event.resourceId == "cloud")) cloudRefresh++
+                        if (event == null || event.type == "token_usage.updated") usageRefresh++
                         if (event == null) clearMemorySaveHints()
                         if (event?.type != MEMORY_SAVE_EVENT_TYPE) event?.let(::receiveNotification)
                         event?.let(::receiveRuntimeActivity)

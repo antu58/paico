@@ -249,6 +249,7 @@ describe("App end-to-end user avatar synchronization", () => {
     harness.apiOverride = {
       ...createPreviewCloud(undefined,()=>{}).api,
       ...previewDeviceTools(()=>[],()=>{}),
+      tokenUsage: async () => ({bots:[],nodes:[]}),
       mcp: previewMcp(),
       secrets: previewSecrets(),
       mode: "remote",

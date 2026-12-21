@@ -641,6 +641,7 @@ type connection struct {
 	liveProgress       liveProgressStore
 	discovery          *agentDiscovery
 	progress           bool
+	workerUsage        bool
 	ws                 *websocket.Conn
 	mu                 sync.Mutex
 	activeWorkers      map[string]bool
@@ -1185,6 +1186,12 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		box.uncertain = true
 	}
 	err, cleanupErr := injection.run(cmd, box, func() { conn.liveProgress.running(j.ID) })
+	result.flush()
+	if conn.workerUsage {
+		if u := result.usage.snapshot(saved, len(j.ResumeHistory)); u != nil {
+			_ = conn.send(protocol.Message{Type: "worker_usage", WorkerID: j.ID, Usage: u})
+		}
+	}
 	if cleanupErr != nil {
 		fail("凭据清理或输出处理失败")
 		return
@@ -1193,7 +1200,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		fail("Agy 登录已失效，请重新登录")
 		return
 	}
-	result.flush()
 	if sealed != nil {
 		result.live.finishDelta()
 	}
@@ -1224,7 +1230,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		sessionRef = promptJob.SessionRef
 	}
 	if sealed == nil && sessionEngine && sessionRef != "" {
-		if err := saveSessionRef(c, j.ID, j.Engine, sessionRef); err != nil {
+		if err := saveWorkerSession(c, j.ID, j.Engine, sessionRef, result.usage.baseline()); err != nil {
 			fail("task session persistence failed")
 			return
 		}
@@ -1455,6 +1461,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	}
 	log.Printf("registered device %s (%s)", c.NodeID, strings.Join(names, ", "))
 	conn.progress = m.WorkerProgress
+	conn.workerUsage = m.SupportsWorkerUsage
 	child, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	operations := newDeviceOperations(child, c, token, conn)

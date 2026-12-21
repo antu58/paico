@@ -34,8 +34,10 @@
         DD0000000000000000000003 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PaiCoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
         DD3900000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceToolsTests.swift; sourceTree = "<group>"; };
         DA6110000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServersTests.swift; sourceTree = "<group>"; };
+        DA6620000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenUsageTests.swift; sourceTree = "<group>"; };
         DD3900000000000000000004 = {isa = PBXBuildFile; fileRef = DD3900000000000000000003; };
         DA6110000000000000000004 = {isa = PBXBuildFile; fileRef = DA6110000000000000000003; };
+        DA6620000000000000000004 = {isa = PBXBuildFile; fileRef = DA6620000000000000000003; };
         DD3900000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceToolsUITests.swift; sourceTree = "<group>"; };
         DA6110000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServersUITests.swift; sourceTree = "<group>"; };
         DD3900000000000000000006 = {isa = PBXBuildFile; fileRef = DD3900000000000000000005; };
@@ -90,8 +92,10 @@
         "BB0000000000000000000004" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000003"; };
         DD3900000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceTools.swift; sourceTree = "<group>"; };
         DA6110000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServers.swift; sourceTree = "<group>"; };
+        DA6620000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenUsage.swift; sourceTree = "<group>"; };
         DD3900000000000000000002 = {isa = PBXBuildFile; fileRef = DD3900000000000000000001; };
         DA6110000000000000000002 = {isa = PBXBuildFile; fileRef = DA6110000000000000000001; };
+        DA6620000000000000000002 = {isa = PBXBuildFile; fileRef = DA6620000000000000000001; };
         "BB0000000000000000000005" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "folder"; "path" = "Desktop"; "sourceTree" = "<group>"; };
         "BB0000000000000000000006" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000005"; };
 		"AA0000000000000000000001" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "folder.assetcatalog"; "path" = "Assets.xcassets"; "sourceTree" = "<group>"; };
@@ -243,6 +247,7 @@
                 "BB0000000000000000000003",
                 DD3900000000000000000001,
                 DA6110000000000000000001,
+                DA6620000000000000000001,
                 "BB0000000000000000000007",
                 "BB0000000000000000000009",
                 "AA0587000000000000000001",
@@ -297,6 +302,7 @@
 				"C20C7C6D8072BE2041F350BD",
 				DD3900000000000000000003,
 				DA6110000000000000000003,
+				DA6620000000000000000003,
 				E50300000000000000000001,
                 F20000000000000000000001,
 			);
@@ -513,6 +519,7 @@
                 "BB0000000000000000000004",
                 DD3900000000000000000002,
                 DA6110000000000000000002,
+                DA6620000000000000000002,
                 "BB0000000000000000000032",
                 E50200000000000000000002,
                 E50100000000000000000002,
@@ -615,6 +622,7 @@
 				"D188FD5FD420DEBC1B4478A0",
 				DD3900000000000000000004,
 				DA6110000000000000000004,
+				DA6620000000000000000004,
 				E50300000000000000000002,
 			);
 			"runOnlyForDeploymentPostprocessing" = 0;

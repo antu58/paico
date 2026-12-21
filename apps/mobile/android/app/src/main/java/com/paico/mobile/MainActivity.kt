@@ -1199,6 +1199,7 @@ private fun SignOutConfirmation(model: AppModel, close: () -> Unit) {
 @Composable
 internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(TabletSettingsPage.General) }
+    var usageOpen by remember { mutableStateOf(false) }
     var mcpOpen by remember { mutableStateOf(false) }
     var secretsOpen by remember { mutableStateOf(false) }
     var engineOpen by rememberSaveable { mutableStateOf(false) }
@@ -1206,6 +1207,7 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     if (accountOpen) AccountCenter(model, true) { accountOpen = false }
     val privacy = page == TabletSettingsPage.Privacy
     fun back() {
+        if (usageOpen) { usageOpen = false; return }
         if (mcpOpen) { mcpOpen = false; return }
         if (secretsOpen) { secretsOpen = false; return }
         if (engineOpen) { engineOpen = false; return }
@@ -1222,7 +1224,8 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
             shadowElevation = if (linear.dark) 16.dp else 10.dp,
             tonalElevation = 0.dp
         ) {
-            if (mcpOpen) McpScreen(model, Modifier.fillMaxWidth(), ::back)
+            if (usageOpen) TokenUsageScreen(model, ::back)
+            else if (mcpOpen) McpScreen(model, Modifier.fillMaxWidth(), ::back)
             else if (secretsOpen) SecretsScreen(model, ::back)
             else if (engineOpen) NodeScreen(model, wide = false) { engineOpen = false }
             else Column(Modifier.fillMaxWidth().background(if (privacy) linear.floating else ProfileStyle.canvas)) {
@@ -1242,6 +1245,7 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                     else {
                         ProfileHero(model) { accountOpen = true }
                         PaiEngineEntry(model) { engineOpen = true }
+                        TokenUsageEntry(model) { usageOpen = true }
                         ProfileCard(model.t("扩展", "Extensions")) {
                             SecretsEntry(model) { secretsOpen = true }
                             ProfileDivider(icon = true)
@@ -1360,6 +1364,12 @@ private fun PaiEngineHeader(model: AppModel) {
 
 @Composable
 fun MeScreen(model: AppModel, wide: Boolean = false) {
+    var usageOpen by remember { mutableStateOf(false) }
+    if (usageOpen) {
+        ReportDetailVisibility(true)
+        TokenUsageScreen(model) { usageOpen = false }
+        return
+    }
     var mcpOpen by remember { mutableStateOf(false) }
     var secretsOpen by remember { mutableStateOf(false) }
     if (mcpOpen) {
@@ -1396,6 +1406,7 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
             ) {
                 ProfileHero(model) { accountOpen = true }
                 PaiEngineEntry(model) { engineOpen = true }
+                TokenUsageEntry(model) { usageOpen = true }
                 ProfileCard(model.t("扩展", "Extensions")) {
                     if (!wide) {
                         MeEntry(model, pageTitle(model, Page.Projects), Page.Projects)

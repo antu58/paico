@@ -452,6 +452,16 @@ type NodeVersion struct {
 	SelfUpdate      bool   `json:"self_update,omitempty"`
 }
 
+// WorkerUsage is one complete snapshot for a launch, not a delta.
+type WorkerUsage struct {
+	ResumeIndex int    `json:"resume_index"`
+	Model       string `json:"model,omitempty"`
+	Input       int64  `json:"input_tokens"`
+	Output      int64  `json:"output_tokens"`
+	Seq         int64  `json:"seq"`
+	Final       bool   `json:"final"`
+}
+
 type Message struct {
 	NodeVersion
 	MessageResources            bool                `json:"message_resources,omitempty"`
@@ -464,6 +474,8 @@ type Message struct {
 	ManagedCLISupported         bool                `json:"managed_cli_supported,omitempty"`
 	ProbeAgentsSupported        bool                `json:"probe_agents_supported,omitempty"`
 	LiveProgress                *WorkerLiveProgress `json:"live_progress,omitempty"`
+	SupportsWorkerUsage         bool                `json:"supports_worker_usage,omitempty"`
+	Usage                       *WorkerUsage        `json:"usage,omitempty"`
 	WorkerProgress              bool                `json:"worker_progress,omitempty"`
 	RemoveWorkspace             bool                `json:"remove_workspace,omitempty"`
 	Path                        string              `json:"path,omitempty"`

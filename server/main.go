@@ -505,6 +505,7 @@ type route struct {
 func (a *app) routes() []route {
 	var all []route
 	add := func(method, path, op string, h http.HandlerFunc) { all = append(all, route{method, path, op, h}) }
+	add("GET", "/api/v1/me/token-usage", "getTokenUsage", a.tokenUsage)
 	add("GET", "/api/v1/me/memory-upkeep", "getMemoryUpkeep", a.memoryUpkeepSettings)
 	add("PATCH", "/api/v1/me/memory-upkeep", "updateMemoryUpkeep", a.memoryUpkeepSettings)
 	add("GET", "/api/v1/secrets", "listSecrets", a.secretsHTTP)
@@ -685,6 +686,7 @@ func (a *app) handler() http.Handler {
 	m.HandleFunc("GET /internal/cloud-node/users", a.sharedUsers)
 	m.HandleFunc("POST /internal/cloud-node/storage/{action}", a.nodeAuth(a.workerStorage, nil))
 	m.HandleFunc("POST /internal/cloud-node/workers/{id}/admit", a.nodeAuth(a.admitCloudAgent, nil))
+	m.HandleFunc("POST /internal/v1/token-usage", a.chatTokenUsage)
 	m.HandleFunc("POST /internal/v1/approvals", a.requestApproval)
 	m.HandleFunc("POST /internal/tools/{tool}", a.internalTool)
 	m.HandleFunc("POST /internal/v1/cloud-model/{op}", a.modelBridge)

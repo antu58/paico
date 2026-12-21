@@ -1,0 +1,18 @@
+.usage-entry { margin-top: 16px; }
+.usage-entry svg:last-child { margin-left: auto; }
+.usage-panel { font-variant-numeric: tabular-nums; }
+.usage-period { display: flex; padding: 3px; border-radius: 12px; background: var(--profile-card); }
+.usage-period button { flex: 1; border-radius: 9px; min-height: 36px; color: var(--muted); }
+.usage-period button:hover { background: var(--hover); }
+.usage-period button[aria-pressed=true] { background: var(--selection-bg); color: var(--text); font-weight: 550; }
+.usage-panel > p, .usage-total { text-align: center; padding: 16px 0 0; color: var(--muted); }
+.usage-panel > p button { color: var(--accent-text); min-height: 44px; }
+.usage-total strong { display: block; font-size: 30px; margin-top: 4px; color: var(--text); }
+.usage-group { margin: 0 16px; padding-block: 12px; }
+.usage-group + .usage-group { border-top: 1px solid var(--profile-separator); }
+.usage-group > * { display: flex; justify-content: space-between; gap: 16px; }
+.usage-group > div { color: var(--muted); margin-top: 5px; font-size: 13px; }
+.usage-group span { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px), (pointer: coarse) {
+  .usage-period button { min-height: 44px; }
+}

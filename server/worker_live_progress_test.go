@@ -30,7 +30,7 @@ func connectProgressFixture(t *testing.T, f *collaborationFixture, node string, 
 		WorkerLiveProgressSupported: supported, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
 	var reply protocol.Message
 	must(ws.ReadJSON(&reply))
-	if reply.Type != "registered" {
+	if reply.Type != "registered" || !reply.SupportsWorkerUsage {
 		t.Fatal(reply)
 	}
 	f.a.nodesMu.Lock()
