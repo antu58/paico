@@ -282,6 +282,7 @@ module.exports = async (page, {output=process.env.SKIFF_QA_DIR, native=false}={}
       await button(header(p),"关闭会话 接口联调").click();await button(confirm,"确认关闭").click();
       await row(p,"接口联调").waitFor({state:"detached"});
       await button(header(p),"展开派派详情").click();
+      await button(panel(p),"历史会话").click();
       await button(panel(p),"打开会话 接口联调").click();
       await panel(p).waitFor({state:"detached"});
       await row(p,"接口联调").waitFor();

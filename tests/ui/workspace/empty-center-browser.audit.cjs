@@ -117,6 +117,7 @@ async function run() {
           if(mobile) assert.equal(await loc(".session-select option[value='']").textContent(),t("空白新会话","New chat"));
           // In Electron wide mode the inline details pane is already open.
           if(!await loc(".bot-panel:visible").count()) await loc(mobile?".topbar-actions":".workspace-titlebar-actions").getByRole("button",{name:mobile?t("展开 派派详情","Expand Pai Details"):t("展开派派详情","Expand Pai Details"),exact:true}).click();
+          await loc(".bot-panel").getByRole("button",{name:t("历史会话","Chat history"),exact:true}).click();
           await check("history",".bot-panel .panel-scroll",".sessions-empty");
           await loc(".bot-panel").getByRole("button",{name:t("信息","Info"),exact:true}).click();
           await loc(".bot-panel .section-empty").filter({hasText:t("暂无连接器","No connectors")}).waitFor();
@@ -152,7 +153,7 @@ async function run() {
             await loc(".session-tab.active .session-tab-close").click();
             await loc(".chat-scroll .empty .primary").waitFor();
             if(await loc(".bot-panel:visible").count()) {
-              await loc(".bot-panel").getByRole("button",{name:t("会话","Chats"),exact:true}).click();
+              await loc(".bot-panel").getByRole("button",{name:t("历史会话","Chat history"),exact:true}).click();
               // Closing a never-sent draft should leave the history empty.
               await loc(".sessions-empty").waitFor();
               assert.equal(await loc(".all-session-row").count(),0);

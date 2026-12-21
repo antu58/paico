@@ -52,6 +52,7 @@ async function audit(page, {url, width, theme, lang, path, stacked, retry = fals
     else await button(page, t("展开派派详情","Expand Pai Details")).click();
   }
   if (path === "history") {
+    await button(panel,t("历史会话","Chat history")).click();
     const trash = title => button(panel, t("删除会话 ","Delete chat ") + title);
     const read = trash("Release notes");
     await read.locator(".lucide-trash2").waitFor();

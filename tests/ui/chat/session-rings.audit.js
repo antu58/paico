@@ -90,7 +90,7 @@ module.exports = async (page) => {
     await page.bringToFront();
     await page.waitForFunction(() => document.querySelector(".session-tabs .complete-unread"));
     await button(header(), "展开派派详情").click();
-    await panel().waitFor();
+    await button(panel(), "历史会话").click();
     for (const [i, [title, state]] of states.entries()) {
       await verifyShortcut(row(title), state, colors[theme][i]);
       await verify(header().getByRole("tab", { name: "艾拉 · " + title }), state, colors[theme][i]);
@@ -108,6 +108,7 @@ module.exports = async (page) => {
     await screenshot(theme + "-390-sidebar");
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "展开 派派详情", exact: true }).click();
+    await button(panel(), "历史会话").click();
     for (const [i, [title, state]] of states.entries()) await verify(button(panel(), "打开会话 " + title), state, colors[theme][i]);
     await screenshot(theme + "-390-details");
     await page.keyboard.press("Escape");

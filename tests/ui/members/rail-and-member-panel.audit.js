@@ -93,6 +93,7 @@ module.exports = async (page) => {
     assert(brand.width === 26 && brand.height === 26 && brand.x === 11 && brand.y === 8, "Brand icon not centered in the 48×42px region");
     await button(header(), "展开派派详情").click();
     await page.locator(".web-member-drawer").evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+    await button(panel(), "历史会话").click();
     assert(await panel().locator(".panel-title, .bot-identity, .avatar").count() === 0, "Redundant panel header");
     assert(await panel().locator(".panel-close svg.lucide-x").count() === 1, "Missing drawer close");
     assert(await panel().evaluate(el => el.firstElementChild.classList.contains("tabs")), "Tabs must be first");
