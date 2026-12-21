@@ -36,7 +36,9 @@ class NodeScreenUiTest {
             title.assertDoesNotExist()
             compose.onNodeWithContentDescription(if (zh) "智能体使用说明" else "About agents").performScrollTo().performClick()
             title.assertIsDisplayed()
-            compose.onNodeWithText(if (zh) "工作文件夹" else "work folder", substring = true).assertIsDisplayed()
+            compose.onNode(hasAnyAncestor(isDialog()) and hasText(
+                if (zh) "添加对应的工作文件夹" else "add the relevant work folder", substring = true
+            )).assertIsDisplayed()
             captureUxScreenshot("667-help-$theme")
             compose.onNodeWithText(if (zh) "关闭" else "Close").performClick()
             title.assertDoesNotExist()

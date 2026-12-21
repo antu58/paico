@@ -5323,4 +5323,4 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .local-setup .section-heading + .managed-cli { border-top-left-radius:12px; border-top-right-radius:12px; }
 .local-setup .managed-cli:last-child { border-bottom-left-radius:12px; border-bottom-right-radius:12px; }
 .local-setup .managed-cli + .managed-cli { border-top:1px solid var(--line); }
-.local-setup .section + .section { margin-top:20px; }
+.local-setup .working-folders { margin-top:20px; }

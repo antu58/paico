@@ -482,10 +482,15 @@ it("667 requires current local capabilities and an accessible work folder before
  Object.assign(node,{local:true,owned:true,online:true,device_type:"desktop",supports_agents:true});
  node.agents=[{kind:"codex",agent_id:"agent",enabled:false,ready:true,runnable:true}];
  const mutate=vi.fn(async()=>true);
- const draw=async(probe:Partial<AgentCapability>,ready=true)=>{
+ const list=vi.fn(async(_user:string)=>[] as string[]);
+ const add=vi.fn(async()=>["/fixture/one"]);
+ let finish!:(paths:string[])=>void;
+ const remove=vi.fn(()=>new Promise<string[]>(resolve=>{finish=resolve;}));
+ bridge.desktop={isDesktop:true,workingFoldersList:list,workingFoldersAdd:add,workingFoldersRemove:remove} as unknown as DesktopBridge;
+ const draw=async(probe:Partial<AgentCapability>)=>{
    node.agent_probes=[{engine:"codex",managed:true,found:true,runnable:true,available:true,status:"ready",...probe}];
    await act(async()=>root.render(<ToastProvider lang="en"><LocalSetup state={state} lang="en" mutate={mutate}
-     close={()=>{}} workFolders={()=>({ready,section:<section>Folder fixture</section>})}/></ToastProvider>));
+     close={()=>{}}/></ToastProvider>));
  };
  const dialog=()=>document.querySelector("dialog")!;
  const done=()=>dialog().textContent!.includes("Done");
@@ -503,13 +508,25 @@ it("667 requires current local capabilities and an accessible work folder before
  expect(mutate).toHaveBeenCalledWith({type:"node.agent.enable",engine:"codex",node_id:node.node_id,enabled:true});
  expect(done()).toBe(false);
  node.agents[0].enabled=true;
- await draw({},false);expect(done()).toBe(false);
+ await draw({});expect(done()).toBe(false);
+ expect(list).toHaveBeenCalledWith(state.account!.user_id);
+ const addFolder=()=>act(async()=>dialog().querySelector<HTMLButtonElement>(".working-folders button")!.click());
+ await addFolder();expect(done()).toBe(true);
+ await act(async()=>dialog().querySelector<HTMLButtonElement>(".working-folder button")!.click());
+ expect(done()).toBe(false);
+ await act(async()=>finish([]));expect(done()).toBe(false);
+ await addFolder();expect(done()).toBe(true);
+ list.mockResolvedValueOnce(["/fixture/one"]);
  node.online=false;await draw({});expect(done()).toBe(false);
  node.online=true;await draw({status:undefined});expect(done()).toBe(false);
  await draw({managed:false});expect(done()).toBe(false);
  node.agents[0].ready=undefined;await draw({});expect(done()).toBe(false);
  node.agents[0].ready=true;await draw({status:"update_available"});expect(done()).toBe(true);
  expect(dialog().textContent).toContain("Update");
+ state.account={...state.account!,user_id:"next"};
+ await draw({});expect(done()).toBe(false);
+ expect(list).toHaveBeenLastCalledWith("next");
+ expect(dialog().textContent).not.toContain("/fixture/one");
  node.local=false;await draw({});expect(done()).toBe(false);
- expect(dialog().textContent).not.toContain("Folder fixture");
+ expect(dialog().querySelector(".working-folders")).toBeNull();
 });

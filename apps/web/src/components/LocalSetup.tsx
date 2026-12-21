@@ -1,8 +1,8 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useState } from "react";
 import { Monitor } from "lucide-react";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
-import type { Node, Session, Workspace } from "../api/models";
+import type { Session, Workspace } from "../api/models";
 import { supportedAgents } from "../api/agentModels";
 import { desktop } from "../desktop";
 import type { Mutate } from "./BotView";
@@ -10,12 +10,7 @@ import { AgentHelp } from "./AgentHelp";
 import { ManagedCLI } from "./ManagedCLI";
 import { DialogActions, Modal } from "./overlays";
 import { Section } from "./ui";
-
-// Only the owner of the work-folder UI can attest to an accessible grant.
-export type WorkFolders = (node:Node, user:string, lang:"zh"|"en") => {
-  section: ReactElement;
-  ready: boolean;
-};
+import { WorkingFoldersPanel } from "./WorkingFoldersPanel";
 
 function firstEllaChat(state:Workspace, session:Session) {
   if (!state.account || state.offline || state.bots.length !== 1 || state.bots[0].kind !== "secretary" ||
@@ -49,20 +44,25 @@ export function useFirstChat(state:Workspace, session:Session | undefined, eligi
   return key && active === key ? key : undefined;
 }
 
-export function LocalSetup({state, lang, mutate, workFolders, close}: {
-  state:Workspace; lang:"zh"|"en"; mutate:Mutate; workFolders:WorkFolders; close:()=>void;
+export function LocalSetup({state, lang, mutate, close}: {
+  state:Workspace; lang:"zh"|"en"; mutate:Mutate; close:()=>void;
 }) {
   const [view,setView] = useState<"hint"|"open"|"closed">("hint");
   const t = (zh:string,en:string) => lang === "zh" ? zh : en;
   const node = state.nodes.find(n => n.local && n.type === "device" && n.device_type === "desktop" && n.owned && !n.ephemeral);
   const rows = node?.supports_agents ? node.agent_probes?.filter(p => p.managed) : undefined;
-  const folders = node && workFolders(node,state.account!.user_id,lang);
+  const userId = state.account?.user_id;
+  const scope = node?.online && !state.offline && userId ? userId + ":" + node.node_id : undefined;
+  const [granted,setGranted] = useState<string>();
+  if (granted && granted !== scope) setGranted(undefined);
   const enabled = node?.agents.filter(a => a.enabled && rows?.some(row => row.engine === a.kind)).length;
-  const ready = folders?.ready && node?.online && !state.offline && rows?.some(p =>
+  const agentReady = scope && node && rows?.some(p =>
     (p.status === "ready" || p.status === "update_available") && p.found && p.runnable && p.available && !p.progress &&
     node.agents.some(a => a.kind === p.engine && a.enabled && a.ready && a.runnable && a.auth_status !== "unauthenticated")
   );
-  if (view === "hint" && ready) setView("closed");
+  // The workspace can suppress a redundant hint. Only the live panel can confirm setup.
+  if (view === "hint" && agentReady && node?.working_folders?.length) setView("closed");
+  const ready = agentReady && granted === scope;
   if (view === "closed") return null;
   function dismiss() {
     setView("closed");
@@ -94,7 +94,8 @@ export function LocalSetup({state, lang, mutate, workFolders, close}: {
             name={supportedAgents.find(a => a.engine === row.engine)?.name || row.engine}
             toggle={enabled => mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}/>)}
       </Section>
-      {folders?.section}
+      {scope && userId && <WorkingFoldersPanel key={scope} lang={lang} userId={userId} local embedded
+        onStateChange={({count,loading}) => setGranted(!loading && count > 0 ? scope : undefined)}/>}
       <DialogActions>
         <button className={ready ? "primary" : "secondary ghost"} onClick={dismiss}>
           {ready ? t("完成","Done") : t("稍后再配置","Set up later")}

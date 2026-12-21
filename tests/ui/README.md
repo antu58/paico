@@ -83,11 +83,12 @@ python3 tests/run.py ui/chat/message-resource.audit.cjs electron dark artifact/v
 
 ### 本机新手提示与智能体帮助
 
-构建 `npm --prefix apps/desktop run build`，用 `VITE_MODE=preview npm --prefix apps/web run dev -- --host 127.0.0.1 --port 46771 --strictPort` 启动预览，另起端口 46772。设置 `NODE_PATH` 让 Node 能解析 Playwright，`ELECTRON_PATH` 指向桌面依赖的 Electron 可执行文件。使用本机已安装的 Chrome。运行后停止本次预览。
+从根目录构建正式 Web 和桌面端，无需启动服务或设置预览开关。设置 `NODE_PATH` 让 Node 能解析 Playwright，`ELECTRON_PATH` 指向桌面依赖的 Electron 可执行文件。使用本机已安装的 Chrome。
 
 ```sh
+npm --prefix apps/web run build && npm --prefix apps/desktop run build
 OUT=$(python3 tests/run.py --start) || exit 1
-SKIFF_QA_DIR="$OUT/browser" SKIFF_QA_URL=http://127.0.0.1:46771 SKIFF_QA_RESTART_URL=http://127.0.0.1:46772 node tests/ui/devices/local-setup.audit.cjs
+SKIFF_QA_DIR="$OUT/browser" node tests/ui/devices/local-setup.audit.cjs
 ```
 
-浏览器使用临时存储。Electron 使用独立目录、真实 preload 与偏好存储函数，重启时更换端口。只在测试入口注入预览账号、工具状态和无授权的工作文件夹分区。验收首屏、关闭和跳过、直接发送、草稿、换号、重启、旧会话、离线、从设备继续、问号键盘操作和浮层边界。未提供真实工作文件夹组件时正式入口不展示。模拟结果不能证明目录授权、真实工具安装、登录或派工成功。
+浏览器使用临时存储，拦截请求，读取本地正式构建并返回合成业务数据。Electron 测试外壳使用独立目录、真实 preload 与偏好存储函数，重启时更换端口。验收首屏、关闭跳过、直接发送、草稿、恢复前台、弹层切号、重启、旧会话、离线、从设备继续、问号键盘操作和浮层边界。工作文件夹使用正式组件，模拟多选、取消、失败重试、失效和移除返回值。不运行正式主进程、访问个人凭据或调用系统目录选择器。模拟结果不能证明真实授权、工具安装、登录或派工成功。

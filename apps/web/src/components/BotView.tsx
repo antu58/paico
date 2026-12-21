@@ -1,4 +1,4 @@
-import { LocalSetup, useFirstChat, type WorkFolders } from "./LocalSetup";
+import { LocalSetup, useFirstChat } from "./LocalSetup";
 import { useCopyText } from "./useCopyText";
 import type { LiveChatStore } from "../api/chatStreams";
 import { useComposerMentions } from "./ComposerMentions";
@@ -340,7 +340,6 @@ function ComposerOverlay({scroll, children}: {scroll: React.RefObject<HTMLDivEle
 export function BotView({
   lang = "zh",
   notificationsReady = false,
-  workFolders,
   state,
   bot,
   session,
@@ -394,7 +393,6 @@ export function BotView({
 }: {
   lang?: "zh" | "en";
   notificationsReady?: boolean;
-  workFolders?: WorkFolders;
   state: Workspace;
   bot: Bot;
   session?: Session;
@@ -657,7 +655,7 @@ export function BotView({
   const selecting=Boolean(uploadingSelections[session?.session_id||""]);
   const hasDraft=hasDraftContent(composerDraft?.read() ?? "",attachmentDrafts,localFiles);
   const reply=composerDraft?.reply;
-  const firstChat = useFirstChat(state, session, !!workFolders && desktop && !running && !outbox.length && !reply && !messageJump, hasDraft);
+  const firstChat = useFirstChat(state, session, desktop && !running && !outbox.length && !reply && !messageJump, hasDraft);
   const original=reply && replySource(session,reply);
   const answering=reply?.kind==="question";
   const replying=outbox.some(t=>t.reply);
@@ -866,8 +864,8 @@ export function BotView({
                   <Avatar bot={bot} variant="circle" size={62} />
                   <p>{firstChat ? (zh ? "今天想一起做点什么？" : "What would you like to work on today?") :
                     (zh ? "告诉派派你想完成什么，开始协作。" : "Tell your Pai what you want to accomplish.")}</p>
-                  {firstChat && workFolders && <LocalSetup key={firstChat} state={state} lang={lang} mutate={mutate}
-                    workFolders={workFolders} close={() => requestAnimationFrame(() => composerInput.current?.focus({preventScroll:true}))}/>}
+                  {firstChat && <LocalSetup key={firstChat} state={state} lang={lang} mutate={mutate}
+                    close={() => requestAnimationFrame(() => composerInput.current?.focus({preventScroll:true}))}/>}
                   {!session && (
                     <button className="primary" onClick={newSession}>
                       {lang==="zh"?"新建会话":"New chat"}

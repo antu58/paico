@@ -1,11 +1,10 @@
-// Run against VITE_MODE=preview dev server after building desktop. No real account, CLI or folder grants.
+// Build web and desktop first. Only static build assets and synthetic API/IPC responses are used.
 const {chromium, _electron} = require("playwright");
 const assert = require("node:assert/strict");
 const {join,resolve} = require("node:path");
 const {mkdirSync,mkdtempSync} = require("node:fs");
 const {createHash} = require("node:crypto");
-const out=resolve(process.env.SKIFF_QA_DIR), url=new URL(process.env.SKIFF_QA_URL);
-assert.equal(url.hostname,"127.0.0.1");
+const out=resolve(process.env.SKIFF_QA_DIR), dist=resolve(__dirname,"../../../apps/web/dist");
 mkdirSync(out,{recursive:true});
 const profile=mkdtempSync(join(out,"profile-"));
 const errors=[];
@@ -15,56 +14,91 @@ async function run(platform,restart=false) {
     args:[join(__dirname,"local-setup-electron.cjs"),"--user-data-dir="+profile,"--use-mock-keychain","--disable-background-networking"]})
     : await chromium.launch({channel:"chrome"});
   try {
-    const page=electron ? await app.firstWindow() : await app.newPage();
+    const page=electron ? await app.firstWindow() : await app.newPage({serviceWorkers:"block"});
     page.setDefaultTimeout(7000);
     page.on("pageerror", e=>errors.push(e.message));
-    const origin=restart ? process.env.SKIFF_QA_RESTART_URL : url.origin;
-    assert.equal(new URL(origin).hostname,"127.0.0.1");
-    let scenario;
+    const origin=restart ? "http://127.0.0.1:46772" : "http://127.0.0.1:46771";
+    let user,workspace,mac;
+    const calls=[];
+    const control=patch=>app.evaluate((_,values)=>Object.assign(globalThis.qa,values)&&true,patch);
     await page.route("**/*",async route=>{
-      const u=new URL(route.request().url());
-      if(u.origin!==origin || /^\/(api|identity-api|oauth2|notifications|push)\//.test(u.pathname))return route.abort();
-      if(u.pathname!=="/src/main.tsx")return route.continue();
-      const response=await route.fetch();
-      const source=await response.text();
-      assert.match(source,/"VITE_MODE": "preview"/);
-      const seed=`
-        import {previewSeed} from "/src/api/seed.ts";
-        import {emptySession} from "/src/api/sessions.ts";
-        const {user,lang,theme,mode,welcome}= ${JSON.stringify(scenario)};
-        localStorage.setItem("skiff.language",lang);
-        localStorage.setItem("skiff.theme",theme);
-        const s=previewSeed(lang);
-        s.account.user_id=user;
-        s.bots=s.bots.filter(b=>b.kind==="secretary");
-        const chat=emptySession("667",s.bots[0].bot_id);
-        if(["welcome","history","read"].includes(mode)) {
-          chat.messages.push({message_id:welcome,role:"assistant",content:"Ella",created_at:chat.updated_at});
-          chat.unread_count=1;
-          if(mode==="history")chat.messages[0].message_id="different";
-          if(mode==="read")chat.last_read_at=chat.updated_at;
+      const req=route.request(), u=new URL(req.url()), path=u.pathname;
+      if(u.origin!==origin)return route.abort();
+      if(path==="/seed")return route.fulfill({contentType:"text/html",body:"<!doctype html>"});
+      if(path==="/")return route.fulfill({path:join(dist,"index.html")});
+      if(/^\/(assets|flat-avatars|soft-avatars)\//.test(path)||path==="/theme-init.js"||/^\/icon-\w+.svg$/.test(path))
+        return route.fulfill({path:join(dist,path)});
+      const send=json=>route.fulfill({json});
+      if(path==="/api/me")return send({user_id:user,subject:user});
+      if(path==="/api/v1/workspace")return send(workspace);
+      if(path==="/api/v1/bot-avatars")return send([]);
+      if(path==="/api/v1/nodes/register-device")return send({});
+      const chat=workspace.sessions[0];
+      if(path==="/api/v1/sessions/667/read"){
+        chat.unread_count=0;
+        chat.last_read_at=chat.updated_at;
+        return send({});
+      }
+      if(path==="/api/v1/nodes/node-mac/agents"){
+        if(req.method()==="POST"){
+          calls.push("enable");
+          mac.agents=[{id:"local",engine:"codex",enabled:true,ready:true,runnable:true}];
         }
-        Object.assign(s,{sessions:[chat],projects:[],groups:[],tasks:[],workers:[],collaborations:[],schedules:[]});
-        const mac=s.nodes.find(n=>n.node_id==="node-mac");
-        Object.assign(mac,{local:!!window.skiffDesktop,owned:true,agents:[],device_type:"desktop",online:mode!=="offline",
-          supports_agents:true,supports_terminal:true,agent_probes:["codex","agy","claude","gemini"].map((engine,i)=>({
-          engine,managed:true,status:["not_installed","needs_login","ready","update_available"][i],
-          found:i>0,runnable:i>1,available:i>1}))});
-        s.nodes=s.nodes.filter(n=>n.type==="cloud"||n===mac);
-        if(mode==="unbound")Object.assign(mac,{local:true,owned:false});
-        localStorage.setItem("skiff.preview.v2.pool",JSON.stringify(s));
-        const workFolders=()=>({ready:false,section:jsxDEV("section",{className:"section",children:lang==="zh"?"工作文件夹授权":"Work folder access"})});
-        root.render(jsxDEV(App,mode==="baseline"?{}:{workFolders}));
-      `;
-      await route.fulfill({response,body:source.split("async function start()")[0]+seed});
+        return send(mac.agents);
+      }
+      if(path==="/api/v1/nodes/node-mac/cli/codex"){
+        calls.push(req.postDataJSON().action);
+        return send({});
+      }
+      if(path==="/api/v1/bots/ella/chat"){
+        const body=req.postDataJSON();
+        calls.push("chat");
+        const message={id:"sent",content:body.message,client_message_id:body.client_message_id,role:"user",created_at:chat.updated_at};
+        chat.messages.push(message);
+        return send({message,session:chat,queued:false});
+      }
+      if(path.endsWith("/tools")||path==="/api/v1/bots/ella/connectors")return send([]);
+      return route.abort();
     });
     const hint=page.locator(".setup-hint"), panel=page.locator(".local-setup"), field=page.locator(".composer textarea");
     const shot=name=>page.screenshot({path:join(out,platform+"-"+name+".png"),animations:"disabled"});
+    function setWorkspace(id,mode,lang) {
+      user=id;
+      const now=new Date().toISOString();
+      const chat={id:"667",bot_id:"ella",title:"新会话",messages:[],updated_at:now,last_message_at:now,status:"idle",unread_count:0};
+      if(["welcome","history","read"].includes(mode)){
+        const welcome=createHash("sha256").update(user+":initial-welcome").digest("hex").slice(0,32);
+        chat.messages.push({id:mode==="history"?"other":welcome,role:"assistant",content:"Ella",created_at:now});
+        chat.unread_count=1;
+        if(mode==="read")chat.last_read_at=now;
+      }
+      mac={node_id:"node-mac",name:"MacBook Pro",owned:true,agents:[],device_type:"desktop",online:mode!=="offline",
+        supports_agents:true,supports_terminal:true,agent_probes:["codex","agy","claude","gemini"].map((engine,i)=>({
+          engine,managed:true,status:["not_installed","needs_login","ready","update_available"][i],
+          found:i>0,runnable:i>1,available:i>1}))};
+      if(mode==="ready"){
+        mac.agents=[{id:"local",engine:"claude",enabled:true,ready:true,runnable:true}];
+        mac.working_folders=["/Demo/Design"];
+      }
+      workspace={sessions:[chat],projects:[],groups:[],tasks:[],workers:[],collaborations:[],skills:[],schedules:[],
+        cloud_setup:{user_managed_models:false,auth_mode:"platform_managed",setup_required:false,logged_in_count:1},
+        bots:[{id:"ella",kind:"secretary",role_type:"secretary",name:lang==="zh"?"艾拉":"Ella",avatar:"mascot:ella"}],
+        nodes:mode==="unbound"?[]:[mac]};
+    }
     async function open(user,mode="welcome",lang="zh",width=1280) {
       const theme=lang==="zh"?"light":"dark";
-      scenario={user,mode,lang,theme,welcome:createHash("sha256").update(user+":initial-welcome").digest("hex").slice(0,32)};
       await page.setViewportSize({width,height:width<800?710:840});
-      await page.goto(origin+"/?previewCloud=pool");
+      await page.goto(origin+"/seed");
+      await page.evaluate(({lang,theme})=>{
+        localStorage.setItem("skiff.language",lang);
+        localStorage.setItem("skiff.theme",theme);
+        if(!window.skiffDesktop)localStorage.setItem("skiff.auth.session",JSON.stringify({
+          token:"fixture",name:"Demo",email:"demo@example.invalid",expiresAt:Date.now()+3600000
+        }));
+      },{lang,theme});
+      if(electron)await control({user,pick:"cancel"});
+      setWorkspace(user,mode,lang);
+      await page.goto(origin+"/");
       await field.waitFor();
       if(electron) await page.evaluate(async()=>{
         await window.skiffDesktop.runnerStatus();
@@ -122,12 +156,11 @@ async function run(platform,restart=false) {
     await shot("panel");
     await help(true,"panel-help");
     async function probe(change) {
-      await page.evaluate(change=>{
-        const key="skiff.preview.v2.pool",state=JSON.parse(localStorage.getItem(key));
-        Object.assign(state.nodes.find(n=>n.node_id==="node-mac").agent_probes[0],change);
-        localStorage.setItem(key,JSON.stringify(state));
-        dispatchEvent(new StorageEvent("storage",{key}));
-      },change);
+      Object.assign(mac.agent_probes[0],change);
+      const sync=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/v1/workspace");
+      await page.waitForTimeout(320); // Existing foreground event debounce is 300 ms.
+      await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+      await sync;
     }
     await probe({progress:{action:"install",bytes:31,total:100}});
     await panel.getByText(/31%/).waitFor();
@@ -137,7 +170,9 @@ async function run(platform,restart=false) {
     await shot("download-error");
     await probe({progress:null});
     await panel.getByText(/下载失败/).waitFor({state:"hidden"});
-    await panel.getByText("安装",{exact:true}).click();
+    await Promise.all([page.waitForResponse(r=>r.url().endsWith("/cli/codex")),panel.getByText("安装",{exact:true}).click()]);
+    assert.deepEqual(calls,["install"]);
+    await probe({found:true,status:"needs_login"});
     await panel.locator(".managed-cli").first().getByText("登录",{exact:true}).waitFor();
     assert.equal(await panel.getByRole("switch",{checked:true}).count(),0);
     await probe({status:"ready",found:true,runnable:true,available:true});
@@ -148,17 +183,60 @@ async function run(platform,restart=false) {
     await panel.locator(".agent-more").first().click();
     await panel.getByText("卸载",{exact:true}).click({trial:true});
     await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
+    const folders=panel.locator(".working-folders"), add=folders.getByRole("button",{name:"添加文件夹"});
+    const done=panel.getByText("完成",{exact:true});
+    async function pick(mode) {
+      await control({pick:mode});
+      await add.click();
+      await panel.locator('.working-folders[aria-busy="false"]').waitFor();
+    }
+    await pick("cancel");
+    assert.equal(await folders.locator(".working-folder").count(),0);
+    assert.equal(await done.count(),0);
+    await pick("fail");
+    await folders.getByRole("alert").waitFor();
+    await shot("folder-error");
+    await control({pick:"cancel"});
+    await folders.getByRole("button",{name:"重试"}).click();
+    await folders.getByRole("alert").waitFor({state:"hidden"});
+    await pick("multi");
+    await done.waitFor();
+    assert.equal(await folders.locator(".working-folder").count(),2);
+    await shot("ready");
+    await folders.getByRole("button",{name:"移除 /Demo/PaiCo"}).click();
+    await folders.getByText("/Demo/PaiCo",{exact:true}).waitFor({state:"hidden"});
+    await folders.getByText("/Demo/Design",{exact:true}).waitFor();
+    await pick("expired");
+    await done.waitFor({state:"hidden"});
+    assert.equal(await folders.locator(".working-folder").count(),0);
+    await pick("multi");
+    await done.click();
     await hint.waitFor({state:"hidden"});
     assert.equal(await field.inputValue(),"草稿");
     await devices("resume");
     await page.getByRole("switch",{name:"Codex",checked:true}).waitFor();
+    await page.getByRole("button",{name:"移除 /Demo/PaiCo"}).click();
+    await page.getByText("/Demo/PaiCo",{exact:true}).waitFor({state:"hidden"});
+    await page.getByText("/Demo/Design",{exact:true}).waitFor();
     await open("another","blank","en",805);
     await hint.waitFor();await shot("english");
     await hint.locator(".primary").click();
     await panel.waitFor();await shot("english-panel");
     await help(true,"english-help");
-    await panel.getByRole("button",{name:"Set up later"}).click();
+    await control({pick:"multi"});
+    await folders.getByRole("button",{name:"Add folders"}).click();
+    await folders.getByText("/Demo/Design",{exact:true}).waitFor();
+    setWorkspace("switched","blank","en");
+    await app.evaluate(()=>globalThis.qa.switchTo("switched"));
+    await panel.waitFor({state:"hidden"});
+    await hint.locator(".primary").click();
+    await panel.locator('.working-folders[aria-busy="false"]').waitFor();
+    assert.equal(await folders.locator(".working-folder").count(),0);
+    assert.deepEqual(await app.evaluate(()=>globalThis.qa.calls.at(-1)),["list","switched"]);
+    await shot("switched");
+    await panel.getByRole("button",{name:/Set up later|稍后再配置/}).click();
+    await open("ready","ready");
+    assert.equal(await hint.count(),0);
     await open("skip","blank");
     await hint.locator(".secondary").click();
     await open("skip","blank");
@@ -171,8 +249,11 @@ async function run(platform,restart=false) {
     await hint.locator(".primary").click();
     await panel.getByText("本机尚未连接").waitFor();await shot("unbound");
     await page.keyboard.press("Escape");
+    await open("unbound","blank");
+    assert.equal(await hint.count(),0);
     await open("send","offline");
-    await hint.waitFor();await field.fill("你好");await field.press("Enter");
+    await hint.waitFor();await field.fill("你好");
+    await Promise.all([page.waitForResponse(r=>r.url().endsWith("/ella/chat")),field.press("Enter")]);
     await page.locator(".user-message").first().waitFor();
     assert.equal(await hint.count(),0);await shot("send");
     await open("send","blank");
@@ -181,7 +262,7 @@ async function run(platform,restart=false) {
     await page.setViewportSize({width:820,height:410});
     await hint.locator(".primary").click();
     await panel.getByText("Set up later").click({trial:true});
-    await panel.locator(".managed-cli").last().scrollIntoViewIfNeeded();
+    await panel.getByText("Add folders").click({trial:true});
     await shot("short");
     await panel.getByText("Set up later").click();
     for(const mode of ["history","read"]) {
@@ -190,9 +271,8 @@ async function run(platform,restart=false) {
       await page.evaluate(()=>window.skiffDesktop.runnerStatus());
       assert.equal(await hint.count(),0);
     }
-    await open("no-provider","baseline");
-    assert.equal(await hint.count(),0);
+    assert.deepEqual(calls,["install","enable","chat"]);
   } finally {await app.close();}
 }
-(async()=>{await run("chrome");await run("electron");await run("electron",true);assert.deepEqual(errors,[]);console.log("667 Chrome and Electron preview passed");})()
+(async()=>{await run("chrome");await run("electron");await run("electron",true);assert.deepEqual(errors,[]);console.log("667 Chrome and Electron production renderer passed");})()
 .catch(e=>{console.error(e,errors);process.exitCode=1;});

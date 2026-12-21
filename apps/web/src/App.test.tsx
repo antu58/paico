@@ -2997,7 +2997,7 @@ it("keeps Pai Engine and temporary browsers out of the physical device list", as
   expect(rows[0].classList.contains("selected")).toBe(true);
 });
 
-it("removes work directory management and duplicate detail headers without losing actions",async()=>{
+it("shows remote working folders read-only without duplicate detail headers or lost actions",async()=>{
   await render();
   await click(titleButton("设备"));
   const devices=[...host.querySelectorAll(".device-node-card")];
@@ -3023,7 +3023,8 @@ it("removes work directory management and duplicate detail headers without losin
   expect(host.querySelector(".detail-view > header")).toBeNull();
   expect(host.querySelector(".work-directory-list")).toBeNull();
   expect(host.textContent).not.toContain("在设置中管理");
-  expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","智能体","第三方工具"]);
+  expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","工作文件夹授权","智能体","第三方工具"]);
+  expect(host.querySelector(".working-folders button")).toBeNull();
   expect(host.querySelector(".node-title-row .node-more")).not.toBeNull();
   expect(host.querySelector(".node-title-row .toggle")).toBeNull();
   expect(host.querySelector(".node-add-agent")?.getAttribute("title")).toBe("管理智能体");
