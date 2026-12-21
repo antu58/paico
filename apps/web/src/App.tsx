@@ -1965,7 +1965,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           openNode={(id) => select("nodes", id)}
           openProject={(id) => select("projects", id)}
           openGroup={selectGroup}
-          panel={panel}
+          // Resizing must not put a newly modal desktop drawer above Pai Engine.
+          panel={panel && !(desktop && narrowPanel && engineOpen)}
           panelLayout={!desktop ? "web-drawer" : narrowPanel ? "drawer" : "inline"}
           notificationEntry={mobileNotification}
           requestDeleteMember={member => { if (!member.deleting_at) setPendingDeleteMember({id: member.bot_id, name: member.name}); }}

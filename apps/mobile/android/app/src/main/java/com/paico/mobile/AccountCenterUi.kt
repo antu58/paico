@@ -1,9 +1,5 @@
 package com.paico.mobile
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.os.PersistableBundle
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,7 +46,6 @@ internal fun AccountCenter(model: AppModel, wide: Boolean, request: AccountReque
 @Composable
 private fun AccountCenterContent(model: AppModel, request: AccountRequest, close: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val mutations = remember(request) { AccountMutations(request) }
     val patPath = "/api/me/personal-access-tokens"
     var profile by remember { mutableStateOf<JsonObject?>(null) }
@@ -278,12 +272,7 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
             },
             confirmButton = {
                 LinearPrimaryButton(onClick = {
-                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(
-                        ClipData.newPlainText(model.t("个人访问令牌", "Personal access token"), value).apply {
-                            description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-                        }
-                    )
-                    secret = null
+                    model.copyText(value, model.t("个人访问令牌", "Personal access token"))
                 }) { Text(model.t("复制", "Copy")) }
             },
             dismissButton = { LinearTextButton(onClick = { secret = null }) { Text(model.t("完成", "Done")) } }

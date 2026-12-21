@@ -9,8 +9,8 @@ type ToastOptions = { tone?: ToastTone; detail?: string; scope?: string; duratio
 type ToastEntry = ToastOptions & { id: number; message: string; tone: ToastTone };
 const icons = { info: Info, success: CircleCheck, error: CircleAlert };
 const fadeDuration = 120;
-const sameContent = (a: ToastEntry, b: ToastEntry) =>
-  a.message === b.message && a.detail === b.detail && a.tone === b.tone && a.scope === b.scope;
+const sameSource = (a: ToastEntry, b: ToastEntry) =>
+  a.scope === b.scope && (a.scope === "clipboard" || a.message === b.message && a.detail === b.detail && a.tone === b.tone);
 const ToastContext = createContext({
   show: (_message: string, _options?: ToastOptions) => {},
   clear: () => {},
@@ -22,22 +22,14 @@ export function useToast() {
 
 export function ToastProvider({ lang, children }: { lang: Lang; children: ReactNode }) {
   const [entries, setEntries] = useState<ToastEntry[]>([]);
-  const recent = useRef<{ entry: ToastEntry; time: number }[]>([]);
   const sequence = useRef(0);
   const show = useCallback((message: string, options?: ToastOptions) => {
     message = message.trim();
     if (!message) return;
     const entry = { ...options, message, tone: options?.tone ?? "info", id: ++sequence.current } satisfies ToastEntry;
-    const now = Date.now();
-    const latest = recent.current.filter(row => now - row.time < 750);
-    if (latest.some(row => sameContent(row.entry, entry))) return;
-    recent.current = [...latest.slice(-7), { entry, time: now }];
-    setEntries(current => current.some(row => sameContent(row, entry)) ? current : [entry, ...current].slice(0, 3));
+    setEntries(current => [entry, ...current.filter(row => !sameSource(row, entry))].slice(0, 3));
   }, []);
-  const clear = useCallback(() => {
-    recent.current = [];
-    setEntries([]);
-  }, []);
+  const clear = useCallback(() => setEntries([]), []);
   const dismiss = useCallback((id: number) => setEntries(current => current.filter(entry => entry.id !== id)), []);
   const actions = useMemo(() => ({show, clear}), [show, clear]);
 
@@ -99,7 +91,7 @@ function ToastCard({ entry, lang, placement, dismiss }: { entry: ToastEntry; lan
   }, [entry.id, dismiss, hovered, focused]);
   const Icon = icons[entry.tone];
   const assertive = entry.tone === "error";
-  return <div className="toast" data-tone={entry.tone} data-leaving={leaving || undefined}
+  return <div className="toast" data-tone={entry.tone} data-passive={entry.scope === "clipboard" || undefined} data-leaving={leaving || undefined}
     onPointerEnter={event => { if (event.pointerType === "mouse") setHovered(true); }}
     onPointerLeave={() => setHovered(false)}
     onFocus={() => setFocused(true)} onBlur={event => {
@@ -110,8 +102,8 @@ function ToastCard({ entry, lang, placement, dismiss }: { entry: ToastEntry; lan
       <span>{entry.message}</span>
       {entry.detail && entry.detail !== entry.message && <small>{entry.detail}</small>}
     </div>
-    <button type="button" className="icon-button toast-close" aria-label={lang === "zh" ? "关闭提示" : "Dismiss toast"} onClick={() => dismiss(entry.id)}>
+    {entry.scope !== "clipboard" && <button type="button" className="icon-button toast-close" aria-label={lang === "zh" ? "关闭提示" : "Dismiss toast"} onClick={() => dismiss(entry.id)}>
       <X size={15} strokeWidth={1.6} aria-hidden="true"/>
-    </button>
+    </button>}
   </div>;
 }

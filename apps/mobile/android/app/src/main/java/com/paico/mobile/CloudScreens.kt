@@ -1,11 +1,7 @@
 package com.paico.mobile
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.PersistableBundle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -132,21 +128,16 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
                 Text(data.chat?.model ?: "—", Modifier.testTag("cloud-platform-models"), color = linear.ink)
                 data.exec?.let { Text(model.t("默认执行模型", "Default execution model") + " · " + it.model, color = linear.muted) }
             } else {
-                ProfileCard {
-                    CloudChoice(model, model.t("默认对话模型", "Default chat model"), data.chat, source = source, connect = ::addAccount) {
-                        catalog = catalog?.copy(chat = it); preferencesChanged()
-                    }
-                    if (!onboarding) {
-                        ProfileDivider()
-                        CloudChoice(model, model.t("默认执行模型", "Default execution model"), data.exec, exec = true,
-                            source = source, connect = ::addAccount) {
-                            catalog = catalog?.copy(exec = it); preferencesChanged()
-                        }
-                    }
+                CloudChoice(model, model.t("默认对话", "Default chat"), data.chat, source = source, connect = ::addAccount) {
+                    catalog = catalog?.copy(chat = it); preferencesChanged()
+                }
+                if (!onboarding) CloudChoice(model, model.t("默认执行", "Default execution"), data.exec, exec = true,
+                    source = source, connect = ::addAccount) {
+                    catalog = catalog?.copy(exec = it); preferencesChanged()
                 }
                 val accounts = data.accounts.filter { it.linked }
                 val keys = data.accounts.filter { it.key }
-                Heading(model.t("账号", "Accounts")) {
+                EngineHeading(model.t("账号", "Accounts")) {
                     if (accounts.isNotEmpty()) TextButton({ adding = true }, Modifier.testTag("cloud-add"), enabled = !busy) {
                         Text(model.t("＋ 添加", "+ Add"))
                     }
@@ -156,12 +147,13 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
                         Text(model.t("＋ 添加账号", "+ Add account"))
                     }
                     accounts.forEachIndexed { index, a ->
-                        if (index > 0) ProfileDivider()
+                        if (index > 0) ProfileDivider(icon = true)
                         var menu by remember(a) { mutableStateOf(false) }
                         Box {
                             Row(Modifier.fillMaxWidth().testTag("cloud-manage-${a.provider}")
                                 .clickable(!busy) { menu = true }.padding(horizontal = 15.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
+                                EngineBrand(a.provider, Modifier.padding(end = 12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(a.title, color = linear.ink)
                                     Text(when {
@@ -184,7 +176,7 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
                         }
                     }
                 }
-                Heading("API Key") {
+                EngineHeading("API Key") {
                     TextButton({ editing = null; keyForm = true }, Modifier.testTag("cloud-key-add"), enabled = !busy) {
                         Text(model.t("＋ 添加", "+ Add"))
                     }
@@ -194,9 +186,11 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
                         Text(model.t("暂无 API Key", "No API keys"), color = linear.muted, fontSize = 14.sp)
                     }
                     keys.forEachIndexed { index, a ->
-                        if (index > 0) ProfileDivider()
+                        if (index > 0) ProfileDivider(icon = true)
                         var menu by remember(a) { mutableStateOf(false) }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_engine_key), null,
+                                Modifier.padding(start = 15.dp).size(18.dp), tint = linear.secondary)
                             Column(Modifier.weight(1f).clickable(!busy) { editing = a; keyForm = true }
                                 .padding(horizontal = 15.dp, vertical = 10.dp)) {
                                 Text(a.title, color = linear.ink)
@@ -231,6 +225,7 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
         services.forEach { account ->
             Row(Modifier.fillMaxWidth().testTag("cloud-login-${account.provider}").clickable { addAccount(account) }
                 .heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                EngineBrand(account.provider, Modifier.padding(end = 12.dp))
                 Text(account.title, Modifier.weight(1f), color = linear.ink)
                 LinearChevronRight(color = linear.secondary, size = 14.dp)
             }
@@ -272,17 +267,46 @@ internal data class CloudSource(val accounts: List<CloudAccount> = emptyList(), 
                                val error: String = "", val retry: () -> Unit = {})
 
 @Composable
+private fun DefaultRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(label, color = linear.secondary, fontSize = 14.sp)
+        Text(value, Modifier.weight(1f), color = linear.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
 internal fun CloudChoice(model: AppModel, title: String, current: CloudSelection?, bot: String? = null, session: String? = null,
                          exec: Boolean = false, source: CloudSource? = null, connect: ((CloudAccount?) -> Unit)? = null,
                          changed: ((CloudSelection?) -> Unit)? = null) {
     val repo = model.cloudRepository ?: return
     val override = bot != null || session != null
     var open by remember(repo, bot, session) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().background(if (override) linear.floating else ProfileStyle.card, LinearTokens.md).heightIn(min = 48.dp)
-        .testTag(when { override -> "cloud-override"; exec -> "cloud-exec"; else -> "cloud-chat" })
-        .clickable { open = true }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (!override) {
+        val saved = source?.accounts?.find { it.id == current?.account_id }
+        val empty = model.t("未设置", "Not set")
+        ProfileCard(title) {
+            Row(Modifier.testTag(if (exec) "cloud-exec" else "cloud-chat").clickable { open = true }
+                .padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Column(Modifier.weight(1f)) {
+                    DefaultRow(model.t("账号", "Account"), when {
+                        current == null -> empty
+                        saved == null -> model.t("账号已失效", "Account unavailable")
+                        !saved.ready -> model.t("需重连 · ", "Reconnect · ") + saved.name.ifBlank { saved.title }
+                        else -> saved.name.ifBlank { saved.title }
+                    })
+                    HorizontalDivider(color = ProfileStyle.separator)
+                    DefaultRow(model.t("模型", "Model"), current?.model?.ifBlank { empty } ?: empty)
+                }
+                LinearChevronRight(size = 16.dp)
+            }
+        }
+    } else Row(Modifier.fillMaxWidth().background(linear.floating, LinearTokens.md).heightIn(min = 48.dp)
+        .testTag("cloud-override").clickable { open = true }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = linear.ink, fontSize = 14.sp)
-        Text(current?.model ?: if (override) model.t("继承", "Inherit") else model.t("未选择", "Not selected"),
+        Text(current?.model ?: model.t("继承", "Inherit"),
             Modifier.weight(1f).padding(start = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End,
             color = linear.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("  ›", color = linear.muted)
@@ -395,7 +419,7 @@ internal fun CloudChoice(model: AppModel, title: String, current: CloudSelection
                 data.reading -> wait
                 accounts.isEmpty() -> model.t("无可用账号", "No accounts available")
                 else -> model.t("未选择", "Not selected")
-            }, "cloud-account", accounts.map { it.title }, !busy && data.error.isEmpty() && (accounts.size > 1 || account == null), data.reading) {
+            }, "cloud-account", accounts.map { it.title }, !busy && data.error.isEmpty() && (accounts.size > 1 || account == null), data.reading, accounts, account) {
                 val next = accounts[it]
                 if (next.id != account?.id) select(CloudSelection(next.id, ""))
             }
@@ -443,6 +467,16 @@ internal fun CloudChoice(model: AppModel, title: String, current: CloudSelection
             Text(if (exec) model.t("清除", "Clear") else model.t("恢复继承", "Inherit"))
         }
     }
+}
+
+internal fun AppModel.signInError(issue: CloudLoginState.Issue) = when (issue) {
+    CloudLoginState.Issue.Failed -> t("未能完成登录，请重试。", "Sign-in didn’t complete. Try again.")
+    CloudLoginState.Issue.Expired -> cloudError(CloudCode.LoginMissing)
+    CloudLoginState.Issue.Canceled -> t("登录已取消。", "Sign-in was canceled.")
+    CloudLoginState.Issue.Callback -> cloudError(CloudCode.InvalidCallback)
+    CloudLoginState.Issue.Store -> t("密钥存储暂不可用，请稍后重试。", "Key storage is unavailable. Try again later.")
+    CloudLoginState.Issue.Poll -> t("暂时无法确认登录状态，请重试。", "Can’t check sign-in status. Try again.")
+    CloudLoginState.Issue.Network -> cloudError(CloudCode.Unavailable)
 }
 
 internal class CloudLoginState(private val repo: Repository, private val scope: CoroutineScope, private val active: () -> Boolean) {
@@ -508,12 +542,11 @@ internal class CloudLoginState(private val repo: Repository, private val scope: 
     fun usable() = !closed && active()
 
     suspend fun poll(accept: suspend (CloudLoginSession) -> Unit, modeChanged: () -> Unit, expired: () -> Unit) {
-        if (session == null) return
+        val id = session?.pendingId ?: return
         var resuming = pollingStarted
         pollingStarted = true
         while (usable()) {
-            val previous = session ?: return
-            val id = previous.pendingId ?: return
+            val previous = session?.takeIf { it.pendingId == id } ?: return
             val immediate = resuming
             resuming = false
             if (!immediate) {
@@ -522,8 +555,7 @@ internal class CloudLoginState(private val repo: Repository, private val scope: 
             if (!usable() || session?.pendingId != id) return
             if (busy) continue
             if (!immediate && previous.expiresAt <= Instant.now()) {
-                session = null; issue = Issue.Expired
-                scope.launch { cancel(id) }
+                reject(id, Issue.Expired)
                 return
             }
             try {
@@ -532,8 +564,9 @@ internal class CloudLoginState(private val repo: Repository, private val scope: 
                 currentCoroutineContext().ensureActive()
                 if (usable() && !busy && session?.pendingId == id) accept(next)
             } catch (e: CancellationException) { throw e }
-            catch (_: SessionExpired) { if (usable()) expired(); return }
+            catch (_: SessionExpired) { if (usable() && session?.pendingId == id) expired(); return }
             catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 if (!usable() || busy || session?.pendingId != id) continue
                 when (CloudCode.from(e)) {
                     CloudCode.LoginMissing -> { session = null; issue = Issue.Expired }
@@ -553,7 +586,7 @@ internal class CloudLoginState(private val repo: Repository, private val scope: 
             try {
                 val next = try { repo.submitCloudCallback(id, callback) }
                 catch (e: CloudFailure) { if (e.code == CloudCode.LoginNotPending) repo.cloudLogin(id) else throw e }
-                if (usable()) { submitted = true; accept(next) }
+                if (usable() && session?.pendingId == id && next.id == id) { submitted = true; accept(next) }
             } catch (e: CancellationException) { throw e }
             catch (_: SessionExpired) { if (usable()) expired() }
             catch (e: Exception) {
@@ -573,6 +606,12 @@ internal class CloudLoginState(private val repo: Repository, private val scope: 
         catch (_: Exception) { /* The server also bounds the lifetime of the session. */ }
     }
 
+    fun reject(id: String, reason: Issue) {
+        session = null
+        issue = reason
+        scope.launch { cancel(id) }
+    }
+
     fun reset() {
         method = null
         submitted = false
@@ -590,22 +629,27 @@ internal class CloudLoginState(private val repo: Repository, private val scope: 
 @Composable
 private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAccount,
                              dismiss: () -> Unit, modeChanged: () -> Unit, completed: () -> Unit) {
-    val state = remember(repo) { CloudLoginState(repo, model.cloudScope) { model.cloudRepository === repo } }
+    val state = remember(repo, account.id) { CloudLoginState(repo, model.cloudScope) { model.cloudRepository === repo } }
     val context = LocalContext.current
-    val clipboard = remember(context) { context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
-    val clipLabel = remember { UUID.randomUUID().toString() }
+    val chatGPT = account.provider == "openai-codex"
+    var clipLabel by remember { mutableStateOf<String?>(null) }
     var callback by remember(state.session?.pendingId) { mutableStateOf("") }
-    var copied by remember { mutableStateOf(false) }
     var openFailed by remember(state.session?.pendingId) { mutableStateOf(false) }
     var retryPoll by remember { mutableIntStateOf(0) }
     fun clearClip() {
-        if (copied && !model.preview && clipboard.primaryClipDescription?.label == clipLabel && android.os.Build.VERSION.SDK_INT >= 28)
-            clipboard.clearPrimaryClip()
-        copied = false
+        val label = clipLabel ?: return
+        clipLabel = null
+        runCatching { model.clipboard.clear(label) }
     }
     val expired = { model.cloudSessionExpired(repo) }
     suspend fun accept(next: CloudLoginSession) {
-        if (!state.usable()) return
+        if (!state.usable() || state.session?.let { it.id != next.id } == true) return
+        if (chatGPT && next.pendingId != null && (next.flow != null || next.authUrl != null || next.userCode != null) &&
+            (next.browserUrl == null || state.method == "device_code" && next.deviceCode == null ||
+                state.method == "browser" && next.flow != CloudLoginSession.Flow.CallbackUrl)) {
+            state.reject(next.id, CloudLoginState.Issue.Failed)
+            return
+        }
         if (next.deviceCode == null) clearClip()
         state.accept(next, completed)
     }
@@ -630,10 +674,11 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAc
     LaunchedEffect(state.submitted, state.issue) {
         if (state.submitted || state.issue == CloudLoginState.Issue.Callback) callback = ""
     }
-    LaunchedEffect(state, state.session?.pendingId, model.foreground, retryPoll) {
+    LaunchedEffect(state, state.session?.pendingId, model.foreground, retryPoll, if (chatGPT) model.cloudRefresh else 0L) {
         if (model.foreground) state.poll(::accept, modeChanged, expired)
     }
-    LaunchedEffect(copied) { if (copied) { delay(60_000); clearClip() } }
+    LaunchedEffect(state.session?.id) { if (state.session == null) clearClip() }
+    LaunchedEffect(clipLabel) { if (clipLabel != null) { delay(60_000); clearClip() } }
     fun cancel() { state.close(); dismiss() }
     fun instructions(method: String?) = when (method) {
         "device_code" -> if (account.provider == "kimi-coding" || account.provider == "xai")
@@ -644,9 +689,48 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAc
             model.t("授权后，粘贴 Google 提供的授权码或完整返回链接", "After authorization, paste the code or full redirect URL from Google.")
             else model.t("授权后返回派派协作。若未自动连接，即使网页打不开，也请复制浏览器地址栏的完整链接，粘贴到这里。", "Return to PaiCo after authorization. If sign-in doesn’t finish, copy the full address from your browser and paste it here, even if the page won’t load.")
     }
-    CloudSheet(model, account.title, ::cancel, closeTag = "cloud-cancel-login") {
-        val session = state.session
-        val browser = session?.browserUrl
+    val session = state.session
+    val browser = session?.browserUrl
+    fun current(): Boolean {
+        if (!state.usable() || session == null || state.session?.id != session.id) return false
+        if (session.expiresAt > Instant.now()) return true
+        state.reject(session.id, CloudLoginState.Issue.Expired)
+        return false
+    }
+    fun openPage(): Boolean {
+        if (browser == null || !current()) return false
+        if (model.preview) return !chatGPT || model.previewAuthorization?.invoke(browser) == true
+        return runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(browser))) }.isSuccess
+    }
+    fun copy(value: String): Boolean {
+        if (!current()) return false
+        if (model.preview && !BuildConfig.UI_TEST_STORAGE) {
+            model.showOperationToast("预览模式不会复制授权信息", "Sign-in details aren’t copied in preview.")
+            return false
+        }
+        val label = UUID.randomUUID().toString()
+        if (!model.copyText(value, label)) return false
+        clipLabel = label
+        return true
+    }
+    val device = chatGPT && state.method == "device_code"
+    val redirect = chatGPT && session?.flow == CloudLoginSession.Flow.CallbackUrl
+    var step by remember(state.method) { mutableStateOf(SignInStep.Main) }
+    val title = when {
+        !chatGPT -> account.title
+        step == SignInStep.Help -> model.t("登录遇到问题？", "Trouble signing in?")
+        redirect && step == SignInStep.Callback -> model.t("粘贴返回链接", "Paste redirect URL")
+        redirect -> model.t("不用设备码登录", "Sign in without a code")
+        else -> model.t("登录 ChatGPT 账号", "Sign in to ChatGPT")
+    }
+    val back: (() -> Unit)? = if (step == SignInStep.Main || state.busy || state.submitted) null else ({ step = SignInStep.Main })
+    CloudSheet(model, title, ::cancel, closeTag = "cloud-cancel-login", provider = account.provider, back = back) {
+        if (device) {
+            ChatGPTDeviceLogin(model, state, step, { step = it }, "browser" in account.loginMethods,
+                { if (!state.busy && state.method == "device_code") { state.reset(); start("browser") } }, ::openPage, ::copy,
+                { retryPoll++ }, { step = SignInStep.Main; start("device_code") })
+            return@CloudSheet
+        }
         when {
             state.method == null -> account.loginMethods.forEach { method ->
                 Row(Modifier.fillMaxWidth().testTag("cloud-method-$method").clickable { start(method) }
@@ -664,42 +748,59 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAc
                 }
             }
             session != null && browser != null && session.flow != null -> {
-                if (!state.submitted) Text(instructions(state.method), color = linear.secondary)
+                if (!state.submitted) Text(when {
+                    !redirect -> instructions(state.method)
+                    step == SignInStep.Callback -> model.t("授权后，粘贴浏览器地址栏里的完整链接。即使返回页无法打开，也请复制完整地址。",
+                        "After authorizing, paste the full URL from your browser’s address bar, even if the page won’t load.")
+                    else -> model.t("1. 在浏览器登录 ChatGPT 并确认授权。\n2. 复制地址栏的完整返回链接，回到这里粘贴。",
+                        "1. Sign in to ChatGPT in your browser and authorize access.\n2. Copy the full redirect URL from the address bar and paste it here.")
+                }, color = linear.secondary)
                 val code = session.deviceCode
                 if (code != null) Surface(shape = LinearTokens.md, color = linear.raised) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(code, Modifier.weight(1f).testTag("cloud-device-code"), fontFamily = FontFamily.Monospace, color = linear.ink)
-                        LinearTextButton({
-                            if (!model.preview) clipboard.setPrimaryClip(ClipData.newPlainText(clipLabel, code).apply {
-                                description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-                            })
-                            copied = true
-                        }, Modifier.testTag("cloud-copy-code")) {
-                            Text(if (copied) model.t("已复制", "Copied") else model.t("复制", "Copy"))
-                        }
+                        LinearTextButton({ copy(code) }, Modifier.testTag("cloud-copy-code")) { Text(model.t("复制", "Copy")) }
                     }
                 }
-                LinearPrimaryButton({
-                    openFailed = !model.preview && runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(browser)))
-                    }.isFailure
-                }, Modifier.fillMaxWidth().testTag("cloud-browser")) {
-                    Text(if (openFailed) model.t("重试打开授权页", "Retry opening sign-in page") else model.t("打开授权页", "Open sign-in page"))
+                fun open() {
+                    openFailed = !openPage()
+                    if (redirect && !openFailed) step = SignInStep.Callback
+                }
+                if (!redirect || step != SignInStep.Callback && !state.submitted) LinearPrimaryButton(::open,
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("cloud-browser")) {
+                    Text(when {
+                        openFailed -> model.t("重试打开授权页", "Retry opening sign-in page")
+                        redirect -> model.t("前往 ChatGPT ↗", "Go to ChatGPT ↗")
+                        else -> model.t("打开授权页", "Open sign-in page")
+                    })
                 }
                 if (openFailed) Text(model.t("无法打开授权页，请检查浏览器。", "Couldn’t open the sign-in page. Check your browser."), color = linear.danger)
-                if (session.flow != CloudLoginSession.Flow.DeviceCode && !state.submitted) {
+                if (session.flow != CloudLoginSession.Flow.DeviceCode && !state.submitted && (!redirect || step == SignInStep.Callback)) {
                     LinearInput(callback, { if (it.length <= 8192) callback = it }, Modifier.fillMaxWidth().testTag("cloud-callback"),
-                        singleLine = true, placeholder = { Text(when {
+                        singleLine = true, trailingIcon = if (!redirect) null else ({
+                            LinearTextButton({
+                                val pasted = runCatching { model.clipboard.paste() }.getOrNull()?.trim().orEmpty()
+                                if (CloudLoginSession.validCallback(pasted)) callback = pasted
+                                else model.showOperationToast("未能粘贴完整返回链接", "Couldn’t paste the full URL", error = true)
+                            }, Modifier.testTag("cloud-paste")) { Text(model.t("粘贴", "Paste")) }
+                        }), placeholder = { Text(when {
                             account.provider == "google" -> model.t("授权码或完整返回链接", "Code or full redirect URL")
                             session.flow == CloudLoginSession.Flow.CopyCode -> model.t("完整授权码", "Full authorization code")
                             else -> model.t("完整返回链接", "Full redirect URL")
                         }) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                         visualTransformation = PasswordVisualTransformation())
-                    LinearSecondaryButton({ state.submit(callback.trim(), ::accept, modeChanged, expired) },
-                        Modifier.testTag("cloud-submit-callback"), !state.busy && CloudLoginSession.validCallback(callback.trim())) {
-                        Text(model.t("提交", "Submit"))
-                    }
+                    val submit = { if (current()) state.submit(callback.trim(), ::accept, modeChanged, expired) }
+                    val enabled = !state.busy && CloudLoginSession.validCallback(callback.trim())
+                    val button = Modifier.testTag("cloud-submit-callback")
+                    if (redirect) {
+                        LinearPrimaryButton(submit, button.fillMaxWidth().heightIn(min = 48.dp), enabled) {
+                            Text(model.t("完成登录", "Finish sign-in"))
+                        }
+                        LinearTextButton(::open, Modifier.fillMaxWidth().testTag("cloud-browser"), enabled = !state.busy) {
+                            Text(model.t("重新打开授权页", "Reopen sign-in page"))
+                        }
+                    } else LinearSecondaryButton(submit, button, enabled) { Text(model.t("提交", "Submit")) }
                 }
                 if (session.flow == CloudLoginSession.Flow.DeviceCode || state.submitted || state.busy)
                     LoginStatus(model.t("等待授权…", "Waiting for authorization…"))
@@ -707,15 +808,7 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAc
             session != null || state.busy -> LoginStatus(model.t("正在准备授权页…", "Preparing the authorization page…"))
         }
         state.issue?.let { issue ->
-            val message = when (issue) {
-                CloudLoginState.Issue.Failed -> model.t("未能完成登录，请重试。", "Sign-in didn’t complete. Try again.")
-                CloudLoginState.Issue.Expired -> model.cloudError(CloudCode.LoginMissing)
-                CloudLoginState.Issue.Canceled -> model.t("登录已取消。", "Sign-in was canceled.")
-                CloudLoginState.Issue.Callback -> model.cloudError(CloudCode.InvalidCallback)
-                CloudLoginState.Issue.Store -> model.t("密钥存储暂不可用，请稍后重试。", "Key storage is unavailable. Try again later.")
-                CloudLoginState.Issue.Poll -> model.t("暂时无法确认登录状态，请重试。", "Can’t check sign-in status. Try again.")
-                CloudLoginState.Issue.Network -> model.cloudError(CloudCode.Unavailable)
-            }
+            val message = model.signInError(issue)
             Text(message, Modifier.testTag("cloud-login-error"), color = linear.danger, style = MaterialTheme.typography.bodySmall)
             val method = state.method
             if (session == null && method != null) LinearSecondaryButton({ start(method) }, Modifier.testTag("cloud-retry-login"), enabled = !state.busy) {
@@ -727,7 +820,7 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAc
         }
         val other = account.loginMethods.firstOrNull { it != state.method }
         if (state.method != null && other != null && (!state.submitted || session == null) && !state.busy) {
-            LinearTextButton({ state.reset(); start(other) }, Modifier.testTag("cloud-method-$other")) {
+            LinearTextButton({ if (!state.busy && state.method != other) { state.reset(); start(other) } }, Modifier.testTag("cloud-method-$other")) {
                 Text(when (other) {
                     "browser" -> model.t("改用浏览器登录", "Use browser sign-in")
                     "device_code" -> model.t("改用设备码登录", "Use device code")

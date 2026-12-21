@@ -24,5 +24,5 @@ export function loginPoll(lifetime: AbortSignal, read: (signal: AbortSignal) => 
     window.removeEventListener("focus", resume);
     document.removeEventListener("visibilitychange", resume);
   }, {once:true});
-  return schedule;
+  return Object.assign(schedule, {resume});
 }

@@ -649,6 +649,103 @@ final class CloudPreferencesTests: XCTestCase {
         XCTAssertNil(flow.issue)
     }
 
+    func test663DefaultAccountUsesSavedNameOnly() {
+        var account = CloudAccount(id: "key_demo", provider: "openai-completions", status: "ready",
+                                   name: "  Studio  ", base_url: "https://private.invalid/")
+        XCTAssertEqual(account.displayName, "Studio")
+        account.name = ""
+        XCTAssertEqual(account.displayName, "OpenAI · Completions")
+        account.provider = "unknown"
+        XCTAssertEqual(account.displayName, "API Key")
+        account.status = "disabled"
+        XCTAssertFalse(account.usable)
+    }
+
+    @MainActor func test663DeviceCodeReplacementRejectsOldReceipt() async throws {
+        let client = PreviewCloudClient(.onboarding, expireNextLogin: true)
+        let flow = CloudLoginState()
+        let id = "oauth_openai-codex"
+        func start() {
+            flow.start(id, method: "device_code", client: client, usable: { true }, accept: { next in
+                flow.accept(next) { XCTFail() }
+            }, modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
+        }
+        func pending() async throws -> CloudLoginSession {
+            for _ in 0..<100 where flow.busy { try await Task.sleep(for: .milliseconds(10)) }
+            return try XCTUnwrap(flow.session)
+        }
+        start()
+        var old = try await pending()
+        let expired = try await client.cloudLogin(old.session_id)
+        flow.accept(expired) { XCTFail() }
+        XCTAssertEqual(flow.issue, .expired)
+        XCTAssertNil(flow.session)
+        old.status = .completed
+        flow.accept(old) { XCTFail("Expired confirmation") }
+        start()
+        let replacement = try await pending()
+        start()
+        XCTAssertFalse(flow.busy)
+        XCTAssertNotEqual(replacement.session_id, old.session_id)
+        flow.accept(old) { XCTFail("Stale confirmation") }
+        XCTAssertEqual(flow.session?.pendingID, replacement.session_id)
+        XCTAssertTrue(flow.isOpen)
+    }
+
+    @MainActor func test663SlowDeviceCodeKeepsOriginalSession() async throws {
+        defer { MockProtocol.respond = nil }
+        let repo = try await cloudRepository()
+        let id = String(repeating: "a", count: 32)
+        let deadline = ISO8601DateFormatter().string(from: Date().addingTimeInterval(60))
+        var starts = 0
+        MockProtocol.respond = { request in
+            var pending = ["session_id": id, "status": "pending", "expires_at": deadline]
+            if request.httpMethod == "POST" {
+                XCTAssertTrue(request.url?.path.hasSuffix("/login/start") == true)
+                starts += 1
+            } else {
+                XCTAssertTrue(request.url?.path.hasSuffix("/login/" + id) == true)
+                pending["auth_url"] = "https://example.invalid/"
+                pending["flow"] = "device_code"
+                pending["user_code"] = "DEMO-CODE"
+            }
+            return (200, MockProtocol.json(pending))
+        }
+        let flow = CloudLoginState()
+        flow.start("oauth_openai-codex", method: "device_code", client: repo, usable: { true }, accept: {
+            flow.accept($0) { XCTFail() }
+        }, modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
+        for _ in 0..<200 where flow.busy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(flow.session?.pendingID, id)
+        XCTAssertNil(flow.session?.deviceCode)
+        await flow.poll(client: repo, usable: { flow.session?.deviceCode == nil }, accept: {
+            flow.accept($0) { XCTFail() }
+        }, modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
+        XCTAssertEqual(flow.session?.pendingID, id)
+        XCTAssertNotNil(flow.session?.deviceCode)
+        XCTAssertEqual(starts, 1)
+    }
+
+    @MainActor func test663InvalidDeviceChallengeIsCanceled() async throws {
+        defer { MockProtocol.respond = nil }
+        let repo = try await cloudRepository()
+        let id = String(repeating: "b", count: 32)
+        let deadline = ISO8601DateFormatter().string(from: Date().addingTimeInterval(60))
+        var canceled = false
+        MockProtocol.respond = { request in
+            canceled = request.url?.path.hasSuffix("/" + id + "/cancel") == true
+            return (200, MockProtocol.json(["session_id": id, "status": canceled ? "canceled" : "pending",
+                "expires_at": deadline, "flow": "device_code", "auth_url": "http://example.invalid", "user_code": "demo"]))
+        }
+        let flow = CloudLoginState()
+        flow.start("oauth_openai-codex", method: "device_code", client: repo, usable: { true }, accept: { _ in XCTFail() },
+                   modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
+        for _ in 0..<200 where flow.busy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(canceled)
+        XCTAssertEqual(flow.issue, .failed)
+        XCTAssertNil(flow.session)
+    }
+
     @MainActor func testCanceledLoginCannotPublishAnOldResult() async throws {
         let client = PreviewCloudClient(.onboarding)
         let flow = CloudLoginState()
@@ -2636,6 +2733,52 @@ final class PaiCoTests: XCTestCase {
         disconnected.dismissFailure(failure.id)
         XCTAssertTrue(disconnected.failures.isEmpty)
         await app.signOut()
+    }
+
+    @MainActor func test664RepeatCopy() throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        let board = app.copyPasteboard
+        defer { UIPasteboard.remove(withName: board.name) }
+        app.showLocalToast(zh: "已保存", en: "Saved", resourceType: "account", resourceID: "profile")
+        for deadline: Date? in [nil, .now.addingTimeInterval(60)] {
+            for text in ["DEMO-A", "Message", "code"] {
+                app.copyText(text, expiresAt: deadline)
+                XCTAssertEqual(board.string, text)
+                board.string = "B"
+                app.copyText(text, expiresAt: deadline)
+                XCTAssertEqual(board.string, text)
+                let before = board.changeCount
+                app.copyText(text, expiresAt: deadline)
+                XCTAssertNotEqual(board.changeCount, before)
+                XCTAssertEqual(app.currentOperationToast?.title_en, "Copied")
+                XCTAssertEqual(app.operationToasts.count, 2)
+            }
+        }
+        app.copyText("expired", expiresAt: .distantPast)
+        XCTAssertEqual(board.string, "code")
+        XCTAssertTrue(try XCTUnwrap(app.currentOperationToast).isError)
+        app.copyText("retry")
+        XCTAssertEqual(board.string, "retry")
+        XCTAssertEqual(app.currentOperationToast?.title_en, "Copied")
+        app.dismissOperationToast()
+        XCTAssertEqual(app.currentOperationToast?.title_en, "Saved")
+        XCTAssertEqual(app.operationToasts.count, 1)
+    }
+
+    @MainActor func test664RepeatToastRefreshesDeadline() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        func copied() {
+            app.showLocalToast(zh: "已复制", en: "Copied", resourceType: "message", resourceID: "id", durationMs: 1500)
+        }
+        copied()
+        try await Task.sleep(for: .seconds(1))
+        copied()
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(app.operationToasts.count, 1)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(app.operationToasts.isEmpty)
     }
 
     @MainActor func testTransferCompletionToastWindowSwitchAndCleanup() async throws {

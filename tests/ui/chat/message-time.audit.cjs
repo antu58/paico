@@ -119,8 +119,6 @@ async function checkTranscript(page, platform, theme, lang, readClipboard = () =
     assert.equal(await readClipboard(), expected);
     if (out) await page.screenshot({path: join(out, name + "-copied.png"), animations: "disabled"});
     if (width === 320) {
-      await toast.locator(".toast-close").click();
-      await toast.waitFor({state: "detached"});
       await page.evaluate(() => { document.execCommand = () => false; });
       await copy.click();
       await page.locator(".toast-stack [role=alert]").getByText(zh ? "复制失败，请手动复制。" : "Copy failed. Copy manually.").waitFor();

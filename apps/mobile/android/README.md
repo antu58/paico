@@ -53,6 +53,22 @@ OUT=$(python3 tests/run.py --start) || exit 1
 adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 ```
 
+### 派派引擎和 ChatGPT 登录（663）
+
+按上面的定向截图步骤，用独立包、只读模拟器、回环网关和唯一的 `runId`。每次选 `CloudPreferencesUiTest#方法名`，截图见本轮 `skiff-android-ux`。只使用内存账号、授权页替身和测试剪贴板。切换宽度、字体或键盘设置后恢复原值。
+
+- `separateSavedAccountAndModel` 查看同一账号不同模型、不同账号同名模型、取消和保存，检查底部 GitHub。失效绑定选 `expiredLoginAndInvalidBindingRecover`。
+- `recoverChatGPTWithOriginalCode` 检查打开失败、原网址、重复复制、等待、断网恢复和模拟外部授权后回前台。延迟取码和过期换码选 `replaceExpiredChatGPTCode`。浏览器回填选 `repeatDeviceCodeCopy`。各服务重试选 `allProvidersRetryThenCompleteAndRemove`。
+- JVM 选 `CloudModelsTest.staleDevicePollCannotCompleteReplacementOrCanceledLogin`、`CloudModelsTest.closingBeforeLoginStartsCancelsLateSession`、`CloudModelsTest.resumedPollShowsPersistentFailureAndRecoversAfterRetry` 和 `NodeTelemetryTest.detailOrderDoesNotDependOnViewportOrTelemetryAvailability`。
+
+### 连续复制与顶部提示（664）
+
+沿用上面的隔离包、只读模拟器和本轮截图目录。注入内存剪贴板，禁止测试包调用系统剪贴板。按入口单独传入 `-e class com.paico.mobile.类名#方法`，宽屏另传 `-e viewport tablet`。
+
+- `CloudPreferencesUiTest#repeatDeviceCodeCopy` 验证 ChatGPT 设备码连点、覆盖后重写、拒绝后重试、前后台切换、Toast 续时、60 秒清理与切换登录方式后的键盘位置。截图见 `skiff-android-ux/*-copy-login*.png`。
+- `ChatReplyUiTest#repeatMessageCopy` 验证双方消息写入、覆盖、切换与键盘草稿。截图在测试包 `files/repeat-chat.png` 和 `files/repeat-keyboard.png`。引用回归用 `ChatReplyUiTest#ordinaryReplies`。
+- `DeviceToolsUiTest#repeatGitHubCodeCopy`、`MemberConnectorsUiTest#repeatWebhookCopy`、`Stage3ScreenshotUiTest#repeatCreatedTokenCopy` 分别验证设备工具、接收地址与密钥、账号中心嵌套弹窗。JVM 单测用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.NotificationCenterTest.repeatCopyReplacesOnlyCopyFeedbackAndIgnoresStaleDismissals`。
+
 ### 对话工作台与折叠屏
 
 复用一台空闲的现有只读模拟器。按 [MessageResourceUiTest](app/src/androidTest/java/com/paico/mobile/MessageResourceUiTest.kt) 文件头配置独立包、回环网关和 `ANDROID_SERIAL`，用 `am instrument` 传入 `-e runId "${OUT##*/}" -e viewport tablet -e class com.paico.mobile.SessionTabsUiTest#方法名`。每次只选目标方法，检查 `OK (1 test)`，从本轮截图目录的 `skiff-android-ux` 拉取图片。若临时调整尺寸、密度或旋转，结束后恢复原值。

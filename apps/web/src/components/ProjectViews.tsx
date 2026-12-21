@@ -602,7 +602,7 @@ function GroupDetail({
 function SharedContext({data,lang,save}:{data:Project|ProjectGroup;lang:Lang;save:(note:string)=>Promise<boolean>}) {
  const zh=lang==="zh",[editing,setEditing]=useState(false),[note,setNote]=useState(data.context_note||"");
  return <DrawerSection title={zh?"共享信息":"Shared Context"} actions={<button className="secondary" onClick={()=>{setNote(data.context_note||"");setEditing(true);}}>{zh?"编辑":"Edit"}</button>}>
- {data.context_note?<div className="shared-context"><Markdown content={data.context_note}/></div>:<p className="section-empty">{zh?"暂无共享信息":"No shared context"}</p>}
+ {data.context_note?<div className="shared-context"><Markdown lang={lang} content={data.context_note}/></div>:<p className="section-empty">{zh?"暂无共享信息":"No shared context"}</p>}
  {editing&&<Modal title={zh?"编辑共享信息":"Edit shared context"} close={()=>setEditing(false)} onSubmit={async e=>{e.preventDefault();if(await save(note))setEditing(false);}}><Field label={zh?"共享信息":"Shared Context"}><textarea rows={9} value={note} onChange={e=>setNote(e.target.value)}/></Field><DialogActions><button className="primary">{zh?"保存":"Save"}</button></DialogActions></Modal>}
  </DrawerSection>;
 }

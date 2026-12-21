@@ -62,8 +62,9 @@ internal enum class NodeDetailSection { DeviceInfo, ThirdPartyTools, Agents }
 
 internal fun nodeDetailSections(node: Node): List<NodeDetailSection> = buildList {
     add(NodeDetailSection.DeviceInfo)
-    if (node.showsDeviceTools) add(NodeDetailSection.ThirdPartyTools)
+    if (!node.isCloud && node.showsDeviceTools) add(NodeDetailSection.ThirdPartyTools)
     if (!node.isTemporary && node.supports_agents) add(NodeDetailSection.Agents)
+    if (node.isCloud && node.showsDeviceTools) add(NodeDetailSection.ThirdPartyTools)
 }
 
 internal enum class NodeDetailAction { SendFile, ReceiveFolder, ResetReceiveFolder, ConnectionSettings, Terminal, Desktop, Rename, Delete }

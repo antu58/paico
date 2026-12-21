@@ -1,11 +1,7 @@
 package com.paico.mobile
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.PersistableBundle
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -37,7 +33,10 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
             border = if (node.isCloud) null else linearBorder, content = content)
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.testTag("device-tools-heading")) { Heading(model.t("第三方工具", "Third-Party Tools")) }
+        Box(Modifier.testTag("device-tools-heading")) {
+            val title = model.t("第三方工具", "Third-Party Tools")
+            if (node.isCloud) EngineHeading(title) else Heading(title)
+        }
         if (node.tools.isEmpty()) toolCard {
             Box(Modifier.heightIn(min = 64.dp).padding(12.dp), contentAlignment = Alignment.Center) {
                 Text(model.t("暂时无法获取工具状态", "Tool status unavailable"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
@@ -47,7 +46,7 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
             toolCard {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PlugIcon()
+                    if (tool.id == "github") EngineBrand(tool.id) else PlugIcon()
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(if (tool.id == "github") "GitHub" else tool.name.ifBlank { model.t("未知工具", "Unknown tool") },
                             style = MaterialTheme.typography.bodyMedium, color = linear.ink, fontWeight = FontWeight.Medium,
@@ -107,7 +106,12 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
     val error = controller.failure
     LinearDialog(
         onDismissRequest = { if (!controller.disconnecting) controller.close(id) },
-        title = { Text(if (disconnect) model.t("断开 GitHub？", "Disconnect GitHub?") else model.t("登录 GitHub", "Sign in to GitHub")) },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EngineBrand("github")
+                Text(if (disconnect) model.t("断开 GitHub？", "Disconnect GitHub?") else model.t("登录 GitHub", "Sign in to GitHub"))
+            }
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (disconnect) Text(model.t("仅在此设备上退出 GitHub。", "This signs out of GitHub on this device only."))
@@ -118,13 +122,9 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
                         Text(code, Modifier.align(Alignment.CenterVertically).testTag("device-tool-code"),
                             style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace), color = linear.ink)
                         LinearSecondaryButton(style = SecondaryStyle.Ghost, onClick = {
-                            controller.copyCode(id) { value ->
-                                val copied = copyDeviceCode(context, value)
-                                localError = if (copied) null else model.t("无法复制设备码。", "Couldn’t copy the code.")
-                                copied
-                            }
+                            controller.copyCode(id) { model.copyText(it, "GitHub") }
                         }, modifier = Modifier.testTag("device-tool-copy")) {
-                            Text(if (controller.copied) model.t("已复制", "Copied") else model.t("复制设备码", "Copy code"))
+                            Text(model.t("复制设备码", "Copy code"))
                         }
                     }
                     LinearPrimaryButton(onClick = {
@@ -164,11 +164,3 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
     }
 }
-
-private fun copyDeviceCode(context: Context, value: String): Boolean = runCatching {
-    val clip = ClipData.newPlainText("GitHub", value)
-    clip.description.extras = PersistableBundle().apply {
-        putBoolean("android.content.extra.IS_SENSITIVE", true)
-    }
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-}.isSuccess

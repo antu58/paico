@@ -5,13 +5,33 @@
 .cloud-account-row, .cloud-choice { display:flex; gap:8px; align-items:center; min-width:0; }
 .cloud-choice, .cloud-key-edit, .cloud-trash { border:none; background:none; text-align:left; padding:6px 0; color:var(--text); min-height:44px; }
 .cloud-choice { justify-content:space-between; width:100%; font-size:14px; }
-.cloud-account-row:not(.cloud-key) { display:block; }
+.cloud-account-row:not(.cloud-key) { display:flow-root; }
 .cloud-account-row + .cloud-account-row, .cloud-choice + .cloud-choice { border-top:1px solid var(--line); }
 .cloud-account-row .cloud-choice, .cloud-key-edit { flex:1; min-width:0; }
 .cloud-choice span { flex:none; }
 .cloud-choice small, .cloud-key-edit small { color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cloud-choice small { margin-left:auto; }
 .cloud-choice svg { color:var(--muted); flex:none; }
+[data-mark="chatgpt"] { --service-icon:url("./service-marks/chatgpt.svg"); }
+[data-mark="github"] { --service-icon:url("./service-marks/github.svg"); }
+.service-mark, .cloud-picker option[data-mark]::before {
+  content:""; display:inline-block; width:20px; height:20px; flex:none;
+  mask:var(--service-icon) center/contain no-repeat; background:var(--text);
+}
+.service-mark[data-mark="google"], .cloud-picker option[data-mark="google"]::before {
+  width:18px; height:18px; mask:none; background:url("./service-marks/google.svg") center/contain no-repeat;
+}
+.modal-title h2:has(.service-mark) { display:flex; align-items:center; gap:7px; }
+.cloud-services .cloud-choice span { flex:1; }
+.cloud-services .cloud-choice:not(:has(.service-mark)) span { margin-left:32px; }
+.cloud-picker .field > .service-mark { position:absolute; bottom:22px; transform:translateY(50%); left:12px; pointer-events:none; }
+.cloud-picker .service-mark + select { padding-left:40px; }
+.cloud-choice.cloud-default { border-radius:16px; padding:0 15px; background:var(--profile-card,var(--floating-bg)); color:var(--muted); }
+.cloud-choice.cloud-default:not(:disabled):hover { background:var(--hover); }
+.cloud-default > span { min-width:0; flex:1; }
+.cloud-default > span > span { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:12px; min-height:44px; align-items:center; padding-block:8px; }
+.cloud-default > span > span + span { border-top:1px solid var(--profile-separator,var(--line)); }
+.cloud-default bdi { color:var(--text); font-weight:500; font-size:15px; text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cloud-choice:disabled { opacity:1; cursor:default; }
 .cloud-choice:not(:disabled):hover, .cloud-key-edit:hover { color:var(--muted); }
 .cloud-key-edit { overflow-wrap:anywhere; }
@@ -54,13 +74,14 @@
 .cloud-picker .cloud-error button { flex:none; }
 @supports (appearance: base-select) {
   .cloud-picker select:enabled, .cloud-picker select::picker(select) { appearance: base-select; }
-  .cloud-picker select:enabled { align-items:center; }
+  .cloud-picker select:enabled { align-items:center; min-height:44px; height:auto; overflow-wrap:anywhere; }
   .cloud-picker select::picker-icon { display:none; }
   .cloud-picker select::picker(select) {
+    inline-size:anchor-size(width); max-width:calc(100vw - 24px);
     background:var(--floating-bg); color:var(--text); padding:4px; border:1px solid var(--line);
     border-radius:12px; box-shadow:0 12px 36px #0002; max-height:min(45vh,360px); overflow:auto;
   }
-  .cloud-picker option:not([hidden]) { min-height:44px; padding:6px 10px; border-radius:8px; overflow-wrap:anywhere; }
+  .cloud-picker option:not([hidden]) { min-height:44px; padding:6px 10px; border-radius:8px; white-space:normal; overflow-wrap:anywhere; }
   .cloud-picker option:is(:hover,:focus-visible,:checked) { background:var(--surface-hover-soft); }
 }
 .cloud-add { display:flex; gap:4px; align-items:center; border:0; color:var(--accent-text); background:transparent; padding:4px; font-size:13px; font-weight:550; }

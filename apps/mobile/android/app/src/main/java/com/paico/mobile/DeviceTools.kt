@@ -144,7 +144,6 @@ internal class DeviceToolsController(
     var dialog by mutableStateOf<Dialog?>(null); private set
     var code by mutableStateOf<String?>(null); private set
     var failure by mutableStateOf<DeviceToolFailure?>(null); private set
-    var copied by mutableStateOf(false); private set
     var disconnecting by mutableStateOf(false); private set
     var presentation by mutableStateOf<Any?>(null); private set
 
@@ -203,7 +202,7 @@ internal class DeviceToolsController(
     fun setForeground(active: Boolean) {
         if (foreground == active) return
         foreground = active
-        if (!active) { poll?.cancel(); poll = null; hideChallenge() }
+        if (!active) { poll?.cancel(); poll = null; code = null }
         else {
             reconcile()
             attempt?.let { if (check(it) && it.session != null) schedule(it, 0) }
@@ -262,8 +261,7 @@ internal class DeviceToolsController(
             "pending" -> {
                 a.deadline = minOf(a.deadline, expiry)
                 if (!check(a)) return
-                val nextCode = response.challenge.takeIf { foreground }
-                if (code != nextCode) { hideChallenge(); code = nextCode }
+                code = response.challenge.takeIf { foreground }
                 armTimer(a)
                 if (foreground) schedule(a, if (code == null) 600 else 1_800)
             }
@@ -302,10 +300,9 @@ internal class DeviceToolsController(
         val client = a.client ?: return
         releaseScope.launch { runCatching { client.request(DeviceToolsRoute.Cancel(session), a.context.node) } }
     }
-    private fun hideChallenge() { code = null; copied = false }
     private fun invalidate() {
         val prior = attempt; attempt = null
-        hideChallenge(); poll?.cancel(); poll = null; timer?.cancel(); timer = null
+        code = null; poll?.cancel(); poll = null; timer?.cancel(); timer = null
         prior?.session?.let { release(prior, it) }
     }
     private fun fail(error: DeviceToolFailure) { invalidate(); failure = error }
@@ -333,9 +330,9 @@ internal class DeviceToolsController(
             catch (e: Exception) { if (presentation === id) { failure = DeviceToolFailure.from(e); disconnecting = false } }
         }
     }
-    fun copyCode(id: Any, copy: (String) -> Boolean) {
+    fun copyCode(id: Any, copy: (String) -> Unit) {
         val a = attempt ?: return
-        if (presentation === id && foreground && check(a)) code?.let { copied = copy(it) }
+        if (presentation === id && foreground && check(a)) code?.let(copy)
     }
     fun openAuthorization(id: Any, preview: Boolean, open: () -> Unit) {
         val a = attempt ?: return

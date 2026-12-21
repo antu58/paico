@@ -104,10 +104,11 @@ class WorkerCancellationUiTest {
         }
         shot("active")
         val id = if (english) "m-3-next" else "m-3-worker-reply"
+        val clipboard = TestClipboard()
+        compose.runOnIdle { model.clipboard = clipboard }
         compose.onNodeWithTag("message-copy-$id").performClick()
         compose.onNodeWithText(if (english) "Copied" else "已复制").assertIsDisplayed()
-        val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
-        assertEquals(session().messages.single { it.id == id }.text, clipboard.primaryClip?.getItemAt(0)?.text.toString())
+        assertEquals(session().messages.single { it.id == id }.text, clipboard.text)
         shot("copied")
         compose.onNodeWithTag("runtime-device").performClick()
         queued.assertIsDisplayed().assertIsEnabled().assert(hasContentDescription(label, substring = true))

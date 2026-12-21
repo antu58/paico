@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 struct DeviceTool: Codable, Equatable {
     enum State: String { case loggedIn = "logged_in", loggedOut = "logged_out", notInstalled = "not_installed", unknown }
@@ -211,7 +210,6 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
     @Published private(set) var dialog: Dialog?
     @Published private(set) var code: String?
     @Published private(set) var failure: DeviceToolFailure?
-    @Published private(set) var copied = false
     @Published private(set) var disconnecting = false
     private(set) var presentation: UUID?
 
@@ -279,7 +277,7 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
         guard foreground != active else { return }
         foreground = active
         if !active {
-            poll?.cancel(); poll = nil; hideChallenge()
+            poll?.cancel(); poll = nil; code = nil
         } else {
             reconcile()
             if let attempt, check(attempt), attempt.session != nil { schedule(attempt, after: .zero) }
@@ -337,7 +335,7 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
             a.deadline = min(a.deadline, expiry)
             guard check(a) else { return }
             let nextCode = foreground ? response.challenge : nil
-            if code != nextCode { hideChallenge(); code = nextCode }
+            if code != nextCode { code = nextCode }
             armTimer(a)
             if foreground { schedule(a, after: code == nil ? .milliseconds(600) : .milliseconds(1800)) }
         default: fail(.retry)
@@ -376,10 +374,9 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
         guard let client = a.client else { return }
         Task { _ = try? await client.request(.cancel(session), node: a.context.node) }
     }
-    private func hideChallenge() { code = nil; copied = false }
     private func invalidate() {
         let prior = attempt; attempt = nil
-        hideChallenge(); poll?.cancel(); poll = nil; timer?.cancel(); timer = nil
+        code = nil; poll?.cancel(); poll = nil; timer?.cancel(); timer = nil
         if let prior, let session = prior.session { Self.release(prior, session) }
     }
     private func fail(_ error: DeviceToolFailure) { invalidate(); failure = error }
@@ -407,11 +404,10 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
             }
         }
     }
-    func copyCode(_ id: UUID) {
+    func copyCode(_ id: UUID, state: AppState) {
         guard presentation == id, foreground, let a = attempt, check(a), let code else { return }
         let expiry = min(a.deadline, now().addingTimeInterval(60))
-        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: code]], options: [.localOnly: true, .expirationDate: expiry])
-        copied = true
+        state.copyText(code, expiresAt: expiry)
     }
     func openAuthorization(_ id: UUID, preview: Bool, open: (URL) -> Void) {
         guard presentation == id, foreground, let a = attempt, check(a), code != nil, let session = a.session else { return }
@@ -495,7 +491,11 @@ struct DeviceToolsSection: View {
 
     private func row(_ tool: DeviceTool) -> some View {
         HStack(spacing: 11) {
-            Image(systemName: "powerplug").font(.system(size: 17)).foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
+            if tool.id == "github" {
+                ServiceIcon.github.image
+            } else {
+                Image(systemName: "powerplug").font(.system(size: 17)).foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(tool.id == "github" ? "GitHub" : (tool.name ?? "").isEmpty ? p.text("未知工具", "Unknown tool") : (tool.name ?? ""))
                     .font(.system(size: 14, weight: .medium)).lineLimit(1)
@@ -557,7 +557,7 @@ struct DeviceToolsSection: View {
                 .frame(maxWidth: 500, alignment: .leading).padding(20).frame(maxWidth: .infinity)
             }
         }
-        .navigationTitle(p.text("登录 GitHub", "Sign in to GitHub"))
+        .serviceTitle(p.text("登录 GitHub", "Sign in to GitHub"), icon: .github)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -573,7 +573,7 @@ struct DeviceToolsSection: View {
             .accessibilityIdentifier("device-tool-code")
     }
     private var copyButton: some View {
-        Button(controller.copied ? p.text("已复制", "Copied") : p.text("复制设备码", "Copy code")) { controller.copyCode(presentation) }
+        Button(p.text("复制设备码", "Copy code")) { controller.copyCode(presentation, state: state) }
             .buttonStyle(SkiffSecondaryButtonStyle(ghost: true)).accessibilityIdentifier("device-tool-copy")
     }
     private func errorLabel(_ error: DeviceToolFailure) -> some View {

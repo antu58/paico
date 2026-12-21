@@ -5,8 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.draw.rotate
@@ -1027,7 +1025,9 @@ private fun MessageTimestamp(model: AppModel, id: String, value: String, copyTex
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum"))
         }
         if (user) stamp()
-        if (copyText != null) MessageCopy(model, id, copyText, inset)
+        if (copyText != null) MessageAction("message-copy-$id", model.t("复制", "Copy"), R.drawable.ic_copy, inset) {
+            model.copyText(copyText)
+        }
         if (canReply) MessageAction("message-reply-$id", model.t("回复", "Reply"), R.drawable.ic_message_reply, -inset) {
             model.setReply(model.selection.conversation, message)
         }
@@ -1042,20 +1042,6 @@ private fun MessageAction(tag: String, label: String, icon: Int, inset: Dp, acti
         IconButton(action, Modifier.size(48.dp).testTag(tag)) {
             Icon(painterResource(icon), label, Modifier.offset(x = inset, y = 1.dp), tint = linear.weak)
         }
-    }
-}
-
-@Composable
-private fun MessageCopy(model: AppModel, id: String, text: String, inset: Dp) {
-    val context = LocalContext.current
-    val label = model.t("复制", "Copy")
-    MessageAction("message-copy-$id", label, R.drawable.ic_copy, inset) {
-            try {
-                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, text))
-                model.showOperationToast("已复制", "Copied")
-            } catch (_: SecurityException) {
-                model.showOperationToast("复制失败，请手动复制。", "Copy failed. Copy manually.", error = true)
-            }
     }
 }
 

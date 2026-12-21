@@ -36,6 +36,41 @@ extension AppState {
     }
 }
 
+enum ServiceIcon: String {
+    case chatGPT = "ServiceChatGPT", google = "ServiceGoogle", github = "ServiceGitHub"
+
+    var image: some View {
+        Image(rawValue).foregroundStyle(SkiffTheme.ink).accessibilityHidden(true)
+    }
+}
+
+private extension CloudAccount {
+    var icon: ServiceIcon? {
+        guard !key else { return nil }
+        switch provider {
+        case "openai-codex": return .chatGPT
+        case "google": return .google
+        case "github-copilot": return .github
+        default: return nil
+        }
+    }
+}
+
+extension View {
+    func serviceTitle(_ title: String, icon: ServiceIcon?) -> some View {
+        navigationTitle(title).toolbar {
+            if let icon {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 7) {
+                        icon.image
+                        Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                    }.accessibilityAddTraits(.isHeader)
+                }
+            }
+        }
+    }
+}
+
 struct CloudPanel: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -106,7 +141,7 @@ struct CloudPanel: View {
             Button(p.text("测试", "Test")) {
                 perform {
                     try await state.cloudClient.testKey(account.id)
-                    message = p.text("连接成功", "Connected")
+                    state.showLocalToast(zh: "连接成功", en: "Connected", resourceType: "cloud", resourceID: account.id)
                 }
             }
             Button(p.text("取消", "Cancel"), role: .cancel) {}
@@ -126,17 +161,14 @@ struct CloudPanel: View {
             }
             if let catalog {
                 if personal {
-                    ProfileGroup {
-                        CloudChoice(target: .chat, value: catalog.chat, title: p.text("默认对话模型", "Default chat model"), source: source) { selection in
-                            self.catalog?.chat = selection
+                    CloudChoice(target: .chat, value: catalog.chat, title: p.text("默认对话", "Default chat"), source: source) { selection in
+                        self.catalog?.chat = selection
+                        preferencesChanged()
+                    }
+                    if !onboarding {
+                        CloudChoice(target: .exec, value: catalog.exec, title: p.text("默认执行", "Default execution"), source: source) { selection in
+                            self.catalog?.exec = selection
                             preferencesChanged()
-                        }
-                        if !onboarding {
-                            ProfileSeparator()
-                            CloudChoice(target: .exec, value: catalog.exec, title: p.text("默认执行模型", "Default execution model"), source: source) { selection in
-                                self.catalog?.exec = selection
-                                preferencesChanged()
-                            }
                         }
                     }
                     accountList(catalog.accounts.filter(\.linked))
@@ -151,10 +183,11 @@ struct CloudPanel: View {
                     }
                     ForEach(catalog.accounts.filter(\.key)) { a in
                         ProfileGroup {
-                            HStack {
+                            HStack(spacing: 12) {
+                                Image(systemName: "key").font(.title3).frame(width: 20).accessibilityHidden(true)
                                 Button { keyForm = KeyForm(account: a) } label: {
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(a.title)
+                                        Text(a.displayName).lineLimit(1)
                                         Text(a.ready ? a.model.flatMap { $0.isEmpty ? nil : $0 } ?? p.text("已连接", "Connected") :
                                                 a.status == "disabled" ? p.text("已停用", "Disabled") : p.text("暂不可用", "Unavailable"))
                                             .font(.caption).foregroundStyle(SkiffTheme.muted)
@@ -221,7 +254,8 @@ struct CloudPanel: View {
                     Button(p.text("移除账号", "Remove account"), role: .destructive) { confirm = a }
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "person.crop.circle").font(.title3)
+                        if let icon = a.icon { icon.image.frame(width: 20) }
+                        else { Image(systemName: "person.crop.circle").font(.title3).accessibilityHidden(true) }
                         VStack(alignment: .leading, spacing: 4) {
                             Text(a.title).font(.body)
                             HStack(spacing: 6) {
@@ -288,16 +322,44 @@ struct CloudChoice: View {
     var changed: ((CloudSelection?) -> Void)? = nil
     @State private var open = false
 
+    private func detail(_ label: String, _ text: String) -> some View {
+        HStack(spacing: 12) {
+            Text(label).font(.subheadline).foregroundStyle(SkiffTheme.muted).fixedSize()
+            Spacer(minLength: 0)
+            Text(text).font(.subheadline.weight(.medium)).lineLimit(1)
+        }.padding(.vertical, 8).frame(minHeight: 42)
+    }
+
     var body: some View {
         Button { open = true } label: {
-            HStack {
-                Text(title).layoutPriority(1)
-                Spacer()
-                Text(value?.model ?? (target == .chat || target == .exec ? p.text("未选择", "Not selected") : p.text("继承", "Inherit")))
-                    .foregroundStyle(SkiffTheme.muted).lineLimit(1)
-                Image(systemName: "chevron.right").foregroundStyle(SkiffTheme.muted)
-            }.frame(minHeight: 48).padding(.horizontal, 14).contentShape(Rectangle())
-        }.background(ProfileStyle.card, in: RoundedRectangle(cornerRadius: 16))
+            if let source {
+                let account = source.accounts.first { $0.id == value?.account_id }
+                let empty = p.text("未设置", "Not set")
+                let unavailable = p.text("不可用", "Unavailable")
+                let name = account?.displayName ?? (value == nil ? empty : unavailable)
+                VStack(spacing: 8) {
+                    SkiffSectionHeader(title)
+                    ProfileGroup {
+                        HStack(spacing: 9) {
+                            VStack(spacing: 0) {
+                                detail(p.text("账号", "Account"), account?.usable == false ? unavailable + " · " + name : name)
+                                ProfileSeparator(inset: 0)
+                                detail(p.text("模型", "Model"), value.flatMap { $0.model.isEmpty ? nil : $0.model } ?? empty)
+                            }
+                            Image(systemName: "chevron.right").font(.footnote.weight(.medium)).foregroundStyle(SkiffTheme.muted)
+                        }.padding(.horizontal, 14)
+                    }
+                }.contentShape(Rectangle())
+            } else {
+                HStack {
+                    Text(title).layoutPriority(1)
+                    Spacer()
+                    Text(value?.model ?? p.text("继承", "Inherit")).foregroundStyle(SkiffTheme.muted).lineLimit(1)
+                    Image(systemName: "chevron.right").foregroundStyle(SkiffTheme.muted)
+                }.frame(minHeight: 48).padding(.horizontal, 14).contentShape(Rectangle())
+                    .background(ProfileStyle.card, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
         .buttonStyle(.plain).accessibilityIdentifier(target == .chat ? "cloud-chat" : "cloud-choice")
         .sheet(isPresented: $open) {
             CloudPicker(target: target, title: title, source: source, changed: changed, confirmed: value, value: value)
@@ -390,13 +452,17 @@ private struct CloudPicker: View {
         return Menu {
             ForEach(options, id: \.0) { id, name in
                 Button { if selected != id { choose(id); saveError = nil } } label: {
-                    if selected == id { Label(name, systemImage: "checkmark") } else { Text(name) }
+                    if selected == id { Label(name, systemImage: "checkmark") }
+                    else if tag == "cloud-account", let icon = accounts.first(where: { $0.id == id })?.icon {
+                        Label(name, image: icon.rawValue)
+                    } else { Text(name) }
                 }
             }
         } label: {
             HStack {
                 Text(label).foregroundStyle(SkiffTheme.ink).fixedSize()
                 Spacer()
+                if tag == "cloud-account" { account?.icon?.image }
                 Text(title).lineLimit(1).foregroundStyle(active ? Color.accentColor : SkiffTheme.muted)
                 if pending { ProgressView().controlSize(.small) }
                 else if active { Image(systemName: "chevron.down").font(.caption) }
@@ -568,9 +634,11 @@ private struct CloudPicker: View {
     @Published private(set) var session: CloudLoginSession?
     @Published private(set) var busy = false
     @Published private(set) var submitted = false
+    @Published private(set) var checking = false
     @Published private(set) var issue: Issue?
     private var closed = false
     var isOpen: Bool { !closed }
+    private var chatGPT = false
     private var pollingStarted = false
     private var polls = 0
     private var networkFailures = 0
@@ -582,6 +650,7 @@ private struct CloudPicker: View {
             guard method != self.method else { return }
             Task { if usable() { _ = try? await client.cancelCloudLogin(old) } }
         }
+        chatGPT = id == "oauth_openai-codex"
         self.method = method
         pollingStarted = false
         issue = nil; session = nil; busy = true; submitted = false; polls = 0; networkFailures = 0
@@ -594,6 +663,7 @@ private struct CloudPicker: View {
                     if usable(), let id = next.pendingID { _ = try? await client.cancelCloudLogin(id) }
                     return
                 }
+                guard await canAccept(next, client: client) else { return }
                 await accept(next)
             } catch SkiffError.expired {
                 if !closed, usable() { expiredIdentity() }
@@ -608,8 +678,20 @@ private struct CloudPicker: View {
         }
     }
 
+    private func canAccept(_ next: CloudLoginSession, client: any CloudClient) async -> Bool {
+        guard chatGPT, let id = next.pendingID else { return true }
+        // A slow provider may return the session before its challenge is ready.
+        let preparing = next.flow == nil && next.auth_url == nil && next.user_code == nil
+        let challenge = next.browserURL != nil && (method == "device_code" ? next.deviceCode != nil : next.flow == .callback_url)
+        if let deadline = next.deadline, deadline > .now, preparing || challenge { return true }
+        session = nil
+        issue = (next.deadline ?? .distantFuture) <= .now ? .expired : .failed
+        _ = try? await client.cancelCloudLogin(id)
+        return false
+    }
+
     func accept(_ next: CloudLoginSession, completed: () -> Void) {
-        guard !closed, session == nil || session?.session_id == next.session_id else { return }
+        guard !closed, session?.pendingID == next.session_id || (session == nil && issue == nil) else { return }
         networkFailures = 0
         if issue == .poll { issue = nil }
         session = next.status == .pending ? next : nil
@@ -634,19 +716,24 @@ private struct CloudPicker: View {
             let immediate = resuming
             resuming = false
             if !immediate {
-                do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+                let delay = min(Double(wait), max(0, previous.deadline?.timeIntervalSinceNow ?? .infinity))
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             }
             guard !Task.isCancelled, !closed, usable(), session?.pendingID == id else { return }
-            guard !busy else { continue }
+            guard !busy, !checking else { continue }
             if !immediate, let deadline = previous.deadline, deadline <= .now {
                 session = nil; issue = .expired
                 _ = try? await client.cancelCloudLogin(id)
                 return
             }
             do {
+                checking = true
+                defer { checking = false }
                 polls += 1
                 let next = try await client.cloudLogin(id)
                 guard !Task.isCancelled, !closed, !busy, usable(), session?.pendingID == id else { continue }
+                guard next.session_id == id else { continue }
+                guard await canAccept(next, client: client) else { return }
                 await accept(next)
             } catch SkiffError.expired {
                 if !Task.isCancelled, !closed, usable(), session?.pendingID == id { expiredIdentity() }; return
@@ -674,7 +761,7 @@ private struct CloudPicker: View {
                 let next: CloudLoginSession
                 do { next = try await client.submitCloudCallback(id, callback: callback) }
                 catch CloudFailure.loginNotPending { next = try await client.cloudLogin(id) }
-                guard !closed, usable() else { return }
+                guard !closed, usable(), session?.pendingID == id, next.session_id == id else { return }
                 submitted = true
                 await accept(next)
             } catch SkiffError.expired {
@@ -730,11 +817,13 @@ private struct CloudAddAccount: View {
                             Text(p.text("可用账号均已添加", "All available accounts added")).foregroundStyle(SkiffTheme.muted).padding()
                         }
                         ForEach(services) { account in
-                            if account.id != services.first?.id { ProfileSeparator() }
+                            if account.id != services.first?.id { ProfileSeparator(inset: 48) }
                             NavigationLink {
                                 methods(account)
                             } label: {
-                                HStack {
+                                HStack(spacing: 12) {
+                                    if let icon = account.icon { icon.image.frame(width: 20) }
+                                    else { Image(systemName: "person.crop.circle").font(.title3).frame(width: 20).accessibilityHidden(true) }
                                     Text(account.title)
                                     Spacer()
                                     chevron
@@ -755,7 +844,7 @@ private struct CloudAddAccount: View {
         if let method = account.loginMethods.first, account.loginMethods.count == 1 || method == "device_code" {
             authorize(account, method)
         } else {
-            page(account.title) {
+            page(account.title, icon: account.icon) {
                 ProfileGroup {
                     ForEach(account.loginMethods, id: \.self) { method in
                         if method != account.loginMethods.first { ProfileSeparator(inset: 56) }
@@ -803,7 +892,7 @@ private struct CloudAddAccount: View {
         }
     }
 
-    private func page<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func page<Content: View>(_ title: String, icon: ServiceIcon? = nil, @ViewBuilder content: () -> Content) -> some View {
         ScrollView {
             content().padding(16).frame(maxWidth: .infinity)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = max(200, ceil($0) + 72) }
@@ -812,7 +901,7 @@ private struct CloudAddAccount: View {
         .background(ProfileStyle.canvas.ignoresSafeArea())
         .foregroundStyle(SkiffTheme.ink)
         .buttonStyle(.plain)
-        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        .serviceTitle(title, icon: icon).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 SkiffSheetButton(.close) { dismiss() }.accessibilityIdentifier("cloud-cancel-login")
@@ -828,6 +917,7 @@ private struct CloudBrowser: UIViewControllerRepresentable {
 }
 
 private struct CloudLoginSheet: View {
+    @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var phase
@@ -836,8 +926,13 @@ private struct CloudLoginSheet: View {
     @State private var browsing = false
     @State private var callback = ""
     @FocusState private var callbackFocused: Bool
-    @State private var copied = false
     @State private var openFailed = false
+    @State private var opening = false
+    @State private var opened = false
+    @State private var copyFailed = false
+    @State private var retry = 0
+    private enum Step { case code, help, address, alternative }
+    @State private var step = Step.code
     let client: any CloudClient
     let account: CloudAccount
     let method: String
@@ -847,77 +942,46 @@ private struct CloudLoginSheet: View {
     let completed: () -> Void
     let modeChanged: () -> Void
 
+    private var chatGPT: Bool { account.provider == "openai-codex" }
+    private var usesCode: Bool { chatGPT && (flow.method ?? method) == "device_code" }
+    private var canSwitch: Bool { account.loginMethods.contains("browser") }
+    private var trouble: String { p.text("登录遇到问题？", "Trouble signing in?") }
+    private var title: String {
+        guard chatGPT else { return account.title }
+        if usesCode && step == .help { return trouble }
+        if usesCode && step == .alternative { return p.text("不用设备码登录", "Sign in without a code") }
+        if flow.session?.flow == .callback_url { return p.text("粘贴返回链接", "Paste redirect URL") }
+        return p.text("登录 ChatGPT 账号", "Sign in to ChatGPT")
+    }
+
+    private struct Poll: Equatable {
+        let session: String?
+        let online: Bool
+        let retry: Int
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let session = flow.session, let url = session.browserURL {
-                if let code = session.deviceCode {
-                    Text(account.provider == "kimi-coding" || account.provider == "xai" ?
-                         p.text("打开授权页确认，如有提示再输入设备码，返回后自动确认。", "Open the authorization page. Enter the code if prompted, then return to confirm automatically.") :
-                         p.text("在授权页输入设备码，返回后自动确认。", "Enter the code on the authorization page. Return to confirm automatically."))
-                    ProfileGroup {
-                        Button {
-                            if !preview {
-                                UIPasteboard.general.setItems([["public.utf8-plain-text": code]], options: [
-                                    .localOnly: true, .expirationDate: min(session.deadline ?? .distantFuture, .now.addingTimeInterval(60))
-                                ])
-                            }
-                            copied = true
-                        } label: {
-                            HStack {
-                                Text(code).font(.title3.monospaced()).privacySensitive()
-                                Spacer()
-                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                    .accessibilityLabel(p.text("复制设备码", "Copy device code"))
-                            }.padding().contentShape(Rectangle())
-                        }.accessibilityIdentifier("cloud-copy-code")
-                    }
+            if usesCode { device }
+            else { standardLogin }
+        }
+        .serviceTitle(title, icon: account.icon)
+        .navigationBarBackButtonHidden(usesCode && (step != .code || copyFailed))
+        .toolbar {
+            if usesCode && (step != .code || copyFailed) {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        step = step == .alternative ? .help : .code
+                        copyFailed = false
+                    } label: { Label(p.text("返回", "Back"), systemImage: "chevron.left") }
+                        .accessibilityIdentifier("cloud-back")
                 }
-                if !flow.submitted && session.flow != .device_code {
-                    Text(account.provider == "google" ?
-                         p.text("授权后，粘贴 Google 提供的授权码或完整返回链接。", "After authorization, paste the code from Google or the full redirect URL.") :
-                         session.flow == .copy_code ?
-                         p.text("授权后，复制完整授权码并粘贴到这里。", "Copy the entire authorization code and paste it here.") :
-                         p.text("若未自动连接，即使网页打不开，也请复制浏览器地址栏的完整链接，粘贴到这里。",
-                                "If sign-in doesn’t finish automatically, copy the full URL from the browser’s address bar and paste it here, even if the page won’t load."))
-                    callbackField
-                    callbackButton
-                }
-                if !flow.submitted {
-                    if openFailed {
-                        Text(p.text("未能打开授权页，请重试。", "Could not open the authorization page. Try again."))
-                            .foregroundStyle(SkiffTheme.danger).accessibilityIdentifier("cloud-open-error")
-                    }
-                    SkiffSecondaryButton(title: openFailed ? p.text("重试", "Retry") :
-                        session.flow == .device_code ? p.text("打开授权页", "Open authorization page") :
-                        p.text("重新打开浏览器", "Reopen browser"), fullWidth: true) {
-                        open(url)
-                    }.accessibilityIdentifier("cloud-browser")
-                }
-                if session.flow == .device_code || flow.submitted || flow.busy {
-                    status(p.text("等待授权…", "Waiting for authorization…"))
-                }
-            } else if flow.busy || flow.session != nil {
-                status(p.text("正在准备授权页…", "Preparing the authorization page…"))
-            }
-            if let issue = flow.issue {
-                Text(message(issue)).font(.subheadline).foregroundStyle(SkiffTheme.danger)
-                    .accessibilityIdentifier("cloud-login-error")
-                if flow.session == nil {
-                    SkiffSecondaryButton(title: p.text("重试", "Retry"), fullWidth: true) { start(flow.method ?? method) }.disabled(flow.busy)
-                        .accessibilityIdentifier("cloud-retry-login")
-                }
-            }
-            if account.provider == "openai-codex", !flow.busy, !flow.submitted || flow.session == nil,
-               let current = flow.method, let other = account.loginMethods.first(where: { $0 != current }) {
-                Button(other == "browser" ? p.text("改用浏览器登录", "Use browser sign-in") : p.text("改用设备码登录", "Use device code")) {
-                    start(other)
-                }.frame(maxWidth: .infinity, minHeight: 44).accessibilityIdentifier("cloud-method-" + other)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay { if phase != .active { ProfileStyle.canvas.ignoresSafeArea() } }
         .task { if flow.method == nil { start(method) } }
-        .task(id: phase == .active ? flow.session?.pendingID : nil) {
+        .task(id: Poll(session: phase == .active ? flow.session?.pendingID : nil, online: !usesCode || state.networkAvailable != false, retry: retry)) {
             if phase == .active { await flow.poll(client: client, usable: canUseClient, accept: accept, modeChanged: modeChanged, expiredIdentity: expiredIdentity) }
         }
         .sheet(isPresented: $browsing) {
@@ -939,21 +1003,268 @@ private struct CloudLoginSheet: View {
                 submitCallback()
             }
         }
-        .onChange(of: flow.session?.pendingID) { _, _ in callback = "" }
+        .onChange(of: flow.session?.pendingID) { _, id in
+            callback = ""
+            if id == nil { step = .code; copyFailed = false }
+        }
         .onChange(of: flow.issue) { _, issue in if issue == .callback { callback = "" } }
         .onDisappear { receiver.close(); callback = ""; flow.close(client: client, usable: canUseClient) }
     }
 
+    @ViewBuilder private var device: some View {
+        if step == .help, flow.session?.deviceCode != nil || canSwitch {
+            ProfileGroup {
+                if flow.session?.deviceCode != nil {
+                    option("link", p.text("网页没打开", "Page didn’t open"),
+                           p.text("复制授权网址，在浏览器中打开。", "Copy the authorization URL and open it in your browser."), "cloud-help-url") { step = .address }
+                    if canSwitch { ProfileSeparator(inset: 50) }
+                }
+                if canSwitch {
+                    option("globe", p.text("无法使用设备码", "Can’t use a device code"),
+                           p.text("改用浏览器登录，手动粘贴返回链接。", "Sign in with your browser and paste the redirect URL."), "cloud-method-browser") { step = .alternative }
+                }
+            }
+        } else if step == .alternative {
+            Label(p.text("在浏览器登录 ChatGPT 并确认授权。", "Sign in to ChatGPT in your browser and authorize access."), systemImage: "1.circle")
+            Label(p.text("复制地址栏的完整返回链接，回到这里粘贴。", "Copy the full redirect URL from the address bar and paste it here."), systemImage: "2.circle")
+            go(p.text("前往 ChatGPT", "Go to ChatGPT")) { start("browser") }
+        } else if let session = flow.session, let url = session.browserURL, let code = session.deviceCode {
+            let offline = flow.issue == .poll || state.networkAvailable == false
+            if step == .address {
+                warning(p.text("未能自动打开网页", "Couldn’t open the page"), p.text("在浏览器打开下方网址，输入设备码并确认。", "Open this URL in your browser, enter the device code and confirm."))
+            } else if offline {
+                networkWarning
+            } else if copyFailed {
+                warning(p.text("设备码未能复制", "Couldn’t copy the device code"), p.text("点设备码重试，或在 ChatGPT 手动输入。", "Tap the code to retry or enter it manually in ChatGPT."))
+            } else if opened {
+                clock(p.text("等待 ChatGPT 确认", "Waiting for ChatGPT"))
+            }
+            ProfileGroup {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(p.text("设备码", "Device code")).font(.footnote).foregroundStyle(SkiffTheme.muted)
+                    Button {
+                        copyFailed = !copy(code, session)
+                    } label: {
+                        HStack {
+                            Text(code).font(.title.monospaced().weight(.semibold)).tracking(1.4)
+                                .lineLimit(1).minimumScaleFactor(0.4).privacySensitive()
+                            Spacer()
+                            Image(systemName: "doc.on.doc").foregroundStyle(Color.accentColor).frame(width: 44, height: 44)
+                        }.contentShape(Rectangle())
+                    }.accessibilityIdentifier("cloud-copy-code")
+                        .accessibilityLabel(p.text("复制设备码", "Copy device code")).accessibilityValue(code)
+                    if step == .address {
+                        Divider().padding(.vertical, 6)
+                        Text(p.text("授权网址", "Authorization URL")).font(.footnote).foregroundStyle(SkiffTheme.muted)
+                        Text(verbatim: url.absoluteString).font(.subheadline.weight(.medium)).privacySensitive()
+                    }
+                }.padding(.leading, 18).padding(.trailing, 12).padding(.vertical, 15)
+            }
+            if step == .address {
+                SkiffPrimaryButton(title: p.text("复制授权网址", "Copy authorization URL"), fullWidth: true) {
+                    _ = copy(url.absoluteString, session)
+                }.accessibilityIdentifier("cloud-copy-url")
+                link(p.text("重新打开网页", "Reopen page"), "cloud-browser") { open(url) }
+            } else {
+                if offline {
+                    recheck
+                } else if copyFailed {
+                    go(p.text("前往 ChatGPT", "Go to ChatGPT")) { copyFailed = false; open(url) }
+                } else {
+                    if !opened {
+                        Text(p.text("在 ChatGPT 粘贴设备码并确认授权。", "Paste the device code in ChatGPT and authorize access."))
+                            .font(.subheadline).padding(.horizontal, 4)
+                    }
+                    go(opened ? p.text("重新复制并前往 ChatGPT", "Copy again and go to ChatGPT") :
+                            p.text("复制设备码并前往 ChatGPT", "Copy code and go to ChatGPT")) {
+                        copyFailed = !copy(code, session)
+                        if !copyFailed { open(url) }
+                    }
+                }
+                help
+            }
+        } else if flow.issue == .poll {
+            networkWarning
+            recheck
+            if canSwitch { help }
+        } else if let issue = flow.issue {
+            if issue == .expired { clock(p.text("设备码已过期", "Device code expired")) }
+            else { Text(message(issue)).foregroundStyle(SkiffTheme.danger).accessibilityIdentifier("cloud-login-error") }
+            SkiffPrimaryButton(title: issue == .expired ? p.text("获取新设备码", "Get a new device code") : p.text("重试", "Retry"), fullWidth: true) {
+                start("device_code")
+            }.disabled(flow.busy).accessibilityIdentifier("cloud-retry-login")
+            if canSwitch { help }
+        } else {
+            status(p.text("正在获取设备码…", "Getting a device code…"))
+            if canSwitch, !flow.busy { help }
+        }
+    }
+
+    private var networkWarning: some View {
+        warning(p.text("暂时无法确认登录状态", "Can’t check sign-in status"), p.text("请检查网络连接，无需重复授权。", "Check your connection. You don’t need to authorize again."))
+    }
+
+    private var recheck: some View {
+        SkiffPrimaryButton(title: p.text("重新检查", "Check again"), busy: flow.checking, fullWidth: true) { retry += 1 }
+            .disabled(flow.checking).accessibilityIdentifier("cloud-check")
+    }
+
+    private var help: some View { link(trouble, "cloud-help") { step = .help } }
+
+    private func option(_ symbol: String, _ title: String, _ hint: String, _ id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).frame(width: 22)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.body.weight(.medium)).foregroundStyle(SkiffTheme.ink)
+                    Text(hint).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption)
+            }.foregroundStyle(SkiffTheme.muted).padding(16).contentShape(Rectangle())
+        }.accessibilityIdentifier(id)
+    }
+
+    private func link(_ text: String, _ id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(text)
+                Image(systemName: "chevron.right").font(.caption)
+            }.font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }.accessibilityIdentifier(id)
+    }
+
+    private func go(_ text: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(text).font(.callout.weight(.semibold)).multilineTextAlignment(.center)
+                Image(systemName: "arrow.up.right")
+            }.padding(.vertical, 10).frame(minHeight: 50)
+        }.buttonStyle(SkiffPrimaryButtonStyle(fullWidth: true)).disabled(opening || flow.busy)
+            .accessibilityIdentifier("cloud-browser")
+    }
+
+    private func warning(_ title: String, _ hint: String) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(SkiffTheme.amber)
+                Text(title).font(.headline).accessibilityIdentifier("cloud-login-error")
+            }
+            Text(hint).font(.subheadline)
+        }.padding(.horizontal, 4)
+    }
+
+    private func clock(_ text: String) -> some View {
+        Label(text, systemImage: "clock").font(.body.weight(.medium)).frame(maxWidth: .infinity)
+            .accessibilityIdentifier("cloud-clock")
+    }
+
+    private func copy(_ value: String, _ session: CloudLoginSession) -> Bool {
+        guard phase == .active, canUseClient(), session.pendingID == flow.session?.pendingID else { return false }
+        if state.manualPreview {
+            state.showLocalToast(zh: "预览内容未复制", en: "Preview not copied.", resourceType: "clipboard", resourceID: "", informational: true)
+            return false
+        }
+        #if DEBUG
+        if usesCode, preview, !copyFailed, ProcessInfo.processInfo.arguments.contains("--preview-copy-error") {
+            return state.copyText(value, expiresAt: .distantPast)
+        }
+        #endif
+        return state.copyText(value, expiresAt: min(session.deadline ?? .distantFuture, .now.addingTimeInterval(60)))
+    }
+
+    @ViewBuilder private var standardLogin: some View {
+        if let session = flow.session, let url = session.browserURL {
+            if let code = session.deviceCode {
+                Text(account.provider == "kimi-coding" || account.provider == "xai" ?
+                     p.text("打开授权页确认，如有提示再输入设备码，返回后自动确认。", "Open the authorization page. Enter the code if prompted, then return to confirm automatically.") :
+                     p.text("在授权页输入设备码，返回后自动确认。", "Enter the code on the authorization page. Return to confirm automatically."))
+                ProfileGroup {
+                    Button {
+                        _ = copy(code, session)
+                    } label: {
+                        HStack {
+                            Text(code).font(.title3.monospaced()).privacySensitive()
+                            Spacer()
+                            Image(systemName: "doc.on.doc")
+                                .accessibilityLabel(p.text("复制设备码", "Copy device code"))
+                        }.padding().contentShape(Rectangle())
+                    }.accessibilityIdentifier("cloud-copy-code")
+                }
+            }
+            if !flow.submitted && session.flow != .device_code {
+                Text(chatGPT ?
+                     p.text("授权后，粘贴浏览器地址栏里的完整链接。即使返回页无法打开，也请复制完整地址。",
+                            "After authorizing, paste the full URL from the browser’s address bar, even if the page doesn’t load.") :
+                     account.provider == "google" ?
+                     p.text("授权后，粘贴 Google 提供的授权码或完整返回链接。", "After authorization, paste the code from Google or the full redirect URL.") :
+                     session.flow == .copy_code ?
+                     p.text("授权后，复制完整授权码并粘贴到这里。", "Copy the entire authorization code and paste it here.") :
+                     p.text("若未自动连接，即使网页打不开，也请复制浏览器地址栏的完整链接，粘贴到这里。",
+                            "If sign-in doesn’t finish automatically, copy the full URL from the browser’s address bar and paste it here, even if the page won’t load."))
+                HStack {
+                    callbackField
+                    if chatGPT {
+                        if preview {
+                            Button(p.text("粘贴", "Paste")) {
+                                if !state.manualPreview { callback = state.copyPasteboard.string ?? "" }
+                            }.disabled(state.manualPreview).frame(minWidth: 44, minHeight: 44)
+                        } else {
+                            PasteButton(payloadType: String.self) { values in
+                                guard flow.session?.pendingID == session.session_id, canUseClient() else { return }
+                                callback = values.first ?? ""
+                            }.labelStyle(.titleOnly).buttonBorderShape(.roundedRectangle)
+                        }
+                    }
+                }
+                callbackButton
+            }
+            if !flow.submitted {
+                if openFailed {
+                    Text(p.text("未能打开授权页，请重试。", "Could not open the authorization page. Try again."))
+                        .foregroundStyle(SkiffTheme.danger).accessibilityIdentifier("cloud-open-error")
+                }
+                SkiffSecondaryButton(title: openFailed ? p.text("重试", "Retry") :
+                    session.flow == .device_code ? p.text("打开授权页", "Open authorization page") :
+                    chatGPT ? p.text("重新打开授权页", "Reopen authorization page") : p.text("重新打开浏览器", "Reopen browser"), fullWidth: true) {
+                    open(url)
+                }.accessibilityIdentifier("cloud-browser")
+            }
+            if session.flow == .device_code || flow.submitted || flow.busy {
+                status(p.text("等待授权…", "Waiting for authorization…"))
+            }
+        } else if flow.busy || flow.session != nil {
+            status(p.text("正在准备授权页…", "Preparing the authorization page…"))
+        }
+        if let issue = flow.issue {
+            Text(message(issue)).font(.subheadline).foregroundStyle(SkiffTheme.danger)
+                .accessibilityIdentifier("cloud-login-error")
+            if flow.session == nil {
+                SkiffSecondaryButton(title: p.text("重试", "Retry"), fullWidth: true) { start(flow.method ?? method) }.disabled(flow.busy)
+                    .accessibilityIdentifier("cloud-retry-login")
+            }
+        }
+        if chatGPT, !flow.busy, !flow.submitted || flow.session == nil, account.loginMethods.contains("device_code") {
+            link(p.text("改用设备码登录", "Use device code"), "cloud-method-device_code") { start("device_code") }
+        }
+    }
+
     private func open(_ url: URL) {
+        guard !opening, canUseClient(), let id = flow.session?.pendingID, flow.session?.browserURL == url,
+              (flow.session?.deadline ?? .distantFuture) > .now else { return }
         openFailed = false
-        if preview {
-            openFailed = ProcessInfo.processInfo.arguments.contains("--preview-cloud-open-error")
-            return
+        opening = true
+        func result(_ accepted: Bool) {
+            guard flow.isOpen, flow.session?.pendingID == id, canUseClient() else { return }
+            opening = false
+            if usesCode {
+                opened = accepted
+                step = accepted ? .code : .address
+            } else { openFailed = !accepted }
         }
-        let id = flow.session?.pendingID
-        openURL(url) { accepted in
-            if flow.isOpen, flow.session?.pendingID == id { openFailed = !accepted }
-        }
+        if preview { result(!ProcessInfo.processInfo.arguments.contains("--preview-cloud-open-error")) }
+        else { openURL(url, completion: result) }
     }
 
     private var callbackField: some View {
@@ -969,7 +1280,7 @@ private struct CloudLoginSheet: View {
     }
 
     private var callbackButton: some View {
-        SkiffPrimaryButton(title: p.text("提交", "Submit"), fullWidth: true, action: submitCallback)
+        SkiffPrimaryButton(title: chatGPT ? p.text("完成登录", "Finish sign-in") : p.text("提交", "Submit"), fullWidth: true, action: submitCallback)
             .disabled(flow.busy || !CloudLoginSession.validCallback(callback.trimmingCharacters(in: .whitespacesAndNewlines)))
             .accessibilityIdentifier("cloud-submit-callback")
     }
@@ -989,7 +1300,7 @@ private struct CloudLoginSheet: View {
 
     private func start(_ selected: String) {
         receiver.close()
-        callback = ""; copied = false; openFailed = false
+        callback = ""; openFailed = false; opening = false; opened = false; copyFailed = false; step = .code
         flow.start(account.id, method: selected, client: client, usable: canUseClient, accept: accept, modeChanged: modeChanged, expiredIdentity: expiredIdentity)
     }
 

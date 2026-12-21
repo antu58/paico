@@ -2630,8 +2630,7 @@ private struct MessageTimestamp: ViewModifier {
         HStack(spacing: 0) {
             if canCopy {
                 action("copy", Self.copyIcon, p.text("复制", "Copy")) {
-                    UIPasteboard.general.string = message.transcriptText
-                    state.showLocalToast(zh: "已复制", en: "Copied", resourceType: "message", resourceID: message.id)
+                    if let text = message.transcriptText { state.copyText(text) }
                 }
             }
             if message.replyTarget != nil {
@@ -3153,10 +3152,10 @@ struct MarkdownText: View {
 }
 
 private struct CodeBlock: View {
+    @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     let content: String
     var streaming = false
-    @State private var copied = false
 
     private var parsed: (language: String, code: String) {
         guard let newline = content.firstIndex(of: "\n") else { return ("", content) }
@@ -3172,11 +3171,9 @@ private struct CodeBlock: View {
                     .font(.system(size: 11.5, design: .monospaced))
                 Spacer()
                 Button {
-                    UIPasteboard.general.string = parsed.code
-                    copied = true
+                    state.copyText(parsed.code)
                 } label: {
-                    Label(copied ? p.text("已复制", "Copied") : p.text("复制", "Copy"),
-                          systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label(p.text("复制", "Copy"), systemImage: "doc.on.doc")
                         .font(.system(size: 11.5, weight: .medium))
                         .frame(minHeight: 34)
                 }
@@ -3194,7 +3191,6 @@ private struct CodeBlock: View {
             }
         }
         .linearPanel(SkiffTheme.sidebar, radius: 8)
-        .onChange(of: content) { _, _ in copied = false }
     }
 }
 

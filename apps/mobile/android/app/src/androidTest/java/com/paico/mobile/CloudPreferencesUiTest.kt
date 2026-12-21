@@ -18,7 +18,7 @@ class CloudPreferencesUiTest {
 
     private val model get() = ViewModelProvider(compose.activity)[AppModel::class.java]
     private fun waitForTag(tag: String) = compose.waitUntil(8_000) {
-        compose.onAllNodesWithTag(tag).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
     }
     private fun enter(mode: CloudPreviewMode, language: Language, appearance: Appearance, expire: Boolean = false,
                       wrap: (PreviewEndpoint) -> Endpoint = { it }): PreviewEndpoint {
@@ -26,6 +26,7 @@ class CloudPreferencesUiTest {
         val preview = PreviewEndpoint(language == Language.en, cloudMode = mode, expireNextLogin = expire)
         compose.waitUntil(10_000) { !state.loading && !state.busy }
         compose.runOnIdle {
+            state.previewAuthorization = { it == "https://example.invalid/" }
             state.changeLanguage(language)
             state.changeAppearance(appearance)
             state.enterPreview(wrap(preview))
@@ -40,21 +41,23 @@ class CloudPreferencesUiTest {
         compose.onNodeWithTag("pai-engine").performScrollTo().performClick()
     }
 
-    @Test fun personalQuota660() {
-        enter(CloudPreviewMode.Managed, Language.zh, Appearance.light) { preview ->
-            object : Endpoint by preview {
-                override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
-                    val result = preview.request(path, method, body)
-                    if (path == "/api/v1/cloud/agents" && method == "GET") {
-                        val account = result.asJsonObject.rows("accounts").first { it.str("provider") == "google" }
-                        account.add("quota", json("scope" to "user", "windows" to listOf(
-                            QuotaWindow("5小时窗口", 22.0, group = "Gemini Models"),
-                            QuotaWindow("7天窗口", 100.0, group = "Gemini Models"))))
-                    }
-                    return result
+    private fun enterWithQuota() = enter(CloudPreviewMode.Managed, Language.zh, Appearance.light) { preview ->
+        object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                val result = preview.request(path, method, body)
+                if (path == "/api/v1/cloud/agents" && method == "GET") {
+                    val account = result.asJsonObject.rows("accounts").first { it.str("provider") == "google" }
+                    account.add("quota", json("scope" to "user", "windows" to listOf(
+                        QuotaWindow("5小时窗口", 22.0, group = "Gemini Models"),
+                        QuotaWindow("7天窗口", 100.0, group = "Gemini Models"))))
                 }
+                return result
             }
         }
+    }
+
+    @Test fun personalQuota660() {
+        enterWithQuota()
         openCloud()
         val state = model
         for ((lang, theme) in listOf(Language.zh to Appearance.light, Language.en to Appearance.dark)) {
@@ -70,6 +73,209 @@ class CloudPreferencesUiTest {
         }
     }
 
+    @Test fun repeatDeviceCodeCopy() {
+        val clip = TestClipboard()
+        compose.runOnIdle { model.clipboard = clip }
+        enter(CloudPreviewMode.Onboarding, Language.zh, Appearance.light) { fixture ->
+            object : Endpoint by fixture {
+                override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                    if (path.startsWith("/api/v1/cloud/agents/login/") && method == "GET")
+                        kotlinx.coroutines.awaitCancellation()
+                    return fixture.request(path, method, body)
+                }
+            }
+        }
+        fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().assertIsEnabled().performTouchInput { click() }
+        waitForTag("cloud-add")
+        tap("cloud-add")
+        tap("cloud-login-openai-codex")
+        waitForTag("cloud-device-code")
+        captureUxScreenshot("copy-login")
+        repeat(3) { index ->
+            if (index == 1) clip.value = android.content.ClipData.newPlainText("B", "B")
+            tap("cloud-copy-code")
+            compose.runOnIdle {
+                check(clip.text == "DEMO-CODE" && clip.writes == index + 1)
+                check(clip.value!!.description.extras!!.getBoolean("android.content.extra.IS_SENSITIVE"))
+            }
+        }
+        captureUxScreenshot("copy-login-feedback")
+        val toast = compose.onNodeWithTag("notification-toast")
+        val top = toast.assertIsDisplayed().fetchSemanticsNode().positionOnScreen.y
+        compose.onNodeWithTag("cloud-copy-code").assertTextEquals("DEMO-CODE")
+        compose.mainClock.advanceTimeBy(2100)
+        tap("cloud-copy-code")
+        compose.mainClock.advanceTimeBy(1800)
+        toast.assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(1800)
+        toast.assertDoesNotExist()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        clip.denied = true
+        tap("cloud-copy-code")
+        compose.onNodeWithText("复制失败，请重试。").assertIsDisplayed()
+        check(clip.writes == 4)
+        clip.denied = false
+        tap("cloud-copy-code")
+        compose.onNodeWithText("已复制").assertIsDisplayed()
+        check(clip.writes == 5)
+        compose.mainClock.advanceTimeBy(58_000)
+        tap("cloud-copy-code")
+        compose.mainClock.advanceTimeBy(3_000)
+        check(clip.text == "DEMO-CODE")
+        compose.mainClock.advanceTimeBy(58_000)
+        check(clip.value == null)
+        tap("cloud-copy-code")
+        clip.value = android.content.ClipData.newPlainText("B", "B")
+        tap("cloud-help")
+        tap("cloud-method-browser")
+        tap("cloud-browser")
+        waitForTag("cloud-callback")
+        compose.onNodeWithTag("cloud-callback").performClick()
+        check(clip.text == "B")
+        check(top == toast.assertIsDisplayed().fetchSemanticsNode().positionOnScreen.y)
+        Thread.sleep(650)
+        captureUxScreenshot("copy-login-browser")
+        clip.value = android.content.ClipData.newPlainText("fixture", "https://example.invalid/return?code=sample")
+        compose.onNodeWithTag("cloud-paste").performClick()
+        compose.onNodeWithTag("cloud-submit-callback").performScrollTo().assertIsEnabled().performClick()
+        waitForTag("cloud-manage-openai-codex")
+    }
+
+    @Test fun recoverChatGPTWithOriginalCode() {
+        val clip = TestClipboard()
+        var starts = 0
+        var opens = 0
+        var offline = false
+        var approved = false
+        var challenge = JsonObject()
+        enter(CloudPreviewMode.Managed, Language.en, Appearance.dark) { fixture ->
+            object : Endpoint by fixture {
+                override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                    if (path.endsWith("/login/start")) {
+                        check(body?.str("method") == "device_code")
+                        starts++
+                        challenge = fixture.request(path, method, body).asJsonObject
+                        return challenge
+                    }
+                    if (path.startsWith("/api/v1/cloud/agents/login/") && method == "GET") {
+                        check(path.endsWith(challenge.str("session_id")))
+                        if (offline) throw java.io.IOException()
+                        if (!approved) return challenge
+                        repeat(2) { fixture.request(path, method, body) }
+                    }
+                    return fixture.request(path, method, body)
+                }
+            }
+        }
+        compose.runOnIdle {
+            model.clipboard = clip
+            model.previewAuthorization = { check(it == "https://example.invalid/"); ++opens != 1 }
+        }
+        fun tap(id: String) {
+            waitForTag(id)
+            compose.onNodeWithTag(id).performScrollTo().performClick()
+        }
+        fun shot(name: String) { compose.waitForIdle(); captureUxScreenshot("663-$name") }
+        openCloud()
+        tap("cloud-add")
+        waitForTag("cloud-login-openai-codex")
+        shot("add")
+        tap("cloud-login-openai-codex")
+        waitForTag("cloud-copy-code")
+        compose.onNodeWithTag("cloud-method-browser").assertDoesNotExist()
+        shot("code")
+        clip.denied = true
+        tap("cloud-browser")
+        check(opens == 0 && clip.writes == 0)
+        shot("denied")
+        clip.denied = false
+        tap("cloud-copy-code")
+        tap("cloud-browser")
+        check(opens == 1 && clip.text == "DEMO-CODE")
+        shot("address")
+        tap("cloud-copy-url")
+        check(clip.text == "https://example.invalid/")
+        tap("cloud-copy-code")
+        check(clip.text == "DEMO-CODE")
+        tap("cloud-browser")
+        waitForTag("cloud-waiting")
+        clip.value = android.content.ClipData.newPlainText("B", "B")
+        tap("cloud-browser")
+        check(clip.text == "DEMO-CODE" && opens == 3)
+        shot("waiting")
+        tap("cloud-help")
+        shot("help")
+        tap("cloud-address")
+        compose.onNodeWithTag("cloud-back").performClick()
+        offline = true
+        compose.mainClock.advanceTimeBy(7500)
+        waitForTag("cloud-check")
+        shot("offline")
+        tap("cloud-check")
+        compose.runOnIdle { offline = false; model.reconnectRealtime() }
+        waitForTag("cloud-waiting")
+        tap("cloud-help")
+        tap("cloud-address")
+        tap("cloud-copy-url")
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        approved = true
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        waitForTag("cloud-manage-openai-codex")
+        compose.onNodeWithTag("cloud-cancel-login").assertDoesNotExist()
+        check(starts == 1 && clip.value == null)
+        compose.mainClock.advanceTimeBy(3400)
+        shot("connected")
+        compose.onNodeWithTag("device-tool-disconnect").performScrollTo().assertIsDisplayed()
+        shot("tools")
+    }
+
+    @Test fun replaceExpiredChatGPTCode() {
+        var starts = 0
+        var expire = false
+        enter(CloudPreviewMode.Onboarding, Language.zh, Appearance.light) { fixture ->
+            object : Endpoint by fixture {
+                override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                    val result = fixture.request(path, method, body)
+                    if (path.endsWith("/login/start")) {
+                        starts++
+                        if (starts == 1) {
+                            result.asJsonObject.remove("flow")
+                            result.asJsonObject.remove("auth_url")
+                            result.asJsonObject.remove("user_code")
+                        }
+                    }
+                    if (path.contains("/login/")) {
+                        if (starts == 2) result.asJsonObject.addProperty("user_code", "SECOND")
+                        else if (expire) result.asJsonObject.addProperty("status", "expired")
+                    }
+                    return result
+                }
+            }
+        }
+        fun tap(id: String) {
+            waitForTag(id)
+            compose.onNodeWithTag(id).performScrollTo().performClick()
+        }
+        tap("cloud-add")
+        tap("cloud-login-openai-codex")
+        compose.mainClock.advanceTimeBy(2200)
+        waitForTag("cloud-copy-code")
+        expire = true
+        compose.mainClock.advanceTimeBy(2200)
+        waitForTag("cloud-retry-login")
+        compose.onNodeWithTag("cloud-copy-code").assertDoesNotExist()
+        captureUxScreenshot("663-expired")
+        tap("cloud-help")
+        compose.onNodeWithTag("cloud-address").assertDoesNotExist()
+        compose.onNodeWithTag("cloud-back").performClick()
+        tap("cloud-retry-login")
+        waitForTag("cloud-copy-code")
+        compose.onNodeWithTag("cloud-copy-code").assertTextEquals("SECOND")
+        compose.onNodeWithTag("cloud-cancel-login").performClick()
+        check(starts == 2)
+    }
+
     @Test fun onboardingAndManagementThemeLanguageMatrix() {
         fun tag(id: String) = compose.onNodeWithTag(id)
         for ((lang, theme) in listOf(Language.en to Appearance.light, Language.zh to Appearance.dark)) {
@@ -81,7 +287,8 @@ class CloudPreferencesUiTest {
             loginProviders.keys.forEach { tag("cloud-login-$it").assertExists() }
             captureUxScreenshot("cloud-add-$theme")
             tag("cloud-login-openai-codex").performScrollTo().performClick()
-            waitForTag("cloud-method-browser")
+            waitForTag("cloud-device-code")
+            tag("cloud-help").performScrollTo().performClick()
             captureUxScreenshot("cloud-methods-$theme")
             tag("cloud-method-browser").performClick()
             waitForTag("cloud-method-device_code")
@@ -120,6 +327,55 @@ class CloudPreferencesUiTest {
             tag("cloud-save").performClick()
             compose.waitUntil(10_000) { model.workspace.cloudSetup?.needsSetup == false }
         }
+    }
+
+    @Test fun separateSavedAccountAndModel() {
+        val alias = "示例实验室 · Shared Research Account with a very long name"
+        val fixture = enterWithQuota()
+        val repo = Repository(fixture, "sample@example.invalid")
+        kotlinx.coroutines.runBlocking {
+            val id = repo.saveKey(null, json("provider" to "openai-completions", "name" to alias, "model" to "",
+                "base_url" to "https://example.invalid", "api_key" to "synthetic")).str("id")
+            val login = repo.startCloudLogin("oauth_openai-codex", "device_code")
+            repeat(3) { repo.cloudLogin(login.id) }
+            repo.saveCloud(CloudSelection(id, "shared"))
+            repo.saveCloud(CloudSelection(id, "secondary"), exec = true)
+        }
+        fixture.modelResponse = { id -> json("id" to id, "models" to listOf(json("id" to "shared"), json("id" to "secondary"))) }
+        fun tag(id: String) = compose.onNodeWithTag(id)
+        fun select(id: String, option: String) {
+            tag(id).performScrollTo().performClick()
+            compose.onNode(hasText(option) and hasAnyAncestor(isPopup())).performScrollTo().performClick()
+        }
+        fun shot(id: String) { compose.waitForIdle(); captureUxScreenshot("663-$id") }
+        openCloud()
+        waitForTag("cloud-exec")
+        tag("cloud-chat").assertTextContains(alias).assertTextContains("shared")
+        tag("cloud-exec").assertTextContains(alias).assertTextContains("secondary")
+        shot("defaults")
+        tag("agent-quota-oauth_google").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("78%", useUnmergedTree = true).assertIsDisplayed()
+        shot("defaults-quota")
+        tag("device-tool-disconnect").performScrollTo().assertIsDisplayed()
+        shot("defaults-bottom")
+        tag("cloud-exec").performScrollTo().performClick()
+        select("cloud-account", "Google")
+        select("cloud-model", "shared")
+        tag("cloud-close").performClick()
+        tag("cloud-exec").assertTextContains(alias).assertTextContains("secondary")
+        tag("cloud-exec").performScrollTo().performClick()
+        tag("cloud-account").performClick()
+        shot("picker")
+        compose.onNode(hasText("ChatGPT") and hasAnyAncestor(isPopup())).performClick()
+        select("cloud-model", "shared")
+        tag("cloud-save").performClick()
+        compose.waitUntil(8000) { compose.onAllNodesWithTag("cloud-save").fetchSemanticsNodes().isEmpty() }
+        tag("cloud-chat").assertTextContains(alias).assertTextContains("shared")
+        tag("cloud-exec").assertTextContains("ChatGPT").assertTextContains("shared")
+        compose.runOnIdle { model.changeAppearance(Appearance.dark); model.changeLanguage(Language.en) }
+        shot("defaults-switched")
+        tag("device-tool-disconnect").performScrollTo().assertIsDisplayed()
+        shot("defaults-dark-bottom")
     }
 
     @Test fun failedExecutionSaveRequiresExplicitRetryAndLeavesChatAlone() {
@@ -226,6 +482,7 @@ class CloudPreferencesUiTest {
             target = method
             click("cloud-add")
             click("cloud-login-$provider")
+            if (provider == "openai-codex" && method == "browser") click("cloud-help")
             if (choices.size > 1 && method != "device_code") click("cloud-method-$method")
             waitForTag("cloud-login-error")
             if (provider == "openai-codex" && method == "browser") captureUxScreenshot("cloud-retry")
@@ -234,7 +491,7 @@ class CloudPreferencesUiTest {
             captureUxScreenshot("cloud-$provider-$method")
             click("cloud-browser")
             if (method == "device_code") {
-                compose.onNodeWithTag("cloud-device-code").assertIsDisplayed()
+                compose.onNodeWithTag("cloud-device-code", useUnmergedTree = true).assertIsDisplayed()
                 compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
                 compose.waitForIdle()
                 compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)

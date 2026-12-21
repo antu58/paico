@@ -76,10 +76,26 @@ class DeviceToolsUiTest {
             enter("demo-ios"); tag("device-tools-heading").assertDoesNotExist(); back(english)
             tag("node-row-browser-preview").assertDoesNotExist()
         }
-        // Exercise the system clipboard/Back last, so the Android clipboard overlay cannot cover matrix screenshots.
-        enter("demo-mac"); signIn(); waitTag("device-tool-code")
-        tag("device-tool-copy").performClick(); compose.onNodeWithText("Copied").assertIsDisplayed()
+    }
+
+    @Test fun repeatGitHubCodeCopy() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        val clipboard = TestClipboard()
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.changeLanguage(Language.en); model.clipboard = clipboard }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.page = Page.Nodes }
+        fun tag(name: String) = compose.onNodeWithTag(name)
+        tag("node-row-demo-mac").performScrollTo().performClick()
+        tag("device-tool-sign-in").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("device-tool-code").fetchSemanticsNodes().isNotEmpty() }
+        repeat(2) { tag("device-tool-copy").assertIsEnabled().performTouchInput { click() } }
+        compose.onNodeWithText("Copied").assertIsDisplayed()
+        assertEquals(2, clipboard.writes)
+        assertEquals("DEMO-390A", clipboard.text)
         androidx.test.espresso.Espresso.pressBack()
-        tag("device-tool-code").assertDoesNotExist(); assertStatus("Signed out")
+        tag("device-tool-code").assertDoesNotExist()
+        tag("device-tool-github-status").assertTextEquals("Signed out")
     }
 }

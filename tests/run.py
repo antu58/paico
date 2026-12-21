@@ -44,7 +44,7 @@ def main():
     if not (api or valid) or not script.is_file() or script.resolve() != script:
         sys.exit('请选择 TESTING.md 中的测试入口')
     scene = target in ('ui/mcp/mcp-browser.audit.cjs', 'ui/chat/session-switch-browser.audit.cjs')
-    action = target in ('ui/chat/message-resource.audit.cjs', 'ui/chat/reply.audit.cjs')
+    action = target in ('ui/chat/message-resource.audit.cjs', 'ui/chat/reply.audit.cjs', 'ui/chat/repeat-copy.audit.cjs')
     if parts[0] == 'ui' and script.suffix in ('.js', '.cjs'):
         if not scene:
             flag = {'soft-avatars-browser.audit.cjs': '--with-download-preview',

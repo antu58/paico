@@ -1,10 +1,27 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import NetworkBasePush
 import CryptoKit
 
 extension AppState {
+    @discardableResult func copyText(_ text: String, expiresAt: Date? = nil) -> Bool {
+        let board = copyPasteboard
+        let before = board.changeCount
+        if let expiresAt {
+            if expiresAt > .now {
+                board.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true, .expirationDate: expiresAt])
+            }
+        } else {
+            board.string = text
+        }
+        let copied = board.changeCount != before
+        showLocalToast(zh: copied ? "已复制" : "复制失败，请重试", en: copied ? "Copied" : "Copy failed. Try again.",
+                       resourceType: "clipboard", resourceID: "", error: !copied)
+        return copied
+    }
+
     func showLocalToast(zh: String, en: String, resourceType: String, resourceID: String, durationMs: Int? = nil, error: Bool = false, informational: Bool = false) {
-        applyOperationToast(OperationToast(
+        presentOperationToast(OperationToast(
             kind: error ? "local.failed" : (informational ? "local.info" : "local.notice"), title: zh, title_en: en, message: "", message_en: "",
             resource_type: resourceType, resource_id: resourceID, resource_name: "",
             resolved_notification_id: nil, transfer_id: nil, duration_ms: durationMs ?? (error ? 4800 : 3300)
@@ -53,9 +70,22 @@ extension AppState {
             removeBots([toast.resource_id])
         }
         if let id = toast.completedTransferID, !transfers.claimCompletionToast(id) { return }
-        guard !operationToasts.contains(toast) else { return }
-        if operationToasts.count < 4 { operationToasts.append(toast) }
-        else { operationToasts[operationToasts.count - 1] = toast }
+        presentOperationToast(toast)
+    }
+
+    private func presentOperationToast(_ toast: OperationToast) {
+        if toast.isCopy || currentOperationToast == toast {
+            toastTask?.cancel()
+            toastTask = nil
+            // Replace stale copy results immediately, preserving unrelated queued notices.
+            if toast.isCopy {
+                operationToasts = [toast] + operationToasts.filter { !$0.isCopy }
+            }
+        } else {
+            guard !operationToasts.contains(toast) else { return }
+            if operationToasts.count < 4 { operationToasts.append(toast) }
+            else { operationToasts[operationToasts.count - 1] = toast }
+        }
         startOperationToastTimer()
     }
 
@@ -74,7 +104,7 @@ extension AppState {
             while !Task.isCancelled {
                 let duration = self?.operationToasts.first?.displayDurationMs ?? 2800
                 do { try await Task.sleep(for: .milliseconds(duration)) } catch { return }
-                guard let self else { return }
+                guard !Task.isCancelled, let self else { return }
                 if !self.operationToasts.isEmpty { self.operationToasts.removeFirst() }
                 if self.operationToasts.isEmpty { self.toastTask = nil; return }
             }

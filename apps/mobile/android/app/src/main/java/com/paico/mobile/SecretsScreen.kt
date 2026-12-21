@@ -1,8 +1,5 @@
 package com.paico.mobile
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.os.PersistableBundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -17,7 +14,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.window.DialogProperties
@@ -71,7 +67,6 @@ internal class SecretReadRequests {
 
 @Composable
 internal fun SecretHandoff(model: AppModel, card: SecretExportCard) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val account = model.workspace.account?.user_id
     var pending by remember(account, card) { mutableStateOf<String?>(null) }
@@ -103,14 +98,8 @@ internal fun SecretHandoff(model: AppModel, card: SecretExportCard) {
                 val value = model.secrets.reveal(item.id)
                 ensureActive()
                 if (account != model.workspace.account?.user_id || !model.foreground || !current()) return@launch
-                if (copy) {
-                    val clip = ClipData.newPlainText(item.handle, value)
-                    clip.description.extras = PersistableBundle().apply {
-                        putBoolean("android.content.extra.IS_SENSITIVE", true)
-                    }
-                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-                    model.showOperationToast("已复制", "Copied")
-                } else revealed = item.handle to value
+                if (copy) model.copyText(value, item.handle)
+                else revealed = item.handle to value
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 if (current() && account == model.workspace.account?.user_id && model.foreground)

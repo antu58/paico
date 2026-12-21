@@ -1,9 +1,12 @@
+import { useCopyText } from "./useCopyText";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, ChevronRight, Copy, Globe, KeyRound } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Copy, Globe, KeyRound } from "lucide-react";
 import { cloudErrorCode, cloudErrorStatus, accountName, isCloudConflict, type CloudAccount, type CloudAgentsApi, type LoginMethod, type CloudLoginSession } from "../api/cloudAgents";
 import { loginPoll } from "./loginPoll";
 import { desktop } from "../desktop";
 import { Modal } from "./ui";
+import { ServiceMark } from "./ServiceMark";
+import { ChatGPTLogin } from "./ChatGPTLogin";
 import type { Lang } from "../preferences";
 
 export function cloudText(lang: Lang) {
@@ -43,6 +46,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
   onModeChange:()=>void; onComplete:()=>void; close:()=>void;
 }) {
   const t=cloudText(lang);
+  const chatGPT=account.provider==="openai-codex";
   const initial = account.methods?.includes("device_code") ? "device_code" :
     account.methods?.length === 1 ? account.methods[0] : undefined;
   const [method,setMethod]=useState<LoginMethod|undefined>(initial);
@@ -52,10 +56,11 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
   const [openAttempted,setOpenAttempted]=useState(false);
   const [submitted,setSubmitted] = useState(false);
   const [callback,setCallback] = useState("");
-  const [copied,setCopied] = useState(false);
+  const copy = useCopyText(lang, true);
   const [pollFailed,setPollFailed]=useState(false);
   const [error,setError] = useState("");
   const operation = useRef(0);
+  const check = useRef<()=>void>(undefined);
   const pending = useRef<string | undefined>(undefined);
   const submission = useRef<AbortController | undefined>(undefined);
   const props = useRef({onModeChange,onComplete,close});
@@ -72,7 +77,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
   function closeLogin() {
     invalidate();
     setSession(undefined); setCallback(""); setError("");
-    setStarting(false); setSubmitting(false); setSubmitted(false); setCopied(false);
+    setStarting(false); setSubmitting(false); setSubmitted(false);
     props.current.close();
   }
   useLayoutEffect(() => {
@@ -85,15 +90,21 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
     };
   }, [client]);
 
-  function accept(value: CloudLoginSession) {
+  function accept(value: CloudLoginSession, target=method) {
     setPollFailed(false);
-    if(value.status==="pending"&&value.auth_url&&!cloudAuthorizationURL(value.auth_url)){
+    // A pending session can initially have no challenge. Once supplied it
+    // must belong to the selected flow before exposing any link or code.
+    const preparing=!value.auth_url&&!value.user_code&&!value.flow;
+    const challenge=value.auth_url&&(target==="device_code"
+      ? value.flow==="device_code"&&value.user_code : value.flow==="callback_url");
+    const invalid=chatGPT&&(!Number.isFinite(Date.parse(value.expires_at))||!preparing&&!challenge);
+    if(value.status==="pending"&&(invalid||value.auth_url&&!cloudAuthorizationURL(value.auth_url))){
       cancel(value.session_id);
       value={...value,status:"failed"};
     }
     pending.current = value.status === "pending" ? value.session_id : undefined;
     if (value.status !== "pending") {
-      setCallback(""); setCopied(false); setError(""); setSubmitted(false);
+      setCallback(""); setError(""); setSubmitted(false);
     }
     if (value.status === "completed") {
       closeLogin();
@@ -115,7 +126,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
   async function start(target: LoginMethod) {
     invalidate();
     const current = operation.current;
-    setOpenAttempted(false); setPollFailed(false); setMethod(target); setStarting(true); setSession(undefined); setError(""); setCallback(""); setCopied(false); setSubmitted(false);
+    setOpenAttempted(false); setPollFailed(false); setMethod(target); setStarting(true); setSession(undefined); setError(""); setCallback(""); setSubmitted(false);
     try {
       const value = await client.startCloudLogin(account.id,target);
       if (current !== operation.current) {
@@ -123,7 +134,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
         if (value.status === "pending") cancel(value.session_id);
         return;
       }
-      accept(value);
+      accept(value,target);
     } catch (cause) {
       if (current === operation.current && !blocked(cause)) setError(cloudError(cause,lang));
     } finally { if (current === operation.current) setStarting(false); }
@@ -146,12 +157,15 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
     let failures=0;
     let delay = 600;
     const schedule = loginPoll(control.signal, poll);
+    check.current = schedule.resume;
+    if(chatGPT)window.addEventListener("online",schedule.resume,{signal:control.signal});
     async function poll(signal: AbortSignal) {
       const alive = () => !signal.aborted && current === operation.current && pending.current === id;
       if (!alive() || submission.current) return;
       try {
         const result = await client.getCloudLogin(id,signal);
         if (!alive() || submission.current) return;
+        if (result.session_id !== id) throw Error();
         failures=0;
         accept(result);
         if (result.status !== "pending") return;
@@ -165,13 +179,13 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
           setError(cloudError(cause,lang));
           return;
         }
-        if(++failures>=2)setPollFailed(true);
+        if(++failures>=2||chatGPT)setPollFailed(true);
       }
       delay = Math.min(4000,Math.ceil(delay*1.6));
       schedule(delay);
     }
     schedule(delay);
-    return () => control.abort();
+    return () => {check.current=undefined;control.abort();};
   }, [client,session?.session_id,session?.status,submitting,disabled,lang]);
 
   async function submit(input=callback) {
@@ -190,6 +204,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
     try {
       const result = await client.submitCloudLogin(session.session_id,value,control.signal);
       if (current !== operation.current) return;
+      if (result.session_id !== session.session_id) throw Error();
       setSubmitted(result.status === "pending");
       accept(result);
     } catch (cause) {
@@ -235,14 +250,19 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
     if(method==="copy_code")return t("授权后，复制完整授权码并粘贴到这里","After authorizing, copy the full code and paste it here.");
     if(account.provider==="google")return t("授权后，粘贴 Google 提供的授权码或完整返回链接","After authorizing, paste the code from Google or the full redirect URL.");
     if(desktop?.waitCloudCallback)return t("授权后返回派派协作。若未自动连接，请复制浏览器地址栏的完整链接，粘贴到下方。","Return to PaiCo after authorizing. If sign-in doesn’t finish, copy the full URL from the browser’s address bar and paste it below.");
-    if(account.provider==="openai-codex")return t("授权后会跳转到 localhost:1455。即使页面打不开，也请复制地址栏的完整链接，粘贴到下方并提交。","After authorization, the browser redirects to localhost:1455. Even if the page won’t load, copy the full URL from the address bar, paste it below and submit.");
     return t("授权后，即使页面打不开，也请复制浏览器地址栏的完整链接，粘贴到下方并提交。","After authorization, copy the full URL from the browser’s address bar, paste it below and submit, even if the page won’t load.");
   }
   const url=cloudAuthorizationURL(session?.auth_url);
   const code=session?.flow==="device_code"?session.user_code:undefined;
   const confirming=submitting||submitted;
   const paste=account.provider==="google"?t("授权码或完整返回链接","Code or full redirect URL"):session?.flow==="copy_code"?t("完整授权码","Full authorization code"):t("完整返回链接","Full redirect URL");
-  return <Modal className="cloud-modal" title={accountName(account)} close={closeLogin} closeLabel={t("关闭","Close")}>
+  if(chatGPT && (method==="device_code"||method==="browser")){
+    return <ChatGPTLogin key={session?.session_id??method} lang={lang} methods={account.methods??[]} method={method}
+      session={session} url={url} code={code} error={error} pollFailed={pollFailed} disabled={disabled||starting}
+      confirming={confirming} close={closeLogin} start={start} check={()=>check.current?.()}
+      callback={callback} edit={value=>{setCallback(value);setError("");}} submit={()=>void submit()}/>;
+  }
+  return <Modal className="cloud-modal" title={<><ServiceMark provider={account.provider}/>{accountName(account)}</>} close={closeLogin} closeLabel={t("关闭","Close")}>
     <div className="cloud-login-card">
       {!method && account.methods?.map(m=>{
         const label=labelFor(m);
@@ -256,10 +276,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
         {!confirming&&<>
           {url && method && <p className="cloud-hint">{instructions(method)}</p>}
           {code && <div className="cloud-device-code"><code>{code}</code>
-            <button className="secondary" onClick={async()=>{
-              try{await navigator.clipboard.writeText(code);setCopied(true);}
-              catch{setError(t("请手动复制设备码。","Select and copy the code."));}
-            }}>{copied?<Check size={14}/>:<Copy size={14}/>} {copied?t("已复制","Copied"):t("复制设备码","Copy code")}</button>
+            <button className="secondary" onClick={()=>void copy(code)}><Copy size={14}/> {t("复制设备码","Copy code")}</button>
           </div>}
           {url && <a className="primary cloud-auth-link" href={url} onClick={()=>setOpenAttempted(true)} target="_blank" rel="noopener noreferrer">{t("打开授权页","Open authorization page")}<ArrowUpRight size={15}/></a>}
           {url&&openAttempted&&<p role="status" className="cloud-hint">{t("未打开？请再次点击「打开授权页」。","Didn’t open? Select “Open authorization page” again.")}</p>}

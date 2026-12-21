@@ -20,6 +20,28 @@ python3 tests/run.py ui/chat/session-switch-browser.audit.cjs mobile light tempo
 
 仅需整个模块时，省略后三项。例如 `SKIFF_QA_TARGET=electron python3 tests/run.py ui/mcp/mcp-browser.audit.cjs`；同时省略目标平台才是该脚本原完整矩阵。旧[空态布局](workspace/empty-center-browser.audit.cjs)按 `SKIFF_QA_CASE=web-light-zh-390` 筛视口，仍覆盖多个空态，不是单动作。无精确入口时先拆目标或定点手测，不传猜测参数。`python3 -B -m unittest discover -s tests/ui -p test_selection.py` 检查空选、错选和零命中。
 
+## 连续复制与顶部提示
+
+先用 `VITE_MODE=preview npm --prefix apps/web run dev -- --host 127.0.0.1 --port 4664 --strictPort` 启动预览。按上文准备 Playwright，桌面先跑 `npm --prefix apps/desktop run build`。每次选 `chrome|electron` 和 `light|dark` 各一项。
+
+```sh
+SKIFF_QA_URL=http://127.0.0.1:4664/ python3 tests/run.py ui/chat/repeat-copy.audit.cjs chrome light
+SKIFF_QA_URL=http://127.0.0.1:4664/ python3 tests/run.py ui/chat/repeat-copy.audit.cjs electron dark
+```
+
+浅色走中文首次添加，深色走英文设置双层弹窗，Chrome 深色用窄屏。独立用户目录和内存剪贴板只验应用行为。设备码、双方正文和代码块连点三次，中间覆盖后读回原文，失败再试。检查一条提示、上沿不动、点击穿透、选区、草稿和引用。移动端仅用隔离包，Apple 使用独立命名剪贴板，Android 注入测试剪贴板。设备工具和凭据另选 `DeviceToolsUiTest#repeatGitHubCodeCopy`、`MemberConnectorsUiTest#repeatWebhookCopy`、`Stage3ScreenshotUiTest#repeatCreatedTokenCopy`。不打开厂商网页，不读写人工剪贴板。
+
+## 派派引擎与 ChatGPT 登录
+
+沿用上节本机预览、桌面构建和 Playwright。最后一项选 `engine` 验证派派引擎详情与设备码异常，选 `copy`（默认）验证反复复制、浏览器回填及顶部提示。
+
+```sh
+SKIFF_QA_URL=http://127.0.0.1:4664/ python3 tests/run.py ui/chat/repeat-copy.audit.cjs chrome dark engine
+SKIFF_QA_URL=http://127.0.0.1:4664/ python3 tests/run.py ui/chat/repeat-copy.audit.cjs electron light engine
+```
+
+`engine` 在隔离预览中检查默认对话和执行、同名模型切换、长账号名与额度条同屏、工具与断开按钮的间距。用内存剪贴板和假回执验证拒绝复制、网页被拦、同一请求在另一个 Chrome 完成、断网重查与恢复、过期换码和迟到结果。桌面拦截系统外链，并检查非法网址不会传到系统。Chrome 的 `long.png` 为放宽弹窗高度后的全景图，实际滚动边界看 `engine.png` 和 `tools.png`。未连接厂商。
+
 ## 消息引用与待答
 
 按下节构建，使用[引用驱动](../../apps/web/src/components/ChatReply.audit.cjs)的回环样例。单选平台、主题、宽度、语言和动作，核对完整用例名、通过 1、跳过 0 与截图。

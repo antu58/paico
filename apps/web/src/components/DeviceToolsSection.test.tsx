@@ -4,6 +4,8 @@ import {createRoot,type Root} from "react-dom/client";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {createPreviewApi} from "../api/preview";
 import {deviceChallenge,githubAuthorizationPage,type ToolLogin} from "../api/deviceTools";
+import {ToastProvider} from "./Toast";
+import {Modal, topDialog} from "./overlays";
 import {DeviceToolsSection} from "./DeviceToolsSection";
 
 let host: HTMLDivElement, root: Root;
@@ -92,4 +94,32 @@ it("does not offer a sign-in for a missing CLI",async()=>{
   await act(async()=>root.render(<DeviceToolsSection node={{...node,online:true}} client={client} lang="zh"/>));
   expect(host.textContent).toContain("未安装");
   expect(host.querySelector("button")).toBeNull();
+});
+
+it("copies again inside a nested device dialog and recovers from clipboard denial", async()=>{
+  const client=createPreviewApi(localStorage,0);
+  const node=(await client.load()).nodes.find(n=>n.node_id==="node-mac")!;
+  const writeText=vi.fn().mockRejectedValueOnce(new Error("denied"));
+  vi.stubGlobal("navigator",{clipboard:{writeText}});
+  await act(async()=>root.render(<ToastProvider lang="en"><Modal title="Device" close={()=>{}}>
+    <DeviceToolsSection node={node} client={client} lang="en"/>
+  </Modal></ToastProvider>));
+  const click=(selector:string)=>act(async()=>document.querySelector<HTMLButtonElement>(selector)!.click());
+  await click(".device-tool button");
+  const button=".cloud-device-code button";
+  await click(button);
+  expect(topDialog()?.querySelector(".toast [role=alert]")).toBeTruthy();
+  await click(button);
+  await act(async()=>vi.advanceTimersByTimeAsync(500).then(()=>{}));
+  await click(button);
+  expect(writeText.mock.calls).toEqual(Array(3).fill(["DEMO-1234"]));
+  expect(document.querySelector(button)?.textContent?.trim()).toBe("Copy code");
+  expect(document.querySelectorAll(".toast")).toHaveLength(1);
+  expect(topDialog()?.querySelector(".toast")?.textContent).toBe("Copied");
+  await click(".device-tool-modal button[aria-label=Close]");
+  expect(topDialog()?.querySelector(".toast")?.textContent).toBe("Copied");
+  await act(async()=>vi.advanceTimersByTimeAsync(3100).then(()=>{}));
+  expect(document.querySelector(".toast")).toBeTruthy();
+  await act(async()=>vi.advanceTimersByTimeAsync(200).then(()=>{}));
+  expect(document.querySelector(".toast")).toBeNull();
 });

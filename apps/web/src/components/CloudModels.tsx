@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { ChevronRight, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Ellipsis, KeyRound, Plus, Trash2 } from "lucide-react";
 import {CloudDirectory, DirectoryContext, directoryKey, fresh, type Snapshot} from "../api/cloudDirectory";
 import { AgentQuotaLine } from "./NodeTelemetry";
 import {cloudErrorCode,cloudErrorStatus,accountName,customKey,isCloudConflict,keyBrands,linkedAccount,loginSlot,modelSelection,
@@ -8,6 +8,7 @@ import { thinkingLabel } from "../api/agentModels";
 import { desktop } from "../desktop";
 import type { Lang, ResolvedTheme } from "../preferences";
 import { AppIcon } from "./AppIcon";
+import { serviceMark, ServiceMark } from "./ServiceMark";
 import { CloudLogin, cloudError, cloudText } from "./CloudLogin";
 import { useToast } from "./Toast";
 import { Field, Modal, Section } from "./ui";
@@ -57,14 +58,19 @@ function usable(a:CloudAccount){
   return a.status==="ready"&&(loginSlot(a)||a.id.startsWith("key_"));
 }
 
+function displayName(account:CloudAccount){
+  return account.name?.trim()||accountName(account);
+}
+
 function ModelField({label,placeholder,value,options,disabled,loading,select}:{
-  label:string; placeholder:string;value?:string;options:[string,string][];
+  label:string; placeholder:string;value?:string;options:[string,string,string?][];
   disabled:boolean; loading?:boolean; select:(value:string)=>void;
 }){
   return <Field label={label}>
+    <ServiceMark provider={options.find(([id])=>id===value)?.[2]}/>
     <select aria-label={label} value={value??""} disabled={disabled||!options.length}
       ref={el=>{if(el&&value===undefined)el.selectedIndex=-1;}} onChange={e=>select(e.target.value)}>
-      {options.map(([id,name])=><option key={id} value={id}>{name}</option>)}
+      {options.map(([id,name,provider])=><option key={id} value={id} data-mark={serviceMark(provider)}>{name}</option>)}
     </select>
     {value===undefined&&<small className="cloud-placeholder">{placeholder}</small>}
     {loading&&<span className="cloud-spinner"/>}
@@ -165,7 +171,7 @@ function ModelPicker({client,lang,title,value,role,save,close,source,connect}:Pi
         t("派派默认使用这个模型在云电脑上执行任务。","Pai uses this model for cloud tasks by default.")}</p>}
       <ModelField label={t("账号","Account")} value={account?.id} loading={reading&&!offline}
         placeholder={reading?wait:options.length?notSelected:t("无可用账号","No accounts available")}
-        options={options.map(a=>[a.id,accountName(a)])} disabled={!!locked||(options.length===1&&!!account)} select={id=>{
+        options={options.map(a=>[a.id,displayName(a),loginSlot(a)?a.provider:undefined])} disabled={!!locked||(options.length===1&&!!account)} select={id=>{
           const next=options.find(a=>a.id===id);
           if(!next||next===account)return;
           if(key&&choice)drafts.current.set(key,choice);
@@ -359,6 +365,22 @@ export function CloudModelSettings(props:Panel&{onboarding?:boolean}){
   const title=(role:"chat"|"exec")=>role==="chat"?t("默认对话模型","Default chat model"):t("默认执行模型","Default execution model");
   const choice=(role:"chat"|"exec")=>{
     const value=catalog[role],a=catalog.accounts.find(a=>a.id===value?.account_id);
+    if(!onboarding){
+      const account=a&&usable(a)?a:undefined;
+      const missing=value?t("需重新选择","Choose again"):setup.user_managed_models?t("未设置","Not set"):t("暂不可用","Unavailable");
+      const name=account?displayName(account):missing;
+      const heading=role==="chat"?t("默认对话","Default chat"):t("默认执行","Default execution");
+      return <Section title={heading}>
+        <button className="cloud-default cloud-choice" disabled={locked} aria-label={title(role)}
+          aria-describedby={`default-${role}`} onClick={()=>open({kind:role})}>
+          <span id={`default-${role}`}>
+            <span>{t("账号","Account")}<bdi title={name}>{name}</bdi></span>
+            <span>{t("模型","Model")}<bdi title={value?.model}>{value?.model||t("未设置","Not set")}</bdi></span>
+          </span>
+          {setup.user_managed_models&&<ChevronRight size={16}/>}
+        </button>
+      </Section>;
+    }
     return <button className="cloud-choice" disabled={locked} onClick={()=>open({kind:role})}>
       <span>{title(role)}</span><small>{!value?setup.user_managed_models?t("未设置","Not set"):t("暂不可用","Unavailable"):a&&usable(a)?accountName(a)+" · "+value.model:t("需重新选择","Choose again")}</small>
       {setup.user_managed_models&&<ChevronRight size={15}/>}
@@ -366,42 +388,45 @@ export function CloudModelSettings(props:Panel&{onboarding?:boolean}){
   };
   return <div className="cloud-accounts">
     {!dialog&&!!failure&&<button className="secondary" onClick={retry}>{t("重试","Retry")}</button>}
-    <section className="section">
-      {!setup.user_managed_models&&<div className="section-heading"><h3>{t("平台统一配置","Managed by the platform")}</h3></div>}
-      {choice("chat")}
-      {!onboarding&&(catalog.exec||setup.user_managed_models)&&choice("exec")}
-    </section>
+    {!setup.user_managed_models&&<div className="section-heading"><h3>{t("平台统一配置","Managed by the platform")}</h3></div>}
+    {onboarding?<section className="section">{choice("chat")}</section>:choice("chat")}
+    {!onboarding&&(catalog.exec||setup.user_managed_models)&&choice("exec")}
     {setup.user_managed_models&&<>
       <Section title={t("账号","Accounts")} action={login.length>0&&add}>
-        {!login.length&&add}
-        {login.map(a=><div key={a.id} className="cloud-account-row">
-          <button className="cloud-choice" disabled={locked} onClick={()=>open({kind:"manage",account:a})}>
-            <span>{accountName(a)}</span>
-            <small className={"cloud-connection "+a.status}>{a.status==="ready"?t("已连接","Connected"):a.status==="reauth"?t("需要重新登录","Sign in again"):t("暂不可用","Unavailable")}</small>
-            <ChevronRight size={15}/>
-          </button>
-          {a.status==="ready"&&a.quota&&<AgentQuotaLine agent={{enabled:true,quota:a.quota}} lang={lang}/>}
-        </div>)}
+        <div className="cloud-list">
+          {!login.length&&add}
+          {login.map(a=><div key={a.id} className="cloud-account-row">
+            <button className="cloud-choice" disabled={locked} onClick={()=>open({kind:"manage",account:a})}>
+              <ServiceMark provider={a.provider}/><span>{accountName(a)}</span>
+              <small className={"cloud-connection "+a.status}>{a.status==="ready"?t("已连接","Connected"):a.status==="reauth"?t("需要重新登录","Sign in again"):t("暂不可用","Unavailable")}</small>
+              <Ellipsis size={19} aria-hidden/>
+            </button>
+            {a.status==="ready"&&a.quota&&<AgentQuotaLine agent={{enabled:true,quota:a.quota}} lang={lang}/>}
+          </div>)}
+        </div>
       </Section>
       <Section title="API Key" action={<button className="cloud-add" aria-label={t("添加 API Key","Add API key")} disabled={locked} onClick={()=>open({kind:"key"})}><Plus size={16}/>{t("添加","Add")}</button>}>
-        {!keys.length&&<p className="cloud-empty">{t("暂无 API Key","No API keys")}</p>}
-        {keys.map(a=><div className="cloud-account-row cloud-key" key={a.id}>
-          <button className="cloud-key-edit" disabled={locked} onClick={()=>open({kind:"key",account:a})}>{accountName(a)}<small>{a.status==="disabled"?t("已停用","Disabled"):a.status==="unavailable"?t("暂不可用","Unavailable"):a.model||t("已连接","Connected")}</small></button>
-          {a.status==="ready"&&a.model&&<button className="secondary" disabled={locked} onClick={()=>open({kind:"test",account:a})}>{t("测试","Test")}</button>}
-          <button className="secondary" disabled={locked} onClick={async()=>{
-            if(await act(()=>client.updateCloudAccount(a.id,{enabled:a.status==="disabled"})))changed("preferences");
-          }}>{a.status==="disabled"?t("启用","Enable"):t("停用","Disable")}</button>{trash(a)}
-        </div>)}
+        <div className="cloud-list">
+          {!keys.length&&<p className="cloud-empty">{t("暂无 API Key","No API keys")}</p>}
+          {keys.map(a=><div className="cloud-account-row cloud-key" key={a.id}>
+            {!onboarding&&<KeyRound size={19} aria-hidden/>}
+            <button className="cloud-key-edit" disabled={locked} onClick={()=>open({kind:"key",account:a})}>{displayName(a)}<small>{a.status==="disabled"?t("已停用","Disabled"):a.status==="unavailable"?t("暂不可用","Unavailable"):a.model||t("已连接","Connected")}</small></button>
+            {a.status==="ready"&&a.model&&<button className="secondary" disabled={locked} onClick={()=>open({kind:"test",account:a})}>{t("测试","Test")}</button>}
+            <button className="secondary" disabled={locked} onClick={async()=>{
+              if(await act(()=>client.updateCloudAccount(a.id,{enabled:a.status==="disabled"})))changed("preferences");
+            }}>{a.status==="disabled"?t("启用","Enable"):t("停用","Disable")}</button>{trash(a)}
+          </div>)}
+        </div>
       </Section>
       {dialog?.kind==="add"&&<Modal className="cloud-modal" title={addLabel} close={close} closeLabel={t("关闭","Close")}>
         <div className="cloud-services">
           {available.map(account=>
             <button key={account.id} className="cloud-choice" disabled={locked} onClick={()=>open({kind:"login",account,back:dialog.back})}>
-              {accountName(account)}<ChevronRight size={16}/>
+              <ServiceMark provider={account.provider}/><span>{accountName(account)}</span><ChevronRight size={16}/>
             </button>)}
         </div>
       </Modal>}
-      {dialog?.kind==="manage"&&<Modal className="cloud-modal" title={accountName(dialog.account)} close={close} closeLabel={t("关闭","Close")}>
+      {dialog?.kind==="manage"&&<Modal className="cloud-modal" title={<><ServiceMark provider={dialog.account.provider}/>{accountName(dialog.account)}</>} close={close} closeLabel={t("关闭","Close")}>
         {dialog.account.status!=="ready"&&!!dialog.account.methods?.length&&<button className="cloud-choice" disabled={locked} onClick={()=>open({kind:"login",account:dialog.account})}>
           {t("重新登录","Sign in again")}<ChevronRight size={15}/>
         </button>}

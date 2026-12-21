@@ -80,3 +80,20 @@ it("pauses when focused or hovered and resumes the remaining time", async () => 
   await advance(1);
   expect(toasts()).toHaveLength(0);
 });
+
+it("refreshes a repeated toast during entry and fade, even after manual dismissal", async () => {
+  click("Save");
+  await advance(500);
+  click("Save");
+  await advance(3200);
+  expect(toasts()).toHaveLength(1);
+  expect(toasts()[0].hasAttribute("data-leaving")).toBe(true);
+  click("Save");
+  expect(toasts()[0].hasAttribute("data-leaving")).toBe(false);
+  act(() => toasts()[0].querySelector("button")!.click());
+  click("Save");
+  await advance(3299);
+  expect(toasts()).toHaveLength(1);
+  await advance(1);
+  expect(toasts()).toHaveLength(0);
+});

@@ -15,6 +15,32 @@ class Stage3ScreenshotUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun repeatCreatedTokenCopy() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        val clip = TestClipboard()
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.clipboard = clip; model.changeLanguage(Language.en) }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.page = Page.Me }
+        compose.onNodeWithTag("me-identity").performClick()
+        compose.onNodeWithTag("account-create-token").performScrollTo().performClick()
+        compose.onNodeWithText("Name").performTextInput("Test")
+        compose.onNodeWithText("Create").performClick()
+        compose.onNodeWithText("Six-digit code").performTextInput("123456")
+        compose.onNodeWithText("Verify").performClick()
+        repeat(2) {
+            compose.onNodeWithText("Copy").performTouchInput { click() }
+            compose.onNodeWithText("Copied").assertIsDisplayed()
+            compose.onNodeWithText("Access token created").assertIsDisplayed()
+        }
+        assertEquals(2, clip.writes)
+        assertTrue(clip.text.startsWith("preview_"))
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Access token created").assertDoesNotExist()
+        compose.onNodeWithText("Copied").assertIsDisplayed()
+    }
+
     @Test fun stage3PhoneAndTabletScreens() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assertEquals(EXPECTED_UI_TEST_APP_ID, instrumentation.targetContext.packageName)

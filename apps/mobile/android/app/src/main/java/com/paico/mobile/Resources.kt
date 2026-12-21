@@ -580,7 +580,8 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                         vertical = if (wide) 24.dp else 14.dp
                     )
                 ) {
-                    Column(Modifier.widthIn(max = 750.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(Modifier.widthIn(max = if (n.isCloud) 520.dp else 750.dp).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         if (wide) Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,

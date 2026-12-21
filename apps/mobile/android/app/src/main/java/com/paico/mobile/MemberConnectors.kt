@@ -1,8 +1,5 @@
 package com.paico.mobile
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.os.PersistableBundle
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -12,7 +9,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -187,7 +183,7 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     CopyField(model, model.t("接收 URL", "Inbound URL"), url)
-                    CopyField(model, model.t("一次性密钥", "One-time secret"), secret, sensitive = true)
+                    CopyField(model, model.t("一次性密钥", "One-time secret"), secret)
                 }
             },
             confirmButton = {
@@ -201,16 +197,11 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
 }
 
 @Composable
-private fun CopyField(model: AppModel, title: String, value: String, sensitive: Boolean = false) {
-    val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
+private fun CopyField(model: AppModel, title: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
-            LinearTextButton({
-                clipboard.setPrimaryClip(ClipData.newPlainText(title, value).apply {
-                    if (sensitive) description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-                })
-            }) { Text(model.t("复制", "Copy")) }
+            LinearTextButton({ model.copyText(value, title) }) { Text(model.t("复制", "Copy")) }
         }
         Surface(shape = LinearTokens.md, color = linear.raised, tonalElevation = 0.dp) {
             SelectionContainer {
