@@ -34,7 +34,7 @@ func localizedNodePreference(lang, old, node, engine string) string {
 }
 
 func (a *app) writeNodePreference(ctx context.Context, t *sql.Tx, user, bot, node, engine string) {
-	a.editPreference(ctx, t, user, bot, "", "upkeep", func(body string) string {
+	a.editPreference(ctx, t, user, bot, "", "device", func(body string) string {
 		return localizedNodePreference(userLanguage(ctx, t, user), body, node, engine)
 	})
 }

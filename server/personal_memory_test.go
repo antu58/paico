@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -318,6 +320,11 @@ func TestPersonalMemoryUpkeep(t *testing.T) {
 		}
 		f.tool(token, "remember_fact", map[string]any{"fact": "整理偏好"}, 200)
 		f.tool(token, "forget_fact", map[string]any{"fact": "整理偏好", "replacement": "统一简体中文"}, 200)
+		f.tool(token, "remember_fact", map[string]any{"fact": "整理后撤回"}, 200)
+		f.tool(token, "forget_fact", map[string]any{"fact": "整理后撤回"}, 200)
+		for range 2 {
+			f.tool(token, "update_session_title", map[string]any{"session_id": f.origin, "title": "整理会话标题"}, 200)
+		}
 		jsonOut(w, 200, map[string]string{"text": "完成"})
 	}))
 	defer model.Close()
@@ -362,15 +369,27 @@ func TestPersonalMemoryUpkeep(t *testing.T) {
 		t.Fatal("nightly upkeep interrupted busy foreground")
 	}
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE user_id=$1 AND bot_id=$2", p.UserID, bot)
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
 	a.memoryUpkeepCycle(ctx, c)
 	a.memoryUpkeepCycle(ctx, c)
+	if strings.Count(logs.String(), "memory_upkeep bot_hash=") != 1 || !strings.Contains(logs.String(), "duration_ms=") ||
+		!strings.Contains(logs.String(), "added=2 updated=1 removed=1 titles=1 status=success") {
+		t.Fatal("missing or incorrect upkeep summary")
+	}
+	for _, private := range []string{bot, p.UserID, f.origin, "用简体中文", "整理偏好", "统一简体中文", "整理会话标题", "fixture-sensitive-literal"} {
+		if strings.Contains(logs.String(), private) {
+			t.Fatal("private data in upkeep log")
+		}
+	}
 	if calls.Load() != 1 || msgs != count("SELECT count(*) FROM session_messages") || notifs != count("SELECT count(*) FROM user_notifications") {
 		t.Fatal("runner repeated or wrote to foreground")
 	}
 	if !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND unread_count=0", f.origin) || !exists(ctx, a.db, "SELECT 1 FROM bots WHERE id=$1 AND last_memory_upkeep_at IS NOT NULL AND last_memory_upkeep_message_at IS NOT NULL", bot) {
 		t.Fatal("foreground lease or watermark incorrect")
 	}
-	if count("SELECT count(*) FROM bot_memory_events WHERE action='upkeep'") != 2 {
+	if count("SELECT count(*) FROM bot_memory_events WHERE action='upkeep'") != 4 {
 		t.Fatal("missing upkeep delta")
 	}
 	// Elapsed cooldown alone is insufficient. The processed input is consumed.
@@ -439,6 +458,9 @@ func TestMemoryPressureLeaseAndFailureBackoff(t *testing.T) {
 	defer model.Close()
 	a.runtimeURL = model.URL
 	done := make(chan struct{})
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
 	go func() { defer close(done); a.upkeepMember(ctx, config, f.p.UserID, bot) }()
 	select {
 	case <-start:
@@ -450,6 +472,9 @@ func TestMemoryPressureLeaseAndFailureBackoff(t *testing.T) {
 	close(release)
 	<-done
 	a.upkeepMember(ctx, config, f.p.UserID, bot)
+	if !strings.Contains(logs.String(), "trigger=pressure") || !strings.Contains(logs.String(), `status=failed reason="runtime"`) {
+		t.Fatal("missing pressure failure summary")
+	}
 	if count.Load() != 1 || !exists(ctx, a.db, "SELECT 1 FROM memory_upkeep_state WHERE bot_id=$1 AND expires_at>clock_timestamp() AND turn_id=''", bot) {
 		t.Fatal("duplicate inference or no backoff")
 	}

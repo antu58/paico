@@ -62,6 +62,7 @@ test("legacy full reads owner memory only outside a project and never saves",()=
   const ops=extra=>allowedTools({...owner,...extra}).find(t=>t.name==="memory")?.inputSchema.properties.op.enum;
   assert.deepEqual(ops({}),["find"]);
   const description=allowedTools(owner).find(t=>t.name==="memory").description;
+  assert.match(description,/explicit owner requests to save, edit or erase and stable cross-chat preferences; omit temporary progress, grant no rights/);
   assert.match(description,/find:.*index.*projects.*query.*id.*full/);
   assert.doesNotMatch(description,/add|update|forget/);
   for(const denied of [{project_id:"project"},{external:true},{background:true},{memory_mode:"direct"},{memory_audience:"external"}])
@@ -279,13 +280,14 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   assert.ok(Buffer.byteLength(botKernel())<=190);
   assert.equal(prefix,botKernel()+'\nData: {"name":"艾拉"}\n\n');
   assert.equal(botTurnRules({name:"艾拉",profile_notes:"",im_connector:true,external:true,background:true})+"\n\n",prefix);
-  assert.ok(Buffer.byteLength(rpc)<=2020);
+  // One memory scope sentence, at most 128 ASCII bytes (~35 tokens).
+  assert.ok(Buffer.byteLength(rpc)<=2020+128);
   // Include field constraints and report pagination once. With access to secret
   // handles the complete tool set gets one additional typed array.
   const base=allowedTools({...complete,allowed_tools:complete.allowed_tools.filter(n=>n!=="list_secrets")});
   const basePrompt=prefix+JSON.stringify({jsonrpc:"2.0",id:1,result:{tools:base}});
-  assert.ok(Z/1.65+([...basePrompt].length-Z)/3.75<=570);
-  assert.ok(Z/1.65+(C-Z)/3.75<=585);
+  assert.ok(Z/1.65+([...basePrompt].length-Z)/3.75<=570+35);
+  assert.ok(Z/1.65+(C-Z)/3.75<=585+35);
   assert.doesNotMatch(rpc,/\p{Script=Han}/u);
   for(const {label,...schema} of Object.values(catalog))
     assert.doesNotMatch(JSON.stringify(schema),/\p{Script=Han}/u);

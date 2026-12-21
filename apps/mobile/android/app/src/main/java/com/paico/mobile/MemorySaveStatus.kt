@@ -17,16 +17,19 @@ internal data class MemorySaveHint(
     val botId: String = "",
     val phase: MemorySavePhase,
     val count: Int = 0,
-    val summary: String = ""
+    val summary: String = "",
+    val operation: String? = null
 ) {
     fun label(english: Boolean): String = when (phase) {
         MemorySavePhase.Saving -> if (english) "Saving memory…" else "正在保存记忆…"
         MemorySavePhase.Noop -> if (english) "No memory changes" else summary.ifBlank { "长期记忆未变化" }
         MemorySavePhase.Rejected -> if (english) "Memory not saved. Check the save conditions."
             else "长期记忆未写入" + if (summary.isNotEmpty()) "：$summary" else ""
-        MemorySavePhase.Saved -> when (summary) {
-            "已移除长期记忆" -> if (english) "Memory removed" else "已移除长期记忆"
-            "已更新长期记忆" -> if (english) "Memory updated" else "已更新长期记忆"
+        MemorySavePhase.Saved -> when (operation) {
+            "forget" -> if (count > 1) (if (english) "$count memories removed" else "已移除 $count 条长期记忆")
+                else if (english) "Memory removed" else "已移除长期记忆"
+            "update" -> if (count > 1) (if (english) "$count memories updated" else "已更新 $count 条长期记忆")
+                else if (english) "Memory updated" else "已更新长期记忆"
             else -> {
                 val n = count.coerceAtLeast(1)
                 if (english) "$n long-term ${if (n == 1) "memory" else "memories"} saved" else "已保存 $n 条长期记忆"
@@ -37,7 +40,7 @@ internal data class MemorySaveHint(
     fun accessibilityLabel(english: Boolean): String {
         val base = label(english)
         val detail = summary.trim()
-        return if (phase == MemorySavePhase.Saved && detail.isNotEmpty() && detail !in base &&
+        return if (phase == MemorySavePhase.Saved && operation == null && detail.isNotEmpty() && detail !in base &&
             (!english || detail.none { it in '一'..'鿿' })) {
             if (english) "$base: $detail" else "$base：$detail"
         } else {
@@ -93,7 +96,13 @@ internal fun parseMemorySaveEvent(event: WorkspaceEvent): MemorySaveUpdate? {
                     botId = botId,
                     phase = MemorySavePhase.Saved,
                     count = count,
-                    summary = summary
+                    summary = summary,
+                    operation = payload.str("operation").takeIf { it in listOf("add", "update", "forget") } ?: when (summary) {
+                        "已移除长期记忆", "Long-term memory removed." -> "forget"
+                        "已更新长期记忆", "Long-term memory updated." -> "update"
+                        "已保存长期记忆", "Long-term memory saved." -> "add"
+                        else -> null
+                    }
                 )
             )
         } else {
@@ -179,7 +188,8 @@ internal class MemorySaveStatusTracker(
             generations[sessionId] = generation
             val last = hints[sessionId]
             hints[sessionId] = if (last?.phase == MemorySavePhase.Saved && normalized.phase == last.phase &&
-                last.summary == normalized.summary && last.count > 0 && normalized.count in 1..(Int.MAX_VALUE - last.count)) {
+                last.operation == normalized.operation && (last.operation != null || last.summary == normalized.summary) &&
+                last.count > 0 && normalized.count in 1..(Int.MAX_VALUE - last.count)) {
                 normalized.copy(count = last.count + normalized.count)
             } else normalized
             snapshot = hints.toMap()

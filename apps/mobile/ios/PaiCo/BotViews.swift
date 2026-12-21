@@ -3579,6 +3579,10 @@ struct MemberInformation: View {
                     }
                 }
 
+                if let label = bot.memory_change?.label(chinese: p.chinese) {
+                    Text(label).font(.caption).foregroundStyle(SkiffTheme.muted)
+                }
+
                 // Connectors
                 MemberConnectorSection(presentation: connectorPresentation, botID: bot.id)
 

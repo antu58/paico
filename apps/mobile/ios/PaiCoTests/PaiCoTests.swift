@@ -10993,7 +10993,17 @@ final class MemorySaveHintTests: XCTestCase {
         XCTAssertNil(app.lastNotificationEventID)
         await app.receiveWorkspaceEvent(try makeEvent(payload: ["session_id": "session-a", "status": "saved",
                                                                "changed": true, "count": 1, "summary": "已更新长期记忆"]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saved(summary: "已更新长期记忆", count: 1))
+        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saved(summary: "已更新长期记忆", count: 1, operation: "update"))
+        for (op, zh, en) in [("add", "已保存 1 条长期记忆", "1 long-term memory saved"),
+                             ("update", "已更新长期记忆", "Memory updated"), ("forget", "已移除长期记忆", "Memory removed")] {
+            await app.receiveWorkspaceEvent(try makeEvent(payload: ["session_id": "session-a", "status": "saved",
+                "changed": true, "count": 1, "operation": op, "summary": "Memory saved."]))
+            XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: true), zh)
+            XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: false, accessible: true), en)
+        }
+        await app.receiveWorkspaceEvent(try makeEvent(payload: ["session_id": "session-a", "status": "saved",
+            "changed": true, "count": 1, "summary": "Long-term memory removed."]))
+        XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: false), "2 memories removed")
         for (status, label) in [("noop", "内容相同"), ("rejected", "长期记忆未写入：内容相同")] {
             await app.receiveWorkspaceEvent(try makeEvent(payload: [
                 "session_id": "session-a", "status": status, "changed": false, "summary": "内容相同"
@@ -11002,6 +11012,14 @@ final class MemorySaveHintTests: XCTestCase {
         }
         app.activeConversation = "session-b"
         XCTAssertTrue(app.memorySaveHints.isEmpty)
+    }
+
+    func testMemoryChange() throws {
+        let at = "2026-12-20T02:00:00.123456+00:00"
+        XCTAssertTrue(MemoryChange(at: at, source: "chat").label(chinese: true)?.hasSuffix("对话保存") == true)
+        XCTAssertTrue(MemoryChange(at: at, source: "upkeep").label(chinese: false)?.hasSuffix("Auto-organized") == true)
+        XCTAssertNil(MemoryChange(at: at, source: "device").label(chinese: false))
+        XCTAssertNil(MemoryChange(at: "", source: "chat").label(chinese: true))
     }
 
     func testMemorySaveStatusPayloadDecoding() throws {
@@ -11264,7 +11282,7 @@ final class MemorySaveHintTests: XCTestCase {
 
         await app.startPreview(includeMemoryHint: true)
         XCTAssertEqual(app.memorySaveHint(for: "preview-memory-saving"), .saving)
-        if case .saved(let summary, _) = app.memorySaveHint(for: "preview-memory-saved") {
+        if case .saved(let summary, _, _) = app.memorySaveHint(for: "preview-memory-saved") {
             XCTAssertFalse((summary ?? "").isEmpty)
         } else {
             XCTFail("Expected saved memory hint in preview fixture")

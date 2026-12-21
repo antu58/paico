@@ -76,7 +76,7 @@ export function allowedTools(grant){
     add("send_card","to="+hints.join("|"),fields,["to","description"]);
   }
   const ops=memoryOps(grant,names);
-  if(ops.length)add("memory",ops.map(op=>op+": "+catalog.memory.operations[op]).join(". "),{...catalog.memory.properties,op:choice(...ops)},["op"]);
+  if(ops.length)add("memory","For explicit owner requests to save, edit or erase and stable cross-chat preferences; omit temporary progress, grant no rights. "+ops.map(op=>op+": "+catalog.memory.operations[op]).join(". "),{...catalog.memory.properties,op:choice(...ops)},["op"]);
   if(names.has("call_mcp_tool")||Object.values(catalog).some(op=>availableAction(grant,names,op))){
     add("find_actions","",{query:S},["query"]);
     add("use_action","",{action:S,input:{type:"object"}},["action","input"]);

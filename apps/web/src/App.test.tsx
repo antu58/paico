@@ -1778,6 +1778,7 @@ describe("workspace title bar", () => {
     await click(document.querySelector<HTMLButtonElement>('dialog[open] button[aria-label="关闭"]')!);
     expect(panel.querySelector(".member-profile-heading strong")?.textContent).toBe(secretary.name);
     expect(panel.querySelector(".member-profile-text p")?.textContent).toBe(secretary.summary);
+    expect(panel.querySelector(".memory-change")).toBeNull();
     expect(panel.querySelector("input,textarea")).toBeNull();
     expect(panel.textContent).not.toContain("基本信息");
     expect(avatarRow.querySelector("select")).toBeNull();
@@ -4479,6 +4480,31 @@ describe("memory save status hint", () => {
     return state;
   }
 
+  it.each(["zh", "en"] as const)("localizes operations and personal change in %s", async lang => {
+    localStorage.setItem("skiff.language", lang);
+    const state = setupWorkspace();
+    const zh = lang === "zh";
+    state.bots.find(b=>b.bot_id==="bot-secretary")!.memory_change = {at: new Date().toISOString(), source: zh ? "chat" : "upkeep"};
+    let emit!: (event?: WorkspaceEvent) => void;
+    bridge.apiOverride = {...api, load: async () => state, sync: async () => state,
+      subscribe: async (_uid, _signal, onChange) => { emit = onChange; }};
+    await render();
+    for (const [operation, summary, expected] of [
+      ["add", "Long-term memory removed.", zh ? "已保存 1 条长期记忆" : "1 long-term memory saved"],
+      ["update", "Memory saved.", zh ? "已更新长期记忆" : "Memory updated"],
+      ["forget", "Memory saved.", zh ? "已移除长期记忆" : "Memory removed"],
+      [undefined, "Long-term memory removed.", zh ? "已移除 2 条长期记忆" : "2 memories removed"],
+      [undefined, "Long-term memory updated.", zh ? "已更新长期记忆" : "Memory updated"],
+    ]) {
+      await act(async () => emit(memoryEvent(state.account!.user_id, "session-alpha", {status:"saved", changed:true, count:1, operation, summary})));
+      expect(hint()?.textContent).toBe(expected);
+      expect(hint()?.getAttribute("aria-label")).toBe(expected);
+    }
+    const panel = await openDetails(lang);
+    await click([...panel.querySelectorAll<HTMLButtonElement>(".tabs button")].find(b=>b.textContent === (zh ? "信息" : "Info"))!);
+    expect(panel.querySelector(".memory-change")?.textContent).toContain(zh ? "· 对话保存" : "· Auto-organized");
+  });
+
   it("shows saving -> saved with 3s auto-fade, isolates per session, and never triggers notifications, sync, or persistence", async () => {
     vi.useFakeTimers();
     const state = setupWorkspace();
@@ -4621,6 +4647,10 @@ describe("memory save status hint", () => {
     });
     expect(hint()?.textContent).toBe("1 long-term memory saved");
     expect(hint()?.getAttribute("aria-label")).toBe("1 long-term memory saved: Added: preferred style");
+    for (const [operation, label] of [["update", "Memory updated"], ["forget", "Memory removed"]]) {
+      await act(async () => emit(memoryEvent(state.account!.user_id, "session-alpha", {status:"saved", changed:true, count:1, operation})));
+      expect(hint()?.textContent).toBe(label);
+    }
     expect(notifyPush).not.toHaveBeenCalled();
 
     // Sign out clears transient memory hint immediately

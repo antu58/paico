@@ -13,6 +13,26 @@ import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 
 class MemorySaveStatusTest {
+    @Test fun operationAndProvenance() = runBlocking {
+        val tracker = MemorySaveStatusTracker(this) {}
+        for ((op, zh, en) in listOf(Triple("add", "已保存 1 条长期记忆", "1 long-term memory saved"),
+            Triple("update", "已更新长期记忆", "Memory updated"), Triple("forget", "已移除长期记忆", "Memory removed"))) {
+            val event = memorySaveStatusEvent("s", "saved", count = 1, summary = "Memory saved.")
+            event.payload.addProperty("operation", op)
+            tracker.accept(event)
+            assertEquals(zh, tracker.current["s"]?.label(false))
+            assertEquals(en, tracker.current["s"]?.accessibilityLabel(true))
+        }
+        tracker.accept(memorySaveStatusEvent("s", "saved", count = 1, summary = "Long-term memory removed."))
+        assertEquals("2 memories removed", tracker.current["s"]?.label(true))
+        tracker.clearAll()
+        fun change(source: String) = Bot.from(json("memory_change" to json("at" to "2026-12-20T02:00:00.123456+00:00", "source" to source))).memory_change!!
+        assertTrue(change("chat").label(false)!!.endsWith("对话保存"))
+        assertTrue(change("upkeep").label(true)!!.endsWith("Auto-organized"))
+        assertNull(change("device").label(true))
+        assertNull(Bot.from(json()).memory_change)
+    }
+
     @Test fun burstMergesMatchingSuccessesOnlyAndKeepsReasonsTransient() = runBlocking {
         val tracker = MemorySaveStatusTracker(this) {}
         repeat(14) { tracker.accept(memorySaveStatusEvent("s", "saved", count = 1, summary = "已保存长期记忆")) }

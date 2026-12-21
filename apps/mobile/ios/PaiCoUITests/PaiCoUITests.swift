@@ -2153,6 +2153,23 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["skiff-sidebar-session-" + suffix].exists)
     }
 
+    @MainActor func testMemoryChangeInPaiInformation() {
+        for en in [false, true] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-compact-workbench"] +
+                (en ? ["--preview-en", "--preview-dark"] : ["--preview-zh", "--preview-light"])
+            app.launch()
+            defer { app.terminate() }
+            let member = app.buttons["skiff-member-row-preview-member"]
+            XCTAssertTrue(member.waitForExistence(timeout: 15))
+            member.tap()
+            app.buttons["skiff-chat-member-details"].tap()
+            app.buttons[en ? "Information" : "信息"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", en ? "Auto-organized" : "自动整理")).firstMatch.waitForExistence(timeout: 5))
+            screenshot(en ? "Memory en dark" : "Memory zh light")
+        }
+    }
+
     @MainActor func testMemberInformationAvatarAndSkillSheetNativeControls() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

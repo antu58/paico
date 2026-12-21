@@ -287,6 +287,16 @@ class MemberProfileUiTest {
         }
     }
 
+    @Test fun memoryChangeInMemberProfile() {
+        val model = init()
+        openInfo(model, "bot-1", "s-1")
+        compose.onNodeWithText("Auto-organized", substring = true).assertIsDisplayed()
+        shot("memory-en-dark")
+        compose.runOnIdle { model.changeLanguage(Language.zh); model.changeAppearance(Appearance.light) }
+        compose.onNodeWithText("自动整理", substring = true).assertIsDisplayed()
+        shot("memory-zh-light")
+    }
+
     @Test fun inlineProfileAvatarAndFullScreenSkillSearch() {
         val model = init()
         compose.runOnIdle { model.saveSkill(Skill("", "Release quality", "QA checklist", content = "# Check")) }

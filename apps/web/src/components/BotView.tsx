@@ -97,6 +97,18 @@ const messageClocks = {
   en: new Intl.DateTimeFormat("en-US", {hour: "2-digit", minute: "2-digit"}),
 };
 
+function MemoryChange({change, lang}: {change: Bot["memory_change"]; lang: "zh" | "en"}) {
+  if (!change?.at || !["chat", "upkeep"].includes(change.source)) return null;
+  const date = new Date(change.at);
+  if (!Number.isFinite(date.getTime())) return null;
+  const zh = lang === "zh", chat = change.source === "chat", today = new Date();
+  const day = date.toDateString() === today.toDateString() ? "" : date.toLocaleDateString(zh ? "zh-CN" : "en-US",
+    {month:"numeric", day:"numeric", year: date.getFullYear() === today.getFullYear() ? undefined : "numeric"}) + " ";
+  const time = day + messageClocks[lang].format(date);
+  return <small className="memory-change">{zh ? `记忆更新：${time} · ${chat ? "对话保存" : "自动整理"}`
+    : `Memory: ${time} · ${chat ? "Saved in chat" : "Auto-organized"}`}</small>;
+}
+
 function MessageTimestamp({value, lang, text, sending, reply}: {value?: string; sending?: boolean; lang: "zh" | "en"; text?: string; reply?:()=>void}) {
   const copy = useCopyText(lang);
   const label = lang === "zh" ? "复制" : "Copy";
@@ -259,6 +271,7 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
             {bot.kind!=="secretary"&&<button className="danger" onClick={()=>{setMenuOpen(false);requestDeleteMember(bot);}}>{zh?"删除":"Delete"} </button>}
           </Popover>}
         </div>
+        <MemoryChange change={bot.memory_change} lang={lang}/>
       </div>
       {editing&&<Modal title={editing==="name"?(zh?"修改名称":"Rename"):(zh?"编辑简介":"Edit summary")} close={()=>setEditing(undefined)} closeLabel={zh?"关闭":"Close"} dismissible={!saving} onSubmit={saveProfile} footer={<div className="actions"><button type="button" className="secondary ghost" disabled={saving} onClick={()=>setEditing(undefined)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={saving} type="submit">{zh?"保存":"Save"}</button></div>}>
         {editing==="name"?<input autoFocus aria-label={zh?"名称":"Name"} aria-invalid={Boolean(editError)} value={value} maxLength={60} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/>:<><textarea autoFocus aria-label={zh?"简介":"Summary"} aria-invalid={Boolean(editError)} rows={4} maxLength={120} value={value} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/><small className="member-summary-count">{value.length}/120</small></>}

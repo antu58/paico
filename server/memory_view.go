@@ -78,7 +78,10 @@ func (s revisionStore) modelPage(idx personalIndex, mask sourceMask) string {
 
 // Ranges refer to the previous committed hot page, not a vendor transcript.
 // Fold them against the latest page so superseded text is never replayed.
-type memoryRange struct{ At, Remove, Add int }
+type memoryRange struct {
+	At, Remove, Add int
+	Source          string `json:"source,omitempty"`
+}
 type memoryDelta struct {
 	At     int      `json:"at"`
 	Remove int      `json:"remove"`
@@ -97,7 +100,7 @@ func memoryRanges(before, after string) memoryRange {
 		old = old[:len(old)-1]
 		next = next[:len(next)-1]
 	}
-	return memoryRange{at, len(old) - at, len(next) - at}
+	return memoryRange{At: at, Remove: len(old) - at, Add: len(next) - at}
 }
 
 func visibleChanges(page string, refs []memoryRange) ([]memoryDelta, bool) {

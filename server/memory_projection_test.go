@@ -1,6 +1,8 @@
 package main
 
 import (
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -9,6 +11,71 @@ import (
 	"testing"
 	"time"
 )
+
+func TestMemoryChangeProvenance(t *testing.T) {
+	f, _, _ := personalFixture(t)
+	ctx, user, bot := f.ctx, f.p.UserID, f.bots[0]
+	api := foregroundTestAPI{t, f.a, f.p, bot, f.origin}
+	check := func(source string) string {
+		t.Helper()
+		got := api.call(f.a.memory, "GET", bot, "", "", 200)["memory_change"]
+		var row map[string]any
+		must(json.Unmarshal(one(ctx, f.a.db, botSelect+" AND x.id=$2", user, bot), &row))
+		if string(mustJSON(row["memory_change"])) != string(mustJSON(got)) {
+			t.Fatal("read and list disagree")
+		}
+		if got == nil && source == "" {
+			return ""
+		}
+		change, ok := got.(map[string]any)
+		if !ok || change["source"] != source || len(change) != 2 {
+			t.Fatal("wrong personal change", got)
+		}
+		at := change["at"].(string)
+		_, err := time.Parse(time.RFC3339Nano, at)
+		must(err)
+		return at
+	}
+	device := func(node string) {
+		tx(ctx, f.a.db, func(t *sql.Tx) {
+			userLock(ctx, t, user)
+			f.a.writeNodePreference(ctx, t, user, bot, node, "codex")
+		})
+		f.fact("SELECT FROM bot_memory_events WHERE bot_id=$1 AND action<>'upkeep' AND change_refs->>'source'='device'", bot)
+	}
+	device("one")
+	check("")
+	tx(ctx, f.a.db, func(t *sql.Tx) {
+		userLock(ctx, t, user)
+		f.a.rememberSkippedProjectLocation(ctx, t, user, bot, f.origin, "fixture")
+	})
+	check("")
+	f.tool(f.sender, "save_memory", map[string]any{"note": "偏好图表"}, 200)
+	chat := check("chat")
+	device("two")
+	exec(ctx, f.a.db, "UPDATE bot_memory_events SET action='upkeep',change_refs=change_refs-'source' WHERE bot_id=$1 AND change_refs->>'source'='device'", bot)
+	if check("chat") != chat {
+		t.Fatal("legacy device preference moved timestamp")
+	}
+	token := personalUpkeepToken(f, f.origin)
+	f.tool(token, "remember_fact", map[string]any{"fact": "偏好表格"}, 200)
+	check("upkeep")
+	exec(ctx, f.a.db, "UPDATE bot_memory_events SET change_refs=change_refs-'source' WHERE bot_id=$1", bot)
+	legacy := check("upkeep")
+	exec(ctx, f.a.db, "INSERT INTO bot_memory_events(user_id,bot_id,action) VALUES($1,$2,'upkeep')", user, bot)
+	if check("upkeep") != legacy {
+		t.Fatal("legacy preference obscured personal revision")
+	}
+	token = personalUpkeepToken(f, f.origin)
+	f.tool(token, "forget_fact", map[string]any{"fact": "偏好表格"}, 200)
+	withdrawn := check("upkeep")
+	device("three")
+	if check("upkeep") != withdrawn {
+		t.Fatal("device preference moved timestamp")
+	}
+	f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "note": "偏好图表"}, 200)
+	check("chat")
+}
 
 func TestFlatMemoryProjectionAndCAS(t *testing.T) {
 	f, dir, _ := personalFixture(t)

@@ -6,7 +6,10 @@ export const MEMORY_SAVED_FADE_MS = 240;
 
 export type MemorySavePhase = "saving" | "saved" | "noop" | "rejected";
 
+type MemoryOperation = "add" | "update" | "forget";
+
 export type MemorySaveStatus = {
+  operation?: MemoryOperation;
   session_id: string;
   bot_id?: string;
   status: MemorySavePhase;
@@ -18,6 +21,7 @@ export type MemorySaveStatus = {
 export type MemorySaveStatuses = ReadonlyMap<string, MemorySaveStatus>;
 
 export type ParsedMemorySaveEvent = {
+  operation?: MemoryOperation;
   session_id: string;
   bot_id?: string;
   status: MemorySavePhase | "idle";
@@ -42,7 +46,12 @@ export function parseMemorySaveStatusEvent(event: WorkspaceEvent): ParsedMemoryS
     ? payload.count
     : undefined;
   const summary = typeof payload.summary === "string" && payload.summary.trim() ? payload.summary.trim() : undefined;
-  return { session_id: sessionId, bot_id: botId, status, changed, count, summary };
+  const op = payload.operation;
+  const operation = op === "add" || op === "update" || op === "forget" ? op
+    : summary === "已更新长期记忆" || summary === "Long-term memory updated." ? "update"
+    : summary === "已移除长期记忆" || summary === "Long-term memory removed." ? "forget"
+    : summary === "已保存长期记忆" || summary === "Long-term memory saved." ? "add" : undefined;
+  return { session_id: sessionId, bot_id: botId, status, changed, count, summary, operation };
 }
 
 type SessionTimers = {
@@ -113,7 +122,7 @@ export function createMemorySaveStatusStore(
   function applyEvent(event: WorkspaceEvent): boolean {
     const parsed = parseMemorySaveStatusEvent(event);
     if (!parsed) return false;
-    const { session_id, bot_id, status, changed, count, summary } = parsed;
+    const { session_id, bot_id, status, changed, count, summary, operation } = parsed;
     if (status === "idle" || (status === "saved" && !changed)) {
       clearSession(session_id);
       return true;
@@ -127,9 +136,10 @@ export function createMemorySaveStatusStore(
       return true;
     }
     const last = entries.get(session_id);
-    const total = status === "saved" && last?.status === "saved" && !last.exiting && count && last.count && last.summary === summary
+    const total = status === "saved" && last?.status === "saved" && !last.exiting && count && last.count &&
+      operation === last.operation && (operation !== undefined || last.summary === summary)
       ? count + last.count : count;
-    entries.set(session_id, { session_id, bot_id, status, count:total, summary, exiting: false });
+    entries.set(session_id, { session_id, bot_id, status, operation, count:total, summary, exiting: false });
     const sessionTimers: SessionTimers = {};
     if (savedFadeMs > 0 && savedDisplayMs > savedFadeMs) {
       sessionTimers.fade = setTimeout(() => {

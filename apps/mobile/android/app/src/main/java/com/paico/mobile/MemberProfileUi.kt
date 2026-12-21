@@ -94,6 +94,9 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
             }
         }
     }
+    member.memory_change?.label(model.display.english())?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+    }
     if (avatarPicker) MemberAvatarPicker(model, member) { avatarPicker = false }
     editing?.let { field ->
         val name = field == "name"

@@ -224,7 +224,9 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private val receivedFiles = mutableMapOf<String, MutableSet<String>>()
     init {
         seed("bots", member("secretary", "艾拉", t("协调工作与日程", "Coordinates work and schedules"), true),
-            member("bot-1", t("项目协调员", "Project lead"), t("规划工作并检查交付", "Plans work and reviews delivery")),
+            member("bot-1", t("项目协调员", "Project lead"), t("规划工作并检查交付", "Plans work and reviews delivery")).apply {
+                add("memory_change", json("at" to old(0), "source" to "upkeep"))
+            },
             member("bot-2", t("开发助手", "Developer"), t("实现功能与修复问题", "Implements features and fixes issues")),
             member("bot-3", t("研究助手", "Researcher"), t("收集资料与分析信息", "Researches and analyzes information")))
         seed("projects", project("p-1", "P-003", t("派派协作", "PaiCo"), t("移动工作台", "Mobile workspace"), "g-1",

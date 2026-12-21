@@ -223,6 +223,7 @@ func (a *app) upkeepClosures(ctx context.Context, q *sql.Tx, user, bot string, a
 }
 
 type upkeepAttempt struct {
+	trigger      string
 	pressureHash string
 	taskSeq      int64
 	payload      map[string]any
@@ -279,6 +280,7 @@ func (a *app) claimMemoryUpkeep(ctx context.Context, c upkeepConfig, user, bot s
 		idx := parsePersonalIndex(file.body)
 		now := c.now()
 		mask := a.sourceMask(ctx, t, user)
+		attempt.trigger = "explicit"
 		var closures string
 		if !explicit {
 			pressure := float64(len(idx.personal)) >= c.pressure*memoryHotFactLimit || float64(idx.bytes) >= c.pressure*memoryHotIndexBytes
@@ -299,6 +301,16 @@ func (a *app) claimMemoryUpkeep(ctx context.Context, c upkeepConfig, user, bot s
                    AND owner_locked AND source_kind='owner_pinned' HAVING count(*) >= $3`, user, bot, len(idx.personal)) {
 					return
 				}
+			}
+			switch {
+			case c.catchUp:
+				attempt.trigger = "page"
+			case !nightly || !fresh:
+				attempt.trigger = "pressure"
+			case now.Sub(c.windowStart(now)) < c.interval:
+				attempt.trigger = "nightly"
+			default:
+				attempt.trigger = "catch_up"
 			}
 		}
 		p.UserID, p.Expires = user, time.Now().Add(10*time.Minute)
@@ -348,6 +360,8 @@ func (a *app) claimMemoryUpkeep(ctx context.Context, c upkeepConfig, user, bot s
 func (a *app) executeMemoryUpkeep(ctx context.Context, c upkeepConfig, attempt upkeepAttempt) (success bool) {
 	call := attempt.call
 	user, bot, turn := call.Actor.UserID, call.Bot, call.Turn
+	start, reason := time.Now(), "internal"
+	guard := call.UpkeepGuard
 	token := attempt.payload["token"].(string)
 	a.callsMu.Lock()
 	if a.calls == nil {
@@ -361,20 +375,33 @@ func (a *app) executeMemoryUpkeep(ctx context.Context, c upkeepConfig, attempt u
 		a.callsMu.Unlock()
 		// The model may have been cancelled during shutdown. Release only our
 		// lease with a bounded context, not a later claimant's lease.
+		guard.mu.Lock()
+		defer guard.mu.Unlock()
+		defer func() {
+			status := "failed"
+			if reason == "" {
+				status = "success"
+			}
+			log.Printf("memory_upkeep bot_hash=%s trigger=%s duration_ms=%d added=%d updated=%d removed=%d titles=%d status=%s reason=%q",
+				digest(user + "|" + bot)[:12], attempt.trigger, time.Since(start).Milliseconds(), guard.added, guard.updated, guard.removed, guard.titles, status, reason)
+		}()
 		finishCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		result := reason
+		reason = "finalize"
 		tx(finishCtx, a.db, func(t *sql.Tx) {
 			userLock(finishCtx, t, user)
 			if ctx.Err() != nil {
+				success, result = false, "canceled"
 				exec(finishCtx, t, "UPDATE memory_upkeep_state SET turn_id=NULL,expires_at=NULL WHERE user_id=$1 AND bot_id=$2 AND turn_id=$3", user, bot, turn)
 				return
 			}
 			if !a.validMemoryUpkeep(finishCtx, t, call) {
+				success, result = false, "lease_lost"
 				return
 			}
 			if !success {
 				exec(finishCtx, t, "UPDATE memory_upkeep_state SET expires_at=clock_timestamp()+$3::interval,turn_id='' WHERE user_id=$1 AND bot_id=$2 AND turn_id=$4", user, bot, c.cooldown.String(), turn)
-				log.Print("member memory upkeep deferred after model failure")
 				return
 			}
 			for mid, offset := range attempt.offsets {
@@ -386,10 +413,19 @@ func (a *app) executeMemoryUpkeep(ctx context.Context, c upkeepConfig, attempt u
 				user, bot, attempt.pressureHash, attempt.taskSeq, turn)
 			exec(finishCtx, t, "UPDATE bots SET last_memory_upkeep_at=$3,last_memory_upkeep_message_at=$4 WHERE user_id=$1 AND id=$2", user, bot, c.now(), attempt.latest)
 		})
+		reason = result
 	}()
 	raw, err := a.runtimeRequest(ctx, "/memory-upkeep", attempt.payload)
 	var reply chatModelReply
-	return err == nil && json.Unmarshal(raw, &reply) == nil && strings.TrimSpace(reply.Text) != ""
+	switch {
+	case err != nil:
+		reason = "runtime"
+	case json.Unmarshal(raw, &reply) != nil || strings.TrimSpace(reply.Text) == "":
+		reason = "invalid_reply"
+	default:
+		reason = ""
+	}
+	return reason == ""
 }
 
 func (a *app) upkeepMember(ctx context.Context, c upkeepConfig, user, bot string) {
@@ -484,11 +520,18 @@ func (a *app) updateUpkeepSessionTitle(ctx context.Context, call callContext, i 
 	require(!strings.ContainsRune(title, 0) && utf8.RuneCountInString(title) >= 1 && utf8.RuneCountInString(title) <= 60, 400, "标题需为 1–60 字")
 	title = textPreview(a.memoryRuntimeText(title, ""), 60)
 	require(title != "", 400, "标题不能为空")
-	require(call.MemoryTitleSessions[key], 403, "只能整理本轮关联会话")
+	require(call.UpkeepGuard != nil && call.MemoryTitleSessions[key], 403, "只能整理本轮关联会话")
+	guard := call.UpkeepGuard
+	guard.mu.Lock()
+	defer guard.mu.Unlock()
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)
 		require(a.validMemoryUpkeep(ctx, t, call), 403, "记忆整理权限已过期")
 		require(exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND deleting_at IS NULL AND NOT title_customized`, call.Actor.UserID, call.Bot, key), 403, "会话不可自动改名")
-		exec(ctx, t, `UPDATE bot_sessions SET title=$4,updated_at=now() WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND NOT title_customized AND deleting_at IS NULL`, call.Actor.UserID, call.Bot, key, title)
+		res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET title=$4,updated_at=now() WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND NOT title_customized AND deleting_at IS NULL AND title IS DISTINCT FROM $4`, call.Actor.UserID, call.Bot, key, title)
+		must(err)
+		n, err := res.RowsAffected()
+		must(err)
+		onTransactionCommit(t, func() { guard.titles += int(n) })
 	})
 }

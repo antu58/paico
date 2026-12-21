@@ -208,7 +208,7 @@ struct WorkspaceEvent: Decodable, Equatable {
 /// `memory.save.status` events. Never persisted or mirrored to notifications.
 enum MemorySaveHint: Equatable {
     case saving
-    case saved(summary: String?, count: Int? = nil)
+    case saved(summary: String?, count: Int? = nil, operation: String? = nil)
     case noop(String?)
     case rejected(String?)
 
@@ -224,15 +224,17 @@ enum MemorySaveHint: Equatable {
         case .noop(let summary): return chinese ? summary ?? "长期记忆未变化" : "No memory changes"
         case .rejected(let summary):
             return chinese ? "长期记忆未写入" + (summary.map { "：" + $0 } ?? "") : "Memory not saved. Check the save conditions."
-        case .saved(let summary, let count):
+        case .saved(let summary, let count, let operation):
             let n = count ?? 1
             let label: String
-            switch summary {
-            case "已移除长期记忆": label = chinese ? "已移除长期记忆" : "Memory removed"
-            case "已更新长期记忆": label = chinese ? "已更新长期记忆" : "Memory updated"
+            switch operation {
+            case "forget": label = n == 1 ? (chinese ? "已移除长期记忆" : "Memory removed")
+                : (chinese ? "已移除 \(n) 条长期记忆" : "\(n) memories removed")
+            case "update": label = n == 1 ? (chinese ? "已更新长期记忆" : "Memory updated")
+                : (chinese ? "已更新 \(n) 条长期记忆" : "\(n) memories updated")
             default: label = chinese ? "已保存 \(n) 条长期记忆" : "\(n) long-term \(n == 1 ? "memory" : "memories") saved"
             }
-            if accessible, let summary, !label.contains(summary),
+            if accessible, operation == nil, let summary, !label.contains(summary),
                chinese || summary.range(of: "[一-鿿]", options: .regularExpression) == nil {
                 return label + (chinese ? "：" : ": ") + summary
             }

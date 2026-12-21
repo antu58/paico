@@ -226,11 +226,22 @@ extension AppState {
             setMemorySaveHint(.saving, for: sessionID, autoClearAfter: memorySaveSavingTimeout)
         case "saved" where payload.changed == true:
             var count = payload.count.flatMap { $0 > 0 ? $0 : nil }
-            if case .saved(summary, let previous?) = memorySaveHints[sessionID],
-               let added = count, previous <= Int.max - added {
+            let operation: String?
+            switch payload.operation {
+            case "add", "update", "forget": operation = payload.operation
+            default:
+                switch summary {
+                case "已移除长期记忆", "Long-term memory removed.": operation = "forget"
+                case "已更新长期记忆", "Long-term memory updated.": operation = "update"
+                case "已保存长期记忆", "Long-term memory saved.": operation = "add"
+                default: operation = nil
+                }
+            }
+            if case .saved(let detail, let previous?, operation) = memorySaveHints[sessionID],
+               operation != nil || detail == summary, let added = count, previous <= Int.max - added {
                 count = previous + added
             }
-            setMemorySaveHint(.saved(summary: summary, count: count), for: sessionID, autoClearAfter: memorySaveSavedDuration)
+            setMemorySaveHint(.saved(summary: summary, count: count, operation: operation), for: sessionID, autoClearAfter: memorySaveSavedDuration)
         case "noop", "rejected":
             let hint: MemorySaveHint = payload.status == "noop" ? .noop(summary) : .rejected(summary)
             setMemorySaveHint(hint, for: sessionID, autoClearAfter: memorySaveSavedDuration)

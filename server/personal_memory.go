@@ -217,7 +217,7 @@ func writeMemoryFile(dir *os.Root, name string, file memoryFile) error {
 	return syncMemoryDir(dir)
 }
 
-func (a *app) publishPage(ctx context.Context, t *sql.Tx, root *os.Root, user, bot, session, action string, old memoryFile, body string) {
+func (a *app) publishPage(ctx context.Context, t *sql.Tx, root *os.Root, user, bot, session, action, source string, old memoryFile, body string) {
 	if old.body != body {
 		a.checkMemoryContent(body, "")
 		a.checkSourceText(ctx, t, user, body)
@@ -233,11 +233,12 @@ func (a *app) publishPage(ctx context.Context, t *sql.Tx, root *os.Root, user, b
 		must(writeMemoryFile(root, "MEMORY.md", memoryFile{body, true}))
 	}
 	change := memoryRanges(parsePersonalIndex(old.body).hotView(), parsePersonalIndex(body).hotView())
+	change.Source = source
 	a.recordMemoryEvent(ctx, t, user, bot, session, action, &change)
 }
 
 // Only Core can add managed preferences. They are not personal entries.
-func (a *app) editPreference(ctx context.Context, t *sql.Tx, user, bot, session, action string, edit func(string) string) {
+func (a *app) editPreference(ctx context.Context, t *sql.Tx, user, bot, session, source string, edit func(string) string) {
 	defer a.fileLocks.lock(user)()
 	root := openMemoryRoot(a.root, user, bot)
 	defer root.Close()
@@ -247,13 +248,13 @@ func (a *app) editPreference(ctx context.Context, t *sql.Tx, user, bot, session,
 		store := revisionStore{ctx, t, user, bot, a}
 		store.ensure(parsePersonalIndex(old.body))
 		page, _ := store.page(parsePersonalIndex(next))
-		a.publishPage(ctx, t, root, user, bot, session, action, old, page)
+		a.publishPage(ctx, t, root, user, bot, session, "remember", source, old, page)
 	}
 }
 
 func (a *app) rememberSkippedProjectLocation(ctx context.Context, t *sql.Tx, user, bot, session, note string) {
 	entry := localized(userLanguage(ctx, t, user), "暂不关联的项目位置：", "Unlinked project location: ") + memoryQuoted(strings.TrimSpace(a.memoryRuntimeText(note, "")))
-	a.editPreference(ctx, t, user, bot, session, "remember", func(body string) string {
+	a.editPreference(ctx, t, user, bot, session, "project", func(body string) string {
 		idx := parsePersonalIndex(body)
 		for _, n := range idx.managed {
 			if strings.HasSuffix(idx.lines[n], " "+entry) {
@@ -361,7 +362,7 @@ func (a *app) saveMemory(ctx context.Context, call callContext, token string, i 
 				action = "replace"
 			}
 			page, _ := store.page(idx)
-			a.publishPage(ctx, t, root, user, bot, call.Session, action, core, page)
+			a.publishPage(ctx, t, root, user, bot, call.Session, action, "chat", core, page)
 			count = 1
 		} else if point.Action == "forget" {
 			summary = "未找到唯一匹配的旧事实"
@@ -380,7 +381,7 @@ func (a *app) saveMemory(ctx context.Context, call callContext, token string, i 
 	if status == "pending" {
 		return map[string]any{"queued": true, "saved": false, "status": "pending"}
 	}
-	a.publishMemorySaveStatus(context.WithoutCancel(ctx), memorySaveKey{user, bot}, call.Session, status, count, summary)
+	a.publishMemorySaveStatus(context.WithoutCancel(ctx), memorySaveKey{user, bot}, call.Session, point.Action, status, count, summary)
 	out := map[string]any{"queued": false, "async": false, "saved": status == "saved", "save_id": point.SaveID, "status": status, "summary": summary, "count": count}
 	if point.resultID != "" {
 		out["id"], out["rev"] = point.resultID, point.resultRev
@@ -472,9 +473,15 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			require(retired <= max(1, call.UpkeepBaselineFacts/4), 409, "UPKEEP_REMOVAL_LIMIT: 本轮已达退役上限")
 		}
 		page, _ := store.page(idx)
-		a.publishPage(ctx, t, root, user, bot, "", "upkeep", core, page)
+		a.publishPage(ctx, t, root, user, bot, "", "upkeep", "upkeep", core, page)
 		version := store.version()
 		onTransactionCommit(t, func() {
+			switch p.Action {
+			case "remember":
+				guard.added++
+			case "update":
+				guard.updated++
+			}
 			guard.version, guard.removed, guard.expectedHash = version, retired, parsePersonalIndex(page).personalDigest()
 		})
 	})

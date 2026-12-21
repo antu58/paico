@@ -44,10 +44,10 @@ func (idx personalIndex) hotView() string {
 }
 
 type upkeepMemoryGuard struct {
-	mu           sync.Mutex
-	expectedHash string
-	version      int64
-	removed      int
+	mu                              sync.Mutex
+	expectedHash                    string
+	version                         int64
+	added, updated, removed, titles int
 }
 
 func (s revisionStore) version() (v int64) {

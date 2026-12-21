@@ -251,7 +251,7 @@ func (a *app) finishSourceGuard(ctx context.Context, c callContext, token string
 							summary = fmt.Sprintf("记忆 %s 已更新，当前版本 %d", key, conflict.current)
 						}
 					}
-					a.publishMemorySaveStatus(ctx, memorySaveKey{c.Actor.UserID, c.Bot}, c.Session, "rejected", 0, summary)
+					a.publishMemorySaveStatus(ctx, memorySaveKey{c.Actor.UserID, c.Bot}, c.Session, i.str("action"), "rejected", 0, summary)
 				}
 			}()
 			a.saveMemory(ctx, c, token, i)

@@ -190,6 +190,7 @@ const emit=(text,thinking="fixture reasoning")=>{
     }
     if(prompt.includes("lookup only fixture"))assert.deepEqual(names,[]);
     if(prompt.includes("first fixture")){
+      assert.match(tools.find(t=>t.name==="memory").description,/stable cross-chat preferences; omit temporary progress, grant no rights/);
       const available=await actions("memory");assert.deepEqual(available,[]);assert.ok(names.includes("memory"));
       for(const action of ["remember","forget"]){
         assert.ok(!available.includes(action));

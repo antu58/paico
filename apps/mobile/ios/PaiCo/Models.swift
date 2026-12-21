@@ -90,6 +90,19 @@ enum NewPaiDelegation {
     }
 }
 
+struct MemoryChange: Codable, Equatable {
+    var at: String
+    var source: String
+
+    func label(chinese: Bool) -> String? {
+        guard ["chat", "upkeep"].contains(source),
+              let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: at.contains(".")).parse(at) else { return nil }
+        let time = date.formatted(messageTimeStyle(date, today: .now, locale: Locale(identifier: chinese ? "zh_CN" : "en_US")))
+        return chinese ? "记忆更新：\(time) · \(source == "chat" ? "对话保存" : "自动整理")"
+            : "Memory: \(time) · \(source == "chat" ? "Saved in chat" : "Auto-organized")"
+    }
+}
+
 struct Bot: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var name = ""
@@ -101,6 +114,7 @@ struct Bot: Codable, Identifiable, Equatable {
     var avatar_filename: String? = nil
     var softAvatarID: String { SoftAvatarCatalog.shared.normalize(avatar, ella: protected) }
     var memory: String? = nil
+    var memory_change: MemoryChange? = nil
     var skill_ids: [String]? = nil
     var last_node_id: String? = nil
     var last_engine: String? = nil
@@ -2214,7 +2228,7 @@ struct Workspace: Equatable {
         let bot = Bot(id: "preview-bot", name: "艾拉", kind: "secretary", avatar: SoftAvatarCatalog.ellaID, summary: t("整理日程与行动事项", "Organize schedules and action items"))
         w.bots = [bot,
                   Bot(id: "preview-manager", name: t("项目助手", "Project assistant"), kind: "project", avatar: "mascot:starling", summary: t("协调交付与进度", "Coordinate delivery and progress")),
-                  Bot(id: "preview-member", name: t("开发助手", "Developer"), kind: "project", avatar: "mascot:cat", summary: t("实现需求与维护代码", "Implement features and maintain code")),
+                  Bot(id: "preview-member", name: t("开发助手", "Developer"), kind: "project", avatar: "mascot:cat", memory_change: MemoryChange(at: Date.now.ISO8601Format(), source: "upkeep"), summary: t("实现需求与维护代码", "Implement features and maintain code")),
                   Bot(id: "preview-independent-manager", name: t("客户研究", "Customer research"), kind: "project", avatar: "mascot:sproutling", summary: t("整理客户反馈", "Organize customer feedback"))]
         let gib: Double = 1_073_741_824
         w.account?.cloud_storage = CloudUsage(quota_bytes: 5 * Int64(gib), bot_used_bytes: 120_000_000,

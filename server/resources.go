@@ -19,8 +19,27 @@ func (a *app) me(w http.ResponseWriter, r *http.Request) {
 const projectMembers = `COALESCE((SELECT json_agg(json_build_object('bot_id',b.id,'name',b.name,'summary',b.summary,'relation_description',pb.relation_description,'updated_at',pb.updated_at) ORDER BY b.name,b.id) FROM project_bots pb JOIN bots b ON (b.user_id,b.id)=(pb.user_id,pb.bot_id) WHERE pb.user_id=x.user_id AND pb.project_id=x.id AND b.deleted_at IS NULL),'[]')`
 const projectNodeRelationProjection = `COALESCE((SELECT json_agg(json_build_object('project_id',pn.project_id,'node_id',pn.node_id,'node_name',coalesce(nullif(n.alias,''),n.name),'relation_description',pn.relation_description) ORDER BY pn.node_id) FROM project_nodes pn JOIN agent_nodes n ON (n.user_id,n.id)=(pn.user_id,pn.node_id) WHERE pn.user_id=x.user_id AND pn.project_id=x.id),'[]')`
 const projectSelect = `SELECT x.*,COALESCE((SELECT json_agg(b.bot_id ORDER BY b.bot_id) FROM project_bots b WHERE b.user_id=x.user_id AND b.project_id=x.id),'[]') AS bot_ids,` + projectMembers + ` AS members,` + projectNodeRelationProjection + ` AS node_relations FROM projects x WHERE x.user_id=$1`
+
+// The event ring is bounded. Prefer its explicit source, then use personal
+// revisions for older workspaces. Legacy upkeep also covered device changes:
+// count a withdrawal only with a tombstone from the very same transaction.
+const memoryChange = `coalesce(
+ (SELECT json_build_object('at',created_at,'source',change_refs->>'source')
+  FROM bot_memory_events WHERE (user_id,bot_id)=(x.user_id,x.id)
+  AND change_refs->>'source' IN ('chat','upkeep') ORDER BY id DESC LIMIT 1),
+ (SELECT json_build_object('at',m.at,'source',m.source) FROM (
+  SELECT created_at AS at,CASE WHEN source_kind='upkeep' THEN 'upkeep' ELSE 'chat' END AS source
+  FROM memory_revisions WHERE (user_id,bot_id)=(x.user_id,x.id)
+  AND source_kind IN ('owner_dialog','owner_pinned','device_receipt','upkeep')
+  UNION ALL
+  SELECT e.created_at,CASE WHEN e.action='forget' THEN 'chat' ELSE 'upkeep' END
+  FROM bot_memory_events e WHERE (e.user_id,e.bot_id)=(x.user_id,x.id)
+  AND (e.action='forget' OR (e.action='upkeep' AND EXISTS (SELECT FROM memory_tombstones d
+    WHERE (d.user_id,d.bot_id)=(x.user_id,x.id) AND d.xmin=e.xmin AND d.withdrawn_at<=e.created_at)))
+ ) m ORDER BY m.at DESC LIMIT 1))`
+
 const botColumns = `CASE WHEN x.chat_engine ~ '^(oauth|key)_' THEN jsonb_strip_nulls(jsonb_build_object('account_id',x.chat_engine,'model',x.chat_model,'thinking',nullif(x.chat_thinking,''))) END AS chat,x.chat_engine,x.chat_model,x.chat_thinking,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
- x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.deleting_at,x.last_memory_upkeep_at`
+ x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.deleting_at,x.last_memory_upkeep_at,` + memoryChange + ` AS memory_change`
 const botSelect = "SELECT " + botColumns + "," + botProjectRelations + " AS project_relations FROM bots x WHERE x.user_id=$1"
 const botProjectRelations = `COALESCE((SELECT json_agg(r ORDER BY r.code) FROM (SELECT p.id AS entity_id,'project'::text AS kind,p.id AS project_id,NULL::text AS group_id,p.code,p.name,pb.relation_description,pb.updated_at FROM project_bots pb JOIN projects p ON (p.user_id,p.id)=(pb.user_id,pb.project_id) WHERE pb.user_id=x.user_id AND pb.bot_id=x.id UNION ALL SELECT g.id,'project_group',NULL::text,g.id,g.code,g.name,gb.relation_description,gb.updated_at FROM project_bots gb JOIN project_groups g ON (g.user_id,g.id)=(gb.user_id,gb.group_id) WHERE gb.user_id=x.user_id AND gb.bot_id=x.id) r),'[]')`
 const skillSelect = `SELECT s.user_id,s.id AS skill_id,s.id,s.name,s.description,s.scope,s.builtin,s.builtin_mountable,s.recommended_roles,s.tags,s.recommended_skill_id,v.version,v.content_hash,v.source_type,v.source_ref,v.references_manifest AS references,jsonb_array_length(v.references_manifest) AS reference_count,v.created_at FROM skills s JOIN LATERAL (SELECT * FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1) v ON true WHERE s.user_id=$1 AND s.deleted_at IS NULL AND (NOT s.builtin OR s.builtin_mountable)`
@@ -371,9 +390,15 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
 	require(a.botAccess(ctx, a.db, p, bot), 404, "Pai not found")
+	var change *json.RawMessage
+	if r.Method == "GET" {
+		must(a.db.QueryRowContext(ctx, "SELECT "+memoryChange+" FROM bots x WHERE x.user_id=$1 AND x.id=$2", p.UserID, bot).Scan(&change))
+	}
 	if entry := r.URL.Query().Get("entry_id"); r.Method == "GET" && entry != "" {
 		store := revisionStore{ctx, a.db, p.UserID, bot, a}
-		jsonOut(w, 200, store.search(input{"id": mustJSON(safeID(entry))}, ""))
+		result := store.search(input{"id": mustJSON(safeID(entry))}, "")
+		result["memory_change"] = change
+		jsonOut(w, 200, result)
 		return
 	}
 	root := openMemoryRoot(a.root, p.UserID, bot)
@@ -400,7 +425,7 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 				content = old.body
 				if changed, _ := store.change(&point, "", "owner"); changed {
 					content, _ = store.page(idx)
-					a.publishPage(ctx, t, root, p.UserID, bot, "", "remember", old, content)
+					a.publishPage(ctx, t, root, p.UserID, bot, "", "remember", "owner", old, content)
 				}
 				return
 			}
@@ -443,5 +468,5 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 	b := loadMemoryFile(root).body
 	(revisionStore{ctx, a.db, p.UserID, bot, a}).verify(parsePersonalIndex(b))
 	a.checkMemoryContent(b, "")
-	jsonOut(w, 200, map[string]string{"content": string(b), "content_hash": digest(string(b))})
+	jsonOut(w, 200, map[string]any{"content": b, "content_hash": digest(b), "memory_change": change})
 }

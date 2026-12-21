@@ -73,19 +73,17 @@ func persistMemorySave(ctx context.Context, t *sql.Tx, user, bot string, p *memo
 	return p.SaveID == request
 }
 
-func (a *app) publishMemorySaveStatus(ctx context.Context, key memorySaveKey, session, status string, count int, summary string) {
+func (a *app) publishMemorySaveStatus(ctx context.Context, key memorySaveKey, session, action, status string, count int, summary string) {
 	if a.liveBus == nil {
 		return
 	}
 	payload := map[string]any{"bot_id": key.bot, "session_id": session, "status": status, "changed": status == "saved"}
-	payload["count"] = count
+	if action == "" || action == "remember" {
+		action = "add"
+	}
+	payload["operation"], payload["count"] = action, count
 	if summary != "" {
-		lang := userLanguage(ctx, a.db, key.user)
-		if status == "saved" && containsHan(summary) {
-			summary = localized(lang, summary, "Memory saved.")
-		} else {
-			summary = systemMessage(lang, summary)
-		}
+		summary = systemMessage(userLanguage(ctx, a.db, key.user), summary)
 	}
 	payload["summary"] = summary
 	raw, _ := json.Marshal(payload)

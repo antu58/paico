@@ -29,7 +29,11 @@ func TestSynchronousMemorySave(t *testing.T) {
 		case ev := <-events:
 			var payload map[string]any
 			must(json.Unmarshal(ev.Payload, &payload))
-			if ev.ResourceID != f.origin || ev.Type != "memory.save.status" || payload["status"] != want || payload["summary"] != got["summary"] || payload["count"] != got["count"] {
+			op := args["action"]
+			if op == nil {
+				op = "add"
+			}
+			if payload["operation"] != op || ev.ResourceID != f.origin || ev.Type != "memory.save.status" || payload["status"] != want || payload["summary"] != got["summary"] || payload["count"] != got["count"] {
 				t.Fatal(ev, payload)
 			}
 		case <-time.After(time.Second):

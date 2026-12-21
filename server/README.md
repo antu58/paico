@@ -96,6 +96,8 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 按需保存不依赖后台整理开关。Core 在用户锁和短写租约内核对配额、来源与版本，同步登记幂等结果，原子替换热页；事务失败恢复原文件。拒写凭据、受管路径及伪造平台标记。更正和撤回登记旧值指纹，只有更新的主人明确原话可重新记入；审计与备份保留。
 
+派派列表、详情与 `GET /api/v1/bots/{id}/memory` 的 `memory_change` 返回最近一次对话保存或自动整理的变更时间与来源（`{at,source:"chat"|"upkeep"}`），无记录为 null。设备偏好和项目位置分别标记 `change_refs.source=device|project`，不计入个人变更。每轮整理结束只记派派标识摘要、触发原因、耗时、实际提交的增改撤和改名数、结果与原因码。
+
 `bot_memory_events` 每派派保留最近 100 条。`memory_seen_seq` 初始为空，0 是有效版本。首次、换引擎或模型、上下文丢失和版本缺口发送最新热页。同版不发正文，有变更时合并到最新可见行；遗忘不强制更换会话代次。运行时确认的水位随成功回复同事务提交。详见[运行时](../runtime/bot-runtime/README.md#个人记忆)。
 
 主人通过 `GET /api/v1/me/memory-upkeep` 查询有效设置，通过 `PATCH` 提交 `{"enabled":false}` 或 `{"enabled":true}`。响应保留 `enabled`、`interval_minutes`（巡检周期，分钟）和 `active_bots_eligible`（开启整理时未删除、未进入删除流程的派派数），并返回 `schedule_mode:"nightly"`、`nightly_hour`、`timezone`。
@@ -562,7 +564,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 ### 派派个人记忆保存轻提示
 
-`memory.save.status` 为同账户瞬态 SSE，`resource_type:"session"`、`resource_id:session_id`，payload 为 `{bot_id,session_id,status,changed,count,summary}`。`saved` 表示变更已提交（`changed:true,count:1`）；`noop` 无变化，`rejected` 未满足条件（均为 `changed:false,count:0`），`summary` 给出短说明。旧批次兼容 `saving` 和 `idle`，定期复盘静默。
+`memory.save.status` 为同账户瞬态 SSE，`resource_type:"session"`、`resource_id:session_id`，payload 为 `{bot_id,session_id,status,changed,count,summary,operation}`。`operation` 为 `add`、`update` 或 `forget`；旧服务没有该字段时按中英文摘要兼容。`saved` 表示变更已提交（`changed:true,count:1`）；`noop` 无变化，`rejected` 未满足条件（均为 `changed:false,count:0`），`summary` 给出短说明。旧批次兼容 `saving` 和 `idle`，定期复盘静默。
 
 轻提示直接通过 Redis Pub/Sub 发布，不进入 `event_outbox`、增量索引或通知中心，不触发手机或桌面离线推送。记忆文件更新由持久变更和会话水位同步。轻提示无离线回放，前端按会话短时展示即可。
 
