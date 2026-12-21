@@ -145,7 +145,7 @@ async function audit(browser,origin,v) {
     }
     await card("waiting_user").scrollIntoViewIfNeeded();await capture("conversation");
     const bookmark=page.locator(".runtime-tabs [data-kind=collaboration]");
-    const pop=page.locator(".runtime-panel");
+    const pop=page.locator(mobile && !desktop ? ".running-sheet" : ".runtime-panel");
     const label=n=>t(`协作中 · ${n}`,`Collaborating · ${n}`);
     async function openList() {if(mobile && !await page.locator(".context-sidebar:visible").count())await page.locator(".mobile-list-button:visible").click();}
     async function openChat(id) {
@@ -208,7 +208,7 @@ async function audit(browser,origin,v) {
     const workerRow=page.locator(".runtime-tabs [data-kind=device]");
     assert.equal(await workerRow.count(),1);
     assert.equal(await pop.locator('[data-kind="collaboration"]').count(),2);
-    const targetLink=pop.locator('[data-kind="collaboration"] .runtime-title').filter({hasText:state.collaborations[1].title});
+    const targetLink=pop.locator('[data-kind="collaboration"] :is(.runtime-title,.running-link)').filter({hasText:state.collaborations[1].title});
     await capture("bookmark");
     await targetLink.click();
     await page.locator("#message-card-1.search-message-highlight").waitFor();
