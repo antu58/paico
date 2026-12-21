@@ -96,10 +96,7 @@ internal fun AuthStateContent(model: AppModel) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
             }
         }
-        else if (model.signedIn) {
-            if (model.workspace.cloudSetup?.needsSetup == true) CloudPanel(model, onboarding = true)
-            else AppShell(model)
-        }
+        else if (model.signedIn) AppShell(model)
         else LoginScreen(model)
     }
 }
@@ -1337,8 +1334,7 @@ private fun PaiEngineEntry(model: AppModel, open: () -> Unit) {
 private fun PaiEngineHeader(model: AppModel) {
     val setup = model.workspace.cloudSetup
     val count = setup?.loggedInCount ?: 0
-    val signedIn = if (count > 0) model.t("已登录 ${count} 个", "$count signed in") else null
-    val summary = if (setup?.userManagedModels == false) model.t("平台统一配置", "Managed by the platform") else signedIn.orEmpty()
+    val summary = if (count > 0) model.t("$count 个可用账号", "$count available") else ""
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .padding(horizontal = 15.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

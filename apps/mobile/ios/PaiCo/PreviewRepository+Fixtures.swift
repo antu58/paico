@@ -103,9 +103,8 @@ extension PreviewRepository {
                 initialWorkspace.account?.cloud_storage = usage
             }
         }
-        if cloudArgs.contains("--preview-cloud-onboarding") { previewCloud = PreviewCloudClient(.onboarding, expireNextLogin: cloudArgs.contains("--preview-expire-login")) }
-        else if cloudArgs.contains("--preview-cloud-managed") { previewCloud = PreviewCloudClient(.managed) }
-        else if cloudArgs.contains("--preview-cloud-platform") { previewCloud = PreviewCloudClient(.platform) }
+        if cloudArgs.contains("--preview-cloud-onboarding") { previewCloud = PreviewCloudClient(configured: false) }
+        else if cloudArgs.contains("--preview-cloud-managed") || cloudArgs.contains("--preview-cloud-platform") { previewCloud = PreviewCloudClient() }
         initialWorkspace.cloudSetup = previewCloud?.setup
         if cloudArgs.contains("--preview-no-devices") {
             initialWorkspace.nodes.removeAll { !$0.isCloud }

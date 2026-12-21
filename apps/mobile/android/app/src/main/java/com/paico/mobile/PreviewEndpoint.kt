@@ -14,10 +14,10 @@ import kotlinx.coroutines.launch
 /** In-memory preview endpoint. It never contacts a gateway or executes a task. */
 class PreviewEndpoint(private val english: Boolean, private val storageBaseline: Long = 120L * 1024 * 1024,
                       private val chatDelayMillis: Long = 4_000, cloudMode: CloudPreviewMode? = null,
-                      expireNextLogin: Boolean = false, managedProbes: List<AgentProbe>? = null) : Endpoint {
+                      managedProbes: List<AgentProbe>? = null) : Endpoint {
     internal var modelResponse: (suspend (String) -> JsonObject?)? = null
     internal var beforeCloudSave: (suspend () -> Unit)? = null
-    private val cloud = cloudMode?.let { PreviewCloud(it, expireNextLogin) }
+    private val cloud = cloudMode?.let { PreviewCloud(it) }
     private fun t(zh: String, en: String) = if (english) en else zh
     private fun gib(value: Long) = value * 1024 * 1024 * 1024
     private fun resetIn(hours: Long, minutes: Long = 0) =
@@ -367,12 +367,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     question_card = QuestionCard("worker-decision", question.title, "", "", emptyList(), worker_decision = question))),
                 needsYou = true, lastMessageAt = old(8))
         })
-        if (cloudMode == CloudPreviewMode.Onboarding) {
-            conversations = conversations.copy(sessions = conversations.sessions + Conversation(
-                "preview-cloud-welcome", "secretary", t("欢迎使用派派协作", "Welcome to PaiCo"),
-                listOf(Message("assistant", t("你好，我是艾拉。", "Hi, I’m Ella."), "preview-cloud-greeting")),
-                lastMessageAt = old(0), unreadCount = 1))
-        }
         val projectQuestion = WorkerDecision("w-project-review", "q-project-review", "decision",
             t("确认访谈摘要", "Approve interview notes"), t("请确认可引用的访谈记录。", "Review the notes for publication."),
             "demo-mac", "Mac Studio", options = listOf(WorkerDecisionOption("approve", t("确认", "Approve"), "primary")))
@@ -1347,7 +1341,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             }
             return json("default_upload_node_id" to uploadTarget)
         }
-        if (path == "/api/v1/chat-resources") return (cloud ?: PreviewCloud(CloudPreviewMode.Platform)).request("/api/v1/cloud/agents", "GET", null)
+        if (path == "/api/v1/chat-resources") return (cloud ?: PreviewCloud(CloudPreviewMode.Pool)).request("/api/v1/cloud/agents", "GET", null)
         if (path == "/api/me") return json("subject" to "preview", "user_id" to "preview",
             "cloud_storage" to agents.first { it.isCloud }.let {
                 val used = it.storage_used_bytes ?: 0

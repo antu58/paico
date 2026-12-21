@@ -178,7 +178,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                                     transport: Transport = HttpTransport(gateway)) : AndroidViewModel(application) {
     // The production ViewModel always uses the official gateway. Tests can inject a fixture in code.
     constructor(application: Application) : this(application, Gateway())
-    internal var previewAuthorization: ((String) -> Boolean)? = null
     internal var clipboard: AppClipboard = SystemClipboard(application)
     internal val storage = AppStorage.current(application)
     private val settings = storage.settings()
@@ -258,23 +257,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal var cloudRefresh by mutableLongStateOf(0)
         private set
 
-    internal fun cloudOverrideSaved(bot: String?, session: String?, value: CloudSelection?) {
-        if (session != null) book = book.copy(sessions = book.sessions.map { if (it.id == session) it.copy(chat = value) else it })
-        else workspace = workspace.copy(bots = workspace.bots.map { if (it.id == bot) it.copy(chat = value) else it })
+    internal fun cloudOverrideSaved(bot: String?, value: CloudSelection?) {
+        workspace = workspace.copy(bots = workspace.bots.map { if (it.id == bot) it.copy(chat = value) else it })
         refreshCloudWorkspace()
     }
 
     internal fun refreshCloudWorkspace() = requestWorkspaceSync(refreshCloud = true)
-
-    internal fun openExistingCloudWelcome() {
-        val ella = workspace.secretary ?: return
-        val titles = setOf("欢迎使用派派协作", "Welcome to PaiCo")
-        val existing = book.sessions.singleOrNull {
-            it.botId == ella.id && it.deletingAt.isBlank() && it.closedAt.isBlank() &&
-                it.connectorKind.isBlank() && it.title in titles
-        } ?: return
-        openChat(ella.id, existing.id)
-    }
 
     internal fun cloudSessionExpired(repo: Repository) {
         if (repository === repo) {
@@ -994,7 +982,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             "SESSION_ID_CONFLICT" -> t("原会话已被占用，请在新会话中重新发送。", "This conversation ID is in use. Send again in the new conversation.")
             "INTENT_CONFLICT", "INTENT_CANCELED" -> t("消息已更改或取消，请检查会话后再发送。", "The message changed or was canceled. Check the conversation before sending again.")
             "SESSION_CLOSED" -> t("当前会话已关闭，请新建或选择其他会话。", "This chat is closed. Start a new chat or select another.")
-            "CLOUD_AGENT_SETUP_REQUIRED" -> t("请先完成派派引擎设置。", "Finish setting up Pai Engine first.")
+            "CLOUD_AGENT_SETUP_REQUIRED" -> t("云端模型不可用，请选择其他模型或联系管理员。", "Choose another cloud model or contact your administrator.")
             "CLOUD_NODE_PROTECTED" -> t("派派引擎受保护，不可删除。", "Pai Engine is protected.")
             "NODE_BUSY" -> t("设备仍有活动任务或未完成的文件传输，请完成后再删除。", "The device has active tasks or unfinished transfers. Wait for them before deleting.")
             "SCHEDULE_ALREADY_RUNNING" -> t("定时任务正在执行或等待执行。", "This scheduled task is running or waiting to run.")
@@ -1533,7 +1521,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 } else node
             })
         } else next
-        if (!sameAccount || workspace.cloudSetup?.userManagedModels != projection.cloudSetup?.userManagedModels) cloudDirectory.reset()
+        if (!sameAccount || workspace.cloudSetup != projection.cloudSetup) cloudDirectory.reset()
         if (workspace != projection) workspace = projection
         deviceTools.reconcile()
         if (profileChanged) {
@@ -3005,7 +2993,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 return@launchChat
             }
             rejectSend(turn, code == "SESSION_ID_CONFLICT")
-            if (code == CloudCode.SetupRequired.wire) { refreshCloudWorkspace(); return@launchChat }
+            if (code == CloudCode.SetupRequired.wire) refreshCloudWorkspace()
             if (failure?.status == 409 && code in setOf("session busy", "session is busy")) return@launchChat
             throw e
         }

@@ -954,7 +954,6 @@ class Repository(
         catch (e: SessionExpired) { throw e }
         catch (e: ApiFailure) {
             if (e.status == 401 && method == "GET") throw SessionExpired()
-            if (e.status == 404 && path.startsWith("/cloud/agents/login/")) throw CloudFailure(CloudCode.LoginMissing)
             throw CloudFailure(CloudCode.from(e) ?: CloudCode.Unavailable)
         }
 
@@ -970,45 +969,10 @@ class Repository(
         if (result.str("id") != id) throw CloudFailure(CloudCode.InvalidSelection)
         return result.rows("models").map { CloudModel(it.str("id"), it.strings("thinking")) }
     }
-    internal suspend fun discoverModels(account: CloudAccount?, baseUrl: String, secret: String): List<String> {
-        require(account?.status != "disabled")
-        require(secret.isNotEmpty() || account?.provider == "openai-completions" && account.base_url == baseUrl)
-        val body = json("provider" to "openai-completions", "base_url" to baseUrl)
-        if (account != null) {
-            body.addProperty("account_id", account.id)
-            body.addProperty("revision", account.revision)
-        }
-        if (secret.isNotEmpty()) body.addProperty("api_key", secret)
-        return cloudObject("/cloud/agents/discover", "POST", body).rows("models").map { it.str("id") }.filter { it.isNotBlank() }
-    }
-    internal suspend fun startCloudLogin(id: String, method: String) =
-        CloudLoginSession.from(cloudObject("/cloud/agents/${enc(id)}/login/start", "POST", json("method" to method)))
-    private fun cloudLoginPath(id: String): String {
-        if (!cloudSessionId.matches(id)) throw CloudFailure(CloudCode.LoginMissing)
-        return "/cloud/agents/login/$id"
-    }
-    internal suspend fun cloudLogin(id: String) = CloudLoginSession.from(cloudObject(cloudLoginPath(id)))
-    internal suspend fun submitCloudCallback(id: String, callback: String): CloudLoginSession {
-        if (!CloudLoginSession.validCallback(callback)) throw CloudFailure(CloudCode.InvalidCallback)
-        return CloudLoginSession.from(cloudObject(cloudLoginPath(id) + "/callback", "POST", json("callback" to callback)))
-    }
-    internal suspend fun cancelCloudLogin(id: String) =
-        CloudLoginSession.from(cloudObject(cloudLoginPath(id) + "/cancel", "POST"))
-    internal suspend fun saveCloud(value: CloudSelection?, bot: String? = null, session: String? = null, exec: Boolean = false) {
-        val path = when {
-            session != null -> "/sessions/${enc(session)}/state"
-            bot != null -> "/bots/${enc(bot)}"
-            else -> "/cloud/preferences"
-        }
+    internal suspend fun saveCloud(value: CloudSelection?, bot: String? = null, exec: Boolean = false) {
+        val path = if (bot != null) "/bots/${enc(bot)}" else "/cloud/preferences"
         cloudObject(path, "PATCH", json((if (exec) "exec" else "chat") to value?.wire()))
     }
-    internal suspend fun saveKey(id: String?, fields: JsonObject) =
-        if (id == null) cloudObject("/cloud/agents", "POST", fields)
-        else cloudObject("/cloud/agents/${enc(id)}", "PATCH", fields)
-    internal suspend fun testKey(id: String) = cloudObject("/cloud/agents/${enc(id)}/test", "POST")
-    internal suspend fun removeCloudAgent(id: String, confirm: String?) =
-        cloudObject("/cloud/agents/${enc(id)}" + if (confirm != null) "?confirm=${enc(confirm)}" else "", "DELETE")
-
     private suspend fun rows(part: String) = request(part).asJsonArray.map { it.asJsonObject }
     internal suspend fun search(options: SearchOptions) = SearchResponse.from(objectAt(options.path()))
     internal suspend fun searchMember(id: String): Bot {

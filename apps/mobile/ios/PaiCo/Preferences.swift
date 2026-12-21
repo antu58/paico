@@ -191,14 +191,14 @@ final class Preferences: ObservableObject {
     }
     func cliHint(_ reason: String) -> String? {
         switch reason.uppercased() {
-        case "CLI_AUTH_REQUIRED", "云端智能体登录已失效或未就绪，请重新登录后再试":
-            text("云端智能体登录已失效或未就绪，请重新登录后再试。", "Sign in to your cloud agent again, then retry.")
+        case "CLI_AUTH_REQUIRED", "云端模型不可用，请选择其他模型或联系管理员", "云端智能体登录已失效或未就绪，请重新登录后再试":
+            text("云端模型不可用，请选择其他模型或联系管理员。", "Choose another cloud model or contact your administrator.")
         case "CLI_NOT_FOUND", "云端智能体未安装或无法启动，请切换智能体或联系管理员":
             text("云端智能体未安装或无法启动，请切换智能体或联系管理员。", "This cloud agent cannot start. Switch agents or contact your administrator.")
         case "CLI_MODEL_UNAVAILABLE", "当前模型不可用，请在云端模型设置中切换模型":
             text("当前模型不可用，请在云端模型设置中切换模型。", "This model is unavailable. Choose another cloud model.")
-        case "CLI_QUOTA_EXHAUSTED", "当前模型额度不足，请检查账号额度或切换模型":
-            text("当前模型额度不足，请检查账号额度或切换模型。", "Check your model quota or switch models.")
+        case "CLI_QUOTA_EXHAUSTED", "当前模型额度不足，请切换模型或联系管理员", "当前模型额度不足，请检查账号额度或切换模型":
+            text("当前模型额度不足，请切换模型或联系管理员。", "Model quota exhausted. Switch models or contact your administrator.")
         default: nil
         }
     }
@@ -270,7 +270,7 @@ final class Preferences: ObservableObject {
         case SkiffError.persistedMessageFailure: text("回复失败，请在会话中重试。", "The reply failed. Retry in the chat.")
         case SkiffError.http(503, "QUEUE_CANCEL_RETRY"): text("附件暂时无法清理，请重试取消排队。", "Couldn't remove the attachments. Try canceling again.")
         case SkiffError.http(409, "STALE_RELATION"), SkiffError.http(409, "PROJECT_RELATION_EXPIRED"), SkiffError.http(409, "WORKER_DECISION_EXPIRED"): text("此确认已处理或过期。", "This confirmation was already handled or expired.")
-        case CloudFailure.setupRequired: text("请先完成派派引擎设置。", "Finish setting up Pai Engine first.")
+        case CloudFailure.setupRequired: text("云端模型不可用，请选择其他模型或联系管理员。", "Choose another cloud model or contact your administrator.")
         case SkiffError.workspaceActionExpired: text("配置已变化，确认卡已失效，请重新提出。", "Configuration changed. This request expired; ask again.")
         case SkiffError.http(409, _): text("当前状态不允许此操作，请刷新并检查设备、引用或权限。", "This operation conflicts with the current state. Refresh and check devices, references or permissions.")
         case SkiffError.http(let status, _): text("网关请求失败 (\(status))。", "Gateway request failed (\(status)).")

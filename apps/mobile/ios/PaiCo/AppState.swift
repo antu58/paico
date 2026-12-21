@@ -32,8 +32,7 @@ final class AppState: ObservableObject {
         get { feed.value }
         set {
             let old = feed.value
-            if old.account?.user_id != newValue.account?.user_id ||
-                old.cloudSetup?.user_managed_models != newValue.cloudSetup?.user_managed_models {
+            if old.account?.user_id != newValue.account?.user_id {
                 cloudDirectory.reset()
             }
             // Advance cursor bookkeeping silently. Only device consumers
@@ -331,6 +330,7 @@ final class AppState: ObservableObject {
             return false
         } catch CloudFailure.setupRequired {
             refreshCloudWorkspace()
+            reportActionError(CloudFailure.setupRequired)
             return false
         } catch {
             if automatic && (!sceneActive || MobileConnectionFailure.isTransient(error) || Task.isCancelled) {

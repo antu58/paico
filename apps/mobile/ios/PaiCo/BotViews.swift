@@ -3582,12 +3582,9 @@ struct MemberInformation: View {
                 // Connectors
                 MemberConnectorSection(presentation: connectorPresentation, botID: bot.id)
 
-                if state.workspace.cloudSetup?.user_managed_models == true {
+                if state.workspace.cloudSetup != nil {
                     SkiffSectionHeader(p.text("对话模型", "Chat model"))
                     CloudChoice(target: .bot(bot.id), value: bot.chat, title: p.text("此派派", "This Pai"))
-                    if let row = state.conversations.first(where: { $0.id == selectedSession && $0.botID == bot.id }) {
-                        CloudChoice(target: .session(row.id), value: row.chat, title: p.text("当前会话", "This chat"))
-                    }
                 }
                 // Skills
                 VStack(alignment: .leading, spacing: 8) {

@@ -174,16 +174,10 @@ struct PaiCoApp: App {
                 case .updateRequired:
                     UpdateGateView()
                 case .loading, .signedIn:
-                    Group {
-                        if state.workspace.cloudSetup?.needsSetup == true {
-                            CloudPanel(onboarding: true).id(state.workspace.account?.user_id)
-                        } else {
-                            Workbench()
-                                #if DEBUG
-                                .frame(maxWidth: state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-compact-workbench") ? 600 : nil)
-                                #endif
-                        }
-                    }
+                    Workbench()
+                        #if DEBUG
+                        .frame(maxWidth: state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-compact-workbench") ? 600 : nil)
+                        #endif
                         .accessibilityElement(children: .contain)
                         .disabled(state.loading)
                         .accessibilityIdentifier(state.authScreenState.identifier(isIsolated: state.storage.isIsolated))
@@ -2058,8 +2052,7 @@ private struct PaiEngineCard: View {
     private var node: Node? { state.deviceWorkspace.nodes.first(where: \.isCloud) }
     private var summary: String {
         let setup = state.workspace.cloudSetup
-        if setup?.user_managed_models == false { return p.text("平台统一配置", "Managed by the platform") }
-        if let count = setup?.logged_in_count, count > 0 { return p.text("已登录 \(count) 个", "\(count) signed in") }
+        if let count = setup?.logged_in_count, count > 0 { return p.text("\(count) 个可用账号", "\(count) available") }
         if setup == nil, let node, !node.engines.isEmpty {
             return node.engines.map { CloudEngine(rawValue: $0).title }.joined(separator: " / ")
         }

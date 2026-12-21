@@ -603,9 +603,8 @@ struct NodeDetail: View {
                         }
                     }
 
-                    let showsEngine = node.isCloud && state.workspace.cloudSetup != nil
-                    if showsEngine {
-                        CloudPanel(onboarding: false)
+                    if node.isCloud {
+                        CloudPanel()
                     }
 
                     if node.showsDeviceTools, let account = state.workspace.account {
@@ -613,7 +612,7 @@ struct NodeDetail: View {
                             .id([account.user_id, account.subject, node.id])
                     }
 
-                    if !showsEngine, node.supportsAgents {
+                    if !node.isCloud, node.supportsAgents {
                         VStack(alignment: .leading, spacing: 10) {
                             SkiffSectionHeader(p.text("智能体", "Agents")) {
                                 if node.canManageExternalAgents {

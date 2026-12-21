@@ -33,18 +33,6 @@ extension AppState {
         requestSync(workspace: true, transfers: false, immediate: true, refreshCloud: true)
     }
 
-    func openExistingCloudWelcome() {
-        guard let ella = workspace.secretary else { return }
-        let titles = ["欢迎使用派派协作", "Welcome to PaiCo"]
-        let welcome = conversations.filter {
-            $0.botID == ella.id && $0.deleting_at == nil && $0.closed_at == nil &&
-                $0.connector_kind == nil && titles.contains($0.title)
-        }
-        guard welcome.count == 1, let session = welcome.first else { return }
-        revealConversation(session.id)
-        navigationRequest = Destination(id: ella.id, conversation: session.id)
-    }
-
     func cloudSessionExpired() {
         resetWorkspace()
         error = SkiffError.expired

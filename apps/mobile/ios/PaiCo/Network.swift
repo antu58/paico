@@ -357,7 +357,6 @@ struct HTTPClient {
             }
             if models && http.statusCode == 401 { throw SkiffError.http(401, "") }
             if url.path.hasPrefix("/api/v1/cloud/"), !cloudUpload, http.statusCode != 401 {
-                if http.statusCode == 404 && url.path.contains("/agents/login/") { throw CloudFailure.loginMissing }
                 // Never pass login endpoint diagnostics or user input into a presentable error.
                 throw failure?.code.flatMap(CloudFailure.init(rawValue:)) ?? CloudFailure.unavailable
             }

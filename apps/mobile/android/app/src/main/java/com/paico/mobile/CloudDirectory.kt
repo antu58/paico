@@ -68,7 +68,7 @@ internal class CloudDirectory(private val scope: CoroutineScope, private val now
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 when (CloudCode.from(e)) {
-                    CloudCode.AuthRequired, CloudCode.AgentMissing, CloudCode.PlatformManaged -> snapshots.remove(key)
+                    CloudCode.AuthRequired, CloudCode.AgentMissing -> snapshots.remove(key)
                     else -> Unit
                 }
                 throw e

@@ -62,12 +62,8 @@
         "BB0000000000000000000032" = { isa = PBXBuildFile; fileRef = "BB0000000000000000000031"; };
         "F55300000000000000000001" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretsView.swift; sourceTree = "<group>"; };
         "F55300000000000000000002" = { isa = PBXBuildFile; fileRef = "F55300000000000000000001"; };
-        "BC6490000000000000000001" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudCallback.swift; sourceTree = "<group>"; };
-        "BC6490000000000000000002" = { isa = PBXBuildFile; fileRef = "BC6490000000000000000001"; };
         "BB0000000000000000000033" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudViews.swift; sourceTree = "<group>"; };
         "BB0000000000000000000034" = { isa = PBXBuildFile; fileRef = "BB0000000000000000000033"; };
-        "BA1600000000000000000001" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudOnboarding.swift; sourceTree = "<group>"; };
-        "BA1600000000000000000002" = { isa = PBXBuildFile; fileRef = "BA1600000000000000000001"; };
         "BB0000000000000000000023" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "PhoneNumberField.swift"; "sourceTree" = "<group>"; };
         "BB0000000000000000000024" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000023"; };
         "BB0000000000000000000013" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "AccountCenter.swift"; "sourceTree" = "<group>"; };
@@ -260,10 +256,8 @@
                 "BB0000000000000000000031",
                 E50200000000000000000001,
                 E50100000000000000000001,
-                "BC6490000000000000000001",
                 "BB0000000000000000000033",
                 "F55300000000000000000001",
-                "BA1600000000000000000001",
                 "BB0000000000000000000005",
                 "68EB79DADF8DD4D690E53E05",
                 "08BCD6827DD5D1E6956E5C38",
@@ -523,10 +517,8 @@
                 "BB0000000000000000000032",
                 E50200000000000000000002,
                 E50100000000000000000002,
-                "BC6490000000000000000002",
                 "BB0000000000000000000034",
                 "F55300000000000000000002",
-                "BA1600000000000000000002",
                 "BB0000000000000000000008",
                 "BB0000000000000000000010",
                 "AA0587000000000000000002",

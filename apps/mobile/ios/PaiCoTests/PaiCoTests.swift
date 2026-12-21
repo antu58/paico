@@ -465,35 +465,10 @@ final class ChatDeviceFilesTests: XCTestCase {
 }
 
 final class CloudPreferencesTests: XCTestCase {
-    func test660PersonalQuota() throws {
-        let data = Data(#"{"id":"oauth_openai-codex","provider":"openai-codex","status":"ready","quota":{"windows":[{"name":"5小时窗口","used_percent":22},{"name":"7天窗口","used_percent":0,"resets_at":"2020-01-01T00:00:00Z"}]}}"#.utf8)
-        let account = try JSONDecoder().decode(CloudAccount.self, from: data)
-        XCTAssertEqual(account.quota?.remainingWindows(now: .now).map(\.remaining), [78])
-    }
-
-    func testOnlyBoundAccountsAndSupportedMethods() {
-        var slot = CloudAccount(id: "oauth_openai-codex", provider: "openai-codex", status: "disconnected",
-                                methods: ["browser", "future-method", "device_code"])
-        XCTAssertEqual(slot.loginMethods, ["device_code", "browser"])
-        XCTAssertFalse(slot.linked)
-        slot.revision = "slot"
-        slot.status = "unavailable"
-        XCTAssertFalse(slot.linked)
-        slot.added = true
-        XCTAssertTrue(slot.linked)
-        slot.status = "reauth"
-        XCTAssertTrue(slot.linked)
-        XCTAssertFalse(slot.usable)
-        slot.status = "ready"
-        XCTAssertTrue(slot.usable)
-        let key = CloudAccount(id: "key_demo", provider: "openai-completions", status: "ready")
-        XCTAssertTrue(key.usable)
-        XCTAssertFalse(key.linked)
-        XCTAssertTrue(CloudAccount(id: "oauth_google", provider: "google", status: "ready").usable)
-        let unrecognized = CloudAccount(id: "oauth_google", provider: "future", status: "ready", methods: ["browser"])
-        XCTAssertFalse(unrecognized.linked)
-        XCTAssertFalse(unrecognized.usable)
-        XCTAssertTrue(unrecognized.loginMethods.isEmpty)
+    func test665OnlyAvailableProvidersAreSelectable() throws {
+        let data = Data(#"{"accounts":[{"id":"oauth_google","provider":"google","status":"ready"},{"id":"key_demo","name":"Studio","provider":"openai","status":"disabled"}]}"#.utf8)
+        let catalog = try JSONDecoder().decode(CloudCatalog.self, from: data)
+        XCTAssertEqual(catalog.accounts.filter(\.usable).map(\.id), ["oauth_google"])
     }
 
     @MainActor private func cloudRepository() async throws -> Repository {
@@ -506,152 +481,9 @@ final class CloudPreferencesTests: XCTestCase {
         return Repository(auth: auth)
     }
 
-    @MainActor func testLoginStartFailureAndRetryForEveryMethod() async throws {
-        defer { MockProtocol.respond = nil; MockProtocol.responseHeaders = [:] }
-        let repo = try await cloudRepository()
-        let root = "/api/v1/cloud/agents"
-        let services = PreviewCloudClient(.onboarding).catalog.accounts
-        XCTAssertEqual(services.flatMap(\.loginMethods).count, 9)
-        for account in services {
-            for method in account.loginMethods {
-                let flow = CloudLoginState()
-                let google = account.provider == "google"
-                var attempts = 0
-                var refreshed: CloudAccount?
-                MockProtocol.respond = { request in
-                    if request.httpMethod == "GET" {
-                        XCTAssertEqual(request.url?.path, root)
-                        return (200, MockProtocol.json(["accounts": [["id": account.id, "provider": account.provider, "status": "ready"]]]))
-                    }
-                    attempts += 1
-                    XCTAssertEqual(request.url?.path, root + "/" + account.id + "/login/start")
-                    let fields = try JSONSerialization.jsonObject(with: body(request)) as? [String: String]
-                    XCTAssertEqual(fields?["method"], method)
-                    if attempts == 1 {
-                        return (503, MockProtocol.json(["code": google ? "CLOUD_LOGIN_FAILED" : "CLOUD_STORE_UNAVAILABLE"]))
-                    }
-                    return (200, MockProtocol.json(["session_id": String(repeating: "b", count: 32),
-                        "status": "completed", "expires_at": "2027-01-01T00:00:00Z"]))
-                }
-                for attempt in 1...2 {
-                    flow.start(account.id, method: method, client: repo, usable: { true }, accept: { session in
-                        var completed = false
-                        flow.accept(session) { completed = true }
-                        if completed { refreshed = try? await repo.cloudAgents().accounts.first }
-                    }, modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
-                    let limit = ContinuousClock.now.advanced(by: .seconds(3))
-                    while flow.busy && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
-                    XCTAssertFalse(flow.busy)
-                    XCTAssertEqual(attempts, attempt)
-                    if attempt == 1 {
-                        XCTAssertEqual(flow.issue, google ? .network : .storeUnavailable)
-                        XCTAssertTrue(flow.isOpen)
-                        XCTAssertNil(refreshed)
-                    }
-                }
-                XCTAssertNil(flow.issue)
-                XCTAssertFalse(flow.isOpen)
-                XCTAssertEqual(refreshed?.id, account.id)
-                XCTAssertTrue(refreshed?.linked == true)
-            }
-        }
-    }
-
-    @MainActor func testDirectoryDiscoveryWireContract() async throws {
-        defer { MockProtocol.respond = nil; MockProtocol.responseHeaders = [:] }
-        let repo = try await cloudRepository()
-        let root = "/api/v1/cloud/agents"
-        let failures: [(Int, CloudFailure)] = [(403, .directoryDenied), (422, .directoryUnsupported), (503, .directoryFailed), (503, .storeUnavailable)]
-        var count = 0
-        MockProtocol.respond = { request in
-            defer { count += 1 }
-            XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-store")
-            XCTAssertFalse(request.httpShouldHandleCookies)
-            if request.httpMethod == "GET" {
-                XCTAssertEqual(request.url?.path, root)
-                XCTAssertEqual(request.url?.query, "account_id=key_demo&refresh=1")
-                return (200, MockProtocol.json(["id": "key_demo", "models": [["id":"small"],["id":"large"]]]))
-            }
-            XCTAssertEqual(request.url?.path, root + "/discover")
-            XCTAssertEqual(request.httpMethod, "POST")
-            XCTAssertNil(request.url?.query)
-            let fields = try JSONSerialization.jsonObject(with: body(request)) as? [String: String]
-            XCTAssertEqual(fields?["provider"], "openai-completions")
-            XCTAssertEqual(fields?["base_url"], "https://fixture.invalid/api/v1")
-            XCTAssertEqual(fields?["account_id"], "key_demo")
-            XCTAssertEqual(fields?["revision"], "version")
-            XCTAssertNil(fields?["api_key"])
-            if count < failures.count {
-                let (code, issue) = failures[count]
-                return (code, MockProtocol.json(["code":issue.rawValue, "error":"untrusted"]))
-            }
-            return (200, MockProtocol.json(["models":[]]))
-        }
-        let edit = ["provider":"openai-completions", "base_url":"https://fixture.invalid/api/v1", "account_id":"key_demo", "revision":"version"]
-        for (_, expected) in failures {
-            do { _ = try await repo.discoverModels(edit); XCTFail() }
-            catch { XCTAssertEqual(error as? CloudFailure, expected) }
-        }
-        let rows = try await repo.discoverModels(edit)
-        XCTAssertTrue(rows.isEmpty)
-        let refreshed = try await repo.cloudModels("key_demo", refresh: true)
-        XCTAssertEqual(refreshed.map(\.id), ["small", "large"])
-        XCTAssertEqual(count, 6)
-        MockProtocol.respond = { request in
-            count += 1
-            XCTAssertEqual(request.url?.path, root + "/discover")
-            return (401, MockProtocol.json(["error": "untrusted"]))
-        }
-        do { _ = try await repo.discoverModels(edit); XCTFail() }
-        catch { XCTAssertEqual(error as? SkiffError, .expired) }
-        XCTAssertEqual(count, 7)
-    }
-
-    func test649CloudCallbackRequiresExactChallenge() throws {
-        let start = "https://auth.openai.com/oauth/authorize?state=fixture&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
-        let challenge = try XCTUnwrap(CloudChallenge(URL(string: start)!))
-        XCTAssertNil(CloudChallenge(URL(string: start + "&state=other")!))
-        XCTAssertNil(CloudChallenge(URL(string: start.replacingOccurrences(of: "1455", with: "1456"))!))
-        let path = "/auth/callback?code=sample&state=fixture"
-        func parse(_ target: String, _ host: String = "localhost:1455") -> String? {
-            challenge.callback("GET \(target) HTTP/1.1\r\nHost: \(host)")
-        }
-        XCTAssertEqual(parse(path), "http://localhost:1455" + path)
-        XCTAssertNil(parse(path, "untrusted.invalid"))
-        XCTAssertNil(parse("/other" + path))
-        XCTAssertNil(parse(path + "x"))
-        XCTAssertNil(parse(path + "&state=fixture"))
-        XCTAssertNil(parse(path + "&code=other"))
-    }
-
-    @MainActor func test649InterruptedPollKeepsBrowserSession() async throws {
-        defer { MockProtocol.respond = nil }
-        let repo = try await cloudRepository()
-        let id = String(repeating: "c", count: 32)
-        let flow = CloudLoginState()
-        let deadline = ISO8601DateFormatter().string(from: Date().addingTimeInterval(120))
-        flow.accept(CloudLoginSession(session_id: id, status: .pending, expires_at: deadline,
-                                      flow: .callback_url, auth_url: "https://example.invalid/")) { XCTFail() }
-        var reads = 0
-        MockProtocol.respond = { request in
-            XCTAssertEqual(request.httpMethod, "GET")
-            reads += 1
-            if reads <= 2 { throw URLError(.notConnectedToInternet) }
-            return (200, MockProtocol.json(["session_id": id, "status": "completed", "expires_at": deadline]))
-        }
-        var completed = false
-        await flow.poll(client: repo, usable: { reads < 4 }, accept: { next in
-            XCTAssertEqual(flow.issue, .poll)
-            XCTAssertEqual(flow.session?.pendingID, id)
-            flow.accept(next) { completed = true }
-        }, modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
-        XCTAssertTrue(completed)
-        XCTAssertNil(flow.issue)
-    }
-
     func test663DefaultAccountUsesSavedNameOnly() {
         var account = CloudAccount(id: "key_demo", provider: "openai-completions", status: "ready",
-                                   name: "  Studio  ", base_url: "https://private.invalid/")
+                                   name: "  Studio  ")
         XCTAssertEqual(account.displayName, "Studio")
         account.name = ""
         XCTAssertEqual(account.displayName, "OpenAI · Completions")
@@ -661,106 +493,8 @@ final class CloudPreferencesTests: XCTestCase {
         XCTAssertFalse(account.usable)
     }
 
-    @MainActor func test663DeviceCodeReplacementRejectsOldReceipt() async throws {
-        let client = PreviewCloudClient(.onboarding, expireNextLogin: true)
-        let flow = CloudLoginState()
-        let id = "oauth_openai-codex"
-        func start() {
-            flow.start(id, method: "device_code", client: client, usable: { true }, accept: { next in
-                flow.accept(next) { XCTFail() }
-            }, modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
-        }
-        func pending() async throws -> CloudLoginSession {
-            for _ in 0..<100 where flow.busy { try await Task.sleep(for: .milliseconds(10)) }
-            return try XCTUnwrap(flow.session)
-        }
-        start()
-        var old = try await pending()
-        let expired = try await client.cloudLogin(old.session_id)
-        flow.accept(expired) { XCTFail() }
-        XCTAssertEqual(flow.issue, .expired)
-        XCTAssertNil(flow.session)
-        old.status = .completed
-        flow.accept(old) { XCTFail("Expired confirmation") }
-        start()
-        let replacement = try await pending()
-        start()
-        XCTAssertFalse(flow.busy)
-        XCTAssertNotEqual(replacement.session_id, old.session_id)
-        flow.accept(old) { XCTFail("Stale confirmation") }
-        XCTAssertEqual(flow.session?.pendingID, replacement.session_id)
-        XCTAssertTrue(flow.isOpen)
-    }
-
-    @MainActor func test663SlowDeviceCodeKeepsOriginalSession() async throws {
-        defer { MockProtocol.respond = nil }
-        let repo = try await cloudRepository()
-        let id = String(repeating: "a", count: 32)
-        let deadline = ISO8601DateFormatter().string(from: Date().addingTimeInterval(60))
-        var starts = 0
-        MockProtocol.respond = { request in
-            var pending = ["session_id": id, "status": "pending", "expires_at": deadline]
-            if request.httpMethod == "POST" {
-                XCTAssertTrue(request.url?.path.hasSuffix("/login/start") == true)
-                starts += 1
-            } else {
-                XCTAssertTrue(request.url?.path.hasSuffix("/login/" + id) == true)
-                pending["auth_url"] = "https://example.invalid/"
-                pending["flow"] = "device_code"
-                pending["user_code"] = "DEMO-CODE"
-            }
-            return (200, MockProtocol.json(pending))
-        }
-        let flow = CloudLoginState()
-        flow.start("oauth_openai-codex", method: "device_code", client: repo, usable: { true }, accept: {
-            flow.accept($0) { XCTFail() }
-        }, modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
-        for _ in 0..<200 where flow.busy { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(flow.session?.pendingID, id)
-        XCTAssertNil(flow.session?.deviceCode)
-        await flow.poll(client: repo, usable: { flow.session?.deviceCode == nil }, accept: {
-            flow.accept($0) { XCTFail() }
-        }, modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
-        XCTAssertEqual(flow.session?.pendingID, id)
-        XCTAssertNotNil(flow.session?.deviceCode)
-        XCTAssertEqual(starts, 1)
-    }
-
-    @MainActor func test663InvalidDeviceChallengeIsCanceled() async throws {
-        defer { MockProtocol.respond = nil }
-        let repo = try await cloudRepository()
-        let id = String(repeating: "b", count: 32)
-        let deadline = ISO8601DateFormatter().string(from: Date().addingTimeInterval(60))
-        var canceled = false
-        MockProtocol.respond = { request in
-            canceled = request.url?.path.hasSuffix("/" + id + "/cancel") == true
-            return (200, MockProtocol.json(["session_id": id, "status": canceled ? "canceled" : "pending",
-                "expires_at": deadline, "flow": "device_code", "auth_url": "http://example.invalid", "user_code": "demo"]))
-        }
-        let flow = CloudLoginState()
-        flow.start("oauth_openai-codex", method: "device_code", client: repo, usable: { true }, accept: { _ in XCTFail() },
-                   modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
-        for _ in 0..<200 where flow.busy { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(canceled)
-        XCTAssertEqual(flow.issue, .failed)
-        XCTAssertNil(flow.session)
-    }
-
-    @MainActor func testCanceledLoginCannotPublishAnOldResult() async throws {
-        let client = PreviewCloudClient(.onboarding)
-        let flow = CloudLoginState()
-        let pending = try await client.startCloudLogin("oauth_openai-codex", method: "browser")
-        flow.accept(pending) { XCTFail() }
-        var stale = pending
-        stale.status = .completed
-        flow.close(client: client, usable: { true })
-        flow.accept(stale) { XCTFail("closed login completed") }
-        XCTAssertFalse(flow.isOpen)
-        XCTAssertNil(flow.session)
-    }
-
     @MainActor func testDirectorySharesRequestsAndDropsOldRevisions() async throws {
-        let client = PreviewCloudClient(.managed)
+        let client = PreviewCloudClient()
         let cache = CloudDirectory()
         var account = try XCTUnwrap(client.catalog.accounts.first(where: { $0.ready }))
         let key = CloudDirectory.Key(account)
@@ -774,16 +508,6 @@ final class CloudPreferencesTests: XCTestCase {
         XCTAssertEqual(client.modelReads, 2)
         cache.reset()
         XCTAssertNil(cache.snapshot(key))
-    }
-
-    func testFutureLoginIsDecodedWithoutExposingAuthorizationMaterial() throws {
-        let wire = MockProtocol.json(["session_id": "private-session", "status": "pending",
-            "expires_at": "2027-01-01T00:00:00Z", "flow": "device_code", "auth_url": "https://example.invalid/authorize",
-            "user_code": "  "])
-        let session = try JSONDecoder().decode(CloudLoginSession.self, from: wire)
-        XCTAssertNotNil(session.browserURL)
-        XCTAssertNil(session.deviceCode)
-        XCTAssertEqual(String(describing: session), "CloudLoginSession(pending)")
     }
 
     @MainActor func testPhysicalNativeModelClearsOldStrength() async throws {
@@ -839,50 +563,39 @@ final class CloudPreferencesTests: XCTestCase {
         let data = Data(#"{"cloud_setup":{"auth_mode":"user_cli","user_managed_models":true,"setup_required":true,"logged_in_count":0}}"#.utf8)
         let decoder = JSONDecoder()
         let initial = try decoder.decode(Repository.Snapshot.self, from: data).applying(to: Workspace())
-        XCTAssertEqual(initial.cloudSetup?.needsSetup, true)
+        XCTAssertEqual(initial.cloudSetup?.setup_required, true)
         let unchanged = try decoder.decode(Repository.Snapshot.self, from: Data(#"{"cursor":"new"}"#.utf8)).applying(to: initial)
         XCTAssertEqual(unchanged.cloudSetup, initial.cloudSetup)
         let cleared = try decoder.decode(Repository.Snapshot.self, from: Data(#"{"cloud_setup":null}"#.utf8)).applying(to: unchanged)
         XCTAssertNil(cleared.cloudSetup)
     }
 
+    @MainActor func test665RestoreSystemChat() async throws {
+        let client = PreviewCloudClient()
+        let system = client.catalog.chat
+        try await client.saveCloud(.chat, .init(account_id: "oauth_google", model: "gemini-fast"))
+        XCTAssertEqual(client.catalog.chat_inherited, false)
+        try await client.saveCloud(.chat, nil)
+        XCTAssertEqual(client.catalog.chat, system)
+        XCTAssertEqual(client.catalog.chat_inherited, true)
+    }
+
     @MainActor func testChatOnlyAndIndependentExecution() async throws {
-        let client = PreviewCloudClient(.onboarding)
-        XCTAssertEqual(client.catalog.accounts.map(\.title), ["ChatGPT","Claude","GitHub Copilot","Kimi Code","xAI","OpenRouter","Google"])
-        let pending = try await client.startCloudLogin("oauth_anthropic", method: "copy_code")
-        XCTAssertEqual(pending.flow, .copy_code)
-        let completed = try await client.submitCloudCallback(pending.session_id, callback: "code#state")
-        XCTAssertNil(completed.auth_url)
-        XCTAssertTrue(client.setup.needsSetup)
-        try await client.saveKey(nil, fields: ["provider":"google", "name":"Fixture", "model":"one", "api_key":"synthetic"])
-        let key = try XCTUnwrap(client.catalog.accounts.last)
-        let models = try await client.cloudModels(key.id)
-        XCTAssertNil(models.first?.thinking)
-        try await client.saveCloud(.chat, .init(account_id: key.id, model: "one"))
-        XCTAssertFalse(client.setup.needsSetup)
+        let client = PreviewCloudClient(configured: false)
+        let chat = CloudSelection(account_id: "oauth_google", model: "gemini-pro", thinking: "high")
+        let exec = CloudSelection(account_id: "oauth_openai-codex", model: "openai-codex-fast")
+        try await client.saveCloud(.chat, chat)
         XCTAssertNil(client.catalog.exec)
-        try await client.saveCloud(.exec, .init(account_id: "oauth_anthropic", model: "anthropic-pro", thinking: "high"))
-        XCTAssertEqual(client.catalog.exec?.thinking, "high")
-        XCTAssertEqual(client.catalog.chat?.account_id, key.id)
-        do { try await client.removeCloudAgent(key.id, confirm: nil); XCTFail() } catch CloudFailure.confirmLast {}
-        do { try await client.removeCloudAgent(key.id, confirm: "stale"); XCTFail() } catch CloudFailure.unavailable {}
-        try await client.removeCloudAgent(key.id, confirm: key.revision)
-        XCTAssertTrue(client.setup.needsSetup)
-        let device = try await client.startCloudLogin("oauth_xai", method: "device_code")
-        XCTAssertNotNil(device.deviceCode)
-        let canceled = try await client.cancelCloudLogin(device.session_id)
-        XCTAssertNil(canceled.deviceCode)
+        try await client.saveCloud(.exec, exec)
+        XCTAssertEqual(client.catalog.chat, chat)
+        XCTAssertEqual(client.catalog.exec, exec)
     }
 
     @MainActor func testOwnerAPIPathsBodiesAndRedactedErrors() async throws {
         defer { MockProtocol.respond = nil; MockProtocol.responseHeaders = [:] }
         let repo = try await cloudRepository()
-        let sessionID = String(repeating: "a", count: 32)
-        let sessionPath = "/api/v1/cloud/agents/login/" + sessionID
         let root = "/api/v1/cloud/agents"
-        let routes = [root, root, root + "/oauth_anthropic/login/start", sessionPath + "/callback",
-                      sessionPath + "/cancel", "/api/v1/cloud/preferences", "/api/v1/bots/one",
-                      "/api/v1/sessions/two/state", root, root + "/key_one", root + "/key_one/test", root + "/key_one"]
+        let routes = [root, root, "/api/v1/cloud/preferences", "/api/v1/bots/one", "/api/v1/cloud/preferences"]
         var count = 0
         MockProtocol.respond = { request in
             defer { count += 1 }
@@ -895,35 +608,19 @@ final class CloudPreferencesTests: XCTestCase {
             case 1:
                 XCTAssertEqual(request.url?.query, "account_id=oauth_google")
                 return (200, MockProtocol.json(["id":"oauth_google","models":[["id":"one"]]]))
-            case 2,4:
-                if count == 2 { XCTAssertEqual(fields?["method"] as? String, "copy_code") }
-                return (200, MockProtocol.json(["session_id":sessionID, "status": count == 2 ? "pending" : "canceled", "expires_at":"2028-01-01T00:00:00Z"]))
-            case 3:
-                XCTAssertEqual(fields?["callback"] as? String, "demo")
-                return (400, MockProtocol.json(["code":"INVALID_CLI_CALLBACK","error":"untrusted"]))
-            case 5:
+            case 2:
                 XCTAssertEqual(fields?.count, 1)
                 XCTAssertEqual(fields?["chat"] as? [String:String], ["account_id":"oauth_google","model":"one"])
-            case 6,7: XCTAssertTrue(fields?["chat"] is NSNull)
-            case 8: XCTAssertEqual(fields?["api_key"] as? String, "fixture")
-            case 9: XCTAssertNil(fields?["api_key"])
-            case 11: XCTAssertEqual(request.url?.query, "confirm=revision2")
+            case 3,4: XCTAssertTrue(fields?["chat"] is NSNull)
             default: break
             }
             return (204, Data())
         }
         _ = try await repo.cloudAgents()
         _ = try await repo.cloudModels("oauth_google")
-        _ = try await repo.startCloudLogin("oauth_anthropic", method: "copy_code")
-        do { _ = try await repo.submitCloudCallback(sessionID, callback: "demo"); XCTFail() } catch CloudFailure.invalidCallback {}
-        _ = try await repo.cancelCloudLogin(sessionID)
         try await repo.saveCloud(.chat, .init(account_id: "oauth_google", model: "one"))
         try await repo.saveCloud(.bot("one"), nil)
-        try await repo.saveCloud(.session("two"), nil)
-        try await repo.saveKey(nil, fields: ["api_key":"fixture"])
-        try await repo.saveKey("key_one", fields: ["name":"New"])
-        try await repo.testKey("key_one")
-        try await repo.removeCloudAgent("key_one", confirm: "revision2")
+        try await repo.saveCloud(.chat, nil)
         XCTAssertEqual(count, routes.count)
     }
 }
@@ -1975,9 +1672,9 @@ final class PaiCoTests: XCTestCase {
             try await capture(sceneName + "-Confirmed")
             let cloud = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
             await cloud.startPreview()
-            (cloud.endpoint as? PreviewRepository)?.previewCloud = PreviewCloudClient(.managed)
+            (cloud.endpoint as? PreviewRepository)?.previewCloud = PreviewCloudClient(configured: true)
             cloud.cloudChanged()
-            show(ScrollView { CloudPanel(onboarding: false).padding(16) }
+            show(ScrollView { CloudPanel().padding(16) }
                 .navigationTitle(prefs.text("云端模型", "Cloud models")).navigationBarTitleDisplayMode(.inline), app: cloud)
             try await capture(sceneName + "-Cloud")
         }

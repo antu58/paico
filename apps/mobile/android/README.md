@@ -18,9 +18,8 @@
 
 - 搜索历史消息，切换会话时保留输入中的草稿。
 - 从任务页新建个人任务或项目任务，关联、更换或解除项目；查看派派协作与设备动态，在原会话逐卡确认。
-- 在「派派引擎」的「账号」分组点「添加」，选择服务，再按提示授权。已添加的账号可重新登录或移除。
-- 添加自定义 OpenAI 兼容 API 时，确认 HTTPS 接口地址并提交密钥后获取可用模型。更改地址需重新输入密钥。已有的固定模型连接可继续使用，也可重新获取模型并保存。
-- 「默认对话模型」可选已连接的账号或已启用的 API Key。可在派派详情的「信息」中单独设置此派派或当前会话。「默认执行模型」独立设置，使用相同的账号和模型目录。
+- 「派派引擎」显示管理员设置的默认对话和云电脑执行模型。两项可分别选择可用账号、模型和思考强度，也可恢复「跟随默认」。
+- 在派派详情「信息」单独设置对话模型和思考强度。跟随默认时，优先采用个人设置，否则使用系统默认值。
 - 管理在线电脑的执行工具。
 - 发送图片和文件，为其他设备直传过来的文件选择保存目录。
 
@@ -53,19 +52,14 @@ OUT=$(python3 tests/run.py --start) || exit 1
 adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 ```
 
-### 派派引擎和 ChatGPT 登录（663）
+### 派派引擎与派派模型
 
-按上面的定向截图步骤，用独立包、只读模拟器、回环网关和唯一的 `runId`。每次选 `CloudPreferencesUiTest#方法名`，截图见本轮 `skiff-android-ux`。只使用内存账号、授权页替身和测试剪贴板。切换宽度、字体或键盘设置后恢复原值。
-
-- `separateSavedAccountAndModel` 查看同一账号不同模型、不同账号同名模型、取消和保存，检查底部 GitHub。失效绑定选 `expiredLoginAndInvalidBindingRecover`。
-- `recoverChatGPTWithOriginalCode` 检查打开失败、原网址、重复复制、等待、断网恢复和模拟外部授权后回前台。延迟取码和过期换码选 `replaceExpiredChatGPTCode`。浏览器回填选 `repeatDeviceCodeCopy`。各服务重试选 `allProvidersRetryThenCompleteAndRemove`。
-- JVM 选 `CloudModelsTest.staleDevicePollCannotCompleteReplacementOrCanceledLogin`、`CloudModelsTest.closingBeforeLoginStartsCancelsLateSession`、`CloudModelsTest.resumedPollShowsPersistentFailureAndRecoversAfterRetry` 和 `NodeTelemetryTest.detailOrderDoesNotDependOnViewportOrTelemetryAvailability`。
+按上面的定向截图步骤使用独立包、只读模拟器和唯一的 `runId`，切换宽度后恢复原值。选 `CloudPreferencesUiTest#separateSavedAccountAndModel` 验证双卡、切换和取消，`paiOverride665` 验证单派派思考强度和跟随默认，`failedExecutionSaveRequiresExplicitRetryAndLeavesChatAlone` 验证执行保存失败不影响对话。JVM 选 `CloudModelsTest`。
 
 ### 连续复制与顶部提示（664）
 
 沿用上面的隔离包、只读模拟器和本轮截图目录。注入内存剪贴板，禁止测试包调用系统剪贴板。按入口单独传入 `-e class com.paico.mobile.类名#方法`，宽屏另传 `-e viewport tablet`。
 
-- `CloudPreferencesUiTest#repeatDeviceCodeCopy` 验证 ChatGPT 设备码连点、覆盖后重写、拒绝后重试、前后台切换、Toast 续时、60 秒清理与切换登录方式后的键盘位置。截图见 `skiff-android-ux/*-copy-login*.png`。
 - `ChatReplyUiTest#repeatMessageCopy` 验证双方消息写入、覆盖、切换与键盘草稿。截图在测试包 `files/repeat-chat.png` 和 `files/repeat-keyboard.png`。引用回归用 `ChatReplyUiTest#ordinaryReplies`。
 - `DeviceToolsUiTest#repeatGitHubCodeCopy`、`MemberConnectorsUiTest#repeatWebhookCopy`、`Stage3ScreenshotUiTest#repeatCreatedTokenCopy` 分别验证设备工具、接收地址与密钥、账号中心嵌套弹窗。JVM 单测用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.NotificationCenterTest.repeatCopyReplacesOnlyCopyFeedbackAndIgnoresStaleDismissals`。
 
