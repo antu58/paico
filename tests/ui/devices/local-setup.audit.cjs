@@ -75,7 +75,7 @@ async function run(platform,restart=false) {
       mac={node_id:"node-mac",name:"MacBook Pro",owned:true,agents:[],device_type:"desktop",online:mode!=="offline",
         supports_agents:true,supports_terminal:true,agent_probes:["codex","agy","claude","gemini"].map((engine,i)=>({
           engine,managed:true,status:["not_installed","needs_login","ready","update_available"][i],
-          found:i>0,runnable:i>1,available:i>1}))};
+          found:i>0,runnable:i>1,available:i>1,...(i===3?{version:"1.0",latest_version:"1.1"}:{})}))};
       if(mode==="ready"){
         mac.agents=[{id:"local",engine:"claude",enabled:true,ready:true,runnable:true}];
         mac.working_folders=["/Demo/Design"];
@@ -155,6 +155,11 @@ async function run(platform,restart=false) {
     await panel.waitFor();
     await shot("panel");
     await help(true,"panel-help");
+    assert.equal(await panel.getByRole("button",{name:/^更新/}).count(),0);
+    await panel.locator(".agent-more:has(.update-dot)").click();
+    await panel.locator(".agent-menu").getByRole("button",{name:/更新 Gemini.*1\.1/}).click({trial:true});
+    await shot("panel-update");
+    await page.keyboard.press("Escape");
     async function probe(change) {
       Object.assign(mac.agent_probes[0],change);
       const sync=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/v1/workspace");

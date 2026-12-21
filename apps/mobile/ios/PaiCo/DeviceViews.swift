@@ -187,7 +187,7 @@ private struct MaintenanceIcon: View {
         Image(systemName: "ellipsis")
             .overlay(alignment: .topTrailing) {
                 if available {
-                    Circle().fill(SkiffTheme.accent).frame(width: 6, height: 6).offset(x: 4, y: -6)
+                    Circle().fill(SkiffTheme.unread).frame(width: 6, height: 6).offset(x: 4, y: -6)
                 }
             }
     }

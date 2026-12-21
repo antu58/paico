@@ -127,6 +127,10 @@ async function check(page, platform, theme) {
   }
   assert.equal(await more.locator(".update-dot").count(),Number(managed));
   assert.equal(await detail.locator(".node-more .update-dot").count(),1);
+  for (const dot of await detail.locator(".update-dot").all()) {
+    const [r,g,b] = await dot.evaluate(el=>getComputedStyle(el).backgroundColor.match(/\d+/g).map(Number));
+    assert.ok(r>g && r>b,"update reminder must be red");
+  }
   assert.doesNotMatch(await detail.innerText(),/3\.4\.5|2\.7\.4|2\.8\.0|自动更新|automatic updates|xhigh/i);
   await detail.locator(".node-more").click();
   await shot("device",menu);

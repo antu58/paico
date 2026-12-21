@@ -33,7 +33,7 @@ internal fun Node.updateMessage(model: AppModel): String? {
 @Composable
 internal fun BoxScope.UpdateDot() {
     Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(7.dp)
-        .background(LinearTokens.accent, LinearTokens.pill).testTag("update-dot"))
+        .background(linear.unreadDot, LinearTokens.pill).testTag("update-dot"))
 }
 
 @Composable

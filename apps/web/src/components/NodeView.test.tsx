@@ -639,8 +639,9 @@ it("667 requires current local capabilities and an accessible work folder before
  node.online=true;await draw({status:undefined});expect(done()).toBe(false);
  await draw({managed:false});expect(done()).toBe(false);
  node.agents[0].ready=undefined;await draw({});expect(done()).toBe(false);
- node.agents[0].ready=true;await draw({status:"update_available"});expect(done()).toBe(true);
- expect(dialog().textContent).toContain("Update");
+ node.agents[0].ready=true;await draw({status:"update_available",version:"4.1.0",latest_version:"4.2.0"});expect(done()).toBe(true);
+ expect(dialog().textContent).not.toContain("Update");
+ expect(dialog().querySelector(".agent-more .update-dot")).not.toBeNull();
  state.account={...state.account!,user_id:"next"};
  await draw({});expect(done()).toBe(false);
  expect(list).toHaveBeenLastCalledWith("next");
