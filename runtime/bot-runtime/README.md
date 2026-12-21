@@ -60,7 +60,7 @@ Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开�
 
 ## 派派引擎第三方工具
 
-Core 通过内部鉴权的 `POST /internal/user-cli/device-tools` 发送主人 ID 和固定操作。与模型授权模式无关。GitHub 使用镜像内预装的 Git 和 GitHub CLI（`gh`），不继承宿主账号、密钥或调试开关。每用户只允许一个待授权会话，5 分钟超时；只回传官方设备页和一次性设备码，取消与失败清理暂存目录。
+Core 通过内部鉴权的 `POST /internal/user-cli/device-tools` 发送主人 ID 和固定操作。设备工具授权与模型登录独立。GitHub 使用镜像内预装的 Git 和 GitHub CLI（`gh`），不继承宿主账号、密钥或调试开关。每用户只允许一个待授权会话，5 分钟超时；只回传官方设备页和一次性设备码，取消与失败清理暂存目录。
 
 `SKIFF_USER_TOOL_HOMES_DIR` 默认 `/data/user-tool-homes`，目录 `0700`。在挂载给 Worker 的账号目录外完成授权和 Git 配置后，原子发布到 `<user_id>/github/`。其中 `gh/` 是独立配置，`.gitconfig` 使用 gh 凭据助手及用户名、noreply 提交邮箱，`account` 只记录已验证显示名。成功后只用用户 ID 通知 Core 刷新。退出清空该账号的 `github/`。Runtime 读写工具卷，编排器只读，账号容器仅只读挂载该用户子目录。
 
@@ -81,11 +81,11 @@ Pi SDK 登录、换票和刷新由主进程的 Undici 环境代理处理；Pi RP
 - 配置在本轮 `agent/web/web-search.json`，仅 `agent/web/cache` 可写。插件不向 Pi 追加缓存日志；Node 权限模式禁用文件描述符改权时，原生缓存回退至回合内存。进程和临时目录随回合销毁，跨回合不能用旧 responseId。
 - 继承容器的 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`，回环、内部服务和回调地址直连。扩展原生 DNS 预检不固定连接地址，故另在传输层拒绝单标签主机和非公网 IP，校验全部 DNS 结果，直连与代理隧道均连接已校验的 IP。代理需支持按 IP 建隧道；本地 DNS 不可用或返回保留地址时拒绝请求。网页重定向仅限同源，逐跳校验。
 
-Agy 1.5.31 从共享授权目录的 `.gemini/antigravity-cli/` 成对读取非空的 `antigravity-oauth-token-unified` 和零字节的 `antigravity-oauth-token-unified-session`。只复制验证过的文件，不补造标记；仍兼容旧版凭据。登录或显式探测时可经 `login --status` 核验统一登录，若凭据轮换则重新核验，派发前复查账号和凭据摘要。登录材料缺失或出现交互授权等待时，返回 `cli_auth_required`，不记录授权链接或原始输出。
+Agy 1.5.31 从共享授权目录的 `.gemini/antigravity-cli/` 成对读取非空的 `antigravity-oauth-token-unified` 和零字节的 `antigravity-oauth-token-unified-session`。只复制验证过的文件，不补造标记。登录或显式探测时可经 `login --status` 核验统一登录，若凭据轮换则重新核验，派发前复查账号和凭据摘要。登录材料缺失或出现交互授权等待时，返回 `cli_auth_required`，不记录授权链接或原始输出。
 
 ## 服务器对话引擎
 
-独立的宿主探测使用 `/data/cloud-agents/bin` 和私有 `home`。`POST /cloud-agents/probe` 仅探测 Agy 的登录、模型和共享用量。旧 Worker 安装物仍归设备执行使用，不能按对话目录清理卷。
+独立的宿主探测使用 `/data/cloud-agents/bin` 和私有 `home`。`POST /cloud-agents/probe` 仅探测 Agy 的登录、模型和共享用量。安装卷由对话与设备执行共享，禁止按单方目录清理。云电脑的 [Pi 执行](../../node-runner/README.md#个人云电脑执行回归)在用户容器内运行，使用单作业内存凭据。
 
 ## 云上派派对话
 

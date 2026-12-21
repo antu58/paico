@@ -24,7 +24,8 @@ https://github.com/user-attachments/assets/d7915512-2bca-4181-a2a2-c8fc6f46c036
 - **Shared projects, lasting memory.** Pais working on the same project share its context. Each Pai also remembers your preferences and working habits across projects through its own long-term memory.
 - **[Tasks and activities](./docs/okf/data-models/个人工作台与项目模型.md#项目任务与动态).** Start without a project and link, move, or unlink the task later. Its number (e.g. `T-001`) stays the same. Track handoffs, device runs, and decisions together. Answer each request in the original conversation.
 - **The right machine for each job.** Use a single workspace to run tasks locally on your Mac, compute-intensive jobs on a GPU workstation, and server-side tasks on Linux. Access conversation attachments across clients and send files directly to connected computers and mobile devices.
-- **Separate chat and execution models.** Administrators manage providers and defaults. Users can override both models and pick a chat model for each Pai. Each account gets an isolated cloud computer; local jobs use your own CLI setup.
+- **Chat and cloud execution have separate defaults.** Administrators manage OAuth accounts and API keys. Override either default in Pai Engine or choose a chat model and thinking level for one Pai. Your isolated cloud computer runs Pi, or Agy for Google sign-in. Local jobs use your own CLI sign-ins and [approved folders](./node-runner/README.md#本机工作文件夹授权).
+- **Token Usage.** In Settings, review reported tokens by Pai, device and model for today or the last 7 or 30 days. Only administrators see cloud plan balances.
 - **One workspace across platforms.** Pick up conversations, projects, and approvals on the web (including PWA), desktop (Electron), iOS/iPadOS, or Android. Connect a Pai to Feishu, WeCom, or a webhook, and schedule one-off or recurring tasks.
 
 <a name="本机快速启动"></a>
@@ -115,7 +116,7 @@ flowchart LR
 Read [DESIGN.md](./DESIGN.md) and reuse the platform Design Tokens when developing or reviewing UI and UX.
 
 - [Product & architecture knowledge base (OKF)](./docs/okf/index.md) · [System architecture](./docs/okf/decisions/架构选型与一期边界.md) · [Design system](./DESIGN.md) · [PaiCo design skill](./skills/recommended-seeds/paico-design/SKILL.md)
-- [Local Docker](./deploy/local/README.md) · [HTTPS deployment](./deploy/dev/README.md) · [Cloud models & guided sign-in](./docs/okf/services/云端模型与受控登录.md)
+- [Local Docker](./deploy/local/README.md) · [HTTPS deployment](./deploy/dev/README.md) · [Cloud providers & model defaults](./docs/okf/services/云端模型与受控登录.md)
 - Client guides: [Web](./apps/web/README.md) · [Desktop](./apps/desktop/README.md) · [Mobile](./apps/mobile/README.md) · [iOS / iPadOS](./apps/mobile/ios/README.md) · [Android](./apps/mobile/android/README.md)
 
 ## License

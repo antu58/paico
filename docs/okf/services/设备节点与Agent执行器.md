@@ -1,10 +1,13 @@
 ---
 type: Service
 title: "设备节点与Agent执行器"
-description: "设备执行器、额度采集、云电脑独立容器、第三方工具登录、设备记忆、决策卡与 WebRTC 文件传输等远程能力。"
+description: "托管工具箱、工作文件夹授权、设备更新与额度、云电脑隔离、执行回执与远程能力。"
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
+  - id: maintenance
+    resource: "本仓库 node-runner/toolbox.go、node-runner/working_folders.go、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、packages/protocol/worker_failure.go"
+    title: "本机托管、工作目录授权、额度、更新与失败协议"
   - id: foundation
     resource: "本仓库 node-runner/agy_profile.go"
     title: "Agy 登录对校验与执行隔离"
@@ -40,14 +43,14 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-21T14:12:09Z"
+  at: "2026-12-21T16:41:20Z"
 ---
 
 # 节点体系与生命周期
 
 派派协作将可执行或协同的终端统一呈现为**「设备 / Devices」**（内部节点模型），设备登录即自动加入账户列表，并经 [工作台事件广播与通知服务](工作台事件广播与通知服务.md) 同步给同账号其他在线端：[^devices][^notify]
 
-- **共享云宿主**。每个用户获得 ID 为 cloud 的标准节点。云宿主通过与电脑相同的 WebSocket 注册和心跳协议上线，按用户编排独立轻容器。宿主上报已安装的外部 Agent，Core 按[云端模型与受控登录](云端模型与受控登录.md)校验归属。云任务使用共享授权和个人独立沙箱。Google 从只读卷复制授权文件，Pi 只接收当次执行材料，续跑前再次校验。云宿主挂载 `WORKER_WORKSPACES_DIR` 并报告每位用户的实测占用。客户端按工作台顺序列出云节点和其他节点。[^devices][^runner]
+- **共享云宿主**。每个用户获得 ID 为 cloud 的标准节点。云宿主通过与电脑相同的 WebSocket 注册和心跳协议上线，按用户编排独立轻容器。宿主声明 Pi 和 Agy 执行能力，Core 按[云端模型与受控登录](云端模型与受控登录.md)校验归属。云任务使用共享授权和个人独立沙箱。Google 从只读卷复制授权文件，Pi 只接收当次执行材料，续跑前再次校验。云宿主挂载 `WORKER_WORKSPACES_DIR` 并报告每位用户的实测占用。客户端在「派派引擎」展示个人云空间，设备列表只列实体设备。[^devices][^runner]
 - **设备节点（`desktop` / `server` / `ios` / `android`）**：桌面端与独立服务器通过出站 WebSocket（`node-runner`）维持在线态；iOS / Android 登录或回前台自动注册为移动设备节点；原生客户端通过同一节点 WS 信令契约实现 P2P 收发。桌面/服务器与移动设备断线保留登记。
 - **在线浏览器（`device_type=browser, ephemeral=true`）**：纯 Web 的 SSE 会话附浏览器 ID 与展示名，由通知服务与内存 presence 维护；15 秒服务端保活，断连 3 秒宽限，45 秒超时自动删除。远程能力均为 false，不能删除、关联项目或作为传输目标，PostgreSQL 不保存记录，也不支持修改设备名称。
 - **移除设备**：非云端设备若无活动 Worker 或未完成传输，均可随时硬删除（同步清理节点 Agent）；若该设备后续重新登录，则按全新节点记录重新注册并生成新的 `created_at`，其他在线端实时可见。
@@ -76,9 +79,11 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 
 实体电脑由节点经当前连接运行固定命令；云电脑由 Runtime 按账号隔离登录，原子发布 `github/`，退出清空本账号配置。Git 使用 gh 凭据助手；云电脑提交身份为用户名和 noreply 邮箱。账号容器只读挂载本用户工具子目录，工具配置不随执行记录持久化。[^device-tools][^container]
 
-## 对话式设备配置
+## 设备配置与客户端更新
 
-主人可在设备详情修改设备别名、个人设备的默认执行引擎、模型和思考档位。云电脑按[云端执行选择](云端模型与受控登录.md)派工。派派可以查看和使用设备，不能通过模型工具改配置或停用引擎。
+主人可在设备详情修改设备别名、个人设备的默认执行引擎、模型和思考档位。云电脑按[云端执行选择](云端模型与受控登录.md)派工。派派可以查看和使用设备，不能通过模型工具改配置或停用引擎。[^devices]
+
+四端由主人直接调用 `POST /api/v1/nodes/{nodeId}/update`，请求体为空或 `{}`，不接收 URL、版本或强制参数。Core 核对本人归属、在线连接代次和桌面自更新能力，受理返回 202 `{node_id,status:"checking"}`，不代表安装成功。非法请求 400、非主人 403、找不到本人设备 404、离线、不支持或正在更新 409。客户端按设备事件回读进展和重连后的更新或回滚结果。手动检查不修改自动更新偏好；派派触发的 `trigger_update` 另按自动更新开关和忙闲状态决定是否需原卡确认。[^maintenance]
 
 ## 设备别名
 
@@ -92,16 +97,16 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 - **本机探测**：`-probe-local-only` 离线检查安装与登录状态，先注册设备。后台并发查询模型与额度，再由心跳上报。桌面完整扫描沿用系统代理，设 15 秒和 1 MiB 上限；单个探针超时不能清空其他结果。对外的 `agent_probes` 剥离本机路径。[^agent-probe]
 - **启用与切换**：首次上报已验证就绪的个人设备引擎自动登记；重新扫描不会覆盖显式禁用。Electron 管理本机开关，手机根据电脑或服务器上报的探测结果远程管理，不在手机上执行。未安装或未就绪返回 409（`AGENT_NOT_INSTALLED` 或 `AGENT_UNAVAILABLE`）。模型、思考档位变更触发 `node.agent.updated`，从后续派工生效。[^devices]
 - **默认执行选择与容错**：选择目标节点后，`default_worker_engine` 决定执行器，留空时仅有一个就绪引擎才可直接执行。非空须指向登记且启用的 Agent；删除或禁用时自动重置。成功执行记忆设备和引擎；目标不可用时提示用户检查节点配置或选择其他节点，不静默切换。
-- **设备发现与执行解耦**：非云 runner 持续扫描并缓存本机标准 CLI 的可执行路径，显式本机适配器配置优先；经 Core 授权可启用未列入启动配置的标准 CLI，不需要本机重启或改写配置。执行前确认路径仍可执行，未安装、不可执行及非标准名称拒绝；远程不可指定命令、路径或参数。节点注册附加 `probe_agents_supported`，支持后台有界处理 `probe_agents_request` 并以同 `request_id` 回复 `probe_agents_result`（`detected_engines` 和 `agent_probes` 或错误），迟到探测不会覆盖较新心跳清单。Electron 在尚未选择执行器时也保留本机外部 Agent 环境，同一登录身份的开关快照更新不重启 runner；网关直连时仍绕过 Agent 代理。云电脑仅采用共享宿主显式配置的沙箱适配器、保留平台开放校验，不启用个人设备自动回退或远程探测。
-- **Worker 与云端对话的模型和思考强度**：物理节点执行的模型与思考强度由对应节点 `agents[].model` 和 `thinking` 决定（外部引擎由 `agent_probes` 上报能力对照表）；留空继承对应模型默认档位。派派对话与云电脑执行按模式独立选择。节点执行最终值记录到 Worker 并透传至本地执行器；对话配置契约参见[云端大脑与调度服务](云端大脑与调度服务.md)。
+- **托管工具箱**：实体电脑为 Codex、Agy、Claude Code、Gemini CLI 分别安装、校验和更新版本，仅使用 `cli-toolbox/` 中的托管版本；运行中的任务固定版本。登录在设备本地完成，不从云端接收模型登录票据。真实探测区分 `not_installed`、`needs_login`、`ready`、`update_available`，有更新仍可运行，启用状态另计。ZCode、Copilot、Cursor、Kimi 使用本机配置和发现。禁止远端指定命令、路径或参数。[^maintenance]
+- **Worker 与云端对话的模型和思考强度**：物理节点执行的模型与思考强度由对应节点 `agents[].model` 和 `thinking` 决定（外部引擎由 `agent_probes` 上报能力对照表）；留空继承对应模型默认档位。派派对话与云电脑执行分别继承各自的默认模型。节点执行最终值记录到 Worker 并透传至本地执行器；对话配置契约参见[云端大脑与调度服务](云端大脑与调度服务.md)。
 - **账号 CLI 隔离**：Cursor 优先 `cursor-agent`；完整扫描核验 `agent --help`，快速扫描不执行通用别名。Copilot、Cursor、Kimi 使用任务私有 HOME、凭据白名单和本任务会话标识。进度与结果只提取原生结构化消息并脱敏；本地 stdio MCP 只读设备规则，不获得派派的 HTTP 授权。[^agent-probe]
 - **Agy 1.5.31**：本机快扫与个人执行均识别统一登录对。文件必须为单链接常规文件，主文件有效、会话标志恰好零字节；残缺或损坏时不能用旧凭据或模型缓存兜底。个人凭据隔离复制，启动前比对源摘要，结束清理。进度增量不作为最终答复，交互认证等待触发中止。[^foundation]
 - **Agy 家族模型**：按模型 ID 的 `-low`、`-medium`、`-high`、`-xhigh`、`-max` 后缀（不区分大小写）归并为家族，移除显示名尾部的对应括号；`supported_thinking_levels` 按上述顺序列出探测到的档位。默认变体拆为 `default_model` 与 `default_thinking`；其他家族优先配置的档位，其次 `medium`、`high` 或首个支持档位。无后缀模型支持全档位；`gemini-pro-orchestrator*` 保留原模型和显示名，不传 `--effort`。同账户最新探测缓存用于执行时还原原始 `--model` 与对应 `--effort`；带后缀模型仍可执行及切换到已探测的同族档位，无缓存时透传模型与合法档位。Core 在对应节点目录支持后缀档位时规范化存量设备配置和执行路由。[^agy-models]
 
 ## 执行目录、排队与恢复
 
-- **接单**：所有派工必须经过 Core，本机也不例外。Worker 使用目标节点的默认引擎和模型，在 `router-bot/` 维护设备记忆。执行规则与当前路径边界在输入中提供一次，自动加载文件不再重复，既有记忆保留。[^runner]
-- **目录权限**：常规本机任务使用系统与 CLI 原生权限，禁止将本机登录凭据上报云端。账号隔离型 CLI 仅在任务私有 HOME 中使用获准的登录材料。无目标目录时在 `router-bot/` 启动；指定目录必须经过根目录、节点状态和凭据安全检查。Codex / Agy 优先定位原生项目主目录。[^runner][^agent-probe]
+- **接单**：所有派工必须经过 Core，本机也不例外。Worker 使用目标节点的默认引擎和模型，在 `router-bot/` 维护设备记忆。执行规则与当前路径边界在输入中提供一次，自动加载文件避免重复注入，既有记忆保留。[^runner]
+- **目录权限**：禁止上报本机登录凭据。无目标目录的实体机任务在 `state_dir/empty-work/<worker_id>/` 启动；显式路径受下述[三层检查](#本机原生项目归属)约束。[^maintenance]
 - **保护用户文件**：保留工作区修改、未跟踪文件和 Git 忽略文件。执行器不擅自创建或强删 worktree，不提交或推送，不自动删除 `state_dir/worktrees/`；结束或取消时只清理执行器自己的会话与技能引用。[^runner]
 - **排队**：本机最多同时执行两项，等待队列有上限，排队项计入活跃心跳且可取消。队列已满或目录不可用时，先持久化未启动标记，再发重试、目录或权限卡。确认有效目录后按首次启动处理。[^runner]
 - **续跑**：按 Worker 保存会话引用。仅使用本任务保存的标识和 CLI 公开事件，不读取厂商转录。引用缺失或不匹配时明确失败，不重发原任务。Unix 和 Windows 分别管理进程组。[^runner]
@@ -110,7 +115,7 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 
 ## 远程按需扫描与启用
 
-电脑和服务器以当前连接的完整探测结果判断就绪，启用列表单独维护。支持 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`。引擎必须满足 `found=true` 且（`available=true` 或 `runnable=true`），主人方可远程启用并派工。云电脑独立校验执行选择、就绪状态及适用的平台开关。[^agent-probe]
+电脑和服务器以当前连接的完整探测结果判断就绪，启用列表单独维护。支持 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`。引擎必须满足 `found=true` 且（`available=true` 或 `runnable=true`），主人方可远程启用并派工。云电脑独立校验服务提供商授权、执行选择与就绪状态。[^agent-probe]
 
 `POST /api/v1/nodes/{nodeId}/probe-agents` 无需请求体，仅本人在线非云电脑/服务器且声明 `supports_agents` 和注册能力 `probe_agents_supported` 时可调用。Core 在当前 WS 发送 `probe_agents_request`，用 32 位小写十六进制 `request_id` 匹配 `probe_agents_result`，等待上限 15 秒。成功为 200 `{node_id,agent_probes}`，其中探测清单可为空数组；错误为：[^agent-probe]
 
@@ -126,7 +131,11 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 
 ## 本机原生项目归属
 
-Core 独立于自身操作系统验证设备绝对路径的语法（包含 Windows 盘符路径），实际路径存在性和授权由设备检查。电脑节点的 Codex、Agy 根据批准目录定位项目主目录：规范化真实路径，排除系统根、家目录本身、过宽的系统临时目录根、隐藏目录和运行状态目录，不将其登记为原生项目。Codex 只读匹配 `$HOME/.codex/config.toml` 已登记项目最深根，未命中则取最近 Git 根；Agy 只读匹配 `$HOME/.gemini/config/projects/*.json` 的 `folderUri` 或 `gitFolder.folderUri`（支持多目录和百分比编码），首次会话传 `--project <id>`，未命中取 Git 根或有效批准目录并传 `--new-project`。配置缺损安全降级。若项目根是批准目录的父级，提示同时附上实际子目录焦点；已建立的会话通过持久化 ID 续跑，Agy 的 `--resume` 不与新项目参数同传。云电脑只使用当轮工作区，不读取宿主项目配置或向上查找宿主项目。发现多个候选项目先列清单请主人选择。[^runner]
+实体机采用三层轻护栏，限制工作范围，不承诺隔离同一系统用户下的所有读取。[^maintenance]
+
+1. **本机授权**。桌面原生选择器支持多选添加、逐项移除，按服务、账号、设备隔离。远端只读；历史工作、记忆、系统权限不能代替授权。
+2. **入口校验**。Core 校验路径语法，节点按真实路径和授权代次核对派工、排队开工、决策续跑和消息资源。主动选择单文件只授权当次运行器会话中的原文件。撤销拒绝排队与待决工作，停止关联在途进程树，保留用户文件。Codex 和 Agy 只在授权范围内匹配已登记项目或最近 Git 根，禁止借父级 `.git` 或多根项目扩权；Agy 仅识别单根，续跑沿用原生会话 ID。禁止扫描未授权宿主目录。云电脑只使用本轮工作区。
+3. **工具沙箱**。启动和续跑固定 Codex `workspace-write`、Agy `--sandbox`、Claude Code 内置沙箱，macOS 的 Gemini CLI 使用 Seatbelt。其他系统上的 Gemini 只做应用层目录检查，不自动拉起容器。实际能力受系统和工具支持约束。详见[节点配置](../../../node-runner/README.md#本机工作文件夹授权)。[^maintenance]
 
 ## 两层设备记忆
 
@@ -152,7 +161,9 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 | `worker_result` | 设备执行终态与脱敏摘要（最多 1,600 字符），空答复不能报成功。长报告核对字节数、SHA-256 和敏感内容后随终态原子发布。总量受存储配额和实际资源约束，未能保存时保留执行结果并提示报告不可用。[^runner][^devices] |
 | `worker_progress_read` / `worker_progress_result` | 支持方注册声明 `worker_live_progress_supported=true`。服务端按需读取，通过顶层 RequestID 与 Worker ID 匹配回复；节点独立短协程读取内存快照。 |
 
-服务端按账户、节点和连接代次刷新运行记录。连续明确心跳均缺少该 Worker 且距离最后活动满 45 秒，或节点心跳中断 45 秒、连接断开或换代时，除受重连对账保护的未开工续跑外，未结束执行收敛为失败并触发 `worker.updated`。节点侧仅从结构化最终答复提取文本，过滤已知凭据和常见凭据格式；失败只回传简短原因。
+服务端按账户、节点和连接代次刷新运行记录。连续明确心跳均缺少该 Worker 且距离最后活动满 45 秒，或节点心跳中断 45 秒、连接断开或换代时，除受重连对账保护的未开工续跑外，未结束执行收敛为失败并触发 `worker.updated`。节点侧仅从结构化最终答复提取文本，过滤已知凭据和常见凭据格式；失败只回传安全摘要。
+
+派工拒绝返回 `code`、`reason`、`suggested_action`；执行失败通过 `worker_result.failure`、回执与 `tasks.list` 的设备活动传递同一结构。授权缺失或被撤销为 `folder_grant_required`，与主动取消分开。错误详情不能带出凭据、原始日志或未授权路径；失败报告保留引用，按需读取。[^maintenance]
 
 ## 按需查看实时进展
 
@@ -166,9 +177,9 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 | --- | --- |
 | `os_version?` | 设备真实操作系统版本（`server/migrations/001_initial.sql` 持久化至 `agent_nodes.os_version`）：`node-runner` 启动缓存采集 macOS/Linux/Windows 版本并随 `register`/`heartbeat` 上报，桌面端/iOS/Android 在设备注册上报，纯 Web 浏览器经 SSE `X-Skiff-Browser-OS` 透传至内存 presence；客户端接口与 `devices.list` 一并返回。 |
 | `metrics?` | `cpu_percent?`、`gpu_percent?`、`gpu_name?`、`gpu_memory_used_mb?`、`gpu_memory_total_mb?`、`disk_used_bytes?`、`disk_total_bytes?`、`memory_used_bytes?`、`memory_total_bytes?`、`scope?`、`sampled_at?`。电脑/服务器每 30 秒随既有心跳采样 CPU、状态目录分区与内存；NVIDIA 探测每 60 秒缓存最忙卡数据。移动设备、浏览器、云电脑省略。个人云空间按 `bot_used_bytes`、`worker_used_bytes`、`free_bytes` 分段，节点增量中的总配额为 `storage_quota_bytes`。 |
-| `agents[].quota?` | `scope?`、`label?`、`windows?: [{group?,name,used_percent,resets_at?}]`、`summary?`、`updated_at?`；scope 为 `user` 或 `shared`。`group?` 为通用模型分组名（无分组如 Codex 省略；Agy 按 `Gemini Models`/`Claude and GPT models` 分组并配标准 `7天窗口`/`5小时窗口`；服务端清理同时识别历史 `" · "` 拼接缓存）。实体电脑和服务器注册后异步调用托管 Codex 的 `account/rateLimits/read`，仅取 5 小时和 7 天窗口，排除重置卡明细，不读取私有转录。通常缓存 5 分钟，任务结束或重置时可提前刷新，失败时最多沿用 10 分钟。迟到的后台读不能覆盖换号或手动重置结果[^runner]；Agy 每 5 分钟以 5 秒超时获取 `agy usage` 官方剩余比例并换算。未取得真实有效数据的字段或窗口省略。 |
+| `agents[].quota?` | `scope?`、`label?`、`windows?: [{group?,name,used_percent,resets_at?}]`、`summary?`、`updated_at?`；scope 为 `user` 或 `shared`。`group?` 为通用模型分组名（无分组如 Codex 省略；Agy 按 `Gemini Models`/`Claude and GPT models` 分组并配标准 `7天窗口`/`5小时窗口`）。实体电脑和服务器注册后异步调用托管 Codex 的 `account/rateLimits/read`，仅取 5 小时和 7 天窗口，排除重置卡明细，不读取私有转录。通常缓存 5 分钟，任务结束或重置时可提前刷新，失败时最多沿用 10 分钟。迟到的后台读不能覆盖换号或手动重置结果[^runner]；Agy 每 5 分钟以 5 秒超时获取 `agy usage` 官方剩余比例并换算。未取得真实有效数据的字段或窗口省略。 |
 
-`register`/`heartbeat` 通过 `metrics`、按 engine 映射的 `agent_quotas` 上报快照；服务端仅为当前账户节点、连接代次及已启用且广播的 Agent 持久化，显式空快照清除旧值。云电脑只展示个人云空间，不返回宿主机负载。
+`register`/`heartbeat` 通过 `metrics`、按 engine 映射的 `agent_quotas` 上报快照；服务端仅为当前账户节点、连接代次及已启用且广播的 Agent 持久化，显式空快照清除旧值。云电脑只展示个人云空间，不返回宿主机负载或提供商额度。
 
 ## Codex 重置卡
 
@@ -206,4 +217,5 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 [^device-tools]: `packages/protocol/device_tools.go`、`server/device_tools.go`、`node-runner/device_tools.go`、`runtime/bot-runtime/device-tools.mjs`、`apps/web/src/components/DeviceToolsSection.tsx`、iOS `DeviceTools.swift`、Android `DeviceTools.kt`。
 [^agent-probe]: `server/remote_agent_probe.go`、`server/agent_probe.go`、`server/devices.go`、`server/workers.go`、`packages/protocol/protocol.go`。
 [^uploads]: `node-runner/cloud_uploads.go`、`node-runner/shared_host.go`、`node-runner/cloud_uploads_test.go`。
+[^maintenance]: 托管版本和探测状态、工作文件夹授权与撤销、执行参数、客户端更新的接收条件及安全原因分类。
 [^foundation]: `node-runner/agy_profile.go`，Agy 登录对校验与执行隔离。

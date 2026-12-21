@@ -32,6 +32,8 @@ class Handler(BaseHTTPRequestHandler):
                     fields.get('grant_type') == ['urn:identity:params:oauth:grant-type:personal_access_token'] and
                     'Authorization' not in self.headers):
                 status, data = 200, {'access_token': state.issued, 'expires_in': 600, 'scope': fields['scope'][0]}
+        elif path.startswith('/operations') and 'Authorization' not in self.headers:
+            status = 404
         elif path == '/webhooks/inbound/' + state.hook:
             stamp = self.headers.get('webhook-timestamp')
             delivery = self.headers.get('webhook-id')
@@ -150,6 +152,96 @@ class Harness(unittest.TestCase):
             self.assertEqual(self.cli('--suite', 'all', '--dry-run')[0], 0)
             self.assertEqual(self.cli('--case', 'S-1', '--dry-run')[0], 0)
         self.assertEqual(self.server.calls, [])
+
+    def test_platform_read_only_is_one_case_and_never_falls_back(self):
+        for code in runner.platform.READ_ONLY:
+            self.assertEqual(self.cli('--dev-read', '--case', code, '--dry-run')[0], 0)
+        for args in ((), ('--suite', 'platform'), ('--case', 'P-6'), ('--case', 'P-9'), ('--case', 'T-1')):
+            self.assertEqual(self.cli('--dev-read', *args)[0], 2)
+        with patch.dict(os.environ, PAICO_E2E_ISOLATED='1', PAICO_E2E_BASE_URL='https://example.org'):
+            self.assertEqual(self.cli('--dev-read', '--case', 'P-1')[0], 2)
+        self.assertFalse(self.server.calls)
+
+    def test_platform_anonymous_does_not_request_or_send_a_token(self):
+        with patch.object(runner.platform, 'dev_client', return_value=self.api):
+            self.assertEqual(self.cli('--dev-read', '--case', 'P-1')[0], 0)
+        self.assertEqual(self.server.calls, [('GET', path) for path in
+                                            ('/operations', '/operations/', '/operations/missing.js')])
+
+    def test_platform_pi_checks_terminal_route_and_result(self):
+        f = Mock()
+        f.api.get.return_value = {'exec': self.server.old}
+        f.bot.return_value = self.server.bot
+        ack = dict(worker_id=uid(), bot_id=self.server.bot, engine='pi', node_id='cloud', model='old')
+        f.api.post.return_value = ack
+        f.terminal.return_value = dict(ack, log_summary='13631')
+        runner.platform.pi_worker(f)
+        for fault in ({'engine': 'agy'}, {'model': 'different'}, {'log_summary': ''}):
+            with patch.dict(f.terminal.return_value, fault), self.assertRaises(Check):
+                runner.platform.pi_worker(f)
+
+    def test_platform_pool_rejects_private_fields_even_without_values(self):
+        f = Mock()
+        choice = self.server.new
+        account = dict(id=choice['account_id'], status='ready', provider='google')
+        view = dict(accounts=[account], chat=choice, exec=choice, chat_inherited=True, exec_inherited=True)
+        models = dict(id=account['id'], models=[{'id': choice['model']}])
+        for field in ('', 'quota', 'used_percent', 'api_key'):
+            f.api.call.side_effect = [None, view, view, models]
+            if not field:
+                runner.platform.public_pool(f)
+            else:
+                with patch.dict(account, {field: None}), self.assertRaises(Check):
+                    runner.platform.public_pool(f)
+        f.api.call.side_effect = None
+        f.api.call.return_value = view
+        account['quota'] = {'windows': [{'name': '5小时窗口', 'used_percent': 0}]}
+        with patch.object(runner.platform, 'credential', return_value=uid()):
+            runner.platform.admin_pool(f)
+            account['quota']['windows'][0]['used_percent'] = 101
+            with self.assertRaises(Check):
+                runner.platform.admin_pool(f)
+
+    def test_platform_usage_totals_and_missing_data(self):
+        check = runner.platform.check_usage
+        self.assertEqual(check({'bots': [], 'nodes': []}), 0)
+        with self.assertRaises(Check):
+            check({'bots': [], 'nodes': [], 'total_tokens': 0})
+        model = dict(series='GPT', model='sample', total_tokens=9)
+        group = dict(id=uid(), models=[model], total_tokens=9)
+        view = dict(bots=[group], nodes=[group], input_tokens=17, output_tokens=1, total_tokens=18)
+        self.assertEqual(check(view), 18)
+        for obj, change in ((model, {'cache': 3}), (group, {'total_tokens': 8}), (view, {'input_tokens': 16})):
+            with patch.dict(obj, change), self.assertRaises(Check):
+                check(view)
+
+    def test_platform_update_requires_an_explicit_synthetic_desktop(self):
+        f = Mock()
+        for node in ('', 'cloud', 'desktop', 'e2e-update-../other'):
+            with patch.dict(os.environ, PAICO_E2E_UPDATE_FIXTURE=node), self.assertRaises(runner.Blocked):
+                runner.platform.update(f)
+        f.api.get.assert_not_called()
+        node = 'e2e-update-' + uid()
+        f.api.get.return_value = [dict(owned=True, node_id=node, device_type='desktop', online=True,
+                                       node_update={'self_update': True})]
+        f.api.post.return_value = dict(node_id=node, status='checking')
+        with patch.dict(os.environ, PAICO_E2E_UPDATE_FIXTURE=node):
+            runner.platform.update(f)
+        f.api.post.assert_called_once_with('/nodes/' + node + '/update', {}, 202)
+
+    def test_platform_defaults_restored_on_failed_bot_write(self):
+        api = Mock(target=None)
+        choice = self.server.new
+        view = dict(chat=choice, exec=choice, accounts=[dict(id=choice['account_id'], status='ready')],
+                    chat_inherited=True, exec_inherited=True)
+        override = dict(account_id=choice['account_id'], model='other')
+        api.get.side_effect = [view, dict(models=[dict(id='other')]),
+                               dict(view, chat=override, chat_inherited=False), view]
+        api.call.side_effect = [None, Check('write failed'), None]
+        with patch.object(Fixture, 'bot', return_value=uid()), patch.dict(os.environ, PAICO_E2E_ALLOW_DEFAULT='1'):
+            status, _, note = runner.run_case(api, runner.platform.inheritance)
+        self.assertEqual((status, note), ('FAIL', 'write failed'))
+        api.call.assert_called_with('PATCH', '/cloud/preferences', {'chat': None}, (204,))
 
     def test_invalid_arguments_and_missing_contracts(self):
         for args in [('--suite', 'memory', '--case', 'T-1'), ('--list', '--dry-run'),

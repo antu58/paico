@@ -3,7 +3,7 @@
 可执行设备的后台任务（内部 Worker） 使用本机配置好的 Agent 引擎（`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`）承接派派派发的任务。支持 macOS、Linux 和 Windows 基础适配。
 
 - 自动维护 `state_dir/router-bot/`（执行规则只在任务输入提供一次，清空旧的自动加载副本，持久保留两层设备记忆，切换引擎共用）；
-- 直接依赖操作系统原生目录权限执行任务（不要求手工配置目录白名单；保护根目录 `/`、节点 `state_dir` 和凭据）；显式目标先经安全校验，本机 Codex/Agy 自动对齐已有原生项目主目录；
+- 实体机任务遵循[工作文件夹授权](#本机工作文件夹授权)、入口校验和工具沙箱限制，同时保留操作系统权限、根目录、节点 `state_dir` 和凭据保护；
 - 逐个校验 Skill 版本和哈希。外部 CLI 从当轮提示读取只读缓存路径。用户工作目录中不创建技能链接。执行器在当前授权范围内完成任务并汇总结果；
 - 遇真实的操作系统权限不足（`Operation not permitted` / `EACCES` / `Permission denied` / `Read-only file system`）或需人工决策时，通过固定结构化 `worker_question` 挂起并直通原会话弹卡片，收到 `worker_resume`/`worker_cancel` 后直接续跑或取消；内置文件护栏拒绝不视为系统权限不足，不触发权限卡片；
 - 桌面端由 Electron 内置自动拉起，无头 Linux 服务器可直接单文件裸跑。
@@ -15,7 +15,7 @@
 - 进展观察器随原有流式扫描提取 Codex、Agy、Claude 的步骤和通用 CLI 文本，在节点连接内存保留阶段、1-based 排队位次、最近活动与静默时间、待确认摘要、最多 12 条精炼事件及最多 2 KiB 文本尾部。凭据脱敏，UTF-8 安全截断，单次 RPC 回包最多 4 KiB。注册声明 `worker_live_progress_supported`；仅收到 `worker_progress_read` 时短协程回复 `worker_progress_result`（回显 RequestID、Worker ID），没有记录时返回 `not_found`。终态及取消立即清除，连接结束释放内存；最多保留 512 个最近待确认快照。进展查询不读会话文件、不暂停或重启执行器，不主动上传日志。
 - `copilot`、`cursor-agent`、`kimi` 使用账号配置的私有副本。Cursor 仅在完整扫描核对 `agent --help` 特征后接受通用别名，不运行同名编辑器。GitHub Copilot CLI 和 Kimi Code CLI 使用设备授权，Cursor CLI 使用浏览器验证链接。派派引擎登录见[受控登录](../runtime/bot-runtime/README.md)；实体电脑先在本机完成原生登录。仅保存在系统钥匙串的凭据不能复制到云端。
 - 三者分别读取 Copilot JSONL、Cursor stream-json 和 Kimi assistant 消息。仅使用本任务记录的会话标识续跑；Kimi 首轮以任务 ID 指定会话。独立 HOME 中的 stdio MCP 只提供设备规则，不继承派派授权；无 Node 的实体电脑仍通过任务提示接收规则。
-- Codex 提取最终 `agent_message`，Agy（Antigravity CLI 1.5.31）通过 `--output-format stream-json` 的终态 `result` 提取最终答复，ZCode 非交互适配器通过 stdout 单行 JSON `{"type":"worker_result","summary":"最终答复"}` 标识结果。未提供有效最终答复时报告失败（不伪报成功）；仅当结构化工具失败还未解决，或进程非零退出/明确报告失败且诊断包含权限错误时，转为权限卡片；成功摘要引用权限错误原文不发卡。摘要上限 8 KiB，过滤已知登录凭据、Agent 环境密钥和常见凭据格式；失败仅提供简短错误原因。
+- Codex 提取最终 `agent_message`，Agy（Antigravity CLI 1.5.31）通过 `--output-format stream-json` 的终态 `result` 提取最终答复，ZCode 非交互适配器通过 stdout 单行 JSON `{"type":"worker_result","summary":"最终答复"}` 标识结果。未提供有效最终答复时报告失败（不伪报成功）；仅当结构化工具失败还未解决，或进程非零退出/明确报告失败且诊断包含权限错误时，转为权限卡片；成功摘要引用权限错误原文不发卡。摘要上限 8 KiB，过滤已知登录凭据、Agent 环境密钥和常见凭据格式；失败通过 `failure` 提供安全的 `code`、`reason` 和 `suggested_action`，与派工拒绝、回执、任务动态口径一致。
 
 设计文档见 [设备节点与Agent执行器](../docs/okf/services/设备节点与Agent执行器.md)。
 
@@ -40,9 +40,11 @@ python3 deploy/local/login.py node-owner@skiff.test --output deploy/local/.local
 SKIFF_TOKEN="$(cat deploy/local/.local/access.token)" ./bin/node-runner -config /path/to/node.json
 ```
 
-在设备详情安装 Codex、Claude Code、Gemini CLI 和 Agy，登录后可启用或禁用。实体电脑只执行托管版本，忽略这四款工具的 PATH、`engines` 和 `SKIFF_AGENT_CONFIG` 路径。ZCode、GitHub Copilot CLI、Cursor CLI、Kimi Code CLI 保留本机配置和自动发现。云电脑沿用容器配置。
+## 本机托管工具箱
 
-工具箱位于桌面应用用户数据或独立节点 `state_dir` 下的 `cli-toolbox/`。Codex 校验官方发布的 SHA-256，Agy 校验官方清单的 SHA-512；Claude Code 平台包和 Gemini CLI 校验 npm integrity，使用校验过 SHA-256 的私有 Node 24 离线安装，禁用包脚本。版本自检通过才切换 `current`，保留上一版及使用中的版本。卸载不清除官方登录目录。登录使用设备终端；Gemini 根据所选认证方式检查本地 OAuth 凭据或环境密钥，不发起计费请求。
+在设备详情安装 Codex、Claude Code、Gemini CLI 和 Agy，登录后可启用或禁用。实体电脑只执行托管版本，忽略这四款工具的 PATH、`engines` 和 `SKIFF_AGENT_CONFIG` 路径。ZCode、GitHub Copilot CLI、Cursor CLI、Kimi Code CLI 保留本机配置和自动发现。体检区分未安装、需登录、就绪和有更新；有更新的就绪版本仍可执行。云电脑使用独立的 Pi 或 Agy 执行环境。
+
+工具箱位于桌面应用用户数据或独立节点 `state_dir` 下的 `cli-toolbox/`。Codex 校验官方发布的 SHA-256，Agy 校验官方清单的 SHA-512；Claude Code 平台包和 Gemini CLI 校验 npm integrity，使用校验过 SHA-256 的私有 Node 24 离线安装，禁用包脚本。版本自检通过才切换 `current`，保留回退版本和运行中的版本。卸载不清除官方登录目录。登录使用设备终端；Gemini 根据所选认证方式检查本地 OAuth 凭据或环境密钥，不发起计费请求。
 
 注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。实体机任务的显式路径（含续跑、决策卡）必须位于本机已授权工作文件夹内，否则返回 `GRANT_REQUIRED`。没有目标路径的任务只在独立的 `state_dir/empty-work/<worker_id>/` 中启动。执行器产生的修改、未跟踪文件、Git 忽略文件和已有历史在原目录保留；框架不创建隔离副本、不代替用户提交或推送，任务结束和取消只清理运行器自己的会话与技能引用。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
 
@@ -97,7 +99,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 - 文件经 WebRTC DataChannel 直达本机（Pion WebRTC v4，显式启用 mDNS 查询兼容 Safari `.local` 候选）；服务端在内存转发 SDP/Trickle ICE、活跃进度与终态。流式写接收目录临时文件，验证 SHA-256 后以同文件系统原子发布并同名加序号；自动保存，无需确认。优先使用服务端下发的 `ice_servers`（含短期 TURN 凭据），由 ICE 优先直连、必要时经 TURN 转发加密数据包。25 秒建连超时，不通过 HTTP 中转文件。
 - `node-runner -probe-agents` 并发扫描托管工具箱（`SKIFF_DESKTOP_DATA` 指定应用数据目录）及其余工具的本机安装目录，返回 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi` 的安装、就绪状态与版本、模型及思考强度能力。`-probe-agents -probe-local-only` 只读取本地安装、凭据和模型配置，不运行任何 Agent 子进程，版本留空。
-- 节点先以本地探测和快速硬件指标注册；收到 `registered` 后在后台补全 CLI 版本、模型、GPU 指标及 Agy 分组配额，完成即发送一次心跳，后续每 15 秒的保活心跳不等待探测完成。Agy 识别新版 `~/.gemini/antigravity-cli/antigravity-oauth-token`、旧版 Gemini 凭据及 API Key，优先读取新版设置；托管 Agy 还须成功获取模型列表才能就绪。后台复用 5 分钟内存模型列表缓存，凭据变化或显式完整扫描立即刷新；`agy usage` 的剩余百分比换算为已用百分比，分别呈现模型组的 5 小时与 7 天窗口，零值重置时间省略。注册及心跳不上传凭据、安装路径或命令参数。
+- 节点先以本地探测和快速硬件指标注册；收到 `registered` 后在后台补全 CLI 版本、模型、GPU 指标及 Agy 分组配额，完成即发送一次心跳，后续每 15 秒的保活心跳不等待探测完成。Agy 识别新版 `~/.gemini/antigravity-cli/antigravity-oauth-token`、Gemini 凭据及 API Key，优先读取新版设置；托管 Agy 还须成功获取模型列表才能就绪。后台复用 5 分钟内存模型列表缓存，凭据变化或显式完整扫描立即刷新；`agy usage` 的剩余百分比换算为已用百分比，分别呈现模型组的 5 小时与 7 天窗口，零值重置时间省略。注册及心跳不上传凭据、安装路径或命令参数。
 - 非云 runner 注册声明 `probe_agents_supported`；收到 `probe_agents_request` 后后台执行有界完整扫描（最多 4 个并发请求、每次 12 秒超时），回复同 `request_id` 的 `probe_agents_result` 及最新探测清单。托管工具派工时锁定当前版本，其余工具在路径缓存未命中时重新查找；迟到的后台探测不会覆盖较新的探测结果。探测不会阻塞任务调度，不接收远程命令、路径或参数。
 - 实体电脑和服务器注册后，后台通过托管 `codex app-server` 调用 `account/rateLimits/read`（`excludeResetCreditDetails: true`，8 秒超时），只采 5 小时和 7 天窗口。缓存 5 分钟，任务结束或窗口重置可提前刷新。失败退避 1 分钟，快照最长保留 10 分钟，换号或权威空结果清除。
 - Codex 重置卡按需调用同一 `codex app-server`（stdio v2 JSON-RPC），沿用 `CODEX_HOME` 及代理环境。查询读取重置卡及额度；兑换携带单次幂等键，收到结果后复读额度。官方额度快照立即用于 RPC 响应和后续心跳，无官方数据时省略额度，不扫描本地转录。单次调用最多 20 秒，结束时关闭 stdin 并回收子进程。
@@ -136,9 +138,9 @@ Compose 的 `up.sh` 先构建 `skiff-user-cloud` 镜像，不启动常驻用户�
 | `SKIFF_CLOUD_USER_CONTAINER_TOOLS_VOLUME`（默认编排卷 `<project>_user-tool-homes`）的 `<user>` 子目录 | `/data/user-tool-home` | 只读；无登录时使用 Worker 根下空的 `user-tool-homes/<user>` 占位。 |
 | 本地 `<project>_cloud-agents` 卷的 `bin` 子目录，或 dev 的 `SKIFF_CLOUD_USER_CONTAINER_HOST_AGENTS` 下的 `bin` | `/data/cloud-agents/bin` | 只读公共适配器；工具及依赖应包含在该目录或镜像中。 |
 
-按 [Runtime 安装说明](../runtime/bot-runtime/README.md#用户登录目录与安装)预装标准 CLI；运营配置 `SKIFF_AGENT_CONFIG` 的适配器在容器内也必须可执行。云节点声明 `user_cli_supported=true`。Google 登录的云任务携带 `auth_kind=cli_login`；编排器从只读 `SKIFF_USER_CLI_HOMES_DIR`（默认 `/data/user-cli-homes`）中的服务提供商命名空间复制 Agy 白名单文件到当前用户的隔离环境。启动前按账号、模型和引擎复核准入，持久化续跑状态前清除登录文件。
+按 [Runtime 安装说明](../runtime/bot-runtime/README.md#用户登录目录与安装)准备 Google 登录的 Agy。云节点声明 `user_cli_supported=true`。Google 登录的云任务携带 `auth_kind=cli_login`；编排器从只读 `SKIFF_USER_CLI_HOMES_DIR`（默认 `/data/user-cli-homes`）中的服务提供商命名空间复制 Agy 白名单文件到当前用户的隔离环境。启动前按账号、模型和引擎复核准入，持久化续跑状态前清除登录文件。
 
-其余登录和 API Key 由用户沙箱内的 Pi 执行。编排器按镜像标签上报 `pi_worker_supported`，不将 Pi 注册为实体机 CLI。任务与续跑只携带非敏感账号绑定；开工准入后经 `docker exec -i` 将单账号快照交给内存凭据库，不写工作区、登录目录或工具环境。
+其余登录和 API Key 由用户沙箱内的 Pi 执行。编排器按镜像标签上报 `pi_worker_supported`，不将 Pi 注册为实体机 CLI。任务与续跑只携带非敏感账号绑定；开工准入后经 `docker exec -i` 将单账号快照交给内存凭据库，不交付刷新票，不写工作区、登录目录或工具环境。
 
 编排器仅在内部网络的 8091 端口接受 Core 持 `CLOUD_NODE_SECRET` 发起的 `POST /internal/cloud-uploads`。文件在账号容器锁下原子写入 `<user>/workspace/uploads/<session_id>/`，同名不覆盖；热容器同步独立副本，冷启动从持久工作区载入。活跃轮次期间拒绝并发发布，不向别处改投。详见[上传目录](../docs/okf/services/设备节点与Agent执行器.md#上传目录)。
 

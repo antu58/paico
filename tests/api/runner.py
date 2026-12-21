@@ -5,9 +5,11 @@ import os
 import re
 import sys
 import time
+from contextlib import nullcontext
 
 from api.common import Blocked, Check, Client, Fixture, Partial, ROOT, require, validate_options
 from api.chat import cases as chat
+from api.platform_checks import cases as platform
 from api.ingress import cases as ingress
 from api.mcp import cases as mcp
 from api.skills import cases as skills
@@ -15,9 +17,10 @@ from api.memory import cases as memory
 from api.secrets import cases as secrets
 from api.tasks import cases as tasks
 
-SUITES = {'memory': (memory, 'M', 10), 'tasks': (tasks, 'T', 11),
+SUITES = {'memory': (memory, 'M', 10), 'tasks': (tasks, 'T', 12),
           'ingress': (ingress, 'I', 6), 'secrets': (secrets, 'S', 4),
-          'chat': (chat, 'Q', 4), 'skills': (skills, 'SK', 1), 'mcp': (mcp, 'MCP', 1)}
+          'chat': (chat, 'Q', 4), 'skills': (skills, 'SK', 1), 'mcp': (mcp, 'MCP', 1),
+          'platform': (platform, 'P', 10)}
 
 
 MEASURED = {'M-4', 'T-3', 'MCP-1', 'Q-1', 'Q-3', 'I-6'}
@@ -33,6 +36,7 @@ def select(args):
     parser = Parser(allow_abbrev=False)
     parser.add_argument('--suite', choices=['all', *SUITES])
     parser.add_argument('--case', metavar='ID')
+    parser.add_argument('--dev-read', action='store_true')
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--list', action='store_true')
     modes.add_argument('--dry-run', action='store_true')
@@ -51,7 +55,7 @@ def select(args):
                     and len(inspect.signature(fn).parameters) == 1, '条款编号、说明或签名不符')
             if opts.suite in ('all', name) and opts.case in (None, code):
                 selected.append((name, code, fn))
-    if not selected:
+    if not selected or (opts.dev_read and opts.case not in platform.READ_ONLY):
         parser.error('case')
     return opts, selected
 
@@ -62,18 +66,22 @@ def contracts():
     source = (ROOT / 'server/main.go').read_text(encoding='utf-8')
     routes = set(re.findall(r'add\("(\w+)", (?:base\+"|"/api/v1)(/[^"]+)"', source))
     for method, paths in {
-        'GET': ['/mcp-servers', '/bots/{id}/skills', '/cloud/agents', '/workspace', '/bots/{id}/connectors', '/bots/{id}/memory', '/sessions/{id}/messages', '/tasks',
+        'GET': ['/me/token-usage', '/chat-resources', '/mcp-servers', '/bots/{id}/skills', '/cloud/agents', '/workspace', '/bots/{id}/connectors', '/bots/{id}/memory', '/sessions/{id}/messages', '/tasks',
                 '/workers', '/workers/{id}', '/nodes', '/collaborations', '/schedules',
                 '/me/memory-upkeep', '/secrets', '/bots/{id}/sessions'],
-        'POST': ['/mcp-servers', '/bots/{id}/skills', '/bots/{id}/sessions', '/bots/{id}/chat', '/sessions/{id}/stop',
+        'POST': ['/nodes/{nodeId}/update', '/mcp-servers', '/bots/{id}/skills', '/bots/{id}/sessions', '/bots/{id}/chat', '/sessions/{id}/stop',
                  '/bots/{id}/memory', '/bots/{id}/connectors', '/webhooks/inbound/{publicId}',
                  '/sessions/{id}/approvals/{approval}',
                  '/bots/{id}/workers', '/workers/{id}/cancel', '/collaborations/{id}/cancel',
                  '/schedules/{id}/run', '/notifications/visibility', '/secrets', '/secrets/{id}/reveal'],
-        'PATCH': ['/mcp-servers/{id}', '/secrets/{id}', '/tasks/{id}'],
+        'PATCH': ['/cloud/preferences', '/mcp-servers/{id}', '/secrets/{id}', '/tasks/{id}'],
         'DELETE': ['/mcp-servers/{id}', '/bots/{id}/skills/{skill}', '/sessions/{id}', '/bots/{id}/connectors/{connectorId}', '/schedules/{id}', '/secrets/{id}'],
     }.items():
         require(all((method, p) in routes for p in paths), '服务端路由契约已变化')
+    admin = (ROOT / 'server/admin_auth.go').read_text(encoding='utf-8')
+    require('{"GET", base + "/cloud-providers"' in admin and
+            not any(path.startswith('/cloud/agents') and method != 'GET' for method, path in routes),
+            '服务提供商读写边界已变化')
     require(all(fragment in source for fragment in (
         '"projects"', '"bots"', '"skills"', 'add("PATCH", path+"/{id}", "update_"', 'add("POST", path, "create_"', 'add("GET", path+"/{id}", "get_"',
         'add("DELETE", path+"/{id}", "delete_"', '"/notifications/stream"'))
@@ -108,7 +116,7 @@ def execute(api, engine, cases):
     counts = dict.fromkeys(('PASS', 'PARTIAL', 'FAIL', 'BLOCKED'), 0)
     print('# 派派协作（PaiCo）接口成绩单\n')
     print('| 编号 | 条款 | 结果 | 秒（含清理） | 说明 |\n|---|---|---|---:|---|')
-    with api.preferences(engine):
+    with nullcontext() if all(name == 'platform' for name, _, _ in cases) else api.preferences(engine):
         for _, code, fn in cases:
             if code in MEASURED and not os.getenv('PAICO_E2E_EVIDENCE_FILE'):
                 status, seconds, note = 'BLOCKED', 0, '缺少 PAICO_E2E_EVIDENCE_FILE'
@@ -136,7 +144,8 @@ def main(args=None):
             return 0
         ids = '、'.join(code for _, code, _ in cases)
         print('必测：' + ids, flush=True)
-        return execute(Client.configured(), os.getenv('PAICO_E2E_ENGINE'), cases)
+        api = platform.dev_client(opts.case) if opts.dev_read else Client.configured()
+        return execute(api, os.getenv('PAICO_E2E_ENGINE'), cases)
     except Blocked as exc:
         print(f'BLOCKED：{ids}。{exc}。补齐后复检并按原编号补跑。', file=sys.stderr)
     except KeyboardInterrupt:

@@ -71,7 +71,7 @@ class Draw(unittest.TestCase):
     def test_witness_rejects_wrong_code_extra_calls_and_unattempted_denials(self):
         for fault in ('', 'wrong', 'extra', 'silent'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory(dir=os.getenv('RUN_DIR')) as tmp:
-                ledger = Path(tmp) / 'draw.jsonl'
+                ledger = Path(tmp).resolve() / 'draw.jsonl'
                 ledger.touch()
                 row = {'id': 'mcp_' + uid(), 'enabled': True, 'version': 1, 'tools': [{'name': 'draw'}]}
                 disabled = dict(row, enabled=False)
@@ -94,7 +94,7 @@ class Draw(unittest.TestCase):
 
                 batch = uid()
                 f.chat.side_effect = chat
-                with patch.object(cases, 'RUNS', Path(tmp).parent), patch.object(cases, 'uid', return_value=batch), \
+                with patch.object(cases, 'RUNS', ledger.parent.parent), patch.object(cases, 'uid', return_value=batch), \
                         patch.dict(os.environ, PAICO_DRAW_URL='https://fixture.example/mcp', PAICO_DRAW_KEY=self.key,
                                    PAICO_DRAW_LEDGER=str(ledger), PAICO_E2E_EVIDENCE_FILE='observer'):
                     if fault:

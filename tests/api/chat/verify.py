@@ -14,11 +14,11 @@ from api.chat.cases import check_replies
 from api.common import Blocked, Check, Client, Fixture, NoRedirect, ROOT, WaitExpired, external, require, uid, validate_options
 
 
-def connect():
+def connect(*, require_model=True):
     base, timeout, engine = validate_options()
     if not (base and os.getenv('PAICO_DEV_ACCOUNT') and os.getenv('PAICO_E2E_AUTH_FILE')
-            and os.getenv('PAICO_E2E_MODEL') and engine):
-        raise Blocked('请确认专用测试身份、外部授权配置、目标源站与单个模型')
+            and (not require_model or os.getenv('PAICO_E2E_MODEL') and engine)):
+        raise Blocked('请确认专用测试身份、外部授权配置、目标源站' + ('与单个模型' if require_model else ''))
     config = external('PAICO_E2E_AUTH_FILE')
     scopes = config['scope']
     require(config['account'] == os.environ['PAICO_DEV_ACCOUNT'] and config['origin'] == base

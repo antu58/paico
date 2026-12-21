@@ -3397,7 +3397,7 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .agent-menu > button:hover,.agent-menu > button:focus-visible { background:var(--floating-hover); }
 .agent-menu > button:disabled { opacity:.5; cursor:default; }
 .agent-more, .node-more { position:relative; }
-.update-dot { position:absolute; top:14%; right:10%; width:6px; height:6px; border-radius:50%; background:var(--unread); }
+.update-dot { position:absolute; top:14%; right:10%; width:6px; height:6px; border-radius:50%; background:var(--rail-active-fg); }
 .agent-menu-version, .agent-menu > button > small { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
 .agent-menu-version { padding:7px 9px; }
 .agent-menu > button:has(small) { flex-direction:column; align-items:flex-start; }

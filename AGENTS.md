@@ -48,5 +48,6 @@
 ## 云空间与外部 CLI
 
 - `skiff-server` 统一核算派派和 Worker 占用、协调短写租约并发布 `cloud_storage.updated`。`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
-- 对话和执行分别选用已安装且就绪的 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`。保留个人受控登录和平台统一模式；设备零引擎也可上线，客户端不得合成引擎、代理推理或注入供应商密钥。
-- Core 通过 `policyMatrix` 下发 `allowed_tools`，回调复核同一策略。Codex 实时审批只对原请求有效，`full_auto` 不绕过业务确认。派派引擎禁止通过 `set_device_defaults` 覆盖执行配置。
+- 开源与商业共用服务提供商池。OAuth、API Key、系统对话与执行默认及套餐额度仅由管理员在 `/operations/` 管理；普通用户接口不返回云端额度或凭据。对话按派派、个人、系统继承，执行按个人、系统继承；会话仅记录实际选择。云电脑中 Google 登录用 Agy，其余 OAuth 和全部 Key 用原生 Pi，单作业内存授权，不下发刷新票。
+- 物理节点独立登录。Codex、Agy、Claude Code、Gemini CLI 只运行本机托管版本，其他适配器按设备配置和探测启用。设备零引擎也可上线；客户端不得合成引擎、代理推理或注入供应商密钥。工作文件夹只在本机授权，派工、续跑和资源访问均须复核；禁止父级或多根自动扩权，撤销须拦截排队并停止关联进程。保留[工具原生沙箱与平台边界](node-runner/README.md#本机工作文件夹授权)。
+- Core 通过 `policyMatrix` 下发 `allowed_tools`，回调复核同一策略。实时审批只对原请求有效，`full_auto` 不绕过业务确认。派派引擎禁止通过 `set_device_defaults` 覆盖执行配置。

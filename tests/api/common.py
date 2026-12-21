@@ -158,7 +158,7 @@ class Client:
             account = 'oauth_google' if engine == 'agy' else engine or old.get('account_id')
             selected = next((x for x in view['accounts'] if x['id'] == account), None)
             if not account or not selected or selected['status'] != 'ready' or not ACCOUNT.fullmatch(account):
-                raise Blocked('请在隔离账号连接选定引擎')
+                raise Blocked('请在管理台确认所选服务提供商已就绪')
             models = self.get('/cloud/agents?account_id=' + account)['models']
             if not model and account == old.get('account_id'):
                 model = old.get('model')

@@ -25,14 +25,14 @@ sources:
     title: "内部上传服务与挂载边界"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-17T14:06:31Z"
+  at: "2026-12-21T16:33:54Z"
 ---
 
 # 本机服务栈（`skiff-local`）
 
 准备 Docker Compose v2、BuildKit 和 Python 3。`platform/` 内置 Identity、gateway、file-platform、event-platform/tools、push-platform。部署只需本仓及公开依赖；`NETWORK_BASE_DIR` 可选。维护者用 `python3 scripts/sync-platform-base.py --source /path/to/network-base` 从已提交快照单向更新，`--check` 离线扫描。[^snapshot]
 
-执行 `./deploy/local/up.sh` 生成配置并启动 `skiff-local`。`skiff-migrate` 成功校验数据库基线后才启动 Core。云端 Codex 默认逐次审批，配置见[交互审批](../../../runtime/bot-runtime/README.md#交互审批)。[^deploy]
+执行 `./deploy/local/up.sh` 生成配置并启动 `skiff-local`。`skiff-migrate` 成功校验数据库基线后才启动 Core。管理员在 `/operations/` 配置[服务提供商和系统双默认](../services/云端模型与受控登录.md)。[^deploy]
 
 - **工作台**：`edge-nginx` 统一接入，`skiff-web` 提供[工作台](http://127.0.0.1:28130/)、登录、账号中心与[管理后台](http://127.0.0.1:28130/operations/)。验证码见[本机收件箱](http://127.0.0.1:28135/)。本机 `render.py` 配置的 OAuth2 闲置期限为 `skiff-client` 12 小时、`skiff-local-cli` 30 天。[^deploy]
 - **后台准入**：管理员先登录工作台，从「账号中心 → 管理后台」进入。`/operations`、`/skiff/operations` 及子路径先验证 SSO。访客、普通及禁用账号直接收到 HTTP 404，不跳转。[^deploy]
@@ -76,7 +76,7 @@ python3 tests/run.py api/notifications/verify_notifications.py # 跨客户端实
 python3 tests/run.py api/notifications/verify_push.py          # 真实管理员权限与设备注册/心跳/注销
 ```
 
-API 验收可执行 `python3 tests/run.py e2e/workspace/verify_all.py` 共享本机管理员会话；对话用例需独立测试 CLI。启动 preview 与 remote 前端服务后可加 `--browser`，覆盖云节点空间、登录提示与实时渲染；实时通知协议详见 [工作台事件广播与通知服务](../services/工作台事件广播与通知服务.md)。
+API 验收可执行 `python3 tests/run.py e2e/workspace/verify_all.py` 共享本机管理员会话；对话用例需就绪的隔离测试提供商。启动 preview 与 remote 前端服务后可加 `--browser`，覆盖云节点空间、登录状态与实时渲染；实时通知协议详见 [工作台事件广播与通知服务](../services/工作台事件广播与通知服务.md)。
 
 用户个人资料与头像的后端用例使用独立 PostgreSQL 16、Redis 7.4 及文件控制/数据面 HTTP fixture，覆盖规范化、本人鉴权、内容指纹缓存、失败补偿与 SSE；部署渲染同时校验文件及 Identity 只读目录 workload。见[头像契约](../data-models/个人工作台与项目模型.md#用户资料与自定义头像)。[^deploy]
 

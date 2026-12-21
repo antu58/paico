@@ -30,12 +30,14 @@ def start():
 def main():
     os.chdir(ROOT)
     if len(sys.argv) == 1:
-        sys.exit('用法：python3 tests/run.py api --list | <模式/业务/脚本> [参数] | --start')
+        sys.exit('用法：python3 tests/run.py api --list | api-read --case P-1 | <模式/业务/脚本> [参数] | --start')
     target, *args = sys.argv[1:]
     if target == '--start':
         print(start())
         return 0
-    api = target == 'api'
+    api = target in ('api', 'api-read')
+    if target == 'api-read':
+        args.insert(0, '--dev-read')
     script = TESTS / ('api/runner.py' if api else target)
     parts = Path(target).parts
     valid = (len(parts) == 3 and parts[0] in ('api', 'ui', 'e2e', 'security')
@@ -47,7 +49,8 @@ def main():
     action = target in ('ui/chat/message-resource.audit.cjs', 'ui/chat/reply.audit.cjs', 'ui/chat/repeat-copy.audit.cjs')
     if parts[0] == 'ui' and script.suffix in ('.js', '.cjs'):
         if not scene:
-            flag = {'soft-avatars-browser.audit.cjs': '--with-download-preview',
+            flag = {'chat-queue-browser.audit.cjs': 'running',
+                    'soft-avatars-browser.audit.cjs': '--with-download-preview',
                     'sidebar-b2-scenes-browser.audit.cjs': '--with-download-preview',
                     'desktop-window-audit.cjs': '--legacy-overlay'}.get(script.name)
             if (args and not action and args != [flag]) or 'SKIFF_QA_TARGET' in os.environ:

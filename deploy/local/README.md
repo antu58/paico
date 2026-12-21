@@ -35,7 +35,7 @@ python3 tests/run.py e2e/events/verify.py --race
 
 ## 自建离线推送与运维台
 
-前端由 `skiff-web` 统一提供，管理员在 `/operations/` 管理账号、云存储、云端智能体、推荐技能与消息推送。`/operations`、历史 `/skiff/operations` 及各自子路径均由边缘 Nginx 先验证 Identity SSO。访客、非管理员和禁用账号直接收到 HTTP 404，无跳转、无后台 HTML。管理员通过 `prompt=none` 静默授权；管理 API 仍独立校验权限。
+前端由 `skiff-web` 统一提供，管理员在 `/operations/` 管理账号、云存储、服务提供商、推荐技能与消息推送。`/operations`、历史 `/skiff/operations` 及各自子路径均由边缘 Nginx 先验证 Identity SSO。访客、非管理员和禁用账号直接收到 HTTP 404，无跳转、无后台 HTML。管理员通过 `prompt=none` 静默授权；管理 API 仍独立校验权限。
 
 Nginx 通过内部位置 `/_internal/ops-auth` 直连 `identity-provider:18082/internal/admin-session`。`IDENTITY_INTERNAL_ADDR=:18082` 只在 Compose 后端网络侦听，不发布到宿主机，不注册 Gateway 路由；公开发行方监听 `:18081` 不挂载该探测接口。
 
@@ -43,7 +43,7 @@ Nginx 通过内部位置 `/_internal/ops-auth` 直连 `identity-provider:18082/i
 
 独立 PostgreSQL `push` 库、应用 skiff 及服务密钥由部署自动初始化，不修改派派协作业务库。APNs 配置步骤见 [dev 消息推送配置](../dev/README.md#消息推送配置)。
 
-按新包验证真实通道时使用签名包实际的 APNs Bundle ID 与 Android 厂商包名（[开源默认值](../../README.md#本地配置)均为 `com.paico.app`）；逻辑推送 `app_id="skiff"`、原生端 OIDC `/skiff/callback` 与 `skiff://` 深链保持不变。正式切包时在 `/operations/#push-panel` 安排单 channel 单 topic 的配置切换窗口，本机夹具验收不修改 dev 配置。
+按新包验证真实通道时使用签名包实际的 APNs Bundle ID 与 Android 厂商包名（[开源默认值](../../README.zh-CN.md#本地配置)均为 `com.paico.app`）；逻辑推送 `app_id="skiff"`、原生端 OIDC `/skiff/callback` 与 `skiff://` 深链保持不变。正式切包时在 `/operations/#push-panel` 安排单 channel 单 topic 的配置切换窗口，本机夹具验收不修改 dev 配置。
 
 运行 `python3 tests/run.py api/notifications/verify_push.py` 在隔离本机栈验证真实管理员、普通用户及未登录请求（200/403/401）、管理员写入、派派协作设备注册/心跳/注销与 Identity subject。隔离空白测试栈可加 `--credential-fixture` 验证禁用的 APNs 合成密钥保存与无明文回显。使用独立测试项目和本机端口；自定义后端网段时同步设置 `SKIFF_GATEWAY_IP`、`SKIFF_EDGE_IP`、`SKIFF_PUSH_PROXY_IP` 与 `SKIFF_BACKEND_IP_RANGE`（渲染默认统一推导）。改变既有 Compose 网络配置时先执行本项目的 `docker compose down`（不加 `-v`）再启动以保留数据卷。
 

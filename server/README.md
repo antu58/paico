@@ -131,7 +131,7 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 
 前台、定时、协作与回执按派派、个人、系统依次选择对话目标。会话记录实际模型与绑定，不保存第四层偏好。云电脑按个人、系统依次选择执行目标；物理节点继续使用设备配置。禁用、删除或换绑清除受影响的选择并取消对应云任务。无可用目标时明确报错。
 
-`users.cloud_preferences` 中的 `shared` 保存个人选择。独立的不可登录主体保存系统默认、Google 绑定和 `cloud_model_accounts` 密文；不自动引入存量个人凭据。离线提升指定账号须先检查授权和备份，按[存量授权说明](../docs/okf/services/云端模型与受控登录.md#会话与平台设置)试跑并核对绑定。无需改动 `001_initial.sql`。工作区、原生会话、记忆和 Token 统计按实际用户归属。Google 使用[专用授权卷](../runtime/bot-runtime/README.md#用户登录目录与安装)。
+`users.cloud_preferences` 中的 `shared` 保存个人选择。独立的不可登录主体保存系统默认、Google 绑定和 `cloud_model_accounts` 密文；不自动引入存量个人凭据。离线提升指定账号须先检查授权和备份，按[存量授权说明](../docs/okf/services/云端模型与受控登录.md#会话与平台设置)试跑并核对绑定。工作区、原生会话、记忆和 Token 统计按实际用户归属。Google 使用[专用授权卷](../runtime/bot-runtime/README.md#用户登录目录与安装)。
 
 同步执行时，登录失效、缺少二进制、模型不可用和额度不足分别返回 HTTP 409 `CLI_AUTH_REQUIRED`、`CLI_NOT_FOUND`、`CLI_MODEL_UNAVAILABLE`、`CLI_QUOTA_EXHAUSTED`。已异步入库的消息通过权威投影显示失败原因，不自动重试。
 
@@ -141,7 +141,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 ## 定时任务
 
-用户改语言只切换内置技能的打包版本，保留挂载关系、个人副本和既有会话内容。推送服务与通知服务配套部署；无个人语言时，通知服务通过 `template_vars` 传入固定双语标题和正文，推送服务按设备挑选后才调用供应商，不下发备选文案。旧版推送服务不支持按设备选择。
+用户改语言只切换内置技能的打包版本，保留挂载关系、个人副本和既有会话内容。推送服务与通知服务配套部署；无个人语言时，通知服务通过 `template_vars` 传入固定双语标题和正文，推送服务按设备挑选后才调用供应商，不下发备选文案。
 
 新建任务按显式 `timezone`、个人偏好、部署默认依次选用时区，已保存任务不随偏好变化。夜间整理按个人时区或部署时区计算。
 
@@ -296,7 +296,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 
 | 接口 | 契约 |
 | --- | --- |
-| `GET /api/v1/me/token-usage?days=7&tz=Asia%2FShanghai` | 仅主人。按 IANA 时区取含今天的 1、7 或 30 个自然日。返回 `total_tokens`、`input_tokens`、`output_tokens` 和 `bots`、`nodes` 两组，每项含 `id,name,total_tokens,models[{series,model,total_tokens}]`。未收到计数时仅返回两个空数组。按段首份快照归日，保留 90 天，与上游剩余配额无关。 |
+| `GET /api/v1/me/token-usage?days=7&tz=Asia%2FShanghai` | 仅主人。按 IANA 时区取含今天的 1、7 或 30 个自然日。返回 `total_tokens`、`input_tokens`、`output_tokens` 和 `bots`、`nodes` 两组，每项含 `id,name,total_tokens,models[{series,model,total_tokens}]`。未收到计数时仅返回两个空数组。按段首份快照归日，保留 90 天，与上游剩余配额无关。[计量与保留](../docs/okf/data-models/个人工作台与项目模型.md#token-统计) |
 | `GET /api/v1/me/profile` | 返回 `user_id`、`avatar_url`、`avatar_sha256`、`avatar_updated_at`、`preferred_locale`、`preferred_timezone`、`default_locale`、`default_timezone`，无头像或偏好时对应字段为 null。 |
 | `PATCH /api/v1/me/profile` | 本人更新 `preferred_locale`（BCP-47）、`preferred_timezone`（IANA），省略保留、null 清除。通过 `profile.updated` 同步。请求语言按有效 `Accept-Language`、个人偏好、部署默认依次选择；离线决策推送优先采用个人偏好；未指定时按推送设备登记语言选择，设备缺失语言则使用部署默认。 |
 | `PUT /api/v1/me/avatar` | 单个 multipart `file` 或二进制 PNG/JPEG/WebP，原图 ≤2 MiB，宽高分别 ≤4096、≤16777216 像素；中心正方形裁切、最大 256×256，不放大，重新编码 PNG（≤512 KiB），剥离所有元数据。非法图像 400，超大请求 413；同规范化内容幂等返回当前 profile（200）。 |
