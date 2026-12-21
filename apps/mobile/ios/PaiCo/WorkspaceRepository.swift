@@ -90,6 +90,7 @@ protocol WorkspaceRepository: AnyObject {
     func autoUpdate(_ state: AppState, nodeID: String, index: Int, value: Bool) async throws
     func renameNode(_ state: AppState, nodeID: String, index: Int, value: String) async throws
     func defaultWorker(_ state: AppState, nodeID: String, index: Int, value: String?) async throws
+    func manageCLI(_ state: AppState, nodeID: String, engine: String, action: String) async throws
     func probe(_ state: AppState, node: Node) async throws -> [AgentProbe]
     func setAgent(_ state: AppState, nodeID: String, index: Int, existing: NodeAgent?, engine: String, enabled: Bool) async throws
     func credits(_ state: AppState, nodeID: String, agentID: String, agent: NodeAgent) async throws -> CodexResetCredits

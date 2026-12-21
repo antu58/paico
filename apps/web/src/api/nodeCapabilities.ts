@@ -229,11 +229,12 @@ export function createNodeCapabilitiesApi(mode:"preview"|"remote",base:string) {
     onEvent(event:WorkspaceEvent){if(event.type==="transfer.updated"){const r=event.payload as unknown as Transfer;if(r.id&&r.file_name)remember(r);}wakeups.get(event.resource_id)?.();},
     async resyncActive(){if(!remote)return;const started=epoch;try{const list:Transfer[]=await(await request(prefix)).json();if(epoch!==started)return;const ids=new Set(list.filter(active).map(r=>r.id));let removed=false;for(const [id] of records)if(!ids.has(id)&&!wakeups.has(id)){records.delete(id);removed=true;}list.filter(active).forEach(remember);if(removed)changed();}catch{/* SSE reconnect will retry. */}for(const wake of wakeups.values())wake();},
     clear(){epoch++;sends.forEach(c=>c.abort());const had=records.size>0||recentSends.size>0;records.clear();recentSends.clear();previewPaths.clear();if(had)changed();},
-    async socket(nodeId:string,kind:SessionKind):Promise<WebSocket>{
+    async socket(nodeId:string,kind:SessionKind,login?:string):Promise<WebSocket>{
       const {ticket}=await(await request("/api/v1/nodes/"+encodeURIComponent(nodeId)+"/session-ticket",json({kind}))).json();
       const url=new URL(base.replace(/\/$/,"")+"/ws/"+kind+"/"+encodeURIComponent(nodeId),location.origin);
       url.protocol=url.protocol==="https:"?"wss:":"ws:";
       url.searchParams.set("ticket",ticket);
+      if(login)url.searchParams.set("login",login);
       return new WebSocket(url,kind==="desktop"?["binary"]:[]);
     }
   };

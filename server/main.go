@@ -615,6 +615,8 @@ func (a *app) routes() []route {
 	add("POST", base+"/nodes/{nodeId}/tools/login/{session_id}/cancel", "cancelDeviceToolLogin", a.deviceToolsAPI)
 	add("DELETE", base+"/nodes/{nodeId}/tools/{tool}", "logoutDeviceTool", a.deviceToolsAPI)
 	add("POST", base+"/nodes/{nodeId}/probe-agents", "probeNodeAgents", a.probeNodeAgents)
+	add("POST", base+"/nodes/{nodeId}/cli/{tool}", "manageNodeCLI", a.manageNodeCLI)
+	add("GET", base+"/nodes/{nodeId}/cli/{tool}", "getNodeCLI", a.manageNodeCLI)
 	add("PATCH", base+"/nodes/{nodeId}/agents/{agentId}", "updateNodeAgent", a.nodeAgents)
 	add("DELETE", base+"/nodes/{nodeId}/agents/{agentId}", "deleteNodeAgent", a.nodeAgents)
 	add("GET", base+"/nodes/{nodeId}/agents/{agentId}/reset-credits", "readCodexResetCredits", a.codexResetCredits)

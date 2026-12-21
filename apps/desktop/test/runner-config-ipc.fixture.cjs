@@ -45,6 +45,7 @@ childProcess.execFile=(file,args,options,callback)=>{
   const localOnly=args.includes("-probe-local-only");
   probeCalls.push({localOnly,proxyCount:proxyTargets.length});
   assert.deepEqual(args,localOnly?["-probe-agents","-probe-local-only"]:["-probe-agents"]);
+  assert.equal(options.env.SKIFF_DESKTOP_DATA,profile);
   assert.equal(options.timeout,localOnly?5_000:15_000);
   assert.ok(options.maxBuffer>=1024<<10);
   if(!localOnly)assert.deepEqual(proxyTargets.slice(-2),["https://generativelanguage.googleapis.com/","https://api.openai.com/"]);
@@ -98,9 +99,6 @@ async function check(window){
   assert.equal(config.node_id,"fixture-node");
   assert.equal(Object.hasOwn(config,"allowed_repos"),false);
   assert.deepEqual(config.engines,{
-    codex:{executable:"codex"},
-    gemini:{executable:"fixture-gemini",args:["--fixture"]},
-    agy:{executable:"agy"},
     zcode:{executable:"zcode"},
     copilot:{executable:"copilot"}, cursor:{executable:"cursor"}, kimi:{executable:"kimi"},
   });
@@ -141,11 +139,7 @@ async function check(window){
     assert.match(fallback.message,/已先启动本机设备/);
     assert.equal(fallback.message,(await invoke("runnerStatus")).message);
     assert.deepEqual(configurations.at(-1).engines,{
-      codex:{executable:"codex"},
-      claude:{executable:"claude"},
       copilot:{executable:"copilot"}, cursor:{executable:"cursor"}, kimi:{executable:"kimi"},
-      agy:{executable:"agy"},
-      gemini:{executable:"fixture-gemini",args:["--fixture"]},
     });
     await invoke("stopRunner");
   }

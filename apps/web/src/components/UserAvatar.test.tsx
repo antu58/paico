@@ -272,6 +272,7 @@ describe("App end-to-end user avatar synchronization", () => {
       getRecommendedSkill: vi.fn(async () => { throw Error("unused"); }),
       installRecommendedSkill: vi.fn(async () => { throw Error("unused"); }),
       chatResources: vi.fn(async () => ({ accounts: [], chat: null })),
+      manageNodeCLI: vi.fn(),
       probeNodeAgents: vi.fn(async () => []),
       resetCredits: vi.fn(async () => ({ available_count: 0, credits: [] })),
       consumeResetCredit: vi.fn(async () => ({ outcome: "noCredit" as const })),

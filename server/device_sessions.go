@@ -173,6 +173,10 @@ func (a *app) desktopSocket(w http.ResponseWriter, r *http.Request) {
 func (a *app) deviceSocket(w http.ResponseWriter, r *http.Request, kind string) {
 	p, node := who(r), r.PathValue("nodeId")
 	n := a.connectedDevice(r.Context(), p, node, kind)
+	login := r.URL.Query().Get("login")
+	if login != "" {
+		require(kind == "terminal" && n.managedCLISupported && protocol.ManagedCLI(login), 400, "invalid CLI login")
+	}
 	key := id()
 	session := &deviceSession{kind: kind, output: make(chan protocol.Message, 64), done: make(chan struct{})}
 	require(n.addSession(key, session), 409, "device session limit reached")
@@ -189,7 +193,7 @@ func (a *app) deviceSocket(w http.ResponseWriter, r *http.Request, kind string) 
 	defer ws.Close()
 	ws.SetReadLimit(128 << 10)
 	_ = ws.SetReadDeadline(p.Expires)
-	if n.send(protocol.Message{Type: kind + "_open", SessionID: key, Rows: 24, Cols: 80}) != nil {
+	if n.send(protocol.Message{Type: kind + "_open", Tool: login, SessionID: key, Rows: 24, Cols: 80}) != nil {
 		return
 	}
 	defer n.send(protocol.Message{Type: kind + "_close", SessionID: key})

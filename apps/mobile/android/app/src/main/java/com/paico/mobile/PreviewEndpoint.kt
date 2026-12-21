@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 /** In-memory preview endpoint. It never contacts a gateway or executes a task. */
 class PreviewEndpoint(private val english: Boolean, private val storageBaseline: Long = 120L * 1024 * 1024,
                       private val chatDelayMillis: Long = 4_000, cloudMode: CloudPreviewMode? = null,
-                      expireNextLogin: Boolean = false) : Endpoint {
+                      expireNextLogin: Boolean = false, managedProbes: List<AgentProbe>? = null) : Endpoint {
     internal var modelResponse: (suspend (String) -> JsonObject?)? = null
     internal var beforeCloudSave: (suspend () -> Unit)? = null
     private val cloud = cloudMode?.let { PreviewCloud(it, expireNextLogin) }
@@ -49,7 +49,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                         QuotaWindow("5小时窗口", 4.0, resetIn(3, 25), "Gemini Models"),
                         QuotaWindow("7天窗口", 0.0, resetIn(150), "Claude and GPT models"),
                         QuotaWindow("5小时窗口", 0.0, group = "Claude and GPT models"))))),
-            agent_probes = listOf(
+            agent_probes = managedProbes ?: (listOf(
                 AgentProbe("codex", true, true, models = listOf(
                     ModelCapability("gpt-5.4", is_default = true, supported_thinking_levels = listOf("low", "medium", "high", "xhigh"), default_thinking = "medium"),
                     ModelCapability("gpt-5.4-mini", supported_thinking_levels = listOf("low", "medium"), default_thinking = "low")),
@@ -62,7 +62,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 engine.previewNativeModel?.let { model ->
                     AgentProbe(engine.wire, true, true, models = listOf(ModelCapability(model, is_default = true)), default_model = model)
                 }
-            }),
+            })),
         Node("demo-no-cli", t("备用电脑", "Spare computer"), true, emptyList(), "desktop", supports_agents = true, owned = true,
             tools = listOf(DeviceTool.preview(DeviceTool.State.NotInstalled))),
         Node("demo-linux", "Linux", false, listOf("codex"), "server", true, true, true, owned = true,
@@ -1417,6 +1417,19 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             val parts = path.removePrefix("/api/v1/").split("/")
             val id = parts.getOrNull(1).orEmpty(); val sub = parts.getOrNull(2).orEmpty()
             val input = body ?: JsonObject()
+            if (parts[0] == "nodes" && sub == "cli" && method == "POST") {
+                val index = agents.indexOfFirst { it.node_id == id }
+                val node = agents.getOrNull(index) ?: throw ApiFailure(404)
+                agents[index] = node.copy(agent_probes = node.agent_probes.map { row ->
+                    if (!row.managed || row.engine != parts.last()) row
+                    else when (input.str("action")) {
+                        "uninstall" -> AgentProbe(row.engine, false, false, managed = true, status = "not_installed")
+                        "cancel" -> row.copy(progress = null)
+                        else -> row.copy(found = true, version = row.latest_version.ifBlank { "1.0.0" }, status = if (row.ready) "ready" else "needs_login")
+                    }
+                })
+                return input
+            }
             if (parts[0] == "nodes" && sub == "probe-agents" && method == "POST") {
                 val index = agents.indexOfFirst { it.node_id == id }
                 if (index < 0) throw ApiFailure(404)

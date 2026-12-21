@@ -100,6 +100,13 @@ extension AppState {
             try await reload()
         }
     }
+    func manageCLI(nodeID: String, engine: String, action: String) async -> Bool {
+        await perform {
+            guard let node = workspace.nodes.first(where: { $0.id == nodeID }), node.online,
+                  node.managedCLIs.contains(where: { $0.engine == engine }) else { throw SkiffError.invalidInput }
+            try await endpoint.manageCLI(self, nodeID: nodeID, engine: engine, action: action)
+        }
+    }
     func probeAgents(nodeID: String) async -> Bool {
         await perform {
             guard let node = workspace.nodes.first(where: { $0.id == nodeID }),

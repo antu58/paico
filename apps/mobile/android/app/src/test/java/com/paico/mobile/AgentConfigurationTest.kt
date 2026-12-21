@@ -6,6 +6,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AgentConfigurationTest {
+    @Test fun managedCLITransitions() = runBlocking {
+        val probe = AgentProbe.from(json("engine" to "codex", "managed" to true, "status" to "not_installed"))
+        assertEquals("install", probe.primaryAction)
+        assertEquals("cancel", probe.copy(progress = CLIProgress("install")).primaryAction)
+        assertEquals("login", probe.copy(status = "needs_login").primaryAction)
+        assertEquals("update", probe.copy(status = "update_required").primaryAction)
+        assertEquals("toggle", probe.copy(status = "update_available").primaryAction)
+        assertEquals("install", probe.copy(status = "unavailable", reason = "self_test").primaryAction)
+        val endpoint = RecordingEndpoint(PreviewEndpoint(true, managedProbes = listOf(probe)))
+        val repo = Repository(endpoint, "preview")
+        suspend fun mac() = repo.load().nodes.single { it.node_id == "demo-mac" }
+        repo.manageCLI(mac(), "codex", "install")
+        assertEquals("login", mac().agent_probes.single().primaryAction)
+        repo.manageCLI(mac(), "codex", "uninstall")
+        assertEquals(Call("/api/v1/nodes/demo-mac/cli/codex", "POST", json("action" to "uninstall")), endpoint.lastWrite())
+        assertEquals("install", mac().agent_probes.single().primaryAction)
+        assertTrue(runCatching { repo.manageCLI(mac().copy(online = false), "codex", "install") }.isFailure)
+    }
+
     @Test fun nodeDetailsShowOnlyEnabledExternalAgents() = runBlocking {
         val repository = Repository(PreviewEndpoint(true), "preview")
         suspend fun current() = repository.load().nodes.single { it.node_id == "demo-mac" }

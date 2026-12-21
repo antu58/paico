@@ -385,6 +385,7 @@ printf '%s %s\n' "$0" "$1" >> "$HOME/probe-calls"
 
 	// Exercise the actual CLI entrypoint without rebuilding the executable or
 	// counting the race detector's exit sleep against the deadline.
+	t.Setenv("SKIFF_DESKTOP_DATA", home)
 	t.Setenv("SKIFF_TEST_PROBE_CLI", "1")
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	self, err := os.Executable()
@@ -403,7 +404,11 @@ printf '%s %s\n' "$0" "$1" >> "$HOME/probe-calls"
 	if err := json.Unmarshal(out, &rows); err != nil {
 		t.Fatalf("probe CLI returned invalid JSON: %s: %v", out, err)
 	}
-	check(rows)
+	for _, p := range rows {
+		if protocol.ManagedCLI(p.Engine) && (!p.Managed || p.Status != "not_installed" || p.Available || p.Found) {
+			t.Fatalf("system installation advertised: %+v", p)
+		}
+	}
 }
 
 func TestProbeCLIEntrypoint(t *testing.T) {

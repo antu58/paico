@@ -7,7 +7,7 @@ import {AgentConfigDialog, ProbeAgentsDialog} from "./NodeView";
 import {ResetCardsDialog} from "./ResetCardsDialog";
 import {ExecutionQuestion} from "./BotView";
 import {previewAgentProbes, thinkingLabel} from "../api/agentModels";
-import type {Agent} from "../api/models";
+import type {Agent,AgentCapability} from "../api/models";
 import type {DesktopBridge} from "../desktop";
 import {api} from "../api";
 
@@ -61,6 +61,38 @@ describe("Agent model and thinking configuration",()=>{
     await act(async()=>confirm.click());
     expect(submit).toHaveBeenCalledWith("desktop",undefined);
   });
+});
+
+it("managed CLI advances from install to sign-in to toggle, reports progress and confirms uninstall",async()=>{
+ const {NodeView}=await import("./NodeView"), {previewSeed}=await import("../api/seed");
+ const state=previewSeed(),node=state.nodes.find(n=>n.node_id==="node-mac")!;
+ vi.stubGlobal("ResizeObserver",class{observe(){} disconnect(){}});
+ const manage=vi.spyOn(api,"manageNodeCLI").mockResolvedValue(undefined);
+ const mutate=vi.fn(async()=>true);
+ const draw=(probe:Partial<AgentCapability>)=>act(async()=>root.render(<ToastProvider lang="en">
+  <NodeView node={{...node,agent_probes:[{engine:"codex",managed:true,found:true,runnable:false,...probe}]}} state={state} lang="en" mutate={mutate} openList={()=>{}}/>
+ </ToastProvider>));
+ const row=()=>host.querySelector(".managed-cli")!;
+ const click=async(label:string)=>act(async()=>[...document.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!.click());
+ try {
+   await draw({found:false,status:"not_installed"});
+   expect(row().querySelector('[role="switch"]')).toBeNull();
+   await click("Install");expect(manage).toHaveBeenCalledWith("node-mac","codex","install");
+   await draw({found:false,progress:{action:"install",bytes:32,total:100}});
+   expect(row().textContent).toContain("32%");await click("Cancel");expect(manage).toHaveBeenLastCalledWith("node-mac","codex","cancel");
+   await draw({status:"needs_login"});
+   expect(row().textContent).toContain("Sign in");expect(row().querySelector('[role="switch"]')).toBeNull();
+   await draw({status:"unavailable",reason:"self_test"});expect(row().textContent).toContain("Reinstall");
+   await draw({status:"update_required",version:"0.1.2",latest_version:"0.179.0"});
+   expect(row().querySelector('[role="switch"]')).toBeNull();expect(row().textContent).toContain("0.179.0");
+   await draw({status:"update_available",runnable:true,available:true});
+   await click("Update");expect(manage).toHaveBeenLastCalledWith("node-mac","codex","update");
+   await act(async()=>row().querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+   expect(mutate).toHaveBeenCalledWith(expect.objectContaining({type:"node.agent.enable",engine:"codex"}));
+   await act(async()=>row().querySelector<HTMLButtonElement>(".agent-more")!.click());
+   await click("Uninstall");expect(manage).toHaveBeenCalledTimes(3);
+   await click("Uninstall");expect(manage).toHaveBeenLastCalledWith("node-mac","codex","uninstall");
+ }finally{manage.mockRestore();vi.unstubAllGlobals();}
 });
 
 it("requires explicit remote update opt-in and hides it for unsupported devices",async()=>{

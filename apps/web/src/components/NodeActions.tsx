@@ -161,7 +161,7 @@ function terminalTheme(): ITheme {
   };
 }
 
-function TerminalSession({ node, close, lang }: { node: Node; close: () => void; lang: Lang }) {
+export function TerminalSession({ node, close, lang, login }: { node: Node; login?:string; close: () => void; lang: Lang }) {
   const t = (zh:string, en:string) => lang === "zh" ? zh : en;
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<Terminal | null>(null);
@@ -223,7 +223,7 @@ function TerminalSession({ node, close, lang }: { node: Node; close: () => void;
           setStatus(t("演示已连接", "Preview connected"));
           return;
         }
-        socket = await nodeApi.socket(node.node_id, "terminal");
+        socket = await nodeApi.socket(node.node_id, "terminal",login);
         if (!live) {
           socket.close();
           return;

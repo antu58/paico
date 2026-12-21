@@ -1,3 +1,4 @@
+import { ManagedCLI } from "./ManagedCLI";
 import { useToast } from "./Toast";
 import { aliasValidationError, nodeDisplayName } from "../api/nodeNames";
 import { DialogActions, Popover } from "./overlays";
@@ -81,10 +82,11 @@ export function NodeView({
   const [resetQuota,setResetQuota]=useState<{agentId:string;quota:AgentQuota;agents:Agent[]}|null>(null);
   const [defaultSaving, setDefaultSaving] = useState(false);
   const t = (zh: string, en: string) => lang === "en" ? en : zh;
-  const visibleAgents=node.agents.filter(agent=>(node.type==="cloud"?isReadyAgent(agent):agent.enabled));
+  const managed = node.type==="cloud"||node.owned===false ? [] : node.agent_probes?.filter(p=>p.managed) || [];
+  const visibleAgents=node.agents.filter(agent=>(node.type==="cloud"?isReadyAgent(agent):agent.enabled)&&!managed.some(p=>p.engine===agent.kind));
   const writable = Boolean(desktop?.isDesktop && runnerState?.node_id===node.node_id && deviceType(node)==="desktop" && !node.ephemeral && node.owned!==false);
   const manageable = node.type!=="cloud"&&!node.ephemeral&&node.owned!==false&&node.supports_agents!==false;
-  const localScan = writable&&api.mode==="remote"&&Boolean(desktop?.probeLocalAgents);
+  const localScan = managed.length===0&&writable&&api.mode==="remote"&&Boolean(desktop?.probeLocalAgents);
   const autoLabel=t("允许远程自动更新","Allow automatic remote updates");
   const update=node.node_update;
   const stage=node.online && (node.update_status || update?.result);
@@ -153,6 +155,20 @@ export function NodeView({
               {modernCloud && !cloudSuppressed && cloudSetup && <CloudModelSettings key={state.account?.user_id} client={api} setup={cloudSetup} lang={lang} revision={cloudRevision} offline={state.offline}
                   onProjection={onCloudProjection} onModeChange={onCloudModeChange}/>}
               {!modernCloud && node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={manageable&&<button type="button" className="icon-button node-add-agent" title={t("管理智能体","Manage agents")} aria-label={t("管理智能体","Manage agents")} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}>
+                {managed.map(row=>{
+                  const a=node.agents.find(agent=>agent.kind===row.engine);
+                  const name=supportedAgents.find(s=>s.engine===row.engine)?.name||row.engine;
+                  const current=node.default_worker_engine===row.engine;
+                  return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={!!state.offline}
+                    toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
+                    menu={close=>a&&<>
+                      {row.available&&<button onClick={()=>{close();setAgentDraft(a);}}>{t("模型设置","Model")}</button>}
+                      {row.available&&a.kind==="codex"&&<button disabled={!a.ready||!node.online||state.offline} onClick={()=>{close();setResetAgent(a);}}>{t("重置卡","Reset cards")}</button>}
+                      {(current||a.enabled&&row.available)&&<button disabled={state.offline} onClick={()=>{close();void mutate({type:"node.default-worker",node_id:node.node_id,engine:current?null:a.kind});}}>{current?t("取消默认","Clear default"):t("设为默认","Set as default")}</button>}
+                    </>}>
+                    {a?.enabled&&<>{(a.model||current)&&<small className="muted">{[a.model,a.thinking,current&&t("默认执行","Default")].filter(Boolean).join(" · ")}</small>}<AgentQuotaLine agent={a} lang={lang}/></>}
+                  </ManagedCLI>;
+                })}
                 {visibleAgents.map(a=>{
                   const quota=resetQuota?.agents===node.agents&&resetQuota.agentId===a.agent_id&&Date.parse(resetQuota.quota.updated_at||"")>=(Date.parse(a.quota?.updated_at||"")||0)?resetQuota.quota:a.quota;
                   const resetDisabled=api.mode==="remote"&&(state.offline||!node.online||node.owned===false||!a.enabled||a.ready===false||a.runnable===false||a.auth_status==="unauthenticated"||!a.record_id);
@@ -161,7 +177,7 @@ export function NodeView({
                     resetCards={a.kind==="codex"?()=>setResetAgent(a):undefined} resetDisabled={resetDisabled}
                     setDefault={async()=>{setDefaultSaving(true);try{await mutate({type:"node.default-worker",node_id:node.node_id,engine:a.kind});}finally{setDefaultSaving(false);}}}/>;
                 })}
-                {!visibleAgents.length && <p className="section-empty">{manageable?t("点击 + 查看并启用已安装的智能体","Click + to view and enable installed agents"):t("暂无智能体","No agents")}</p>}
+                {!managed.length && !visibleAgents.length && <p className="section-empty">{manageable?t("点击 + 查看并启用已安装的智能体","Click + to view and enable installed agents"):t("暂无智能体","No agents")}</p>}
               </Section>}
               {!node.ephemeral && node.owned!==false && ["cloud","server","desktop"].includes(deviceType(node)) &&
                 <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={state.offline}/>}
@@ -383,6 +399,7 @@ export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false,loca
  return <Modal title={t("管理智能体","Manage agents")} close={close} closeLabel={t("关闭","Close")} className="manage-agents-modal">
   <div className="manage-agent-list">{supportedAgents.map(({engine,name})=>{
    const row=rows.find(p=>p.engine===engine);
+   if(row?.managed)return <ManagedCLI key={engine} row={row} name={name} node={node} lang={lang} disabled={readOnly||scanning} toggle={value=>save(engine,value)}/>;
    const available=row?.status==="available"||row?.available===true||(row?.status===undefined&&row?.runnable===true);
    const installed=available||row?.status==="unavailable"||(row?.status===undefined&&row?.found===true);
    const checked=!!enabled[engine];

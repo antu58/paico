@@ -76,9 +76,22 @@ data class ModelCapability(val id: String, val name: String = id, val is_default
             row.str("is_default") == "true", row.strings("supported_thinking_levels"), row.str("default_thinking"))
     }
 }
+data class CLIProgress(val action: String, val bytes: Long = 0, val total: Long = 0, val error: String = "")
 data class AgentProbe(val engine: String, val found: Boolean, val runnable: Boolean, val reason: String = "",
                       val available: Boolean = runnable, val status: String = "", val version: String = "",
-                      val models: List<ModelCapability> = emptyList(), val default_model: String = "", val default_thinking: String = "") {
+                      val models: List<ModelCapability> = emptyList(), val default_model: String = "", val default_thinking: String = "",
+                      val managed: Boolean = false, val latest_version: String = "", val progress: CLIProgress? = null) {
+    val running get() = progress != null && progress.error.isEmpty()
+    val ready get() = status == "ready" || status == "update_available"
+    val updatable get() = status == "update_required" || status == "update_available"
+    val primaryAction get() = when {
+        running -> if (progress?.action == "uninstall") null else "cancel"
+        ready -> "toggle"
+        status == "needs_login" -> "login"
+        updatable -> "update"
+        reason == "checking" || reason == "unsupported" -> null
+        else -> "install"
+    }
     internal val state get() = when (status) {
         "available" -> AgentAvailability.Available
         "unavailable" -> AgentAvailability.Unavailable
@@ -93,7 +106,10 @@ data class AgentProbe(val engine: String, val found: Boolean, val runnable: Bool
         fun from(row: JsonObject) = AgentProbe(row.str("engine"), row.str("found") == "true",
             row.str("runnable") == "true", row.str("reason"),
             row.str("available", row.str("runnable")) == "true", row.str("status"), row.str("version"),
-            row.rows("models").map(ModelCapability::from), row.str("default_model"), row.str("default_thinking"))
+            row.rows("models").map(ModelCapability::from), row.str("default_model"), row.str("default_thinking"),
+            row.str("managed") == "true", row.str("latest_version"), row.obj("progress")?.let {
+                CLIProgress(it.str("action"), it.str("bytes").toLongOrNull() ?: 0, it.str("total").toLongOrNull() ?: 0, it.str("error"))
+            })
     }
 }
 internal enum class AgentAvailability { Available, Unavailable, NotInstalled }
@@ -1157,6 +1173,10 @@ class Repository(
     suspend fun configureAgent(node: Node, agent: NodeAgent, model: String, thinking: String) {
         require(agent.id.isNotBlank() && validAgentSelection(agentCatalog(node, agent), model, thinking))
         save("nodes/${enc(node.node_id)}/agents", agent.id, json("model" to model, "thinking" to thinking))
+    }
+    suspend fun manageCLI(node: Node, engine: String, action: String) {
+        require(node.canManageExternalAgents() && node.online && node.agent_probes.any { it.managed && it.engine == engine })
+        objectAt("/nodes/${enc(node.node_id)}/cli/${enc(engine)}", "POST", json("action" to action))
     }
     suspend fun probeAgents(node: Node): List<AgentProbe> {
         require(node.canManageExternalAgents() && node.online)

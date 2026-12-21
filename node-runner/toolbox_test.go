@@ -1,0 +1,459 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+type mirror func(*http.Request) (*http.Response, error)
+
+func (f mirror) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func cliArchive(t *testing.T, path, body string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	gz := gzip.NewWriter(&b)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: path, Mode: 0700, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func TestManagedCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	home := isolatedAgentHome(t)
+	t.Setenv("PATH", filepath.Join(home, "bin"))
+	ctx := context.Background()
+	writeAgentFixture(t, home, "bin/codex", "#!/bin/sh\necho shadowed\n", 0700)
+	b := newToolbox(t.TempDir())
+	c := config{toolbox: b, Engines: map[string]engine{"codex": {Executable: filepath.Join(home, "bin/codex")}}}
+	if _, ok := resolveExecutionEngine(c, "codex"); ok {
+		t.Fatal("system version accepted")
+	}
+	if p := b.probe(ctx, "codex", false, nil); p.Status != "not_installed" || p.Available {
+		t.Fatal(p)
+	}
+	var version atomic.Int32
+	version.Store(1)
+	var corrupt, slow, invalid atomic.Bool
+	started := make(chan struct{}, 1)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		v := fmt.Sprintf("1.2.%d", version.Load())
+		body := fmt.Sprintf(`#!/bin/sh
+case "$1" in
+ --version) echo "codex-cli %s";;
+ login) if [ -s "$HOME/.codex/auth.json" ]; then echo 'Logged in using ChatGPT' >&2;else echo 'Not logged in' >&2;exit 1;fi;;
+ run) while [ ! -f "$HOME/finish" ]; do /bin/sleep 0.01;done; test -x "$0" && echo %s;;
+esac
+`, v, v)
+		archive := cliArchive(t, "bin/codex", body)
+		agy := cliArchive(t, "antigravity", body)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/latest"):
+			fmt.Fprintf(w, `{"tag_name":"rust-v%s"}`, v)
+		case strings.HasSuffix(r.URL.Path, "SHA256SUMS"):
+			for _, cpu := range []string{"aarch64", "x86_64"} {
+				for _, os := range []string{"apple-darwin", "unknown-linux-musl"} {
+					fmt.Fprintf(w, "%s  codex-package-%s-%s.tar.gz\n", hash(archive), cpu, os)
+				}
+			}
+		case strings.Contains(r.URL.Path, "/manifests/"):
+			host := "storage.googleapis.com"
+			if invalid.Load() {
+				host = "untrusted.example"
+			}
+			fmt.Fprintf(w, `{"version":"%s","url":"https://%s/antigravity-public/antigravity-cli/%s-123/darwin-arm/cli_mac_arm64.tar.gz","sha512":"%x"}`, v, host, v, sha512.Sum512(agy))
+		default:
+			if slow.Load() {
+				started <- struct{}{}
+				<-r.Context().Done()
+				return
+			}
+			if corrupt.Load() {
+				w.Write([]byte("tampered"))
+				return
+			}
+			if strings.Contains(r.URL.Path, "antigravity") {
+				archive = agy
+			}
+			w.Write(archive)
+		}
+	}))
+	defer srv.Close()
+	target, _ := url.Parse(srv.URL)
+	transport := srv.Client().Transport
+	b.client.Transport = mirror(func(r *http.Request) (*http.Response, error) {
+		r = r.Clone(r.Context())
+		r.URL.Host = target.Host
+		return transport.RoundTrip(r)
+	})
+	var received int64
+	report := func(n, total int64) { received = n }
+	for _, name := range []string{"codex", "agy"} {
+		if err := b.install(ctx, name, report); err != nil || received == 0 {
+			t.Fatal(name, err)
+		}
+		before, _ := b.slots(name)
+		corrupt.Store(true)
+		if !errors.Is(b.install(ctx, name, report), errIntegrity) {
+			t.Fatal("tampered release accepted", name)
+		}
+		corrupt.Store(false)
+		if after, _ := b.slots(name); before != after {
+			t.Fatal("failed update replaced active version")
+		}
+	}
+	invalid.Store(true)
+	if _, err := b.release(ctx, "agy"); err != errIntegrity {
+		t.Fatal("off-list URL accepted")
+	}
+	if _, err := b.release(ctx, "../other"); err != errPlatform {
+		t.Fatal("unknown package accepted")
+	}
+	if p := b.probe(ctx, "codex", false, nil); p.Status != "needs_login" || p.Available {
+		t.Fatal(p)
+	}
+	writeAgentFixture(t, home, ".codex/auth.json", `{"fixture":true}`, 0600)
+	if p := b.probe(ctx, "codex", false, nil); p.Status != "ready" || !p.Runnable || p.Version != "1.2.1" {
+		t.Fatal(p)
+	}
+	version.Store(2)
+	delete(b.checked, "codex")
+	if p := b.probe(ctx, "codex", false, nil); p.Status != "update_available" || !p.Available || p.LatestVersion != "1.2.2" {
+		t.Fatal(p)
+	}
+	old, release, ok := b.acquire("codex")
+	if !ok {
+		t.Fatal("missing managed binary")
+	}
+	cmd := exec.CommandContext(t.Context(), old.Executable, "run")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.uninstall("codex"); err == nil {
+		t.Fatal("removed busy version")
+	}
+	for _, n := range []int32{2, 3} {
+		version.Store(n)
+		if err := b.install(ctx, "codex", report); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeAgentFixture(t, home, "finish", "ok", 0600)
+	if err := cmd.Wait(); err != nil || out.String() != "1.2.1\n" {
+		t.Fatal("interrupted old process", err)
+	}
+	release()
+	if _, err := os.Stat(old.Executable); !os.IsNotExist(err) {
+		t.Fatal("old process version not collected")
+	}
+	dirs, _ := filepath.Glob(filepath.Join(b.root, "codex", "v-*"))
+	if len(dirs) != 2 {
+		t.Fatal(dirs)
+	}
+	if _, code := b.begin(ctx, "../bad", "install"); code != "unsupported" {
+		t.Fatal(code)
+	}
+	child, code := b.begin(ctx, "codex", "update")
+	if code != "" {
+		t.Fatal(code)
+	}
+	if _, code = b.begin(ctx, "codex", "install"); code != "busy" {
+		t.Fatal(code)
+	}
+	slow.Store(true)
+	done := make(chan error)
+	go func() { done <- b.install(child, "codex", report) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("download not started")
+	}
+	b.begin(ctx, "codex", "cancel")
+	if <-done == nil {
+		t.Fatal("cancel ignored")
+	}
+	if tmp, _ := filepath.Glob(filepath.Join(b.root, "codex", "staging-*")); len(tmp) > 0 {
+		t.Fatal(tmp)
+	}
+	current, _ := resolveExecutionEngine(c, "codex")
+	if v := managedVersion(ctx, current); v != "1.2.3" {
+		t.Fatal(v)
+	}
+	for _, tc := range []struct{ body, status string }{{"echo 0.9.0", "update_required"}, {"echo 9.0.0;exit 1", "unavailable"}, {"echo 'private path or dependency missing'", "unavailable"}} {
+		if err := os.WriteFile(current.Executable, []byte("#!/bin/sh\n"+tc.body+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		p := b.probe(ctx, "codex", false, nil)
+		raw, _ := json.Marshal(p)
+		if p.Available || p.Status != tc.status || bytes.Contains(raw, []byte("private")) {
+			t.Fatal(p)
+		}
+	}
+	if err := b.uninstall("codex"); err != nil {
+		t.Fatal(err)
+	}
+	if p := b.probe(ctx, "codex", false, nil); p.Status != "not_installed" {
+		t.Fatal(p)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(home, ".codex/auth.json")); string(raw) != `{"fixture":true}` {
+		t.Fatal("uninstall modified credentials")
+	}
+}
+
+func TestManagedCLINPMOverNodeSocket(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	home := isolatedAgentHome(t)
+	t.Setenv("PATH", home)
+	writeAgentFixture(t, home, ".gemini/oauth_creds.json", `{"refresh_token":"synthetic"}`, 0600)
+	// The fake runtime rejects a system npm, user prefix, package scripts and
+	// missing entrypoint. The CLI phase must see the real profile again.
+	runtimeArchive := cliArchive(t, "node-v24.1.0/bin/node", `#!/bin/sh
+case "$1" in
+ */npm-cli.js)
+   test "$HOME" = "$PWD/npm-home" || exit 2
+   case "$*" in *"install --offline --ignore-scripts"*"--prefix $PWD "*) ;; *) exit 3;; esac
+   /bin/mkdir -p node_modules/@google/gemini-cli/bundle
+   echo bundled > node_modules/@google/gemini-cli/bundle/gemini.js;;
+ */gemini.js)
+   test "$2" = --version && test -f "$HOME/.gemini/oauth_creds.json" && echo 1.2.3;;
+ *) exit 9;;
+esac
+`)
+	pkg := []byte("verified npm tarball")
+	digest := sha512.Sum512(pkg)
+	osName, arch := target()
+	filename := "node-v24.1.0-" + osName + "-" + arch + ".tar.gz"
+	var tamper atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/@google/gemini-cli/latest":
+			fmt.Fprintf(w, `{"name":"@google/gemini-cli","version":"1.2.3","dist":{"integrity":"sha512-%s","tarball":"https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-1.2.3.tgz"}}`, base64.StdEncoding.EncodeToString(digest[:]))
+		case "/@google/gemini-cli/-/gemini-cli-1.2.3.tgz":
+			if tamper.Load() {
+				w.Write([]byte("tamper"))
+			} else {
+				w.Write(pkg)
+			}
+		case "/dist/latest-v24.x/SHASUMS256.txt":
+			fmt.Fprintf(w, "%s  %s\n", hash(runtimeArchive), filename)
+		case "/dist/v24.1.0/" + filename:
+			w.Write(runtimeArchive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	b := newToolbox(t.TempDir())
+	target, _ := url.Parse(srv.URL)
+	b.client.Transport = mirror(func(r *http.Request) (*http.Response, error) {
+		r = r.Clone(r.Context())
+		r.URL.Scheme, r.URL.Host = target.Scheme, target.Host
+		return http.DefaultTransport.RoundTrip(r)
+	})
+	conn, received := workerSocket(t)
+	conn.discovery = &agentDiscovery{box: b}
+	c := config{toolbox: b, discovery: conn.discovery}
+	reportAgentProbes(t.Context(), c, true)
+	ops := newDeviceOperations(t.Context(), c, "", conn)
+	send := func(action string) protocol.AgentProbeStatus {
+		t.Helper()
+		req := protocol.Message{Type: protocol.ManageCLI, RequestID: strings.Repeat("a", 32), Tool: "gemini", Status: action}
+		if !ops.handle(req) {
+			t.Fatal("unhandled request")
+		}
+		if m := requireFrame(t, received, protocol.ManageCLIResult, ""); m.RequestID != req.RequestID || m.Error != "" {
+			t.Fatal(m)
+		}
+		ops.wg.Wait()
+		var p protocol.AgentProbeStatus
+		var progress bool
+		for len(received) > 0 || p.Engine == "" || p.Progress != nil && p.Progress.Error == "" {
+			select {
+			case m := <-received:
+				if m.Type != "heartbeat" || m.AgentProbes == nil {
+					t.Fatal("missing heartbeat")
+				}
+				for _, row := range *m.AgentProbes {
+					if row.Engine == "gemini" {
+						p = row
+						progress = progress || row.Progress != nil && row.Progress.Bytes > 0
+					}
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("no completion")
+			}
+		}
+		if action == "install" && !progress {
+			t.Fatal("no download progress")
+		}
+		return p
+	}
+	if p := send("install"); !p.Available || p.Status != "ready" {
+		t.Fatal(p)
+	}
+	tamper.Store(true)
+	if p := send("update"); p.Progress == nil || p.Progress.Error != "integrity" || !p.Available {
+		t.Fatal(p)
+	}
+	if p := send("uninstall"); p.Status != "not_installed" || p.Found {
+		t.Fatal(p)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".gemini/oauth_creds.json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestManagedCLIAuthSignals(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	home := isolatedAgentHome(t)
+	b := newToolbox(t.TempDir())
+	for _, name := range []string{"claude", "gemini", "agy"} {
+		b.checked[name] = time.Now()
+		writeAgentFixture(t, b.root, name+"/current", "v-1\n", 0600)
+		tool := managedEngine(name, filepath.Join(b.root, name, "v-1"))
+		if tool.script != "" {
+			writeAgentFixture(t, filepath.Dir(tool.script), filepath.Base(tool.script), "fixture", 0600)
+		}
+		writeAgentFixture(t, filepath.Dir(tool.Executable), filepath.Base(tool.Executable), `#!/bin/sh
+case "$1" in
+ --version|*/gemini.js) echo 2.1.5;;
+ auth) test "$*" = "auth status --json" && /bin/cat "$HOME/auth-response";;
+ models) echo gemini-3-pro;;
+esac
+`, 0700)
+	}
+	check := func(name, status string) {
+		t.Helper()
+		if p := b.probe(t.Context(), name, false, nil); p.Status != status || p.Available != (status == "ready") {
+			t.Fatal(p)
+		}
+	}
+	writeAgentFixture(t, home, ".claude.json", `{"oauthAccount":{"accountUuid":"stale"}}`, 0600)
+	writeAgentFixture(t, home, "auth-response", `{"loggedIn":false}`, 0600)
+	check("claude", "needs_login")
+	writeAgentFixture(t, home, "auth-response", `{"loggedIn":true}`, 0600)
+	check("claude", "ready")
+	check("agy", "needs_login")
+	t.Setenv("GEMINI_API_KEY", "synthetic")
+	check("agy", "ready")
+	writeAgentFixture(t, home, ".gemini/settings.json", `{"security":{"auth":{"selectedType":"oauth-personal"}}}`, 0600)
+	writeAgentFixture(t, home, ".gemini/oauth_creds.json", `{"access_token":"expired","expiry_date":1}`, 0600)
+	check("gemini", "needs_login")
+}
+
+func TestManagedCLILoginAndDispatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	home := isolatedAgentHome(t)
+	t.Setenv("PATH", home)
+	t.Setenv("ANTHROPIC_API_KEY", "unrelated-fixture")
+	c, j, _ := localFixture(t, "codex", "exit 10")
+	b := newToolbox(t.TempDir())
+	c.toolbox = b
+	c.discovery = &agentDiscovery{box: b}
+	b.checked["codex"] = time.Now()
+	writeAgentFixture(t, b.root, "codex/current", "v-1\n", 0600)
+	writeAgentFixture(t, b.root, "codex/v-1/bin/codex", `#!/bin/sh
+test -z "$ANTHROPIC_API_KEY" || exit 9
+case "$1 $2" in
+ "--version ") echo 1.2.3;;
+ "login --device-auth") echo signed-in > "$HOME/session";;
+ "login status") test -f "$HOME/session" && echo "Logged in" || echo "Not logged in";;
+ "exec "*) echo '{"type":"item.completed","item":{"type":"agent_message","text":"managed result"}}';;
+ *) exit 8;;
+esac
+`, 0700)
+	if !unsafeRepo(c, filepath.Join(b.root, "codex")) {
+		t.Fatal("toolbox exposed as task directory")
+	}
+	conn, frames := workerSocket(t)
+	conn.discovery = c.discovery
+	ops := newDeviceOperations(t.Context(), c, "", conn)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := ops.loginCLI(ctx, nil, protocol.Message{Tool: "codex"}, func([]byte) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	beat := requireFrame(t, frames, "heartbeat", "")
+	ready := false
+	for _, p := range *beat.AgentProbes {
+		if p.Engine == "codex" {
+			ready = p.Managed && p.Available && p.Status == "ready"
+		}
+	}
+	if !ready {
+		t.Fatal("login did not refresh readiness")
+	}
+	if q := runJob(ctx, c, &cache{}, conn, j); q != nil {
+		t.Fatal(q)
+	}
+	requireFrame(t, frames, protocol.WorkerRunning, j.ID)
+	if r := requireFrame(t, frames, protocol.WorkerResult, j.ID); r.Status != "succeeded" || r.Log != "managed result" {
+		t.Fatal(r)
+	}
+	if err := b.uninstall("codex"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(home, filepath.Join(b.root, "codex")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := b.resolve("codex"); ok || b.uninstall("codex") == nil {
+		t.Fatal("redirected tool accepted")
+	}
+}
+
+func TestManagedCLIArchiveBoundary(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "archive.gz")
+	if err := os.WriteFile(path, cliArchive(t, "../other", "bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := unpack(t.Context(), path, filepath.Join(dir, "staging"), "codex"); err == nil {
+		t.Fatal("traversal accepted")
+	}
+	for _, s := range []string{"pi", "unknown", "../codex", "https://example.org", "codex --help"} {
+		if protocol.ManagedCLI(s) {
+			t.Fatal(s)
+		}
+	}
+}

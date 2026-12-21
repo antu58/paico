@@ -394,6 +394,7 @@ struct Node: Codable, Identifiable, Equatable {
     var isOwnedPersistentDevice: Bool { !isBrowser && !node_id.hasPrefix("browser-") && (owned == true || (owned == nil && !isCloud)) }
     var visible: Bool { !isBrowser || online }
     var registeredAgents: [NodeAgent] { (agents ?? []).filter { AgentProbe.supportedEngines.contains($0.engine) } }
+    var managedCLIs: [AgentProbe] { canManageExternalAgents ? (agent_probes ?? []).filter { $0.managed == true } : [] }
     var visibleAgents: [NodeAgent] { registeredAgents.filter(\.enabled) }
     var defaultWorkerCandidates: [NodeAgent] { visibleAgents }
     var readyWorkerEngine: String? {
@@ -462,6 +463,25 @@ extension CloudEngine {
 }
 
 struct AgentProbe: Codable, Equatable {
+    struct Progress: Codable, Equatable {
+        var action: String
+        var bytes: Int?
+        var total: Int?
+        var error: String?
+    }
+    var managed: Bool? = nil
+    var latest_version: String? = nil
+    var progress: Progress? = nil
+    var running: Bool { progress != nil && progress?.error == nil }
+    var ready: Bool { status == "ready" || status == "update_available" }
+    var updatable: Bool { status == "update_required" || status == "update_available" }
+    var primaryAction: String? {
+        if running { return progress?.action == "uninstall" ? nil : "cancel" }
+        if ready { return "toggle" }
+        if status == "needs_login" { return "login" }
+        if updatable { return "update" }
+        return reason == "checking" || reason == "unsupported" ? nil : "install"
+    }
     var engine: String; var found: Bool; var runnable: Bool; var reason: String?
     var available: Bool? = nil
     var status: String? = nil

@@ -978,6 +978,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             "CHAT_ATTACHMENT_LIMIT" -> t("每条消息最多添加 5 个附件。", "Add up to 5 attachments per message.")
             "PROJECT_RELATION_STALE", "PROJECT_RELATION_EXPIRED" -> t("该项目关系确认已处理或失效。", "This project relationship confirmation was already handled or has expired.")
             "PENDING_CONFIRMATION" -> t("请先处理当前确认卡。", "Resolve the pending confirmation first.")
+            "CLI_DEFAULT" -> t("请先更改默认智能体", "Change the default agent first")
             "ACTIVE_WORKERS_EXIST" -> t("仍有任务正在执行，请等待完成或停止后再删除。", "Tasks are still running. Wait for them to finish or stop them before deleting.")
             "AGENT_ADAPTER_UNAVAILABLE", "AGENT_NOT_INSTALLED" -> t("该智能体暂不可用。", "This agent is unavailable.")
             "CODEX_RESET_OFFLINE" -> t("设备已离线，请连接后重试。", "The device is offline. Reconnect and try again.")
@@ -2138,6 +2139,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun toggleAgent(node: Node, engine: String, enabled: Boolean) = mutate(refreshNodes = true) {
         val current = workspace.nodes.first { it.node_id == node.node_id }
         toggleAgent(current, engine, enabled)
+    }
+    fun manageCLI(node: Node, engine: String, action: String) = mutate(refreshNodes = true) {
+        manageCLI(workspace.nodes.first { it.node_id == node.node_id }, engine, action)
     }
     fun probeAgents(node: Node) = launchAction {
         val repo = repository ?: return@launchAction

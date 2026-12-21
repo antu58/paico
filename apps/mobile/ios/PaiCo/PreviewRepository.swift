@@ -687,6 +687,18 @@ final class PreviewRepository: WorkspaceRepository {
         state.workspace.nodes[index].default_worker_engine = value
     }
 
+    func manageCLI(_ state: AppState, nodeID: String, engine: String, action: String) async throws {
+        guard let index = state.workspace.nodes.firstIndex(where: { $0.id == nodeID }),
+              let row = state.workspace.nodes[index].agent_probes?.firstIndex(where: { $0.engine == engine }) else { throw SkiffError.invalidInput }
+        var probe = state.workspace.nodes[index].agent_probes![row]
+        probe.progress = nil
+        if action == "uninstall" {
+            probe.found = false; probe.available = false; probe.runnable = false; probe.version = nil; probe.status = "not_installed"
+        } else if action != "cancel" {
+            probe.found = true; probe.version = probe.latest_version ?? "1.0.0"; probe.status = probe.ready ? "ready" : "needs_login"
+        }
+        state.workspace.nodes[index].agent_probes?[row] = probe
+    }
     func probe(_ state: AppState, node: Node) async throws -> [AgentProbe] {
         return AgentProbe.supportedEngines.map {
             node.probe($0) ?? .preview($0, found: false, available: false)

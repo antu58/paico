@@ -95,14 +95,20 @@ func probeAgentsWithCache(ctx context.Context, configured map[string]engine, ver
 			resolved[name] = e
 		}
 	}
-	return probeResolvedAgents(ctx, resolved, versions, localOnly, cache)
+	return probeResolvedAgents(ctx, resolved, versions, localOnly, cache, nil)
 }
 
-func probeResolvedAgents(ctx context.Context, resolved map[string]engine, versions, localOnly bool, cache *agyModelsCache) []protocol.AgentProbeStatus {
+func probeResolvedAgents(ctx context.Context, resolved map[string]engine, versions, localOnly bool, cache *agyModelsCache, box *toolbox) []protocol.AgentProbeStatus {
 	list := make([]protocol.AgentProbeStatus, len(externalEngines))
 	var wg sync.WaitGroup
 	for i, name := range externalEngines {
-		wg.Go(func() { list[i] = probeResolvedAgent(ctx, resolved[name], name, versions, localOnly, cache) })
+		wg.Go(func() {
+			if box != nil && protocol.ManagedCLI(name) {
+				list[i] = box.probe(ctx, name, localOnly, cache)
+				return
+			}
+			list[i] = probeResolvedAgent(ctx, resolved[name], name, versions, localOnly, cache)
+		})
 	}
 	wg.Wait()
 	return list
@@ -803,7 +809,7 @@ func reportAgentProbesWithCache(ctx context.Context, c config, localOnly bool, c
 		discovery = &agentDiscovery{}
 	}
 	resolved, seq := discovery.scan(c, localOnly)
-	statuses := probeResolvedAgents(ctx, resolved, true, localOnly, cache)
+	statuses := probeResolvedAgents(ctx, resolved, true, localOnly, cache, c.toolbox)
 	result := []string{}
 	for _, p := range statuses {
 		if p.Found {

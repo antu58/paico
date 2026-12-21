@@ -14,6 +14,39 @@ class ManageAgentsUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun managedCLI() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle {
+            model.changeLanguage(Language.zh)
+            model.changeAppearance(Appearance.light)
+            model.enterPreview(PreviewEndpoint(false, managedProbes = listOf(
+                AgentProbe("codex", true, true, status = "update_available", version = "0.176.0", latest_version = "0.179.0", managed = true),
+                AgentProbe("claude", true, false, status = "needs_login", version = "2.1.353", managed = true),
+                AgentProbe("agy", false, false, status = "not_installed", managed = true),
+                AgentProbe("gemini", false, false, status = "not_installed", managed = true, progress = CLIProgress("install", 32, 100))
+            )))
+        }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.page = Page.Nodes }
+        compose.onNodeWithTag("node-row-demo-mac").performScrollTo().performClick()
+        compose.onNodeWithText("安装").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("登录").assertExists()
+        compose.onNodeWithTag("agent-switch-claude").assertDoesNotExist()
+        compose.onNodeWithTag("agent-switch-codex").assertIsOn()
+        compose.onNodeWithText("取消").performScrollTo()
+        compose.waitForIdle()
+        captureUxScreenshot("cli-zh-light")
+        compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
+        compose.onNodeWithText("Cancel").performScrollTo()
+        compose.waitForIdle()
+        captureUxScreenshot("cli-en-dark")
+        compose.onNodeWithTag("cli-menu-claude").performScrollTo().performClick()
+        compose.onNodeWithText("Uninstall").performClick()
+        compose.onNodeWithText("Confirm").performClick()
+        compose.waitUntil(10_000) { model.workspace.nodes.first { it.node_id == "demo-mac" }.agent_probes.first { it.engine == "claude" }.found.not() }
+    }
+
     @Test fun chineseLight() = verify(Language.zh, Appearance.light)
     @Test fun englishDark() = verify(Language.en, Appearance.dark)
 

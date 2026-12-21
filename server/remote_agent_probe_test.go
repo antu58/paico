@@ -69,7 +69,7 @@ func (f *agentProbeFixture) connect(node string, supported bool, engines []strin
 		<-done
 	})
 	must(ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: currentTestNode, NodeID: node, UserID: f.p.UserID, Name: node,
-		Engines: engines, DetectedEngines: detected, AgentProbes: probes, ProbeAgentsSupported: supported, Tools: tools,
+		Engines: engines, DetectedEngines: detected, AgentProbes: probes, ProbeAgentsSupported: supported, ManagedCLISupported: supported, Tools: tools,
 		Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
 	if m := readAgentProbeFrame(f.t, ws); m.Type != "registered" {
 		f.t.Fatalf("register: %+v", m)
@@ -159,6 +159,7 @@ func TestRemoteEnableDiscoveredAgentAndDispatch(t *testing.T) {
 	if !exists(ctx, f.a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND engine='codex'", f.p.UserID, m.Job.ID) {
 		t.Fatal("worker not persisted")
 	}
+	assertProbeHTTP(t, f.call(f.p.Subject, "POST", "/nodes/desktop/cli/codex", "manageNodeCLI", `{"action":"uninstall"}`), 409, "ACTIVE_WORKERS_EXIST")
 
 	// Older devices may only report the discovered installation names.
 	legacy := f.connect("legacy", false, []string{"claude"}, &[]string{"codex", "agy"}, nil)
@@ -175,6 +176,62 @@ func TestRemoteEnableDiscoveredAgentAndDispatch(t *testing.T) {
 	f.enable("legacy", "claude", 201)
 	f.connect("reported", false, []string{"claude", "zcode"}, nil, nil)
 	f.enable("reported", "zcode", 201)
+}
+
+func TestManageNodeCLI(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	ctx, user := context.Background(), f.p.UserID
+	probes := []protocol.AgentProbeStatus{{Engine: "codex", Managed: true, Status: "not_installed"}}
+	ws := f.connect("desktop", true, nil, &[]string{}, &probes)
+	f.connect("old", false, nil, nil, nil)
+	exec(ctx, f.a.db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents) VALUES
+ ($1,'offline',$2,'Offline','server',true),($1,'wrong','someone','Wrong','desktop',true)`, user, f.p.Subject)
+	post := func(node, tool, body string) *httptest.ResponseRecorder {
+		return f.call(f.p.Subject, "POST", "/nodes/"+node+"/cli/"+tool, "manageNodeCLI", body)
+	}
+	for _, tc := range []struct {
+		node, tool, body string
+		status           int
+	}{
+		{"cloud", "codex", `{"action":"install"}`, 403}, {"wrong", "codex", `{"action":"install"}`, 403},
+		{"old", "codex", `{"action":"install"}`, 409}, {"offline", "codex", `{"action":"install"}`, 409},
+		{"desktop", "other", `{"action":"install"}`, 400}, {"desktop", "codex", `{"action":"shell"}`, 400},
+		{"desktop", "codex", `{"action":"install","url":"https://example.org"}`, 400},
+		{"desktop", "codex", `{"action":"install","script":"true"}`, 400},
+	} {
+		assertProbeHTTP(t, post(tc.node, tc.tool, tc.body), tc.status, "")
+	}
+	for _, action := range []string{"install", "cancel", "update", "uninstall"} {
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- post("desktop", "codex", `{"action":"`+action+`"}`) }()
+		m := readAgentProbeFrame(t, ws)
+		if m.Type != protocol.ManageCLI || m.Status != action || m.Tool != "codex" || !validID.MatchString(m.RequestID) || m.Path != "" {
+			t.Fatal(m)
+		}
+		must(ws.WriteJSON(protocol.Message{Type: protocol.ManageCLIResult, RequestID: m.RequestID}))
+		assertProbeHTTP(t, <-done, 202, "")
+	}
+	probes[0].Progress = &protocol.CLIProgress{Action: "install", Bytes: 25, Total: 100}
+	must(ws.WriteJSON(protocol.Message{Type: "heartbeat", AgentProbes: &probes, DetectedEngines: &[]string{}}))
+	if readAgentProbeFrame(t, ws).Type != "heartbeat" {
+		t.Fatal("heartbeat rejected")
+	}
+	res := f.call(f.p.Subject, "GET", "/nodes/desktop/cli/codex", "getNodeCLI", "")
+	assertProbeHTTP(t, res, 200, "")
+	if !strings.Contains(res.Body.String(), `"bytes":25`) {
+		t.Fatal("missing progress")
+	}
+	exec(ctx, f.a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='desktop'", user)
+	assertProbeHTTP(t, post("desktop", "codex", `{"action":"uninstall"}`), 409, "CLI_DEFAULT")
+}
+
+func TestManagedProbeSanitization(t *testing.T) {
+	for _, status := range []string{"needs_login", "update_required", "ready", "update_available", "unavailable"} {
+		p := cleanAgentProbe(protocol.AgentProbeStatus{Managed: true, Engine: "codex", Found: true, Available: true, Runnable: true, Status: status, Version: "1.0.0", LatestVersion: "/private", Reason: "/private", Progress: &protocol.CLIProgress{Action: "install", Error: "/private"}})
+		if p.Available != (status == "ready" || status == "update_available") || p.Runnable != p.Available || p.Status != status || strings.Contains(probeJSON([]protocol.AgentProbeStatus{p}), "private") {
+			t.Fatal(p)
+		}
+	}
 }
 
 func TestRemoteAgentProbeRPC(t *testing.T) {

@@ -1,0 +1,101 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+func (b *toolbox) applyProgress(m *protocol.Message) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.operations) == 0 {
+		return
+	}
+	rows := slices.Clone(*m.AgentProbes)
+	for i, p := range rows {
+		if op := b.operations[p.Engine]; op != nil {
+			progress := op.progress
+			rows[i].Progress = &progress
+		}
+	}
+	m.AgentProbes = &rows
+}
+
+func (b *toolbox) begin(ctx context.Context, name, action string) (context.Context, string) {
+	if b == nil || !protocol.ManagedCLI(name) || !protocol.CLIAction(action) {
+		return nil, "unsupported"
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	op := b.operations[name]
+	if action == "cancel" {
+		if op != nil && op.cancel != nil && op.progress.Action != "uninstall" {
+			op.cancel()
+		}
+		return nil, ""
+	}
+	if op != nil && op.cancel != nil {
+		return nil, "busy"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+	b.operations[name] = &cliOperation{cancel: cancel, progress: protocol.CLIProgress{Action: action}}
+	return ctx, ""
+}
+
+func (d *deviceOperations) manageCLI(m protocol.Message) {
+	b := d.config.toolbox
+	ctx, code := b.begin(d.ctx, m.Tool, m.Status)
+	_ = d.conn.send(protocol.Message{Type: protocol.ManageCLIResult, RequestID: m.RequestID, Error: code})
+	if ctx == nil {
+		return
+	}
+	d.wg.Go(func() {
+		publish := func() {
+			if d.ctx.Err() == nil {
+				_ = d.conn.heartbeat(protocol.Message{})
+			}
+		}
+		publish()
+		var err error
+		if m.Status == "uninstall" {
+			err = b.uninstall(m.Tool)
+		} else {
+			var last time.Time
+			err = b.install(ctx, m.Tool, func(bytes, total int64) {
+				if time.Since(last) < time.Second && bytes != total {
+					return
+				}
+				last = time.Now()
+				b.mu.Lock()
+				op := b.operations[m.Tool]
+				op.progress.Bytes, op.progress.Total = bytes, max(total, 0)
+				b.mu.Unlock()
+				publish()
+			})
+		}
+		if err == nil {
+			reportAgentProbesWithCache(d.ctx, d.config, false, d.config.agyModels)
+		}
+		b.mu.Lock()
+		op := b.operations[m.Tool]
+		delete(b.operations, m.Tool)
+		if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+			reason := "storage"
+			switch err.Error() {
+			case "network", "integrity", "unsupported", "package", "self_test", "busy":
+				reason = err.Error()
+			}
+			if ctx.Err() != nil {
+				reason = "network"
+			}
+			b.operations[m.Tool] = &cliOperation{progress: protocol.CLIProgress{Action: m.Status, Error: reason}}
+		}
+		op.cancel()
+		b.mu.Unlock()
+		publish()
+	})
+}

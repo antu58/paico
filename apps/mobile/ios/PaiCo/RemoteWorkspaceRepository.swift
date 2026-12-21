@@ -495,6 +495,9 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         try await state.repository.change(state.path("nodes", nodeID), "PATCH", ["default_worker_engine": (value as Any?) ?? NSNull()])
     }
 
+    func manageCLI(_ state: AppState, nodeID: String, engine: String, action: String) async throws {
+        try await state.repository.change(state.path("nodes", nodeID) + "/cli/" + HTTPClient.segment(engine), "POST", ["action": action])
+    }
     func probe(_ state: AppState, node: Node) async throws -> [AgentProbe] {
         return try await state.repository.probeAgents(nodeID: node.id)
     }

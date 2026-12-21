@@ -5046,6 +5046,28 @@ final class PaiCoTests: XCTestCase {
         }
     }
     override func tearDown() { MockProtocol.respond = nil; super.tearDown() }
+    @MainActor func testManagedCLITransitions() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let index = try XCTUnwrap(app.workspace.nodes.firstIndex { $0.id == "preview-mac" })
+        var probe = try JSONDecoder().decode(AgentProbe.self, from: Data(#"{"managed":true,"engine":"codex","found":false,"runnable":false,"status":"not_installed"}"#.utf8))
+        XCTAssertEqual(probe.primaryAction, "install")
+        probe.progress = .init(action: "install", bytes: 4, total: 5)
+        XCTAssertEqual(probe.primaryAction, "cancel")
+        probe.progress = nil; probe.status = "needs_login"; probe.found = true
+        XCTAssertEqual(probe.primaryAction, "login")
+        probe.status = "update_required"
+        XCTAssertEqual(probe.primaryAction, "update")
+        probe.status = "update_available"
+        XCTAssertEqual(probe.primaryAction, "toggle")
+        XCTAssertTrue(probe.updatable)
+        app.workspace.nodes[index].agent_probes = [probe]
+        let removed = await app.manageCLI(nodeID: "preview-mac", engine: "codex", action: "uninstall")
+        XCTAssertTrue(removed)
+        XCTAssertEqual(app.workspace.nodes[index].managedCLIs.first?.primaryAction, "install")
+    }
+
     @MainActor func testManageAgentsPreviewAndNativeScreenshots() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let preferences = Preferences(defaults: storage.defaults)
@@ -5106,6 +5128,13 @@ final class PaiCoTests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
+        let index = try XCTUnwrap(app.workspace.nodes.firstIndex { $0.id == mac.id })
+        app.workspace.nodes[index].agent_probes = [
+            .init(managed: true, latest_version: "0.179.0", engine: "codex", found: true, runnable: true, status: "update_available", version: "0.176.0"),
+            .init(managed: true, engine: "claude", found: true, runnable: false, status: "needs_login", version: "2.1.353"),
+            .init(managed: true, engine: "agy", found: false, runnable: false, status: "not_installed"),
+            .init(managed: true, progress: .init(action: "install", bytes: 32, total: 100), engine: "gemini", found: false, runnable: false, status: "not_installed")
+        ]
         for language in [Language.zh, .en] {
             preferences.language = language
             for style in [UIUserInterfaceStyle.light, .dark] {

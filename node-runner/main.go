@@ -37,6 +37,8 @@ import (
 )
 
 type engine struct {
+	managed    string
+	script     string
 	Executable string `json:"executable"`
 	// Legacy locally configured ZCode arguments; dispatch never supplies flags.
 	Args []string `json:"args,omitempty"`
@@ -48,6 +50,7 @@ type config struct {
 	workerID            string
 	routerBase          string
 	discovery           *agentDiscovery
+	toolbox             *toolbox
 	agyModels           *agyModelsCache
 	Server              string            `json:"server"`
 	UserID              string            `json:"user_id"`
@@ -105,6 +108,11 @@ func parseConfig(path string) (config, error) {
 	// Legacy allowed_repos whitelist is retired; tolerate it in old config files
 	// without blocking startup on stale or unmounted entries.
 	c.AllowedRepos = nil
+	data := c.StateDir
+	if c.DeviceType == "desktop" && filepath.Base(filepath.Dir(data)) == "node-state" {
+		data = filepath.Dir(filepath.Dir(data))
+	}
+	c.toolbox = newToolbox(data)
 	for name, e := range c.Engines {
 		if !slices.Contains(externalEngines, name) {
 			return c, fmt.Errorf("unsupported engine %s", name)
@@ -112,10 +120,14 @@ func parseConfig(path string) (config, error) {
 		if e.Executable == "" {
 			e.Executable = name
 		}
+		if protocol.ManagedCLI(name) {
+			delete(c.Engines, name)
+			continue
+		}
 		if resolved, available := resolveEngine(c.Engines, name); available {
 			e.Executable = resolved.Executable
 		}
-		if (name == "codex" || name == "claude" || isolatedCLI(name)) && len(e.Args) > 0 {
+		if isolatedCLI(name) && len(e.Args) > 0 {
 			return c, fmt.Errorf("%s has built-in safe adapter; custom args not accepted", name)
 		}
 		c.Engines[name] = e
@@ -144,7 +156,8 @@ func protectedTaskPath(path string) bool {
 	return false
 }
 func unsafeRepo(c config, path string) bool {
-	return filepath.Dir(path) == path || inside(path, c.StateDir) || inside(c.StateDir, path) || protectedTaskPath(path)
+	return filepath.Dir(path) == path || inside(path, c.StateDir) || inside(c.StateDir, path) ||
+		c.toolbox != nil && (inside(path, c.toolbox.root) || inside(c.toolbox.root, path)) || protectedTaskPath(path)
 }
 
 // A one-time, explicitly selected task directory still cannot be the
@@ -860,7 +873,17 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		// to the account's persistent skill cache.
 		cache = cache.turnCache(c.turnDir)
 	}
-	e, ok := resolveExecutionEngine(c, j.Engine)
+	var e engine
+	var ok bool
+	if c.toolbox != nil && protocol.ManagedCLI(j.Engine) {
+		var release func()
+		e, release, ok = c.toolbox.acquire(j.Engine)
+		if ok {
+			defer release()
+		}
+	} else {
+		e, ok = resolveExecutionEngine(c, j.Engine)
+	}
 	if !ok {
 		fail("engine is not configured or unavailable")
 		return
@@ -945,6 +968,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	agentEnv := safeEnv()
+	if c.toolbox != nil && protocol.ManagedCLI(j.Engine) {
+		agentEnv = managedEnv(e)
+	}
 	var home string
 	if c.shared != nil {
 		if j.AuthKind == "cli_login" {
@@ -1095,7 +1121,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			}
 			cmd = sharedCommand(ctx, c, e.Executable, args, files, approved)
 		} else {
-			cmd = exec.CommandContext(ctx, e.Executable, args...)
+			cmd = exec.CommandContext(ctx, e.Executable, e.commandArgs(args)...)
 			configureProcess(cmd)
 		}
 		cmd.Dir = project.dir
@@ -1343,7 +1369,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	}
 	// Register immediately with purely local metadata. Optional CLI queries
 	// are deferred until the server acknowledges the connection.
-	c.discovery = &agentDiscovery{}
+	c.discovery = &agentDiscovery{box: c.toolbox}
 	c.agyModels = &samples.agyModels
 	registration := samples.nodeSnapshot(ctx, c, true)
 	osVersion := cachedOSVersion()
@@ -1388,6 +1414,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	registration.WorkerLiveProgressSupported = true
 	registration.MessageResources = c.shared == nil || c.shared.box != nil
 	registration.ProbeAgentsSupported = c.shared == nil
+	registration.ManagedCLISupported = c.toolbox != nil
 	registration.UserCLISupported = c.shared != nil
 	if err = conn.send(registration); err != nil {
 		return err
@@ -1629,9 +1656,16 @@ func main() {
 	}
 	extendAgentPath()
 	if *probe {
-		var engines map[string]engine
-		_ = json.Unmarshal([]byte(os.Getenv("SKIFF_AGENT_CONFIG")), &engines)
-		_ = json.NewEncoder(os.Stdout).Encode(probeAgents(context.Background(), engines, true, *probeLocalOnly))
+		data := os.Getenv("SKIFF_DESKTOP_DATA")
+		if !filepath.IsAbs(data) {
+			root, err := os.UserConfigDir()
+			if err != nil {
+				log.Fatal(err)
+			}
+			data = filepath.Join(root, "PaiCo")
+		}
+		_, probes := reportAgentProbes(context.Background(), config{toolbox: newToolbox(data)}, *probeLocalOnly)
+		_ = json.NewEncoder(os.Stdout).Encode(probes)
 		return
 	}
 	if os.Getenv("CLOUD_NODE_SECRET") != "" {

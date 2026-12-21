@@ -124,6 +124,15 @@ func newDeviceOperations(ctx context.Context, c config, token string, conn *conn
 func (d *deviceOperations) idleForUpdate() bool {
 	d.conn.mu.Lock()
 	active := len(d.conn.activeWorkers)
+	if b := d.config.toolbox; b != nil {
+		b.mu.Lock()
+		for _, op := range b.operations {
+			if op.cancel != nil {
+				active++
+			}
+		}
+		b.mu.Unlock()
+	}
 	d.conn.mu.Unlock()
 	d.mu.Lock()
 	active += len(d.transfers) + len(d.sessions)
@@ -142,6 +151,10 @@ func (d *deviceOperations) handle(m protocol.Message) bool {
 	case protocol.ToolLoginStart, protocol.ToolLoginStatus, protocol.ToolLoginCancel, protocol.ToolLogout:
 		if validID.MatchString(m.RequestID) && d.config.shared == nil && m.Tool == "github" {
 			d.handleGithub(m)
+		}
+	case protocol.ManageCLI:
+		if validID.MatchString(m.RequestID) && d.config.shared == nil {
+			d.manageCLI(m)
 		}
 	case protocol.ProbeAgentsRequest:
 		if validID.MatchString(m.RequestID) {
@@ -355,7 +368,11 @@ func (d *deviceOperations) startSession(kind string, m protocol.Message) {
 		}
 		var err error
 		if kind == "terminal" {
-			err = runTerminal(ctx, s.input, m.Rows, m.Cols, output)
+			if m.Tool == "" {
+				err = runTerminal(ctx, s.input, m.Rows, m.Cols, output)
+			} else {
+				err = d.loginCLI(ctx, s.input, m, output)
+			}
 		} else {
 			err = runDesktop(ctx, c.VNCAddr, s.input, output)
 		}
@@ -394,6 +411,29 @@ func runTerminal(parent context.Context, input <-chan protocol.Message, rows, co
 	if err != nil {
 		return errors.New("local user shell unavailable")
 	}
+	return runPTY(parent, input, rows, cols, output, executable, args, terminalEnvironment())
+}
+
+func (d *deviceOperations) loginCLI(ctx context.Context, input <-chan protocol.Message, m protocol.Message, output func([]byte) error) error {
+	if d.config.toolbox == nil || !protocol.ManagedCLI(m.Tool) {
+		return errors.New("unsupported login")
+	}
+	e, release, ok := d.config.toolbox.acquire(m.Tool)
+	if !ok {
+		return errors.New("agent unavailable")
+	}
+	defer release()
+	args := map[string][]string{"codex": {"login", "--device-auth"}, "claude": {"auth", "login"}, "agy": {"login", "--no-browser"}}[m.Tool]
+	env := append(managedEnv(e), "NO_BROWSER=true", "TERM=xterm-256color")
+	err := runPTY(ctx, input, m.Rows, m.Cols, output, e.Executable, e.commandArgs(args), env)
+	if d.ctx.Err() == nil {
+		reportAgentProbesWithCache(d.ctx, d.config, false, d.config.agyModels)
+		_ = d.conn.heartbeat(protocol.Message{})
+	}
+	return err
+}
+
+func runPTY(parent context.Context, input <-chan protocol.Message, rows, cols uint16, output func([]byte) error, executable string, args, env []string) error {
 	term, err := pty.New()
 	if err != nil {
 		return err
@@ -410,7 +450,7 @@ func runTerminal(parent context.Context, input <-chan protocol.Message, rows, co
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	cmd := term.CommandContext(ctx, executable, args...)
-	cmd.Env = terminalEnvironment()
+	cmd.Env = env
 	cmd.Dir, _ = os.UserHomeDir()
 	if err = cmd.Start(); err != nil {
 		return err

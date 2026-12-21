@@ -1,0 +1,67 @@
+import { useRef, useState, type ReactNode } from "react";
+import { Ellipsis } from "lucide-react";
+import { api } from "../api";
+import type { AgentCapability, CLIAction, Node } from "../api/models";
+import { TerminalSession } from "./NodeActions";
+import { Modal, Toggle } from "./ui";
+import { DialogActions, Popover } from "./overlays";
+import { useToast } from "./Toast";
+
+export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children}: {
+  row: AgentCapability; name: string; node: Node; lang: "zh"|"en"; disabled: boolean;
+  toggle: (value: boolean) => Promise<boolean>; menu?: (close:()=>void)=>ReactNode; children?: ReactNode;
+}) {
+  const t = (zh:string,en:string) => lang === "zh" ? zh : en;
+  const { show } = useToast();
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open,setOpen] = useState(false), [confirm,setConfirm] = useState(false), [login,setLogin] = useState(false), [busy,setBusy] = useState(false);
+  const {status,progress,engine,version,latest_version} = row;
+  const active = progress && !progress.error;
+  const ready = status === "ready" || status === "update_available";
+  const update = status === "update_required" || status === "update_available";
+  const blocked = busy || disabled || !node.online;
+  const error = progress?.error || row.reason;
+  const reason = error === "checking" ? t("检查中…","Checking…") : error === "unsupported" ? t("不支持此系统","Unsupported platform") :
+    error === "network" ? t("下载失败，请检查网络","Download failed. Check your connection.") :
+    error === "integrity" ? t("安装包校验失败","Package verification failed") :
+    error === "busy" ? t("正在使用","In use") : error === "auth_check" ? t("登录检查失败","Sign-in check failed") :
+    error === "storage" ? t("请检查磁盘空间和权限","Check disk space and permissions") : error ? t("工具自检失败","Self-test failed") : "";
+  const label = active ? [progress.action === "uninstall" ? t("卸载中","Uninstalling") : progress.action === "update" ? t("更新中","Updating") : t("安装中","Installing"),
+    progress.total ? `${Math.floor(100*(progress.bytes||0)/progress.total)}%` : progress.bytes ? `${(progress.bytes/1048576).toFixed(1)} MB` : ""].join(" ") :
+    reason || (update ? t("有更新","Update available") : ready ? t("可用","Ready") : status === "needs_login" ? t("需登录","Sign-in required") : t("未安装","Not installed"));
+  async function act(action: CLIAction | boolean) {
+    if(blocked)return;
+    setBusy(true);
+    try {
+      if(typeof action === "boolean") await toggle(action);
+      else await api.manageNodeCLI(node.node_id,engine,action);
+    } catch(e) {
+      const message = String(e);
+      show(message.includes("CLI_DEFAULT") ? t("请先更改默认智能体","Change the default agent first") : message.includes("ACTIVE_WORKERS_EXIST") ? t("任务结束后可卸载","Wait for active tasks to finish") : t("操作失败，请重试","Action failed. Try again."),{tone:"error"});
+    } finally { setBusy(false); }
+  }
+  return <div className="agent-compact-row managed-cli">
+    <div className="agent-card-header">
+      <div className="agent-card-info"><strong>{name}</strong>
+        <div className="muted small" role="status">{[label,version && (update && latest_version ? `${version} → ${latest_version}` : version)].filter(Boolean).join(" · ")}</div>
+      </div>
+      {active ? progress.action !== "uninstall" && <button className="secondary ghost" disabled={blocked} onClick={()=>act("cancel")}>{t("取消","Cancel")}</button> : <>
+        {update && <button className="secondary" disabled={blocked} onClick={()=>act("update")}>{t("更新","Update")}</button>}
+        {ready ? <Toggle label={name} disabled={blocked} checked={!!node.agents.find(a=>a.kind===engine)?.enabled} onChange={act}/> :
+          status === "needs_login" ? <button className="secondary" disabled={blocked || !node.supports_terminal} title={!node.supports_terminal?t("请在电脑端开启终端","Enable terminal on this computer"):undefined} onClick={()=>setLogin(true)}>{t("登录","Sign in")}</button> :
+          !update && error !== "checking" && error !== "unsupported" && <button className="secondary" disabled={blocked} onClick={()=>act("install")}>{row.found ? t("重装","Reinstall") : t("安装","Install")}</button>}
+        {row.found && <button ref={anchor} className="icon-button agent-more" aria-label={`${name} · ${t("更多","More")}`} aria-expanded={open} onClick={()=>setOpen(!open)}><Ellipsis size={18}/></button>}
+      </>}
+    </div>
+    {ready && children}
+    {open && <Popover className="agent-menu" anchor={anchor} label={name} close={()=>setOpen(false)} placement="below">
+      {menu?.(()=>setOpen(false))}
+      <button className="danger" disabled={blocked} onClick={()=>{setOpen(false);setConfirm(true);}}>{t("卸载","Uninstall")}</button>
+    </Popover>}
+    {confirm && <Modal title={t(`卸载 ${name}？`,`Uninstall ${name}?`)} close={()=>setConfirm(false)}>
+      <p>{t("只移除托管程序，保留登录信息。","Only the managed program will be removed. Your sign-in data will be kept.")}</p>
+      <DialogActions><button className="secondary ghost" onClick={()=>setConfirm(false)}>{t("取消","Cancel")}</button><button className="danger" disabled={blocked} onClick={()=>{setConfirm(false);void act("uninstall");}}>{t("卸载","Uninstall")}</button></DialogActions>
+    </Modal>}
+    {login && <Modal title={`${name} · ${t("登录","Sign in")}`} close={()=>setLogin(false)}><TerminalSession node={node} lang={lang} login={engine} close={()=>setLogin(false)}/></Modal>}
+  </div>;
+}

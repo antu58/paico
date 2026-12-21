@@ -37,19 +37,51 @@ var agentVersionPattern = regexp.MustCompile(`\b[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-
 
 func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus {
 	p := protocol.AgentProbeStatus{Engine: input.Engine, Found: input.Found, Status: "not_installed", InteractiveApproval: input.Engine == "codex" && input.InteractiveApproval}
+	if input.Managed && protocol.ManagedCLI(input.Engine) {
+		p.Managed = true
+		if q := input.Progress; q != nil && protocol.CLIAction(q.Action) && q.Action != "cancel" && q.Bytes >= 0 && q.Total >= 0 && q.Bytes <= 1<<30 && q.Total <= 1<<30 {
+			clean := *q
+			switch clean.Error {
+			case "", "network", "integrity", "unsupported", "package", "self_test", "busy", "storage":
+			default:
+				clean.Error = "storage"
+			}
+			p.Progress = &clean
+		}
+		switch input.Reason {
+		case "unsupported", "checking", "auth_check", "self_test":
+			p.Reason = input.Reason
+		}
+		if p.Reason == "unsupported" {
+			p.Status = "unavailable"
+		}
+	}
 	if !p.Found {
 		return p
-	}
-	p.Available = input.Available || input.Runnable
-	p.Runnable = p.Available
-	p.Status = "unavailable"
-	if p.Available {
-		p.Status = "available"
 	}
 	p.Version = agentVersionPattern.FindString(input.Version)
 	if len(p.Version) > 64 {
 		p.Version = ""
 	}
+	p.Status = "unavailable"
+	if p.Managed {
+		if v := input.LatestVersion; len(v) <= 64 && agentVersionPattern.FindString(v) == v {
+			p.LatestVersion = v
+		}
+		if p.Version != "" && p.Reason == "" {
+			switch input.Status {
+			case "ready", "update_available":
+				if input.Available && input.Runnable {
+					p.Status, p.Available = input.Status, true
+				}
+			case "needs_login", "update_required":
+				p.Status = input.Status
+			}
+		}
+	} else if input.Available || input.Runnable {
+		p.Available, p.Status = true, "available"
+	}
+	p.Runnable = p.Available
 	levels := protocol.AgentThinkingLevels(p.Engine)
 	cleanThinking := func(level string) string {
 		if slices.Contains(levels, level) {

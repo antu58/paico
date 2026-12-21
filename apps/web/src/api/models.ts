@@ -29,7 +29,8 @@ export type AgentModel = { id: string; name?: string; owned_by?: string; is_defa
 export type AgentModelList = { data: AgentModel[]; default_model?: string; default_thinking?: string };
 export type CloudUsage = {bot_used_bytes:number; worker_used_bytes:number; free_bytes:number; quota_bytes:number; used_bytes:number};
 export type ChatDefaults = {chat?:CloudSelection|null; chat_engine?:string | null; chat_model?:string | null; chat_thinking?:string | null};
-export type AgentCapability = {engine: AgentKind; interactive_approval?:boolean; found: boolean; runnable: boolean; available?: boolean; status?: "available"|"unavailable"|"not_installed"; version?: string; default_model?: string; default_thinking?: string; models?: AgentModel[]};
+export type CLIAction = "install" | "update" | "cancel" | "uninstall";
+export type AgentCapability = {engine: AgentKind; managed?:boolean; reason?:string; latest_version?:string; progress?:{action:CLIAction;bytes?:number;total?:number;error?:string}; interactive_approval?:boolean; found: boolean; runnable: boolean; available?: boolean; status?: "available"|"unavailable"|"not_installed"|"needs_login"|"ready"|"update_available"|"update_required"; version?: string; default_model?: string; default_thinking?: string; models?: AgentModel[]};
 export type Agent = { agent_id: string; record_id?: string; kind: AgentKind; enabled: boolean; name?: string; command?: string;auth_status?:"authenticated"|"unauthenticated"|"not_required";ready?:boolean;quota?:AgentQuota; model?: string | null; thinking?: string | null; runnable?:boolean; reason?:string };
 export type DeviceType = "cloud" | "desktop" | "server" | "ios" | "android" | "browser";
 export type Node = {
@@ -515,6 +516,7 @@ export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceTool
   /** Current reference text, or null for a binary file. */
   skillReferenceContent?(skillId: string, path: string, signal?: AbortSignal): Promise<string | null>;
   chatResources(signal?: AbortSignal): Promise<CloudCatalog>;
+  manageNodeCLI(nodeId:string, engine:AgentKind, action:CLIAction):Promise<void>;
   probeNodeAgents(nodeId: string): Promise<AgentCapability[]>;
   resetCredits(nodeId:string,agentId:string,signal?:AbortSignal):Promise<ResetCredits>;
   consumeResetCredit(nodeId:string,agentId:string,creditId:string|null,idempotencyKey:string):Promise<ResetCreditResult>;

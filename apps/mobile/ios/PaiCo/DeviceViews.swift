@@ -180,6 +180,98 @@ private struct NodeRowMenu: View {
     }
 }
 
+private struct ManagedCLIRow: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    let node: Node
+    let probe: AgentProbe
+    var onEdit: (() -> Void)?
+    var onReset: (() -> Void)?
+    @State private var login = false
+    @State private var confirm = false
+    private var name: String { AgentProbe.label(probe.engine) }
+    private var agent: NodeAgent? { node.externalAgent(probe.engine) }
+    private var selected: Bool { node.default_worker_engine == probe.engine }
+
+    private var status: String {
+        if let op = probe.progress, probe.running {
+            if op.action == "uninstall" { return p.text("卸载中", "Uninstalling") }
+            let title = op.action == "update" ? p.text("更新中", "Updating") : p.text("安装中", "Installing")
+            if let total = op.total, total > 0 { return title + " \((op.bytes ?? 0) * 100 / total)%" }
+            return title + (op.bytes.map { " \($0 / 1048576) MB" } ?? "…")
+        }
+        switch probe.progress?.error ?? probe.reason {
+        case "checking": return p.text("检查中…", "Checking…")
+        case "network": return p.text("下载失败，请检查网络", "Download failed. Check your connection.")
+        case "integrity": return p.text("安装包校验失败", "Package verification failed")
+        case "unsupported": return p.text("不支持此系统", "Unsupported platform")
+        case "auth_check": return p.text("登录检查失败", "Sign-in check failed")
+        case "busy": return p.text("正在使用", "In use")
+        case "storage": return p.text("请检查磁盘空间和权限", "Check disk space and permissions")
+        case .some: return p.text("工具自检失败", "Self-test failed")
+        case nil: break
+        }
+        if probe.updatable { return p.text("有更新", "Update available") }
+        if probe.ready { return p.text("可用", "Ready") }
+        return probe.found ? p.text("需登录", "Sign-in required") : p.text("未安装", "Not installed")
+    }
+
+    private func act(_ action: String) {
+        Task { _ = await state.manageCLI(nodeID: node.id, engine: probe.engine, action: action) }
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).font(.system(size: 14, weight: .semibold))
+                Text([status, probe.version, probe.updatable ? probe.latest_version.map { "→ " + $0 } : nil]
+                    .compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(SkiffTheme.muted)
+                if probe.ready && !probe.running, let agent, agent.enabled {
+                    Text([agent.model, agent.thinking, selected ? p.text("默认执行", "Default") : nil]
+                        .compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(SkiffTheme.muted)
+                }
+            }
+            Spacer(minLength: 0)
+            if probe.updatable && !probe.running { Button(p.text("更新", "Update")) { act("update") } }
+            switch probe.primaryAction {
+            case "cancel": Button(p.text("取消", "Cancel")) { act("cancel") }
+            case "toggle":
+                Toggle(name, isOn: Binding(get: { agent?.enabled == true }, set: { enabled in
+                    Task { _ = await state.setAgentEnabled(nodeID: node.id, engine: probe.engine, enabled: enabled) }
+                })).labelsHidden().accessibilityIdentifier("skiff-agent-toggle-" + probe.engine)
+            case "login": Button(p.text("登录", "Sign in")) { login = true }.disabled(!node.canTerminal)
+            case "install": Button(probe.found ? p.text("重装", "Reinstall") : p.text("安装", "Install")) { act("install") }
+            default: EmptyView()
+            }
+            if probe.found && !probe.running {
+                Menu {
+                    if probe.ready, let agent {
+                        if let onEdit { Button(p.text("模型设置", "Model"), action: onEdit) }
+                        if let onReset { Button(p.text("重置卡", "Reset cards"), action: onReset).disabled(!agent.ready) }
+                        if agent.enabled || selected {
+                            Button(selected ? p.text("取消默认", "Clear default") : p.text("设为默认", "Set as default")) {
+                                Task { _ = await state.setDefaultWorker(nodeID: node.id, engine: selected ? nil : probe.engine) }
+                            }
+                        }
+                    } else if selected {
+                        Button(p.text("取消默认", "Clear default")) { Task { _ = await state.setDefaultWorker(nodeID: node.id, engine: nil) } }
+                    }
+                    Button(p.text("卸载", "Uninstall"), role: .destructive) { confirm = true }
+                } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                .accessibilityLabel(p.text("更多", "More"))
+            }
+        }
+        .font(.subheadline)
+        .frame(minHeight: 44)
+        .disabled(!node.online || state.busy)
+        .sheet(isPresented: $login) { NavigationStack { TerminalView(node: node, login: probe.engine) } }
+        .alert(p.text("卸载 \(name)？", "Uninstall \(name)?"), isPresented: $confirm) {
+            Button(p.text("取消", "Cancel"), role: .cancel) {}
+            Button(p.text("卸载", "Uninstall"), role: .destructive) { act("uninstall") }
+        } message: { Text(p.text("只移除托管程序，保留登录信息。", "Only the managed program will be removed. Your sign-in data will be kept.")) }
+    }
+}
+
 struct NodeAgentRow: View {
     @EnvironmentObject private var p: Preferences
     let agent: NodeAgent
@@ -190,6 +282,7 @@ struct NodeAgentRow: View {
     var onDelete: (() -> Void)? = nil
     var onResetCards: (() -> Void)? = nil
     var resetCardsDisabled = false
+    var managed: (Node, AgentProbe)? = nil
 
     var body: some View {
         let info = [agent.model ?? "", p.thinking(agent.thinking ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -197,6 +290,9 @@ struct NodeAgentRow: View {
         let groups = RemainingQuotaGroup.grouped(windows)
         let sharedQuota = agent.quota?.scope == "shared"
         VStack(alignment: .leading, spacing: 6) {
+            if let (node, probe) = managed {
+                ManagedCLIRow(node: node, probe: probe, onEdit: onEdit, onReset: onResetCards)
+            } else {
             HStack(spacing: 6) {
                 Text(agent.name.isEmpty ? AgentProbe.label(agent.engine) : agent.name)
                     .font(.system(size: 14, weight: .semibold))
@@ -250,6 +346,7 @@ struct NodeAgentRow: View {
                     .accessibilityLabel(p.text("更多", "More"))
                     .accessibilityIdentifier("skiff-agent-menu-" + agent.id)
                 }
+            }
             }
             if !groups.isEmpty {
                 VStack(alignment: .leading, spacing: 11) {
@@ -524,7 +621,7 @@ struct NodeDetail: View {
                                 }
                             }
 
-                            if node.visibleAgents.isEmpty {
+                            if node.visibleAgents.isEmpty && node.managedCLIs.isEmpty {
                                 let noCLI = node.canManageExternalAgents && node.registeredAgents.isEmpty &&
                                     AgentProbe.supportedEngines.allSatisfy { node.availability($0) == .notInstalled }
                                 SkiffCard {
@@ -544,7 +641,19 @@ struct NodeDetail: View {
                                 }
                             }
                             VStack(spacing: 10) {
-                                ForEach(node.visibleAgents) { agent in
+                                ForEach(node.managedCLIs, id: \.engine) { probe in
+                                    if let agent = node.externalAgent(probe.engine), probe.ready {
+                                        NodeAgentRow(agent: effectiveAgent(agent, node: node), online: node.online,
+                                                     onEdit: { editingAgent = agent },
+                                                     onResetCards: probe.engine == "codex" ? { resetCardsAgent = agent } : nil,
+                                                     managed: (node, probe))
+                                    } else {
+                                        ManagedCLIRow(node: node, probe: probe)
+                                            .padding(.horizontal, 14).padding(.vertical, 8)
+                                            .linearPanel(SkiffTheme.card, radius: 12)
+                                    }
+                                }
+                                ForEach(node.visibleAgents.filter { node.probe($0.engine)?.managed != true }) { agent in
                                     let selected = node.default_worker_engine == agent.engine
                                     NodeAgentRow(agent: effectiveAgent(agent, node: node), online: node.online,
                                                  selectedDefault: selected && node.visibleAgents.count > 1,
@@ -1058,6 +1167,9 @@ struct ManageAgentsView: View {
                     SkiffGroupedCard {
                         ForEach(Array(AgentProbe.supportedEngines.enumerated()), id: \.element) { index, engine in
                             if index > 0 { SkiffHairlineDivider() }
+                            if let node, let probe = node.probe(engine), probe.managed == true {
+                                ManagedCLIRow(node: node, probe: probe).padding(.horizontal, 14).padding(.vertical, 8)
+                            } else {
                             let enabled = node?.externalAgent(engine)?.enabled ?? false
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
@@ -1079,6 +1191,7 @@ struct ManageAgentsView: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                             .frame(minHeight: 52)
+                            }
                         }
                     }
                     if let issue {
@@ -1276,7 +1389,7 @@ private final class TerminalSession: ObservableObject {
     private var generation = 0
     private var preview = false
     private var pendingUTF8 = Data()
-    func start(state: AppState, node: Node) {
+    func start(state: AppState, node: Node, login: String?) {
         stop()
         output = ""; failure = nil; pendingUTF8 = Data()
         generation += 1
@@ -1290,7 +1403,8 @@ private final class TerminalSession: ObservableObject {
         task = Task { [weak self] in
             guard let self else { return }
             do {
-                let url = try await state.sessionURL(node: node, kind: "terminal")
+                var url = try await state.sessionURL(node: node, kind: "terminal")
+                if let login { url.append(queryItems: [URLQueryItem(name: "login", value: login)]) }
                 guard current == self.generation, !Task.isCancelled else { return }
                 let session = HTTPClient(gateway: state.gateway).transport
                 let ws = session.webSocketTask(with: url)
@@ -1353,6 +1467,7 @@ struct TerminalView: View {
     @State private var command = ""
     @FocusState private var commandFocused: Bool
     let node: Node
+    var login: String? = nil
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -1424,7 +1539,7 @@ struct TerminalView: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button(p.text("断开", "Disconnect")) { connection.stop(); dismiss() }
                 Menu {
-                    if !connection.connected { Button(p.text("连接", "Connect")) { connection.start(state: state, node: node) } }
+                    if !connection.connected { Button(p.text("连接", "Connect")) { connection.start(state: state, node: node, login: login) } }
                     Button(p.text("清屏", "Clear")) { connection.output = "" }
                 } label: {
                     Image(systemName: "ellipsis")
@@ -1433,7 +1548,7 @@ struct TerminalView: View {
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .onAppear { connection.start(state: state, node: node) }
+        .onAppear { connection.start(state: state, node: node, login: login) }
         .onDisappear { connection.stop() }
         .onChange(of: phase) { _, value in if value == .background { connection.stop() } }
     }

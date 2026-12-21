@@ -484,6 +484,7 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
     }
     var selected by rememberSaveable { mutableStateOf("") }
     var operation by remember { mutableStateOf<Pair<Node, NodeAction>?>(null) }
+    var login by remember { mutableStateOf<String?>(null) }
     var fileTarget by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
     fun current(target: Node) = model.workspace.nodes.find { it.node_id == target.node_id && it.created_at == target.created_at }
     var manageAgents by remember { mutableStateOf(false) }
@@ -536,14 +537,20 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
     }
     LaunchedEffect(node?.node_id, node?.created_at) {
         if (node == null) selected = ""
-        operation = null; manageAgents = false; agentEditor = null; resetCardsAgent = null; removeAgent = null; removeNode = null; renameNode = null; stunDialog = false
+        login = null; operation = null; manageAgents = false; agentEditor = null; resetCardsAgent = null; removeAgent = null; removeNode = null; renameNode = null; stunDialog = false
+    }
+    fun openLogin(target: Node, engine: String) {
+        manageAgents = false
+        login = engine
+        operation = target to NodeAction.Terminal
     }
     val action = operation
     val actionTarget = action?.first?.let(::current)
     if (action != null && actionTarget != null && ops != null) {
         ReportDetailVisibility(true)
-        BackHandler { operation = null }
-        NodeActionScreen(model, ops, actionTarget, action.second, wide) { operation = null }
+        fun closeSession() { operation = null; login = null }
+        BackHandler { closeSession() }
+        NodeActionScreen(model, ops, actionTarget, action.second, wide, login) { closeSession() }
         return
     }
     Split(model, wide, node != null, closeEngine ?: { selected = "" }, {
@@ -647,8 +654,15 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                                     Heading(model.t("智能体", "Agents")) {
                                         if (n.canManageExternalAgents()) ManageAgentsAction(model.display.english()) { manageAgents = true }
                                     }
-                                    val detailAgents = n.detailAgents
-                                    if (detailAgents.isEmpty()) {
+                                    val managed = n.agent_probes.filter { it.managed && n.canManageExternalAgents() }
+                                    val detailAgents = n.detailAgents.filter { agent -> managed.none { it.engine == agent.engine } }
+                                    managed.forEach { probe ->
+                                        Surface(shape = LinearTokens.lg, color = linear.navigation) {
+                                            ManagedCLIRow(model, n, probe, { openLogin(n, probe.engine) },
+                                                { agentEditor = it }, { resetCardsAgent = it })
+                                        }
+                                    }
+                                    if (detailAgents.isEmpty() && managed.isEmpty()) {
                                         val noCLI = n.canManageExternalAgents() && n.externalRegistrations.isEmpty() &&
                                             externalAgents.all { n.agentAvailability(it.first) == AgentAvailability.NotInstalled }
                                         Surface(
@@ -746,6 +760,11 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                             )
                             externalAgents.forEachIndexed { idx, (engine, label) ->
                                 if (idx > 0) HorizontalDivider(color = linear.floatingDivider)
+                                val managed = n.agent_probes.firstOrNull { it.engine == engine && it.managed }
+                                if (managed != null) {
+                                    ManagedCLIRow(model, n, managed, { openLogin(n, engine) })
+                                    return@forEachIndexed
+                                }
                                 val state = n.agentAvailability(engine)
                                 val enabled = n.externalAgent(engine)?.enabled == true
                                 Row(

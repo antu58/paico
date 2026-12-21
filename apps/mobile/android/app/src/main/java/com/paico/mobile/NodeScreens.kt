@@ -389,6 +389,90 @@ private fun AgentBadge(label: String, highlighted: Boolean = false) {
 }
 
 @Composable
+internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login: () -> Unit,
+                           edit: ((NodeAgent) -> Unit)? = null, reset: ((NodeAgent) -> Unit)? = null) {
+    val engine = probe.engine
+    val name = externalAgents.first { it.first == engine }.second
+    val agent = node.externalAgent(engine)
+    val current = node.default_worker_engine == engine
+    val enabled = node.online && !model.busy
+    var menu by remember(engine) { mutableStateOf(false) }
+    var confirm by remember(engine) { mutableStateOf(false) }
+    val progress = probe.progress
+    val status = when (progress?.error?.ifEmpty { null } ?: probe.reason) {
+        "checking" -> model.t("检查中…", "Checking…")
+        "unsupported" -> model.t("不支持此系统", "Unsupported platform")
+        "network" -> model.t("下载失败，请检查网络", "Download failed. Check your connection.")
+        "integrity" -> model.t("安装包校验失败", "Package verification failed")
+        "auth_check" -> model.t("登录检查失败", "Sign-in check failed")
+        "busy" -> model.t("正在使用", "In use")
+        "storage" -> model.t("请检查磁盘空间和权限", "Check disk space and permissions")
+        "" -> when {
+            probe.updatable -> model.t("有更新", "Update available")
+            probe.ready -> model.t("可用", "Ready")
+            probe.found -> model.t("需登录", "Sign-in required")
+            else -> model.t("未安装", "Not installed")
+        }
+        else -> model.t("工具自检失败", "Self-test failed")
+    }
+    val label = if (progress != null && probe.running) {
+        val title = when (progress.action) {
+            "uninstall" -> model.t("卸载中", "Uninstalling")
+            "update" -> model.t("更新中", "Updating")
+            else -> model.t("安装中", "Installing")
+        }
+        title + when {
+            progress.total > 0 -> " ${progress.bytes * 100 / progress.total}%"
+            progress.bytes > 0 -> " ${progress.bytes / 1048576} MB"
+            else -> "…"
+        }
+    } else status
+    Column(Modifier.fillMaxWidth().padding(horizontal = if (edit == null) 0.dp else 12.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = linear.ink)
+                Text(listOf(label, probe.version, probe.latest_version.takeIf { probe.updatable && it.isNotBlank() }?.let { "→ $it" }.orEmpty())
+                    .filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                if (probe.ready && agent?.enabled == true && edit != null) {
+                    val detail = listOfNotNull(agent.model, agent.thinking, model.t("默认执行", "Default").takeIf { current }).joinToString(" · ")
+                    if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                }
+            }
+            if (probe.updatable && !probe.running) LinearTextButton({ model.manageCLI(node, engine, "update") }, enabled = enabled) { Text(model.t("更新", "Update")) }
+            when (probe.primaryAction) {
+                "cancel" -> LinearTextButton({ model.manageCLI(node, engine, "cancel") }, enabled = enabled) { Text(model.t("取消", "Cancel")) }
+                "toggle" -> LinearSwitch(checked = agent?.enabled == true, enabled = enabled,
+                    onCheckedChange = { model.toggleAgent(node, engine, it) },
+                    modifier = Modifier.testTag("agent-switch-$engine").semantics { contentDescription = name })
+                "login" -> LinearTextButton(login, enabled = enabled && node.canTerminal) { Text(model.t("登录", "Sign in")) }
+                "install" -> LinearTextButton({ model.manageCLI(node, engine, "install") }, enabled = enabled) {
+                    Text(if (probe.found) model.t("重装", "Reinstall") else model.t("安装", "Install"))
+                }
+            }
+            if (probe.found && !probe.running) Box {
+                LinearIconAction(glyph = "⋯", description = model.t("更多操作", "More actions"), onClick = { menu = true },
+                    enabled = enabled, modifier = Modifier.testTag("cli-menu-$engine"))
+                LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (probe.ready && agent != null && edit != null) {
+                        LinearDropdownItem(text = model.t("模型设置", "Model"), onClick = { menu = false; edit(agent) })
+                        if (engine == "codex" && reset != null) LinearDropdownItem(text = model.t("重置卡", "Reset cards"), enabled = agent.ready,
+                            onClick = { menu = false; reset(agent) })
+                    }
+                    if (current || (probe.ready && agent?.enabled == true)) LinearDropdownItem(
+                        text = if (current) model.t("取消默认", "Clear default") else model.t("设为默认", "Set as default"),
+                        onClick = { menu = false; model.setDefaultWorker(node, if (current) null else engine) })
+                    LinearDropdownItem(text = model.t("卸载", "Uninstall"), danger = true, onClick = { menu = false; confirm = true })
+                }
+            }
+        }
+        if (probe.ready && agent?.enabled == true && edit != null) AgentQuotaLine(agent, model.display.english())
+    }
+    if (confirm) Confirm(model, model.t("卸载 $name？", "Uninstall $name?"),
+        model.t("只移除托管程序，保留登录信息。", "Only the managed program will be removed. Your sign-in data will be kept."),
+        { confirm = false }, { model.manageCLI(node, engine, "uninstall") })
+}
+
+@Composable
 internal fun NodeAgentCard(
     agent: NodeAgent, name: String, modelName: String, thinking: String, badges: List<String>, english: Boolean,
     enabled: Boolean, menuContent: @Composable ColumnScope.(close: () -> Unit) -> Unit
@@ -461,7 +545,7 @@ internal fun NodeAgentCard(
 }
 
 @Composable
-internal fun NodeActionScreen(model: AppModel, ops: NodeOperations, node: Node, action: NodeAction, wide: Boolean, close: () -> Unit) {
+internal fun NodeActionScreen(model: AppModel, ops: NodeOperations, node: Node, action: NodeAction, wide: Boolean, login: String? = null, close: () -> Unit) {
     Column(Modifier.fillMaxSize().background(linear.canvas)) {
         val title = when (action) {
             NodeAction.Terminal -> model.t("终端", "Terminal")
@@ -474,7 +558,7 @@ internal fun NodeActionScreen(model: AppModel, ops: NodeOperations, node: Node, 
             if (!model.foreground) {
                 LaunchedEffect(Unit) { close() }
             } else when (action) {
-                NodeAction.Terminal -> TerminalPanel(model, ops, node)
+                NodeAction.Terminal -> TerminalPanel(model, ops, node, login)
                 NodeAction.Desktop -> DesktopPanel(model, ops, node)
             }
         }
@@ -542,7 +626,7 @@ internal fun TransferContent(
 }
 
 @Composable
-private fun ColumnScope.TerminalPanel(model: AppModel, ops: NodeOperations, node: Node) {
+private fun ColumnScope.TerminalPanel(model: AppModel, ops: NodeOperations, node: Node, login: String?) {
     val demoPrefix = model.t("【预览】", "[Preview] ")
     var connected by remember { mutableStateOf(ops.demo) }
     var status by remember { mutableStateOf(if (ops.demo) "open" else "connecting") }
@@ -580,7 +664,7 @@ private fun ColumnScope.TerminalPanel(model: AppModel, ops: NodeOperations, node
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                         handler.post { if (alive.get()) { connected = false; status = "failed" } }
                     }
-                })
+                }, login)
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { status = "failed" }
         }

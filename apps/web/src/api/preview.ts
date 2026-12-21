@@ -1043,6 +1043,14 @@ export function createPreviewApi(
       return project.active_tasks ?? [];
     },
     chatResources: cloud.api.listCloudAgents,
+    async manageNodeCLI(nodeId,engine,action){
+      const state=load(),node=state.nodes.find(n=>n.node_id===nodeId),row=node?.agent_probes?.find(p=>p.engine===engine);
+      if(!node?.online||!row?.managed)throw Error("Device offline");
+      if(action==="cancel")delete row.progress;
+      else if(action==="uninstall")Object.assign(row,{found:false,available:false,runnable:false,version:undefined,status:"not_installed"});
+      else Object.assign(row,{found:true,version:row.latest_version||"1.0.0",status:row.available?"ready":"needs_login"});
+      save(state);listeners.forEach(listener=>listener());
+    },
     async probeNodeAgents(nodeId) {
       const state=load(),node=state.nodes.find(n=>n.node_id===nodeId);
       const zh=currentLanguage()==="zh";

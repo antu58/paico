@@ -31,9 +31,7 @@
   "node_id": "mac-studio",
   "name": "Mac Studio",
   "state_dir": "/Users/example/.skiff",
-  "engines": {
-    "codex": {"executable": "codex"}
-  }
+  "engines": {}
 }
 ```
 
@@ -42,7 +40,11 @@ python3 deploy/local/login.py node-owner@skiff.test --output deploy/local/.local
 SKIFF_TOKEN="$(cat deploy/local/.local/access.token)" ./bin/node-runner -config /path/to/node.json
 ```
 
-桌面与独立服务器节点自动发现已安装的标准 Agent；启用和就绪由服务端授权，启动配置中的 `engines` 用于本机显式适配器设置（优先于自动发现）。收到合法派工也可直接使用本机发现的 Codex、Claude Code、Gemini CLI、Agy、ZCode、GitHub Copilot CLI、Cursor CLI、Kimi Code CLI，无需重启或修改配置；未安装、不可执行及非标准名称仍被拒绝。注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。任务默认在 `state_dir/router-bot/` 内启动，依操作系统原生权限访问目录；显式路径（包括决策卡确认的路径）经根目录、节点状态和凭据目录安全校验后用于确定执行器工作目录。执行器产生的修改、未跟踪文件、Git 忽略文件和已有历史在原目录保留；框架不创建隔离副本、不代替用户提交或推送，任务结束和取消只清理运行器自己的会话与技能引用。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
+在设备详情安装 Codex、Claude Code、Gemini CLI 和 Agy，登录后可启用或禁用。实体电脑只执行托管版本，忽略这四款工具的 PATH、`engines` 和 `SKIFF_AGENT_CONFIG` 路径。ZCode、GitHub Copilot CLI、Cursor CLI、Kimi Code CLI 保留本机配置和自动发现。云电脑沿用容器配置。
+
+工具箱位于桌面应用用户数据或独立节点 `state_dir` 下的 `cli-toolbox/`。Codex 校验官方发布的 SHA-256，Agy 校验官方清单的 SHA-512；Claude Code 平台包和 Gemini CLI 校验 npm integrity，使用校验过 SHA-256 的私有 Node 24 离线安装，禁用包脚本。版本自检通过才切换 `current`，保留上一版及使用中的版本。卸载不清除官方登录目录。登录使用设备终端；Gemini 根据所选认证方式检查本地 OAuth 凭据或环境密钥，不发起计费请求。
+
+注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。任务默认在 `state_dir/router-bot/` 内启动，依操作系统原生权限访问目录；显式路径（包括决策卡确认的路径）经根目录、节点状态和凭据目录安全校验后用于确定执行器工作目录。执行器产生的修改、未跟踪文件、Git 忽略文件和已有历史在原目录保留；框架不创建隔离副本、不代替用户提交或推送，任务结束和取消只清理运行器自己的会话与技能引用。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
 
 Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，目录 0500、文件 0400，缓存命中仍重新验证哈希。删除/升级后由服务端通知回收；每个 Worker 的版本引用与退休记录持久化，等待用户确认及重连时仍保留，任务终态或取消后释放。文件权限不是同 UID 的硬沙箱，Codex 保留 `workspace-write` 原生沙箱，不传实际具有可写含义的 `--add-dir`，避免令 Skill 共享缓存变成可写目录。
 
@@ -88,9 +90,9 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 | `SKIFF_VNC_ADDR` | `vnc_addr` | `127.0.0.1:5900`，仅允许回环 IP |
 
 - 文件经 WebRTC DataChannel 直达本机（Pion WebRTC v4，显式启用 mDNS 查询兼容 Safari `.local` 候选）；服务端在内存转发 SDP/Trickle ICE、活跃进度与终态。流式写接收目录临时文件，验证 SHA-256 后以同文件系统原子发布并同名加序号；自动保存，无需确认。优先使用服务端下发的 `ice_servers`（含短期 TURN 凭据），由 ICE 优先直连、必要时经 TURN 转发加密数据包。25 秒建连超时，不通过 HTTP 中转文件。
-- `node-runner -probe-agents` 并发扫描当前 PATH 及常见本机安装目录，返回 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi` 的安装、就绪状态与版本、模型及思考强度能力。`-probe-agents -probe-local-only` 只读取本地安装、凭据和模型配置，不运行任何 Agent 子进程，版本留空。
-- 节点先以本地探测和快速硬件指标注册；收到 `registered` 后在后台补全 CLI 版本、模型、GPU 指标及 Agy 分组配额，完成即发送一次心跳，后续每 15 秒的保活心跳不等待探测完成。Agy 识别新版 `~/.gemini/antigravity-cli/antigravity-oauth-token`、旧版 Gemini 凭据及 API Key，优先读取新版设置；已有本地凭据时联网超时不影响就绪状态，明确未登录错误除外。后台复用 5 分钟内存模型列表缓存，凭据变化或显式完整扫描立即刷新；`agy usage` 的剩余百分比换算为已用百分比，分别呈现模型组的 5 小时与 7 天窗口，零值重置时间省略。注册及心跳不上传凭据、安装路径或命令参数。
-- 非云 runner 注册声明 `probe_agents_supported`；收到 `probe_agents_request` 后后台执行有界完整扫描（最多 4 个并发请求、每次 12 秒超时），回复同 `request_id` 的 `probe_agents_result` 及最新探测清单。连接内维护线程安全的本机可执行路径缓存，派工时重新校验已缓存路径，并在未命中时即时本机查找；迟到的后台探测不会覆盖较新的探测结果。探测不会阻塞任务调度，不接收远程命令、路径或参数。
+- `node-runner -probe-agents` 并发扫描托管工具箱（`SKIFF_DESKTOP_DATA` 指定应用数据目录）及其余工具的本机安装目录，返回 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi` 的安装、就绪状态与版本、模型及思考强度能力。`-probe-agents -probe-local-only` 只读取本地安装、凭据和模型配置，不运行任何 Agent 子进程，版本留空。
+- 节点先以本地探测和快速硬件指标注册；收到 `registered` 后在后台补全 CLI 版本、模型、GPU 指标及 Agy 分组配额，完成即发送一次心跳，后续每 15 秒的保活心跳不等待探测完成。Agy 识别新版 `~/.gemini/antigravity-cli/antigravity-oauth-token`、旧版 Gemini 凭据及 API Key，优先读取新版设置；托管 Agy 还须成功获取模型列表才能就绪。后台复用 5 分钟内存模型列表缓存，凭据变化或显式完整扫描立即刷新；`agy usage` 的剩余百分比换算为已用百分比，分别呈现模型组的 5 小时与 7 天窗口，零值重置时间省略。注册及心跳不上传凭据、安装路径或命令参数。
+- 非云 runner 注册声明 `probe_agents_supported`；收到 `probe_agents_request` 后后台执行有界完整扫描（最多 4 个并发请求、每次 12 秒超时），回复同 `request_id` 的 `probe_agents_result` 及最新探测清单。托管工具派工时锁定当前版本，其余工具在路径缓存未命中时重新查找；迟到的后台探测不会覆盖较新的探测结果。探测不会阻塞任务调度，不接收远程命令、路径或参数。
 - Codex 重置卡按需调用本机已安装的 `codex app-server`（stdio v2 JSON-RPC），沿用 `CODEX_HOME` 及代理环境。查询读取重置卡及额度；兑换携带单次幂等键，收到结果后复读额度。官方额度快照立即用于 RPC 响应和后续心跳，无官方数据时省略额度，不扫描本地转录。单次调用最多 20 秒，结束时关闭 stdin 并回收子进程。
 
 - 终端采用 go-pty 打开当前本机用户 shell（Unix `SHELL` 或 `/bin/sh`，Windows 为 ComSpec/CMD），按实际屏幕尺寸转发，关闭会话时回收 PTY 及 shell。环境仅传递必要的终端环境变量。

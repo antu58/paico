@@ -104,6 +104,12 @@ const proxyFor = (url: string) =>
 const providerProxy = async () =>
   await proxyFor("https://generativelanguage.googleapis.com/").catch(()=>undefined)
     || await proxyFor("https://api.openai.com/").catch(()=>undefined);
+function runnerProxy(proxy?:string,directHosts:string[]=[]){
+  if (proxy || connection.proxyMode !== "system") return proxyEnvironment(proxy,directHosts);
+  const env=process.env;
+  const fallback=env.HTTPS_PROXY||env.https_proxy||env.ALL_PROXY||env.all_proxy||env.HTTP_PROXY||env.http_proxy;
+  return proxyEnvironment(fallback,[...directHosts,...(env.NO_PROXY||env.no_proxy||"").split(",").filter(Boolean)]);
+}
 async function applyProxy() {
   await desktopSession().setProxy({ mode: "system" });
   // Reapply the latest configuration before resolving or opening connections.
@@ -182,7 +188,7 @@ async function probeLocalAgents(options?:AgentProbeOptions): Promise<AgentProbe[
   const proxy=localOnly?undefined:await providerProxy();
   return new Promise((resolve,reject)=>{
     execFile(runnerBinary(), localOnly?["-probe-agents","-probe-local-only"]:["-probe-agents"], {
-      env:{...runnerEnvironment(process.env),...proxyEnvironment(proxy,[])},
+      env:{...runnerEnvironment(process.env),...(localOnly?proxyEnvironment():runnerProxy(proxy)),SKIFF_DESKTOP_DATA:app.getPath("userData")},
       timeout:localOnly?5_000:15_000,maxBuffer:1024<<10,windowsHide:true,
     },(error,stdout,stderr)=>{
       if(error){
@@ -293,6 +299,7 @@ async function startRunner() {
     // runner will resolve the configured engines and report their availability.
   }
   for (const a of settings.agents.filter((a) => a.enabled && agentKinds.includes(a.kind))) {
+    if (["codex","claude","gemini","agy"].includes(a.kind)) continue;
     if (!probes) {
       selected[a.kind] = engines[a.kind] || { executable: a.kind };
       continue;
@@ -335,7 +342,7 @@ async function startRunner() {
   runner = spawn(runnerBinary(), ["-config", configPath], {
     env: {
       ...runnerEnvironment(process.env),
-      ...proxyEnvironment(proxy, directHosts),
+      ...runnerProxy(proxy, directHosts),
       SKIFF_TOKEN: activeConfig.token,
       SKIFF_RECEIVED_DIR: currentReceiveDir(),
       SKIFF_VNC_ADDR: process.env.SKIFF_VNC_ADDR || "127.0.0.1:5900",

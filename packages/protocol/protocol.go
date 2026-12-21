@@ -53,6 +53,8 @@ const (
 // A probe request carries only RequestID. The result echoes that ID and
 // carries DetectedEngines and AgentProbes (or Error on failure).
 const (
+	ManageCLI             = "manage_cli"
+	ManageCLIResult       = "manage_cli_result"
 	ProbeAgentsRequest    = "probe_agents_request"
 	ProbeAgentsResult     = "probe_agents_result"
 	AgentProbeBusy        = "AGENT_PROBE_BUSY"
@@ -399,9 +401,35 @@ func AgentThinkingLevels(engine string) []string {
 	}
 }
 
+func ManagedCLI(name string) bool {
+	switch name {
+	case "codex", "claude", "gemini", "agy":
+		return true
+	}
+	return false
+}
+
+func CLIAction(action string) bool {
+	switch action {
+	case "install", "update", "cancel", "uninstall":
+		return true
+	}
+	return false
+}
+
+type CLIProgress struct {
+	Action string `json:"action"`
+	Bytes  int64  `json:"bytes,omitempty"`
+	Total  int64  `json:"total,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
 // AgentProbeStatus describes local installation and login/model readiness
 // without transmitting executable paths, arguments or credentials.
 type AgentProbeStatus struct {
+	Managed             bool                   `json:"managed,omitempty"`
+	LatestVersion       string                 `json:"latest_version,omitempty"`
+	Progress            *CLIProgress           `json:"progress,omitempty"`
 	InteractiveApproval bool                   `json:"interactive_approval"`
 	Engine              string                 `json:"engine"`
 	Found               bool                   `json:"found"`
@@ -432,6 +460,7 @@ type Message struct {
 	SecretBox                   *SecretBox          `json:"secret_box,omitempty"`
 	UserCLISupported            bool                `json:"user_cli_supported,omitempty"`
 	WorkerLiveProgressSupported bool                `json:"worker_live_progress_supported,omitempty"`
+	ManagedCLISupported         bool                `json:"managed_cli_supported,omitempty"`
 	ProbeAgentsSupported        bool                `json:"probe_agents_supported,omitempty"`
 	LiveProgress                *WorkerLiveProgress `json:"live_progress,omitempty"`
 	WorkerProgress              bool                `json:"worker_progress,omitempty"`

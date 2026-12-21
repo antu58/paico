@@ -13,6 +13,7 @@ import (
 // configuration or standard CLI names on PATH enter this cache. No network
 // queries or child processes run under its mutex.
 type agentDiscovery struct {
+	box   *toolbox
 	mu    sync.Mutex
 	paths map[string]engine
 	seq   uint64
@@ -30,6 +31,9 @@ func (d *agentDiscovery) scan(c config, localOnly bool) (map[string]engine, uint
 	configured := configuredAgents(c)
 	resolved := make(map[string]engine, len(externalEngines))
 	for _, name := range externalEngines {
+		if c.toolbox != nil && protocol.ManagedCLI(name) {
+			continue
+		}
 		if _, explicit := configured[name]; c.shared != nil && !explicit {
 			continue
 		}
@@ -65,6 +69,9 @@ func (d *agentDiscovery) applyLatest(m *protocol.Message) {
 	}
 	if d.probes != nil {
 		m.DetectedEngines, m.AgentProbes = d.detected, d.probes
+		if d.box != nil {
+			d.box.applyProgress(m)
+		}
 	}
 }
 
@@ -100,6 +107,9 @@ func (d *agentDiscovery) resolveExternal(name string) (engine, bool) {
 func resolveExecutionEngine(c config, name string) (engine, bool) {
 	if !slices.Contains(externalEngines, name) {
 		return engine{}, false
+	}
+	if c.toolbox != nil && protocol.ManagedCLI(name) {
+		return c.toolbox.resolve(name)
 	}
 	configured := configuredAgents(c)
 	if _, explicit := configured[name]; explicit {

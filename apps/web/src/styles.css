@@ -3347,6 +3347,13 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .hardware-detail > span { display:inline-flex; align-items:center; gap:6px; background: var(--subtle-fill); border-radius:5px; padding:5px 8px; }
 .device-status .status-dot { flex:none; }
 .agent-compact-row, .device-tool { min-width:0; border:1px solid var(--line); border-radius:10px; background:var(--sidebar); padding:7px 12px; margin-bottom:8px; }
+.managed-cli .agent-card-info { overflow-wrap:anywhere; }
+.managed-cli .agent-card-header > button { flex:none; }
+@media (pointer:coarse) {
+  .managed-cli .agent-card-header > button:not(.toggle) { min-height:44px; min-width:44px; }
+  .managed-cli .toggle { position:relative; }
+  .managed-cli .toggle::after { content:""; position:absolute; inset:-12px -5px; }
+}
 .agent-card-header { display:flex; align-items:center; gap:10px; min-width:0; }
 .agent-card-info { flex:1; min-width:0; overflow:hidden; }
 .agent-compact-row .agent-more,

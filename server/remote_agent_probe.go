@@ -20,7 +20,7 @@ type agentProbePending struct {
 	received bool
 }
 
-func (a *app) probeNodeAgents(w http.ResponseWriter, r *http.Request) {
+func (a *app) personalAgentNode(r *http.Request) *nodeConn {
 	a.requireOwner(r)
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
 	require(validNode.MatchString(node), 404, "device not found")
@@ -37,6 +37,37 @@ func (a *app) probeNodeAgents(w http.ResponseWriter, r *http.Request) {
 	n := a.nodes[nodeKey(p.UserID, node)]
 	a.nodesMu.Unlock()
 	require(online && n != nil && n.generation == generation && n.expiresAt.Load() > time.Now().UnixNano(), 409, "AGENT_PROBE_OFFLINE: 设备离线")
+	return n
+}
+
+func (a *app) manageNodeCLI(w http.ResponseWriter, r *http.Request) {
+	n := a.personalAgentNode(r)
+	require(n.managedCLISupported, 409, "CLI_UNSUPPORTED: 请更新电脑端")
+	p, ctx, node, tool := who(r), r.Context(), r.PathValue("nodeId"), r.PathValue("tool")
+	require(protocol.ManagedCLI(tool) && r.URL.RawQuery == "", 400, "invalid CLI")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == "GET" {
+		probe, _, _ := agentProbeFor(ctx, a.db, p.UserID, node, tool)
+		require(probe.Managed, 409, "CLI_UNSUPPORTED")
+		jsonOut(w, 200, probe)
+		return
+	}
+	i := readInputLimit(w, r, 256)
+	action := configString(i, "action")
+	require(len(i) == 1 && protocol.CLIAction(action), 400, "invalid CLI action")
+	if action == "uninstall" {
+		require(!exists(ctx, a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND node_id=$2 AND engine=$3 AND status IN "+collaborationActive, p.UserID, node, tool), 409, "ACTIVE_WORKERS_EXIST: 该智能体仍有任务正在执行")
+		require(!exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND default_worker_engine=$3", p.UserID, node, tool), 409, "CLI_DEFAULT: 请先更改默认智能体")
+	}
+	m := n.deviceRPC(ctx, protocol.Message{Type: protocol.ManageCLI, Tool: tool, Status: action}, 5*time.Second, "CLI")
+	require(m.Error != "busy", 409, "CLI_BUSY: 正在处理该工具")
+	require(m.Error == "", 409, "CLI_UNAVAILABLE: 设备暂不支持此操作")
+	jsonOut(w, 202, map[string]string{"action": action})
+}
+
+func (a *app) probeNodeAgents(w http.ResponseWriter, r *http.Request) {
+	n := a.personalAgentNode(r)
+	ctx, node := r.Context(), r.PathValue("nodeId")
 	require(n.probeAgentsSupported, 409, "AGENT_PROBE_UNSUPPORTED: 设备当前版本暂不支持远程扫描")
 
 	m := n.deviceRPC(ctx, protocol.Message{Type: protocol.ProbeAgentsRequest}, agentProbeTimeout, "AGENT_PROBE")

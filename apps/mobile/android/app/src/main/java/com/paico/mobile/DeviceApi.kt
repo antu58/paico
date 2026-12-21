@@ -95,9 +95,9 @@ class DeviceApi(internal val auth: AuthClient) {
         return auth.request("/api/v1/nodes/${enc(node)}/session-ticket", "POST", json("kind" to kind))
             .asJsonObject.str("ticket").also { require(it.isNotBlank()) }
     }
-    internal fun socket(node: String, kind: String, ticket: String, listener: WebSocketListener): WebSocket {
+    internal fun socket(node: String, kind: String, ticket: String, listener: WebSocketListener, login: String? = null): WebSocket {
         require(kind in listOf("terminal", "desktop"))
-        val builder = request("/ws/$kind/${enc(node)}?ticket=${enc(ticket)}")
+        val builder = request("/ws/$kind/${enc(node)}?ticket=${enc(ticket)}" + (login?.let { "&login=${enc(it)}" } ?: ""))
         if (kind == "desktop") builder.header("Sec-WebSocket-Protocol", "binary")
         return http.newWebSocket(builder.build(), listener)
     }
