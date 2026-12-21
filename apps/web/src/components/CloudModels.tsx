@@ -20,7 +20,7 @@ function useDirectory() {
   return shared??local;
 }
 
-function useCatalog(client:CloudAgentsApi,revision:number,offline?:boolean,warm=false) {
+export function useCatalog(client:CloudAgentsApi,revision:number,offline?:boolean,warm=false) {
   const cache=useDirectory();
   const [catalog,set]=useState<CloudCatalog>();
   const [failure,fail]=useState<unknown>();
@@ -44,7 +44,7 @@ function useCatalog(client:CloudAgentsApi,revision:number,offline?:boolean,warm=
   },[client,revision,offline,read,cache,warm]);
   function commit(role:"chat"|"exec",value:CloudSelection|null){
     version.current++;
-    set(old=>old&&({...old,[role]:value??(role==="chat"?null:undefined)}));
+    set(old=>old&&({...old,[role]:value,[role+"_inherited"]:false}));
   }
   return {catalog,cache,failure,reading,commit,offline,retry:()=>reload(x=>x+1)};
 }
@@ -117,7 +117,7 @@ function ModelPicker({client,lang,title,value,role,save,close,source}:Picker & {
   const loading=!!key&&!offline&&!response&&(attempt>0||!fresh(snapshot));
   const locked=saving||offline||reading||!!failure;
   const ready=!!account&&!locked&&!loading&&!response?.error;
-  const valid=draft===null ? role!=="chat"&&!saving&&!offline : ready&&model&&(!choice?.thinking||levels.includes(choice.thinking));
+  const valid=draft===null ? !saving&&!offline : ready&&model&&(!choice?.thinking||levels.includes(choice.thinking));
   const err=failure||response?.error;
   const needAccount=!!failure||!account;
   const code=cloudErrorCode(err);
@@ -183,7 +183,7 @@ function ModelPicker({client,lang,title,value,role,save,close,source}:Picker & {
           :ready&&model&&!levels.length&&choice?.thinking&&<button className="secondary" onClick={()=>edit(modelSelection(account!.id,model))}>{t("恢复默认","Use default")}</button>}
       </div>}
       {saveError&&<div role="alert" className="cloud-error">{saveError}</div>}
-      {role!=="chat"&&choice&&<button className="secondary" disabled={saving} onClick={()=>edit(null)}>{role==="exec"?t("清除","Clear"):t("恢复继承","Inherit")}</button>}
+      {choice&&value&&(!role||!catalog?.[`${role}_inherited`])&&<button className="secondary" disabled={saving} onClick={()=>edit(null)}>{role&&catalog?.chat_inherited===undefined?t("清除","Clear"):t("跟随默认","Follow default")}</button>}
     </div>
   </Modal>;
 }
@@ -192,7 +192,7 @@ export function ChatOverride({client,lang,title,value,save,disabled,revision}:Om
   const [open,show]=useState(false);
   const t=cloudText(lang);
   return <>
-    <button className="cloud-choice" disabled={disabled} onClick={()=>show(true)}><span>{title}</span><small>{value?.model||t("继承","Inherit")}</small><ChevronRight size={15}/></button>
+    <button className="cloud-choice" disabled={disabled} onClick={()=>show(true)}><span>{title}</span><small>{value?.model||t("跟随默认","Follow default")}</small><ChevronRight size={15}/></button>
     {open&&<OverrideDialog offline={disabled} client={client} lang={lang} title={title} value={value} save={save} revision={revision} close={()=>show(false)}/>}
   </>;
 }
@@ -202,9 +202,12 @@ function OverrideDialog(props:Picker&{revision:number;offline?:boolean}){
 }
 
 export function CloudModelSettings({client,lang,offline,onProjection,revision}:Panel){
-  const t=cloudText(lang);
   const source=useCatalog(client,revision,offline,true);
-  const {catalog,failure,retry}=source;
+  return <DefaultModels {...{client,lang,source,onProjection}}/>;
+}
+export function DefaultModels({client,lang,source,onProjection,system=false}:Pick<Panel,"client"|"lang"|"onProjection">&{source:ReturnType<typeof useCatalog>;system?:boolean}){
+  const t=cloudText(lang);
+  const {catalog,failure,retry,offline}=source;
   const [dialog,open]=useState<"chat"|"exec">();
   const title=(role:"chat"|"exec")=>role==="chat"?t("默认对话模型","Default chat model"):t("默认执行模型","Default execution model");
   if(!catalog&&!failure&&!offline)return <span className="cloud-spinner"/>;
@@ -214,7 +217,10 @@ export function CloudModelSettings({client,lang,offline,onProjection,revision}:P
       const value=catalog?.[role];
       const account=catalog?.accounts.find(a=>a.id===value?.account_id&&usable(a));
       const name=account?displayName(account):value?t("需重新选择","Choose again"):t("未设置","Not set");
-      return <Section key={role} title={role==="chat"?t("默认对话","Default chat"):t("默认执行","Default execution")}>
+      const heading=system
+        ?role==="chat"?t("系统默认对话","System default chat"):t("系统默认执行","System default execution")
+        :role==="chat"?t("默认对话","Default chat"):t("默认执行","Default execution");
+      return <Section key={role} title={heading+(value&&catalog?.[`${role}_inherited`]?t(" · 跟随默认"," · Following default"):"")}>
         <button className="cloud-default cloud-choice" disabled={offline||!!failure} aria-label={title(role)}
           aria-describedby={`default-${role}`} onClick={()=>open(role)}>
           <span id={`default-${role}`}>
@@ -227,9 +233,10 @@ export function CloudModelSettings({client,lang,offline,onProjection,revision}:P
     })}
     {dialog&&<ModelPicker client={client} lang={lang} title={title(dialog)} source={source} value={catalog?.[dialog]} role={dialog}
       close={()=>open(undefined)} save={async value=>{
-        await client.updateCloudPreferences(dialog==="chat"?{chat:value!}:{exec:value});
+        await client.updateCloudPreferences(dialog==="chat"?{chat:value}:{exec:value});
         source.commit(dialog,value);
         source.cache.resetListing();
+        source.retry();
         onProjection();
         return true;
       }}/>}

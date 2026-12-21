@@ -362,8 +362,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const applyCloudProjection: CloudProjectionChange = () => { void refreshCloudSetup(); };
   async function handleCloudConflict(error: unknown) {
     if (!isCloudConflict(error,"CLOUD_AGENT_SETUP_REQUIRED")) return false;
-    setEngineOpen(true);
-    const hint = lang === "zh" ? "请配置派派引擎模型后重试。" : "Set up your Pai Engine models, then try again.";
+    const hint = lang === "zh" ? "云端模型不可用，请选择其他模型或联系管理员。" : "Choose another cloud model or contact your administrator.";
     await refreshCloudSetup();
     noticeError(hint);
     return true;

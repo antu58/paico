@@ -250,68 +250,13 @@ it("shows a single grouped quota tooltip on hover or tap and retains the ungroup
  }finally{vi.unstubAllGlobals();}
 });
 
-it("uses only the platform-opened cloud agents, configures their own probe models and changes the default without management or deletion",async()=>{
- const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed"),{reduceWorkspace}=await import("../api/preview");
- let state=previewSeed();
- const cloud=state.nodes.find(n=>n.type==="cloud")!;
- cloud.agents.push(
-  {agent_id:"cloud-hidden",kind:"claude",enabled:false,ready:true},
-  {agent_id:"cloud-not-ready",kind:"zcode",enabled:true,ready:false},
- );
- cloud.agent_probes=[...cloud.agent_probes!,previewAgentProbes.find(p=>p.engine==="codex")!];
- const draw=()=>root.render(<NodeView node={state.nodes.find(n=>n.node_id===cloud.node_id)!} state={state} lang="en" mutate={mutate} openList={()=>{}}/>);
- const mutate=vi.fn<import("./BotView").Mutate>(async action=>{state=reduceWorkspace(state,action);draw();return true;});
- const card=(name:string)=>[...host.querySelectorAll(".agent-compact-row")].find(c=>c.querySelector(".agent-name")?.textContent===name)!;
- const openMenu=async(name:string)=>{
-  await act(async()=>card(name).querySelector<HTMLButtonElement>(".agent-more")!.click());
-  return [...document.querySelectorAll<HTMLButtonElement>(".agent-menu button")];
- };
- const names=()=>[...host.querySelectorAll(".agent-name")].map(n=>n.textContent);
- vi.stubGlobal("ResizeObserver",class{observe(){} disconnect(){}});
- try{
-  await act(async()=>draw());
-  expect(names()).toEqual(["Codex","Agy"]);
-  expect(host.querySelector(".node-add-agent")).toBeNull();
-  expect(card("Codex").querySelector(".agent-default-pill")).not.toBeNull();
-  expect(card("Agy").querySelector(".agent-model-line")?.textContent).toBe("agy/standard · Medium");
-  expect(card("Codex").querySelector(".agent-model-line")?.textContent).toBe("codex/standard · Medium");
-  expect(card("Agy").querySelector(".quota-scope-label")?.textContent).toBe("Shared quota");
-  expect([...card("Agy").querySelectorAll(".quota-group-title")].map(e=>e.textContent)).toEqual(["Gemini Models","Claude and GPT models"]);
-  expect([...card("Agy").querySelectorAll(".quota-percent")].map(e=>e.textContent)).toEqual(["89%","96%","100%","100%"]);
-  await act(async()=>card("Agy").querySelector<HTMLButtonElement>(".quota-window")!.click());
-  const tooltip=document.querySelector('[role="tooltip"]')!;
-  expect(tooltip.textContent).toContain("Shared quota");
-  expect(tooltip.textContent).toContain("7-day window: 89% remaining");
-  act(()=>document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true})));
-  const [configure,setDefault]=await openMenu("Agy");
-  expect([configure.textContent,setDefault.textContent]).toEqual(["Model","Set as default"]);
-  expect(document.querySelectorAll(".agent-menu button")).toHaveLength(2);
-  await act(async()=>configure.click());
-  const dialog=document.querySelector("dialog")!;
-  const [model,thinking]=dialog.querySelectorAll("select");
-  expect([...model.options].map(o=>o.value)).toEqual(["agy/standard","agy/fast"]);
-  expect([...thinking.options].map(o=>o.value)).toEqual(["low","medium","high","xhigh"]);
-  change(thinking,"high");
-  await act(async()=>dialog.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
-  expect(card("Agy").querySelector(".agent-model-line")?.textContent).toBe("agy/standard · High");
-  expect(mutate).toHaveBeenLastCalledWith(expect.objectContaining({type:"node.agent.save",node_id:cloud.node_id,agent:expect.objectContaining({kind:"agy",model:"agy/standard",thinking:"high"})}));
-  const agyMenu=await openMenu("Agy");
-  await act(async()=>agyMenu[1].click());
-  expect(mutate).toHaveBeenLastCalledWith({type:"node.default-worker",node_id:cloud.node_id,engine:"agy"});
-  expect(card("Agy").querySelector(".agent-default-pill")).not.toBeNull();
-  expect(card("Codex").querySelector(".agent-default-pill")).toBeNull();
-  expect((await openMenu("Agy")).map(b=>b.textContent)).toEqual(["Model"]);
-  act(()=>document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true})));
-  const codexMenu=await openMenu("Codex");
-  await act(async()=>codexMenu.find(b=>b.textContent==="Set as default")!.click());
-  expect(mutate).toHaveBeenLastCalledWith({type:"node.default-worker",node_id:cloud.node_id,engine:"codex"});
-  expect(card("Codex").querySelector(".agent-default-pill")).not.toBeNull();
-  state.nodes=state.nodes.map(n=>n.node_id===cloud.node_id?{...n,agents:n.agents.map(a=>a.kind==="codex"?a:{...a,enabled:false})}:n);
-  await act(async()=>draw());
-  expect(names()).toEqual(["Codex"]);
-  expect(host.querySelector(".agent-default-pill")).toBeNull();
-  expect((await openMenu("Codex")).map(b=>b.textContent)).toEqual(["Model","Reset cards"]);
- }finally{vi.unstubAllGlobals();}
+it("665 never exposes cached cloud subscription percentages or device actions",async()=>{
+ const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+ const state=previewSeed(),cloud=state.nodes.find(n=>n.type==="cloud")!;
+ expect(cloud.agents.some(a=>a.quota?.windows?.length)).toBe(true);
+ await act(async()=>root.render(<NodeView node={cloud} state={state} lang="en" mutate={vi.fn()} openList={()=>{}}/>));
+ expect(host.querySelector(".quota-percent,.quota-track,.agent-compact-row,.node-add-agent")).toBeNull();
+ expect(host.textContent).not.toContain("Shared quota");
 });
 
 it("reconfigures an actual remote-mode local runner after a stop cleared its native configuration",async()=>{

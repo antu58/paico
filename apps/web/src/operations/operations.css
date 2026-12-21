@@ -62,6 +62,8 @@
   .ops-heading[aria-busy=true] .ops-refresh svg, .ops-empty[aria-busy=true] svg { animation: ops-spin 1s linear infinite; }
 }
 .ops-strong { font-weight: 550; }
+.ops-provider-defaults .cloud-accounts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); gap:16px; margin-bottom:24px; }
+.ops-provider-defaults .section { min-width:0; }
 .ops-shell progress { display: block; margin-top: 5px; width: min(100%, 150px); height: 5px; border: none; accent-color: var(--accent); }
 .ops-shell progress::-webkit-progress-bar { background: var(--line-strong); border-radius: 4px; }
 .ops-shell progress::-webkit-progress-value { background: var(--accent); border-radius: 4px; }

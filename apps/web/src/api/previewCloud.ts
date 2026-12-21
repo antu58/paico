@@ -15,11 +15,11 @@ export function createPreviewCloud(scenario:PreviewCloudScenario|undefined,chang
     {id:"key_studio",name:"Studio",provider:"openai-completions",status:"ready"},
     {id:"key_east",name:"East",provider:"openai-completions",status:"ready"},
   ];
-  let chat:CloudSelection|null = scenario==="unconfigured"||!accounts.length?null:{account_id:"oauth_google",model:"gemini-pro",thinking:"medium"};
-  let exec:CloudSelection|undefined;
+  const systemChat:CloudSelection|null = scenario==="unconfigured"||!accounts.length?null:{account_id:"oauth_google",model:"gemini-pro",thinking:"medium"};
+  let chat:CloudSelection|null=null,exec:CloudSelection|undefined;
   const fail=()=>new RemoteRequestError("Invalid selection",409,undefined,"INVALID_CLOUD_SELECTION");
   const api:CloudAgentsApi={
-    async listCloudAgents(signal){signal?.throwIfAborted();return {accounts,chat,exec};},
+    async listCloudAgents(signal){signal?.throwIfAborted();return {accounts,chat:chat??systemChat,exec,chat_inherited:!chat,exec_inherited:!exec};},
     async cloudModels(id,signal){
       signal?.throwIfAborted();
       const a=accounts.find(a=>a.id===id);
@@ -37,5 +37,5 @@ export function createPreviewCloud(scenario:PreviewCloudScenario|undefined,chang
     },
   };
   return {api,setup:()=>scenario?{user_managed_models:false,auth_mode:"platform_managed" as const,
-    setup_required:!chat,logged_in_count:accounts.length}:undefined};
+    setup_required:!chat&&!systemChat,logged_in_count:accounts.length}:undefined};
 }

@@ -36,7 +36,7 @@ export type CloudAccount = {
 };
 export type CloudSelection = {account_id:string;model:string;thinking?:string};
 export type CloudModel = {id:string;thinking?:string[]};
-export type CloudCatalog = {accounts:CloudAccount[];chat:CloudSelection|null;exec?:CloudSelection};
+export type CloudCatalog = {accounts:CloudAccount[];chat:CloudSelection|null;exec?:CloudSelection;chat_inherited?:boolean;exec_inherited?:boolean};
 export type KeyInput = {name:string;provider:string;model:string;base_url?:string;api_key:string};
 export type DirectoryInput = {provider:"openai-completions";base_url:string;api_key?:string;account_id?:string;revision?:string};
 export type CloudLoginSession = {
@@ -55,7 +55,7 @@ export function modelSelection(id:string, model:CloudModel, thinking?:string):Cl
 export interface CloudAgentsApi {
   listCloudAgents(signal?:AbortSignal):Promise<CloudCatalog>;
   cloudModels(id:string,signal?:AbortSignal,refresh?:boolean):Promise<{id:string;models:CloudModel[]}>;
-  updateCloudPreferences(value:{chat:CloudSelection}|{exec:CloudSelection|null}):Promise<void>;
+  updateCloudPreferences(value:{chat:CloudSelection|null}|{exec:CloudSelection|null}):Promise<void>;
 }
 
 export function cloudErrorCode(error: unknown): string | undefined {

@@ -290,6 +290,16 @@ describe("shared Pai Engine", () => {
     expect(values()).toEqual(["Studio","preview-chat","East","preview-chat"]);
     expect(document.querySelector(".cloud-accounts")?.textContent).not.toContain("fixture-only");
   });
+  it("665 can override and follow the system chat model again",async()=>{
+    const api=useCloudFixture("pool");
+    await api.updateCloudPreferences({chat:{account_id:"key_studio",model:"preview-chat"}});
+    await render();await cloudDevice();
+    await click(titleButton("Default chat model"));
+    await click(button("Follow default"));
+    await click(button("Save"));
+    expect(await api.listCloudAgents()).toMatchObject({chat_inherited:true,chat:{model:"gemini-pro"}});
+    expect(document.querySelector(".cloud-accounts")?.textContent).toContain("Following default");
+  });
   it("659 chooses ChatGPT and a key independently for execution without Google",async()=>{
     const api=useCloudFixture("pool");
     const id="oauth_openai-codex";
@@ -383,27 +393,26 @@ describe("shared Pai Engine", () => {
     expect(button("Save").disabled).toBe(true);
     expect(document.querySelector(".cloud-error")?.textContent).toContain("unavailable");
   });
-  it("writes Pai and chat overrides independently and clears them with explicit null",async()=>{
+  it("665 saves a Pai override including thinking and restores inheritance",async()=>{
     const fixture=useCloudFixture("pool");
     const updates=vi.spyOn(fixture,"mutate");
     await render();
     const panel=await openDetails("en");
     await click(button("Info",panel));
-    const choice=(index:number)=>panel.querySelectorAll<HTMLButtonElement>(".cloud-choice")[index];
-    for(const index of [0,1]){
-      await click(choice(index));
-      await change(document.querySelector('dialog [aria-label="Account"]')!,"oauth_google");
-      await change(document.querySelector('dialog [aria-label="Model"]')!,"gemini-fast");
-      await click(button("Save"));
-      expect(choice(index).textContent).toContain("gemini-fast");
-      await click(choice(index));
-      await click(button("Inherit",document.querySelector(".cloud-picker")!));
-      await click(button("Save"));
-      expect(choice(index).textContent).toContain("Inherit");
-    }
-    const chat={account_id:"oauth_google",model:"gemini-fast"};
-    expect(updates.mock.calls.flatMap(([action])=>action.type==="bot.profile"||action.type==="session.state"?[[action.type,action.patch]]:[]))
-      .toEqual([["bot.profile",{chat}],["bot.profile",{chat:null}],["session.state",{chat}],["session.state",{chat:null}]]);
+    expect(panel.querySelectorAll(".cloud-choice")).toHaveLength(1);
+    const choice=()=>panel.querySelector<HTMLButtonElement>(".cloud-choice")!;
+    await click(choice());
+    await change(document.querySelector('dialog [aria-label="Account"]')!,"oauth_google");
+    await change(document.querySelector('dialog [aria-label="Model"]')!,"gemini-pro");
+    await change(document.querySelector('dialog [aria-label="Thinking"]')!,"high");
+    await click(button("Save"));
+    expect(choice().textContent).toContain("gemini-pro");
+    await click(choice());
+    await click(button("Follow default",document.querySelector(".cloud-picker")!));
+    await click(button("Save"));
+    expect(choice().textContent).toContain("Follow default");
+    expect(updates.mock.calls.flatMap(([action])=>action.type==="bot.profile"?[action.patch]:[]))
+      .toEqual([{chat:{account_id:"oauth_google",model:"gemini-pro",thinking:"high"}},{chat:null}]);
   });
 
 });

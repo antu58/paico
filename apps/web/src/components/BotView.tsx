@@ -201,7 +201,6 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
   bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;localRows?:Session[];
   connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; cloudRevision?: number; openConnectorSession?: (id: string) => Promise<boolean>;
 }) {
-  const currentChat = sessions.find(s=>s.session_id===selectedSession);
   const zh=lang==="zh",[tab,setTab]=useState<"sessions"|"info">("sessions"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
   const [menuOpen,setMenuOpen]=useState(false), menuAnchor=useRef<HTMLButtonElement>(null);
   const [editing,setEditing]=useState<"name"|"summary">(),[value,setValue]=useState(""),[editError,setEditError]=useState(""),[saving,setSaving]=useState(false);
@@ -281,10 +280,6 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
       {state.cloud_setup&&<Section title={zh?"对话模型":"Chat model"}>
         <ChatOverride key={bot.bot_id} title={zh?"此派派":"This Pai"} value={bot.chat} client={api} lang={lang} disabled={state.offline}
           revision={cloudRevision} save={chat=>mutate({type:"bot.profile",bot_id:bot.bot_id,patch:{chat}})}/>
-        {selectedSession&&currentChat&&
-          <ChatOverride key={selectedSession} title={zh?"当前会话":"This chat"} value={currentChat.chat}
-            client={api} lang={lang} disabled={state.offline} revision={cloudRevision}
-            save={chat=>mutate({type:"session.state",session_id:selectedSession,patch:{chat}})}/>}
       </Section>}
       <Section title={zh?"技能":"Skills"} action={<IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/></IconButton>}>
         {!state.skills.some(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id))&&<p className="section-empty">{zh?"暂无技能":"No skills"}</p>}

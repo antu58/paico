@@ -13,7 +13,7 @@ import {
   type AgentQuota,
 } from "../api/models";
 import { desktop, type RunnerState } from "../desktop";
-import { effectiveConfig, probeCatalog, thinkingLabel, supportedAgents, isReadyAgent } from "../api/agentModels";
+import { effectiveConfig, probeCatalog, thinkingLabel, supportedAgents } from "../api/agentModels";
 import { api } from "../api";
 import type { Mutate } from "./BotView";
 import { Field, Modal, Section, Toggle } from "./ui";
@@ -52,8 +52,7 @@ export function NodeView({
 }) {
   const {show} = useToast();
   const [probeOpen,setProbeOpen]=useState(false);
-  const cloudSetup = node.type === "cloud" ? state.cloud_setup : undefined;
-  const modernCloud = node.type === "cloud" && cloudSetup !== undefined;
+  const isCloud = node.type === "cloud";
   const [runnerState,setRunnerState]=useState<RunnerState>();
   const [busy, setBusy] = useState(false);
   const runnerBusy=useRef(false);
@@ -79,7 +78,7 @@ export function NodeView({
   const [defaultSaving, setDefaultSaving] = useState(false);
   const t = (zh: string, en: string) => lang === "en" ? en : zh;
   const managed = node.type==="cloud"||node.owned===false ? [] : node.agent_probes?.filter(p=>p.managed) || [];
-  const visibleAgents=node.agents.filter(agent=>(node.type==="cloud"?isReadyAgent(agent):agent.enabled)&&!managed.some(p=>p.engine===agent.kind));
+  const visibleAgents=node.agents.filter(agent=>agent.enabled&&!managed.some(p=>p.engine===agent.kind));
   const writable = Boolean(desktop?.isDesktop && runnerState?.node_id===node.node_id && deviceType(node)==="desktop" && !node.ephemeral && node.owned!==false);
   const manageable = node.type!=="cloud"&&!node.ephemeral&&node.owned!==false&&node.supports_agents!==false;
   const localScan = managed.length===0&&writable&&api.mode==="remote"&&Boolean(desktop?.probeLocalAgents);
@@ -145,9 +144,9 @@ export function NodeView({
                     onChange={enabled=>void mutate({type:"node.auto-update",node_id:node.node_id,enabled})}/></div>}
                 </div>}
               </Section>
-              {modernCloud && cloudSetup && <CloudModelSettings key={state.account?.user_id} client={api} lang={lang} revision={cloudRevision} offline={state.offline}
+              {isCloud && <CloudModelSettings key={state.account?.user_id} client={api} lang={lang} revision={cloudRevision} offline={state.offline}
                   onProjection={onCloudProjection}/>}
-              {!modernCloud && node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={manageable&&<button type="button" className="icon-button node-add-agent" title={t("管理智能体","Manage agents")} aria-label={t("管理智能体","Manage agents")} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}>
+              {!isCloud && node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={manageable&&<button type="button" className="icon-button node-add-agent" title={t("管理智能体","Manage agents")} aria-label={t("管理智能体","Manage agents")} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}>
                 {managed.map(row=>{
                   const a=node.agents.find(agent=>agent.kind===row.engine);
                   const name=supportedAgents.find(s=>s.engine===row.engine)?.name||row.engine;
@@ -177,7 +176,7 @@ export function NodeView({
             </div>}
           </ManagedNodeActions>
           {manageable && probeOpen && <ProbeAgentsDialog key={"probe-"+node.node_id} node={node} lang={lang} readOnly={state.offline} localScan={localScan} close={()=>setProbeOpen(false)} scan={localScan?options=>desktop!.probeLocalAgents!(options):()=>api.probeNodeAgents(node.node_id)} save={(engine,enabled)=>mutate({type:"node.agent.enable",node_id:node.node_id,engine,enabled})}/>}
-          {!modernCloud && agentDraft && (
+          {!isCloud && agentDraft && (
             <AgentConfigDialog
               key={agentDraft.agent_id}
               agent={agentDraft}
@@ -187,7 +186,7 @@ export function NodeView({
               save={agent=>mutate({type:"node.agent.save",node_id:node.node_id,agent})}
             />
           )}
-          {!modernCloud&&resetAgent&&<ResetCardsDialog key={resetAgent.agent_id} nodeId={node.node_id} agentId={resetAgent.record_id||resetAgent.agent_id} lang={lang} close={()=>setResetAgent(null)} onQuota={quota=>setResetQuota({agentId:resetAgent.agent_id,quota,agents:node.agents})}/>}
+          {!isCloud&&resetAgent&&<ResetCardsDialog key={resetAgent.agent_id} nodeId={node.node_id} agentId={resetAgent.record_id||resetAgent.agent_id} lang={lang} close={()=>setResetAgent(null)} onQuota={quota=>setResetQuota({agentId:resetAgent.agent_id,quota,agents:node.agents})}/>}
           {node.type!=="cloud" && agentDelete && (
             <Modal title={t("删除智能体", "Delete agent")} closeLabel={t("关闭", "Close")} close={() => setAgentDelete(null)}>
               <p>{t("移除","Remove")} {agentDelete.name || agentDelete.kind}{t(" 的登记？"," from this device?")}</p>

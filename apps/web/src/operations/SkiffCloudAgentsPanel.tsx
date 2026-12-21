@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { accountName, customKey, keyBrands, loginSlot, type CloudAccount, type CloudLoginSession, type CloudModel, type DirectoryInput, type KeyInput, type LoginMethod } from "../api/cloudAgents";
+import { accountName, customKey, keyBrands, loginSlot, type CloudAccount, type CloudCatalog, type CloudAgentsApi, type CloudLoginSession, type CloudModel, type DirectoryInput, type KeyInput, type LoginMethod } from "../api/cloudAgents";
+import { DefaultModels, useCatalog } from "../components/CloudModels";
 import { ServiceMark } from "../components/ServiceMark";
 import { CloudLogin, cloudError, cloudText } from "../components/CloudLogin";
 import { AgentQuotaLine } from "../components/NodeTelemetry";
@@ -17,7 +18,9 @@ function providers(client: AccountClient) {
   const session = (id:string) => "/login/"+encodeURIComponent(id);
   const item = (id:string) => "/"+encodeURIComponent(id);
   return {
-    list: (signal:AbortSignal) => request<{accounts:CloudAccount[]}>("", "GET", undefined, signal),
+    listCloudAgents: (signal?:AbortSignal) => request<CloudCatalog>("", "GET", undefined, signal),
+    cloudModels: (id:string,signal?:AbortSignal,refresh=false) => request<{id:string;models:CloudModel[]}>("?account_id="+encodeURIComponent(id)+(refresh?"&refresh=1":""),"GET",undefined,signal),
+    updateCloudPreferences: (input:Parameters<CloudAgentsApi["updateCloudPreferences"]>[0]) => request<void>("/defaults","PATCH",input),
     startCloudLogin: (id:string,method:LoginMethod) => request<CloudLoginSession>(item(id)+"/login/start","POST",{method}),
     getCloudLogin: (id:string,signal?:AbortSignal) => request<CloudLoginSession>(session(id),"GET",undefined,signal),
     submitCloudLogin: (id:string,callback:string,signal?:AbortSignal) => request<CloudLoginSession>(session(id)+"/callback","POST",{callback},signal),
@@ -36,21 +39,14 @@ type Dialog = {kind:"add"} | {kind:"key";account?:CloudAccount} | {kind:"login"|
 export function SkiffCloudAgentsPanel({client,notify,onError}:PanelProps) {
   const api=useMemo(()=>providers(client),[client]);
   const lang=currentLanguage();
-  const [accounts,setAccounts]=useState<CloudAccount[]>();
   const [dialog,open]=useState<Dialog>();
-  const [busy,setBusy]=useState(false);
+  const [writing,setBusy]=useState(false);
   const [revision,reload]=useState(0);
   const close=()=>open(undefined);
   const refresh=useCallback(()=>{open(undefined);reload(v=>v+1);},[]);
-  useEffect(()=>{
-    const controller=new AbortController();
-    setBusy(true);
-    api.list(controller.signal).then(data=>{
-      if(!controller.signal.aborted)setAccounts(data.accounts);
-    }).catch(e=>{if(!controller.signal.aborted)onError(e);})
-      .finally(()=>{if(!controller.signal.aborted)setBusy(false);});
-    return ()=>controller.abort();
-  },[api,revision,onError]);
+  const source=useCatalog(api,revision);
+  const accounts=source.catalog?.accounts;
+  const busy=writing||source.reading;
   const active=accounts?.filter(a=>!loginSlot(a)||a.added)??[];
   const available=accounts?.filter(a=>loginSlot(a)&&!a.added)??[];
   const headers=[t("提供商","Provider"),t("状态","Status"),t("剩余额度","Quota remaining"),t("开放","Enabled"),t("操作","Actions")];
@@ -62,12 +58,16 @@ export function SkiffCloudAgentsPanel({client,notify,onError}:PanelProps) {
   }
   const toggle=(a:CloudAccount,enabled:boolean)=>act(()=>api.updateCloudAccount(a.id,{enabled,revision:a.revision}),enabled?t("已启用","Enabled"):t("已停用","Disabled"));
   return <>
+    <div className="ops-provider-defaults">
+      <DefaultModels client={api} lang={lang} source={source} system onProjection={()=>notify(t("已保存","Saved"))}/>
+    </div>
     <PaginatedList items={active} label={t("服务提供商","Service providers")} loading={busy} emptyText={t("暂无服务提供商","No service providers")}
       header={<PageHeader title={t("服务提供商","Service providers")} loading={busy} actions={<>
         <Refresh disabled={busy} onClick={refresh}/>
         <Button disabled={busy||!available.length} onClick={()=>open({kind:"add"})} icon={<Plus/>}>{t("登录账号","Sign in")}</Button>
         <Button disabled={busy} appearance="primary" onClick={()=>open({kind:"key"})} icon={<Plus/>}>{t("添加 API Key","Add API key")}</Button>
-      </>}/>}>
+      </>}/>
+      }>
       {rows=><ResponsiveTable headers={headers}>{rows.map(a=>{
         const name=accountName(a),oauth=loginSlot(a),ready=a.status==="ready";
         return <tr key={a.id}>

@@ -3,10 +3,10 @@ import type { Lang } from "../preferences";
 // Electron wraps exceptions raised by the main process on the IPC boundary.
 // Preserve a useful business message, but never expose the IPC channel or wrapper.
 const cliErrors = [
-  ["CLI_AUTH_REQUIRED","云端智能体登录已失效或未就绪，请重新登录后再试","Sign in to your cloud agent again, then retry."],
+  ["CLI_AUTH_REQUIRED","云端模型不可用，请选择其他模型或联系管理员","Choose another cloud model or contact your administrator."],
   ["CLI_NOT_FOUND","云端智能体未安装或无法启动，请切换智能体或联系管理员","This cloud agent cannot start. Switch agents or contact your administrator."],
   ["CLI_MODEL_UNAVAILABLE","当前模型不可用，请在云端模型设置中切换模型","This model is unavailable. Choose another cloud model."],
-  ["CLI_QUOTA_EXHAUSTED","当前模型额度不足，请检查账号额度或切换模型","Check your model quota or switch models."],
+  ["CLI_QUOTA_EXHAUSTED","当前模型额度不足，请切换模型或联系管理员","Model quota exhausted. Switch models or contact your administrator."],
 ];
 export function cleanClientError(error: unknown, lang: Lang): string {
   const code = (error as {code?:string}|null)?.code || (error instanceof Error ? error.message : undefined);
