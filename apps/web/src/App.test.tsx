@@ -276,6 +276,30 @@ describe("personal Pai Engine", () => {
     await click(titleButton("Add account"));
     await click(button(name,document.querySelector(".cloud-services")!));
   }
+  async function useBrowser(){
+    await click(button("Trouble signing in?"));
+    await click(document.querySelector<HTMLButtonElement>(".chatgpt-panel button:last-child")!);
+  }
+  it("663 shows saved accounts independently for matching model names and leaves canceled changes alone",async()=>{
+    const api=useCloudFixture("personal");
+    const key=(name:string)=>api.createCloudAccount({provider:"openai-completions",model:"",name,base_url:"https://example.invalid",api_key:"fixture-only"});
+    const a=await key("Studio"),b=await key("East");
+    await api.updateCloudPreferences({chat:{account_id:a.id,model:"preview-chat"}});
+    await api.updateCloudPreferences({exec:{account_id:a.id,model:"preview-fast"}});
+    await render();await cloudDevice();
+    const values=()=>Array.from(document.querySelectorAll(".cloud-default bdi"),e=>e.textContent);
+    expect(values()).toEqual(["Studio","preview-chat","Studio","preview-fast"]);
+    for(const action of ["Cancel","Save"]){
+      await click(titleButton("Default execution model"));
+      await change(document.querySelector('[aria-label="Account"]')!,b.id);
+      expect(button("Save").disabled).toBe(true);
+      await change(document.querySelector('[aria-label="Model"]')!,"preview-chat");
+      await click(button(action));
+      if(action==="Cancel")expect(values()).toEqual(["Studio","preview-chat","Studio","preview-fast"]);
+    }
+    expect(values()).toEqual(["Studio","preview-chat","East","preview-chat"]);
+    expect(document.querySelector(".cloud-accounts")?.textContent).not.toContain("fixture-only");
+  });
   it("659 chooses ChatGPT and a key independently for execution without Google",async()=>{
     const api=useCloudFixture("personal");
     const login=await api.startCloudLogin("oauth_openai-codex","browser");
@@ -386,9 +410,84 @@ describe("personal Pai Engine", () => {
     expect(document.body.textContent).not.toContain("DEMO-CODE");
     let finish!:()=>void;
     start.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({...login,session_id:"late"});}));
-    await click(button("Retry"));await click(button("Cancel"));
+    await click(button("Get a new code"));await click(document.querySelector<HTMLButtonElement>('.chatgpt-login [aria-label="Close"]')!);
     await act(async()=>finish());
     expect(cancel).toHaveBeenCalledWith("late");
+  });
+  it("663 waits for a delayed challenge, scopes help to supported methods and rejects a foreign completion",async()=>{
+    const api=useCloudFixture("onboarding");
+    const catalog=await api.listCloudAgents();
+    catalog.accounts.find(a=>a.provider==="openai-codex")!.methods=["device_code"];
+    vi.spyOn(api,"listCloudAgents").mockResolvedValue(catalog);
+    const session=await api.startCloudLogin("oauth_openai-codex","device_code");
+    const {session_id,expires_at}=session;
+    const start=vi.spyOn(api,"startCloudLogin").mockResolvedValueOnce({status:"pending",session_id,expires_at});
+    const read=vi.spyOn(api,"getCloudLogin").mockResolvedValueOnce(session)
+      .mockResolvedValueOnce({session_id:"different",status:"completed",expires_at}).mockResolvedValue(session);
+    await render();await signIn("ChatGPT");await advance(1);
+    expect(document.querySelector(".chatgpt-code")).toBeNull();
+    await advance(600);
+    await click(button("Trouble signing in?"));
+    const choices=document.querySelectorAll(".chatgpt-panel button");
+    expect(choices).toHaveLength(1);
+    expect(choices[0].textContent).toContain("Page didn’t open");
+    await click(titleButton("Back"));
+    await advance(960);
+    expect(document.querySelector(".chatgpt-code")?.textContent).toBe(session.user_code);
+    expect(button("Check again")).toBeTruthy();
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("focus"));
+    await advance(1);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(start).toHaveBeenCalledOnce();
+    expect(document.querySelector(".chatgpt-login [role=alert]")).toBeNull();
+  });
+  it("663 never navigates or reports success after canceling a delayed clipboard write",async()=>{
+    const api=useCloudFixture("onboarding");
+    const cancel=vi.spyOn(api,"cancelCloudLogin");
+    const close=vi.fn(),replace=vi.fn();
+    const open=vi.spyOn(window,"open").mockReturnValue({document:document.implementation.createHTMLDocument(),close,location:{replace}} as unknown as Window);
+    let finish!:()=>void;
+    const writeText=vi.fn(()=>new Promise<void>(resolve=>{finish=resolve;}));
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText}});
+    try {
+      await render();await signIn("ChatGPT");await advance(1);
+      await click(button("Copy code and open ChatGPT"));
+      await click(button("Copy code and open ChatGPT"));
+      expect(writeText).toHaveBeenCalledOnce();
+      expect(open).toHaveBeenCalledExactlyOnceWith("about:blank","_blank");
+      await click(document.querySelector<HTMLButtonElement>('.chatgpt-login [aria-label="Close"]')!);
+      await act(async()=>finish());
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
+      expect(replace).not.toHaveBeenCalled();
+      expect(document.body.textContent).not.toContain("Device code copied");
+    } finally {Reflect.deleteProperty(navigator,"clipboard");}
+  });
+  it("663 only reads on Paste and ignores a delayed clipboard reply after manual edits",async()=>{
+    const api=useCloudFixture("onboarding");
+    const catalog=await api.listCloudAgents();
+    catalog.accounts.find(a=>a.provider==="openai-codex")!.methods=["browser"];
+    vi.spyOn(api,"listCloudAgents").mockResolvedValue(catalog);
+    const start=vi.spyOn(api,"startCloudLogin");
+    const submit=vi.spyOn(api,"submitCloudLogin");
+    vi.spyOn(window,"open").mockReturnValue(null);
+    let finish!:(value:string)=>void;
+    const readText=vi.fn(()=>new Promise<string>(resolve=>{finish=resolve;}));
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{readText}});
+    try {
+      await render();await signIn("ChatGPT");await advance(1);
+      expect(start).toHaveBeenCalledExactlyOnceWith("oauth_openai-codex","browser");
+      await click(button("Open ChatGPT"));
+      expect(readText).not.toHaveBeenCalled();
+      await click(button("Paste"));
+      const input=document.querySelector<HTMLInputElement>(".cloud-callback-input")!;
+      await typeText(input,"manual");
+      await act(async()=>finish("late"));
+      expect(input.value).toBe("manual");
+      expect(input.type).toBe("password");
+      expect(submit).not.toHaveBeenCalled();
+    } finally {Reflect.deleteProperty(navigator,"clipboard");}
   });
   it.each([
     ["ChatGPT","Use device code","device_code"],["ChatGPT","Browser sign-in","callback_url"],
@@ -403,22 +502,27 @@ describe("personal Pai Engine", () => {
     if(switching)start.mockImplementationOnce(original);
     start.mockRejectedValueOnce(Error("private"));
     await render();await signIn(name);await advance(1);
-    if(method&&method!=="Use device code")await click(titleButton(method));
+    if(switching)await useBrowser();
+    else if(method&&method!=="Use device code")await click(titleButton(method));
     expect(document.querySelector(".cloud-login-card")?.textContent).not.toContain("private");
     await click(button("Retry"));
     expect(start).toHaveBeenCalledTimes(switching?3:2);
     expect((await start.mock.results.at(-1)!.value).flow).toBe(flow);
-    if(name==="ChatGPT"&&flow==="callback_url")expect(document.body.textContent).toContain("localhost:1455");
+    if(switching){
+      vi.spyOn(window,"open").mockReturnValue(null);
+      await click(button("Open ChatGPT"));
+      expect(document.body.textContent).toContain("even if the redirect page doesn’t load");
+    }
     if(flow==="device_code"){
       expect(document.body.textContent).toContain("DEMO-CODE");
       await advance(3600);
     }else{
       const submit=vi.spyOn(fixture,"submitCloudLogin").mockRejectedValueOnce(new RemoteRequestError("private",400,undefined,"CLOUD_LOGIN_FAILED"));
       await typeText(document.querySelector(".cloud-callback-input")!,"invalid");
-      await click(button("Submit"));
+      await click(button(switching?"Finish sign-in":"Submit"));
       expect(document.querySelector(".cloud-error")?.textContent).toContain("Check the callback");
       await typeText(document.querySelector(".cloud-callback-input")!,"fixture");
-      await click(button("Submit"));
+      await click(button(switching?"Finish sign-in":"Submit"));
       expect(submit).toHaveBeenCalledTimes(2);
     }
     expect(document.querySelector(".cloud-modal")).toBeNull();
@@ -452,15 +556,18 @@ describe("personal Pai Engine", () => {
     const original=fixture.startCloudLogin.bind(fixture);
     vi.spyOn(fixture,"startCloudLogin").mockImplementationOnce(original).mockResolvedValueOnce({session_id:"invalid",expires_at:"",status:"pending",
       flow:"callback_url",auth_url:"https://private@example.invalid/auth"});
-    await render();await signIn("ChatGPT");await advance(1);await click(button("Browser sign-in"));
+    await render();await signIn("ChatGPT");await advance(1);await useBrowser();
     expect(document.querySelector(".cloud-auth-link")).toBeNull();
     expect(cancel).toHaveBeenCalledWith("invalid");
     await click(button("Retry"));
+    vi.spyOn(window,"open").mockReturnValue(null);
+    await click(button("Open ChatGPT"));
     expect(document.querySelector(".cloud-callback-input")).not.toBeNull();
+    await click(titleButton("Back"));
     await click(button("Use device code"));
     expect(cancel).toHaveBeenCalledTimes(3);
     expect(document.querySelector(".cloud-callback-input")).toBeNull();
-    expect(document.querySelector(".cloud-device-code")).not.toBeNull();
+    expect(document.querySelector(".chatgpt-code")).not.toBeNull();
   });
   it("keeps only real accounts and never replaces a lost selection",async()=>{
     const fixture=useCloudFixture("personal");

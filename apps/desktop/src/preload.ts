@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
   onAuthSession:(listener:(value:PublicSession|null)=>void)=>{const receive=(_event:Electron.IpcRendererEvent,value:PublicSession|null)=>listener(value);ipcRenderer.on("skiff:auth-session-changed",receive);return()=>ipcRenderer.removeListener("skiff:auth-session-changed",receive);},
   waitCloudCallback:(url:string,expires:number)=>ipcRenderer.invoke("skiff:cloud-callback",url,expires),
   closeCloudCallback:()=>ipcRenderer.invoke("skiff:close-cloud-callback"),
+  openCloudAuthorization:(url:string)=>ipcRenderer.invoke("skiff:open-cloud-authorization",url),
   onWindowHidden:(listener:()=>void)=>{const receive=()=>listener();ipcRenderer.on("skiff:window-hidden",receive);return()=>ipcRenderer.removeListener("skiff:window-hidden",receive);},
   serverSettings:()=>ipcRenderer.invoke("skiff:server-settings"),
   folderPermissionsList: (): Promise<FolderPermissionsResult> => ipcRenderer.invoke("skiff:folder-permissions-list"),

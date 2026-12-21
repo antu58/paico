@@ -3,23 +3,32 @@ const assert = require("node:assert/strict");
 const {join, resolve} = require("node:path");
 const {chromium, _electron} = require("playwright");
 const {resolveDesktopTestUserData, assertDesktopUserData} = require("../../../apps/desktop/test/auth-session-harness.cjs");
-const [platform, theme] = process.argv.slice(2);
-assert.ok(process.argv.length===4 && ["chrome","electron"].includes(platform) && ["light","dark"].includes(theme),
-  "Expected: chrome|electron light|dark");
+const {fixture,isolate,checkEngine}=require("./engine-login.cjs");
+const [platform, theme, action="copy"] = process.argv.slice(2);
+assert.ok(process.argv.length<=5 && ["copy","engine"].includes(action) && ["chrome","electron"].includes(platform) && ["light","dark"].includes(theme),
+  "Expected: chrome|electron light|dark [copy|engine]");
 const url = new URL(process.env.SKIFF_QA_URL);
 assert.equal(url.hostname, "127.0.0.1");
 
-async function check(page, lang) {
+async function check(page, lang, app) {
   const zh = lang === "zh";
   const name = [platform, theme, lang].join("-");
-  const snap = step => page.screenshot({path:join(process.env.SKIFF_QA_DIR, name, step+".png"), animations:"disabled"});
+  const snap = async step => {
+    const path=join(process.env.SKIFF_QA_DIR,name,step+".png");
+    if (!app || step!=="large") return page.screenshot({path,animations:"disabled"});
+    // Playwright's viewport clip at non-default Electron zoom can omit the far edge.
+    const png=await app.evaluate(async ({BrowserWindow})=>
+      (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    require("node:fs").writeFileSync(path,png,"base64");
+  };
   page.setDefaultTimeout(8000);
   await page.addInitScript(({theme,lang})=>{
     localStorage.setItem("skiff.language",lang);
     localStorage.setItem("skiff.theme",theme);
     const memory = window.testClipboard = {value:"", writes:0};
-    Object.defineProperty(navigator,"clipboard",{value:{async writeText(value){
+    Object.defineProperty(navigator,"clipboard",{value:{async readText(){return memory.value;},async writeText(value){
       memory.writes++;
+      if (memory.delay) await new Promise(resolve=>{memory.resolve=resolve;});
       if (memory.fail) throw new Error("Denied");
       memory.value=value;
     }}});
@@ -33,7 +42,7 @@ async function check(page, lang) {
     };
   },{theme,lang});
   const toast = page.locator(".toast");
-  async function repeat(button, value) {
+  async function repeat(button, value, feedback=zh?"已复制":"Copied") {
     const before = await page.evaluate(()=>window.testClipboard.writes);
     const label = await button.innerText();
     for (let i=1;i<=3;i++) {
@@ -45,7 +54,7 @@ async function check(page, lang) {
     }
     assert.equal(await button.innerText(),label);
     assert.equal(await toast.count(),1);
-    assert.equal(await toast.innerText(),zh?"已复制":"Copied");
+    assert.equal(await toast.innerText(),feedback);
     assert.equal((await toast.boundingBox()).y,64);
     assert.ok(await toast.evaluate(el=>{
       const box=el.getBoundingClientRect();
@@ -53,21 +62,36 @@ async function check(page, lang) {
     }));
   }
   const base = platform==="electron" ? new URL(page.url()).origin : url.origin;
-  await page.route("**/*",r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
-  const nested = theme === "dark";
+  await isolate(page,app,base);
+  const nested = theme === "dark" || action==="engine";
+  if (action==="engine") {
+    await page.goto(base);
+    await page.evaluate(async lang=>{
+      const {previewSeed}=await import("/src/api/seed.ts");
+      const seed=previewSeed(lang);
+      seed.nodes.find(n=>n.node_id==="node-cloud").tools[0].account_label="fixture-international-design-review";
+      localStorage.setItem("skiff.preview.v2.personal",JSON.stringify(seed));
+    },lang);
+  }
   await page.goto(base+"/?previewCloud="+(nested?"personal":"onboarding"));
+  await page.locator(nested?"[data-auth-state=signed-in]":".cloud-wizard").waitFor();
+  await page.evaluate(fixture,action==="engine");
   if (nested) {
-    await page.locator("[data-auth-state=signed-in]").waitFor();
-    if (await page.locator(".mobile-nav").isVisible()) await page.locator(".mobile-nav").getByRole("button",{name:"Me",exact:true}).click();
+    if (await page.locator(".mobile-nav").isVisible()) await page.locator(".mobile-nav").getByRole("button",{name:zh?"我的":"Me",exact:true}).click();
     else await page.locator(".account-button").click();
     await page.locator(".pai-engine-entry:visible").click();
   }
+  if (action==="engine") {
+    await checkEngine(page,app,zh,snap);
+    console.log("PASS",name,"engine");
+    return;
+  }
   await page.getByRole("button",{name:zh?"添加账号":"Add account",exact:true}).click();
   await page.getByRole("button",{name:"ChatGPT",exact:true}).click();
-  const copy = page.locator(".cloud-device-code button");
+  const copy = page.getByRole("button",{name:zh?"复制设备码":"Copy code",exact:true});
   await copy.waitFor();
   await snap("device");
-  await repeat(copy,"DEMO-CODE");
+  await repeat(copy,"DEMO-CODE",zh?"设备码已复制":"Device code copied");
   if (platform==="chrome") {
     const other=await page.context().newPage();
     await other.bringToFront();
@@ -79,18 +103,40 @@ async function check(page, lang) {
   await toast.getByRole("alert").waitFor();
   assert.equal(await page.locator(".cloud-error").count(),0);
   await page.evaluate(()=>{window.testClipboard.fail=false;});
-  await repeat(copy,"DEMO-CODE");
+  await repeat(copy,"DEMO-CODE",zh?"设备码已复制":"Device code copied");
   await snap("device-copied");
   assert.equal(await page.locator("dialog[open]").count(),nested?2:1);
   assert.equal(await page.locator("dialog.cloud-modal .toast").count(),1);
-  await page.getByRole("button",{name:zh?"浏览器登录":"Browser sign-in",exact:true}).click();
-  await page.locator(".cloud-callback-input").focus();
+  const modal=page.locator(".cloud-modal");
+  await modal.locator(".chatgpt-help").click();
+  await modal.getByRole("button",{name:zh?/^无法使用设备码/:/^Can’t use the device code/}).click();
+  const popup=!app&&page.waitForEvent("popup");
+  await modal.getByRole("button",{name:zh?"前往 ChatGPT":"Open ChatGPT",exact:true}).click();
+  if (!app) {
+    const external=await popup;
+    await external.waitForURL("https://example.invalid/authorization/2");
+    await external.close();
+    await page.bringToFront();
+  }
+  const callback=page.locator(".cloud-callback-input");
+  await callback.focus();
+  assert.equal(await callback.getAttribute("type"),"password");
+  assert.deepEqual(await page.evaluate(()=>engine.starts),["device_code","browser"]);
   assert.equal((await toast.boundingBox()).y,64);
   await snap("browser");
+  const redirect="https://example.invalid/callback?code=preview";
+  await page.evaluate(value=>{testClipboard.value=value;},redirect);
+  await modal.getByRole("button",{name:zh?"粘贴":"Paste",exact:true}).click();
+  assert.equal(await callback.inputValue(),redirect);
+  assert.ok(!(await modal.innerText()).includes(redirect));
+  await snap("pasted");
   if (nested) {
-    await page.getByRole("button",{name:"Cancel",exact:true}).click();
+    await modal.getByRole("button",{name:zh?"关闭":"Close",exact:true}).click();
     assert.equal(await page.locator(".pai-engine-dialog .toast").count(),1);
     assert.equal((await toast.boundingBox()).y,64);
+  } else {
+    await callback.press("Enter");
+    await page.locator(".cloud-account-row").getByText("ChatGPT",{exact:true}).waitFor();
   }
   await page.goto(base);
   await page.locator("[data-auth-state=signed-in]").waitFor();
@@ -159,7 +205,7 @@ async function run() {
       await page.waitForURL("http://127.0.0.1:*/**");
     }
     await page.emulateMedia({reducedMotion:"reduce"});
-    await check(page,theme==="light"?"zh":"en");
+    await check(page,theme==="light"?"zh":"en",desktop?app:null);
   } finally {
     await app?.close();
     if(profile)profile.cleanup();

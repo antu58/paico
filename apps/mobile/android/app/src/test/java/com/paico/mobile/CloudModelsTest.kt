@@ -143,6 +143,41 @@ class CloudModelsTest {
         assertNull(state.session)
     }
 
+    @Test fun staleDevicePollCannotCompleteReplacementOrCanceledLogin() = runBlocking {
+        val preview = PreviewEndpoint(true, cloudMode = CloudPreviewMode.Onboarding)
+        val gate = CompletableDeferred<Unit>()
+        var starts = 0
+        val repo = Repository(object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonObject {
+                if (path.endsWith("/start")) starts++
+                if (method == "GET") {
+                    gate.await()
+                    return json("session_id" to path.substringAfterLast('/'), "status" to "completed",
+                        "expires_at" to java.time.Instant.now().plusSeconds(20).toString())
+                }
+                return preview.request(path, method, body).asJsonObject
+            }
+        }, "fixture")
+        val state = CloudLoginState(repo, this) { true }
+        fun start() = state.start("oauth_openai-codex", "device_code", { state.accept(it) { fail() } }, { fail() }, { fail() })
+        fun poll() = launch(start = CoroutineStart.UNDISPATCHED) {
+            state.poll({ state.accept(it) { fail() } }, { fail() }, { fail() })
+        }
+        start(); start(); yield()
+        assertEquals(1, starts)
+        poll().cancelAndJoin()
+        val pending = poll()
+        state.reset()
+        start(); yield()
+        val replacement = state.session!!
+        gate.complete(Unit)
+        pending.join()
+        assertSame(replacement, state.session)
+        state.close()
+        state.accept(CloudLoginSession(replacement.id, CloudLoginSession.Status.Completed, replacement.expiresAt)) { fail() }
+        assertNull(state.session)
+    }
+
     @Test fun resumedPollShowsPersistentFailureAndRecoversAfterRetry() = runBlocking {
         val preview = PreviewEndpoint(true, cloudMode = CloudPreviewMode.Onboarding)
         var failures = 2

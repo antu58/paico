@@ -4,7 +4,7 @@ import NetworkBasePush
 import CryptoKit
 
 extension AppState {
-    func copyText(_ text: String, expiresAt: Date? = nil) {
+    @discardableResult func copyText(_ text: String, expiresAt: Date? = nil) -> Bool {
         let board = copyPasteboard
         let before = board.changeCount
         if let expiresAt {
@@ -17,6 +17,7 @@ extension AppState {
         let copied = board.changeCount != before
         showLocalToast(zh: copied ? "已复制" : "复制失败，请重试", en: copied ? "Copied" : "Copy failed. Try again.",
                        resourceType: "clipboard", resourceID: "", error: !copied)
+        return copied
     }
 
     func showLocalToast(zh: String, en: String, resourceType: String, resourceID: String, durationMs: Int? = nil, error: Bool = false, informational: Bool = false) {

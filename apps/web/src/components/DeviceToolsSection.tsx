@@ -1,6 +1,7 @@
 import { useCopyText } from "./useCopyText";
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
-import {ArrowUpRight, Copy, Github, Plug} from "lucide-react";
+import {ArrowUpRight, Copy, Plug} from "lucide-react";
+import {ServiceMark} from "./ServiceMark";
 import {deviceChallenge, githubAuthorizationPage, type DeviceTool, type DeviceToolsApi, type ToolLogin} from "../api/deviceTools";
 import type {Node} from "../api/models";
 import {loginPoll} from "./loginPoll";
@@ -116,7 +117,7 @@ export function DeviceToolsSection({client,node,lang,offline}:Props) {
   return <Section title={t("第三方工具","Third-Party Tools")}>
     {!tools?.length && <p className="section-empty">{t("暂时无法获取工具状态","Tool status unavailable")}</p>}
     {tools?.map(tool=><div className="device-tool" key={tool.id}>
-      {tool.id==="github" ? <Github size={17} aria-hidden/> : <Plug size={17} aria-hidden/>}
+      {tool.id==="github" ? <ServiceMark provider={tool.id}/> : <Plug size={17} aria-hidden/>}
       <div className="device-tool-name"><strong>{tool.name}</strong>
         {tool.logged_in ? <span className="device-tool-account" title={`@${tool.account_label}`}><i aria-hidden/>@{tool.account_label}</span> :
           <span>{tool.installed ? t("未登录","Signed out") : tool.id==="github" ? t("未安装 · 请安装 GitHub CLI (gh)","Not installed · Install GitHub CLI (gh)") : t("未安装","Not installed")}</span>}
@@ -125,7 +126,7 @@ export function DeviceToolsSection({client,node,lang,offline}:Props) {
         <button type="button" className={tool.logged_in ? "secondary ghost" : "secondary"} onClick={()=>open(tool)}>{tool.logged_in?t("断开","Disconnect"):t("登录","Sign in")}</button>}
     </div>)}
     {dialog && <Modal className="device-tool-modal" dismissible={!busy} close={close} closeLabel={t("关闭","Close")}
-      title={dialog.logged_in?t(`断开 ${dialog.name}？`,`Disconnect ${dialog.name}?`):t(`登录 ${dialog.name}`,`Sign in to ${dialog.name}`)}>
+      title={<><ServiceMark provider={dialog.id}/>{dialog.logged_in?t(`断开 ${dialog.name}？`,`Disconnect ${dialog.name}?`):t(`登录 ${dialog.name}`,`Sign in to ${dialog.name}`)}</>}>
       {dialog.logged_in ? <>
         <p>{t(`此设备将退出 @${dialog.account_label}。`,`This device will sign out of @${dialog.account_label}.`)}</p>
         <DialogActions><button type="button" className="secondary ghost" disabled={busy} onClick={close}>{t("取消","Cancel")}</button>

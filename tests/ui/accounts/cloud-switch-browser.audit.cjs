@@ -17,10 +17,12 @@ async function check(page, surface, theme, lang) {
   const name = surface + "-" + theme;
   const shot = state => page.screenshot({path:join(out,name+"-"+state+".png"),animations:"disabled"});
   page.setDefaultTimeout(10000);
-  await page.addInitScript(({theme,lang})=>{
+  const configure=({theme,lang})=>{
     localStorage.setItem("skiff.theme",theme);
     localStorage.setItem("skiff.language",lang);
-  },{theme,lang});
+  };
+  if (surface==="electron") await page.evaluate(configure,{theme,lang});
+  else await page.addInitScript(configure,{theme,lang});
   await page.goto(new URL("?previewCloud=personal", surface==="electron" ? page.url() : base).href);
   await page.locator('[data-auth-state="signed-in"]').waitFor();
   await page.evaluate(async()=>{
@@ -50,7 +52,7 @@ async function check(page, surface, theme, lang) {
   await shot("accounts");
   assert.equal(await panel.locator(".cloud-account-row").count(),1);
   const modal=page.locator("dialog.cloud-modal");
-  await panel.locator(".cloud-choice").first().click();
+  await panel.locator(".cloud-default").first().click();
   const model=modal.locator("select").nth(1);
   await model.waitFor();
   assert.equal(await modal.locator("select").first().isDisabled(),true);
@@ -81,11 +83,11 @@ async function check(page, surface, theme, lang) {
   await modal.getByRole("button",{name:zh?"保存":"Save",exact:true}).click();
   await modal.waitFor({state:"hidden"});
   assert.deepEqual(await page.evaluate(()=>window.writes),[{chat:{account_id:"oauth_google",model:"gemini-fast"}}]);
-  await panel.locator(".cloud-choice").first().click();
+  await panel.locator(".cloud-default").first().click();
   assert.equal(await model.inputValue(),"gemini-fast");
   assert.equal(await page.evaluate(()=>window.modelReads),3);
   await modal.getByRole("button",{name:zh?"取消":"Cancel",exact:true}).click();
-  await panel.locator(".cloud-choice").nth(1).click();
+  await panel.locator(".cloud-default").nth(1).click();
   assert.equal(await modal.locator("select").first().inputValue(),"oauth_google");
   await modal.locator("select").nth(1).selectOption("gemini-pro");
   await modal.locator("select").nth(2).selectOption("low");
@@ -117,18 +119,23 @@ async function check(page, surface, theme, lang) {
         };
       },brand==="ChatGPT"&&method==="浏览器登录");
       await modal.getByRole("button",{name:brand,exact:true}).click();
-      if(method&&method!=="使用设备码")await modal.getByRole("button",{name:method,exact:true}).click();
+      const chatGPT=brand==="ChatGPT";
+      if(chatGPT&&method==="浏览器登录"){
+        await modal.locator(".chatgpt-help").click();
+        await modal.getByRole("button",{name:/^无法使用设备码/}).click();
+      } else if(!chatGPT&&method)await modal.getByRole("button",{name:method,exact:true}).click();
       await retry.waitFor();
       if(brand==="ChatGPT"&&method==="使用设备码")await shot("login-failed");
       await retry.click();
-      await modal.locator(".cloud-auth-link").waitFor();
+      const link=modal.locator(chatGPT?".primary":".cloud-auth-link");
+      await link.waitFor();
       await shot(brand+"-"+(method||"single"));
-      await modal.locator(".cloud-auth-link").click();
-      await modal.getByText(/未打开？/).waitFor();
-      if(brand==="ChatGPT")await shot(method+"-help");
-      if(await modal.locator(".cloud-callback-input").count()){
-        await modal.locator(".cloud-callback-input").fill("fixture#state");
-        await modal.getByRole("button",{name:"提交"}).click();
+      await link.click();
+      if(!chatGPT)await modal.getByText(/未打开？/).waitFor();
+      else if(method==="使用设备码")assert.equal(await page.evaluate(()=>window.testCopy),"DEMO-CODE");
+      if(method==="浏览器登录"||await modal.locator(".cloud-callback-input").count()){
+        await modal.locator(".cloud-callback-input").fill(chatGPT?"https://example.invalid/callback?code=preview":"fixture#state");
+        await modal.getByRole("button",{name:chatGPT?"完成登录":"提交"}).click();
         await modal.getByText(/正在确认授权/).waitFor();
         if(brand==="Claude"&&method==="复制授权码")await shot("confirming");
         await page.evaluate(()=>window.allowSubmit());
@@ -157,15 +164,17 @@ async function run() {
   const app = await _electron.launch({
     executablePath:require(join(desktop,"node_modules/electron")),
     args:[desktop,"--user-data-dir="+profile],
-    env:{...process.env,SKIFF_WEB_URL:base.href,SKIFF_GATEWAY_URL:"http://127.0.0.1:46379"},
+    env:{...process.env,SKIFF_WEB_URL:base.href,SKIFF_GATEWAY_URL:"http://127.0.0.1:1",SKIFF_RUNNER_BINARY:join(profile,"no-runner")},
   });
   try {
     const page = await app.firstWindow();
     await page.waitForURL("http://127.0.0.1:**");
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1360,900));
+    await page.addInitScript(()=>Object.defineProperty(navigator,"clipboard",{value:{async writeText(value){window.testCopy=value;}}}));
     // Do not launch an external browser. Count only attempts to open the offline fixture.
-    await app.evaluate(({BrowserWindow})=>{
+    await app.evaluate(({BrowserWindow,shell})=>{
       globalThis.authorizationRequests=[];
+      shell.openExternal=async url=>{globalThis.authorizationRequests.push(url==="https://example.invalid/authorization");};
       BrowserWindow.getAllWindows()[0].webContents.setWindowOpenHandler(({url})=>{
         globalThis.authorizationRequests.push(url==="https://example.invalid/authorization");
         return {action:"deny"};

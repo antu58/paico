@@ -22,15 +22,16 @@ function legacyCopy(text: string) {
 
 export function useCopyText(lang: Lang, sensitive = false) {
   const {show} = useToast();
-  return async (text: string) => {
+  return async (text: string, success?: string, signal?: AbortSignal) => {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
       if (sensitive || !legacyCopy(text)) {
-        show(lang === "zh" ? "复制失败，请手动复制。" : "Copy failed. Copy manually.", {tone:"error", scope:"clipboard"});
-        return;
+        if (!signal?.aborted) show(lang === "zh" ? "复制失败，请手动复制。" : "Copy failed. Copy manually.", {tone:"error", scope:"clipboard"});
+        return false;
       }
     }
-    show(lang === "zh" ? "已复制" : "Copied", {tone:"success", scope:"clipboard"});
+    if (!signal?.aborted) show(success ?? (lang === "zh" ? "已复制" : "Copied"), {tone:"success", scope:"clipboard"});
+    return true;
   };
 }

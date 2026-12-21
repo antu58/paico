@@ -94,6 +94,10 @@ struct CloudAccount: Decodable, Identifiable {
     }
     var usable: Bool { ready && (key || login) }
     var key: Bool { id.hasPrefix("key_") }
+    var displayName: String {
+        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+        return key ? Self.providers.first { $0.0 == provider }?.1 ?? "API Key" : title
+    }
     var title: String {
         if !key { return Self.logins.first { $0.0 == provider }?.1 ?? "—" }
         return [name, Self.providers.first { $0.0 == provider }?.1].compactMap { $0 }.joined(separator: " · ")
@@ -268,6 +272,17 @@ extension Repository: CloudClient {
             return .init(id: "oauth_" + provider, provider: provider, status: status, methods: mode == .platform ? nil : methods, revision: "preview")
         }
         catalog = .init(accounts: accounts, chat: mode == .onboarding ? nil : .init(account_id: "oauth_google", model: "gemini-pro"))
+        if ProcessInfo.processInfo.arguments.contains("--preview-engine-choices") {
+            catalog.accounts[0].status = "ready"
+            let shared = ProcessInfo.processInfo.arguments.contains("--preview-engine-shared")
+            let aliases = shared ? ["Studio API"] : ["Studio · Collaborative Research and Engineering", "Design"]
+            for (index, alias) in aliases.enumerated() {
+                catalog.accounts.append(.init(id: "key_\(index)", provider: "openai-completions", status: "ready",
+                                              name: alias, base_url: "https://example.invalid", revision: "fixture"))
+            }
+            catalog.chat = .init(account_id: "key_0", model: "demo-large")
+            catalog.exec = shared ? .init(account_id: "key_0", model: "demo-small") : .init(account_id: "key_1", model: "demo-large")
+        }
         if ProcessInfo.processInfo.arguments.contains("--preview-cloud-pinned-key") {
             catalog.accounts.append(.init(id: "key_fixture", provider: "openai-completions", status: "ready",
                 name: "Example", model: "demo-pinned", base_url: "https://denied.invalid", revision: "pinned"))
@@ -326,7 +341,11 @@ extension Repository: CloudClient {
     }
     func cloudLogin(_ id: String) async throws -> CloudLoginSession {
         guard let session, session.session_id == id else { throw CloudFailure.loginMissing }
-        if ProcessInfo.processInfo.arguments.contains("--preview-cloud-poll-error") { throw CloudFailure.unavailable }
+        if ProcessInfo.processInfo.arguments.contains("--preview-cloud-poll-error"), reads < 2 {
+            reads += 1
+            throw CloudFailure.unavailable
+        }
+        if ProcessInfo.processInfo.arguments.contains("--preview-cloud-pending") { return session }
         if expireNextLogin { expireNextLogin = false; return try finish(id, .expired) }
         reads += 1
         return session.deviceCode != nil && reads >= 3 ? try finish(id, .completed) : session

@@ -155,6 +155,7 @@ export function DialogActions({ children }: { children: ReactNode }) {
 
 export function Modal({
   title,
+  back,
   children,
   close,
   footer,
@@ -163,7 +164,8 @@ export function Modal({
   closeLabel = "关闭",
   className = "",
 }: {
-  title: string;
+  title: ReactNode;
+  back?: ReactNode;
   children: ReactNode;
   close: () => void;
   footer?: ReactNode;
@@ -194,6 +196,7 @@ export function Modal({
       dismissible={dismissible}
     >
       <header className="modal-title">
+        {back}
         <h2 id={titleId}>{title}</h2>
         <button
           type="button"

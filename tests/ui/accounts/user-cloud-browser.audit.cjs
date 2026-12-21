@@ -36,6 +36,7 @@ async function run() {
           return route.abort();
         });
         await context.addInitScript(({lang,theme,shell})=>{
+          Object.defineProperty(navigator,"clipboard",{value:{async writeText(value){window.testCopy=value;}}});
           localStorage.setItem("skiff.language",lang);localStorage.setItem("skiff.theme",theme);
           if (shell) window.skiffDesktop={isDesktop:true,hostname:"QA desktop",windowChrome:{platform:shell,immersive:true,titleBarHeight:42,
             controlsSide:shell==="win32"?"right":"left",customWindowControls:shell==="win32",insetLeft:shell==="win32"?0:75,insetRight:0},
@@ -67,11 +68,18 @@ async function run() {
         assert.equal(await page.locator(".cloud-services .cloud-choice").count(),7);
         await snap("services",".cloud-services");
         await button("ChatGPT","ChatGPT",modal).click();
-        await snap("device",".cloud-device-code");
-        await button("浏览器登录","Browser sign-in",modal).click();
+        await snap("device",".chatgpt-code");
+        const switchBrowser=async()=>{
+          await button("登录遇到问题？","Trouble signing in?",modal).click();
+          await modal.getByRole("button",{name:t(/^无法使用设备码/,/^Can’t use the device code/)}).click();
+        };
+        await switchBrowser();
+        const [tab]=await Promise.all([context.waitForEvent("page"),button("前往 ChatGPT","Open ChatGPT",modal).click()]);
+        await tab.getByText("Offline authorization fixture").waitFor();
+        await tab.close();
         await snap("chatgpt-browser",".cloud-callback-input");
-        assert((await modal.innerText()).includes("localhost:1455"));
-        await button("取消","Cancel",modal).click();
+        await modal.getByLabel(t("完整返回链接","Full redirect URL"),{exact:true}).waitFor();
+        await button("关闭","Close",modal).click();
         await add();
         await button("Claude","Claude",modal).click();
         await button("复制授权码","Copy authorization code").click();
@@ -146,16 +154,19 @@ async function run() {
             await go("onboarding");
             await add();
             await button(brand,brand,modal).click();
-            if(method&&method!=="使用设备码")await button(method,method,modal).click();
-            await snap(brand+"-"+(method||"single"),".cloud-auth-link");
-            const [auth]=await Promise.all([context.waitForEvent("page"),modal.locator(".cloud-auth-link").click()]);
+            const chatGPT=brand==="ChatGPT";
+            if(chatGPT&&method==="浏览器登录")await switchBrowser();
+            else if(!chatGPT&&method)await button(method,method,modal).click();
+            const link=chatGPT?".primary":".cloud-auth-link";
+            await snap(brand+"-"+(method||"single"),link);
+            const [auth]=await Promise.all([context.waitForEvent("page"),modal.locator(link).click()]);
             await auth.getByText("Offline authorization fixture").waitFor();
             await auth.close();
-            await modal.getByText(/未打开？/).waitFor();
-            if(brand==="ChatGPT")await snap(method+"-help",".cloud-auth-link");
+            if(!chatGPT)await modal.getByText(/未打开？/).waitFor();
+            else if(method==="使用设备码")assert.equal(await page.evaluate(()=>window.testCopy),"DEMO-CODE");
             if(await modal.locator(".cloud-callback-input").count()){
-              await modal.locator(".cloud-callback-input").fill("preview-code#state");
-              await button("提交","Submit",modal).click();
+              await modal.locator(".cloud-callback-input").fill(chatGPT?"https://example.invalid/callback?code=preview":"preview-code#state");
+              await button(chatGPT?"完成登录":"提交","Submit",modal).click();
             }
             await modal.waitFor({state:"hidden"});
             await page.locator(".cloud-account-row .cloud-connection.ready").waitFor();

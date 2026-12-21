@@ -6,6 +6,7 @@ internal class TestClipboard : AppClipboard {
     var value: ClipData? = null
     var writes = 0
     var denied = false
+    override fun paste() = value?.getItemAt(0)?.text?.toString()
     override fun write(clip: ClipData) {
         if (denied) throw SecurityException()
         writes++

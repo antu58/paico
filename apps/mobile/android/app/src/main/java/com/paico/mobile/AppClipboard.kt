@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.PersistableBundle
 
 internal interface AppClipboard {
+    fun paste(): String?
     fun write(clip: ClipData)
     fun clear(label: String)
 }
@@ -15,6 +16,7 @@ internal class SystemClipboard(private val context: Context) : AppClipboard {
         check(!BuildConfig.UI_TEST_STORAGE)
         return context.getSystemService(ClipboardManager::class.java)
     }
+    override fun paste() = manager.primaryClip?.getItemAt(0)?.text?.toString()
     override fun write(clip: ClipData) = manager.setPrimaryClip(clip)
     override fun clear(label: String) {
         if (manager.primaryClipDescription?.label == label) manager.clearPrimaryClip()

@@ -431,6 +431,17 @@ function installIpc() {
   };
   handle("skiff:cloud-callback", (url: string, expires: number) => cloudCallback.wait(url, expires), false, true);
   handle("skiff:close-cloud-callback", () => cloudCallback.close(), false, true);
+  handle("skiff:open-cloud-authorization", async (raw: unknown) => {
+    try {
+      if (typeof raw !== "string") return false;
+      const url = new URL(raw);
+      if (url.protocol !== "https:" || !url.hostname || url.username || url.password) return false;
+      await shell.openExternal(url.href);
+      return true;
+    } catch {
+      return false;
+    }
+  }, false, true);
   const avatarCacheRoot = join(app.getPath("userData"), "bot-avatars");
   const userAvatarCacheRoot = join(app.getPath("userData"), "user-avatars");
   handle("skiff:set-titlebar-theme", (theme: unknown) => {

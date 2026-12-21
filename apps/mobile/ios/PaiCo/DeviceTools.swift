@@ -491,7 +491,11 @@ struct DeviceToolsSection: View {
 
     private func row(_ tool: DeviceTool) -> some View {
         HStack(spacing: 11) {
-            Image(systemName: "powerplug").font(.system(size: 17)).foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
+            if tool.id == "github" {
+                ServiceIcon.github.image
+            } else {
+                Image(systemName: "powerplug").font(.system(size: 17)).foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(tool.id == "github" ? "GitHub" : (tool.name ?? "").isEmpty ? p.text("未知工具", "Unknown tool") : (tool.name ?? ""))
                     .font(.system(size: 14, weight: .medium)).lineLimit(1)
@@ -553,7 +557,7 @@ struct DeviceToolsSection: View {
                 .frame(maxWidth: 500, alignment: .leading).padding(20).frame(maxWidth: .infinity)
             }
         }
-        .navigationTitle(p.text("登录 GitHub", "Sign in to GitHub"))
+        .serviceTitle(p.text("登录 GitHub", "Sign in to GitHub"), icon: .github)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

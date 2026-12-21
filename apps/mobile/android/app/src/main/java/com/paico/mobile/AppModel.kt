@@ -178,6 +178,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                                     transport: Transport = HttpTransport(gateway)) : AndroidViewModel(application) {
     // The production ViewModel always uses the official gateway. Tests can inject a fixture in code.
     constructor(application: Application) : this(application, Gateway())
+    internal var previewAuthorization: ((String) -> Boolean)? = null
     internal var clipboard: AppClipboard = SystemClipboard(application)
     internal val storage = AppStorage.current(application)
     private val settings = storage.settings()

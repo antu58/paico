@@ -18,7 +18,7 @@
 
 - 搜索消息并回到原会话，连续发送消息或停止生成。
 - 在任务页新建个人任务或项目任务，关联、更换或解除项目；查看动态并在原会话逐卡确认。
-- 在「派派引擎」添加账号，选择服务并按提示授权。ChatGPT 默认显示设备码，在授权页确认后返回。也可切换到浏览器登录；若未自动连接，从浏览器地址栏复制完整返回链接并粘贴提交。
+- 在「派派引擎」添加账号，选择服务并按提示授权。ChatGPT 支持设备码时可直接复制并前往授权。遇到问题时，可复制本次授权网址在其他浏览器打开，或切换到浏览器登录并回填完整返回链接。
 - 添加自定义 OpenAI 兼容 API 时，确认 HTTPS 接口地址并提交密钥以获取可用模型。更改地址需使用新密钥。原固定模型连接可保留或重新获取模型后保存。
 - 「默认对话模型」可使用已连接的账号或已启用的 API Key。派派详情的「信息」可单独设置派派或当前会话的模型。「默认执行模型」独立设置，使用相同的账号和模型目录。
 - 查看在线电脑的可用工具。
@@ -50,6 +50,12 @@
 ```
 
 将测试目标替换为 `-only-testing:PaiCoUITests` 可运行 UI 测试。测试存储、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。
+
+派派引擎定向回归（663）复用空闲的既有模拟器，指定独立包名，沿用上面的串行命令。使用离线预览、合成账号和独立测试剪贴板。
+
+- `-only-testing:PaiCoUITests/PaiCoUITests/test663SavedChoices` 检查两张默认卡的账号、模型、取消和底部工具。`testCloudKeyDiscovery` 验证切换并保存后立即回显。
+- `-only-testing:PaiCoUITests/PaiCoUITests/testChatGPTMethods` 验证设备码、帮助、重开和完整回填。`testCloudLoginRecovery` 验证打开失败、复制失败、断网、过期和重试。
+- `-only-testing:PaiCoTests/CloudPreferencesTests/test663SlowDeviceCodeKeepsOriginalSession` 验证延迟返回设备码。`test663InvalidDeviceChallengeIsCanceled`、`test663DeviceCodeReplacementRejectsOldReceipt` 和 `testCanceledLoginCannotPublishAnOldResult` 覆盖不安全网址与过期、换码和取消后的旧回执。`-only-testing:PaiCoTests/PaiCoTests/test664RepeatCopy` 读回重复复制结果。
 
 iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包名（如 `SKIFF_BUNDLE_ID=com.paico.app.uitest`），按需替换上面的 `-only-testing:PaiCoTests`。
 
