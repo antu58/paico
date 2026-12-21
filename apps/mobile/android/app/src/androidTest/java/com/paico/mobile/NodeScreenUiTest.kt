@@ -177,6 +177,8 @@ class NodeScreenUiTest {
             compose.onNodeWithTag("node-auto-update").performClick()
             compose.waitUntil(10_000) { model.workspace.nodes.first { it.node_id == "demo-mac" }.auto_update != enabled }
             compose.waitForIdle()
+            compose.onNodeWithText("/Users/demo/Projects").assertIsDisplayed()
+            compose.onNodeWithText("请在这台电脑上选择文件夹").assertIsDisplayed()
             captureUxScreenshot("node-update-${theme.name}")
         }
     }

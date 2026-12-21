@@ -2,6 +2,20 @@ package protocol
 
 import "testing"
 
+func Test671FolderGrantRequired(t *testing.T) {
+	for _, marker := range []string{GrantRequired, "GRANT_REQUIRED"} {
+		for _, english := range []bool{false, true} {
+			f := LegacyFailure(marker, english)
+			if f.Code != "folder_grant_required" || f.Reason == "" || f.SuggestedAction == "" || f.ExitCode != 0 {
+				t.Fatal(f)
+			}
+		}
+	}
+	if f := LegacyFailure("untrusted GRANT_REQUIRED", false); f.Code != "execution_failed" {
+		t.Fatal(f)
+	}
+}
+
 func TestFailureConclusionPreservesEvidence(t *testing.T) {
 	for _, s := range []string{
 		"执行状态：失败，退出码 1，目录不存在", "**结果**：执行失败，退出码 7", "### **执行结果：** 失败",

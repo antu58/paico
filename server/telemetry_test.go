@@ -39,6 +39,18 @@ func Test665CloudQuotaHiddenEvenWithCachedNode(t *testing.T) {
 	}
 }
 
+func TestWorkingFoldersReadOnly(t *testing.T) {
+	for _, typ := range []string{"ios", "android", "cloud", "server", "desktop"} {
+		for _, owner := range []bool{true, false} {
+			row := map[string]json.RawMessage{"device_type": mustJSON(typ), "owned": mustJSON(owner), "metrics": mustJSON(protocol.NodeMetrics{WorkingFolders: []string{"/demo"}})}
+			cleanNodeRow(row)
+			if (len(row["working_folders"]) != 0) != (owner && typ == "desktop") || strings.Contains(string(row["metrics"]), "/demo") {
+				t.Fatal(typ, owner)
+			}
+		}
+	}
+}
+
 func TestTelemetryValidation(t *testing.T) {
 	m := &protocol.NodeMetrics{CPUPercent: telemetryPtr(0.0), GPUPercent: telemetryPtr(102.0), DiskUsedBytes: telemetryPtr(uint64(90)), DiskTotalBytes: telemetryPtr(uint64(100)), Scope: "shared"}
 	for _, typ := range []string{"ios", "android", ""} {
@@ -194,6 +206,7 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 			t.Fatalf("heartbeat not acknowledged %+v %v", reply, err)
 		}
 	}
+	m.WorkingFolders = []string{"/demo/Project", "invalid\npath"}
 	m.CPUPercent = telemetryPtr(91.0)
 	q.Windows[0].UsedPercent = telemetryPtr(22.0)
 	heartbeat(m, map[string]*protocol.AgentQuota{"codex": q, "agy": agyQuota, "claude": q})
@@ -241,6 +254,9 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 					t.Fatal("mobile metrics exposed")
 				}
 			case "device":
+				if cleared && len(row["working_folders"]) > 0 || !cleared && string(row["working_folders"]) != `["/demo/Project"]` || strings.Contains(string(row["metrics"]), "working_folders") {
+					t.Fatal("working folder projection mismatch", string(row["working_folders"]))
+				}
 				if string(row["os_version"]) != `"Ubuntu 24.04.1 LTS"` {
 					t.Fatalf("existing WS registration OS version: %s", row["os_version"])
 				}

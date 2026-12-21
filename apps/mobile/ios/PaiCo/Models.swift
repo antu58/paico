@@ -367,13 +367,14 @@ struct Node: Codable, Identifiable, Equatable {
     var ephemeral: Bool? = nil
     var agent_probes: [AgentProbe]? = nil
     var tools: [DeviceTool]? = nil
+    var working_folders: [String]? = nil
     var showsDeviceTools: Bool { owned == true && !isBrowser && ["cloud", "desktop", "server"].contains(type) }
     enum CodingKeys: String, CodingKey {
         case node_id, name, alias, online, engines, device_type, supports_agents, supports_file_transfer
         case supports_terminal, supports_remote_desktop, owned, last_seen, created_at, agents
         case storage_used_bytes, storage_quota_bytes, kind, metrics, default_worker_engine, ephemeral, agent_probes, tools
         case osVersion = "os_version"
-        case node_update, auto_update, update_status
+        case node_update, auto_update, update_status, working_folders
     }
     var trimmedAlias: String { (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     var displayName: String { trimmedAlias.isEmpty ? name : trimmedAlias }
@@ -2290,7 +2291,7 @@ struct Workspace: Equatable {
                          default_worker_engine: "codex",
                          agent_probes: CloudEngine.standard.map { engine in
                              .preview(engine.rawValue, found: engine != .zcode, available: engine != .zcode && engine != .gemini)
-                         }, tools: [.preview(.loggedOut)]),
+                         }, tools: [.preview(.loggedOut)], working_folders: ["/Users/demo/Projects", "/Users/demo/Documents/Research"]),
                    .init(node_id: "preview-no-cli", name: t("备用电脑", "Spare computer"), online: true, engines: [],
                          device_type: "desktop", supports_agents: true, owned: true, tools: [.preview(.notInstalled)]),
                    .init(node_id: "preview-ios", name: t("本机（预览）", "This device (preview)"), online: true, engines: [],

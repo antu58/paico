@@ -1,0 +1,320 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"unicode"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+var grantRequired = errors.New(protocol.GrantRequired)
+
+// Only the desktop's private stdin can change this list. A generation binds a
+// suspended native session to the grant it started with, even after re-adding.
+type folderGrant struct{ Path, Generation string }
+type workingFolders struct {
+	sync.RWMutex
+	file     string
+	entries  []folderGrant
+	selected map[string]os.FileInfo
+	changed  chan struct{}
+}
+
+func (c *config) loadFolders() error {
+	key := hash([]byte(c.Server + "\x00" + c.UserID + "\x00" + c.NodeID))
+	f := &workingFolders{file: filepath.Join(c.StateDir, "working-folders", key+".json"), changed: make(chan struct{}, 1), selected: map[string]os.FileInfo{}}
+	b, err := readPrivateState(c.StateDir, f.file, 1<<20)
+	if err == nil {
+		err = json.Unmarshal(b, &f.entries)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return errors.New("无法读取工作文件夹授权")
+	}
+	c.folders = f
+	return nil
+}
+
+func (c config) blockedFolder(path string) bool {
+	if unsafeRepo(c, path) || len(path) > 2048 || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+		return true
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || inside(path, canonicalProjectPath(home)) {
+		return true
+	}
+	if c.DeviceType == "desktop" && filepath.Base(filepath.Dir(c.StateDir)) == "node-state" && inside(filepath.Dir(filepath.Dir(c.StateDir)), path) {
+		return true
+	}
+	lower := "/" + strings.Trim(strings.ToLower(filepath.ToSlash(strings.TrimPrefix(path, filepath.VolumeName(path)))), "/") + "/"
+	if runtime.GOOS == "windows" && (strings.HasPrefix(path, `\\`) || strings.Contains(strings.TrimPrefix(path, filepath.VolumeName(path)), ":")) {
+		return true
+	}
+	for _, prefix := range []string{"/system/", "/library/", "/applications/", "/bin/", "/sbin/", "/dev/", "/etc/", "/usr/", "/proc/", "/sys/", "/boot/", "/root/", "/run/", "/private/etc/", "/private/var/db/", "/private/var/root/", "/var/lib/", "/windows/", "/program files/", "/program files (x86)/", "/programdata/"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return strings.Contains(lower, "/library/application support/") || inside(filepath.Join(home, "Library"), path) || slices.Contains([]string{"/private/", "/var/", "/private/var/", "/tmp/", "/private/tmp/", "/volumes/", "/users/", "/home/"}, lower) || strings.Contains(lower, "/appdata/")
+}
+
+func (c config) projectFolders(m *protocol.Message) {
+	if c.DeviceType != "desktop" || c.folders == nil {
+		return
+	}
+	var metrics protocol.NodeMetrics
+	if m.Metrics != nil {
+		metrics = *m.Metrics
+	}
+	metrics.WorkingFolders = c.folders.list()
+	m.Metrics = &metrics
+}
+
+func (f *workingFolders) list() []string {
+	f.RLock()
+	defer f.RUnlock()
+	paths := make([]string, len(f.entries))
+	for i, g := range f.entries {
+		paths[i] = g.Path
+	}
+	return paths
+}
+
+func (c config) grant(path string) string {
+	f := c.folders
+	if f == nil || !filepath.IsAbs(path) || c.blockedFolder(path) {
+		return ""
+	}
+	f.RLock()
+	defer f.RUnlock()
+	for _, g := range f.entries {
+		if inside(g.Path, path) && !c.blockedFolder(g.Path) && existingProjectDir(g.Path) == g.Path {
+			return g.Generation
+		}
+	}
+	return ""
+}
+
+func (c config) hasGrant(generation string) bool {
+	if c.folders == nil {
+		return false
+	}
+	c.folders.RLock()
+	defer c.folders.RUnlock()
+	return slices.ContainsFunc(c.folders.entries, func(g folderGrant) bool { return g.Generation == generation })
+}
+
+func (c config) changeFolders(add []string, remove string) error {
+	f := c.folders
+	f.Lock()
+	defer f.Unlock()
+	entries := slices.Clone(f.entries)
+	if remove != "" {
+		entries = slices.DeleteFunc(entries, func(g folderGrant) bool { return g.Path == remove })
+		if len(entries) == len(f.entries) {
+			return grantRequired
+		}
+	}
+	home, _ := os.UserHomeDir()
+	homeInfo, homeErr := os.Stat(home)
+	for _, path := range add {
+		if !filepath.IsAbs(path) || c.blockedFolder(path) {
+			return grantRequired
+		}
+		real := existingProjectDir(path)
+		if real == "" || c.blockedFolder(real) {
+			return grantRequired
+		}
+		info, err := os.Stat(real)
+		if err != nil || homeErr != nil || os.SameFile(info, homeInfo) {
+			return grantRequired
+		}
+		duplicate := false
+		for _, g := range entries {
+			old, _ := os.Stat(g.Path)
+			if g.Path == real || old != nil && os.SameFile(old, info) {
+				duplicate = true
+				break
+			}
+			// Overlapping entries would make revocation misleading.
+			if inside(g.Path, real) || inside(real, g.Path) {
+				return grantRequired
+			}
+		}
+		if !duplicate {
+			if len(entries) >= 64 {
+				return grantRequired
+			}
+			entries = append(entries, folderGrant{real, rand.Text()})
+		}
+	}
+	b, err := json.Marshal(entries)
+	if err != nil || writePrivateFile(c.StateDir, f.file, b) != nil {
+		return grantRequired
+	}
+	f.entries = entries
+	select {
+	case f.changed <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+// File selections are session-only and bind the exact file, not its parent.
+func (c config) selectFiles(paths []string) {
+	f := c.folders
+	f.Lock()
+	defer f.Unlock()
+	for _, path := range paths {
+		if !filepath.IsAbs(path) || c.blockedFolder(path) || canonicalProjectPath(path) != path {
+			continue
+		}
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+			f.selected[path] = info
+		}
+	}
+}
+func (c config) selectedFile(path string, info os.FileInfo) bool {
+	f := c.folders
+	if f == nil {
+		return false
+	}
+	f.RLock()
+	defer f.RUnlock()
+	selected := f.selected[path]
+	return selected != nil && (info == nil || os.SameFile(selected, info))
+}
+
+type folderRequest struct {
+	ID     string   `json:"id"`
+	Action string   `json:"action"`
+	Paths  []string `json:"paths"`
+}
+
+func (t *tokenSource) handleFolders(r folderRequest) {
+	c := t.local
+	if c.folders == nil || !validID.MatchString(r.ID) {
+		return
+	}
+	var err error
+	switch {
+	case !t.registered.Load():
+		err = grantRequired
+	case r.Action == "list":
+	case r.Action == "add" && len(r.Paths) > 0:
+		err = c.changeFolders(r.Paths, "")
+	case r.Action == "remove" && len(r.Paths) == 1 && r.Paths[0] != "":
+		err = c.changeFolders(nil, r.Paths[0])
+		if m := t.maintenance; err == nil && m != nil {
+			m.mu.Lock()
+			if m.queue != nil {
+				m.queue.revoke(r.Paths[0])
+			}
+			m.mu.Unlock()
+		}
+	case r.Action == "check" && len(r.Paths) == 1:
+		path := r.Paths[0]
+		if c.grant(path) == "" && !c.selectedFile(path, nil) {
+			err = grantRequired
+			break
+		}
+		info, e := os.Lstat(path)
+		if e != nil || info.Mode()&os.ModeSymlink != 0 || canonicalProjectPath(path) != path || c.grant(path) == "" && !c.selectedFile(path, info) {
+			err = grantRequired
+		}
+	case r.Action == "select":
+		c.selectFiles(r.Paths)
+	default:
+		err = grantRequired
+	}
+	var paths []string
+	if err == nil {
+		paths = c.folders.list()
+	}
+	b, _ := json.Marshal(map[string]any{"id": r.ID, "ok": err == nil, "paths": paths})
+	fmt.Println("SKIFF_FOLDERS", string(b))
+}
+
+func taskTarget(j protocol.Job) string {
+	if dir := confirmedTaskDirectory(j.ResumeHistory); dir != "" {
+		return expandUserHome(dir)
+	}
+	return expandUserHome(j.Path)
+}
+
+// Persist just a grant generation with the decision receipt so that a
+// reconnect (even after remove + re-add) cannot resurrect the old card.
+func (q *workerQueue) trackWaiting(id, generation string) {
+	if q.waiting == nil {
+		q.waiting = map[string]string{}
+	}
+	q.waiting[id] = generation
+}
+
+func (q *workerQueue) revokeWaiting(id string) {
+	q.conn.finishWorker(id, "failed", protocol.GrantRequired)
+	q.cleanup(id)
+	if q.takeUnsent(id) != nil {
+		return // Retry from the receipt on reconnect.
+	}
+	state, err := loadCommandState(q.config, id)
+	if err != nil {
+		return
+	}
+	state.WaitingGrant = ""
+	for i := range state.Records {
+		state.Records[i].Outcome = nil
+	}
+	if saveCommandState(q.config, id, state) != nil {
+		_ = q.conn.ws.Close()
+	}
+}
+
+func (q *workerQueue) revoke(root string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	matches := func(j protocol.Job) bool { return inside(root, taskTarget(j)) }
+	for id, j := range q.runningJobs {
+		if matches(j) {
+			q.running[id](grantRequired)
+		}
+	}
+	for id, generation := range q.waiting {
+		if !q.config.hasGrant(generation) {
+			q.revokeWaiting(id)
+		}
+	}
+	for id, r := range q.reconciling {
+		if r.Job != nil && matches(*r.Job) {
+			delete(q.reconciling, id)
+			q.pending = append(q.pending, queuedWorker{job: *r.Job, decisionKey: r.DecisionID, commandID: r.CommandID})
+		}
+	}
+	q.pending = slices.DeleteFunc(q.pending, func(p queuedWorker) bool {
+		if !matches(p.job) {
+			return false
+		}
+		id := p.job.ID
+		if p.commandID != "" {
+			if q.updateCommand(id, p.commandID, "started") != nil || q.conn.startWorkerCommand(id, p.commandID, p.decisionKey) != nil {
+				_ = q.conn.ws.Close()
+				return true
+			}
+		}
+		q.conn.finishWorker(id, "failed", grantRequired.Error())
+		if p.commandID != "" && q.updateCommandOutcome(id, p.commandID, "handled", q.takeUnsent(id)) != nil {
+			_ = q.conn.ws.Close()
+		}
+		q.cleanup(id)
+		return true
+	})
+	q.conn.liveProgress.queuePositions(q.pending)
+}

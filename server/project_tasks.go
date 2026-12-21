@@ -88,7 +88,7 @@ const chatCardProjection = cardFields + `
     CASE WHEN NOT (` + referenceCard + `) THEN c.progress_note END AS progress_note,
     CASE WHEN NOT c.need_callback AND NOT ` + chatResult + ` THEN left(c.result_summary,1600) END AS result_summary,
     CASE WHEN ` + chatResult + ` AND coalesce(original.status,c.status) IN ('failed','canceled')
-        AND ` + resultLine + ` ~ '^[[:alnum:]][[:alnum:] ，。！？：、,.!?:;-]{0,71}$'
+        AND ` + resultLine + ` ~ '^[[:alnum:]\u4E00-\u9FFF][[:alnum:]\u4E00-\u9FFF ，。！？：、,.!?:;-]{0,71}$'
         THEN ` + resultLine + ` END AS reason,
     CASE WHEN ` + chatResult + ` AND (c.from_kind='device' OR c.to_kind='device') THEN
         (SELECT report_id FROM task_reports r WHERE (r.user_id,r.task_id,r.worker_id)=(c.user_id,c.task_id,coalesce(c.reply_to_card_id,c.id))

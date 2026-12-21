@@ -603,6 +603,24 @@ struct NodeDetail: View {
                         }
                     }
 
+                    if node.type == "desktop", node.isOwnedPersistentDevice {
+                        VStack(alignment: .leading, spacing: 10) {
+                            SkiffSectionHeader(p.text("工作文件夹授权", "Working folders"))
+                            SkiffGroupedCard {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ForEach(node.working_folders ?? [], id: \.self) { path in
+                                        Text(path).foregroundStyle(SkiffTheme.ink)
+                                    }
+                                    Text(p.text("请在这台电脑上选择文件夹", "Select folders on this computer."))
+                                        .foregroundStyle(SkiffTheme.muted)
+                                }
+                                .font(.system(size: 13))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(14)
+                            }
+                        }
+                    }
+
                     if node.isCloud {
                         CloudPanel()
                     }

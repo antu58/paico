@@ -1,4 +1,4 @@
-const { app, Notification } = require("electron");
+const { app, Notification, dialog, shell } = require("electron");
 const assert = require("node:assert/strict");
 const childProcess = require("node:child_process");
 const { EventEmitter } = require("node:events");
@@ -90,6 +90,7 @@ async function check(window){
   for(const invalid of [null,true,"true",[],{localOnly:"true"},{localOnly:null},{localOnly:true,extra:true}])
     await assert.rejects(invoke("probeLocalAgents",invalid),/无效的 Agent 扫描选项/);
   assert.equal(probeCalls.length,beforeInvalid);
+  await invoke("storeAuthSession",{gateway:connection.baseUrl,clientId:connection.clientId,token:"fixture",email:"fixture@example.invalid",loginId:"fixture-login",expiresAt:Date.now()+3600000});
   await invoke("configureRunner",{server:connection.baseUrl,user_id:"a".repeat(32),token:"fixture",agents});
   const beforeStart=proxyTargets.length;
   await invoke("startRunner");
@@ -103,8 +104,41 @@ async function check(window){
     copilot:{executable:"copilot"}, cursor:{executable:"cursor"}, kimi:{executable:"kimi"},
   });
   assert.deepEqual(read("runner-settings.json").agents,agents);
+  const account="a".repeat(32);
+  const folders=[];
+  const selected=new Set();
+  let revealed;
+  shell.showItemInFolder=path=>{revealed=path;};
+  child.stdin.on("data",line=>{
+    const r=JSON.parse(String(line)).folders;if(!r)return;
+    if(r.action==="add") folders.push(...r.paths);
+    if(r.action==="remove") folders.splice(folders.indexOf(r.paths[0]),1);
+    if(r.action==="select")r.paths.forEach(path=>selected.add(path));
+    const ok=r.action!=="check"||selected.has(r.paths[0]);
+    child.stdout.write("SKIFF_FOLDERS "+JSON.stringify({id:r.id,ok,paths:folders})+"\n");
+  });
+  dialog.showOpenDialog=async(_parent,options)=>{
+    assert.deepEqual(options.properties,["openDirectory","multiSelections"]);
+    return {canceled:false,filePaths:["/native/a","/native/b"]};
+  };
+  dialog.showMessageBox=async()=>({response:1});
+  await assert.rejects(invoke("workingFoldersList","b".repeat(32)));
+  assert.deepEqual(await invoke("workingFoldersList",account),[]);
+  assert.deepEqual(await invoke("workingFoldersAdd",account,["/forged"]),["/native/a","/native/b"]);
+  assert.deepEqual(await invoke("workingFoldersRemove",account,"/native/a"),["/native/b"]);
+  await assert.rejects(invoke("workingFoldersRemove",account,"/forged"));
   const status=await invoke("runnerStatus");
   assert.equal(Object.hasOwn(status,"allowed_repos"),false);
+  if(process.platform==="darwin"){
+    const file=join(first,"notes.txt");
+    writeFileSync(file,"test");
+    await assert.rejects(invoke("revealLocalFile",file,status.node_id));
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file,first]});
+    await invoke("pickChatFiles");
+    await invoke("revealLocalFile",file,status.node_id);
+    assert.equal(revealed,file);
+    await assert.rejects(invoke("revealLocalFile",first,status.node_id));
+  }
   assert.equal(status.os_version,require("../dist/os-version.js").localOSVersion());
   for(const status of ["completed","failed"]){
     await window.webContents.executeJavaScript(`window.transferResult=new Promise(resolve=>{const unsubscribe=window.skiffDesktop.onTransferResult(value=>{unsubscribe();resolve(value);});});true;`);

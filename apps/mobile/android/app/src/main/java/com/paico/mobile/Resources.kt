@@ -646,6 +646,12 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                                             }
                                         }
                                     }
+                                    if (n.isPhysical && n.device_type == "desktop") Panel {
+                                        Heading(model.t("工作文件夹授权", "Working folders"))
+                                        n.working_folders.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                                        Text(model.t("请在这台电脑上选择文件夹", "Select folders on this computer."),
+                                            style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                                    }
                                     if (ops != null) TransferPanel(model, transfers, transferIssues, ops.localNode, ops::cancel, ops::dismissIssue)
                                 }
                                 NodeDetailSection.ThirdPartyTools -> DeviceToolsSection(model, n)

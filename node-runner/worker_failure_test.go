@@ -14,6 +14,7 @@ import (
 func Test671ExecutionFailure(t *testing.T) {
 	isolatedAgentHome(t)
 	for _, tc := range []struct{ name, engine, script, code string }{
+		{"ungranted", "codex", "exit 7", "folder_grant_required"},
 		{"missing", "codex", "", "agent_not_installed"},
 		{"broken", "codex", "", "agent_start_failed"},
 		{"login", "codex", `echo 'not logged in' >&2; exit 1`, "agent_not_logged_in"},
@@ -32,6 +33,8 @@ func Test671ExecutionFailure(t *testing.T) {
 			conn, frames := workerSocket(t)
 			ctx := t.Context()
 			switch tc.name {
+			case "ungranted":
+				job.Path = c.StateDir
 			case "missing":
 				if err := os.Remove(file); err != nil {
 					t.Fatal(err)

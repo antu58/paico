@@ -39,6 +39,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 ModelCapability("claude-sonnet-4.6", supported_thinking_levels = listOf("medium", "high"), default_thinking = "medium")),
                 default_model = "gemini-3", default_thinking = "high"))),
         Node("demo-mac", "Mac Studio", true, listOf("codex"), "desktop", true, true, true, true, owned = true, default_worker_engine = "codex",
+            working_folders = listOf("/Users/demo/Projects", "/Users/demo/Documents/Research"),
             osVersion = "macOS 15.4", node_update = NodeUpdate("update_available", true), tools = listOf(DeviceTool.preview(DeviceTool.State.LoggedOut)),
             metrics = NodeMetrics(cpu_percent = 18.0, disk_used_bytes = gib(86), disk_total_bytes = gib(117), memory_used_bytes = gib(16), memory_total_bytes = gib(32), scope = "user"),
             agents = listOf(NodeAgent("codex", "codex", "Codex", ready = true, quota = AgentQuota(scope = "user", label = "Codex",

@@ -3403,6 +3403,16 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .node-menu > button > svg { flex:none; }
 .node-menu-divider { height:1px; background:var(--line); margin:3px 5px; }
 .node-detail-scroll { scrollbar-gutter:stable; }
+.working-folders, .system-folders { font-size: 13px; line-height: 1.55; }
+.working-folder { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.working-folder span { flex: 1; overflow-wrap: anywhere; }
+.working-folder svg, .working-folders details { color: var(--muted); }
+.working-folders .secondary { min-height: 30px; font-size: 13px; padding: 6px 10px; }
+.working-folders details, .working-folder + .muted { margin-top: 8px; }
+.working-folders summary, .system-folders summary { cursor: pointer; }
+@media (pointer: coarse) {
+  .working-folders .secondary, .working-folders summary, .system-folders summary { min-height: 44px; }
+}
 .node-title-row { margin-bottom: 4px; }
 .node-detail-main > .section { padding-block: 20px; margin: 0; }
 .node-detail-main > .section .section-heading { margin-bottom: 12px; }

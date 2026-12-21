@@ -43,7 +43,7 @@ func TestPreLaunchExternal(t *testing.T) {
 				}
 				script := fmt.Sprintf(`printf launched >> calls.txt
 case "$*" in
-*'exec resume '*|*'--resume '*)
+*'exec --sandbox workspace-write resume '*|*'--resume '*)
   [ -f report.txt ] || exit 8
   printf '%%s\n' '%s';;
 *)
@@ -129,7 +129,7 @@ esac`, next, first)
 
 func TestPreLaunchMarkerNeverOverwritesRealSession(t *testing.T) {
 	c, j, _ := localFixture(t, "codex", "exit 0")
-	if err := saveWorkerSession(c, j.ID, j.Engine, "real-session", nil); err != nil {
+	if err := saveWorkerSession(c, j.ID, j.Engine, "real-session", nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := savePreLaunchSession(c, j.ID, j.Engine); err != nil {

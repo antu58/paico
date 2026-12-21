@@ -241,8 +241,8 @@ case "$1" in
 --version) printf 'agy 1.2.3\n'; exit 0;;
 models) printf '%s\n' '{"models":["gemini-fixture"],"default_model":"gemini-fixture"}'; exit 0;;
 esac
-[ "$1" = --output-format ] && [ "$2" = stream-json ] && [ "$3" = --model ] && [ "$4" = gemini-fixture ] && [ "$5" = --effort ] && [ "$6" = max ] && [ "$7" = --new-project ] || exit 9
-case "$8" in --print=*skill-cache*SKILL.md*) ;; *) exit 9;; esac
+[ "$1" = --output-format ] && [ "$2" = stream-json ] && [ "$3" = --sandbox ] && [ "$4" = --model ] && [ "$5" = gemini-fixture ] && [ "$6" = --effort ] && [ "$7" = max ] && [ "$8" = --new-project ] || exit 9
+case "$9" in --print=*skill-cache*SKILL.md*) ;; *) exit 9;; esac
 [ ! -e .gemini ] && [ ! -e .agents ] || exit 9
 printf 'fixture' > non-git-result
 printf '%s\n' 'private tool transcript' '{"event":"init","conversation_id":"fixture-conversation"}' '{"event":"result","result":{"conversation_id":"fixture-conversation","status":"SUCCESS","response":"Agy final fixture"}}'
@@ -268,6 +268,7 @@ printf '%s\n' 'private tool transcript' '{"event":"init","conversation_id":"fixt
 	}))
 	defer server.Close()
 	c := config{Server: server.URL, UserID: user, NodeID: "fixture", StateDir: state, AllowedRepos: []string{repo, nonGit}, Engines: map[string]engine{"claude": {Executable: fixture}}}
+	grantFixture(t, &c, repo, nonGit)
 	done := make(chan error, 1)
 	go func() { done <- connect(ctx, c, "login-secret", &nodeTelemetry{}) }()
 	defer func() { cancel(); <-done }()

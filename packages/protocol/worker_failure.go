@@ -27,7 +27,7 @@ var failureText = map[string][4]string{
 	"device_update_required":     {"电脑上的派派协作版本过旧。", "更新派派协作后重试。", "PaiCo is out of date on this computer.", "Update PaiCo and retry."},
 	"device_updating":            {"电脑正在更新。", "更新完成后重试。", "The computer is updating.", "Retry after the update."},
 	"device_unavailable":         {"没有已就绪的电脑。", "检查设备连接和执行工具状态。", "No computer is ready.", "Check device connections and execution tools."},
-	"folder_grant_required":      {"工作目录未获授权。", "授权该目录或选择已授权目录。", "The folder is not authorized.", "Grant folder access or choose an authorized folder."},
+	"folder_grant_required":      {"工作文件夹未获授权或授权已移除。", "请在这台电脑上选择工作文件夹后重试。", "The working folder is not authorized or access was removed.", "Select a working folder on this computer and retry."},
 	"invalid_directory":          {"工作目录无效或不可用。", "选择可访问的文件夹并使用绝对路径。", "The working directory is unavailable.", "Use an accessible folder with an absolute path."},
 	"cloud_provider_unavailable": {"云电脑没有可用的执行模型。", "在派派引擎切换模型，或联系管理员在控制台配置服务提供商。", "No execution model is available on the cloud computer.", "Switch models in Pai Engine or ask an administrator to configure a provider."},
 	"agent_auth_expired":         {"执行工具的认证已失效。", "重新登录执行工具或检查服务提供商的认证。", "Authentication is no longer valid.", "Sign in again or check provider credentials."},
@@ -98,6 +98,7 @@ func DiagnosticCode(text string) string {
 }
 
 var legacyFailureCodes = map[string]string{
+	GrantRequired: "folder_grant_required", "GRANT_REQUIRED": "folder_grant_required",
 	"DEVICE_SANDBOX_FAILED": "sandbox_failed", "DEVICE_APPROVAL_REQUIRED": "approval_required", "DEVICE_WRITE_FAILED": "write_failed",
 	"CLOUD_STORAGE_QUOTA_EXCEEDED":            "storage_quota_exceeded",
 	"engine is not configured or unavailable": "agent_unhealthy", "task execution cancelled or timed out": "execution_interrupted",

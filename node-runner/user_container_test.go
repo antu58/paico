@@ -404,7 +404,7 @@ func TestAgyOuterSandboxOnlyInVerifiedUserContainer(t *testing.T) {
 		}
 		want = append(want, "--model", "fixture", "--effort", "medium")
 		printArg := "--print=\nTask:\n" + j.Task
-		if !slices.Equal(host, args) || !slices.Equal(args, append(want, printArg)) {
+		if !slices.Contains(host, "--sandbox") || !slices.Equal(args, append(want, printArg)) {
 			t.Fatal("unexpected non-container Agy policy")
 		}
 		project := nativeProject{agyProjectID: "fixture-project"}
@@ -656,7 +656,7 @@ printf '{"type":"worker_result","summary":"done /workspace/%s /run/skiff/home/pr
 		t.Cleanup(srv.Close)
 		ctx, cancel := context.WithCancel(context.Background())
 		c := config{UserID: user, NodeID: "cloud", StateDir: root, shared: &sharedTenant{root: root, box: box}, Engines: map[string]engine{"zcode": {Executable: exe}}, Server: srv.URL}
-		a.q = &workerQueue{ctx: ctx, config: c, conn: conn, wg: &sync.WaitGroup{}, cache: &cache{origin: srv.URL, client: srv.Client(), root: filepath.Join(root, "skill-cache"), token: "fixture-" + name}, running: map[string]context.CancelFunc{}, canceled: map[string]bool{}}
+		a.q = &workerQueue{ctx: ctx, config: c, conn: conn, wg: &sync.WaitGroup{}, cache: &cache{origin: srv.URL, client: srv.Client(), root: filepath.Join(root, "skill-cache"), token: "fixture-" + name}, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}
 		t.Cleanup(func() { cancel(); a.q.wg.Wait() })
 		return a
 	}

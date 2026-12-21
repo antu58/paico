@@ -10,15 +10,17 @@ import (
 )
 
 func Test671FolderGrantRejection(t *testing.T) {
-	w := httptest.NewRecorder()
-	func() {
-		defer modelDispatchError(w)
-		fail(403, "FOLDER_GRANT_REQUIRED: /Users/private")
-	}()
-	var f protocol.WorkerFailure
-	must(json.Unmarshal(w.Body.Bytes(), &f))
-	if w.Code != 403 || f.Code != "folder_grant_required" || f.SuggestedAction == "" || strings.Contains(w.Body.String(), "private") {
-		t.Fatal("folder rejection exposed a path or lost its action")
+	for _, marker := range []string{"FOLDER_GRANT_REQUIRED", "GRANT_REQUIRED"} {
+		w := httptest.NewRecorder()
+		func() {
+			defer modelDispatchError(w)
+			fail(403, marker+": /Users/private")
+		}()
+		var f protocol.WorkerFailure
+		must(json.Unmarshal(w.Body.Bytes(), &f))
+		if w.Code != 403 || f.Code != "folder_grant_required" || f.SuggestedAction == "" || strings.Contains(w.Body.String(), "private") {
+			t.Fatal("folder rejection exposed a path or lost its action")
+		}
 	}
 }
 
@@ -97,7 +99,7 @@ func Test671BackgroundFailureReceipt(t *testing.T) {
 }
 
 func Test671FailureReceipt(t *testing.T) {
-	for _, tc := range []struct{ name, code string }{{"structured", "agent_auth_expired"}, {"legacy", "agent_exit_nonzero"}, {"unknown", "execution_failed"}} {
+	for _, tc := range []struct{ name, code string }{{"structured", "agent_auth_expired"}, {"legacy", "agent_exit_nonzero"}, {"unknown", "execution_failed"}, {"grant", "folder_grant_required"}, {"legacy-grant", "folder_grant_required"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, _, _ := personalFixture(t)
 			ctx, a := f.ctx, f.a
@@ -109,7 +111,9 @@ func Test671FailureReceipt(t *testing.T) {
 			out := f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "device:fixture", "description": "fixture"}}, 202)
 			job := readSharedDispatch(t, ws).Job
 			frame := map[string]any{"type": "worker_result", "worker_id": job.ID, "status": "failed", "log": "agent exited unsuccessfully (code 7)\nCookie: private\n/Users/private"}
-			if tc.name != "legacy" {
+			if tc.name == "legacy-grant" {
+				frame["log"] = protocol.GrantRequired
+			} else if tc.name != "legacy" {
 				code := tc.code
 				if tc.name == "unknown" {
 					code = "/Users/private"
@@ -129,6 +133,9 @@ func Test671FailureReceipt(t *testing.T) {
 			must(json.Unmarshal([]byte(strings.Split(wake.Prompt, "\n")[0]), &event))
 			for _, value := range []any{event, list} {
 				body := string(mustJSON(value))
+				if tc.code == "folder_grant_required" && !strings.Contains(body, "这台电脑上选择工作文件夹") && !strings.Contains(body, "working folder on this computer") {
+					t.Fatal("missing local grant action")
+				}
 				if !strings.Contains(body, `"code":"`+tc.code+`"`) || !strings.Contains(body, `"suggested_action":`) || strings.Contains(body, "private") || strings.Contains(wake.Prompt, "private") {
 					t.Fatalf("unsafe or incomplete failure: %s", body)
 				}

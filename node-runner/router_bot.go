@@ -314,20 +314,6 @@ func routerContextFor(c config, sealed bool) (string, string, error) {
 	if deviceName != "" {
 		env += fmt.Sprintf("Device name: %q\n", deviceName)
 	}
-	if home, e := os.UserHomeDir(); e == nil {
-		env += fmt.Sprintf("HOME: %q\n", home)
-		desktop := filepath.Join(home, "Desktop")
-		if info, e := os.Stat(desktop); e == nil && info.IsDir() {
-			env += fmt.Sprintf("Desktop: %q\n", desktop)
-		}
-	}
-	if entries, e := os.ReadDir("/Volumes"); e == nil {
-		for _, entry := range entries {
-			if info, e := os.Stat(filepath.Join("/Volumes", entry.Name())); e == nil && info.IsDir() {
-				env += fmt.Sprintf("Volume: %q\n", filepath.Join("/Volumes", entry.Name()))
-			}
-		}
-	}
 	return dir, rules + env + memoryHeading + string(memory), nil
 }
 
@@ -357,7 +343,7 @@ func directoryDecision(hint string) *protocol.WorkerQuestionPayload {
 	}
 	return &protocol.WorkerQuestionPayload{
 		Kind: "decision", Title: "确认本次工作目录", Summary: summary,
-		Guide:            "请在补充说明中填写本次任务允许使用的绝对目录路径；只用于本次任务，不需要修改设备设置。",
+		Guide:            "请填写已授权工作文件夹内的绝对路径。添加授权需在这台电脑上选择文件夹。",
 		AllowCustomInput: true,
 		Options:          []protocol.WorkerOption{{ID: chooseTaskDirectory, Label: "使用填写的目录", Style: "primary"}, {ID: "cancel", Label: "取消任务", Style: "danger"}},
 	}

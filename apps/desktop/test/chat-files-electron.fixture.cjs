@@ -63,9 +63,8 @@ async function check(window) {
   } finally { wc.debugger.detach(); }
   assert.deepEqual(await execute("skiffDesktop.inspectLocalPaths([new File(['fake'], 'synthetic.txt')])"), {local_files:[],images:[],skipped:true,image_limit:false});
   await assert.rejects(execute(`skiffDesktop.inspectLocalPaths([${JSON.stringify(file)}])`));
-  await execute(`skiffDesktop.revealLocalFile(${JSON.stringify(file)}, ${JSON.stringify(localNodeId)})`);
-  assert.equal(revealed, file);
-  revealed = undefined;
+  // A picker reference cannot stand in for an authenticated runner.
+  await assert.rejects(execute(`skiffDesktop.revealLocalFile(${JSON.stringify(file)}, ${JSON.stringify(localNodeId)})`), /Local device unavailable/);
   await assert.rejects(execute(`skiffDesktop.revealLocalFile(${JSON.stringify(file)}, 'other-desktop')`), /Not on this device/);
   await assert.rejects(execute(`skiffDesktop.revealLocalFile('notes.txt', ${JSON.stringify(localNodeId)})`), /Invalid local path/);
   assert.equal(revealed, undefined);

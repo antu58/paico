@@ -298,6 +298,7 @@ func TestExplicitTaskDirectorySafety(t *testing.T) {
 		}
 	}
 	c := config{StateDir: state}
+	grantFixture(t, &c, project)
 	actual, _, err := resolveTaskDir(c, "", protocol.Job{Path: project})
 	if err != nil || actual != project {
 		t.Fatalf("explicit target: %q %v", actual, err)
@@ -341,11 +342,11 @@ func TestTaskDirectoryBoundariesAndLegacyAllowedRepos(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := config{StateDir: state}
-	// Empty path launches directly in router-bot/ without any whitelist.
-	if got, _, err := resolveTaskDir(c, routerDir, protocol.Job{}); err != nil || got != routerDir {
-		t.Fatalf("default router dir: %q %v", got, err)
+	grantFixture(t, &c, desktop, sibling)
+	id := strings.Repeat("1", 32)
+	if got, _, err := resolveTaskDir(c, routerDir, protocol.Job{ID: id}); err != nil || got != emptyWorkspace(c, id) {
+		t.Fatalf("empty workspace: %q %v", got, err)
 	}
-	// Explicit normal paths work without allowed_repos whitelist.
 	for _, path := range []string{desktop, child, sibling} {
 		got, _, err := resolveTaskDir(c, routerDir, protocol.Job{Path: path})
 		if err != nil || got != path {
@@ -358,8 +359,8 @@ func TestTaskDirectoryBoundariesAndLegacyAllowedRepos(t *testing.T) {
 			t.Fatalf("unexpectedly accepted unsafe path %q", path)
 		}
 	}
-	// Missing/unmounted explicit path returns os.ErrNotExist.
-	if _, _, err := resolveTaskDir(c, routerDir, protocol.Job{Path: disk}); !os.IsNotExist(err) {
+	// Unmounted, ungranted targets must not cause a remote directory prompt.
+	if _, _, err := resolveTaskDir(c, routerDir, protocol.Job{Path: disk}); err != grantRequired {
 		t.Fatalf("unmounted path: %v", err)
 	}
 	file := filepath.Join(root, "config.json")
@@ -397,6 +398,7 @@ func TestNonGitWorkDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := config{StateDir: state, AllowedRepos: []string{approved}}
+	grantFixture(t, &c, approved)
 	j := protocol.Job{ID: strings.Repeat("b", 32), Path: approved}
 	dir, _, err := resolveTaskDir(c, "", j)
 	if err != nil || dir != approved {

@@ -61,17 +61,24 @@ func resourceParent(c config, req *protocol.ResourceRPC) (*os.Root, string, erro
 	if err != nil || !filepath.IsLocal(rel) || protectedTaskPath(rel) {
 		return nil, "", os.ErrPermission
 	}
+	if c.shared == nil && (c.blockedFolder(path) || c.grant(base) == "" && !(filepath.Dir(path) == base && c.selectedFile(path, nil))) {
+		return nil, "", os.ErrPermission
+	}
 	actual, err := filepath.EvalSymlinks(base)
 	if err != nil {
 		return nil, "", err
 	}
 	info, e := os.Lstat(base)
-	if e != nil || !info.IsDir() || c.shared == nil && unsafeRepo(c, actual) {
+	if e != nil || !info.IsDir() || c.shared == nil && actual != base {
 		return nil, "", os.ErrPermission
 	}
 	root, err := os.OpenRoot(actual)
 	if err != nil {
 		return nil, "", err
+	}
+	if opened, e := root.Stat("."); e != nil || !os.SameFile(info, opened) {
+		root.Close()
+		return nil, "", os.ErrPermission
 	}
 	for _, part := range strings.Split(filepath.Dir(rel), string(filepath.Separator)) {
 		if part == "." {
@@ -155,6 +162,13 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 	if err != nil || !os.SameFile(st, opened) {
 		return "FILE_CHANGED"
 	}
+	generation := c.grant(r.Root)
+	allowed := func() bool {
+		return c.shared != nil || generation != "" && c.grant(r.Root) == generation || c.selectedFile(r.Path, opened)
+	}
+	if !allowed() {
+		return "ACCESS_REVOKED"
+	}
 	stamp, size := resourceStamp(f)
 	if stamp == "" {
 		return "ACCESS_REVOKED"
@@ -182,7 +196,7 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 			return "FILE_CHANGED"
 		}
 	case "remove":
-		if m.Transfer == nil || !validTransfer(*m.Transfer) || m.Transfer.FileName != name || m.Transfer.FileSize != size || !removeVerified(d.ctx, root, name, f, r, *m.Transfer) {
+		if m.Transfer == nil || !validTransfer(*m.Transfer) || m.Transfer.FileName != name || m.Transfer.FileSize != size || !removeVerified(d.ctx, root, name, f, r, *m.Transfer, allowed) {
 			return "SOURCE_RETAINED"
 		}
 		out.Transfer = m.Transfer
@@ -190,6 +204,12 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 			_ = c.shared.report(d.ctx, c, d.resourceToken)
 		}
 		return ""
+	}
+	if !allowed() {
+		out.Data = nil
+		out.Resource = nil
+		out.Transfer = nil
+		return "ACCESS_REVOKED"
 	}
 	if now, _ := resourceStamp(f); now != stamp {
 		out.Data = nil
@@ -200,10 +220,10 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 
 // Capture, then verify again under a private name. A concurrent replacement
 // must never be unlinked. Restoration uses Link so it cannot replace a new file.
-func removeVerified(ctx context.Context, root *os.Root, name string, f *os.File, r *protocol.ResourceRPC, t protocol.Transfer) bool {
+func removeVerified(ctx context.Context, root *os.Root, name string, f *os.File, r *protocol.ResourceRPC, t protocol.Transfer, allowed func() bool) bool {
 	valid := func() bool {
 		stamp, n := resourceStamp(f)
-		return stamp == r.Identity && n == t.FileSize && ctx.Err() == nil && time.Now().UnixMilli() < r.Deadline
+		return allowed() && stamp == r.Identity && n == t.FileSize && ctx.Err() == nil && time.Now().UnixMilli() < r.Deadline
 	}
 	sum, _, err := resourceDigest(f, t.FileSize)
 	if err != nil || sum != t.SHA256 || !valid() {

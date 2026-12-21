@@ -60,6 +60,7 @@ export type Node = {
   storage_used_bytes?: number;
   storage_quota_bytes?: number;
   metrics?: NodeMetrics;
+  working_folders?: string[];
 };
 export type Bot = ChatDefaults & {
   bot_id: string;

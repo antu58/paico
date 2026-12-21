@@ -407,6 +407,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			status, summary := "running", ""
+			revoked := false
 			terminal := m.Type == protocol.WorkerResult || m.Type == "result"
 			if terminal {
 				if m.Status != "succeeded" && m.Status != "failed" && m.Status != "canceled" {
@@ -421,8 +422,15 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 					switch {
 					case status == "canceled":
 						summary = failureSummary(protocol.ExecutionFailure("execution_canceled", 0, english))
-					case m.Status == "failed" && m.Failure != nil:
-						summary = failureSummary(protocol.ExecutionFailure(m.Failure.Code, m.Failure.ExitCode, english))
+					case m.Status == "failed":
+						var failure *protocol.WorkerFailure
+						if m.Failure != nil {
+							failure = protocol.ExecutionFailure(m.Failure.Code, m.Failure.ExitCode, english)
+						} else {
+							failure = protocol.LegacyFailure(summary, english)
+						}
+						revoked = m.Type == protocol.WorkerResult && nid != "cloud" && failure.Code == "folder_grant_required"
+						summary = failureSummary(failure)
 					case m.Status == "succeeded" && protocol.SafeFailureConclusion(summary):
 						summary = deviceFailure(lang, summary)
 					default:
@@ -446,7 +454,17 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 						summary += "\n" + note
 					}
 				}
-				res, err := t.ExecContext(ctx, `UPDATE workers SET status=$4,log_summary=$5,updated_at=clock_timestamp() WHERE user_id=$1 AND node_id=$2 AND id=$3 AND status IN ('queued','running') AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$6)`, p.UserID, nid, m.WorkerID, status, summary, n.generation)
+				if revoked {
+					var sid, activity string
+					err := t.QueryRowContext(ctx, `SELECT w.session_id,d.id FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
+                         JOIN agent_nodes n ON n.user_id=w.user_id AND n.id=w.node_id
+                         WHERE w.user_id=$1 AND w.node_id=$2 AND w.id=$3 AND w.status='waiting_user' AND n.connection_id=$4 FOR UPDATE OF d`, p.UserID, nid, m.WorkerID, n.generation).Scan(&sid, &activity)
+					if err != sql.ErrNoRows {
+						must(err)
+						settleDecision(ctx, t, p.UserID, sid, activity, "canceled", nil)
+					}
+				}
+				res, err := t.ExecContext(ctx, `UPDATE workers SET status=$4,log_summary=$5,pending_question_id=NULL,updated_at=clock_timestamp() WHERE user_id=$1 AND node_id=$2 AND id=$3 AND (status IN ('queued','running') OR ($7 AND status='waiting_user')) AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$6)`, p.UserID, nid, m.WorkerID, status, summary, n.generation, revoked)
 				must(err)
 				count, err := res.RowsAffected()
 				must(err)
@@ -668,6 +686,7 @@ func (a *app) nodeProjection(ctx context.Context, p actor, bot string) json.RawM
 		cleanCloudNodeRow(row, snapshot)
 		if bot != "" || string(row["owned"]) != "true" {
 			delete(row, "tools")
+			delete(row, "working_folders")
 		}
 		a.projectSelection(ctx, a.db, p.UserID, row)
 	})

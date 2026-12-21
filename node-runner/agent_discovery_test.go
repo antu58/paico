@@ -135,7 +135,7 @@ func TestDispatchDiscoveredEngineWithoutConfigChange(t *testing.T) {
 		if question := runJob(context.Background(), c, &cache{}, conn, j); question != nil {
 			t.Fatal(question)
 		}
-		if result := requireFrame(t, frames, protocol.WorkerResult, j.ID); result.Status != "failed" || !strings.Contains(result.Log, "engine is not configured") {
+		if result := requireFrame(t, frames, protocol.WorkerResult, j.ID); result.Status != "failed" || result.Failure == nil || result.Failure.Code != "agent_not_installed" {
 			t.Fatalf("unauthorized executable selection %q: %+v", name, result)
 		}
 	}

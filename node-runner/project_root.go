@@ -20,6 +20,10 @@ type nativeProject struct {
 	agyNew       bool
 }
 
+func (p nativeProject) binding(generation string) string {
+	return hash([]byte(generation + "\x00" + p.dir + "\x00" + p.agyProjectID))
+}
+
 func canonicalProjectPath(path string) string {
 	if !filepath.IsAbs(path) {
 		return ""
@@ -63,7 +67,7 @@ func newProjectRootGuard(c config, home, routerDir string) projectRootGuard {
 }
 
 func (g projectRootGuard) eligible(path string) bool {
-	if path == "" || unsafeRepo(g.config, path) {
+	if path == "" || g.grant(path) == "" {
 		return false
 	}
 	// Never enlarge a target to a home, router, temp root, or their
@@ -163,10 +167,13 @@ func (g projectRootGuard) agyProject(approved, home string) (string, string) {
 			} `json:"projectResources"`
 		}
 		if json.Unmarshal(readProbeFile(filepath.Join(dir, entry.Name())), &project) != nil ||
-			project.ID == "default-cli-project" || !sessionIDPattern.MatchString(project.ID) {
+			len(project.ProjectResources.Resources) != 1 || project.ID == "default-cli-project" || !sessionIDPattern.MatchString(project.ID) {
 			continue
 		}
 		for _, resource := range project.ProjectResources.Resources {
+			if resource.FolderURI != "" && resource.GitFolder.FolderURI != "" {
+				continue
+			}
 			for _, uri := range []string{resource.FolderURI, resource.GitFolder.FolderURI} {
 				root := g.match(approved, projectFolderPath(uri))
 				// os.ReadDir sorts by name, making tied registrations stable.
