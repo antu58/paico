@@ -128,11 +128,6 @@ func modelOptions(p protocol.AgentProbeStatus) []modelOption {
 	return out
 }
 func (a *app) accountModels(ctx context.Context, user, key string, refresh bool) []modelOption {
-	if !a.userManaged() {
-		s, d := a.chatDefaultsSnapshot()
-		require(key == googleID && d.Engine == "agy", 404, notFoundAccount)
-		return modelOptions(s.probes["agy"])
-	}
 	if key == googleID {
 		p := readCLI(ctx, a.db, user)
 		require(p.googleAvailable(), 409, invalidSelection)
@@ -160,17 +155,6 @@ func cloudRevision(user, key, binding string, version int64) string {
 
 func (a *app) accounts(ctx context.Context, user string) []modelAccount {
 	accounts := make([]modelAccount, 0, len(loginProviders))
-	if !a.userManaged() {
-		s, d := a.chatDefaultsSnapshot()
-		if d.Engine == "agy" {
-			status := "unavailable"
-			if _, problem := d.resolve(s); problem == nil {
-				status = "ready"
-			}
-			accounts = append(accounts, modelAccount{ID: googleID, Provider: "google", Status: status})
-		}
-		return accounts
-	}
 	for _, p := range loginProviders {
 		accounts = append(accounts, modelAccount{ID: "oauth_" + p.provider, Provider: p.provider, Methods: p.methods, Status: "disconnected"})
 	}
@@ -178,8 +162,10 @@ func (a *app) accounts(ctx context.Context, user string) []modelAccount {
 	google := &accounts[len(accounts)-1]
 	p := readCLI(ctx, a.db, user)
 	google.Revision = cloudRevision(user, googleID, p.GoogleBinding, 0)
-	if p.GoogleBinding == "disconnected" {
+	if p.GoogleBinding == "" || p.GoogleBinding == "disconnected" {
 		google.Status = "disconnected"
+	} else if p.GoogleDisabled && p.GooglePending == "" {
+		google.Status, google.Added = "disabled", true
 	} else if !p.googleAvailable() || !ok || len(catalog.incomplete) > 0 || p.GoogleBinding != "" && (catalog.Google == nil || !catalog.Google.Found) {
 		google.Status = "unavailable"
 		google.Added = p.GoogleBinding != ""
@@ -203,10 +189,7 @@ func (a *app) accounts(ctx context.Context, user string) []modelAccount {
 		item.Revision = cloudRevision(user, item.ID, binding, version)
 		item.Status = "ready"
 		if !enabled {
-			item.Status = "reauth"
-			if keyID.MatchString(item.ID) {
-				item.Status = "disabled"
-			}
+			item.Status = "disabled"
 		} else if !available || !ok {
 			item.Status = "unavailable"
 		}
@@ -345,10 +328,10 @@ func (a *app) writeAccount(w http.ResponseWriter, r *http.Request, user, key str
 		chatChoice{Model: record.Model}.validateModels(func(refresh bool) []modelOption { return a.models(ctx, record, refresh) })
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, user)
+		providerLock(ctx, t)
 		prev, ok := loadAccount(ctx, t, user, key, true)
 		require(create != ok && prev.Version == record.Version, 409, "CLOUD_ACCOUNT_CHANGED")
-		require(activeUser(ctx, t, user), 404, notFoundAccount)
+		require(user == providerPool, 404, notFoundAccount)
 		if ok {
 			old := prev.open(t)
 			defer clear(old)
@@ -362,7 +345,7 @@ func (a *app) writeAccount(w http.ResponseWriter, r *http.Request, user, key str
 		b := []byte(value)
 		defer clear(b)
 		if ok && (!record.Enabled || prev.Binding != record.Binding || prev.Model != record.Model) {
-			a.revokePiExecution(ctx, t, prev)
+			a.revokeProvider(ctx, t, prev.ID, prev.workerAuth())
 		}
 		record.save(ctx, t, b)
 		notifyCLI(ctx, t, user)
@@ -375,39 +358,77 @@ func (a *app) writeAccount(w http.ResponseWriter, r *http.Request, user, key str
 	}
 }
 
-func (a *app) revokePiExecution(ctx context.Context, t *sql.Tx, r accountRecord) {
-	exec(ctx, t, `UPDATE users SET cloud_preferences=cloud_preferences-'exec_selection'-'exec_binding' WHERE id=$1 AND cloud_preferences#>>'{exec_selection,engine}'=$2`, r.Owner, r.ID)
-	// A running snapshot can outlive a change of default. Cancel by the original
-	// account generation, not by the user's current preference or model name.
-	var jobs []struct{ ID, Session, Path, Question string }
-	must(json.Unmarshal(many(ctx, t, `SELECT id,session_id AS session,local_path AS path,pending_question_id AS question
-		FROM workers WHERE user_id=$1 AND node_id='cloud' AND engine='pi' AND auth_kind=$2 AND status IN `+collaborationActive+` FOR UPDATE`, r.Owner, r.workerAuth()), &jobs))
+// The caller holds providerLock through commit. Stop the job by its original
+// credential generation even if its owner has since selected another default.
+func (a *app) revokeProvider(ctx context.Context, t *sql.Tx, key, auth string) {
+	engine := key
+	if key == googleID {
+		engine = "agy"
+	}
+	exec(ctx, t, `UPDATE users SET cloud_preferences=cloud_preferences-'exec_selection'-'exec_binding'
+		WHERE cloud_preferences#>>'{exec_selection,engine}'=$1`, engine)
+	exec(ctx, t, `UPDATE users SET cloud_preferences=cloud_preferences-'chat_selection'
+		WHERE cloud_preferences#>>'{chat_selection,account_id}'=$1`, key)
+	var jobs []struct{ ID, Owner, Session, Path, Question string }
+	must(json.Unmarshal(many(ctx, t, `SELECT id,user_id AS owner,session_id AS session,local_path AS path,pending_question_id AS question
+		FROM workers WHERE node_id='cloud' AND auth_kind=$1 AND status IN `+collaborationActive+` ORDER BY user_id,id FOR UPDATE`, auth), &jobs))
+	owners := map[string]bool{}
 	for _, row := range jobs {
-		job := workerJob{Job: protocol.Job{ID: row.ID, UserID: r.Owner, NodeID: "cloud", Path: row.Path}}
+		job := workerJob{Job: protocol.Job{ID: row.ID, UserID: row.Owner, NodeID: "cloud", Path: row.Path}}
 		cancelWorkerTx(ctx, t, job, row.Session, firstConfigured(row.Question, id()))
+		owners[row.Owner] = true
 	}
-	if len(jobs) > 0 {
-		onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), r.Owner, "cloud") })
+	for owner := range owners {
+		onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), owner, "cloud") })
 	}
+}
+
+func (a *app) toggleLogin(w http.ResponseWriter, r *http.Request, key string) {
+	var input struct {
+		Enabled  *bool  `json:"enabled"`
+		Revision string `json:"revision"`
+	}
+	readCLIInput(w, r, &input)
+	require(input.Enabled != nil && input.Revision != "", 400, invalidSelection)
+	ctx := r.Context()
+	tx(ctx, a.db, func(t *sql.Tx) {
+		providerLock(ctx, t)
+		auth := "cli_login"
+		if key == googleID {
+			p := readCLI(ctx, t, providerPool)
+			require(p.GoogleBinding != "" && p.GoogleBinding != "disconnected" && p.GooglePending == "" && input.Revision == cloudRevision(providerPool, key, p.GoogleBinding, 0), 409, accountChanged)
+			exec(ctx, t, `UPDATE users SET cloud_preferences=jsonb_set(cloud_preferences,'{google_disabled}',to_jsonb($2::boolean)) WHERE id=$1`, providerPool, !*input.Enabled)
+		} else {
+			rec, found := loadAccount(ctx, t, providerPool, key, true)
+			require(found && rec.revision() == input.Revision, 409, accountChanged)
+			auth = rec.workerAuth()
+			value := rec.open(t)
+			defer clear(value)
+			rec.Enabled = *input.Enabled
+			rec.save(ctx, t, value)
+		}
+		if !*input.Enabled {
+			a.revokeProvider(ctx, t, key, auth)
+		}
+		a.accountQuotas.Delete(input.Revision)
+		notifyCLI(ctx, t, providerPool)
+	})
+	a.workspaceCLI.invalidate(providerPool)
+	w.WriteHeader(204)
 }
 
 func (a *app) deleteAccount(w http.ResponseWriter, r *http.Request, user, key string) {
 	ctx := r.Context()
 	require(accountID(key), 404, notFoundAccount)
-	// Never wait for Runtime while holding userLock: login publication
-	// takes the per-home lock first and calls back into Core.
-	catalog, reachable := a.cliProbe(ctx, user, nil)
 	var binding string
 	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, user)
+		providerLock(ctx, t)
 		p := readCLI(ctx, t, user)
 		var version int64
 		var rec accountRecord
 		if key == googleID {
-			requireGoogleIdle(ctx, t, user)
-			require(reachable, 503, cliUnavailable)
-			require(p.GooglePending == "" || p.GooglePending == "removing", 409, "CLOUD_ACCOUNT_CHANGED")
-			require(p.GoogleBinding != "disconnected" && (p.GoogleBinding != "" || p.GooglePending == "removing" || catalog.Google != nil && catalog.Google.LoggedIn), 404, notFoundAccount)
+			require(p.GooglePending == "" || p.GooglePending == "removing", 409, accountChanged)
+			require(p.GoogleBinding != "" && p.GoogleBinding != "disconnected", 404, notFoundAccount)
 			binding = p.GoogleBinding
 		} else {
 			var ok bool
@@ -415,25 +436,13 @@ func (a *app) deleteAccount(w http.ResponseWriter, r *http.Request, user, key st
 			require(ok, 404, notFoundAccount)
 			binding, version = rec.Binding, rec.Version
 		}
-		var ready int
-		if reachable && cloudStoreAvailable() {
-			must(t.QueryRowContext(ctx, "SELECT count(*) FROM cloud_model_accounts WHERE user_id=$1 AND id<>$2 AND enabled", user, key).Scan(&ready))
-		}
-		if key != googleID && catalog.googleReady(p) {
-			ready++
-		}
-		used := p.Chat != nil && p.Chat.Engine == key || p.Exec != nil && (p.Exec.Engine == key || key == googleID && p.Exec.Engine == "agy") ||
-			exists(ctx, t, `SELECT FROM bots WHERE user_id=$1 AND chat_engine=$2 UNION ALL SELECT FROM bot_sessions WHERE user_id=$1 AND (chat_override->>'account_id'=$2 OR chat_engine=$2)`, user, key)
-		if r.URL.RawQuery != "" {
-			require(r.URL.Query().Get("confirm") == cloudRevision(user, key, binding, version), 409, "CLOUD_ACCOUNT_CHANGED")
-		} else {
-			require(!used && ready > 0, 409, "LAST_CLOUD_AGENT_CONFIRM_REQUIRED: 请确认删除账号")
-		}
+		require(r.URL.Query().Get("confirm") == cloudRevision(user, key, binding, version), 409, accountChanged)
 		a.accountQuotas.Delete(cloudRevision(user, key, binding, version))
 		if key == googleID {
-			exec(ctx, t, `UPDATE users SET cloud_preferences=(CASE WHEN cloud_preferences#>>'{exec_selection,engine}'='agy' THEN cloud_preferences-'exec_selection' ELSE cloud_preferences END)||'{"google_pending":"removing"}'::jsonb WHERE id=$1`, user)
+			a.revokeProvider(ctx, t, key, "cli_login")
+			exec(ctx, t, `UPDATE users SET cloud_preferences=cloud_preferences||'{"google_pending":"removing"}'::jsonb WHERE id=$1`, user)
 		} else {
-			a.revokePiExecution(ctx, t, rec)
+			a.revokeProvider(ctx, t, key, rec.workerAuth())
 			changed(ctx, t, "DELETE FROM cloud_model_accounts WHERE user_id=$1 AND id=$2", user, key)
 		}
 		notifyCLI(ctx, t, user)
@@ -445,8 +454,8 @@ func (a *app) deleteAccount(w http.ResponseWriter, r *http.Request, user, key st
 		ctx = context.WithoutCancel(ctx)
 		require(a.cliCall(ctx, user, "DELETE", "/accounts/"+user+"/agy", map[string]string{"binding": binding}, nil) == 200, 503, cliUnavailable)
 		tx(ctx, a.db, func(t *sql.Tx) {
-			userLock(ctx, t, user)
-			exec(ctx, t, `UPDATE users SET cloud_preferences=(cloud_preferences-'google_pending')||'{"google_binding":"disconnected"}'::jsonb WHERE id=$1 AND cloud_preferences->>'google_pending'='removing'`, user)
+			providerLock(ctx, t)
+			exec(ctx, t, `UPDATE users SET cloud_preferences=(cloud_preferences-'google_pending'-'google_disabled')||'{"google_binding":"disconnected"}'::jsonb WHERE id=$1 AND cloud_preferences->>'google_pending'='removing'`, user)
 			notifyCLI(ctx, t, user)
 		})
 		a.workspaceCLI.invalidate(user)

@@ -54,7 +54,7 @@ func (a *app) connectionModels(ctx context.Context, user, key, revision, base, v
 		require(keyID.MatchString(key), 404, notFoundAccount)
 		tx(ctx, a.db, func(t *sql.Tx) {
 			r, ok := loadAccount(ctx, t, user, key, true)
-			require(ok && activeUser(ctx, t, user), 404, notFoundAccount)
+			require(ok && user == providerPool, 404, notFoundAccount)
 			require(r.Enabled && r.revision() == revision, 409, accountChanged)
 			old := r.open(t)
 			defer clear(old)
@@ -89,7 +89,7 @@ func (a *app) fetchDirectory(ctx context.Context, base, value string) []modelOpt
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case 401, 403:
-		fail(403, "CLOUD_DIRECTORY_DENIED: 请检查密钥和目录权限")
+		fail(422, "CLOUD_DIRECTORY_DENIED: 请检查密钥和目录权限")
 	case 404, 405, 501:
 		fail(422, directoryUnsupported)
 	case 200:

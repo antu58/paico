@@ -101,32 +101,22 @@ func (a *app) workerStorage(w http.ResponseWriter, r *http.Request) {
 func (a *app) admitCloudAgent(w http.ResponseWriter, r *http.Request) {
 	a.cloudAgentSyncMu.RLock()
 	defer a.cloudAgentSyncMu.RUnlock()
-	if a.cloudPolicy.Load() != nil {
-		user, ctx := who(r).UserID, r.Context()
-		var d platformChatDefaults
-		var kind string
-		err := a.db.QueryRowContext(ctx, "SELECT auth_kind,engine,model,thinking FROM workers WHERE user_id=$1 AND id=$2 AND node_id='cloud' AND status IN ('queued','running')", user, safeID(r.PathValue("id"))).Scan(&kind, &d.Engine, &d.Model, &d.Thinking)
-		require(err == nil && (kind != "") == a.userManaged(), 409, "cloud account changed")
-		if a.userManaged() {
-			in := readInput(w, r)
-			require(in.str("auth_kind") == kind, 409, setupRequired)
-			p := a.checkWorkerSelection(ctx, a.db, user, kind, d)
-			if d.Engine == "pi" {
-				require(in.str("model") == d.Model && in.str("thinking") == d.Thinking, 409, setupRequired)
-				w.Header().Set("Cache-Control", "no-store")
-				jsonOut(w, 200, a.piWorkerMaterial(ctx, user, r.PathValue("id"), kind, d, *p.piAccount))
-				return
-			}
-			if d.Engine == "agy" {
-				c, reachable := a.cliProbe(ctx, user, nil)
-				require(reachable && c.googleReady(p), 409, setupRequired)
-			}
-			jsonOut(w, 200, struct{}{})
-			return
-		}
-		require(d == a.execDefaults(), 409, "cloud account changed")
+	user, ctx := who(r).UserID, r.Context()
+	var d platformChatDefaults
+	var kind string
+	err := a.db.QueryRowContext(ctx, "SELECT auth_kind,engine,model,thinking FROM workers WHERE user_id=$1 AND id=$2 AND node_id='cloud' AND status IN ('queued','running')", user, safeID(r.PathValue("id"))).Scan(&kind, &d.Engine, &d.Model, &d.Thinking)
+	require(err == nil && kind != "", 409, "cloud account changed")
+	in := readInput(w, r)
+	require(in.str("auth_kind") == kind, 409, setupRequired)
+	p := a.checkWorkerSelection(ctx, a.db, user, kind, d)
+	if d.Engine == "pi" {
+		require(in.str("model") == d.Model && in.str("thinking") == d.Thinking, 409, setupRequired)
+		w.Header().Set("Cache-Control", "no-store")
+		jsonOut(w, 200, a.piWorkerMaterial(ctx, user, r.PathValue("id"), kind, d, *p.piAccount))
+		return
 	}
-	require(exists(r.Context(), a.db, "SELECT 1 FROM workers w JOIN node_agents a ON (a.user_id,a.node_id,a.engine)=(w.user_id,w.node_id,w.engine) JOIN platform_cloud_agents p ON p.engine=w.engine WHERE w.user_id=$1 AND w.id=$2 AND w.node_id='cloud' AND w.status IN ('queued','running') AND a.enabled AND a.ready AND p.enabled", who(r).UserID, safeID(r.PathValue("id"))), 409, "云电脑执行引擎未开放或不可用")
+	c, reachable := a.cliProbe(ctx, providerPool, nil)
+	require(reachable && c.googleReady(p), 409, setupRequired)
 	jsonOut(w, 200, struct{}{})
 }
 
@@ -149,7 +139,7 @@ func (a *app) piWorkerMaterial(ctx context.Context, user, worker, kind string, d
 	thinking := d.Thinking
 	oauth := loginFor(rec.ID).provider != ""
 	if oauth {
-		ticket := a.issueModelLease(&modelLease{User: user, Account: rec.ID, Binding: rec.Binding, Model: d.Model})
+		ticket := a.issueModelLease(&modelLease{User: rec.Owner, Account: rec.ID, Binding: rec.Binding, Model: d.Model})
 		defer a.modelLeases.Delete(ticket)
 		var out struct{ Thinking string }
 		code := a.cliCall(ctx, user, "POST", "/worker", map[string]string{"account_id": rec.ID, "model": d.Model, "thinking": thinking, "lease": ticket}, &out)
@@ -170,10 +160,11 @@ func (a *app) piWorkerMaterial(ctx context.Context, user, worker, kind string, d
 	}
 	data := map[string]any{"model": d.Model, "thinking": thinking, "provider": rec.Provider}
 	tx(ctx, a.db, func(t *sql.Tx) {
+		providerReadLock(ctx, t)
 		userLock(ctx, t, user)
 		require(exists(ctx, t, "SELECT FROM workers WHERE user_id=$1 AND id=$2 AND node_id='cloud' AND status IN ('queued','running') AND auth_kind=$3 AND engine='pi' AND model=$4 AND thinking=$5", user, worker, kind, d.Model, d.Thinking), 409, setupRequired)
 		a.checkWorkerSelection(ctx, t, user, kind, d)
-		current, found := loadAccount(ctx, t, user, rec.ID, true)
+		current, found := loadAccount(ctx, t, rec.Owner, rec.ID, true)
 		require(found && current.Enabled && current.Binding == rec.Binding, 409, setupRequired)
 		if oauth {
 			grant := current.workerGrant(t)

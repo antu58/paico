@@ -6,56 +6,27 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"slices"
-	"strconv"
 
 	"github.com/antu58/paico/packages/protocol"
 )
 
-const platformModelRequired = "PLATFORM_MODEL_REQUIRED: 请先在后台至少配置一个可用模型或智能体，并设置可用的对话和执行模型，再开启平台统一配置"
+// The reserved, non-login principal exists only for the credential FK and
+// encrypted owner namespace. It has no Identity subject, node or workspace.
+const providerPool = protocol.ProviderPool
 
-type cloudModelPolicy struct {
-	Personal bool
-	Exec     platformChatDefaults
-}
-
-func (a *app) userManaged() bool { p := a.cloudPolicy.Load(); return p != nil && p.Personal }
-func (a *app) execDefaults() platformChatDefaults {
-	if p := a.cloudPolicy.Load(); p != nil {
-		return p.Exec
-	}
-	return platformChatDefaults{}
-}
-func putSetting(ctx context.Context, t *sql.Tx, key, value string) {
-	exec(ctx, t, `INSERT INTO platform_settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=clock_timestamp()`, key, value)
-}
-
-// The database is authoritative after first boot. Never use a stale env var
-// to undo an operator's switch (or enable a platform with no working model).
 func (a *app) loadCloudPolicy(ctx context.Context) {
-	p := cloudModelPolicy{Personal: true, Exec: platformChatDefaults{}}
-	tx(ctx, a.db, func(t *sql.Tx) {
-		exec(ctx, t, "SELECT pg_advisory_xact_lock(4075140)")
-		must(t.QueryRowContext(ctx, "SELECT value::boolean FROM platform_settings WHERE key='user_managed_models' FOR UPDATE").Scan(&p.Personal))
-		var raw string
-		err := t.QueryRowContext(ctx, "SELECT value FROM platform_settings WHERE key='platform_exec_defaults'").Scan(&raw)
-		if err == nil {
-			must(json.Unmarshal([]byte(raw), &p.Exec))
-		} else if err != sql.ErrNoRows {
-			must(err)
-		}
-		if !exists(ctx, t, "SELECT 1 FROM platform_settings WHERE key='cloud_policy_initialized'") {
-			mode := env("SKIFF_CLOUD_AUTH_MODE", "user_cli")
-			require(mode == "user_cli" || mode == "platform_managed", 500, "invalid SKIFF_CLOUD_AUTH_MODE")
-			if mode == "platform_managed" && p.Personal && a.usableDefaults(ctx, a.platformChatDefaults(), p.Exec) {
-				p.Personal = false
-				putSetting(ctx, t, "user_managed_models", "false")
-			}
-			putSetting(ctx, t, "cloud_policy_initialized", "true")
-		}
-	})
-	a.setCloudPolicy(&p)
+	exec(ctx, a.db, `INSERT INTO users(id,subject,deleted_at,memory_upkeep_enabled)
+		VALUES($1,'',now(),false) ON CONFLICT(id) DO NOTHING`, providerPool)
+	require(exists(ctx, a.db, "SELECT FROM users WHERE id=$1 AND subject='' AND deleted_at IS NOT NULL", providerPool), 500, "invalid provider namespace")
+}
+
+// Dispatch, resume and preference commits cannot straddle revocation.
+func providerLock(ctx context.Context, t *sql.Tx) {
+	exec(ctx, t, "SELECT pg_advisory_xact_lock(4075140)")
+}
+
+func providerReadLock(ctx context.Context, t *sql.Tx) {
+	exec(ctx, t, "SELECT pg_advisory_xact_lock_shared(4075140)")
 }
 
 // Platform execution uses the registered shared host, never a chat probe.
@@ -76,66 +47,6 @@ func (a *app) workerSnapshot(ctx context.Context) cloudAgentSnapshot {
 	}
 	return s
 }
-func validPlatformTarget(d platformChatDefaults, s cloudAgentSnapshot, execution bool) bool {
-	target, problem := d.resolve(s)
-	if problem != nil || target.Model == "" {
-		return false
-	}
-	if execution && !s.active(d.Engine) {
-		return false
-	}
-	return slices.ContainsFunc(s.probes[d.Engine].Models, func(m protocol.AgentModelCapability) bool { return m.ID == target.Model })
-}
-func (a *app) usableDefaults(ctx context.Context, chat, execution platformChatDefaults) bool {
-	s := a.cloudAgentSnapshot()
-	return validPlatformTarget(chat, s, false) && validPlatformTarget(execution, a.workerSnapshot(ctx), true)
-}
-func (a *app) adminModelPolicy(w http.ResponseWriter, r *http.Request, i input) {
-	ctx := r.Context()
-	var managed *bool
-	var execution *platformChatDefaults
-	if raw, ok := i["user_managed_models"]; ok {
-		require(json.Unmarshal(raw, &managed) == nil && managed != nil, 400, "invalid user_managed_models")
-	}
-	if raw, ok := i["exec"]; ok {
-		require(json.Unmarshal(raw, &execution) == nil && execution != nil && validChatEngine(execution.Engine), 400, "invalid execution default")
-	}
-	require(len(i) == 1 || (len(i) == 2 && managed != nil && execution != nil), 400, "invalid platform configuration")
-	if execution != nil || managed != nil && !*managed {
-		a.refreshCloudAgents(ctx, true, true)
-	}
-	a.cloudAgentSyncMu.Lock()
-	defer a.cloudAgentSyncMu.Unlock()
-	next := cloudModelPolicy{Personal: a.userManaged(), Exec: a.execDefaults()}
-	tx(ctx, a.db, func(t *sql.Tx) {
-		exec(ctx, t, "SELECT pg_advisory_xact_lock(4075140)")
-		if execution != nil {
-			s := a.workerSnapshot(ctx)
-			next.Exec = execution.normalized(s)
-			require(validPlatformTarget(next.Exec, s, true), 409, platformModelRequired)
-			putSetting(ctx, t, "platform_exec_defaults", string(mustJSON(next.Exec)))
-		}
-		if managed != nil {
-			next.Personal = *managed
-		}
-		if !next.Personal {
-			require(a.usableDefaults(ctx, readPlatformChatDefaults(ctx, t), next.Exec), 409, platformModelRequired)
-		}
-		putSetting(ctx, t, "user_managed_models", strconv.FormatBool(next.Personal))
-		putSetting(ctx, t, "cloud_policy_initialized", "true")
-		notifyCLI(ctx, t, "")
-	})
-	a.setCloudPolicy(&next)
-	a.cloudAgentList(ctx, w)
-}
-func (a *app) platformView() cloudSetup {
-	s, d := a.chatDefaultsSnapshot()
-	target, _ := d.resolve(s)
-	chat := platformChatDefaults{target.Engine, target.Model, target.Thinking}
-	execution := a.execDefaults()
-	return cloudSetup{Mode: "platform_managed", cliPreferences: cliPreferences{Completed: true, Chat: &chat, Exec: &execution}}
-}
-
 func (a *app) personalWorkerReady(ctx context.Context, q querier, user, engine string) bool {
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(user, "cloud")]
@@ -154,29 +65,17 @@ func (a *app) projectSelection(ctx context.Context, q querier, user string, row 
 	if string(row["node_id"]) != `"cloud"` {
 		return
 	}
-	var p cliPreferences
-	if a.userManaged() {
-		row["agent_probes"] = json.RawMessage("[]")
-		if pref, ok := a.cloudPreference(ctx, q, user); ok {
-			p = pref
-		}
-	} else {
-		p = a.platformView().cliPreferences
-	}
+	row["agent_probes"] = json.RawMessage("[]")
+	p, ok := a.cloudPreference(ctx, q, user)
 	row["default_worker_engine"] = json.RawMessage("null")
 	row["agents"] = json.RawMessage("[]")
 	row["engines"] = json.RawMessage("[]")
-	if p.Exec == nil || p.Exec.Model == "" {
+	if !ok {
 		return
 	}
 	d := p.Exec
 	row["default_worker_engine"] = mustJSON(d.Engine)
-	ready := string(row["online"]) == "true"
-	if a.userManaged() {
-		ready = ready && a.personalWorkerReady(ctx, q, user, d.Engine)
-	} else {
-		ready = ready && a.agentReady(ctx, q, user, "cloud", d.Engine, true)
-	}
+	ready := string(row["online"]) == "true" && a.personalWorkerReady(ctx, q, user, d.Engine)
 	if ready {
 		row["engines"] = mustJSON([]string{d.Engine})
 	}

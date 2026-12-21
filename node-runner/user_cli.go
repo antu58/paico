@@ -59,7 +59,11 @@ func prepareUserHome(c config, j protocol.Job) (string, error) {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" {
 		return "", invalid
 	}
-	src := filepath.Join(root, c.UserID, j.Engine)
+	owner := c.UserID
+	if j.Engine == "agy" {
+		owner = protocol.ProviderPool
+	}
+	src := filepath.Join(root, owner, j.Engine)
 	if real, err := filepath.EvalSymlinks(src); err != nil || real != src {
 		return "", invalid
 	}

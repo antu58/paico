@@ -119,24 +119,13 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 	var cloud *platformChatDefaults
 	var piAccount *accountRecord
 	for idx := range nodes {
-		if nodes[idx].ID == "cloud" && a.cloudPolicy.Load() != nil {
+		if nodes[idx].ID == "cloud" {
 			nodes[idx].Engines = []string{}
 			nodes[idx].DefaultWorkerEngine = nil
-			if a.userManaged() {
-				if pref, ok := a.cloudPreference(ctx, q, p.UserID); ok {
-					cloud, piAccount = pref.Exec, pref.piAccount
-				}
-			} else {
-				cloud = a.platformView().Exec
-			}
-			if cloud != nil {
+			if pref, ok := a.cloudPreference(ctx, q, p.UserID); ok {
+				cloud, piAccount = pref.Exec, pref.piAccount
 				nodes[idx].DefaultWorkerEngine = &cloud.Engine
-				ready := false
-				if a.userManaged() {
-					ready = a.personalWorkerReady(ctx, q, p.UserID, cloud.Engine)
-				} else {
-					ready = a.agentReady(ctx, q, p.UserID, "cloud", cloud.Engine, true)
-				}
+				ready := a.personalWorkerReady(ctx, q, p.UserID, cloud.Engine)
 				if ready && nodes[idx].Online {
 					nodes[idx].Engines = []string{cloud.Engine}
 				}
@@ -154,10 +143,6 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 			}
 		}
 		nodes[idx].Engines = available
-		if nodes[idx].ID == "cloud" && nodes[idx].DefaultWorkerEngine != nil &&
-			!slices.Contains(available, *nodes[idx].DefaultWorkerEngine) {
-			nodes[idx].DefaultWorkerEngine = nil
-		}
 	}
 	// Offer only online nodes with a ready engine.
 	options := make([]executionNode, 0, len(nodes))
@@ -190,14 +175,12 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 	if selected.Online && selected.Draining {
 		return executionRoute{Status: "updating", NodeID: selected.ID, Message: localized(lang, "设备正在更新。", "Device updating."), Options: options}
 	}
-	if selected.ID == "cloud" && a.cloudPolicy.Load() != nil {
+	if selected.ID == "cloud" {
 		route := executionRoute{NodeID: selected.ID, NodeName: selected.Name, Options: options}
-		if a.userManaged() {
-			if cloud == nil {
-				route.Status = "cloud_agent_setup_required"
-				route.Message = setupRequired
-				return route
-			}
+		if cloud == nil {
+			route.Status = "cloud_agent_setup_required"
+			route.Message = setupRequired
+			return route
 		}
 		if !selected.Online {
 			route.Status = "node_offline"

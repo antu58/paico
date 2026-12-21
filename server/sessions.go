@@ -90,7 +90,7 @@ func (a *app) chatSessions(w http.ResponseWriter, r *http.Request) {
 	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
 	require(a.botAccess(ctx, a.db, p, bot), 403, "Pai access denied")
 	if r.Method == http.MethodGet {
-		jsonOut(w, 200, map[string]any{"items": a.chatPreferenceRows(many(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND bot_id=$3`+visibleChatSessionSQL("bot_sessions")+chatSessionRecent, p.UserID, p.Subject, bot))})
+		jsonOut(w, 200, map[string]any{"items": many(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND bot_id=$3`+visibleChatSessionSQL("bot_sessions")+chatSessionRecent, p.UserID, p.Subject, bot)})
 		return
 	}
 	i := readInput(w, r)
@@ -106,11 +106,11 @@ func (a *app) chatSessions(w http.ResponseWriter, r *http.Request) {
 			}
 			result = one(ctx, t, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)
 		})
-		jsonOut(w, status, a.chatPreferenceRow(result))
+		jsonOut(w, status, result)
 		return
 	}
 	key := a.createChatSession(ctx, a.db, p, bot, i.str("title"))
-	jsonOut(w, 201, a.chatPreferenceRow(one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)))
+	jsonOut(w, 201, one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key))
 }
 
 func (a *app) chatSessionMessages(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +128,7 @@ func (a *app) readChatSession(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	a.chatSessionBot(ctx, a.db, p, key)
 	changed(ctx, a.db, `UPDATE bot_sessions SET unread_count=0,last_read_at=now(),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)
-	jsonOut(w, 200, a.chatPreferenceRow(one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)))
+	jsonOut(w, 200, one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key))
 }
 
 type plainSessionPatch struct {
@@ -199,7 +199,7 @@ func (a *app) updateChatSession(w http.ResponseWriter, r *http.Request) {
 			refreshSessionNeedsYou(ctx, t, p.UserID, key)
 		}
 	})
-	jsonOut(w, 200, a.chatPreferenceRow(one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)))
+	jsonOut(w, 200, one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key))
 }
 
 func (a *app) deleteChatSession(w http.ResponseWriter, r *http.Request) {

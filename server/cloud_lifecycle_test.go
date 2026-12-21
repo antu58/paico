@@ -3,7 +3,6 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,10 +46,11 @@ func TestGoogleWorkerPublicationFence(t *testing.T) {
 	var bot, session string
 	must(a.db.QueryRow("SELECT bot_id,id FROM bot_sessions WHERE user_id=$1", user).Scan(&bot, &session))
 	d := &platformChatDefaults{Engine: "agy", Model: "same-model"}
-	p := cliPreferences{Completed: true, GoogleBinding: first, Chat: d, Exec: d}
+	p := cliPreferences{Completed: true, ExecBinding: digest(first), Chat: d, Exec: d}
 	exec(ctx, a.db, "UPDATE users SET cloud_preferences=$2 WHERE id=$1", user, string(mustJSON(p)))
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences=jsonb_build_object('google_binding',$2::text) WHERE id=$1`, providerPool, first)
 	login := func() string {
-		return a.issueModelLease(&modelLease{User: user, Account: googleID, Binding: readCLI(ctx, a.db, user).GoogleBinding, Login: true})
+		return a.issueModelLease(&modelLease{User: providerPool, Account: googleID, Binding: readCLI(ctx, a.db, user).GoogleBinding, Login: true})
 	}
 	publish := func(ticket, op, binding string, code int) bool {
 		t.Helper()
@@ -75,35 +75,18 @@ func TestGoogleWorkerPublicationFence(t *testing.T) {
 	}
 	remove := func(expected string, code int) {
 		t.Helper()
-		path := "/api/v1/cloud/agents/" + googleID
+		path := providerRoot + "/" + googleID
 		if expected != "" {
-			path += "?confirm=" + cloudRevision(user, googleID, expected, 0)
+			path += "?confirm=" + cloudRevision(providerPool, googleID, expected, 0)
 		}
-		callPlatform(t, a, "DELETE", path, "deleteUserCloudAgent", "", false, code)
+		callPlatform(t, a, "DELETE", path, "deleteUserCloudAgent", "", true, code)
 	}
 	remove("", 409)
 	worker := id()
 	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status,auth_kind,model) VALUES($1,$2,$3,'cloud','agy','fixture',$4,'queued','cli_login','same-model')`, user, worker, bot, session)
-	for _, status := range []string{"queued", "running", "waiting_user"} {
-		exec(ctx, a.db, `UPDATE workers SET status=$2,pending_question_id=CASE WHEN $2='waiting_user' THEN $3 END WHERE id=$1`, worker, status, id())
-		publish(login(), "stage", second, 409)
-		remove(first, 409)
-		if readCLI(ctx, a.db, user).GoogleBinding != first || removed.Load() != 0 {
-			t.Fatal("changed a live worker login", status)
-		}
-	}
-	exec(ctx, a.db, `UPDATE workers SET status='canceled',pending_question_id=NULL WHERE id=$1`, worker)
-	policy := func(personal bool) {
-		exec(ctx, a.db, `UPDATE platform_settings SET value=$1 WHERE key='user_managed_models'`, fmt.Sprint(personal))
-	}
-	for _, restoreMode := range []bool{true, false} {
+	{
 		failed := login()
 		publish(failed, "stage", second, 200)
-		policy(false)
-		publish(failed, "login", second, 409)
-		if restoreMode {
-			policy(true)
-		}
 		for range 2 {
 			if publish(failed, "status", second, 200) {
 				t.Fatal("rejected login reported committed")
@@ -111,7 +94,6 @@ func TestGoogleWorkerPublicationFence(t *testing.T) {
 		}
 		publish(failed, "login", second, 409)
 		publish(failed, "rollback", second, 200)
-		policy(true)
 		if p, ok := a.cloudPreference(ctx, a.db, user); !ok || p.GooglePending != "" || p.GoogleBinding != first {
 			t.Fatal("rollback left a fence or lost previous login")
 		}
@@ -119,6 +101,8 @@ func TestGoogleWorkerPublicationFence(t *testing.T) {
 	stale := login()
 	oldPending := id()
 	publish(stale, "stage", oldPending, 200)
+	publish(login(), "stage", second, 409)
+	publish(stale, "rollback", oldPending, 200)
 	lease := login()
 	publish(lease, "stage", second, 200)
 	publish(stale, "rollback", oldPending, 409)
@@ -133,6 +117,9 @@ func TestGoogleWorkerPublicationFence(t *testing.T) {
 		}
 	}
 	publish(lease, "rollback", second, 409)
+	if !exists(ctx, a.db, "SELECT FROM workers WHERE id=$1 AND status='canceled'", worker) {
+		t.Fatal("provider rebind left a job running")
+	}
 	current.Store(second)
 	remove(first, 409)
 	if removed.Load() != 0 {
@@ -164,13 +151,14 @@ func TestWorkspaceCLIAccountAvailability(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := t.Context()
 	a.loadCloudPolicy(ctx)
+	exec(ctx,a.db,`UPDATE users SET cloud_preferences='{"google_binding":"verified"}' WHERE id=$1`,providerPool)
 	user := a.initUser(ctx, "platform-owner")
 	t.Setenv("PAICO_SECRET_MASTER_KEY", strings.Repeat("a", 64))
 	var bot string
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1", user).Scan(&bot))
 	key := "key_" + id()
 	for _, idKey := range []string{key, "oauth_anthropic"} {
-		r := accountRecord{CloudModel: secrets.CloudModel{Owner: user, ID: idKey, Provider: "anthropic", Binding: id()}, Enabled: false, Model: "current"}
+		r := accountRecord{CloudModel: secrets.CloudModel{Owner: providerPool, ID: idKey, Provider: "anthropic", Binding: id()}, Enabled: false, Model: "current"}
 		if idKey == key {
 			r.Provider = "openai-completions"
 			r.Enabled = true

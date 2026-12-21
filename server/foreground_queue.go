@@ -63,7 +63,7 @@ func (a *app) chatAccepted(ctx context.Context, q querier, j *foregroundJob) map
 	must(json.Unmarshal(message, &row))
 	return map[string]any{
 		"session_id": j.session, "message_id": j.messageID, "queued": row.Status == "queued",
-		"session": a.chatPreferenceRow(one(ctx, q, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE user_id=$1 AND id=$2`, j.p.UserID, j.session)),
+		"session": one(ctx, q, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE user_id=$1 AND id=$2`, j.p.UserID, j.session),
 		"message": message,
 	}
 }
@@ -122,10 +122,8 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	var accepted map[string]any
 	var queued bool
 	a.reportBotFiles(ctx, p.UserID)
-	personal := false
 	admit := func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		personal = a.userManaged()
 		if newSessionID != "" {
 			j.session = newSessionID
 			receipt.session = j.session
@@ -169,17 +167,15 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			accepted = a.chatAccepted(ctx, t, j)
 			return
 		}
-		if personal {
-			_, err := a.resolveBackgroundChatTarget(ctx, t, p.UserID, bot, j.session)
-			require(err == nil, 409, setupRequired)
-		}
+		_, targetErr := a.resolveBackgroundChatTarget(ctx, t, p.UserID, bot, j.session)
+		require(targetErr == nil, 409, setupRequired)
 		active, workbench := lockCloudChatSession(ctx, t, p, j.session)
 		if workbench {
 			j.options["owner_workbench"] = mustJSON(true)
 		} else {
 			require(!i.yes("execute"), 403, "owner workbench conversation required")
 		}
-		if newSessionID != "" || (personal || clientMessageID != "") && delivery == "queue" {
+		if newSessionID != "" || delivery == "queue" {
 			// Preserve atomic initial defaults on lazy creation. Existing
 			// conversations resolve and switch only when claimed.
 			if newSessionID != "" {
@@ -252,7 +248,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		a.foregroundDispatcher().signal()
 		status := http.StatusAccepted
 		// Personal chat acknowledges durable admission, not model completion.
-		if personal && delivery == "queue" {
+		if delivery == "queue" {
 			status = http.StatusOK
 		}
 		jsonOut(w, status, accepted)

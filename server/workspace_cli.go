@@ -26,17 +26,13 @@ type workspaceCLIEntry struct {
 	inFlight, googleLost         bool
 }
 
-func (a *app) setCloudPolicy(policy *cloudModelPolicy) {
-	c := &a.workspaceCLI
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	a.cloudPolicy.Store(policy)
-	c.users = nil
-}
-
 func (c *workspaceCLICache) invalidate(user string) {
 	c.mu.Lock()
-	delete(c.users, user)
+	if user == providerPool {
+		c.users = nil
+	} else {
+		delete(c.users, user)
+	}
 	c.mu.Unlock()
 }
 
@@ -59,9 +55,6 @@ func (c *workspaceCLICache) replace(user string, setup cloudSetup, now time.Time
 }
 
 func (a *app) workspaceCloudSetup(ctx context.Context, t *sql.Tx, user string) cloudSetup {
-	if !a.userManaged() {
-		return a.platformView()
-	}
 	p := readCLI(ctx, t, user)
 	required := !p.configured()
 	if !required {
@@ -71,13 +64,10 @@ func (a *app) workspaceCloudSetup(ctx context.Context, t *sql.Tx, user string) c
 	c := &a.workspaceCLI
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !a.userManaged() {
-		return a.platformView()
-	}
 	now := time.Now()
 	e := c.users[user]
 	if e == nil || !reflect.DeepEqual(e.setup.cliPreferences, p) {
-		e = c.replace(user, cloudSetup{cliPreferences: p, UserManaged: true, Mode: "user_cli"}, now)
+		e = c.replace(user, cloudSetup{cliPreferences: p, Mode: "platform_managed"}, now)
 	}
 	e.lastUse = now
 	e.setup.Required = required
@@ -98,10 +88,10 @@ func (a *app) refreshWorkspaceCLI(user string, e *workspaceCLIEntry) {
 	c.mu.Unlock()
 	go func() {
 		// The request can finish immediately. cliHTTP bounds the detached call.
-		catalog, ok := a.cliProbe(context.Background(), user, nil)
+		catalog, ok := a.cliProbe(context.Background(), providerPool, nil)
 		var count int
 		if ok {
-			ok = a.db.QueryRow("SELECT count(*) FROM cloud_model_accounts WHERE user_id=$1 AND enabled", user).Scan(&count) == nil
+			ok = a.db.QueryRow("SELECT count(*) FROM cloud_model_accounts WHERE user_id=$1 AND enabled", providerPool).Scan(&count) == nil
 		}
 		c.mu.Lock()
 		e.inFlight = false

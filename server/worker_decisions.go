@@ -155,6 +155,7 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, session, activity, task, worker, qid, option, note string) bool {
+	providerReadLock(ctx, t)
 	var job workerJob
 	var status, questionID string
 	var question, history []byte
@@ -209,12 +210,9 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 		onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
 		return true
 	}
-	if job.NodeID == "cloud" && a.cloudPolicy.Load() != nil {
-		require((job.AuthKind != "") == a.userManaged(), 409, "cloud account changed")
-		if a.userManaged() {
-			pref := a.checkWorkerSelection(ctx, t, p.UserID, job.AuthKind, platformChatDefaults{job.Engine, job.Model, job.Thinking})
-			a.requirePiGrant(ctx, t, pref.piAccount)
-		}
+	if job.NodeID == "cloud" {
+		pref := a.checkWorkerSelection(ctx, t, p.UserID, job.AuthKind, platformChatDefaults{job.Engine, job.Model, job.Thinking})
+		a.requirePiGrant(ctx, t, pref.piAccount)
 	}
 	require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
 	job.ResumeHistory = append(job.ResumeHistory, decision)

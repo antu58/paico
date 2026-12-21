@@ -99,7 +99,6 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 		rec, ok := loadAccount(ctx, a.db, l.User, l.Account, false)
 		require(ok && rec.Enabled && rec.Binding == l.Binding && l.version.Load() == 0, 409, invalidSelection)
 		if rec.discovered() {
-			require(a.userManaged() && !l.Test, 409, invalidSelection)
 			models := a.models(ctx, rec, true)
 			require(slices.ContainsFunc(models, func(m modelOption) bool { return m.ID == l.Model }), 409, invalidSelection)
 			verified = rec.Version
@@ -108,23 +107,23 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 	var out any = struct{}{}
 	var warm accountRecord
 	tx(ctx, a.db, func(t *sql.Tx) {
-		// Called back while an owner request may already hold the projection
-		// gate. Fence the mode switch at the database boundary, not recursively.
-		exec(ctx, t, `SELECT pg_advisory_xact_lock_shared(4075140)`)
-		require(l.Save || op == "status" || op == "rollback" || exists(ctx, t, `SELECT FROM platform_settings WHERE key='user_managed_models' AND value::boolean`), 409, invalidSelection)
-		userLock(ctx, t, l.User)
+		require(l.User == providerPool, 403, cliUnavailable)
+		if l.Login || op == "reauth" {
+			providerLock(ctx, t)
+		} else {
+			providerReadLock(ctx, t)
+		}
 		if google || op == "refresh" {
 			current, _ := a.modelLeases.Load(ticket)
 			require(current == l, 403, cliUnavailable)
 		}
-		require(exists(ctx, t, "SELECT FROM users WHERE id=$1 AND deleted_at IS NULL", l.User), 404, notFoundAccount)
 		if google {
 			p := readCLI(ctx, t, l.User)
 			binding := r.Header.Get("X-Google-Binding")
 			require(validID.MatchString(binding) && binding != l.Binding, 400, invalidSelection)
 			if op == "stage" {
 				require(l.staged == "" && p.GoogleBinding == l.Binding, 409, invalidSelection)
-				requireGoogleIdle(ctx, t, l.User)
+				require(p.GooglePending == "", 409, invalidSelection)
 				l.staged = binding
 				a.accountQuotas.Delete(cloudRevision(l.User, googleID, l.Binding, 0))
 				exec(ctx, t, `UPDATE users SET cloud_preferences=jsonb_set(cloud_preferences,'{google_pending}',to_jsonb($2::text)) WHERE id=$1`, l.User, binding)
@@ -144,7 +143,8 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 					exec(ctx, t, `UPDATE users SET cloud_preferences=cloud_preferences-'google_pending' WHERE id=$1`, l.User)
 				} else {
 					require(!l.aborting, 409, invalidSelection)
-					exec(ctx, t, `UPDATE users SET cloud_preferences=jsonb_set(cloud_preferences-'google_pending','{google_binding}',to_jsonb($2::text)) WHERE id=$1`, l.User, binding)
+					a.revokeProvider(ctx, t, googleID, "cli_login")
+					exec(ctx, t, `UPDATE users SET cloud_preferences=jsonb_set(cloud_preferences-'google_pending'-'google_disabled','{google_binding}',to_jsonb($2::text)) WHERE id=$1`, l.User, binding)
 				}
 			}
 			notifyCLI(ctx, t, l.User)
@@ -190,11 +190,11 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 		}
 		require(l.Login || l.Save && rec.Version == l.version.Load(), 409, cliUnavailable)
 		if found && (l.Login || op == "reauth") {
-			a.revokePiExecution(ctx, t, rec)
+			a.revokeProvider(ctx, t, rec.ID, rec.workerAuth())
 		}
 		a.accountQuotas.Delete(cloudRevision(l.User, l.Account, rec.Binding, rec.Version))
 		if op == "reauth" {
-			// OAuth has no manual disable. Persist the invalid grant until login.
+			// Invalid credentials cannot serve another turn.
 			changed(ctx, t, "UPDATE cloud_model_accounts SET enabled=false WHERE user_id=$1 AND id=$2 AND version=$3", l.User, l.Account, rec.Version)
 			notifyCLI(ctx, t, l.User)
 			return
@@ -226,9 +226,6 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonOut(w, 200, out)
 }
-func requireGoogleIdle(ctx context.Context, t *sql.Tx, user string) {
-	require(!exists(ctx, t, "SELECT FROM workers WHERE user_id=$1 AND node_id='cloud' AND engine='agy' AND auth_kind='cli_login' AND status IN "+collaborationActive, user), 409, "CLOUD_EXECUTION_ACTIVE")
-}
 
 // A fresh transport and a single RoundTrip for each directory or stream.
 // No redirect handling, proxy fallback or reuse of a previous resolution.
@@ -253,7 +250,7 @@ func (a *app) forwardModel(w http.ResponseWriter, r *http.Request) {
 	raw, ok := a.modelLeases.Load(ticket)
 	require(ok, 403, cliUnavailable)
 	l := raw.(*modelLease)
-	require(!l.Login && l.version.Load() > 0 && a.userManaged() && keyID.MatchString(l.Account), 403, cliUnavailable)
+	require(!l.Login && l.version.Load() > 0 && l.User == providerPool && keyID.MatchString(l.Account), 403, cliUnavailable)
 	var body map[string]json.RawMessage
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
 	require(err == nil && json.Unmarshal(b, &body) == nil, 400, cliUnavailable)
@@ -304,12 +301,23 @@ func (a *app) proxyStream(w http.ResponseWriter, ticket string, body io.Reader, 
 }
 
 func (a *app) testModel(w http.ResponseWriter, r *http.Request, user, key string) {
+	require(accountID(key), 404, notFoundAccount)
+	if key == googleID {
+		a.accountModels(r.Context(), user, key, true)
+		w.WriteHeader(204)
+		return
+	}
 	rec, ok := loadAccount(r.Context(), a.db, user, key, false)
-	require(ok && keyID.MatchString(key), 404, notFoundAccount)
-	require(rec.Enabled && !rec.discovered(), 409, invalidSelection)
-	_, busy := a.modelTests.LoadOrStore(user, true)
+	require(ok, 404, notFoundAccount)
+	require(rec.Enabled, 409, invalidSelection)
+	if rec.Model == "" {
+		models := a.models(r.Context(), rec, true)
+		require(len(models) > 0, 409, invalidSelection)
+		rec.Model = models[0].ID
+	}
+	_, busy := a.modelTests.LoadOrStore(key, true)
 	require(!busy, 429, "CLOUD_TEST_LIMIT")
-	time.AfterFunc(30*time.Second, func() { a.modelTests.Delete(user) })
+	time.AfterFunc(30*time.Second, func() { a.modelTests.Delete(key) })
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	ticket := a.issueModelLease(&modelLease{User: user, Account: key, Binding: rec.Binding, Model: rec.Model, Test: true})

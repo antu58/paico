@@ -707,6 +707,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	// Hold the projection gate only through the dispatch commit. Cloud
 	// worker admission checks once more immediately before sending.
 	a.cloudAgentTx(ctx, func(t *sql.Tx) {
+		providerReadLock(ctx, t)
 		userLock(ctx, t, p.UserID)
 		if issued {
 			requireWorkspaceTurn(ctx, t, call)
@@ -741,10 +742,8 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		job.Engine = route.Engine
 		job.Model, job.Thinking = route.Model, route.Thinking
 		if job.NodeID == "cloud" {
-			if a.userManaged() {
-				job.AuthKind = route.piAccount.workerAuth()
-				a.requirePiGrant(ctx, t, route.piAccount)
-			}
+			job.AuthKind = route.piAccount.workerAuth()
+			a.requirePiGrant(ctx, t, route.piAccount)
 			a.checkQuota(ctx, t, p.UserID, int64(len(job.Task)))
 		}
 		require(job.AuthKind != "" || allowedEngine[job.Engine] && exists(ctx, t, "SELECT 1 FROM node_agents na JOIN agent_nodes n ON (na.user_id,na.node_id)=(n.user_id,n.id) WHERE na.user_id=$1 AND na.node_id=$2 AND na.engine=$3 AND na.enabled AND na.ready AND n.online AND n.supports_agents", p.UserID, job.NodeID, job.Engine), 409, "agent is unavailable")

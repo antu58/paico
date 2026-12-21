@@ -25,7 +25,7 @@ func (a *app) codexResetCredits(w http.ResponseWriter, r *http.Request) {
 	must(a.db.QueryRowContext(ctx, `SELECT COALESCE(n.connection_id,''),n.online AND n.supports_agents,a.enabled,a.engine FROM agent_nodes n JOIN node_agents a ON (n.user_id,n.id)=(a.user_id,a.node_id) WHERE n.user_id=$1 AND n.id=$2 AND a.id=$3 AND n.owner_subject=$4`, p.UserID, node, agent, p.Subject).Scan(&generation, &online, &enabled, &engine))
 	require(engine == "codex" && enabled, 409, "CODEX_RESET_UNAVAILABLE: Codex is not enabled")
 	if node == "cloud" {
-		require(!a.userManaged() && a.cloudAgentSnapshot().enabled["codex"], 409, "CODEX_RESET_UNAVAILABLE: Codex is unavailable")
+		fail(409, "CODEX_RESET_UNAVAILABLE: Codex is unavailable")
 	}
 	require(online, 409, "CODEX_RESET_OFFLINE: Device is offline")
 	a.nodesMu.Lock()

@@ -42,7 +42,7 @@ func (a *app) runtimeRequest(ctx context.Context, path string, payload any, stre
 	req.Header.Set("Authorization", "Bearer "+a.runtimeSecret)
 	var model *modelLease
 	if data, ok := payload.(map[string]any); ok && data["engine"] == "pi" && path != "/chat/abort" {
-		model = &modelLease{User: data["user_id"].(string), Account: data["account_id"].(string), Binding: data["account_binding"].(string), Model: data["model"].(string)}
+		model = &modelLease{User: providerPool, Account: data["account_id"].(string), Binding: data["account_binding"].(string), Model: data["model"].(string)}
 		lease := a.issueModelLease(model)
 		defer a.modelLeases.Delete(lease)
 		req.Header.Set("X-Model-Lease", lease)

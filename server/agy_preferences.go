@@ -23,28 +23,6 @@ func normalizePreferenceRow(row map[string]json.RawMessage, p protocol.AgentProb
 	}
 }
 
-func (a *app) chatPreferenceRow(raw json.RawMessage) json.RawMessage {
-	if a.userManaged() {
-		return raw
-	}
-	p := a.cloudAgentSnapshot().probes["agy"]
-	if len(p.Models) == 0 {
-		return raw
-	}
-	return cleanTelemetryRow(raw, func(row map[string]json.RawMessage) { normalizePreferenceRow(row, p, "chat_") })
-}
-
-func (a *app) chatPreferenceRows(raw json.RawMessage) json.RawMessage {
-	if a.userManaged() {
-		return raw
-	}
-	p := a.cloudAgentSnapshot().probes["agy"]
-	if len(p.Models) == 0 {
-		return raw
-	}
-	return cleanTelemetryRows(raw, func(row map[string]json.RawMessage) { normalizePreferenceRow(row, p, "chat_") })
-}
-
 func normalizeNodePreference(ctx context.Context, q querier, user, node, engine, model, thinking string) (string, string) {
 	if engine != "agy" {
 		return model, thinking

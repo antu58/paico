@@ -202,6 +202,10 @@ type WorkerDecisionPayload struct {
 	OptionLabel     string `json:"option_label,omitempty"`
 	CustomInput     string `json:"custom_input,omitempty"`
 }
+
+// ProviderPool names only the credential source, never the job owner.
+const ProviderPool = "00000000000000000000000000000000"
+
 type Job struct {
 	AuthKind      string                  `json:"auth_kind,omitempty"`
 	TaskID        string                  `json:"task_id,omitempty"`

@@ -27,7 +27,7 @@ func TestPiWorkerPersonalDispatch(t *testing.T) {
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1", user).Scan(&bot))
 	const codex, claude = "oauth_openai-codex", "oauth_anthropic"
 	key := "key_" + id()
-	for _, owner := range []string{user, other} {
+	for _, owner := range []string{providerPool, other} {
 		for _, account := range []string{codex, claude, key} {
 			rec := accountRecord{CloudModel: secrets.CloudModel{Owner: owner, ID: account, Provider: loginFor(account).provider, Binding: id()}, Enabled: true}
 			val := mustJSON(map[string]any{"type": "oauth", "access": "fixture-" + owner + account, "refresh": "never-transfer", "expires": time.Now().Add(time.Hour).UnixMilli()})
@@ -46,7 +46,7 @@ func TestPiWorkerPersonalDispatch(t *testing.T) {
 			var in map[string]string
 			must(json.NewDecoder(r.Body).Decode(&in))
 			lease, ok := a.modelLeases.Load(in["lease"])
-			if !ok || lease.(*modelLease).Account != in["account_id"] || lease.(*modelLease).User != user || in["model"] != "same" {
+			if !ok || lease.(*modelLease).Account != in["account_id"] || lease.(*modelLease).User != providerPool || in["model"] != "same" {
 				t.Error("wrong preflight lease")
 				w.WriteHeader(409)
 				return
@@ -110,7 +110,7 @@ func TestPiWorkerPersonalDispatch(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+tenantNodeToken(secret, owner))
 		w := httptest.NewRecorder()
 		a.handler().ServeHTTP(w, req)
-		if w.Code != status || strings.Contains(w.Body.String(), "never-transfer") || strings.Contains(w.Body.String(), "fixture-"+other) || (status == 200) != strings.Contains(w.Body.String(), "fixture-"+user+account) {
+		if w.Code != status || strings.Contains(w.Body.String(), "never-transfer") || strings.Contains(w.Body.String(), "fixture-"+other) || (status == 200) != strings.Contains(w.Body.String(), "fixture-"+providerPool+account) {
 			t.Fatalf("wrong material or status: %d, want %d", w.Code, status)
 		}
 	}
@@ -118,8 +118,8 @@ func TestPiWorkerPersonalDispatch(t *testing.T) {
 	admit(user, j, codex, 200)
 	rotate := func(account string, expires time.Time) {
 		tx(ctx, a.db, func(t *sql.Tx) {
-			r, _ := loadAccount(ctx, t, user, account, true)
-			r.save(ctx, t, mustJSON(map[string]any{"type": "oauth", "access": "fixture-" + user + account, "refresh": "never-transfer", "expires": expires.UnixMilli()}))
+			r, _ := loadAccount(ctx, t, providerPool, account, true)
+			r.save(ctx, t, mustJSON(map[string]any{"type": "oauth", "access": "fixture-" + providerPool + account, "refresh": "never-transfer", "expires": expires.UnixMilli()}))
 		})
 	}
 	rotate(codex, time.Now().Add(-time.Minute))
@@ -166,14 +166,14 @@ func TestPiWorkerPersonalDispatch(t *testing.T) {
 	if m := readAgentProbeFrame(t, ws); m.Type != protocol.WorkerResume || m.Job.AuthKind != second.AuthKind {
 		t.Fatal("resume changed binding")
 	}
-	exec(ctx, a.db, "UPDATE cloud_model_accounts SET binding=$3 WHERE user_id=$1 AND id=$2", user, claude, id())
+	exec(ctx, a.db, "UPDATE cloud_model_accounts SET binding=$3 WHERE user_id=$1 AND id=$2", providerPool, claude, id())
 	admit(user, second, claude, 409)
 	work(409)
 	save(key, "high", 400)
 	save(key, "", 204)
 	third := work(202)
 	admit(user, third, key, 200)
-	callPlatform(t, a, "PATCH", directoryRoot+"/"+key, "updateCloudAccount", `{"enabled":false}`, false, 204)
+	callPlatform(t, a, "PATCH", providerRoot+"/"+key, "updateCloudAccount", `{"enabled":false}`, true, 204)
 	if readCLI(ctx, a.db, user).Exec != nil {
 		t.Fatal("disable left selection")
 	}
@@ -182,9 +182,9 @@ func TestPiWorkerPersonalDispatch(t *testing.T) {
 		t.Fatal("disable did not cancel exactly the affected account")
 	}
 	save(codex, "high", 204)
-	rec, _ := loadAccount(ctx, a.db, user, codex, false)
-	callPlatform(t, a, "DELETE", directoryRoot+"/"+codex, "deleteUserCloudAgent", "", false, 409)
-	callPlatform(t, a, "DELETE", directoryRoot+"/"+codex+"?confirm="+rec.revision(), "deleteUserCloudAgent", "", false, 204)
+	rec, _ := loadAccount(ctx, a.db, providerPool, codex, false)
+	callPlatform(t, a, "DELETE", providerRoot+"/"+codex, "deleteUserCloudAgent", "", true, 409)
+	callPlatform(t, a, "DELETE", providerRoot+"/"+codex+"?confirm="+rec.revision(), "deleteUserCloudAgent", "", true, 204)
 	if readCLI(ctx, a.db, user).Exec != nil {
 		t.Fatal("delete left selection")
 	}

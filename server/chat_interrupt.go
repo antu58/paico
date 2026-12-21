@@ -221,7 +221,7 @@ func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 		a.removeQueuedMessage(ctx, conn, p, session, key)
 	}
 	jsonOut(w, 200, map[string]any{
-		"session":         a.chatPreferenceRow(one(ctx, conn, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE user_id=$1 AND id=$2`, p.UserID, session)),
+		"session":         one(ctx, conn, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE user_id=$1 AND id=$2`, p.UserID, session),
 		"stopped_turn_id": stopped.turn, "interrupted_message_id": stopped.replyID, "canceled_queued": len(ids), "canceled_workers": canceledWorkers,
 	})
 }

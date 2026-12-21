@@ -76,9 +76,6 @@ func (a *app) list(w http.ResponseWriter, r *http.Request, t string) {
 	if t == "projects" {
 		rows = a.attachProjectTasks(r.Context(), a.db, who(r).UserID, rows, "", false)
 	}
-	if t == "bots" {
-		rows = a.chatPreferenceRows(rows)
-	}
 	jsonOut(w, 200, rows)
 }
 func (a *app) get(w http.ResponseWriter, r *http.Request, t string) {
@@ -98,9 +95,6 @@ func (a *app) get(w http.ResponseWriter, r *http.Request, t string) {
 		if len(projects) == 1 {
 			row = projects[0]
 		}
-	}
-	if t == "bots" {
-		row = a.chatPreferenceRow(row)
 	}
 	jsonOut(w, 200, row)
 }
@@ -190,9 +184,6 @@ func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {
 	}
 	q, args := a.listQuery(r, t, key)
 	row := one(ctx, a.db, q, args...)
-	if t == "bots" {
-		row = a.chatPreferenceRow(row)
-	}
 	jsonOut(w, 201, row)
 }
 func validateThinking(v string) {
@@ -239,9 +230,6 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 	}
 	q, args := a.listQuery(r, t, key)
 	row := one(ctx, a.db, q, args...)
-	if t == "bots" {
-		row = a.chatPreferenceRow(row)
-	}
 	jsonOut(w, 200, row)
 }
 func (a *app) deleteBotRows(ctx context.Context, t *sql.Tx, user, bot string) {

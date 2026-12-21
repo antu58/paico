@@ -204,7 +204,7 @@ func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string,
 	if _, ok := i["default_worker_engine"]; !ok {
 		return
 	}
-	require(node != "cloud" || a.cloudPolicy.Load() == nil, 409, "请在云电脑模型设置中修改")
+	require(node != "cloud", 409, "请在云电脑模型设置中修改")
 	engine := configString(i, "default_worker_engine")
 	if engine == "" {
 		exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine IS NOT NULL", p.UserID, node)
@@ -256,16 +256,11 @@ func (a *app) requireDevice(ctx context.Context, p actor, node, capability strin
 func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
 	if node == "cloud" {
-		if a.cloudPolicy.Load() != nil {
-			require(r.Method == "GET", 409, "请在云电脑模型设置中修改")
-			row := map[string]json.RawMessage{"node_id": jsonString("cloud"), "online": mustJSON(exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='cloud' AND online", p.UserID))}
-			a.projectSelection(ctx, a.db, p.UserID, row)
-			jsonOut(w, 200, row["agents"])
-			return
-		}
-		require(r.Method == "GET" || r.Method == "PATCH", 409, cloudAgentManaged)
-		a.cloudAgentSyncMu.RLock()
-		defer a.cloudAgentSyncMu.RUnlock()
+		require(r.Method == "GET", 409, "请在云电脑模型设置中修改")
+		row := map[string]json.RawMessage{"node_id": jsonString("cloud"), "online": mustJSON(exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='cloud' AND online", p.UserID))}
+		a.projectSelection(ctx, a.db, p.UserID, row)
+		jsonOut(w, 200, row["agents"])
+		return
 	}
 	require(validNode.MatchString(node) && exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node), 404, "device not found")
 	var deviceType string

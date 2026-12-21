@@ -145,15 +145,6 @@ def verify_session_engine_switch_contract(contract):
         ("POST", "/api/v1/mcp-servers/{id}/refresh", "refreshMCPServer"),
         ("DELETE", "/api/v1/mcp-servers/{id}", "deleteMCPServer"),
         ("GET", "/api/v1/cloud/agents", "listUserCloudAgents"),
-        ("POST", "/api/v1/cloud/agents", "createCloudAccount"),
-        ("POST", "/api/v1/cloud/agents/discover", "discoverCloudModels"),
-        ("PATCH", "/api/v1/cloud/agents/{engine}", "updateCloudAccount"),
-        ("DELETE", "/api/v1/cloud/agents/{engine}", "deleteUserCloudAgent"),
-        ("POST", "/api/v1/cloud/agents/{engine}/test", "testCloudAccount"),
-        ("POST", "/api/v1/cloud/agents/{engine}/login/start", "startCloudLogin"),
-        ("GET", "/api/v1/cloud/agents/login/{session_id}", "getCloudLogin"),
-        ("POST", "/api/v1/cloud/agents/login/{session_id}/callback", "submitCloudLogin"),
-        ("POST", "/api/v1/cloud/agents/login/{session_id}/cancel", "cancelCloudLogin"),
         ("PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences")
     }, "Chat resources and preference changes must require skiff.access in the Core runtime contract")
 
@@ -175,7 +166,7 @@ def verify_workspace_control_contract(contract):
 
 
 def verify_cloud_chat_admin_gateway(gateway):
-    path = "/api/v1/admin/cloud-chat-defaults"
+    path = "/api/v1/admin/cloud-providers"
     routes = [r for r in gateway["system_routes"] if path.startswith(r["path_prefix"])]
     route = max(routes, key=lambda r: len(r["path_prefix"]), default={})
     if (route.get("path_prefix") != "/api/v1/admin"
@@ -183,7 +174,7 @@ def verify_cloud_chat_admin_gateway(gateway):
             or route.get("auth_mode") != "disabled"
             or route.get("forward_access_key") is not True
             or route.get("strip_prefix", False)):
-        raise SystemExit("Platform chat defaults must reach Core with the administrator Bearer credential")
+        raise SystemExit("Cloud providers must reach Core with the administrator Bearer credential")
 
 
 def verify_browser_session_gateway(gateway, host):

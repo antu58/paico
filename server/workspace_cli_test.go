@@ -16,11 +16,12 @@ func TestWorkspaceCLINonblocking(t *testing.T) {
 	a := platformTestApp(t)
 	a.gatewayIP = "127.0.0.1"
 	ctx := t.Context()
-	t.Setenv("SKIFF_CLOUD_AUTH_MODE", "user_cli")
+
 	a.loadCloudPolicy(ctx)
 	user := a.initUser(ctx, "platform-owner")
 	d := &platformChatDefaults{Engine: "agy", Model: "balanced"}
-	prefs := cliPreferences{Completed: true, Chat: d, Exec: d}
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"verified"}' WHERE id=$1`, providerPool)
+	prefs := cliPreferences{Completed: true, Chat: d, Exec: d, ExecBinding: digest("verified")}
 	exec(ctx, a.db, `UPDATE users SET cloud_preferences=$2 WHERE id=$1`, user, string(mustJSON(prefs)))
 	var calls atomic.Int32
 	var unavailable, partial atomic.Bool
@@ -47,7 +48,7 @@ func TestWorkspaceCLINonblocking(t *testing.T) {
 			return
 		}
 		p := protocol.AgentProbeStatus{Engine: d.Engine, Found: true, Available: true, Runnable: true, Models: []protocol.AgentModelCapability{{ID: d.Model}}}
-		jsonOut(w, 200, cliCatalog{Google: &cliEngine{AgentProbeStatus: p, LoggedIn: true}})
+		jsonOut(w, 200, cliCatalog{Binding: "verified", Google: &cliEngine{AgentProbeStatus: p, LoggedIn: true}})
 	}))
 	defer runtime.Close()
 	defer unblock()

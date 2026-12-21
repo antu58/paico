@@ -51,7 +51,7 @@ func TestCloudModelAccounts(t *testing.T) {
 		}
 		var v map[string]string
 		must(json.NewDecoder(r.Body).Decode(&v))
-		if v["user_id"] != user || bytes.Contains(mustJSON(v), []byte(synthetic)) {
+		if v["user_id"] != providerPool || bytes.Contains(mustJSON(v), []byte(synthetic)) {
 			t.Error("credential or owner mismatch")
 		}
 		jsonOut(w, 200, map[string]any{"models": []modelOption{{ID: "example", Thinking: []string{"high"}}}})
@@ -60,7 +60,7 @@ func TestCloudModelAccounts(t *testing.T) {
 	a.runtimeURL = rt.URL
 	call := func(method, path, op, body string, status int) map[string]any {
 		t.Helper()
-		w := callPlatform(t, a, method, "/api/v1"+path, op, body, false, status)
+		w := callPlatform(t, a, method, "/api/v1"+path, op, body, strings.HasPrefix(path, "/admin/"), status)
 		if strings.Contains(w.Body.String(), synthetic) || strings.Contains(w.Body.String(), "ciphertext") {
 			t.Fatal("credential exposed")
 		}
@@ -69,7 +69,7 @@ func TestCloudModelAccounts(t *testing.T) {
 		}
 		return platformObject(t, w)
 	}
-	const root = "/cloud/agents"
+	const root = "/admin/cloud-providers"
 	list := func() []any { return call("GET", root, "listUserCloudAgents", "", 200)["accounts"].([]any) }
 	if len(list()) != 7 {
 		t.Fatal("wrong slot count")
@@ -144,6 +144,7 @@ func TestCloudModelAccounts(t *testing.T) {
 	call("PATCH", path, "updateChatSession", `{"chat":null}`, 200)
 	resolve(two)
 	call("PATCH", "/bots/"+bot, "update_bots", `{"chat":null}`, 200)
+	call("PATCH", "/cloud/preferences", "updateCloudPreferences", choice(one), 204)
 	resolve(one)
 	call("DELETE", root+"/"+one, "deleteUserCloudAgent", "", 409)
 	revision := func() string {
@@ -166,54 +167,21 @@ func TestCloudModelAccounts(t *testing.T) {
 		t.Fatal("implicit fallback")
 	}
 }
-func TestCloudLegacyGoogleBinding(t *testing.T) {
+func TestPrivateGoogleNotPublished(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := t.Context()
 	a.loadCloudPolicy(ctx)
 	user := a.initUser(ctx, "platform-owner")
-	var session string
-	must(a.db.QueryRow("SELECT id FROM bot_sessions WHERE user_id=$1", user).Scan(&session))
-	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"onboarding_completed":true,"chat_selection":{"engine":"agy","model":"old"},"exec_selection":{"engine":"codex","model":"worker"}}' WHERE id=$1`, user)
-	exec(ctx, a.db, `UPDATE bot_sessions SET chat_engine='agy',chat_model='old',engine_generation=4,external_session_id='prior',memory_seen_seq=5 WHERE id=$1`, session)
-	resolve := func() (target cloudChatTarget) {
-		tx(ctx, a.db, func(t *sql.Tx) {
-			var err error
-			target, err = a.resolveCloudChatTarget(ctx, t, user, session)
-			must(err)
-		})
-		return
-	}
-	old := resolve()
-	if old.Engine != googleID || old.Generation != 4 || old.ExternalSessionID != "prior" || old.HandoffPending {
-		t.Fatal("legacy Google session lost")
-	}
-	lease := a.issueModelLease(&modelLease{User: user, Account: googleID, Login: true})
-	req := httptest.NewRequest("POST", "/internal/v1/cloud-model/stage", nil)
-	req.Header.Set("Authorization", "Bearer "+a.runtimeSecret)
-	req.Header.Set("X-Model-Lease", lease)
-	req.Header.Set("X-Google-Binding", id())
-	w := httptest.NewRecorder()
-	a.handler().ServeHTTP(w, req)
-	if w.Code != 200 {
-		t.Fatal("stage failed", w.Code)
-	}
-	req.URL.Path = "/internal/v1/cloud-model/login"
-	w = httptest.NewRecorder()
-	a.handler().ServeHTTP(w, req)
-	next := resolve()
-	if w.Code != 200 || next.Generation != 5 || next.ExternalSessionID != "" || !next.HandoffPending || next.Binding == old.Binding {
-		t.Fatalf("re-login failed %d", w.Code)
-	}
-	if !exists(ctx, a.db, `SELECT FROM users WHERE id=$1 AND cloud_preferences#>>'{exec_selection,engine}'='codex' AND cloud_preferences#>>'{chat_selection,engine}'='agy'`, user) {
-		t.Fatal("destructive preference migration")
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"legacy","onboarding_completed":true,"exec_selection":{"engine":"agy","model":"worker"}}' WHERE id=$1`, user)
+	if p, ok := a.cloudPreference(ctx, a.db, user); ok || p.googleAvailable() {
+		t.Fatal("private grant was published")
 	}
 }
-
 func TestCloudLeaseRotation(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := t.Context()
 	a.loadCloudPolicy(ctx)
-	user := a.initUser(ctx, "platform-owner")
+	user := providerPool
 	second := a.initUser(ctx, "owner-two")
 	t.Setenv("PAICO_SECRET_MASTER_KEY", strings.Repeat("f", 64))
 	const key = "oauth_anthropic"
@@ -253,7 +221,7 @@ func TestCloudLeaseRotation(t *testing.T) {
 	lease := func(owner string) string {
 		return a.issueModelLease(&modelLease{User: owner, Account: key, Binding: rec.Binding})
 	}
-	exchange(lease(second), "material", 409)
+	exchange(lease(second), "material", 403)
 	first, secondTurn := lease(user), lease(user)
 	var packet struct {
 		Sealed    []byte

@@ -99,12 +99,12 @@ func TestPresetCatalogSave(t *testing.T) {
 	defer rt.Close()
 	a.runtimeURL = rt.URL
 	const root = "/api/v1/cloud/agents"
-	created := callPlatform(t, a, "POST", root, "createCloudAccount", `{"name":"test","provider":"deepseek","model":"first","api_key":"fixture-only"}`, false, 201)
+	created := callPlatform(t, a, "POST", providerRoot, "createCloudAccount", `{"name":"test","provider":"deepseek","model":"first","api_key":"fixture-only"}`, true, 201)
 	key := platformObject(t, created)["id"].(string)
 	for _, model := range []string{"first", "new"} {
-		callPlatform(t, a, "PATCH", root+"/"+key, "updateCloudAccount", `{"model":"`+model+`"}`, false, 204)
+		callPlatform(t, a, "PATCH", providerRoot+"/"+key, "updateCloudAccount", `{"model":"`+model+`"}`, true, 204)
 	}
-	callPlatform(t, a, "PATCH", root+"/"+key, "updateCloudAccount", `{"enabled":false}`, false, 204)
+	callPlatform(t, a, "PATCH", providerRoot+"/"+key, "updateCloudAccount", `{"enabled":false}`, true, 204)
 	callPlatform(t, a, "GET", root+"?account_id="+key, "listUserCloudAgents", "", false, 409)
 	if probes.Load() != 2 {
 		t.Fatal("preset save missed cache or did not refresh exactly once")
@@ -114,7 +114,8 @@ func TestPresetCatalogSave(t *testing.T) {
 func TestGoogleCatalogAPI(t *testing.T) {
 	a := platformTestApp(t)
 	a.loadCloudPolicy(t.Context())
-	user := a.initUser(t.Context(), "platform-owner")
+	user := providerPool
+	exec(t.Context(), a.db, `UPDATE users SET cloud_preferences='{"google_binding":"verified"}' WHERE id=$1`, user)
 	var mode atomic.Value
 	mode.Store("")
 	var ordinary, refresh atomic.Int32
@@ -138,7 +139,7 @@ func TestGoogleCatalogAPI(t *testing.T) {
 		if v == "logout" {
 			p.Available = false
 		}
-		out := map[string]any{"google": cliEngine{p, p.Available}, "incomplete": v == "timeout"}
+		out := map[string]any{"binding": "verified", "google": cliEngine{p, p.Available}, "incomplete": v == "timeout"}
 		if v == "mismatch" {
 			out["binding"] = id()
 		}
@@ -182,7 +183,7 @@ func TestPiCatalogAPI(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := t.Context()
 	a.loadCloudPolicy(ctx)
-	user := a.initUser(ctx, "platform-owner")
+	user := providerPool
 	const key = "oauth_anthropic"
 	var probes atomic.Int32
 	warmed := make(chan struct{})

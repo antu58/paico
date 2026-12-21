@@ -3,22 +3,18 @@ package main
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/antu58/paico/packages/protocol"
 )
 
-func TestPlatformChatDefaultsAdminContract(t *testing.T) {
+func TestProviderAdminContract(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()
-	a.loadPlatformChatDefaults(ctx)
-	const defaultsPath = "/api/v1/admin/cloud-chat-defaults"
-	const agentsPath = "/api/v1/admin/cloud-agents"
+	a.loadCloudPolicy(ctx)
+	const defaultsPath = providerRoot + "/oauth_google"
+	const agentsPath = providerRoot
 	// The route itself, not just the auth helper, must reject unauthenticated
 	// and non-admin requests. A read-only administrator cannot PATCH.
 	read := "fixture." + base64.RawURLEncoding.EncodeToString(mustJSON(map[string]string{"iss": a.issuer, "scope": "admin:read"})) + ".signature"
@@ -48,143 +44,13 @@ func TestPlatformChatDefaultsAdminContract(t *testing.T) {
 			t.Fatalf("%s %s expected %d got %d: %s", tc.method, tc.path, tc.status, w.Code, w.Body)
 		}
 	}
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/cloud-agents/probe" {
-			t.Errorf("unexpected probe path %s", r.URL)
-			w.WriteHeader(404)
-			return
-		}
-		jsonOut(w, 200, map[string]any{"scanned_at": time.Now(), "probes": []protocol.AgentProbeStatus{
-			{Engine: "agy", Found: true, Available: true, Runnable: true, DefaultModel: "alpha", DefaultThinking: "high", Models: []protocol.AgentModelCapability{
-				{ID: "alpha", DefaultThinking: "high", SupportedThinkingLevels: []string{"high"}},
-				{ID: "beta", DefaultThinking: "low", SupportedThinkingLevels: []string{"low"}},
-				{ID: "gemini-4-neon", Name: "Gemini 4 Neon", DefaultThinking: "medium", SupportedThinkingLevels: []string{"low", "medium", "high"}},
-				{ID: "gemini-pro-orchestrator-high", Name: "Orchestrator"},
-			}},
-			{Engine: "codex", Found: true, Available: false},
-			{Engine: "zcode", Found: true, Available: true, Runnable: true, DefaultModel: "fixture"},
-		}})
-	}))
-	defer runtime.Close()
-	a.runtimeURL = runtime.URL
-	get := func() platformChatDefaultsView {
-		t.Helper()
-		w := callPlatform(t, a, "GET", agentsPath, "", "", true, 200)
-		var out struct {
-			Defaults platformChatDefaultsView `json:"chat_defaults"`
-		}
-		must(json.Unmarshal(w.Body.Bytes(), &out))
-		return out.Defaults
-	}
-	patch := func(body string, status int) platformChatDefaultsView {
-		t.Helper()
-		w := callPlatform(t, a, "PATCH", defaultsPath, "", body, true, status)
-		var out struct {
-			Defaults platformChatDefaultsView `json:"chat_defaults"`
-		}
-		must(json.Unmarshal(w.Body.Bytes(), &out))
-		return out.Defaults
-	}
-	if got := get(); got.Engine != "" || got.Available {
-		t.Fatal(got)
-	}
-	patch(`{"engine":"other"}`, 400)
-	patch(`{"engine":"missing"}`, 400)
-	patch(`{"engine":"codex"}`, 409)
-	patch(`{"engine":"agy","model":"absent"}`, 400)
-	patch(`{"engine":"agy","model":"gemini-4-neon-max"}`, 400)
-	patch(`{"engine":"agy","model":"gemini-4-neon-high","thinking":"xhigh"}`, 400)
-	patch(`{"engine":"agy","model":"gemini-pro-orchestrator-high","thinking":"high"}`, 400)
-	// Simulate a pre-upgrade database value; reads and dispatch must agree
-	// without a data migration or a user resaving the configuration.
-	exec(ctx, a.db, `INSERT INTO platform_settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, platformChatDefaultsKey, `{"engine":"agy","model":"gemini-4-neon-high","thinking":"high"}`)
-	a.loadPlatformChatDefaults(ctx)
-	if got := get(); got.Model != "gemini-4-neon" || got.Thinking != "high" || got.EffectiveModel != got.Model || got.EffectiveThinking != got.Thinking || !got.Available {
-		t.Fatal("stored Agy variant was not normalized", got)
-	}
-	if target, err := a.currentCloudChatTarget(); err != nil || target.Model != "gemini-4-neon" || target.Thinking != "high" {
-		t.Fatal(target, err)
-	}
-	if got := patch(`{"engine":"agy","model":"gemini-4-neon-high"}`, 200); got.Model != "gemini-4-neon" || got.Thinking != "high" {
-		t.Fatal(got)
-	}
-	if got := patch(`{"engine":"agy","model":"gemini-4-neon-high","thinking":"low"}`, 200); got.Model != "gemini-4-neon" || got.Thinking != "low" {
-		t.Fatal(got)
-	}
-	if got := patch(`{"engine":"agy","model":"gemini-4-neon"}`, 200); got.EffectiveThinking != "medium" {
-		t.Fatal(got)
-	}
-	patch(`{"engine":"agy","model":"beta","thinking":"high"}`, 400)
-	patch(`{"engine":"agy","thinking":"low"}`, 400)
-	patch(`{"engine":"zcode","model":"custom","thinking":"low"}`, 400)
-	patch(`{"engine":"zcode","model":"/root/private"}`, 400)
-	if got := patch(`{"engine":"zcode","model":"custom"}`, 200); !got.Available || got.EffectiveModel != "custom" {
-		t.Fatal(got)
-	}
-	if got := patch(`{"engine":"agy","model":"beta"}`, 200); !got.Available || got.EffectiveThinking != "low" || got.Thinking != "" {
-		t.Fatal(got)
-	}
-	if a.cloudAgentSnapshot().enabled["agy"] {
-		t.Fatal("chat enabled the cloud computer policy")
-	}
-	for _, action := range []struct{ method, path, body string }{
-		{"POST", agentsPath + "/rescan", ""},
-		{"PATCH", agentsPath + "/agy", "{\"enabled\":true}"},
-		{"PATCH", agentsPath + "/agy", "{\"enabled\":false}"},
-	} {
-		response := platformObject(t, callPlatform(t, a, action.method, action.path, "", action.body, true, 200))
-		d := response["chat_defaults"].(map[string]any)
-		if d["engine"] != "agy" || d["model"] != "beta" || d["available"] != true || d["effective_thinking"] != "low" {
-			t.Fatal("device policy or rescan changed platform chat defaults", d)
-		}
-	}
+}
 
-	persisted := &app{db: a.db}
-	persisted.loadPlatformChatDefaults(ctx)
-	if persisted.platformChatDefaults() != (platformChatDefaults{Engine: "agy", Model: "beta"}) {
-		t.Fatal(persisted.platformChatDefaults())
+func (a *app) currentCloudChatTarget() (cloudChatTarget, error) {
+	s, defaults := a.chatDefaultsSnapshot()
+	target, problem := defaults.resolve(s)
+	if problem != nil {
+		return target, sessionEngineUnavailable{defaults.Engine}
 	}
-	user := a.initUser(ctx, "platform-owner")
-	var bot string
-	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary' AND chat_engine='' AND chat_model=''", user).Scan(&bot))
-	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
-	// Older member/session snapshots normalize on reads and background target
-	// resolution, without modifying the stored history or switching engines.
-	exec(ctx, a.db, "UPDATE bots SET chat_engine='agy',chat_model='gemini-4-neon-high',chat_thinking='' WHERE id=$1", bot)
-	legacy := a.createBackgroundChatSession(ctx, a.db, p, bot, "Legacy Agy")
-	exec(ctx, a.db, "UPDATE bot_sessions SET chat_model='gemini-4-neon-high',chat_thinking='high' WHERE id=$1", legacy)
-	if target, err := a.resolveBackgroundChatTarget(ctx, a.db, user, bot, legacy); err != nil || target.Model != "beta" || target.Thinking != "low" {
-		t.Fatal(target, err)
-	}
-	for _, table := range []string{"bots", "bot_sessions"} {
-		key := bot
-		if table == "bot_sessions" {
-			key = legacy
-		}
-		var got platformChatDefaults
-		raw := a.chatPreferenceRow(one(ctx, a.db, "SELECT chat_engine,chat_model,chat_thinking FROM "+table+" WHERE id=$1", key))
-		var row map[string]string
-		must(json.Unmarshal(raw, &row))
-		got = platformChatDefaults{Engine: row["chat_engine"], Model: row["chat_model"], Thinking: row["chat_thinking"]}
-		if got != (platformChatDefaults{Engine: "agy", Model: "gemini-4-neon", Thinking: "high"}) {
-			t.Fatal(table, got)
-		}
-		if !exists(ctx, a.db, "SELECT 1 FROM "+table+" WHERE id=$1 AND chat_model='gemini-4-neon-high'", key) {
-			t.Fatal("read rewrote history", table)
-		}
-	}
-	// Both new explicit members and sessions ignore the prior Bot defaults.
-	exec(ctx, a.db, "UPDATE bots SET chat_engine='',chat_model='',chat_thinking='' WHERE id=$1", bot)
-	session := a.createChatSession(ctx, a.db, p, bot, "")
-	if !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND chat_engine='agy' AND chat_model='beta'", session) {
-		t.Fatal("session did not snapshot platform defaults")
-	}
-	newBot := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"name":"New Bot"}`, false, 201))["id"]
-	if !exists(ctx, a.db, "SELECT 1 FROM bots WHERE id=$1 AND chat_engine='' AND chat_model=''", newBot) {
-		t.Fatal("new member must inherit platform defaults")
-	}
-	resources := platformObject(t, callPlatform(t, a, "GET", "/api/v1/chat-resources", "listChatResources", "", false, 200))
-	if resources["accounts"] == nil || resources["chat"].(map[string]any)["account_id"] != googleID {
-		t.Fatal(resources)
-	}
+	return target, nil
 }

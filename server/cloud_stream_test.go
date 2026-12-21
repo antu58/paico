@@ -202,7 +202,7 @@ func TestCloudProxyTestTicket(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := t.Context()
 	a.loadCloudPolicy(ctx)
-	user := a.initUser(ctx, "platform-owner")
+	user := providerPool
 	t.Setenv("PAICO_SECRET_MASTER_KEY", strings.Repeat("f", 64))
 	// The real transport rejects this literal before any network I/O. Only
 	// one racing test request may reach that check, even after a failure.

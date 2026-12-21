@@ -212,7 +212,6 @@ services:
       MEMORY_UPKEEP_COOLDOWN: ${MEMORY_UPKEEP_COOLDOWN:-6h}
       MEMORY_UPKEEP_PRESSURE_RATIO: ${MEMORY_UPKEEP_PRESSURE_RATIO:-0.85}
       BOT_RUNTIME_URL: http://skiff-bot-runtime:8090
-      SKIFF_CLOUD_AUTH_MODE: ${SKIFF_CLOUD_AUTH_MODE:-user_cli}
       NO_PROXY: skiff-server,skiff-bot-runtime,skiff-cloud-node,identity-provider,127.0.0.1,localhost,::1
       no_proxy: skiff-server,skiff-bot-runtime,skiff-cloud-node,identity-provider,127.0.0.1,localhost,::1
       BOT_RUNTIME_SECRET: ${BOT_RUNTIME_SECRET:?run render.py}

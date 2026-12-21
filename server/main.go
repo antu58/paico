@@ -19,7 +19,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -34,7 +33,6 @@ import (
 var migrations embed.FS
 
 type app struct {
-	cloudPolicy                                        atomic.Pointer[cloudModelPolicy]
 	workspaceCLI                                       workspaceCLICache
 	modelCatalogs                                      modelCatalogCache
 	modelTransport                                     http.RoundTripper
@@ -550,15 +548,6 @@ func (a *app) routes() []route {
 	add("POST", base+"/mcp-servers/{id}/refresh", "refreshMCPServer", a.mcpServersHTTP)
 	add("DELETE", base+"/mcp-servers/{id}", "deleteMCPServer", a.mcpServersHTTP)
 	add("GET", base+"/cloud/agents", "listUserCloudAgents", a.userCloudAPI)
-	add("POST", base+"/cloud/agents", "createCloudAccount", a.userCloudAPI)
-	add("POST", base+"/cloud/agents/discover", "discoverCloudModels", a.userCloudAPI)
-	add("PATCH", base+"/cloud/agents/{engine}", "updateCloudAccount", a.userCloudAPI)
-	add("POST", base+"/cloud/agents/{engine}/test", "testCloudAccount", a.userCloudAPI)
-	add("POST", base+"/cloud/agents/{engine}/login/start", "startCloudLogin", a.userCloudAPI)
-	add("GET", base+"/cloud/agents/login/{session_id}", "getCloudLogin", a.userCloudAPI)
-	add("POST", base+"/cloud/agents/login/{session_id}/callback", "submitCloudLogin", a.userCloudAPI)
-	add("POST", base+"/cloud/agents/login/{session_id}/cancel", "cancelCloudLogin", a.userCloudAPI)
-	add("DELETE", base+"/cloud/agents/{engine}", "deleteUserCloudAgent", a.userCloudAPI)
 	add("PATCH", base+"/cloud/preferences", "updateCloudPreferences", a.userCloudAPI)
 	add("GET", base+"/workspace", "workspaceSnapshot", a.workspaceSnapshot)
 	add("GET", base+"/workspace/delta", "workspaceDelta", a.workspaceDelta)

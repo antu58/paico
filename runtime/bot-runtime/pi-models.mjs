@@ -11,6 +11,8 @@ const domains={
 };
 const providers=new Set([...Object.keys(domains),"google","deepseek","openai","minimax"]);
 const ensure=ok=>{if(!ok)throw new Error("Model unavailable")};
+// Shared OAuth refresh lock. Turn homes and transcripts still use body.user_id.
+export const providerPool="00000000000000000000000000000000";
 const busy=new Map();
 export async function serial(key,task){
   const next=(busy.get(key)||Promise.resolve()).catch(()=>{}).then(task);
@@ -242,9 +244,9 @@ export async function prepareWorker(body,signal){
 }
 
 export async function piAccount(body,home,lease,timeout,signal,known){
-  const {user_id,account_id,model}=body;
+  const {account_id,model}=body;
   ensure(validModel(model));
-  return serial(user_id+":"+account_id,async()=>{
+  return serial(providerPool+":"+account_id,async()=>{
     signal.throwIfAborted();
     const {version,provider,protocol,value,writeback}=await bridge(lease,"material",null,signal);
     ensure(version===1);

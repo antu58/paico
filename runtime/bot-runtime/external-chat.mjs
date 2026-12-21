@@ -1,5 +1,5 @@
 import { applyMemoryDelta, memoryProjection } from "./memory-projection.mjs";
-import { piHome, piAccount } from "./pi-models.mjs";
+import { piHome, piAccount, providerPool } from "./pi-models.mjs";
 import { piRPC, piHistory } from "./pi-rpc.mjs";
 import { currentAgyAccount, localAgent } from "./user-cli.mjs";
 import { isUtf8 } from "node:buffer";
@@ -515,7 +515,7 @@ export async function externalChat(body,control,ctx){
       });
     }else{
       const personal=body.auth_kind==="cli_login";
-      const account=personal?await localAgent(body.user_id,engine):null;
+      const account=personal?await localAgent(providerPool,engine):null;
       const rejectAuth=()=>{diagnostics.report("cli_auth_required");throw cliError("cli_auth_required")};
       if(personal&&!account)throw cliError("cli_not_found");
       const sourceEnv=account?.sourceEnv??{...process.env};
@@ -571,7 +571,7 @@ export async function externalChat(body,control,ctx){
       const [program,argv]=sandbox(bin,args,{workspace,home,readOnly,workspaceReadOnly:true});
       result=new ChatResult(engine,ref,diagnostics);
       result.usage=ctx.usage;
-      if(personal&&engine==="agy"&&!await currentAgyAccount(body.user_id,account))rejectAuth();
+      if(personal&&engine==="agy"&&!await currentAgyAccount(providerPool,account))rejectAuth();
       await run(program,argv,env,workspace,control,checkAbort,timeout,result,async text=>{
         if(!onDelta)return;
         await refreshRedactor();checkAbort();

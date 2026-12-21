@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +11,8 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/gorilla/websocket"
 )
+
+const providerRoot = "/api/v1/admin/cloud-providers"
 
 func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 	ctx := t.Context()
@@ -30,11 +31,12 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 			return
 		}
 		p := protocol.AgentProbeStatus{Engine: "agy", Found: true, Available: true, Runnable: true, Models: []protocol.AgentModelCapability{{ID: "flagship", SupportedThinkingLevels: []string{"high"}}}}
-		jsonOut(w, 200, cliCatalog{Google: &cliEngine{p, true}})
+		jsonOut(w, 200, cliCatalog{Binding: "verified", Google: &cliEngine{p, true}})
 	}))
 	defer runtime.Close()
 	a.runtimeURL = runtime.URL
-	callPlatform(t, a, "POST", "/api/v1/cloud/agents/oauth_google/login/start", "startCloudLogin", "{}", false, 200)
+	callPlatform(t, a, "POST", providerRoot+"/oauth_google/login/start", "", "{}", true, 200)
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"verified"}' WHERE id=$1`, providerPool)
 	const choice = `{"account_id":"oauth_google","model":"flagship","thinking":"high"}`
 	callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", `{"chat":`+choice+`,"exec":`+choice+`}`, false, 204)
 	work := func(status int) {
@@ -100,53 +102,16 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 }
 func TestPlatformModelPolicy(t *testing.T) {
 	a := platformTestApp(t)
-	ctx := context.Background()
-	a.loadPlatformChatDefaults(ctx)
-	a.loadCloudPolicy(ctx)
-	change := func(body string, status int) map[string]any {
-		t.Helper()
-		return platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-chat-defaults", "", body, true, status))
+	a.loadCloudPolicy(t.Context())
+	for _, tc := range [][2]string{{"POST", ""}, {"POST", "/discover"}, {"PATCH", "/key_x"}, {"DELETE", "/key_x"}, {"POST", "/oauth_google/login/start"}, {"GET", "/login/abc"}, {"POST", "/login/abc/callback"}, {"POST", "/login/abc/cancel"}, {"POST", "/key_x/test"}} {
+		req := httptest.NewRequest(tc[0], "/api/v1/cloud/agents"+tc[1], nil)
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, req)
+		if w.Code != 404 && w.Code != 405 {
+			t.Fatalf("%v: %d", tc, w.Code)
+		}
 	}
-	const managed = `{"user_managed_models":false}`
-	if !a.userManaged() || change(managed, 409)["code"] != "PLATFORM_MODEL_REQUIRED" {
-		t.Fatal("empty platform enabled")
-	}
-	google := testCLIProbe()
-	google.Engine = "agy"
-	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		jsonOut(w, 200, map[string]any{"scanned_at": time.Now(), "probes": []protocol.AgentProbeStatus{google}})
-	}))
-	defer rt.Close()
-	a.runtimeURL = rt.URL
-	a.refreshCloudAgents(ctx, true, true)
-	change(`{"engine":"agy","model":"fixture/one"}`, 200)
-	change(managed, 409)
-	change(`{"exec":{"engine":"claude","model":"fixture/one","thinking":"off"}}`, 409)
-	user := a.initUser(ctx, "platform-owner")
-	exec(ctx, a.db, `INSERT INTO agent_nodes(user_id,id,name,device_type,owner_subject,online,supports_agents,agent_probes) VALUES($1,'cloud','Cloud','cloud','platform-owner',true,true,$2) ON CONFLICT(user_id,id) DO UPDATE SET agent_probes=$2,online=true,supports_agents=true`, user, probeJSON([]protocol.AgentProbeStatus{testCLIProbe()}))
-	callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-agents/claude", "", `{"enabled":true}`, true, 200)
-	change(`{"exec":{"engine":"claude","model":"fixture/one","thinking":"off"}}`, 200)
-	if change(managed, 200)["user_managed_models"] != false {
-		t.Fatal("not switched")
-	}
-	t.Setenv("SKIFF_CLOUD_AUTH_MODE", "user_cli")
-	a.loadCloudPolicy(ctx)
-	blocked := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-agents/claude", "", `{"enabled":false}`, true, 409))
-	if blocked["code"] != "PLATFORM_MODEL_REQUIRED" {
-		t.Fatal("disabled last engine")
-	}
-	view := platformObject(t, callPlatform(t, a, "GET", "/api/v1/cloud/agents", "listUserCloudAgents", "", false, 200))
-	if view["chat"] == nil || len(view["accounts"].([]any)) != 1 {
-		t.Fatal(view)
-	}
-	callPlatform(t, a, "POST", "/api/v1/cloud/agents/codex/login/start", "startCloudLogin", "", false, 409)
-	callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", directoryDraft, false, 409)
-	change(`{"user_managed_models":true}`, 200)
-	t.Setenv("SKIFF_CLOUD_AUTH_MODE", "platform_managed")
-	a.loadCloudPolicy(ctx)
-	if !a.userManaged() {
-		t.Fatal("environment overrode saved policy")
-	}
+	callPlatform(t, a, "GET", providerRoot, "", "", false, 403)
 }
 
 // 608-4: failed probes do not create accounts. A known binding must stay
@@ -183,7 +148,7 @@ func TestCloudLoginProjectionAndCallback(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := t.Context()
 	a.loadCloudPolicy(ctx)
-	user := a.initUser(ctx, "platform-owner")
+	user := providerPool
 	a.runtimeURL = ""
 	google := func(status string, added bool) {
 		t.Helper()
@@ -193,7 +158,7 @@ func TestCloudLoginProjectionAndCallback(t *testing.T) {
 			t.Fatal("incorrect login slot projection", row.Status, row.Added)
 		}
 	}
-	google("unavailable", false)
+	google("disconnected", false)
 	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"verified"}' WHERE id=$1`, user)
 	google("unavailable", true)
 	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -208,7 +173,7 @@ func TestCloudLoginProjectionAndCallback(t *testing.T) {
 	google("reauth", true)
 	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"disconnected"}' WHERE id=$1`, user)
 	google("disconnected", false)
-	w := callPlatform(t, a, "POST", "/api/v1/cloud/agents/login/"+id()+"/callback", "submitCloudLogin", `{"callback":"private-callback"}`, false, 400)
+	w := callPlatform(t, a, "POST", providerRoot+"/login/"+id()+"/callback", "submitCloudLogin", `{"callback":"private-callback"}`, true, 400)
 	if platformObject(t, w)["code"] != "INVALID_CLI_CALLBACK" || strings.Contains(w.Body.String(), "private-callback") {
 		t.Fatal("callback error was ambiguous or unsafe")
 	}

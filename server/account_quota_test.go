@@ -17,7 +17,8 @@ func Test660PersonalQuota(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := t.Context()
 	a.loadCloudPolicy(ctx)
-	user := a.initUser(ctx, "platform-owner")
+	tenant := a.initUser(ctx, "platform-owner")
+	user := providerPool
 	t.Setenv("PAICO_SECRET_MASTER_KEY", strings.Repeat("d", 64))
 	google := id()
 	exec(ctx, a.db, `UPDATE users SET cloud_preferences=jsonb_build_object('google_binding',$2::text) WHERE id=$1`, user, google)
@@ -81,7 +82,7 @@ func Test660PersonalQuota(t *testing.T) {
 	login("")
 	rec, _ := loadAccount(ctx, a.db, user, codexAccount, false)
 	list := func() map[string]modelAccount {
-		w := callPlatform(t, a, "GET", "/api/v1/cloud/agents", "listUserCloudAgents", "", false, 200)
+		w := callPlatform(t, a, "GET", providerRoot, "", "", true, 200)
 		var body struct{ Accounts []modelAccount }
 		var legacy struct{ Accounts []struct{ ID string } }
 		if json.Unmarshal(w.Body.Bytes(), &body) != nil || json.Unmarshal(w.Body.Bytes(), &legacy) != nil || len(legacy.Accounts) != 7 {
@@ -97,7 +98,7 @@ func Test660PersonalQuota(t *testing.T) {
 	if before[googleID].Quota != nil || before[codexAccount].Quota != nil {
 		t.Fatal("invented cold quota")
 	}
-	_, err := a.runtimeRequest(ctx, "/chat", map[string]any{"user_id": user, "account_id": codexAccount, "account_binding": rec.Binding, "model": "fixture", "engine": "pi"})
+	_, err := a.runtimeRequest(ctx, "/chat", map[string]any{"user_id": tenant, "account_id": codexAccount, "account_binding": rec.Binding, "model": "fixture", "engine": "pi"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +127,7 @@ func Test660PersonalQuota(t *testing.T) {
 		t.Fatal("new binding inherited previous quota")
 	}
 	revision := list()[codexAccount].Revision
-	callPlatform(t, a, "DELETE", "/api/v1/cloud/agents/"+codexAccount+"?confirm="+revision, "deleteUserCloudAgent", "", false, 204)
+	callPlatform(t, a, "DELETE", providerRoot+"/"+codexAccount+"?confirm="+revision, "deleteUserCloudAgent", "", true, 204)
 	if _, ok := a.accountQuotas.Load(revision); ok || list()[codexAccount].Quota != nil {
 		t.Fatal("deleted account retained quota")
 	}

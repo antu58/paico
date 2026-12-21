@@ -28,7 +28,7 @@ func TestCloudDirectorySafety(t *testing.T) {
 	})
 	discover := func(body string, status int) map[string]any {
 		t.Helper()
-		w := callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", body, false, status)
+		w := callPlatform(t, a, "POST", providerRoot+"/discover", "discoverCloudModels", body, true, status)
 		if w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "fixture-only") {
 			t.Fatal("directory disclosed private data")
 		}
@@ -43,7 +43,7 @@ func TestCloudDirectorySafety(t *testing.T) {
 		discover(strings.Replace(directoryDraft, "https://PLAN.invalid:443/team/v1/", url, 1), 400)
 	}
 	discover(directoryDraft+strings.Repeat(" ", 16384), 400)
-	callPlatform(t, a, "POST", directoryRoot+"/discover?extra=x", "discoverCloudModels", directoryDraft, false, 400)
+	callPlatform(t, a, "POST", providerRoot+"/discover?extra=x", "discoverCloudModels", directoryDraft, true, 400)
 	if calls != 0 {
 		t.Fatal("invalid directory request reached a provider")
 	}
@@ -51,7 +51,7 @@ func TestCloudDirectorySafety(t *testing.T) {
 		status, want int
 		code         string
 	}{
-		{401, 403, "CLOUD_DIRECTORY_DENIED"}, {403, 403, "CLOUD_DIRECTORY_DENIED"}, {404, 422, "CLOUD_DIRECTORY_UNSUPPORTED"}, {405, 422, "CLOUD_DIRECTORY_UNSUPPORTED"}, {307, 503, "CLOUD_DIRECTORY_FAILED"}, {500, 503, "CLOUD_DIRECTORY_FAILED"},
+		{401, 422, "CLOUD_DIRECTORY_DENIED"}, {403, 422, "CLOUD_DIRECTORY_DENIED"}, {404, 422, "CLOUD_DIRECTORY_UNSUPPORTED"}, {405, 422, "CLOUD_DIRECTORY_UNSUPPORTED"}, {307, 503, "CLOUD_DIRECTORY_FAILED"}, {500, 503, "CLOUD_DIRECTORY_FAILED"},
 	} {
 		upstream, response = tc.status, "fixture-only"
 		before := calls
@@ -100,7 +100,7 @@ func TestCloudDirectoryAccountAndLease(t *testing.T) {
 	})
 	create := func(model string, status int) string {
 		t.Helper()
-		w := callPlatform(t, a, "POST", directoryRoot, "createCloudAccount", strings.TrimSuffix(directoryDraft, "}")+`,"name":"Plan","model":"`+model+`"}`, false, status)
+		w := callPlatform(t, a, "POST", providerRoot, "createCloudAccount", strings.TrimSuffix(directoryDraft, "}")+`,"name":"Plan","model":"`+model+`"}`, true, status)
 		if status != 201 {
 			return ""
 		}
@@ -110,13 +110,13 @@ func TestCloudDirectoryAccountAndLease(t *testing.T) {
 	create("", 422)
 	response = `{"data":[{"id":"first"},{"id":"second"}]}`
 	key := create("", 201)
-	rec, _ := loadAccount(ctx, a.db, user, key, false)
+	rec, _ := loadAccount(ctx, a.db, providerPool, key, false)
 	if !rec.discovered() || rec.URL != "https://plan.invalid/team/v1" {
 		t.Fatal("connection pinned or misdirected")
 	}
 	patch := func(body string, status int) {
 		t.Helper()
-		callPlatform(t, a, "PATCH", directoryRoot+"/"+key, "updateCloudAccount", body, false, status)
+		callPlatform(t, a, "PATCH", providerRoot+"/"+key, "updateCloudAccount", body, true, status)
 	}
 	read := func(status int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -126,13 +126,13 @@ func TestCloudDirectoryAccountAndLease(t *testing.T) {
 		t.Fatal("missing models")
 	}
 	edit := `{"provider":"openai-completions","account_id":"` + key + `","revision":"` + rec.revision() + `","base_url":"https://plan.invalid/team/v1"}`
-	callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", edit, false, 200)
+	callPlatform(t, a, "POST", providerRoot+"/discover", "discoverCloudModels", edit, true, 200)
 	before := calls
-	callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", strings.TrimSuffix(edit, "}")+`,"api_key":null}`, false, 400)
+	callPlatform(t, a, "POST", providerRoot+"/discover", "discoverCloudModels", strings.TrimSuffix(edit, "}")+`,"api_key":null}`, true, 400)
 	for _, url := range []string{"other.invalid", "plan.invalid/other"} {
 		changed := strings.Replace(edit, "plan.invalid", url, 1)
-		callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", changed, false, 400)
-		callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", strings.TrimSuffix(changed, "}")+`,"api_key":"fixture-only"}`, false, 400)
+		callPlatform(t, a, "POST", providerRoot+"/discover", "discoverCloudModels", changed, true, 400)
+		callPlatform(t, a, "POST", providerRoot+"/discover", "discoverCloudModels", strings.TrimSuffix(changed, "}")+`,"api_key":"fixture-only"}`, true, 400)
 	}
 	patch(`{"model":"first"}`, 400)
 	patch(`{"model":"","api_key":"fixture-only","base_url":"https://other.invalid","revision":"`+rec.revision()+`"}`, 400)
@@ -172,8 +172,8 @@ func TestCloudDirectoryAccountAndLease(t *testing.T) {
 		return ticket
 	}
 	material(other, "second", 409)
-	material(user, "unknown", 409)
-	ticket := material(user, "second", 200)
+	material(providerPool, "unknown", 409)
+	ticket := material(providerPool, "second", 200)
 	forward := func(model string, status int) {
 		t.Helper()
 		req := httptest.NewRequest("POST", "/internal/v1/cloud-proxy/chat/completions", strings.NewReader(`{"stream":true,"model":"`+model+`"}`))
@@ -203,19 +203,19 @@ data: [DONE]
 	forward("second", 200)
 	a.modelTransport = directory
 	response = `{"data":[{"id":"first"}]}`
-	material(user, "second", 409)
+	material(providerPool, "second", 409)
 	during = func() { patch(`{"name":"new"}`, 204) }
 	read(409)
 	during = nil
 	forward("second", 409)
-	callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", edit, false, 409)
+	callPlatform(t, a, "POST", providerRoot+"/discover", "discoverCloudModels", edit, true, 409)
 	patch(`{"enabled":false}`, 204)
 	read(409)
-	material(user, "first", 409)
-	legacy := accountRecord{CloudModel: secrets.CloudModel{Owner: user, ID: "key_" + id(), Provider: "openai-completions", URL: rec.URL, Binding: id()}, Enabled: true, Model: "legacy"}
+	material(providerPool, "first", 409)
+	legacy := accountRecord{CloudModel: secrets.CloudModel{Owner: providerPool, ID: "key_" + id(), Provider: "openai-completions", URL: rec.URL, Binding: id()}, Enabled: true, Model: "legacy"}
 	tx(ctx, a.db, func(tx *sql.Tx) { legacy.save(ctx, tx, []byte("fixture-only")) })
 	before = calls
-	if models := a.accountModels(ctx, user, legacy.ID, true); len(models) != 1 || models[0].ID != "legacy" || calls != before {
+	if models := a.accountModels(ctx, providerPool, legacy.ID, true); len(models) != 1 || models[0].ID != "legacy" || calls != before {
 		t.Fatal("legacy account changed")
 	}
 	// A replacement target must receive only the explicitly submitted new key.
@@ -225,13 +225,13 @@ data: [DONE]
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"next-only"}]}`))}, nil
 	})
-	callPlatform(t, a, "PATCH", directoryRoot+"/"+legacy.ID, "updateCloudAccount", `{"model":"","revision":"`+legacy.revision()+`","base_url":"https://next.invalid/sub","api_key":"new-fixture"}`, false, 204)
-	next, _ := loadAccount(ctx, a.db, user, legacy.ID, false)
+	callPlatform(t, a, "PATCH", providerRoot+"/"+legacy.ID, "updateCloudAccount", `{"model":"","revision":"`+legacy.revision()+`","base_url":"https://next.invalid/sub","api_key":"new-fixture"}`, true, 204)
+	next, _ := loadAccount(ctx, a.db, providerPool, legacy.ID, false)
 	if next.Binding == legacy.Binding || next.revision() == legacy.revision() || !next.discovered() {
 		t.Fatal("old binding reused")
 	}
-	if models := a.accountModels(ctx, user, legacy.ID, false); len(models) != 1 || models[0].ID != "next-only" {
+	if models := a.accountModels(ctx, providerPool, legacy.ID, false); len(models) != 1 || models[0].ID != "next-only" {
 		t.Fatal("stale directory after rotation")
 	}
-	callPlatform(t, a, "POST", directoryRoot+"/discover", "discoverCloudModels", strings.ReplaceAll(strings.Replace(edit, key, legacy.ID, 1), rec.revision(), legacy.revision()), false, 409)
+	callPlatform(t, a, "POST", providerRoot+"/discover", "discoverCloudModels", strings.ReplaceAll(strings.Replace(edit, key, legacy.ID, 1), rec.revision(), legacy.revision()), true, 409)
 }

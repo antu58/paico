@@ -88,7 +88,7 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 		connectors := a.connectorsFor(ctx, t, p.UserID, "")
 		var bots []map[string]any
 		raw := many(ctx, t, `SELECT `+botColumns+`,COALESCE((SELECT json_agg(bs.skill_id ORDER BY bs.skill_id) FROM bot_skills bs JOIN skills s ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) WHERE bs.user_id=x.user_id AND bs.bot_id=x.id AND (NOT s.builtin OR s.builtin_mountable) AND s.deleted_at IS NULL),'[]') AS skill_ids,`+botProjectRelations+` AS project_relations FROM bots x WHERE x.user_id=$1 AND x.deleted_at IS NULL ORDER BY x.name,x.id`, p.UserID)
-		must(json.Unmarshal(a.chatPreferenceRows(raw), &bots))
+		must(json.Unmarshal(raw, &bots))
 		byMember := map[string][]connectorView{}
 		for _, c := range connectors {
 			byMember[c.BotID] = append(byMember[c.BotID], c)
@@ -150,7 +150,7 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 			query += " AND bot_sessions.id=ANY($2::text[])"
 			args = append(args, pq.Array(ids))
 		}
-		rows := a.chatPreferenceRows(many(ctx, t, query+chatSessionRecent, args...))
+		rows := many(ctx, t, query+chatSessionRecent, args...)
 		if selection.limit > 0 {
 			rows = selection.windowSessions(ctx, t, p.UserID, rows)
 		}

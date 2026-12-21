@@ -17,16 +17,16 @@ import (
 const setupRequired = "CLOUD_AGENT_SETUP_REQUIRED: 请先选择云端模型账号和模型"
 const cliUnavailable = "CLOUD_AGENT_UNAVAILABLE: 暂时无法连接云端模型"
 const invalidSelection = "INVALID_CLOUD_SELECTION: 请选择可用的账号、模型和思考强度"
-const managedMode = "CLOUD_MODE_PLATFORM_MANAGED: 当前由平台统一配置"
 
 type cliPreferences struct {
-	Completed     bool                  `json:"onboarding_completed"`
-	Chat          *platformChatDefaults `json:"chat_selection"`
-	Exec          *platformChatDefaults `json:"exec_selection"`
-	ExecBinding   string                `json:"exec_binding,omitempty"`
-	piAccount     *accountRecord
-	GoogleBinding string `json:"google_binding,omitempty"`
-	GooglePending string `json:"google_pending,omitempty"`
+	Completed      bool                  `json:"onboarding_completed"`
+	Chat           *platformChatDefaults `json:"chat_selection"`
+	Exec           *platformChatDefaults `json:"exec_selection"`
+	ExecBinding    string                `json:"exec_binding,omitempty"`
+	piAccount      *accountRecord
+	GoogleBinding  string `json:"google_binding,omitempty"`
+	GooglePending  string `json:"google_pending,omitempty"`
+	GoogleDisabled bool   `json:"google_disabled,omitempty"`
 }
 type cloudSetup struct {
 	cliPreferences `json:"-"`
@@ -129,7 +129,9 @@ func (a *app) cliProbe(ctx context.Context, user string, targets map[string]stri
 func readCLI(ctx context.Context, q querier, user string) cliPreferences {
 	var b []byte
 	var p cliPreferences
-	must(q.QueryRowContext(ctx, "SELECT cloud_preferences FROM users WHERE id=$1", user).Scan(&b))
+	must(q.QueryRowContext(ctx, `SELECT (u.cloud_preferences-'google_binding'-'google_pending'-'google_disabled') ||
+		coalesce((SELECT cloud_preferences FROM users WHERE id=$2),'{}'::jsonb)
+		FROM users u WHERE u.id=$1`, user, providerPool).Scan(&b))
 	must(json.Unmarshal(b, &p))
 	if p.Chat != nil {
 		var v struct {
@@ -149,14 +151,17 @@ func readCLI(ctx context.Context, q querier, user string) cliPreferences {
 	return p
 }
 
-const notifyCLISQL = `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'node.updated',id,'node','cloud','{}' FROM users WHERE $1='' OR id=$1`
+const notifyCLISQL = `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'node.updated',id,'node','cloud','{}' FROM users WHERE deleted_at IS NULL AND ($1='' OR id=$1)`
 
 func notifyCLI(ctx context.Context, q querier, user string) {
+	if user == providerPool {
+		user = ""
+	}
 	exec(ctx, q, notifyCLISQL, user)
 }
 
 func (p cliPreferences) googleAvailable() bool {
-	return p.GoogleBinding != "disconnected" && p.GooglePending == ""
+	return !p.GoogleDisabled && p.GoogleBinding != "" && p.GoogleBinding != "disconnected" && p.GooglePending == ""
 }
 func (c cliCatalog) googleReady(p cliPreferences) bool {
 	return p.googleAvailable() && len(c.incomplete) == 0 && c.Binding == p.GoogleBinding && c.Google != nil && c.Google.LoggedIn
@@ -170,9 +175,9 @@ func (a *app) cloudPreference(ctx context.Context, q querier, user string) (cliP
 		return p, false
 	}
 	if !accountID(p.Exec.Engine) {
-		return p, validChatEngine(p.Exec.Engine)
+		return p, p.Exec.Engine == "agy" && p.googleAvailable() && p.ExecBinding == digest(p.GoogleBinding)
 	}
-	r, ok := loadAccount(ctx, q, user, p.Exec.Engine, false)
+	r, ok := loadAccount(ctx, q, providerPool, p.Exec.Engine, false)
 	if !ok || !r.Enabled || !cloudStoreAvailable() || p.ExecBinding != r.executionBinding(*p.Exec) {
 		return p, false
 	}
@@ -215,7 +220,6 @@ func (a *app) checkWorkerSelection(ctx context.Context, q querier, user, kind st
 }
 
 func (a *app) chatChoice(ctx context.Context, user string, raw json.RawMessage, binding *string) *chatChoice {
-	require(a.userManaged(), 409, managedMode)
 	if string(raw) == "null" {
 		return nil
 	}
@@ -225,12 +229,14 @@ func (a *app) chatChoice(ctx context.Context, user string, raw json.RawMessage, 
 	require(decoder.Decode(d) == nil && accountID(d.ID) && d.Model != "", 400, invalidSelection)
 	validateThinking(d.Thinking)
 	// Login publication can replace a grant while model discovery is in flight.
-	if binding != nil && d.ID != googleID {
-		r, found := loadAccount(ctx, a.db, user, d.ID, false)
+	if binding != nil && d.ID == googleID {
+		*binding = readCLI(ctx, a.db, providerPool).GoogleBinding
+	} else if binding != nil {
+		r, found := loadAccount(ctx, a.db, providerPool, d.ID, false)
 		require(found, 404, notFoundAccount)
 		*binding = r.Binding
 	}
-	d.validateModels(func(refresh bool) []modelOption { return a.accountModels(ctx, user, d.ID, refresh) })
+	d.validateModels(func(refresh bool) []modelOption { return a.accountModels(ctx, providerPool, d.ID, refresh) })
 	return d
 }
 func (d chatChoice) validateModels(load func(bool) []modelOption) {
@@ -245,12 +251,12 @@ func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string
 	ctx := r.Context()
 	i := readInputLimit(w, r, 16384)
 	require(len(i) > 0, 400, invalidSelection)
-	var binding string
+	var binding, chatBinding string
 	patch := map[string]any{"onboarding_completed": true}
 	for k, raw := range i {
 		switch k {
 		case "chat":
-			d := a.chatChoice(ctx, user, raw, nil)
+			d := a.chatChoice(ctx, user, raw, &chatBinding)
 			require(d != nil, 400, invalidSelection)
 			patch["chat_selection"] = d
 		case "exec":
@@ -269,15 +275,23 @@ func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string
 		}
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
+		providerReadLock(ctx, t)
 		userLock(ctx, t, user)
-		if d, ok := patch["exec_selection"].(*platformChatDefaults); ok && d != nil {
-			if d.Engine == "agy" {
-				require(readCLI(ctx, t, user).googleAvailable(), 409, invalidSelection)
-			} else {
-				rec, found := loadAccount(ctx, t, user, d.Engine, false)
-				require(found && rec.Enabled && rec.Binding == binding, 409, invalidSelection)
-				patch["exec_binding"] = rec.executionBinding(*d)
+		check := func(d platformChatDefaults, b string) string {
+			if d.Engine == "agy" || d.Engine == googleID {
+				p := readCLI(ctx, t, user)
+				require(p.googleAvailable() && p.GoogleBinding == b, 409, invalidSelection)
+				return digest(b)
 			}
+			rec, found := loadAccount(ctx, t, providerPool, d.Engine, false)
+			require(found && rec.Enabled && rec.Binding == b, 409, invalidSelection)
+			return rec.executionBinding(d)
+		}
+		if d, ok := patch["chat_selection"].(*chatChoice); ok {
+			check(d.defaults(), chatBinding)
+		}
+		if d, ok := patch["exec_selection"].(*platformChatDefaults); ok && d != nil {
+			patch["exec_binding"] = check(*d, binding)
 		}
 		exec(ctx, t, "UPDATE users SET cloud_preferences=cloud_preferences||$2::jsonb WHERE id=$1", user, string(mustJSON(patch)))
 		notifyCLI(ctx, t, user)
@@ -289,31 +303,63 @@ func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string
 func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	a.requireOwner(r)
-	ctx, user, key := r.Context(), who(r).UserID, r.PathValue("engine")
-	a.cloudAgentSyncMu.RLock()
-	defer a.cloudAgentSyncMu.RUnlock()
-	if r.Method == "GET" && r.PathValue("session_id") == "" {
-		require(r.ContentLength == 0, 400, invalidSelection)
-		if r.URL.RawQuery != "" {
-			key = r.URL.Query().Get("account_id")
-			account := "account_id=" + key
-			refresh := r.URL.RawQuery == account+"&refresh=1" || r.URL.RawQuery == "refresh=1&"+account
-			require(accountID(key) && (refresh || r.URL.RawQuery == account), 400, invalidSelection)
-			jsonOut(w, 200, map[string]any{"id": key, "models": a.accountModels(ctx, user, key, refresh)})
-			return
-		}
-		p := a.platformView().cliPreferences
-		if a.userManaged() {
-			p = readCLI(ctx, a.db, user)
-		}
-		jsonOut(w, 200, struct {
-			Accounts []modelAccount `json:"accounts"`
-			Chat     *chatChoice    `json:"chat"`
-			Exec     *chatChoice    `json:"exec,omitempty"`
-		}{a.accounts(ctx, user), publicChoice(p.Chat), publicChoice(p.Exec)})
+	user := who(r).UserID
+	if r.Method == "PATCH" {
+		require(r.URL.RawQuery == "", 400, invalidSelection)
+		defer a.cliSettingsLocks.lock(user)()
+		a.setPreferences(w, r, user)
 		return
 	}
-	require(a.userManaged(), 409, managedMode)
+	a.cloudCatalog(w, r, user)
+}
+
+func (a *app) cloudCatalog(w http.ResponseWriter, r *http.Request, user string) {
+	ctx := r.Context()
+	require(r.ContentLength == 0, 400, invalidSelection)
+	if r.URL.RawQuery != "" {
+		key := r.URL.Query().Get("account_id")
+		account := "account_id=" + key
+		refresh := r.URL.RawQuery == account+"&refresh=1" || r.URL.RawQuery == "refresh=1&"+account
+		require(accountID(key) && (refresh || r.URL.RawQuery == account), 400, invalidSelection)
+		jsonOut(w, 200, map[string]any{"id": key, "models": a.accountModels(ctx, providerPool, key, refresh)})
+		return
+	}
+	accounts := a.accounts(ctx, providerPool)
+	if user == providerPool {
+		jsonOut(w, 200, map[string]any{"accounts": accounts})
+		return
+	}
+	type publicAccount struct {
+		ID       string `json:"id"`
+		Provider string `json:"provider"`
+		Name     string `json:"name,omitempty"`
+		Status   string `json:"status"`
+	}
+	list := make([]publicAccount, 0, len(accounts))
+	p := readCLI(ctx, a.db, user)
+	var chat, execution *chatChoice
+	for _, acc := range accounts {
+		if acc.Status != "ready" {
+			continue
+		}
+		list = append(list, publicAccount{acc.ID, acc.Provider, acc.Name, acc.Status})
+		if d := publicChoice(p.Chat); d != nil && d.ID == acc.ID {
+			chat = d
+		}
+		if d := publicChoice(p.Exec); d != nil && d.ID == acc.ID {
+			execution = d
+		}
+	}
+	jsonOut(w, 200, map[string]any{"accounts": list, "chat": chat, "exec": execution})
+}
+
+func (a *app) adminCloudProviders(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	user, key := providerPool, r.PathValue("engine")
+	if r.Method == "GET" && r.PathValue("session_id") == "" {
+		a.cloudCatalog(w, r, user)
+		return
+	}
 	require(r.URL.RawQuery == "" || r.Method == "DELETE" && r.URL.RawQuery == "confirm="+r.URL.Query().Get("confirm"), 400, invalidSelection)
 	if r.Method == "GET" || r.Method == "DELETE" || strings.HasSuffix(r.URL.Path, "/test") || strings.HasSuffix(r.URL.Path, "/cancel") {
 		require(r.ContentLength == 0, 400, invalidSelection)
@@ -332,8 +378,8 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 		a.deleteAccount(w, r, user, key)
 	case strings.HasSuffix(r.URL.Path, "/test"):
 		a.testModel(w, r, user, key)
-	case strings.HasSuffix(r.URL.Path, "/preferences"):
-		a.setPreferences(w, r, user)
+	case r.Method == "PATCH" && loginFor(key).provider != "":
+		a.toggleLogin(w, r, key)
 	default:
 		a.writeAccount(w, r, user, key)
 	}

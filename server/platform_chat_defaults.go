@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"net/http"
 	"slices"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -120,20 +119,8 @@ func (d platformChatDefaults) describe(s cloudAgentSnapshot) platformChatDefault
 	return platformChatDefaultsView{d, target.Engine, target.Model, target.Thinking, problem == nil}
 }
 
-func (a *app) currentCloudChatTarget() (cloudChatTarget, error) {
-	s, defaults := a.chatDefaultsSnapshot()
-	target, problem := defaults.resolve(s)
-	if problem != nil {
-		return target, sessionEngineUnavailable{defaults.Engine}
-	}
-	return target, nil
-}
-
 // A new conversation has no session override and may predate onboarding.
 func (a *app) initialChat(ctx context.Context, q querier, user, bot string) platformChatDefaults {
-	if !a.userManaged() {
-		return a.platformChatDefaults()
-	}
 	target, err := a.resolveBackgroundChatTarget(ctx, q, user, bot, "")
 	if err != nil {
 		return platformChatDefaults{}
@@ -143,11 +130,6 @@ func (a *app) initialChat(ctx context.Context, q querier, user, bot string) plat
 
 // All callers (including retries and maintenance) resolve the same account.
 func (a *app) resolveBackgroundChatTarget(ctx context.Context, q querier, user, bot, session string) (cloudChatTarget, error) {
-	if !a.userManaged() {
-		target, err := a.currentCloudChatTarget()
-		target.Binding = digest("platform:" + target.Engine)
-		return target, err
-	}
 	unavailable := sessionEngineUnavailable{"cli_login"}
 	prefs := readCLI(ctx, q, user)
 	var d platformChatDefaults
@@ -184,49 +166,14 @@ func (a *app) personalChat(ctx context.Context, q querier, user string, prefs cl
 			return target, unavailable
 		}
 		target.AccountBinding = prefs.GoogleBinding
-		target.Binding = digest("personal:agy:" + prefs.GoogleBinding)
+		target.Binding = digest("pool:agy:" + prefs.GoogleBinding)
 	} else {
-		r, ok := loadAccount(ctx, q, user, d.Engine, false)
+		r, ok := loadAccount(ctx, q, providerPool, d.Engine, false)
 		if !ok || !r.Enabled || !cloudStoreAvailable() || r.protocol() != "" && !r.discovered() && r.Model != d.Model {
 			return target, unavailable
 		}
 		target.AccountBinding = r.Binding
-		target.Binding = digest("personal:pi-v1:" + d.Engine + ":" + r.Binding)
+		target.Binding = digest("pool:pi-v1:" + d.Engine + ":" + r.Binding)
 	}
 	return target, nil
-}
-
-func (a *app) adminCloudChatDefaults(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	i := readInput(w, r)
-	if i["user_managed_models"] != nil || i["exec"] != nil {
-		a.adminModelPolicy(w, r, i)
-		return
-	}
-	d := platformChatDefaults{Engine: configString(i, "engine"), Model: configString(i, "model"), Thinking: configString(i, "thinking")}
-	require(validChatEngine(d.Engine), 400, "无效的默认对话智能体")
-	validateWorkerModel(d.Model)
-	require(a.cloudPublicText(d.Model, true), 400, "无效的默认对话模型")
-	require(d.Model == "" || protocol.ValidAgentModelID(d.Model), 400, "无效的默认对话模型")
-	a.refreshCloudAgents(ctx, false, false)
-	a.cloudAgentSyncMu.Lock()
-	defer a.cloudAgentSyncMu.Unlock()
-	tx(ctx, a.db, func(t *sql.Tx) {
-		exec(ctx, t, "SELECT pg_advisory_xact_lock(4075140)")
-		s := a.cloudAgentSnapshot()
-		d = d.normalized(s)
-		if _, problem := d.resolve(s); problem != nil {
-			fail(problem.status, problem.message)
-		}
-		if a.cloudPolicy.Load() != nil && !a.userManaged() {
-			require(a.usableDefaults(ctx, d, a.execDefaults()), 409, platformModelRequired)
-			notifyCLI(ctx, t, "")
-		}
-		exec(ctx, t, `INSERT INTO platform_settings(key,value) VALUES($1,$2)
-			ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=clock_timestamp()`, platformChatDefaultsKey, string(mustJSON(d)))
-	})
-	a.cloudAgentsMu.Lock()
-	a.chatDefaults = d
-	a.cloudAgentsMu.Unlock()
-	a.cloudAgentList(ctx, w)
 }

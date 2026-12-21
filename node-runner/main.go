@@ -1173,7 +1173,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	var authOut, authErr agyAuthWatch
 	if j.Engine == "agy" {
 		// box.command has already moved the staged HOME into the runtime mount.
-		if c.shared != nil && j.AuthKind == "cli_login" && !sameAgyProfile(filepath.Join(cliHomesRoot(), c.UserID, "agy"), result.profileHome) {
+		if c.shared != nil && j.AuthKind == "cli_login" && !sameAgyProfile(filepath.Join(cliHomesRoot(), protocol.ProviderPool, "agy"), result.profileHome) {
 			fail("Agy 登录资料已变更")
 			return
 		}

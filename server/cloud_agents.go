@@ -305,9 +305,6 @@ func (a *app) commitCloudAgents(ctx context.Context, next cloudAgentSnapshot, en
 	tx(ctx, a.db, func(t *sql.Tx) {
 		if engine != "" {
 			exec(ctx, t, "SELECT pg_advisory_xact_lock(4075140)")
-			if !enabled && a.cloudPolicy.Load() != nil && !a.userManaged() {
-				require(engine != a.execDefaults().Engine && engine != a.platformChatDefaults().Engine, 409, "PLATFORM_MODEL_REQUIRED: 请先选择可用的替代模型，或切回用户自行配置")
-			}
 			exec(ctx, t, "UPDATE platform_cloud_agents SET enabled=$2,updated_at=clock_timestamp() WHERE engine=$1 AND enabled IS DISTINCT FROM $2", engine, enabled)
 		}
 		next.enabled = cloudAgentPolicy(ctx, t)
@@ -363,7 +360,7 @@ type adminCloudAgent struct {
 
 func (a *app) cloudAgentList(ctx context.Context, w http.ResponseWriter) {
 	workers := a.workerSnapshot(ctx)
-	s, defaults := a.chatDefaultsSnapshot()
+	s := a.cloudAgentSnapshot()
 	agents := []adminCloudAgent{}
 	for _, engine := range cloudExternalEngines {
 		p := s.probes[engine]
@@ -392,10 +389,7 @@ func (a *app) cloudAgentList(ctx context.Context, w http.ResponseWriter) {
 	if !s.scannedAt.IsZero() {
 		scannedAt = &s.scannedAt
 	}
-	execution := a.execDefaults()
-	detail := execution.describe(workers)
-	detail.Available = validPlatformTarget(execution, workers, true)
-	jsonOut(w, 200, map[string]any{"user_managed_models": a.userManaged(), "exec_defaults": detail, "scanned_at": scannedAt, "runtime_reachable": s.reachable, "agents": agents, "chat_defaults": defaults.describe(s)})
+	jsonOut(w, 200, map[string]any{"scanned_at": scannedAt, "runtime_reachable": s.reachable, "agents": agents})
 }
 
 func (a *app) adminCloudAgents(w http.ResponseWriter, r *http.Request) {
