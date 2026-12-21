@@ -634,14 +634,14 @@ export function BotView({
     const record = state.workers.find(w => w.worker_id === worker.id);
     const node = state.nodes.find(n => n.node_id === record?.node_id || n.agents.some(a => a.agent_id === record?.agent_id));
     const task = linkedTask(worker.id, worker.task_id);
-    activities.push({kind:"device", id:worker.id,
+    activities.push({kind:"device", id:worker.id, status:worker.status,
       name:node ? nodeDisplayName(node,lang) : zh ? "设备" : "Device",
       title:task?.title || record?.title || markdownSummary(worker.summary) || (zh ? "设备任务" : "Device task"),
       open:() => openRunning?.(worker.id,task), stop:() => cancelWorker(worker.id)});
   }
   for (const order of activeCollaborations) {
     const peer = state.bots.find(b => b.bot_id === order.to_bot_id);
-    activities.push({kind:"collaboration", id:order.id,
+    activities.push({kind:"collaboration", id:order.id, status:order.status, peer,
       name:peer ? memberDisplayName(peer, lang) : zh ? "派派" : "Pai", title:order.title,
       open:() => openRunning?.(order.id), stop:() => cancelCollaboration(order.id)});
   }
@@ -1031,7 +1031,7 @@ export function BotView({
           {(input, mentions) => <>
           {(hasActivity || memorySave || mentions.panel) && <ComposerOverlay scroll={scroll}>
             {memorySave && <div className="activity-bookmarks"><MemorySaveHint status={memorySave} lang={lang} /></div>}
-            {hasActivity && <ActivityBar key={session.session_id}
+            {hasActivity && <ActivityBar key={session.session_id} phone={mobile && !desktop}
               items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
                 id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
                 action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id})

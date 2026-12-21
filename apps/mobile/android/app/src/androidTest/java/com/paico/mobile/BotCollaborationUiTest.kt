@@ -49,13 +49,14 @@ class BotCollaborationUiTest {
             }
             if (workerDone) add(json("id" to "receipt", "role" to "assistant", "content" to receipt))
         }
+        fun workers() = listOf(
+            Worker("w", "bot-1", request, if (workerDone) "succeeded" else "running", "demo-mac", "codex", session_id = "s-1"),
+            Worker("other", "bot-2", request, if (workerDone) "succeeded" else "queued", "demo-mac", "codex", session_id = "s-5"))
         fun sessions() = listOf(
             json("id" to "s-1", "bot_id" to "bot-1", "title" to request, "status" to if (workerDone) "idle" else "running",
-                "needs_you" to (expectReply && status == "waiting_user"), "messages" to messages(),
-                "workers" to listOf(SessionWorker("w", if (workerDone) "succeeded" else "running"))),
+                "needs_you" to (expectReply && status == "waiting_user"), "messages" to messages()),
             json("id" to "s-5", "bot_id" to "bot-2", "source_bot_id" to "bot-1", "collaboration_id" to "c", "title" to request,
                 "status" to if (workerDone) "idle" else "running", "needs_you" to (status == "waiting_user"),
-                "workers" to listOf(SessionWorker("other", if (workerDone) "succeeded" else "queued")),
                 "last_message_at" to java.time.Instant.now().toString()))
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
@@ -64,9 +65,10 @@ class BotCollaborationUiTest {
                         fullReads++
                         addProperty("cursor", "c1")
                         add("sessions", gson.toJsonTree(sessions()))
+                        add("workers", gson.toJsonTree(workers()))
                         add("collaborations", gson.toJsonTree(listOf(collaboration())))
                     }
-                    path.startsWith("/api/v1/workspace/delta?") -> json("cursor" to "c2", "sessions" to sessions(),
+                    path.startsWith("/api/v1/workspace/delta?") -> json("cursor" to "c2", "sessions" to sessions(), "workers" to workers(),
                         "session_ids" to listOf("s-1", "s-5"), "collaborations" to listOf(collaboration()))
                     path.substringBefore('?') == "/api/v1/sessions/s-1/messages" -> json("items" to messages())
                     path == "/api/v1/bots/bot-1/chat" && method == "POST" -> {
@@ -123,7 +125,8 @@ class BotCollaborationUiTest {
         compose.onNodeWithTag("running-worker-w").assertIsDisplayed()
         compose.onNodeWithTag("running-worker-other").assertDoesNotExist()
         capture("bookmark")
-        compose.onNodeWithTag("runtime-collaboration").performClick()
+        if (InstrumentationRegistry.getArguments().getString("viewport") == "tablet")
+            compose.onNodeWithTag("runtime-collaboration").performClick()
         compose.onNodeWithTag("running-collaboration-c").performClick()
         compose.onNodeWithTag("activity-toggle-c").assertIsDisplayed().performClick()
         compose.onNodeWithTag("collaboration-c").performScrollTo().performClick()
@@ -151,6 +154,7 @@ class BotCollaborationUiTest {
         input.assertTextContains(otherDraft)
         compose.runOnIdle { expectReply = false; status = "waiting_user"; model.openChat("bot-1", "s-1"); model.refresh() }
         compose.waitUntil(10000) { !model.busy && model.viewedConversation == "s-1" && !model.workspace.collaborations.single().expect_reply }
+        compose.onNodeWithTag("chat-history").performScrollToNode(hasTestTag("activity-toggle-c"))
         compose.onNodeWithTag("activity-toggle-c").assertIsDisplayed()
         attention.assertDoesNotExist()
         capture("one-way")

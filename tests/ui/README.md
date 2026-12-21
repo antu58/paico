@@ -2,6 +2,12 @@
 
 从根目录执行。先按[变更影响](../../TESTING.md)选业务脚本，局部改动只运行目标平台、视口和状态。预览和拦截只验交互，后端写入、真实问答另按[接口选测](../api/README.md)核对。改公共组件补代表调用方，不用全量后过滤截图。新增高频路径或修复问题时，在原脚本增加可独立选择的断言和失败反例。
 
+## 手机对话运行状态
+
+用隔离预览和下文的 Playwright 环境执行 `node tests/ui/chat/chat-queue-browser.audit.cjs running`。设 `SKIFF_QA_SURFACE=chrome` 或 `electron` 可单选。检查两组活动、草稿引用、选区、滚动位置、逐项停止和宽窄切换。窄窗口 Electron 仍用浮层。触控跳转另选 `tests/ui/tasks/task-return-browser.audit.cjs`。
+
+iPhone 与 iPad 选 `PaiCoUITests/testCurrentConversationWorkAndBlankTap`、`testActivityControls`。Android 选 `RunningBookmarkUiTest#lightEnglish`、`MemorySaveHintUiTest#activityControls`，手机横屏另选 `RunningBookmarkUiTest#rotatePhoneSheet`。
+
 ## Web / Electron
 
 使用真实 Chrome，提供能解析 Playwright 的 `NODE_PATH`。按脚本头启动本机隔离预览并设置 `SKIFF_QA_URL`；Electron 另需已构建的桌面端及依赖。脚本使用独立上下文和临时用户目录。

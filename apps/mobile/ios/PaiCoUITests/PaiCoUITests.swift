@@ -574,16 +574,22 @@ final class PaiCoUITests: XCTestCase {
                     XCTAssertEqual(history.frame, viewport)
                     XCTAssertEqual(anchor.frame.minY, y, accuracy: 1)
                     screenshot("controls-" + theme + "-tabs")
+                    let phone = UIDevice.current.userInterfaceIdiom == .phone
                     for kind in ["device", "collaboration"] {
                         app.buttons["skiff-runtime-" + kind].tap()
                         let stop = kind == "device" ? "device-work" : "collaboration-order"
                         XCTAssertTrue(app.buttons["skiff-stop-" + stop + "-controls-multi"].waitForExistence(timeout: 4))
+                        screenshot("controls-" + theme + "-" + kind)
+                        if phone {
+                            XCTAssertTrue(app.buttons["skiff-stop-collaboration-order-controls-multi"].exists)
+                            if kind == "collaboration" { break }
+                            app.buttons["skiff-running-close"].tap()
+                        }
                         XCTAssertEqual(history.frame, viewport)
                         XCTAssertEqual(anchor.frame.minY, y, accuracy: 1)
-                        screenshot("controls-" + theme + "-" + kind)
                     }
                     app.buttons["skiff-stop-collaboration-order-controls-multi"].tap()
-                    app.buttons["skiff-runtime-device"].tap()
+                    if !phone { app.buttons["skiff-runtime-device"].tap() }
                     app.buttons["skiff-stop-device-work-controls-multi"].tap()
                     XCTAssertTrue(app.buttons["skiff-stop-reply-controls-multi"].waitForExistence(timeout: 6))
                 } else {
@@ -2903,14 +2909,30 @@ final class PaiCoUITests: XCTestCase {
             let executing = app.descendants(matching: .any)["skiff-activity-device-preview-worker-running"].firstMatch
             XCTAssertTrue(queued.waitForExistence(timeout: 5))
             XCTAssertTrue(executing.exists)
+            let close = app.buttons["skiff-running-close"]
+            XCTAssertEqual(close.exists, phone)
             screenshot("Current conversation workers " + suffix)
-            running.tap()
+            if phone {
+                let header = close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    .withOffset(CGVector(dx: app.frame.midX - close.frame.midX, dy: 0))
+                header.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+            } else { running.tap() }
+            XCTAssertTrue(queued.waitForNonExistence(timeout: 5))
 
             composer.tap()
             composer.typeText("Check")
             let keyboard = app.keyboards.firstMatch
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
             screenshot("Composer keyboard " + suffix)
+            if phone {
+                running.tap()
+                XCTAssertTrue(close.waitForExistence(timeout: 5))
+                screenshot("Running over draft " + suffix)
+                close.tap()
+                XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+                XCTAssertTrue((composer.value as? String)?.contains("Check") == true)
+            }
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.39)).tap()
             XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
             XCTAssertTrue((composer.value as? String)?.contains("Check") == true)
@@ -3434,7 +3456,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertFalse(app.buttons["skiff-activity-collaboration-queued"].exists, "The queued collaboration does not expect a reply")
             XCTAssertFalse(app.buttons["skiff-activity-collaboration-waiting_user"].exists)
             screenshot("Collaboration running " + suffix)
-            app.buttons["skiff-runtime-collaboration"].tap()
+            app.buttons[phone ? "skiff-running-close" : "skiff-runtime-collaboration"].tap()
             if !review.isHittable { scroll.swipeUp() }
             review.tap()
             app.buttons["skiff-collaboration-waiting_user"].tap()

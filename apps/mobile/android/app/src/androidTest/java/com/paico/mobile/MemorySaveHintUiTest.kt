@@ -76,7 +76,8 @@ class MemorySaveHintUiTest {
                     assertEquals(anchor, bounds("message-ask-5"))
                     compose.onNodeWithTag("stop-work-controls-multi").assertIsDisplayed()
                     captureUxScreenshot("${theme.name}-device")
-                    compose.onNodeWithTag("runtime-collaboration").performScrollTo().performClick()
+                    if (compose.onAllNodesWithTag("running-close").fetchSemanticsNodes().isEmpty())
+                        compose.onNodeWithTag("runtime-collaboration").performScrollTo().performClick()
                     compose.onNodeWithTag("stop-order-controls-multi").assertIsDisplayed()
                 }
                 if (decision) {
@@ -126,7 +127,8 @@ class MemorySaveHintUiTest {
                     if (theme == Appearance.dark) {
                         compose.onNodeWithTag("stop-order-controls-multi").performClick()
                         compose.waitUntil(6_000) { model.workspace.collaborations.none { it.id == "order-controls-multi" && it.active } }
-                        compose.onNodeWithTag("runtime-device").performClick()
+                        if (compose.onAllNodesWithTag("running-close").fetchSemanticsNodes().isEmpty())
+                            compose.onNodeWithTag("runtime-device").performClick()
                         compose.onNodeWithTag("stop-work-controls-multi").performClick()
                         compose.waitUntil(6_000) { compose.onAllNodesWithTag("runtime-device").fetchSemanticsNodes().isEmpty() }
                     }

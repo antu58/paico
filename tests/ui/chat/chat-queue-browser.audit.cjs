@@ -29,17 +29,100 @@ async function prepare(page, theme, lang) {
   await page.locator('.bot-workspace[data-session-id=qa-queue]').waitFor();
   assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
 }
-async function review(page,theme,prefix) {
-  for(const scene of ["idle","reply","multi","decision"]) {
-    await page.evaluate(async scene=>{
+const runningOnly=process.argv[2]==="running";
+async function checkRunning(page, input, tab, panel, check, capture, floating) {
+  if (runningOnly) {
+    await page.locator("#message-ask .message-reply").click();
+    await page.locator(".composer-quote").waitFor();
+  }
+  await input.fill("Draft 草稿");
+  await input.evaluate(el=>el.setSelectionRange(1,4));
+  const anchor=()=>page.locator(".chat-scroll").evaluate(el=>[el.scrollTop,el.clientHeight]);
+  if (runningOnly) await page.locator(".chat-scroll").evaluate(el=>el.scrollTop=220);
+  const initial=await anchor();
+  if (runningOnly) assert.equal(initial[0],220);
+  await tab("device").click();
+  const sheet=page.locator(".running-sheet");
+  if (floating) {
+    await panel.locator(".runtime-stop").waitFor();
+    assert.equal(await sheet.count(),0);
+    await check();await capture("floating");
+    return;
+  }
+  await sheet.waitFor();
+  assert.equal(await sheet.locator("section").count(),2);
+  assert.deepEqual(await anchor(),initial);
+  await capture("running");
+  await sheet.locator("header button").click();
+  assert.deepEqual(await input.evaluate(el=>[document.activeElement===el,el.value,el.selectionStart,el.selectionEnd]),[true,"Draft 草稿",1,4]);
+  assert.deepEqual(await anchor(),initial);
+  for (const action of ["escape","backdrop","drag"]) {
+    await tab("collaboration").click();
+    await sheet.waitFor();
+    if (action==="escape") await page.keyboard.press("Escape");
+    if (action==="backdrop") await page.mouse.click(30,50);
+    if (action==="drag") {
+      const box=await sheet.boundingBox();
+      await page.mouse.move(160,box.y+30);await page.mouse.down();
+      await page.mouse.move(160,box.y+120,{steps:6});await page.mouse.up();
+    }
+    await sheet.waitFor({state:"detached"});
+    assert.deepEqual(await anchor(),initial);
+  }
+  await tab("device").click();
+  await sheet.locator("[data-kind=collaboration] .runtime-stop").click();
+  await tab("collaboration").waitFor({state:"detached"});
+  assert.equal(await sheet.locator("section").count(),1);
+  await capture("single");
+  await sheet.locator(".runtime-stop").click();
+  await sheet.waitFor({state:"detached"});
+  if (runningOnly) {
+    await panel.locator(".queued-turn").waitFor();
+    await page.locator(".composer-quote").waitFor();
+    await page.evaluate(()=>{
+      const key="skiff.preview.v2", state=JSON.parse(localStorage.getItem(key));
+      state.workers=Array.from({length:12},(_,i)=>({...state.workers.find(w=>w.worker_id==="worker-web"),
+        session_id:"qa-queue",worker_id:"long-"+i,status:"running",title:"Long task title for release preparation "+i}));
+      localStorage.setItem(key,JSON.stringify(state));
+      window.dispatchEvent(new StorageEvent("storage",{key}));
+      document.documentElement.style.fontSize="22px";
+    });
+    await tab("device").click();
+    await sheet.waitFor();
+    const box=await sheet.boundingBox();
+    await page.mouse.move(160,box.y+30);await page.mouse.down();
+    await page.mouse.move(160,box.y-70,{steps:5});await page.mouse.up();
+    assert.ok((await sheet.boundingBox()).height>box.height);
+    const last=sheet.locator(".runtime-stop").last();
+    await last.scrollIntoViewIfNeeded();
+    assert.equal(await sheet.locator(".running-groups").evaluate(el=>el.scrollTop>0),true);
+    await capture("large");
+    await page.setViewportSize({width:844,height:390});
+    await sheet.waitFor({state:"detached"});
+    await tab("device").click();
+    await panel.locator(".runtime-stop").first().waitFor();
+    await page.setViewportSize({width:390,height:844});
+    await panel.locator(".runtime-stop").first().waitFor({state:"detached"});
+    assert.equal(await input.inputValue(),"Draft 草稿");
+  }
+}
+
+async function review(page,lang,prefix) {
+  for(const scene of runningOnly ? ["multi"] : ["idle","reply","multi","decision"]) {
+    await page.evaluate(async ({scene,lang,runningOnly})=>{
       const {previewSeed}=await import("/src/api/seed.ts");
-      const s=previewSeed("zh"), stamp=new Date().toISOString();
+      const s=previewSeed(lang), zh=lang==="zh", stamp=new Date().toISOString();
       const w=s.workers.find(w=>w.worker_id==="worker-web");
       const decision=s.sessions.find(c=>c.session_id==="session-preview-decision").messages[1];
       const reply=scene==="reply"||scene==="multi", device=scene==="device"||scene==="multi", collab=scene==="collab"||scene==="multi";
       const order={id:"review",kind:"delegate",status:"running",origin_session_id:"qa-queue",target_session_id:"receiver",
-        title:"复核发布说明",from_bot_id:"bot-secretary",to_bot_id:"bot-orange",progress_note:"正在核对更新清单",expect_reply:true};
+        title:zh?"复核发布说明":"Review release notes",from_bot_id:"bot-secretary",to_bot_id:"bot-orange",progress_note:"正在核对更新清单",expect_reply:true};
       const messages=[{message_id:"ask",role:"user",content:({idle:"请核对发布清单。",reply:"帮我梳理一下本周的工作重点。",device:"请帮我整理发布资料。",collab:"请帮我复核发布说明。",multi:"请帮我准备本周的发布。",decision:"请帮我整理项目报告。"})[scene],created_at:stamp,turn_id:reply?"turn":null}];
+      if(runningOnly) {
+        messages[0].reply_kind="message";
+        messages.unshift(...Array.from({length:16},(_,i)=>({message_id:"history-"+i,role:"assistant",
+          content:(zh?"核对清单":"Checklist")+" "+i, created_at:new Date(Date.now()-60000+i).toISOString()})));
+      }
       if(scene==="idle")messages.push({message_id:"answer",role:"assistant",content:"清单已经核对完毕。",created_at:stamp});
       if(scene==="multi")messages.push({message_id:"next",role:"user",content:"再加上下一周的安排。",status:"queued",created_at:stamp});
       if(device)messages.push({message_id:"work",role:"assistant",content:"",worker_ids:[w.worker_id],created_at:stamp});
@@ -54,16 +137,16 @@ async function review(page,theme,prefix) {
       s.sessions=[{session_id:"qa-queue",bot_id:"bot-secretary",title:"本周发布准备",status:reply?"running":"idle",
         active_turn_id:reply?"turn":null,last_message_at:stamp,updated_at:stamp,needs_you:scene==="decision",messages}];
       s.collaborations=collab?[order]:[];
-      Object.assign(w,{session_id:"qa-queue",bot_id:"bot-secretary",title:"整理发布资料",detail:"正在生成任务结果",agent_id:"agent-mac-codex"});
+      Object.assign(w,{session_id:"qa-queue",bot_id:"bot-secretary",title:zh?"整理发布资料":"Prepare release materials",detail:"正在生成任务结果",agent_id:"agent-mac-codex"});
       s.workers=s.workers.filter(row=>row.status==="waiting_user"||device&&row===w);
       s.items=[];s.tasks=[];s.notifications=[];s.schedules=[];
       localStorage.setItem("skiff.preview.v2",JSON.stringify(s));
-    },scene);
+    },{scene,lang,runningOnly});
     await page.reload();
     await page.locator(".composer").waitFor();
     const wide=await page.evaluate(()=>innerWidth>=768);
     const capture=name=>page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
-    const stop=page.getByRole("button",{name:"停止回复",exact:true});
+    const stop=page.getByRole("button",{name:lang==="en"?"Stop response":"停止回复",exact:true});
     const input=page.locator(".composer textarea");
     const dots=page.locator(".stream-thinking");
     assert.equal(await page.locator('.runtime-tabs [data-kind="reply"]').count(),0);
@@ -134,7 +217,7 @@ async function review(page,theme,prefix) {
       await stop.waitFor();
       await dots.waitFor();
       assert.equal(await page.locator(".queued-turn").count(),1);
-      if(wide){
+      if(wide && !runningOnly){
         const mark=page.locator(".session-tab.active .session-status-ring.running");
         await mark.waitFor({state:"detached"});
         await page.getByRole("button",{name:"收起左侧栏",exact:true}).click();
@@ -155,6 +238,10 @@ async function review(page,theme,prefix) {
       };
       await check();assert.equal(await page.locator(".user-message").count(),1);
       await capture("multi");
+      if (runningOnly) {
+        await checkRunning(page, input, tab, panel, check, capture, wide || prefix.startsWith("electron"));
+        continue;
+      }
       await input.fill("先通知，@开");
       const mentions = page.locator(".mention-panel");
       await mentions.waitFor();
@@ -170,6 +257,10 @@ async function review(page,theme,prefix) {
       await input.fill("");
       await tab("queue").click();await panel.waitFor({state:"detached"});
       assert.equal(await stop.isVisible(),true);
+      if (!wide && !prefix.startsWith("electron")) {
+        await checkRunning(page, input, tab, panel, check, capture, false);
+        continue;
+      }
       for(const kind of ["device","collaboration"]){
         await tab(kind).click();await check();await capture(kind);
       }
@@ -211,7 +302,8 @@ async function flow(page,theme,lang,prefix) {
   const waitPartial=()=>page.waitForFunction(()=>{const p=document.querySelector('[data-live-stream=true] .markdown');return p&&p.textContent.length>8;});
   async function sendText(text) {await input.fill(text);await input.press("Enter");}
   await prepare(page,theme,lang);
-  if (zh) await review(page,theme,prefix);
+  if (zh || runningOnly) await review(page,lang,prefix);
+  if (runningOnly) { assert.deepEqual(errors,[]); console.log(prefix,"PASS"); return; }
   await prepare(page,theme,lang);
   await task.waitFor();assert.equal(await stop().count(),0);
   const firstText=t("整理一份发布清单","Draft a release checklist");
@@ -298,8 +390,13 @@ async function flow(page,theme,lang,prefix) {
       },sample);
       const page=await app.firstWindow();
       await page.waitForURL(/^http:\/\/127\.0\.0\.1:/);
-      const width=lang==="zh"?1440:1024;
-      await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,900),width);
+      const width=runningOnly && lang==="en"?600:lang==="zh"?1440:1024;
+      await app.evaluate(({BrowserWindow},width)=>{
+        const win=BrowserWindow.getAllWindows()[0];
+        if (width<768) win.setMinimumSize(width,600);
+        win.setSize(width,900);
+      },width);
+      if (width<768) await page.waitForFunction(()=>innerWidth<768);
       await flow(page,theme,lang,`electron-${theme}-${lang}-${width}`);
     }finally{await app?.close();cleanup();}
   }

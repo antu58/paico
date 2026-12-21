@@ -96,7 +96,7 @@ async function audit(page, platform, theme, app) {
   await page.keyboard.press("Enter");
   await page.locator("#message-review-run").waitFor();
   await page.locator(".runtime-tabs [data-kind=device]").click();
-  const linked=page.locator('[data-kind="device"] button.runtime-title').filter({hasText:"发布前界面验收"});
+  const linked=page.locator('[data-kind="device"] :is(.runtime-title,.running-link)').filter({hasText:"发布前界面验收"});
   await linked.waitFor();
   await shot("running");
   await linked.click();

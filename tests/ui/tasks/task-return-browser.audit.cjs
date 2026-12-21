@@ -72,7 +72,13 @@ async function verify(browser, width, height, theme) {
       const rect = await card.boundingBox();
       assert.ok(rect.y+rect.height <= (await find(".composer-overlay").boundingBox()).y);
       assert.ok(await card.locator(".activity-heading").evaluate(el=>el.scrollHeight<=el.clientHeight+1 && el.scrollWidth<=el.clientWidth+1));
-      if (expanded) await shot("panel");
+      if (expanded) {
+        await shot("panel");
+        if (width < 768) {
+          await find(".running-sheet header button").tap();
+          await find(".running-sheet").waitFor({state:"detached"});
+        }
+      }
       const arrow = card.locator("svg").last();
       await hit(expanded ? arrow : card);
       await find(".worker-card .activity-content").waitFor();
@@ -85,8 +91,8 @@ async function verify(browser, width, height, theme) {
       await find(".worker-card .activity-content").waitFor({state:"hidden"});
     }
     assert.deepEqual(await find(".runtime-tabs button").evaluateAll(tabs=>tabs.map(tab=>tab.dataset.kind)),["device","collaboration"]);
-    // Close the panel before switching sessions.
-    await find(".runtime-tabs [data-kind=collaboration]").tap();
+    // The non-modal panel stays open on wide layouts.
+    if (width>=768) await find(".runtime-tabs [data-kind=collaboration]").tap();
     // UI-04. Both edges and the selected title remain visible after changing the sidebar.
     if (width>=768) {
       assert.ok(await find(".session-tab-title").evaluateAll(els=>els.length>=5 && els.every(el=>el.clientWidth>=Math.min(48,el.scrollWidth))));
@@ -108,10 +114,10 @@ async function verify(browser, width, height, theme) {
     }
     // UI-03. Title whitespace opens details and never stops execution.
     await find(".runtime-tabs [data-kind=device]").tap();
-    const title = find(".runtime-panel button.runtime-title");
+    const title = find(width < 768 ? ".running-sheet [data-kind=device] .running-link" : ".runtime-panel button.runtime-title");
     await title.waitFor();
     await shot("device");
-    for (const loc of [title,find(".runtime-panel .runtime-stop")]) {
+    for (const loc of [title,find(":is(.runtime-panel,.running-sheet) [data-kind=device] .runtime-stop")]) {
       assert.ok(await loc.evaluate(el=>{
         const {x,y,width:w,height:h}=el.getBoundingClientRect();
         return w>=44 && h>=44 && [1,h/2,h-1].every(dy=>el.contains(document.elementFromPoint(x+w/2,y+dy)));

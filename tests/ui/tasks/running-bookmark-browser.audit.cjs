@@ -116,7 +116,8 @@ async function flow(page, platform, lang, theme, width) {
     await checkPills(page);
     await capture("conversation-dual");
     await page.locator(".runtime-tabs [data-kind=device]").click();
-    await page.locator(".runtime-panel .runtime-stop").first().waitFor();
+    const panel = page.locator(platform === "web" && width < 768 ? ".running-sheet" : ".runtime-panel");
+    await panel.locator(".runtime-stop").first().waitFor();
     await capture("running");
     await seed(page, lang, theme, "single");
     await projects(page, lang);

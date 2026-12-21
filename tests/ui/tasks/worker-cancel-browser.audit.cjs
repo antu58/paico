@@ -88,7 +88,7 @@ async function run() {
         await checkBounds(running);
         await screenshot("cards");
         await page.locator(".running-bookmark").click();
-        const popover=page.locator(".runtime-panel");
+        const popover=page.locator(mobile && !desktop ? ".running-sheet" : ".runtime-panel");
         const rows=popover.locator(".running-worker-row");
         await rows.nth(1).waitFor();
         assert.equal(await rows.count(),2);
@@ -103,7 +103,7 @@ async function run() {
         await stops.first().click();
         await rows.nth(1).waitFor({state:"detached"});
         await cards.filter({hasText:t("已取消","Canceled")}).waitFor();
-        await page.locator(".session-runtime").getByRole("button",{name:t(/^停止 .+ 执行$/, /^Stop .+ execution$/)}).click();
+        await stops.click();
         await page.locator(".session-runtime").waitFor({state:"detached"});
         assert.equal(await page.locator(".worker-card .worker-cancel").count(),0);
         assert.equal(await page.locator(".bot-workspace").getAttribute("data-session-id"),"session-preview-decision");

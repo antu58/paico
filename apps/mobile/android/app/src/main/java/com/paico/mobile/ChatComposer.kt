@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -60,6 +61,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -408,27 +410,32 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
         if (!previous.containsAll(ids)) active = "queue"
         previous = ids
     }
+    val phone = !LocalWide.current && LocalConfiguration.current.smallestScreenWidthDp < 600
+    var showingWork by rememberSaveable(chat.id, phone, work.isEmpty()) { mutableStateOf(false) }
     val items = buildList {
         work.workers.forEach { worker ->
             val record = model.workspace.workers.find { it.id == worker.id }
-            val device = model.workspace.nodes.find { it.node_id == record?.node_id }?.let(model::nodeDisplayName) ?: model.t("设备", "Device")
+            val node = model.workspace.nodes.find { it.node_id == record?.node_id }
+            val device = node?.let(model::nodeDisplayName) ?: model.t("设备", "Device")
             val task = model.workspace.activeTaskRows.find { it.id == worker.task_id || it.activities.any { a -> a.id == worker.id } }
             val title = task?.title ?: record?.task ?: markdownSummary(worker.summary).ifBlank { model.t("设备任务", "Device task") }
-            add(ActivityControl(worker.id, "device", device, title, pending = worker.id in model.cancelingWorkers, open = {
+            add(ActivityControl(worker.id, "device", device, title, worker.status, node = node, pending = worker.id in model.cancelingWorkers, open = {
                 if (task != null) model.taskDetail = task
                 else model.openActivity(ProjectActivity(worker.id, "device_run", worker.status, bot_id = chat.botId, session_id = chat.id))
             }) { model.cancelWorker(worker.id) })
         }
         work.collaborations.forEach { order ->
-            val name = model.workspace.bots.find { it.id == order.to_bot_id }?.let(model::memberName) ?: model.t("派派", "Pai")
-            add(ActivityControl(order.id, "collaboration", name, order.title, open = {
+            val peer = model.workspace.bots.find { it.id == order.to_bot_id }
+            val name = peer?.let(model::memberName) ?: model.t("派派", "Pai")
+            add(ActivityControl(order.id, "collaboration", name, order.title, order.status, peer = peer, open = {
                 if (chat.messages.any { it.question_card?.collaboration?.id == order.id })
                     model.openActivity(ProjectActivity(order.id, "collaboration", order.status, bot_id = chat.botId, session_id = chat.id))
                 else model.openChat(order.to_bot_id, order.target_session_id)
             }) { model.cancelCollaboration(order.id) })
         }
     }
-    val rows = items.filter { it.kind == active }
+    if (phone && showingWork && items.isNotEmpty()) RunningSheet(model, items) { showingWork = false }
+    val rows = if (phone) emptyList() else items.filter { it.kind == active }
     val queued = if (active == "queue") queue else emptyList()
     LaunchedEffect(active, rows.isEmpty(), queued.isEmpty()) {
         if (active.isNotEmpty() && rows.isEmpty() && queued.isEmpty()) active = ""
@@ -511,7 +518,10 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
                     kind == "collaboration" -> if (dark) Color(0xFF20243D) else Color(0xFFEBEEFE)
                     else -> if (dark) Color(0xFF272C38) else Color(0xFFE2E5EE)
                 }
-                Row(Modifier.testTag("runtime-$kind").semantics { this.selected = selected }.clickable(role = Role.Button) { active = if (selected) "" else kind }
+                Row(Modifier.testTag("runtime-$kind").semantics { this.selected = selected }.clickable(role = Role.Button) {
+                    if (phone && kind != "queue") showingWork = true
+                    else active = if (selected) "" else kind
+                }
                     .padding(vertical = 10.dp).activitySurface(fill).heightIn(min = 28.dp).padding(horizontal = if (compact) 4.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 5.dp)) {
                     if (kind != "queue") ActivitySpinner(tint)
@@ -542,20 +552,61 @@ private fun ActivitySpinner(color: Color) {
 }
 
 private data class ActivityControl(
-    val id: String, val kind: String, val name: String, val title: String,
+    val id: String, val kind: String, val name: String, val title: String, val status: String,
+    val node: Node? = null, val peer: Bot? = null,
     val pending: Boolean = false, val open: () -> Unit, val stop: () -> Unit
 )
 
 @Composable
-private fun ControlRow(model: AppModel, item: ActivityControl) {
+private fun RunningSheet(model: AppModel, items: List<ActivityControl>, close: () -> Unit) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = LocalConfiguration.current.screenHeightDp < 480)
+    ModalBottomSheet(onDismissRequest = close, sheetState = sheet, containerColor = linear.navigation, tonalElevation = 0.dp) {
+        ToastDialogHost()
+        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            Text(model.t("正在运行", "Running"), Modifier.padding(horizontal = 48.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleMedium, color = linear.ink)
+            LinearIconAction("×", model.t("关闭", "Close"), Modifier.align(Alignment.CenterEnd).testTag("running-close"), onClick = close)
+        }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
+            items.groupBy { it.kind }.forEach { (kind, group) ->
+                Text(if (kind == "device") model.t("设备执行", "Device execution") else model.t("派派协作", "Pai collaboration"),
+                    Modifier.padding(top = 14.dp, bottom = 8.dp).semantics { heading() },
+                    style = MaterialTheme.typography.labelMedium, color = linear.muted)
+                Column(Modifier.clip(RoundedCornerShape(16.dp)).background(linear.floating).padding(start = 14.dp, end = 4.dp)) {
+                    group.forEachIndexed { index, item ->
+                        if (index > 0) HorizontalDivider(Modifier.padding(start = 36.dp, end = 10.dp), color = linear.hairline)
+                        ControlRow(model, item, close)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ControlRow(model: AppModel, item: ActivityControl, close: (() -> Unit)? = null) {
     val device = item.kind == "device"
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        ActivitySpinner(if (device) linear.warning else linear.link)
-        Box(Modifier.weight(1f).heightIn(min = 48.dp)
-            .testTag(if (device) "running-worker-${item.id}" else "running-collaboration-${item.id}").clickable(onClick = item.open),
-            contentAlignment = Alignment.CenterStart) {
-            Text("${item.name} · ${item.title}", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+        if (close == null) ActivitySpinner(if (device) linear.warning else linear.link)
+        Row(Modifier.weight(1f).heightIn(min = if (close == null) 48.dp else 68.dp)
+            .testTag(if (device) "running-worker-${item.id}" else "running-collaboration-${item.id}")
+            .clickable(role = Role.Button) { close?.invoke(); item.open() },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (close == null) {
+                Text("${item.name} · ${item.title}", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+            } else {
+                if (device) NodeTypeIcon(item.node ?: Node("", "", false, emptyList(), "desktop"), Modifier.size(26.dp))
+                else Avatar(model, item.name, item.peer?.avatarId.orEmpty(), item.peer?.avatar_file_id.orEmpty(),
+                    item.peer?.avatar_filename.orEmpty(), size = 26.dp)
+                val status = if (!device && item.status == "running") model.t("协作中", "Collaborating")
+                    else projectActivityStatusLabel(model, item.status)
+                Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = linear.ink)
+                    Text("${item.name} · $status", style = MaterialTheme.typography.bodySmall, color = linear.muted)
+                }
+                Text("›", color = linear.muted)
+            }
         }
         val label = if (device) model.t("停止 ${item.name} 执行", "Stop ${item.name} execution")
             else model.t("停止与${item.name}的协作", "Stop collaboration with ${item.name}")

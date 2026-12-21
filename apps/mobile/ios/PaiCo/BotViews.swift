@@ -1094,7 +1094,7 @@ struct BotChat: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
             if let current {
-                ChatActivityBar(session: current, work: runningWork, select: openActivity, mentioning: !candidates.isEmpty, locate: locateQuestion)
+                ChatActivityBar(session: current, work: runningWork, composer: composerRef, select: openActivity, mentioning: !candidates.isEmpty, locate: locateQuestion)
                     .id(current.id)
             }
             mentionPanel
@@ -1418,8 +1418,13 @@ private struct ChatActivityBar: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var active: ChatActivity.Kind?
+    @State private var showingWork = false
+    @State private var destination: ChatActivity?
+    @State private var selection: NSRange?
+    @State private var sheetHeight: CGFloat = 0
     let session: Conversation
     let work: ConversationBackgroundWork
+    let composer: TabletComposer.Reference
     let select: (String, String?) -> Void
     let mentioning: Bool
     let locate: ([ChatMessage]) -> Void
@@ -1466,17 +1471,98 @@ private struct ChatActivityBar: View {
         let details = description(item)
         return HStack(spacing: 6) {
             ProgressView().controlSize(.mini).tint(item.kind == .device ? SkiffTheme.amber : SkiffTheme.accentText)
-            Button {
-                switch item {
-                case .device(let worker): select(worker.id, worker.task_id)
-                case .collaboration(let order): select(order.id, nil)
-                }
-            } label: {
+            Button { open(item) } label: {
                 Text("\(Text(details.name).bold()) · \(details.title)").lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }
             .accessibilityIdentifier("skiff-activity-" + item.id)
             stop(item, name: details.name)
+        }
+    }
+
+    private func open(_ item: ChatActivity) {
+        switch item {
+        case .device(let worker): select(worker.id, worker.task_id)
+        case .collaboration(let order): select(order.id, nil)
+        }
+    }
+
+    private func workRow(_ item: ChatActivity) -> some View {
+        let details = description(item)
+        let status = switch item {
+        case .device(let worker): p.activityStatus(worker.status)
+        case .collaboration(let order): order.status == "running" ? p.text("协作中", "Collaborating") : p.activityStatus(order.status)
+        }
+        return HStack(spacing: 4) {
+            Button {
+                destination = item
+                showingWork = false
+            } label: {
+                HStack(spacing: 10) {
+                    Group {
+                        if case .collaboration(let order) = item {
+                            if let peer = state.workspace.bots.first(where: { $0.id == order.to_bot_id }) {
+                                MemberAvatar(bot: peer, size: 26)
+                            } else { Image(systemName: "person.2") }
+                        } else { Image(systemName: "laptopcomputer") }
+                    }.frame(width: 28).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(details.title).font(.subheadline.weight(.medium))
+                        Text(details.name + " · " + status).font(.footnote).foregroundStyle(SkiffTheme.muted)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(SkiffTheme.muted)
+                }.padding(.vertical, 10).frame(minHeight: 68).contentShape(Rectangle())
+            }.accessibilityIdentifier("skiff-activity-" + item.id)
+            stop(item, name: details.name)
+        }
+    }
+
+    private func workSheet(_ rows: [ChatActivity]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                ForEach([ChatActivity.Kind.device, .collaboration], id: \.self) { kind in
+                    let group = rows.filter { $0.kind == kind }
+                    if !group.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(kind == .device ? p.text("设备执行", "Device execution") : p.text("派派协作", "Pai collaboration"))
+                                .font(.footnote.weight(.medium)).foregroundStyle(SkiffTheme.muted)
+                                .accessibilityAddTraits(.isHeader)
+                            VStack(spacing: 0) {
+                                ForEach(group) { item in
+                                    if item.id != group.first?.id { Divider().padding(.leading, 38) }
+                                    workRow(item)
+                                }
+                            }.padding(.leading, 13).padding(.trailing, 4)
+                                .background(SkiffTheme.floatingBg, in: RoundedRectangle(cornerRadius: 16))
+                        }
+                    }
+                }
+            }.buttonStyle(.plain).foregroundStyle(SkiffTheme.ink)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .navigationTitle(p.text("正在运行", "Running")).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { showingWork = false }.accessibilityIdentifier("skiff-running-close")
+            }
+        }
+        .skiffSheetNavigation(background: SkiffTheme.card)
+        .presentationDetents([sheetHeight > 0 && sheetHeight < 330 ? .height(sheetHeight + 68) : .medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func dismissed() {
+        defer { destination = nil; selection = nil }
+        if let destination { open(destination) }
+        else if let selection, let editor = composer.editor, !editor.isFirstResponder {
+            // Resume editing outside UIKit’s interactive dismissal transaction.
+            DispatchQueue.main.async { [weak editor] in
+                guard let editor, editor.window != nil else { return }
+                editor.becomeFirstResponder()
+                editor.selectedRange = selection
+            }
         }
     }
 
@@ -1515,7 +1601,12 @@ private struct ChatActivityBar: View {
         case .collaboration: LinearStyle.adaptive(dark: 0x20243D, light: 0xEBEEFE)
         default: LinearStyle.adaptive(dark: 0x272C38, light: 0xE2E5EE)
         }
-        return Button { active = selected ? nil : kind } label: {
+        return Button {
+            if kind != .queue && UIDevice.current.userInterfaceIdiom == .phone {
+                if let editor = composer.editor, editor.isFirstResponder { selection = editor.selectedRange }
+                showingWork = true
+            } else { active = selected ? nil : kind }
+        } label: {
             HStack(spacing: compact ? 2 : 5) {
                 if kind != .queue { ProgressView().controlSize(.mini).tint(tint) }
                 Text("\(title) · \(count)").lineLimit(1)
@@ -1539,8 +1630,8 @@ private struct ChatActivityBar: View {
         let entries = active == .queue ? queue : []
         let ids = visible.map(\.id) + entries.map(\.id)
         let questions = session.history.questions
-        if !kinds.isEmpty || !questions.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 3) {
+            if !kinds.isEmpty || !questions.isEmpty {
                 if !ids.isEmpty && !mentioning {
                     ScrollView {
                         VStack(spacing: 0) {
@@ -1576,15 +1667,17 @@ private struct ChatActivityBar: View {
                     ScrollView(.horizontal, showsIndicators: false) { tabs }.scrollClipDisabled()
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            .onChange(of: Set(queue.map(\.id)), initial: true) { old, next in
-                if !next.isEmpty && (old == next || !next.isSubset(of: old)) { active = .queue }
-            }
-            .onChange(of: kinds) { _, next in
-                if let current = active, !next.contains(current) { active = nil }
-            }
-            .font(.system(size: 12)).buttonStyle(.plain).foregroundStyle(SkiffTheme.inkMuted)
-            .frame(maxWidth: 740).padding(.bottom, 4)
         }
+        .onChange(of: Set(queue.map(\.id)), initial: true) { old, next in
+            if !next.isEmpty && (old == next || !next.isSubset(of: old)) { active = .queue }
+        }
+        .onChange(of: kinds) { _, next in
+            if let current = active, !next.contains(current) { active = nil }
+        }
+        .font(.system(size: 12)).buttonStyle(.plain).foregroundStyle(SkiffTheme.inkMuted)
+        .frame(maxWidth: 740).padding(.bottom, kinds.isEmpty && questions.isEmpty ? 0 : 4)
+        .sheet(isPresented: $showingWork, onDismiss: dismissed) { workSheet(rows) }
+        .onChange(of: rows.isEmpty) { _, empty in if empty { showingWork = false } }
     }
 }
 

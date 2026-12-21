@@ -121,13 +121,16 @@ class WorkerCancellationUiTest {
         running.performClick()
         compose.waitUntil(10_000) { session().status == "idle" && model.workspace.workers.filter { it.session_id == "s-3" }.all { it.status == "canceled" } }
         running.assertDoesNotExist()
+        compose.onNodeWithTag("running-close").assertDoesNotExist()
         assertEquals(2, session().messages.count { it.task_card?.status == "canceled" })
         shot("settled")
 
         compose.runOnIdle { model.openChat("bot-3", "s-audit-worker") }
         compose.waitUntil(10_000) { model.viewedConversation == "s-audit-worker" && !model.busy }
         compose.onAllNodesWithContentDescription(label).assertCountEquals(0)
-        compose.onNodeWithText(if (english) "Review complete." else "检查完成。").assertIsDisplayed()
+        compose.onNodeWithTag("runtime-device").assertDoesNotExist()
+        compose.onNodeWithTag("activity-toggle-w-preview").performClick()
+        compose.onNodeWithText(if (english) "Shared documents reviewed." else "已检查全部共享资料。").assertIsDisplayed()
         shot("legacy")
     }
 }

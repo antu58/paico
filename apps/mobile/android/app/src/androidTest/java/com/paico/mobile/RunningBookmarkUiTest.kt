@@ -1,5 +1,7 @@
 package com.paico.mobile
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.view.WindowInsets
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
@@ -20,6 +22,26 @@ class RunningBookmarkUiTest {
 
     @Test fun lightEnglish() = verify(Appearance.light, Language.en)
     @Test fun darkChinese() = verify(Appearance.dark, Language.zh)
+
+    @Test fun rotatePhoneSheet() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.openChat("bot-1", "s-3") }
+        compose.waitUntil(10_000) { model.viewedConversation == "s-3" && !model.busy }
+        compose.onNodeWithTag("runtime-device").performClick()
+        val original = compose.activity.requestedOrientation
+        try {
+            compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+            compose.onNodeWithTag("running-close").assertIsDisplayed()
+            compose.onNodeWithTag("stop-w-running").performScrollTo().assertIsDisplayed()
+            captureUxScreenshot("running-landscape")
+        } finally {
+            compose.activity.requestedOrientation = original
+        }
+    }
 
     private fun verify(appearance: Appearance, language: Language) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -49,8 +71,11 @@ class RunningBookmarkUiTest {
         bookmark.assertIsDisplayed().assertTextContains(label, substring = true).performClick()
         sheet.assertIsDisplayed()
         compose.onNodeWithTag("stop-w-queued").assertIsDisplayed()
+        val phone = instrumentation.targetContext.resources.configuration.smallestScreenWidthDp < 600
+        val close = compose.onNodeWithTag("running-close")
+        if (phone) close.assertIsDisplayed() else close.assertDoesNotExist()
         shot("panel")
-        bookmark.performClick()
+        if (phone) close.performClick() else bookmark.performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("stop-w-running").fetchSemanticsNodes().isEmpty() }
         sheet.assertDoesNotExist()
         open("s-1")
@@ -62,6 +87,13 @@ class RunningBookmarkUiTest {
         compose.waitUntil(5_000) { imeVisible() }
         input.assertIsFocused()
         shot("keyboard")
+        if (phone) {
+            bookmark.performClick()
+            close.assertIsDisplayed()
+            androidx.test.espresso.Espresso.pressBack()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("running-close").fetchSemanticsNodes().isEmpty() && imeVisible() }
+            input.assertIsFocused().assertTextContains("Check")
+        }
         val longDraft = "Check the latest revision. 请保留未发送的草稿。\n".repeat(6)
         input.performTextReplacement(longDraft)
         input.assertTextContains(longDraft).assertIsFocused()
