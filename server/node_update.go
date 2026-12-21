@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
+	"io"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -87,6 +91,32 @@ func (a *app) updateTarget(ctx context.Context, t *sql.Tx, p actor, node string)
 	a.nodesMu.Unlock()
 	require(n != nil && n.generation == gen && n.expiresAt.Load() > time.Now().UnixNano(), 409, "device disconnected")
 	return n, name, auto
+}
+
+func (a *app) triggerNodeUpdate(w http.ResponseWriter, r *http.Request) {
+	// Keep the single error field, without the localized code/message envelope.
+	w.Header().Del("Content-Language")
+	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
+	require(validNode.MatchString(node) && !strings.HasPrefix(node, "browser-"), 400, "invalid device")
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256))
+	require(err == nil && r.URL.RawQuery == "", 400, "invalid update request")
+	if len(body) != 0 {
+		var empty *struct{}
+		d := json.NewDecoder(bytes.NewReader(body))
+		d.DisallowUnknownFields()
+		require(d.Decode(&empty) == nil && empty != nil && d.Decode(new(any)) == io.EOF, 400, "expected empty JSON object")
+	}
+
+	var n *nodeConn
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, p.UserID)
+		require(a.owner(ctx, t, p), 403, "owner required")
+		require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, node, p.Subject), 404, "device not found")
+		n, _, _ = a.updateTarget(ctx, t, p, node)
+		setUpdateStatus(ctx, t, p.UserID, node, n, "checking")
+	})
+	sendUpdate(n)
+	jsonOut(w, 202, map[string]string{"node_id": node, "status": "checking"})
 }
 
 func (a *app) triggerUpdate(ctx context.Context, call callContext, node string) map[string]string {

@@ -491,6 +491,8 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 实体电脑通过 `/ws/node` 注册 `client_version`、`build_number`、`protocol_version`、`self_update`。协议最低 1，客户端最低 1.0.1、推荐 1.0.2；缺失或无效版本按需更新处理。设备与 `devices.list` 返回 `node_update.compatibility`（compatible / update_available / update_required），不兼容只拦新执行，云电脑不参与。会话、版本快照、更新阶段与主人偏好沿用连接代次和 `agent_nodes.metrics`，不修改数据库结构。
 
+主人可直接调用 `POST /api/v1/nodes/{nodeId}/update`（空请求体或 `{}`），向支持 `self_update` 的在线桌面发送更新指令，不改 `auto_update`，不生成会话确认卡。成功返回 202 `{"node_id":"<nodeId>","status":"checking"}`；请求无效返回 400，设备不存在或不属于本人返回 404，离线、不支持、连接失效或正在更新返回 409 `{"error":"..."}`。
+
 仅主人直发轮次可调用 `devices.trigger_update`，唯一输入 `node_id`。默认由原会话 workspace-action 确认，重连后旧卡失效。仅已显式开启 `auto_update` 且空闲的受支持桌面免确认；Linux 无头设备手动更新。指令不携带下载参数。通过 `update_status` 和重连后的 `node_update.result` 查看进度与结果。draining / installing 拒绝新执行及传输，现有任务和文件传输结束后才替换。
 
 [DeviceTool](../packages/protocol/device_tools.go) 仅含安装、登录、显示账号与能力信息。Core 清洗快照后写入既有 `agent_nodes.metrics.tools`，对外作为 `nodes[].tools` 返回，覆盖工作台全量与增量。实体电脑经注册、心跳和扫描更新，云电脑连接或收到 Runtime 内部完成通知时刷新。状态变化沿用 `node.updated`；挑战、授权链接和 CLI 输出不得进入数据库、事件或日志。

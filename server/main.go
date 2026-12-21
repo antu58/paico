@@ -613,6 +613,7 @@ func (a *app) routes() []route {
 	add("POST", base+"/nodes/{nodeId}/agents/{agentId}/reset-credits/consume", "consumeCodexResetCredit", a.codexResetCredits)
 	add("DELETE", base+"/nodes/{nodeId}", "deleteNode", a.deleteNode)
 	add("PATCH", base+"/nodes/{nodeId}", "updateNode", a.updateNode)
+	add("POST", base+"/nodes/{nodeId}/update", "triggerNodeUpdate", a.triggerNodeUpdate)
 	add("GET", base+"/bots/{id}/memory", "getMemory", a.memory)
 	add("POST", base+"/bots/{id}/memory", "appendMemory", a.memory)
 	add("PUT", base+"/bots/{id}/memory", "replaceMemory", a.memory)
