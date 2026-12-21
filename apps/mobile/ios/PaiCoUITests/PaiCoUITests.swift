@@ -3230,6 +3230,35 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func test667AgentHelp() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        for zh in [true, false] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-cloud-managed",
+                                   zh ? "--preview-zh" : "--preview-en", zh ? "--preview-light" : "--preview-dark"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
+            app.buttons["skiff-node-row-preview-mac"].firstMatch.tap()
+            let help = app.buttons[zh ? "智能体使用说明" : "About agents"].firstMatch
+            XCTAssertTrue(help.waitForExistence(timeout: 8))
+            if !help.isHittable { app.swipeUp() }
+            let alert = app.alerts[zh ? "智能体有什么用？" : "What do agents do?"]
+            XCTAssertFalse(alert.exists)
+            help.tap()
+            XCTAssertTrue(alert.waitForExistence(timeout: 5))
+            XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", zh ? "工作文件夹" : "work folder")).firstMatch.exists)
+            screenshot(zh ? "667-help-zh" : "667-help-en")
+            alert.buttons[zh ? "关闭" : "Close"].tap()
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["skiff-manage-agents"].isHittable)
+            screenshot(zh ? "667-detail-zh" : "667-detail-en")
+            app.terminate()
+        }
+    }
+
     @MainActor func testNodeCardsAndRemainingQuotaMatrix() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

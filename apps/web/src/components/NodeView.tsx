@@ -1,3 +1,4 @@
+import { AgentHelp } from "./AgentHelp";
 import { ManagedCLI } from "./ManagedCLI";
 import { useToast } from "./Toast";
 import { aliasValidationError, nodeDisplayName } from "../api/nodeNames";
@@ -146,7 +147,11 @@ export function NodeView({
               </Section>
               {isCloud && <CloudModelSettings key={state.account?.user_id} client={api} lang={lang} revision={cloudRevision} offline={state.offline}
                   onProjection={onCloudProjection}/>}
-              {!isCloud && node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={manageable&&<button type="button" className="icon-button node-add-agent" title={t("管理智能体","Manage agents")} aria-label={t("管理智能体","Manage agents")} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}>
+              {!isCloud && node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={<>
+                <AgentHelp key={node.node_id} local={writable} lang={lang}/>
+                {manageable && <button type="button" className="icon-button node-add-agent" title={t("管理智能体","Manage agents")}
+                  aria-label={t("管理智能体","Manage agents")} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}
+              </>}>
                 {managed.map(row=>{
                   const a=node.agents.find(agent=>agent.kind===row.engine);
                   const name=supportedAgents.find(s=>s.engine===row.engine)?.name||row.engine;

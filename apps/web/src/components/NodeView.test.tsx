@@ -455,3 +455,41 @@ it("localizes each supported thinking level in both languages",()=>{
   expect(levels.map(v=>thinkingLabel(v,"zh"))).toEqual(["关闭","极低","低","中","高","极高","最大"]);
   expect(levels.map(v=>thinkingLabel(v,"en"))).toEqual(["Off","Minimal","Low","Medium","High","Extra High","Max"]);
 });
+
+it("667 requires current local capabilities and an accessible work folder before completion",async()=>{
+ const {LocalSetup}=await import("./LocalSetup"), {previewSeed}=await import("../api/seed");
+ const state=previewSeed(), node=state.nodes.find(n=>n.node_id==="node-mac")!;
+ Object.assign(node,{local:true,owned:true,online:true,device_type:"desktop",supports_agents:true});
+ node.agents=[{kind:"codex",agent_id:"agent",enabled:false,ready:true,runnable:true}];
+ const mutate=vi.fn(async()=>true);
+ const draw=async(probe:Partial<AgentCapability>,ready=true)=>{
+   node.agent_probes=[{engine:"codex",managed:true,found:true,runnable:true,available:true,status:"ready",...probe}];
+   await act(async()=>root.render(<ToastProvider lang="en"><LocalSetup state={state} lang="en" mutate={mutate}
+     close={()=>{}} workFolders={()=>({ready,section:<section>Folder fixture</section>})}/></ToastProvider>));
+ };
+ const dialog=()=>document.querySelector("dialog")!;
+ const done=()=>dialog().textContent!.includes("Done");
+ await draw({progress:{action:"install",bytes:31,total:100}});
+ await act(async()=>host.querySelector<HTMLButtonElement>(".setup-hint .primary")!.click());
+ expect(dialog().textContent).toContain("31%");
+ expect(done()).toBe(false);
+ await draw({progress:{action:"install",error:"network"}});
+ expect(dialog().textContent).toContain("Download failed");
+ await draw({status:"needs_login"});
+ expect(dialog().textContent).toContain("Sign in");
+ expect(mutate).not.toHaveBeenCalled();
+ await draw({});
+ await act(async()=>dialog().querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+ expect(mutate).toHaveBeenCalledWith({type:"node.agent.enable",engine:"codex",node_id:node.node_id,enabled:true});
+ expect(done()).toBe(false);
+ node.agents[0].enabled=true;
+ await draw({},false);expect(done()).toBe(false);
+ node.online=false;await draw({});expect(done()).toBe(false);
+ node.online=true;await draw({status:undefined});expect(done()).toBe(false);
+ await draw({managed:false});expect(done()).toBe(false);
+ node.agents[0].ready=undefined;await draw({});expect(done()).toBe(false);
+ node.agents[0].ready=true;await draw({status:"update_available"});expect(done()).toBe(true);
+ expect(dialog().textContent).toContain("Update");
+ node.local=false;await draw({});expect(done()).toBe(false);
+ expect(dialog().textContent).not.toContain("Folder fixture");
+});

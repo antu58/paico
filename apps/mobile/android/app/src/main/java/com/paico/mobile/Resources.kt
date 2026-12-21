@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -652,7 +654,27 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                                 NodeDetailSection.Agents -> if (n.isCloud) {
                                     CloudPanel(model)
                                 } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Heading(model.t("智能体", "Agents")) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(model.t("智能体", "Agents"), style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold, color = linear.ink)
+                                        var help by remember(n.node_id) { mutableStateOf(false) }
+                                        IconButton(onClick = { help = true }) {
+                                            Box(Modifier.size(18.dp).border(1.4.dp, linear.secondary, CircleShape)
+                                                .clearAndSetSemantics { contentDescription = model.t("智能体使用说明", "About agents") },
+                                                contentAlignment = Alignment.Center) {
+                                                Text("?", style = MaterialTheme.typography.labelMedium, color = linear.secondary)
+                                            }
+                                        }
+                                        if (help) AlertDialog(
+                                            onDismissRequest = { help = false },
+                                            title = { Text(model.t("智能体有什么用？", "What do agents do?")) },
+                                            text = { Text(model.t(
+                                                "启用智能体后，派派就能使用这台电脑工作，比如运行项目、整理文件。要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。",
+                                                "Enable an agent so Pai can run projects or organize files on this computer. To work with its files, add the relevant work folder on that computer first."
+                                            )) },
+                                            confirmButton = { TextButton(onClick = { help = false }) { Text(model.t("关闭", "Close")) } }
+                                        )
+                                        Spacer(Modifier.weight(1f))
                                         if (n.canManageExternalAgents()) ManageAgentsAction(model.display.english()) { manageAgents = true }
                                     }
                                     val managed = n.agent_probes.filter { it.managed && n.canManageExternalAgents() }

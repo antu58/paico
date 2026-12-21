@@ -80,3 +80,14 @@ python3 tests/run.py ui/chat/message-resource.audit.cjs electron dark artifact/v
 - [iOS / iPadOS](../../apps/mobile/ios/README.md#签名与测试)：选一个现有目标，`-only-testing:PaiCoUITests/MCPServersUITests/testAddFormDarkEnglish` 验空表单不可提交；`testEmptyLightChinese` 验空态；`testManagement` 保留双主题流程。看 xcresult 实际方法和附件。
 - [Android](../../apps/mobile/android/README.md#定向截图)：使用独立测试包、唯一设备和新 `runId`；`McpUiTest#retryEmptyLightChinese` 验重试次数与空态，`McpUiTest#addFormDarkEnglish` 验保存禁用。按类或方法运行，不用旧截图补命中。
 - 自动断言和视觉分别验收。核对实际通过名称、数量、无跳过，再查看当次目标图的主题、文案、截断、浮层边界与控件状态。原生选择器即便退出 0，零命中也不通过。截图只留在本轮记录目录。
+
+### 本机新手提示与智能体帮助
+
+构建 `npm --prefix apps/desktop run build`，用 `VITE_MODE=preview npm --prefix apps/web run dev -- --host 127.0.0.1 --port 46771 --strictPort` 启动预览，另起端口 46772。设置 `NODE_PATH` 让 Node 能解析 Playwright，`ELECTRON_PATH` 指向桌面依赖的 Electron 可执行文件。使用本机已安装的 Chrome。运行后停止本次预览。
+
+```sh
+OUT=$(python3 tests/run.py --start) || exit 1
+SKIFF_QA_DIR="$OUT/browser" SKIFF_QA_URL=http://127.0.0.1:46771 SKIFF_QA_RESTART_URL=http://127.0.0.1:46772 node tests/ui/devices/local-setup.audit.cjs
+```
+
+浏览器使用临时存储。Electron 使用独立目录、真实 preload 与偏好存储函数，重启时更换端口。只在测试入口注入预览账号、工具状态和无授权的工作文件夹分区。验收首屏、关闭和跳过、直接发送、草稿、换号、重启、旧会话、离线、从设备继续、问号键盘操作和浮层边界。未提供真实工作文件夹组件时正式入口不展示。模拟结果不能证明目录授权、真实工具安装、登录或派工成功。

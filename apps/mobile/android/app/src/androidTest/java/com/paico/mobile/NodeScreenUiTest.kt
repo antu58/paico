@@ -19,6 +19,32 @@ class NodeScreenUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun agentHelp667() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.enterPreview(PreviewEndpoint(false, cloudMode = CloudPreviewMode.Managed)) }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.page = Page.Nodes }
+        compose.onNodeWithTag("node-row-demo-mac").performScrollTo().performClick()
+        for (zh in listOf(true, false)) {
+            compose.runOnIdle {
+                model.changeLanguage(if (zh) Language.zh else Language.en)
+                model.changeAppearance(if (zh) Appearance.light else Appearance.dark)
+            }
+            val theme = if (zh) "zh-light" else "en-dark"
+            val title = compose.onNodeWithText(if (zh) "智能体有什么用？" else "What do agents do?")
+            title.assertDoesNotExist()
+            compose.onNodeWithContentDescription(if (zh) "智能体使用说明" else "About agents").performScrollTo().performClick()
+            title.assertIsDisplayed()
+            compose.onNodeWithText(if (zh) "工作文件夹" else "work folder", substring = true).assertIsDisplayed()
+            captureUxScreenshot("667-help-$theme")
+            compose.onNodeWithText(if (zh) "关闭" else "Close").performClick()
+            title.assertDoesNotExist()
+            compose.onNodeWithTag("manage-agents").assertIsDisplayed()
+            captureUxScreenshot("667-detail-$theme")
+        }
+    }
+
     @Test fun paiEngineNavigation() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }

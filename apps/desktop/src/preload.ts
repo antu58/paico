@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
   appVersion: process.argv.find(arg => arg.startsWith("--skiff-app-version="))?.slice("--skiff-app-version=".length) || "",
   windowChrome,
   setTitleBarTheme: (theme: TitleBarTheme) => ipcRenderer.invoke("skiff:set-titlebar-theme", theme),
+  claimSetupHint: (user:string):Promise<boolean> => ipcRenderer.invoke("skiff:claim-setup-hint", user),
   setThemePreference: (theme: "system" | TitleBarTheme) => ipcRenderer.invoke("skiff:set-theme-preference", theme),
   minimizeWindow: (): Promise<void> => ipcRenderer.invoke("skiff:window-minimize"),
   toggleMaximizeWindow: (): Promise<boolean> => ipcRenderer.invoke("skiff:window-toggle-maximize"),

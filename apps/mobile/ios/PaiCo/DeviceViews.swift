@@ -506,6 +506,7 @@ struct NodeDetail: View {
     @State private var editingAgent: NodeAgent?
     @State private var resetCardsAgent: NodeAgent?
     @State private var managingAgents = false
+    @State private var agentHelp = false
     @State private var deletingAgent: NodeAgent?
     @State private var confirmDeletion = false
     @State private var renaming = false
@@ -614,7 +615,27 @@ struct NodeDetail: View {
 
                     if !node.isCloud, node.supportsAgents {
                         VStack(alignment: .leading, spacing: 10) {
-                            SkiffSectionHeader(p.text("智能体", "Agents")) {
+                            HStack(spacing: 0) {
+                                Text(p.text("智能体", "Agents"))
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(SkiffTheme.muted)
+                                    .accessibilityAddTraits(.isHeader)
+                                Button { agentHelp = true } label: {
+                                    Image(systemName: "questionmark.circle")
+                                        .font(.body)
+                                        .foregroundStyle(SkiffTheme.muted)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(p.text("智能体使用说明", "About agents"))
+                                .alert(p.text("智能体有什么用？", "What do agents do?"), isPresented: $agentHelp) {
+                                    Button(p.text("关闭", "Close"), role: .cancel) {}
+                                } message: {
+                                    Text(p.text("启用智能体后，派派就能使用这台电脑工作，比如运行项目、整理文件。要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。",
+                                                "Enable an agent so Pai can run projects or organize files on this computer. To work with its files, add the relevant work folder on that computer first."))
+                                }
+                                Spacer(minLength: 8)
                                 if node.canManageExternalAgents {
                                     Button { managingAgents = true } label: {
                                         Image(systemName: "plus")
@@ -632,6 +653,7 @@ struct NodeDetail: View {
                                     .padding(.trailing, 12)
                                 }
                             }
+                            .padding(.horizontal, 2)
 
                             if node.visibleAgents.isEmpty && node.managedCLIs.isEmpty {
                                 let noCLI = node.canManageExternalAgents && node.registeredAgents.isEmpty &&

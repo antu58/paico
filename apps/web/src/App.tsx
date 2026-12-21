@@ -71,6 +71,7 @@ import {
   matchesWorkspaceAction,
 } from "./api/sessions";
 import { collapsedSessionSnapshot, reconcileCollapsedSessions, type CollapsedSession } from "./api/collapsedSessions";
+import type { WorkFolders } from "./components/LocalSetup";
 import { BotView, type Mutate } from "./components/BotView";
 import { RemoteRequestError } from "./api/remote";
 import { scheduleErrorMessage } from "./api/schedules";
@@ -127,12 +128,12 @@ const nav = [
 ] as const;
 const pageName = (page: Page, lang: Lang) =>
   nav.find((n) => n.id === page)?.[lang] || (lang === "zh" ? "我的" : "Me");
-function App() {
+function App({workFolders}: {workFolders?:WorkFolders}) {
   const language = useLanguagePreference();
-  return <ToastProvider lang={language[2]}><UpdateGate zh={language[2] === "zh"}><WorkspaceApp languagePreference={language}/></UpdateGate></ToastProvider>;
+  return <ToastProvider lang={language[2]}><UpdateGate zh={language[2] === "zh"}><WorkspaceApp languagePreference={language} workFolders={workFolders}/></UpdateGate></ToastProvider>;
 }
 
-function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<typeof useLanguagePreference>}) {
+function WorkspaceApp({languagePreference, workFolders}: {workFolders?:WorkFolders; languagePreference: ReturnType<typeof useLanguagePreference>}) {
   const [language, setLanguage, lang] = languagePreference;
   const {show: showToast, clear: clearToasts} = useToast();
   const noticeSuccess = (message: string) => showToast(message, {tone: "success"});
@@ -1865,6 +1866,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     page === "bots" ? (
       bot ? (
         <BotView
+          workFolders={workFolders}
           resources={api.resourceClient?.(owner)}
           updateResource={card => {
             if (session && resourceEpoch === authEpoch.current)

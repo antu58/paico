@@ -40,7 +40,7 @@ import { hostname, tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { localOSVersion } from "./os-version";
 import { createInterface } from "node:readline";
-import { patchDesktopSettings, receiveDirectory, revealableFile } from "./desktop-settings";
+import { claimSetupHint, patchDesktopSettings, receiveDirectory, revealableFile } from "./desktop-settings";
 import { randomUUID } from "node:crypto";
 import { createPageServer } from "./page-server";
 import { terminateChild } from "./runner-lifecycle";
@@ -449,6 +449,8 @@ function installIpc() {
     rendererTitleBarTheme = theme;
     applyWindowChromeTheme(window, process.platform, theme);
   });
+  handle("skiff:claim-setup-hint", (user:unknown) =>
+    claimSetupHint(desktopSettingsPath(), gateway(), settings.node_id, user), false, true);
   handle("skiff:set-theme-preference", (theme: unknown) => {
     if (theme !== "system" && theme !== "light" && theme !== "dark") throw Error("Invalid app theme preference");
     rendererThemePreference = theme;

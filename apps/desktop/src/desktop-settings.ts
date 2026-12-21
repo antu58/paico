@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
@@ -12,6 +13,18 @@ export function patchDesktopSettings(path: string, patch: Record<string, unknown
   mkdirSync(dirname(path), {recursive:true, mode:0o700});
   writeFileSync(path+".tmp", JSON.stringify({...readDesktopSettings(path), ...patch}), {mode:0o600});
   renameSync(path+".tmp", path);
+}
+
+// Renderer origins use ephemeral ports. Keep the one-time preference with the
+// local desktop profile, independent of runner availability and sign-out.
+export function claimSetupHint(path:string, gateway:string, node:string, user:unknown):boolean {
+  if (typeof user !== "string" || !user || user.length > 128) return false;
+  const id = createHash("sha256").update(JSON.stringify([gateway,node,user])).digest("hex");
+  const seen = readDesktopSettings(path).setupHints;
+  const ids = Array.isArray(seen) ? seen : [];
+  if (ids.includes(id)) return false;
+  patchDesktopSettings(path, {setupHints:[...ids,id]});
+  return true;
 }
 
 export function receiveDirectory(path: string, downloads: string): string {
