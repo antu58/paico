@@ -477,18 +477,16 @@ final class CloudPreferencesTests: XCTestCase {
         XCTAssertTrue(slot.linked)
         slot.status = "reauth"
         XCTAssertTrue(slot.linked)
-        XCTAssertFalse(slot.usable(for: .chat))
+        XCTAssertFalse(slot.usable)
         slot.status = "ready"
-        XCTAssertTrue(slot.usable(for: .chat))
-        XCTAssertFalse(slot.usable(for: .exec))
+        XCTAssertTrue(slot.usable)
         let key = CloudAccount(id: "key_demo", provider: "openai-completions", status: "ready")
-        XCTAssertTrue(key.usable(for: .chat))
-        XCTAssertFalse(key.usable(for: .exec))
+        XCTAssertTrue(key.usable)
         XCTAssertFalse(key.linked)
-        XCTAssertTrue(CloudAccount(id: "oauth_google", provider: "google", status: "ready").usable(for: .exec))
+        XCTAssertTrue(CloudAccount(id: "oauth_google", provider: "google", status: "ready").usable)
         let unrecognized = CloudAccount(id: "oauth_google", provider: "future", status: "ready", methods: ["browser"])
         XCTAssertFalse(unrecognized.linked)
-        XCTAssertFalse(unrecognized.usable(for: .chat))
+        XCTAssertFalse(unrecognized.usable)
         XCTAssertTrue(unrecognized.loginMethods.isEmpty)
     }
 
@@ -760,6 +758,9 @@ final class CloudPreferencesTests: XCTestCase {
         try await client.saveCloud(.chat, .init(account_id: key.id, model: "one"))
         XCTAssertFalse(client.setup.needsSetup)
         XCTAssertNil(client.catalog.exec)
+        try await client.saveCloud(.exec, .init(account_id: "oauth_anthropic", model: "anthropic-pro", thinking: "high"))
+        XCTAssertEqual(client.catalog.exec?.thinking, "high")
+        XCTAssertEqual(client.catalog.chat?.account_id, key.id)
         do { try await client.removeCloudAgent(key.id, confirm: nil); XCTFail() } catch CloudFailure.confirmLast {}
         do { try await client.removeCloudAgent(key.id, confirm: "stale"); XCTFail() } catch CloudFailure.unavailable {}
         try await client.removeCloudAgent(key.id, confirm: key.revision)

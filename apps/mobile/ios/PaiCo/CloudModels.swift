@@ -92,9 +92,7 @@ struct CloudAccount: Decodable, Identifiable {
     var loginMethods: [String] {
         login ? ["device_code", "browser", "copy_code"].filter { methods?.contains($0) == true } : []
     }
-    func usable(for target: CloudTarget) -> Bool {
-        ready && (key || login) && (target != .exec || id == "oauth_google")
-    }
+    var usable: Bool { ready && (key || login) }
     var key: Bool { id.hasPrefix("key_") }
     var title: String {
         if !key { return Self.logins.first { $0.0 == provider }?.1 ?? "—" }

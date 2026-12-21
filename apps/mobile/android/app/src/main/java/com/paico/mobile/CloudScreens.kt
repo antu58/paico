@@ -294,7 +294,7 @@ internal fun CloudChoice(model: AppModel, title: String, current: CloudSelection
     val scope = rememberCoroutineScope()
     val cache = model.cloudDirectory
     val data = source ?: local.copy(retry = { attempt++ })
-    val accounts = data.accounts.filter { it.ready && (!exec || it.id == "oauth_google") }
+    val accounts = data.accounts.filter { it.ready }
     val value = if (edited) draft else current ?: accounts.singleOrNull()?.let { CloudSelection(it.id, "") }
     val account = accounts.find { it.id == value?.account_id }
     val key = account?.directoryKey
@@ -384,7 +384,7 @@ internal fun CloudChoice(model: AppModel, title: String, current: CloudSelection
         else -> ""
     }
     CloudForm(model, title, { open = false }, valid, busy, ::save) {
-        if (!override) Text(if (exec) model.t("派派默认使用这个模型执行任务。当前仅支持 Google 账号。", "Pai uses this model for tasks. Only Google accounts are supported.")
+        if (!override) Text(if (exec) model.t("派派默认使用这个模型在云电脑上执行任务。", "Pai uses this model for cloud tasks by default.")
             else model.t("派派默认使用这个模型回复你的消息。", "Pai uses this model to reply to your messages."),
             style = MaterialTheme.typography.bodySmall, color = linear.secondary)
         key(key, retry) {
@@ -417,8 +417,7 @@ internal fun CloudChoice(model: AppModel, title: String, current: CloudSelection
             Text(issue, color = linear.danger)
             when {
                 accounts.isEmpty() && data.error.isEmpty() && connect != null -> {
-                    val target = data.accounts.firstOrNull { it.loginMethods.isNotEmpty() &&
-                        if (exec) it.id == "oauth_google" else it.status == "reauth" }
+                    val target = data.accounts.firstOrNull { it.loginMethods.isNotEmpty() && it.status == "reauth" }
                     LinearPrimaryButton({ open = false; connect(target) }, Modifier.fillMaxWidth(), enabled = !busy) {
                         Text(when {
                             target == null -> model.t("添加账号", "Add account")

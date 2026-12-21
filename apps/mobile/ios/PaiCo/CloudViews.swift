@@ -328,7 +328,7 @@ private struct CloudPicker: View {
         source ?? CloudSource(accounts: localAccounts, reading: reading, error: accountError, retry: { accountAttempt += 1 })
     }
     private var accounts: [CloudAccount] {
-        directory.accounts.filter { $0.usable(for: target) }
+        directory.accounts.filter(\.usable)
     }
     private var account: CloudAccount? { accounts.first { $0.id == value?.account_id } }
     private var key: CloudDirectory.Key? { account.map(CloudDirectory.Key.init) }
@@ -367,7 +367,7 @@ private struct CloudPicker: View {
         return nil
     }
     private var loginAction: CloudAccount? {
-        let eligible = directory.accounts.filter { !$0.loginMethods.isEmpty && (target != .exec || $0.id == "oauth_google") }
+        let eligible = directory.accounts.filter { !$0.loginMethods.isEmpty }
         return eligible.first { $0.status == "reauth" && ($0.id == value?.account_id || accounts.isEmpty) } ??
             eligible.first { !$0.linked }
     }
@@ -424,7 +424,7 @@ private struct CloudPicker: View {
                     }
                 } header: {
                     if target == .chat { Text(p.text("派派默认使用这个模型回复你的消息。", "Pai uses this model to reply by default.")) }
-                    if target == .exec { Text(p.text("派派默认使用这个模型执行任务，当前仅支持 Google 账号。", "Pai uses this model to run tasks. Only Google accounts are currently supported.")) }
+                    if target == .exec { Text(p.text("派派默认使用这个模型在云电脑上执行任务。", "Pai uses this model for cloud tasks by default.")) }
                 }.textCase(nil)
                 if let issue {
                     Section {
@@ -435,7 +435,7 @@ private struct CloudPicker: View {
                             Button(action.linked ? p.text("重新登录 ", "Sign in again to ") + action.title : p.text("添加账号", "Add account")) {
                                 adding = true
                             }.popover(isPresented: $adding) {
-                                CloudAddAccount(accounts: directory.accounts.filter { target != .exec || $0.id == "oauth_google" },
+                                CloudAddAccount(accounts: directory.accounts,
                                                 reconnect: action.linked ? action : nil) {
                                     state.cloudDirectory.reset()
                                     state.cloudChanged()

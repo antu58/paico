@@ -87,6 +87,7 @@ export function createPreviewCloud(scenario: PreviewCloudScenario | undefined, c
     },
     async updateCloudAccount(id,{api_key:_,enabled,...patch}){
       writable();
+      if(exec?.account_id===id&&(enabled===false||_||patch.model!==undefined))exec=undefined;
       Object.assign(account(id),patch,enabled===undefined?{}:{status:enabled?"ready":"disabled"});changed();
     },
     async testCloudAccount(id){writable();if(account(id).status!=="ready")throw fail("CLOUD_TEST_FAILED");},
@@ -95,10 +96,7 @@ export function createPreviewCloud(scenario: PreviewCloudScenario | undefined, c
       const d="chat" in value?value.chat:value.exec;
       if(d&&!(await api.cloudModels(d.account_id)).models.some(m=>m.id===d.model&&(!d.thinking||m.thinking?.includes(d.thinking))))throw fail("INVALID_CLOUD_SELECTION");
       if("chat" in value)chat=value.chat;
-      else {
-        if(d&&d.account_id!==google)throw fail("INVALID_CLOUD_SELECTION");
-        exec=value.exec??undefined;
-      }
+      else exec=value.exec??undefined;
       changed();
     },
     async deleteCloudAgent(id,confirm){
@@ -106,6 +104,7 @@ export function createPreviewCloud(scenario: PreviewCloudScenario | undefined, c
       const a=account(id);
       if(confirm!==undefined&&confirm!==a.revision)throw fail("CLOUD_ACCOUNT_CHANGED");
       if(!confirm&&(accounts.filter(a=>a.status==="ready").length<=1||chat?.account_id===id||exec?.account_id===id))throw fail("LAST_CLOUD_AGENT_CONFIRM_REQUIRED");
+      if(exec?.account_id===id)exec=undefined;
       if(a.methods)a.status="disconnected";else accounts.splice(accounts.indexOf(a),1);
       changed();
     },

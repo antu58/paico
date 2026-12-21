@@ -1012,7 +1012,7 @@ final class PreviewRepository: WorkspaceRepository {
         let cloudSelection: CloudSelection? = nil
         #endif
         func target(_ node: Node) -> String? {
-            if node.isCloud && state.workspace.cloudSetup != nil { return cloudSelection?.account_id == "oauth_google" ? "agy" : nil }
+            if node.isCloud && state.workspace.cloudSetup != nil { return cloudSelection.map { $0.account_id == "oauth_google" ? "agy" : "pi" } }
             return node.readyWorkerEngine
         }
         func available(_ node: Node) -> [NodeAgent] {

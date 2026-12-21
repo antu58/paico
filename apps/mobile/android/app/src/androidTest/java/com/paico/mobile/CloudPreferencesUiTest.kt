@@ -301,7 +301,12 @@ class CloudPreferencesUiTest {
         tag("cloud-save").performClick()
         tag("cloud-chat").assertTextContains("openai-completions-fast")
         tag("cloud-exec").performScrollTo().performClick()
-        tag("cloud-account").assertTextContains("Google").assertIsNotEnabled()
+        choose("cloud-account", "Fixture · OpenAI · Completions")
+        choose("cloud-model", "openai-completions-pro")
+        captureUxScreenshot("cloud-execution-key")
+        tag("cloud-save").performClick()
+        tag("cloud-exec").assertTextContains("openai-completions-pro")
+        tag("cloud-chat").assertTextContains("openai-completions-fast")
     }
 
     @Test fun disabledKeyRequiresEnablingAndLegacyRenameKeepsModel() {

@@ -843,7 +843,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val bot = list("bots").first { it.str("id") == botId }
         val nodes = agents.filter { (it.isCloud || it.supports_agents) && !it.isTemporary && it.device_type !in setOf("ios", "android") }
         fun ready(n: Node) = n.detailAgents.filter { n.online && it.ready && it.engine in n.engines }
-        fun target(n: Node): String? = if (n.isCloud && cloud != null) "agy".takeIf { cloud.catalog().exec?.account_id == "oauth_google" } else n.readyWorkerEngine
+        fun target(n: Node): String? = if (n.isCloud && cloud != null) cloud.catalog().exec?.let { if (it.account_id == "oauth_google") "agy" else "pi" } else n.readyWorkerEngine
         val options = nodes.filter { n -> ready(n).any { it.engine == target(n) } }
             .map { RouteOption(it.node_id, it.displayName, it.online, ready(it).map(NodeAgent::engine)) }
         val node = (if (nodeId.isNotBlank()) nodes.firstOrNull { it.node_id == nodeId }

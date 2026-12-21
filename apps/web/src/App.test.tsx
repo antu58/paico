@@ -276,6 +276,31 @@ describe("personal Pai Engine", () => {
     await click(titleButton("Add account"));
     await click(button(name,document.querySelector(".cloud-services")!));
   }
+  it("659 chooses ChatGPT and a key independently for execution without Google",async()=>{
+    const api=useCloudFixture("personal");
+    const login=await api.startCloudLogin("oauth_openai-codex","browser");
+    await api.submitCloudLogin(login.session_id,"fixture#state");
+    const id="oauth_openai-codex";
+    const chat={account_id:id,model:"openai-codex-fast"};
+    await api.updateCloudPreferences({chat});
+    await api.deleteCloudAgent("oauth_google","preview");
+    const key=await api.createCloudAccount({provider:"openai-completions",model:"",name:"Fixture",base_url:"https://example.invalid",api_key:"fixture-only"});
+    await render();await cloudDevice();
+    const exec=()=>document.querySelectorAll<HTMLButtonElement>(".cloud-choice")[1];
+    const field=(name:string)=>document.querySelector<HTMLSelectElement>(`[aria-label="${name}"]`)!;
+    await click(exec());
+    await change(field("Account"),id);
+    await change(field("Model"),"openai-codex-pro");
+    await change(field("Thinking"),"high");
+    await click(button("Save"));
+    expect(exec().textContent).toContain("openai-codex-pro");
+    await click(exec());
+    expect(field("Thinking").value).toBe("high");
+    await change(field("Account"),key.id);
+    await change(field("Model"),"preview-fast");
+    await click(button("Save"));
+    expect(await api.listCloudAgents()).toMatchObject({chat,exec:{account_id:key.id,model:"preview-fast"}});
+  });
   it("keeps a draft through A-B-A and ignores a late failure from B",async()=>{
     const api=useCloudFixture("personal");
     const login=await api.startCloudLogin("oauth_anthropic","copy_code");

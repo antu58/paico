@@ -845,6 +845,18 @@ final class PaiCoUITests: XCTestCase {
         button("cloud-save").tap()
         XCTAssertTrue(model.waitForNonExistence(timeout: 4))
         XCTAssertTrue(button("cloud-chat").label.contains("demo-large"))
+        button("cloud-choice").tap()
+        XCTAssertTrue(button("cloud-account").waitForExistence(timeout: 5))
+        button("cloud-account").tap()
+        try XCTUnwrap(fixtures.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        XCTAssertTrue(model.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        model.tap()
+        button("demo-small").tap()
+        screenshot("engine-execution-key")
+        button("cloud-save").tap()
+        XCTAssertTrue(model.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(button("cloud-choice").label.contains("demo-small"))
+        XCTAssertTrue(button("cloud-chat").label.contains("demo-large"))
     }
 
     @MainActor func testCloudKeyPinnedAndDisabled() {

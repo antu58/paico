@@ -52,8 +52,8 @@ function useCatalog(client:CloudAgentsApi,revision:number,offline?:boolean,warm=
   return {catalog,cache,failure,reading,commit,offline,retry:()=>reload(x=>x+1)};
 }
 
-function usable(a:CloudAccount,role?:"chat"|"exec"){
-  return a.status==="ready"&&(role==="exec"?a.id==="oauth_google":loginSlot(a)||a.id.startsWith("key_"));
+function usable(a:CloudAccount){
+  return a.status==="ready"&&(loginSlot(a)||a.id.startsWith("key_"));
 }
 
 function ModelField({label,placeholder,value,options,disabled,loading,select}:{
@@ -82,7 +82,7 @@ function ModelPicker({client,lang,title,value,role,save,close,source,connect}:Pi
   const [attempt,retry]=useState(0);
   const [saving,pending]=useState(false);
   const [saveError,report]=useState("");
-  const options=catalog?.accounts.filter(a=>usable(a,role))??[];
+  const options=catalog?.accounts.filter(usable)??[];
   const current=draft===undefined?value:draft;
   const choice=!current&&draft!==null&&options.length===1?{account_id:options[0].id,model:""}:current;
   const account=options.find(a=>a.id===choice?.account_id);
@@ -125,7 +125,7 @@ function ModelPicker({client,lang,title,value,role,save,close,source,connect}:Pi
     :failure?t("账号加载失败","Failed to load accounts")
     :reading?""
     :(choice&&!account)||reconnect?t("请重新连接该账号或选择其他账号","Reconnect this account or choose another")
-    :!options.length?role==="exec"?t("请先连接 Google 账号。","Connect a Google account first."):t("请先添加账号或 API Key。","Add an account or API key first.")
+    :!options.length?t("请先添加账号或 API Key。","Add an account or API key first.")
     :!account||loading?""
     :outdated?t("模型目录已过期，请刷新","Model list expired. Refresh to continue.")
     :code?.startsWith("CLOUD_DIRECTORY_")||code==="CLOUD_STORE_UNAVAILABLE"?cloudError(err,lang)
@@ -151,8 +151,8 @@ function ModelPicker({client,lang,title,value,role,save,close,source,connect}:Pi
   }
   const wait=t("加载中…","Loading…");
   const reconnectAccount=catalog?.accounts.find(a=>linkedAccount(a)&&(a.status==="reauth"||reconnect&&a===account)&&a.methods?.length&&
-    (role!=="exec"||a.id==="oauth_google")&&(!choice||a.id===choice.account_id));
-  const canAdd=catalog?.accounts.some(a=>loginSlot(a)&&!linkedAccount(a)&&a.methods?.length&&(role!=="exec"||a.id==="oauth_google"));
+    (!choice||a.id===choice.account_id));
+  const canAdd=catalog?.accounts.some(a=>loginSlot(a)&&!linkedAccount(a)&&a.methods?.length);
   const notSelected=t("未选择","Not selected");
   const empty=!!account&&!loading&&!err&&!rows.length;
   return <Modal className="cloud-modal" title={title} close={close} dismissible={!saving} closeLabel={t("关闭","Close")} footer={<>
@@ -161,7 +161,7 @@ function ModelPicker({client,lang,title,value,role,save,close,source,connect}:Pi
   </>}>
     <div className="cloud-fields cloud-picker">
       {role&&<p className="cloud-hint">{role==="chat"?t("派派默认使用这个模型回复你的消息。","Pai uses this model to reply to your messages by default."):
-        t("派派默认使用这个模型在云电脑上执行任务。目前仅支持 Google 账号。","Pai uses this model for cloud tasks by default. Only Google accounts are supported.")}</p>}
+        t("派派默认使用这个模型在云电脑上执行任务。","Pai uses this model for cloud tasks by default.")}</p>}
       <ModelField label={t("账号","Account")} value={account?.id} loading={reading&&!offline}
         placeholder={reading?wait:options.length?notSelected:t("无可用账号","No accounts available")}
         options={options.map(a=>[a.id,accountName(a)])} disabled={!!locked||(options.length===1&&!!account)} select={id=>{
@@ -359,7 +359,7 @@ export function CloudModelSettings(props:Panel&{onboarding?:boolean}){
   const choice=(role:"chat"|"exec")=>{
     const value=catalog[role],a=catalog.accounts.find(a=>a.id===value?.account_id);
     return <button className="cloud-choice" disabled={locked} onClick={()=>open({kind:role})}>
-      <span>{title(role)}</span><small>{!value?setup.user_managed_models?t("未设置","Not set"):t("暂不可用","Unavailable"):a&&usable(a,role)?accountName(a)+" · "+value.model:t("需重新选择","Choose again")}</small>
+      <span>{title(role)}</span><small>{!value?setup.user_managed_models?t("未设置","Not set"):t("暂不可用","Unavailable"):a&&usable(a)?accountName(a)+" · "+value.model:t("需重新选择","Choose again")}</small>
       {setup.user_managed_models&&<ChevronRight size={15}/>}
     </button>;
   };
@@ -393,7 +393,7 @@ export function CloudModelSettings(props:Panel&{onboarding?:boolean}){
       </Section>
       {dialog?.kind==="add"&&<Modal className="cloud-modal" title={addLabel} close={close} closeLabel={t("关闭","Close")}>
         <div className="cloud-services">
-          {available.filter(a=>dialog.back!=="exec"||a.id==="oauth_google").map(account=>
+          {available.map(account=>
             <button key={account.id} className="cloud-choice" disabled={locked} onClick={()=>open({kind:"login",account,back:dialog.back})}>
               {accountName(account)}<ChevronRight size={16}/>
             </button>)}
