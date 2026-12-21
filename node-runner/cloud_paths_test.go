@@ -68,7 +68,7 @@ func TestCloudRouterPathContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{fmt.Sprintf("HOME: %q", home), fmt.Sprintf("Desktop: %q", desktop), fmt.Sprintf("Device memory directory: %q", dir)} {
+	for _, part := range []string{fmt.Sprintf("Device memory directory: %q", dir)} {
 		if !strings.Contains(rules, part) || strings.Contains(rules, cloudRouterEnvironment) {
 			t.Fatalf("personal context lost %q: %s", part, rules)
 		}

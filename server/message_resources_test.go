@@ -38,7 +38,9 @@ func syntheticResources(t *testing.T) *resourceFixture {
 	a.calls[token] = c
 	f := &resourceFixture{collaborationFixture: &collaborationFixture{t: t, a: a, ctx: ctx, p: p, origin: c.Session, turn: c.Turn, sender: token}}
 	var err error
-	f.root, err = os.MkdirTemp("", "paico-synthetic-")
+	tmp, err := filepath.EvalSymlinks(os.TempDir())
+	must(err)
+	f.root, err = os.MkdirTemp(tmp, "paico-synthetic-")
 	must(err)
 	t.Cleanup(func() { _ = os.RemoveAll(f.root) })
 	for _, node := range []string{"source", "target"} {
@@ -65,7 +67,7 @@ func syntheticResources(t *testing.T) *resourceFixture {
 	if os.Getenv("PAICO_SYNTHETIC_CONTAINER") == "1" {
 		cmd = process.Command("/tmp/node-runner.test", "-test.run=^TestSyntheticResourcePeer$", "-test.timeout=9m")
 	}
-	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"), "TMPDIR=" + os.TempDir(), "GOPROXY=off", "PAICO_SYNTHETIC_PEER=" + string(mustJSON(map[string]string{"URL": "ws" + strings.TrimPrefix(srv.URL, "http") + addr, "User": p.UserID, "Root": f.root}))}
+	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"), "TMPDIR=" + tmp, "GOPROXY=off", "PAICO_SYNTHETIC_PEER=" + string(mustJSON(map[string]string{"URL": "ws" + strings.TrimPrefix(srv.URL, "http") + addr, "User": p.UserID, "Root": f.root}))}
 	cmd.Stderr = os.Stderr
 	cmd.Stdout = os.Stdout
 	must(cmd.Start())

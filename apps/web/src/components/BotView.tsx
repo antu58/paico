@@ -202,7 +202,7 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
   bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;localRows?:Session[];
   connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; cloudRevision?: number; openConnectorSession?: (id: string) => Promise<boolean>;
 }) {
-  const zh=lang==="zh",[tab,setTab]=useState<"sessions"|"info">("sessions"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
+  const zh=lang==="zh",[tab,setTab]=useState<"info"|"sessions">("info"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
   const [menuOpen,setMenuOpen]=useState(false), menuAnchor=useRef<HTMLButtonElement>(null);
   const [editing,setEditing]=useState<"name"|"summary">(),[value,setValue]=useState(""),[editError,setEditError]=useState(""),[saving,setSaving]=useState(false);
   const {show} = useToast();
@@ -251,8 +251,8 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
   const groups=state.groups.filter(g=>(g.direct_bot_ids||[]).includes(bot.bot_id));
   return <aside className="bot-panel" aria-label={zh?"派派详情":"Pai Details"}>
     <div className="tabs">
-      <button className={tab==="sessions"?"active":""} aria-pressed={tab==="sessions"} onClick={()=>setTab("sessions")}>{zh?"会话":"Chats"}</button>
       <button className={tab==="info"?"active":""} aria-pressed={tab==="info"} onClick={()=>setTab("info")}>{zh?"信息":"Info"}</button>
+      <button className={tab==="sessions"?"active":""} aria-pressed={tab==="sessions"} onClick={()=>setTab("sessions")}>{zh?"历史会话":"Chat history"}</button>
       {showClose&&<IconButton className="panel-close" label={zh?"折叠派派详情":"Close Pai Details"} onClick={close}><X size={18} strokeWidth={1.5}/></IconButton>}
     </div>
     <div className="panel-scroll">{tab==="sessions"?<AllSessions draftPreviews={draftPreviews} localRows={localRows} bots={state.bots} sessions={sessions} selected={selectedSession} select={selectSession} mutate={mutate} draftSessionIds={draftSessionIds} lang={lang}/>:<>

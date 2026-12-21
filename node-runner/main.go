@@ -46,6 +46,7 @@ type engine struct {
 type config struct {
 	protocol.NodeVersion
 	shared              *sharedTenant
+	folders             *workingFolders
 	turnDir             string
 	workerID            string
 	routerBase          string
@@ -132,7 +133,11 @@ func parseConfig(path string) (config, error) {
 		}
 		c.Engines[name] = e
 	}
-	return c, deviceConfig(&c)
+	if err = deviceConfig(&c); err != nil {
+		return c, err
+	}
+	err = c.loadFolders()
+	return c, err
 }
 func inside(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
@@ -143,7 +148,7 @@ func protectedTaskPath(path string) bool {
 	parts := strings.Split(normalized, "/")
 	for _, part := range parts {
 		switch strings.TrimRight(part, " .") {
-		case ".git", ".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", ".cargo", ".gem", ".config", ".pi", ".codex", ".claude", ".password-store":
+		case ".git", ".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", ".cargo", ".gem", ".config", ".pi", ".codex", ".claude", ".gemini", ".antigravity", ".password-store":
 			return true
 		}
 	}
@@ -202,22 +207,38 @@ func expandUserHome(path string) string {
 	return path
 }
 
-// resolveTaskDir chooses the working directory for a dispatched task.
-// Natural-language tasks with no explicit path run directly in the node's
-// dedicated router-bot directory and rely on OS permissions rather than a
-// manual allowed_repos whitelist. Explicit target paths only enforce the
-// root/state_dir/credential safety guardrail.
-func resolveTaskDir(c config, routerDir string, j protocol.Job) (string, string, error) {
-	target := confirmedTaskDirectory(j.ResumeHistory)
+// Remote path hints and decisions select an existing grant, never create one.
+func resolveTaskDir(c config, _ string, j protocol.Job) (string, string, error) {
+	target := taskTarget(j)
 	if target == "" {
-		target = strings.TrimSpace(j.Path)
+		if !validID.MatchString(j.ID) {
+			return "", "", grantRequired
+		}
+		dir := emptyWorkspace(c, j.ID)
+		if _, err := privateStatePath(c.StateDir, dir, true); err != nil {
+			return "", "", err
+		}
+		if err := ensureRouterDirectory(dir); err != nil {
+			return "", "", err
+		}
+		actual := existingProjectDir(dir)
+		if actual == "" || actual != filepath.Join(canonicalProjectPath(c.StateDir), "empty-work", j.ID) {
+			return "", "", grantRequired
+		}
+		return actual, "", nil
 	}
-	if target == "" {
-		return routerDir, "", nil
+	generation := c.grant(target)
+	if generation == "" || filepath.Clean(target) != target {
+		return "", target, grantRequired
 	}
-	target = expandUserHome(target)
 	actual, err := validateSafePath(c.StateDir, target)
-	return actual, target, err
+	if os.IsNotExist(err) || errors.Is(err, os.ErrPermission) {
+		return "", target, err
+	}
+	if err != nil || c.grant(actual) != generation {
+		return "", target, grantRequired
+	}
+	return actual, target, nil
 }
 
 type cache struct {
@@ -523,6 +544,11 @@ func cloudSkillBinding(index int) string { return "SKIFF_TASK_SKILL_" + strconv.
 
 func codexArguments(j protocol.Job, prompt string, policy ...string) []string {
 	args := []string{"exec"}
+	// --sandbox belongs to exec, not the resume subcommand.
+	if len(policy) >= 2 && policy[0] == "--sandbox" {
+		args = append(args, policy[:2]...)
+		policy = policy[2:]
+	}
 	if j.SessionRef != "" {
 		args = append(args, "resume", j.SessionRef)
 	}
@@ -555,12 +581,12 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 	case "pi":
 		return []string{"/opt/pi/pi-worker.mjs", prompt}
 	case "codex":
-		if j.SessionRef != "" {
-			return codexArguments(j, prompt, "-c", `sandbox_mode="workspace-write"`)
-		}
-		return codexArguments(j, prompt, "--sandbox", "workspace-write")
+		return codexArguments(j, prompt, "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.writable_roots=[]", "-c", "project_root_markers=[]")
 	case "claude":
 		args = []string{"--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "default"}
+		if paths == nil {
+			args = append(args, "--settings", `{"sandbox":{"enabled":true,"allowUnsandboxedCommands":false,"excludedCommands":[]},"permissions":{"additionalDirectories":[]}}`)
+		}
 		if j.SessionRef != "" {
 			args = append(args, "--resume", j.SessionRef)
 		}
@@ -572,6 +598,9 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 		}
 	case "gemini":
 		args = []string{"--output-format", "stream-json"}
+		if paths == nil && runtime.GOOS == "darwin" {
+			args = append(args, "--sandbox")
+		}
 		if j.SessionRef != "" {
 			args = append(args, "--resume", j.SessionRef)
 		}
@@ -581,6 +610,9 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 		return append(args, "--prompt="+prompt)
 	case "agy":
 		args = []string{"--output-format", "stream-json"}
+		if paths == nil {
+			args = append(args, "--sandbox")
+		}
 		if j.SessionRef != "" {
 			args = append(args, "--resume", j.SessionRef)
 		}
@@ -681,10 +713,10 @@ func (c *connection) startWorkerCommand(id, commandID, decisionID string) error 
 	return nil
 }
 func (c *connection) finishWorker(id, status, summary string) {
-	c.finishWorkerReport(id, status, summary, nil)
+	c.finishWorkerReport(id, status, summary, nil, nil)
 }
 
-func (c *connection) finishWorkerReport(id, status, summary string, report *reportSpool) {
+func (c *connection) finishWorkerReport(id, status, summary string, report *reportSpool, failure *protocol.WorkerFailure) {
 	// Release the write lock between chunks so heartbeats, cancellation and
 	// unrelated executions are never queued behind a large attachment.
 	var offset int64
@@ -724,7 +756,13 @@ func (c *connection) finishWorkerReport(id, status, summary string, report *repo
 	if c.canceledWorkers[id] {
 		status = "canceled"
 	}
-	frame := protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: status, Log: summary}
+	if status == "canceled" {
+		failure = protocol.ExecutionFailure("execution_canceled", 0, false)
+		summary = failure.Reason
+	} else if status == "failed" && failure == nil {
+		failure = protocol.LegacyFailure(summary, false)
+	}
+	frame := protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: status, Log: summary, Failure: failure}
 	if status != "canceled" && report != nil {
 		frame.ReportBytes = offset
 		frame.ReportDigest = hex.EncodeToString(digest.Sum(nil))
@@ -831,18 +869,34 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}()
 	var approved string
 	var report *reportSpool
+	var failure *protocol.WorkerFailure
 	var workspace sharedWorkspace
 	paths := newCloudPathBoundary(c, workspace)
 	finish := func(status, reason string) bool {
 		terminal = true
-		conn.finishWorkerReport(j.ID, status, protocol.BoundWorkerSummary(reason), report)
+		// Revoking a grant stops the process, but is not a user cancellation.
+		if context.Cause(ctx) == grantRequired {
+			status, reason, report, failure = "failed", protocol.GrantRequired, nil, nil
+		}
+		conn.finishWorkerReport(j.ID, status, protocol.BoundWorkerSummary(reason), report, failure)
 		return status == "succeeded"
 	}
 	failAs := func(category, reason string) {
 		log.Printf("event=worker_failure class=%s worker_id=%s elapsed_ms=%d attempt=1", category, j.ID, time.Since(started).Milliseconds())
+		if ctx.Err() == context.DeadlineExceeded {
+			failure = protocol.ExecutionFailure("execution_timeout", 0, false)
+			reason = failure.Reason
+		} else if ctx.Err() == context.Canceled && (failure == nil || failure.Code != "agent_auth_expired") {
+			finish("canceled", "")
+			return
+		}
 		finish("failed", paths.clean(reason))
 	}
 	fail := func(reason string) { failAs(workerFailureClass(ctx, reason), reason) }
+	failCode := func(code string, exit int) {
+		failure = protocol.ExecutionFailure(code, exit, false)
+		fail(failure.Reason)
+	}
 	// A resumed native conversation could replay tool history without the
 	// one-shot matcher. Never publish or resume a credential-bearing session.
 	var box *userContainer
@@ -891,7 +945,17 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		e, ok = resolveExecutionEngine(c, j.Engine)
 	}
 	if !ok {
-		fail("engine is not configured or unavailable")
+		code := "agent_not_installed"
+		if c.shared != nil {
+			code = "cloud_provider_unavailable"
+		} else if c.toolbox != nil && protocol.ManagedCLI(j.Engine) && c.toolbox.probe(ctx, j.Engine, true, nil).Found {
+			code = "agent_unhealthy"
+		} else if path := c.Engines[j.Engine].Executable; path != "" {
+			if _, err := os.Stat(path); err == nil {
+				code = "agent_start_failed"
+			}
+		}
+		failCode(code, 0)
 		return
 	}
 	routerDir, rules, err := routerContextFor(c, sealed != nil)
@@ -945,7 +1009,11 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		// A tenant cannot select or authorize a different host directory.
 		// Cloud workspace setup failures are terminal, not local setup cards.
 		if c.shared != nil {
-			failAs(failurePreflight, err.Error())
+			failCode("invalid_directory", 0)
+			return
+		}
+		if errors.Is(err, grantRequired) {
+			fail(protocol.GrantRequired)
 			return
 		}
 		if errors.Is(err, os.ErrPermission) || os.IsNotExist(err) {
@@ -970,7 +1038,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		if os.IsNotExist(err) {
 			return directoryDecision(target)
 		}
-		fail(err.Error())
+		failCode("invalid_directory", 0)
 		return
 	}
 	agentEnv := safeEnv()
@@ -1033,7 +1101,49 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
+	if c.shared == nil && target == "" {
+		routerDir = approved
+	}
 	project := resolveNativeProject(c, routerDir, approved, j.Engine)
+	binding := ""
+	if c.shared == nil {
+		binding = "empty"
+		if target == "" {
+			project.agyNew = j.Engine == "agy"
+		} else {
+			generation := c.grant(approved)
+			if generation == "" || c.grant(project.dir) != generation {
+				fail(grantRequired.Error())
+				return
+			}
+			// Agy may register the initially new project between turns. Resume
+			// by conversation, not by a newly discovered project identifier.
+			if project.agyProjectID != "" && saved.Binding == (nativeProject{dir: project.dir}).binding(generation) {
+				project.agyProjectID = ""
+			}
+			binding = project.binding(generation)
+		}
+		if promptJob.SessionRef != "" && saved.Binding != binding && !(saved.Binding == "empty" && j.Engine == "codex") {
+			fail(grantRequired.Error())
+			return
+		}
+		if j.Engine == "gemini" {
+			// Never let --sandbox auto-select a container backend.
+			backend := "false"
+			if runtime.GOOS == "darwin" {
+				backend = "sandbox-exec"
+				agentEnv = withEnv(agentEnv, "SEATBELT_PROFILE", "permissive-open")
+			}
+			agentEnv = withEnv(agentEnv, "GEMINI_SANDBOX", backend)
+		}
+		if e.managed == "agy" {
+			help, err := managedCommand(ctx, e, "--help")
+			if err != nil || !strings.Contains(help, "--sandbox") || !strings.Contains(help, "--new-project") {
+				fail("当前 Agy 不支持工作区沙箱，请更新后重试")
+				return
+			}
+		}
+	}
 	promptJob.Task += taskDirectoryContext(c, routerDir, approved, project.dir)
 	var d modelDiscovery
 	if j.Engine == "agy" {
@@ -1068,18 +1178,8 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	if j.Engine == "agy" {
 		args = project.agyArguments(args, promptJob.SessionRef)
 	}
-	executionRoot := approved
-	if box != nil {
-		executionRoot = containerWork
-	}
-	if box == nil && j.Engine == "codex" && approved != routerDir && promptJob.SessionRef != "" {
-		extra := []string{"-c", "sandbox_workspace_write.writable_roots=[" + strconv.Quote(executionRoot) + "]"}
-		args = append(append(append([]string{}, args[:len(args)-2]...), extra...), args[len(args)-2:]...)
-	}
-	if j.Engine == "agy" && approved != routerDir && promptJob.SessionRef != "" {
-		// On resume, explicitly include the checked target workspace only;
-		// never grant the shared skill cache or state directory.
-		args = append(append(append([]string{}, args[:len(args)-1]...), "--add-dir", executionRoot), args[len(args)-1:]...)
+	if box != nil && j.Engine == "agy" && promptJob.SessionRef != "" {
+		args = slices.Insert(args, len(args)-1, "--add-dir", containerWork)
 	}
 	if firstLaunch {
 		if err := consumePreLaunchSession(c, j.ID); err != nil {
@@ -1185,8 +1285,27 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		// Pre-launch rejection has no writer: let box.end clear the moved HOME.
 		box.uncertain = true
 	}
+	// Keep a bounded prefix for first-cause classification even when private
+	// adapters suppress all stderr from live progress and permission prompts.
+	var stderr boundedProbeOutput
+	cmd.Stderr = io.MultiWriter(cmd.Stderr, &stderr)
+	if c.shared == nil && target == "" && existingProjectDir(project.dir) != approved {
+		fail(grantRequired.Error())
+		return
+	}
+	if c.shared == nil && target != "" {
+		generation := c.grant(approved)
+		if generation == "" || existingProjectDir(project.dir) != project.dir || existingProjectDir(target) != approved || project.binding(generation) != binding {
+			fail(grantRequired.Error())
+			return
+		}
+	}
 	err, cleanupErr := injection.run(cmd, box, func() { conn.liveProgress.running(j.ID) })
 	result.flush()
+	if c.shared == nil && target != "" && project.binding(c.grant(approved)) != binding {
+		fail(grantRequired.Error())
+		return
+	}
 	if conn.workerUsage {
 		if u := result.usage.snapshot(saved, len(j.ResumeHistory)); u != nil {
 			_ = conn.send(protocol.Message{Type: "worker_usage", WorkerID: j.ID, Usage: u})
@@ -1197,7 +1316,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	if authOut.detected || authErr.detected {
-		fail("Agy 登录已失效，请重新登录")
+		failCode("agent_auth_expired", 0)
 		return
 	}
 	if sealed != nil {
@@ -1230,7 +1349,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		sessionRef = promptJob.SessionRef
 	}
 	if sealed == nil && sessionEngine && sessionRef != "" {
-		if err := saveWorkerSession(c, j.ID, j.Engine, sessionRef, result.usage.baseline()); err != nil {
+		if err := saveWorkerSession(c, j.ID, j.Engine, sessionRef, result.usage.baseline(), binding); err != nil {
 			fail("task session persistence failed")
 			return
 		}
@@ -1255,27 +1374,45 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		q.SessionRef = sessionRef
 		return q
 	}
+	exit := result.exitCode
+	var process *exec.ExitError
+	if errors.As(err, &process) {
+		exit = process.ExitCode()
+	}
 	if ctx.Err() == nil {
 		if reason := result.outcome.failure(); reason != "" {
 			fail(reason)
 			return
 		}
-		// Only the scrubbed final response is evidence, never raw diagnostics.
-		// Preserve structured process/adapter exits even on a normal CLI turn.
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() > 0 && result.summary != "" {
-			report = result.report
-			fail(fmt.Sprintf("agent exited unsuccessfully (code %d)\n%s", exit.ExitCode(), result.summary))
-			return
-		}
-		if result.exitCode != 0 {
-			report = result.report
-			fail(strings.TrimSpace(fmt.Sprintf("Exit code: %d\n%s", result.exitCode, result.summary)))
-			return
+		if err != nil || result.failed || exit != 0 || result.summary == "" && result.question == nil {
+			if err != nil && process == nil {
+				failCode("agent_start_failed", 0)
+				return
+			}
+			code := protocol.DiagnosticCode(result.redactCredentials(stderr.buf.String() + "\n" + result.failureDiagnostic))
+			if exit != 0 && result.summary != "" {
+				report = result.report
+				if code == "" {
+					code = "agent_exit_nonzero"
+				}
+				if protocol.WorkerSummaryFailure(result.summary) != "" && protocol.SafeFailureConclusion(result.summary) {
+					failure = protocol.ExecutionFailure(code, exit, false)
+					fail(fmt.Sprintf("Exit code: %d\n%s", exit, result.summary))
+					return
+				}
+			}
+			if code != "" {
+				failCode(code, exit)
+				return
+			}
 		}
 		if result.summary != "" && protocol.WorkerSummaryFailure(result.summary) != "" {
 			report = result.report
-			fail(result.summary)
+			if protocol.SafeFailureConclusion(result.summary) {
+				fail(result.summary)
+			} else {
+				failCode("execution_failed", protocol.WorkerExitCode(result.summary))
+			}
 			return
 		}
 		if result.blockedReason != "" {
@@ -1294,41 +1431,25 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			fallback = ""
 		}
 		if q := paths.permissionQuestion(result.redactCredentials(diagnostics), fallback); q != nil {
-			if c.shared == nil && j.Engine == "codex" && approved == routerDir && q.BlockedPath != "" {
+			if c.shared == nil && j.Engine == "codex" && approved == routerDir && c.grant(q.BlockedPath) != "" {
 				dir := q.BlockedPath
 				if info, e := os.Stat(dir); e != nil || !info.IsDir() {
 					dir = filepath.Dir(dir)
 				}
-				if safe, e := validateSafePath(c.StateDir, dir); e == nil {
-					return suspend(directoryDecision(safe), failurePermission)
+				if c.grant(dir) != "" {
+					return suspend(directoryDecision(dir), failurePermission)
 				}
 			}
 			return suspend(q, failurePermission)
 		}
 	}
-	if err != nil {
-		var exit *exec.ExitError
-		switch {
-		case ctx.Err() != nil:
-			fail("task execution cancelled or timed out")
-		case errors.As(err, &exit):
-			fail(fmt.Sprintf("agent exited unsuccessfully (code %d)", exit.ExitCode()))
-		default:
-			fail("agent execution failed")
-		}
+	if exit != 0 {
+		failure = protocol.ExecutionFailure("agent_exit_nonzero", exit, false)
+		fail(fmt.Sprintf("agent exited unsuccessfully (code %d)", exit))
 		return
 	}
-	if ctx.Err() != nil {
-		fail("task execution cancelled or timed out")
-		return
-	}
-	if result.failed {
-		if result.summary != "" {
-			report = result.report
-			fail(result.summary)
-		} else {
-			fail("agent reported unsuccessful completion")
-		}
+	if ctx.Err() != nil || err != nil || result.failed {
+		failCode("execution_failed", 0)
 		return
 	}
 	summary := strings.TrimSpace(result.summary)
@@ -1337,13 +1458,15 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	report = result.report
-	if finish("succeeded", summary) && c.shared == nil {
+	if finish("succeeded", summary) && c.shared == nil && target != "" {
 		rememberApprovedPath(c.StateDir, project.dir, j.Engine)
 	}
 	return
 }
 
 type tokenSource struct {
+	registered  atomic.Bool
+	local       config
 	updater     atomic.Pointer[connection]
 	current     atomic.Value
 	updates     chan struct{}
@@ -1368,18 +1491,22 @@ func (t *tokenSource) set(token string) {
 }
 func (t *tokenSource) read(r io.Reader) {
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 4096), 64<<10)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
 	for scanner.Scan() {
 		var update struct {
-			Token        string `json:"token"`
-			UpdateStatus string `json:"update_status"`
-			ConnectionID string `json:"connection_id"`
-			RequestID    string `json:"request_id"`
-			CacheID      string `json:"cache_id"`
-			CacheAction  string `json:"cache_action"`
+			Token        string         `json:"token"`
+			UpdateStatus string         `json:"update_status"`
+			ConnectionID string         `json:"connection_id"`
+			RequestID    string         `json:"request_id"`
+			CacheID      string         `json:"cache_id"`
+			CacheAction  string         `json:"cache_action"`
+			Folders      *folderRequest `json:"folders"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &update) == nil {
 			t.set(update.Token)
+			if update.Folders != nil {
+				t.handleFolders(*update.Folders)
+			}
 			if c := t.updater.Load(); c != nil && update.UpdateStatus != "" && c.generation == update.ConnectionID {
 				_ = c.send(protocol.Message{Type: "update_status", Status: update.UpdateStatus, RequestID: update.RequestID})
 			}
@@ -1403,6 +1530,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	c.discovery = &agentDiscovery{box: c.toolbox}
 	c.agyModels = &samples.agyModels
 	registration := samples.nodeSnapshot(ctx, c, true)
+	c.projectFolders(&registration)
 	osVersion := cachedOSVersion()
 	registration.OSVersion = osVersion
 	u, _ := url.Parse(c.Server)
@@ -1459,6 +1587,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	if m.Type != "registered" || m.NodeID != c.NodeID {
 		return errors.New("registration rejected")
 	}
+	tokens.registered.Store(true)
 	log.Printf("registered device %s (%s)", c.NodeID, strings.Join(names, ", "))
 	conn.progress = m.WorkerProgress
 	conn.workerUsage = m.SupportsWorkerUsage
@@ -1488,6 +1617,10 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	}
 	latest.Store(&initial)
 	syncNow := make(chan struct{}, 1)
+	var folderChanges <-chan struct{}
+	if c.folders != nil {
+		folderChanges = c.folders.changed
+	}
 	wg.Go(func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
@@ -1516,7 +1649,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		m.mu.Lock()
 	}
 	cache.restoreWorkerPins()
-	queue := &workerQueue{telemetry: samples, ctx: child, config: c, cache: cache, conn: conn, wg: &wg, running: map[string]context.CancelFunc{}, canceled: map[string]bool{}}
+	queue := &workerQueue{telemetry: samples, ctx: child, config: c, cache: cache, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}
 	if m := tokens.maintenance; m != nil {
 		m.queue = queue
 		m.mu.Unlock()
@@ -1587,8 +1720,10 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 				return
 			case <-ticker.C:
 			case <-syncNow:
+			case <-folderChanges:
 			}
 			message := *latest.Load()
+			c.projectFolders(&message)
 			message.OSVersion = osVersion
 			if samples.heartbeat(conn, message) != nil {
 				ws.Close()
@@ -1738,6 +1873,7 @@ func main() {
 			log.Fatal("local desktop skill cache is busy")
 		}
 		defer lock.Close()
+		tokens.local = c
 		tokens.maintenance = &desktopCacheMaintenance{stateDir: c.StateDir, stateInfo: info}
 	}
 	go func() {

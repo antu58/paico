@@ -23,11 +23,16 @@ test("659 Pi runs native workspace tools via the proxy without persisting creden
   const claims={"https://api.openai.com/auth":{chatgpt_account_id:"fixture"}};
   const codex="fixture."+btoa(JSON.stringify(claims))+".fixture";
   const tools=[["write",{path:"test.txt",content:"worker"}],["bash",{command:"printf ' done' >> test.txt"}],["read",{path:"test.txt"}]];
-  let step=0,reflect=false;
+  let step=0,reflect=false,expired=false;
   const upstream=https.createServer({cert:await readFile(ca),key:await readFile(key)},async(req,res)=>{
     if(req.method!=="POST"){res.writeHead(404).end();return}
     const raw=await buffer(req);
     const body=JSON.parse(req.headers["content-encoding"]==="zstd"?zstdDecompressSync(raw):raw);
+    if(expired){
+      res.writeHead(401,{"content-type":"application/json"});
+      res.end(JSON.stringify({error:{message:"Unauthorized "+secret,type:"invalid_api_key"}}));
+      return;
+    }
     if(req.url.includes("/responses")){
       assert.ok(req.headers.authorization==="Bearer "+codex);
       assert.equal(body.reasoning.effort,"high");
@@ -115,6 +120,10 @@ test("659 Pi runs native workspace tools via the proxy without persisting creden
   assert.notEqual((await once(reflected,"close"))[0],0);
   assert.ok(!(await transcript).includes(secret));
   assert.ok(!(await readdir(cwd)).includes("leak.txt"));
+  expired=true;
+  const failed=run(),stdout=text(failed.stdout),stderr=text(failed.stderr);
+  assert.notEqual((await once(failed,"close"))[0],0);
+  assert.ok((await stderr)==="HTTP 401" && !(await stdout).includes(secret),"671 only the fixed authentication marker may leave Pi");
   for(const file of await readdir(cwd,{recursive:true,withFileTypes:true}))if(file.isFile()){
     assert.notEqual(file.name,"auth.json");
     const data=await readFile(join(file.parentPath,file.name));

@@ -1,0 +1,124 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/server/internal/region"
+)
+
+var dispatchCodes = map[string]string{
+	"node_offline": "device_offline", "device offline": "device_offline", "device reconnecting": "device_offline",
+	"update_required": "device_update_required", "updating": "device_updating",
+	"agent is unavailable": "agent_unhealthy", "cloud_agent_setup_required": "cloud_provider_unavailable",
+	"absolute execution directory required": "invalid_directory", "invalid_directory": "invalid_directory",
+	"folder_grant_required": "folder_grant_required", "grant_required": "folder_grant_required",
+}
+
+// Keep legacy HTTP route codes and choices for clients, but never expose
+// route options, aliases or arbitrary error strings to a model on rejection.
+func modelDispatchError(w http.ResponseWriter) {
+	v := recover()
+	if v == nil {
+		return
+	}
+	switch e := v.(type) {
+	case executionRouteError:
+		if e.failure != nil {
+			jsonOut(w, 409, e.failure)
+			return
+		}
+	case apiError:
+		key, _, _ := strings.Cut(strings.ToLower(e.message), ":")
+		if code := dispatchCodes[key]; code != "" {
+			jsonOut(w, e.status, protocol.ExecutionFailure(code, 0, region.Language(w.Header().Get("Content-Language")) == region.English))
+			return
+		}
+	}
+	panic(v)
+}
+
+// Diagnose a rejected route only. Never use probe details to override the
+// live generation, account, or engine readiness checks that rejected it.
+func dispatchFailure(ctx context.Context, q querier, user string, route executionRoute) *protocol.WorkerFailure {
+	lang := userLanguage(ctx, q, user)
+	en := lang == region.English
+	code := dispatchCodes[route.Status]
+	if code != "" {
+		return protocol.ExecutionFailure(code, 0, en)
+	}
+	if route.Status != "agent_unavailable" {
+		return nil // A choice between devices is not an engine fault.
+	}
+	if route.NodeID == "cloud" {
+		return protocol.ExecutionFailure("cloud_provider_unavailable", 0, en)
+	}
+	if route.NodeID == "" {
+		return protocol.ExecutionFailure("device_unavailable", 0, en)
+	}
+	if len(route.Candidates) > 1 && route.Engine == "" {
+		return protocol.ExecutionFailure("agent_selection_required", 0, en)
+	}
+	// With no default, diagnose an installed tool before an absent one.
+	var raw []byte
+	var enabled bool
+	must(q.QueryRowContext(ctx, `SELECT coalesce(p,'{}'),coalesce(a.enabled,false) FROM agent_nodes n
+		LEFT JOIN LATERAL jsonb_array_elements(n.agent_probes) p ON ($3='' OR p->>'engine'=$3)
+		LEFT JOIN node_agents a ON (a.user_id,a.node_id,a.engine)=(n.user_id,n.id,p->>'engine')
+		WHERE n.user_id=$1 AND n.id=$2 ORDER BY p->>'found' DESC,p->>'available' DESC,a.enabled DESC NULLS LAST,p->>'engine' LIMIT 1`, user, route.NodeID, route.Engine).Scan(&raw, &enabled))
+	var probe protocol.AgentProbeStatus
+	must(json.Unmarshal(raw, &probe))
+	p := cleanAgentProbe(probe)
+	switch p.Status {
+	case "not_installed":
+		code = "agent_not_installed"
+	case "needs_login":
+		code = "agent_not_logged_in"
+	case "update_required":
+		code = "agent_update_required"
+	default:
+		code = "agent_unhealthy"
+		if p.Available && !enabled {
+			code = "agent_disabled"
+		}
+	}
+	f := protocol.ExecutionFailure(code, 0, en)
+	if p.Found || route.Engine != "" {
+		f.Engine = firstConfigured(route.Engine, p.Engine)
+	}
+	if code == "agent_unhealthy" {
+		if reason := map[string]string{
+			"self_test":   localized(lang, "执行工具自检失败。", "The execution tool failed its self-test."),
+			"auth_check":  localized(lang, "无法核实执行工具的登录状态。", "Could not verify the tool's sign-in status."),
+			"checking":    localized(lang, "执行工具仍在体检。", "The execution tool is still being checked."),
+			"unsupported": localized(lang, "当前系统不支持该执行工具。", "This system does not support the tool."),
+		}[p.Reason]; reason != "" {
+			f.Reason = reason
+		}
+	}
+	return f
+}
+
+// The existing card trigger copies log_summary to both the immutable request
+// and its receipt. Keep the first line human-readable for the chat preview.
+func failureSummary(f *protocol.WorkerFailure) string {
+	return f.Reason + "\n[" + f.Code + "] " + f.SuggestedAction
+}
+
+func storedFailure(status, summary string) *protocol.WorkerFailure {
+	if status == "canceled" {
+		return protocol.ExecutionFailure("execution_canceled", 0, !containsHan(summary))
+	}
+	if status != "failed" {
+		return nil
+	}
+	if _, tail, ok := strings.Cut(summary, "\n["); ok {
+		if code, _, ok := strings.Cut(tail, "] "); ok {
+			return protocol.ExecutionFailure(code, protocol.WorkerExitCode(summary), !containsHan(summary))
+		}
+	}
+	return protocol.LegacyFailure(summary, !containsHan(summary))
+}

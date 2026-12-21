@@ -188,7 +188,7 @@ func recoverHTTP(next http.Handler) http.Handler {
 					}
 					jsonOut(w, 409, map[string]string{"code": "SESSION_ENGINE_UNAVAILABLE", "error": e.Error()})
 				case executionRouteError:
-					jsonOut(w, 409, map[string]any{"error": e.route.Message, "code": strings.ToUpper(e.route.Status), "execution_route": e.route})
+					jsonOut(w, 409, map[string]any{"error": e.route.Message, "code": strings.ToUpper(e.route.Status), "execution_route": e.route, "failure": e.failure})
 				case versionConflict:
 					jsonOut(w, 409, map[string]any{"code": "VERSION_CONFLICT", "error": "stale " + e.field, e.field: e.current, "current_" + e.field: e.current})
 				case apiError:
@@ -613,6 +613,7 @@ func (a *app) routes() []route {
 	add("POST", base+"/nodes/{nodeId}/agents/{agentId}/reset-credits/consume", "consumeCodexResetCredit", a.codexResetCredits)
 	add("DELETE", base+"/nodes/{nodeId}", "deleteNode", a.deleteNode)
 	add("PATCH", base+"/nodes/{nodeId}", "updateNode", a.updateNode)
+	add("POST", base+"/nodes/{nodeId}/update", "triggerNodeUpdate", a.triggerNodeUpdate)
 	add("GET", base+"/bots/{id}/memory", "getMemory", a.memory)
 	add("POST", base+"/bots/{id}/memory", "appendMemory", a.memory)
 	add("PUT", base+"/bots/{id}/memory", "replaceMemory", a.memory)

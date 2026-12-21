@@ -75,6 +75,7 @@ async function verify(page,width,theme,lang){
  await shot("draft");
  const detail=btn(mobile?t("展开 派派详情","Expand Pai Details"):t("展开派派详情","Expand Pai Details"));
  await detail.click();await loc(".bot-panel").waitFor();
+ await loc(".bot-panel").getByRole("button",{name:t("历史会话","Chat history"),exact:true}).click();
  const previews=loc(".bot-panel .draft-preview");
  assert.deepEqual(await previews.allTextContents(),[t("[草稿] 未发送的草稿","[Draft] Unsent draft"),t("[草稿] History unsent","[Draft] History unsent")]);
  assert.equal(await loc(".all-session-row").first().locator(".session-delete").count(),0);

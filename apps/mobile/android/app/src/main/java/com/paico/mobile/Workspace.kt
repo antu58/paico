@@ -147,7 +147,8 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 val agent_probes: List<AgentProbe> = emptyList(),
                 @SerializedName("os_version") val osVersion: String? = null,
                 val alias: String = "", val tools: List<DeviceTool> = emptyList(),
-                val node_update: NodeUpdate? = null, val auto_update: Boolean = false, val update_status: String? = null) {
+                val node_update: NodeUpdate? = null, val auto_update: Boolean = false, val update_status: String? = null,
+                val working_folders: List<String> = emptyList()) {
     val showsDeviceTools get() = owned == true && !isTemporary && device_type in setOf("cloud", "desktop", "server")
     val displayName get() = alias.trim().ifBlank { name }
     val canRename get() = owned == true && !isTemporary
@@ -184,7 +185,8 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 row.rows("agent_probes").map(AgentProbe::from),
                 row.get("os_version")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
                     ?.asString?.trim()?.takeIf { it.isNotEmpty() }, row.str("alias"), row.deviceTools().orEmpty(),
-                row.obj("node_update")?.decode<NodeUpdate>(), row.str("auto_update") == "true", row.str("update_status").ifBlank { null })
+                row.obj("node_update")?.decode<NodeUpdate>(), row.str("auto_update") == "true", row.str("update_status").ifBlank { null },
+                row.get("working_folders")?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty())
         }
     }
 }

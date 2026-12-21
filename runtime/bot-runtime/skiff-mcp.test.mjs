@@ -25,6 +25,19 @@ async function rpc(url,token,method,params={},notification=false,id=1){
   return {status:response.status,body:response.status===202?null:await response.json()};
 }
 
+test("671 device rejection exposes only structured remediation, not route diagnostics",async()=>{
+  const failure={code:"agent_not_logged_in",reason:"执行工具尚未登录。",suggested_action:"请在设备中登录。",engine:"codex",node_name:"Laptop"};
+  const core=http.createServer((req,res)=>json(res,409,{...failure,reason:failure.reason+"\nCookie: private",error:"private",execution_route:{message:"private"}}));
+  const mcp=await startSkiffMCP({callback:await listen(core),log:()=>{}});
+  try{
+    const token=mcp.issueGrant(body());
+    const {body:{result}}=await rpc(mcp.url,token,"tools/call",{name:"send_card",arguments:{to:"device:Laptop",description:"fixture"}});
+    assert.equal(result.isError,true);
+    assert.deepEqual(JSON.parse(result.content[0].text),failure);
+    assert.deepEqual(result.structuredContent,failure);
+  }finally{await mcp.close();await close(core)}
+});
+
 test("side effects forward a stable typed operation independent of the HTTP attempt",async()=>{
   const received=[];
   const core=http.createServer((req,res)=>{received.push(req.headers["x-skiff-tool-operation"]);json(res,202,{worker_id:"fixture"})});

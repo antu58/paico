@@ -88,7 +88,7 @@ const chatCardProjection = cardFields + `
     CASE WHEN NOT (` + referenceCard + `) THEN c.progress_note END AS progress_note,
     CASE WHEN NOT c.need_callback AND NOT ` + chatResult + ` THEN left(c.result_summary,1600) END AS result_summary,
     CASE WHEN ` + chatResult + ` AND coalesce(original.status,c.status) IN ('failed','canceled')
-        AND ` + resultLine + ` ~ '^[[:alnum:]][[:alnum:] ，。！？：、,.!?:;-]{0,71}$'
+        AND ` + resultLine + ` ~ '^[[:alnum:]\u4E00-\u9FFF][[:alnum:]\u4E00-\u9FFF ，。！？：、,.!?:;-]{0,71}$'
         THEN ` + resultLine + ` END AS reason,
     CASE WHEN ` + chatResult + ` AND (c.from_kind='device' OR c.to_kind='device') THEN
         (SELECT report_id FROM task_reports r WHERE (r.user_id,r.task_id,r.worker_id)=(c.user_id,c.task_id,coalesce(c.reply_to_card_id,c.id))
@@ -235,6 +235,18 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 		bot = call.Bot
 	}
 	result := a.taskList(ctx, call.Actor.UserID, project, bot, session, status, i)
+	var tasks []map[string]any
+	must(json.Unmarshal(result["tasks"].(json.RawMessage), &tasks))
+	for _, task := range tasks {
+		for _, value := range task["activities"].([]any) {
+			row := value.(map[string]any)
+			if row["activity_type"] == "device_run" && (row["status"] == "failed" || row["status"] == "canceled") {
+				f := storedFailure(row["status"].(string), row["summary"].(string))
+				row["failure"], row["summary"] = f, f.Reason
+			}
+		}
+	}
+	result["tasks"] = tasks
 	if pass.internal && (i["task_id"] != nil || i["task_code"] != nil) {
 		result["reports"] = many(ctx, a.db, `SELECT r.report_id,r.worker_id AS activity,r.task_epoch,r.report_chars,r.received_bytes AS report_bytes,r.filename,r.created_at
 				FROM task_reports r JOIN items i ON (i.user_id,i.id)=(r.user_id,r.task_id)

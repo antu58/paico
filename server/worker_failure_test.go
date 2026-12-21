@@ -1,0 +1,145 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+func Test671FolderGrantRejection(t *testing.T) {
+	for _, marker := range []string{"FOLDER_GRANT_REQUIRED", "GRANT_REQUIRED"} {
+		w := httptest.NewRecorder()
+		func() {
+			defer modelDispatchError(w)
+			fail(403, marker+": /Users/private")
+		}()
+		var f protocol.WorkerFailure
+		must(json.Unmarshal(w.Body.Bytes(), &f))
+		if w.Code != 403 || f.Code != "folder_grant_required" || f.SuggestedAction == "" || strings.Contains(w.Body.String(), "private") {
+			t.Fatal("folder rejection exposed a path or lost its action")
+		}
+	}
+}
+
+func Test671DispatchRejection(t *testing.T) {
+	f, _, mid := personalFixture(t)
+	memoryDeviceDispatcher(t, f, mid)
+	ctx, db := f.ctx, f.a.db
+	reject := func(device, path, code string, status int) {
+		t.Helper()
+		args := map[string]string{"to": "device:" + device, "description": "fixture"}
+		if path != "" {
+			args["local_path"] = path
+		}
+		out := f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": args}, status)
+		if out["code"] != code || out["reason"] == nil || out["suggested_action"] == nil || strings.Contains(string(mustJSON(out)), "private") || strings.HasPrefix(code, "agent_") && out["engine"] != "codex" {
+			t.Fatalf("expected %s, got %v", code, out)
+		}
+	}
+	reject("My laptop", "private/relative", "invalid_directory", 400)
+	for _, tc := range []struct{ status, reason, code string }{
+		{"not_installed", "", "agent_not_installed"}, {"needs_login", "", "agent_not_logged_in"},
+		{"update_required", "", "agent_update_required"}, {"unavailable", "self_test", "agent_unhealthy"},
+		{"unavailable", "private", "agent_unhealthy"}, {"update_available", "", "agent_disabled"},
+	} {
+		p := cleanAgentProbe(protocol.AgentProbeStatus{Engine: "codex", Managed: true, Version: "1.0.0", Found: tc.status != "not_installed", Available: true, Runnable: true, Status: tc.status, Reason: tc.reason})
+		exec(ctx, db, "UPDATE agent_nodes SET agent_probes=$1 WHERE id='test-device'", probeJSON([]protocol.AgentProbeStatus{p}))
+		exec(ctx, db, "UPDATE node_agents SET enabled=$1,ready=false WHERE node_id='test-device'", tc.code != "agent_disabled")
+		reject("My laptop", "", tc.code, 409)
+	}
+	exec(ctx, db, "UPDATE agent_nodes SET default_worker_engine=NULL WHERE id='test-device'")
+	reject("My laptop", "", "agent_disabled", 409)
+	exec(ctx, db, "UPDATE agent_nodes SET online=false WHERE id='test-device'")
+	reject("My laptop", "", "device_offline", 409)
+	exec(ctx, db, "UPDATE agent_nodes SET supports_agents=true,online=true WHERE id='cloud'")
+	reject("cloud", "", "cloud_provider_unavailable", 409)
+	f.fact("SELECT 1 WHERE NOT EXISTS(SELECT FROM workers)")
+}
+
+func Test671OfflineClientCompatibility(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	bot := id()
+	exec(t.Context(), f.a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Bot','file','avatar.webp')", f.p.UserID, bot)
+	exec(t.Context(), f.a.db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'offline',$2,'Offline','desktop')", f.p.UserID, f.p.Subject)
+	w := f.call(f.p.Subject, "POST", "/bots/"+bot+"/workers", "dispatchWorker", `{"task":"test","node_id":"offline"}`)
+	assertProbeHTTP(t, w, 409, "NODE_OFFLINE")
+	var out struct{ Failure protocol.WorkerFailure }
+	must(json.Unmarshal(w.Body.Bytes(), &out))
+	if out.Failure.Code != "device_offline" || out.Failure.Reason == "" || out.Failure.SuggestedAction == "" {
+		t.Fatal("missing structured device error")
+	}
+}
+
+func Test671BackgroundFailureReceipt(t *testing.T) {
+	for _, origin := range []string{"schedule", "collaboration"} {
+		t.Run(origin, func(t *testing.T) {
+			f := newCollaborationFixture(t)
+			if origin == "schedule" {
+				queuedOccurrence(t, f, f.p, f.bots[0], false)
+			} else {
+				f.send(f.sender, f.bots[1], nil, 202)
+			}
+			parent, _ := f.claim()
+			worker := id()
+			exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status,task_id,collaboration_id,root_origin)
+				SELECT user_id,$2,to_bot_id,'cloud','pi','fixture',target_session_id,'running',task_id,id,origin FROM task_cards WHERE id=$1`, parent.ID, worker)
+			if !f.a.collaborationDispatcher().saveOutcome(parent, chatModelReply{}, nil) {
+				t.Fatal("did not park parent")
+			}
+			exec(f.ctx, f.a.db, "UPDATE workers SET status='failed',log_summary=$2 WHERE id=$1", worker, failureSummary(protocol.ExecutionFailure("agent_rate_limited", 0, true)))
+			wake, _ := f.claim()
+			if wake.WorkerID != worker || wake.Session != parent.Session || !strings.Contains(wake.Prompt, `"code":"agent_rate_limited"`) || !strings.Contains(wake.Prompt, `"suggested_action":"Retry later`) {
+				t.Fatal("background receipt lost failure or session")
+			}
+		})
+	}
+}
+
+func Test671FailureReceipt(t *testing.T) {
+	for _, tc := range []struct{ name, code string }{{"structured", "agent_auth_expired"}, {"legacy", "agent_exit_nonzero"}, {"unknown", "execution_failed"}, {"grant", "folder_grant_required"}, {"legacy-grant", "folder_grant_required"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _, _ := personalFixture(t)
+			ctx, a := f.ctx, f.a
+			a.nodes = map[string]*nodeConn{}
+			connect, closeSocket := reauditSocket(t, a, f.p, "codex")
+			ws := connect("fixture")
+			defer closeSocket(ws, "fixture")
+			exec(ctx, a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'fixture',$2,'codex','Codex',true,true) ON CONFLICT(user_id,node_id,engine) DO UPDATE SET enabled=true,ready=true", f.p.UserID, id())
+			out := f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "device:fixture", "description": "fixture"}}, 202)
+			job := readSharedDispatch(t, ws).Job
+			frame := map[string]any{"type": "worker_result", "worker_id": job.ID, "status": "failed", "log": "agent exited unsuccessfully (code 7)\nCookie: private\n/Users/private"}
+			if tc.name == "legacy-grant" {
+				frame["log"] = protocol.GrantRequired
+			} else if tc.name != "legacy" {
+				code := tc.code
+				if tc.name == "unknown" {
+					code = "/Users/private"
+				}
+				frame["failure"] = map[string]string{"code": code, "reason": "private", "suggested_action": "private"}
+			}
+			must(ws.WriteJSON(frame))
+			reauditHeartbeat(t, ws)
+			list := f.tool(f.sender, "use_action", map[string]any{"action": "tasks.list", "input": map[string]any{"task_id": out["task_id"]}}, 200)
+			exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
+			wake, _ := f.claim()
+			f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND description='' AND result_summary IS NULL AND reason IS NOT NULL AND length(reason)<72", wake.ID)
+			if wake.WorkerID != job.ID || wake.Kind != "receipt" {
+				t.Fatal("wrong receipt")
+			}
+			var event map[string]any
+			must(json.Unmarshal([]byte(strings.Split(wake.Prompt, "\n")[0]), &event))
+			for _, value := range []any{event, list} {
+				body := string(mustJSON(value))
+				if tc.code == "folder_grant_required" && !strings.Contains(body, "这台电脑上选择工作文件夹") && !strings.Contains(body, "working folder on this computer") {
+					t.Fatal("missing local grant action")
+				}
+				if !strings.Contains(body, `"code":"`+tc.code+`"`) || !strings.Contains(body, `"suggested_action":`) || strings.Contains(body, "private") || strings.Contains(wake.Prompt, "private") {
+					t.Fatalf("unsafe or incomplete failure: %s", body)
+				}
+			}
+		})
+	}
+}

@@ -17,13 +17,13 @@ func TestDurableWorkerCommandAckAndQueuedReplay(t *testing.T) {
 	m := protocol.Message{Type: protocol.WorkerResume, WorkerID: j.ID, CommandID: "command-one", DecisionID: "decision-one", Job: &j, Decision: &j.ResumeHistory[0]}
 	makeQueue := func(ctx context.Context, wg *sync.WaitGroup) (*workerQueue, <-chan protocol.Message) {
 		conn, frames := workerSocket(t)
-		return &workerQueue{ctx: ctx, config: c, cache: &cache{root: filepath.Join(c.StateDir, "skill-cache")}, conn: conn, wg: wg, running: map[string]context.CancelFunc{}, canceled: map[string]bool{}}, frames
+		return &workerQueue{ctx: ctx, config: c, cache: &cache{root: filepath.Join(c.StateDir, "skill-cache")}, conn: conn, wg: wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}, frames
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	first, frames := makeQueue(ctx, &wg)
 	// All slots are occupied; accepting cannot execute the queued job.
-	first.running["one"], first.running["two"] = func() {}, func() {}
+	first.running["one"], first.running["two"] = func(error) {}, func(error) {}
 	if err := first.accept(m); err != nil {
 		t.Fatal(err)
 	}
@@ -115,11 +115,11 @@ func TestDurableWorkerCancelBeforeStartAndRunning(t *testing.T) {
 	conn, frames := workerSocket(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
-	q := &workerQueue{ctx: ctx, config: c, cache: &cache{root: filepath.Join(c.StateDir, "skill-cache")}, conn: conn, wg: &wg, running: map[string]context.CancelFunc{}, canceled: map[string]bool{}}
+	q := &workerQueue{ctx: ctx, config: c, cache: &cache{root: filepath.Join(c.StateDir, "skill-cache")}, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}
 	defer func() { cancel(); wg.Wait() }()
 	j.ResumeHistory = []protocol.WorkerDecisionPayload{{QuestionID: "question", OptionID: "retry"}}
 	resume := protocol.Message{Type: protocol.WorkerResume, WorkerID: j.ID, CommandID: "queued", DecisionID: "decision", Job: &j, Decision: &j.ResumeHistory[0]}
-	q.running["one"], q.running["two"] = func() {}, func() {}
+	q.running["one"], q.running["two"] = func(error) {}, func(error) {}
 	if err := q.accept(resume); err != nil {
 		t.Fatal(err)
 	}
@@ -190,11 +190,11 @@ func TestDurableWorkerReconcileDropsQueuedCommand(t *testing.T) {
 			var wg sync.WaitGroup
 			makeQueue := func(ctx context.Context) (*workerQueue, <-chan protocol.Message) {
 				conn, frames := workerSocket(t)
-				return &workerQueue{ctx: ctx, config: c, cache: &cache{root: filepath.Join(c.StateDir, "skill-cache")}, conn: conn, wg: &wg, running: map[string]context.CancelFunc{}, canceled: map[string]bool{}}, frames
+				return &workerQueue{ctx: ctx, config: c, cache: &cache{root: filepath.Join(c.StateDir, "skill-cache")}, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}, frames
 			}
 			ctx, stop := context.WithCancel(context.Background())
 			first, frames := makeQueue(ctx)
-			first.running["one"], first.running["two"] = func() {}, func() {}
+			first.running["one"], first.running["two"] = func(error) {}, func(error) {}
 			m := protocol.Message{Type: protocol.WorkerResume, WorkerID: j.ID, CommandID: "queued", DecisionID: "decision", Job: &j, Decision: &j.ResumeHistory[0]}
 			if err := first.accept(m); err != nil {
 				t.Fatal(err)
@@ -249,9 +249,9 @@ func TestSaturatedQueueRetryIsFirstLaunch(t *testing.T) {
 	conn, frames := workerSocket(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
-	q := &workerQueue{ctx: ctx, config: c, cache: &cache{root: filepath.Join(c.StateDir, "skill-cache")}, conn: conn, wg: &wg, running: map[string]context.CancelFunc{}, canceled: map[string]bool{}}
+	q := &workerQueue{ctx: ctx, config: c, cache: &cache{root: filepath.Join(c.StateDir, "skill-cache")}, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}
 	defer func() { cancel(); wg.Wait() }()
-	q.running["slot1"], q.running["slot2"] = func() {}, func() {}
+	q.running["slot1"], q.running["slot2"] = func(error) {}, func(error) {}
 	q.pending = make([]queuedWorker, workerQueueLimit)
 	q.submit(j, "")
 	requireFrame(t, frames, protocol.WorkerRunning, j.ID)

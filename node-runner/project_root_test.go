@@ -42,7 +42,9 @@ func newProjectFixture(t *testing.T) projectFixture {
 	state := testDir(t, filepath.Join(base, "state"))
 	router := testDir(t, filepath.Join(state, "router-bot"))
 	repo := testDir(t, filepath.Join(base, "repo"))
-	return projectFixture{c: config{StateDir: state}, home: home, base: base, repo: repo, router: router}
+	c := config{StateDir: state}
+	grantFixture(t, &c, repo)
+	return projectFixture{c: c, home: home, base: base, repo: repo, router: router}
 }
 
 func writeCodexProjects(t *testing.T, home string, paths ...string) {
@@ -122,6 +124,7 @@ func TestCodexNativeProjectRegisteredAndGitFallback(t *testing.T) {
 func TestCodexNativeProjectRejectsBroadAndHiddenRoots(t *testing.T) {
 	f := newProjectFixture(t)
 	root := testDir(t, filepath.Join(f.home, "work"))
+	grantFixture(t, &f.c, root)
 	approved := testDir(t, filepath.Join(root, "child"))
 	testDir(t, filepath.Join(f.home, ".git"))
 	// Neither home nor its Git marker is a project root; neither is a sibling
@@ -139,14 +142,14 @@ func TestCodexNativeProjectRejectsBroadAndHiddenRoots(t *testing.T) {
 	if got := resolveNativeProject(f.c, f.router, hiddenChild, "codex"); got.dir != hiddenChild {
 		t.Fatalf("hidden root adopted: %+v", got)
 	}
-	// Canonical registered paths match canonical descendants.
+	// A registration outside the grant is ignored, even if it links into it.
 	visibleAlias := filepath.Join(f.home, "alias")
 	if err := os.Symlink(root, visibleAlias); err != nil {
 		t.Fatal(err)
 	}
 	writeCodexProjects(t, f.home, visibleAlias)
-	if got := resolveNativeProject(f.c, f.router, approved, "codex"); got.dir != root {
-		t.Fatalf("registered symlink root did not canonicalize: %+v", got)
+	if got := resolveNativeProject(f.c, f.router, approved, "codex"); got.dir != approved {
+		t.Fatalf("ungranted alias adopted: %+v", got)
 	}
 	hiddenAlias := filepath.Join(f.home, ".alias")
 	if err := os.Symlink(root, hiddenAlias); err != nil {
@@ -187,6 +190,9 @@ func TestAgyNativeProjectSingleMultiAndDecodedFolders(t *testing.T) {
 	writeAgyProject(t, f.home, "broad", "broad", agyFolder(f.repo))
 	writeAgyProject(t, f.home, "single", "single", agyFolder(single))
 	writeAgyProject(t, f.home, "multi", "multi", agyGitFolder(chinese), agyFolder(other))
+	if got := resolveNativeProject(f.c, f.router, otherChild, "agy"); got.agyProjectID != "" || got.dir != otherChild {
+		t.Fatal(got)
+	}
 	writeAgyProject(t, f.home, "specific", "specific", agyFolder(nested))
 	writeAgyProject(t, f.home, "default", "default-cli-project", agyFolder(approved))
 	writeAgyProject(t, f.home, "empty", "empty")
@@ -195,9 +201,8 @@ func TestAgyNativeProjectSingleMultiAndDecodedFolders(t *testing.T) {
 	for _, tc := range []struct{ path, root, id string }{
 		{single, single, "single"},
 		{singleChild, single, "single"},
-		{chinese, chinese, "multi"},
+		{chinese, f.repo, "broad"},
 		{approved, nested, "specific"},
-		{otherChild, other, "multi"},
 	} {
 		got := resolveNativeProject(f.c, f.router, tc.path, "agy")
 		if got != (nativeProject{dir: tc.root, agyProjectID: tc.id}) {
@@ -205,7 +210,7 @@ func TestAgyNativeProjectSingleMultiAndDecodedFolders(t *testing.T) {
 		}
 		job := protocol.Job{Engine: "agy", Task: "fixture"}
 		args := got.agyArguments(arguments(job, engine{}, nil), "")
-		if !slices.Equal(args[:len(args)-1], []string{"--output-format", "stream-json", "--project", tc.id}) ||
+		if !slices.Equal(args[:len(args)-1], []string{"--output-format", "stream-json", "--sandbox", "--project", tc.id}) ||
 			!strings.HasPrefix(args[len(args)-1], "--print=") {
 			t.Fatalf("wrong Agy project flags: %q", args)
 		}
@@ -217,6 +222,7 @@ func TestNativeProjectFallbackAndCloudIsolation(t *testing.T) {
 	child := testDir(t, filepath.Join(f.repo, "child"))
 	testDir(t, filepath.Join(f.repo, ".git"))
 	plain := testDir(t, filepath.Join(f.base, "plain"))
+	grantFixture(t, &f.c, plain)
 	writeAgyProject(t, f.home, "empty", "empty")
 	writeAgyProject(t, f.home, "default", "default-cli-project", agyFolder(child))
 	writeAgentFixture(t, f.home, ".gemini/config/projects/broken.json", "{broken", 0600)
@@ -227,7 +233,7 @@ func TestNativeProjectFallbackAndCloudIsolation(t *testing.T) {
 		}
 		job := protocol.Job{Engine: "agy", Task: "fixture"}
 		args := p.agyArguments(arguments(job, engine{}, nil), "")
-		if !slices.Equal(args[:len(args)-1], []string{"--output-format", "stream-json", "--new-project"}) {
+		if !slices.Equal(args[:len(args)-1], []string{"--output-format", "stream-json", "--sandbox", "--new-project"}) {
 			t.Fatalf("wrong Agy new project flags: %q", args)
 		}
 		job.SessionRef = "saved"
@@ -300,9 +306,9 @@ esac`, next, first)
 					t.Fatal(err)
 				}
 				args := strings.Split(strings.TrimSuffix(string(body), "\x00"), "\x00")
-				want := []string{"--output-format", "stream-json"}
+				want := []string{"--output-format", "stream-json", "--sandbox"}
 				if resume {
-					want = append(want, "--resume", ref, "--add-dir", j.Path)
+					want = append(want, "--resume", ref)
 				} else if tc.registered {
 					want = append(want, "--project", "project-fixture")
 				} else {

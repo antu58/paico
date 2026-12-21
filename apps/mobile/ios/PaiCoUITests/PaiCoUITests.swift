@@ -3135,6 +3135,8 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertEqual(toggle.value as? String, "0")
             toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
             XCTAssertEqual(toggle.value as? String, "1")
+            XCTAssertTrue(app.staticTexts["/Users/demo/Projects"].exists)
+            XCTAssertTrue(app.staticTexts["请在这台电脑上选择文件夹"].exists)
             screenshot("Remote update " + theme)
             app.terminate()
         }

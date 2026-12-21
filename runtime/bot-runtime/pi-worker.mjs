@@ -44,9 +44,19 @@ async function run(){
     });
     await session.prompt(process.argv[2]);
     const last = session.messages.at(-1);
-    if(last?.role!=="assistant" || last.stopReason!=="stop" || last.errorMessage)throw Error();
+    if(last?.role!=="assistant" || last.stopReason!=="stop" || last.errorMessage)throw Error(last?.errorMessage);
     const summary=last.content.filter(p=>p.type==="text").map(p=>p.text).join("\n");
     emit({type:"worker_result",summary:summary.replaceAll(credential.key ?? credential.access,"[redacted]")});
   }finally{session.dispose()}
 }
-run().catch(()=>{process.exitCode=1});
+run().catch(error=>{
+  // Never send provider bodies, stack traces, credentials or arbitrary codes.
+  const text=[error?.status,error?.message,error?.cause?.code].join(" ");
+  const marker=/insufficient[_ ]quota|quota exceeded|usage limit|credit balance|resource_exhausted/i.test(text)?"insufficient_quota":
+    /\b401\b|unauthorized|invalid[_ ](?:api[_ ]key|grant|token)|authentication[_ ]error|token expired/i.test(text)?"HTTP 401":
+    /\b429\b|rate[_ ]limit|too many requests/i.test(text)?"HTTP 429":
+    /timed out|timeout|etimedout/i.test(text)?"timeout":
+    /fetch failed|connection error|econn|enotfound|proxy|network/i.test(text)?"network error":"";
+  if(marker)process.stderr.write(marker);
+  process.exitCode=1;
+});

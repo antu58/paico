@@ -14,6 +14,7 @@ var sessionIDPattern = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$")
 type workerSession struct {
 	Engine    string       `json:"engine"`
 	Ref       string       `json:"session_ref"`
+	Binding   string       `json:"binding,omitempty"`
 	PreLaunch bool         `json:"pre_launch,omitempty"`
 	Usage     *usageCounts `json:"usage,omitempty"`
 }
@@ -89,19 +90,23 @@ func readSessionRef(c config, id, engine string) (string, error) {
 	s, err := readWorkerSession(c, id, engine)
 	return s.Ref, err
 }
-func saveWorkerSession(c config, id, engine, ref string, usage *usageCounts) error {
+func saveWorkerSession(c config, id, engine, ref string, usage *usageCounts, binding string) error {
 	if !validID.MatchString(id) || !sessionIDPattern.MatchString(ref) {
 		return errors.New("invalid worker session")
 	}
-	body, _ := json.Marshal(workerSession{Engine: engine, Ref: ref, Usage: usage})
+	body, _ := json.Marshal(workerSession{Engine: engine, Ref: ref, Usage: usage, Binding: binding})
 	return writePrivateFile(c.StateDir, sessionRefPath(c, id), body)
 }
+func emptyWorkspace(c config, id string) string { return filepath.Join(c.StateDir, "empty-work", id) }
 func cleanupWorkerSessions(c config, id string) {
 	if validID.MatchString(id) {
 		if dir, err := privateStatePath(c.StateDir, workerSessionDir(c, id), false); err == nil {
 			_ = os.RemoveAll(dir)
 		}
 		removePrivateState(c.StateDir, sessionRefPath(c, id))
+		if dir, err := privateStatePath(c.StateDir, emptyWorkspace(c, id), false); err == nil {
+			_ = os.RemoveAll(dir)
+		}
 	}
 }
 

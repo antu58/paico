@@ -31,6 +31,12 @@ func cleanMetrics(m *protocol.NodeMetrics, deviceType string) *protocol.NodeMetr
 	result := &protocol.NodeMetrics{SampledAt: m.SampledAt, Scope: "user"}
 	if deviceType == "cloud" {
 		result.Scope = "shared"
+	} else if deviceType == "desktop" && len(m.WorkingFolders) <= 64 {
+		for _, p := range m.WorkingFolders {
+			if len(p) > 0 && len(p) <= 2048 && !strings.ContainsAny(p, "\x00\r\n") {
+				result.WorkingFolders = append(result.WorkingFolders, p)
+			}
+		}
 	}
 	if percentile(m.CPUPercent) {
 		result.CPUPercent = m.CPUPercent
@@ -50,7 +56,7 @@ func cleanMetrics(m *protocol.NodeMetrics, deviceType string) *protocol.NodeMetr
 	if validCapacity(m.MemoryUsedBytes, m.MemoryTotalBytes) {
 		result.MemoryUsedBytes, result.MemoryTotalBytes = m.MemoryUsedBytes, m.MemoryTotalBytes
 	}
-	if result.CPUPercent == nil && result.GPUPercent == nil && result.DiskTotalBytes == nil && result.MemoryTotalBytes == nil {
+	if result.CPUPercent == nil && result.GPUPercent == nil && result.DiskTotalBytes == nil && result.MemoryTotalBytes == nil && len(result.WorkingFolders) == 0 {
 		return nil
 	}
 	return result
@@ -181,6 +187,10 @@ func cleanNodeRow(row map[string]json.RawMessage) {
 	_ = json.Unmarshal(row["metrics"], &metrics)
 	delete(row, "metrics")
 	if value := cleanMetrics(metrics, typ); value != nil {
+		if len(value.WorkingFolders) > 0 && string(row["owned"]) == "true" {
+			row["working_folders"] = mustJSON(value.WorkingFolders)
+		}
+		value.WorkingFolders = nil
 		row["metrics"], _ = json.Marshal(value)
 	}
 	if raw, ok := row["agents"]; ok {

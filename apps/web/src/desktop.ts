@@ -81,6 +81,9 @@ export interface DesktopBridge {
   probeLocalAgents?(options?:{localOnly?:boolean}):Promise<AgentProbe[]>;
   onTransferResult?(listener:(event:{message:string;record?:Transfer})=>void):()=>void;
   serverSettings(): Promise<ServerSettings>;
+  workingFoldersList?(user: string): Promise<string[]>;
+  workingFoldersAdd?(user: string): Promise<string[]>;
+  workingFoldersRemove?(user: string,path: string): Promise<string[]>;
   folderPermissionsList?(): Promise<FolderPermissionsResult>;
   folderPermissionCheck?(id: string): Promise<FolderPermissionsResult>;
   folderPermissionsAuthorizeAll?(): Promise<FolderPermissionsResult>;

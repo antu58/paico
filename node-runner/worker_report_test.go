@@ -58,7 +58,7 @@ func TestFailedResultPreservesScrubbedReport(t *testing.T) {
 	defer s.closeReports()
 	s.set("Execution failed\n" + strings.Repeat("details\n", 400) + "password=fixture-value")
 	conn, frames := workerSocket(t)
-	conn.finishWorkerReport("run", "failed", s.summary, s.report)
+	conn.finishWorkerReport("run", "failed", s.summary, s.report, nil)
 	chunk := requireFrame(t, frames, protocol.WorkerReportChunk, "run")
 	last := requireFrame(t, frames, protocol.WorkerResult, "run")
 	if last.Status != "failed" || last.ReportBytes != int64(len(chunk.ReportChunk)) ||
@@ -93,7 +93,7 @@ func TestReportChunksAndSummary(t *testing.T) {
 		t.Fatal("report not scrubbed")
 	}
 	conn, frames := workerSocket(t)
-	conn.finishWorkerReport("run", "succeeded", s.summary, s.report)
+	conn.finishWorkerReport("run", "succeeded", s.summary, s.report, nil)
 	var assembled strings.Builder
 	for int64(assembled.Len()) < s.report.size {
 		m := requireFrame(t, frames, protocol.WorkerReportChunk, "run")

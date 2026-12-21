@@ -32,6 +32,71 @@ func TestNodeVersionGate(t *testing.T) {
 	}
 }
 
+func TestNodeUpdateHTTP(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	ctx, db, owner := context.Background(), f.a.db, f.p.Subject
+	f.connect("legacy", false, nil, nil, nil)
+	f.version.SelfUpdate = true
+	ws := f.connect("desk", false, nil, nil, nil)
+	exec(ctx, db, `INSERT INTO users(id,subject) VALUES($1,'other')`, id())
+	exec(ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES
+		($1,'offline',$2,'Offline','desktop'),($1,'foreign','other','Foreign','desktop')`, f.p.UserID, owner)
+	post := func(subject, node, body string) *httptest.ResponseRecorder {
+		return f.call(subject, "POST", "/nodes/"+node+"/update", "triggerNodeUpdate", body)
+	}
+	assertProbeHTTP(t, post("", "desk", "{}"), 401, "")
+	assertProbeHTTP(t, post("other", "desk", "{}"), 404, "")
+	for _, node := range []string{"missing", "foreign"} {
+		assertProbeHTTP(t, post(owner, node, "{}"), 404, "")
+	}
+	for _, node := range []string{"offline", "legacy"} {
+		assertProbeHTTP(t, post(owner, node, "{}"), 409, "")
+	}
+	assertProbeHTTP(t, f.call(owner, "POST", "/nodes/desk/update?version=1", "triggerNodeUpdate", ""), 400, "")
+	for _, body := range []string{
+		`{"url":"https://example.org"}`, `{"version":"1.2.3"}`, `{"command":"run"}`, `{"auto_update":true}`, `{"other":null}`,
+		`null`, `[]`, `{`, `{} {}`, `{}x`, " ", "{}" + strings.Repeat(" ", 256),
+	} {
+		assertProbeHTTP(t, post(owner, "desk", body), 400, "")
+	}
+
+	responses := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() { responses <- post(owner, "desk", "{}") }()
+	}
+	accepted, conflict := <-responses, <-responses
+	if accepted.Code == 409 {
+		accepted, conflict = conflict, accepted
+	}
+	assertProbeHTTP(t, conflict, 409, "")
+	if got := platformObject(t, conflict); len(got) != 1 || got["error"] != "device already updating" {
+		t.Fatal(got)
+	}
+	check := func(w *httptest.ResponseRecorder, auto string) {
+		t.Helper()
+		assertProbeHTTP(t, w, 202, "")
+		if got := platformObject(t, w); len(got) != 2 || got["status"] != "checking" || got["node_id"] != "desk" {
+			t.Fatal(got)
+		}
+		m := readAgentProbeFrame(t, ws)
+		if m.Type != "trigger_update" || !exists(ctx, db, `SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND connection_id=$2
+			AND metrics->>'update_status'='checking' AND coalesce(metrics->>'auto_update','')=$3`, f.p.UserID, m.ConnectionID, auto) {
+			t.Fatal("wrong update command, state or preference", m)
+		}
+		if exists(ctx, db, `SELECT FROM decisions`) || exists(ctx, db, `SELECT FROM session_messages`) {
+			t.Fatal("direct update created a chat decision or message")
+		}
+	}
+	check(accepted, "")
+	must(ws.WriteJSON(protocol.Message{Type: "update_status", Status: "current"}))
+	must(ws.WriteJSON(protocol.Message{Type: "heartbeat"}))
+	if m := readAgentProbeFrame(t, ws); m.Type != "heartbeat" {
+		t.Fatal("duplicate command", m)
+	}
+	assertProbeHTTP(t, f.call(owner, "PATCH", "/nodes/desk", "updateNode", `{"auto_update":true}`), 200, "")
+	check(post(owner, "desk", ""), "true")
+}
+
 func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
 	f := newCollaborationFixture(t)
 	f.a.nodes = map[string]*nodeConn{}

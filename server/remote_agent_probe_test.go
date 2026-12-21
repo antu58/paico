@@ -14,10 +14,11 @@ import (
 )
 
 type agentProbeFixture struct {
-	t *testing.T
-	a *app
-	p actor
-	h http.Handler
+	t       *testing.T
+	a       *app
+	p       actor
+	h       http.Handler
+	version protocol.NodeVersion
 }
 
 func newAgentProbeFixture(t *testing.T) *agentProbeFixture {
@@ -27,7 +28,7 @@ func newAgentProbeFixture(t *testing.T) *agentProbeFixture {
 	configureTestCLI(a)
 	p := actor{UserID: id(), Subject: "agent-probe-owner", Expires: time.Now().Add(time.Hour)}
 	exec(context.Background(), a.db, "INSERT INTO users(id,subject) VALUES($1,$2)", p.UserID, p.Subject)
-	return &agentProbeFixture{t: t, a: a, p: p, h: a.handler()}
+	return &agentProbeFixture{t: t, a: a, p: p, h: a.handler(), version: currentTestNode}
 }
 
 func (f *agentProbeFixture) headers(subject, op string) http.Header {
@@ -68,7 +69,7 @@ func (f *agentProbeFixture) connect(node string, supported bool, engines []strin
 		_ = ws.Close()
 		<-done
 	})
-	must(ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: currentTestNode, NodeID: node, UserID: f.p.UserID, Name: node,
+	must(ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: f.version, NodeID: node, UserID: f.p.UserID, Name: node,
 		Engines: engines, DetectedEngines: detected, AgentProbes: probes, ProbeAgentsSupported: supported, ManagedCLISupported: supported, Tools: tools,
 		Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
 	if m := readAgentProbeFrame(f.t, ws); m.Type != "registered" {

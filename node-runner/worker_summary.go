@@ -337,10 +337,14 @@ func (s *workerSummary) event(line []byte) {
 				s.appendCandidate(&s.geminiText, e.Content)
 				s.live.delta(e.Content)
 			}
+		case "error":
+			s.failureDiagnostic = string(line)
 		case "result":
 			s.usage.read(s.engine, e.Stats)
 			s.failed = e.Status != "success"
-			if !s.failed {
+			if s.failed && s.failureDiagnostic == "" {
+				s.failureDiagnostic = string(line)
+			} else if !s.failed {
 				if s.geminiText.file != nil || s.geminiText.err != nil {
 					s.setSpool(&s.geminiText)
 				} else {
@@ -393,6 +397,10 @@ func (s *workerSummary) event(line []byte) {
 	}
 	// A tool result is an object while Claude's terminal result is text.
 	if json.Unmarshal(line, &event) != nil {
+		// Codex may use a string message rather than an assistant envelope.
+		if event.Type == "error" {
+			s.failureDiagnostic = string(line)
+		}
 		s.observeText(line)
 		return
 	}
@@ -490,11 +498,13 @@ func (s *workerSummary) event(line []byte) {
 			}
 		case "error", "turn.failed":
 			s.outcome.tool("codex", string(line), true)
+			if s.failureDiagnostic == "" {
+				s.failureDiagnostic = string(line)
+			}
 			if event.Type == "error" {
 				break
 			}
 			s.failed = true
-			s.failureDiagnostic = string(line)
 			// Preserve an explicitly requested suspension from the final answer.
 			if s.question == nil {
 				s.summary = ""

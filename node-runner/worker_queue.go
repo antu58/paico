@@ -36,7 +36,8 @@ type workerQueue struct {
 	wg          *sync.WaitGroup
 	pending     []queuedWorker
 	reconciling map[string]workerCommandRecord
-	running     map[string]context.CancelFunc
+	running     map[string]context.CancelCauseFunc
+	waiting     map[string]string
 	runningJobs map[string]protocol.Job // immutable manifests, including pre-fetch execution
 	canceled    map[string]bool
 }
@@ -68,6 +69,7 @@ func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string
 			return
 		}
 	}
+	delete(q.waiting, j.ID)
 	q.conn.mu.Lock()
 	if q.conn.activeWorkers == nil {
 		q.conn.activeWorkers = map[string]bool{}
@@ -106,7 +108,7 @@ func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string
 					return
 				}
 			}
-			q.conn.questionWorker(j.ID, question)
+			q.ask(j, question)
 		} else {
 			q.conn.liveProgress.remove(j.ID)
 		}
@@ -136,7 +138,7 @@ func (q *workerQueue) startLocked() {
 		}
 		q.conn.liveProgress.queuePositions(q.pending)
 		q.conn.liveProgress.phase(j.ID, "skills", "正在准备任务和技能")
-		ctx, stop := context.WithCancel(q.ctx)
+		ctx, stop := context.WithCancelCause(q.ctx)
 		q.running[j.ID] = stop
 		if q.runningJobs == nil {
 			q.runningJobs = make(map[string]protocol.Job)
@@ -147,7 +149,7 @@ func (q *workerQueue) startLocked() {
 		q.conn.mu.Unlock()
 		if next.commandID != "" {
 			if err := q.conn.startWorkerCommand(j.ID, next.commandID, next.decisionKey); err != nil {
-				stop()
+				stop(nil)
 				delete(q.running, j.ID)
 				delete(q.runningJobs, j.ID)
 				q.conn.liveProgress.remove(j.ID)
@@ -159,7 +161,7 @@ func (q *workerQueue) startLocked() {
 			if j.Engine == "codex" && q.telemetry != nil {
 				q.telemetry.codexChanged(false)
 			}
-			stop()
+			stop(nil)
 			q.mu.Lock()
 			defer q.mu.Unlock()
 			if question == nil || q.ctx.Err() != nil {
@@ -177,21 +179,15 @@ func (q *workerQueue) startLocked() {
 					}
 				}
 				if question != nil {
-					q.conn.questionWorker(j.ID, question)
+					q.ask(j, question)
 				}
 			}
-			q.conn.mu.Lock()
-			outcome, hasOutcome := q.conn.unsentWorkerFrames[j.ID]
-			delete(q.conn.unsentWorkerFrames, j.ID)
-			q.conn.mu.Unlock()
+			frame := q.takeUnsent(j.ID)
 			if next.commandID != "" {
-				if !q.canceled[j.ID] && q.ctx.Err() != nil && question != nil {
-					outcome = protocol.Message{Type: protocol.WorkerQuestion, WorkerID: j.ID, Question: question, SessionRef: question.SessionRef}
-					hasOutcome = true
-				}
-				var frame *protocol.Message
-				if hasOutcome && !q.canceled[j.ID] {
-					frame = &outcome
+				if q.canceled[j.ID] {
+					frame = nil
+				} else if q.ctx.Err() != nil && question != nil {
+					frame = &protocol.Message{Type: protocol.WorkerQuestion, WorkerID: j.ID, Question: question, SessionRef: question.SessionRef}
 				}
 				if err := q.updateCommandOutcome(j.ID, next.commandID, "handled", frame); err != nil {
 					_ = q.conn.ws.Close()
@@ -204,7 +200,33 @@ func (q *workerQueue) startLocked() {
 	}
 }
 
+func (q *workerQueue) takeUnsent(id string) *protocol.Message {
+	q.conn.mu.Lock()
+	defer q.conn.mu.Unlock()
+	m, ok := q.conn.unsentWorkerFrames[id]
+	if !ok {
+		return nil
+	}
+	delete(q.conn.unsentWorkerFrames, id)
+	return &m
+}
+
+func (q *workerQueue) ask(j protocol.Job, question *protocol.WorkerQuestionPayload) {
+	if target := taskTarget(j); q.config.shared == nil && target != "" {
+		state, err := loadCommandState(q.config, j.ID)
+		state.WaitingGrant = q.config.grant(target)
+		if err != nil || state.WaitingGrant == "" || saveCommandState(q.config, j.ID, state) != nil {
+			q.conn.finishWorker(j.ID, "failed", protocol.GrantRequired)
+			q.cleanup(j.ID)
+			return
+		}
+		q.trackWaiting(j.ID, state.WaitingGrant)
+	}
+	q.conn.questionWorker(j.ID, question)
+}
+
 func (q *workerQueue) cleanup(id string) {
+	delete(q.waiting, id)
 	// Only runner-owned sessions and skill references are disposable.
 	// Historical user worktrees and explicit task directories are never
 	// touched, even when a cancellation includes their path.
@@ -240,7 +262,7 @@ func (q *workerQueue) cancelLocked(id string, job *protocol.Job) {
 		}
 	}
 	if stop := q.running[id]; stop != nil {
-		stop()
+		stop(nil)
 		return // wait for process exit before removing its files
 	}
 	q.cleanup(id)
@@ -324,6 +346,7 @@ func (q *workerQueue) accept(m protocol.Message) error {
 			}
 		}
 	}
+	state.WaitingGrant = ""
 	key := m.CommandID
 	if key == "" {
 		key = "legacy:" + m.Type + ":" + decision
@@ -436,6 +459,13 @@ func (q *workerQueue) restoreCommands() error {
 			}
 			continue
 		}
+		if state.WaitingGrant != "" {
+			q.trackWaiting(id, state.WaitingGrant)
+			if !q.config.hasGrant(state.WaitingGrant) {
+				q.revokeWaiting(id)
+				continue
+			}
+		}
 		for _, r := range state.Records {
 			if r.CommandType != protocol.WorkerResume {
 				continue
@@ -461,7 +491,7 @@ func (q *workerQueue) restoreCommands() error {
 				// A process crash may have left side effects. Never blindly repeat
 				// the decision; report an interrupted run instead.
 				summary := "节点执行中断，无法确认任务已完成，请检查已保留的成果"
-				if err := q.conn.send(protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: "failed", Log: summary}); err != nil {
+				if err := q.conn.send(protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: "failed", Log: summary, Failure: protocol.ExecutionFailure("execution_interrupted", 0, false)}); err != nil {
 					return err
 				}
 				if err := q.updateCommand(id, r.CommandID, "handled"); err != nil {

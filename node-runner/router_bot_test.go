@@ -199,6 +199,7 @@ func TestSuspendedGitTargetRetainsChangesOnResume(t *testing.T) {
 	git("add", "fixture.txt")
 	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "fixture")
 	c := config{StateDir: state, AllowedRepos: []string{repo}}
+	grantFixture(t, &c, repo)
 	j := protocol.Job{ID: strings.Repeat("a", 32), Path: repo}
 	tree, _, err := resolveTaskDir(c, "", j)
 	if err != nil {
@@ -269,6 +270,7 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 	defer func() { ws.Close(); <-done }()
 	c := config{UserID: strings.Repeat("a", 32), NodeID: "fixture", StateDir: state, AllowedRepos: []string{repo}, Engines: map[string]engine{"zcode": {Executable: executable}}}
 	conn := &connection{ws: ws}
+	grantFixture(t, &c, repo)
 	j := protocol.Job{ID: strings.Repeat("b", 32), NodeID: c.NodeID, UserID: c.UserID, Engine: "zcode", Task: "fixture", Path: repo}
 	cache := &cache{}
 	q := runJob(context.Background(), c, cache, conn, j)
@@ -299,7 +301,7 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 	if m := <-received; m.Type != protocol.WorkerRunning {
 		t.Fatal(m)
 	}
-	// A node with no legacy allowed_repos runs directly in router-bot/ without prompting
+	// A node with no legacy allowed_repos runs in a private empty workspace without prompting
 	// for a directory, and still extracts the blocked path from OS permission errors.
 	c.AllowedRepos = nil
 	j.Path = ""
@@ -315,7 +317,7 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 		t.Fatal(m)
 	}
 	// A missing explicit path still triggers a one-time directory confirmation card.
-	j.Path = filepath.Join(base, "missing-dir")
+	j.Path = filepath.Join(repo, "missing-dir")
 	q = runJob(context.Background(), c, cache, conn, j)
 	if q == nil || q.Options[0].ID != chooseTaskDirectory {
 		t.Fatalf("missing path decision: %+v", q)

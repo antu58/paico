@@ -40,6 +40,7 @@ func TestSyntheticResourcePeer(t *testing.T) {
 			}
 			defer ws.Close()
 			c := config{NodeID: node, DeviceType: "desktop", Name: node, UserID: args.User, ReceivedDir: filepath.Join(args.Root, "target"), StateDir: t.TempDir()}
+			grantFixture(t, &c, filepath.Join(args.Root, "source"))
 			conn := &connection{ws: ws}
 			if err = conn.send(protocol.Message{Type: "register", NodeID: node, UserID: c.UserID, Name: node, MessageResources: true, Capabilities: c.capabilities()}); err != nil {
 				t.Fatal(err)
@@ -149,8 +150,9 @@ func TestResourceCloudPeer(t *testing.T) {
 }
 
 func TestResourceSourceIdentity(t *testing.T) {
-	base := t.TempDir()
+	base := testDir(t, t.TempDir())
 	d := &deviceOperations{config: config{StateDir: t.TempDir()}, ctx: t.Context()}
+	grantFixture(t, &d.config, base)
 	name := "sample.txt"
 	file := filepath.Join(base, name)
 	write := func(s string) {

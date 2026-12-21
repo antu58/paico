@@ -141,7 +141,7 @@ class Harness(unittest.TestCase):
             code, output = self.cli('--list')
             self.assertEqual(code, 0)
             self.assertEqual(len(output.splitlines()), sum(len(m.CASES) for m, _, _ in runner.SUITES.values()))
-            for item in ('memory M-10', 'tasks T-8', 'tasks T-9', 'tasks T-10', 'tasks T-11', 'ingress I-5', 'secrets S-3'):
+            for item in ('memory M-10', 'tasks T-8', 'tasks T-9', 'tasks T-10', 'tasks T-11', 'tasks T-12', 'ingress I-5', 'secrets S-3'):
                 self.assertIn(item, output)
             code, output = self.cli('--suite', 'memory', '--case', 'M-3', '--list')
             self.assertEqual(code, 0)

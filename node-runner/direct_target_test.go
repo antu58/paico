@@ -36,9 +36,9 @@ func TestCodexDecisionConfirmedGitTargetRunsDirectly(t *testing.T) {
 	event, _ := json.Marshal(map[string]any{"type": "item.completed", "item": map[string]string{"type": "agent_message", "text": string(question)}})
 	script := fmt.Sprintf(`#!/bin/sh
 case "$*" in
-*'exec resume'*)
+*'exec --sandbox workspace-write resume'*)
   [ "$PWD" = %q ] || exit 8
-  case "$*" in *'sandbox_workspace_write.writable_roots=["'"$PWD"'"]'*) ;; *) exit 9;; esac
+  case "$*" in *'sandbox_workspace_write.writable_roots=[]'*) ;; *) exit 9;; esac
   printf 'direct report' > report.txt
   printf '%%s\n' '{"type":"thread.started","thread_id":"fixture-session"}' '{"type":"item.completed","item":{"type":"agent_message","text":"completed"}}'
   ;;
@@ -47,7 +47,7 @@ case "$*" in
   printf '%%s\n' '{"type":"thread.started","thread_id":"fixture-session"}' '%s'
   ;;
 esac
-`, repo, filepath.Join(c.StateDir, "router-bot"), event)
+`, repo, emptyWorkspace(c, j.ID), event)
 	if err := os.WriteFile(agent, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}

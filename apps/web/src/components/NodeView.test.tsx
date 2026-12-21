@@ -1,3 +1,4 @@
+import { WorkingFoldersPanel } from "./WorkingFoldersPanel";
 import { ToastProvider } from "./Toast";
 // @vitest-environment jsdom
 import {act} from "react";
@@ -95,6 +96,25 @@ it("managed CLI advances from install to sign-in to toggle, reports progress and
  }finally{manage.mockRestore();vi.unstubAllGlobals();}
 });
 
+it("working folders: native-only edits, embedded summary and account isolation",async()=>{
+ const list=vi.fn(async()=>["/demo/one"]),add=vi.fn(async()=>["/demo/one","/demo/two"]),remove=vi.fn(async()=>["/demo/two"]);
+ bridge.desktop={isDesktop:true,workingFoldersList:list,workingFoldersAdd:add,workingFoldersRemove:remove} as unknown as DesktopBridge;
+ const notify=vi.fn();
+ const draw=(local:boolean,userId:string)=>act(async()=>root.render(<WorkingFoldersPanel lang="zh" userId={userId} local={local} embedded onStateChange={notify} folders={["/demo/remote"]}/>));
+ await draw(false,"a");
+ expect(list).not.toHaveBeenCalled();expect(host.querySelector("button")).toBeNull();expect(host.textContent).toContain("请在这台电脑上选择文件夹");
+ await draw(true,"a");
+ expect(host.textContent).not.toContain("/demo/remote");expect(notify).toHaveBeenLastCalledWith({count:1,loading:false});
+ await act(async()=>host.querySelector("button")!.click());
+ expect(add).toHaveBeenCalledWith("a");expect(notify).toHaveBeenLastCalledWith({count:2,loading:false});
+ await act(async()=>host.querySelector<HTMLButtonElement>(".working-folder button")!.click());
+ expect(remove).toHaveBeenCalledWith("a","/demo/one");expect(notify).toHaveBeenLastCalledWith({count:1,loading:false});
+ list.mockRejectedValueOnce(Error("sensitive"));
+ await draw(true,"b");
+ expect(host.textContent).not.toContain("/demo/two");expect(host.textContent).not.toContain("sensitive");expect(host.querySelector('[role="alert"]')).not.toBeNull();
+ expect(list).toHaveBeenLastCalledWith("b");
+});
+
 it("requires explicit remote update opt-in and hides it for unsupported devices",async()=>{
  const {NodeView}=await import("./NodeView");const {previewSeed}=await import("../api/seed");const seed=previewSeed();
  const node=seed.nodes.find(n=>n.node_id==="node-mac")!;
@@ -116,7 +136,7 @@ it("renders only real device capabilities and independent agent cards in the req
  await act(async()=>root.render(<NodeView node={online} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
  expect(host.textContent).toContain("设备信息");expect(host.textContent).toContain("CPU 18%");expect(host.textContent).toContain("内存");expect(host.textContent).toContain("GPU 42%");expect(host.textContent).toContain("硬盘");
  expect(host.textContent).toContain("macOS 15.4");
- expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","智能体","第三方工具"]);
+ expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","工作文件夹授权","智能体","第三方工具"]);
  expect(host.querySelector(".node-title-row .node-more")).not.toBeNull();
  expect(host.querySelector(".device-delete")).toBeNull();
  expect(host.querySelector(".node-title-row .toggle")).toBeNull();

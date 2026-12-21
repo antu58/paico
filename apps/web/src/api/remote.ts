@@ -414,6 +414,7 @@ export function createRemoteApi(base: string): SkiffApi {
       storage_used_bytes: typeof n.storage_used_bytes === "number" ? n.storage_used_bytes : undefined,
       storage_quota_bytes: typeof n.storage_quota_bytes === "number" ? n.storage_quota_bytes : undefined,
       metrics: n.metrics ?? undefined,
+      working_folders: n.working_folders,
       default_worker_engine: n.default_worker_engine || null,
       tools:Array.isArray(n.tools) ? n.tools : undefined,
       agent_probes:publicAgentProbes(n.agent_probes),

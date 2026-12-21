@@ -406,6 +406,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       type: "device",
       device_type: "desktop",
       os_version: "macOS 15.4",
+      working_folders: ["/Users/demo/Projects", "/Users/demo/Documents/Research"],
       metrics: {scope:"user",cpu_percent:18,memory_used_bytes:gib(8),memory_total_bytes:gib(16),gpu_percent:42,gpu_name:"NVIDIA GPU",disk_used_bytes:gib(86),disk_total_bytes:gib(117)},
       supports_agents: true,
       supports_file_transfer: true,
