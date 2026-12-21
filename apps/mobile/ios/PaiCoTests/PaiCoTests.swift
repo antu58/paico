@@ -2632,6 +2632,52 @@ final class PaiCoTests: XCTestCase {
         await app.signOut()
     }
 
+    @MainActor func test664RepeatCopy() throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        let board = app.copyPasteboard
+        defer { UIPasteboard.remove(withName: board.name) }
+        app.showLocalToast(zh: "已保存", en: "Saved", resourceType: "account", resourceID: "profile")
+        for deadline: Date? in [nil, .now.addingTimeInterval(60)] {
+            for text in ["DEMO-A", "Message", "code"] {
+                app.copyText(text, expiresAt: deadline)
+                XCTAssertEqual(board.string, text)
+                board.string = "B"
+                app.copyText(text, expiresAt: deadline)
+                XCTAssertEqual(board.string, text)
+                let before = board.changeCount
+                app.copyText(text, expiresAt: deadline)
+                XCTAssertNotEqual(board.changeCount, before)
+                XCTAssertEqual(app.currentOperationToast?.title_en, "Copied")
+                XCTAssertEqual(app.operationToasts.count, 2)
+            }
+        }
+        app.copyText("expired", expiresAt: .distantPast)
+        XCTAssertEqual(board.string, "code")
+        XCTAssertTrue(try XCTUnwrap(app.currentOperationToast).isError)
+        app.copyText("retry")
+        XCTAssertEqual(board.string, "retry")
+        XCTAssertEqual(app.currentOperationToast?.title_en, "Copied")
+        app.dismissOperationToast()
+        XCTAssertEqual(app.currentOperationToast?.title_en, "Saved")
+        XCTAssertEqual(app.operationToasts.count, 1)
+    }
+
+    @MainActor func test664RepeatToastRefreshesDeadline() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        func copied() {
+            app.showLocalToast(zh: "已复制", en: "Copied", resourceType: "message", resourceID: "id", durationMs: 1500)
+        }
+        copied()
+        try await Task.sleep(for: .seconds(1))
+        copied()
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(app.operationToasts.count, 1)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(app.operationToasts.isEmpty)
+    }
+
     @MainActor func testTransferCompletionToastWindowSwitchAndCleanup() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let preferences = Preferences(defaults: storage.defaults)

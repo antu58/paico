@@ -76,7 +76,8 @@ data class UserNotification(
 }
 
 internal data class ToastNotice(val id: String, val title: String, val titleEn: String, val message: String, val messageEn: String,
-                                val durationMillis: Long = 3300L, val isError: Boolean = false, val isInfo: Boolean = false) {
+                                val durationMillis: Long = 3300L, val isError: Boolean = false, val isInfo: Boolean = false,
+                                val isCopy: Boolean = false) {
     fun title(english: Boolean) = if (english) titleEn.ifBlank { title } else title.ifBlank { titleEn }
     fun message(english: Boolean) = if (english) messageEn.ifBlank { message } else message.ifBlank { messageEn }
 }
@@ -126,10 +127,12 @@ internal data class NotificationCenterState(
         }
     }
     fun showToast(notice: ToastNotice): NotificationCenterState {
-        if (toasts.any {
-            it.id == notice.id ||
-                (it.id.startsWith("local:") && notice.id.startsWith("local:") && it.copy(id = notice.id) == notice)
-        }) return this
+        if (toasts.any { it.id == notice.id }) return this
+        if (notice.isCopy) return copy(toasts = listOf(notice) + toasts.filterNot { it.isCopy })
+        if (notice.id.startsWith("local:")) {
+            val repeated = toasts.indexOfFirst { it.id.startsWith("local:") && it.copy(id = notice.id) == notice }
+            if (repeated >= 0) return copy(toasts = toasts.toMutableList().apply { set(repeated, notice) })
+        }
         return copy(toasts = toasts.take(3) + notice)
     }
     fun consumeToast(id: String) = copy(toasts = toasts.filterNot { it.id == id })
@@ -287,7 +290,9 @@ internal fun NotificationToastHost(activity: ComponentActivity, model: AppModel,
     val transition = remember { MutableTransitionState<ToastNotice?>(null) }
     transition.targetState = toast
     if (toast == null && transition.currentState == null) return
-    DisposableEffect(activity, generation, top) {
+    // A separate Android window would otherwise consume taps even through transparent padding.
+    val passThrough = (toast ?: transition.currentState)?.isCopy == true
+    DisposableEffect(activity, generation, top, passThrough) {
         val view = ComposeView(activity).apply {
             setViewTreeLifecycleOwner(activity)
             setViewTreeSavedStateRegistryOwner(activity)
@@ -298,6 +303,7 @@ internal fun NotificationToastHost(activity: ComponentActivity, model: AppModel,
             LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, LayoutParams.TYPE_APPLICATION,
             LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT
         ).apply {
+            if (passThrough) flags = flags or LayoutParams.FLAG_NOT_TOUCHABLE
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             setFitInsetsTypes(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
             y = top
@@ -331,7 +337,7 @@ private fun NotificationToast(model: AppModel, state: MutableTransitionState<Toa
             tonalElevation = 0.dp
         ) {
             Row(
-                Modifier.padding(start = 13.dp, end = 4.dp),
+                Modifier.heightIn(min = 48.dp).padding(start = 13.dp, end = if (notice.isCopy) 13.dp else 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -364,7 +370,7 @@ private fun NotificationToast(model: AppModel, state: MutableTransitionState<Toa
                         Text(message, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
                     }
                 }
-                LinearIconAction("×", model.t("关闭提示", "Dismiss toast"), onClick = { model.consumeToast(notice.id) })
+                if (!notice.isCopy) LinearIconAction("×", model.t("关闭提示", "Dismiss toast"), onClick = { model.consumeToast(notice.id) })
             }
         }
     }

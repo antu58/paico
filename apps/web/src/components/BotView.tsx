@@ -1,3 +1,4 @@
+import { useCopyText } from "./useCopyText";
 import type { LiveChatStore } from "../api/chatStreams";
 import { useComposerMentions } from "./ComposerMentions";
 import { Handoff } from "./Handoff";
@@ -61,7 +62,6 @@ import {
   Modal,
   Section,
   Thinking,
-  useCopyText,
 } from "./ui";
 import { activeOutgoingCollaborations, chatMessages, decisionRef, deviceRequestId, isActiveWorker, sessionWorkers, sessionDisplayTitle } from "../api/sessions";
 import { Popover } from "./overlays";
@@ -310,14 +310,14 @@ function Composer({draft, field, session, state, lang, children}: {
   return <div className="composer-wrap">{children(text, mentions)}</div>;
 }
 
-function StreamMarkdown({body,ended,scroll,pinned}:{body:ReturnType<LiveChatStore["body"]>;ended:boolean;
+function StreamMarkdown({body,ended,scroll,pinned,lang}:{lang:"zh"|"en";body:ReturnType<LiveChatStore["body"]>;ended:boolean;
   scroll:React.RefObject<HTMLDivElement|null>;pinned:React.RefObject<boolean>}) {
   const content=useSyncExternalStore(body.subscribe,body.read);
   useLayoutEffect(()=>{
     const view=scroll.current;
     if(view && pinned.current)view.scrollTop=view.scrollHeight;
   },[content,scroll,pinned]);
-  return <Markdown content={content} streaming={!ended}/>;
+  return <Markdown lang={lang} content={content} streaming={!ended}/>;
 }
 
 function ComposerOverlay({scroll, children}: {scroll: React.RefObject<HTMLDivElement | null>; children: React.ReactNode}) {
@@ -762,8 +762,8 @@ export function BotView({
           <div className="message-author">{memberDisplayName(bot,lang)}</div>
           {waiting ? <div className="stream-thinking" role="status" aria-label={zh?"正在思考":"Thinking"}>
             <i/><i/><i/>
-          </div> : liveBody ? <StreamMarkdown key={activeTurn} body={liveBody} ended={!!running.ended} scroll={scroll} pinned={pinned}/>
-            : <Markdown content={running.reply} streaming={!running.ended} />}
+          </div> : liveBody ? <StreamMarkdown lang={lang} key={activeTurn} body={liveBody} ended={!!running.ended} scroll={scroll} pinned={pinned}/>
+            : <Markdown lang={lang} content={running.reply} streaming={!running.ended} />}
         </div>
       </div>
     </>
@@ -885,7 +885,7 @@ export function BotView({
               const cardOnly = m.role === "assistant" && (m.task_card || approval || collaboration ||
                 !question && trimmed === m.question_card?.worker_decision?.summary);
               const text = trimmed && !cardOnly ? body : undefined;
-              const markdown = text && <Markdown content={text} cache={markdownCache} />;
+              const markdown = text && <Markdown lang={lang} content={text} cache={markdownCache} />;
               const ref = decisionRef(m);
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");
@@ -930,7 +930,7 @@ export function BotView({
                     </div>
                     <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                     <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
-                    {m.thinking?.trim() && <Thinking content={m.thinking} />}
+                    {m.thinking?.trim() && <Thinking lang={lang} content={m.thinking} />}
                     {m.secret_export_card && <SecretHandoff card={m.secret_export_card} client={attachmentApi.secrets} lang={lang}/>}
                     {m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
                       current={bot} bots={state.bots} openTask={openWorker(m.task_card.id,m.task_card.task_id)}

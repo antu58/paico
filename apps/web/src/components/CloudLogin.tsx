@@ -1,5 +1,6 @@
+import { useCopyText } from "./useCopyText";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, ChevronRight, Copy, Globe, KeyRound } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Copy, Globe, KeyRound } from "lucide-react";
 import { cloudErrorCode, cloudErrorStatus, accountName, isCloudConflict, type CloudAccount, type CloudAgentsApi, type LoginMethod, type CloudLoginSession } from "../api/cloudAgents";
 import { loginPoll } from "./loginPoll";
 import { desktop } from "../desktop";
@@ -52,7 +53,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
   const [openAttempted,setOpenAttempted]=useState(false);
   const [submitted,setSubmitted] = useState(false);
   const [callback,setCallback] = useState("");
-  const [copied,setCopied] = useState(false);
+  const copy = useCopyText(lang, true);
   const [pollFailed,setPollFailed]=useState(false);
   const [error,setError] = useState("");
   const operation = useRef(0);
@@ -72,7 +73,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
   function closeLogin() {
     invalidate();
     setSession(undefined); setCallback(""); setError("");
-    setStarting(false); setSubmitting(false); setSubmitted(false); setCopied(false);
+    setStarting(false); setSubmitting(false); setSubmitted(false);
     props.current.close();
   }
   useLayoutEffect(() => {
@@ -93,7 +94,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
     }
     pending.current = value.status === "pending" ? value.session_id : undefined;
     if (value.status !== "pending") {
-      setCallback(""); setCopied(false); setError(""); setSubmitted(false);
+      setCallback(""); setError(""); setSubmitted(false);
     }
     if (value.status === "completed") {
       closeLogin();
@@ -115,7 +116,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
   async function start(target: LoginMethod) {
     invalidate();
     const current = operation.current;
-    setOpenAttempted(false); setPollFailed(false); setMethod(target); setStarting(true); setSession(undefined); setError(""); setCallback(""); setCopied(false); setSubmitted(false);
+    setOpenAttempted(false); setPollFailed(false); setMethod(target); setStarting(true); setSession(undefined); setError(""); setCallback(""); setSubmitted(false);
     try {
       const value = await client.startCloudLogin(account.id,target);
       if (current !== operation.current) {
@@ -256,10 +257,7 @@ export function CloudLogin({client,account,lang,disabled,onModeChange,onComplete
         {!confirming&&<>
           {url && method && <p className="cloud-hint">{instructions(method)}</p>}
           {code && <div className="cloud-device-code"><code>{code}</code>
-            <button className="secondary" onClick={async()=>{
-              try{await navigator.clipboard.writeText(code);setCopied(true);}
-              catch{setError(t("请手动复制设备码。","Select and copy the code."));}
-            }}>{copied?<Check size={14}/>:<Copy size={14}/>} {copied?t("已复制","Copied"):t("复制设备码","Copy code")}</button>
+            <button className="secondary" onClick={()=>void copy(code)}><Copy size={14}/> {t("复制设备码","Copy code")}</button>
           </div>}
           {url && <a className="primary cloud-auth-link" href={url} onClick={()=>setOpenAttempted(true)} target="_blank" rel="noopener noreferrer">{t("打开授权页","Open authorization page")}<ArrowUpRight size={15}/></a>}
           {url&&openAttempted&&<p role="status" className="cloud-hint">{t("未打开？请再次点击「打开授权页」。","Didn’t open? Select “Open authorization page” again.")}</p>}

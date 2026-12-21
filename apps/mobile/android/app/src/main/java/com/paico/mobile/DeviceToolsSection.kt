@@ -1,11 +1,7 @@
 package com.paico.mobile
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.PersistableBundle
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -118,13 +114,9 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
                         Text(code, Modifier.align(Alignment.CenterVertically).testTag("device-tool-code"),
                             style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace), color = linear.ink)
                         LinearSecondaryButton(style = SecondaryStyle.Ghost, onClick = {
-                            controller.copyCode(id) { value ->
-                                val copied = copyDeviceCode(context, value)
-                                localError = if (copied) null else model.t("无法复制设备码。", "Couldn’t copy the code.")
-                                copied
-                            }
+                            controller.copyCode(id) { model.copyText(it, "GitHub") }
                         }, modifier = Modifier.testTag("device-tool-copy")) {
-                            Text(if (controller.copied) model.t("已复制", "Copied") else model.t("复制设备码", "Copy code"))
+                            Text(model.t("复制设备码", "Copy code"))
                         }
                     }
                     LinearPrimaryButton(onClick = {
@@ -164,11 +156,3 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
     }
 }
-
-private fun copyDeviceCode(context: Context, value: String): Boolean = runCatching {
-    val clip = ClipData.newPlainText("GitHub", value)
-    clip.description.extras = PersistableBundle().apply {
-        putBoolean("android.content.extra.IS_SENSITIVE", true)
-    }
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-}.isSuccess

@@ -162,14 +162,45 @@ class ChatReplyUiTest {
         shot("sent-short")
         quote.performTouchInput { click() }
         waitFor { compose.onAllNodesWithTag("search-message-highlight-p").fetchSemanticsNodes().isNotEmpty() }
+        val clipboard = TestClipboard()
+        compose.runOnIdle { model.clipboard = clipboard }
         for (id in listOf("u", "p", "sent1")) {
             tag("chat-history").performScrollToNode(hasTestTag("message-time-$id"))
             val copy = tag("message-copy-$id")
             copy.performTouchInput { click() }
             compose.onNodeWithText(if (dark) "Copied" else "已复制").assertIsDisplayed()
-            val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
-            assertEquals(rows.single { it.id == id }.text, clipboard.primaryClip?.getItemAt(0)?.text.toString())
+            assertEquals(rows.single { it.id == id }.text, clipboard.text)
         }
+    }
+
+    @Test fun repeatMessageCopy() {
+        val clip = TestClipboard()
+        compose.runOnIdle { model.clipboard = clip }
+        open(dark = true)
+        val ids = mutableListOf<String>()
+        for (id in listOf("u", "p")) {
+            tag("chat-history").performScrollToNode(hasTestTag("message-time-$id"))
+            val copy = tag("message-copy-$id")
+            repeat(3) { index ->
+                if (index == 1) clip.value = android.content.ClipData.newPlainText("B", "B")
+                copy.assertIsEnabled().performTouchInput { click() }
+                compose.runOnIdle {
+                    assertEquals(rows.single { it.id == id }.text, clip.text)
+                    ids += model.notificationCenter.toasts.single().id
+                }
+            }
+        }
+        assertEquals(6, clip.writes)
+        assertTrue(clip.value!!.description.extras!!.getBoolean("android.content.extra.IS_SENSITIVE"))
+        shot("repeat-chat")
+        assertEquals(6, ids.distinct().size)
+        tag("composer-input").performClick().performTextInput("Draft")
+        tag("chat-history").performScrollToNode(hasTestTag("message-time-p"))
+        tag("message-copy-p").performTouchInput { click() }
+        compose.onNodeWithText("Copied").assertIsDisplayed()
+        assertEquals(7, clip.writes)
+        tag("composer-input").assertTextContains("Draft")
+        shot("repeat-keyboard")
     }
 
     @Test fun ordinaryReplies() {

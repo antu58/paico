@@ -40,11 +40,11 @@ export function SecretHandoff({card, client, lang}: Props) {
       if (request.signal.aborted) return;
       if (copy) {
         await navigator.clipboard.writeText(value);
-        if (!request.signal.aborted) show(zh ? "已复制" : "Copied", {tone:"success"});
+        if (!request.signal.aborted) show(zh ? "已复制" : "Copied", {tone:"success",scope:"clipboard"});
       } else setRevealed({handle, value});
     } catch {
       if (!request.signal.aborted) show(copy ? (zh ? "无法复制密钥" : "Couldn’t copy secret") :
-        (zh ? "无法读取密钥" : "Couldn’t read secret"), {tone:"error"});
+        (zh ? "无法读取密钥" : "Couldn’t read secret"), {tone:"error",scope:copy ? "clipboard" : undefined});
     } finally {
       if (active.current === request) {
         active.current = null;

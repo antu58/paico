@@ -111,6 +111,7 @@ struct OperationToast: Codable, Hashable {
     var duration_ms: Int? = nil
     var isError: Bool { kind.hasSuffix(".failed") }
     var isInfo: Bool { kind == "local.info" }
+    var isCopy: Bool { resource_type == "clipboard" }
     var displayDurationMs: Int { max(1500, duration_ms ?? 2800) }
     var completedTransferID: String? {
         guard kind == "transfer.completed" else { return nil }
@@ -719,27 +720,31 @@ private struct OperationToastView: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: icon.symbol)
+                .symbolEffect(.bounce, value: state.toastTask)
                 .foregroundStyle(icon.tint)
                 .accessibilityHidden(true)
             Text(toast.displayTitle(chinese: p.chinese))
                 .foregroundStyle(SkiffTheme.ink)
                 .accessibilityIdentifier(toast.resource_type == "account" ? "skiff-account-saved" : "skiff-operation-toast")
-            Button { state.dismissOperationToast() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(SkiffTheme.muted)
-                    .frame(width: 44, height: 44)
-                    .background { ToastTouchArea().allowsHitTesting(false) }
-                    .contentShape(Rectangle())
+            if !toast.isCopy {
+                Button { state.dismissOperationToast() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .frame(width: 44, height: 44)
+                        .background { ToastTouchArea().allowsHitTesting(false) }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(p.text("关闭提示", "Dismiss toast"))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(p.text("关闭提示", "Dismiss toast"))
         }
         .font(.system(size: 13.5, weight: .medium))
         .padding(.leading, 13)
-        .padding(.trailing, 4)
+        .padding(.trailing, toast.isCopy ? 13 : 4)
+        .frame(minHeight: 44)
         .skiffFloating(radius: 13)
-        .onAppear {
+        .onChange(of: state.toastTask, initial: true) { _, _ in
             AccessibilityNotification.Announcement(toast.displayTitle(chinese: p.chinese)).post()
         }
     }

@@ -1,3 +1,4 @@
+import { useCopyText } from "./useCopyText";
 import { useToast } from "./Toast";
 import { useEffect, useState, useRef } from "react";
 import { Copy, Trash2, ExternalLink, ChevronRight } from "lucide-react";
@@ -57,6 +58,7 @@ export function AccountCenter({account,lang,preview,close,deleted,request:provid
   const [profile,setProfile]=useState<AccountProfile>(),[tokens,setTokens]=useState<PersonalToken[]>([]);
   const [name,setName]=useState("");
   const {show} = useToast();
+  const copy = useCopyText(lang, true);
   const setToast = (text: string) => show(text, {tone:"success"});
   const [expandedContact,setExpandedContact]=useState<Contact>();
   const [contact,setContact]=useState<{kind:Contact;action:"bind"|"unbind"}>();
@@ -155,7 +157,7 @@ export function AccountCenter({account,lang,preview,close,deleted,request:provid
     {create&&<CreateTokenDialog t={t} close={()=>setCreate(false)} create={(name,days)=>patOperation(async()=>{const {token,...metadata}=await request<PersonalToken>("/api/me/personal-access-tokens","POST",{name,expires_in_days:days});setCreate(false);setSecret(token||"");setTokens(current=>[...current.filter(row=>row.id!==metadata.id),metadata]);await loadTokens().catch(()=>{});})}/>}
     {revoke&&<ConfirmRevoke t={t} token={revoke} close={()=>setRevoke(undefined)} revoke={()=>patOperation(async()=>{await request("/api/me/personal-access-tokens/"+encodeURIComponent(revoke.id),"DELETE");setRevoke(undefined);setTokens(current=>current.filter(row=>row.id!==revoke.id));await loadTokens().catch(()=>{});setToast(t("令牌已撤销","Token revoked"));})}/>}
     {reauth&&<ReauthDialog t={t} request={request} receipt={reauth.receipt} close={()=>setReauth(undefined)} replay={async()=>{await reauth.replay();setReauth(undefined);}}/>}
-    {secret&&<Modal title={t("个人访问令牌","Personal access token")} close={()=>setSecret("")} closeLabel={t("关闭","Close")}><p>{t("请立即复制并妥善保存，此令牌只显示一次。","Copy and store this token securely. It is shown only once.")}</p><div className="account-secret"><code>{secret}</code><button className="icon-button" aria-label={t("复制","Copy")} onClick={async()=>{try{await navigator.clipboard.writeText(secret);setToast(t("已复制","Copied"));}catch{show(t("复制失败，请手动复制","Copy failed. Copy manually."), {tone:"error"});}}}><Copy size={17}/></button></div><DialogActions><button className="primary" onClick={()=>setSecret("")}>{t("完成","Done")}</button></DialogActions></Modal>}
+    {secret&&<Modal title={t("个人访问令牌","Personal access token")} close={()=>setSecret("")} closeLabel={t("关闭","Close")}><p>{t("请立即复制并妥善保存，此令牌只显示一次。","Copy and store this token securely. It is shown only once.")}</p><div className="account-secret"><code>{secret}</code><button className="icon-button" aria-label={t("复制","Copy")} onClick={()=>void copy(secret)}><Copy size={17}/></button></div><DialogActions><button className="primary" onClick={()=>setSecret("")}>{t("完成","Done")}</button></DialogActions></Modal>}
   </Modal>;
 }
 

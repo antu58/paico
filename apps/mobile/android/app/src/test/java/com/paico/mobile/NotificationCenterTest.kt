@@ -13,6 +13,18 @@ class NotificationCenterTest {
     private fun event(type: String, payload: com.google.gson.JsonObject, id: String = "1") =
         WorkspaceEvent(id, type, payload.str("id"), payload)
 
+    @Test fun repeatCopyReplacesOnlyCopyFeedbackAndIgnoresStaleDismissals() {
+        val saved = ToastNotice("local:1", "已保存", "Saved", "", "")
+        val old = ToastNotice("local:2", "已复制", "Copied", "", "", isCopy = true)
+        val failed = old.copy(id = "local:3", title = "复制失败", titleEn = "Failed", isError = true)
+        val latest = old.copy(id = "local:4")
+        val repeated = saved.copy(id = "local:5")
+        val state = NotificationCenterState().showToast(saved).showToast(old)
+        assertEquals(listOf(failed, saved), state.showToast(failed).toasts)
+        assertEquals(listOf(latest, repeated), state.showToast(failed).showToast(latest).showToast(repeated)
+            .consumeToast(old.id).consumeToast(failed.id).consumeToast(saved.id).toasts)
+    }
+
     @Test fun pendingSnapshotEventsAndToastQueue() {
         val initial = NotificationCenterState().snapshot(listOf(UserNotification.from(notice())))
         assertTrue(initial.hasPending)

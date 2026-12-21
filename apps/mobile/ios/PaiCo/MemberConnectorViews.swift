@@ -1,6 +1,5 @@
 import SwiftUI
 import Combine
-import UniformTypeIdentifiers
 
 private extension WebhookAdapter {
     @MainActor func title(_ p: Preferences) -> String {
@@ -53,14 +52,6 @@ private extension WebhookSessionMode {
 @MainActor private func webhookDate(_ value: String, _ p: Preferences) -> String {
     Conversation.parseDate(value).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened)
         .locale(Locale(identifier: p.chinese ? "zh_CN" : "en_US")))
-}
-
-/// Keep the revealed credential scoped to the presented sheet and clipboard.
-@MainActor enum WebhookCredentialClipboard {
-    static func copy(_ text: String) {
-        UIPasteboard.general.setItems([[UTType.plainText.identifier: text]],
-                                      options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
-    }
 }
 
 @MainActor final class MemberConnectorPresentation: ObservableObject {
@@ -252,10 +243,10 @@ struct MemberConnectorSection: View {
 }
 
 private struct ConnectorCopyRow: View {
+    @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     let title: String
     let value: String
-    @State private var copied = false
     var body: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
@@ -263,15 +254,15 @@ private struct ConnectorCopyRow: View {
                 Text(value).font(.system(size: 13, design: .monospaced)).foregroundStyle(SkiffTheme.ink).textSelection(.enabled)
             }
             Spacer()
-            Button { WebhookCredentialClipboard.copy(value); copied = true } label: {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+            Button { state.copyText(value, expiresAt: .now.addingTimeInterval(300)) } label: {
+                Image(systemName: "doc.on.doc")
                     .font(.system(size: 14))
-                    .foregroundStyle(copied ? SkiffTheme.success : SkiffTheme.muted)
+                    .foregroundStyle(SkiffTheme.muted)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(copied ? p.text("已复制", "Copied") : p.text("复制", "Copy"))
+            .accessibilityLabel(p.text("复制", "Copy"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

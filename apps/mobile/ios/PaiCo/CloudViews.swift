@@ -106,7 +106,7 @@ struct CloudPanel: View {
             Button(p.text("测试", "Test")) {
                 perform {
                     try await state.cloudClient.testKey(account.id)
-                    message = p.text("连接成功", "Connected")
+                    state.showLocalToast(zh: "连接成功", en: "Connected", resourceType: "cloud", resourceID: account.id)
                 }
             }
             Button(p.text("取消", "Cancel"), role: .cancel) {}
@@ -822,6 +822,7 @@ private struct CloudBrowser: UIViewControllerRepresentable {
 }
 
 private struct CloudLoginSheet: View {
+    @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var phase
@@ -830,7 +831,6 @@ private struct CloudLoginSheet: View {
     @State private var browsing = false
     @State private var callback = ""
     @FocusState private var callbackFocused: Bool
-    @State private var copied = false
     @State private var openFailed = false
     let client: any CloudClient
     let account: CloudAccount
@@ -850,17 +850,17 @@ private struct CloudLoginSheet: View {
                          p.text("在授权页输入设备码，返回后自动确认。", "Enter the code on the authorization page. Return to confirm automatically."))
                     ProfileGroup {
                         Button {
-                            if !preview {
-                                UIPasteboard.general.setItems([["public.utf8-plain-text": code]], options: [
-                                    .localOnly: true, .expirationDate: min(session.deadline ?? .distantFuture, .now.addingTimeInterval(60))
-                                ])
+                            if state.manualPreview {
+                                state.showLocalToast(zh: "预览设备码未复制", en: "Preview code not copied.",
+                                                     resourceType: "clipboard", resourceID: "", informational: true)
+                                return
                             }
-                            copied = true
+                            state.copyText(code, expiresAt: min(session.deadline ?? .distantFuture, .now.addingTimeInterval(60)))
                         } label: {
                             HStack {
                                 Text(code).font(.title3.monospaced()).privacySensitive()
                                 Spacer()
-                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                Image(systemName: "doc.on.doc")
                                     .accessibilityLabel(p.text("复制设备码", "Copy device code"))
                             }.padding().contentShape(Rectangle())
                         }.accessibilityIdentifier("cloud-copy-code")
@@ -983,7 +983,7 @@ private struct CloudLoginSheet: View {
 
     private func start(_ selected: String) {
         receiver.close()
-        callback = ""; copied = false; openFailed = false
+        callback = ""; openFailed = false
         flow.start(account.id, method: selected, client: client, usable: canUseClient, accept: accept, modeChanged: modeChanged, expiredIdentity: expiredIdentity)
     }
 

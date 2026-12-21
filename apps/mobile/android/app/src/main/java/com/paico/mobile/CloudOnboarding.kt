@@ -33,6 +33,7 @@ internal fun CloudSheet(model: AppModel, title: String, close: () -> Unit, busy:
         containerColor = linear.floating, properties = ModalBottomSheetProperties(
             securePolicy = if (model.preview) SecureFlagPolicy.Inherit else SecureFlagPolicy.SecureOn,
             shouldDismissOnBackPress = !busy, shouldDismissOnClickOutside = !busy)) {
+        ToastDialogHost()
         Column(Modifier.fillMaxWidth().imePadding().dismissKeyboardOnBlankTap()) {
             LinearTopBar(title = { Text(title) }, containerColor = linear.floating, actions = actions,
                 navigationIcon = { LinearIconAction("×", model.t("关闭", "Close"), Modifier.testTag(closeTag), enabled = !busy, onClick = close) })

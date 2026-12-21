@@ -2635,6 +2635,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   line-height: 1.45;
   animation: toast-enter 150ms ease-out both;
 }
+.toast[data-passive] { pointer-events: none; padding-right: 13px; }
 .toast-copy {
   min-width: 0;
   font-weight: 500;

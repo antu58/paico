@@ -1,7 +1,6 @@
 import SwiftUI
 import PhotosUI
 import UIKit
-import UniformTypeIdentifiers
 
 struct IdentityPerson: Codable, Equatable {
     var id: String
@@ -647,9 +646,9 @@ private struct AccountReauthView: View {
 }
 
 private struct AccountRevealView: View {
+    @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @ObservedObject var model: AccountCenterModel
-    @State private var copied = false
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -662,13 +661,10 @@ private struct AccountRevealView: View {
                                 .textSelection(.enabled)
                             Button {
                                 if let token = model.revealedToken {
-                                    UIPasteboard.general.setItems([[UTType.plainText.identifier: token]],
-                                                                 options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
-                                    copied = true
+                                    state.copyText(token, expiresAt: .now.addingTimeInterval(300))
                                 }
                             } label: {
-                                Label(copied ? p.text("已复制", "Copied") : p.text("复制令牌", "Copy token"),
-                                      systemImage: copied ? "checkmark" : "doc.on.doc")
+                                Label(p.text("复制令牌", "Copy token"), systemImage: "doc.on.doc")
                             }
                             .buttonStyle(SkiffPrimaryButtonStyle(fullWidth: true, compact: true))
                         }

@@ -1,11 +1,7 @@
 package com.paico.mobile
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.PersistableBundle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -589,16 +585,14 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAc
                              dismiss: () -> Unit, modeChanged: () -> Unit, completed: () -> Unit) {
     val state = remember(repo) { CloudLoginState(repo, model.cloudScope) { model.cloudRepository === repo } }
     val context = LocalContext.current
-    val clipboard = remember(context) { context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
-    val clipLabel = remember { UUID.randomUUID().toString() }
+    var clipLabel by remember { mutableStateOf<String?>(null) }
     var callback by remember(state.session?.pendingId) { mutableStateOf("") }
-    var copied by remember { mutableStateOf(false) }
     var openFailed by remember(state.session?.pendingId) { mutableStateOf(false) }
     var retryPoll by remember { mutableIntStateOf(0) }
     fun clearClip() {
-        if (copied && !model.preview && clipboard.primaryClipDescription?.label == clipLabel && android.os.Build.VERSION.SDK_INT >= 28)
-            clipboard.clearPrimaryClip()
-        copied = false
+        val label = clipLabel ?: return
+        clipLabel = null
+        runCatching { model.clipboard.clear(label) }
     }
     val expired = { model.cloudSessionExpired(repo) }
     suspend fun accept(next: CloudLoginSession) {
@@ -630,7 +624,7 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAc
     LaunchedEffect(state, state.session?.pendingId, model.foreground, retryPoll) {
         if (model.foreground) state.poll(::accept, modeChanged, expired)
     }
-    LaunchedEffect(copied) { if (copied) { delay(60_000); clearClip() } }
+    LaunchedEffect(clipLabel) { if (clipLabel != null) { delay(60_000); clearClip() } }
     fun cancel() { state.close(); dismiss() }
     fun instructions(method: String?) = when (method) {
         "device_code" -> if (account.provider == "kimi-coding" || account.provider == "xai")
@@ -667,12 +661,12 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, account: CloudAc
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(code, Modifier.weight(1f).testTag("cloud-device-code"), fontFamily = FontFamily.Monospace, color = linear.ink)
                         LinearTextButton({
-                            if (!model.preview) clipboard.setPrimaryClip(ClipData.newPlainText(clipLabel, code).apply {
-                                description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-                            })
-                            copied = true
+                            val label = UUID.randomUUID().toString()
+                            if (model.preview && !BuildConfig.UI_TEST_STORAGE)
+                                model.showOperationToast("预览模式不会复制设备码", "Device codes aren’t copied in preview.")
+                            else if (model.copyText(code, label)) clipLabel = label
                         }, Modifier.testTag("cloud-copy-code")) {
-                            Text(if (copied) model.t("已复制", "Copied") else model.t("复制", "Copy"))
+                            Text(model.t("复制", "Copy"))
                         }
                     }
                 }

@@ -1,4 +1,4 @@
-import { useToast } from "./Toast";
+import { useCopyText } from "./useCopyText";
 import { useState } from "react";
 import { Copy } from "lucide-react";
 import type { ConnectorEvent, ConnectorKind, MemberConnector, MemberConnectorInput, MemberConnectorPatch, WebhookAdapter } from "../api/types";
@@ -19,14 +19,11 @@ const events: [ConnectorEvent, string, string][] = [
 ];
 
 export function CopyValue({label, value, lang}: {label: string; value: string; lang: Lang}) {
-  const {show} = useToast();
+  const copy = useCopyText(lang, true);
   return <div className="webhook-credential">
     <div className="webhook-credential-label">{label}</div>
     <div className="webhook-credential-value"><pre>{value}</pre>
-      <IconButton label={lang === "zh" ? "复制" + label : "Copy " + label.toLowerCase()} onClick={async () => {
-        try {await navigator.clipboard.writeText(value); show(lang === "zh" ? "已复制" : "Copied", {tone:"success"});}
-        catch {show(lang === "zh" ? "请选中文字后复制。" : "Select and copy the text manually.", {tone:"error"});}
-      }}><Copy size={15}/></IconButton>
+      <IconButton label={lang === "zh" ? "复制" + label : "Copy " + label.toLowerCase()} onClick={() => void copy(value)}><Copy size={15}/></IconButton>
     </div>
   </div>;
 }

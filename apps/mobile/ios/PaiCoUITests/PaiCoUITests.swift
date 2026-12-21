@@ -940,6 +940,60 @@ final class PaiCoUITests: XCTestCase {
         screenshot("engine-single")
     }
 
+    @MainActor func test664DeviceCodeCopy() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-light", "--preview-cloud-onboarding"]
+        app.launch()
+        let add = app.buttons["cloud-account-add"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        let chat = app.buttons["cloud-login-openai-codex"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 4))
+        chat.tap()
+        let code = app.buttons["cloud-copy-code"].firstMatch
+        XCTAssertTrue(code.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        screenshot("664-chatgpt")
+        code.tap()
+        code.tap()
+        screenshot("664-chatgpt-repeat")
+        XCTAssertEqual(app.staticTexts["skiff-operation-toast"].firstMatch.label, "已复制")
+        XCTAssertTrue(code.isHittable)
+        XCTAssertFalse(app.buttons["关闭提示"].exists)
+    }
+
+    @MainActor func test664MessageCopy() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-dark",
+                               "--preview-active-workers", "--preview-timestamps"]
+        app.launch()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let session = app.buttons[phone ? "skiff-sidebar-session-preview-active-workers" : "skiff-tablet-tab-preview-active-workers"]
+        XCTAssertTrue(session.waitForExistence(timeout: 12))
+        session.tap()
+        let toast = app.staticTexts["skiff-operation-toast"].firstMatch
+        for id in ["follow-up", "summary"] {
+            let copy = app.buttons["skiff-message-copy-" + id]
+            XCTAssertTrue(copy.waitForExistence(timeout: 6))
+            copy.tap()
+            XCTAssertTrue(toast.waitForExistence(timeout: 2))
+            XCTAssertEqual(toast.label, "Copied")
+            copy.tap()
+            screenshot("664-message-" + id)
+        }
+        let top = toast.frame.minY
+        app.textViews["skiff-chat-composer"].firstMatch.tap()
+        XCTAssertEqual(toast.frame.minY, top)
+        screenshot("664-keyboard")
+        XCTAssertTrue(toast.waitForNonExistence(timeout: 5))
+        app.buttons["skiff-message-copy-summary"].tap()
+        XCTAssertTrue(toast.waitForExistence(timeout: 2))
+        XCTAssertEqual(toast.frame.minY, top)
+    }
+
     @MainActor func testChatGPTMethods() {
         continueAfterFailure = false
         for theme in ["light", "dark", "large"] {
@@ -3266,7 +3320,12 @@ final class PaiCoUITests: XCTestCase {
             code.tap()
             code.typeText("123456")
             app.buttons[zh ? "验证" : "Verify"].firstMatch.tap()
-            XCTAssertTrue(app.buttons[zh ? "复制令牌" : "Copy token"].waitForExistence(timeout: 8))
+            let copy = app.buttons[zh ? "复制令牌" : "Copy token"]
+            XCTAssertTrue(copy.waitForExistence(timeout: 8))
+            copy.tap()
+            copy.tap()
+            XCTAssertTrue(copy.isHittable)
+            XCTAssertEqual(app.staticTexts["skiff-operation-toast"].firstMatch.label, zh ? "已复制" : "Copied")
             screenshot("Stage3 PAT one-time token " + suffix)
             app.buttons[zh ? "关闭" : "Close"].firstMatch.tap()
             XCTAssertTrue(app.staticTexts["QA token"].waitForExistence(timeout: 8))

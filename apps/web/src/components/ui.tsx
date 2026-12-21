@@ -1,4 +1,4 @@
-import { useToast } from "./Toast";
+import { useCopyText } from "./useCopyText";
 import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Copy } from "lucide-react";
 import type { Root, Element } from "hast";
@@ -291,33 +291,6 @@ export const Markdown = memo(function Markdown({ content, readOnly = false, lang
     </div>
   );
 });
-export function useCopyText(lang: "zh" | "en") {
-  const {show} = useToast();
-  return async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const previous = document.activeElement;
-      const field = document.createElement("textarea");
-      field.value = text;
-      field.readOnly = true;
-      field.style.cssText = "position:fixed;top:0;opacity:0";
-      document.body.append(field);
-      try {
-        field.select();
-        if (!document.execCommand("copy")) throw new Error();
-      } catch {
-        show(lang === "zh" ? "复制失败，请手动复制。" : "Copy failed. Copy manually.", {tone:"error"});
-        return;
-      } finally {
-        field.remove();
-        if (previous instanceof HTMLElement) previous.focus({preventScroll: true});
-      }
-    }
-    show(lang === "zh" ? "已复制" : "Copied", {tone:"success"});
-  };
-}
-
 function CopyBlock({ children, lang }: { children: ReactNode; lang: "zh" | "en" }) {
   const ref = useRef<HTMLPreElement>(null);
   const copy = useCopyText(lang);
@@ -330,14 +303,14 @@ function CopyBlock({ children, lang }: { children: ReactNode; lang: "zh" | "en" 
     </div>
   );
 }
-export function Thinking({ content }: { content: string }) {
+export function Thinking({ content, lang }: { content: string; lang?: "zh" | "en" }) {
   return (
     <details className="thinking">
       <summary>
         <ChevronDown size={14} /> 思考过程
       </summary>
       <div>
-        <Markdown content={content} />
+        <Markdown content={content} lang={lang} />
       </div>
     </details>
   );

@@ -62,7 +62,10 @@ final class DeviceToolsUITests: XCTestCase {
             screenshot("device-code")
             if zh && theme == "light" {
                 let copy = app.buttons["device-tool-copy"]
-                copy.tap(); XCTAssertEqual(copy.label, "已复制")
+                copy.tap()
+                copy.tap()
+                XCTAssertEqual(copy.label, "复制设备码")
+                XCTAssertTrue(appears(app.staticTexts["skiff-operation-toast"]))
             }
             close.tap()
             XCTAssertTrue(disappears(code)); XCTAssertEqual(status.label, signedOut)

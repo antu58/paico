@@ -40,6 +40,68 @@ class CloudPreferencesUiTest {
         compose.onNodeWithTag("pai-engine").performScrollTo().performClick()
     }
 
+    @Test fun repeatDeviceCodeCopy() {
+        val clip = TestClipboard()
+        compose.runOnIdle { model.clipboard = clip }
+        enter(CloudPreviewMode.Onboarding, Language.zh, Appearance.light) { fixture ->
+            object : Endpoint by fixture {
+                override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                    if (path.startsWith("/api/v1/cloud/agents/login/") && method == "GET")
+                        kotlinx.coroutines.awaitCancellation()
+                    return fixture.request(path, method, body)
+                }
+            }
+        }
+        fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().assertIsEnabled().performTouchInput { click() }
+        waitForTag("cloud-add")
+        tap("cloud-add")
+        tap("cloud-login-openai-codex")
+        waitForTag("cloud-device-code")
+        captureUxScreenshot("copy-login")
+        repeat(3) { index ->
+            if (index == 1) clip.value = android.content.ClipData.newPlainText("B", "B")
+            tap("cloud-copy-code")
+            compose.runOnIdle {
+                check(clip.text == "DEMO-CODE" && clip.writes == index + 1)
+                check(clip.value!!.description.extras!!.getBoolean("android.content.extra.IS_SENSITIVE"))
+            }
+        }
+        captureUxScreenshot("copy-login-feedback")
+        val toast = compose.onNodeWithTag("notification-toast")
+        val top = toast.assertIsDisplayed().fetchSemanticsNode().positionOnScreen.y
+        compose.onNodeWithTag("cloud-copy-code").assertTextEquals("复制")
+        compose.mainClock.advanceTimeBy(2100)
+        tap("cloud-copy-code")
+        compose.mainClock.advanceTimeBy(1800)
+        toast.assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(1800)
+        toast.assertDoesNotExist()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        clip.denied = true
+        tap("cloud-copy-code")
+        compose.onNodeWithText("复制失败，请重试。").assertIsDisplayed()
+        check(clip.writes == 4)
+        clip.denied = false
+        tap("cloud-copy-code")
+        compose.onNodeWithText("已复制").assertIsDisplayed()
+        check(clip.writes == 5)
+        compose.mainClock.advanceTimeBy(58_000)
+        tap("cloud-copy-code")
+        compose.mainClock.advanceTimeBy(3_000)
+        check(clip.text == "DEMO-CODE")
+        compose.mainClock.advanceTimeBy(58_000)
+        check(clip.value == null)
+        tap("cloud-copy-code")
+        clip.value = android.content.ClipData.newPlainText("B", "B")
+        tap("cloud-method-browser")
+        waitForTag("cloud-callback")
+        compose.onNodeWithTag("cloud-callback").performClick()
+        check(clip.text == "B")
+        check(top == toast.assertIsDisplayed().fetchSemanticsNode().positionOnScreen.y)
+        captureUxScreenshot("copy-login-browser")
+    }
+
     @Test fun onboardingAndManagementThemeLanguageMatrix() {
         fun tag(id: String) = compose.onNodeWithTag(id)
         for ((lang, theme) in listOf(Language.en to Appearance.light, Language.zh to Appearance.dark)) {

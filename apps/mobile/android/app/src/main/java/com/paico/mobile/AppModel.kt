@@ -178,6 +178,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                                     transport: Transport = HttpTransport(gateway)) : AndroidViewModel(application) {
     // The production ViewModel always uses the official gateway. Tests can inject a fixture in code.
     constructor(application: Application) : this(application, Gateway())
+    internal var clipboard: AppClipboard = SystemClipboard(application)
     internal val storage = AppStorage.current(application)
     private val settings = storage.settings()
     private val store = SecureSession(storage)
@@ -784,9 +785,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         notificationCenter = notificationCenter.event(event)
         retryingNotifications = retryingNotifications - event.resourceId - event.payload.str("resolved_notification_id")
     }
-    internal fun showOperationToast(zh: String, en: String, error: Boolean = false) {
+    internal fun showOperationToast(zh: String, en: String, error: Boolean = false, isCopy: Boolean = false) {
         notificationCenter = notificationCenter.showToast(ToastNotice(
-            "local:$actionId:$en", zh, en, "", "", if (error) 4800L else 3300L, error
+            "local:${UUID.randomUUID()}", zh, en, "", "", if (error) 4800L else 3300L, error, isCopy = isCopy
         ))
     }
     private fun toastFailure(zh: String, en: String): (Exception) -> Unit = {

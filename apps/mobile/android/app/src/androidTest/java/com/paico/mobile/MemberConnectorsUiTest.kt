@@ -59,6 +59,25 @@ class MemberConnectorsUiTest {
         tag(option).performClick()
     }
 
+    @Test fun repeatWebhookCopy() {
+        val clip = TestClipboard()
+        compose.runOnIdle { model.clipboard = clip }
+        begin()
+        menu("c-2", "rotate-connector")
+        tag("rotate-secret").performTextReplacement("synthetic-secret-123")
+        keyboard()
+        compose.onNodeWithText(t("轮换", "Rotate")).performClick()
+        tag("secret-done").assertIsDisplayed()
+        val copies = compose.onAllNodesWithText(t("复制", "Copy"))
+        copies.onFirst().performClick()
+        assertTrue(clip.text.startsWith("https://"))
+        repeat(2) { copies.onLast().performClick() }
+        assertEquals(3, clip.writes)
+        assertEquals("synthetic-secret-123", clip.text)
+        compose.onNodeWithText(t("已复制", "Copied")).assertIsDisplayed()
+        tag("secret-done").performClick()
+    }
+
     @Test fun imFormsAndWebhookDirections() {
         begin()
         show("add-connector").assertTouchTarget()

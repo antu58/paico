@@ -123,7 +123,7 @@ export function RecommendedSkills({lang,skills,install,onBusy}:{lang:Lang;skills
               {installed ? <span className="recommended-installed"><Check size={14}/>{t("已添加","Added")}</span> : <button type="button" className="secondary recommended-add" aria-label={t(`添加 ${row.name}`,`Add ${row.name}`)} disabled={!!busy} onClick={()=>void copy(row.id)}><Plus size={14}/>{busy===row.id?t("添加中…","Adding…"):t("添加","Add")}</button>}
             </div>
             {open&&<div className="recommended-preview">
-              {detail ? <><Markdown content={detail.content||""}/>{!!detail.references?.length && <SkillReferences references={detail.references}/>}</> : detailErrors[row.id] ? <p role="alert" className="danger-text">{t("无法加载正文，请重新打开预览。","Could not load content. Reopen the preview to retry.")}</p> : <p className="muted" role="status">{t("正在加载正文…","Loading content…")}</p>}
+              {detail ? <><Markdown lang={lang} content={detail.content||""}/>{!!detail.references?.length && <SkillReferences lang={lang} references={detail.references}/>}</> : detailErrors[row.id] ? <p role="alert" className="danger-text">{t("无法加载正文，请重新打开预览。","Could not load content. Reopen the preview to retry.")}</p> : <p className="muted" role="status">{t("正在加载正文…","Loading content…")}</p>}
             </div>}
           </article>;
         })}

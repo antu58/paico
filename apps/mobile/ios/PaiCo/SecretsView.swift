@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 // Workspace and vault lists contain metadata only.
 private struct SecretRow: Decodable, Identifiable {
@@ -114,9 +113,7 @@ struct SecretHandoffView: View {
                 let value = try await state.repository.revealSecret(request.item.id)
                 guard !Task.isCancelled, phase == .active, request == self.request else { return }
                 if request.copy {
-                    UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: value]],
-                        options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
-                    state.showLocalToast(zh: "已复制", en: "Copied", resourceType: "secret", resourceID: request.item.id)
+                    state.copyText(value, expiresAt: .now.addingTimeInterval(60))
                 } else {
                     revealed = Reveal(handle: request.item.handle, value: value)
                 }

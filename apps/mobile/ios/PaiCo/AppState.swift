@@ -225,6 +225,10 @@ final class AppState: ObservableObject {
     @Published var appUpdate: AppUpdate?
     var notificationRevision = 0
     var deletedBotIDs: Set<String> = []
+    // Manual preview isolates account data, but still supports copying ordinary text.
+    lazy var manualPreview = preview && SkiffStorage.mode(environment: ProcessInfo.processInfo.environment,
+        arguments: ProcessInfo.processInfo.arguments.filter { $0 != "--preview" }) == .production
+    lazy var copyPasteboard: UIPasteboard = storage.isIsolated && !manualPreview ? .withUniqueName() : .general
     var toastTask: Task<Void, Never>?
     var resourceActions = Set<[String]>()
 

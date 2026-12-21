@@ -1,3 +1,5 @@
+import { currentLanguage } from "../preferences";
+import { useCopyText } from "../components/useCopyText";
 import { useCallback, useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import type { PersonalToken } from "../api/account";
@@ -89,6 +91,7 @@ function UserTokens({user, client, notify, onError, close}: PanelProps & {user: 
 
   const owner = user.email || user.phone || user.name;
   const title = `${t("个人访问令牌", "Personal access tokens")} · ${owner}`;
+  const copy = useCopyText(currentLanguage(), true);
   const modal = {className: "ops-modal", closeLabel: t("关闭", "Close")};
   const never = t("长期有效", "Never");
   if (!tokens) return <Modal {...modal} title={title} close={close}>
@@ -104,14 +107,10 @@ function UserTokens({user, client, notify, onError, close}: PanelProps & {user: 
     })} />;
   if (secret) {
     const done = () => setSecret("");
-    async function copy() {
-      try { await navigator.clipboard.writeText(secret); notify(t("已复制", "Copied")); }
-      catch { notify(t("复制失败，请手动复制", "Copy failed. Copy manually."), "warning"); }
-    }
     return <Modal {...modal} key="secret" title={t("个人访问令牌", "Personal access token")} close={done}
       footer={<Button appearance="primary" onClick={done}>{t("完成", "Done")}</Button>}>
       <p>{t("请立即复制并妥善保存，此令牌只显示一次。", "Copy and store this token securely. It is shown only once.")}</p>
-      <div className="account-secret"><code>{secret}</code><Button appearance="quiet" onClick={copy}>{t("复制", "Copy")}</Button></div>
+      <div className="account-secret"><code>{secret}</code><Button appearance="quiet" onClick={()=>void copy(secret)}>{t("复制", "Copy")}</Button></div>
     </Modal>;
   }
   if (draft !== undefined) {
