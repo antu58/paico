@@ -72,7 +72,7 @@ def check_paths(port_number, host, tls):
         assert request(port_number, host, path, method="HEAD", tls=tls) == (404, None, b"", "no-store")
     assert request(port_number, host, "/api/missing", tls=tls, accept="text/html") == MISSING
     assert request(port_number, host, "/api/missing", tls=tls)[:3] == (404, None, b"{}")
-    cloud = "/api/v1/cloud/agents"
+    cloud = "/api/v1/admin/cloud-providers"
     for path in (cloud + "/login/private-session-fixture/callback", cloud + "/discover", "/api/v1/mcp-servers/private-session-fixture"):
         payload = b"private-directory-fixture".ljust(16384, b"x")
         assert request(port_number, host, path, "POST", tls, payload=payload) == (200, None, b"identity fixture", "no-store")

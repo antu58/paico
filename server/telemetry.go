@@ -186,16 +186,12 @@ func cleanNodeRow(row map[string]json.RawMessage) {
 	if raw, ok := row["agents"]; ok {
 		var agents []map[string]json.RawMessage
 		must(json.Unmarshal(raw, &agents))
-		scope := "user"
-		if typ == "cloud" {
-			scope = "shared"
-		}
 		for _, agent := range agents {
 			normalizePreferenceRow(agent, agy, "")
-			if !hardwareDevice(typ) {
+			if typ == "cloud" || string(row["node_id"]) == `"cloud"` || !hardwareDevice(typ) {
 				delete(agent, "quota")
 			} else {
-				cleanAgentRow(agent, scope)
+				cleanAgentRow(agent, "user")
 			}
 		}
 		row["agents"], _ = json.Marshal(agents)

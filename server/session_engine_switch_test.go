@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
-
-	"github.com/antu58/paico/packages/protocol"
 )
 
 func TestSessionEngineSwitchHandoff(t *testing.T) {
@@ -27,21 +25,9 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
 	var bot string
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", user).Scan(&bot))
-	a.cloudAgents = cloudAgentSnapshot{reachable: true, scannedAt: time.Now(), checkedAt: time.Now(), enabled: map[string]bool{"agy": true, "codex": true}, probes: map[string]protocol.AgentProbeStatus{}}
-	for _, engine := range []string{"agy", "codex"} {
-		a.cloudAgents.probes[engine] = protocol.AgentProbeStatus{Found: true, Available: true, DefaultModel: "alpha", DefaultThinking: "high", Models: []protocol.AgentModelCapability{
-			{ID: "alpha", SupportedThinkingLevels: []string{"high"}, DefaultThinking: "high"},
-			{ID: "beta", SupportedThinkingLevels: []string{"low"}, DefaultThinking: "low"},
-		}}
-	}
-	a.cloudAgents.probes["claude"] = testCLIProbe()
+	patch := switchProviderFixture(t, a)
 	newSession := func() string { return a.createChatSession(ctx, a.db, p, bot, "history fixture") }
 	f := foregroundTestAPI{t: t, a: a, p: p, bot: bot, session: newSession()}
-	patch := func(engine, model, thinking string) {
-		t.Helper()
-		body := map[string]string{"engine": engine, "model": model, "thinking": thinking}
-		callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-chat-defaults", "", string(mustJSON(body)), true, 200)
-	}
 	assertSession := func(session, engine, model, thought, external string, gen int, pending bool) {
 		t.Helper()
 		if !exists(ctx, a.db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND chat_engine=$2 AND chat_model=$3 AND chat_thinking=$4
@@ -71,7 +57,13 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 		var m map[string]any
 		must(json.NewDecoder(r.Body).Decode(&m))
 		str := func(k string) string { v, _ := m[k].(string); return v }
-		in := request{r.URL.Path, str("engine"), str("model"), str("thinking"), str("external_session_id"), str("session_key"), str("message"), str("turn_id")}
+		engine := str("engine")
+		if engine == "pi" {
+			engine = str("account_id")
+		} else if engine == "agy" {
+			engine = googleID
+		}
+		in := request{r.URL.Path, engine, str("model"), str("thinking"), str("external_session_id"), str("session_key"), str("message"), str("turn_id")}
 		calls <- in
 		if r.URL.Path == "/chat/abort" {
 			jsonOut(w, 200, map[string]bool{"ok": true})
@@ -150,24 +142,24 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	other := newSession()
 	empty := newSession()
 	f.send("real user history sk-privatehistory123", "queue", nil, 200)
-	claude := next("claude")
+	claude := next("oauth_anthropic")
 	if claude.Key != chatRuntimeKey(p, f.session, 0) {
 		t.Fatal(claude)
 	}
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,status,queue_input) VALUES($1,$3,'user','failed historical message','failed','{}'),($2,$3,'user','queued future message','queued','{"canceling":true}')`, id(), id(), f.session)
 	before := one(ctx, a.db, "SELECT unread_count,last_message_preview,last_message_at FROM bot_sessions WHERE id=$1", f.session)
-	patch("agy", "alpha", "high")
+	patch("oauth_openai-codex", "alpha", "high")
 	after := one(ctx, a.db, "SELECT unread_count,last_message_preview,last_message_at FROM bot_sessions WHERE id=$1", f.session)
 	if string(before) != string(after) {
 		t.Fatal("admin write changed session view")
 	}
-	assertSession(f.session, "claude", "fixture/two", "off", "claude-native-"+claude.Turn[:8], 0, false)
-	assertSession(other, "claude", "", "", "", 0, false)
+	assertSession(f.session, "oauth_anthropic", "fixture/two", "off", "oauth_anthropic-native-"+claude.Turn[:8], 0, false)
+	assertSession(other, "oauth_anthropic", "fixture/two", "off", "", 0, false)
 	assertLazy()
 	// A genuinely empty conversation is switched without history or a divider.
 	emptyAPI := foregroundTestAPI{t, a, p, bot, empty}
 	emptyAPI.send("first empty turn", "queue", nil, 200)
-	req := next("agy")
+	req := next("oauth_openai-codex")
 	if req.Prompt != "first empty turn" || req.Ref != "" || req.Key != chatRuntimeKey(p, empty, 0) {
 		t.Fatal(req)
 	}
@@ -179,34 +171,34 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	// starts a new generation and carries the same completed history.
 	fail.Store(true)
 	retry := f.send("first new turn", "queue", nil, 503)
-	req = next("agy")
-	assertContext(req, "first new turn", "real user history", "reply claude", "[redacted]")
+	req = next("oauth_openai-codex")
+	assertContext(req, "first new turn", "real user history", "reply oauth_anthropic", "[redacted]")
 	if req.Ref != "" || req.Key != chatRuntimeKey(p, f.session, 1) {
 		t.Fatal(req)
 	}
-	assertSession(f.session, "agy", "alpha", "high", "", 1, true)
+	assertSession(f.session, "oauth_openai-codex", "alpha", "high", "", 1, true)
 	if countDivider(f.session) != 0 || !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND engine_handoff->>'divider_message_id'=''", f.session) {
 		t.Fatal("handoff must be silent")
 	}
-	patch("codex", "alpha", "high")
+	patch(googleID, "alpha", "high")
 	fail.Store(false)
 	f.call(a.retryChatSession, "POST", f.session, string(mustJSON(map[string]any{"message_id": retry["message_id"]})), "", 200)
-	req = next("codex")
-	assertContext(req, "first new turn", "reply claude")
-	ref := "codex-native-" + req.Turn[:8]
-	assertSession(f.session, "codex", "alpha", "high", ref, 2, false)
+	req = next(googleID)
+	assertContext(req, "first new turn", "reply oauth_anthropic")
+	ref := "oauth_google-native-" + req.Turn[:8]
+	assertSession(f.session, googleID, "alpha", "high", ref, 2, false)
 	if !exists(ctx, a.db, "SELECT FROM bot_sessions WHERE id=$1 AND memory_seen_seq IS NOT NULL", f.session) {
 		t.Fatal("successful handoff failed to confirm memory")
 	}
-	patch("codex", "beta", "low")
-	assertSession(f.session, "codex", "alpha", "high", ref, 2, false)
+	patch(googleID, "beta", "low")
+	assertSession(f.session, googleID, "alpha", "high", ref, 2, false)
 	f.send("second new turn", "queue", nil, 200)
-	req = next("codex")
+	req = next(googleID)
 	if req.Prompt != "second new turn" || req.Ref != ref || req.Model != "beta" || req.Thinking != "low" {
 		t.Fatal(req)
 	}
-	ref = "codex-native-" + req.Turn[:8]
-	assertSession(f.session, "codex", "beta", "low", ref, 2, false)
+	ref = "oauth_google-native-" + req.Turn[:8]
+	assertSession(f.session, googleID, "beta", "low", ref, 2, false)
 
 	// Admin updates never interrupt a running turn. The FIFO successor
 	// sees the old completed reply, even if it was enqueued before the reply.
@@ -214,7 +206,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	gates["old in flight"] = make(chan struct{})
 	hold.Unlock()
 	done := f.asyncSend("old in flight")
-	old := next("codex")
+	old := next(googleID)
 	sendKeyed := func(key, message, delivery string, want int) any {
 		body := map[string]string{"message": message, "session_id": f.session, "client_message_id": key}
 		if delivery != "" {
@@ -233,50 +225,50 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 		t.Fatal("not queued")
 	}
 	exec(ctx, a.db, "DELETE FROM session_messages WHERE session_id=$1 AND content='queued future message'", f.session)
-	patch("agy", "alpha", "high")
-	assertSession(f.session, "codex", "beta", "low", ref, 2, false)
-	if !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id=$2 AND active_turn_engine='codex' AND active_turn_generation=2", f.session, old.Turn) {
+	patch("oauth_openai-codex", "alpha", "high")
+	assertSession(f.session, googleID, "beta", "low", ref, 2, false)
+	if !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id=$2 AND active_turn_engine='oauth_google' AND active_turn_generation=2", f.session, old.Turn) {
 		t.Fatal("switch interrupted turn")
 	}
 	assertLazy()
 	releaseAll()
 	assertAsyncCode(t, done, 200)
-	assertSession(f.session, "codex", "beta", "low", "codex-native-"+old.Turn[:8], 2, false)
+	assertSession(f.session, googleID, "beta", "low", "oauth_google-native-"+old.Turn[:8], 2, false)
 	stopQueue := runForegroundTestQueue(a)
 	defer stopQueue()
-	req = next("agy")
+	req = next("oauth_openai-codex")
 	assertContext(req, "queued next turn", "old in flight", "old in-flight reply")
 	if req.Ref != "" || req.Key != chatRuntimeKey(p, f.session, 3) {
 		t.Fatal(req)
 	}
-	f.waitReply(queued, "reply agy")
-	req = next("agy")
+	f.waitReply(queued, "reply oauth_openai-codex")
+	req = next("oauth_openai-codex")
 	if req.Prompt != "queued second turn" || req.Ref == "" {
 		t.Fatal(req)
 	}
-	f.waitReply(second, "reply agy")
-	ref = "agy-native-" + req.Turn[:8]
-	assertSession(f.session, "agy", "alpha", "high", ref, 3, false)
-	patch("claude", "fixture/one", "off")
+	f.waitReply(second, "reply oauth_openai-codex")
+	ref = "oauth_openai-codex-native-" + req.Turn[:8]
+	assertSession(f.session, "oauth_openai-codex", "alpha", "high", ref, 3, false)
+	patch("oauth_anthropic", "fixture/one", "off")
 	f.send("back to Claude", "queue", nil, 200)
-	req = next("claude")
-	assertContext(req, "back to Claude", "reply agy", "old in-flight reply")
+	req = next("oauth_anthropic")
+	assertContext(req, "back to Claude", "reply oauth_openai-codex", "old in-flight reply")
 	if req.Key == claude.Key || req.Key != chatRuntimeKey(p, f.session, 4) {
 		t.Fatal("stale Claude transcript", req)
 	}
-	assertSession(f.session, "claude", "fixture/one", "off", "claude-native-"+req.Turn[:8], 4, false)
+	assertSession(f.session, "oauth_anthropic", "fixture/one", "off", "oauth_anthropic-native-"+req.Turn[:8], 4, false)
 	f.send("Claude resumed", "queue", nil, 200)
-	req = next("claude")
+	req = next("oauth_anthropic")
 	if req.Prompt != "Claude resumed" || req.Key != chatRuntimeKey(p, f.session, 4) {
 		t.Fatal(req)
 	}
 
-	patch("agy", "alpha", "high")
+	patch("oauth_openai-codex", "alpha", "high")
 	hold.Lock()
 	gates["stop first"] = make(chan struct{})
 	hold.Unlock()
 	done = f.asyncSend("stop first")
-	req = next("agy")
+	req = next("oauth_openai-codex")
 	f.call(a.stopChatSession, "POST", f.session, "{}", "", 200)
 	select {
 	case abort := <-calls:
@@ -288,11 +280,11 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	}
 	releaseAll()
 	assertAsyncCode(t, done, 409)
-	assertSession(f.session, "agy", "alpha", "high", "", 5, true)
+	assertSession(f.session, "oauth_openai-codex", "alpha", "high", "", 5, true)
 	f.send("after stop", "queue", nil, 200)
-	req = next("agy")
+	req = next("oauth_openai-codex")
 	assertContext(req, "after stop", "Claude resumed")
-	assertSession(f.session, "agy", "alpha", "high", "agy-native-"+req.Turn[:8], 5, false)
+	assertSession(f.session, "oauth_openai-codex", "alpha", "high", "oauth_openai-codex-native-"+req.Turn[:8], 5, false)
 	if countDivider(f.session) != 0 {
 		t.Fatal("visible engine switch inserted")
 	}
@@ -313,7 +305,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 			t.Fatalf("generation %d not removed: %v", g, err)
 		}
 	}
-	assertSession(other, "claude", "", "", "", 0, false)
+	assertSession(other, "oauth_anthropic", "fixture/two", "off", "", 0, false)
 
 	// Every model ingress shares the durable one-shot handoff, including
 	// background paths that persist outcomes in their own transactions.
@@ -346,29 +338,29 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 		}
 	}
 	scheduleRun()
-	firstSchedule := next("agy")
-	patch("codex", "alpha", "high")
+	firstSchedule := next("oauth_openai-codex")
+	patch(googleID, "alpha", "high")
 	scheduleRun()
-	switched := next("codex")
+	switched := next(googleID)
 	if switched.Path != "/scheduled-chat" || switched.Key == firstSchedule.Key || switched.Ref != "" || strings.Contains(switched.Prompt, privateQuote) {
 		t.Fatal("schedule bypassed inherited platform switch", switched)
 	}
 	scheduleRun()
-	if req := next("codex"); req.Key != switched.Key || req.Ref == "" || strings.Contains(req.Prompt, handoffStart) {
+	if req := next(googleID); req.Key != switched.Key || req.Ref == "" || strings.Contains(req.Prompt, handoffStart) {
 		t.Fatal(req)
 	}
 
 	im := imFixture{a: a, p: p, bot: bot, ctx: ctx, t: t}
 	event := im.external("feishu", "p2p")
 	_, imSession := im.submit(event, "earlier IM history")
-	patch("agy", "alpha", "high")
+	patch("oauth_openai-codex", "alpha", "high")
 	im.submit(event, "IM handoff input")
 	if a.foregroundDispatcher().claim(ctx) != nil || !exists(ctx, a.db, "SELECT FROM admissions WHERE scope_json->>'thread'=$1 AND status='pending' HAVING count(distinct session_id)=2", imSession) {
 		t.Fatal("engine switch bypassed approval")
 	}
 	var hook connectorView
 	must(json.Unmarshal(callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/connectors", "createBotConnector", `{"kind":"webhook","inbound_enabled":true,"enabled":true,"name":"switch fixture"}`, false, 201).Body.Bytes(), &hook))
-	patch("codex", "alpha", "high")
+	patch(googleID, "alpha", "high")
 	callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/connectors/"+hook.ID+"/test?sample=true", "testBotConnector", "", false, 202)
 	if exists(ctx, a.db, "SELECT FROM admissions WHERE actor=$1", hook.ID) {
 		t.Fatal("sample produced a grant")
@@ -383,7 +375,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	worker := id()
 	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,status,root_origin)
 		VALUES($1,$2,$3,'cloud','claude','fixture task',$4,'running','owner_workbench')`, user, worker, bot, receiptSession)
-	patch("agy", "alpha", "high")
+	patch("oauth_openai-codex", "alpha", "high")
 	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND session_id=$2 AND status='running' AND engine='claude'", worker, receiptSession) {
 		t.Fatal("switch changed worker")
 	}
@@ -398,7 +390,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 		t.Fatal(job)
 	}
 	collab.runJob(ctx, job)
-	verifyBackground(next("agy"), receiptSession, "/collaboration-chat", "earlier worker request", 1)
+	verifyBackground(next("oauth_openai-codex"), receiptSession, "/collaboration-chat", "earlier worker request", 1)
 }
 
 func TestSessionHandoffHistoryBudget(t *testing.T) {

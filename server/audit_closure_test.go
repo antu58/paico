@@ -101,7 +101,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	if frame.Job == nil || frame.Job.ID != worker {
 		t.Fatal(frame)
 	}
-	if !exists(ctx, db, "SELECT 1 FROM workers w JOIN session_messages m ON m.id=w.message_id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND s.status='running' AND m.content='' AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.id=w.id AND c.to_kind='device') AND w.engine='claude'", worker) {
+	if !exists(ctx, db, "SELECT 1 FROM workers w JOIN session_messages m ON m.id=w.message_id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND s.status='running' AND m.content='' AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.id=w.id AND c.to_kind='device') AND w.engine='agy'", worker) {
 		t.Fatal("worker/session/message linkage missing")
 	}
 	if res := remove("bots", member, 409); res["code"] != "ACTIVE_WORKERS_EXIST" {

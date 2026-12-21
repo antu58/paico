@@ -211,6 +211,7 @@ func TestMessageResourceIntegration(t *testing.T) {
 	cursor := workspaceCursorAt(f.ctx, a.db, f.p.UserID).encode()
 	card := f.files("move", "report.txt", "chart.csv")
 	origin := a.calls[f.sender]
+	configureTestCLI(a)
 	api := foregroundTestAPI{t, a, f.p, origin.Bot, f.origin}
 	for _, resource := range []string{card.ID, files.ID, key} {
 		api.replyTo(resource, id(), "confirm", 409)

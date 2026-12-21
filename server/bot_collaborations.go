@@ -274,7 +274,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			if !directed {
 				target = id()
 				d := a.initialChat(ctx, t, user, to)
-				exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,title,source_bot_id,collaboration_id,chat_engine,chat_model,chat_thinking) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, target, user, to, title, call.Bot, key, d.Engine, d.Model, d.Thinking)
+				exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,title,source_bot_id,collaboration_id,chat_engine,chat_model,chat_thinking,chat_binding) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, target, user, to, title, call.Bot, key, d.Engine, d.Model, d.Thinking, d.Binding)
 			}
 			if task == "" && targetTaskID != "" {
 				task = targetTaskID

@@ -13,7 +13,7 @@ func TestProviderAdminContract(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()
 	a.loadCloudPolicy(ctx)
-	const defaultsPath = providerRoot + "/oauth_google"
+	const defaultsPath = providerRoot + "/defaults"
 	const agentsPath = providerRoot
 	// The route itself, not just the auth helper, must reject unauthenticated
 	// and non-admin requests. A read-only administrator cannot PATCH.
@@ -46,11 +46,15 @@ func TestProviderAdminContract(t *testing.T) {
 	}
 }
 
+func configureTestProvider(a *app, model, thinking string) {
+	ctx := context.Background()
+	a.loadCloudPolicy(ctx)
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences=$2 WHERE id=$1`, providerPool,
+		string(mustJSON(map[string]any{"google_binding": "verified", "chat_selection": chatChoice{googleID, model, thinking}})))
+}
+
 func (a *app) currentCloudChatTarget() (cloudChatTarget, error) {
-	s, defaults := a.chatDefaultsSnapshot()
-	target, problem := defaults.resolve(s)
-	if problem != nil {
-		return target, sessionEngineUnavailable{defaults.Engine}
-	}
-	return target, nil
+	ctx := context.Background()
+	p := readCLI(ctx, a.db, providerPool)
+	return a.personalChat(ctx, a.db, providerPool, p, *p.Chat)
 }

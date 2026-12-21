@@ -21,8 +21,8 @@ func TestWorkspaceCLINonblocking(t *testing.T) {
 	user := a.initUser(ctx, "platform-owner")
 	d := &platformChatDefaults{Engine: "agy", Model: "balanced"}
 	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"verified"}' WHERE id=$1`, providerPool)
-	prefs := cliPreferences{Completed: true, Chat: d, Exec: d, ExecBinding: digest("verified")}
-	exec(ctx, a.db, `UPDATE users SET cloud_preferences=$2 WHERE id=$1`, user, string(mustJSON(prefs)))
+	prefs := cliPreferences{Chat: d, Exec: d, ExecBinding: digest("verified")}
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences=jsonb_build_object('shared',$2::jsonb) WHERE id=$1`, user, string(mustJSON(prefs)))
 	var calls atomic.Int32
 	var unavailable, partial atomic.Bool
 	started, release := make(chan struct{}), make(chan struct{})

@@ -46,8 +46,8 @@ func TestGoogleWorkerPublicationFence(t *testing.T) {
 	var bot, session string
 	must(a.db.QueryRow("SELECT bot_id,id FROM bot_sessions WHERE user_id=$1", user).Scan(&bot, &session))
 	d := &platformChatDefaults{Engine: "agy", Model: "same-model"}
-	p := cliPreferences{Completed: true, ExecBinding: digest(first), Chat: d, Exec: d}
-	exec(ctx, a.db, "UPDATE users SET cloud_preferences=$2 WHERE id=$1", user, string(mustJSON(p)))
+	p := cliPreferences{ExecBinding: digest(first), Chat: d, Exec: d}
+	exec(ctx, a.db, "UPDATE users SET cloud_preferences=jsonb_build_object('shared',$2::jsonb) WHERE id=$1", user, string(mustJSON(p)))
 	exec(ctx, a.db, `UPDATE users SET cloud_preferences=jsonb_build_object('google_binding',$2::text) WHERE id=$1`, providerPool, first)
 	login := func() string {
 		return a.issueModelLease(&modelLease{User: providerPool, Account: googleID, Binding: readCLI(ctx, a.db, user).GoogleBinding, Login: true})
@@ -130,7 +130,7 @@ func TestGoogleWorkerPublicationFence(t *testing.T) {
 		t.Fatal("cleanup failure released fence")
 	}
 	remove(second, 204)
-	if exists(ctx, a.db, "SELECT FROM users WHERE id=$1 AND cloud_preferences ? 'exec_selection'", user) {
+	if exists(ctx, a.db, "SELECT FROM users WHERE id=$1 AND cloud_preferences->'shared' ? 'exec_selection'", user) {
 		t.Fatal("selection hidden, not cleared")
 	}
 	lease = login()
@@ -140,7 +140,7 @@ func TestGoogleWorkerPublicationFence(t *testing.T) {
 	if _, ok := a.cloudPreference(ctx, a.db, user); ok {
 		t.Fatal("old exec revived")
 	}
-	exec(ctx, a.db, `UPDATE users SET cloud_preferences=cloud_preferences||'{"exec_selection":{"engine":"codex","model":"independent"}}'::jsonb WHERE id=$1`, user)
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences=cloud_preferences||'{"shared":{"exec_selection":{"engine":"codex","model":"independent"}}}'::jsonb WHERE id=$1`, user)
 	remove(first, 204)
 	if d := readCLI(ctx, a.db, user).Exec; d == nil || d.Engine != "codex" || d.Model != "independent" {
 		t.Fatal("unrelated execution changed")
@@ -151,7 +151,7 @@ func TestWorkspaceCLIAccountAvailability(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := t.Context()
 	a.loadCloudPolicy(ctx)
-	exec(ctx,a.db,`UPDATE users SET cloud_preferences='{"google_binding":"verified"}' WHERE id=$1`,providerPool)
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"verified"}' WHERE id=$1`, providerPool)
 	user := a.initUser(ctx, "platform-owner")
 	t.Setenv("PAICO_SECRET_MASTER_KEY", strings.Repeat("a", 64))
 	var bot string
@@ -178,8 +178,8 @@ func TestWorkspaceCLIAccountAvailability(t *testing.T) {
 		account, model string
 		required       bool
 	}{{key, "current", false}, {key, "removed", true}, {"oauth_anthropic", "model", true}, {googleID, "model", true}} {
-		p := cliPreferences{Completed: true, Chat: &platformChatDefaults{Engine: tc.account, Model: tc.model}}
-		exec(ctx, a.db, "UPDATE users SET cloud_preferences=$2 WHERE id=$1", user, string(mustJSON(p)))
+		p := cliPreferences{Chat: &platformChatDefaults{Engine: tc.account, Model: tc.model}}
+		exec(ctx, a.db, "UPDATE users SET cloud_preferences=jsonb_build_object('shared',$2::jsonb) WHERE id=$1", user, string(mustJSON(p)))
 		a.workspaceCLI.invalidate(user)
 		if setup := read(); tc.account == googleID && setup.Required {
 			t.Error("unknown login treated as lost")

@@ -18,7 +18,7 @@ func configureTestCLI(a *app) {
 	a.cloudAgentsMu.Lock()
 	defer a.cloudAgentsMu.Unlock()
 	a.cloudAgents = cloudAgentSnapshot{reachable: true, checkedAt: time.Now(), enabled: map[string]bool{"claude": true}, probes: map[string]protocol.AgentProbeStatus{"claude": testCLIProbe()}}
-	a.chatDefaults = platformChatDefaults{Engine: "claude"}
+	configureTestProvider(a, "fixture/two", "off")
 }
 
 func TestStorageBootstrap(t *testing.T) {

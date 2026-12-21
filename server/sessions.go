@@ -24,7 +24,7 @@ const chatSessionColumns = `id,user_id,bot_id,title,source_bot_id,collaboration_
         AND w.status IN ('queued','running','waiting_user')) OR EXISTS (
       SELECT 1 FROM task_cards c WHERE c.to_kind='pai' AND c.user_id=bot_sessions.user_id AND
         ((c.origin_session_id=bot_sessions.id AND c.need_callback) OR c.target_session_id=bot_sessions.id) AND c.status IN ('pending','running'))
-    THEN 'running' ELSE status END AS status,chat_override AS chat,chat_engine,chat_model,chat_thinking,active_turn_id,deleting_at,unread_count,needs_you,last_read_at,last_message_at,
+    THEN 'running' ELSE status END AS status,chat_engine,chat_model,chat_thinking,active_turn_id,deleting_at,unread_count,needs_you,last_read_at,last_message_at,
     last_message_preview,created_at,updated_at,` + eventbus.SessionActivitySQL + ` AS runtime_activity,
     ` + sessionDraftAttachments
 
@@ -66,8 +66,8 @@ func (a *app) createChatSession(ctx context.Context, q querier, p actor, bot, ti
 	require(a.botAccess(ctx, q, p, bot), 403, "Pai access denied")
 	key := id()
 	d := a.initialChat(ctx, q, p.UserID, bot)
-	exec(ctx, q, `INSERT INTO bot_sessions(id,user_id,bot_id,title,chat_engine,chat_model,chat_thinking,activated_at)
-	SELECT $4,$1,$3,$5,$6,$7,$8,CASE WHEN $5 IN ('新会话','New chat') THEN NULL ELSE now() END FROM users WHERE id=$1 AND subject=$2`, p.UserID, p.Subject, bot, key, localizedSessionTitle(ctx, q, p.UserID, title), d.Engine, d.Model, d.Thinking)
+	exec(ctx, q, `INSERT INTO bot_sessions(id,user_id,bot_id,title,chat_engine,chat_model,chat_thinking,chat_binding,activated_at)
+	SELECT $4,$1,$3,$5,$6,$7,$8,$9,CASE WHEN $5 IN ('新会话','New chat') THEN NULL ELSE now() END FROM users WHERE id=$1 AND subject=$2`, p.UserID, p.Subject, bot, key, localizedSessionTitle(ctx, q, p.UserID, title), d.Engine, d.Model, d.Thinking, d.Binding)
 	return key
 }
 
@@ -143,7 +143,7 @@ func parsePlainSessionPatch(i input) plainSessionPatch {
 	encoded, err := json.Marshal(i)
 	must(err)
 	require(json.Unmarshal(encoded, &patch) == nil, 400, "invalid session state")
-	require(patch.Status != nil || patch.NeedsYou != nil || patch.HasUnread != nil || patch.Title != nil || i["chat"] != nil, 400, "session state required")
+	require(patch.Status != nil || patch.NeedsYou != nil || patch.HasUnread != nil || patch.Title != nil, 400, "session state required")
 	if patch.Status != nil {
 		require(*patch.Status == "idle" || *patch.Status == "running", 400, "invalid session status")
 	}
@@ -159,33 +159,13 @@ func (a *app) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	a.chatSessionBot(ctx, a.db, p, key)
 	i := readInput(w, r)
-	if i["chat"] != nil {
-		for k := range i {
-			require(k == "chat" || k == "status" || k == "needs_you" || k == "has_unread" || k == "title", 400, "invalid session state")
-		}
-	}
+	require(i["chat"] == nil, 400, "set the chat model on the Pai")
 	patch := parsePlainSessionPatch(i)
-	var override any
-	if raw := i["chat"]; raw != nil {
-		w.Header().Set("Cache-Control", "no-store")
-		a.requireOwner(r)
-		a.cloudAgentSyncMu.RLock()
-		defer a.cloudAgentSyncMu.RUnlock()
-		defer a.cliSettingsLocks.lock(p.UserID)()
-		if choice := a.chatChoice(ctx, p.UserID, raw, nil); choice != nil {
-			override = string(mustJSON(choice))
-		}
-	}
 	if patch.Title != nil {
 		*patch.Title = localizedSessionTitle(ctx, a.db, p.UserID, *patch.Title)
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		if i["chat"] != nil {
-			active, _ := lockCloudChatSession(ctx, t, p, key)
-			require(!active, 409, "当前回复仍在处理中")
-			exec(ctx, t, `UPDATE bot_sessions SET chat_override=$3 WHERE user_id=$1 AND id=$2`, p.UserID, key, override)
-		}
 		// State patches can repair stale display flags, never terminate or
 		// manufacture a live turn. Only /stop may interrupt an exact turn.
 		changed(ctx, t, `UPDATE bot_sessions SET

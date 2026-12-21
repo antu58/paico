@@ -343,7 +343,7 @@ func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 	// session reference alongside the final message.
 	a.cloudAgentsMu.Lock()
 	a.cloudAgents = cloudAgentSnapshot{reachable: true, enabled: map[string]bool{"agy": true}, probes: map[string]protocol.AgentProbeStatus{"agy": {Engine: "agy", Found: true, Available: true, DefaultModel: "fixture-model", DefaultThinking: "high"}}}
-	a.chatDefaults = platformChatDefaults{Engine: "agy"}
+	configureTestProvider(a, "fixture-model", "high")
 	a.cloudAgentsMu.Unlock()
 	exec(ctx, a.db, `INSERT INTO node_agents(user_id,node_id,id,engine,name,ready,model,thinking) VALUES($1,'cloud',$2,'agy','Agy',true,'fixture-model','high')`, user, id())
 	exec(ctx, a.db, `UPDATE bots SET chat_engine='agy',chat_model='fixture-model',chat_thinking='high' WHERE user_id=$1`, user)
@@ -352,10 +352,13 @@ func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 	var snapshot struct {
 		Cursor string `json:"cursor"`
 	}
-	must(json.Unmarshal(call("GET", "/api/v1/workspace", "workspaceSnapshot", "stream-owner", "").Body.Bytes(), &snapshot))
 	externalGate := make(chan struct{})
 	var externalOnce sync.Once
 	externalRuntime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/user-cli/probe" {
+			jsonOut(w, 200, cliCatalog{Binding: "verified", Google: &cliEngine{a.cloudAgentSnapshot().probes["agy"], true}})
+			return
+		}
 		var body map[string]any
 		if json.NewDecoder(r.Body).Decode(&body) != nil || body["engine"] != "agy" || body["model"] != "fixture-model" || body["thinking"] != "high" || r.Header.Get("Accept") != "application/x-ndjson" {
 			t.Error("locked external stream request contract", body)
@@ -372,6 +375,8 @@ func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 	defer externalRuntime.Close()
 	defer externalOnce.Do(func() { close(externalGate) })
 	a.runtimeURL = externalRuntime.URL
+	a.workspaceCLI.invalidate(user)
+	must(json.Unmarshal(call("GET", "/api/v1/workspace", "workspaceSnapshot", "stream-owner", "").Body.Bytes(), &snapshot))
 	go func() {
 		result <- call("POST", "/api/v1/bots/"+bot+"/chat", "plainChat", "stream-owner", fmt.Sprintf(`{"session_id":%q,"message":"external"}`, externalSession))
 	}()
@@ -388,7 +393,7 @@ func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 		Sessions []map[string]any `json:"sessions"`
 	}
 	must(json.Unmarshal(view.Body.Bytes(), &projection))
-	if view.Code != 200 || len(projection.Sessions) != 1 || projection.Sessions[0]["id"] != externalSession || projection.Sessions[0]["chat_engine"] != "agy" || projection.Sessions[0]["active_turn_id"] != start.TurnID {
+	if view.Code != 200 || len(projection.Sessions) != 1 || projection.Sessions[0]["id"] != externalSession || projection.Sessions[0]["chat_engine"] != googleID || projection.Sessions[0]["active_turn_id"] != start.TurnID {
 		t.Fatal(view.Code, view.Body.String())
 	}
 	if _, ok := projection.Sessions[0]["external_session_id"]; ok {
@@ -396,7 +401,7 @@ func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 	}
 	externalOnce.Do(func() { close(externalGate) })
 	end = waitChatStream(t, ch, "chat.stream.end")
-	if end.Status != "completed" || !exists(ctx, a.db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND chat_engine='agy' AND external_session_id='native-fixture-ref' AND active_turn_id IS NULL`, externalSession) || !exists(ctx, a.db, `SELECT 1 FROM session_messages WHERE id=$1 AND content='外部生成中，完成' AND turn_id=$2`, end.MessageID, end.TurnID) {
+	if end.Status != "completed" || !exists(ctx, a.db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND chat_engine='oauth_google' AND external_session_id='native-fixture-ref' AND active_turn_id IS NULL`, externalSession) || !exists(ctx, a.db, `SELECT 1 FROM session_messages WHERE id=$1 AND content='外部生成中，完成' AND turn_id=$2`, end.MessageID, end.TurnID) {
 		t.Fatal(end)
 	}
 	if response := <-result; response.Code != 200 || strings.Contains(response.Body.String(), "native-fixture-ref") {

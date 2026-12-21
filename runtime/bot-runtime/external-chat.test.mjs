@@ -355,9 +355,9 @@ const emit=(text,thinking="fixture reasoning")=>{
 
 // Use the native command and JSONL dialect for each provider, including
 // Kimi's caller-supplied session ID and Cursor's link-only login.
-test("personal Agy stages only a verified pair, scrubs rotated credentials and rejects interactive login",async t=>{
+test("shared Agy stages only a verified pair, scrubs rotated credentials and rejects interactive login",async t=>{
   const base=await realpath(await mkdtemp(join(tmpdir(),"paico-agy-")));
-  const profiles=join(base,"profiles"),workspace=join(base,"workspace"),profile=join(profiles,user,"agy");
+  const profiles=join(base,"profiles"),workspace=join(base,"workspace"),profile=join(profiles,"0".repeat(32),"agy");
   const main=config.agy+"-unified",marker=main+"-session";
   const source=join(profile,main),session=join(profile,marker);
   let switchAccount=false;
@@ -425,14 +425,14 @@ if(process.argv.at(-1).includes("wait fixture")){
   const denied=async message=>{
     const start=Date.now(),res=await chat(message);
     assert.equal(res.status,422);assert.ok(Date.now()-start<4000);
-    assert.deepEqual(await res.json(),{code:"cli_auth_required",error:"云端智能体登录已失效或未就绪，请重新登录后再试"});
+    assert.deepEqual(await res.json(),{code:"cli_auth_required",error:"云端模型不可用，请选择其他模型或联系管理员"});
   };
   await denied("status only");
   await put(source,JSON.stringify({token:{access_token:"fixture-old"}}));
   await denied("missing marker");assert.ok(!await exists(session));
   await put(session,"");await put(join(profile,".gemini/settings.json"),"");
   // Explicit refresh rotates the staged login and saves raw effort variants.
-  const refresh=await fetch(url+"/internal/user-cli/probe",{method:"POST",headers:{Authorization:"Bearer "+secret},body:JSON.stringify({user_id:user,engine:"agy",validate:"true"})});
+  const refresh=await fetch(url+"/internal/user-cli/probe",{method:"POST",headers:{Authorization:"Bearer "+secret},body:JSON.stringify({user_id:"0".repeat(32),engine:"agy",validate:"true"})});
   assert.equal(refresh.status,200);
   await refresh.json();
   const res=await chat("paired");assert.equal(res.status,200);

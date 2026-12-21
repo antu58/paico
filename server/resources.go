@@ -192,6 +192,7 @@ func validateThinking(v string) {
 func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 	p, i, ctx, key := who(r), readInput(w, r), r.Context(), safeID(r.PathValue("id"))
 	var choice *chatChoice
+	var binding string
 	if t == "bots" && i["chat"] != nil {
 		for k := range i {
 			require(k == "chat" || k == "name" || k == "persona" || k == "summary" || k == "avatar", 400, "invalid bot configuration")
@@ -201,7 +202,7 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 		a.cloudAgentSyncMu.RLock()
 		defer a.cloudAgentSyncMu.RUnlock()
 		defer a.cliSettingsLocks.lock(p.UserID)()
-		choice = a.chatChoice(ctx, p.UserID, i["chat"], nil)
+		choice = a.chatChoice(ctx, i["chat"], &binding)
 	}
 	if t == "bots" || t == "skills" {
 		defer a.quotaWriteLock(ctx, p.UserID)()
@@ -212,6 +213,10 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 		a.updateSkill(ctx, p, key, i)
 	} else {
 		tx(ctx, a.db, func(tx *sql.Tx) {
+			if choice != nil {
+				providerReadLock(ctx, tx)
+				checkSelection(ctx, tx, choice.defaults(), binding)
+			}
 			userLock(ctx, tx, p.UserID)
 			require(exists(ctx, tx, "SELECT 1 FROM "+t+" WHERE user_id=$1 AND id=$2", p.UserID, key), 404, "not found")
 			if i["chat"] != nil {

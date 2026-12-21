@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
-	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 )
 
@@ -136,20 +135,10 @@ func TestCodexResetCreditsRESTAndNodeRPC(t *testing.T) {
 	a.cloudAgentsMu.Lock()
 	a.cloudAgents.enabled = map[string]bool{"codex": true}
 	a.cloudAgentsMu.Unlock()
-	cloud := connect("cloud", true)
+	connect("cloud", true)
 	var cloudAgent string
 	must(db.QueryRow("SELECT id FROM node_agents WHERE user_id=$1 AND node_id='cloud' AND engine='codex'", user).Scan(&cloudAgent))
-	got := exchange(cloud, "cloud", cloudAgent, "POST", `{"credit_id":null}`, "reset", func(m protocol.Message) {
-		if m.ResetCreditRequest == nil || m.ResetCreditRequest.CreditID != nil {
-			t.Fatalf("null card not forwarded: %+v", m)
-		}
-		if _, err := uuid.Parse(m.ResetCreditRequest.IdempotencyKey); err != nil {
-			t.Fatalf("server did not generate UUID: %v", err)
-		}
-	})
-	if got.Quota.Scope != "shared" {
-		t.Fatal("cloud quota should be shared")
-	}
+	denied(p, "cloud", cloudAgent, "POST", `{"credit_id":null}`, 409)
 
 	// Closing an active socket must release a waiting REST request promptly.
 	replies := make(chan *httptest.ResponseRecorder, 1)

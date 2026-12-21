@@ -122,6 +122,14 @@ func Test660PersonalQuota(t *testing.T) {
 	if probes.Load() != 1 {
 		t.Fatal("duplicate usage requests")
 	}
+	for _, endpoint := range [][2]string{{directoryRoot, "listUserCloudAgents"}, {"/api/v1/chat-resources", "listChatResources"}, {"/api/v1/nodes/cloud/agents", "listNodeAgents"}, {"/api/v1/nodes", "listAgents"}, {"/api/v1/workspace", "workspaceSnapshot"}} {
+		body := callPlatform(t, a, "GET", endpoint[0], endpoint[1], "", false, 200).Body.String()
+		for _, field := range []string{`"used_percent"`, `"remaining_percent"`, "Gemini Models", `"account_quota"`} {
+			if strings.Contains(body, field) {
+				t.Fatalf("cloud quota in %s", endpoint[0])
+			}
+		}
+	}
 	login(rec.Binding)
 	if _, ok := a.accountQuotas.Load(before[codexAccount].Revision); ok || list()[codexAccount].Quota != nil {
 		t.Fatal("new binding inherited previous quota")

@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/protocol"
-	"github.com/lib/pq"
 )
 
 func deviceCapabilities(c *protocol.DeviceCapabilities, engines []string) protocol.DeviceCapabilities {
@@ -211,9 +210,6 @@ func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string,
 		return
 	}
 	require(validAgentKind(engine), 400, "invalid default execution agent")
-	if node == "cloud" {
-		require(a.cloudAgentSnapshot().enabled[engine] && exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='cloud' AND engine=$2 AND enabled AND ready", p.UserID, engine), 400, "default execution agent must be available")
-	}
 	require(exists(ctx, t, `SELECT 1 FROM node_agents a JOIN agent_nodes n ON (a.user_id,a.node_id)=(n.user_id,n.id)
 		WHERE a.user_id=$1 AND a.node_id=$2 AND a.engine=$3 AND a.enabled AND n.supports_agents`, p.UserID, node, engine), 400, "default execution agent must be registered and enabled")
 	exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=$3 WHERE user_id=$1 AND id=$2 AND default_worker_engine IS DISTINCT FROM $3", p.UserID, node, engine)
@@ -276,17 +272,10 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 			delete(row, "quota")
 			return
 		}
-		scope := "user"
-		if node == "cloud" {
-			scope = "shared"
-		}
-		cleanAgentRow(row, scope)
+		cleanAgentRow(row, "user")
 	}
 	if r.Method == "GET" {
-		snapshot := a.cloudAgentSnapshot()
-		jsonOut(w, 200, cleanTelemetryRows(many(ctx, a.db, `SELECT * FROM node_agents WHERE user_id=$1 AND node_id=$2
-		 AND ($2<>'cloud' OR (enabled AND ready AND engine=ANY($3::text[])))
-		 ORDER BY name,engine,id`, p.UserID, node, pq.Array(snapshot.activeEngines())), clean))
+		jsonOut(w, 200, cleanTelemetryRows(many(ctx, a.db, `SELECT * FROM node_agents WHERE user_id=$1 AND node_id=$2 ORDER BY name,engine,id`, p.UserID, node), clean))
 		return
 	}
 	key := r.PathValue("agentId")
@@ -332,17 +321,9 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 				exec(ctx, t, "UPDATE node_agents SET name=$4,enabled=$5,ready=$6,model=$7,thinking=$8,quota=CASE WHEN $5 THEN quota ELSE NULL END WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key, name, enabled, a.agentReady(ctx, t, p.UserID, node, engine, enabled), model, thinking)
 			}
 		} else {
-			if node == "cloud" {
-				for f := range i {
-					require(f == "model" || f == "thinking", 409, cloudAgentManaged)
-				}
-			}
 			require(exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key), 404, "agent not found")
 			var currentEngine, model, thinking string
 			must(t.QueryRowContext(ctx, "SELECT engine,model,thinking FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key).Scan(&currentEngine, &model, &thinking))
-			if node == "cloud" {
-				require(a.cloudAgentSnapshot().enabled[currentEngine] && exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='cloud' AND id=$2 AND enabled AND ready", p.UserID, key), 409, cloudAgentUnavailable)
-			}
 			a.updateNodeAgentPreferencesTx(ctx, t, p, node, key, currentEngine, model, thinking, i)
 			for _, f := range []string{"name", "engine", "command", "enabled"} {
 				if _, ok := i[f]; !ok {

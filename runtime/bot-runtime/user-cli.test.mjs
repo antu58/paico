@@ -1,4 +1,7 @@
 import test from "node:test";
+import {spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
+import {providerPool} from "./pi-models.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, realpath, rm, mkdir, writeFile, symlink, lstat, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,6 +24,36 @@ async function setup(t,ttl){
  async function completed(id){for(let i=0;i<320;i++){const s=await status(id);if(s.status!=="pending"){assert.equal(s.status,"completed");return s}await delay(40)}assert.fail("login timed out")}
  return {env,call,start,status,completed,manager};
 }
+
+test("665 offline Google staging verifies the pair, excludes private data and never overwrites",async t=>{
+ const {env}=await setup(t);
+ const {home}=await userLocation(alice,"agy",env);
+ const target=join(env.SKIFF_USER_CLI_HOMES_DIR,providerPool,"agy");
+ const main=".gemini/antigravity-cli/antigravity-oauth-token-unified";
+ const body=JSON.stringify({token:{access_token:"synthetic-only"}});
+ await mkdir(join(home,".gemini/antigravity-cli"),{recursive:true});
+ await writeFile(join(home,".paico-binding"),bob);
+ await writeFile(join(home,".gemini/settings.json"),"private settings");
+ await writeFile(join(home,"history"),"private chat");
+ await writeFile(join(home,main),body);
+ const invoke=(mode,status)=>{
+   const r=spawnSync(process.execPath,[fileURLToPath(new URL("./stage-google.mjs",import.meta.url)),mode,alice],{env,encoding:"utf8"});
+   assert.equal(r.status,status);
+   assert.doesNotMatch(r.stdout+r.stderr,/synthetic-only|private settings|private chat/);
+ };
+ invoke("--stage",1);
+ await writeFile(join(home,main+"-session"),"");
+ invoke("--check",0);
+ await assert.rejects(lstat(target),{code:"ENOENT"});
+ invoke("--stage",0);
+ invoke("--stage",1);
+ for(const dir of [home,target]){
+   assert.equal(await readFile(join(dir,main),"utf8"),body);
+   assert.equal((await lstat(join(dir,main+"-session"))).size,0);
+   assert.equal(await readFile(join(dir,".paico-binding"),"utf8"),bob);
+ }
+ for(const name of ["history",".gemini/settings.json"])await assert.rejects(lstat(join(target,name)),{code:"ENOENT"});
+});
 
 const agyCallback="https://antigravity.google/oauth-callback?state=fixture&code=4%2Ffixture-code&scope=openid";
 async function setupAgy(t,{redirect="https://antigravity.google/oauth-callback",input="4/fixture-code",slow=false}={}){

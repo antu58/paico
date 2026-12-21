@@ -14,19 +14,19 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-const setupRequired = "CLOUD_AGENT_SETUP_REQUIRED: 请先选择云端模型账号和模型"
+const setupRequired = "CLOUD_AGENT_SETUP_REQUIRED: 云端模型不可用，请选择其他模型或联系管理员"
 const cliUnavailable = "CLOUD_AGENT_UNAVAILABLE: 暂时无法连接云端模型"
 const invalidSelection = "INVALID_CLOUD_SELECTION: 请选择可用的账号、模型和思考强度"
 
 type cliPreferences struct {
-	Completed      bool                  `json:"onboarding_completed"`
-	Chat           *platformChatDefaults `json:"chat_selection"`
-	Exec           *platformChatDefaults `json:"exec_selection"`
-	ExecBinding    string                `json:"exec_binding,omitempty"`
-	piAccount      *accountRecord
-	GoogleBinding  string `json:"google_binding,omitempty"`
-	GooglePending  string `json:"google_pending,omitempty"`
-	GoogleDisabled bool   `json:"google_disabled,omitempty"`
+	Chat                         *platformChatDefaults `json:"chat_selection"`
+	Exec                         *platformChatDefaults `json:"exec_selection"`
+	ExecBinding                  string                `json:"exec_binding,omitempty"`
+	chatInherited, execInherited bool
+	piAccount                    *accountRecord
+	GoogleBinding                string `json:"google_binding,omitempty"`
+	GooglePending                string `json:"google_pending,omitempty"`
+	GoogleDisabled               bool   `json:"google_disabled,omitempty"`
 }
 type cloudSetup struct {
 	cliPreferences `json:"-"`
@@ -129,9 +129,11 @@ func (a *app) cliProbe(ctx context.Context, user string, targets map[string]stri
 func readCLI(ctx context.Context, q querier, user string) cliPreferences {
 	var b []byte
 	var p cliPreferences
-	must(q.QueryRowContext(ctx, `SELECT (u.cloud_preferences-'google_binding'-'google_pending'-'google_disabled') ||
-		coalesce((SELECT cloud_preferences FROM users WHERE id=$2),'{}'::jsonb)
-		FROM users u WHERE u.id=$1`, user, providerPool).Scan(&b))
+	// Absence means inheritance. Only the pool may contribute login state.
+	must(q.QueryRowContext(ctx, `SELECT coalesce(pool.cloud_preferences,'{}') ||
+		jsonb_strip_nulls(coalesce(u.cloud_preferences->'shared','{}')),
+		u.cloud_preferences#>>'{shared,chat_selection}' IS NULL, u.cloud_preferences#>>'{shared,exec_selection}' IS NULL
+		FROM users u LEFT JOIN users pool ON pool.id=$2 WHERE u.id=$1`, user, providerPool).Scan(&b, &p.chatInherited, &p.execInherited))
 	must(json.Unmarshal(b, &p))
 	if p.Chat != nil {
 		var v struct {
@@ -167,11 +169,11 @@ func (c cliCatalog) googleReady(p cliPreferences) bool {
 	return p.googleAvailable() && len(c.incomplete) == 0 && c.Binding == p.GoogleBinding && c.Google != nil && c.Google.LoggedIn
 }
 func (p cliPreferences) configured() bool {
-	return p.Completed && p.Chat != nil && accountID(p.Chat.Engine) && p.Chat.Model != "" && !(p.Chat.Engine == googleID && !p.googleAvailable())
+	return p.Chat != nil && accountID(p.Chat.Engine) && p.Chat.Model != "" && !(p.Chat.Engine == googleID && !p.googleAvailable())
 }
 func (a *app) cloudPreference(ctx context.Context, q querier, user string) (cliPreferences, bool) {
 	p := readCLI(ctx, q, user)
-	if !p.Completed || p.Exec == nil || p.Exec.Model == "" {
+	if p.Exec == nil || p.Exec.Model == "" {
 		return p, false
 	}
 	if !accountID(p.Exec.Engine) {
@@ -219,7 +221,7 @@ func (a *app) checkWorkerSelection(ctx context.Context, q querier, user, kind st
 	return p
 }
 
-func (a *app) chatChoice(ctx context.Context, user string, raw json.RawMessage, binding *string) *chatChoice {
+func (a *app) chatChoice(ctx context.Context, raw json.RawMessage, binding *string) *chatChoice {
 	if string(raw) == "null" {
 		return nil
 	}
@@ -229,9 +231,9 @@ func (a *app) chatChoice(ctx context.Context, user string, raw json.RawMessage, 
 	require(decoder.Decode(d) == nil && accountID(d.ID) && d.Model != "", 400, invalidSelection)
 	validateThinking(d.Thinking)
 	// Login publication can replace a grant while model discovery is in flight.
-	if binding != nil && d.ID == googleID {
+	if d.ID == googleID {
 		*binding = readCLI(ctx, a.db, providerPool).GoogleBinding
-	} else if binding != nil {
+	} else {
 		r, found := loadAccount(ctx, a.db, providerPool, d.ID, false)
 		require(found, 404, notFoundAccount)
 		*binding = r.Binding
@@ -247,22 +249,31 @@ func (d chatChoice) validateModels(load func(bool) []modelOption) {
 	// preset. Only login catalogs and preset edits can need revalidation.
 	require(slices.ContainsFunc(load(false), matches) || !keyID.MatchString(d.ID) && slices.ContainsFunc(load(true), matches), 400, invalidSelection)
 }
+func checkSelection(ctx context.Context, t *sql.Tx, d platformChatDefaults, binding string) string {
+	if d.Engine == "agy" || d.Engine == googleID {
+		p := readCLI(ctx, t, providerPool)
+		require(p.googleAvailable() && p.GoogleBinding == binding, 409, invalidSelection)
+		return digest(binding)
+	}
+	rec, found := loadAccount(ctx, t, providerPool, d.Engine, false)
+	require(found && rec.Enabled && rec.Binding == binding && (rec.protocol() == "" || rec.discovered() || rec.Model == d.Model), 409, invalidSelection)
+	return rec.executionBinding(d)
+}
+
 func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string) {
 	ctx := r.Context()
 	i := readInputLimit(w, r, 16384)
 	require(len(i) > 0, 400, invalidSelection)
 	var binding, chatBinding string
-	patch := map[string]any{"onboarding_completed": true}
+	patch := map[string]any{}
 	for k, raw := range i {
 		switch k {
 		case "chat":
-			d := a.chatChoice(ctx, user, raw, &chatBinding)
-			require(d != nil, 400, invalidSelection)
-			patch["chat_selection"] = d
+			patch["chat_selection"] = a.chatChoice(ctx, raw, &chatBinding)
 		case "exec":
 			var e *platformChatDefaults
 			patch["exec_binding"] = nil
-			if d := a.chatChoice(ctx, user, raw, &binding); d != nil {
+			if d := a.chatChoice(ctx, raw, &binding); d != nil {
 				target := d.defaults()
 				e = &target
 				if d.ID == googleID {
@@ -277,23 +288,15 @@ func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		providerReadLock(ctx, t)
 		userLock(ctx, t, user)
-		check := func(d platformChatDefaults, b string) string {
-			if d.Engine == "agy" || d.Engine == googleID {
-				p := readCLI(ctx, t, user)
-				require(p.googleAvailable() && p.GoogleBinding == b, 409, invalidSelection)
-				return digest(b)
-			}
-			rec, found := loadAccount(ctx, t, providerPool, d.Engine, false)
-			require(found && rec.Enabled && rec.Binding == b, 409, invalidSelection)
-			return rec.executionBinding(d)
-		}
-		if d, ok := patch["chat_selection"].(*chatChoice); ok {
-			check(d.defaults(), chatBinding)
+		if d, ok := patch["chat_selection"].(*chatChoice); ok && d != nil {
+			checkSelection(ctx, t, d.defaults(), chatBinding)
 		}
 		if d, ok := patch["exec_selection"].(*platformChatDefaults); ok && d != nil {
-			patch["exec_binding"] = check(*d, binding)
+			patch["exec_binding"] = checkSelection(ctx, t, *d, binding)
 		}
-		exec(ctx, t, "UPDATE users SET cloud_preferences=cloud_preferences||$2::jsonb WHERE id=$1", user, string(mustJSON(patch)))
+		exec(ctx, t, `UPDATE users SET cloud_preferences=CASE WHEN id=$3 THEN jsonb_strip_nulls(cloud_preferences||$2::jsonb)
+			ELSE jsonb_set(cloud_preferences,'{shared}',jsonb_strip_nulls(coalesce(cloud_preferences->'shared','{}')||$2::jsonb)) END
+			WHERE id=$1`, user, string(mustJSON(patch)), providerPool)
 		notifyCLI(ctx, t, user)
 	})
 	a.workspaceCLI.invalidate(user)
@@ -325,10 +328,6 @@ func (a *app) cloudCatalog(w http.ResponseWriter, r *http.Request, user string) 
 		return
 	}
 	accounts := a.accounts(ctx, providerPool)
-	if user == providerPool {
-		jsonOut(w, 200, map[string]any{"accounts": accounts})
-		return
-	}
 	type publicAccount struct {
 		ID       string `json:"id"`
 		Provider string `json:"provider"`
@@ -350,7 +349,15 @@ func (a *app) cloudCatalog(w http.ResponseWriter, r *http.Request, user string) 
 			execution = d
 		}
 	}
-	jsonOut(w, 200, map[string]any{"accounts": list, "chat": chat, "exec": execution})
+	if user == providerPool {
+		for i := range accounts {
+			a.projectAccountQuota(user, p.GoogleBinding, &accounts[i])
+		}
+		jsonOut(w, 200, map[string]any{"accounts": accounts, "chat": chat, "exec": execution})
+		return
+	}
+	jsonOut(w, 200, map[string]any{"accounts": list, "chat": chat, "exec": execution,
+		"chat_inherited": p.chatInherited, "exec_inherited": p.execInherited})
 }
 
 func (a *app) adminCloudProviders(w http.ResponseWriter, r *http.Request) {
@@ -374,6 +381,8 @@ func (a *app) adminCloudProviders(w http.ResponseWriter, r *http.Request) {
 	}
 	defer a.cliSettingsLocks.lock(user)()
 	switch {
+	case r.Method == "PATCH" && key == "":
+		a.setPreferences(w, r, user)
 	case r.Method == "DELETE":
 		a.deleteAccount(w, r, user, key)
 	case strings.HasSuffix(r.URL.Path, "/test"):

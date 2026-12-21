@@ -16,8 +16,8 @@ import (
 
 func TestCloudOperationNoStoreAndPrivateAccessLog(t *testing.T) {
 	for _, tc := range []struct{ path, op, field string }{
-		{"/api/v1/cloud/agents/login/{session_id}/callback", "submitCloudLogin", "callback"},
-		{"/api/v1/cloud/agents/discover", "discoverCloudModels", "api_key"},
+		{"/api/v1/admin/cloud-providers/login/{session_id}/callback", "adminSubmitLogin", "callback"},
+		{"/api/v1/admin/cloud-providers/discover", "adminDiscoverModels", "api_key"},
 	} {
 		t.Run(tc.op, func(t *testing.T) { checkCloudOperation(t, tc.path, tc.op, tc.field) })
 	}

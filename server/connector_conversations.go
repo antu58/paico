@@ -101,7 +101,7 @@ func (a *app) SubmitIM(ctx context.Context, m connector.Inbound) (err error) {
 				title = localizedSessionTitle(ctx, t, m.UserID, "")
 			}
 			d := a.initialChat(ctx, t, m.UserID, m.BotID)
-			exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,connector_id,connector_kind,external_chat_id,title,chat_engine,chat_model,chat_thinking,im_chat_type,im_last_activity_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp())`, session, m.UserID, m.BotID, m.ConnectorID, m.Kind, m.ChatID, title, d.Engine, d.Model, d.Thinking, m.ChatType)
+			exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,connector_id,connector_kind,external_chat_id,title,chat_engine,chat_model,chat_thinking,im_chat_type,chat_binding,im_last_activity_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,clock_timestamp())`, session, m.UserID, m.BotID, m.ConnectorID, m.Kind, m.ChatID, title, d.Engine, d.Model, d.Thinking, m.ChatType, d.Binding)
 		} else {
 			exec(ctx, t, "UPDATE bot_sessions SET im_last_activity_at=clock_timestamp() WHERE id=$1", session)
 		}

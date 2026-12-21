@@ -20,10 +20,10 @@ const failure=()=>Object.assign(new Error("外部智能体未能完成对话，�
 const cliReasons={
   cli_action_denied:"智能体未获准执行本地操作，请检查工具权限和已提交的任务",
   cli_incomplete:"智能体未返回完整结果，请先核对已提交的任务",
-  cli_auth_required:"云端智能体登录已失效或未就绪，请重新登录后再试",
+  cli_auth_required:"云端模型不可用，请选择其他模型或联系管理员",
   cli_not_found:"云端智能体未安装或无法启动，请切换智能体或联系管理员",
   cli_model_unavailable:"当前模型不可用，请在云端模型设置中切换模型",
-  cli_quota_exhausted:"当前模型额度不足，请检查账号额度或切换模型"
+  cli_quota_exhausted:"当前模型额度不足，请切换模型或联系管理员"
 };
 const cliError=publicCode=>Object.assign(new Error(cliReasons[publicCode]),{publicCode});
 // Classify only native errors, never assistant output or tool arguments.

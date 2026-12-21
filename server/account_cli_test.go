@@ -114,7 +114,7 @@ func TestCloudModelAccounts(t *testing.T) {
 	}
 	resolve(one)
 	f := foregroundTestAPI{t: t, a: a, p: actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}, bot: bot, session: session}
-	f.send("Key without Worker", "queue", nil, 200)
+	f.call(a.plainChat, "POST", bot, string(mustJSON(map[string]any{"session_id": session, "message": "Key without Worker", "client_message_id": id()})), "", 202)
 	job := a.foregroundDispatcher().claim(ctx)
 	if job == nil {
 		t.Fatal("not admitted")
@@ -135,17 +135,15 @@ func TestCloudModelAccounts(t *testing.T) {
 	call("PATCH", "/bots/"+bot, "update_bots", choice(two), 200)
 	resolve(two)
 	path := "/sessions/" + session + "/state"
-	call("PATCH", path, "updateChatSession", choice(one), 200)
+	call("PATCH", path, "updateChatSession", choice(one), 400)
+	resolve(two)
+	call("PATCH", "/bots/"+bot, "update_bots", `{"chat":null}`, 200)
 	before := resolve(one)
 	call("PATCH", root+"/"+one, "updateCloudAccount", `{"api_key":"fixture-rotation"}`, 204)
+	call("PATCH", "/cloud/preferences", "updateCloudPreferences", choice(one), 204)
 	if resolve(one).Generation <= before.Generation {
 		t.Fatal("key rotation reused history")
 	}
-	call("PATCH", path, "updateChatSession", `{"chat":null}`, 200)
-	resolve(two)
-	call("PATCH", "/bots/"+bot, "update_bots", `{"chat":null}`, 200)
-	call("PATCH", "/cloud/preferences", "updateCloudPreferences", choice(one), 204)
-	resolve(one)
 	call("DELETE", root+"/"+one, "deleteUserCloudAgent", "", 409)
 	revision := func() string {
 		for _, item := range list() {
@@ -172,9 +170,13 @@ func TestPrivateGoogleNotPublished(t *testing.T) {
 	ctx := t.Context()
 	a.loadCloudPolicy(ctx)
 	user := a.initUser(ctx, "platform-owner")
-	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"legacy","onboarding_completed":true,"exec_selection":{"engine":"agy","model":"worker"}}' WHERE id=$1`, user)
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"legacy","chat_selection":{"account_id":"oauth_google","model":"private"},"onboarding_completed":true,"exec_selection":{"engine":"agy","model":"worker"}}' WHERE id=$1`, user)
 	if p, ok := a.cloudPreference(ctx, a.db, user); ok || p.googleAvailable() {
 		t.Fatal("private grant was published")
+	}
+	configureTestProvider(a, "system", "high")
+	if p := readCLI(ctx, a.db, user); !p.chatInherited || !p.execInherited || p.Chat.Model != "system" || p.Exec != nil {
+		t.Fatal("old selection rebound to shared credentials")
 	}
 }
 func TestCloudLeaseRotation(t *testing.T) {

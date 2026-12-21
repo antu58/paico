@@ -27,6 +27,18 @@ func Test660OfflineCodexExpiry(t *testing.T) {
 	}
 }
 
+func Test665CloudQuotaHiddenEvenWithCachedNode(t *testing.T) {
+	for _, engine := range []string{"agy", "codex"} {
+		for _, node := range []string{"cloud", "desktop"} {
+			row := map[string]json.RawMessage{"node_id": mustJSON(node), "device_type": mustJSON("server"), "agents": mustJSON([]any{map[string]any{"enabled": true, "engine": engine, "quota": map[string]any{"updated_at": time.Now(), "windows": []any{map[string]any{"name": "5小时窗口", "used_percent": 27}}}}})}
+			cleanNodeRow(row)
+			if strings.Contains(string(row["agents"]), "used_percent") != (node == "desktop") {
+				t.Fatalf("wrong quota visibility: %s %s", node, engine)
+			}
+		}
+	}
+}
+
 func TestTelemetryValidation(t *testing.T) {
 	m := &protocol.NodeMetrics{CPUPercent: telemetryPtr(0.0), GPUPercent: telemetryPtr(102.0), DiskUsedBytes: telemetryPtr(uint64(90)), DiskTotalBytes: telemetryPtr(uint64(100)), Scope: "shared"}
 	for _, typ := range []string{"ios", "android", ""} {

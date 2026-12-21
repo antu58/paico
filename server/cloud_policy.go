@@ -15,9 +15,13 @@ import (
 const providerPool = protocol.ProviderPool
 
 func (a *app) loadCloudPolicy(ctx context.Context) {
-	exec(ctx, a.db, `INSERT INTO users(id,subject,deleted_at,memory_upkeep_enabled)
+	ensureProviderPool(ctx, a.db)
+}
+
+func ensureProviderPool(ctx context.Context, q querier) {
+	exec(ctx, q, `INSERT INTO users(id,subject,deleted_at,memory_upkeep_enabled)
 		VALUES($1,'',now(),false) ON CONFLICT(id) DO NOTHING`, providerPool)
-	require(exists(ctx, a.db, "SELECT FROM users WHERE id=$1 AND subject='' AND deleted_at IS NOT NULL", providerPool), 500, "invalid provider namespace")
+	require(exists(ctx, q, "SELECT FROM users WHERE id=$1 AND subject='' AND deleted_at IS NOT NULL", providerPool), 500, "invalid provider namespace")
 }
 
 // Dispatch, resume and preference commits cannot straddle revocation.

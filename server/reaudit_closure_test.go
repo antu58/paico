@@ -50,8 +50,12 @@ func reauditSocket(t *testing.T, a *app, p actor, engine string, publicKey ...[]
 	connect := func(node string) *websocket.Conn {
 		t.Helper()
 		headers := http.Header{}
+		engine := engine
 		if node == "cloud" {
+			a.loadCloudPolicy(context.Background())
+			exec(context.Background(), a.db, `UPDATE users SET cloud_preferences=cloud_preferences||jsonb_strip_nulls($2::jsonb) WHERE id=$1`, providerPool, string(mustJSON(cliPreferences{GoogleBinding: "verified", ExecBinding: digest("verified"), Exec: &platformChatDefaults{"agy", "fixture/withdrawn", "high"}})))
 			a.cloudAgentsMu.Lock()
+			engine = "agy"
 			a.cloudAgents.enabled = map[string]bool{engine: true}
 			a.cloudAgentsMu.Unlock()
 			headers.Set("Authorization", "Bearer "+tenantNodeToken(secret, p.UserID))
@@ -62,7 +66,7 @@ func reauditSocket(t *testing.T, a *app, p actor, engine string, publicKey ...[]
 		if len(publicKey) != 0 {
 			pub = publicKey[0]
 		}
-		must(ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: currentTestNode, SecretPublicKey: pub, NodeID: node, UserID: p.UserID, Name: "Device", AgentProbes: &[]protocol.AgentProbeStatus{{Engine: engine, Found: true, Available: true, Runnable: true}}, Engines: []string{engine},
+		must(ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: currentTestNode, SecretPublicKey: pub, NodeID: node, UserID: p.UserID, Name: "Device", UserCLISupported: node == "cloud", AgentProbes: &[]protocol.AgentProbeStatus{{Engine: engine, Found: true, Available: true, Runnable: true}}, Engines: []string{engine},
 			Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
 		var m protocol.Message
 		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -320,8 +324,8 @@ func TestReauditResumeModelAndSkillOrder(t *testing.T) {
 	qid := reauditAsk(t, a, p, "device", job.ID)
 	cloudSocket := connect("cloud")
 	defer closeSocket(cloudSocket, "cloud")
-	cloud := reauditInsertWorker(a, p, bot, "cloud", "claude", "running", session)
-	exec(ctx, a.db, "UPDATE workers SET model='fixture/withdrawn',thinking='high' WHERE id=$1", cloud)
+	cloud := reauditInsertWorker(a, p, bot, "cloud", "agy", "running", session)
+	exec(ctx, a.db, "UPDATE workers SET auth_kind='cli_login',model='fixture/withdrawn',thinking='high' WHERE id=$1", cloud)
 	cloudQID := reauditAsk(t, a, p, "cloud", cloud)
 	reauditDecide(t, a, session, job.ID, qid, "retry", 200)
 	resume := reauditReadCommand(t, ws, protocol.WorkerResume)

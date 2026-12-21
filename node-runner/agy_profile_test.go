@@ -19,7 +19,7 @@ func TestAgyUnifiedProfile1531(t *testing.T) {
 	}
 	t.Setenv("SKIFF_USER_CLI_HOMES_DIR", filepath.Join(root, "profiles"))
 	user := strings.Repeat("c", 32)
-	src := filepath.Join(cliHomesRoot(), user, "agy")
+	src := filepath.Join(cliHomesRoot(), protocol.ProviderPool, "agy")
 	c := config{UserID: user, StateDir: t.TempDir(), shared: &sharedTenant{}}
 	j := protocol.Job{UserID: user, Engine: "agy", AuthKind: "cli_login"}
 	put := func(file, body string) { t.Helper(); writeAgentFixture(t, src, file, body, 0600) }

@@ -45,7 +45,7 @@ func TestAgyAuthModelFailure(t *testing.T) {
 		}
 		failure := runtimeFailure(status, body)
 		wrapped := fmt.Errorf("turn: %w", failure)
-		if failure != cliAuthRequired || failureClass(wrapped).retryable() || chatFailureReason(wrapped, "") != "云端智能体登录已失效或未就绪，请重新登录后再试" {
+		if failure != cliAuthRequired || failureClass(wrapped).retryable() || chatFailureReason(wrapped, "") != "云端模型不可用，请选择其他模型或联系管理员" {
 			t.Fatal("unexpected Agy failure classification")
 		}
 	}
@@ -54,11 +54,29 @@ func TestAgyAuthModelFailure(t *testing.T) {
 	}
 }
 
+// Mock the provider directory independently of runtime handoff assertions.
+func switchProviderFixture(t *testing.T, a *app) func(string, string, string) {
+	t.Helper()
+	t.Setenv("PAICO_SECRET_MASTER_KEY", strings.Repeat("b", 64))
+	ctx := t.Context()
+	for _, name := range []string{"anthropic", "openai-codex"} {
+		exec(ctx, a.db, `INSERT INTO cloud_model_accounts(user_id,id,provider,binding,ciphertext,nonce,wrapped_dek)
+			VALUES($1,'oauth_'||$2,$2,$3,'','','')`, providerPool, name, id())
+	}
+	patch := func(key, model, thinking string) {
+		exec(ctx, a.db, `UPDATE users SET cloud_preferences=jsonb_set(cloud_preferences,'{chat_selection}',$2::jsonb) WHERE id=$1`, providerPool, string(mustJSON(chatChoice{key, model, thinking})))
+		a.workspaceCLI.invalidate(providerPool)
+	}
+	patch("oauth_anthropic", "fixture/two", "off")
+	return patch
+}
+
 func TestSessionChatEngineLifecycle(t *testing.T) {
 	a := platformTestApp(t)
 	t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("a", 64))
 	ctx := context.Background()
 	configureTestCLI(a)
+	patch := switchProviderFixture(t, a)
 	a.initRecommendedSkills(ctx)
 	user := a.initUser(ctx, "platform-owner")
 	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
@@ -165,6 +183,10 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 			w.WriteHeader(401)
 			return
 		}
+		if r.URL.Path == "/internal/user-cli/probe" {
+			jsonOut(w, 200, cliCatalog{Binding: "verified", Google: &cliEngine{protocol.AgentProbeStatus{Engine: "agy", Found: true, Available: agyReady.Load()}, true}})
+			return
+		}
 		if r.URL.Path == "/cloud-agents/probe" {
 			jsonOut(w, 200, map[string]any{"scanned_at": time.Now().UTC(), "probes": []any{
 				testCLIProbe(),
@@ -268,33 +290,33 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 
 	legacy := createSession()
 	chat(legacy, "before switch", 200)
-	readCall("/chat", map[string]any{"engine": "claude", "external_session_id": nil})
-	assertState(legacy, "claude", "claude-native", "idle")
+	readCall("/chat", map[string]any{"engine": "pi", "account_id": "oauth_anthropic", "external_session_id": nil})
+	assertState(legacy, "oauth_anthropic", "claude-native", "idle")
 	unmarked := createSession()
 	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'user','历史消息')", id(), unmarked)
 	admin(true)
-	callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-chat-defaults", "", `{"engine":"agy"}`, true, 200)
+	patch(googleID, "alpha", "high")
 	empty := createSession()
 	probeDefault := createSession()
 	chat(probeDefault, "follow probe defaults", 200)
 	readCall("/chat", map[string]any{"engine": "agy", "model": "alpha", "thinking": "high"})
-	assertState(probeDefault, "agy", "agy-context", "idle")
-	callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-chat-defaults", "", `{"engine":"agy","model":"alpha","thinking":"high"}`, true, 200)
+	assertState(probeDefault, googleID, "agy-context", "idle")
+	patch(googleID, "alpha", "high")
 	chat(empty, "first external", 200)
 	sessionKey := digest("plain-chat|" + p.Subject + "|" + empty)
 	readCall("/chat", map[string]any{"engine": "agy", "model": "alpha", "thinking": "high", "external_session_id": nil, "session_key": sessionKey})
-	assertState(empty, "agy", "agy-context", "idle")
+	assertState(empty, googleID, "agy-context", "idle")
 	for _, session := range []string{legacy, unmarked} {
 		chat(session, "switch silently", 200)
 		got := readCall("/chat", map[string]any{"engine": "agy", "model": "alpha", "thinking": "high", "external_session_id": nil})
 		if strings.HasPrefix(got["message"].(string), handoffStart) != (session == legacy) {
 			t.Fatal("handoff must carry only authenticated history")
 		}
-		assertState(session, "agy", "agy-context", "idle")
+		assertState(session, googleID, "agy-context", "idle")
 	}
 	checkPublic := func(row map[string]any) {
 		t.Helper()
-		if row["chat_engine"] != "agy" {
+		if row["chat_engine"] != googleID {
 			t.Fatalf("missing locked engine: %v", row)
 		}
 		if _, ok := row["external_session_id"]; ok {
@@ -323,10 +345,10 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 		}
 	}
 
-	callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-chat-defaults", "", `{"engine":"agy","model":"beta","thinking":"low"}`, true, 200)
+	patch(googleID, "beta", "low")
 	chat(empty, "same engine new model", 200)
 	readCall("/chat", map[string]any{"engine": "agy", "model": "beta", "thinking": "low", "external_session_id": "agy-context", "session_key": sessionKey})
-	assertState(empty, "agy", "agy-context", "idle")
+	assertState(empty, googleID, "agy-context", "idle")
 	failTurn.Store(true)
 	expired := chat(empty, "approval timeout fixture", 409)
 	readCall("/chat", map[string]any{"engine": "agy"})
@@ -338,13 +360,13 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	if auth["code"] != "CLI_AUTH_REQUIRED" || auth["error"] != cliAuthRequired.reason() || !exists(ctx, a.db, "SELECT FROM session_messages WHERE role='assistant' AND queue_input->>'failed_source'=$1 AND status='failed' AND error=$2", auth["message_id"], cliAuthRequired.reason()) {
 		t.Fatal("Agy login failure lost")
 	}
-	assertState(empty, "agy", "agy-context", "idle")
+	assertState(empty, googleID, "agy-context", "idle")
 	failed := chat(empty, "retry fixture", 503)
 	readCall("/chat", map[string]any{"engine": "agy", "external_session_id": "agy-context"})
 	failTurn.Store(false)
 	call("POST", "/sessions/"+empty+"/retry", "retryChatSession", string(mustJSON(map[string]any{"message_id": failed["message_id"]})), 200)
 	readCall("/chat", map[string]any{"engine": "agy", "model": "beta", "thinking": "low", "external_session_id": "agy-context"})
-	assertState(empty, "agy", "agy-context", "idle")
+	assertState(empty, googleID, "agy-context", "idle")
 
 	chat(empty, "dispatch fixture", 200)
 	readCall("/chat", map[string]any{"engine": "agy", "external_session_id": "agy-context", "permission": "plain_chat", "session_key": sessionKey})
@@ -358,7 +380,7 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	for !exists(ctx, a.db, "SELECT 1 FROM session_messages WHERE role='assistant' AND session_id=$1 AND content='Agy 汇报：桌面摘要已完成'", empty) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	assertState(empty, "agy", "agy-report-context", "idle")
+	assertState(empty, googleID, "agy-report-context", "idle")
 	if !exists(ctx, a.db, "SELECT 1 FROM session_messages WHERE role='assistant' AND session_id=$1 AND content='Agy 汇报：桌面摘要已完成'", empty) ||
 		!exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND session_id=$2 AND node_id='desktop' AND engine='claude' AND status='succeeded'", dispatchID.Load().(string), empty) {
 		t.Fatal("worker completion was not closed in the original conversation")
@@ -387,7 +409,7 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	if s.LastRunStatus != "succeeded" || s.SessionID == nil {
 		t.Fatalf("schedule did not complete: %+v", s)
 	}
-	assertState(*s.SessionID, "agy", "agy-context", "idle")
+	assertState(*s.SessionID, googleID, "agy-context", "idle")
 	s = runSchedule()
 	readCall("/scheduled-chat", map[string]any{"engine": "agy", "external_session_id": "agy-context"})
 
@@ -415,22 +437,23 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	failTurn.Store(false)
 	chat(empty, "disabled device policy does not stop chat", 200)
 	readCall("/chat", map[string]any{"engine": "agy", "external_session_id": "agy-report-context"})
-	assertState(empty, "agy", "agy-context", "idle")
+	assertState(empty, googleID, "agy-context", "idle")
 	before := countMessages(empty)
 	agyReady.Store(false)
+	exec(ctx, a.db, `UPDATE users SET cloud_preferences=cloud_preferences||'{"google_disabled":true}'::jsonb WHERE id=$1`, providerPool)
 	callPlatform(t, a, "POST", "/api/v1/admin/cloud-agents/rescan", "", "", true, 200)
 	unavailable := chat(empty, "disabled engine", 409)
-	expect(unavailable, map[string]any{"code": "SESSION_ENGINE_UNAVAILABLE", "error": "当前平台默认对话智能体暂不可用，请稍后重试或联系管理员"})
+	expect(unavailable, map[string]any{"code": "CLOUD_AGENT_SETUP_REQUIRED", "error": setupRequired})
 	call("POST", "/sessions/"+empty+"/retry", "retryChatSession", string(mustJSON(map[string]any{"message_id": failed["message_id"]})), 409)
-	assertState(empty, "agy", "agy-context", "idle")
+	assertState(empty, googleID, "agy-context", "idle")
 	if countMessages(empty) != before {
 		t.Fatal("disabled engine mutated messages")
 	}
 	s = runSchedule()
-	if s.LastRunStatus != "failed" || !strings.Contains(s.LastError, "平台默认") {
+	if s.LastRunStatus != "failed" || !strings.Contains(s.LastError, "云端模型") {
 		t.Fatalf("disabled schedule silently migrated: %+v", s)
 	}
-	assertState(*s.SessionID, "agy", "agy-context", "idle")
+	assertState(*s.SessionID, googleID, "agy-context", "idle")
 	thirdWebhook := runWebhook()
 	if thirdWebhook.SessionID != firstWebhook.SessionID ||
 		!exists(ctx, a.db, "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND status='succeeded' AND is_sample", thirdWebhook.TaskID) {
@@ -466,14 +489,14 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	default:
 	}
 	stopQueue()
-	callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-chat-defaults", "", `{"engine":"claude","model":"fixture/one","thinking":"off"}`, true, 200)
-	if !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND chat_engine='agy' AND chat_model='beta' AND chat_thinking='low'", empty) {
+	patch("oauth_anthropic", "fixture/one", "off")
+	if !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND chat_engine='oauth_google' AND chat_model='beta' AND chat_thinking='low'", empty) {
 		t.Fatal("switch lost the prior engine configuration")
 	}
 	after := createSession()
 	chat(after, "new session after disable", 200)
-	readCall("/chat", map[string]any{"engine": "claude", "model": "fixture/one", "thinking": "off", "external_session_id": nil})
-	assertState(after, "claude", "claude-native", "idle")
+	readCall("/chat", map[string]any{"engine": "pi", "account_id": "oauth_anthropic", "model": "fixture/one", "thinking": "off", "external_session_id": nil})
+	assertState(after, "oauth_anthropic", "claude-native", "idle")
 
 	// Aborting or deleting an external turn sends a bounded best-effort
 	// abort even when that engine is no longer enabled.

@@ -175,7 +175,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		} else {
 			require(!i.yes("execute"), 403, "owner workbench conversation required")
 		}
-		if newSessionID != "" || delivery == "queue" {
+		if newSessionID != "" || clientMessageID != "" && delivery == "queue" {
 			// Preserve atomic initial defaults on lazy creation. Existing
 			// conversations resolve and switch only when claimed.
 			if newSessionID != "" {
@@ -246,12 +246,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	}
 	if accepted != nil {
 		a.foregroundDispatcher().signal()
-		status := http.StatusAccepted
-		// Personal chat acknowledges durable admission, not model completion.
-		if delivery == "queue" {
-			status = http.StatusOK
-		}
-		jsonOut(w, status, accepted)
+		jsonOut(w, http.StatusAccepted, accepted)
 		return
 	}
 	a.runForegroundJob(ctx, w, j)

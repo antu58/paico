@@ -25,10 +25,10 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 			probe.Engine = "agy"
 			a.cloudAgents.probes = map[string]protocol.AgentProbeStatus{"agy": probe}
 			a.cloudAgents.enabled = map[string]bool{"agy": true}
-			a.chatDefaults = platformChatDefaults{Engine: "agy"}
+			configureTestProvider(a, "fixture/two", "off")
 			target, err := a.currentCloudChatTarget()
 			must(err)
-			exec(ctx, a.db, "UPDATE bot_sessions SET chat_engine='agy',active_turn_engine='agy' WHERE id=$1", f.origin)
+			exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_engine='oauth_google' WHERE id=$1", f.origin)
 			native := ""
 			if mode == "resumed" {
 				native = "prior-native"

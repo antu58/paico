@@ -62,7 +62,6 @@ type app struct {
 	cloudAgentSyncMu                                   sync.RWMutex
 	cloudAgentRefreshMu                                sync.Mutex
 	cloudAgents                                        cloudAgentSnapshot
-	chatDefaults                                       platformChatDefaults
 	registerMu                                         sync.Mutex
 	deviceTickets                                      map[string]deviceTicket
 	avatars                                            *avatarStore
@@ -798,6 +797,12 @@ func main() {
 		a.contract()
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "promote-cloud-providers" {
+		if !promoteProviders(os.Args[2:]) {
+			log.Fatal("provider promotion failed; check selection, credentials, destination and database state")
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "migrate" {
 		db, err := sql.Open("postgres", os.Getenv("DATABASE_URL"))
 		if err != nil {
@@ -838,7 +843,7 @@ func main() {
 	defer releaseCoreLock(leader)
 	go monitorCoreLock(upkeepCtx, leader, stopUpkeep)
 	a.initCloudStorage(upkeepCtx)
-	a.loadPlatformChatDefaults(upkeepCtx)
+	a.cloudAgents.enabled = cloudAgentPolicy(upkeepCtx, a.db)
 	a.initRecommendedSkills(upkeepCtx)
 	a.refreshCloudAgents(upkeepCtx, false, true)
 	a.loadCloudPolicy(upkeepCtx)

@@ -51,6 +51,11 @@ func platformTestApp(t *testing.T) *app {
 
 func callPlatform(t *testing.T, a *app, method, path, op, body string, admin bool, status int) *httptest.ResponseRecorder {
 	t.Helper()
+	return callPlatformAs(t, a, "platform-owner", method, path, op, body, admin, status)
+}
+
+func callPlatformAs(t *testing.T, a *app, subject, method, path, op, body string, admin bool, status int) *httptest.ResponseRecorder {
+	t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	r.RemoteAddr = a.gatewayIP + ":1234"
 	r.Header.Set("X-Gateway-Authenticated", "true")
@@ -62,7 +67,7 @@ func callPlatform(t *testing.T, a *app, method, path, op, body string, admin boo
 		r.Header.Set("X-Gateway-Context-Version", "1")
 		r.Header.Set("X-Gateway-Principal-Type", "user")
 		r.Header.Set("X-Gateway-Issuer", a.issuer)
-		r.Header.Set("X-User-Subject", "platform-owner")
+		r.Header.Set("X-User-Subject", subject)
 		r.Header.Set("X-User-Token-Expires-At", time.Now().Add(time.Hour).Format(time.RFC3339Nano))
 	}
 	w := httptest.NewRecorder()

@@ -17,6 +17,7 @@ func TestCloudAgentsLifecycle(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()
 	a.initRecommendedSkills(ctx)
+	a.loadCloudPolicy(ctx)
 	a.initUser(ctx, "cloud-alice")
 
 	var available, reachable atomic.Bool
@@ -33,6 +34,8 @@ func TestCloudAgentsLifecycle(t *testing.T) {
 			return
 		}
 		switch r.URL.Path {
+		case "/internal/user-cli/probe":
+			jsonOut(w, 200, cliCatalog{})
 		case "/cloud-agents/probe":
 			var input struct {
 				Rescan *bool `json:"rescan"`

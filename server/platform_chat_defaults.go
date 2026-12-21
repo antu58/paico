@@ -2,14 +2,8 @@ package main
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"slices"
-
-	"github.com/antu58/paico/packages/protocol"
 )
-
-const platformChatDefaultsKey = "platform_chat_defaults"
 
 type platformChatDefaults struct {
 	Engine   string `json:"engine"`
@@ -17,115 +11,17 @@ type platformChatDefaults struct {
 	Thinking string `json:"thinking"`
 }
 
-type platformChatDefaultsView struct {
-	platformChatDefaults
-	EffectiveEngine   string `json:"effective_engine"`
-	EffectiveModel    string `json:"effective_model"`
-	EffectiveThinking string `json:"effective_thinking"`
-	Available         bool   `json:"available"`
-}
-
-func (a *app) chatDefaultsSnapshot() (cloudAgentSnapshot, platformChatDefaults) {
-	a.cloudAgentsMu.RLock()
-	defer a.cloudAgentsMu.RUnlock()
-	d := a.chatDefaults
-	return a.cloudAgents, d.normalized(a.cloudAgents)
-}
-
-func (a *app) platformChatDefaults() platformChatDefaults {
-	_, d := a.chatDefaultsSnapshot()
-	return d
-}
-
 func validChatEngine(engine string) bool {
 	return slices.Contains(cloudExternalEngines, engine)
 }
 
-func (a *app) loadPlatformChatDefaults(ctx context.Context) {
-	a.cloudAgentSyncMu.Lock()
-	defer a.cloudAgentSyncMu.Unlock()
-	var d platformChatDefaults
-	var enabled map[string]bool
-	tx(ctx, a.db, func(t *sql.Tx) {
-		d = readPlatformChatDefaults(ctx, t)
-		enabled = cloudAgentPolicy(ctx, t)
-	})
-	a.cloudAgentsMu.Lock()
-	a.chatDefaults = d
-	a.cloudAgents.enabled = enabled
-	a.cloudAgentsMu.Unlock()
-}
-
-func readPlatformChatDefaults(ctx context.Context, q querier) platformChatDefaults {
-	var d platformChatDefaults
-	var raw string
-	err := q.QueryRowContext(ctx, "SELECT value FROM platform_settings WHERE key=$1", platformChatDefaultsKey).Scan(&raw)
-	if err != sql.ErrNoRows {
-		must(err)
-		must(json.Unmarshal([]byte(raw), &d))
-		require(validChatEngine(d.Engine), 500, "invalid stored platform chat engine")
-	}
-	return d
-}
-
-// Bot runtime readiness is independent of the cloud computer policy.
-func (s cloudAgentSnapshot) chatReady(engine string) bool {
-	p := s.probes[engine]
-	return s.reachable && p.Found && p.Available
-}
-
-func (d platformChatDefaults) normalized(s cloudAgentSnapshot) platformChatDefaults {
-	if d.Engine == "agy" {
-		d.Model, d.Thinking = protocol.NormalizeAgyPreference(s.probes[d.Engine], d.Model, d.Thinking)
-	}
-	return d
-}
-
-func (d platformChatDefaults) resolve(s cloudAgentSnapshot) (target cloudChatTarget, problem *apiError) {
-	d = d.normalized(s)
-	target.Engine, target.Model, target.Thinking = d.Engine, d.Model, d.Thinking
-	var levels []string
-	p := s.probes[d.Engine]
-	ready := validChatEngine(d.Engine) && s.chatReady(d.Engine)
-	target.Model = firstConfigured(d.Model, p.DefaultModel)
-	fallback := p.DefaultThinking
-	idx := slices.IndexFunc(p.Models, func(m protocol.AgentModelCapability) bool { return m.ID == target.Model })
-	modelMissing := d.Model != "" && len(p.Models) > 0 && idx < 0
-	if idx >= 0 {
-		model := p.Models[idx]
-		levels = model.SupportedThinkingLevels
-		if d.Engine == "agy" || !slices.Contains(levels, fallback) {
-			fallback = model.DefaultThinking
-		}
-	}
-	if target.Thinking == "" && slices.Contains([]string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}, fallback) {
-		target.Thinking = fallback
-	}
-	if !ready {
-		return target, &apiError{409, (sessionEngineUnavailable{d.Engine}).Error()}
-	}
-	if modelMissing {
-		return target, &apiError{400, "对话模型不可用"}
-	}
-	if d.Thinking != "" && !slices.Contains(levels, d.Thinking) {
-		return target, &apiError{400, "模型不支持该思考强度"}
-	}
-	return target, nil
-}
-
-func (d platformChatDefaults) describe(s cloudAgentSnapshot) platformChatDefaultsView {
-	d = d.normalized(s)
-	target, problem := d.resolve(s)
-	return platformChatDefaultsView{d, target.Engine, target.Model, target.Thinking, problem == nil}
-}
-
-// A new conversation has no session override and may predate onboarding.
-func (a *app) initialChat(ctx context.Context, q querier, user, bot string) platformChatDefaults {
+// Session snapshots record the resolved target, never a fourth preference.
+func (a *app) initialChat(ctx context.Context, q querier, user, bot string) cloudChatTarget {
 	target, err := a.resolveBackgroundChatTarget(ctx, q, user, bot, "")
 	if err != nil {
-		return platformChatDefaults{}
+		return cloudChatTarget{}
 	}
-	return platformChatDefaults{target.Engine, target.Model, target.Thinking}
+	return target
 }
 
 // All callers (including retries and maintenance) resolve the same account.
@@ -133,18 +29,12 @@ func (a *app) resolveBackgroundChatTarget(ctx context.Context, q querier, user, 
 	unavailable := sessionEngineUnavailable{"cli_login"}
 	prefs := readCLI(ctx, q, user)
 	var d platformChatDefaults
-	var override []byte
-	err := q.QueryRowContext(ctx, `SELECT b.chat_engine,b.chat_model,b.chat_thinking,s.chat_override
- FROM bots b LEFT JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(b.user_id,b.id,$3) AND s.deleting_at IS NULL
- WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, user, bot, session).Scan(&d.Engine, &d.Model, &d.Thinking, &override)
+	err := q.QueryRowContext(ctx, `SELECT chat_engine,chat_model,chat_thinking FROM bots
+		WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, user, bot).Scan(&d.Engine, &d.Model, &d.Thinking)
 	if err != nil {
 		return cloudChatTarget{}, err
 	}
-	if len(override) > 0 {
-		var v chatChoice
-		must(json.Unmarshal(override, &v))
-		d = v.defaults()
-	} else if !accountID(d.Engine) {
+	if !accountID(d.Engine) {
 		if !prefs.configured() {
 			return cloudChatTarget{}, unavailable
 		}

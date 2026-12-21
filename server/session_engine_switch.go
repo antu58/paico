@@ -46,9 +46,8 @@ func (a *app) resolveCloudChatTarget(ctx context.Context, t *sql.Tx, user, sessi
 	}
 	require(!active, 409, "当前回复仍在处理中")
 	target.Generation, target.ExternalSessionID, target.HandoffPending = old.Generation, old.ExternalSessionID, old.HandoffPending
-	same := old.Engine == target.Engine || old.Engine == "agy" && target.Engine == googleID
-	if same && (old.Model == target.Model || !accountID(target.Engine) || target.Engine == googleID) && (old.Binding == target.Binding || old.Binding == "" && (target.AuthKind == "" || target.Engine == googleID && target.Binding == digest("personal:agy:"))) {
-		if old.Model != target.Model || old.Thinking != target.Thinking || old.Binding != target.Binding || old.Engine != target.Engine {
+	if old.Engine == target.Engine && (old.Model == target.Model || target.Engine == googleID) && old.Binding == target.Binding {
+		if old.Model != target.Model || old.Thinking != target.Thinking {
 			exec(ctx, t, `UPDATE bot_sessions SET chat_engine=$2,chat_thinking=$3,chat_binding=$4,memory_seen_seq=CASE WHEN chat_model=$5 THEN memory_seen_seq END,chat_model=$5,updated_at=now() WHERE id=$1`, session, target.Engine, target.Thinking, target.Binding, target.Model)
 		}
 		return target, nil

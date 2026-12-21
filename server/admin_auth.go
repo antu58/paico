@@ -21,6 +21,7 @@ func (a *app) adminRoutes() []route {
 		{"GET", base + "/cloud-providers", "adminCloudProviders", a.adminCloudProviders},
 		{"POST", base + "/cloud-providers", "adminCreateProvider", a.adminCloudProviders},
 		{"POST", base + "/cloud-providers/discover", "adminDiscoverModels", a.adminCloudProviders},
+		{"PATCH", base + "/cloud-providers/defaults", "adminProviderDefaults", a.adminCloudProviders},
 		{"PATCH", base + "/cloud-providers/{engine}", "adminUpdateProvider", a.adminCloudProviders},
 		{"DELETE", base + "/cloud-providers/{engine}", "adminDeleteProvider", a.adminCloudProviders},
 		{"POST", base + "/cloud-providers/{engine}/test", "adminTestProvider", a.adminCloudProviders},

@@ -98,13 +98,13 @@ func (f modelFailure) reason() string {
 	case cliIncomplete:
 		return "智能体未返回完整结果，请先核对已提交的任务"
 	case cliAuthRequired:
-		return "云端智能体登录已失效或未就绪，请重新登录后再试"
+		return "云端模型不可用，请选择其他模型或联系管理员"
 	case cliNotFound:
 		return "云端智能体未安装或无法启动，请切换智能体或联系管理员"
 	case cliModelUnavailable:
 		return "当前模型不可用，请在云端模型设置中切换模型"
 	case cliQuotaExhausted:
-		return "当前模型额度不足，请检查账号额度或切换模型"
+		return "当前模型额度不足，请切换模型或联系管理员"
 	case modelImageUnsupported:
 		return "当前模型不支持图片，请切换模型"
 	case cliInputTooLarge:

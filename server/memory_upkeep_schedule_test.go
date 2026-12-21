@@ -90,7 +90,7 @@ func setupNightlyScheduleFixture(t *testing.T, f *collaborationFixture) *atomic.
 	a.cloudAgents = cloudAgentSnapshot{reachable: true, probes: map[string]protocol.AgentProbeStatus{
 		"agy": {Found: true, Available: true, DefaultModel: "upkeep-model", DefaultThinking: "low"},
 	}}
-	a.chatDefaults = platformChatDefaults{Engine: "agy"}
+	configureTestProvider(a, "upkeep-model", "low")
 	exec(f.ctx, a.db, "UPDATE bot_sessions SET chat_engine=NULL WHERE user_id=$1", f.p.UserID)
 	a.cloudAgentsMu.Unlock()
 	count := new(atomic.Int32)

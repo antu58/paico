@@ -161,7 +161,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	cloudExternal := id()
 	exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled) VALUES($1,'cloud',$2,'zcode','ZCode',false)", user, cloudExternal)
 	call("PATCH", "/nodes/cloud/agents/"+cloudExternal, "updateNodeAgent", `{"model":"cloud-custom","thinking":"max"}`, 409)
-	call("PATCH", "/nodes/cloud", "updateNode", `{"default_worker_engine":"codex"}`, 400)
+	call("PATCH", "/nodes/cloud", "updateNode", `{"default_worker_engine":"codex"}`, 409)
 	routePath := "/bots/" + bot + "/execution-route"
 	route := func(params string) executionRoute {
 		t.Helper()
