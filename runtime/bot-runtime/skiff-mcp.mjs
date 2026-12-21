@@ -369,7 +369,7 @@ async function readRequest(req){
   }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
-async function responseText(response,clean,preserveTaskPaths,searchResponse,preserveEngineeringText,remote){
+async function responseText(response,clean,preserveTaskPaths,searchResponse,preserveEngineeringText,remote,dispatch){
   const chunks=[];let bytes=0,truncated=false;
   if(response.body)for await(const chunk of response.body){
     const remaining=maxResponse-bytes;
@@ -380,6 +380,13 @@ async function responseText(response,clean,preserveTaskPaths,searchResponse,pres
   let content=Buffer.concat(chunks).toString("utf8"),remoteError=false;
   try{
     const parsed=JSON.parse(content);
+    if(dispatch&&!response.ok&&parsed?.code&&parsed.reason&&parsed.suggested_action){
+      const failure={};
+      for(const key of ["code","reason","suggested_action","engine","node_name"]){
+        if(typeof parsed[key]==="string")failure[key]=clean(parsed[key]).split(/[\r\n]/,1)[0].replace(/\bcookie\s*[:=].*/i,"[redacted]").slice(0,256);
+      }
+      return {...toolResult(JSON.stringify(failure),true),structuredContent:failure};
+    }
     // The runtime may additionally redact its own secrets or paths from
     // server-sanitized fields. Never leave stale offsets on altered strings.
     if(searchResponse)for(const [group,field] of [["messages","snippet"],["sessions","title"],["projects","snippet"]]){
@@ -623,7 +630,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         (workbench||scope.permission==="memory_upkeep"||scope.permission==="full");
       const preserveTaskPaths=workbench&&["cards.send","cards.finish","projects.list","projects.create","projects.update",
         "tasks.list","tasks.create","tasks.update","tasks.read_report"].includes(action);
-      const result=await responseText(response,redact,preserveTaskPaths,workbench&&name==="search_workspace",preserveMemory,name==="call_mcp_tool");
+      const result=await responseText(response,redact,preserveTaskPaths,workbench&&name==="search_workspace",preserveMemory,name==="call_mcp_tool",name==="dispatch_worker");
       const closedSchedule=scope.rootOrigin==="schedule"&&action==="tasks.update"&&args.status==="done";
       if(response.ok&&!result.isError&&(closedSchedule||["ask_project_task","send_to_bot","dispatch_worker","reply_collaboration","export_secret_card","reference_files","propose_transfer","publish_artifact","trigger_update"].includes(name)))turn.committedCard=true;
       if(name==="dispatch_worker"&&response.status===202&&!result.isError){

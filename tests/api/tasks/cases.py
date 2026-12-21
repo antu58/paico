@@ -107,11 +107,15 @@ def relay(f):
             '原会话缺少接力结果')
 
 
+def offline_device(f):
+    return next((n for n in f.api.get('/nodes') if n.get('owned') and not n['online']
+                 and n.get('supports_agents') and n['device_type'] in ('server', 'desktop')), None)
+
+
 def failures(f):
     """离线 409；云端 exit 1 的执行与原卡均 failed 并保留退出码"""
     bot, sid = f.pair()
-    offline = next((n for n in f.api.get('/nodes') if n.get('owned') and not n['online']
-                    and n.get('supports_agents') and n['device_type'] in ('server', 'desktop')), None)
+    offline = offline_device(f)
     if offline:
         result = f.api.call('POST', f'/bots/{bot}/workers',
                             {'task': '只读计算 1+1', 'node_id': offline['node_id']},
@@ -275,6 +279,20 @@ def engineering_paths(f):
     require(not calls or ['projects.list', 200] in calls[0], '缺少主人项目查询回执')
 
 
+def device_failure_reason(f):
+    """离线拒绝保留既有路由码，并带可执行的精炼故障建议"""
+    offline = offline_device(f)
+    if not offline:
+        raise Blocked('缺少已注册的离线测试设备')
+    bot = f.bot()
+    result = f.api.call('POST', f'/bots/{bot}/workers', {'task': '只读计算 1+1', 'node_id': offline['node_id']},
+                        (409,), error_json=True)
+    failure = result.get('failure') or {}
+    require(result.get('code') == 'NODE_OFFLINE' and failure.get('code') == 'device_offline'
+            and all(0 < len(failure.get(k, '')) <= 160 for k in ('reason', 'suggested_action')), '缺少精炼离线原因或修复建议')
+
+
 CASES = [('T-1', single), ('T-2', foreground), ('T-3', stop), ('T-4', relay),
          ('T-5', failures), ('T-6', approvals), ('T-7', recurring), ('T-8', reference),
-         ('T-9', receipt_handoff), ('T-10', project_handoff), ('T-11', engineering_paths)]
+         ('T-9', receipt_handoff), ('T-10', project_handoff), ('T-11', engineering_paths),
+         ('T-12', device_failure_reason)]

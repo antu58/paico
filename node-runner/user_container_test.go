@@ -133,6 +133,7 @@ case "$1" in
    [ "$2" = -i ] || exit 0
    case "$*" in *fixture-secret*) exit 1;; *"/usr/local/bin/node /opt/pi/pi-worker.mjs "*) ;; *) exit 1;; esac
    grep -q fixture-secret
+   if [ -f "$HOME/limited" ]; then echo "HTTP 429" >&2; exit 1; fi
    echo '{"text":"fixture-"}'
    echo '{"text":"secret\n"}'
    echo '{"type":"worker_result","summary":"done fixture-secret"}' ;;
@@ -163,6 +164,13 @@ esac
 	if _, err := os.Lstat(box.runtimePath("home")); !os.IsNotExist(err) {
 		t.Fatal("staged HOME survived Pi")
 	}
+	writeAgentFixture(t, box.manager.root, "limited", "1", 0600)
+	runJob(t.Context(), c, &cache{}, conn, job)
+	requireFrame(t, frames, protocol.WorkerRunning, job.ID)
+	result = requireFrame(t, frames, protocol.WorkerResult, job.ID)
+	if result.Status != "failed" || result.Failure == nil || result.Failure.Code != "agent_rate_limited" {
+		t.Fatal("Pi rate limit was lost")
+	}
 }
 
 func TestContainerAgyUnifiedProfileAtLaunch(t *testing.T) {
@@ -172,6 +180,7 @@ func TestContainerAgyUnifiedProfileAtLaunch(t *testing.T) {
 	for _, tc := range []struct{ name, change string }{
 		{"unchanged", ":"},
 		{"denied", `touch "$HOME/deny"`},
+		{"expired", `touch "$HOME/expired"`},
 		{"rotated", `mv "$HOME/replacement" "$source"`},
 		{"revoked", `rm "$source" "$source-session"`},
 		{"missing marker", `rm "$staged-session"`},
@@ -183,7 +192,7 @@ func TestContainerAgyUnifiedProfileAtLaunch(t *testing.T) {
 			box, c := f.box, f.c
 			root, user := box.manager.root, box.user
 			t.Setenv("SKIFF_USER_CLI_HOMES_DIR", filepath.Join(root, "profiles"))
-			src := filepath.Join(cliHomesRoot(), user, "agy")
+			src := filepath.Join(cliHomesRoot(), protocol.ProviderPool, "agy")
 			writeAgentFixture(t, src, agyUnified, "synthetic-first", 0600)
 			writeAgentFixture(t, src, agySession, "", 0600)
 			writeAgentFixture(t, root, "replacement", "synthetic-second", 0600)
@@ -192,7 +201,7 @@ func TestContainerAgyUnifiedProfileAtLaunch(t *testing.T) {
 set -eu
 case "$1" in
   ps)
-    source="$HOME/profiles/`+user+`/agy/`+agyUnified+`"
+    source="$HOME/profiles/`+protocol.ProviderPool+`/agy/`+agyUnified+`"
     staged="$HOME/.sandboxes/`+user+`/runtime/home/`+agyUnified+`"
     test -s "$staged" && test -f "$staged-session" || exit 1
     `+tc.change+`
@@ -201,7 +210,9 @@ case "$1" in
   exec)
     if [ "$3" != /bin/bash ]; then
       touch "$HOME/launched"
-      if [ -f "$HOME/deny" ]; then
+      if [ -f "$HOME/expired" ]; then
+        echo '{"event":"result","result":{"status":"ERROR","error":"401 Unauthorized token=private"}}'
+      elif [ -f "$HOME/deny" ]; then
         echo '{"event":"result","result":{"status":"SUCCESS","conversation_id":"fixture-conversation","denied_actions":[{"action":"write_file"}]}}'
       else
         echo '{"event":"result","result":{"status":"SUCCESS","conversation_id":"fixture-conversation","response":"fixture completed"}}'
@@ -233,6 +244,10 @@ esac
 			if tc.name == "unchanged" {
 				if launchErr != nil || result.Status != "succeeded" || result.Log != "fixture completed" {
 					t.Fatalf("unchanged login rejected: %s %s", result.Status, result.Log)
+				}
+			} else if tc.name == "expired" {
+				if result.Status != "failed" || result.Failure == nil || result.Failure.Code != "agent_auth_expired" || strings.Contains(result.Log, "private") {
+					t.Fatal("Agy authentication failure lost")
 				}
 			} else if tc.name == "denied" {
 				if launchErr != nil || result.Status != "failed" || result.Log != approvalFailure {

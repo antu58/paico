@@ -681,10 +681,10 @@ func (c *connection) startWorkerCommand(id, commandID, decisionID string) error 
 	return nil
 }
 func (c *connection) finishWorker(id, status, summary string) {
-	c.finishWorkerReport(id, status, summary, nil)
+	c.finishWorkerReport(id, status, summary, nil, nil)
 }
 
-func (c *connection) finishWorkerReport(id, status, summary string, report *reportSpool) {
+func (c *connection) finishWorkerReport(id, status, summary string, report *reportSpool, failure *protocol.WorkerFailure) {
 	// Release the write lock between chunks so heartbeats, cancellation and
 	// unrelated executions are never queued behind a large attachment.
 	var offset int64
@@ -724,7 +724,13 @@ func (c *connection) finishWorkerReport(id, status, summary string, report *repo
 	if c.canceledWorkers[id] {
 		status = "canceled"
 	}
-	frame := protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: status, Log: summary}
+	if status == "canceled" {
+		failure = protocol.ExecutionFailure("execution_canceled", 0, false)
+		summary = failure.Reason
+	} else if status == "failed" && failure == nil {
+		failure = protocol.LegacyFailure(summary, false)
+	}
+	frame := protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: status, Log: summary, Failure: failure}
 	if status != "canceled" && report != nil {
 		frame.ReportBytes = offset
 		frame.ReportDigest = hex.EncodeToString(digest.Sum(nil))
@@ -831,18 +837,30 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}()
 	var approved string
 	var report *reportSpool
+	var failure *protocol.WorkerFailure
 	var workspace sharedWorkspace
 	paths := newCloudPathBoundary(c, workspace)
 	finish := func(status, reason string) bool {
 		terminal = true
-		conn.finishWorkerReport(j.ID, status, protocol.BoundWorkerSummary(reason), report)
+		conn.finishWorkerReport(j.ID, status, protocol.BoundWorkerSummary(reason), report, failure)
 		return status == "succeeded"
 	}
 	failAs := func(category, reason string) {
 		log.Printf("event=worker_failure class=%s worker_id=%s elapsed_ms=%d attempt=1", category, j.ID, time.Since(started).Milliseconds())
+		if ctx.Err() == context.DeadlineExceeded {
+			failure = protocol.ExecutionFailure("execution_timeout", 0, false)
+			reason = failure.Reason
+		} else if ctx.Err() == context.Canceled && (failure == nil || failure.Code != "agent_auth_expired") {
+			finish("canceled", "")
+			return
+		}
 		finish("failed", paths.clean(reason))
 	}
 	fail := func(reason string) { failAs(workerFailureClass(ctx, reason), reason) }
+	failCode := func(code string, exit int) {
+		failure = protocol.ExecutionFailure(code, exit, false)
+		fail(failure.Reason)
+	}
 	// A resumed native conversation could replay tool history without the
 	// one-shot matcher. Never publish or resume a credential-bearing session.
 	var box *userContainer
@@ -891,7 +909,17 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		e, ok = resolveExecutionEngine(c, j.Engine)
 	}
 	if !ok {
-		fail("engine is not configured or unavailable")
+		code := "agent_not_installed"
+		if c.shared != nil {
+			code = "cloud_provider_unavailable"
+		} else if c.toolbox != nil && protocol.ManagedCLI(j.Engine) && c.toolbox.probe(ctx, j.Engine, true, nil).Found {
+			code = "agent_unhealthy"
+		} else if path := c.Engines[j.Engine].Executable; path != "" {
+			if _, err := os.Stat(path); err == nil {
+				code = "agent_start_failed"
+			}
+		}
+		failCode(code, 0)
 		return
 	}
 	routerDir, rules, err := routerContextFor(c, sealed != nil)
@@ -945,7 +973,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		// A tenant cannot select or authorize a different host directory.
 		// Cloud workspace setup failures are terminal, not local setup cards.
 		if c.shared != nil {
-			failAs(failurePreflight, err.Error())
+			failCode("invalid_directory", 0)
 			return
 		}
 		if errors.Is(err, os.ErrPermission) || os.IsNotExist(err) {
@@ -970,7 +998,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		if os.IsNotExist(err) {
 			return directoryDecision(target)
 		}
-		fail(err.Error())
+		failCode("invalid_directory", 0)
 		return
 	}
 	agentEnv := safeEnv()
@@ -1185,6 +1213,10 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		// Pre-launch rejection has no writer: let box.end clear the moved HOME.
 		box.uncertain = true
 	}
+	// Keep a bounded prefix for first-cause classification even when private
+	// adapters suppress all stderr from live progress and permission prompts.
+	var stderr boundedProbeOutput
+	cmd.Stderr = io.MultiWriter(cmd.Stderr, &stderr)
 	err, cleanupErr := injection.run(cmd, box, func() { conn.liveProgress.running(j.ID) })
 	result.flush()
 	if conn.workerUsage {
@@ -1197,7 +1229,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	if authOut.detected || authErr.detected {
-		fail("Agy 登录已失效，请重新登录")
+		failCode("agent_auth_expired", 0)
 		return
 	}
 	if sealed != nil {
@@ -1255,27 +1287,45 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		q.SessionRef = sessionRef
 		return q
 	}
+	exit := result.exitCode
+	var process *exec.ExitError
+	if errors.As(err, &process) {
+		exit = process.ExitCode()
+	}
 	if ctx.Err() == nil {
 		if reason := result.outcome.failure(); reason != "" {
 			fail(reason)
 			return
 		}
-		// Only the scrubbed final response is evidence, never raw diagnostics.
-		// Preserve structured process/adapter exits even on a normal CLI turn.
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() > 0 && result.summary != "" {
-			report = result.report
-			fail(fmt.Sprintf("agent exited unsuccessfully (code %d)\n%s", exit.ExitCode(), result.summary))
-			return
-		}
-		if result.exitCode != 0 {
-			report = result.report
-			fail(strings.TrimSpace(fmt.Sprintf("Exit code: %d\n%s", result.exitCode, result.summary)))
-			return
+		if err != nil || result.failed || exit != 0 || result.summary == "" && result.question == nil {
+			if err != nil && process == nil {
+				failCode("agent_start_failed", 0)
+				return
+			}
+			code := protocol.DiagnosticCode(result.redactCredentials(stderr.buf.String() + "\n" + result.failureDiagnostic))
+			if exit != 0 && result.summary != "" {
+				report = result.report
+				if code == "" {
+					code = "agent_exit_nonzero"
+				}
+				if protocol.WorkerSummaryFailure(result.summary) != "" && protocol.SafeFailureConclusion(result.summary) {
+					failure = protocol.ExecutionFailure(code, exit, false)
+					fail(fmt.Sprintf("Exit code: %d\n%s", exit, result.summary))
+					return
+				}
+			}
+			if code != "" {
+				failCode(code, exit)
+				return
+			}
 		}
 		if result.summary != "" && protocol.WorkerSummaryFailure(result.summary) != "" {
 			report = result.report
-			fail(result.summary)
+			if protocol.SafeFailureConclusion(result.summary) {
+				fail(result.summary)
+			} else {
+				failCode("execution_failed", protocol.WorkerExitCode(result.summary))
+			}
 			return
 		}
 		if result.blockedReason != "" {
@@ -1306,29 +1356,13 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return suspend(q, failurePermission)
 		}
 	}
-	if err != nil {
-		var exit *exec.ExitError
-		switch {
-		case ctx.Err() != nil:
-			fail("task execution cancelled or timed out")
-		case errors.As(err, &exit):
-			fail(fmt.Sprintf("agent exited unsuccessfully (code %d)", exit.ExitCode()))
-		default:
-			fail("agent execution failed")
-		}
+	if exit != 0 {
+		failure = protocol.ExecutionFailure("agent_exit_nonzero", exit, false)
+		fail(fmt.Sprintf("agent exited unsuccessfully (code %d)", exit))
 		return
 	}
-	if ctx.Err() != nil {
-		fail("task execution cancelled or timed out")
-		return
-	}
-	if result.failed {
-		if result.summary != "" {
-			report = result.report
-			fail(result.summary)
-		} else {
-			fail("agent reported unsuccessful completion")
-		}
+	if ctx.Err() != nil || err != nil || result.failed {
+		failCode("execution_failed", 0)
 		return
 	}
 	summary := strings.TrimSpace(result.summary)

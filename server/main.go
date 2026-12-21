@@ -188,7 +188,7 @@ func recoverHTTP(next http.Handler) http.Handler {
 					}
 					jsonOut(w, 409, map[string]string{"code": "SESSION_ENGINE_UNAVAILABLE", "error": e.Error()})
 				case executionRouteError:
-					jsonOut(w, 409, map[string]any{"error": e.route.Message, "code": strings.ToUpper(e.route.Status), "execution_route": e.route})
+					jsonOut(w, 409, map[string]any{"error": e.route.Message, "code": strings.ToUpper(e.route.Status), "execution_route": e.route, "failure": e.failure})
 				case versionConflict:
 					jsonOut(w, 409, map[string]any{"code": "VERSION_CONFLICT", "error": "stale " + e.field, e.field: e.current, "current_" + e.field: e.current})
 				case apiError:

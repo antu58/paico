@@ -235,6 +235,18 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 		bot = call.Bot
 	}
 	result := a.taskList(ctx, call.Actor.UserID, project, bot, session, status, i)
+	var tasks []map[string]any
+	must(json.Unmarshal(result["tasks"].(json.RawMessage), &tasks))
+	for _, task := range tasks {
+		for _, value := range task["activities"].([]any) {
+			row := value.(map[string]any)
+			if row["activity_type"] == "device_run" && (row["status"] == "failed" || row["status"] == "canceled") {
+				f := storedFailure(row["status"].(string), row["summary"].(string))
+				row["failure"], row["summary"] = f, f.Reason
+			}
+		}
+	}
+	result["tasks"] = tasks
 	if pass.internal && (i["task_id"] != nil || i["task_code"] != nil) {
 		result["reports"] = many(ctx, a.db, `SELECT r.report_id,r.worker_id AS activity,r.task_epoch,r.report_chars,r.received_bytes AS report_bytes,r.filename,r.created_at
 				FROM task_reports r JOIN items i ON (i.user_id,i.id)=(r.user_id,r.task_id)

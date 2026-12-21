@@ -505,12 +505,13 @@ type Message struct {
 	WorkerID        string                 `json:"worker_id,omitempty"`
 	Status          string                 `json:"status,omitempty"`
 	// Log carries only the terminal result summary; ignored on other frames.
-	Log               string `json:"log,omitempty"`
-	ReportChunk       string `json:"report_chunk,omitempty"`
-	ReportOffset      int64  `json:"report_offset,omitempty"`
-	ReportBytes       int64  `json:"report_bytes,omitempty"`
-	ReportDigest      string `json:"report_digest,omitempty"`
-	ReportUnavailable bool   `json:"report_unavailable,omitempty"`
+	Log               string         `json:"log,omitempty"`
+	Failure           *WorkerFailure `json:"failure,omitempty"`
+	ReportChunk       string         `json:"report_chunk,omitempty"`
+	ReportOffset      int64          `json:"report_offset,omitempty"`
+	ReportBytes       int64          `json:"report_bytes,omitempty"`
+	ReportDigest      string         `json:"report_digest,omitempty"`
+	ReportUnavailable bool           `json:"report_unavailable,omitempty"`
 	// nil means no active-set capability; a pointer to an empty slice means idle.
 	ActiveWorkerIDs *[]string             `json:"active_worker_ids,omitempty"`
 	Reconcile       []WorkerReconcileItem `json:"reconcile,omitempty"`

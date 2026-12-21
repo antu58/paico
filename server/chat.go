@@ -408,17 +408,24 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		scheduleFields(i, "online_only")
 		jsonOut(w, 200, a.lookupNodes(ctx, a.db, p, i.yes("online_only")))
 	case "dispatch_worker":
+		if modelAction {
+			defer modelDispatchError(w)
+		}
 		var replayed bool
 		job := a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, handoff: call.handoff, replayed: &replayed})
 		if modelAction || call.IngressID != "" {
-			var state string
+			var state, summary string
 			var wake bool
-			must(a.db.QueryRowContext(ctx, `SELECT w.status,c.need_callback AND c.status<>'canceled' FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.user_id=$1 AND w.id=$2`, p.UserID, job.ID).Scan(&state, &wake))
+			must(a.db.QueryRowContext(ctx, `SELECT w.status,w.log_summary,c.need_callback AND c.status<>'canceled' FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.user_id=$1 AND w.id=$2`, p.UserID, job.ID).Scan(&state, &summary, &wake))
 			message := "Async dispatch. No waiting or polling."
 			if wake {
 				message += " Completion starts a new turn automatically."
 			}
-			jsonOut(w, 202, map[string]any{"accepted": true, "replayed": replayed, "activity": job.ID, "device": job.NodeID, "task_id": job.TaskID, "status": state, "automatic_receipt": wake, "handoff": message})
+			receipt := map[string]any{"accepted": true, "replayed": replayed, "activity": job.ID, "device": job.NodeID, "task_id": job.TaskID, "status": state, "automatic_receipt": wake, "handoff": message}
+			if f := storedFailure(state, summary); f != nil {
+				receipt["failure"] = f
+			}
+			jsonOut(w, 202, receipt)
 		} else {
 			jsonOut(w, 202, job)
 		}

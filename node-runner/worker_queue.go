@@ -461,7 +461,7 @@ func (q *workerQueue) restoreCommands() error {
 				// A process crash may have left side effects. Never blindly repeat
 				// the decision; report an interrupted run instead.
 				summary := "节点执行中断，无法确认任务已完成，请检查已保留的成果"
-				if err := q.conn.send(protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: "failed", Log: summary}); err != nil {
+				if err := q.conn.send(protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: "failed", Log: summary, Failure: protocol.ExecutionFailure("execution_interrupted", 0, false)}); err != nil {
 					return err
 				}
 				if err := q.updateCommand(id, r.CommandID, "handled"); err != nil {

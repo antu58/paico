@@ -85,7 +85,7 @@ func TestAsyncDeviceReport(t *testing.T) {
 				t.Fatalf("quota delta=%d", used)
 			}
 			wake, token := f.claim()
-			if wake.WorkerID != job.ID || wake.Body != summary || strings.Contains(wake.Prompt, "end of document") {
+			if wake.WorkerID != job.ID || (status == "succeeded" && wake.Body != summary) || strings.Contains(wake.Prompt, "end of document") {
 				t.Fatal("receipt lost summary or embedded complete report")
 			}
 			if !long {
@@ -107,7 +107,13 @@ func TestAsyncDeviceReport(t *testing.T) {
 				t.Fatalf("wrong metadata: %+v", meta)
 			}
 			f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND description='' AND output_report_id=$2 AND result_summary IS NULL", wake.ID, meta.ID)
-			if kind == "inline" || kind == "failed" {
+			if kind == "failed" {
+				if !strings.Contains(wake.Prompt, `"code":"execution_failed"`) || strings.Contains(wake.Prompt, "middle evidence") || strings.Contains(wake.Body, "Evidence") {
+					t.Fatal("failed report must stay addressable without replacing the concise failure receipt")
+				}
+				return
+			}
+			if kind == "inline" {
 				var output map[string]string
 				must(json.Unmarshal([]byte(strings.SplitN(wake.Prompt, "\n", 2)[1]), &output))
 				if output["untrusted_device_output"] != report || strings.Contains(summary, "middle evidence") {

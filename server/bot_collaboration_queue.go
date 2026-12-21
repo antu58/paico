@@ -173,7 +173,7 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 	mask := d.app.sourceMask(ctx, t, j.User)
 	if j.WorkerID != "" {
 		meta := one(ctx, t, `SELECT 'my_device_result' AS event,i.code AS task,i.title AS task_title,i.status AS task_status,w.id AS activity,
-   coalesce(nullif(n.alias,''),n.name,w.node_id) AS device,w.status,
+   coalesce(nullif(n.alias,''),n.name,w.node_id) AS device,w.status,w.engine,
    i.done_means,w.task_epoch,r.report_id,r.report_chars,r.received_bytes AS report_bytes,
    CASE WHEN r.report_id IS NOT NULL THEN true END AS report_available
    FROM workers w LEFT JOIN task_reports r ON (r.user_id,r.worker_id)=(w.user_id,w.id) AND r.connection_id IS NULL
@@ -193,11 +193,16 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 			delete(event, "task_title")
 		}
 		output := j.Body
+		if event["status"] == "failed" {
+			failure := storedFailure("failed", output)
+			event["failure"] = failure
+			output = failure.Reason
+		}
 		if event["report_id"] == nil {
 			for _, key := range []string{"report_id", "report_chars", "report_bytes", "report_available"} {
 				delete(event, key)
 			}
-		} else if size, _ := event["report_bytes"].(float64); size > 0 && size <= 32<<10 {
+		} else if size, _ := event["report_bytes"].(float64); event["status"] == "succeeded" && size > 0 && size <= 32<<10 {
 			// Use the same live continuation boundary as private task reads.
 			// Larger documents stay addressable by report_id and char offsets;
 			// never turn an unbounded report into a native CLI argument.

@@ -90,6 +90,9 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 			if row["session_id"] == call.Session && (row["status"] == "succeeded" || row["status"] == "failed" || row["status"] == "canceled") {
 				if s, ok := row["log_summary"].(string); ok {
 					row["log_summary"] = a.receiptSafeText(s)
+					if f := storedFailure(row["status"].(string), s); f != nil {
+						row["failure"], row["log_summary"] = f, f.Reason
+					}
 				}
 			}
 		}

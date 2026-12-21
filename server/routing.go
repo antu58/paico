@@ -40,7 +40,10 @@ type executionRoute struct {
 	CanAssociate bool                 `json:"can_associate,omitempty"`
 }
 
-type executionRouteError struct{ route executionRoute }
+type executionRouteError struct {
+	route   executionRoute
+	failure *protocol.WorkerFailure
+}
 
 // Prefer the node's own default. A single ready engine is unambiguous.
 func readyExecutionEngine(node executionNode) string {

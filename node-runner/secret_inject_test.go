@@ -137,11 +137,18 @@ printf '%s\n' "$M4_ENV" >&2
 				if result.Status != "succeeded" || !strings.Contains(result.Log, "[REDACTED_SECRET:deploy]") || !strings.Contains(result.Log, "[REDACTED_SECRET:sign]") {
 					t.Fatal("missing masked summary")
 				}
+			} else if mode == "cancel" {
+				if result.Status != "canceled" || result.Failure == nil || result.Failure.Code != "execution_canceled" {
+					t.Fatal("canceled child not identified")
+				}
 			} else if result.Status != "failed" {
 				t.Fatal("failed child reported success")
 			}
-			if mode == "exit" && (!strings.Contains(result.Log, "Exit code: 7") || !strings.Contains(result.Log, "[REDACTED_SECRET:deploy]")) {
-				t.Fatal("missing masked failure evidence")
+			if mode == "timeout" && (result.Failure == nil || result.Failure.Code != "execution_timeout") {
+				t.Fatal("deadline not identified")
+			}
+			if mode == "exit" && (result.Failure == nil || result.Failure.ExitCode != 7 || strings.Contains(result.Log, "deploy")) {
+				t.Fatal("missing exit code or leaked secret handle")
 			}
 			if mode == "codex-approval" && (result.Log != approvalFailure || !strings.Contains(diagnostics.String(), "class="+failureApproval+" ")) {
 				t.Fatal("incorrect engine approval outcome")
@@ -150,8 +157,9 @@ printf '%s\n' "$M4_ENV" >&2
 				t.Fatal("wrong sealed failure classification", mode)
 			}
 			live, _ := json.Marshal(conn.liveProgress.snapshot(j.ID))
+			wire, _ := json.Marshal(result)
 			for _, item := range items {
-				if bytes.Contains(diagnostics.Bytes(), item.Value) || bytes.Contains(live, item.Value) || strings.Contains(result.Log, string(item.Value)) || os.Getenv(item.EnvVarName) != "" {
+				if bytes.Contains(diagnostics.Bytes(), item.Value) || bytes.Contains(live, item.Value) || bytes.Contains(wire, item.Value) || os.Getenv(item.EnvVarName) != "" {
 					t.Fatal("credential escaped child")
 				}
 			}

@@ -118,6 +118,7 @@ type workerProgressRow struct {
 	Status          string                       `json:"status"`
 	TaskSummary     string                       `json:"task_summary"`
 	LogSummary      string                       `json:"log_summary"`
+	Failure         *protocol.WorkerFailure      `json:"failure,omitempty"`
 	PendingQuestion json.RawMessage              `json:"pending_question"`
 	StartedAt       *time.Time                   `json:"started_at"`
 	ElapsedSeconds  int64                        `json:"elapsed_seconds"`
@@ -147,6 +148,10 @@ func (a *app) workerProgressRow(ctx context.Context, call callContext, worker st
 	must(err)
 	row.LiveSource = "database"
 	row.LogSummary = a.receiptSafeText(row.LogSummary)
+	row.Failure = storedFailure(row.Status, row.LogSummary)
+	if row.Failure != nil {
+		row.LogSummary = row.Failure.Reason
+	}
 	return row
 }
 
