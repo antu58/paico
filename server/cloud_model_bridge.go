@@ -27,6 +27,7 @@ type modelLease struct {
 	Login, Save, Test             bool
 	forwarded                     atomic.Bool
 	version                       atomic.Int64
+	quotaVersion                  *atomic.Int64
 	mu                            sync.Mutex
 	packet, written               [sha256.Size]byte
 	staged                        string
@@ -125,6 +126,7 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 				require(l.staged == "" && p.GoogleBinding == l.Binding, 409, invalidSelection)
 				requireGoogleIdle(ctx, t, l.User)
 				l.staged = binding
+				a.accountQuotas.Delete(cloudRevision(l.User, googleID, l.Binding, 0))
 				exec(ctx, t, `UPDATE users SET cloud_preferences=jsonb_set(cloud_preferences,'{google_pending}',to_jsonb($2::text)) WHERE id=$1`, l.User, binding)
 			} else {
 				require(l.staged == binding, 409, invalidSelection)
@@ -168,6 +170,12 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 				// material, proxy traffic or login, even while the parent is live.
 				save := &modelLease{User: l.User, Account: l.Account, Binding: l.Binding, Save: true}
 				save.version.Store(rec.Version)
+				if l.Account == codexAccount && l.Model != "" {
+					l.quotaVersion = &atomic.Int64{}
+					l.quotaVersion.Store(rec.Version)
+					save.quotaVersion = l.quotaVersion
+					a.quotaSlot(cloudRevision(l.User, l.Account, l.Binding, rec.Version))
+				}
 				key := a.issueModelLease(save)
 				time.AfterFunc(35*time.Second, func() { a.modelLeases.Delete(key) })
 				result["writeback"] = key
@@ -186,6 +194,7 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 		if found && (l.Login || op == "reauth") {
 			a.revokePiExecution(ctx, t, rec)
 		}
+		a.accountQuotas.Delete(cloudRevision(l.User, l.Account, rec.Binding, rec.Version))
 		if op == "reauth" {
 			// OAuth has no manual disable. Persist the invalid grant until login.
 			changed(ctx, t, "UPDATE cloud_model_accounts SET enabled=false WHERE user_id=$1 AND id=$2 AND version=$3", l.User, l.Account, rec.Version)
@@ -204,6 +213,10 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 		}
 		if l.Save {
 			l.written = sha256.Sum256(rec.Ciphertext)
+			if l.quotaVersion != nil {
+				l.quotaVersion.Store(rec.Version)
+				a.quotaSlot(cloudRevision(l.User, l.Account, l.Binding, rec.Version))
+			}
 		}
 		notifyCLI(ctx, t, l.User)
 	})

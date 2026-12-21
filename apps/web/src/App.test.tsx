@@ -462,6 +462,19 @@ describe("personal Pai Engine", () => {
     expect(document.querySelector(".cloud-callback-input")).toBeNull();
     expect(document.querySelector(".cloud-device-code")).not.toBeNull();
   });
+  it("660 shows only current personal quota beneath the connected account",async()=>{
+    const fixture=useCloudFixture("personal");
+    const data=await fixture.listCloudAgents();
+    const codex=data.accounts.find(a=>a.provider==="openai-codex")!;
+    codex.status="ready";
+    codex.quota={scope:"user",windows:[{name:"5小时窗口",used_percent:22},{name:"7天窗口",used_percent:0,resets_at:"2020-01-01T00:00:00Z"}]};
+    vi.spyOn(fixture,"listCloudAgents").mockResolvedValue(data);
+    await render();await cloudDevice();
+    const rows=document.querySelectorAll(".cloud-account-row .quota-window");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain("5h78%");
+    expect(rows[0].closest(".cloud-account-row")?.textContent).toContain("ChatGPT");
+  });
   it("keeps only real accounts and never replaces a lost selection",async()=>{
     const fixture=useCloudFixture("personal");
     const data=await fixture.listCloudAgents();

@@ -1509,7 +1509,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		m.mu.Lock()
 	}
 	cache.restoreWorkerPins()
-	queue := &workerQueue{ctx: child, config: c, cache: cache, conn: conn, wg: &wg, running: map[string]context.CancelFunc{}, canceled: map[string]bool{}}
+	queue := &workerQueue{telemetry: samples, ctx: child, config: c, cache: cache, conn: conn, wg: &wg, running: map[string]context.CancelFunc{}, canceled: map[string]bool{}}
 	if m := tokens.maintenance; m != nil {
 		m.queue = queue
 		m.mu.Unlock()

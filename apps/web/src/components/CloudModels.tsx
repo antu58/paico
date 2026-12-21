@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import {CloudDirectory, DirectoryContext, directoryKey, fresh, type Snapshot} from "../api/cloudDirectory";
+import { AgentQuotaLine } from "./NodeTelemetry";
 import {cloudErrorCode,cloudErrorStatus,accountName,customKey,isCloudConflict,keyBrands,linkedAccount,loginSlot,modelSelection,
   type CloudAccount,type CloudAgentsApi,type CloudCatalog,type CloudSelection,type CloudSetup,type KeyInput} from "../api/cloudAgents";
 import { thinkingLabel } from "../api/agentModels";
@@ -379,6 +380,7 @@ export function CloudModelSettings(props:Panel&{onboarding?:boolean}){
             <small className={"cloud-connection "+a.status}>{a.status==="ready"?t("已连接","Connected"):a.status==="reauth"?t("需要重新登录","Sign in again"):t("暂不可用","Unavailable")}</small>
             <ChevronRight size={15}/>
           </button>
+          {a.status==="ready"&&a.quota&&<AgentQuotaLine agent={{enabled:true,quota:a.quota}} lang={lang}/>}
         </div>)}
       </Section>
       <Section title="API Key" action={<button className="cloud-add" aria-label={t("添加 API Key","Add API key")} disabled={locked} onClick={()=>open({kind:"key"})}><Plus size={16}/>{t("添加","Add")}</button>}>

@@ -3,19 +3,86 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/antu58/paico/packages/protocol"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
+const fakeCodexUsage = `#!/bin/sh
+if [ "$1" = "--version" ]; then echo 'codex 1.2.3'; exit; fi
+[ "$*" = "app-server --listen stdio://" ] || exit 1
+read -r init
+echo '{"id":1,"result":{}}'
+read -r ready
+read -r request
+case "$request" in *account/rateLimits/read*'"excludeResetCreditDetails":true'*) ;; *) exit 1;; esac
+echo invoked >> "$HOME/usage-calls"
+[ ! -f "$HOME/slow" ] || /bin/sleep 0.25
+if [ -f "$HOME/empty" ]; then echo '{"id":2,"result":{"rateLimits":{}}}'; exit; fi
+echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":0,"windowDurationMins":300},"secondary":{"usedPercent":100,"windowDurationMins":10080}},"rateLimitResetCredits":"never decode me"}}'
+`
+
 func TestCodexQuotaNeverReadsPrivateHistory(t *testing.T) {
-	if _, ok := quotaProbes["codex"]; ok {
-		t.Fatal("private quota probe enabled")
-	}
+	home := isolatedAgentHome(t)
+	b := newToolbox(home)
+	writeAgentFixture(t, b.root, "codex/current", "v-1\n", 0600)
+	writeAgentFixture(t, b.root, "codex/v-1/bin/codex", fakeCodexUsage, 0700)
+	writeAgentFixture(t, home, ".codex/sessions/rollout.jsonl", `{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":22,"window_minutes":300}}}}`, 0600)
+	c := config{DeviceType: "desktop", StateDir: home, toolbox: b}
 	s := nodeTelemetry{}
-	if s.codexQuotaLocked(nil) != nil {
-		t.Fatal("fabricated usage")
+	if s.nodeSnapshot(t.Context(), c, true).AgentQuotas["codex"] != nil {
+		t.Fatal("private history on register")
+	}
+	calls := filepath.Join(home, "usage-calls")
+	if _, err := os.Stat(calls); !os.IsNotExist(err) {
+		t.Fatal("queried before registration")
+	}
+	s.refreshCodex(t.Context(), c, true)
+	s.refreshCodex(t.Context(), c, true)
+	q := s.codex.value
+	if v, _ := os.ReadFile(calls); string(v) != "invoked\n" || q == nil || len(q.Windows) != 2 || *q.Windows[0].UsedPercent != 0 || *q.Windows[1].UsedPercent != 100 {
+		t.Fatal("missing or uncached official read")
+	}
+	writeAgentFixture(t, home, "empty", "", 0600)
+	s.codexNext = time.Time{}
+	s.refreshCodex(t.Context(), c, true)
+	if s.codex.value != nil {
+		t.Fatal("empty official response must clear")
+	}
+}
+
+func TestCodexQuotaLateRead(t *testing.T) {
+	home := isolatedAgentHome(t)
+	exe := filepath.Join(home, "bin/codex")
+	writeAgentFixture(t, home, "bin/codex", fakeCodexUsage, 0700)
+	writeAgentFixture(t, home, "slow", "", 0600)
+	c := config{DeviceType: "desktop", StateDir: home, Engines: map[string]engine{"codex": {Executable: exe}}}
+	s := nodeTelemetry{}
+	done := make(chan struct{})
+	go func() { s.refreshCodex(t.Context(), c, true); close(done) }()
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		if _, err := os.Stat(filepath.Join(home, "usage-calls")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("probe not started")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	newer := &protocol.AgentQuota{}
+	s.codexMu.Lock()
+	s.setCodex(newer, time.Now())
+	s.codexMu.Unlock()
+	<-done
+	if s.codex.value != newer {
+		t.Fatal("late read overwrote manual reset")
+	}
+	s.codexChanged(true)
+	if s.codex.value != nil {
+		t.Fatal("login retained previous quota")
 	}
 }
 

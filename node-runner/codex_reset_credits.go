@@ -49,12 +49,22 @@ func (c *codexRPC) call(method string, params any, result any) error {
 // node's agent probe. Only the allowlisted account methods run, never a task
 // or arbitrary command supplied by a remote client.
 func codexResetCredits(ctx context.Context, c config, request *protocol.CodexResetCreditRequest) (*protocol.CodexResetCreditResult, error) {
-	return codexResetCreditsWithTimeout(ctx, c, request, codexResetTimeout)
+	return codexAccountRead(ctx, c, request, false, codexResetTimeout)
 }
 
-func codexResetCreditsWithTimeout(ctx context.Context, c config, request *protocol.CodexResetCreditRequest, timeout time.Duration) (result *protocol.CodexResetCreditResult, resultErr error) {
-	e, ok := resolveExecutionEngine(c, "codex")
-	if !ok {
+func codexAccountRead(ctx context.Context, c config, request *protocol.CodexResetCreditRequest, background bool, timeout time.Duration) (result *protocol.CodexResetCreditResult, resultErr error) {
+	var e engine
+	var ok bool
+	if c.toolbox != nil {
+		var release func()
+		e, release, ok = c.toolbox.acquire("codex")
+		if ok {
+			defer release()
+		}
+	} else {
+		e, ok = resolveExecutionEngine(c, "codex")
+	}
+	if !ok || background && request != nil {
 		return nil, errCodexResetUnavailable
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -64,7 +74,10 @@ func codexResetCreditsWithTimeout(ctx context.Context, c config, request *protoc
 			resultErr = errCodexResetTimeout
 		}
 	}()
-	cmd := exec.CommandContext(ctx, e.Executable, "app-server", "--listen", "stdio://")
+	cmd := exec.CommandContext(ctx, e.Executable, e.commandArgs([]string{"app-server", "--listen", "stdio://"})...)
+	if e.managed != "" {
+		cmd.Env = managedEnv(e)
+	}
 	configureProcess(cmd)
 	cmd.WaitDelay = time.Second
 	cmd.Stderr = io.Discard
@@ -119,7 +132,12 @@ func codexResetCreditsWithTimeout(ctx context.Context, c config, request *protoc
 		}
 	}
 	var limits codexAccountRateLimits
-	if err = rpc.call("account/rateLimits/read", map[string]bool{"excludeResetCreditDetails": false}, &limits); err != nil {
+	// Background reads never decode reset-card data, even from older CLIs.
+	var target any = &limits
+	if background {
+		target = &limits.codexWindows
+	}
+	if err = rpc.call("account/rateLimits/read", map[string]bool{"excludeResetCreditDetails": background}, target); err != nil {
 		// A confirmed redemption must not be reported as failed simply
 		// because the subsequent read failed. Clients may retry the read.
 		if request != nil {
@@ -127,7 +145,9 @@ func codexResetCreditsWithTimeout(ctx context.Context, c config, request *protoc
 		}
 		return nil, err
 	}
-	result.CodexResetCredits = limits.credits()
+	if !background {
+		result.CodexResetCredits = limits.credits()
+	}
 	result.Quota = limits.quota(time.Now().UTC())
 	return result, nil
 }
@@ -141,9 +161,12 @@ type codexAccountSnapshot struct {
 	Primary   *codexAccountWindow `json:"primary"`
 	Secondary *codexAccountWindow `json:"secondary"`
 }
+type codexWindows struct {
+	RateLimits codexAccountSnapshot            `json:"rateLimits"`
+	ByLimitID  map[string]codexAccountSnapshot `json:"rateLimitsByLimitId"`
+}
 type codexAccountRateLimits struct {
-	RateLimits   codexAccountSnapshot            `json:"rateLimits"`
-	ByLimitID    map[string]codexAccountSnapshot `json:"rateLimitsByLimitId"`
+	codexWindows
 	ResetCredits *struct {
 		AvailableCount int `json:"availableCount"`
 		Credits        []struct {

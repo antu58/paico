@@ -461,6 +461,10 @@ export function parseAgyQuota(output,now=Date.now(),clean=redactor()) {
   }
   return windows.length?{scope:"shared",updated_at:new Date(now).toISOString(),windows}:null;
 }
+export async function agyQuota(executable,location,clean,env){
+  const usage=await probeCommand("agy",executable.file,location,["usage"],clean,env);
+  return parseAgyQuota(usage.output,Date.now(),clean);
+}
 async function scan(rescan) {
   const env={...process.env};
   const location=await agentLocation(env);
@@ -468,8 +472,7 @@ async function scan(rescan) {
   const agy=await probe("agy",location,rescan,config,config.secrets,env);
   const quotas={};
   if(agy.p.available){
-    const usage=await probeCommand("agy",agy.executable.file,location,["usage"],agy.clean,env);
-    const value=parseAgyQuota(usage.output,Date.now(),agy.clean);
+    const value=await agyQuota(agy.executable,location,agy.clean,env);
     if(value)quotas.agy=value;
   }
   return {scanned_at:new Date().toISOString(),probes:[agy.p],quotas};

@@ -237,6 +237,12 @@ struct CloudPanel: View {
                 .popover(isPresented: Binding(get: { reconnect?.id == a.id }, set: { if !$0 { reconnect = nil } })) {
                     CloudAddAccount(accounts: [], reconnect: a, completed: changed)
                 }
+                if a.ready, let quota = a.quota {
+                    TimelineView(.periodic(from: .now, by: 60)) { time in
+                        QuotaLines(id: a.id, windows: quota.remainingWindows(now: time.date), sharedQuota: false)
+                            .padding(.horizontal, 14)
+                    }
+                }
             }
         }
     }

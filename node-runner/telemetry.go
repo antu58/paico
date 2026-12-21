@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"math"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,33 +40,107 @@ type nodeTelemetry struct {
 	quotas          map[string]cachedQuota
 	agyModels       agyModelsCache
 	codexMu         sync.Mutex
-	officialCodex   *protocol.AgentQuota
-	officialCodexAt time.Time
+	codex           cachedQuota
+	codexNext       time.Time
+	codexGeneration uint64
+	codexAuth       time.Time
 }
 
-// Only official account responses may supply Codex quota. Unknown is not zero.
-func (s *nodeTelemetry) codexQuotaLocked(q *protocol.AgentQuota) *protocol.AgentQuota {
-	if !s.officialCodexAt.IsZero() {
-		if q == nil || q.UpdatedAt == nil || !q.UpdatedAt.After(s.officialCodexAt) {
-			return s.officialCodex
+// File metadata fences a local account switch. No credential or session reads.
+func codexAuthTime() time.Time {
+	dir := os.Getenv("CODEX_HOME")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return time.Time{}
 		}
-		s.officialCodex = q
-		s.officialCodexAt = *q.UpdatedAt
+		dir = filepath.Join(home, ".codex")
 	}
-	return q
+	if info, err := os.Stat(filepath.Join(dir, "auth.json")); err == nil {
+		return info.ModTime()
+	}
+	return time.Time{}
+}
+
+func (s *nodeTelemetry) setCodex(q *protocol.AgentQuota, now time.Time) {
+	s.codexGeneration++
+	s.codex = cachedQuota{now, q}
+	s.codexNext = now.Add(cliQuotaInterval)
+	if q != nil {
+		for _, w := range q.Windows {
+			if w.ResetsAt != nil && w.ResetsAt.Before(s.codexNext) {
+				s.codexNext = *w.ResetsAt
+			}
+		}
+	}
+}
+
+func (s *nodeTelemetry) codexChanged(login bool) {
+	s.codexMu.Lock()
+	defer s.codexMu.Unlock()
+	if login {
+		s.setCodex(nil, time.Now())
+		s.codexNext = time.Time{}
+	} else if next := s.codex.at.Add(time.Minute); next.Before(s.codexNext) {
+		s.codexNext = next
+	}
+}
+
+func (s *nodeTelemetry) refreshCodex(ctx context.Context, c config, ready bool) {
+	auth := codexAuthTime()
+	now := time.Now()
+	s.codexMu.Lock()
+	if auth != s.codexAuth || !ready {
+		s.codexAuth = auth
+		s.setCodex(nil, now)
+		s.codexNext = time.Time{}
+	}
+	if !ready || now.Before(s.codexNext) {
+		s.codexMu.Unlock()
+		return
+	}
+	gen := s.codexGeneration
+	s.codexMu.Unlock()
+
+	result, err := codexAccountRead(ctx, c, nil, true, 8*time.Second)
+	current := codexAuthTime()
+	s.codexMu.Lock()
+	defer s.codexMu.Unlock()
+	if ctx.Err() != nil || gen != s.codexGeneration {
+		return
+	}
+	now = time.Now()
+	if current != auth {
+		s.setCodex(nil, now)
+		s.codexNext = time.Time{}
+	} else if err == nil {
+		s.setCodex(result.Quota, now)
+	} else {
+		// A temporary failure is not an authoritative empty response.
+		s.codexNext = now.Add(time.Minute)
+		if now.Sub(s.codex.at) >= 2*cliQuotaInterval {
+			s.setCodex(nil, now)
+		}
+	}
+}
+
+// A prepared heartbeat must not supersede a newer account read.
+func (s *nodeTelemetry) applyCodex(m *protocol.Message) {
+	if s.codex.at.IsZero() {
+		return
+	}
+	quotas := make(map[string]*protocol.AgentQuota, len(m.AgentQuotas)+1)
+	for name, q := range m.AgentQuotas {
+		quotas[name] = q
+	}
+	quotas["codex"] = s.codex.value
+	m.AgentQuotas = quotas
 }
 
 func (s *nodeTelemetry) heartbeat(conn *connection, m protocol.Message) error {
 	s.codexMu.Lock()
 	defer s.codexMu.Unlock()
-	if !s.officialCodexAt.IsZero() {
-		quotas := make(map[string]*protocol.AgentQuota, len(m.AgentQuotas)+1)
-		for name, q := range m.AgentQuotas {
-			quotas[name] = q
-		}
-		quotas["codex"] = s.codexQuotaLocked(quotas["codex"])
-		m.AgentQuotas = quotas
-	}
+	s.applyCodex(&m)
 	return conn.heartbeat(m)
 }
 
@@ -72,11 +148,8 @@ func (s *nodeTelemetry) publishCodexResult(conn *connection, m protocol.Message)
 	s.codexMu.Lock()
 	defer s.codexMu.Unlock()
 	if result := m.ResetCreditResult; result != nil && result.CodexResetCredits != nil {
-		s.officialCodex = result.Quota
-		s.officialCodexAt = time.Now().UTC()
-		if result.Quota != nil && result.Quota.UpdatedAt != nil {
-			s.officialCodexAt = *result.Quota.UpdatedAt
-		}
+		s.codexAuth = codexAuthTime()
+		s.setCodex(result.Quota, time.Now())
 	}
 	return conn.send(m)
 }
@@ -123,14 +196,11 @@ func (s *nodeTelemetry) snapshot(ctx context.Context, c config, includeCached, l
 			m.AgentQuotas[name] = cached.value
 		}
 	}
-	s.codexMu.Lock()
-	if !s.officialCodexAt.IsZero() {
-		if m.AgentQuotas == nil {
-			m.AgentQuotas = make(map[string]*protocol.AgentQuota)
-		}
-		m.AgentQuotas["codex"] = s.codexQuotaLocked(nil)
+	if localOnly {
+		s.codexMu.Lock()
+		s.applyCodex(&m)
+		s.codexMu.Unlock()
 	}
-	s.codexMu.Unlock()
 	return m
 }
 
@@ -152,7 +222,18 @@ func (s *nodeTelemetry) nodeSnapshot(ctx context.Context, c config, localOnly bo
 		wg.Go(func() { tools = c.discovery.scanTools(ctx, localOnly) })
 	}
 	detected, probes := reportAgentProbesWithCache(ctx, c, localOnly, &s.agyModels)
+	if !localOnly && c.shared == nil && (c.DeviceType == "desktop" || c.DeviceType == "server") {
+		for _, p := range *probes {
+			if p.Engine == "codex" {
+				s.refreshCodex(ctx, c, p.Available)
+				break
+			}
+		}
+	}
 	wg.Wait()
+	s.codexMu.Lock()
+	s.applyCodex(&m)
+	s.codexMu.Unlock()
 	m.DetectedEngines, m.AgentProbes, m.Tools = detected, probes, tools
 	return m
 }

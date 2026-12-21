@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Agent, Node, QuotaWindow } from "../api/models";
 import { Popover } from "./overlays";
 import { Dot } from "./ui";
@@ -68,7 +68,8 @@ function quotaWindowName(window: QuotaWindow) {
   return {group,name};
 }
 
-export function quotaParts(agent: Agent, lang: Lang, now = Date.now()) {
+type QuotaSource = Pick<Agent,"enabled"|"quota">;
+export function quotaParts(agent: QuotaSource, lang: Lang, now = Date.now()) {
   if (!agent.enabled || !Array.isArray(agent.quota?.windows)) return [];
   return agent.quota.windows.flatMap(w=>{
     if (!w || typeof w.name !== "string" || !w.name.trim() || !percent(w.used_percent)) return [];
@@ -100,10 +101,20 @@ function QuotaRow({part,open}: {part: QuotaPart;open:boolean}) {
   </button>;
 }
 
-export function AgentQuotaLine({agent,lang}: {agent: Agent;lang: Lang}) {
+export function AgentQuotaLine({agent,lang}: {agent: QuotaSource;lang: Lang}) {
   const anchor=useRef<HTMLDivElement>(null);
   const [open,setOpen]=useState(false);
-  const groups = groupQuotaParts(quotaParts(agent,lang));
+  const [now,setNow]=useState(Date.now);
+  const windows=agent.quota?.windows;
+  useEffect(()=>{
+    if(!Array.isArray(windows))return;
+    const next=Math.min(...windows.map(w=>Date.parse(w?.resets_at||"")).filter(t=>t>now));
+    if(!Number.isFinite(next))return;
+    const timer=setTimeout(()=>setNow(Date.now()),Math.min(60_000,Math.max(1,next-Date.now())));
+    return ()=>clearTimeout(timer);
+  },[windows,now]);
+  const active=Array.isArray(windows)?windows.filter(w=>!w?.resets_at||Date.parse(w.resets_at)>now):[];
+  const groups = groupQuotaParts(quotaParts({enabled:agent.enabled,quota:{windows:active}},lang,now));
   if (!groups.length) return null;
   const shared = agent.quota?.scope==="shared";
   const label = shared?(lang==="zh"?"共享额度":"Shared quota"):(lang==="zh"?"剩余用量":"Remaining usage");

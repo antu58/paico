@@ -4,7 +4,7 @@ import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm,
 import http from "node:http";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { agentConfiguration, agentEnv, googleBinding, hasAgyCredentials, probe, proxyEnv, readAgentFile, resolveAgent } from "./cloud-agents.mjs";
+import { agyQuota, agentConfiguration, agentEnv, googleBinding, hasAgyCredentials, probe, proxyEnv, readAgentFile, resolveAgent } from "./cloud-agents.mjs";
 import { publishGoogle, piLogin, piCallback, piModels, prepareWorker, serial } from "./pi-models.mjs";
 
 const domains={agy:["accounts.google.com","antigravity.google"]};
@@ -101,8 +101,8 @@ export async function localAgent(user,engine,env=process.env){
   const sourceEnv=personalEnv(env);
   const {config,key,binding}=await snapshot(user,engine,location,executable,sourceEnv);
   const entry=await catalog(location.home,key);
-  const {p,rawAgyFamilies,issue}=await probe(engine,location,false,config,config.secrets,sourceEnv,entry,executable);
-  return {agent:describe(p),rawAgyFamilies,location,executable,config,sourceEnv,issue,key,binding,entry};
+  const {p,rawAgyFamilies,issue,clean}=await probe(engine,location,false,config,config.secrets,sourceEnv,entry,executable);
+  return {agent:describe(p),rawAgyFamilies,location,executable,config,sourceEnv,issue,key,binding,entry,clean};
 }
 
 async function scanAgent(user,engine,env,refresh,stage,rechecking=false){
@@ -418,6 +418,13 @@ export class LoginManager {
     if(typeof user!=="string"||!uid.test(user))reject();
     if(path==="/probe"&&method==="POST")return probeUser(user,this.env,body.validate==="true",body);
     if(path==="/worker"&&method==="POST")return prepareWorker(body,signal);
+    if(path==="/usage"&&method==="POST"){
+      const e=await localAgent(user,"agy",this.env);
+      if(!e?.agent.logged_in||e.binding!==body.binding)reject(409);
+      const quota=await agyQuota(e.executable,e.location,e.clean,e.sourceEnv);
+      if(!quota||!await currentAgyAccount(user,e,this.env))reject(503);
+      return {...quota,scope:"user"};
+    }
     if(path==="/models"&&method==="POST")return piModels(user,body.provider,body.lease,signal);
     if(path==="/login/start"&&method==="POST")return this.start(user,body.provider,body.method,body.lease,signal);
     const account=path.match(/^\/accounts\/([a-f0-9]{32})\/([a-z]+)$/);

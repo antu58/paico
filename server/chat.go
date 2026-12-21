@@ -40,8 +40,10 @@ func (a *app) runtimeRequest(ctx context.Context, path string, payload any, stre
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+a.runtimeSecret)
+	var model *modelLease
 	if data, ok := payload.(map[string]any); ok && data["engine"] == "pi" && path != "/chat/abort" {
-		lease := a.issueModelLease(&modelLease{User: data["user_id"].(string), Account: data["account_id"].(string), Binding: data["account_binding"].(string), Model: data["model"].(string)})
+		model = &modelLease{User: data["user_id"].(string), Account: data["account_id"].(string), Binding: data["account_binding"].(string), Model: data["model"].(string)}
+		lease := a.issueModelLease(model)
 		defer a.modelLeases.Delete(lease)
 		req.Header.Set("X-Model-Lease", lease)
 	}
@@ -91,6 +93,9 @@ func (a *app) runtimeRequest(ctx context.Context, path string, payload any, stre
 	}
 	if !json.Valid(body) {
 		return nil, fmt.Errorf("invalid runtime response")
+	}
+	if model != nil {
+		a.captureCodexQuota(model, body)
 	}
 	return body, nil
 }

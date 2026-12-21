@@ -15,6 +15,13 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 
 class CloudModelsTest {
+    @Test fun personalQuota660() {
+        val account = CloudAccount.from(com.google.gson.JsonParser.parseString(
+            """{"id":"oauth_openai-codex","provider":"openai-codex","status":"ready","quota":{"windows":[{"name":"5小时窗口","used_percent":22},{"name":"7天窗口","used_percent":0,"resets_at":"2020-01-01T00:00:00Z"}]}}"""
+        ).asJsonObject)
+        assertEquals(listOf(78.0), account.quota?.remainingWindows(true, java.time.Instant.now())?.map { it.remaining })
+    }
+
     private fun newRepo(mode: CloudPreviewMode) = Repository(PreviewEndpoint(true, cloudMode = mode), "preview@example.invalid")
 
     @Test fun directoryCoalescesPerRevisionAndExpires() = runBlocking {

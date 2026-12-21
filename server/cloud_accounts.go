@@ -48,15 +48,16 @@ var keyID = regexp.MustCompile(`^key_[0-9a-f]{32}$`)
 func accountID(s string) bool { return keyID.MatchString(s) || loginFor(s).provider != "" }
 
 type modelAccount struct {
-	ID       string   `json:"id"`
-	Revision string   `json:"revision,omitempty"`
-	Provider string   `json:"provider"`
-	Name     string   `json:"name,omitempty"`
-	Status   string   `json:"status"`
-	Added    bool     `json:"added,omitempty"`
-	Methods  []string `json:"methods,omitempty"`
-	URL      string   `json:"base_url,omitempty"`
-	Model    string   `json:"model,omitempty"`
+	ID       string               `json:"id"`
+	Revision string               `json:"revision,omitempty"`
+	Provider string               `json:"provider"`
+	Name     string               `json:"name,omitempty"`
+	Status   string               `json:"status"`
+	Added    bool                 `json:"added,omitempty"`
+	Quota    *protocol.AgentQuota `json:"quota,omitempty"`
+	Methods  []string             `json:"methods,omitempty"`
+	URL      string               `json:"base_url,omitempty"`
+	Model    string               `json:"model,omitempty"`
 }
 type modelOption struct {
 	ID       string   `json:"id"`
@@ -223,6 +224,9 @@ func (a *app) accounts(ctx context.Context, user string) []modelAccount {
 		}
 	}
 	must(rows.Err())
+	for i := range accounts {
+		a.projectAccountQuota(user, p.GoogleBinding, &accounts[i])
+	}
 	return accounts
 }
 
@@ -425,6 +429,7 @@ func (a *app) deleteAccount(w http.ResponseWriter, r *http.Request, user, key st
 		} else {
 			require(!used && ready > 0, 409, "LAST_CLOUD_AGENT_CONFIRM_REQUIRED: 请确认删除账号")
 		}
+		a.accountQuotas.Delete(cloudRevision(user, key, binding, version))
 		if key == googleID {
 			exec(ctx, t, `UPDATE users SET cloud_preferences=(CASE WHEN cloud_preferences#>>'{exec_selection,engine}'='agy' THEN cloud_preferences-'exec_selection' ELSE cloud_preferences END)||'{"google_pending":"removing"}'::jsonb WHERE id=$1`, user)
 		} else {

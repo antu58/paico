@@ -169,7 +169,11 @@ internal data class RemainingQuotaWindow(
 /** Only actual, unexpired windows are displayed. Clamp finite out-of-range readings. */
 internal fun remainingQuotaWindows(agent: NodeAgent, english: Boolean, now: Instant = Instant.now()): List<RemainingQuotaWindow> {
     if (!agent.enabled) return emptyList()
-    return agent.quota?.windows.orEmpty().mapNotNull { rawWindow ->
+    return agent.quota?.remainingWindows(english, now).orEmpty()
+}
+
+internal fun AgentQuota.remainingWindows(english: Boolean, now: Instant): List<RemainingQuotaWindow> {
+    return windows.mapNotNull { rawWindow ->
         val window = rawWindow.normalized()
         if (window.name.isBlank() || !window.used_percent.isFinite()) return@mapNotNull null
         val reset = window.resets_at?.takeIf { it.isNotBlank() }?.let {
@@ -191,7 +195,11 @@ internal fun List<RemainingQuotaWindow>.byGroup(): Map<String, List<RemainingQuo
 /** Refresh the local relative time only; never poll the server. */
 internal fun nextQuotaChange(agent: NodeAgent, now: Instant): Instant? {
     if (!agent.enabled) return null
-    return agent.quota?.windows.orEmpty().asSequence()
+    return agent.quota?.nextChange(now)
+}
+
+internal fun AgentQuota.nextChange(now: Instant): Instant? {
+    return windows.asSequence()
         .filter { it.name.isNotBlank() && it.used_percent.isFinite() }
         .mapNotNull { it.resets_at?.let(::parseReset) }
         .filter { it.isAfter(now) }

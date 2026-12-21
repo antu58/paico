@@ -39,6 +39,7 @@ type app struct {
 	modelCatalogs                                      modelCatalogCache
 	modelTransport                                     http.RoundTripper
 	modelLeases, modelTests                            sync.Map
+	accountQuotas, quotaNotices                        sync.Map
 	db                                                 *sql.DB
 	leases                                             storageLeases
 	cloudUploadURL                                     string

@@ -19,6 +19,7 @@ export const keyBrands: Record<string,string> = {
 export const customKey = (provider:string) => provider==="openai-completions" || provider==="anthropic-messages";
 export type LoginMethod = "browser" | "device_code" | "copy_code";
 export type CloudAccount = {
+  quota?: import("./models").AgentQuota;
   id: string;
   revision?: string;
   added?: boolean;

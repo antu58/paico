@@ -5,6 +5,7 @@
 .cloud-account-row, .cloud-choice { display:flex; gap:8px; align-items:center; min-width:0; }
 .cloud-choice, .cloud-key-edit, .cloud-trash { border:none; background:none; text-align:left; padding:6px 0; color:var(--text); min-height:44px; }
 .cloud-choice { justify-content:space-between; width:100%; font-size:14px; }
+.cloud-account-row:not(.cloud-key) { display:block; }
 .cloud-account-row + .cloud-account-row, .cloud-choice + .cloud-choice { border-top:1px solid var(--line); }
 .cloud-account-row .cloud-choice, .cloud-key-edit { flex:1; min-width:0; }
 .cloud-choice span { flex:none; }

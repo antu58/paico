@@ -86,6 +86,7 @@ struct CloudAccount: Decodable, Identifiable {
     var base_url: String?
     var revision: String?
     var added: Bool?
+    var quota: AgentQuota?
     var ready: Bool { status == "ready" }
     private var login: Bool { id == "oauth_" + provider && Self.logins.contains { $0.0 == provider } }
     var linked: Bool { login && (ready || status == "reauth" || (status == "unavailable" && added == true)) }

@@ -287,8 +287,6 @@ struct NodeAgentRow: View {
     var body: some View {
         let info = [agent.model ?? "", p.thinking(agent.thinking ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
         let windows = online ? agent.remainingQuotaWindows() : []
-        let groups = RemainingQuotaGroup.grouped(windows)
-        let sharedQuota = agent.quota?.scope == "shared"
         VStack(alignment: .leading, spacing: 6) {
             if let (node, probe) = managed {
                 ManagedCLIRow(node: node, probe: probe, onEdit: onEdit, onReset: onResetCards)
@@ -348,34 +346,7 @@ struct NodeAgentRow: View {
                 }
             }
             }
-            if !groups.isEmpty {
-                VStack(alignment: .leading, spacing: 11) {
-                    if sharedQuota {
-                        Text(p.text("共享额度", "Shared quota"))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(SkiffTheme.muted)
-                            .accessibilityIdentifier("skiff-agent-shared-quota-" + agent.id)
-                    }
-                    ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, group in
-                        VStack(alignment: .leading, spacing: 5) {
-                            if let title = group.title {
-                                Text(title)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(SkiffTheme.muted)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .accessibilityIdentifier("skiff-agent-quota-group-\(agent.id)-\(groupIndex)")
-                            }
-                            ForEach(Array(group.windows.enumerated()), id: \.offset) { index, window in
-                                let offset = groups.prefix(groupIndex).reduce(0) { $0 + $1.windows.count } + index
-                                NodeQuotaRow(window: window, groups: groups, sharedQuota: sharedQuota,
-                                             identifier: "skiff-agent-quota-\(agent.id)-\(offset)")
-                            }
-                        }
-                    }
-                }
-                .padding(.top, 2)
-            }
+            QuotaLines(id: agent.id, windows: windows, sharedQuota: agent.quota?.scope == "shared")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -394,6 +365,45 @@ struct NodeAgentRow: View {
             .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             .fixedSize(horizontal: true, vertical: false)
             .layoutPriority(2)
+    }
+}
+
+struct QuotaLines: View {
+    @EnvironmentObject private var p: Preferences
+    let id: String
+    let windows: [RemainingQuotaWindow]
+    let sharedQuota: Bool
+
+    var body: some View {
+        let groups = RemainingQuotaGroup.grouped(windows)
+        if !groups.isEmpty {
+            VStack(alignment: .leading, spacing: 11) {
+                if sharedQuota {
+                    Text(p.text("共享额度", "Shared quota"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .accessibilityIdentifier("skiff-agent-shared-quota-" + id)
+                }
+                ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, group in
+                    VStack(alignment: .leading, spacing: 5) {
+                        if let title = group.title {
+                            Text(title)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(SkiffTheme.muted)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .accessibilityIdentifier("skiff-agent-quota-group-\(id)-\(groupIndex)")
+                        }
+                        ForEach(Array(group.windows.enumerated()), id: \.offset) { index, window in
+                            let offset = groups.prefix(groupIndex).reduce(0) { $0 + $1.windows.count } + index
+                            NodeQuotaRow(window: window, groups: groups, sharedQuota: sharedQuota,
+                                         identifier: "skiff-agent-quota-\(id)-\(offset)")
+                        }
+                    }
+                }
+            }
+            .padding(.top, 2)
+        }
     }
 }
 

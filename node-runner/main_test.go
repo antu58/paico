@@ -34,7 +34,7 @@ usage)
 --version) printf 'agy 1.5.25\n';;
 esac
 `, 0700)
-	writeAgentFixture(t, home, "bin/codex", "#!/bin/sh\nprintf 'codex 1.2.3\\n'\n", 0700)
+	writeAgentFixture(t, home, "bin/codex", fakeCodexUsage, 0700)
 	writeAgentFixture(t, home, ".gemini/antigravity-cli/antigravity-oauth-token", "fixture", 0600)
 	writeAgentFixture(t, home, ".gemini/antigravity-cli/settings.json", `{"model":"gemini-local","effort":"high"}`, 0600)
 	writeAgentFixture(t, home, ".codex/auth.json", `{"tokens":{"access_token":"fixture"}}`, 0600)
@@ -121,6 +121,9 @@ esac
 	}
 	if heartbeat.Type != "heartbeat" || heartbeat.DetectedEngines == nil || !slices.Equal(*heartbeat.DetectedEngines, []string{"codex", "agy"}) || heartbeat.ActiveWorkerIDs == nil || len(*heartbeat.ActiveWorkerIDs) != 0 {
 		t.Fatalf("unexpected second frame: %+v", heartbeat)
+	}
+	if q := heartbeat.AgentQuotas["codex"]; q == nil || len(q.Windows) != 2 {
+		t.Fatal("no Codex quota on initial enrichment")
 	}
 	if p := agyProbe(heartbeat); !p.Available || p.Version != "1.5.25" || p.DefaultModel != "gemini-local" || len(p.Models) != 2 || p.Models[1].ID != "gpt-online" {
 		t.Fatalf("second frame is missing enriched models: %+v", p)

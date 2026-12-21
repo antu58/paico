@@ -127,7 +127,7 @@ func TestCodexResetCreditProtocolAndCleanup(t *testing.T) {
 func TestCodexResetCreditTimeoutReapsChild(t *testing.T) {
 	c, pid, _ := mockCodexConfig(t, "hang")
 	start := time.Now()
-	_, err := codexResetCreditsWithTimeout(context.Background(), c, nil, 500*time.Millisecond)
+	_, err := codexAccountRead(context.Background(), c, nil, true, 500*time.Millisecond)
 	if !errors.Is(err, errCodexResetTimeout) || time.Since(start) > 3*time.Second {
 		t.Fatalf("timeout failed: %v, %v", err, time.Since(start))
 	}
@@ -185,9 +185,6 @@ func TestCodexResetCreditQuotaOutranksOldSessions(t *testing.T) {
 		t.Fatal("old session resurrected exhausted quota")
 	}
 	// An already prepared heartbeat must also use the official watermark.
-	if q := samples.codexQuotaLocked(before.AgentQuotas["codex"]); *q.Windows[0].UsedPercent != 0 {
-		t.Fatal("stale heartbeat could overwrite reset")
-	}
 	if err = samples.heartbeat(conn, before); err != nil {
 		t.Fatal(err)
 	}

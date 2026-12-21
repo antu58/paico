@@ -261,26 +261,31 @@ internal fun CloudStorageUsage(model: AppModel) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AgentQuotaLine(agent: NodeAgent, english: Boolean) {
-    var now by remember(agent.enabled, agent.quota) { mutableStateOf(Instant.now()) }
-    LaunchedEffect(agent.enabled, agent.quota) {
+    if (agent.enabled && agent.quota != null) QuotaLine(agent.id, agent.quota, english)
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun QuotaLine(id: String, quota: AgentQuota, english: Boolean) {
+    var now by remember(quota) { mutableStateOf(Instant.now()) }
+    LaunchedEffect(quota) {
         while (true) {
             val current = Instant.now()
             now = current
-            val next = nextQuotaChange(agent, current) ?: break
+            val next = quota.nextChange(current) ?: break
             delay(Duration.between(current, next).toMillis().coerceAtLeast(1))
         }
     }
-    val groups = remainingQuotaWindows(agent, english, now).byGroup()
+    val groups = quota.remainingWindows(english, now).byGroup()
     if (groups.isEmpty()) return
-    val sharedLabel = agent.quota?.sharedQuotaLabel(english)
-    var details by remember(agent.id) { mutableStateOf(false) }
+    val sharedLabel = quota.sharedQuotaLabel(english)
+    var details by remember(id) { mutableStateOf(false) }
     val showDetails = { details = true }
     Box(Modifier.fillMaxWidth()) {
         Column(
-            Modifier.fillMaxWidth().testTag("agent-quota-${agent.id}")
+            Modifier.fillMaxWidth().testTag("agent-quota-$id")
                 .combinedClickable(
                     onClick = showDetails, onLongClick = showDetails,
                     onLongClickLabel = if (english) "Remaining usage" else "剩余用量"
@@ -303,7 +308,7 @@ internal fun AgentQuotaLine(agent: NodeAgent, english: Boolean) {
         }
         LinearDropdownMenu(
             expanded = details, onDismissRequest = { details = false },
-            modifier = Modifier.widthIn(max = 320.dp).testTag("quota-details-${agent.id}")
+            modifier = Modifier.widthIn(max = 320.dp).testTag("quota-details-$id")
         ) {
             sharedLabel?.let {
                 QuotaGroupHeading(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), compact = false)

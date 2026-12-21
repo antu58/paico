@@ -179,6 +179,9 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
                                 LinearDropdownItem(model.t("移除账号", "Remove account"), { menu = false; confirm = a }, danger = true)
                             }
                         }
+                        if (a.ready && a.quota != null) Column(Modifier.padding(horizontal = 15.dp)) {
+                            QuotaLine(a.id, a.quota, model.display.english())
+                        }
                     }
                 }
                 Heading("API Key") {

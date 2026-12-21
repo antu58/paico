@@ -58,7 +58,7 @@ internal val keyProviders = mapOf("deepseek" to "DeepSeek", "qwen" to "Qwen", "z
 
 internal data class CloudAccount(val id: String, val provider: String, val status: String, val methods: List<String>,
                                 val name: String = "", val model: String = "", val base_url: String = "", val revision: String = "",
-                                val added: Boolean = false) {
+                                val added: Boolean = false, val quota: AgentQuota? = null) {
     val ready get() = status == "ready"
     val key get() = id.startsWith("key_")
     val linked get() = !key && (ready || status == "reauth" || status == "unavailable" && added)
@@ -69,7 +69,7 @@ internal data class CloudAccount(val id: String, val provider: String, val statu
 
     companion object {
         fun from(row: JsonObject) = CloudAccount(row.str("id"), row.str("provider"), row.str("status"), row.strings("methods"),
-            row.str("name"), row.str("model"), row.str("base_url"), row.str("revision"), row.str("added") == "true")
+            row.str("name"), row.str("model"), row.str("base_url"), row.str("revision"), row.str("added") == "true", row.obj("quota")?.let(AgentQuota::from))
     }
 }
 internal data class CloudModel(val id: String, val thinking: List<String>)

@@ -616,6 +616,8 @@ export async function externalChat(body,control,ctx){
       await rm(nextState,{force:true});
       if(nextResult)await rm(nextResult,{force:true});
     }
+    // Transient account metadata is never part of a replayed turn.
+    if(result.account_quota)reply.account_quota=result.account_quota;
     return reply;
   }catch(error){
     checkAbort();

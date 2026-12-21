@@ -73,6 +73,12 @@ export async function piRPC({home,ref,model,prompt,images,account,ctx,control,pr
     "--provider",provider,"--model",model,"--thinking",thinking,"--no-builtin-tools","--no-extensions",
     "--no-approve","--no-context-files","--no-skills","--no-prompt-templates","--no-themes","--system-prompt",botKernel()];
   const readOnly=[modules];
+  const codex=provider==="openai-codex"&&!apiKey&&!ctx.connectionTest;
+  if(codex){
+    const hook=fileURLToPath(new URL("./codex-quota.mjs",import.meta.url));
+    readOnly.push(hook);
+    args.push("-e",hook);
+  }
   const tools=ctx.connectionTest?[]:ctx.mcpToolNames.map(name=>"mcp__skiff__"+name);
   if(tools.length){
     if(ctx.webAllowed){
@@ -160,7 +166,12 @@ export async function piRPC({home,ref,model,prompt,images,account,ctx,control,pr
     }
     check(await closed===0&&settled&&!stopped);
     await piHistory(home,ref);
-    return {text,thinking:thinkingText,ref,contextReset,denied:new Set()};
+    let account_quota;
+    if(codex)try{
+      const path=join(home,".codex-quota"),st=await lstat(path);
+      if(st.isFile()&&st.nlink===1&&st.size<1024)account_quota=JSON.parse(await readFile(path,"utf8"));
+    }catch{}
+    return {text,thinking:thinkingText,ref,contextReset,denied:new Set(),account_quota};
   }finally{
     clearTimeout(deadline);clearTimeout(killer);
     control.signal.removeEventListener("abort",stop);

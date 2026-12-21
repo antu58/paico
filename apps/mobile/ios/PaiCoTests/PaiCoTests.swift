@@ -465,6 +465,12 @@ final class ChatDeviceFilesTests: XCTestCase {
 }
 
 final class CloudPreferencesTests: XCTestCase {
+    func test660PersonalQuota() throws {
+        let data = Data(#"{"id":"oauth_openai-codex","provider":"openai-codex","status":"ready","quota":{"windows":[{"name":"5小时窗口","used_percent":22},{"name":"7天窗口","used_percent":0,"resets_at":"2020-01-01T00:00:00Z"}]}}"#.utf8)
+        let account = try JSONDecoder().decode(CloudAccount.self, from: data)
+        XCTAssertEqual(account.quota?.remainingWindows(now: .now).map(\.remaining), [78])
+    }
+
     func testOnlyBoundAccountsAndSupportedMethods() {
         var slot = CloudAccount(id: "oauth_openai-codex", provider: "openai-codex", status: "disconnected",
                                 methods: ["browser", "future-method", "device_code"])

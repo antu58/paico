@@ -426,6 +426,9 @@ func (d *deviceOperations) loginCLI(ctx context.Context, input <-chan protocol.M
 	args := map[string][]string{"codex": {"login", "--device-auth"}, "claude": {"auth", "login"}, "agy": {"login", "--no-browser"}}[m.Tool]
 	env := append(managedEnv(e), "NO_BROWSER=true", "TERM=xterm-256color")
 	err := runPTY(ctx, input, m.Rows, m.Cols, output, e.Executable, e.commandArgs(args), env)
+	if m.Tool == "codex" && d.telemetry != nil {
+		d.telemetry.codexChanged(true)
+	}
 	if d.ctx.Err() == nil {
 		reportAgentProbesWithCache(d.ctx, d.config, false, d.config.agyModels)
 		_ = d.conn.heartbeat(protocol.Message{})

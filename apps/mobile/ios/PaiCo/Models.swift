@@ -816,7 +816,12 @@ struct RemainingQuotaGroup: Equatable {
 extension NodeAgent {
     func remainingQuotaWindows(now: Date = .now) -> [RemainingQuotaWindow] {
         guard enabled else { return [] }
-        return (quota?.windows ?? []).compactMap { RemainingQuotaWindow(window: $0, now: now) }
+        return quota?.remainingWindows(now: now) ?? []
+    }
+}
+extension AgentQuota {
+    func remainingWindows(now: Date) -> [RemainingQuotaWindow] {
+        (windows ?? []).compactMap { RemainingQuotaWindow(window: $0, now: now) }
     }
 }
 struct ProjectRelation: Codable, Identifiable, Equatable {

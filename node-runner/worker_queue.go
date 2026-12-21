@@ -27,6 +27,7 @@ type queuedWorker struct {
 // One scheduler per authenticated connection; queued IDs remain in the
 // authoritative heartbeat set, and only running jobs own execution slots.
 type workerQueue struct {
+	telemetry   *nodeTelemetry
 	mu          sync.Mutex
 	ctx         context.Context
 	config      config
@@ -155,6 +156,9 @@ func (q *workerQueue) startLocked() {
 		}
 		q.wg.Go(func() {
 			question := runJobStarted(ctx, q.config, q.cache, q.conn, j, next.commandID != "", next.sealed)
+			if j.Engine == "codex" && q.telemetry != nil {
+				q.telemetry.codexChanged(false)
+			}
 			stop()
 			q.mu.Lock()
 			defer q.mu.Unlock()
