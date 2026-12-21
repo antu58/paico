@@ -19,13 +19,14 @@ const cliUnavailable = "CLOUD_AGENT_UNAVAILABLE: 暂时无法连接云端模型"
 const invalidSelection = "INVALID_CLOUD_SELECTION: 请选择可用的账号、模型和思考强度"
 const managedMode = "CLOUD_MODE_PLATFORM_MANAGED: 当前由平台统一配置"
 
-// Legacy execution preferences remain in the device engine namespace.
 type cliPreferences struct {
 	Completed     bool                  `json:"onboarding_completed"`
 	Chat          *platformChatDefaults `json:"chat_selection"`
 	Exec          *platformChatDefaults `json:"exec_selection"`
-	GoogleBinding string                `json:"google_binding,omitempty"`
-	GooglePending string                `json:"google_pending,omitempty"`
+	ExecBinding   string                `json:"exec_binding,omitempty"`
+	piAccount     *accountRecord
+	GoogleBinding string `json:"google_binding,omitempty"`
+	GooglePending string `json:"google_pending,omitempty"`
 }
 type cloudSetup struct {
 	cliPreferences `json:"-"`
@@ -165,10 +166,55 @@ func (p cliPreferences) configured() bool {
 }
 func (a *app) cloudPreference(ctx context.Context, q querier, user string) (cliPreferences, bool) {
 	p := readCLI(ctx, q, user)
-	return p, p.Completed && p.Exec != nil && validChatEngine(p.Exec.Engine) && p.Exec.Model != ""
+	if !p.Completed || p.Exec == nil || p.Exec.Model == "" {
+		return p, false
+	}
+	if !accountID(p.Exec.Engine) {
+		return p, validChatEngine(p.Exec.Engine)
+	}
+	r, ok := loadAccount(ctx, q, user, p.Exec.Engine, false)
+	if !ok || !r.Enabled || !cloudStoreAvailable() || p.ExecBinding != r.executionBinding(*p.Exec) {
+		return p, false
+	}
+	p.piAccount = &r
+	p.Exec.Engine = "pi"
+	return p, true
 }
 
-func (a *app) chatChoice(ctx context.Context, user string, raw json.RawMessage, execution bool) *chatChoice {
+// Bind the validated selection, not the refreshable OAuth token version.
+func (r accountRecord) executionBinding(d platformChatDefaults) string {
+	return digest(r.Owner + ":" + r.Binding + ":" + r.Model + ":" + string(mustJSON(d)))
+}
+
+func (r *accountRecord) workerAuth() string {
+	if r == nil {
+		return "cli_login"
+	}
+	return "pi:" + digest(r.Owner+":"+r.ID+":"+r.Binding)
+}
+
+// Dispatch and resume hold userLock. Never wait for Runtime's refresh callback
+// under that lock. Reject an expired snapshot and rewarm the account for retry.
+func (a *app) requirePiGrant(ctx context.Context, t *sql.Tx, r *accountRecord) {
+	if r == nil || keyID.MatchString(r.ID) {
+		return
+	}
+	current, ok := loadAccount(ctx, t, r.Owner, r.ID, true)
+	require(ok && current.Enabled && current.Binding == r.Binding, 409, setupRequired)
+	grant := current.workerGrant(t)
+	if grant.Expires <= time.Now().UnixMilli() {
+		a.modelCatalog(current, true)
+		fail(409, setupRequired)
+	}
+}
+
+func (a *app) checkWorkerSelection(ctx context.Context, q querier, user, kind string, d platformChatDefaults) cliPreferences {
+	p, ok := a.cloudPreference(ctx, q, user)
+	require(ok && *p.Exec == d && p.piAccount.workerAuth() == kind && a.personalWorkerReady(ctx, q, user, d.Engine), 409, setupRequired)
+	return p
+}
+
+func (a *app) chatChoice(ctx context.Context, user string, raw json.RawMessage, binding *string) *chatChoice {
 	require(a.userManaged(), 409, managedMode)
 	if string(raw) == "null" {
 		return nil
@@ -176,8 +222,14 @@ func (a *app) chatChoice(ctx context.Context, user string, raw json.RawMessage, 
 	d := new(chatChoice)
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	require(decoder.Decode(d) == nil && accountID(d.ID) && (!execution || d.ID == googleID) && d.Model != "", 400, invalidSelection)
+	require(decoder.Decode(d) == nil && accountID(d.ID) && d.Model != "", 400, invalidSelection)
 	validateThinking(d.Thinking)
+	// Login publication can replace a grant while model discovery is in flight.
+	if binding != nil && d.ID != googleID {
+		r, found := loadAccount(ctx, a.db, user, d.ID, false)
+		require(found, 404, notFoundAccount)
+		*binding = r.Binding
+	}
 	d.validateModels(func(refresh bool) []modelOption { return a.accountModels(ctx, user, d.ID, refresh) })
 	return d
 }
@@ -193,17 +245,23 @@ func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string
 	ctx := r.Context()
 	i := readInputLimit(w, r, 16384)
 	require(len(i) > 0, 400, invalidSelection)
+	var binding string
 	patch := map[string]any{"onboarding_completed": true}
 	for k, raw := range i {
 		switch k {
 		case "chat":
-			d := a.chatChoice(ctx, user, raw, false)
+			d := a.chatChoice(ctx, user, raw, nil)
 			require(d != nil, 400, invalidSelection)
 			patch["chat_selection"] = d
 		case "exec":
 			var e *platformChatDefaults
-			if d := a.chatChoice(ctx, user, raw, true); d != nil {
-				e = &platformChatDefaults{"agy", d.Model, d.Thinking}
+			patch["exec_binding"] = nil
+			if d := a.chatChoice(ctx, user, raw, &binding); d != nil {
+				target := d.defaults()
+				e = &target
+				if d.ID == googleID {
+					e.Engine = "agy"
+				}
 			}
 			patch["exec_selection"] = e
 		default:
@@ -213,7 +271,13 @@ func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		if d, ok := patch["exec_selection"].(*platformChatDefaults); ok && d != nil {
-			require(readCLI(ctx, t, user).googleAvailable(), 409, invalidSelection)
+			if d.Engine == "agy" {
+				require(readCLI(ctx, t, user).googleAvailable(), 409, invalidSelection)
+			} else {
+				rec, found := loadAccount(ctx, t, user, d.Engine, false)
+				require(found && rec.Enabled && rec.Binding == binding, 409, invalidSelection)
+				patch["exec_binding"] = rec.executionBinding(*d)
+			}
 		}
 		exec(ctx, t, "UPDATE users SET cloud_preferences=cloud_preferences||$2::jsonb WHERE id=$1", user, string(mustJSON(patch)))
 		notifyCLI(ctx, t, user)

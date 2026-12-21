@@ -183,6 +183,9 @@ func (a *app) modelBridge(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		require(l.Login || l.Save && rec.Version == l.version.Load(), 409, cliUnavailable)
+		if found && (l.Login || op == "reauth") {
+			a.revokePiExecution(ctx, t, rec)
+		}
 		if op == "reauth" {
 			// OAuth has no manual disable. Persist the invalid grant until login.
 			changed(ctx, t, "UPDATE cloud_model_accounts SET enabled=false WHERE user_id=$1 AND id=$2 AND version=$3", l.User, l.Account, rec.Version)

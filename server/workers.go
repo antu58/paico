@@ -27,6 +27,7 @@ type nodeConn struct {
 	messageResources      bool
 	secretPublicKey       []byte
 	userCLISupported      bool
+	piWorkerSupported     bool
 	ws                    *websocket.Conn
 	mu                    sync.Mutex
 	generation            string
@@ -152,6 +153,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 		messageResources:      m.MessageResources && (sharedNodeRequest(r) || personal && caps.SupportsFileTransfer),
 		userCLISupported:      sharedNodeRequest(r) && m.UserCLISupported,
 		managedCLISupported:   personal && m.ManagedCLISupported,
+		piWorkerSupported:     sharedNodeRequest(r) && m.PiWorkerSupported && caps.SupportsAgents,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
 		toolSupported:         m.NodeID != "cloud" && hardwareDevice(caps.DeviceType) && len(m.Tools) > 0,
 		reportedEngines:       reported, registrationDone: make(chan struct{}),
@@ -738,11 +740,12 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		job.Model, job.Thinking = route.Model, route.Thinking
 		if job.NodeID == "cloud" {
 			if a.userManaged() {
-				job.AuthKind = "cli_login"
+				job.AuthKind = route.piAccount.workerAuth()
+				a.requirePiGrant(ctx, t, route.piAccount)
 			}
 			a.checkQuota(ctx, t, p.UserID, int64(len(job.Task)))
 		}
-		require(job.AuthKind == "cli_login" || allowedEngine[job.Engine] && exists(ctx, t, "SELECT 1 FROM node_agents na JOIN agent_nodes n ON (na.user_id,na.node_id)=(n.user_id,n.id) WHERE na.user_id=$1 AND na.node_id=$2 AND na.engine=$3 AND na.enabled AND na.ready AND n.online AND n.supports_agents", p.UserID, job.NodeID, job.Engine), 409, "agent is unavailable")
+		require(job.AuthKind != "" || allowedEngine[job.Engine] && exists(ctx, t, "SELECT 1 FROM node_agents na JOIN agent_nodes n ON (na.user_id,na.node_id)=(n.user_id,n.id) WHERE na.user_id=$1 AND na.node_id=$2 AND na.engine=$3 AND na.enabled AND na.ready AND n.online AND n.supports_agents", p.UserID, job.NodeID, job.Engine), 409, "agent is unavailable")
 		if job.NodeID != "cloud" {
 			path := i.str("local_path")
 			// A directory hint never overrides device or OS boundaries.

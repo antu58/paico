@@ -26,6 +26,10 @@ export async function publicFetch(input,init={},resolve=lookup){
   const credential=headers.has("authorization")||headers.has("chatgpt-account-id");
   if(credential&&(url.href!=="https://chatgpt.com/backend-api/codex/responses"||init.method!=="POST"))
     throw new Error("Blocked credential destination");
+  return pinnedFetch(url,{...init,redirect:!credential&&init.redirect==="manual"?"manual":"error"},resolve);
+}
+
+export async function pinnedFetch(url,init,resolve=lookup){
   const uri=getProxyForUrl(url);
   const requestTls=isIP(url.hostname.replace(/^\[|\]$/g,""))?undefined:{servername:url.hostname};
   const agent=uri?new ProxyAgent({uri,proxyTunnel:true,requestTls}):new Agent();
@@ -36,6 +40,6 @@ export async function publicFetch(input,init={},resolve=lookup){
     }).then(records=>done(null,records),done);
   }}));
   try{
-    return await fetch(url,{...init,dispatcher,redirect:!credential&&init.redirect==="manual"?"manual":"error"});
+    return await fetch(url,{...init,dispatcher});
   }finally{void agent.close()}
 }

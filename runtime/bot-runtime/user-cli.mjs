@@ -5,7 +5,7 @@ import http from "node:http";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { agentConfiguration, agentEnv, googleBinding, hasAgyCredentials, probe, proxyEnv, readAgentFile, resolveAgent } from "./cloud-agents.mjs";
-import { publishGoogle, piLogin, piCallback, piModels, serial } from "./pi-models.mjs";
+import { publishGoogle, piLogin, piCallback, piModels, prepareWorker, serial } from "./pi-models.mjs";
 
 const domains={agy:["accounts.google.com","antigravity.google"]};
 const uid = /^[a-f0-9]{32}$/;
@@ -417,6 +417,7 @@ export class LoginManager {
     const user=body?.user_id;
     if(typeof user!=="string"||!uid.test(user))reject();
     if(path==="/probe"&&method==="POST")return probeUser(user,this.env,body.validate==="true",body);
+    if(path==="/worker"&&method==="POST")return prepareWorker(body,signal);
     if(path==="/models"&&method==="POST")return piModels(user,body.provider,body.lease,signal);
     if(path==="/login/start"&&method==="POST")return this.start(user,body.provider,body.method,body.lease,signal);
     const account=path.match(/^\/accounts\/([a-f0-9]{32})\/([a-z]+)$/);

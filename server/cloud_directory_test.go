@@ -148,9 +148,10 @@ func TestCloudDirectoryAccountAndLease(t *testing.T) {
 	choose("chat", "second", 204)
 	before = calls
 	choose("chat", "other", 400)
-	choose("exec", "second", 400)
-	if calls != before+1 {
-		t.Fatal("retried directory or sent credential for invalid execution scope")
+	choose("exec", "second", 204)
+	choose("exec", "other", 400)
+	if calls != before+3 {
+		t.Fatal("unexpected directory retry")
 	}
 	prefs := readCLI(ctx, a.db, user)
 	if _, err := a.personalChat(ctx, a.db, user, prefs, *prefs.Chat); err != nil || prefs.Chat.Model != "second" {

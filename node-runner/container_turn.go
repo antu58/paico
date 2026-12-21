@@ -185,7 +185,7 @@ func (b *userContainer) owns(c config) bool {
 }
 
 func usesOuterSandbox(engine string) bool {
-	return engine == "codex" || engine == "agy"
+	return engine == "codex" || engine == "agy" || engine == "pi"
 }
 
 // Docker IDs and mounts are immutable. Check the running instance again
@@ -264,6 +264,9 @@ func (b *userContainer) command(ctx context.Context, c config, j protocol.Job, e
 		exe = containerBin + "/" + filepath.ToSlash(rel)
 	}
 	opts := []string{"exec"}
+	if j.Engine == "pi" {
+		opts = append(opts, "-i", "--env", "PI_OFFLINE=1")
+	}
 	for _, c := range credentials {
 		opts = append(opts, "--env", c.EnvVarName)
 	}

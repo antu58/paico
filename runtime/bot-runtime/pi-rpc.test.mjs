@@ -241,6 +241,10 @@ test("ModelRuntime OpenRouter: manual loopback, one-shot sealed commit and isola
   assert.ok(!completed.auth_url&&!JSON.stringify(completed).includes(token));
   const result=await piModels(user,"openrouter","a".repeat(64),AbortSignal.timeout(2000));
   assert.ok(result.models.length&&!JSON.stringify(result).includes(token));
+  const worker={user_id:user,account_id:"oauth_openrouter",model:result.models[0].id,lease:"c".repeat(64)};
+  const prepare=body=>manager.handle("POST","/worker",body,AbortSignal.timeout(2000));
+  assert.deepEqual(await prepare(worker),{thinking:result.models[0].thinking?.[0]||"off"});
+  await assert.rejects(prepare({...worker,thinking:"invalid"}));
   const replacement=await start();
   const canceled=await call("POST","/login/"+replacement.session_id+"/cancel");
   assert.equal(canceled.status,"canceled");

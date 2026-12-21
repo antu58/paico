@@ -540,6 +540,8 @@ func (s *workerSummary) event(line []byte) {
 			s.live.event("command", "执行命令: "+event.Command, "")
 		case event.Tool != "":
 			s.live.event("tool", "调用工具: "+event.Tool, "")
+		case event.Text != "" && s.engine == "pi":
+			s.live.delta(event.Text)
 		case event.Text != "":
 			s.live.event("message", "", event.Text)
 		case event.Summary != "":
@@ -550,6 +552,7 @@ func (s *workerSummary) event(line []byte) {
 		// Locally reviewed ZCode adapters must explicitly label their final
 		// answer; a plain stdout tail cannot be distinguished from tool output.
 		if event.Type == protocol.WorkerResult {
+			s.live.resetDelta()
 			var terminal struct {
 				Failed   bool `json:"failed"`
 				ExitCode int  `json:"exit_code"`

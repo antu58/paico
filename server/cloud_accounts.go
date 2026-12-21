@@ -357,6 +357,9 @@ func (a *app) writeAccount(w http.ResponseWriter, r *http.Request, user, key str
 		require(!strings.Contains(record.Name+record.URL+record.Model, value), 400, invalid)
 		b := []byte(value)
 		defer clear(b)
+		if ok && (!record.Enabled || prev.Binding != record.Binding || prev.Model != record.Model) {
+			a.revokePiExecution(ctx, t, prev)
+		}
 		record.save(ctx, t, b)
 		notifyCLI(ctx, t, user)
 	})
@@ -365,6 +368,22 @@ func (a *app) writeAccount(w http.ResponseWriter, r *http.Request, user, key str
 		jsonOut(w, 201, map[string]string{"id": key})
 	} else {
 		w.WriteHeader(204)
+	}
+}
+
+func (a *app) revokePiExecution(ctx context.Context, t *sql.Tx, r accountRecord) {
+	exec(ctx, t, `UPDATE users SET cloud_preferences=cloud_preferences-'exec_selection'-'exec_binding' WHERE id=$1 AND cloud_preferences#>>'{exec_selection,engine}'=$2`, r.Owner, r.ID)
+	// A running snapshot can outlive a change of default. Cancel by the original
+	// account generation, not by the user's current preference or model name.
+	var jobs []struct{ ID, Session, Path, Question string }
+	must(json.Unmarshal(many(ctx, t, `SELECT id,session_id AS session,local_path AS path,pending_question_id AS question
+		FROM workers WHERE user_id=$1 AND node_id='cloud' AND engine='pi' AND auth_kind=$2 AND status IN `+collaborationActive+` FOR UPDATE`, r.Owner, r.workerAuth()), &jobs))
+	for _, row := range jobs {
+		job := workerJob{Job: protocol.Job{ID: row.ID, UserID: r.Owner, NodeID: "cloud", Path: row.Path}}
+		cancelWorkerTx(ctx, t, job, row.Session, firstConfigured(row.Question, id()))
+	}
+	if len(jobs) > 0 {
+		onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), r.Owner, "cloud") })
 	}
 }
 
@@ -379,6 +398,7 @@ func (a *app) deleteAccount(w http.ResponseWriter, r *http.Request, user, key st
 		userLock(ctx, t, user)
 		p := readCLI(ctx, t, user)
 		var version int64
+		var rec accountRecord
 		if key == googleID {
 			requireGoogleIdle(ctx, t, user)
 			require(reachable, 503, cliUnavailable)
@@ -386,7 +406,8 @@ func (a *app) deleteAccount(w http.ResponseWriter, r *http.Request, user, key st
 			require(p.GoogleBinding != "disconnected" && (p.GoogleBinding != "" || p.GooglePending == "removing" || catalog.Google != nil && catalog.Google.LoggedIn), 404, notFoundAccount)
 			binding = p.GoogleBinding
 		} else {
-			rec, ok := loadAccount(ctx, t, user, key, true)
+			var ok bool
+			rec, ok = loadAccount(ctx, t, user, key, true)
 			require(ok, 404, notFoundAccount)
 			binding, version = rec.Binding, rec.Version
 		}
@@ -397,7 +418,7 @@ func (a *app) deleteAccount(w http.ResponseWriter, r *http.Request, user, key st
 		if key != googleID && catalog.googleReady(p) {
 			ready++
 		}
-		used := p.Chat != nil && p.Chat.Engine == key || key == googleID && p.Exec != nil && p.Exec.Engine == "agy" ||
+		used := p.Chat != nil && p.Chat.Engine == key || p.Exec != nil && (p.Exec.Engine == key || key == googleID && p.Exec.Engine == "agy") ||
 			exists(ctx, t, `SELECT FROM bots WHERE user_id=$1 AND chat_engine=$2 UNION ALL SELECT FROM bot_sessions WHERE user_id=$1 AND (chat_override->>'account_id'=$2 OR chat_engine=$2)`, user, key)
 		if r.URL.RawQuery != "" {
 			require(r.URL.Query().Get("confirm") == cloudRevision(user, key, binding, version), 409, "CLOUD_ACCOUNT_CHANGED")
@@ -407,6 +428,7 @@ func (a *app) deleteAccount(w http.ResponseWriter, r *http.Request, user, key st
 		if key == googleID {
 			exec(ctx, t, `UPDATE users SET cloud_preferences=(CASE WHEN cloud_preferences#>>'{exec_selection,engine}'='agy' THEN cloud_preferences-'exec_selection' ELSE cloud_preferences END)||'{"google_pending":"removing"}'::jsonb WHERE id=$1`, user)
 		} else {
+			a.revokePiExecution(ctx, t, rec)
 			changed(ctx, t, "DELETE FROM cloud_model_accounts WHERE user_id=$1 AND id=$2", user, key)
 		}
 		notifyCLI(ctx, t, user)

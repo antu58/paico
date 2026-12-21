@@ -458,6 +458,7 @@ type Message struct {
 	Resource                    *ResourceRPC        `json:"resource,omitempty"`
 	SecretPublicKey             []byte              `json:"secret_public_key,omitempty"`
 	SecretBox                   *SecretBox          `json:"secret_box,omitempty"`
+	PiWorkerSupported           bool                `json:"pi_worker_supported,omitempty"`
 	UserCLISupported            bool                `json:"user_cli_supported,omitempty"`
 	WorkerLiveProgressSupported bool                `json:"worker_live_progress_supported,omitempty"`
 	ManagedCLISupported         bool                `json:"managed_cli_supported,omitempty"`

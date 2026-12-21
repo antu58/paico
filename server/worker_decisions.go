@@ -210,10 +210,10 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 		return true
 	}
 	if job.NodeID == "cloud" && a.cloudPolicy.Load() != nil {
-		require((job.AuthKind == "cli_login") == a.userManaged(), 409, "cloud account changed")
+		require((job.AuthKind != "") == a.userManaged(), 409, "cloud account changed")
 		if a.userManaged() {
-			pref, ok := a.cloudPreference(ctx, t, p.UserID)
-			require(ok && pref.Exec != nil && pref.Exec.Engine == job.Engine && pref.Exec.Model == job.Model && pref.Exec.Thinking == job.Thinking, 409, setupRequired)
+			pref := a.checkWorkerSelection(ctx, t, p.UserID, job.AuthKind, platformChatDefaults{job.Engine, job.Model, job.Thinking})
+			a.requirePiGrant(ctx, t, pref.piAccount)
 		}
 	}
 	require(len(job.ResumeHistory) < 32, 409, "too many task decisions")

@@ -139,6 +139,10 @@ func (a *app) platformView() cloudSetup {
 func (a *app) personalWorkerReady(ctx context.Context, q querier, user, engine string) bool {
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(user, "cloud")]
+	if engine == "pi" {
+		defer a.nodesMu.Unlock()
+		return n != nil && n.piWorkerSupported
+	}
 	supported := n != nil && n.userCLISupported
 	a.nodesMu.Unlock()
 	return supported && exists(ctx, q, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='cloud' AND online AND supports_agents AND agent_probes @> jsonb_build_array(jsonb_build_object('engine',$2::text,'found',true))", user, engine)
@@ -152,15 +156,17 @@ func (a *app) projectSelection(ctx context.Context, q querier, user string, row 
 	}
 	var p cliPreferences
 	if a.userManaged() {
-		p = readCLI(ctx, q, user)
 		row["agent_probes"] = json.RawMessage("[]")
+		if pref, ok := a.cloudPreference(ctx, q, user); ok {
+			p = pref
+		}
 	} else {
 		p = a.platformView().cliPreferences
 	}
 	row["default_worker_engine"] = json.RawMessage("null")
 	row["agents"] = json.RawMessage("[]")
 	row["engines"] = json.RawMessage("[]")
-	if !p.Completed || p.Exec == nil || !validChatEngine(p.Exec.Engine) || p.Exec.Model == "" {
+	if p.Exec == nil || p.Exec.Model == "" {
 		return
 	}
 	d := p.Exec
@@ -176,8 +182,12 @@ func (a *app) projectSelection(ctx context.Context, q querier, user string, row 
 	}
 	// Non-security identifier, byte-compatible with the historical PG projection.
 	agentID := fmt.Sprintf("%x", md5.Sum([]byte(user+":cloud:"+d.Engine)))
+	name := externalAgentNames[d.Engine]
+	if d.Engine == "pi" {
+		name = "Pi"
+	}
 	row["agents"] = mustJSON([]map[string]any{{
-		"id": agentID, "engine": d.Engine, "name": externalAgentNames[d.Engine],
+		"id": agentID, "engine": d.Engine, "name": name,
 		"command": "", "auth_status": "not_required", "enabled": true, "ready": ready,
 		"model": d.Model, "thinking": d.Thinking,
 	}})

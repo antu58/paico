@@ -396,8 +396,8 @@ services:
     profiles: [build]
     image: ${SKIFF_CLOUD_USER_CONTAINER_IMAGE:-${COMPOSE_PROJECT_NAME}-user-cloud:local}
     build:
-      context: ../../node-runner
-      dockerfile: user-sandbox.Dockerfile
+      context: ../../runtime/bot-runtime
+      dockerfile: ../../node-runner/user-sandbox.Dockerfile
 
   skiff-cloud-node:
     init: true

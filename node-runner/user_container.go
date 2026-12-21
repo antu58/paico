@@ -46,6 +46,7 @@ type userContainers struct {
 	root, docker, image, cpus, memory, pids, scope string
 	network                                        string // full ID, created while holding the worker volume lock
 	workers, agents, tools                         mountRoot
+	piWorker                                       bool
 	idle                                           time.Duration
 	lock                                           *os.File
 	// Owned by the shared host inventory loop; reuse across WS reconnects.
@@ -150,6 +151,12 @@ func (m *userContainers) recover(ctx context.Context) (err error) {
 		return errors.New("cloud worker root already in use")
 	}
 	m.lock = lock
+	// Pin the inspected image ID so a retag cannot change worker capabilities.
+	if info, err := m.control(ctx, "image", "inspect", "--format", `{{.Id}} {{index .Config.Labels "com.paico.pi-worker"}}`, m.image); err == nil {
+		if image, ok := strings.CutSuffix(info, " 1"); ok {
+			m.image, m.piWorker = image, true
+		}
+	}
 	ids, err := m.control(ctx, "ps", "-aq", "--no-trunc", "--filter", "label="+containerLabel+m.scope)
 	if err != nil {
 		return err

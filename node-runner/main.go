@@ -552,6 +552,8 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 	prompt := preamble + "\nTask:\n" + j.Task
 	var args []string
 	switch j.Engine {
+	case "pi":
+		return []string{"/opt/pi/pi-worker.mjs", prompt}
 	case "codex":
 		if j.SessionRef != "" {
 			return codexArguments(j, prompt, "-c", `sandbox_mode="workspace-write"`)
@@ -881,6 +883,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		if ok {
 			defer release()
 		}
+	} else if j.Engine == "pi" {
+		e = engine{Executable: "/usr/local/bin/node"}
+		ok = box != nil && box.manager.piWorker && strings.HasPrefix(j.AuthKind, "pi:")
 	} else {
 		e, ok = resolveExecutionEngine(c, j.Engine)
 	}
@@ -973,7 +978,10 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	var home string
 	if c.shared != nil {
-		if j.AuthKind == "cli_login" {
+		if j.Engine == "pi" {
+			home = filepath.Join(c.StateDir, "home")
+			err = ensureRouterDirectory(home)
+		} else if j.AuthKind == "cli_login" {
 			home, err = prepareUserHome(c, j)
 		} else {
 			home, err = prepareSharedHome(c, j.Engine)
@@ -1078,12 +1086,18 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
+	var material json.RawMessage
 	if c.shared != nil {
-		if err := hostCall(ctx, "POST", c.Server+"/internal/cloud-node/workers/"+j.ID+"/admit", cache.bearer(), map[string]string{"auth_kind": j.AuthKind}, &struct{}{}); err != nil {
+		request := map[string]string{"auth_kind": j.AuthKind}
+		if j.Engine == "pi" {
+			request["model"], request["thinking"] = j.Model, j.Thinking
+		}
+		if err := hostCall(ctx, "POST", c.Server+"/internal/cloud-node/workers/"+j.ID+"/admit", cache.bearer(), request, &material); err != nil {
 			fail("云电脑执行引擎未开放或不可用")
 			return
 		}
 	}
+	defer clear(material)
 	if j.Engine == "agy" && c.shared == nil {
 		home, _ = os.UserHomeDir()
 		if _, err := readAgyProfile(home); err != nil {
@@ -1127,6 +1141,15 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		cmd.Dir = project.dir
 		cmd.Env = agentEnv
 	}
+	if j.Engine == "pi" {
+		var snapshot struct{ Credential struct{ Key, Access string } }
+		if json.Unmarshal(material, &snapshot) != nil || snapshot.Credential.Key == "" && snapshot.Credential.Access == "" {
+			fail("云电脑执行账号不可用")
+			return
+		}
+		result.secrets = append(result.secrets, snapshot.Credential.Key, snapshot.Credential.Access)
+		cmd.Stdin = bytes.NewReader(material)
+	}
 	cmd.WaitDelay = 5 * time.Second
 	result.live = &progressObserver{injected: injection.matcher, store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}
 	if conn.progress {
@@ -1137,7 +1160,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	stderrProgress := &progressTextWriter{observer: &progressObserver{injected: injection.matcher, store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}}
 	cmd.Stdout = io.MultiWriter(result, stdoutDiagnostic)
 	cmd.Stderr = io.MultiWriter(&result.outcome, diagnostic, stderrProgress)
-	if isolatedCLI(j.Engine) || c.shared != nil && j.AuthKind == "cli_login" {
+	if j.Engine == "pi" {
+		cmd.Stderr = io.Discard
+	} else if isolatedCLI(j.Engine) || c.shared != nil && j.AuthKind == "cli_login" {
 		cmd.Stderr = &result.outcome
 	}
 	if conn.progress {
@@ -1416,6 +1441,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	registration.ProbeAgentsSupported = c.shared == nil
 	registration.ManagedCLISupported = c.toolbox != nil
 	registration.UserCLISupported = c.shared != nil
+	registration.PiWorkerSupported = c.shared != nil && c.shared.box != nil && c.shared.box.manager.piWorker
 	if err = conn.send(registration); err != nil {
 		return err
 	}

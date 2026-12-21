@@ -232,6 +232,15 @@ async function oauthRuntime(home,provider,value,writeback,timeout,signal,known){
   for(const token of [credential.access,credential.refresh,next.access,next.refresh])if(token)known?.add(token);
   return rt;
 }
+export async function prepareWorker(body,signal){
+  const home=await piHome(body.user_id,body.account_id);
+  try{
+    const {thinking,apiKey}=await piAccount(body,home,body.lease,15*60_000,signal,new Set());
+    ensure(!apiKey);
+    return {thinking};
+  }finally{await rm(home,{recursive:true,force:true})}
+}
+
 export async function piAccount(body,home,lease,timeout,signal,known){
   const {user_id,account_id,model}=body;
   ensure(validModel(model));

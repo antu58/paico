@@ -116,6 +116,55 @@ func TestUserContainerCommandProxyEnv(t *testing.T) {
 	}
 }
 
+func TestPiWorkerContainerAdmission(t *testing.T) {
+	f := newOuterSandboxFixture(t)
+	box, c := f.box, f.c
+	c.StateDir = c.shared.root
+	if err := os.Mkdir(c.StateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	box.manager.piWorker = true
+	writeAgentFixture(t, box.manager.root, "docker", `#!/bin/sh
+set -eu
+case "$1" in
+ ps) echo running ;;
+ inspect) cat "$0.state" ;;
+ exec)
+   [ "$2" = -i ] || exit 0
+   case "$*" in *fixture-secret*) exit 1;; *"/usr/local/bin/node /opt/pi/pi-worker.mjs "*) ;; *) exit 1;; esac
+   grep -q fixture-secret
+   echo '{"text":"fixture-"}'
+   echo '{"text":"secret\n"}'
+   echo '{"type":"worker_result","summary":"done fixture-secret"}' ;;
+esac
+`, 0700)
+	job := protocol.Job{ID: c.workerID, UserID: c.UserID, NodeID: "cloud", Engine: "pi", AuthKind: "pi:binding", Model: "same", Thinking: "high", Task: "fixture"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/admit") {
+			var in map[string]string
+			if json.NewDecoder(r.Body).Decode(&in) != nil || in["model"] != job.Model || in["thinking"] != job.Thinking || in["auth_kind"] != job.AuthKind {
+				t.Error("wrong Pi account selection")
+			}
+			w.Write([]byte(`{"credential":{"type":"api_key","key":"fixture-secret"}}`))
+			return
+		}
+		w.Write([]byte(`{"lease":"fixture"}`))
+	}))
+	defer srv.Close()
+	c.Server = srv.URL
+	conn, frames := workerSocket(t)
+	conn.liveProgress.enqueue(job.ID, job.Engine, 1)
+	runJob(t.Context(), c, &cache{}, conn, job)
+	requireFrame(t, frames, protocol.WorkerRunning, job.ID)
+	result := requireFrame(t, frames, protocol.WorkerResult, job.ID)
+	if result.Status != "succeeded" || result.Log != "done [redacted]" || strings.Contains(conn.liveProgress.snapshot(job.ID).OutputTail, "fixture-") {
+		t.Fatalf("Pi run or redaction failed: %s", result.Status)
+	}
+	if _, err := os.Lstat(box.runtimePath("home")); !os.IsNotExist(err) {
+		t.Fatal("staged HOME survived Pi")
+	}
+}
+
 func TestContainerAgyUnifiedProfileAtLaunch(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Docker fixture requires /bin/sh")
@@ -369,7 +418,7 @@ func TestAgyOuterSandboxOnlyInVerifiedUserContainer(t *testing.T) {
 }
 
 func TestOuterSandboxRejectsUnverifiedExec(t *testing.T) {
-	for _, engineName := range []string{"codex", "agy"} {
+	for _, engineName := range []string{"codex", "agy", "pi"} {
 		t.Run(engineName, func(t *testing.T) {
 			f := newOuterSandboxFixture(t)
 			box, c := f.box, f.c

@@ -129,16 +129,22 @@ Compose 的 `up.sh` 先构建 `skiff-user-cloud` 镜像，不启动常驻用户�
 | `SKIFF_CLOUD_USER_CONTAINER_TOOLS_VOLUME`（默认编排卷 `<project>_user-tool-homes`）的 `<user>` 子目录 | `/data/user-tool-home` | 只读；无登录时使用 Worker 根下空的 `user-tool-homes/<user>` 占位。 |
 | 本地 `<project>_cloud-agents` 卷的 `bin` 子目录，或 dev 的 `SKIFF_CLOUD_USER_CONTAINER_HOST_AGENTS` 下的 `bin` | `/data/cloud-agents/bin` | 只读公共适配器；工具及依赖应包含在该目录或镜像中。 |
 
-按 [Runtime 安装说明](../runtime/bot-runtime/README.md#用户登录目录与安装)预装标准 CLI；运营配置 `SKIFF_AGENT_CONFIG` 的适配器在容器内也必须可执行。云节点声明 `user_cli_supported=true`。个人模式的任务与续跑携带 `auth_kind=cli_login`；编排器从只读 `SKIFF_USER_CLI_HOMES_DIR`（默认 `/data/user-cli-homes`）复制当前用户、当前引擎的白名单文件。统一模式使用运营预设。启动前按账号、模式和引擎复核准入，持久化续跑状态前清除登录文件。
+按 [Runtime 安装说明](../runtime/bot-runtime/README.md#用户登录目录与安装)预装标准 CLI；运营配置 `SKIFF_AGENT_CONFIG` 的适配器在容器内也必须可执行。云节点声明 `user_cli_supported=true`。个人模式的 Google 登录与既有外部 CLI 任务携带 `auth_kind=cli_login`；编排器从只读 `SKIFF_USER_CLI_HOMES_DIR`（默认 `/data/user-cli-homes`）复制当前用户、当前引擎的白名单文件。统一模式使用运营预设。启动前按账号、模式和引擎复核准入，持久化续跑状态前清除登录文件。
+
+个人模式其余登录和 API Key 由用户沙箱内的 Pi 执行。编排器按镜像标签上报 `pi_worker_supported`，不将 Pi 注册为实体机 CLI。任务与续跑只携带非敏感账号绑定；开工准入后经 `docker exec -i` 将单账号快照交给内存凭据库，不写工作区、登录目录或工具环境。
 
 编排器仅在内部网络的 8091 端口接受 Core 持 `CLOUD_NODE_SECRET` 发起的 `POST /internal/cloud-uploads`。文件在账号容器锁下原子写入 `<user>/workspace/uploads/<session_id>/`，同名不覆盖；热容器同步独立副本，冷启动从持久工作区载入。活跃轮次期间拒绝并发发布，不向别处改投。详见[上传目录](../docs/okf/services/设备节点与Agent执行器.md#上传目录)。
 
 账号已提交的工作区、[两层设备记忆](../docs/okf/services/设备节点与Agent执行器.md#两层设备记忆)和任务状态分别在 Worker 根下的 `<user>/workspace`、`<user>/router-bot`、`<user>/jobs/<worker>/state`。每轮从已提交版本准备副本，CLI 退出后在 Core 短写租约内按净增量复核配额，原子替换并上报绝对占用；超额保留旧版本，临时副本不重复计量。对外只显示虚拟根 `/`。删除任务不会删除共享的账号文件；升级前已有的 `jobs/<worker>/workspace` 仍按原任务续跑和清理。
 
-从仓库根目录验证（使用未占用的临时镜像标签，测试用合成 CLI 和隔离目录）：
+### 个人云电脑执行回归
+
+从仓库根目录验证（使用未占用的临时镜像标签、合成 CLI 和隔离目录；Pi 实跑使用容器回环代理和模拟上游）：
 
 ```sh
-docker build -t skiff-user-cloud:fixture -f node-runner/user-sandbox.Dockerfile node-runner
+docker build -t skiff-user-cloud:fixture -f node-runner/user-sandbox.Dockerfile runtime/bot-runtime
+docker run --rm --network none --init --read-only --cap-drop ALL --security-opt=no-new-privileges:true --tmpfs /tmp \
+  -v "$PWD/runtime/bot-runtime/pi-worker.test.mjs:/opt/pi/pi-worker.test.mjs:ro" skiff-user-cloud:fixture node --test /opt/pi/pi-worker.test.mjs
 SKIFF_TEST_USER_CONTAINER_IMAGE=skiff-user-cloud:fixture go test -race -count=1 -run TestDockerUserContainerLifecycle ./node-runner
 docker image rm skiff-user-cloud:fixture
 ```

@@ -27,6 +27,7 @@ type executionCandidate struct {
 	Name   string `json:"name"`
 }
 type executionRoute struct {
+	piAccount    *accountRecord
 	Status       string               `json:"status"`
 	NodeID       string               `json:"node_id,omitempty"`
 	NodeName     string               `json:"node_name,omitempty"`
@@ -116,13 +117,14 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 	// The live connection is authoritative; an enabled registration alone
 	// cannot make an external engine runnable.
 	var cloud *platformChatDefaults
+	var piAccount *accountRecord
 	for idx := range nodes {
 		if nodes[idx].ID == "cloud" && a.cloudPolicy.Load() != nil {
 			nodes[idx].Engines = []string{}
 			nodes[idx].DefaultWorkerEngine = nil
 			if a.userManaged() {
 				if pref, ok := a.cloudPreference(ctx, q, p.UserID); ok {
-					cloud = pref.Exec
+					cloud, piAccount = pref.Exec, pref.piAccount
 				}
 			} else {
 				cloud = a.platformView().Exec
@@ -205,6 +207,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		ready := cloud != nil && slices.Contains(selected.Engines, cloud.Engine)
 		if ready {
 			route.Engine, route.Model, route.Thinking = cloud.Engine, cloud.Model, cloud.Thinking
+			route.piAccount = piAccount
 		}
 		if !ready {
 			route.Status = "agent_unavailable"
