@@ -180,6 +180,19 @@ private struct NodeRowMenu: View {
     }
 }
 
+private struct MaintenanceIcon: View {
+    let available: Bool
+
+    var body: some View {
+        Image(systemName: "ellipsis")
+            .overlay(alignment: .topTrailing) {
+                if available {
+                    Circle().fill(SkiffTheme.accent).frame(width: 6, height: 6).offset(x: 4, y: -6)
+                }
+            }
+    }
+}
+
 private struct ManagedCLIRow: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -193,7 +206,12 @@ private struct ManagedCLIRow: View {
     private var agent: NodeAgent? { node.externalAgent(probe.engine) }
     private var selected: Bool { node.default_worker_engine == probe.engine }
 
-    private var status: String {
+    private var updateAvailable: Bool {
+        node.online && !node.updating && node.node_update?.compatibility != "update_required" &&
+            probe.updatable && probe.latest_version?.isEmpty == false && probe.latest_version != probe.version
+    }
+
+    private var status: String? {
         if let op = probe.progress, probe.running {
             if op.action == "uninstall" { return p.text("卸载中", "Uninstalling") }
             let title = op.action == "update" ? p.text("更新中", "Updating") : p.text("安装中", "Installing")
@@ -211,8 +229,8 @@ private struct ManagedCLIRow: View {
         case .some: return p.text("工具自检失败", "Self-test failed")
         case nil: break
         }
-        if probe.updatable { return p.text("有更新", "Update available") }
-        if probe.ready { return p.text("可用", "Ready") }
+        if probe.status == "update_required" { return p.text("需更新", "Update required") }
+        if probe.ready { return nil }
         return probe.found ? p.text("需登录", "Sign-in required") : p.text("未安装", "Not installed")
     }
 
@@ -224,15 +242,13 @@ private struct ManagedCLIRow: View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).font(.system(size: 14, weight: .semibold))
-                Text([status, probe.version, probe.updatable ? probe.latest_version.map { "→ " + $0 } : nil]
-                    .compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(SkiffTheme.muted)
+                if let status { Text(status).font(.caption).foregroundStyle(SkiffTheme.muted) }
                 if probe.ready && !probe.running, let agent, agent.enabled {
-                    Text([agent.model, agent.thinking, selected ? p.text("默认执行", "Default") : nil]
-                        .compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(SkiffTheme.muted)
+                    Text([agent.model, agent.thinking.map(p.thinking), selected ? p.text("默认执行", "Default") : nil]
+                        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(SkiffTheme.muted)
                 }
             }
             Spacer(minLength: 0)
-            if probe.updatable && !probe.running { Button(p.text("更新", "Update")) { act("update") } }
             switch probe.primaryAction {
             case "cancel": Button(p.text("取消", "Cancel")) { act("cancel") }
             case "toggle":
@@ -240,14 +256,28 @@ private struct ManagedCLIRow: View {
                     Task { _ = await state.setAgentEnabled(nodeID: node.id, engine: probe.engine, enabled: enabled) }
                 })).labelsHidden().accessibilityIdentifier("skiff-agent-toggle-" + probe.engine)
             case "login": Button(p.text("登录", "Sign in")) { login = true }.disabled(!node.canTerminal)
-            case "install": Button(probe.found ? p.text("重装", "Reinstall") : p.text("安装", "Install")) { act("install") }
+            case "install" where !probe.found: Button(p.text("安装", "Install")) { act("install") }
             default: EmptyView()
             }
             if probe.found && !probe.running {
                 Menu {
+                    if let version = probe.version, !version.isEmpty { Text(name + " · " + version) }
+                    if probe.primaryAction == "install" {
+                        Button(p.text("重装", "Reinstall")) { act("install") }
+                    }
+                    if probe.updatable {
+                        Button { act("update") } label: {
+                            Text(p.text("更新 \(name)", "Update \(name)"))
+                            if node.node_update?.compatibility == "update_required" {
+                                Text(p.text("请先更新客户端", "Update the client first"))
+                            } else if let version = probe.latest_version, !version.isEmpty {
+                                Text(p.text("可更新至 \(version)", "Available version: \(version)"))
+                            }
+                        }.disabled(!updateAvailable)
+                    }
                     if probe.ready, let agent {
                         if let onEdit { Button(p.text("模型设置", "Model"), action: onEdit) }
-                        if let onReset { Button(p.text("重置卡", "Reset cards"), action: onReset).disabled(!agent.ready) }
+                        if let onReset { Button(p.text("查看重置卡", "View reset cards"), action: onReset).disabled(!node.canReadCards(agent)) }
                         if agent.enabled || selected {
                             Button(selected ? p.text("取消默认", "Clear default") : p.text("设为默认", "Set as default")) {
                                 Task { _ = await state.setDefaultWorker(nodeID: node.id, engine: selected ? nil : probe.engine) }
@@ -256,9 +286,11 @@ private struct ManagedCLIRow: View {
                     } else if selected {
                         Button(p.text("取消默认", "Clear default")) { Task { _ = await state.setDefaultWorker(nodeID: node.id, engine: nil) } }
                     }
+                    Divider()
                     Button(p.text("卸载", "Uninstall"), role: .destructive) { confirm = true }
-                } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .accessibilityLabel(p.text("更多", "More"))
+                } label: { MaintenanceIcon(available: updateAvailable).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                .accessibilityLabel(updateAvailable ? p.text("更多，有可用更新", "More, update available") : p.text("更多", "More"))
+                .accessibilityIdentifier("skiff-managed-menu-" + probe.engine)
             }
         }
         .font(.subheadline)
@@ -282,6 +314,7 @@ struct NodeAgentRow: View {
     var onDelete: (() -> Void)? = nil
     var onResetCards: (() -> Void)? = nil
     var resetCardsDisabled = false
+    var version: String?
     var managed: (Node, AgentProbe)? = nil
 
     var body: some View {
@@ -322,9 +355,10 @@ struct NodeAgentRow: View {
                 Spacer(minLength: 0)
                 if let onEdit {
                     Menu {
+                        if let version, !version.isEmpty { Text(AgentProbe.label(agent.engine) + " · " + version) }
                         Button(p.text("模型设置", "Model"), action: onEdit)
                         if let onResetCards {
-                            Button(p.text("重置卡", "Reset cards"), action: onResetCards).disabled(resetCardsDisabled)
+                            Button(p.text("查看重置卡", "View reset cards"), action: onResetCards).disabled(resetCardsDisabled)
                         }
                         if let onSelectDefault { Button(p.text("设为默认", "Set as default"), action: onSelectDefault) }
                         if let onDelete {
@@ -335,7 +369,7 @@ struct NodeAgentRow: View {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 14))
                             .foregroundStyle(SkiffTheme.muted)
-                            .frame(width: 36, height: 36, alignment: .trailing)
+                            .frame(width: 44, height: 44, alignment: .trailing)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -504,7 +538,7 @@ struct NodeDetail: View {
     @State private var terminal = false
     @State private var desktop = false
     @State private var editingAgent: NodeAgent?
-    @State private var resetCardsAgent: NodeAgent?
+    @State private var maintenance: DeviceMaintenance?
     @State private var managingAgents = false
     @State private var agentHelp = false
     @State private var deletingAgent: NodeAgent?
@@ -558,26 +592,11 @@ struct NodeDetail: View {
                                                 .accessibilityIdentifier("skiff-node-os-version")
                                         }
                                     }
-                                    if let update = node.node_update {
-                                        if update.compatibility == "update_required" {
-                                            Text(p.text("版本过低需更新", "Update required")).foregroundStyle(SkiffTheme.amber)
-                                        } else if update.compatibility == "update_available" {
-                                            Text(p.text("有新版本", "Update available")).foregroundStyle(SkiffTheme.muted)
-                                        }
-                                        if node.online, let status = node.update_status ?? update.result {
-                                            switch status {
-                                            case "draining": Text(p.text("等待设备空闲", "Waiting for idle"))
-                                            case "failed", "rolled_back": Text(p.text("更新未完成", "Update unsuccessful"))
-                                            case "checking", "downloading", "verifying", "installing": Text(p.text("正在更新…", "Updating…"))
-                                            default: EmptyView()
-                                            }
-                                        }
-                                        if update.self_update == true && node.owned == true {
-                                            Toggle(p.text("允许远程自动更新", "Allow automatic remote updates"), isOn: Binding(
-                                                get: { node.auto_update == true },
-                                                set: { value in Task { _ = await state.setAutoUpdate(node, enabled: value) } }
-                                            )).accessibilityIdentifier("node-auto-update")
-                                        }
+                                    if let status = node.updateNotice(p) {
+                                        Text(status)
+                                            .font(.footnote)
+                                            .foregroundStyle(node.updating ? SkiffTheme.muted : SkiffTheme.amber)
+                                            .accessibilityIdentifier("node-update-notice")
                                     }
                                     if let load = node.hardwareLoad(chinese: p.chinese) {
                                         LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 9) {
@@ -697,7 +716,7 @@ struct NodeDetail: View {
                                     if let agent = node.externalAgent(probe.engine), probe.ready {
                                         NodeAgentRow(agent: effectiveAgent(agent, node: node), online: node.online,
                                                      onEdit: { editingAgent = agent },
-                                                     onResetCards: probe.engine == "codex" ? { resetCardsAgent = agent } : nil,
+                                                     onResetCards: probe.engine == "codex" ? { maintenance = DeviceMaintenance(state, node, agent) } : nil,
                                                      managed: (node, probe))
                                     } else {
                                         ManagedCLIRow(node: node, probe: probe)
@@ -714,8 +733,9 @@ struct NodeDetail: View {
                                                      Task { _ = await state.setDefaultWorker(nodeID: node.id, engine: agent.engine) }
                                                  } : nil,
                                                  onDelete: (node.isCloud || node.owned == false) ? nil : { deletingAgent = agent },
-                                                 onResetCards: agent.engine == "codex" ? { resetCardsAgent = agent } : nil,
-                                                 resetCardsDisabled: !state.preview && (!node.online || node.owned == false || !agent.enabled || !agent.ready || agent.auth_status == "unauthenticated"))
+                                                 onResetCards: agent.engine == "codex" ? { maintenance = DeviceMaintenance(state, node, agent) } : nil,
+                                                 resetCardsDisabled: !node.canReadCards(agent),
+                                                 version: node.probe(agent.engine)?.version)
                                 }
                             }
                         }
@@ -733,7 +753,8 @@ struct NodeDetail: View {
                 if !node.isCloud && !node.isBrowser {
                     NodeDetailMenu(controller: state.transfers, node: node, localID: state.localNodeID,
                                    importFile: { importing = true }, openTerminal: { terminal = true },
-                                   openDesktop: { desktop = true }, rename: { renaming = true }, confirmDeletion: { confirmDeletion = true })
+                                   openDesktop: { desktop = true }, openUpdate: { maintenance = DeviceMaintenance(state, node) },
+                                   rename: { renaming = true }, confirmDeletion: { confirmDeletion = true })
                 }
             }
         }
@@ -741,9 +762,18 @@ struct NodeDetail: View {
         .modifier(NodeManagement(node: node, importing: $importing, renaming: $renaming, confirmDeletion: $confirmDeletion, deleted: { dismiss() }))
         .navigationDestination(isPresented: $terminal) { TerminalView(node: node) }
         .sheet(item: $editingAgent) { agent in NodeAgentEditor(nodeID: node.id, agent: agent) }
-        .sheet(item: $resetCardsAgent) { agent in
-            CodexResetCardsView(nodeID: node.id, agentID: agent.id)
-                .presentationDetents([.medium, .large])
+        .sheet(item: $maintenance) { target in
+            Group {
+                if let agentID = target.agentID {
+                    CodexResetCardsView(target: target, agentID: agentID)
+                } else {
+                    ClientUpdateView(target: target)
+                }
+            }
+            .presentationDetents([.height(target.agentID == nil ? 450 : 580), .large])
+            .onChange(of: target.device(in: state) == nil, initial: true) { _, missing in
+                if missing { maintenance = nil }
+            }
         }
         .sheet(isPresented: $managingAgents) { ManageAgentsView(nodeID: node.id).presentationDetents([.large]) }
         .navigationDestination(isPresented: $desktop) { RemoteDesktopView(node: node) }
@@ -765,147 +795,315 @@ struct NodeDetail: View {
     }
 }
 
-struct CodexResetCardsView: View {
+// Bind an open sheet to the original login and device registration.
+struct DeviceMaintenance: Identifiable {
+    let id = UUID()
+    let nodeID: String
+    let created: String?
+    let user: String
+    let subject: String
+    let agentID: String?
+    let authStatus: String?
+
+    @MainActor init?(_ state: AppState, _ node: Node, _ agent: NodeAgent? = nil) {
+        guard let account = state.workspace.account else { return nil }
+        nodeID = node.id
+        created = node.created_at
+        user = account.user_id
+        subject = account.subject
+        agentID = agent?.id
+        authStatus = agent?.auth_status
+    }
+
+    @MainActor func device(in state: AppState) -> Node? {
+        let workspace = state.deviceWorkspace
+        guard state.signedIn, workspace.account?.user_id == user, workspace.account?.subject == subject,
+              let node = workspace.nodes.first(where: { $0.id == nodeID && $0.created_at == created }) else { return nil }
+        if let agentID, !node.registeredAgents.contains(where: { $0.id == agentID && $0.engine == "codex" && $0.auth_status == authStatus }) { return nil }
+        return node
+    }
+}
+
+private extension Node {
+    @MainActor func updateNotice(_ p: Preferences) -> String? {
+        guard online else { return nil }
+        switch updateStage {
+        case "checking": return p.text("正在检查更新…", "Checking for updates…")
+        case "downloading": return p.text("正在下载更新…", "Downloading update…")
+        case "verifying": return p.text("正在校验更新…", "Verifying update…")
+        case "draining": return p.text("等待任务和传输结束", "Waiting for tasks and transfers to finish")
+        case "installing": return p.text("正在安装更新…", "Installing update…")
+        case "rolled_back": return p.text("更新未完成，已恢复原版本。", "Update unsuccessful. Previous version restored.")
+        case "failed": return p.text("更新失败，请重新检查。", "Update failed. Check again.")
+        default: break
+        }
+        return updateStage == nil && node_update?.compatibility == "update_required" ? p.text("版本过低，需更新", "Update required") : nil
+    }
+}
+
+private struct ClientUpdateView: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
-    let nodeID: String
+    let target: DeviceMaintenance
+
+    var body: some View {
+        ScrollView {
+            if let node = target.device(in: state) {
+                VStack(alignment: .leading, spacing: 16) {
+                    SkiffGroupedCard {
+                        HStack(spacing: 12) {
+                            Image(systemName: node.symbol).font(.title2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(node.displayName).font(.headline)
+                                Text(node.type == "desktop" ? p.text("派派协作桌面端", "PaiCo desktop") : p.text("派派协作服务端", "PaiCo server"))
+                                    .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                            }
+                            Spacer()
+                            if let version = node.node_update?.client_version, !version.isEmpty {
+                                Text(version).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                            }
+                        }.padding(16)
+                        if node.supportsClientUpdate {
+                            SkiffHairlineDivider()
+                            Toggle(p.text("自动更新", "Automatic updates"), isOn: Binding(
+                                get: { node.auto_update == true },
+                                set: { value in Task {
+                                    guard let current = target.device(in: state) else { return }
+                                    _ = await state.setAutoUpdate(current, enabled: value)
+                                } }
+                            ))
+                            .tint(SkiffTheme.accent)
+                            .padding(16)
+                            .disabled(state.busy || !node.canUpdateClient)
+                            .accessibilityIdentifier("node-auto-update")
+                        }
+                    }
+                    if let status = status(node) {
+                        HStack {
+                            if node.online && node.updating { ProgressView().controlSize(.small) }
+                            Text(status)
+                        }.font(.subheadline)
+                    }
+                    if node.canUpdateClient {
+                        Text(p.text("有新版本时，电脑空闲后会更新。只重启派派协作，不重启电脑。",
+                                    "If an update is available, it will install when the computer is idle. Only PaiCo will restart."))
+                            .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                    }
+                }.padding(16)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let node = target.device(in: state), node.supportsClientUpdate {
+                SkiffPrimaryButton(title: p.text("检查并更新", "Check and update"), fullWidth: true) {
+                    Task {
+                        guard let current = target.device(in: state) else { return }
+                        await state.checkClientUpdate(current)
+                    }
+                }
+                .disabled(state.busy || !node.canUpdateClient)
+                .padding(16).background(SkiffTheme.canvas)
+            }
+        }
+        .navigationTitle(p.text("客户端更新", "Client update"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { dismiss() } } }
+        .skiffSheetNavigation()
+    }
+
+    private func status(_ node: Node) -> String? {
+        guard node.online else { return p.text("设备已离线，请连接后重试。", "Device offline. Reconnect and try again.") }
+        guard node.owned == true else { return p.text("仅设备主人可更新。", "Only the device owner can update this app.") }
+        guard node.supportsClientUpdate else { return p.text("不支持远程更新，请在设备上手动更新。", "Remote updates are unavailable. Update the app on the device.") }
+        if node.updateStage == "current" { return p.text("已是最新版本", "Up to date") }
+        if node.updateStage == "updated" { return p.text("客户端已更新", "Client updated") }
+        if let message = node.updateNotice(p) { return message }
+        if node.managedCLIs.contains(where: \.running) { return p.text("请等待智能体维护结束。", "Wait for agent maintenance to finish.") }
+        return node.clientUpdateAvailable ? p.text("有可用更新", "Update available") : nil
+    }
+}
+
+private struct CodexResetCardsView: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    let target: DeviceMaintenance
     let agentID: String
     @State private var data: CodexResetCredits?
-    @State private var loading = true
-    @State private var using: String?
+    @State private var selected: String?
+    @State private var confirming = false
+    @State private var submitting = false
     @State private var issue: String?
     @State private var notice: CodexResetOutcome?
     @State private var attempts: [String: String] = [:]
     @State private var revision = 0
-    private var empty: Bool {
-        !loading && data?.available_count == 0 && (data?.credits ?? []).allSatisfy { !$0.available }
+
+    private var ready: Bool {
+        target.device(in: state) != nil && (try? state.resetCardAgent(nodeID: target.nodeID, agentID: agentID)) != nil
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if empty && notice == nil && issue == nil {
-                SkiffEmptyState(title: p.text("暂无可用重置卡", "No reset cards available"), symbol: "ticket")
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if let notice, notice != .noCredit || !empty {
-                            Text(notice.message(p))
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(SkiffTheme.success)
-                                .padding(12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .linearPanel(SkiffTheme.successBg, radius: 10, border: SkiffTheme.success.opacity(0.3))
-                                .accessibilityIdentifier("reset-cards-notice")
-                        }
-                        if let issue {
-                            SkiffCard {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text(issue).font(.system(size: 13.5)).foregroundStyle(SkiffTheme.muted)
-                                    SkiffSecondaryButton(title: p.text("重试", "Retry"), compact: true) { revision += 1 }
-                                        .disabled(using != nil)
-                                }
-                            }
-                        }
-                        if loading {
-                            HStack(spacing: 10) {
-                                Spacer()
-                                ProgressView().tint(SkiffTheme.muted)
-                                Text(p.text("正在加载…", "Loading…")).font(.system(size: 13.5)).foregroundStyle(SkiffTheme.muted)
-                                Spacer()
-                            }
-                            .padding(.vertical, 32)
-                        } else if let data, !empty {
-                            let cards = (data.credits ?? []).filter(\.available)
-                            VStack(alignment: .leading, spacing: 8) {
-                                SkiffSectionHeader(p.text("\(data.available_count) 张可用", "\(data.available_count) available"))
-                                SkiffGroupedCard {
-                                    ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
-                                        if index > 0 { SkiffHairlineDivider() }
-                                        HStack(spacing: 12) {
-                                            VStack(alignment: .leading, spacing: 4) {
-                                                Text(card.title.flatMap { $0.isEmpty ? nil : $0 } ?? p.text("Codex 额度重置卡", "Codex quota reset card"))
-                                                    .font(.system(size: 14, weight: .semibold))
-                                                    .foregroundStyle(SkiffTheme.ink)
-                                                if let description = card.description, !description.isEmpty {
-                                                    Text(description).font(.system(size: 12.5)).foregroundStyle(SkiffTheme.muted)
-                                                }
-                                                if card.granted_at > 0 {
-                                                    Text(p.text("发放", "Granted") + " · " + date(card.granted_at))
-                                                        .font(.system(size: 12)).foregroundStyle(SkiffTheme.weak)
-                                                }
-                                                if let expires = card.expires_at {
-                                                    Text(p.text("过期", "Expires") + " · " + date(expires))
-                                                        .font(.system(size: 12)).foregroundStyle(SkiffTheme.weak)
-                                                }
-                                            }
-                                            Spacer(minLength: 8)
-                                            SkiffPrimaryButton(title: using == card.id ? p.text("使用中…", "Using…") : p.text("使用", "Use"),
-                                                               busy: using == card.id, compact: true) {
-                                                redeem(card.id)
-                                            }
-                                            .disabled(using != nil)
-                                        }
-                                        .padding(14)
-                                    }
-                                    if cards.isEmpty {
-                                        SkiffPrimaryButton(title: using == "" ? p.text("使用中…", "Using…") : p.text("使用重置卡", "Use reset card"),
-                                                           busy: using == "", fullWidth: true) {
-                                            redeem(nil)
-                                        }
-                                        .disabled(using != nil)
-                                        .padding(14)
-                                    }
-                                }
-                            }
-                        } else if empty {
-                            Text(p.text("暂无可用重置卡", "No reset cards available"))
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(SkiffTheme.muted)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 24)
-                        }
+        let expirations = data?.credits?.compactMap { $0.expires_at.map { Date(timeIntervalSince1970: TimeInterval($0)) } } ?? []
+        TimelineView(.explicit([Date.distantPast] + expirations.sorted())) { _ in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let node = target.device(in: state) {
+                        summary(node)
                     }
-                    .padding(16)
+                    if let issue {
+                        Text(issue).foregroundStyle(SkiffTheme.danger)
+                    } else if !ready {
+                        Text(p.text("请检查电脑连接和 Codex 登录状态。", "Check the computer connection and Codex sign-in."))
+                    } else if let notice {
+                        Text(notice.message(p))
+                    } else if let data {
+                        Text(data.available_count == 0 ? CodexResetOutcome.noCredit.message(p) :
+                             p.text("仅查看不扣卡，确认使用后才会重置额度。", "Viewing cards is free. Your quota resets only after you confirm."))
+                    } else { ProgressView().frame(maxWidth: .infinity) }
                 }
+                .font(.footnote).foregroundStyle(SkiffTheme.muted).padding(16)
+            }
+            .safeAreaInset(edge: .bottom) {
+                Group {
+                    if issue != nil {
+                        SkiffSecondaryButton(title: p.text("重新查看", "Check again"), fullWidth: true) { revision += 1 }
+                            .disabled(!ready)
+                    } else if let data {
+                        SkiffPrimaryButton(title: submitting ? p.text("正在使用…", "Using card…") : p.text("使用重置卡", "Use reset card"),
+                                           busy: submitting, fullWidth: true) { confirming = true }
+                            .disabled(!ready || submitting || !data.canUse(selected))
+                    }
+                }.padding(16).background(SkiffTheme.canvas)
             }
         }
-        .navigationTitle(p.text("重置卡", "Reset cards"))
+        .navigationTitle(p.text("Codex 重置卡", "Codex reset cards"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                SkiffSheetButton(.close) { dismiss() }
-                    .disabled(using != nil)
+            ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { dismiss() }.disabled(submitting) }
+        }
+        .alert(p.text("使用 1 张重置卡？", "Use 1 reset card?"), isPresented: $confirming) {
+            Button(p.text("取消", "Cancel"), role: .cancel) {}
+            Button(p.text("确认使用", "Confirm"), action: redeem)
+        } message: {
+            if let node = target.device(in: state) {
+                Text(p.text("将重置 \(node.displayName) 上当前登录账号的 Codex 额度。",
+                            "This resets the Codex quota for the account currently signed in on \(node.displayName).") + confirmationDate)
             }
         }
         .skiffSheetNavigation()
-        .interactiveDismissDisabled(using != nil)
+        .interactiveDismissDisabled(submitting)
+        .onChange(of: ready) { _, online in
+            if !online {
+                confirming = false
+                data = nil
+                issue = p.text("连接已变化，请重新查看。", "Connection changed. Check your cards again.")
+            }
+        }
         .task(id: revision) { await load() }
+    }
+
+    private func summary(_ node: Node) -> some View {
+        SkiffGroupedCard {
+            VStack(spacing: 14) {
+                HStack(spacing: 12) {
+                    Image(systemName: "ticket").font(.title2).foregroundStyle(SkiffTheme.accentText)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(p.text("可用重置卡", "Available reset cards")).font(.headline).foregroundStyle(SkiffTheme.ink)
+                        Text(node.displayName + p.text(" · 当前 Codex 账号", " · Current Codex account"))
+                    }
+                    Spacer()
+                    Text(data.map { p.text("\($0.available_count) 张", "\($0.available_count)") } ?? "—")
+                        .font(.title3.bold()).foregroundStyle(SkiffTheme.ink).accessibilityIdentifier("reset-card-count")
+                }
+                if let quota = data?.quota ?? node.externalAgent("codex")?.quota {
+                    QuotaLines(id: "reset", windows: quota.remainingWindows(now: .now), sharedQuota: quota.scope == "shared")
+                }
+            }.padding(16)
+            ForEach(Array((data?.credits ?? []).enumerated()), id: \.offset) { index, card in
+                SkiffHairlineDivider()
+                Button {
+                    selected = card.id
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: selected == card.id && card.available ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(selected == card.id && card.available ? SkiffTheme.accentText : SkiffTheme.muted)
+                        Text(card.title.flatMap { $0.isEmpty ? nil : $0 } ?? p.text("额度重置卡", "Quota reset card"))
+                            .font(.subheadline).foregroundStyle(SkiffTheme.ink)
+                        Spacer(minLength: 0)
+                        if !card.available {
+                            Text(card.status == "redeemed" ? p.text("已使用", "Used") : p.text("不可用", "Unavailable"))
+                        } else if let expires = card.expires_at {
+                            Text(p.text("\(date(expires)) 到期", "Expires \(date(expires))"))
+                        }
+                    }.frame(minHeight: 44).padding(.horizontal, 16).padding(.vertical, 4).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("reset-card-choice-\(index)")
+                .accessibilityAddTraits(selected == card.id && card.available ? .isSelected : [])
+                .disabled(!ready || submitting || data?.canUse(card.id) != true)
+                .opacity(card.available ? 1 : 0.6)
+            }
+        }
     }
 
     private func date(_ seconds: Int64) -> String {
         Date(timeIntervalSince1970: TimeInterval(seconds)).formatted(.dateTime.year().month().day().locale(Locale(identifier: p.chinese ? "zh_CN" : "en_US")))
     }
-    private func load() async {
-        loading = true; issue = nil
-        defer { loading = false }
-        do { data = try await state.resetCredits(nodeID: nodeID, agentID: agentID) }
-        catch { if !Task.isCancelled { issue = p.message(error) } }
+
+    private var confirmationDate: String {
+        guard let expiry = data?.credits?.first(where: { $0.id == selected })?.expires_at else { return "" }
+        return p.text("本次使用 \(date(expiry)) 到期的卡。", " The selected card expires on \(date(expiry)).")
     }
-    private func redeem(_ id: String?) {
-        guard using == nil else { return }
+
+    private func load() async {
+        guard ready else { return }
+        issue = nil
+        do {
+            let value = try await state.resetCredits(nodeID: target.nodeID, agentID: agentID)
+            show(value)
+        } catch { if !Task.isCancelled { issue = p.message(error) } }
+    }
+
+    private func show(_ value: CodexResetCredits) {
+        data = value
+        selected = value.credits?.first(where: \.available)?.id
+    }
+
+    private func redeem() {
+        guard ready, !submitting, data?.canUse(selected) == true else { return }
+        let id = selected
         let key = id ?? "", attempt = attempts[key] ?? UUID().uuidString
         attempts[key] = attempt
-        using = key; issue = nil; notice = nil
+        submitting = true
+        notice = nil
         Task {
-            defer { using = nil }
+            defer { submitting = false }
+            guard ready, data?.canUse(id) == true else { return }
             do {
-                let result = try await state.consumeResetCredit(nodeID: nodeID, agentID: agentID, creditID: id, idempotencyKey: attempt)
+                let result = try await state.consumeResetCredit(nodeID: target.nodeID, agentID: agentID, creditID: id, idempotencyKey: attempt)
+                guard target.device(in: state) != nil else { return }
                 attempts[key] = nil
+                if result.outcome == .reset {
+                    dismiss()
+                    state.showLocalToast(zh: "Codex 额度已重置", en: "Codex quota reset", resourceType: "node", resourceID: target.nodeID)
+                    state.requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true)
+                    if result.summary == nil {
+                        _ = try? await state.resetCredits(nodeID: target.nodeID, agentID: agentID)
+                    }
+                    return
+                }
                 notice = result.outcome
-                if let summary = result.summary { data = summary }
+                if let summary = result.summary { show(summary) }
                 else { data = nil; await load() }
-            } catch { issue = p.message(error) }
+            } catch {
+                data = nil
+                if case SkiffError.http(let code, _) = error, (400..<500).contains(code) {
+                    issue = p.message(error)
+                } else {
+                    issue = p.text("暂时无法确认使用结果。请先重新查看，不要重复使用。",
+                                   "Could not confirm the result. Check your cards before using another one.")
+                }
+            }
         }
     }
 }
@@ -1025,12 +1223,18 @@ private struct NodeDetailMenu: View {
     let importFile: () -> Void
     let openTerminal: () -> Void
     let openDesktop: (() -> Void)?
+    var openUpdate: (() -> Void)?
     private var quick: Bool { openDesktop == nil }
+    private var clientMenu: Bool { !quick && ["desktop", "server"].contains(node.type) }
     let rename: () -> Void
     let confirmDeletion: () -> Void
 
     var body: some View {
         Menu {
+            if clientMenu, let openUpdate {
+                Button(action: openUpdate) { Label(p.text("客户端更新", "Client update"), systemImage: "arrow.triangle.2.circlepath") }
+                Divider()
+            }
             if node.canTransfer && (!quick || node.id != localID) {
                 if node.id == localID {
                     Menu {
@@ -1066,9 +1270,9 @@ private struct NodeDetailMenu: View {
             if quick {
                 Image(systemName: "ellipsis").foregroundStyle(SkiffTheme.muted)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
-            } else { Image(systemName: "ellipsis") }
+            } else { MaintenanceIcon(available: node.clientUpdateAvailable) }
         }
-        .accessibilityLabel(p.text("更多", "More"))
+        .accessibilityLabel(clientMenu && node.clientUpdateAvailable ? p.text("更多，有可用更新", "More, update available") : p.text("更多", "More"))
         .accessibilityIdentifier(quick ? "skiff-node-quick-" + node.id : "skiff-node-more")
         .onChange(of: controller.issue != nil) { _, changed in
             if changed, let issue = controller.issue { state.error = issue; controller.issue = nil }

@@ -3337,9 +3337,6 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 }
 
 .linear-pill { display:inline-flex; align-items:center; padding:1px 5px; background: var(--subtle-fill); border-radius:5px; color:var(--muted); font-size:10px; line-height:15px; font-weight:400; white-space:nowrap; flex-shrink:0; }
-.device-update { display:grid; gap:8px; margin-top:10px; font-size:13px; color:var(--ink-muted); }
-.device-update:empty { display:none; }
-.device-update > div { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .device-original-name { display:flex; gap:8px; font-size:13px; margin:6px 0 12px; overflow-wrap:anywhere; }
 .device-original-name > span:first-child { flex:none; }
 .device-original-name > span:last-child { min-width:0; }
@@ -3399,13 +3396,36 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .agent-menu > button { display:flex; align-items:center; justify-content:flex-start; text-align:left; width:100%; min-height:35px; border:0; border-radius:var(--floating-item-radius); padding:6px 9px; font-size:12px; font-weight:500; background:transparent; color:var(--text); }
 .agent-menu > button:hover,.agent-menu > button:focus-visible { background:var(--floating-hover); }
 .agent-menu > button:disabled { opacity:.5; cursor:default; }
-.reset-cards-modal .modal-body { display:flex; flex-direction:column; gap:12px; }
-.reset-cards-empty { display:grid; place-items:center; min-height:96px; text-align:center; color:var(--muted); }
-.reset-card-row { display:flex; align-items:center; justify-content:space-between; gap:16px; background: var(--subtle-fill); border-radius:8px; padding:12px; }
-.reset-card-row > div { display:flex; flex-direction:column; gap:6px; min-width:0; overflow-wrap:anywhere; }
-.reset-card-row button { flex:none; }
-.reset-card-row small { color:var(--muted); font-size:12px; }
-.reset-cards-message { color:var(--text); margin:0; font-size:13px; }
+.agent-more, .node-more { position:relative; }
+.update-dot { position:absolute; top:14%; right:10%; width:6px; height:6px; border-radius:50%; background:var(--rail-active-fg); }
+.agent-menu-version, .agent-menu > button > small { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+.agent-menu-version { padding:7px 9px; }
+.agent-menu > button:has(small) { flex-direction:column; align-items:flex-start; }
+.maintenance-modal.modal { --dialog-width:400px; background:var(--profile-bg); }
+.maintenance-modal .modal-title, .maintenance-modal .modal-footer { border:0; }
+.maintenance-modal .modal-title h2 { flex:1; text-align:center; padding-left:32px; }
+.maintenance-modal .modal-body { padding-block:0; }
+.maintenance-card { padding:0 15px; border-radius:16px; background:var(--profile-card); }
+.maintenance-summary, .maintenance-switch, .reset-card-row { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:52px; padding:8px 0; }
+.maintenance-summary { min-height:76px; }
+.maintenance-summary svg { flex:none; width:40px; height:40px; padding:9px; border-radius:12px; background:var(--profile-track); }
+.maintenance-summary > div, .reset-card-row > span { flex:1; min-width:0; }
+.maintenance-summary > strong { font-size:19px; }
+.maintenance-card small, .maintenance-note { display:block; font-size:12px; color:var(--muted); line-height:1.55; }
+.maintenance-card .quota-reset { display:none; }
+.maintenance-card .agent-quota-line { margin:0; padding-bottom:14px; }
+.maintenance-switch, .reset-card-row { border-top:1px solid var(--profile-separator); }
+.reset-card-row { cursor:pointer; }
+.reset-card-row input { margin:0; }
+.reset-card-row > small { max-width:48%; text-align:right; }
+.reset-card-row:has(:disabled) { color:var(--muted); cursor:default; }
+.maintenance-note:not(:empty) { margin:12px 3px 0; }
+.maintenance-modal .modal-footer button { width:100%; min-height:44px; border-radius:12px; white-space:normal; }
+@media (pointer:coarse), (max-width:767px) {
+  .maintenance-modal .modal-title .icon-button, .agent-compact-row .agent-more, .node-title-actions .node-more { width:44px; height:44px; }
+  .maintenance-switch .toggle { position:relative; }
+  .maintenance-switch .toggle::after { content:""; position:absolute; inset:-12px -5px; }
+}
 .agent-menu > button.danger { color:var(--danger); background:transparent; }
 .agent-menu.node-menu { width:min(184px,calc(100vw - var(--overlay-inset)*2)); border:1px solid var(--line); }
 .node-menu > button { gap:8px; }
@@ -5173,7 +5193,7 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .pai-engine-dialog .device-tool-account { max-width:100%; }
 
 /* Shared inset surfaces for profile pages and the compact device list. */
-.profile-canvas, .device-sidebar, .device-list-page, .pai-engine-dialog, .chatgpt-login, .account-options {
+.maintenance-modal, .profile-canvas, .device-sidebar, .device-list-page, .pai-engine-dialog, .chatgpt-login, .account-options {
   --profile-bg: light-dark(#f3f4f7, #0d0f13);
   --profile-card: light-dark(#fff, #181b22);
   --profile-track: light-dark(#ecedf2, #232731);

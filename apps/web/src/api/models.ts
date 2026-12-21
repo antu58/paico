@@ -35,6 +35,7 @@ export type Agent = { agent_id: string; record_id?: string; kind: AgentKind; ena
 export type DeviceType = "cloud" | "desktop" | "server" | "ios" | "android" | "browser";
 export type Node = {
   node_id: string;
+  created_at?: string;
   name: string;
   alias?: string;
   type: "cloud" | "device";
@@ -47,7 +48,7 @@ export type Node = {
   default_worker_engine?: AgentKind | null;
   device_type?: DeviceType;
   os_version?: string;
-  node_update?: {compatibility:"compatible"|"update_available"|"update_required"; self_update?:boolean; result?:string};
+  node_update?: {client_version?:string; compatibility:"compatible"|"update_available"|"update_required"; self_update?:boolean; result?:string};
   auto_update?: boolean;
   update_status?: string;
   supports_agents?: boolean;
@@ -520,6 +521,7 @@ export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceTool
   /** Current reference text, or null for a binary file. */
   skillReferenceContent?(skillId: string, path: string, signal?: AbortSignal): Promise<string | null>;
   chatResources(signal?: AbortSignal): Promise<CloudCatalog>;
+  triggerNodeUpdate(nodeId:string):Promise<{node_id:string;status:'checking'}>;
   manageNodeCLI(nodeId:string, engine:AgentKind, action:CLIAction):Promise<void>;
   probeNodeAgents(nodeId: string): Promise<AgentCapability[]>;
   resetCredits(nodeId:string,agentId:string,signal?:AbortSignal):Promise<ResetCredits>;

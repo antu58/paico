@@ -52,6 +52,10 @@ OUT=$(python3 tests/run.py --start) || exit 1
 adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 ```
 
+### 设备更新与重置卡（672）
+
+沿用上面的独立包与只读模拟器。用合成设备运行 `NodeScreenUiTest#remoteUpdatePreference` 和 `#clientUpdateConflict`，核对检查请求、自动更新偏好、断线和回滚。用 `ManageAgentsUiTest#managedCLI` 和 `CodexResetCardsUiTest` 验证菜单、查看和取消零兑换、确认单次、切号关闭、超时仅重查。手机窄屏放大字体，平板指定 `-e viewport tablet`，完成后恢复设置。JVM 选 `NodeTelemetryTest.manualClientUpdateEligibility` 和 `CodexResetCardsTest`。
+
 ### 派派引擎与派派模型
 
 按上面的定向截图步骤使用独立包、只读模拟器和唯一的 `runId`，切换宽度后恢复原值。选 `CloudPreferencesUiTest#separateSavedAccountAndModel` 验证双卡、切换和取消，`paiOverride665` 验证单派派思考强度和跟随默认，`failedExecutionSaveRequiresExplicitRetryAndLeavesChatAlone` 验证执行保存失败不影响对话。JVM 选 `CloudModelsTest`。

@@ -2006,6 +2006,83 @@ final class PaiCoTests: XCTestCase {
         }
     }
 
+    @MainActor func testClientUpdateReceiptAndReconnect() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway, store: store, transport: MockProtocol.session(), storage: storage)
+        _ = try await app.auth.restore()
+        let node = try JSONDecoder().decode(Node.self, from: Data(#"{"node_id":"test-node","name":"Studio","online":true,"engines":[],"owned":true,"device_type":"desktop","auto_update":false,"node_update":{"self_update":true,"client_version":"2.1.7","recommended_version":"9.9.9","compatibility":"update_available"}}"#.utf8))
+        XCTAssertEqual(node.node_update?.client_version, "2.1.7")
+        XCTAssertTrue(node.clientUpdateAvailable)
+        app.workspace.nodes = [node]
+        var calls = 0
+        MockProtocol.respond = { request in
+            calls += 1
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.url?.path, "/api/v1/nodes/test-node/update")
+            XCTAssertNil(request.url?.query)
+            XCTAssertEqual(body(request), Data("{}".utf8))
+            return (202, MockProtocol.json(["node_id": node.id, "status": "checking"]))
+        }
+        await app.checkClientUpdate(node)
+        XCTAssertEqual(app.workspace.nodes[0].updateStage, "checking")
+        XCTAssertEqual(app.workspace.nodes[0].auto_update, false)
+        XCTAssertFalse(app.workspace.nodes[0].clientUpdateAvailable)
+        await app.checkClientUpdate(node)
+        XCTAssertEqual(calls, 1)
+        var current = node
+        for stage in ["checking", "downloading", "verifying", "draining", "installing", "failed", "current"] {
+            current.update_status = stage
+            XCTAssertEqual(current.updateStage, stage)
+            XCTAssertEqual(current.canUpdateClient, ["current", "failed"].contains(stage))
+            XCTAssertFalse(current.clientUpdateAvailable)
+        }
+        current.update_status = "installing"
+        current.online = false
+        XCTAssertNil(current.updateStage)
+        XCTAssertFalse(current.canUpdateClient)
+        current.online = true
+        current.update_status = nil
+        for result in ["updated", "rolled_back"] {
+            current.node_update?.result = result
+            XCTAssertEqual(current.updateStage, result)
+            XCTAssertTrue(current.canUpdateClient)
+            XCTAssertFalse(current.clientUpdateAvailable)
+        }
+        current.device_type = "server"
+        XCTAssertFalse(current.canUpdateClient)
+        current = node
+        current.owned = false
+        XCTAssertFalse(current.canUpdateClient)
+        current = node
+        current.node_update = .init(compatibility: "update_required", self_update: false)
+        XCTAssertFalse(current.canUpdateClient)
+        XCTAssertFalse(current.clientUpdateAvailable)
+        MockProtocol.respond = { _ in (409, MockProtocol.json(["error": "device already updating"])) }
+        do {
+            try await app.repository.checkClientUpdate(nodeID: node.id)
+            XCTFail("Conflict was accepted")
+        } catch SkiffError.http(409, "device already updating") {}
+        calls = 0
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertTrue(request.url?.path.hasPrefix("/api/v1/nodes/test-node/") == true)
+            calls += 1
+            return (401, MockProtocol.json(["error": "invalid_token"]))
+        }
+        do {
+            try await app.repository.checkClientUpdate(nodeID: node.id)
+            XCTFail("Unauthorized update was accepted")
+        } catch SkiffError.expired {}
+        do {
+            _ = try await app.repository.consumeResetCredit(node: node.id, agent: "agent", creditID: "opaque", idempotencyKey: "one")
+            XCTFail("Unauthorized redemption was accepted")
+        } catch SkiffError.expired {}
+        XCTAssertEqual(calls, 2)
+    }
+
     @MainActor func testCodexResetCardsWireAndPreviewRefresh() async throws {
         let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
         let store = MemoryStore()
@@ -2014,11 +2091,13 @@ final class PaiCoTests: XCTestCase {
         _ = try await auth.restore()
         let repo = Repository(auth: auth)
         let base = "/api/v1/nodes/test-node/agents/codex-agent/reset-credits"
+        var posts = 0
         MockProtocol.respond = { request in
             switch (request.httpMethod, request.url?.path) {
             case ("GET", base):
                 return (200, MockProtocol.json(["available_count": 1, "credits": NSNull()]))
             case ("POST", base + "/consume"):
+                posts += 1
                 let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 XCTAssertTrue(payload["credit_id"] is NSNull)
                 XCTAssertEqual(payload["idempotency_key"] as? String, "fixture-key")
@@ -2031,7 +2110,10 @@ final class PaiCoTests: XCTestCase {
         let read = try await repo.resetCredits(node: "test-node", agent: "codex-agent")
         XCTAssertEqual(read.available_count, 1)
         XCTAssertNil(read.credits)
+        XCTAssertTrue(read.canUse(nil))
+        XCTAssertEqual(posts, 0)
         let redeemed = try await repo.consumeResetCredit(node: "test-node", agent: "codex-agent", creditID: nil, idempotencyKey: "fixture-key")
+        XCTAssertEqual(posts, 1)
         XCTAssertEqual(redeemed.outcome, .reset)
         XCTAssertEqual(redeemed.summary?.available_count, 0)
         XCTAssertEqual(redeemed.quota?.windows?.first?.used_percent, 0)
@@ -2040,13 +2122,33 @@ final class PaiCoTests: XCTestCase {
             XCTAssertEqual(response.outcome.rawValue, raw)
             XCTAssertNil(response.summary)
         }
-        let app = AppState(preferences: Preferences(), store: MemoryStore(), storage: .init(mode: .isolatedFresh))
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         await app.startPreview()
         let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
         let agent = try XCTUnwrap(node.registeredAgents.first { $0.engine == "codex" })
         let cards = try await app.resetCredits(nodeID: node.id, agentID: agent.id)
         XCTAssertEqual(cards.available_count, 2)
         let card = try XCTUnwrap(cards.credits?.first)
+        XCTAssertFalse(cards.canUse(nil))
+        XCTAssertTrue(cards.canUse(card.id))
+        var unavailable = card
+        unavailable.expires_at = 1
+        XCTAssertFalse(unavailable.available)
+        var invalid = CodexResetCredits(available_count: 1, credits: [unavailable])
+        XCTAssertFalse(invalid.canUse(nil))
+        XCTAssertFalse(invalid.canUse(card.id))
+        unavailable.expires_at = nil
+        unavailable.status = "redeemed"
+        invalid.credits = [unavailable]
+        XCTAssertFalse(invalid.canUse(card.id))
+        XCTAssertFalse(invalid.canUse(nil))
+        invalid.credits = []
+        XCTAssertFalse(invalid.canUse(nil))
+        invalid = .init(available_count: 0, credits: nil)
+        XCTAssertFalse(invalid.canUse(nil))
+        let target = try XCTUnwrap(DeviceMaintenance(app, node, agent))
+        XCTAssertNotNil(target.device(in: app))
         let use = try await app.consumeResetCredit(nodeID: node.id, agentID: agent.id, creditID: card.id, idempotencyKey: "one")
         XCTAssertEqual(use.outcome, .reset)
         XCTAssertEqual(use.available_count, 1)
@@ -2060,6 +2162,12 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(nothing.outcome, .nothingToReset)
         let noCard = try await app.consumeResetCredit(nodeID: node.id, agentID: agent.id, creditID: "missing", idempotencyKey: "four")
         XCTAssertEqual(noCard.outcome, .noCredit)
+        app.workspace.account?.subject = "other"
+        XCTAssertNil(target.device(in: app))
+        app.workspace.account?.subject = target.subject
+        app.workspace.nodes.removeAll { $0.id == node.id }
+        XCTAssertNil(target.device(in: app))
+        XCTAssertThrowsError(try app.resetCardAgent(nodeID: "cloud", agentID: agent.id))
     }
     @MainActor func testMemberConnectorWritesDoNotLeakCredentialsAndPreserveHistory() async throws {
         let app = AppState(preferences: Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults), store: MemoryStore())

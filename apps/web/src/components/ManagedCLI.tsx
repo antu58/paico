@@ -20,7 +20,9 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
   const ready = status === "ready" || status === "update_available";
   const update = status === "update_required" || status === "update_available";
   const blocked = busy || disabled || !node.online;
+  const canUpdate=!blocked&&!!latest_version&&latest_version!==version&&node.node_update?.compatibility!=="update_required"&&(!node.update_status||["current","failed"].includes(node.update_status));
   const error = progress?.error || row.reason;
+  const reinstall=!ready&&!update&&status!=="needs_login"&&error!=="checking"&&error!=="unsupported";
   const reason = error === "checking" ? t("检查中…","Checking…") : error === "unsupported" ? t("不支持此系统","Unsupported platform") :
     error === "network" ? t("下载失败，请检查网络","Download failed. Check your connection.") :
     error === "integrity" ? t("安装包校验失败","Package verification failed") :
@@ -28,7 +30,7 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
     error === "storage" ? t("请检查磁盘空间和权限","Check disk space and permissions") : error ? t("工具自检失败","Self-test failed") : "";
   const label = active ? [progress.action === "uninstall" ? t("卸载中","Uninstalling") : progress.action === "update" ? t("更新中","Updating") : t("安装中","Installing"),
     progress.total ? `${Math.floor(100*(progress.bytes||0)/progress.total)}%` : progress.bytes ? `${(progress.bytes/1048576).toFixed(1)} MB` : ""].join(" ") :
-    reason || (update ? t("有更新","Update available") : ready ? t("可用","Ready") : status === "needs_login" ? t("需登录","Sign-in required") : t("未安装","Not installed"));
+    reason || (status==="update_required" ? t("需更新","Update required") : ready ? "" : status === "needs_login" ? t("需登录","Sign-in required") : t("未安装","Not installed"));
   async function act(action: CLIAction | boolean) {
     if(blocked)return;
     setBusy(true);
@@ -43,19 +45,26 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
   return <div className="agent-compact-row managed-cli">
     <div className="agent-card-header">
       <div className="agent-card-info"><strong>{name}</strong>
-        <div className="muted small" role="status">{[label,version && (update && latest_version ? `${version} → ${latest_version}` : version)].filter(Boolean).join(" · ")}</div>
+        {label&&<div className="muted small" role="status">{label}</div>}
       </div>
       {active ? progress.action !== "uninstall" && <button className="secondary ghost" disabled={blocked} onClick={()=>act("cancel")}>{t("取消","Cancel")}</button> : <>
-        {update && <button className="secondary" disabled={blocked} onClick={()=>act("update")}>{t("更新","Update")}</button>}
         {ready ? <Toggle label={name} disabled={blocked} checked={!!node.agents.find(a=>a.kind===engine)?.enabled} onChange={act}/> :
           status === "needs_login" ? <button className="secondary" disabled={blocked || !node.supports_terminal} title={!node.supports_terminal?t("请在电脑端开启终端","Enable terminal on this computer"):undefined} onClick={()=>setLogin(true)}>{t("登录","Sign in")}</button> :
-          !update && error !== "checking" && error !== "unsupported" && <button className="secondary" disabled={blocked} onClick={()=>act("install")}>{row.found ? t("重装","Reinstall") : t("安装","Install")}</button>}
-        {row.found && <button ref={anchor} className="icon-button agent-more" aria-label={`${name} · ${t("更多","More")}`} aria-expanded={open} onClick={()=>setOpen(!open)}><Ellipsis size={18}/></button>}
+          !row.found && !update && error !== "checking" && error !== "unsupported" && <button className="secondary" disabled={blocked} onClick={()=>act("install")}>{t("安装","Install")}</button>}
+        {row.found && <button ref={anchor} className="icon-button agent-more" aria-label={`${name} · ${t("更多","More")}`} aria-expanded={open} onClick={()=>setOpen(!open)}><Ellipsis size={18}/>{update&&canUpdate&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>}
       </>}
     </div>
     {ready && children}
-    {open && <Popover className="agent-menu" anchor={anchor} label={name} close={()=>setOpen(false)} placement="below">
+    {open && row.found && !active && <Popover className="agent-menu" anchor={anchor} label={name} close={()=>setOpen(false)} placement="below">
+      <div className="agent-menu-version">{[name,version].filter(Boolean).join(" · ")}</div>
+      {update&&<button disabled={!canUpdate} onClick={()=>{setOpen(false);void act("update");}}>
+        {t("更新 ","Update ")}{name}
+        <small>{!node.online?t("电脑上线后可更新","Reconnect to update"):node.node_update?.compatibility==="update_required"?t("请先更新客户端","Update the client first"):
+          latest_version&&latest_version!==version?t("可更新至 ","Available version ")+latest_version:t("暂无可用版本","No release available")}</small>
+      </button>}
+      {reinstall&&<button disabled={blocked} onClick={()=>{setOpen(false);void act("install");}}>{t("重装","Reinstall")}</button>}
       {menu?.(()=>setOpen(false))}
+      <div className="node-menu-divider"/>
       <button className="danger" disabled={blocked} onClick={()=>{setOpen(false);setConfirm(true);}}>{t("卸载","Uninstall")}</button>
     </Popover>}
     {confirm && <Modal title={t(`卸载 ${name}？`,`Uninstall ${name}?`)} close={()=>setConfirm(false)}>

@@ -491,7 +491,6 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
     fun current(target: Node) = model.workspace.nodes.find { it.node_id == target.node_id && it.created_at == target.created_at }
     var manageAgents by remember { mutableStateOf(false) }
     var agentEditor by remember { mutableStateOf<NodeAgent?>(null) }
-    var resetCardsAgent by remember { mutableStateOf<NodeAgent?>(null) }
     var removeAgent by remember { mutableStateOf<NodeAgent?>(null) }
     var removeNode by remember { mutableStateOf<Node?>(null) }
     var renameNode by remember { mutableStateOf<Node?>(null) }
@@ -499,6 +498,9 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
     val ops = model.nodeOperations
     val node = if (closeEngine != null) model.workspace.nodes.firstOrNull { it.isCloud }
         else model.workspace.nodes.find { it.node_id == selected && it.isPhysical }
+    val owner = model.workspace.account?.let { it.subject to it.user_id }
+    var updateOpen by remember(node?.node_id, node?.created_at, owner) { mutableStateOf(false) }
+    var resetCardsAgent by remember(node?.node_id, node?.created_at, owner) { mutableStateOf<NodeAgent?>(null) }
     if (closeEngine != null && node == null) {
         BackHandler(onBack = closeEngine)
         Column {
@@ -524,6 +526,7 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
     }
     fun selectAction(target: Node, action: NodeDetailAction) {
         when (action) {
+            NodeDetailAction.Update -> updateOpen = true
             NodeDetailAction.SendFile -> {
                 fileTarget = target.node_id to target.created_at
                 filePicker.launch(arrayOf("*/*"))
@@ -539,7 +542,7 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
     }
     LaunchedEffect(node?.node_id, node?.created_at) {
         if (node == null) selected = ""
-        login = null; operation = null; manageAgents = false; agentEditor = null; resetCardsAgent = null; removeAgent = null; removeNode = null; renameNode = null; stunDialog = false
+        login = null; operation = null; manageAgents = false; agentEditor = null; removeAgent = null; removeNode = null; renameNode = null; stunDialog = false
     }
     fun openLogin(target: Node, engine: String) {
         manageAgents = false
@@ -622,21 +625,10 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                                                 Text(it, style = MaterialTheme.typography.bodySmall, color = linear.ink)
                                             }
                                         }
-                                        n.node_update?.let { update ->
-                                            when (update.compatibility) {
-                                                "update_required" -> LinearStatus(model.t("版本过低需更新", "Update required"), color = linear.warning)
-                                                "update_available" -> LinearStatus(model.t("有新版本", "Update available"), color = linear.secondary)
-                                            }
-                                            if (n.online) when (n.update_status ?: update.result) {
-                                                "draining" -> Text(model.t("等待设备空闲", "Waiting for idle"))
-                                                "failed", "rolled_back" -> Text(model.t("更新未完成", "Update unsuccessful"))
-                                                "checking", "downloading", "verifying", "installing" -> Text(model.t("正在更新…", "Updating…"))
-                                            }
-                                            if (update.self_update && n.owned == true) Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(model.t("允许远程自动更新", "Allow automatic remote updates"), Modifier.weight(1f))
-                                                LinearSwitch(checked = n.auto_update, onCheckedChange = { model.autoUpdate(n, it) },
-                                                    enabled = !model.busy, modifier = Modifier.testTag("node-auto-update"))
-                                            }
+                                        if (n.node_update?.compatibility == "update_required" && !n.updating)
+                                            LinearStatus(model.t("版本过低需更新", "Update required"), color = linear.warning)
+                                        if (n.updating || n.update_status == "failed" || (n.update_status == null && n.node_update?.result == "rolled_back")) {
+                                            n.updateMessage(model)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = linear.secondary) }
                                         }
                                         val parts = hardwareLine(n, model.display.english())?.parts.orEmpty()
                                         if (parts.isNotEmpty()) FlowRow(
@@ -727,13 +719,15 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                                             effective.ifBlank { "—" }, thinking,
                                             badges, model.display.english(), true
                                         ) { close ->
+                                            n.agent_probes.firstOrNull { it.engine == agent.engine && it.version.isNotBlank() }
+                                                ?.let { VersionLabel(agent.name.ifBlank { agent.engine }, it.version) }
                                             LinearDropdownItem(
                                                 text = model.t("模型设置", "Model"), enabled = !model.busy,
                                                 onClick = { close(); agentEditor = agent }
                                             )
                                             if (agent.engine == "codex") LinearDropdownItem(
-                                                text = model.t("重置卡", "Reset cards"),
-                                                enabled = model.preview || (n.owned == true && n.online && agent.enabled && agent.ready && agent.auth_status != "unauthenticated"),
+                                                text = model.t("查看重置卡", "View reset cards"),
+                                                enabled = !model.busy && n.canViewCards(agent),
                                                 onClick = { close(); resetCardsAgent = agent }
                                             )
                                             if (n.owned == true && detailAgents.size > 1 && !current && agent.enabled) LinearDropdownItem(
@@ -791,7 +785,10 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                                 if (idx > 0) HorizontalDivider(color = linear.floatingDivider)
                                 val managed = n.agent_probes.firstOrNull { it.engine == engine && it.managed }
                                 if (managed != null) {
-                                    ManagedCLIRow(model, n, managed, { openLogin(n, engine) })
+                                    ManagedCLIRow(model, n, managed, { openLogin(n, engine) }) {
+                                        manageAgents = false
+                                        resetCardsAgent = it
+                                    }
                                     return@forEachIndexed
                                 }
                                 val state = n.agentAvailability(engine)
@@ -833,7 +830,13 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                 )
             }
             agentEditor?.let { a -> NodeAgentEditor(model, n, a) { agentEditor = null } }
-            resetCardsAgent?.let { a -> CodexResetCardsDialog(model, n.node_id, a.id) { resetCardsAgent = null } }
+            if (updateOpen) ClientUpdateSheet(model, n) { updateOpen = false }
+            resetCardsAgent?.let { a ->
+                val currentAgent = n.agents.firstOrNull { it.id == a.id && it.auth_status == a.auth_status }
+                if (currentAgent == null || !n.canViewCards(currentAgent)) {
+                    LaunchedEffect(a) { resetCardsAgent = null }
+                } else CodexResetCardsSheet(model, n, currentAgent) { resetCardsAgent = null }
+            }
             removeAgent?.let { a ->
                 Confirm(model, model.t("删除智能体？", "Delete agent?"), a.name, { removeAgent = null }, { model.removeAgent(n, a) })
             }

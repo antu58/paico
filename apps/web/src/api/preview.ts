@@ -1043,6 +1043,13 @@ export function createPreviewApi(
       return project.active_tasks ?? [];
     },
     chatResources: cloud.api.listCloudAgents,
+    async triggerNodeUpdate(nodeId) {
+      const state=load(), node=state.nodes.find(n=>n.node_id===nodeId);
+      if(!node?.online||!node.owned||!node.node_update?.self_update)throw Error("device offline or unavailable");
+      node.update_status="checking";
+      save(state);listeners.forEach(listener=>listener());
+      return {node_id:nodeId,status:"checking"};
+    },
     async manageNodeCLI(nodeId,engine,action){
       const state=load(),node=state.nodes.find(n=>n.node_id===nodeId),row=node?.agent_probes?.find(p=>p.engine===engine);
       if(!node?.online||!row?.managed)throw Error("Device offline");

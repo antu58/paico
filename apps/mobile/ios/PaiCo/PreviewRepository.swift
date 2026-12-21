@@ -676,6 +676,7 @@ final class PreviewRepository: WorkspaceRepository {
         if state.workspace.defaultUploadNodeID == node.id { state.workspace.defaultUploadNodeID = DeviceFileRef.cloud }
     }
 
+    func checkClientUpdate(_ state: AppState, nodeID: String) async throws {}
     func autoUpdate(_ state: AppState, nodeID: String, index: Int, value: Bool) async throws {
         state.workspace.nodes[index].auto_update = value
     }

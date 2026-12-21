@@ -87,6 +87,7 @@ protocol WorkspaceRepository: AnyObject {
 
     // MARK: - Devices
     func deleteNode(_ state: AppState, node: Node) async throws
+    func checkClientUpdate(_ state: AppState, nodeID: String) async throws
     func autoUpdate(_ state: AppState, nodeID: String, index: Int, value: Bool) async throws
     func renameNode(_ state: AppState, nodeID: String, index: Int, value: String) async throws
     func defaultWorker(_ state: AppState, nodeID: String, index: Int, value: String?) async throws

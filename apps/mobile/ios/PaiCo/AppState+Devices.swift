@@ -61,9 +61,24 @@ extension AppState {
             try await reload(refreshNodes: true, refreshProfile: true)
         }
     }
+    func checkClientUpdate(_ node: Node) async {
+        guard let current = workspace.nodes.first(where: { $0.id == node.id && $0.created_at == node.created_at }),
+              current.canUpdateClient else { return }
+        await perform {
+            let owner = workspace.account?.subject
+            defer { requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true) }
+            try await endpoint.checkClientUpdate(self, nodeID: node.id)
+            // An event may already have delivered a newer stage before the receipt.
+            guard owner == workspace.account?.subject, let index = workspace.nodes.firstIndex(where: {
+                $0.id == current.id && $0.created_at == current.created_at && $0.online &&
+                $0.node_update == current.node_update && $0.update_status == current.update_status
+            }) else { return }
+            workspace.nodes[index].update_status = "checking"
+        }
+    }
     func setAutoUpdate(_ node: Node, enabled: Bool) async -> Bool {
         await perform {
-            guard let index = workspace.nodes.firstIndex(where: { $0.id == node.id && $0.owned == true && $0.node_update?.self_update == true }) else { throw SkiffError.invalidInput }
+            guard let index = workspace.nodes.firstIndex(where: { $0.id == node.id && $0.created_at == node.created_at && $0.canUpdateClient }) else { throw SkiffError.invalidInput }
             try await endpoint.autoUpdate(self, nodeID: node.id, index: index, value: enabled)
             try await reload(refreshNodes: true)
         }
@@ -125,10 +140,11 @@ extension AppState {
 
     func resetCardAgent(nodeID: String, agentID: String) throws -> NodeAgent {
         guard let node = workspace.nodes.first(where: { $0.id == nodeID }),
-              node.owned != false, let agent = node.registeredAgents.first(where: { $0.id == agentID && $0.engine == "codex" && $0.enabled }) else {
+              let agent = node.registeredAgents.first(where: { $0.id == agentID }) else {
             throw SkiffError.http(409, "CODEX_RESET_UNAVAILABLE")
         }
-        guard preview || node.online else { throw SkiffError.http(409, "CODEX_RESET_OFFLINE") }
+        guard node.online else { throw SkiffError.http(409, "CODEX_RESET_OFFLINE") }
+        guard node.canReadCards(agent) else { throw SkiffError.http(409, "CODEX_RESET_UNAVAILABLE") }
         return agent
     }
     func applyResetQuota(_ quota: AgentQuota?, nodeID: String, agentID: String) {

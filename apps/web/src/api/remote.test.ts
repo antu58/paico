@@ -1196,3 +1196,23 @@ it("posts a hidden upload shell and an idempotent lazy first message, then uses 
  ]);
  sessions=[];expect((await api.sync!({sessionIds:[id]})).sessions).toEqual([]);
 });
+
+it("posts one empty object for a manual node update and preserves 409 reasons",async()=>{
+  const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
+  vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
+  const checking={node_id:"test id",status:"checking"};
+  const calls=vi.fn().mockResolvedValueOnce(Response.json(checking,{status:202}))
+    .mockResolvedValueOnce(Response.json({error:"device already updating"},{status:409}))
+    .mockResolvedValueOnce(Response.json(checking))
+    .mockResolvedValueOnce(Response.json({...checking,node_id:"other"},{status:202}))
+    .mockResolvedValueOnce(Response.json({},{status:401}));
+  vi.stubGlobal("fetch",calls);
+  const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
+  expect(await api.triggerNodeUpdate("test id")).toEqual(checking);
+  expect(calls).toHaveBeenCalledExactlyOnceWith("/api/v1/nodes/test%20id/update",expect.objectContaining({method:"POST",body:"{}"}));
+  await expect(api.triggerNodeUpdate("test id")).rejects.toMatchObject({status:409,message:"device already updating"});
+  await expect(api.triggerNodeUpdate("test id")).rejects.toThrow("Invalid update response");
+  await expect(api.triggerNodeUpdate("test id")).rejects.toThrow("Invalid update response");
+  await expect(api.consumeResetCredit("test id","agent",null,"one")).rejects.toMatchObject({status:401});
+  expect(calls).toHaveBeenCalledTimes(5);
+});

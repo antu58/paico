@@ -1,0 +1,250 @@
+// Start VITE_MODE=preview Vite, set SKIFF_QA_URL and NODE_PATH for Playwright.
+// python3 tests/run.py ui/devices/update-reset.audit.cjs
+// Optional DEVICE_CASE=electron-dark (chrome|narrow|mobile|electron)-(light|dark).
+if (process.versions.electron) {
+  // Renderer only. Never load the real main process, preload, updater or local runner.
+  const {app, BrowserWindow} = require("electron");
+  app.whenReady().then(() => {
+    const window = new BrowserWindow({show:false, width:1240, height:880, frame:false});
+    window.loadURL("about:blank");
+  });
+  return;
+}
+
+const assert = require("node:assert/strict");
+const {join} = require("node:path");
+const {chromium, _electron} = require("playwright");
+const {resolveDesktopTestUserData, assertDesktopUserData} = require("../../../apps/desktop/test/auth-session-harness.cjs");
+const url = new URL(process.env.SKIFF_QA_URL || process.env.SKIFF_WEB_URL);
+assert.equal(url.hostname, "127.0.0.1");
+assert.equal(url.href, url.origin + "/");
+
+function preferences({theme,lang,desktop}) {
+  localStorage.setItem("skiff.theme",theme);
+  localStorage.setItem("skiff.language",lang);
+  if (desktop) window.skiffDesktop = {
+    isDesktop:true, hostname:"Studio 24", appVersion:"3.4.5",
+    windowChrome:{platform:"darwin",immersive:true,titleBarHeight:42,controlsSide:"left",insetLeft:75,insetRight:0},
+    runnerStatus:async()=>({running:true,configured:true,node_id:"node-mac"}),
+    serverSettings:async()=>({baseUrl:location.origin,clientId:"fixture",proxyMode:"system",proxyUrl:""}),
+    readAvatarCache:async()=>null,writeAvatarCache:async()=>true
+  };
+}
+
+async function prepare({lang,desktop,managed,countOnly}) {
+  const {api} = await import("/src/api/index.ts");
+  if (api.mode !== "preview") throw Error("Requires VITE_MODE=preview");
+  const {previewSeed} = await import("/src/api/seed.ts");
+  const key = "skiff.preview.v2";
+  const state = previewSeed(lang);
+  const device = s => s.nodes.find(n=>n.node_id==="node-mac");
+  const node = device(state);
+  node.name = "Studio 24";
+  node.local = desktop;
+  node.default_worker_engine = null;
+  Object.assign(node.node_update,{client_version:"3.4.5",recommended_version:"3.4.7"});
+  Object.assign(node.agents.find(a=>a.kind==="codex"),{ready:true,runnable:true,auth_status:"authenticated"});
+  const probe = node.agent_probes.find(p=>p.engine==="codex");
+  probe.version = "2.7.4";
+  if (managed) Object.assign(probe,{managed:true,status:"update_available",latest_version:"2.8.0"});
+  localStorage.setItem(key,JSON.stringify(state));
+
+  const {subscribe,resetCredits,consumeResetCredit,triggerNodeUpdate} = api;
+  const calls = window.calls = {reads:0,uses:[],updates:[]};
+  api.resetCredits = async (...args) => {
+    calls.reads++;
+    const data = await resetCredits(...args);
+    if (window.timeout) {
+      data.available_count = 0;
+      data.credits.forEach(c=>{ c.expires_at = 1; });
+    }
+    return countOnly ? {...data,credits:null} : data;
+  };
+  api.consumeResetCredit = async (...args) => {
+    calls.uses.push(args);
+    if (window.timeout) throw Error("CODEX_RESET_TIMEOUT");
+    return consumeResetCredit(...args);
+  };
+  api.triggerNodeUpdate = (...args) => { calls.updates.push(args); return triggerNodeUpdate(...args); };
+  api.subscribe = (user,signal,notify,...rest) => {
+    window.deviceEvent = (status,result) => {
+      const snapshot = JSON.parse(localStorage.getItem(key));
+      const n = device(snapshot);
+      n.update_status = status;
+      n.node_update.result = result;
+      localStorage.setItem(key,JSON.stringify(snapshot));
+      notify({type:"node.updated",user_id:user,resource_type:"node",resource_id:n.node_id,payload:{},
+        event_id:crypto.randomUUID(),occurred_at:new Date().toISOString()});
+    };
+    return subscribe(user,signal,notify,...rest);
+  };
+  await import("/src/main.tsx?device-audit");
+}
+
+async function check(page, platform, theme) {
+  const desktop = platform==="electron", mobile = platform==="mobile" || platform==="narrow";
+  const managed = desktop !== (theme==="dark"), lang = theme==="light"?"zh":"en";
+  const countOnly = platform==="mobile" && theme==="light";
+  const t = (zh,en) => lang==="zh"?zh:en;
+  const label = platform+"-"+theme;
+  const errors = [];
+  page.on("pageerror", e=>errors.push(e.message));
+  page.setDefaultTimeout(7000);
+  await page.emulateMedia({colorScheme:theme,reducedMotion:"reduce"});
+  // Prevent Vite from reloading a confirmation when another test file changes.
+  await page.routeWebSocket("**/*",()=>{});
+  // Delay mounting until the preview fixture and request counters are in place.
+  await page.route("**/*", route=>{
+    const request = new URL(route.request().url());
+    if (request.origin!==url.origin || /^\/(api|identity-api|oauth2|login|notifications|push|ws)\b/.test(request.pathname)) return route.abort();
+    if (request.pathname==="/src/main.tsx" && !request.searchParams.has("device-audit")) return route.fulfill({contentType:"text/javascript",body:""});
+    return route.continue();
+  });
+  await page.addInitScript(preferences,{theme,lang,desktop});
+  await page.goto(url.href);
+  await page.evaluate(prepare,{lang,desktop,managed,countOnly});
+  await page.locator('[data-auth-state="signed-in"]').waitFor();
+  const shot = async (step,surface)=>{
+    await page.mouse.move(1,1);
+    const path = join(process.env.SKIFF_QA_DIR,label,step+".png");
+    await page.screenshot({path,animations:"disabled",scale:"css"});
+    assert.ok(await surface.evaluate(el=>{
+      const b=el.getBoundingClientRect();
+      return b.x>=0 && b.y>=0 && b.right<=innerWidth+1 && b.bottom<=innerHeight+1 && el.scrollWidth<=el.clientWidth+1;
+    }),label+" "+step+" out of bounds");
+  };
+  const menu = page.locator(".agent-menu");
+  const dialog = page.locator("dialog[open]").last();
+  const button = (scope,name)=>scope.getByRole("button",{name,exact:true});
+  await button(page.locator(mobile?".mobile-nav":".rail"),t("设备","Devices")).click();
+  await page.locator(".device-node-card").filter({hasText:"Studio 24"}).click();
+  const detail = page.locator(".node-detail-main");
+  const more = detail.locator(".agent-more[aria-label^=Codex]");
+  await more.waitFor();
+  if (desktop) {
+    await page.locator(".workspace-titlebar").waitFor();
+    await detail.locator(".node-title-actions [role=switch]").waitFor();
+  }
+  assert.equal(await more.locator(".update-dot").count(),Number(managed));
+  assert.equal(await detail.locator(".node-more .update-dot").count(),1);
+  assert.doesNotMatch(await detail.innerText(),/3\.4\.5|2\.7\.4|2\.8\.0|自动更新|automatic updates|xhigh/i);
+  await detail.locator(".node-more").click();
+  await shot("device",menu);
+  await menu.getByText(t("客户端更新","Client update"),{exact:true}).click();
+  await dialog.getByText("3.4.5",{exact:false}).waitFor();
+  assert.doesNotMatch(await dialog.innerText(),/3\.4\.7/);
+  await shot("client",dialog);
+  const toggle = dialog.getByRole("switch");
+  await toggle.click();
+  await dialog.locator('[role=switch][aria-checked=true]').waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.calls.updates),[]);
+  assert.equal(await page.locator(".toast").count(),0);
+  await button(dialog,t("检查并更新","Check and update")).click();
+  await dialog.getByText(/正在检查|检查中|checking/i).first().waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.calls.updates),[["node-mac"]]);
+  assert.equal(await toggle.getAttribute("aria-checked"),"true");
+  assert.ok(await dialog.locator(".primary").isDisabled());
+  await page.evaluate(()=>window.deviceEvent("installing"));
+  await dialog.getByText(/安装|installing/i).first().waitFor();
+  await page.evaluate(()=>window.deviceEvent(undefined,"rolled_back"));
+  await dialog.getByText(/恢复|回滚|rolled back|restored/i).first().waitFor();
+  await shot("rollback",dialog);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({state:"hidden"});
+
+  await more.click();
+  if (!managed) {
+    const setDefault = button(menu,t("设为默认","Set as default"));
+    await setDefault.click();
+    await detail.locator(".agent-default-pill").waitFor();
+    await page.locator(".toast").waitFor({state:"hidden"});
+    await more.click();
+    assert.equal(await setDefault.count(),0);
+  }
+  await menu.getByText(/2\.7\.4/).waitFor();
+  if (managed) {
+    assert.match(await menu.innerText(),/2\.8\.0/);
+    assert.match(await menu.locator("button").last().innerText(),/卸载|Uninstall/);
+  }
+  await shot("agent",menu);
+  const view = button(menu,t("查看重置卡","View reset cards"));
+  await view.click();
+  const use = button(dialog,t("使用重置卡","Use reset card"));
+  await use.waitFor();
+  const choices = dialog.getByRole("radio");
+  assert.equal(await choices.count(),countOnly?0:2);
+  if (!countOnly) await choices.nth(1).click();
+  assert.match(await dialog.innerText(),/78%/);
+  assert.match(await dialog.innerText(),/46%/);
+  await shot("cards",dialog);
+  assert.deepEqual(await page.evaluate(()=>window.calls),{reads:1,uses:[],updates:[["node-mac"]]});
+  await use.click();
+  assert.match(await dialog.innerText(),/Studio 24/);
+  await shot("confirm",dialog);
+  await button(dialog,t("取消","Cancel")).click();
+  assert.deepEqual(await page.evaluate(()=>window.calls.uses),[]);
+  await use.click();
+  await button(dialog,t("确认使用","Confirm")).click();
+  const toast = page.locator('.toast[data-tone=success]').filter({hasText:t("Codex 额度已重置","Codex quota reset")});
+  await toast.waitFor();
+  assert.equal(await dialog.count(),0);
+  assert.ok(await detail.isVisible());
+  assert.equal((await toast.boundingBox()).y,64);
+  await shot("success",toast);
+  const uses = await page.evaluate(()=>window.calls.uses);
+  assert.equal(uses.length,1);
+  assert.deepEqual(uses[0].slice(0,3),["node-mac","agent-mac-codex",countOnly?null:"preview-card-2"]);
+  assert.ok(uses[0][3]);
+  const quota = await page.evaluate(()=>{
+    const snapshot = JSON.parse(localStorage.getItem("skiff.preview.v2"));
+    const [receipt] = Object.values(snapshot.reset_attempts);
+    return receipt.quota.windows.map(w=>(100-w.used_percent)+"%");
+  });
+  const codex = detail.locator(".agent-compact-row").filter({has:page.locator(".agent-more[aria-label^=Codex]")});
+  assert.deepEqual(await codex.locator(".quota-percent").allTextContents(),quota);
+  if (label==="mobile-dark") {
+    await toast.locator(".toast-close").click();
+    await more.click();
+    await view.click();
+    await use.click();
+    const reads = await page.evaluate(()=>{ window.timeout=true; return window.calls.reads; });
+    await button(dialog,"Confirm").click();
+    await dialog.getByText(/Result unknown/).waitFor();
+    await shot("unknown",dialog);
+    await button(dialog,"Check again").click();
+    await dialog.getByText("Expired").first().waitFor();
+    assert.ok(await use.isDisabled());
+    assert.deepEqual(await page.evaluate(()=>[window.calls.reads,window.calls.uses.length]),[reads+1,2]);
+    await shot("expired",dialog);
+  }
+  assert.deepEqual(errors,[]);
+  console.log("PASS",label,managed?"managed":"ordinary");
+}
+
+async function run(platform,theme) {
+  const desktop = platform==="electron";
+  const width = {chrome:1280,mobile:390,narrow:320}[platform];
+  const profile = desktop && resolveDesktopTestUserData();
+  let app;
+  try {
+    app = desktop ? await _electron.launch({executablePath:require("../../../apps/desktop/node_modules/electron"),
+      args:[__filename,"--user-data-dir="+profile.userData]}) : await chromium.launch({channel:"chrome",
+      args:platform==="narrow"?["--blink-settings=minimumFontSize=17,minimumLogicalFontSize=17"]:[]});
+    if (desktop) await assertDesktopUserData(app,profile.userData);
+    const page = desktop ? await app.firstWindow() : await app.newPage({
+      viewport:{width,height:width===320?568:844},hasTouch:width<768,isMobile:width<768});
+    await check(page,platform,theme);
+  } finally {
+    await app?.close();
+    if (profile) profile.cleanup();
+  }
+}
+(async()=>{
+  let count=0;
+  for (const platform of ["chrome","mobile","narrow","electron"]) for (const theme of ["light","dark"]) {
+    if (process.env.DEVICE_CASE && process.env.DEVICE_CASE!==platform+"-"+theme) continue;
+    await run(platform,theme);
+    count++;
+  }
+  assert.ok(count,"Unknown DEVICE_CASE");
+})().catch(e=>{ console.error(e); process.exitCode=1; });

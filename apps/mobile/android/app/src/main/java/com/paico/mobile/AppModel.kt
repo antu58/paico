@@ -2113,6 +2113,31 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             ?: throw ApiFailure(404)
         setDefaultWorker(current, engine)
     }
+    internal fun updateClient(node: Node) = launchAction(quiet = true, onFailure = { e ->
+        val reason = (e as? ApiFailure)?.body?.str("error").orEmpty()
+        when {
+            reason == "device already updating" -> showOperationToast("设备正在更新", "The device is already updating")
+            reason.startsWith("UNSUPPORTED") -> showOperationToast("请在电脑上手动更新", "Update manually on the computer", true)
+            reason == "device disconnected" || reason == "device offline or unavailable" ->
+                showOperationToast("设备已断开，请重新连接后再试", "Device disconnected. Reconnect and try again.", true)
+            e is ApiFailure && e.status == 404 -> showOperationToast("找不到这台设备", "Device not found", true)
+            else -> showOperationToast("检查更新失败，请重试", "Could not check for updates. Try again.", true)
+        }
+        requestWorkspaceSync(refreshNodes = true)
+    }) {
+        val repo = repository ?: return@launchAction
+        val target = workspace.nodes.firstOrNull { it.node_id == node.node_id && it.created_at == node.created_at && it.canUpdateClient }
+            ?: return@launchAction
+        repo.updateClient(target)
+        snapshotLock.withLock {
+            if (repository !== repo) return@launchAction
+            // A node.updated refresh may already have advanced past checking.
+            workspace = workspace.copy(nodes = workspace.nodes.map {
+                if (it === target) it.copy(update_status = "checking") else it
+            })
+        }
+        requestWorkspaceSync(refreshNodes = true)
+    }
     fun autoUpdate(node: Node, enabled: Boolean) = mutate(refreshNodes = true) { setAutoUpdate(node, enabled) }
     fun renameNode(node: Node, alias: String) = launchAction {
         val repo = repository ?: return@launchAction

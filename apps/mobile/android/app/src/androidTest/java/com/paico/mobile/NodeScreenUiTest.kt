@@ -194,21 +194,94 @@ class NodeScreenUiTest {
     @Test fun remoteUpdatePreference() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
-        compose.enterPreviewIfSignedOut(model)
+        val preview = PreviewEndpoint(false)
+        var updates = 0
+        var autoChanges = 0
+        val reconnect = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val endpoint = object : Endpoint {
+            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                if (path == "/api/v1/nodes/demo-mac/update") {
+                    assertEquals("POST", method)
+                    assertEquals(json(), body)
+                    updates++
+                }
+                if (method == "PATCH") {
+                    assertEquals(setOf("auto_update"), body?.keySet())
+                    autoChanges++
+                }
+                val result = preview.request(path, method, body)
+                if (updates == 1 && path.startsWith("/api/v1/workspace?")) {
+                    reconnect.await()
+                    val row = result.asJsonObject.rows("nodes").first { it.str("node_id") == "demo-mac" }
+                    row.remove("update_status")
+                    row.obj("node_update")!!.addProperty("result", "rolled_back")
+                }
+                return result
+            }
+        }
+        compose.runOnIdle { model.enterPreview(endpoint) }
         compose.waitUntil(10_000) { model.preview && !model.busy }
         compose.runOnIdle { model.changeLanguage(Language.zh); model.page = Page.Nodes }
         compose.onNodeWithTag("node-row-demo-mac").performScrollTo().performClick()
+        fun mac() = model.workspace.nodes.first { it.node_id == "demo-mac" }
         for (theme in listOf(Appearance.light, Appearance.dark)) {
-            compose.runOnIdle { model.changeAppearance(theme) }
-            compose.onNodeWithText("有新版本").assertIsDisplayed()
-            val enabled = model.workspace.nodes.first { it.node_id == "demo-mac" }.auto_update
+            val en = theme == Appearance.dark
+            compose.runOnIdle { model.changeAppearance(theme); model.changeLanguage(if (en) Language.en else Language.zh) }
+            compose.onNodeWithTag("node-auto-update").assertDoesNotExist()
+            compose.onNodeWithTag("node-more-menu").performClick()
+            compose.onNodeWithTag("node-action-Update").assertIsDisplayed()
+            captureUxScreenshot("node-update-menu-${theme.name}")
+            compose.onNodeWithTag("node-action-Update").performClick()
+            val enabled = mac().auto_update
             compose.onNodeWithTag("node-auto-update").performClick()
-            compose.waitUntil(10_000) { model.workspace.nodes.first { it.node_id == "demo-mac" }.auto_update != enabled }
-            compose.waitForIdle()
-            compose.onNodeWithText("/Users/demo/Projects").assertIsDisplayed()
-            compose.onNodeWithText("请在这台电脑上选择文件夹").assertIsDisplayed()
+            compose.waitUntil(10_000) { !model.busy && mac().auto_update != enabled }
+            compose.onNodeWithText("2.4.8").assertIsDisplayed()
+            compose.onNodeWithText(if (en) "Updated" else "已更新").assertDoesNotExist()
             captureUxScreenshot("node-update-${theme.name}")
+            if (en) {
+                compose.onNodeWithTag("check-update").performClick()
+                compose.waitUntil(10_000) { mac().update_status == "checking" }
+                compose.onNodeWithTag("check-update").assertIsNotEnabled()
+                compose.onNodeWithText("Client updated").assertDoesNotExist()
+                captureUxScreenshot("node-checking")
+                reconnect.complete(Unit)
+                compose.waitUntil(10_000) { mac().node_update?.result == "rolled_back" }
+                compose.onAllNodesWithText("Update incomplete.", substring = true).onLast().assertIsDisplayed()
+                captureUxScreenshot("node-rollback")
+                assertEquals(1, updates)
+                assertEquals(2, autoChanges)
+                assertFalse(mac().auto_update)
+            }
+            compose.onNodeWithTag("update-close").performClick()
+            compose.onNodeWithText("/Users/demo/Projects").performScrollTo().assertIsDisplayed()
         }
+    }
+
+    @Test fun clientUpdateConflict() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        val preview = PreviewEndpoint(false)
+        var updates = 0
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                if (path.endsWith("/update")) {
+                    updates++
+                    throw ApiFailure(409, json("error" to "device disconnected"))
+                }
+                return preview.request(path, method, body)
+            }
+        }
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.changeLanguage(Language.zh); model.changeAppearance(Appearance.dark); model.enterPreview(endpoint) }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.page = Page.Nodes }
+        compose.onNodeWithTag("node-row-demo-mac").performScrollTo().performClick()
+        compose.onNodeWithTag("node-more-menu").performClick()
+        compose.onNodeWithTag("node-action-Update").performClick()
+        compose.onNodeWithTag("check-update").performClick()
+        compose.onNodeWithText("设备已断开，请重新连接后再试").assertIsDisplayed()
+        compose.onNodeWithTag("node-auto-update").assertIsOff()
+        assertEquals(1, updates)
+        captureUxScreenshot("node-update-conflict")
     }
 
     @Test fun desktopWithoutCLIAndAuthenticationFailure() {

@@ -340,6 +340,7 @@ struct NamedRef: Codable, Identifiable, Equatable { var id: String; var name: St
 struct NodeUpdate: Codable, Equatable {
     let compatibility: String
     let self_update: Bool?
+    var client_version: String?
     var result: String?
 }
 
@@ -351,6 +352,18 @@ struct Node: Codable, Identifiable, Equatable {
     var node_update: NodeUpdate? = nil
     var auto_update: Bool? = nil
     var update_status: String? = nil
+    var supportsClientUpdate: Bool { type == "desktop" && owned == true && node_update?.self_update == true }
+    var updating: Bool { ![nil, "current", "failed"].contains(update_status) }
+    var canUpdateClient: Bool { supportsClientUpdate && online && !updating && !managedCLIs.contains(where: \.running) }
+    var clientUpdateAvailable: Bool {
+        canUpdateClient && node_update?.compatibility == "update_available" && update_status == nil && node_update?.result == nil
+    }
+    var updateStage: String? { online ? update_status ?? node_update?.result : nil }
+    func canReadCards(_ agent: NodeAgent) -> Bool {
+        owned == true && !isCloud && supportsAgents && online && agent.engine == "codex" &&
+            agent.enabled && agent.ready && agent.auth_status != "unauthenticated" &&
+            probe(agent.engine)?.runnable != false && probe(agent.engine)?.running != true
+    }
     var supports_agents: Bool? = nil
     var supports_file_transfer: Bool? = nil
     var supports_terminal: Bool? = nil
@@ -597,11 +610,16 @@ struct CodexResetCredit: Codable, Identifiable, Equatable {
     var granted_at: Int64
     var expires_at: Int64?
     var available: Bool {
-        status == "available" && (expires_at.map { TimeInterval($0) > Date().timeIntervalSince1970 } ?? true)
+        !id.isEmpty && reset_type == "codexRateLimits" && status == "available" && (expires_at.map { TimeInterval($0) > Date().timeIntervalSince1970 } ?? true)
     }
 }
 struct CodexResetCredits: Codable, Equatable {
     var available_count: Int
+    func canUse(_ id: String?) -> Bool {
+        guard available_count > 0 else { return false }
+        guard let credits else { return id == nil }
+        return credits.contains { $0.id == id && $0.available }
+    }
     var credits: [CodexResetCredit]?
     var quota: AgentQuota?
 }
@@ -609,7 +627,7 @@ enum CodexResetOutcome: String, Codable {
     case reset, nothingToReset, noCredit, alreadyRedeemed
     @MainActor func message(_ p: Preferences) -> String {
         switch self {
-        case .reset: p.text("已使用重置卡，Codex 额度已重置", "Reset card used. Codex quota has been reset.")
+        case .reset: p.text("Codex 额度已重置", "Codex quota reset")
         case .nothingToReset: p.text("当前额度暂无需重置", "Current quota does not need resetting.")
         case .noCredit: p.text("暂无可用重置卡", "No reset cards available")
         case .alreadyRedeemed: p.text("该重置卡已使用", "This reset card has already been used.")
@@ -2282,7 +2300,7 @@ struct Workspace: Equatable {
                          default_worker_engine: "codex",
                          agent_probes: [.preview("codex", found: true, available: true), .preview("agy", found: true, available: true)], tools: [.preview(.loggedIn)]),
                    .init(node_id: "preview-mac", name: "Mac Studio", online: true, engines: ["agy", "codex", "claude"],
-                         alias: "Studio Workspace", device_type: "desktop", osVersion: "macOS 15.4", node_update: .init(compatibility: "update_available", self_update: true), supports_agents: true, supports_file_transfer: true, supports_terminal: true, supports_remote_desktop: true, owned: true,
+                         alias: "Studio Workspace", device_type: "desktop", osVersion: "macOS 15.4", node_update: .init(compatibility: "update_available", self_update: true, client_version: "2.4.0"), supports_agents: true, supports_file_transfer: true, supports_terminal: true, supports_remote_desktop: true, owned: true,
                          agents: [.init(id: "preview-agy", engine: "agy", name: "Agy", ready: true, quota: agyQuota, model: "gemini-4-neon-high", thinking: "high"),
                                   .init(id: "preview-codex", engine: "codex", name: "Codex — Long-running engineering workspace assistant", ready: true, quota: codexQuota, model: "gpt-6.2-sol", thinking: "xhigh"),
                                   .init(id: "preview-claude", engine: "claude", name: CloudEngine.claude.title, ready: true),

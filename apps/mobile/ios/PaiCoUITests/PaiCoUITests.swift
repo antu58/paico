@@ -1639,6 +1639,8 @@ final class PaiCoUITests: XCTestCase {
             let zh = language == "zh"
             app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
                                    "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            let managed = theme == "dark"
+            if managed { app.launchArguments += ["--preview-managed-codex", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
             if phone { app.buttons["skiff-phone-tab-nodes"].tap() }
@@ -1646,35 +1648,48 @@ final class PaiCoUITests: XCTestCase {
             let mac = app.buttons["skiff-node-row-preview-mac"]
             XCTAssertTrue(mac.waitForExistence(timeout: 8))
             mac.tap()
-            // The preview initially selects Codex. Change away and back to
-            // verify the live default-badge rearrangement, not just a fixture.
-            let agyMenu = app.buttons["skiff-agent-menu-preview-agy"]
-            XCTAssertTrue(agyMenu.waitForExistence(timeout: 5))
-            agyMenu.tap()
-            let setDefault = app.buttons[zh ? "设为默认" : "Set as default"]
-            XCTAssertTrue(setDefault.waitForExistence(timeout: 5))
-            setDefault.tap()
-            XCTAssertTrue(app.staticTexts["skiff-agent-default-preview-agy"].waitForExistence(timeout: 5))
-            let more = app.buttons["skiff-agent-menu-preview-codex"]
+            let more = app.buttons[managed ? "skiff-managed-menu-codex" : "skiff-agent-menu-preview-codex"]
             XCTAssertTrue(more.waitForExistence(timeout: 8))
+            if !managed {
+                // Check the menu after changing the default twice.
+                let setDefault = app.buttons[zh ? "设为默认" : "Set as default"]
+                for engine in ["agy", "codex"] {
+                    let menu = app.buttons["skiff-agent-menu-preview-" + engine]
+                    if !menu.isHittable { app.swipeUp() }
+                    menu.tap()
+                    XCTAssertTrue(setDefault.waitForExistence(timeout: 5))
+                    setDefault.tap()
+                    XCTAssertTrue(app.staticTexts["skiff-agent-default-preview-" + engine].waitForExistence(timeout: 5))
+                }
+            }
             if !more.isHittable { app.swipeUp() }
             more.tap()
-            XCTAssertTrue(setDefault.waitForExistence(timeout: 5))
-            setDefault.tap()
-            XCTAssertTrue(app.staticTexts["skiff-agent-default-preview-codex"].waitForExistence(timeout: 5))
-            XCTAssertTrue(more.isHittable)
-            more.tap()
-            let reset = app.buttons[zh ? "重置卡" : "Reset cards"]
+            let reset = app.buttons[zh ? "查看重置卡" : "View reset cards"]
             XCTAssertTrue(reset.waitForExistence(timeout: 5))
             screenshot("Codex default menu " + language + "-" + theme)
             reset.tap()
-            let use = app.buttons[zh ? "使用" : "Use"].firstMatch
+            let use = app.buttons[zh ? "使用重置卡" : "Use reset card"].firstMatch
             XCTAssertTrue(use.waitForExistence(timeout: 8))
+            let count = app.staticTexts["reset-card-count"]
+            XCTAssertEqual(count.label, zh ? "2 张" : "2")
+            let choice = app.buttons["reset-card-choice-1"]
+            choice.tap()
+            XCTAssertTrue(choice.isSelected)
             screenshot("Codex reset cards " + language + "-" + theme)
             use.tap()
-            XCTAssertTrue(app.staticTexts["reset-cards-notice"].waitForExistence(timeout: 8))
-            XCTAssertEqual(app.staticTexts["reset-cards-notice"].label, zh ? "已使用重置卡，Codex 额度已重置" : "Reset card used. Codex quota has been reset.")
-            app.buttons[zh ? "关闭" : "Close"].tap()
+            let alert = app.alerts.firstMatch
+            XCTAssertTrue(alert.waitForExistence(timeout: 5))
+            screenshot("Codex confirm " + language + "-" + theme)
+            alert.buttons[zh ? "取消" : "Cancel"].tap()
+            XCTAssertTrue(choice.isSelected)
+            XCTAssertEqual(count.label, zh ? "2 张" : "2")
+            use.tap()
+            alert.buttons[zh ? "确认使用" : "Confirm"].tap()
+            let toast = app.staticTexts["skiff-operation-toast"].firstMatch
+            XCTAssertTrue(toast.waitForExistence(timeout: 3))
+            XCTAssertEqual(toast.label, zh ? "Codex 额度已重置" : "Codex quota reset")
+            XCTAssertTrue(use.waitForNonExistence(timeout: 3))
+            screenshot("Codex success " + language + "-" + theme)
             let quota = app.staticTexts["skiff-agent-quota-preview-codex-0-percentage"]
             XCTAssertTrue(quota.waitForExistence(timeout: 5))
             XCTAssertEqual(quota.label, zh ? "剩余 100%" : "100% left")
@@ -3143,23 +3158,43 @@ final class PaiCoUITests: XCTestCase {
     }
 
     @MainActor func testRemoteUpdatePreference() {
+        continueAfterFailure = false
         let app = XCUIApplication()
-        defer { app.terminate() }
-        for theme in ["light", "dark"] {
-            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme]
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for (language, theme) in [("zh", "light"), ("en", "dark")] {
+            let zh = language == "zh"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme]
+            if !zh { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
-            app.buttons[UIDevice.current.userInterfaceIdiom == .phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
+            app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
             app.buttons["skiff-node-row-preview-mac"].tap()
             let toggle = app.switches["node-auto-update"].firstMatch
+            XCTAssertTrue(app.staticTexts["/Users/demo/Projects"].waitForExistence(timeout: 6))
+            XCTAssertFalse(toggle.exists)
+            app.buttons["skiff-node-more"].tap()
+            let item = app.buttons[zh ? "客户端更新" : "Client update"]
+            XCTAssertTrue(item.waitForExistence(timeout: 5))
+            screenshot("Client menu " + theme)
+            item.tap()
             XCTAssertTrue(toggle.waitForExistence(timeout: 8))
-            XCTAssertTrue(app.staticTexts["有新版本"].exists)
+            XCTAssertTrue(app.staticTexts[zh ? "有可用更新" : "Update available"].exists)
             XCTAssertEqual(toggle.value as? String, "0")
-            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
-            XCTAssertEqual(toggle.value as? String, "1")
-            XCTAssertTrue(app.staticTexts["/Users/demo/Projects"].exists)
-            XCTAssertTrue(app.staticTexts["请在这台电脑上选择文件夹"].exists)
-            screenshot("Remote update " + theme)
+            if zh { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
+            screenshot("Client update " + theme)
+            let update = app.buttons[zh ? "检查并更新" : "Check and update"]
+            update.tap()
+            XCTAssertTrue(app.staticTexts[zh ? "正在检查更新…" : "Checking for updates…"].firstMatch.waitForExistence(timeout: 4))
+            XCTAssertFalse(update.isEnabled)
+            XCTAssertEqual(toggle.value as? String, zh ? "1" : "0")
+            screenshot("Client checking " + theme)
+            app.buttons[zh ? "关闭" : "Close"].tap()
+            XCTAssertTrue(app.staticTexts["node-update-notice"].waitForExistence(timeout: 5))
+            XCTAssertFalse(toggle.exists)
+            screenshot("Client detail " + theme)
             app.terminate()
         }
     }
@@ -5002,10 +5037,10 @@ final class VisualRedesignShowcaseUITests: XCTestCase {
                 if codexMenu.waitForExistence(timeout: 5) {
                     if !codexMenu.isHittable { app.swipeUp() }
                     codexMenu.tap()
-                    let reset = app.buttons[zh ? "重置卡" : "Reset cards"]
+                    let reset = app.buttons[zh ? "查看重置卡" : "View reset cards"]
                     if reset.waitForExistence(timeout: 4) {
                         reset.tap()
-                        XCTAssertTrue(app.buttons[zh ? "使用" : "Use"].firstMatch.waitForExistence(timeout: 8))
+                        XCTAssertTrue(app.buttons[zh ? "使用重置卡" : "Use reset card"].firstMatch.waitForExistence(timeout: 8))
                         snap("07_codex_reset_cards_\(language)_\(theme)")
                         app.buttons[zh ? "关闭" : "Close"].tap()
                     }

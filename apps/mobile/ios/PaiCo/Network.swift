@@ -728,6 +728,13 @@ actor AuthService {
         }
         // Don't discard a late start receipt here: the controller uses its ID to cancel.
     }
+    func deviceCommand(_ path: String, fields: [String: Any]) async throws -> (Data, HTTPURLResponse) {
+        guard path.hasPrefix("/api/v1/nodes/") else { throw SkiffError.invalidResponse }
+        let body = try JSONSerialization.data(withJSONObject: fields)
+        return try await authorized(replay: false) { token in
+            try await http.response(path, method: "POST", body: body, token: token)
+        }
+    }
     func binary(_ path: String, method: String = "GET", body: Data? = nil, headers: [String: String] = [:], contentType: String = "application/octet-stream") async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("/api/") else { throw SkiffError.invalidResponse }
         return try await authorized { token in
@@ -761,6 +768,13 @@ struct Repository {
         let response: Response = try await write(Self.base + "/nodes/" + HTTPClient.segment(nodeID) + "/probe-agents", "POST")
         return response.agent_probes
     }
+    func checkClientUpdate(nodeID: String) async throws {
+        struct Receipt: Decodable { let node_id: String; let status: String }
+        let path = Self.base + "/nodes/" + HTTPClient.segment(nodeID) + "/update"
+        let (data, response) = try await auth.deviceCommand(path, fields: [:])
+        let receipt = try JSONDecoder().decode(Receipt.self, from: data)
+        guard response.statusCode == 202, receipt.node_id == nodeID, receipt.status == "checking" else { throw SkiffError.invalidResponse }
+    }
     private func resetCreditsPath(_ node: String, _ agent: String) -> String {
         Self.base + "/nodes/" + HTTPClient.segment(node) + "/agents/" + HTTPClient.segment(agent) + "/reset-credits"
     }
@@ -768,8 +782,9 @@ struct Repository {
         try await get(resetCreditsPath(node, agent))
     }
     func consumeResetCredit(node: String, agent: String, creditID: String?, idempotencyKey: String) async throws -> CodexResetResult {
-        try await write(resetCreditsPath(node, agent) + "/consume", "POST",
-                        ["credit_id": creditID as Any? ?? NSNull(), "idempotency_key": idempotencyKey])
+        let (data, _) = try await auth.deviceCommand(resetCreditsPath(node, agent) + "/consume",
+                                                    fields: ["credit_id": creditID as Any? ?? NSNull(), "idempotency_key": idempotencyKey])
+        return try JSONDecoder().decode(CodexResetResult.self, from: data)
     }
     struct Snapshot: Decodable {
         var cursor: String?

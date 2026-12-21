@@ -130,7 +130,7 @@ internal fun selectedAgent(agents: List<Agent>, key: String): Agent? {
     val engine = key.substringAfter(':', "")
     return if (node.isNotBlank() && engine.isNotBlank()) Agent(node, engine, "$node / $engine", false) else null
 }
-data class NodeUpdate(val compatibility: String, val self_update: Boolean = false, val result: String? = null)
+data class NodeUpdate(val compatibility: String, val self_update: Boolean = false, val result: String? = null, val client_version: String? = null)
 
 data class Node(val node_id: String, val name: String, val online: Boolean, val engines: List<String>,
                 val device_type: String = if (node_id == "cloud") "cloud" else "server",
@@ -1095,7 +1095,7 @@ class Repository(
     internal suspend fun chatResources() = CloudCatalog.from(cloudObject("/chat-resources"))
     private fun resetCreditsPath(node: String, agent: String) = "/nodes/${enc(node)}/agents/${enc(agent)}/reset-credits"
     suspend fun resetCredits(node: String, agent: String): CodexResetCredits =
-        CodexResetCredits.from(objectAt(resetCreditsPath(node, agent)))
+        CodexResetCredits.from(endpoint.request("/api/v1" + resetCreditsPath(node, agent)).asJsonObject)
     suspend fun consumeResetCredit(node: String, agent: String, creditId: String?, idempotencyKey: String): CodexResetResult =
         CodexResetResult.from(objectAt(resetCreditsPath(node, agent) + "/consume", "POST",
             json("credit_id" to creditId, "idempotency_key" to idempotencyKey)))
@@ -1104,6 +1104,11 @@ class Repository(
         val selected = engine?.ifBlank { null }
         require(selected == null || node.defaultWorkerCandidates.any { it.engine == selected })
         objectAt("/nodes/${enc(node.node_id)}", "PATCH", json("default_worker_engine" to selected))
+    }
+    suspend fun updateClient(node: Node) {
+        require(node.canUpdateClient)
+        val result = objectAt("/nodes/${enc(node.node_id)}/update", "POST", json())
+        check(result.str("node_id") == node.node_id && result.str("status") == "checking")
     }
     suspend fun setAutoUpdate(node: Node, enabled: Boolean) {
         require(node.owned == true && node.node_update?.self_update == true)

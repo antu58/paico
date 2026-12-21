@@ -67,13 +67,14 @@ internal fun nodeDetailSections(node: Node): List<NodeDetailSection> = buildList
     if (node.isCloud && node.showsDeviceTools) add(NodeDetailSection.ThirdPartyTools)
 }
 
-internal enum class NodeDetailAction { SendFile, ReceiveFolder, ResetReceiveFolder, ConnectionSettings, Terminal, Desktop, Rename, Delete }
+internal enum class NodeDetailAction { Update, SendFile, ReceiveFolder, ResetReceiveFolder, ConnectionSettings, Terminal, Desktop, Rename, Delete }
 
 internal fun nodeDetailActions(
     node: Node, hasOperations: Boolean, localNode: String?,
     hasCustomReceiveFolder: Boolean = false
 ): List<NodeDetailAction> = buildList {
     if (node.isTemporary) return@buildList
+    if (node.isPhysical && node.owned == true && node.device_type in setOf("desktop", "server")) add(NodeDetailAction.Update)
     if (hasOperations && !node.isCloud) {
         if (node.canTransfer) {
             if (node.node_id == localNode) {
@@ -91,6 +92,9 @@ internal fun nodeDetailActions(
     if (node.owned == true && !node.isCloud) add(NodeDetailAction.Delete)
 }
 
+private fun moreDescription(model: AppModel, update: Boolean) =
+    if (update) model.t("更多操作，有可用更新", "More actions, update available") else model.t("更多操作", "More actions")
+
 @Composable
 internal fun NodeMoreMenu(
     model: AppModel, node: Node, ops: NodeOperations?, modifier: Modifier = Modifier,
@@ -102,19 +106,22 @@ internal fun NodeMoreMenu(
     }
     if (actions.isEmpty()) return
     var expanded by remember(node.node_id) { mutableStateOf(false) }
+    val hasUpdate = !quick && node.hasClientUpdate
     Box(modifier) {
         LinearIconAction(
             glyph = "⋯",
-            description = model.t("更多操作", "More actions"),
+            description = moreDescription(model, hasUpdate),
             onClick = { expanded = true },
             modifier = Modifier.testTag(if (quick) "node-quick-" + node.node_id else "node-more-menu")
         )
+        if (hasUpdate) UpdateDot()
         LinearDropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             actions.forEachIndexed { index, action ->
                 if (index > 0 && action == (if (quick) NodeDetailAction.Rename else NodeDetailAction.Delete)) {
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
                 }
                 val label = when (action) {
+                    NodeDetailAction.Update -> model.t("客户端更新", "Client update")
                     NodeDetailAction.SendFile -> if (quick) model.t("发文件", "Send file") else model.t("发送文件", "Send file")
                     NodeDetailAction.ReceiveFolder -> model.t("选择接收目录", "Receive folder")
                     NodeDetailAction.ResetReceiveFolder -> model.t("恢复默认接收目录", "Reset receive folder")
@@ -134,7 +141,7 @@ internal fun NodeMoreMenu(
                 }
                 val subtitle = if (action == NodeDetailAction.ReceiveFolder) {
                     ops?.tree?.let { android.net.Uri.parse(it).lastPathSegment } ?: "Downloads/Skiff"
-                } else null
+                } else if (action == NodeDetailAction.Update && hasUpdate) model.t("有更新", "Update available") else null
                 LinearDropdownItem(
                     text = label,
                     subtitle = subtitle,
@@ -395,13 +402,21 @@ private fun AgentBadge(label: String, highlighted: Boolean = false) {
 }
 
 @Composable
+internal fun VersionLabel(name: String, version: String) {
+    Text("$name · $version", Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        style = MaterialTheme.typography.labelMedium, color = linear.secondary)
+}
+
+@Composable
 internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login: () -> Unit,
-                           edit: ((NodeAgent) -> Unit)? = null, reset: ((NodeAgent) -> Unit)? = null) {
+                           edit: ((NodeAgent) -> Unit)? = null, reset: (NodeAgent) -> Unit) {
     val engine = probe.engine
     val name = externalAgents.first { it.first == engine }.second
     val agent = node.externalAgent(engine)
     val current = node.default_worker_engine == engine
-    val enabled = node.online && !model.busy
+    val enabled = node.online && node.owned == true && !model.busy && !node.updating
+    val canUpdate = enabled && node.node_update?.compatibility != "update_required" && !probe.running
+    val hasUpdate = canUpdate && probe.updatable && probe.latest_version.isNotBlank() && probe.latest_version != probe.version
     var menu by remember(engine) { mutableStateOf(false) }
     var confirm by remember(engine) { mutableStateOf(false) }
     val progress = probe.progress
@@ -414,8 +429,8 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
         "busy" -> model.t("正在使用", "In use")
         "storage" -> model.t("请检查磁盘空间和权限", "Check disk space and permissions")
         "" -> when {
-            probe.updatable -> model.t("有更新", "Update available")
-            probe.ready -> model.t("可用", "Ready")
+            probe.status == "update_required" -> model.t("需更新", "Update required")
+            probe.ready -> ""
             probe.found -> model.t("需登录", "Sign-in required")
             else -> model.t("未安装", "Not installed")
         }
@@ -437,37 +452,51 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = linear.ink)
-                Text(listOf(label, probe.version, probe.latest_version.takeIf { probe.updatable && it.isNotBlank() }?.let { "→ $it" }.orEmpty())
-                    .filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                if (label.isNotBlank()) Text(label, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
                 if (probe.ready && agent?.enabled == true && edit != null) {
-                    val detail = listOfNotNull(agent.model, agent.thinking, model.t("默认执行", "Default").takeIf { current }).joinToString(" · ")
+                    val thinking = agent.thinking?.takeIf { it.isNotBlank() }?.let { thinkingLabel(it, model.display.english()) }
+                    val detail = listOfNotNull(agent.model?.takeIf { it.isNotBlank() }, thinking,
+                        model.t("默认执行", "Default").takeIf { current }).joinToString(" · ")
                     if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
                 }
             }
-            if (probe.updatable && !probe.running) LinearTextButton({ model.manageCLI(node, engine, "update") }, enabled = enabled) { Text(model.t("更新", "Update")) }
             when (probe.primaryAction) {
                 "cancel" -> LinearTextButton({ model.manageCLI(node, engine, "cancel") }, enabled = enabled) { Text(model.t("取消", "Cancel")) }
                 "toggle" -> LinearSwitch(checked = agent?.enabled == true, enabled = enabled,
                     onCheckedChange = { model.toggleAgent(node, engine, it) },
                     modifier = Modifier.testTag("agent-switch-$engine").semantics { contentDescription = name })
                 "login" -> LinearTextButton(login, enabled = enabled && node.canTerminal) { Text(model.t("登录", "Sign in")) }
-                "install" -> LinearTextButton({ model.manageCLI(node, engine, "install") }, enabled = enabled) {
-                    Text(if (probe.found) model.t("重装", "Reinstall") else model.t("安装", "Install"))
+                "install" -> if (!probe.found) LinearTextButton({ model.manageCLI(node, engine, "install") }, enabled = enabled) {
+                    Text(model.t("安装", "Install"))
                 }
             }
             if (probe.found && !probe.running) Box {
-                LinearIconAction(glyph = "⋯", description = model.t("更多操作", "More actions"), onClick = { menu = true },
-                    enabled = enabled, modifier = Modifier.testTag("cli-menu-$engine"))
+                LinearIconAction(glyph = "⋯", description = moreDescription(model, hasUpdate), onClick = { menu = true },
+                    modifier = Modifier.testTag("cli-menu-$engine"))
+                if (hasUpdate) UpdateDot()
                 LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (probe.version.isNotBlank()) VersionLabel(name, probe.version)
+                    if (probe.primaryAction == "install") LinearDropdownItem(text = model.t("重装", "Reinstall"), enabled = enabled,
+                        onClick = { menu = false; model.manageCLI(node, engine, "install") })
+                    if (probe.updatable) LinearDropdownItem(text = model.t("更新 $name", "Update $name"), enabled = hasUpdate,
+                        subtitle = when {
+                            !node.online -> model.t("电脑上线后可更新", "Reconnect to update")
+                            node.node_update?.compatibility == "update_required" -> model.t("请先更新客户端", "Update the client first")
+                            hasUpdate -> model.t("可更新至 ${probe.latest_version}", "Available · ${probe.latest_version}")
+                            else -> null
+                        }, onClick = { menu = false; model.manageCLI(node, engine, "update") })
+
                     if (probe.ready && agent != null && edit != null) {
-                        LinearDropdownItem(text = model.t("模型设置", "Model"), onClick = { menu = false; edit(agent) })
-                        if (engine == "codex" && reset != null) LinearDropdownItem(text = model.t("重置卡", "Reset cards"), enabled = agent.ready,
-                            onClick = { menu = false; reset(agent) })
+                        LinearDropdownItem(text = model.t("模型设置", "Model"), enabled = enabled, onClick = { menu = false; edit(agent) })
                     }
+                    if (engine == "codex") LinearDropdownItem(text = model.t("查看重置卡", "View reset cards"),
+                        enabled = enabled && probe.ready && agent != null && node.canViewCards(agent),
+                        onClick = { menu = false; agent?.let(reset) })
                     if (current || (probe.ready && agent?.enabled == true)) LinearDropdownItem(
-                        text = if (current) model.t("取消默认", "Clear default") else model.t("设为默认", "Set as default"),
+                        enabled = enabled, text = if (current) model.t("取消默认", "Clear default") else model.t("设为默认", "Set as default"),
                         onClick = { menu = false; model.setDefaultWorker(node, if (current) null else engine) })
-                    LinearDropdownItem(text = model.t("卸载", "Uninstall"), danger = true, onClick = { menu = false; confirm = true })
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
+                    LinearDropdownItem(text = model.t("卸载", "Uninstall"), enabled = enabled, danger = true, onClick = { menu = false; confirm = true })
                 }
             }
         }

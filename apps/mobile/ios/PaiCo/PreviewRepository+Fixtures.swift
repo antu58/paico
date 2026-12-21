@@ -67,6 +67,10 @@ extension PreviewRepository {
         var initialWorkspace = Workspace.preview(chinese: state.preferences.chinese)
         #if DEBUG
         let cloudArgs = ProcessInfo.processInfo.arguments
+        if cloudArgs.contains("--preview-managed-codex"), let i = initialWorkspace.nodes.firstIndex(where: { $0.id == "preview-mac" }) {
+            initialWorkspace.nodes[i].agent_probes = [.init(managed: true, latest_version: "2.2.0", engine: "codex",
+                                                            found: true, runnable: true, status: "update_available", version: "2.1.0")]
+        }
         if cloudArgs.contains("--preview-avatar-layers") {
             for (index, id) in zip(initialWorkspace.bots.indices.dropFirst(), ["cloudlet", "scallop", "wisp"]) {
                 initialWorkspace.bots[index].avatar = "mascot:" + id

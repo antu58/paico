@@ -215,6 +215,11 @@ final class Preferences: ObservableObject {
             switch reason {
             case "SESSION_ID_CONFLICT": return text("原会话已被占用，请在新会话中重新发送。", "This conversation ID is in use. Send again in the new conversation.")
             case "INTENT_CONFLICT", "INTENT_CANCELED": return text("消息已更改或取消，请检查会话后再发送。", "The message changed or was canceled. Check the conversation before sending again.")
+            case "device disconnected": return text("设备已断开，请重新连接。", "Device disconnected. Reconnect and try again.")
+            case "device offline or unavailable": return text("设备已离线或不可用。", "Device offline or unavailable.")
+            case "device already updating": return text("设备正在更新，请稍后查看。", "An update is in progress. Check back shortly.")
+            case _ where reason == "automatic update unsupported" || reason.hasPrefix("UNSUPPORTED:"):
+                return text("这台设备不支持远程更新，请手动更新。", "Remote updates are unavailable. Update the app on the device.")
             case "device not found": return text("该设备已不存在。", "This device no longer exists.")
             case "invalid connector name": return text("请填写不超过 120 字的连接器名称。", "Enter a connector name of at most 120 characters.")
             case "invalid inbound_secret", "secret must contain 8–512 non-control characters": return text("密钥须为 8–512 个字符，首尾不能有空白。", "Use 8–512 characters without surrounding whitespace.")

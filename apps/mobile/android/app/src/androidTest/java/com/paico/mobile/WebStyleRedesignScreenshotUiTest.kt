@@ -109,10 +109,10 @@ class WebStyleRedesignScreenshotUiTest {
 
             // Open Codex reset cards dialog
             compose.onNodeWithTag("agent-menu-codex").performScrollTo().performClick()
-            compose.onNodeWithText("重置卡").performClick()
+            compose.onNodeWithText("查看重置卡").performClick()
             compose.onNodeWithTag("reset-cards-dialog").assertIsDisplayed()
             shot(theme, "11-codex-reset-cards")
-            compose.onNodeWithText("关闭").performClick()
+            compose.onNodeWithTag("reset-close").performClick()
             if (!wide) compose.onNodeWithContentDescription("返回").performClick()
 
             // 6. Skills, Schedules & Me / Tablet settings

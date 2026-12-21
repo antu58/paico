@@ -26,9 +26,14 @@ import { CloudStorage } from "./CloudStorage";
 import { AgentQuotaLine, DeviceRuntime } from "./NodeTelemetry";
 import { DetailHeader } from "./DetailHeader";
 import { cleanClientError } from "../api/clientErrors";
+import { useClientUpdate } from "./ClientUpdate";
 import { ResetCardsDialog } from "./ResetCardsDialog";
 import { CloudModelSettings, type CloudProjectionChange } from "./CloudModels";
-export function NodeView({
+export function NodeView(props:React.ComponentProps<typeof DeviceDetail>) {
+  return <DeviceDetail key={JSON.stringify([props.state.account?.user_id,props.node.node_id,props.node.created_at])} {...props}/>;
+}
+
+function DeviceDetail({
   node,
   state,
   lang,
@@ -40,6 +45,7 @@ export function NodeView({
   onCloudProjection = () => {},
   mobile = false,
   titledDialog = false,
+  onUpdateAccepted,
 }: {
   node: Node;
   state: Workspace;
@@ -52,6 +58,7 @@ export function NodeView({
   onCloudProjection?: CloudProjectionChange;
   mobile?: boolean;
   titledDialog?: boolean;
+  onUpdateAccepted?:()=>void;
 }) {
   const {show} = useToast();
   const [probeOpen,setProbeOpen]=useState(false);
@@ -76,7 +83,7 @@ export function NodeView({
   },[node.node_id,node.online,node.device_type,busy]);
   const [agentDraft, setAgentDraft] = useState<Agent | null>(null);
   const [agentDelete, setAgentDelete] = useState<Agent | null>(null);
-  const [resetAgent,setResetAgent]=useState<Agent|null>(null);
+  const [resetId,setResetId]=useState<string>();
   const [resetQuota,setResetQuota]=useState<{agentId:string;quota:AgentQuota;agents:Agent[]}|null>(null);
   const [defaultSaving, setDefaultSaving] = useState(false);
   const t = (zh: string, en: string) => lang === "en" ? en : zh;
@@ -87,9 +94,18 @@ export function NodeView({
   const system = useFolderPermissionsSetting(false, writable && showSystem, lang);
   const manageable = node.type!=="cloud"&&!node.ephemeral&&node.owned!==false&&node.supports_agents!==false;
   const localScan = managed.length===0&&writable&&api.mode==="remote"&&Boolean(desktop?.probeLocalAgents);
-  const autoLabel=t("允许远程自动更新","Allow automatic remote updates");
-  const update=node.node_update;
-  const stage=node.online && (node.update_status || update?.result);
+  const update=useClientUpdate(node,!!state.offline,lang,mutate,onUpdateAccepted);
+  const codex=node.agents.find(a=>a.kind==="codex");
+  const codexProbe=managed.find(row=>row.engine==="codex");
+  const resetDisabled=!manageable||!node.online||state.offline||update.active||!codex?.enabled||codex.ready===false||
+    codex.runnable===false||codex.auth_status==="unauthenticated"||api.mode==="remote"&&(!node.owned||!codex.record_id||!codex.ready)||
+    !!codexProbe&&(!codexProbe.available||!!codexProbe.progress&&!codexProbe.progress.error);
+  const target=resetDisabled?undefined:codex.record_id||codex.agent_id;
+  useEffect(()=>{if(resetId!==target)setResetId(undefined);},[resetId,target]);
+  function withQuota(a:Agent) {
+    return resetQuota?.agents===node.agents&&resetQuota.agentId===a.agent_id&&
+      (Date.parse(resetQuota.quota.updated_at||"")||0)>=(Date.parse(a.quota?.updated_at||"")||0)?{...a,quota:resetQuota.quota}:a;
+  }
   const runnerLabel=t("本机设备","Local device");
   async function runner(start: boolean) {
     if (!desktop || !writable || runnerBusy.current) return;
@@ -127,7 +143,7 @@ export function NodeView({
       {mobile&&<DetailHeader title={t("设备","Devices")} openList={openList} notificationEntry={notificationEntry}/>}
       <div className="detail-scroll node-detail-scroll">
         <div className="detail-inner">
-          <ManagedNodeActions key={node.node_id} node={node} lang={lang} transferRevision={transferRevision} mutate={mutate}>
+          <ManagedNodeActions key={node.node_id} node={node} lang={lang} transferRevision={transferRevision} mutate={mutate} onUpdate={update.onUpdate} updateAvailable={update.updateAvailable}>
             {menu=><div className="node-detail-main">
               {!titledDialog && <div className="detail-title-row node-title-row">
                 <h1>{nodeDisplayName(node,lang)}</h1>
@@ -139,15 +155,7 @@ export function NodeView({
               <Section title={node.type==="cloud" ? t("个人云空间","Personal Cloud Space") : t("设备信息", "Device Info")}>
                 {node.type!=="cloud"&&node.alias?.trim()&&node.alias.trim()!==node.name&&<p className="device-original-name muted"><span>{t("原名称","Original name")}</span><span>{node.name}</span></p>}
                 {node.type==="cloud" ? <CloudStorage node={node} lang={lang}/> : <DeviceRuntime node={node} lang={lang}/>}
-                {update && <div className="device-update">
-                  {update.compatibility==="update_required" && <span style={{color:"var(--amber)"}}>{t("版本过低需更新","Update required")}</span>}
-                  {update.compatibility==="update_available" && <span>{t("有新版本","Update available")}</span>}
-                  {stage==="draining" ? t("等待设备空闲","Waiting for idle") :
-                    stage==="failed" || stage==="rolled_back" ? t("更新未完成","Update unsuccessful") :
-                    stage && ["checking","downloading","verifying","installing"].includes(stage) && t("正在更新…","Updating…")}
-                  {update.self_update && node.owned && <div>{autoLabel}<Toggle label={autoLabel} checked={!!node.auto_update} disabled={state.offline}
-                    onChange={enabled=>void mutate({type:"node.auto-update",node_id:node.node_id,enabled})}/></div>}
-                </div>}
+                {update.notice}
               </Section>
               {deviceType(node)==="desktop" && !node.ephemeral && node.owned!==false &&
                 <WorkingFoldersPanel key={node.node_id+":"+runnerState?.running} lang={lang} userId={state.account?.user_id ?? ""}
@@ -167,22 +175,20 @@ export function NodeView({
                   const a=node.agents.find(agent=>agent.kind===row.engine);
                   const name=supportedAgents.find(s=>s.engine===row.engine)?.name||row.engine;
                   const current=node.default_worker_engine===row.engine;
-                  return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={!!state.offline}
+                  return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={!!state.offline||update.active}
                     toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
                     menu={close=>a&&<>
                       {row.available&&<button onClick={()=>{close();setAgentDraft(a);}}>{t("模型设置","Model")}</button>}
-                      {row.available&&a.kind==="codex"&&<button disabled={!a.ready||!node.online||state.offline} onClick={()=>{close();setResetAgent(a);}}>{t("重置卡","Reset cards")}</button>}
+                      {a.kind==="codex"&&<button disabled={resetDisabled} onClick={()=>{close();setResetId(target);}}>{t("查看重置卡","View reset cards")}</button>}
                       {(current||a.enabled&&row.available)&&<button disabled={state.offline} onClick={()=>{close();void mutate({type:"node.default-worker",node_id:node.node_id,engine:current?null:a.kind});}}>{current?t("取消默认","Clear default"):t("设为默认","Set as default")}</button>}
                     </>}>
-                    {a?.enabled&&<>{(a.model||current)&&<small className="muted">{[a.model,a.thinking,current&&t("默认执行","Default")].filter(Boolean).join(" · ")}</small>}<AgentQuotaLine agent={a} lang={lang}/></>}
+                    {a?.enabled&&<>{(a.model||current)&&<small className="muted">{[a.model,a.thinking&&thinkingLabel(a.thinking,lang),current&&t("默认执行","Default")].filter(Boolean).join(" · ")}</small>}<AgentQuotaLine agent={withQuota(a)} lang={lang}/></>}
                   </ManagedCLI>;
                 })}
                 {visibleAgents.map(a=>{
-                  const quota=resetQuota?.agents===node.agents&&resetQuota.agentId===a.agent_id&&Date.parse(resetQuota.quota.updated_at||"")>=(Date.parse(a.quota?.updated_at||"")||0)?resetQuota.quota:a.quota;
-                  const resetDisabled=api.mode==="remote"&&(state.offline||!node.online||node.owned===false||!a.enabled||a.ready===false||a.runnable===false||a.auth_status==="unauthenticated"||!a.record_id);
-                  return <AgentRow key={a.agent_id} agent={quota===a.quota?a:{...a,quota}} node={node} multipleAgents={visibleAgents.length>1} lang={lang} saving={defaultSaving}
+                  return <AgentRow key={a.agent_id} agent={withQuota(a)} node={node} multipleAgents={visibleAgents.length>1} lang={lang} saving={defaultSaving}
                     edit={()=>setAgentDraft(a)} remove={()=>setAgentDelete(a)}
-                    resetCards={a.kind==="codex"?()=>setResetAgent(a):undefined} resetDisabled={resetDisabled}
+                    resetCards={a.kind==="codex"?()=>setResetId(target):undefined} resetDisabled={resetDisabled}
                     setDefault={async()=>{setDefaultSaving(true);try{await mutate({type:"node.default-worker",node_id:node.node_id,engine:a.kind});}finally{setDefaultSaving(false);}}}/>;
                 })}
                 {!managed.length && !visibleAgents.length && <p className="section-empty">{manageable?t("点击 + 查看并启用已安装的智能体","Click + to view and enable installed agents"):t("暂无智能体","No agents")}</p>}
@@ -202,7 +208,8 @@ export function NodeView({
               save={agent=>mutate({type:"node.agent.save",node_id:node.node_id,agent})}
             />
           )}
-          {!isCloud&&resetAgent&&<ResetCardsDialog key={resetAgent.agent_id} nodeId={node.node_id} agentId={resetAgent.record_id||resetAgent.agent_id} lang={lang} close={()=>setResetAgent(null)} onQuota={quota=>setResetQuota({agentId:resetAgent.agent_id,quota,agents:node.agents})}/>}
+          {update.panel}
+          {target&&target===resetId&&codex&&<ResetCardsDialog key={target} device={nodeDisplayName(node,lang)} quota={withQuota(codex).quota} nodeId={node.node_id} agentId={target} lang={lang} close={()=>setResetId(undefined)} onQuota={quota=>setResetQuota({agentId:codex.agent_id,quota,agents:node.agents})}/>}
           {node.type!=="cloud" && agentDelete && (
             <Modal title={t("删除智能体", "Delete agent")} closeLabel={t("关闭", "Close")} close={() => setAgentDelete(null)}>
               <p>{t("移除","Remove")} {agentDelete.name || agentDelete.kind}{t(" 的登记？"," from this device?")}</p>
@@ -318,7 +325,8 @@ function AgentRow({agent,node,multipleAgents,lang,saving,edit,remove,setDefault,
   const [open,setOpen]=useState(false);
   const name=agent.name||agent.kind[0].toUpperCase()+agent.kind.slice(1);
   const reason=!node.online?t("设备离线","Device offline"):!agent.enabled?t("未启用","Disabled"):agent.runnable===false?t("不可用","Unavailable"):agent.ready===false||agent.auth_status==="unauthenticated"?(agent.auth_status==="unauthenticated"?t("尚未登录","Sign-in required"):t("尚未就绪","Not ready")):undefined;
-  const capabilities=probeCatalog(node.agent_probes?.find(p=>p.engine===agent.kind));
+  const probe=node.agent_probes?.find(p=>p.engine===agent.kind);
+  const capabilities=probeCatalog(probe);
   const config=effectiveConfig(agent,capabilities||{data:[]});
   const knownModel=capabilities?.data.some(model=>model.id===config.model);
   const current=node.default_worker_engine===agent.kind;
@@ -333,10 +341,11 @@ function AgentRow({agent,node,multipleAgents,lang,saving,edit,remove,setDefault,
     </div>
     <AgentQuotaLine agent={agent} lang={lang}/>
   {open&&<Popover className="agent-menu" anchor={anchor} label={name+" · "+t("操作","Actions")} close={close} placement="below">
+    {probe?.version&&<div className="agent-menu-version">{name} · {probe.version}</div>}
     <button onClick={()=>{close();edit();}}>{t("模型设置","Model")}</button>
-    {resetCards&&<button disabled={resetDisabled} title={resetDisabled?t("Codex 暂不可用","Codex is unavailable"):undefined} onClick={()=>{close();resetCards();}}>{t("重置卡","Reset cards")}</button>}
+    {resetCards&&<button disabled={resetDisabled} title={resetDisabled?t("Codex 暂不可用","Codex is unavailable"):undefined} onClick={()=>{close();resetCards();}}>{t("查看重置卡","View reset cards")}</button>}
     {multipleAgents&&!current&&agent.enabled&&!reason&&<button disabled={saving} onClick={()=>{close();setDefault();}}>{t("设为默认","Set as default")}</button>}
-    {node.type!=="cloud"&&<button className="danger" onClick={()=>{close();remove();}}>{t("删除","Delete")}</button>}
+    {node.type!=="cloud"&&<><div className="node-menu-divider"/><button className="danger" onClick={()=>{close();remove();}}>{t("删除","Delete")}</button></>}
   </Popover>}</div>;
 }
 

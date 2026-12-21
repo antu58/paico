@@ -134,11 +134,14 @@ export function createRemoteApi(base: string): SkiffApi {
     signal?: AbortSignal,
   ): Promise<T> {
     const modelRequest = path==="/api/v1/chat-resources" || (!!body && typeof body==="object" && "chat" in body) || /^\/api\/v1\/cloud\/(?:agents(?:\/|\?|$)|preferences$)/.test(path);
+    const nodeAction = /^\/api\/v1\/nodes\/[^/]+\/(?:update|agents\/[^/]+\/reset-credits(?:\/consume)?)$/.test(path);
+    if(nodeAction)signal=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(30_000)]);
     const protectedRequest = modelRequest || path.startsWith(mcpPath);
     const personalCloud = protectedRequest || path.startsWith("/api/v1/secrets") || /^\/api\/v1\/nodes\/[^/]+\/tools(?:\/|$)/.test(path);
     const r = await authorizedFetch(base.replace(/\/$/, "") + path, {
       method,
       signal: path.startsWith("/api/v1/cloud/agents") ? AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(35_000)]) : signal,
+      ...(nodeAction ? {cache:"no-store",redirect:"error"} as const : {}),
       ...(personalCloud ? {cache:"no-store",redirect:"error",keepalive:path.endsWith("/cancel")} as const : {}),
       ...((path.startsWith("/api/v1/workspace")||path.startsWith("/api/v1/search?")||path==="/api/v1/me/profile")?{cache:"no-store" as const}:{}),
       headers: {
@@ -146,7 +149,7 @@ export function createRemoteApi(base: string): SkiffApi {
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }, method==="GET" || (!protectedRequest && !(body && typeof body==="object" && "quoted_message_id" in body)));
+    }, method==="GET" || (!nodeAction && !protectedRequest && !(body && typeof body==="object" && "quoted_message_id" in body)));
     if (r.status === 401) {
       throw new RemoteRequestError(copy("登录已过期，请重新登录", "Your session expired. Sign in again."),401);
     }
@@ -161,6 +164,7 @@ export function createRemoteApi(base: string): SkiffApi {
         throw new RemoteRequestError(copy("云端模型未配置或暂不可用，请联系管理员检查模型配置。", "The cloud model is unavailable. Ask an administrator to check the configuration."),r.status,response.message_id);
       throw new RemoteRequestError(quotaErrorMessage(response.code) || attachmentErrorMessage(response.code) || response.message || response.error || copy("服务请求失败 (", "Request failed (") + r.status + ")",r.status,response.message_id,response.code,response.status);
     }
+    if(nodeAction&&path.endsWith("/update")&&r.status!==202)throw new RemoteRequestError("Invalid update response",r.status);
     return r.status === 204 ? (undefined as T) : ((await r.json()) as T);
   }
   const toolPath = (node:string) => "/api/v1/nodes/"+encodeURIComponent(node)+"/tools";
@@ -391,6 +395,7 @@ export function createRemoteApi(base: string): SkiffApi {
     const localNodeId=local?.node_id||readyAttempt?.nodeId||previous.nodes.find(n=>n.local)?.node_id;
     const mappedNodes: Node[] = nodes ? nodes.map((n) => ({
       node_id: n.node_id as string,
+      created_at: n.created_at,
       name: String(n.name ?? ""),
       alias: typeof n.alias === "string" ? n.alias : "",
       ephemeral:Boolean(n.ephemeral),
@@ -857,6 +862,11 @@ export function createRemoteApi(base: string): SkiffApi {
     cloudModels: (id,signal,refresh) => request("/api/v1/cloud/agents?account_id="+encodeURIComponent(id)+(refresh?"&refresh=1":""),"GET",undefined,signal),
     updateCloudPreferences: value => request("/api/v1/cloud/preferences","PATCH",value),
     chatResources: signal => request("/api/v1/chat-resources","GET",undefined,signal),
+    async triggerNodeUpdate(nodeId) {
+      const result=await request<{node_id:string;status:"checking"}>(path("/nodes/"+encodeURIComponent(nodeId)+"/update"),"POST",{});
+      if(result?.node_id!==nodeId || result.status!=="checking")throw Error("Invalid update response");
+      return result;
+    },
     async manageNodeCLI(nodeId,engine,action) {
       await request(path("/nodes/"+encodeURIComponent(nodeId)+"/cli/"+encodeURIComponent(engine)),"POST",{action});
     },

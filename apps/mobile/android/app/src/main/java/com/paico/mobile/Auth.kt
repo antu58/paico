@@ -51,6 +51,9 @@ internal fun JsonObject.str(key: String, fallback: String = ""): String =
     get(key)?.takeUnless { it.isJsonNull }?.takeIf { it.isJsonPrimitive }?.asString ?: fallback
 internal fun JsonObject.rows(key: String): List<JsonObject> =
     get(key)?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asJsonObject }.orEmpty()
+private fun String.nodeMaintenance() = startsWith("/api/v1/nodes/") &&
+    (endsWith("/reset-credits") || endsWith("/reset-credits/consume") || endsWith("/update"))
+
 internal fun enc(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 internal fun form(fields: Map<String, String>) = fields.entries.joinToString("&") { enc(it.key) + "=" + enc(it.value) }
 internal fun pkceChallenge(verifier: String): String = Base64.getUrlEncoder().withoutPadding()
@@ -195,7 +198,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
         .readTimeout(30, TimeUnit.SECONDS).build()
     private val toolsHttp = http.newBuilder().callTimeout(25, TimeUnit.SECONDS).build()
     private val chatHttp = http.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
-    private val mcpWriteHttp = http.newBuilder().addNetworkInterceptor { chain ->
+    private val noReplayHttp = http.newBuilder().addNetworkInterceptor { chain ->
         // OkHttp follows 503 + Retry-After: 0 even for bodyless DELETE with connection retries off.
         val response = chain.proceed(chain.request())
         if (response.code == 503 && response.header("Retry-After")?.toIntOrNull() == 0)
@@ -225,8 +228,9 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             }.method(method, payload).build()
             val toolRequest = path.matches(Regex("/api/v1/nodes/[^/]+/tools(?:/.*)?"))
             val client = when {
+                path.nodeMaintenance() -> noReplayHttp
                 method in setOf("POST", "PATCH", "DELETE") &&
-                    (path == "/api/v1/mcp-servers" || path.startsWith("/api/v1/mcp-servers/")) -> mcpWriteHttp
+                    (path == "/api/v1/mcp-servers" || path.startsWith("/api/v1/mcp-servers/")) -> noReplayHttp
                 toolRequest -> toolsHttp
                 path.endsWith("/chat") -> chatHttp
                 else -> http
@@ -624,13 +628,14 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             return result
         }
     }
-    override suspend fun request(path: String, method: String, body: JsonObject?) = apiRequest(path, method, body, null)
+    override suspend fun request(path: String, method: String, body: JsonObject?) =
+        apiRequest(path, method, body, if (path.nodeMaintenance()) ownerGeneration else null)
 
     private suspend fun apiRequest(path: String, method: String, body: JsonObject?, owner: Long?): JsonElement {
         require(path.startsWith("/api/") && !path.contains(".."))
         val sensitive = owner != null || path.startsWith("/api/v1/cloud/agents") || path == "/api/v1/cloud/preferences" ||
             path == "/api/v1/chat-resources" || (method == "PATCH" && body?.has("chat") == true)
-        return authorized(replay = !sensitive || method == "GET", owner = owner) { token ->
+        return authorized(replay = !sensitive || method == "GET" && !path.nodeMaintenance(), owner = owner) { token ->
             val headers = mutableMapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")
             if (sensitive) headers["Cache-Control"] = "no-store"
             http.send(path, method, body?.toString(), headers).value

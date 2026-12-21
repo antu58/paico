@@ -4,6 +4,8 @@ import com.google.gson.JsonObject
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 
 class CodexResetCardsTest {
     @Test fun wireContractAndPreviewQuotaRefresh() = runBlocking {
@@ -44,6 +46,53 @@ class CodexResetCardsTest {
             assertEquals(outcome, parsed.outcome)
             assertNull(parsed.summary)
             assertTrue(outcome.message(true).isNotEmpty())
+        }
+    }
+
+    @Test fun unavailableCardsNeverFallBackToAnonymousUse() {
+        val expired = CodexResetCredit("expired", null, null, "available", "codexRateLimits", 0, 1)
+        val used = expired.copy(status = "redeemed", expires_at = null)
+        val summary = CodexResetCredits(1, listOf(expired, used), null)
+        assertFalse(summary.canUse(expired))
+        assertFalse(summary.canUse(used))
+        assertFalse(summary.canUse(null))
+        val unsupported = expired.copy(reset_type = "unknown", expires_at = null)
+        assertFalse(summary.copy(credits = listOf(unsupported)).canUse(unsupported))
+        assertFalse(summary.copy(credits = emptyList()).canUse(null))
+        assertFalse(CodexResetCredits.from(json("available_count" to 1)).canUse(null))
+        assertTrue(summary.copy(credits = null).canUse(null))
+        assertFalse(summary.copy(credits = null, available_count = 0).canUse(null))
+    }
+
+    @Test fun resetCardReadDoesNotRetryBrokenConnection() = runBlocking {
+        var reads = 0
+        val repo = Repository(object : Endpoint {
+            override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement {
+                reads++
+                assertEquals("GET", method)
+                throw java.io.EOFException()
+            }
+        }, "preview")
+        assertTrue(runCatching { repo.resetCredits("demo-mac", "codex") }.exceptionOrNull() is java.io.EOFException)
+        assertEquals(1, reads)
+    }
+
+    @Test fun maintenanceNeverReplaysAfterServiceError() = runBlocking {
+        MockWebServer().use { server ->
+            val transport = HttpTransport(Gateway(server.url("/").toString()))
+            val cards = "/api/v1/nodes/desktop/agents/cli/reset-credits"
+            for (path in listOf("/api/v1/nodes/desktop/update", cards, "$cards/consume")) {
+                val before = server.requestCount
+                server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+                server.enqueue(MockResponse().setBody("{}"))
+                val error = runCatching {
+                    if (path == cards) transport.send(path, "GET", null, emptyMap())
+                    else transport.send(path, "POST", "{}", emptyMap())
+                }.exceptionOrNull()
+                assertEquals(before + 1, server.requestCount)
+                assertEquals(503, (error as ApiFailure).status)
+                transport.send("/read", "GET", null, emptyMap())
+            }
         }
     }
 }

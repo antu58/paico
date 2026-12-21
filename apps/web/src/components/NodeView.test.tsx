@@ -74,6 +74,7 @@ it("managed CLI advances from install to sign-in to toggle, reports progress and
   <NodeView node={{...node,agent_probes:[{engine:"codex",managed:true,found:true,runnable:false,...probe}]}} state={state} lang="en" mutate={mutate} openList={()=>{}}/>
  </ToastProvider>));
  const row=()=>host.querySelector(".managed-cli")!;
+ const more=()=>act(async()=>row().querySelector<HTMLButtonElement>(".agent-more")!.click());
  const click=async(label:string)=>act(async()=>[...document.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!.click());
  try {
    await draw({found:false,status:"not_installed"});
@@ -83,11 +84,14 @@ it("managed CLI advances from install to sign-in to toggle, reports progress and
    expect(row().textContent).toContain("32%");await click("Cancel");expect(manage).toHaveBeenLastCalledWith("node-mac","codex","cancel");
    await draw({status:"needs_login"});
    expect(row().textContent).toContain("Sign in");expect(row().querySelector('[role="switch"]')).toBeNull();
-   await draw({status:"unavailable",reason:"self_test"});expect(row().textContent).toContain("Reinstall");
+   await draw({status:"unavailable",reason:"self_test"});await more();
+   expect(document.querySelector(".agent-menu")?.textContent).toContain("Reinstall");await more();
    await draw({status:"update_required",version:"0.1.2",latest_version:"0.179.0"});
-   expect(row().querySelector('[role="switch"]')).toBeNull();expect(row().textContent).toContain("0.179.0");
-   await draw({status:"update_available",runnable:true,available:true});
-   await click("Update");expect(manage).toHaveBeenLastCalledWith("node-mac","codex","update");
+   expect(row().querySelector('[role="switch"]')).toBeNull();expect(row().textContent).not.toContain("0.179.0");
+   await more();expect(document.querySelector(".agent-menu")?.textContent).toContain("0.179.0");await more();
+   await draw({status:"update_available",runnable:true,available:true,version:"4.1.0",latest_version:"4.2.0"});
+   expect(row().querySelector(".update-dot")).not.toBeNull();
+   await more();await click("Update CodexAvailable version 4.2.0");expect(manage).toHaveBeenLastCalledWith("node-mac","codex","update");
    await act(async()=>row().querySelector<HTMLButtonElement>('[role="switch"]')!.click());
    expect(mutate).toHaveBeenCalledWith(expect.objectContaining({type:"node.agent.enable",engine:"codex"}));
    await act(async()=>row().querySelector<HTMLButtonElement>(".agent-more")!.click());
@@ -115,19 +119,74 @@ it("working folders: native-only edits, embedded summary and account isolation",
  expect(list).toHaveBeenLastCalledWith("b");
 });
 
-it("requires explicit remote update opt-in and hides it for unsupported devices",async()=>{
- const {NodeView}=await import("./NodeView");const {previewSeed}=await import("../api/seed");const seed=previewSeed();
- const node=seed.nodes.find(n=>n.node_id==="node-mac")!;
- const mutate=vi.fn(async()=>true);
- const draw=(self_update:boolean)=>act(async()=>root.render(<NodeView node={{...node,node_update:{compatibility:"update_required",self_update}}} state={seed} lang="zh" mutate={mutate} openList={()=>{}}/>));
- await draw(true);
- expect(host.textContent).toContain("版本过低需更新");
- const toggle=host.querySelector<HTMLButtonElement>('.device-update [role="switch"]')!;
- expect(toggle.getAttribute("aria-checked")).toBe("false");
- await act(async()=>toggle.click());
- expect(mutate).toHaveBeenCalledWith({type:"node.auto-update",node_id:"node-mac",enabled:true});
- await draw(false);
- expect(host.querySelector(".device-update button")).toBeNull();
+describe("remote update",()=>{
+ beforeEach(()=>vi.stubGlobal("ResizeObserver",class{observe(){} disconnect(){}}));
+ afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();});
+ const click=(label:string)=>act(async()=>[...document.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!.click());
+ const panel=()=>document.querySelector<HTMLDialogElement>("dialog")!;
+ const action=()=>panel().querySelector<HTMLButtonElement>(".primary")!;
+ async function fixture(){
+   const {NodeView}=await import("./NodeView"), {previewSeed}=await import("../api/seed");
+   const seed=previewSeed(),node=seed.nodes.find(n=>n.node_id==="node-mac")!;
+   const mutate=vi.fn(async()=>true);
+   const update=vi.spyOn(api,"triggerNodeUpdate").mockResolvedValue({node_id:node.node_id,status:"checking"});
+   const render=(changes:Partial<typeof node>)=>root.render(<NodeView node={{...node,...changes}}
+     state={seed} lang="zh" mutate={mutate} openList={()=>{}} onUpdateAccepted={()=>render({update_status:"checking"})}/>);
+   const draw=(changes:Partial<typeof node>={})=>act(async()=>render(changes));
+   await draw();
+   expect(host.querySelector(".node-more .update-dot")).not.toBeNull();
+   expect(host.textContent).not.toContain("自动更新");
+   await act(async()=>host.querySelector<HTMLButtonElement>(".node-more")!.click());
+   await click("客户端更新");
+   return {draw,mutate,update,node};
+ }
+ it("separates preference, acknowledgement, real stages and reconnect results",async()=>{
+   const {draw,mutate,update,node}=await fixture();
+   const toggle=panel().querySelector<HTMLButtonElement>('[role="switch"]')!;
+   expect(toggle.getAttribute("aria-checked")).toBe("false");
+   await act(async()=>toggle.click());
+   expect(mutate).toHaveBeenCalledWith({type:"node.auto-update",node_id:node.node_id,enabled:true});
+   expect(update).not.toHaveBeenCalled();
+   await act(async()=>{action().click();action().click();});
+   expect(update).toHaveBeenCalledExactlyOnceWith(node.node_id);
+   expect(mutate).toHaveBeenCalledTimes(1);
+   expect(action().textContent).toContain("检查更新");
+   expect(action().disabled).toBe(true);
+   for(const [status,label] of Object.entries({checking:"检查",downloading:"下载",verifying:"校验",draining:"等待",installing:"安装",current:"最新",failed:"失败"})){
+     await draw({update_status:status});
+     expect(panel().textContent).toContain(label);
+     expect(action().disabled).toBe(!["current","failed"].includes(status));
+     expect(panel().textContent).not.toContain("%");
+   }
+   await draw({online:false,update_status:"installing"});
+   expect(panel().textContent).toContain("离线");
+   expect(action().disabled).toBe(true);
+   await draw({node_update:{...node.node_update!,result:"rolled_back"}});
+   expect(panel().textContent).toContain("已恢复原版本");
+   await draw({node_update:{...node.node_update!,client_version:"5.7.9",result:"updated"}});
+   expect(panel().textContent).toContain("客户端已更新");
+   expect(panel().textContent).toContain("5.7.9");
+   expect(host.querySelector(".node-more .update-dot")).toBeNull();
+ });
+ it("handles rejection reasons and does not infer supported or newer releases",async()=>{
+   const {draw,update}=await fixture();
+   for(const [reason,expected] of [["device already updating","正在更新"],["device disconnected","连接已断开"],["UNSUPPORTED: unknown","手动更新"],["owner required","无权更新"]]){
+     update.mockRejectedValueOnce(Error(reason));
+     await click("检查并更新");
+     expect(panel().textContent).toContain(expected);
+   }
+   await draw({node_update:{compatibility:"update_required",self_update:true}});
+   expect(panel().textContent).toContain("版本过低");
+   expect(host.querySelector(".update-dot")).toBeNull();
+   for(const changes of [{node_update:undefined},{device_type:"server" as const}]){
+     await draw(changes);
+     expect(action().disabled).toBe(true);
+     expect(panel().querySelector('[role="switch"]')).toBeNull();
+     expect(panel().textContent).toContain("手动更新");
+   }
+   await draw({owned:false});
+   expect(panel()).toBeNull();
+ });
 });
 
 it("renders only real device capabilities and independent agent cards in the required order",async()=>{
@@ -175,13 +234,13 @@ it("keeps Codex's click menu stable after selecting it as default, including tou
   act(()=>more.dispatchEvent(new MouseEvent("mouseover",{bubbles:true})));
   expect(more.getAttribute("aria-expanded")).toBe("false");
   act(()=>more.click());
-  expect(buttons().map(b=>b.textContent)).toEqual(["Model","Reset cards","Set as default","Delete"]);
+  expect(buttons().map(b=>b.textContent)).toEqual(["Model","View reset cards","Set as default","Delete"]);
   await act(async()=>buttons().find(b=>b.textContent==="Set as default")!.click());
   expect(more.parentElement?.querySelector(".agent-default-pill")?.textContent).toBe("Default");
   expect(more.getAttribute("aria-expanded")).toBe("false");
   for(let i=0;i<2;i++){
    act(()=>more.click());
-   expect(buttons().map(b=>b.textContent)).toEqual(["Model","Reset cards","Delete"]);
+   expect(buttons().map(b=>b.textContent)).toEqual(["Model","View reset cards","Delete"]);
    act(()=>more.click());expect(buttons()).toHaveLength(0);
   }
  }finally{vi.unstubAllGlobals();}
@@ -190,48 +249,107 @@ it("keeps Codex's click menu stable after selecting it as default, including tou
 describe("Codex reset cards",()=>{
  const card={id:"card-1",title:null,description:"Fixture card",status:"available" as const,reset_type:"codexRateLimits" as const,granted_at:1700000000,expires_at:null};
  const quota={updated_at:"2026-12-09T12:00:00Z",windows:[{name:"5小时窗口",used_percent:0}]};
- const dialog=()=>document.querySelector("dialog")!;
- const button=(label:string)=>[...dialog().querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!;
- afterEach(()=>vi.restoreAllMocks());
- it("loads automatically, shows a centered empty state and supports retry",async()=>{
-  let resolve!:(value:import("../api/models").ResetCredits)=>void;
-  const read=vi.spyOn(api,"resetCredits").mockReturnValueOnce(new Promise(r=>{resolve=r;})).mockRejectedValueOnce(Error("CODEX_RESET_OFFLINE")).mockResolvedValue({available_count:0,credits:[]});
-  await act(async()=>root.render(<ResetCardsDialog nodeId="desktop" agentId="codex" lang="zh" close={()=>{}} onQuota={()=>{}}/>));
-  expect(dialog().textContent).toContain("正在加载");
-  await act(async()=>resolve({available_count:0,credits:null}));
-  expect(dialog().textContent).toContain("暂无可用重置卡");
-  await act(async()=>root.render(<ResetCardsDialog key="retry" nodeId="desktop" agentId="codex" lang="en" close={()=>{}} onQuota={()=>{}}/>));
-  expect(dialog().textContent).toContain("The device is offline");
-  await act(async()=>button("Retry").click());
-  expect(read).toHaveBeenCalledTimes(3);
-  expect(dialog().textContent).toContain("No reset cards available");
+ const button=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!;
+ const click=(label:string)=>act(async()=>button(label).click());
+ const close=vi.fn(),onQuota=vi.fn();
+ const draw=()=>act(async()=>root.render(<ToastProvider lang="zh"><ResetCardsDialog device="Orbit" nodeId="desktop" agentId="codex" lang="zh" close={close} onQuota={onQuota}/></ToastProvider>));
+ afterEach(()=>{vi.restoreAllMocks();vi.clearAllMocks();vi.unstubAllGlobals();});
+ it("reads on open and retry, and never converts expired or unavailable details to a null redemption",async()=>{
+   let resolve!:(value:import("../api/models").ResetCredits)=>void;
+   const read=vi.spyOn(api,"resetCredits").mockReturnValueOnce(new Promise(r=>{resolve=r;})).mockRejectedValueOnce(Error("CODEX_RESET_OFFLINE")).mockResolvedValue({available_count:0,credits:[]});
+   const consume=vi.spyOn(api,"consumeResetCredit");
+   await draw();
+   expect(document.body.textContent).toContain("正在加载");
+   await act(async()=>resolve({available_count:1,credits:[{...card,expires_at:1},{...card,id:"used",status:"redeemed"},{...card,id:"other",reset_type:"unknown"}]}));
+   expect(document.querySelectorAll("input:disabled")).toHaveLength(3);
+   expect(button("使用重置卡").disabled).toBe(true);
+   await act(async()=>root.render(null));
+   await draw();
+   expect(document.body.textContent).toContain("离线");
+   await click("重新查看");
+   expect(read).toHaveBeenCalledTimes(3);
+   expect(document.body.textContent).toContain("暂无可用重置卡");
+   expect(consume).not.toHaveBeenCalled();
  });
  for(const [outcome,message] of [
-  ["reset","已使用重置卡，Codex 额度已重置"],["nothingToReset","当前额度暂无需重置"],["noCredit","暂无可用重置卡"],["alreadyRedeemed","该重置卡已使用"],
- ] as const)it("maps "+outcome+" and refreshes cards without duplicate requests",async()=>{
-  vi.spyOn(api,"resetCredits").mockResolvedValue({available_count:1,credits:[card]});
-  const consume=vi.spyOn(api,"consumeResetCredit").mockResolvedValue({outcome,available_count:0,credits:[],quota});
-  const onQuota=vi.fn();
-  await act(async()=>root.render(<ToastProvider lang="zh"><ResetCardsDialog nodeId="desktop" agentId="codex" lang="zh" close={()=>{}} onQuota={onQuota}/></ToastProvider>));
-  expect(dialog().textContent).toContain("Codex 额度重置卡");
-  expect(dialog().textContent).toContain("Fixture card");
-  const use=button("使用");
-  await act(async()=>{use.click();use.click();});
-  expect(consume).toHaveBeenCalledTimes(1);
-  expect(consume).toHaveBeenCalledWith("desktop","codex","card-1",expect.stringMatching(/^[a-f0-9-]{36}$/));
-  expect(dialog().querySelector(".toast [role=status]")?.textContent).toBe(message);
-  expect(onQuota).toHaveBeenCalledWith(quota);
-  expect(button("使用")).toBeUndefined();
+  ["reset","Codex 额度已重置"],["nothingToReset","当前额度无需重置"],["noCredit","暂无可用重置卡"],["alreadyRedeemed","该重置卡已使用"],
+ ] as const)it("maps "+outcome+" after selection, cancel and exactly one confirmation",async()=>{
+   vi.spyOn(api,"resetCredits").mockResolvedValue({available_count:2,credits:[card,{...card,id:"card-2"}],quota});
+   const consume=vi.spyOn(api,"consumeResetCredit").mockResolvedValue({outcome,available_count:0,credits:[],quota});
+   await draw();
+   expect(document.body.textContent).toContain("Fixture card");
+   await act(async()=>document.querySelectorAll("input")[1].click());
+   await click("使用重置卡");
+   expect(document.body.textContent).toContain("Orbit 上当前登录账号");
+   await click("取消");
+   expect(consume).not.toHaveBeenCalled();
+   await click("使用重置卡");
+   const confirm=button("确认使用");
+   await act(async()=>{confirm.click();confirm.click();});
+   expect(consume).toHaveBeenCalledExactlyOnceWith("desktop","codex","card-2",expect.stringMatching(/^[a-f0-9-]{36}$/));
+   expect(document.body.textContent).toContain(message);
+   expect(onQuota).toHaveBeenCalledWith(quota);
+   expect(close).toHaveBeenCalledTimes(outcome==="reset"?1:0);
  });
- it("uses a null identifier for count-only replies and reuses the attempt key on failed submission",async()=>{
-  vi.spyOn(api,"resetCredits").mockResolvedValue({available_count:1,credits:null});
-  const consume=vi.spyOn(api,"consumeResetCredit").mockRejectedValueOnce(Error("CODEX_RESET_TIMEOUT")).mockResolvedValue({outcome:"reset",available_count:0,credits:null});
-  await act(async()=>root.render(<ToastProvider lang="en"><ResetCardsDialog nodeId="desktop" agentId="codex" lang="en" close={()=>{}} onQuota={()=>{}}/></ToastProvider>));
-  await act(async()=>button("Use reset card").click());
-  expect(dialog().querySelector(".toast [role=alert]")?.textContent).toContain("Codex did not respond in time");
-  await act(async()=>button("Use reset card").click());
-  expect(consume.mock.calls[0]).toEqual(consume.mock.calls[1]);
-  expect(consume.mock.calls[0][2]).toBeNull();
+ it("requires reread after timeout and keeps reset success when the follow-up read fails",async()=>{
+   const read=vi.spyOn(api,"resetCredits").mockResolvedValue({available_count:1,credits:null});
+   const consume=vi.spyOn(api,"consumeResetCredit").mockRejectedValueOnce(Error("CODEX_RESET_TIMEOUT")).mockResolvedValue({outcome:"reset"});
+   await draw();
+   expect(document.querySelector("input")).toBeNull();
+   await click("使用重置卡");await click("确认使用");
+   expect(document.body.textContent).toContain("无法确认使用结果");
+   expect(button("使用重置卡")).toBeUndefined();
+   await click("重新查看");
+   expect(consume).toHaveBeenCalledTimes(1);
+   read.mockRejectedValueOnce(Error("read failed"));
+   await click("使用重置卡");await click("确认使用");
+   expect(consume.mock.calls[0]).toEqual(consume.mock.calls[1]);
+   expect(consume.mock.calls[0][2]).toBeNull();
+   expect(read).toHaveBeenCalledTimes(3);
+   expect(close).toHaveBeenCalledOnce();
+   expect(document.querySelector(".toast [role=status]")?.textContent).toBe("Codex 额度已重置");
+ });
+ it("rechecks the selected card if it expires while confirmation is open",async()=>{
+   vi.useFakeTimers();
+   try {
+     vi.spyOn(api,"resetCredits").mockResolvedValue({available_count:1,credits:[{...card,expires_at:Math.floor(Date.now()/1000)+2}]});
+     const consume=vi.spyOn(api,"consumeResetCredit");
+     await draw();await click("使用重置卡");
+     await act(async()=>vi.advanceTimersByTimeAsync(2100));
+     expect(button("确认使用").disabled).toBe(true);
+     await click("确认使用");
+     expect(consume).not.toHaveBeenCalled();
+   }finally{vi.useRealTimers();}
+ });
+ it("does not submit null for empty details, or claim success on a rejected request",async()=>{
+   const read=vi.spyOn(api,"resetCredits").mockResolvedValueOnce({available_count:1,credits:[]})
+     .mockResolvedValue({available_count:1,credits:[card]});
+   const consume=vi.spyOn(api,"consumeResetCredit").mockRejectedValue(Object.assign(Error("fixture"),{status:403}));
+   await draw();
+   expect(button("使用重置卡").disabled).toBe(true);
+   await act(async()=>root.render(null));await draw();
+   await click("使用重置卡");await click("确认使用");
+   expect(read).toHaveBeenCalledTimes(2);
+   expect(consume).toHaveBeenCalledOnce();
+   expect(close).not.toHaveBeenCalled();
+   expect(document.body.textContent).toContain("未能使用重置卡");
+ });
+ it("discards pending confirmations on device, registration or account change",async()=>{
+   vi.stubGlobal("ResizeObserver",class{observe(){} disconnect(){}});
+   const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+   const seed=previewSeed(),node=seed.nodes.find(n=>n.node_id==="node-mac")!;
+   const render=(id:string,user:string,record:string,created_at="first")=>act(async()=>root.render(<NodeView node={{...node,node_id:id,created_at,agents:[{...node.agents[0],record_id:record}]}} state={{...seed,account:{...seed.account!,user_id:user}}} lang="zh" mutate={vi.fn()} openList={()=>{}}/>));
+   vi.spyOn(api,"resetCredits").mockResolvedValue({available_count:1,credits:[card]});
+   const consume=vi.spyOn(api,"consumeResetCredit");
+   for(const [id,user,record,created] of [["other","user","one"],["mac","other","one"],["mac","user","two"],["mac","user","one","rebound"]]){
+     await render("mac","user","one");
+     await act(async()=>host.querySelector<HTMLButtonElement>(".agent-more")!.click());
+     await click("查看重置卡");await click("使用重置卡");
+     const confirm=button("确认使用");
+     await render(id,user,record,created);
+     expect(document.querySelector("dialog")).toBeNull();
+     confirm.click();expect(consume).not.toHaveBeenCalled();
+   }
  });
 });
 

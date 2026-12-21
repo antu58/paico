@@ -199,9 +199,9 @@ class NodeTelemetryTest {
             supports_terminal = true, supports_remote_desktop = true)
         fun actions(n: Node, local: String? = "local", hasOps: Boolean = true, customFolder: Boolean = false) =
             nodeDetailActions(n, hasOps, local, customFolder)
-        assertEquals(listOf(NodeDetailAction.SendFile, NodeDetailAction.Terminal, NodeDetailAction.Desktop, NodeDetailAction.Rename, NodeDetailAction.Delete), actions(node))
-        assertEquals(listOf(NodeDetailAction.Rename, NodeDetailAction.Delete), actions(node.copy(online = false)))
-        assertEquals(listOf(NodeDetailAction.Rename, NodeDetailAction.Delete), actions(node, hasOps = false))
+        assertEquals(listOf(NodeDetailAction.Update, NodeDetailAction.SendFile, NodeDetailAction.Terminal, NodeDetailAction.Desktop, NodeDetailAction.Rename, NodeDetailAction.Delete), actions(node))
+        assertEquals(listOf(NodeDetailAction.Update, NodeDetailAction.Rename, NodeDetailAction.Delete), actions(node.copy(online = false)))
+        assertEquals(listOf(NodeDetailAction.Update, NodeDetailAction.Rename, NodeDetailAction.Delete), actions(node, hasOps = false))
         assertTrue(actions(node.copy(owned = false)).isEmpty())
         assertEquals(listOf(NodeDetailAction.Rename), actions(node.copy(kind = "cloud")))
         assertTrue(actions(node.copy(device_type = "browser")).isEmpty())
@@ -267,5 +267,30 @@ class NodeTelemetryTest {
             assertEquals(longDevice.name, Node.from(gson.toJsonTree(longDevice).asJsonObject).name)
             assertTrue(nodes.filter { it.device_type in listOf("android", "ios") }.all { hardwareLine(it, english) == null })
         }
+    }
+
+    @Test fun manualClientUpdateEligibility() = runBlocking {
+        val preview = PreviewEndpoint(false)
+        val repo = Repository(preview, "preview")
+        val device = repo.load().nodes.first { it.node_id == "demo-mac" }
+        assertTrue(device.hasClientUpdate)
+        assertFalse(device.copy(node_update = NodeUpdate("update_required", true)).hasClientUpdate)
+        assertFalse(device.copy(update_status = "current").hasClientUpdate)
+        assertFalse(device.copy(update_status = "failed").hasClientUpdate)
+        assertFalse(device.copy(node_update = NodeUpdate("update_available", true, "updated")).hasClientUpdate)
+        assertFalse(device.copy(node_update = NodeUpdate("update_available", true, "rolled_back")).hasClientUpdate)
+        val blocked = listOf(device.copy(online = false), device.copy(owned = false), device.copy(node_update = null),
+            device.copy(device_type = "server"), device.copy(node_update = NodeUpdate("update_available", false))) +
+            listOf("checking", "downloading", "verifying", "draining", "installing").map { device.copy(update_status = it) }
+        for (node in blocked) {
+            assertFalse(node.hasClientUpdate)
+            assertTrue(runCatching { repo.updateClient(node) }.isFailure)
+        }
+        repo.setAutoUpdate(device, true)
+        repo.updateClient(device)
+        val updated = repo.load().nodes.first { it.node_id == device.node_id }
+        assertTrue(updated.auto_update)
+        assertEquals("current", updated.update_status)
+        assertTrue(WorkspaceEvent("", "node.updated", device.node_id, json()).refreshesNodes())
     }
 }

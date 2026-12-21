@@ -17,6 +17,7 @@ import {
   Ellipsis,
   Trash2,
   Pencil,
+  ArrowDownCircle,
 } from "lucide-react";
 import type { ITheme, Terminal } from "@xterm/xterm";
 import type RFB from "@novnc/novnc";
@@ -478,6 +479,8 @@ export function NodeActions({
   protectedNode = false,
   onDelete,
   onRename,
+  onUpdate,
+  updateAvailable,
   children,
 }: {
   node: Node;
@@ -487,6 +490,8 @@ export function NodeActions({
   protectedNode?: boolean;
   onDelete?:()=>void;
   onRename?:()=>void;
+  onUpdate?:()=>void;
+  updateAvailable?:boolean;
   children?:(menu:ReactNode)=>ReactNode;
 }) {
   const picker = useRef<HTMLInputElement>(null);
@@ -522,8 +527,9 @@ export function NodeActions({
     closeMenu();sessionOpened.current=true;setSession(value);
   }
   const menu=(hasCapabilities||canDelete)?<>
-    <button type="button" ref={anchor} className={quick?"icon-button node-quick":"icon-button node-more"} aria-label={quick?nodeDisplayName(node,lang)+" · "+t("更多","More"):t("设备更多操作","More device actions")} title={t("更多","More")} aria-expanded={menuOpen} aria-haspopup="true" onClick={event=>{event.stopPropagation();setMenuOpen(v=>!v);}}><Ellipsis size={18}/></button>
+    <button type="button" ref={anchor} className={quick?"icon-button node-quick":"icon-button node-more"} aria-label={quick?nodeDisplayName(node,lang)+" · "+t("更多","More"):t("设备更多操作","More device actions")} title={t("更多","More")} aria-expanded={menuOpen} aria-haspopup="true" onClick={event=>{event.stopPropagation();setMenuOpen(v=>!v);}}><Ellipsis size={18}/>{updateAvailable&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>
     {menuOpen&&<Popover anchor={anchor} label={t("设备操作","Device actions")} close={closeMenu} className="agent-menu node-menu" placement="below">
+      {onUpdate&&<><button type="button" onClick={()=>{closeMenu();anchor.current?.focus();onUpdate();}}><ArrowDownCircle size={16}/>{t("客户端更新","Client update")}</button><div className="node-menu-divider"/></>}
       {canSend&&<button type="button" disabled={uploading} onClick={()=>{closeMenu();anchor.current?.focus();picker.current?.click();}}><FileUp size={16}/>{quick?t("发文件","Send file"):t("发送文件","Send file")}</button>}
       {canTerminal&&<button type="button" onClick={()=>openSession("terminal")}><TerminalSquare size={16}/>{quick?t("打开 SSH","Open SSH"):t("开启终端","Open terminal")}</button>}
       {canDesktop&&<button type="button" onClick={()=>openSession("desktop")}><Monitor size={16}/>{t("远程桌面","Remote desktop")}</button>}

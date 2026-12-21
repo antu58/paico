@@ -199,6 +199,32 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   expect(sync).toHaveBeenCalledTimes(5);
 });
 
+it("keeps a reconnect rollback when a late update receipt arrives",async()=>{
+  const fixture=createPreviewApi(storage);
+  bridge.apiOverride=fixture;
+  const workspace=await fixture.load();
+  const mac=workspace.nodes.find(n=>n.node_id==="node-mac")!;
+  let emit!:(event?:WorkspaceEvent)=>void, accept!:()=>void;
+  fixture.subscribe=async(_user,_signal,change)=>{emit=change;};
+  fixture.sync=async()=>workspace;
+  fixture.triggerNodeUpdate=node_id=>new Promise(resolve=>{accept=()=>resolve({node_id,status:"checking"});});
+  const advance=()=>act(async()=>{await vi.advanceTimersByTimeAsync(150);});
+  await render();
+  await click(titleButton("设备"));
+  await advance();
+  await click([...host.querySelectorAll<HTMLButtonElement>(".list-row")].find(b=>b.textContent?.includes(mac.name))!);
+  await click(titleButton("设备更多操作"));
+  await click(document.querySelector<HTMLButtonElement>(".node-menu button")!);
+  await click(document.querySelector<HTMLButtonElement>("dialog .primary")!);
+  fixture.sync=async()=>({...workspace,nodes:workspace.nodes.map(n=>n===mac?{...n,node_update:{...n.node_update!,result:"rolled_back"}}:n)});
+  emit({type:"node.updated",event_id:"update",resource_type:"node",resource_id:mac.node_id,
+    user_id:workspace.account!.user_id,payload:{},occurred_at:new Date().toISOString()});
+  await advance();
+  await act(async()=>accept());
+  expect(document.querySelector("dialog")?.textContent).toContain("已恢复原版本");
+  expect(document.querySelector("dialog")?.textContent).not.toContain("正在检查更新");
+});
+
 it("updates device status on worker events and keeps quick actions separate from selection", async () => {
   const fixture = createPreviewApi(storage);
   const workspace = await fixture.load();
@@ -3029,7 +3055,7 @@ it("shows remote working folders read-only without duplicate detail headers or l
   expect(host.querySelector(".node-title-row .toggle")).toBeNull();
   expect(host.querySelector(".node-add-agent")?.getAttribute("title")).toBe("管理智能体");
   await click(host.querySelector<HTMLButtonElement>(".node-more")!);
-  expect([...document.querySelectorAll(".node-menu > button")].map(b=>b.textContent)).toEqual(["发送文件","开启终端","远程桌面","修改设备名称","删除设备"]);
+  expect([...document.querySelectorAll(".node-menu > button")].map(b=>b.textContent)).toEqual(["客户端更新","发送文件","开启终端","远程桌面","修改设备名称","删除设备"]);
   await click(document.querySelector<HTMLButtonElement>(".node-menu .device-delete")!);
   expect(document.querySelector("dialog")?.textContent).toContain("设备本地文件不受影响");
   await click([...document.querySelectorAll<HTMLButtonElement>("dialog button")].find(b=>b.textContent==="取消")!);
