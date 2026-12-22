@@ -73,20 +73,14 @@ func persistMemorySave(ctx context.Context, t *sql.Tx, user, bot string, p *memo
 	return p.SaveID == request
 }
 
-func (a *app) publishMemorySaveStatus(ctx context.Context, key memorySaveKey, session, action, status string, count int, summary string) {
+func (a *app) publishMemorySaveStatus(ctx context.Context, key memorySaveKey, session, action, status string, count int) {
 	if a.liveBus == nil {
 		return
 	}
-	payload := map[string]any{"bot_id": key.bot, "session_id": session, "status": status, "changed": status == "saved"}
-	if action == "" || action == "remember" {
+	if action != "update" && action != "forget" {
 		action = "add"
 	}
-	payload["operation"], payload["count"] = action, count
-	if summary != "" {
-		summary = systemMessage(userLanguage(ctx, a.db, key.user), summary)
-	}
-	payload["summary"] = summary
-	raw, _ := json.Marshal(payload)
+	raw, _ := json.Marshal(eventbus.MemorySaveStatus{BotID: key.bot, SessionID: session, Status: status, Changed: status == "saved", Count: count, Operation: action})
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	_ = a.liveBus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "memory.save.status", UserID: key.user,

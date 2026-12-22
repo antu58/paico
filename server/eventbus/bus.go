@@ -19,6 +19,17 @@ type Event struct {
 	Payload      json.RawMessage `json:"payload"`
 }
 
+// MemorySaveStatus is the entire public payload. Do not forward free text,
+// including summaries from producers running an older release.
+type MemorySaveStatus struct {
+	BotID     string `json:"bot_id"`
+	SessionID string `json:"session_id"`
+	Status    string `json:"status"`
+	Changed   bool   `json:"changed"`
+	Count     int    `json:"count"`
+	Operation string `json:"operation,omitempty"`
+}
+
 // Bus delivers best-effort live facts. A closed subscription means the caller
 // must resubscribe and reload authoritative state; it never silently drops an
 // event from a full local queue.

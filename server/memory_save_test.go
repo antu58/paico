@@ -33,7 +33,7 @@ func TestSynchronousMemorySave(t *testing.T) {
 			if op == nil {
 				op = "add"
 			}
-			if payload["operation"] != op || ev.ResourceID != f.origin || ev.Type != "memory.save.status" || payload["status"] != want || payload["summary"] != got["summary"] || payload["count"] != got["count"] {
+			if payload["operation"] != op || ev.ResourceID != f.origin || ev.Type != "memory.save.status" || payload["status"] != want || payload["summary"] != nil || payload["count"] != got["count"] {
 				t.Fatal(ev, payload)
 			}
 		case <-time.After(time.Second):

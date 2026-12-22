@@ -1,0 +1,151 @@
+package host
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"sort"
+	"unicode/utf8"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+// Serialize each transition with the active set. A heartbeat cannot overtake
+// a start or terminal result; waiting and accepted jobs remain active.
+func (c *Connection) Heartbeat(m protocol.Message, apply func(*protocol.Message)) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if apply != nil {
+		apply(&m)
+	}
+	ids := make([]string, 0, len(c.active))
+	for id := range c.active {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	m.Type = "heartbeat"
+	m.ActiveWorkerIDs = &ids
+	return c.sendLocked(m)
+}
+
+// Idle checks adapter activity in the same snapshot as Worker transitions.
+// The callback must not re-enter the connection.
+func (c *Connection) Idle(adapterIdle func() bool) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.active) == 0 && (adapterIdle == nil || adapterIdle())
+}
+
+func (c *Connection) Track(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.active[id] = true
+}
+
+func (c *Connection) Untrack(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.active, id)
+}
+
+func (c *Connection) CancelWorker(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.active, id)
+	c.canceled[id] = true
+}
+
+func (c *Connection) StartWorker(id, commandID, decisionID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.canceled[id] {
+		return context.Canceled
+	}
+	if err := c.sendLocked(protocol.Message{Type: protocol.WorkerRunning, WorkerID: id, CommandID: commandID, DecisionID: decisionID}); err != nil {
+		c.Close()
+		return err
+	}
+	c.active[id] = true
+	return nil
+}
+
+func (c *Connection) TakeUnsent(id string) *protocol.Message {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.unsent[id]
+	if !ok {
+		return nil
+	}
+	delete(c.unsent, id)
+	return &m
+}
+
+func (c *Connection) outcomeLocked(m protocol.Message) {
+	if c.sendLocked(m) != nil {
+		c.unsent[m.WorkerID] = m
+		c.Close()
+	}
+}
+
+func (c *Connection) QuestionWorker(id string, q *protocol.WorkerQuestionPayload) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.outcomeLocked(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: id, Question: q, SessionRef: q.SessionRef})
+}
+
+// Release the write lock between UTF-8 chunks for heartbeats and cancellation.
+// Only a fully sent report may be referenced by a successful terminal frame.
+func (c *Connection) SendReport(frame *protocol.Message, src io.Reader, size int64) error {
+	r := bufio.NewReaderSize(src, protocol.MaxReportChunkBytes+1)
+	digest := sha256.New()
+	defer func() { frame.ReportDigest = hex.EncodeToString(digest.Sum(nil)) }()
+	frame.ReportUnavailable = true
+	for frame.ReportBytes < size {
+		buf, err := r.Peek(int(min(size-frame.ReportBytes, protocol.MaxReportChunkBytes+1)))
+		if err != nil {
+			return err
+		}
+		end := min(len(buf), protocol.MaxReportChunkBytes)
+		for end > 0 && end < len(buf) && !utf8.RuneStart(buf[end]) {
+			end--
+		}
+		if end == 0 {
+			return io.ErrUnexpectedEOF
+		}
+		c.mu.Lock()
+		if c.canceled[frame.WorkerID] {
+			c.mu.Unlock()
+			return nil
+		}
+		err = c.sendLocked(protocol.Message{Type: protocol.WorkerReportChunk, WorkerID: frame.WorkerID, ReportBytes: size, ReportOffset: frame.ReportBytes, ReportChunk: string(buf[:end])})
+		c.mu.Unlock()
+		if err != nil {
+			c.Close()
+			return err
+		}
+		digest.Write(buf[:end])
+		r.Discard(end)
+		frame.ReportBytes += int64(end)
+	}
+	frame.ReportUnavailable = false
+	return nil
+}
+
+func (c *Connection) FinishWorker(frame protocol.Message) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	frame.Type = protocol.WorkerResult
+	if c.canceled[frame.WorkerID] {
+		frame.Status = "canceled"
+	}
+	if frame.Status == "canceled" {
+		failure := protocol.ExecutionFailure("execution_canceled", 0, false)
+		frame = protocol.Message{Type: protocol.WorkerResult, WorkerID: frame.WorkerID, Status: "canceled", Failure: failure, Log: failure.Reason}
+	} else if frame.Status == "failed" && frame.Failure == nil {
+		frame.Failure = protocol.LegacyFailure(frame.Log, false)
+	}
+	c.outcomeLocked(frame)
+	delete(c.active, frame.WorkerID)
+}

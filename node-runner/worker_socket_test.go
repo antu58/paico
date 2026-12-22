@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/gorilla/websocket"
 	"net/http"
@@ -8,6 +9,10 @@ import (
 	"strings"
 	"testing"
 )
+
+func testConnection(ws *websocket.Conn) *connection {
+	return &connection{Connection: host.NewConnection(ws, "", "")}
+}
 
 func workerSocket(t *testing.T) (*connection, <-chan protocol.Message) {
 	t.Helper()
@@ -35,5 +40,5 @@ func workerSocket(t *testing.T) (*connection, <-chan protocol.Message) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ws.Close(); <-done; srv.Close() })
-	return &connection{ws: ws}, received
+	return testConnection(ws), received
 }

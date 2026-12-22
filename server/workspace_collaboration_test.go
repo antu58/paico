@@ -77,7 +77,7 @@ func TestSessionWorkersUseWorkspaceProjection(t *testing.T) {
 	f := newCollaborationFixture(t)
 	var bot map[string]json.RawMessage
 	must(json.Unmarshal(one(f.ctx, f.a.db, botSelect+" AND x.id=$2", f.p.UserID, f.bots[0]), &bot))
-	if bot["profile_seq"] != nil || bot["last_memory_upkeep_message_at"] != nil || bot["last_memory_upkeep_at"] == nil {
+	if bot["profile_seq"] != nil || bot["last_memory_upkeep_message_at"] != nil || bot["last_memory_upkeep_at"] != nil {
 		t.Fatal("unexpected bot watermarks")
 	}
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET unread_count=2 WHERE id=$1", f.origin)

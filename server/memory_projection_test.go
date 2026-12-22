@@ -21,8 +21,8 @@ func TestMemoryChangeProvenance(t *testing.T) {
 		got := api.call(f.a.memory, "GET", bot, "", "", 200)["memory_change"]
 		var row map[string]any
 		must(json.Unmarshal(one(ctx, f.a.db, botSelect+" AND x.id=$2", user, bot), &row))
-		if string(mustJSON(row["memory_change"])) != string(mustJSON(got)) {
-			t.Fatal("read and list disagree")
+		if _, ok := row["memory_change"]; ok {
+			t.Fatal("private change metadata in bot list")
 		}
 		if got == nil && source == "" {
 			return ""

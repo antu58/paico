@@ -22,7 +22,7 @@ import (
 // projection in the same transaction, including for other signed-in clients.
 func setUploadTarget(ctx context.Context, t *sql.Tx, user, target, removed string) {
 	exec(ctx, t, `WITH updated AS (
-		UPDATE users SET default_upload_node_id=$2 WHERE id=$1 AND default_upload_node_id<>$2
+		UPDATE users SET default_upload_node_id=$2 WHERE id=$1 AND default_upload_node_id IS DISTINCT FROM $2
 		AND ($3='' OR default_upload_node_id=$3) RETURNING id
 	) INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
 	SELECT 'profile.updated',id,'profile',id,'{"operation":"update"}' FROM updated`, user, target, removed)

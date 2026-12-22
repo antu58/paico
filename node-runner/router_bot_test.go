@@ -269,7 +269,7 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 	}
 	defer func() { ws.Close(); <-done }()
 	c := config{UserID: strings.Repeat("a", 32), NodeID: "fixture", StateDir: state, AllowedRepos: []string{repo}, Engines: map[string]engine{"zcode": {Executable: executable}}}
-	conn := &connection{ws: ws}
+	conn := testConnection(ws)
 	grantFixture(t, &c, repo)
 	j := protocol.Job{ID: strings.Repeat("b", 32), NodeID: c.NodeID, UserID: c.UserID, Engine: "zcode", Task: "fixture", Path: repo}
 	cache := &cache{}

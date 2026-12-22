@@ -39,7 +39,7 @@ const memoryChange = `coalesce(
  ) m ORDER BY m.at DESC LIMIT 1))`
 
 const botColumns = `CASE WHEN x.chat_engine ~ '^(oauth|key)_' THEN jsonb_strip_nulls(jsonb_build_object('account_id',x.chat_engine,'model',x.chat_model,'thinking',nullif(x.chat_thinking,''))) END AS chat,x.chat_engine,x.chat_model,x.chat_thinking,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
- x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.deleting_at,x.last_memory_upkeep_at,` + memoryChange + ` AS memory_change`
+ x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.deleting_at`
 const botSelect = "SELECT " + botColumns + "," + botProjectRelations + " AS project_relations FROM bots x WHERE x.user_id=$1"
 const botProjectRelations = `COALESCE((SELECT json_agg(r ORDER BY r.code) FROM (SELECT p.id AS entity_id,'project'::text AS kind,p.id AS project_id,NULL::text AS group_id,p.code,p.name,pb.relation_description,pb.updated_at FROM project_bots pb JOIN projects p ON (p.user_id,p.id)=(pb.user_id,pb.project_id) WHERE pb.user_id=x.user_id AND pb.bot_id=x.id UNION ALL SELECT g.id,'project_group',NULL::text,g.id,g.code,g.name,gb.relation_description,gb.updated_at FROM project_bots gb JOIN project_groups g ON (g.user_id,g.id)=(gb.user_id,gb.group_id) WHERE gb.user_id=x.user_id AND gb.bot_id=x.id) r),'[]')`
 const skillSelect = `SELECT s.user_id,s.id AS skill_id,s.id,s.name,s.description,s.scope,s.builtin,s.builtin_mountable,s.recommended_roles,s.tags,s.recommended_skill_id,v.version,v.content_hash,v.source_type,v.source_ref,v.references_manifest AS references,jsonb_array_length(v.references_manifest) AS reference_count,v.created_at FROM skills s JOIN LATERAL (SELECT * FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1) v ON true WHERE s.user_id=$1 AND s.deleted_at IS NULL AND (NOT s.builtin OR s.builtin_mountable)`
@@ -383,6 +383,7 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
 	require(a.botAccess(ctx, a.db, p, bot), 404, "Pai not found")
+	w.Header().Set("Cache-Control", "private, no-store")
 	var change *json.RawMessage
 	if r.Method == "GET" {
 		must(a.db.QueryRowContext(ctx, "SELECT "+memoryChange+" FROM bots x WHERE x.user_id=$1 AND x.id=$2", p.UserID, bot).Scan(&change))

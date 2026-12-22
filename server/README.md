@@ -96,7 +96,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 按需保存不依赖后台整理开关。Core 在用户锁和短写租约内核对配额、来源与版本，同步登记幂等结果，原子替换热页；事务失败恢复原文件。拒写凭据、受管路径及伪造平台标记。更正和撤回登记旧值指纹，只有更新的主人明确原话可重新记入；审计与备份保留。
 
-派派列表、详情与 `GET /api/v1/bots/{id}/memory` 的 `memory_change` 返回最近一次对话保存或自动整理的变更时间与来源（`{at,source:"chat"|"upkeep"}`），无记录为 null。设备偏好和项目位置分别标记 `change_refs.source=device|project`，不计入个人变更。每轮整理结束只记派派标识摘要、触发原因、耗时、实际提交的增改撤和改名数、结果与原因码。
+工作台全量、增量及派派列表、详情不返回记忆正文、`memory_change` 或 `last_memory_upkeep_at`。本人按需读取 `GET /api/v1/bots/{id}/memory`（`Cache-Control: private, no-store`），其中 `memory_change` 返回最近一次对话保存或自动整理的变更时间与来源（`{at,source:"chat"|"upkeep"}`），无记录为 null。设备偏好和项目位置分别标记 `change_refs.source=device|project`，不计入个人变更。每轮整理结束只记派派标识摘要、触发原因、耗时、实际提交的增改撤和改名数、结果与原因码。
 
 `bot_memory_events` 每派派保留最近 100 条。`memory_seen_seq` 初始为空，0 是有效版本。首次、换引擎或模型、上下文丢失和版本缺口发送最新热页。同版不发正文，有变更时合并到最新可见行；遗忘不强制更换会话代次。运行时确认的水位随成功回复同事务提交。详见[运行时](../runtime/bot-runtime/README.md#个人记忆)。
 
@@ -334,6 +334,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | GET /bots/{id}/sessions | `{items:BotSession[]}` |
 | POST /bots/{id}/sessions | `{title?,session_id?}`；可用 32 位小写十六进制会话 ID 单飞准备首个附件上传的会话；201 创建、200 同账户同派派纯空壳复用，其他 ID 占用返回 409 `SESSION_ID_CONFLICT` |
 | GET /sessions/{id}/messages | `{items:SessionMessage[],draft_attachments:Attachment[]}` |
+| GET /sessions/{id}/messages?client_message_id=… | 仅对账，返回 `{items:SessionMessage[],has_more:false}`（零或一条）。键为 1–128 字节，无首尾空白或 NUL；非法、重复或与 `before_cursor`、`message_limit` 同用返回 400。会话不存在或不可访问返回 404。未命中不自动重发。 |
 | POST /sessions/{id}/read | 200 BotSession（清未读，保留 needs_you） |
 | PATCH /sessions/{id}/state | `{title?,status?:"idle"|"running",has_unread?,needs_you?}`；状态按运行中的工作和原卡重算，打断使用 `POST /sessions/{id}/stop`；200 BotSession |
 | DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
@@ -548,7 +549,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 ### 派派个人记忆保存轻提示
 
-`memory.save.status` 为同账户瞬态 SSE，`resource_type:"session"`、`resource_id:session_id`，payload 为 `{bot_id,session_id,status,changed,count,summary,operation}`。`operation` 为 `add`、`update` 或 `forget`；旧服务没有该字段时按中英文摘要兼容。`saved` 表示变更已提交（`changed:true,count:1`）；`noop` 无变化，`rejected` 未满足条件（均为 `changed:false,count:0`），`summary` 给出短说明。旧批次兼容 `saving` 和 `idle`，定期复盘静默。
+`memory.save.status` 为同账户瞬态 SSE，`resource_type:"session"`、`resource_id:session_id`。仅传 `{bot_id,session_id,status,changed,count,operation}`。`operation` 为 `add`、`update` 或 `forget`；`saved` 表示已提交，`noop` 表示无变化，`rejected` 表示未满足条件。通知服务过滤旧版本的摘要和其他自由文本，兼容 `saving` 和 `idle`。定期复盘静默。
 
 轻提示直接通过 Redis Pub/Sub 发布，不进入 `event_outbox`、增量索引或通知中心，不触发手机或桌面离线推送。记忆文件更新由持久变更和会话水位同步。轻提示无离线回放，前端按会话短时展示即可。
 

@@ -434,6 +434,7 @@ type CLIProgress struct {
 // AgentProbeStatus describes local installation and login/model readiness
 // without transmitting executable paths, arguments or credentials.
 type AgentProbeStatus struct {
+	SupportsChat        bool                   `json:"supports_chat,omitempty"`
 	Managed             bool                   `json:"managed,omitempty"`
 	LatestVersion       string                 `json:"latest_version,omitempty"`
 	Progress            *CLIProgress           `json:"progress,omitempty"`
@@ -471,6 +472,11 @@ type WorkerUsage struct {
 
 type Message struct {
 	NodeVersion
+	HostProtocol                int                 `json:"host_protocol,omitempty"`
+	BotID                       string              `json:"bot_id,omitempty"`
+	HostEpoch                   int64               `json:"host_epoch,omitempty"`
+	TurnID                      string              `json:"turn_id,omitempty"`
+	Payload                     json.RawMessage     `json:"payload,omitempty"`
 	MessageResources            bool                `json:"message_resources,omitempty"`
 	Resource                    *ResourceRPC        `json:"resource,omitempty"`
 	SecretPublicKey             []byte              `json:"secret_public_key,omitempty"`
@@ -495,7 +501,7 @@ type Message struct {
 	NodeID                      string              `json:"node_id,omitempty"`
 	Name                        string              `json:"name,omitempty"`
 	OSVersion                   string              `json:"os_version,omitempty"`
-	Engines                     []string            `json:"engines,omitempty"`
+	Engines                     []string            `json:"engines,omitzero"`
 	AllowedRepos                *[]string           `json:"allowed_repos,omitempty"`
 	// Distinct from configured, enabled execution adapters.
 	DetectedEngines *[]string              `json:"detected_engines,omitempty"`

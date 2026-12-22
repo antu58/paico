@@ -1,0 +1,241 @@
+{
+  "path": "/notifications/stream",
+  "headers": {
+    "Accept": "text/event-stream",
+    "X-Skiff-Notification-Features": "chat-stream-v1"
+  },
+  "events": [
+    {
+      "event": "ready",
+      "data": {
+        "protocol_version": 1,
+        "requires_snapshot": true
+      }
+    },
+    {
+      "id": "120",
+      "event": "node.updated",
+      "data": {
+        "event_id": "120",
+        "type": "node.updated",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "node",
+        "resource_id": "desk-1",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {
+          "operation": "update",
+          "online": false,
+          "device_type": "desktop"
+        }
+      }
+    },
+    {
+      "id": "121",
+      "event": "node.registered",
+      "data": {
+        "event_id": "121",
+        "type": "node.registered",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "node",
+        "resource_id": "desk-1",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {
+          "operation": "insert"
+        }
+      }
+    },
+    {
+      "id": "122",
+      "event": "node.deleted",
+      "data": {
+        "event_id": "122",
+        "type": "node.deleted",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "node",
+        "resource_id": "desk-1",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {
+          "operation": "delete"
+        }
+      }
+    },
+    {
+      "id": "123",
+      "event": "node.agent.updated",
+      "data": {
+        "event_id": "123",
+        "type": "node.agent.updated",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "node_agent",
+        "resource_id": "dddddddddddddddddddddddddddddddd",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {
+          "node_id": "desk-1"
+        }
+      }
+    },
+    {
+      "id": "124",
+      "event": "bot.created",
+      "data": {
+        "event_id": "124",
+        "type": "bot.created",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "bot",
+        "resource_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {}
+      }
+    },
+    {
+      "id": "125",
+      "event": "bot.updated",
+      "data": {
+        "event_id": "125",
+        "type": "bot.updated",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "bot",
+        "resource_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {}
+      }
+    },
+    {
+      "id": "126",
+      "event": "bot.deleted",
+      "data": {
+        "event_id": "126",
+        "type": "bot.deleted",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "bot",
+        "resource_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {}
+      }
+    },
+    {
+      "id": "127",
+      "event": "bot.memory.changed",
+      "data": {
+        "event_id": "127",
+        "type": "bot.memory.changed",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "bot",
+        "resource_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {}
+      }
+    },
+    {
+      "id": "128",
+      "event": "profile.updated",
+      "data": {
+        "event_id": "128",
+        "type": "profile.updated",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "profile",
+        "resource_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {
+          "operation": "update"
+        }
+      }
+    },
+    {
+      "id": "129",
+      "event": "memory.save.status",
+      "data": {
+        "event_id": "129",
+        "type": "memory.save.status",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "session",
+        "resource_id": "cccccccccccccccccccccccccccccccc",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {
+          "bot_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "session_id": "cccccccccccccccccccccccccccccccc",
+          "status": "saved",
+          "changed": true,
+          "count": 1,
+          "operation": "add"
+        }
+      }
+    },
+    {
+      "id": "130",
+      "event": "chat.stream.start",
+      "data": {
+        "event_id": "130",
+        "type": "chat.stream.start",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "session",
+        "resource_id": "cccccccccccccccccccccccccccccccc",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {
+          "session_id": "cccccccccccccccccccccccccccccccc",
+          "bot_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "turn_id": "22222222222222222222222222222222",
+          "seq": 1
+        }
+      }
+    },
+    {
+      "id": "131",
+      "event": "chat.stream.delta",
+      "data": {
+        "event_id": "131",
+        "type": "chat.stream.delta",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "session",
+        "resource_id": "cccccccccccccccccccccccccccccccc",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {
+          "session_id": "cccccccccccccccccccccccccccccccc",
+          "bot_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "turn_id": "22222222222222222222222222222222",
+          "seq": 2,
+          "delta": "好"
+        }
+      }
+    },
+    {
+      "id": "132",
+      "event": "chat.stream.snapshot",
+      "data": {
+        "event_id": "132",
+        "type": "chat.stream.snapshot",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "session",
+        "resource_id": "cccccccccccccccccccccccccccccccc",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {
+          "session_id": "cccccccccccccccccccccccccccccccc",
+          "bot_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "turn_id": "22222222222222222222222222222222",
+          "seq": 3,
+          "text": "好的"
+        }
+      }
+    },
+    {
+      "id": "133",
+      "event": "chat.stream.end",
+      "data": {
+        "event_id": "133",
+        "type": "chat.stream.end",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_type": "session",
+        "resource_id": "cccccccccccccccccccccccccccccccc",
+        "occurred_at": "2026-12-22T03:00:00Z",
+        "payload": {
+          "session_id": "cccccccccccccccccccccccccccccccc",
+          "bot_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "turn_id": "22222222222222222222222222222222",
+          "seq": 4,
+          "status": "succeeded",
+          "message_id": "55555555555555555555555555555555"
+        }
+      }
+    }
+  ]
+}

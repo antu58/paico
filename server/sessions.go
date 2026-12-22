@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/server/eventbus"
 )
 
@@ -115,6 +117,26 @@ func (a *app) chatSessions(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) chatSessionMessages(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || query.Has("client_message_id") && (query.Has("message_limit") || query.Has("before_cursor")) {
+		jsonOut(w, 400, map[string]string{"code": protocol.CodeInvalidInput, "error": "invalid message query"})
+		return
+	}
+	if keys, ok := query["client_message_id"]; ok {
+		if len(keys) != 1 || !validClientMessageID(keys[0]) {
+			jsonOut(w, 400, map[string]string{"code": protocol.CodeInvalidClientMessageID, "error": "invalid client_message_id"})
+			return
+		}
+		// One snapshot distinguishes an inaccessible session (no row) from a
+		// missing message ([]), without loading drafts or changing read state.
+		var items json.RawMessage
+		must(a.db.QueryRowContext(ctx, `SELECT (SELECT coalesce(json_agg(item),'[]') FROM (
+			`+projectedMessages+` WHERE m.session_id=s.id AND m.role='user' AND m.queue_input->>'client_message_id'=$4 LIMIT 1
+		) item) FROM bot_sessions s WHERE `+chatSessionOwner+` AND s.id=$3 AND s.deleting_at IS NULL
+		AND EXISTS(SELECT FROM bots WHERE user_id=$1 AND id=s.bot_id AND deleted_at IS NULL)`, p.UserID, p.Subject, key, keys[0]).Scan(&items))
+		jsonOut(w, 200, map[string]any{"items": items, "has_more": false})
+		return
+	}
 	a.chatSessionBot(ctx, a.db, p, key)
 	if limit := messageLimit(r); limit > 0 {
 		items, next := historyPage(ctx, a.db, p.UserID, key, limit, r.URL.Query().Get("before_cursor"))
