@@ -60,6 +60,6 @@ npm run typecheck && npm test
 VITE_MODE=remote VITE_API_BASE=/ VITE_GATEWAY_URL='' npm run build
 ```
 
-头像编辑器由 Vite 从 `packages/jelly-avatar/editor.html` 原样打包，Web 和桌面共用，列表只显示静态图。改动头像后可在 `apps/web` 运行 `npm test -- src/api/avatars.test.ts src/App.test.tsx src/api/hostCommands.test.ts`。用真实浏览器检查拍照、断网、重拍与取消时，按 [头像验收脚本](../../tests/ui/members/soft-avatars-browser.audit.cjs) 中的构建和运行说明操作。
+头像编辑器由 Vite 从 `packages/jelly-avatar/editor.html` 原样打包，Web 和桌面共用，列表只显示静态图。改动头像后可在 `apps/web` 运行 `npm test -- src/api/avatars.test.ts src/App.test.tsx src/api/hostCommands.test.ts`。#730 写后回读用 `npm test -- src/api/remote.test.ts -t '730 avatar'`，核对 Web 和桌面收到 `bot.updated` 后只重读一次、不重复提交，换号或结果不符不报成功。用真实浏览器检查拍照、断网、重拍与取消时，按 [头像验收脚本](../../tests/ui/members/soft-avatars-browser.audit.cjs) 中的构建和运行说明操作。
 
 生产构建默认连接同源网关，输出在 `dist/`。部署、回调和接口见[部署与统一登录](../../docs/okf/deployment/dev服务器部署与统一登录.md)和[服务接口](../../server/README.md)。

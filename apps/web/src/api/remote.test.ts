@@ -1371,6 +1371,41 @@ describe("Pai profile and skill edits",()=>{
     await api.mutate({type:"bot.profile",bot_id,patch:{summary:""}});
     expect(writes).toEqual([["PATCH","/api/v1/bots/pai%2Fa",{avatar:"next"}],["PATCH","/api/v1/bots/pai%2Fa",{summary:""}]]);
   });
+  it.each(["web","desktop","changed login","read error","desktop offline","other abort","stale twice","different avatar"])("730 avatar PATCH and bot.updated: %s",async mode=>{
+    const session=JSON.stringify({loginId:"owner",token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000});
+    vi.stubGlobal("sessionStorage",{getItem:(k:string)=>k==="skiff.auth.session"?session:null,removeItem:()=>{}});
+    if(mode.startsWith("desktop"))vi.stubGlobal("window",Object.assign(new EventTarget(),{skiffDesktop:{runnerStatus:async()=>null}}));
+    const api=(await import("./remote")).createRemoteApi("");
+    const {clearAuth}=await import("./auth");
+    const bot={...host.complete.body.bots[0],avatar:"first"};
+    let patches=0,reads=0;
+    vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
+      if(url==="/api/me")return Response.json({user_id:"owner",subject:"owner"});
+      if(url==="/api/v1/bot-avatars")return Response.json([]);
+      if(url==="/api/v1/bots/"+bot.id && init.method==="PATCH"){
+        patches++;
+        bot.avatar=JSON.parse(String(init.body)).avatar;
+        return Response.json(bot);
+      }
+      if(url.startsWith("/api/v1/workspace/delta?")){
+        reads++;
+        if(mode==="read error")return new Response(null,{status:500});
+        if(mode==="desktop offline")throw new TypeError("Failed to fetch");
+        if(mode==="other abort")throw new DOMException("Canceled","AbortError");
+        if(reads===1 || mode==="stale twice")api.hosts!.event({type:"bot.updated",resource_id:bot.id});
+        if(mode==="changed login")clearAuth();
+        if(mode==="different avatar")bot.avatar="other";
+      }
+      if(url.startsWith("/api/v1/workspace"))return Response.json({...host.complete.body,bots:[bot]});
+      throw Error(url);
+    });
+    await api.load();
+    const save=api.mutate({type:"bot.save",bot_id:bot.id,patch:{avatar:"next"}});
+    if(mode==="web" || mode==="desktop")expect((await save).bots[0].avatar).toBe("next");
+    else await expect(save).rejects.toThrow();
+    expect(patches).toBe(1);
+    expect(reads).toBe(["web","desktop","stale twice","different avatar"].includes(mode)?2:1);
+  });
   it("retries only outstanding changes after a partial failure and readback",async()=>{
     const {api,edit,fail,writes}=await setup();
     fail("c");

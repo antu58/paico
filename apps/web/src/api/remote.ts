@@ -361,6 +361,7 @@ export function createRemoteApi(base: string): SkiffApi {
     }
   }
 
+  const staleHost = (e:unknown) => e instanceof DOMException && e.name==="AbortError" && e.message==="Stale host response";
   async function loadSnapshot(signal?:AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
     signal?.throwIfAborted();
     if(desktop&&(isDesktopAuthRestoring()||(getAuth()&&globalThis.navigator?.onLine===false)))return offlineWorkspace();
@@ -376,7 +377,7 @@ export function createRemoteApi(base: string): SkiffApi {
       return await loadOnlineSnapshot(signal&&timeout?AbortSignal.any([signal,timeout]):signal||timeout, options);
     }catch(error){
       signal?.throwIfAborted();
-      if(authIdentity()!==identity&&!isDesktopAuthRestoring())throw error;
+      if(staleHost(error) || authIdentity()!==identity&&!isDesktopAuthRestoring())throw error;
       if(desktop&&(isDesktopAuthRestoring()||getAuth())&&
           !(error instanceof RemoteRequestError&&error.status>=400&&error.status<500&&![408,429].includes(error.status)))return offlineWorkspace();
       throw error;
@@ -690,10 +691,14 @@ export function createRemoteApi(base: string): SkiffApi {
           if (value===(bot[field]??"")) return cache;
           await write(url,"PATCH",{[field]:value});
         }
-        current();
-        const refreshed=await sync({domains:["bots","skills"]});
-        current();
+        const read=()=>{ current(); return sync({domains:["bots","skills"]}); };
+        const refreshed=await read().catch(error=>{
+          if ("avatar" in patch && staleHost(error)) return read();
+          throw error;
+        });
+        const saved=current();
         if (refreshed.offline) throw Error(copy("请重新连接","Reconnect and try again"));
+        if ("avatar" in patch && saved.avatar!==patch.avatar) throw Error(copy("头像已变更","Avatar changed"));
         return refreshed;
       }
       case "bot.delete": await write("/bots/" + a.bot_id, "DELETE"); break;
