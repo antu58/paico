@@ -171,6 +171,11 @@ extension AppState {
             notificationReady = true
             requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: !freshCloud,
                         sessionIDs: Set([activeConversation].compactMap { $0 }))
+        case .resyncRequired:
+            revision += 1
+            workspace.cursor = nil
+            lastNotificationEventID = nil
+            fallthrough
         case .disconnected:
             viewGeneration = ""
             viewLeaseTask?.cancel()

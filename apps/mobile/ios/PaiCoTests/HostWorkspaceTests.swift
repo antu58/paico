@@ -122,6 +122,35 @@ enum HostExample {
         XCTAssertEqual(workspace.current?.bots.count, 1)
     }
 
+    func testUnknownEventAndResyncRequireFullSnapshot() async throws {
+        let workspace = Sample.connected()
+        func fullSnapshot(_ path: String) -> Data {
+            XCTAssertEqual(path, "/api/v1/workspace?message_limit=30")
+            return MockProtocol.json(Sample.page())
+        }
+        try await workspace.refresh(using: fullSnapshot)
+        let original = try XCTUnwrap(workspace.memoryScope(botID: Sample.bot))
+        XCTAssertFalse(workspace.receive(try Sample.event("chat.stream.delta"), from: Sample.account))
+        XCTAssertEqual(workspace.memoryScope(botID: Sample.bot), original)
+        try await workspace.refresh { _ in
+            XCTAssertTrue(workspace.receive(try Sample.event("future.unknown"), from: Sample.account))
+            return MockProtocol.json(Sample.page())
+        }
+        XCTAssertNil(workspace.cursor)
+        XCTAssertNil(workspace.memoryScope(botID: Sample.bot))
+        try await workspace.refresh(using: fullSnapshot)
+        let renewed = try XCTUnwrap(workspace.memoryScope(botID: Sample.bot))
+        XCTAssertNotEqual(renewed, original)
+        XCTAssertFalse(workspace.receive(.resyncRequired, from: Sample.account))
+        XCTAssertNil(workspace.cursor)
+        XCTAssertNil(workspace.memoryScope(botID: Sample.bot))
+        try await workspace.refresh { _ in XCTFail("No connection"); return Data() }
+        XCTAssertTrue(workspace.receive(.ready, from: Sample.account))
+        XCTAssertNil(workspace.current)
+        try await workspace.refresh(using: fullSnapshot)
+        XCTAssertNotEqual(try XCTUnwrap(workspace.memoryScope(botID: Sample.bot)), renewed)
+    }
+
     func testDiscardPartialAndLatePages() async throws {
         let workspace = Sample.connected()
         let initial = Sample.page(epoch: 2)

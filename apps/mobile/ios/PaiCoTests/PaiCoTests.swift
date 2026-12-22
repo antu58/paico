@@ -4863,23 +4863,25 @@ final class PaiCoTests: XCTestCase {
                 return (200, Data((ready + ": keepalive\n\n" + frame("100") + frame("99") + frame("101", "other")).utf8))
             case 2:
                 XCTAssertEqual(request.value(forHTTPHeaderField: "Last-Event-ID"), "99")
-                return (200, Data((ready + frame("100") + frame("98")).utf8))
+                return (200, Data((ready + frame("100") + frame("98") + "event: resync-required\ndata: {}\n\n").utf8))
             default:
-                XCTAssertEqual(request.value(forHTTPHeaderField: "Last-Event-ID"), "98")
+                XCTAssertNil(request.value(forHTTPHeaderField: "Last-Event-ID"))
                 return (401, Data())
             }
         }
-        var ids: [String] = [], readyCount = 0, expired = false
+        var ids: [String] = [], readyCount = 0, resyncCount = 0, expired = false
         let stream = NotificationStream(gateway: gateway, transport: MockProtocol.session())
         await stream.run(token: "fixture-token", userID: "owner", expiresAt: .distantFuture) { signal in
             switch signal {
             case .ready: readyCount += 1
+            case .resyncRequired: resyncCount += 1
             case .changed(let event): ids.append(event.event_id)
             case .expired: expired = true
             case .disconnected: break
             }
         }
         XCTAssertEqual(readyCount, 2)
+        XCTAssertEqual(resyncCount, 1)
         XCTAssertEqual(ids, ["100", "99", "98"])
         XCTAssertTrue(expired)
     }

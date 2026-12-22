@@ -280,6 +280,9 @@ private struct HostPage: Decodable {
         switch signal {
         case .ready:
             connection = UUID()
+        case .resyncRequired:
+            cursor = nil
+            fallthrough
         case .disconnected:
             disconnect()
             return false
@@ -295,7 +298,13 @@ private struct HostPage: Decodable {
             case "node.registered", "node.updated", "node.deleted", "node.agent.updated",
                  "bot.created", "bot.updated", "bot.deleted", "profile.updated":
                 break
-            default: return false
+            case "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
+                 "notice.ready", "notice.closed", "notification.created", "notification.updated", "toast",
+                 "memory.save.status", "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot",
+                 "chat.stream.end", "connector.updated", "project.updated", "token_usage.updated", "cloud_storage.updated":
+                return false
+            default:
+                cursor = nil
             }
         }
         invalidate()

@@ -415,7 +415,7 @@ struct LiveChatStreams: Equatable {
 }
 
 enum NotificationSignal {
-    case ready, changed(WorkspaceEvent), disconnected, expired
+    case ready, changed(WorkspaceEvent), resyncRequired, disconnected, expired
 }
 
 struct NotificationStream {
@@ -487,7 +487,10 @@ struct NotificationStream {
                             await onViewReady?(view)
                             await signal(.ready) // Pub/Sub has no replay, even with Last-Event-ID.
                         } else if frame.event == "resync-required" {
-                            await signal(.ready)
+                            lastEventID = nil
+                            order.removeAll()
+                            seen.removeAll()
+                            await signal(.resyncRequired)
                             break
                         } else if ready, let event = try? JSONDecoder().decode(WorkspaceEvent.self, from: Data(frame.data.utf8)),
                                   event.type == frame.event, event.user_id == userID,
