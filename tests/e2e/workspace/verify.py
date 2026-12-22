@@ -167,7 +167,9 @@ def verify(owner, other, node):
     request("/sessions/"+sid+"/messages")
     retained, = request("/tasks?status=canceled&task_id=" + task["id"])["tasks"]
     assert retained["status"] == "canceled" and not retained["project_id"] and retained["code"] == task["code"]
-    request("/bots/"+member["id"],"DELETE",expected=204)
+    request(member_api, "DELETE", expected=409)  # The worker did not close its parent task.
+    request("/tasks/" + result["task_id"], "PATCH", {"status": "done"})
+    request(member_api, "DELETE", expected=204)
     request("/sessions/"+sid+"/messages",expected=404)
     check("project deletion retains independent members and sessions; member deletion removes its sessions")
     print("All personal workspace gateway checks passed.",flush=True)
