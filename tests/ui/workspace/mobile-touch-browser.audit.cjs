@@ -169,7 +169,7 @@ async function audit(page, width, lang, theme) {
   await nav(t("任务","Tasks"));
   await loc(".workspace-tasks .task-project").first().waitFor();
   await shot("tasks",bounds);
-  await check("tasks.filter",loc(".task-filters button"));
+  await check("tasks.filter",loc(".workspace-tasks .task-filter-menu, .workspace-tasks .task-filters button:visible"));
   await check("tasks.project",loc(".workspace-tasks .task-project"));
   await check("tasks.more",loc(".workspace-tasks .task-more"));
   await check("tasks.detail",loc(".workspace-tasks .structured-task-link"));

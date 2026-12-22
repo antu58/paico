@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import tempfile
 import urllib.request
@@ -127,7 +128,9 @@ def verify(owner, other, node):
         runner=tmp/"runner"
         subprocess.run(["go","build","-o",str(runner),"./node-runner"],cwd=ROOT,check=True)
         cfg=tmp/"node.json"
-        cfg.write_text(json.dumps({"server":API,"user_id":me["user_id"],"node_id":"audit-pc","name":"Audit fixture","state_dir":str(tmp/"state")}))
+        cfg.write_text(json.dumps({"server":API,"user_id":me["user_id"],"node_id":"audit-pc","name":"Audit fixture",
+                                   "device_type":"desktop","state_dir":str(tmp/"state"),"host_node":shutil.which("node"),
+                                   "host_module":str(ROOT/"runtime/bot-runtime/host.mjs")}))
         process=subprocess.Popen([str(runner),"-config",str(cfg)],env={"HOME":str(tmp),"PATH":os.environ["PATH"],"SKIFF_TOKEN":owner.token},stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             eventually(lambda: any(n["node_id"]=="audit-pc" and n["online"] for n in request("/nodes")))

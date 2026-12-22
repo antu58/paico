@@ -344,7 +344,7 @@ class GatewayIntegrationTest {
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         webSocket.send(json("type" to "register", "user_id" to account.user_id, "node_id" to nodeId,
-                            "protocol_version" to 1, "client_version" to "1.0.2",
+                            "protocol_version" to 1, "host_protocol" to 1, "client_version" to "1.0.2",
                             "name" to "Lab desktop", "engines" to listOf("codex", "agy"), "detected_engines" to listOf("codex", "agy"),
                             "agent_probes" to listOf("codex", "agy").map { json("engine" to it, "found" to true, "runnable" to true, "available" to true) },
                             "capabilities" to json("device_type" to "desktop", "supports_agents" to true,
@@ -504,11 +504,15 @@ class GatewayIntegrationTest {
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         webSocket.send(json("type" to "register", "user_id" to account.user_id, "node_id" to nodeId,
+                            "protocol_version" to 1, "host_protocol" to 1, "client_version" to "1.0.2",
                             "name" to "Telemetry fixture", "engines" to listOf("codex"), "detected_engines" to listOf("codex"), "capabilities" to json("device_type" to "server",
                                 "supports_agents" to true, "mcp_capabilities" to emptyList<String>()),
                             "metrics" to metrics, "agent_quotas" to mapOf("codex" to quota)).toString())
                     }
-                    override fun onMessage(webSocket: WebSocket, text: String) { frames.offer(JsonParser.parseString(text).asJsonObject.str("type")) }
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        val type = JsonParser.parseString(text).asJsonObject.str("type")
+                        if (type != "host.sync") frames.offer(type)
+                    }
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { frames.offer("failure") }
                 })
         }
@@ -618,7 +622,7 @@ class GatewayIntegrationTest {
             http.newWebSocket(Request.Builder().url(url).header("Authorization", "Bearer $token").build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     webSocket.send(json("type" to "register", "user_id" to user, "node_id" to desktop,
-                        "protocol_version" to 1, "client_version" to "1.0.2", "name" to "Android test fixture",
+                        "protocol_version" to 1, "host_protocol" to 1, "client_version" to "1.0.2", "name" to "Android test fixture",
                         "engines" to emptyList<String>(), "detected_engines" to listOf("claude"), "capabilities" to json("device_type" to "desktop",
                             "supports_agents" to true, "supports_file_transfer" to true, "supports_terminal" to true,
                             "supports_remote_desktop" to true, "mcp_capabilities" to emptyList<String>())).toString())

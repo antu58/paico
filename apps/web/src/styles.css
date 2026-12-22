@@ -5080,6 +5080,7 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 }
 .workspace-tasks .macro-row .task-project::before { content:none; }
 @media (max-width:950px), (pointer:coarse) {
+  .workspace-tasks .macro-row button.structured-task-link { min-height:44px; }
   /* The project link owns the second line only. Keep its touch target clear of the title. */
   .workspace-tasks .macro-row .task-project { height:44px; margin-top:-10px; padding-bottom:8px; }
   .workspace-tasks .macro-row .task-more { margin-bottom:10px; }
