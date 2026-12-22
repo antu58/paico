@@ -3,7 +3,6 @@ import Foundation
 struct Account: Codable, Equatable {
     var subject: String
     var user_id: String
-    var cloud_storage: CloudUsage? = nil
     var name: String? = nil
     var email: String? = nil
 }
@@ -29,21 +28,6 @@ struct UserProfile: Codable, Equatable {
               let url = avatar_url, UserAvatarCache.validAvatarPath(url, userID: user_id, sha256: sha)
         else { return false }
         return true
-    }
-}
-struct CloudUsage: Codable, Equatable {
-    var quota_bytes: Int64
-    var bot_used_bytes: Int64
-    var worker_used_bytes: Int64
-    var used_bytes: Int64
-    var free_bytes: Int64
-    var amounts: [Int64] { [bot_used_bytes, worker_used_bytes, free_bytes] }
-    func widths(_ width: CGFloat) -> [CGFloat] {
-        let total = amounts.reduce(0.0) { $0 + Double(max(0, $1)) }
-        let count = CGFloat(amounts.filter { $0 > 0 }.count)
-        guard count > 0, total > 0 else { return [0, 0, 0] }
-        let minimum = min(3, width / count)
-        return amounts.map { $0 > 0 ? minimum + (width - minimum * count) * CGFloat($0) / total : 0 }
     }
 }
 struct AgentModelCatalog {
@@ -110,7 +94,6 @@ struct Bot: Codable, Identifiable, Equatable {
     var chat_engine: String? = nil
     var chat_model: String? = nil
     var chat_thinking: String? = nil
-    var chat: CloudSelection? = nil
     var protected: Bool { kind == "secretary" }
     var host_node_id: String? = nil
     var isDefaultElla: Bool { host_node_id == nil && protected && ["艾拉", "小秘书", "Ella", "Secretary"].contains(name) }
@@ -360,8 +343,6 @@ struct Node: Codable, Identifiable, Equatable {
     var last_seen: String? = nil
     var created_at: String? = nil
     var agents: [NodeAgent]? = nil
-    var storage_used_bytes: Int64? = nil
-    var storage_quota_bytes: Int64? = nil
     var kind: String? = nil
     var metrics: NodeMetrics? = nil
     var default_worker_engine: String? = nil
@@ -373,7 +354,7 @@ struct Node: Codable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case node_id, name, alias, online, engines, device_type, supports_agents, supports_file_transfer
         case supports_terminal, supports_remote_desktop, owned, last_seen, created_at, agents
-        case storage_used_bytes, storage_quota_bytes, kind, metrics, default_worker_engine, ephemeral, agent_probes, tools
+        case kind, metrics, default_worker_engine, ephemeral, agent_probes, tools
         case osVersion = "os_version"
         case node_update, update_status, working_folders
     }
@@ -455,7 +436,33 @@ struct AgentChoice: Hashable, Identifiable {
     var id: String { node + ":" + engine }
 }
 
-extension CloudEngine {
+// Keep the wire value open: a newer server may send more engines than this build knows.
+struct DeviceEngine: RawRepresentable, Codable, Hashable {
+    let rawValue: String
+    static let codex = Self(rawValue: "codex")
+    static let claude = Self(rawValue: "claude")
+    static let gemini = Self(rawValue: "gemini")
+    static let agy = Self(rawValue: "agy")
+    static let zcode = Self(rawValue: "zcode")
+    static let copilot = Self(rawValue: "copilot")
+    static let cursor = Self(rawValue: "cursor")
+    static let kimi = Self(rawValue: "kimi")
+    static let standard: [Self] = [.codex, .claude, .gemini, .agy, .zcode, .copilot, .cursor, .kimi]
+
+    var title: String {
+        switch self {
+        case .codex: "Codex"
+        case .claude: "Claude Code"
+        case .gemini: "Gemini CLI"
+        case .agy: "Agy"
+        case .zcode: "ZCode"
+        case .copilot: "GitHub Copilot CLI"
+        case .cursor: "Cursor CLI"
+        case .kimi: "Kimi Code CLI"
+        default: rawValue
+        }
+    }
+
     var previewNativeModel: String? {
         switch self {
         case .copilot, .cursor: "auto"
@@ -501,11 +508,11 @@ struct AgentProbe: Codable, Equatable {
         return (available ?? runnable) ? .available : .unavailable
     }
     var catalog: AgentModelCatalog { .init(models: models ?? [], default_model: default_model, default_thinking: default_thinking) }
-    static let supportedEngines = CloudEngine.standard.map(\.rawValue)
-    static func label(_ engine: String) -> String { CloudEngine(rawValue: engine).title }
+    static let supportedEngines = DeviceEngine.standard.map(\.rawValue)
+    static func label(_ engine: String) -> String { DeviceEngine(rawValue: engine).title }
 
     static func preview(_ engine: String, found: Bool, available: Bool) -> Self {
-        if available, let model = CloudEngine(rawValue: engine).previewNativeModel {
+        if available, let model = DeviceEngine(rawValue: engine).previewNativeModel {
             return .init(engine: engine, found: true, runnable: true, available: true, status: "available",
                          models: [.init(id: model, is_default: true)], default_model: model)
         }
@@ -711,14 +718,7 @@ extension Node {
             parts.append(.init(text: "\(chinese ? "硬盘" : "Disk") \(occupied(used, total))", high: used / total >= 0.9))
         }
         guard !parts.isEmpty else { return nil }
-        return .init(sharedLabel: isCloud || metrics.scope == "shared" ? (chinese ? "共享" : "Shared") : nil, parts: parts)
-    }
-
-    /// Personal cloud capacity is independent of the host's partition metrics.
-    var personalStorageFraction: Double? {
-        guard isCloud, let used = storage_used_bytes, let quota = storage_quota_bytes,
-              used >= 0, quota > 0 else { return nil }
-        return min(1, Double(used) / Double(quota))
+        return .init(sharedLabel: metrics.scope == "shared" ? (chinese ? "共享" : "Shared") : nil, parts: parts)
     }
 }
 
@@ -1497,7 +1497,6 @@ struct EngineSwitch: Codable, Equatable {
     }
 }
 struct DeviceFileRef: Codable, Equatable, Identifiable, Sendable {
-    static let cloud = "cloud"
     static let maximum = 10
     var node_id: String
     var device_name: String
@@ -1511,23 +1510,12 @@ struct DeviceFileRef: Codable, Equatable, Identifiable, Sendable {
          "size_bytes": size_bytes, "is_directory": is_directory]
     }
     func displayDevice(chinese: Bool) -> String {
-        node_id == Self.cloud ? (chinese ? "个人云空间" : "Personal Cloud Space") : device_name
+        node_id == "cloud" && device_name.isEmpty ? (chinese ? "云电脑" : "Cloud Computer") : device_name
     }
     static func validName(_ name: String) -> Bool {
         !name.isEmpty && name == name.trimmingCharacters(in: .whitespacesAndNewlines) &&
         name != "." && name != ".." && name.utf8.count <= 255 && !name.contains("/") && !name.contains("\\") &&
         name.rangeOfCharacter(from: .controlCharacters) == nil
-    }
-    func validatedCloud(sessionID: String, size: Int64) throws -> Self {
-        guard node_id == Self.cloud, !is_directory, validCloudDeviceName,
-              sessionID.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
-              Self.validName(name), path == "/uploads/\(sessionID)/\(name)", size > 0, size_bytes == size else {
-            throw SkiffError.invalidResponse
-        }
-        return self
-    }
-    private var validCloudDeviceName: Bool {
-        !device_name.isEmpty && device_name.count <= 128 && device_name.rangeOfCharacter(from: .controlCharacters) == nil
     }
     static func received(_ row: FileTransfer, nodeID: String, deviceName: String, size: Int64) throws -> Self {
         guard row.status == "completed", row.target_node_id == nodeID, row.file_size == size, size > 0,
@@ -1884,7 +1872,6 @@ struct Conversation: Codable, Identifiable, Equatable {
     var chatEngine: String? = nil
     var chat_model: String? = nil
     var chat_thinking: String? = nil
-    var chat: CloudSelection? = nil
     var created_at: String?
     var updated_at: String?
     private(set) var history = ChatHistory([])
@@ -1981,7 +1968,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     }
     enum CodingKeys: String, CodingKey {
         case id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments, next_before_cursor, changed_message_ids, history_pending
-        case chat_model, chat_thinking, chat
+        case chat_model, chat_thinking
         case chatEngine = "chat_engine"
     }
     init(from decoder: Decoder) throws {
@@ -2005,7 +1992,6 @@ struct Conversation: Codable, Identifiable, Equatable {
         last_message_at = try c.decodeIfPresent(String.self, forKey: .last_message_at)
         last_message_preview = try c.decodeIfPresent(String.self, forKey: .last_message_preview)
         chat_model = try c.decodeIfPresent(String.self, forKey: .chat_model)
-        chat = try c.decodeIfPresent(CloudSelection.self, forKey: .chat)
         chat_thinking = try c.decodeIfPresent(String.self, forKey: .chat_thinking)
         chatEngine = try c.decodeIfPresent(String.self, forKey: .chatEngine)
         created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
@@ -2179,7 +2165,6 @@ struct Workspace: Equatable {
     var defaultUploadNodeID = ""
     var account: Account?
     var profile: UserProfile?
-    var cloudSetup: CloudSetup?
     var cursor: String?
     // nil: authoritative session collection; empty: no session changes.
     var sessionChanges: Set<String>?
@@ -2264,8 +2249,6 @@ struct Workspace: Equatable {
                   Bot(id: "preview-member", name: t("开发助手", "Developer"), kind: "project", avatar: "mascot:cat", summary: t("实现需求与维护代码", "Implement features and maintain code")),
                   Bot(id: "preview-independent-manager", name: t("客户研究", "Customer research"), kind: "project", avatar: "mascot:sproutling", summary: t("整理客户反馈", "Organize customer feedback"))]
         let gib: Double = 1_073_741_824
-        w.account?.cloud_storage = CloudUsage(quota_bytes: 5 * Int64(gib), bot_used_bytes: 120_000_000,
-            worker_used_bytes: 392_000_000, used_bytes: 512_000_000, free_bytes: 5 * Int64(gib) - 512_000_000)
         let now = Date()
         let iso = ISO8601DateFormatter()
         let codexQuota = AgentQuota(scope: "user", label: "Pro",
@@ -2278,25 +2261,15 @@ struct Workspace: Equatable {
             .init(name: "7天窗口", group: "Claude and GPT models", used_percent: 0, resets_at: iso.string(from: now.addingTimeInterval(6 * 86400 + 6 * 3600))),
             .init(name: "5小时窗口", group: "Claude and GPT models", used_percent: 0)
         ], updated_at: iso.string(from: now))
-        var sharedAgyQuota = agyQuota
-        sharedAgyQuota.scope = "shared"
-        w.nodes = [.init(node_id: "cloud", name: t("云电脑", "Cloud Computer"), online: true, engines: ["codex", "agy"],
-                         device_type: "cloud", owned: true,
-                         agents: [.init(id: "cloud-codex", engine: "codex", name: "Codex", ready: true),
-                                  .init(id: "cloud-agy", engine: "agy", name: "Agy", ready: true, quota: sharedAgyQuota, model: "agy-standard", thinking: "medium")],
-                         storage_used_bytes: 512_000_000, storage_quota_bytes: 5 * Int64(gib), kind: "cloud",
-                         metrics: .init(cpu_percent: 23, disk_used_bytes: 86 * gib, disk_total_bytes: 117 * gib, scope: "shared", sampled_at: iso.string(from: now)),
-                         default_worker_engine: "codex",
-                         agent_probes: [.preview("codex", found: true, available: true), .preview("agy", found: true, available: true)], tools: [.preview(.loggedIn)]),
-                   .init(node_id: "preview-mac", name: "Mac Studio", online: true, engines: ["agy", "codex", "claude"],
+        w.nodes = [.init(node_id: "preview-mac", name: "Mac Studio", online: true, engines: ["agy", "codex", "claude"],
                          alias: "Studio Workspace", device_type: "desktop", osVersion: "macOS 15.4", node_update: .init(compatibility: "update_available", self_update: true, client_version: "2.4.0"), supports_agents: true, supports_file_transfer: true, supports_terminal: true, supports_remote_desktop: true, owned: true,
                          agents: [.init(id: "preview-agy", engine: "agy", name: "Agy", ready: true, quota: agyQuota, model: "gemini-4-neon-high", thinking: "high"),
                                   .init(id: "preview-codex", engine: "codex", name: "Codex — Long-running engineering workspace assistant", ready: true, quota: codexQuota, model: "gpt-6.2-sol", thinking: "xhigh"),
-                                  .init(id: "preview-claude", engine: "claude", name: CloudEngine.claude.title, ready: true),
-                                  .init(id: "preview-gemini", engine: "gemini", name: CloudEngine.gemini.title, auth_status: "unauthenticated")],
+                                  .init(id: "preview-claude", engine: "claude", name: DeviceEngine.claude.title, ready: true),
+                                  .init(id: "preview-gemini", engine: "gemini", name: DeviceEngine.gemini.title, auth_status: "unauthenticated")],
                          metrics: .init(cpu_percent: 87, disk_used_bytes: 186 * gib, disk_total_bytes: 256 * gib, memory_used_bytes: 18 * gib, memory_total_bytes: 32 * gib, scope: "user", sampled_at: iso.string(from: now)),
                          default_worker_engine: "codex",
-                         agent_probes: CloudEngine.standard.map { engine in
+                         agent_probes: DeviceEngine.standard.map { engine in
                              .preview(engine.rawValue, found: engine != .zcode, available: engine != .zcode && engine != .gemini)
                          }, tools: [.preview(.loggedOut)], working_folders: ["/Users/demo/Projects", "/Users/demo/Documents/Research"]),
                    .init(node_id: "preview-no-cli", name: t("备用电脑", "Spare computer"), online: true, engines: [],

@@ -287,9 +287,7 @@ struct HTTPClient {
                   headers: [String: String] = [:], resourceLimit: Int64? = nil) async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("/"), !path.hasPrefix("//"),
               let url = URL(string: gateway.origin + path) else { throw SkiffError.invalidResponse }
-        let models = url.path.hasPrefix("/api/v1/cloud/agents") || url.path == "/api/v1/cloud/preferences" || url.path == "/api/v1/chat-resources" ||
-            (method == "PATCH" && (url.path.hasPrefix("/api/v1/bots/") || url.path.hasSuffix("/state")))
-        let cloudUpload = url.path == "/api/v1/cloud/uploads"
+        let models = method == "PATCH" && (url.path.hasPrefix("/api/v1/bots/") || url.path.hasSuffix("/state"))
         let pathParts = path.split(separator: "/")
         let deviceTools = pathParts.count >= 5 && pathParts[0] == "api" && pathParts[1] == "v1" && pathParts[2] == "nodes" && pathParts[4] == "tools"
         var req = URLRequest(url: url)
@@ -338,7 +336,7 @@ struct HTTPClient {
                 data = content
                 response = reply
             } else {
-                (data, response) = try await transport.data(for: req, delegate: protected || cloudUpload ? NoRedirect() : nil)
+                (data, response) = try await transport.data(for: req, delegate: protected ? NoRedirect() : nil)
             }
         } catch {
             let idempotent = !protected && (method == "GET" ||
@@ -362,10 +360,6 @@ struct HTTPClient {
                 throw DeviceToolFailure.http(http.statusCode, code: failure?.code ?? failure?.error)
             }
             if models && http.statusCode == 401 { throw SkiffError.http(401, "") }
-            if url.path.hasPrefix("/api/v1/cloud/"), !cloudUpload, http.statusCode != 401 {
-                // Never pass login endpoint diagnostics or user input into a presentable error.
-                throw failure?.code.flatMap(CloudFailure.init(rawValue:)) ?? CloudFailure.unavailable
-            }
             if path.hasSuffix("/chat"), let failure {
                 let gatewayCodes = ["bad_gateway", "identity_unavailable", "protection_state_unavailable",
                                     "rate_limit_exceeded", "concurrency_limit_exceeded", "duplicate_request_limit_exceeded",
@@ -376,12 +370,11 @@ struct HTTPClient {
                     throw SkiffError.persistedMessageFailure(http.statusCode, code, sessionID: sessionID, messageID: messageID)
                 }
                 if http.statusCode == 409, failure.execution_route == nil, failure.status != "expired",
-                   code != CloudFailure.setupRequired.rawValue, code != "SESSION_ENGINE_UNAVAILABLE", code != "SESSION_CLOSED" {
+                   code != "SESSION_ENGINE_UNAVAILABLE", code != "SESSION_CLOSED" {
                     throw SkiffError.http(409, code)
                 }
                 if http.statusCode >= 500 { throw SkiffError.http(http.statusCode, code) }
             }
-            if failure?.code == CloudFailure.setupRequired.rawValue { throw CloudFailure.setupRequired }
             if http.statusCode == 409, failure?.status == "expired" { throw SkiffError.workspaceActionExpired }
             if http.statusCode == 409, let bots = failure?.bots { throw SkiffError.skillReferenced(bots) }
             if http.statusCode == 409, let route = failure?.execution_route { throw SkiffError.executionRoute(route) }
@@ -770,14 +763,8 @@ actor AuthService {
     }
     func request(_ path: String, method: String = "GET", fields: [String: Any]? = nil) async throws -> Data {
         guard path.hasPrefix("/api/") else { throw SkiffError.invalidResponse }
-        let replay = method == "GET" || (!path.hasSuffix("/chat") && !path.hasPrefix("/api/v1/cloud/") && fields?["chat"] == nil)
+        let replay = method == "GET" || (!path.hasSuffix("/chat") && fields?["chat"] == nil)
         return try await authorized(replay: replay) { token in
-            if path == "/api/v1/cloud/preferences", let fields, fields["agent"] != nil {
-                let body = try JSONSerialization.data(withJSONObject: fields)
-                let (data, response) = try await http.response(path, method: method, body: body, token: token)
-                guard response.statusCode == 204 else { throw SkiffError.invalidResponse }
-                return data
-            }
             if let fields { return try await http.json(path, method: method, fields: fields, token: token) }
             return try await http.request(path, method: method, token: token)
         }
@@ -832,7 +819,6 @@ struct Repository {
         var schedule_limits: ScheduleLimits?
         var profile: UserProfile?
         var default_upload_node_id: String?
-        var cloud_setup: CloudSetupPatch = .absent
 
         var isFull: Bool {
             bots != nil && tasks != nil && projects != nil && groups != nil && skills != nil &&
@@ -887,7 +873,6 @@ struct Repository {
             if let schedule_limits { w.scheduleLimits = schedule_limits }
             if let profile { w.profile = profile }
             if let target = default_upload_node_id, !target.isEmpty { w.defaultUploadNodeID = target }
-            w.cloudSetup = cloud_setup.applying(to: w.cloudSetup)
             w.hideSystemSkills()
             return w
         }
@@ -899,14 +884,13 @@ struct Repository {
         guard snapshot.isFull else { throw SkiffError.invalidResponse }
         return snapshot.applying(to: Workspace(account: account))
     }
-    func loadChanges(from previous: Workspace, refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, refreshCloud: Bool = false, sessionIDs: Set<String> = []) async throws -> Workspace {
+    func loadChanges(from previous: Workspace, refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, sessionIDs: Set<String> = []) async throws -> Workspace {
         guard let account = previous.account, let cursor = previous.cursor, !cursor.isEmpty else {
             return try await load(account: previous.account)
         }
         var path = Self.base + "/workspace/delta?since=" + HTTPClient.segment(cursor) + "&message_limit=48"
         var domains: [String] = []
         if refreshNodes { domains.append("nodes") }
-        if refreshCloud { domains.append("cloud_setup") }
         if refreshProjects { domains.append("projects") }
         if refreshProfile { domains.append("profile") }
         if !domains.isEmpty { path += "&domains=" + domains.joined(separator: ",") }
@@ -1109,18 +1093,6 @@ struct Repository {
         let accepted = try JSONDecoder().decode(AcceptedOperation.self, from: response)
         guard accepted.status == "accepted", accepted.bot_id == id else { throw SkiffError.invalidResponse }
     }
-    func uploadAttachment(data: Data, filename: String, mime: String, botID: String, sessionID: String, clientUploadID: String = UUID().uuidString) async throws -> Attachment {
-        let (bytes, _) = try await uploadMultipart("/attachments", data: data, filename: filename, mime: mime,
-                                                   botID: botID, sessionID: sessionID, clientUploadID: clientUploadID)
-        return try JSONDecoder().decode(Attachment.self, from: bytes)
-    }
-    func uploadCloudFile(data: Data, filename: String, botID: String, sessionID: String, clientUploadID: String) async throws -> DeviceFileRef {
-        guard DeviceFileRef.validName(filename) else { throw SkiffError.invalidInput }
-        let (bytes, response) = try await uploadMultipart("/cloud/uploads", data: data, filename: filename, mime: "application/octet-stream",
-                                                          botID: botID, sessionID: sessionID, clientUploadID: clientUploadID)
-        guard response.statusCode == 201 else { throw SkiffError.invalidResponse }
-        return try JSONDecoder().decode(DeviceFileRef.self, from: bytes).validatedCloud(sessionID: sessionID, size: Int64(data.count))
-    }
     func updateUploadTarget(_ id: String) async throws -> String {
         struct Receipt: Decodable { @RequiredField var default_upload_node_id: String? }
         let target: String? = id.isEmpty ? nil : id
@@ -1129,8 +1101,7 @@ struct Repository {
         guard result.default_upload_node_id == target else { throw SkiffError.invalidResponse }
         return id
     }
-    private func uploadMultipart(_ path: String, data: Data, filename: String, mime: String, botID: String,
-                                 sessionID: String, clientUploadID: String) async throws -> (Data, HTTPURLResponse) {
+    func uploadAttachment(data: Data, filename: String, mime: String, botID: String, sessionID: String, clientUploadID: String = UUID().uuidString) async throws -> Attachment {
         guard !sessionID.isEmpty, !clientUploadID.isEmpty, clientUploadID.utf8.count <= 128 else { throw SkiffError.invalidInput }
         guard !data.isEmpty, data.count <= 20 * 1024 * 1024 else { throw SkiffError.http(413, "ATTACHMENT_TOO_LARGE") }
         let boundary = "Skiff-" + UUID().uuidString
@@ -1144,7 +1115,8 @@ struct Repository {
         append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(cleanName)\"\r\nContent-Type: \(mime)\r\n\r\n")
         body.append(data)
         append("\r\n--\(boundary)--\r\n")
-        return try await auth.binary(Self.base + path, method: "POST", body: body, contentType: "multipart/form-data; boundary=\(boundary)")
+        let (bytes, _) = try await auth.binary(Self.base + "/attachments", method: "POST", body: body, contentType: "multipart/form-data; boundary=\(boundary)")
+        return try JSONDecoder().decode(Attachment.self, from: bytes)
     }
     func attachmentBytes(_ attachment: Attachment) async throws -> Data {
         guard attachment.deleting != true else { throw SkiffError.invalidInput }

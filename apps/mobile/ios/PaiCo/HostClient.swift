@@ -119,19 +119,14 @@ extension AppState {
 }
 
 extension HostPage {
-    // The original workspace types require fields absent from compact v1 rows.
-    // Decode only typed fields. In particular, a host selection is never a legacy
-    // provider account. No wire object is saved alongside the projection.
+    // Fill the workspace fields omitted by compact v1 rows.
     func projection(_ data: Data) throws -> Repository.Snapshot {
         let decoder = JSONDecoder()
         guard let snapshot else { return try decoder.decode(Repository.Snapshot.self, from: data) }
         guard var root = try JSONSerialization.jsonObject(with: data) as? [String:Any],
               var nodes = root["nodes"] as? [[String:Any]],
               var bots = root["bots"] as? [[String:Any]] else { throw SkiffError.invalidResponse }
-        for i in bots.indices {
-            bots[i]["chat"] = nil
-            if bots[i]["persona"] == nil { bots[i]["persona"] = "" }
-        }
+        for i in bots.indices where bots[i]["persona"] == nil { bots[i]["persona"] = "" }
         for i in nodes.indices {
             if nodes[i]["device_type"] as? String == "browser" { continue }
             guard let id = nodes[i]["node_id"] as? String, let node = snapshot.nodes[id] else {

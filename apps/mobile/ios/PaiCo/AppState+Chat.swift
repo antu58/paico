@@ -320,7 +320,7 @@ extension AppState {
                 switch error {
                 case SkiffError.http(let status, _): rejected = (400..<500).contains(status) && ![408, 429, 499].contains(status)
                 case SkiffError.expired, SkiffError.sessionEngineUnavailable, SkiffError.invalidInput,
-                     SkiffError.executionRoute, SkiffError.workspaceActionExpired, SkiffError.skillReferenced, is CloudFailure:
+                     SkiffError.executionRoute, SkiffError.workspaceActionExpired, SkiffError.skillReferenced:
                     rejected = true
                 default: rejected = false
                 }
@@ -375,7 +375,6 @@ extension AppState {
         next.next_before_cursor = local.next_before_cursor
         next.history_pending = local.history_pending
         // Admission can arrive from a prior engine after a settings receipt.
-        next.chat = local.chat
         next.chatEngine = local.chatEngine ?? summary.chatEngine
         next.chat_model = local.chat_model ?? summary.chat_model
         next.chat_thinking = local.chat_thinking ?? summary.chat_thinking

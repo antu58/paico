@@ -66,18 +66,18 @@ extension PreviewRepository {
         #endif
         var initialWorkspace = Workspace.preview(chinese: state.preferences.chinese)
         #if DEBUG
-        let cloudArgs = ProcessInfo.processInfo.arguments
-        if cloudArgs.contains("--preview-managed-codex"), let i = initialWorkspace.nodes.firstIndex(where: { $0.id == "preview-mac" }) {
+        let previewArgs = ProcessInfo.processInfo.arguments
+        if previewArgs.contains("--preview-managed-codex"), let i = initialWorkspace.nodes.firstIndex(where: { $0.id == "preview-mac" }) {
             initialWorkspace.nodes[i].agent_probes = [.init(managed: true, latest_version: "2.2.0", engine: "codex",
                                                             found: true, runnable: true, status: "update_available", version: "2.1.0")]
         }
-        if cloudArgs.contains("--preview-avatar-layers") {
+        if previewArgs.contains("--preview-avatar-layers") {
             for (index, id) in zip(initialWorkspace.bots.indices.dropFirst(), ["cloudlet", "scallop", "wisp"]) {
                 initialWorkspace.bots[index].avatar = "mascot:" + id
             }
             initialWorkspace.bots.append(Bot(id: "preview-design", name: state.preferences.text("设计助手", "Designer"), avatar: "mascot:crescent"))
         }
-        if cloudArgs.contains("--preview-profile") {
+        if previewArgs.contains("--preview-profile") {
             let sample = IdentityPerson(id: "preview", name: "林峰", email: "linfeng@example.com", email_verified: true,
                                         phone: "138****8820", phone_verified: true)
             previewIdentity = PreviewAccountAPI(sample: sample)
@@ -92,28 +92,8 @@ extension PreviewRepository {
             previewUserAvatarBytes[sha] = bytes
             initialWorkspace.profile = UserProfile(user_id: sample.id, avatar_url: "/api/v1/users/preview/avatar/\(sha)", avatar_sha256: sha)
         }
-        if cloudArgs.contains("--preview-space-10gb"), let index = initialWorkspace.nodes.firstIndex(where: \.isCloud),
-           var usage = initialWorkspace.account?.cloud_storage {
-            usage.quota_bytes = 10 * 1024 * 1024 * 1024
-            usage.free_bytes = usage.quota_bytes - usage.used_bytes
-            initialWorkspace.account?.cloud_storage = usage
-            initialWorkspace.nodes[index].storage_quota_bytes = usage.quota_bytes
-        }
-        if cloudArgs.contains("--preview-upload-quota-full"), let index = initialWorkspace.nodes.firstIndex(where: \.isCloud) {
-            initialWorkspace.nodes[index].storage_quota_bytes = initialWorkspace.nodes[index].storage_used_bytes
-            if var usage = initialWorkspace.account?.cloud_storage {
-                usage.quota_bytes = usage.used_bytes
-                usage.free_bytes = 0
-                initialWorkspace.account?.cloud_storage = usage
-            }
-        }
-        if cloudArgs.contains("--preview-cloud-onboarding") { previewCloud = PreviewCloudClient(configured: false) }
-        else if cloudArgs.contains("--preview-cloud-managed") || cloudArgs.contains("--preview-cloud-platform") { previewCloud = PreviewCloudClient() }
-        initialWorkspace.cloudSetup = previewCloud?.setup
-        if previewCloud == nil { previewCloud = PreviewCloudClient() }
-        if cloudArgs.contains("--preview-no-cloud") { initialWorkspace.nodes.removeAll(where: \.isCloud) }
-        if cloudArgs.contains("--preview-no-devices") {
-            initialWorkspace.nodes.removeAll { !$0.isCloud }
+        if previewArgs.contains("--preview-no-devices") {
+            initialWorkspace.nodes.removeAll()
         }
         #endif
         state.recommendedSkills = RecommendedSkill.preview(chinese: state.preferences.chinese)
@@ -155,14 +135,6 @@ extension PreviewRepository {
             c.messages[0].previewDecision("preview-item", title: state.preferences.text("确认下一步计划", "Confirm next steps"))
             state.conversations = [c]
         }
-        #if DEBUG
-        if cloudArgs.contains("--preview-cloud-onboarding"), let ella = state.workspace.secretary {
-            var welcome = Conversation(id: "preview-cloud-welcome", botID: ella.id,
-                title: state.preferences.text("欢迎使用派派协作", "Welcome to PaiCo"))
-            welcome.receive(state.preferences.text("你好，我是艾拉。", "Hi, I’m Ella."), isVisible: false)
-            state.conversations.append(welcome)
-        }
-        #endif
         if let owner = state.workspace.secretary, let i = state.workspace.bots.firstIndex(where: { $0.id == owner.id }) {
             let alerts = Connector(id: "preview-alerts", bot_id: owner.id, kind: .webhook,
                 name: state.preferences.text("发布提醒", "Release alerts"), enabled: true, configured: true, status: "configured",
@@ -170,10 +142,9 @@ extension PreviewRepository {
                               inbound_url: "https://preview.example.test/api/v1/webhooks/inbound/preview", inbound_secret_hint: "••••7e52"))
             state.workspace.bots[i].connectors = [alerts]
             #if DEBUG
-            if cloudArgs.contains("--preview-pai-info") {
+            if previewArgs.contains("--preview-pai-info") {
                 state.workspace.bots[i].summary = "你的默认派派与个人工作台总入口"
-                state.workspace.bots[i].chat = .init(account_id: "oauth_google", model: "gemini-pro")
-                if cloudArgs.contains("--preview-empty-skills") { state.workspace.bots[i].connectors = [] }
+                if previewArgs.contains("--preview-empty-skills") { state.workspace.bots[i].connectors = [] }
                 for (index, name) in ["PaiCo", "MotoLife", "时光旅记", "照片分析"].enumerated() {
                     state.workspace.projects.append(.init(id: "info-\(index)", name: name, bot_ids: [owner.id],
                         code: "P-00\(index + 1)", members: [.init(bot_id: owner.id, relation_description: "默认派派，负责项目总入口统筹、任务拆解与跨派派协调")]))
@@ -346,7 +317,7 @@ extension PreviewRepository {
             state.conversations = []
         }
         for index in state.conversations.indices where state.conversations[index].hasHistory {
-            state.conversations[index].chatEngine = state.workspace.cloudSetup == nil ? "codex" : nil
+            state.conversations[index].chatEngine = "codex"
         }
         state.ensureConversations()
         syncPreviewRelations(state)

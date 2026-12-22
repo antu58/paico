@@ -241,11 +241,6 @@ extension AppState {
         default: break
         }
     }
-    func invalidateCloud(_ target: CloudTarget? = nil) {
-        cloudDirectory.summaries.invalidate(target)
-        if target == nil { cloudDirectory.directories.invalidate() }
-        cloudRefresh += 1
-    }
 
     func receiveWorkspaceEvent(_ event: WorkspaceEvent) async {
         if event.type == "token_usage.updated" || event.type == "cloud_storage.updated" { return }

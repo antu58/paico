@@ -12,13 +12,11 @@ protocol WorkspaceRepository: AnyObject {
     func refresh(_ state: AppState, refreshNodes: Bool, refreshProjects: Bool, refreshProfile: Bool, sessionIDs: Set<String>) async throws
     func tools(_ state: AppState) async throws -> any DeviceToolsClient
     func createShell(_ state: AppState, botID: String, sessionID: String) async throws -> Conversation
-    func cloud(_ state: AppState) -> any CloudClient
 
     // MARK: - Files and avatars
     func discardFiles(_ state: AppState, sessionID: String)
     func updateRegion(_ state: AppState, change: RegionChange) async throws -> UserProfile
     func uploadTarget(_ state: AppState, id: String) async throws -> String
-    func uploadCloudFile(_ state: AppState, bytes: Data, name: String, size: Int64, sessionID: String, botID: String, uploadID: String) async throws -> DeviceFileRef
     func sendFile(_ state: AppState, url: URL, computer: Node, name: String, size: Int64, uploadID: String) async throws -> DeviceFileRef
     func uploadAttachment(_ state: AppState, file: AppState.UploadInput, botID: String, sessionID: String, uploadID: String) async throws -> Attachment
     func deleteAttachment(_ state: AppState, id: String) async throws
