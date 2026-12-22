@@ -134,14 +134,8 @@ export class FolderPermissions {
     this.results.set(target.id, { identity: target.identity, status });
   }
 
-  private enqueue(action: () => Promise<FolderPermissionsResult>): Promise<FolderPermissionsResult> {
-    const result = this.pending.then(action);
-    this.pending = result.catch(() => {});
-    return result;
-  }
-
   check(id: unknown): Promise<FolderPermissionsResult> {
-    return this.enqueue(async () => {
+    const result = this.pending.then(async () => {
       if (this.deps.platform !== "darwin") return this.snapshot([]);
       const targets = await this.targets();
       // Resolve only a current, main-process-discovered target, never a path
@@ -151,16 +145,8 @@ export class FolderPermissions {
       await this.probe(target);
       return this.snapshot(targets);
     });
-  }
-
-  authorizeAll(): Promise<FolderPermissionsResult> {
-    return this.enqueue(async () => {
-      if (this.deps.platform !== "darwin") return this.snapshot([]);
-      const targets = await this.targets();
-      // TCC prompts must finish individually, including across concurrent IPCs.
-      for (const target of targets) await this.probe(target);
-      return this.snapshot(targets);
-    });
+    this.pending = result.catch(() => {});
+    return result;
   }
 
   async openSystemPrivacySettings(target: unknown): Promise<void> {

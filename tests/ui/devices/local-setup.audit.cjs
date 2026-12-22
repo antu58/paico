@@ -128,6 +128,7 @@ async function run(platform,restart=false,audit) {
       await page.locator(".rail:visible,.mobile-nav:visible").getByRole("button",{name:/^(设备|Devices)$/}).click();
       await page.locator(".device-node-card:visible").first().click();
       await page.locator(".managed-cli").first().waitFor();
+      if (!electron) assert.equal(await page.locator(".folder-permissions-setting,.working-folders button").count(),0);
       await shot(name);
       await help(electron,name+"-help");
       assert.ok(await page.locator(".node-add-agent").isVisible());

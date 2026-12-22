@@ -85,11 +85,13 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   if(electron)await photo("guide");
   await dialog.getByRole("button",{name:/打开系统设置|Open System Settings/}).click();
   await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  assert.deepEqual(await history(),["list","list","files_and_folders"]);
   await dialog.getByRole("button",{name:/重新检查|Check again/}).click();
   await sys.locator("li").nth(1).locator(".granted").waitFor();
   await sys.getByRole("button",{name:/请求访问|Request access/}).click();
   await sys.locator("li").nth(2).locator(".granted").waitFor();
-  assert.equal(await work.locator(".working-folder").count(),electron?2:1);
+  assert.deepEqual(await work.locator(".working-folder .muted").allTextContents(),
+    electron?["/Demo/PaiCo","/Demo/Design"]:["/Demo/Documents/Design"]);
   await sys.getByRole("button",{name:/查看详情 · Archive|Details · Archive/}).click();
   await dialog.getByRole("button",{name:/重新检查|Check again/}).click();
   await sys.locator("li").last().locator(".granted").waitFor();

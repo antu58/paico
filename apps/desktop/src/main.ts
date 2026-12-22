@@ -554,7 +554,7 @@ function installIpc() {
   }, false, true);
   handle("skiff:folder-permissions-list", () => folderPermissions.list());
   handle("skiff:folder-permission-check", (id: unknown) => folderPermissions.check(id));
-  handle("skiff:folder-permissions-authorize-all", () => folderPermissions.authorizeAll());
+  handle("skiff:folder-permissions-authorize-all", () => { throw Error("Check one location at a time"); });
   handle("skiff:open-system-privacy-settings", (target: unknown) => folderPermissions.openSystemPrivacySettings(target));
   handle("skiff:power-settings", () => powerSave!.state());
   handle("skiff:set-prevent-sleep", (value: unknown) =>

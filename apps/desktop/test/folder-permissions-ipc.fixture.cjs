@@ -37,8 +37,9 @@ async function check(window) {
   assert.deepEqual(initial.entries.map(row => row.status), ["unchecked", "unchecked", "unchecked"]);
   assert.equal((await call("folderPermissionCheck", "desktop")).entries[0].status, "granted");
   assert.deepEqual(probed, ["/fixture/Desktop"]);
-  assert.deepEqual((await call("folderPermissionsAuthorizeAll")).entries.map(row => row.status), ["granted", "denied", "granted"]);
-  assert.deepEqual(probed, ["/fixture/Desktop", "/fixture/Desktop", "/fixture/Documents", "/fixture/Downloads"]);
+  await assert.rejects(call("folderPermissionsAuthorizeAll"), /one location/);
+  assert.deepEqual((await call("folderPermissionsList")).entries.map(row => row.status), ["granted", "unchecked", "unchecked"]);
+  assert.deepEqual(probed, ["/fixture/Desktop"]);
   await assert.rejects(call("folderPermissionCheck", "/etc"), /Unknown folder permission target/);
   await assert.rejects(call("openSystemPrivacySettings", "https://example.com"), /Invalid system privacy settings target/);
   await call("openSystemPrivacySettings", "files_and_folders");

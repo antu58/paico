@@ -81,7 +81,7 @@ test("changed or disconnected mounts do not retain stale results", async () => {
   assert.equal((await manager.list()).entries.length, 3);
 });
 
-test("bulk authorization and concurrent requests are strictly serial, even after a denial", async () => {
+test("concurrent single-location checks are serial, even after a denial", async () => {
   let active = 0;
   const { manager, probed } = fixture({
     read: async path => {
@@ -91,11 +91,11 @@ test("bulk authorization and concurrent requests are strictly serial, even after
       if (path.endsWith("/Documents")) throw error("EPERM");
     },
   });
-  const [batch, single] = await Promise.all([manager.authorizeAll(), manager.check("downloads")]);
-  const expected = [["desktop", "granted"], ["documents", "denied"], ["downloads", "granted"], ["volume:Archive Disk", "granted"], ["volume:Network share", "granted"]];
-  assert.deepEqual(statuses(batch), expected);
-  assert.deepEqual(statuses(single), expected);
-  assert.deepEqual(probed, [home + "/Desktop", home + "/Documents", home + "/Downloads", "/Volumes/Archive Disk", "/Volumes/Network share", home + "/Downloads"]);
+  const [first, second] = await Promise.all([manager.check("documents"), manager.check("downloads")]);
+  assert.equal(first.entries[1].status, "denied");
+  assert.equal(first.entries[2].status, "unchecked");
+  assert.equal(second.entries[2].status, "granted");
+  assert.deepEqual(probed, [home + "/Documents", home + "/Downloads"]);
 });
 
 test("rejects directory paths, traversal, aliases and unknown ids without reading anything", async () => {
@@ -128,7 +128,6 @@ test("other platforms are unsupported and never touch the filesystem or open URL
     const unsupported = { supported: false, entries: [] };
     assert.deepEqual(await manager.list(), unsupported);
     assert.deepEqual(await manager.check("desktop"), unsupported);
-    assert.deepEqual(await manager.authorizeAll(), unsupported);
     await assert.rejects(manager.openSystemPrivacySettings("files_and_folders"), /Unsupported/);
     assert.deepEqual([listed, probed, opened], [[], [], []]);
   }
