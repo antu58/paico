@@ -47,43 +47,9 @@ private extension CloudUsage {
     }
 }
 
-private struct PersonalStorage: View {
-    @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var p: Preferences
-    @State private var open = false
-
-    var body: some View {
-        let usage = state.workspace.account?.cloud_storage
-        ProfileGroup {
-            if let usage, usage.quota_bytes > 0 {
-                Button { open = true } label: {
-                    SkiffSurfaceRow(title: usage.usedLabel(p), chevron: true, trailing: {
-                        Text(p.text("查看", "View")).font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                    })
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("cloud-storage-view")
-                ProfileSeparator().padding(.trailing, 15)
-            }
-            StorageBreakdown(usage: usage).padding(15)
-        }
-        .sheet(isPresented: $open) {
-            ScrollView { StorageBreakdown(usage: usage, detailed: true).padding() }
-                .navigationTitle(p.text("个人云空间", "Personal Cloud Space"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { open = false } }
-                }
-                .skiffSheetNavigation(background: ProfileStyle.canvas)
-                .presentationDetents([.medium, .large])
-        }
-    }
-}
-
 struct StorageBreakdown: View {
     @EnvironmentObject private var p: Preferences
     let usage: CloudUsage?
-    var detailed = false
     private let colors = [
         SkiffTheme.adaptive(dark: 0x7B86F2, light: 0x5E6AD2),
         SkiffTheme.adaptive(dark: 0x4EB38B, light: 0x3B8F6E),
@@ -104,6 +70,8 @@ struct StorageBreakdown: View {
         let labels = [p.text("派派", "Pais"), p.text("任务", "Tasks"), p.text("闲置", "Free")]
         let format = ByteCountFormatStyle(style: .binary).locale(p.locale)
         return VStack(alignment: .leading, spacing: 8) {
+            Text(usage.usedLabel(p)).font(.subheadline.weight(.medium)).monospacedDigit()
+                .accessibilityIdentifier("cloud-storage-used")
             GeometryReader { geometry in
                 HStack(spacing: 0) {
                     ForEach(Array(usage.widths(geometry.size.width).enumerated()), id: \.offset) { i, width in
@@ -115,22 +83,10 @@ struct StorageBreakdown: View {
             .frame(height: 6)
             .accessibilityHidden(true)
 
-            if detailed {
-                ProfileGroup {
-                    ForEach(labels.indices, id: \.self) { i in
-                        let bytes = usage.amounts[i]
-                        let percent = (Double(bytes) / Double(usage.quota_bytes)).formatted(.percent.precision(.fractionLength(0)))
-                        SkiffLabeledValueRow(label: labels[i], value: bytes.formatted(format) + " · " + percent)
-                        ProfileSeparator()
-                    }
-                    SkiffLabeledValueRow(label: p.text("总容量", "Total"), value: usage.quota_bytes.formatted(format))
-                }
-            } else {
-                WrappingRow(spacing: 9) { legend(usage, labels, format) }
-                    .font(.system(size: 11.5))
-                    .monospacedDigit()
-                    .foregroundStyle(SkiffTheme.muted)
-            }
+            WrappingRow(spacing: 9) { legend(usage, labels, format) }
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(SkiffTheme.muted)
 
             if usage.used_bytes >= usage.quota_bytes {
                 Text(p.text("空间已满", "Storage full")).foregroundStyle(SkiffTheme.danger).font(.system(size: 12))
@@ -633,7 +589,7 @@ struct NodeDetail: View {
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(node.isCloud ? p.text("个人云空间", "Personal Cloud Space") : p.text("设备信息", "Device information"))
                         if node.isCloud {
-                            PersonalStorage()
+                            ProfileGroup { StorageBreakdown(usage: state.workspace.account?.cloud_storage).padding(15) }
                         } else {
                             SkiffGroupedCard {
                                 VStack(alignment: .leading, spacing: 10) {

@@ -94,9 +94,17 @@ async function check(page,platform,theme) {
   assert.match(await detail.innerText(),/GitHub/);
   assert.doesNotMatch(await detail.innerText(),/MCP|派派引擎|Pai Engine|对话模型|Chat model/i);
   await shot("detail",detail);
-  await detail.locator(".storage-open").click();
-  await page.locator(".storage-breakdown").waitFor();
-  await page.locator(".storage-dialog .modal-title button").click();
+  const capacity=detail.locator(".cloud-storage");
+  assert.equal(await capacity.locator("button,a,[role=button],svg").count(),0);
+  assert.notEqual(await capacity.locator(".storage-used").evaluate(el=>getComputedStyle(el).cursor),"pointer");
+  await capacity.locator(".storage-used").click();
+  assert.equal(await page.locator("dialog[open]").count(),0);
+  if(process.env.CLOUD_STORAGE_ONLY==="1"){
+    assert.deepEqual(await page.evaluate(()=>window.writes),[]);
+    assert.deepEqual(errors,[]);
+    console.log("PASS storage",platform,theme,lang);
+    return;
+  }
   await model.click();
   const picker=page.locator(".user-model");
   await button(picker,"gemini-pro").click();

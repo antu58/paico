@@ -5148,24 +5148,15 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .cloud-computer .device-tool { border:0; background:transparent; padding:0; margin:0; }
 .cloud-computer .device-tool-name { flex-flow:column nowrap; align-items:stretch; }
 .cloud-computer .device-tool-account { max-width:100%; }
-.storage-open, .storage-open span:last-child, .storage-breakdown > div { display:flex; align-items:center; gap:6px; }
-.storage-open { width:100%; min-height:40px; justify-content:space-between; font-size:14px; font-weight:500; }
-.storage-open span:last-child { font-size:13px; font-weight:400; color:var(--muted); }
-.storage-details .cloud-storage { margin-top:8px; }
-.storage-dialog { width:min(420px, calc(100vw - 24px)); }
-.storage-breakdown { font-variant-numeric:tabular-nums; font-size:14px; }
-.storage-breakdown > div { margin-top:14px; }
-.storage-breakdown i { width:7px; height:7px; border-radius:50%; }
-.storage-breakdown .storage-color-2 { background:light-dark(#c7ccd6,#4c5260); }
-.storage-breakdown span { margin-left:auto; color:var(--muted); }
+.storage-used { font-size:14px; font-weight:500; color:var(--text); }
 @media(max-width:767px) {
   .cloud-computer .node-detail-scroll { scrollbar-gutter:auto; background:var(--profile-bg); padding:14px 15px 32px; }
   .cloud-computer .node-detail-main > .section { border:0; padding:0; margin-bottom:18px; }
   .cloud-computer .node-detail-main > .section .section-heading { margin:0 3px 8px; }
   .cloud-computer .section-heading h3 { font-size:13px; color:var(--muted); }
-  .cloud-computer :is(.storage-details,.device-tool,.cloud-execution) { background:var(--profile-card); border-radius:16px; padding:0 15px; }
-  .cloud-computer .storage-open { min-height:52px; font-size:15px; }
-  .cloud-computer .storage-details .cloud-storage { margin:0; padding:15px 0; border-top:1px solid var(--profile-separator); }
+  .cloud-computer :is(.device-tool,.cloud-execution) { background:var(--profile-card); border-radius:16px; padding:0 15px; }
+  .cloud-computer .cloud-storage { background:var(--profile-card); border-radius:16px; padding:15px; }
+  .cloud-computer .storage-used { font-size:15px; }
   .cloud-computer .device-tool { min-height:72px; }
   .cloud-computer .device-tool button { min-height:44px; }
 }

@@ -300,9 +300,10 @@ describe("686 cloud computer", () => {
     const detail=host.querySelector(".cloud-computer")!;
     expect(detail.querySelector(".node-more,.node-add-agent,.working-folders,.agent-compact-row,.managed-cli")).toBeNull();
     expect(detail.textContent).not.toMatch(/Chat model|MCP servers|Account|API key/i);
-    await click(detail.querySelector<HTMLButtonElement>(".storage-open")!);
-    expect(document.querySelector(".storage-breakdown")?.textContent).toContain("%");
-    await click(document.querySelector<HTMLButtonElement>(".storage-dialog .modal-title button")!);
+    const capacity=detail.querySelector(".cloud-storage")!;
+    expect(capacity.querySelector("button,a,[role=button],svg")).toBeNull();
+    expect(capacity.textContent).toMatch(/used.*Pais.*Tasks.*Free.*Total/);
+    expect(capacity.querySelectorAll(".storage-legend span")).toHaveLength(4);
     await click(detail.querySelector<HTMLButtonElement>(".cloud-choice")!);
     await click(button("gemini-pro"));await click(button("High"));await click(button("Save"));
     expect(write).toHaveBeenCalledWith({exec:{account_id:"oauth_google",model:"gemini-pro",thinking:"high"}});
@@ -317,7 +318,7 @@ describe("686 cloud computer", () => {
     expect(host.querySelectorAll(".device-row")).toHaveLength(1);
     expect(host.querySelector(".device-status")?.textContent).toBe("Storage usage unavailable");
     expect(host.querySelector(".cloud-computer")?.textContent).toContain("No models available");
-    expect(host.querySelector(".device-row .status-dot,.storage-open,.node-quick,.managed-cli,.agent-compact-row,.device-tool")).toBeNull();
+    expect(host.querySelector(".device-row .status-dot,.storage-used,.node-quick,.managed-cli,.agent-compact-row,.device-tool")).toBeNull();
   });
   it("keeps the MCP rail available without a cloud node",async()=>{
     const fixture=createPreviewApi(storage);

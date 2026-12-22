@@ -33,6 +33,7 @@ python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs --case C1 --dry-run
 
 | 变更与风险 | 最小选测与断言 |
 | --- | --- |
+| 云电脑个人云空间（#698） | Web `npm --prefix apps/web test -- src/App.test.tsx -t '686 cloud computer\|syncs visible devices'`，[Chrome / Electron](tests/ui/README.md#云电脑与-chatgpt-登录) 加 `CLOUD_STORAGE_ONLY=1`。Apple `testCloudComputerNavigation`、Android `NodeScreenUiTest#cloudComputerNavigation`。检查容量为静态文字、分段条和图例齐全，点击不打开弹层，事件仍触发回读。 |
 | 编号接口 | [记忆 M-1](tests/api/memory/cases.py) · [任务 T-1](tests/api/tasks/cases.py) · [入站 I-1](tests/api/ingress/cases.py) · [密钥 S-1](tests/api/secrets/cases.py) · [模型 / 对话 / 联网 Q-1～4](tests/api/chat/cases.py) · [技能 SK-1](tests/api/skills/cases.py) · [MCP-1](tests/api/mcp/cases.py) |
 | 手工 API / 真实问答 | [公共步骤](tests/api/README.md#手工验收)、[Skill](tests/api/README.md#skill-加载)、[记忆](tests/api/README.md#记忆)、[MCP](tests/api/README.md#mcp) |
 | 服务提供商与登录隔离 | [P-1～3、P-6、P-7](tests/api/README.md#平台接口选测)：运维台匿名 404、普通用户无云额度与提供商写权、管理员双默认与额度、云电脑 `exec` 和单派派 `chat` 独立覆盖与恢复。回环自测：`(cd tests && python3 -B -m unittest api.test_e2e_harness.Harness.test_platform_exec_and_pai_are_independent api.test_e2e_harness.Harness.test_platform_refuses_personal_chat_before_any_write)`。 |

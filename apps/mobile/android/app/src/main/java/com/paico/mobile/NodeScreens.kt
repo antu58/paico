@@ -236,26 +236,8 @@ internal fun CloudUsage.usedLabel(model: AppModel): String {
 
 @Composable
 internal fun CloudStorageCard(model: AppModel) {
-    val title = model.t("个人云空间", "Personal Cloud Space")
-    val usage = model.workspace.account?.cloud_storage?.takeIf { it.quota_bytes > 0 }
-    var open by remember { mutableStateOf(false) }
-    ProfileCard(title) {
-        if (usage != null) {
-            CloudRow(usage.usedLabel(model), model.t("查看", "View"), "storage-view") { open = true }
-            HorizontalDivider(Modifier.padding(horizontal = 15.dp), color = ProfileStyle.separator)
-        }
+    ProfileCard(model.t("个人云空间", "Personal Cloud Space")) {
         Box(Modifier.padding(15.dp)) { CloudStorageUsage(model) }
-    }
-    if (open && usage != null) CloudSheet(model, title, { open = false }) {
-        ProfileCard {
-            listOf(model.t("派派", "Pais") to usage.bot_used_bytes,
-                model.t("任务", "Tasks") to usage.worker_used_bytes,
-                model.t("闲置", "Free") to usage.free_bytes).forEach { (label, bytes) ->
-                CloudRow(label, cloudStorageBytes(bytes) + " · " + (100.0 * bytes / usage.quota_bytes).toInt() + "%")
-                ProfileDivider()
-            }
-            CloudRow(model.t("总容量", "Total"), cloudStorageBytes(usage.quota_bytes))
-        }
     }
 }
 
@@ -270,6 +252,7 @@ internal fun CloudStorageUsage(model: AppModel) {
         else listOf(Color(0xFF5E6AD2), Color(0xFF3B8F6E), Color(0xFFE5E7EE))
     val idle = if (linear.dark) Color(0xFF4C5260) else Color(0xFFC7CCD6)
     Column(Modifier.fillMaxWidth().testTag("storage-breakdown"), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text(usage.usedLabel(model), color = linear.ink, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
         Canvas(Modifier.fillMaxWidth().height(6.dp).clip(LinearTokens.pill)) {
             var x = 0f
             usage.widths(size.width, 3.dp.toPx()).forEachIndexed { i, width ->

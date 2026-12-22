@@ -95,8 +95,11 @@ class NodeScreenUiTest {
             tag("node-more-menu").assertDoesNotExist()
             tag("me-entry-Mcp").assertDoesNotExist()
             shot(theme, "detail")
-            tag("storage-view").performClick()
-            tag("cloud-close").performClick()
+            tag("storage-view").assertDoesNotExist()
+            tag("storage-breakdown").assertHasNoClickAction()
+            compose.onNode(hasAnyAncestor(hasTestTag("storage-breakdown")) and hasClickAction()).assertDoesNotExist()
+            compose.onNode(hasAnyAncestor(hasTestTag("storage-breakdown")) and
+                hasText(if (en) "used" else "已用", substring = true)).assertIsDisplayed()
             tag("cloud-exec").performScrollTo().performClick()
             tag("cloud-model-oauth_google-gemini-pro").performClick()
             tag("thinking-high").performClick()
