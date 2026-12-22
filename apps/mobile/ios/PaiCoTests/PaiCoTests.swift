@@ -735,7 +735,7 @@ xcrun xcresulttool export attachments --path "$RUN/result.xcresult" --output-pat
 */
 @MainActor
 final class ChatReplyTests: XCTestCase {
-    private let bot = Bot(id: "b", name: "Pai")
+    private let bot = Bot(id: HostExample.bot, name: "Pai")
 
     override func tearDown() {
         MockProtocol.respond = nil
@@ -749,9 +749,18 @@ final class ChatReplyTests: XCTestCase {
         try store.write(.init(token: "synthetic", email: "", expiresAt: .distantFuture, origin: gateway.origin))
         let state = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway, store: store,
                              transport: MockProtocol.session(), storage: storage)
+        await state.setSceneActive(false)
         state.session = try await state.auth.restore()
-        state.workspace.account = .init(subject: "test", user_id: "test")
-        state.workspace.cursor = "a"
+        let login = try XCTUnwrap(state.session)
+        let account = Account(subject: "test", user_id: "test")
+        state.workspace.account = account
+        let hosts = try XCTUnwrap(state.hosts)
+        let owner = HostWorkspace.AccountScope(origin: login.origin, userID: account.user_id, authEpoch: UUID())
+        hosts.reset(owner)
+        XCTAssertTrue(hosts.receive(.ready, from: owner))
+        try await hosts.refresh { _ in MockProtocol.json(HostExample.chat("phone")) }
+        XCTAssertTrue(hosts.canChat(bot.id))
+        state.workspace.cursor = hosts.cursor
         state.workspace.bots = [bot]
         var row = Conversation(id: "s", botID: bot.id, needsYou: true)
         var m = ChatMessage(id: "q", user: false, content: "When?")
@@ -771,6 +780,18 @@ final class ChatReplyTests: XCTestCase {
         state.beginSend(bot: bot, conversation: "s", message: "Noon", dispatch: false, agent: nil, interrupt: true)
     }
 
+    func testReplyWithoutChatGrantKeepsDraft() async throws {
+        let state = try await fixture()
+        let hosts = try XCTUnwrap(state.hosts)
+        try await hosts.refresh { _ in MockProtocol.json(HostExample.page()) }
+        XCTAssertNotNil(hosts.current?.bots[bot.id])
+        XCTAssertFalse(hosts.canChat(bot.id))
+        XCTAssertNil(begin(state))
+        XCTAssertTrue(state.localSends.isEmpty)
+        XCTAssertEqual(state.replyDrafts["s"]?.id, "q")
+        XCTAssertEqual(state.draftText(for: "s"), "Noon")
+    }
+
     func test710ChatDoesNotReplayOn401() async throws {
         let state = try await fixture()
         var paths = [String]()
@@ -779,14 +800,14 @@ final class ChatReplyTests: XCTestCase {
             return (401, Data())
         }
         do {
-            try await state.repository.change("/api/v1/bots/b/chat", "POST", ["client_message_id":"one"])
+            try await state.repository.change("/api/v1/bots/\(HostExample.bot)/chat", "POST", ["client_message_id":"one"])
             XCTFail("expected authorization failure")
         } catch SkiffError.expired {}
-        XCTAssertEqual(paths, ["/api/v1/bots/b/chat"])
+        XCTAssertEqual(paths, ["/api/v1/bots/\(HostExample.bot)/chat"])
     }
 
     func test710KeyLookupAndLegacyPaging() async throws {
-        for mode in ["exact", "legacy", "missing", "loop"] {
+        for mode in ["exact", "legacy", "missing", "loop", "duplicate", "limit"] {
             let state = try await fixture()
             let send = try XCTUnwrap(begin(state))
             let row: [String: Any] = ["id":"u", "client_message_id":send.id, "role":"user", "content":"Noon", "quote":["message_id":"q"]]
@@ -794,23 +815,29 @@ final class ChatReplyTests: XCTestCase {
             MockProtocol.respond = { request in
                 let url = try XCTUnwrap(request.url)
                 if url.path.hasSuffix("/chat") { posts += 1; return (502, Data()) }
-                if url.path.hasSuffix("/delta") { return (200, MockProtocol.json(["cursor":"b","sessions":[]])) }
                 XCTAssertEqual(request.httpMethod, "GET")
+                if url.path.hasSuffix("/delta") {
+                    XCTAssertNotEqual(mode, "missing")
+                    return (200, MockProtocol.json(["host_schema_version": 1, "cursor":"b","sessions":[]]))
+                }
                 XCTAssertEqual(url.path, "/api/v1/sessions/s/messages")
                 pages += 1
-                XCTAssertEqual(query(url.query ?? ""), pages == 1 ? ["client_message_id":send.id] : ["message_limit":"30", "before_cursor":"a+b"])
+                let cursor = mode == "limit" ? "page-\(pages - 1)" : "a+b"
+                XCTAssertEqual(query(url.query ?? ""), pages == 1 ? ["client_message_id":send.id] : ["message_limit":"30", "before_cursor":cursor])
                 if mode == "missing" { return (404, Data()) }
+                if mode == "duplicate" { return (200, MockProtocol.json(["items":[row, row], "has_more":false])) }
                 if mode == "exact" || (mode == "legacy" && pages == 2) {
                     return (200, MockProtocol.json(["items":[row], "has_more":false]))
                 }
                 let invalid = [["client_message_id":"other"],["session_id":"other"],["role":"assistant"]].map { row.merging($0) { _,new in new } }
-                return (200, MockProtocol.json(["items":invalid, "has_more":true, "next_before_cursor":"a+b"]))
+                let next = mode == "limit" ? "page-\(pages)" : "a+b"
+                return (200, MockProtocol.json(["items":invalid, "has_more":true, "next_before_cursor":next]))
             }
             let ok = await state.deliver(send)
             let hit = mode == "exact" || mode == "legacy"
             XCTAssertEqual(ok, hit)
             XCTAssertEqual(posts, 1)
-            XCTAssertEqual(pages, mode == "legacy" || mode == "loop" ? 2 : 1)
+            XCTAssertEqual(pages, mode == "limit" ? 3 : mode == "legacy" || mode == "loop" ? 2 : 1)
             XCTAssertEqual(state.localSends.isEmpty, hit)
             XCTAssertEqual(state.conversations[0].messages.filter { $0.id == "u" }.count, hit ? 1 : 0)
             if !hit { XCTAssertEqual(state.localSends.first?.failure, .unconfirmed) }
@@ -828,10 +855,12 @@ final class ChatReplyTests: XCTestCase {
             }
             if request.url?.path == "/api/v1/workspace/delta" {
                 reads += 1
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertEqual(query(request.url?.query ?? "")["session_ids"], "s")
                 XCTAssertTrue(request.url?.query?.contains("domains=projects") == true)
-                return (200, MockProtocol.json(["cursor": "b", "sessions": []]))
+                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "b", "sessions": []]))
             }
-            XCTAssertEqual(request.url?.path, "/api/v1/bots/b/chat")
+            XCTAssertEqual(request.url?.path, "/api/v1/bots/\(HostExample.bot)/chat")
             let f = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
             let key = try XCTUnwrap(f["client_message_id"] as? String)
             keys.append(key)
@@ -895,7 +924,7 @@ final class ChatReplyTests: XCTestCase {
             XCTAssertNil(state.beginSend(bot: bot, conversation: "s", message: "Noon", dispatch: true, agent: nil))
             var posts = 0
             MockProtocol.respond = { request in
-                if request.url?.path == "/api/v1/workspace/delta" { return (200, MockProtocol.json(["cursor":"c","sessions":[]])) }
+                if request.url?.path == "/api/v1/workspace/delta" { return (200, MockProtocol.json(["host_schema_version": 1, "cursor":"c","sessions":[]])) }
                 posts += 1
                 let f = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 XCTAssertNil(f["execute"])
@@ -8025,6 +8054,28 @@ final class PlatformChatDefaultsTests: XCTestCase {
                 XCTAssertEqual(prefs.message(error), "当前会话已关闭，请新建或选择其他会话。")
                 prefs.language = .en
                 XCTAssertEqual(prefs.message(error), "This chat is closed. Start a new chat or select another.")
+            }
+        }
+    }
+
+    @MainActor func testChatConflictPrefersCodeAndIgnoresUntrustedDescriptions() async throws {
+        let client = HTTPClient(gateway: try Gateway(Gateway.local), transport: MockProtocol.session())
+        defer { MockProtocol.respond = nil }
+        for (payload, expected) in [
+            (["code": "SESSION_CLOSED", "error": "SESSION_ENGINE_UNAVAILABLE"], "SESSION_CLOSED"),
+            (["code": "PAI_HOST_OFFLINE", "error": "SESSION_CLOSED"], "PAI_HOST_OFFLINE"),
+            (["code": "VERSION_CONFLICT", "error": "PAI_HOST_OFFLINE"], "VERSION_CONFLICT"),
+            (["code": "", "error": "SESSION_CLOSED"], "SESSION_CLOSED"),
+            (["error": "PAI_HOST_OFFLINE", "error_description": "SESSION_CLOSED"], "PAI_HOST_OFFLINE"),
+            (["error": "private detail", "error_description": "SESSION_CLOSED"], ""),
+            (["error": "SESSION_CLOSED: private detail"], "")
+        ] {
+            MockProtocol.respond = { _ in (409, MockProtocol.json(payload)) }
+            do {
+                _ = try await client.request("/api/v1/bots/bot/chat", method: "POST")
+                XCTFail("Expected conflict")
+            } catch {
+                XCTAssertEqual(error as? SkiffError, .http(409, expected))
             }
         }
     }

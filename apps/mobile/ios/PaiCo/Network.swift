@@ -361,16 +361,19 @@ struct HTTPClient {
             }
             if models && http.statusCode == 401 { throw SkiffError.http(401, "") }
             if path.hasSuffix("/chat"), let failure {
-                let gatewayCodes = ["bad_gateway", "identity_unavailable", "protection_state_unavailable",
-                                    "rate_limit_exceeded", "concurrency_limit_exceeded", "duplicate_request_limit_exceeded",
-                                    "request_body_too_large", "insufficient_scope", "unauthorized", "invalid_access_token",
-                                    "invalid_request_path", "workload_principal_not_supported"]
-                let code = failure.code.flatMap { $0.isEmpty ? nil : $0 } ?? gatewayCodes.first { $0 == failure.error } ?? ""
+                let fallbackCodes = ["bad_gateway", "identity_unavailable", "protection_state_unavailable",
+                                     "rate_limit_exceeded", "concurrency_limit_exceeded", "duplicate_request_limit_exceeded",
+                                     "request_body_too_large", "insufficient_scope", "unauthorized", "invalid_access_token",
+                                     "invalid_request_path", "workload_principal_not_supported",
+                                     "SESSION_CLOSED", "SESSION_ENGINE_UNAVAILABLE", "PAI_HOST_OFFLINE", "VERSION_CONFLICT"]
+                let code = failure.code.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackCodes.first { $0 == failure.error } ?? ""
                 if let sessionID = failure.session_id, let messageID = failure.message_id, !messageID.isEmpty {
                     throw SkiffError.persistedMessageFailure(http.statusCode, code, sessionID: sessionID, messageID: messageID)
                 }
-                if http.statusCode == 409, failure.execution_route == nil, failure.status != "expired",
-                   code != "SESSION_ENGINE_UNAVAILABLE", code != "SESSION_CLOSED" {
+                if http.statusCode == 409, failure.execution_route == nil, failure.status != "expired" {
+                    if code == "SESSION_ENGINE_UNAVAILABLE" {
+                        throw SkiffError.sessionEngineUnavailable(failure.error == code ? nil : failure.error)
+                    }
                     throw SkiffError.http(409, code)
                 }
                 if http.statusCode >= 500 { throw SkiffError.http(http.statusCode, code) }
