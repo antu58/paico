@@ -302,6 +302,52 @@ async function flow(page,theme,lang,prefix) {
   const waitPartial=()=>page.waitForFunction(()=>{const p=document.querySelector('[data-live-stream=true] .markdown');return p&&p.textContent.length>8;});
   async function sendText(text) {await input.fill(text);await input.press("Enter");}
   await prepare(page,theme,lang);
+  if (process.argv[2]==="resend") {
+    await page.evaluate(async()=>{
+      const {api}=await import("/src/api/index.ts");
+      if(api.mode!=="preview")throw new Error("Requires isolated preview");
+      const {RemoteRequestError}=await import("/src/api/remote.ts");
+      const send=api.send;
+      window.attempts=[];
+      api.send=async(req,delta)=>{
+        window.attempts.push(req.client_message_id);
+        if(window.attempts.length===1)throw new RemoteRequestError("fixture",409,undefined,"PAI_HOST_OFFLINE");
+        return send(req,delta);
+      };
+    });
+    await sendText(t("整理本周的周报，列出已完成的事项和仍需跟进的项目，按时间排序。",
+      "Summarize the week’s progress, including completed work and remaining tasks in chronological order."));
+    const icon=page.getByRole("button",{name:t("发送失败","Send failed"),exact:true});
+    await icon.waitFor();
+    await inside(icon);
+    const bubble=await page.locator('[data-local-send=failed] .user-bubble').boundingBox();
+    const box=await icon.locator("svg").boundingBox();
+    assert.ok(box.width===18 && box.x+18<bubble.x && Math.abs(box.y+9-bubble.y-bubble.height/2)<1);
+    await snap("failed");
+    await icon.press("Enter");
+    const dialog=page.getByRole("dialog",{name:t("发送失败","Send failed")});
+    await dialog.waitFor();
+    await inside(dialog);
+    assert.ok((await dialog.innerText()).includes(t("设备已离线","device is offline")));
+    await snap("dialog");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state:"detached"});
+    assert.ok(await icon.evaluate(el=>document.activeElement===el));
+    assert.equal(await page.evaluate(()=>window.attempts.length),1);
+    await input.fill("Draft");
+    await icon.click();
+    await dialog.getByRole("button",{name:t("重新发送","Resend")}).click();
+    await icon.waitFor({state:"detached"});
+    await page.locator(".user-message:not([data-local-send])").waitFor();
+    const ids=await page.evaluate(()=>window.attempts);
+    assert.equal(ids.length,2);
+    assert.equal(ids[0],ids[1]);
+    assert.equal(await input.inputValue(),"Draft");
+    assert.equal(await page.locator(".user-message").count(),1);
+    assert.deepEqual(errors,[]);
+    console.log(prefix,"PASS");
+    return;
+  }
   if (zh || runningOnly) await review(page,lang,prefix);
   if (runningOnly) { assert.deepEqual(errors,[]); console.log(prefix,"PASS"); return; }
   await prepare(page,theme,lang);
@@ -390,7 +436,7 @@ async function flow(page,theme,lang,prefix) {
       },sample);
       const page=await app.firstWindow();
       await page.waitForURL(/^http:\/\/127\.0\.0\.1:/);
-      const width=runningOnly && lang==="en"?600:lang==="zh"?1440:1024;
+      const width=(runningOnly||process.argv[2]==="resend") && lang==="en"?600:lang==="zh"?1440:1024;
       await app.evaluate(({BrowserWindow},width)=>{
         const win=BrowserWindow.getAllWindows()[0];
         if (width<768) win.setMinimumSize(width,600);

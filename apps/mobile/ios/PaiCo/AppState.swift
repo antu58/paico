@@ -193,7 +193,6 @@ final class AppState: ObservableObject {
     @Published var unsentMessages: [String: DraftText] = [:]
     @Published var replyDrafts: [String: ReplyTarget] = [:]
     @Published var localSends: [LocalSend] = []
-    @Published var replacedDraft: (old: String, new: String)?
     var draftWrite: Task<Void, Never>?
     var draftScope: String? {
         willSet { if draftScope != newValue { flushDrafts() } }

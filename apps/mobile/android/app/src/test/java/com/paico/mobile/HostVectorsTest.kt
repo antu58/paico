@@ -37,7 +37,7 @@ class HostVectorsTest {
         assertFalse(offline.hostSnapshot(null, true, false).canChat(id))
         sync.connectionReady(false)
         assertNull(sync.current)
-        for (field in listOf("owned", "host_protocol", "capabilities")) {
+        for (field in listOf("owned", "capabilities")) {
             val partial = hostBody("complete").apply { rows("nodes").single().remove(field) }
             assertFalse(partial.hostSnapshot(null, true, false).canChat(id))
         }
@@ -78,7 +78,10 @@ class HostVectorsTest {
         val complete = snapshot("complete")
         assertEquals("codex", complete.nodes.values.single().chatChoices.single().engine)
         val partial = hostBody("complete").apply { rows("nodes").single().remove("host_protocol") }
-        assertFalse(partial.hostSnapshot(null, true, false).nodes.values.single().capabilities.memoryRead)
+        assertTrue(runCatching { partial.hostSnapshot(null, true, false) }.isFailure)
+        val unowned = hostBody("complete").apply { rows("nodes").single().remove("owned") }
+        val caps = unowned.hostSnapshot(null, true, false).nodes.values.single().capabilities
+        assertFalse(caps.memoryRead || caps.configureChat || caps.configureAgents)
         partial.rows("nodes").single().addProperty("host_protocol", 0)
         assertTrue(runCatching { partial.hostSnapshot(null, true, false) }.isFailure)
         val removed = hostBody("removed").hostSnapshot(first, true, true)

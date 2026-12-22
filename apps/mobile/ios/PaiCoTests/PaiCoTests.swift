@@ -1060,11 +1060,61 @@ final class ChatReplyTests: XCTestCase {
         state.beginSend(bot: bot, conversation: "s", message: "Noon", dispatch: false, agent: nil, interrupt: true)
     }
 
+    func test710ChatDoesNotReplayOn401() async throws {
+        let state = try await fixture()
+        var paths = [String]()
+        MockProtocol.respond = { request in
+            paths.append(request.url?.path ?? "")
+            return (401, Data())
+        }
+        do {
+            try await state.repository.change("/api/v1/bots/b/chat", "POST", ["client_message_id":"one"])
+            XCTFail("expected authorization failure")
+        } catch SkiffError.expired {}
+        XCTAssertEqual(paths, ["/api/v1/bots/b/chat"])
+    }
+
+    func test710KeyLookupAndLegacyPaging() async throws {
+        for mode in ["exact", "legacy", "missing", "loop"] {
+            let state = try await fixture()
+            let send = try XCTUnwrap(begin(state))
+            let row: [String: Any] = ["id":"u", "client_message_id":send.id, "role":"user", "content":"Noon", "quote":["message_id":"q"]]
+            var posts = 0, pages = 0
+            MockProtocol.respond = { request in
+                let url = try XCTUnwrap(request.url)
+                if url.path.hasSuffix("/chat") { posts += 1; return (502, Data()) }
+                if url.path.hasSuffix("/delta") { return (200, MockProtocol.json(["cursor":"b","sessions":[]])) }
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertEqual(url.path, "/api/v1/sessions/s/messages")
+                pages += 1
+                XCTAssertEqual(query(url.query ?? ""), pages == 1 ? ["client_message_id":send.id] : ["message_limit":"30", "before_cursor":"a+b"])
+                if mode == "missing" { return (404, Data()) }
+                if mode == "exact" || (mode == "legacy" && pages == 2) {
+                    return (200, MockProtocol.json(["items":[row], "has_more":false]))
+                }
+                let invalid = [["client_message_id":"other"],["session_id":"other"],["role":"assistant"]].map { row.merging($0) { _,new in new } }
+                return (200, MockProtocol.json(["items":invalid, "has_more":true, "next_before_cursor":"a+b"]))
+            }
+            let ok = await state.deliver(send)
+            let hit = mode == "exact" || mode == "legacy"
+            XCTAssertEqual(ok, hit)
+            XCTAssertEqual(posts, 1)
+            XCTAssertEqual(pages, mode == "legacy" || mode == "loop" ? 2 : 1)
+            XCTAssertEqual(state.localSends.isEmpty, hit)
+            XCTAssertEqual(state.conversations[0].messages.filter { $0.id == "u" }.count, hit ? 1 : 0)
+            if !hit { XCTAssertEqual(state.localSends.first?.failure, .unconfirmed) }
+        }
+    }
+
     func testRetryAndAdmission() async throws {
         let state = try await fixture()
         var keys = [String]()
         var reads = 0
         MockProtocol.respond = { request in
+            if request.url?.path == "/api/v1/sessions/s/messages" {
+                XCTAssertEqual(query(request.url?.query ?? "")["client_message_id"], keys.first)
+                return (200, MockProtocol.json(["items":[], "has_more":false]))
+            }
             if request.url?.path == "/api/v1/workspace/delta" {
                 reads += 1
                 XCTAssertTrue(request.url?.query?.contains("domains=projects") == true)
@@ -1080,6 +1130,7 @@ final class ChatReplyTests: XCTestCase {
             XCTAssertEqual(f["delivery"] as? String, "queue")
             for field in ["execute", "attachment_ids", "local_files", "reply_to_message_id"] { XCTAssertNil(f[field]) }
             if keys.count == 1 { throw URLError(.timedOut) }
+            if keys.count == 2 { return (409, MockProtocol.json(["code":"PAI_HOST_OFFLINE", "error":"VERSION_CONFLICT"])) }
             let row: [String: Any] = ["id":"u", "client_message_id": key, "role":"user", "content":"Noon", "quote":["message_id":"q"]]
             return (202, MockProtocol.json(["session_id":"s", "message_id":"u", "message":row]))
         }
@@ -1095,9 +1146,14 @@ final class ChatReplyTests: XCTestCase {
         row.messages.append(wrong)
         state.observeAdmissions([row])
         XCTAssertEqual(state.localSends.count, 1)
+        XCTAssertEqual(state.localSends.first?.failure, .unconfirmed)
+        let offline = await state.retrySend(initial.id)
+        XCTAssertFalse(offline)
+        XCTAssertEqual(state.localSends.first?.failure, .hostOffline)
+        XCTAssertEqual(state.replyDrafts["s"], initial.reply)
         let retried = await state.retrySend(initial.id)
         XCTAssertTrue(retried)
-        XCTAssertEqual(keys, [initial.id, initial.id])
+        XCTAssertEqual(keys, [initial.id, initial.id, initial.id])
         XCTAssertTrue(state.draftText(for: "s").isEmpty)
         XCTAssertNil(state.replyDrafts["s"])
         XCTAssertTrue(state.conversations[0].messages[0].awaitingReply)
@@ -1128,12 +1184,13 @@ final class ChatReplyTests: XCTestCase {
             XCTAssertNil(state.beginSend(bot: bot, conversation: "s", message: "Noon", dispatch: true, agent: nil))
             var posts = 0
             MockProtocol.respond = { request in
+                if request.url?.path == "/api/v1/workspace/delta" { return (200, MockProtocol.json(["cursor":"c","sessions":[]])) }
                 posts += 1
                 let f = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 XCTAssertNil(f["execute"])
                 XCTAssertNil(f["expected_version"])
                 XCTAssertEqual(f["delivery"] as? String, kind == "message" ? "interrupt" : "queue")
-                return (409, MockProtocol.json(["message_id":"old", "session_id":"s"]))
+                return (409, MockProtocol.json(["code":"VERSION_CONFLICT", "error":"PAI_HOST_OFFLINE"]))
             }
             let send = try XCTUnwrap(begin(state))
             let ok = await state.deliver(send)
@@ -1917,7 +1974,18 @@ final class PaiCoTests: XCTestCase {
             XCTAssertEqual(app.localSends.first?.failed, true)
             XCTAssertTrue(app.blocksFirstSend(id))
             try await capture(sceneName + "-Failed")
-            await app.retrySend(turn.id)
+            let count = requests.count
+            await app.networkAvailabilityChanged(false)
+            let offline = await app.retrySend(turn.id)
+            XCTAssertFalse(offline)
+            await app.networkAvailabilityChanged(true)
+            XCTAssertEqual(requests.count, count)
+            XCTAssertTrue(app.localSends.first?.failed == true)
+            async let retry = app.retrySend(turn.id)
+            let duplicate = await app.retrySend(turn.id)
+            let success = await retry
+            XCTAssertNotEqual(success, duplicate)
+            XCTAssertEqual(requests.count, count + 1)
             XCTAssertTrue(app.localSends.isEmpty)
             XCTAssertEqual(app.chatConversation(id)?.messages.filter { $0.user }.count, 1)
             XCTAssertEqual((requests.last! as NSDictionary), (requests[requests.count - 2] as NSDictionary))
@@ -1972,7 +2040,7 @@ final class PaiCoTests: XCTestCase {
         app.setDraftText("conflict", sessionID: draft)
         _ = await app.send(bot: bot, conversation: draft, message: "conflict", dispatch: false, agent: nil)
         let replacement = try XCTUnwrap(app.newChat(bot.id))
-        XCTAssertNotEqual(draft, replacement)
+        XCTAssertEqual(draft, replacement)
         XCTAssertEqual(app.draftText(for: replacement), "conflict")
         for text in ["route", "INTENT_CONFLICT", "INTENT_CANCELED"] {
             app.setDraftText(text, sessionID: id)
@@ -2013,6 +2081,7 @@ final class PaiCoTests: XCTestCase {
         let localID = DeviceIdentity.id(installation: prefs.installationID, origin: Gateway.local, subject: account)
         let lock = NSLock()
         let reached = expectation(description: "Second draft reached server before response")
+        let lookup = expectation(description: "Read original key after lost receipt")
         let release = DispatchSemaphore(value: 0)
         var requests: [[String: Any]] = []
         var rows: [String: [String: Any]] = [:]
@@ -2027,6 +2096,16 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/workspace/delta":
                 let ids = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "session_ids" })?.value }?.components(separatedBy: ",") ?? []
                 return (200, MockProtocol.json(["cursor": "same", "session_ids": ids, "sessions": lock.withLock { ids.compactMap { rows[$0] } }]))
+            case let path? where path.hasSuffix("/messages"):
+                let sent = try XCTUnwrap(lock.withLock { requests.last })
+                let id = try XCTUnwrap(sent["session_id"] as? String)
+                let key = try XCTUnwrap(sent["client_message_id"] as? String)
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertEqual(path, "/api/v1/sessions/\(id)/messages")
+                let query = URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false)?.queryItems
+                XCTAssertEqual(query, [URLQueryItem(name: "client_message_id", value: key)])
+                lookup.fulfill()
+                return (200, MockProtocol.json(["items": [], "has_more": false]))
             case "/api/v1/bots/b/chat":
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 let count = lock.withLock { requests.append(fields); return requests.count }
@@ -2109,6 +2188,7 @@ final class PaiCoTests: XCTestCase {
         app.setDraftText("identical", sessionID: id)
         let unavailable = await app.send(bot: bot, conversation: id, message: "identical", dispatch: false, agent: nil)
         XCTAssertFalse(unavailable)
+        await fulfillment(of: [lookup], timeout: 1)
         XCTAssertEqual(app.draftText(for: id), "")
         let failed = try XCTUnwrap(app.localSends.first)
         XCTAssertTrue(failed.failed)
@@ -9347,6 +9427,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
                     XCTAssertEqual(fields["delivery"] as? String, "queue")
                     let text = try XCTUnwrap(fields["message"] as? String)
                     var message = ChatMessage(id: text, user: true, content: text)
+                    message.client_message_id = fields["client_message_id"] as? String
                     if text == "Older gateway" {
                         return (409, MockProtocol.json(["error": "session busy"]))
                     }

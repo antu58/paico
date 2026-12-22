@@ -287,6 +287,17 @@ extension HostWorkspaceTests {
             }
         }
         XCTAssertEqual(workspace.cursor, "next2")
+        var full = try XCTUnwrap(examples["complete"]?["body"] as? [String: Any])
+        var node = try XCTUnwrap((full["nodes"] as? [[String: Any]])?.first)
+        node.removeValue(forKey: "host_protocol")
+        full["nodes"] = [node]
+        XCTAssertThrowsError(try decoder.decode(HostPage.self, from: MockProtocol.json(full)))
+        node["host_protocol"] = 1
+        node.removeValue(forKey: "owned")
+        full["nodes"] = [node]
+        let unowned = try XCTUnwrap(decoder.decode(HostPage.self, from: MockProtocol.json(full)).snapshot?.nodes.values.first)
+        XCTAssertNil(unowned.capabilities)
+        XCTAssertFalse(unowned.canConfigureChat)
         XCTAssertThrowsError(try decoder.decode(HostPage.self, from: MockProtocol.json(XCTUnwrap(examples["resync"]?["body"]))))
         struct Events: Decodable {
             struct Frame: Decodable {
@@ -358,7 +369,7 @@ extension HostWorkspaceTests {
         offline["nodes"] = devices
         try await workspace.refresh { _ in MockProtocol.json(offline) }
         XCTAssertFalse(workspace.canChat(Sample.bot))
-        for key in ["host_protocol", "owned", "capabilities"] {
+        for key in ["owned", "capabilities"] {
             var page = full
             var nodes = try XCTUnwrap(page["nodes"] as? [[String:Any]])
             nodes[0][key] = nil

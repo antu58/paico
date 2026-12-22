@@ -82,6 +82,7 @@ function member(name: string) {
 }
 function ownList(name: string) { return member(name).closest(".sidebar-pai")!.querySelector(".session-list"); }
 function compose(name:string) { return member(name).parentElement!.querySelector<HTMLButtonElement>(".sidebar-compose")!; }
+function confirmResend() { return click(document.querySelector<HTMLButtonElement>(".resend-dialog .primary")!); }
 function click(element: HTMLElement) { return act(async () => element.click()); }
 async function typeText(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const prototype = element instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
@@ -3368,7 +3369,7 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     expect(send).toHaveBeenCalledOnce();expect(bubbles()).toHaveLength(0);expect(host.querySelectorAll(".user-message")).toHaveLength(1);
     expect(host.querySelector('[data-local-send="sending"] [role=status]')?.textContent).toBe("发送中");
     const bubble = host.querySelector(".user-bubble");
-    expect(bubble?.querySelector(".send-feedback")).toBeNull();
+    expect(bubble?.querySelector(".send-failure")).toBeNull();
     const admitted={...userMessage(),client_message_id:send.mock.calls[0][0].client_message_id,content:"本端问题"};
     f.revise({status:"idle",active_turn_id:null,messages:[{...admitted,status:"queued",awaiting_claim:true,turn_id:null}]});
     await f.sendEvent(undefined,150);
@@ -3419,7 +3420,7 @@ it("chat reply keeps a question open until the service confirms it",async()=>{
   expect(host.querySelectorAll("#message-answer")).toHaveLength(1);
 });
 
-it.each(["retry","lost","same-key conflict","second client","changed version"])("chat reply handles %s without retargeting",async scenario=>{
+it.each(["retry","host offline","lost","same-key conflict","second client","changed version"])("chat reply handles %s without retargeting",async scenario=>{
   const state=await api.load(),session=state.sessions[0];
   session.messages=["one","two"].map(message_id=>({message_id,role:"assistant",reply_kind:"question",
     created_at:session.updated_at,content:message_id,question_card:{kind:"item-decision",version:7}}));
@@ -3433,6 +3434,7 @@ it.each(["retry","lost","same-key conflict","second client","changed version"])(
       session.messages.push({message_id:"answer",role:"user",created_at:session.updated_at,content:req.content,
         client_message_id:scenario==="second client"?"other":req.client_message_id,quote:{message_id:id,role:"assistant",content:id}});
     }
+    if(send.mock.calls.length===1 && scenario==="host offline")throw new RemoteRequestError("fixture",409,undefined,"PAI_HOST_OFFLINE");
     if(send.mock.calls.length===1)throw new RemoteRequestError("failure",conflict || scenario==="changed version"?409:502);
     return structuredClone(state);
   });
@@ -3444,15 +3446,19 @@ it.each(["retry","lost","same-key conflict","second client","changed version"])(
   await typeText(input,"ok");
   await submit();
   expect(send).toHaveBeenCalledTimes(1);
-  expect(sync).toHaveBeenCalledWith(expect.objectContaining({sessionIds:[session.session_id],domains:["projects"]}));
+  if(scenario==="host offline")expect(sync).not.toHaveBeenCalled();
+  else expect(sync).toHaveBeenCalledWith(expect.objectContaining({sessionIds:[session.session_id],domains:["projects"]}));
   const first=send.mock.calls[0][0];
   expect(first.reply).toEqual({id:"one",kind:"question",version:7});
   expect(input.value).toBe(scenario==="lost"?"":"ok");
   const quote=host.querySelector(".composer .quote-link");
   if(scenario==="lost")expect(quote).toBeNull();
   else expect(quote?.textContent).toContain(scenario==="changed version" || scenario==="second client"?"原文不可用":"one");
-  if(scenario==="retry"){
-    await submit();
+  if(scenario==="retry" || scenario==="host offline"){
+    expect(host.querySelector(".user-bubble .quote-link")?.textContent).toContain("one");
+    await click(host.querySelector<HTMLButtonElement>(".send-failure")!);
+    if(scenario==="host offline")expect(document.querySelector(".resend-dialog p")?.textContent).toContain("设备已离线");
+    await confirmResend();
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[1][0]).toMatchObject({reply:first.reply,client_message_id:first.client_message_id});
     expect(input.value).toBe("");
@@ -3482,7 +3488,7 @@ it.each([false,true])("keeps failed sends, retrying the immutable intent or reco
   await act(async()=>reject(new RemoteRequestError("Connection closed",499)));
   if(!committed){
     expect(local?.getAttribute("data-local-send")).toBe("failed");
-    expect(local?.querySelector("button")?.textContent).toBe("重试");
+    expect(local?.querySelector("button")?.getAttribute("aria-label")).toBe("发送失败");
     await typeText(input,"new draft");
     send.mockImplementationOnce(async retry=>{
       expect(retry.client_message_id).toBe(req.client_message_id);
@@ -3492,6 +3498,9 @@ it.each([false,true])("keeps failed sends, retrying the immutable intent or reco
       return state;
     });
     await click(local!.querySelector("button")!);
+    expect(document.querySelector(".resend-dialog p")?.textContent).toContain("未能确认");
+    expect(send).toHaveBeenCalledTimes(1);
+    await confirmResend();
     expect(input.value).toBe("new draft");
   }
   expect(send).toHaveBeenCalledTimes(committed?1:2);
@@ -3499,6 +3508,37 @@ it.each([false,true])("keeps failed sends, retrying the immutable intent or reco
   expect(host.querySelectorAll("#message-confirmed")).toHaveLength(1);
   expect(host.querySelector("#message-confirmed")).toBe(local);
 });
+it("710 blocks offline resend, waits for confirmation after reconnect and single-flights a second failure",async()=>{
+  const state=await api.load();
+  const send=vi.fn<SkiffApi["send"]>().mockRejectedValueOnce(new TypeError("timeout")).mockImplementation(api.send.bind(api));
+  bridge.apiOverride={...api,load:async()=>state,sync:async()=>state,send};
+  await render();
+  const online=vi.spyOn(navigator,"onLine","get").mockReturnValue(false);
+  const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+  const open=()=>click(host.querySelector<HTMLButtonElement>(".send-failure")!);
+  await typeText(input,"original");
+  await click(host.querySelector<HTMLButtonElement>(".send-button")!);
+  await open();
+  expect(document.querySelector(".resend-dialog p")?.textContent).toContain("网络未连接");
+  await confirmResend();
+  online.mockReturnValue(true);
+  await act(async()=>{window.dispatchEvent(new Event("online"));await vi.advanceTimersByTimeAsync(200);});
+  expect(send).not.toHaveBeenCalled();
+  await typeText(input,"future");
+  await open();
+  const retry=document.querySelector<HTMLButtonElement>(".resend-dialog .primary")!;
+  await act(async()=>{retry.click();retry.click();});
+  expect(send).toHaveBeenCalledOnce();
+  await open();
+  expect(document.querySelector(".resend-dialog p")?.textContent).toContain("未能确认");
+  await confirmResend();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][0]).toMatchObject({content:"original",client_message_id:send.mock.calls[0][0].client_message_id});
+  expect(input.value).toBe("future");
+  expect(host.querySelector(".send-failure")).toBeNull();
+  online.mockRestore();
+});
+
 it("keeps identical in-flight messages separate behind a live reply and settles only the matching key",async()=>{
   const state=await api.load();
   const jobs:Array<(e:Error)=>void>=[];
@@ -3520,8 +3560,10 @@ it("keeps identical in-flight messages separate behind a live reply and settles 
   expect(host.querySelectorAll('[data-local-send="sending"]')).toHaveLength(1);
   await act(async()=>jobs[1](new TypeError("offline")));
   expect(host.querySelectorAll('[data-local-send="failed"]')).toHaveLength(2);
-  await click(host.querySelector<HTMLButtonElement>(".send-feedback button:last-child")!);
-  expect(host.querySelectorAll('[data-local-send="failed"]')).toHaveLength(1);
+  await click(host.querySelector<HTMLButtonElement>(".send-failure")!);
+  await click(document.querySelector<HTMLButtonElement>(".resend-dialog .ghost")!);
+  expect(host.querySelectorAll('[data-local-send="failed"]')).toHaveLength(2);
+  expect(send).toHaveBeenCalledTimes(2);
 });
 it("allows independent foreground turns in different conversations and keeps each in its original transcript", async () => {
   let state: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
@@ -4525,8 +4567,10 @@ describe("unused chat drafts",()=>{
    expect(input().value).toBe("another session");await click(findSession("艾拉","Secretary chat"));
    expect(input().value).toBe(edit==="edited"?"new text":"");
    expect(host.querySelector('[data-local-send="failed"]')?.textContent).toContain("first message");
-   await click(host.querySelector<HTMLButtonElement>(".send-feedback button:last-child")!);
-   expect(host.querySelector("[data-local-send]")).toBeNull();
+   await click(host.querySelector<HTMLButtonElement>(".send-failure")!);
+   await click(document.querySelector<HTMLButtonElement>(".resend-dialog .ghost")!);
+   expect(host.querySelector("[data-local-send]")?.textContent).toContain("first message");
+   expect(input().value).toBe(edit==="edited"?"new text":"");
  });
 
  it("reuses every desktop entrance, preserves one draft per member, keeps previews local, and discards closing or refreshing",async()=>{
@@ -4754,6 +4798,15 @@ describe("unused chat drafts",()=>{
    expect(selected()).toBe("Secretary chat");expect(temporary()).toHaveLength(0);
    expect(findSession("艾拉","First lazy")).toBeTruthy();
  });
+ it.each(["SESSION_ID_CONFLICT","INTENT_CONFLICT","INTENT_CANCELED","DELETION_IN_PROGRESS","VERSION_CONFLICT"])("710 reads back %s without switching sessions or resending",async code=>{
+   const send=vi.spyOn(api,"send").mockRejectedValueOnce(new RemoteRequestError("fixture",409,undefined,code));
+   await render();await click(newChat());const id=selected();
+   await typeText(input(),"Review this");await click(sendButton());
+   expect(selected()).toBe(id);
+   expect(input().value).toBe("Review this");
+   expect(send).toHaveBeenCalledOnce();
+   expect(host.querySelector(".send-failure")).toBeNull();
+ });
  it("keeps the logical ID and text on uncertain failure, permits editing on definitive rejection, and promotes on retry",async()=>{
    const original=api.send.bind(api);
    const send=vi.spyOn(api,"send").mockRejectedValueOnce(new TypeError("network down"))
@@ -4762,9 +4815,9 @@ describe("unused chat drafts",()=>{
    await render();await click(newChat());const id=selected();
    await typeText(input(),"Retry me");await click(sendButton());
    expect(input().value).toBe("");expect(input().readOnly).toBe(false);
-   expect(host.querySelector(".send-feedback")?.textContent).toBe("发送失败重试删除");expect(temporary()).toHaveLength(1);
+   expect(host.querySelector(".send-failure")?.textContent).toBe("");expect(temporary()).toHaveLength(1);
    const first=send.mock.calls[0][0];
-   await click(newChat());expect(selected()).toBe(id);await click(host.querySelector<HTMLButtonElement>(".send-feedback button")!);
+   await click(newChat());expect(selected()).toBe(id);await click(host.querySelector<HTMLButtonElement>(".send-failure")!);await confirmResend();
    expect(send.mock.calls[1][0]).toMatchObject({new_session_id:first.new_session_id,client_message_id:first.client_message_id});
    expect(input().value).toBe("Retry me");expect(storedSessions().some(s=>s.session_id===id)).toBe(false);
    await typeText(input(),"Edited after rejection");await click(sendButton());
@@ -4772,6 +4825,27 @@ describe("unused chat drafts",()=>{
    expect(send.mock.calls[2][0].client_message_id).not.toBe(first.client_message_id);
    expect(temporary()).toHaveLength(0);expect(input().value).toBe("");
    expect(storedSessions().find(s=>s.session_id===id)?.messages.filter(m=>m.role==="user").map(m=>m.content)).toEqual(["Edited after rejection"]);
+ });
+ it("710 resends the same prepared session and ordered attachments without a second upload",async()=>{
+   mockImageUrls();
+   const upload=vi.spyOn(api,"uploadAttachment");
+   const send=vi.spyOn(api,"send").mockRejectedValueOnce(new RemoteRequestError("fixture",409,undefined,"PAI_HOST_OFFLINE"));
+   await render();await click(newChat());const id=selected();
+   await selectFiles(["a","b"].map(name=>new File([name],name+".png",{type:"image/png"})));
+   await act(async()=>vi.advanceTimersByTimeAsync(150));
+   await typeText(input(),"Original");
+   await click(sendButton());
+   const first=send.mock.calls[0][0];
+   expect(first.attachment_ids).toHaveLength(2);
+   await typeText(input(),"Future draft");
+   await click(host.querySelector<HTMLButtonElement>(".send-failure")!);
+   await confirmResend();
+   expect(send.mock.calls[1][0]).toMatchObject({session_id:id,content:"Original",
+     attachment_ids:first.attachment_ids,client_message_id:first.client_message_id});
+   expect(send.mock.calls[1][0].new_session_id).toBeUndefined();
+   expect(upload).toHaveBeenCalledTimes(2);
+   expect(input().value).toBe("Future draft");
+   expect(host.querySelector(".send-failure")).toBeNull();
  });
  it("does not allocate on picker cancellation/invalid files, single-flies valid uploads, promotes and sends conventionally, then hides a removed-only shell",async()=>{
    mockImageUrls();
@@ -4869,7 +4943,7 @@ it("preserves edits when an uncertain first send is replayed with the original s
  await render();await click(titleButton("新建会话"));
  const input=()=>host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
  await typeText(input(),"Initial message");await click(titleButton("发送消息"));
- await typeText(input(),"Edited draft");await click(host.querySelector<HTMLButtonElement>(".send-feedback button")!);
+ await typeText(input(),"Edited draft");await click(host.querySelector<HTMLButtonElement>(".send-failure")!);await confirmResend();
  expect(send.mock.calls[1][0].content).toBe("Initial message");
  expect(send.mock.calls[1][0].new_session_id).toBe(send.mock.calls[0][0].new_session_id);
  expect(send.mock.calls[1][0].client_message_id).toBe(send.mock.calls[0][0].client_message_id);
@@ -4937,7 +5011,7 @@ describe("desktop local file references", () => {
     await click(titleButton("发送消息"));
     expect(host.querySelector(".draft-local-file")).toBeNull();
     expect(host.querySelector('[data-local-send="failed"] .local-file-card')?.textContent).toContain(archive.name);
-    await click(host.querySelector<HTMLButtonElement>(".send-feedback button")!);
+    await click(host.querySelector<HTMLButtonElement>(".send-failure")!);await confirmResend();
     expect(send.mock.calls[1][0]).toMatchObject({new_session_id:id,content:"",local_files:[archive],client_message_id:send.mock.calls[0][0].client_message_id});
     expect(prepare).not.toHaveBeenCalled();
     expect(upload).not.toHaveBeenCalled();

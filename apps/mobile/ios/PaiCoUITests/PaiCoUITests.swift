@@ -2049,6 +2049,11 @@ final class PaiCoUITests: XCTestCase {
                 (en ? ["--preview-en", "--preview-dark"] : ["--preview-zh", "--preview-light"])
             app.launch()
             defer { app.terminate() }
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                let sidebar = app.buttons["skiff-toggle-sidebar"]
+                XCTAssertTrue(sidebar.waitForExistence(timeout: 15))
+                sidebar.tap()
+            }
             let member = app.buttons["skiff-member-row-preview-member"]
             XCTAssertTrue(member.waitForExistence(timeout: 15))
             member.tap()
@@ -2845,6 +2850,44 @@ final class PaiCoUITests: XCTestCase {
             input.typeText("Status update for visual review")
             XCTAssertTrue(send.isEnabled)
             screenshot(prefix + "-focused")
+            app.terminate()
+        }
+    }
+
+    @MainActor func test710ResendConfirmation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        let original = XCUIDevice.shared.orientation
+        if tablet { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if tablet { XCUIDevice.shared.orientation = original } }
+        for (language, theme) in [("zh", "light"), ("en", "dark")] {
+            let zh = language == "zh"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-session-switch",
+                                   "--preview-notifications", "--preview-send-failure", "--preview-" + language, "--preview-" + theme]
+            app.launch()
+            let chat = app.buttons["skiff-sidebar-session-preview-recent"]
+            XCTAssertTrue(chat.waitForExistence(timeout: 12))
+            chat.tap()
+            let input = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+            XCTAssertTrue(input.waitForExistence(timeout: 8))
+            input.tap()
+            input.typeText("Summarize this week’s project updates and list the remaining tasks.")
+            app.buttons["skiff-send-message"].tap()
+            let failed = app.buttons["skiff-send-failed"]
+            XCTAssertTrue(failed.waitForExistence(timeout: 8))
+            XCTAssertGreaterThanOrEqual(failed.frame.width, 44)
+            screenshot("710-" + theme + "-failed")
+            failed.tap()
+            let alert = app.alerts.firstMatch
+            XCTAssertTrue(alert.waitForExistence(timeout: 4))
+            XCTAssertTrue(alert.staticTexts[zh ? "派派所在的设备已离线，请在设备上线后重发。" : "This Pai’s device is offline. Resend when it’s online."].exists)
+            screenshot("710-" + theme + "-confirm")
+            alert.buttons[zh ? "取消" : "Cancel"].tap()
+            XCTAssertTrue(failed.exists)
+            failed.tap()
+            alert.buttons[zh ? "重新发送" : "Resend"].tap()
+            XCTAssertTrue(failed.waitForNonExistence(timeout: 4))
             app.terminate()
         }
     }

@@ -35,10 +35,12 @@ internal data class LocalSend(
     val revision: Long?,
     val key: String = first?.clientMessageId ?: newDraftSessionId(),
     val createdAt: String = Instant.now().toString(),
-    val failed: Boolean = false,
+    val failure: Failure? = null,
     val reply: ReplyTarget? = null,
     val explicitQueue: Boolean = false
 ) {
+    enum class Failure { Offline, HostOffline, Unconfirmed }
+    val failed get() = failure != null
     val id get() = target.conversation
     val attachments = slots.mapNotNull { it.attachment }
     val files = slots.mapNotNull { it.deviceFile }
@@ -68,14 +70,23 @@ internal data class LocalChatTurns(val rows: List<LocalSend> = emptyList()) {
         copy(rows = rows.filterNot { it.account != account || sessions.any(it::matches) })
     fun begin(turn: LocalSend) = copy(rows = rows + turn)
     fun finish(turn: LocalSend) = copy(rows = rows.filterNot { it === turn })
-    fun fail(turn: LocalSend) = copy(rows = rows.map { if (it === turn) it.copy(failed = true) else it })
+    fun fail(turn: LocalSend, reason: LocalSend.Failure = LocalSend.Failure.Unconfirmed) =
+        copy(rows = rows.map { if (it === turn) it.copy(failure = reason) else it })
     fun discard(key: String) = copy(rows = rows.filterNot { it.key == key && it.failed })
     fun retry(key: String): Pair<LocalChatTurns, LocalSend>? {
         val failed = rows.find { it.key == key && it.failed } ?: return null
-        val retry = failed.copy(failed = false)
+        val retry = failed.copy(failure = null)
         return copy(rows = rows.map { if (it === failed) retry else it }) to retry
     }
 }
+
+internal val ApiFailure.chatCode: String
+    get() = body.str("code").ifBlank {
+        body.str("error").takeIf { it in setOf("bad_gateway", "identity_unavailable", "protection_state_unavailable",
+            "rate_limit_exceeded", "concurrency_limit_exceeded", "duplicate_request_limit_exceeded",
+            "request_body_too_large", "insufficient_scope", "unauthorized", "invalid_access_token",
+            "invalid_request_path", "workload_principal_not_supported") }.orEmpty()
+    }
 
 internal fun uncertainAdmission(error: Exception): Boolean = when (error) {
     is SessionExpired, is CloudFailure, is IllegalArgumentException -> false

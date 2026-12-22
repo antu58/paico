@@ -121,7 +121,7 @@ struct HostSnapshot {
             guard !node.node_id.isEmpty, devices[node.node_id] == nil else { throw invalid }
             if node.host_attached {
                 guard ["desktop", "server", "cloud"].contains(node.device_type),
-                      node.host_protocol == nil || node.host_protocol == 1,
+                      node.host_protocol == 1 || (node.host_protocol == nil && node.owned == nil && node.capabilities == nil),
                       Self.validNodeID(node.node_id), node.host_revision?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
                       !node.host_ready || (node.online && node.host_configured && !node.all_agents_disabled) else { throw invalid }
             } else if node.host_protocol == 1 || node.host_ready || node.host_configured || node.all_agents_disabled { throw invalid }

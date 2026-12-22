@@ -20,7 +20,10 @@ it("accepts the shared HTTP projections without granting implicit capabilities",
   expect(decodeHosts(http.unchanged.body,removed,true).nodes).toBe(removed.nodes);
   expect(()=>decodeHosts(http.resync.body,removed,true)).toThrow(InvalidHostSnapshot);
   const raw=http.complete.body;
-  expect(decodeHosts({...raw,nodes:[{...raw.nodes[0],host_protocol:undefined}]}).nodes[0].capabilities.memory_read).toBe(false);
+  for (const host_protocol of [undefined,0,2])
+    expect(()=>decodeHosts({...raw,nodes:[{...raw.nodes[0],host_protocol}]})).toThrow(InvalidHostSnapshot);
+  const unowned=decodeHosts({...raw,nodes:[{...raw.nodes[0],owned:undefined}]}).nodes[0];
+  expect(Object.values(unowned.capabilities).some(Boolean)).toBe(false);
   expect(decodeHosts(raw).nodes[0].capabilities.memory_read).toBe(true);
 });
 

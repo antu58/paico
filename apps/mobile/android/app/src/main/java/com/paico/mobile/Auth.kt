@@ -197,7 +197,6 @@ class HttpTransport(private val gateway: Gateway) : Transport {
         .retryOnConnectionFailure(false).connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS).build()
     private val toolsHttp = http.newBuilder().callTimeout(25, TimeUnit.SECONDS).build()
-    private val chatHttp = http.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
     private val noReplayHttp = http.newBuilder().addNetworkInterceptor { chain ->
         // OkHttp follows 503 + Retry-After: 0 even for bodyless DELETE with connection retries off.
         val response = chain.proceed(chain.request())
@@ -206,13 +205,15 @@ class HttpTransport(private val gateway: Gateway) : Transport {
         else response
     }.build()
 
+    private val chatHttp = noReplayHttp.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
+
     override suspend fun send(path: String, method: String, body: String?, headers: Map<String, String>): HttpReply =
         suspendCancellableCoroutine { continuation ->
             require(path.startsWith("/") && !path.startsWith("//"))
             val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.toMediaTypeOrNull()
             val payload = when {
                 // OkHttp may replay a 503 with Retry-After: 0 even when connection retries are off.
-                body != null && (path.startsWith("/api/v1/cloud/agents") || path.startsWith("/api/v1/message-resources/")) -> object : okhttp3.RequestBody() {
+                body != null && (path.endsWith("/chat") || path.startsWith("/api/v1/cloud/agents") || path.startsWith("/api/v1/message-resources/")) -> object : okhttp3.RequestBody() {
                     override fun contentType() = contentType
                     override fun contentLength() = body.toByteArray().size.toLong()
                     override fun writeTo(sink: okio.BufferedSink) { sink.writeUtf8(body) }
@@ -653,7 +654,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     private suspend fun apiRequest(path: String, method: String, body: JsonObject?, owner: Long?,
                                    extra: Map<String, String> = emptyMap()): JsonElement {
         require(path.startsWith("/api/") && !path.contains(".."))
-        val sensitive = owner != null || path.startsWith("/api/v1/cloud/agents") || path == "/api/v1/cloud/preferences" ||
+        val sensitive = owner != null || path.endsWith("/chat") || path.startsWith("/api/v1/cloud/agents") || path == "/api/v1/cloud/preferences" ||
             path == "/api/v1/chat-resources" || (method == "PATCH" && body?.has("chat") == true)
         return authorized(replay = !sensitive || method == "GET" && !path.nodeMaintenance(), owner = owner) { token ->
             val headers = mutableMapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")

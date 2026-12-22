@@ -4396,17 +4396,20 @@ button.runtime-title:hover { color:var(--text); }
   .compact-chat-heading:is(.temporary-chat-heading,.connector-chat-heading) .topbar-actions { gap: 0; }
 }
 
-.send-feedback, .send-feedback span { display: flex; align-items: center; gap: 5px; }
-.send-feedback { justify-content: flex-end; flex-wrap: wrap; margin-top: 5px; font-size: 12px; color: var(--muted); }
-[data-local-send="failed"] .send-feedback span { color: var(--danger); margin-right: 4px; }
-.send-feedback button {
-  min-height: var(--chat-inline-height); min-width: 44px; padding: 4px 9px;
-  border: 0; border-radius: 6px; font-size: 13px; color: var(--ink-muted); background: var(--bg);
+[data-local-send="failed"] > .user-content { max-width: min(88%, calc(100% - 80px)); }
+[data-local-send="failed"] .user-bubble { position: relative; }
+.send-failure {
+  position: absolute; right: 100%; top: 50%; transform: translateY(-50%);
+  display: grid; place-items: center; width: 44px; height: 44px;
+  padding: 0; border: none; background: transparent; color: var(--danger); border-radius: 50%;
 }
-.send-feedback button + button { color: var(--danger); background: transparent; }
-.send-feedback button:is(:hover,:active) { background: var(--selection-bg); }
-.send-feedback button + button:is(:hover,:active) { background: color-mix(in srgb,var(--danger) 10%,transparent); }
-@media (pointer: coarse), (max-width: 767px) { .send-feedback button { min-height: 44px; } }
+.dialog-surface.resend-dialog {
+  margin: auto; width: min(360px, calc(100% - 32px)); padding: 20px; border-radius: 14px;
+  overflow: auto; background: var(--floating-bg);
+}
+.resend-dialog h2 { font-size: 16px; margin: 0; }
+.resend-dialog p { margin: 8px 0 18px; color: var(--ink-muted); line-height: 1.5; }
+@media (pointer: coarse), (max-width: 767px) { .resend-dialog button { min-height: 44px; } }
 
 .failed-turn {
   display: flex;

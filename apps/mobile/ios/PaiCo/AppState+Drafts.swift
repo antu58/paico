@@ -327,7 +327,6 @@ extension AppState {
         }
         replyDrafts = [:]
         localSends = []
-        replacedDraft = nil
         draftScope = nil
         attachmentDrafts = [:]
         unsentMessages = [:]

@@ -130,7 +130,8 @@ private fun JsonObject.hostNode(): HostNode {
     val disabled = if (attached) flag("all_agents_disabled") else allows("all_agents_disabled")
     val editable = attached && type != "cloud"
     if (attached) {
-        require(id.matches(nodeId) && !id.startsWith("browser-") && (protocol == null || protocol == 1L) &&
+        val summary = protocol == null && !has("owned") && !has("capabilities")
+        require(id.matches(nodeId) && !id.startsWith("browser-") && (summary || protocol == 1L) &&
             type in setOf("desktop", "server", "cloud") && !allows("ephemeral"))
     } else require(protocol != 1L && !ready && !disabled && !configured)
     require(!ready || (online && configured && !disabled))

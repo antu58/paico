@@ -34,6 +34,7 @@ import { nodeNameForId } from "./api/nodeNames";
 import { useLocalChatTurns, type LocalTurn } from "./api/localChatTurns";
 import {mergeChatReceipt,reconcileWorkspace} from "./api/workspaceSync";
 import {applyResourceCard} from "./api/messageResources";
+import {replySource} from "./api/chatReply";
 import {useChatDrafts,type ChatDraft} from "./api/chatDrafts";
 import {paiCreationMessage} from "./api/paiCreation";
 import {applyActiveStreams,applyStreamEvent,settleLiveChats,streamEvent,visibleChat,conversationReply,LiveChatStore,type LiveChats} from "./api/chatStreams";
@@ -330,7 +331,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if (!mobile) setDrawer(false);
     else setAccountPinned(false);
   }, [mobile]);
-  const localTurns = useLocalChatTurns();
+  const localTurns = useLocalChatTurns(state?.account?.user_id);
   const [liveChatsRef]=useState(()=>new LiveChatStore());
   const [,bumpStreams]=useState(0);
   const liveChats=liveChatsRef.current;
@@ -1516,9 +1517,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const id = session.session_id;
     if(draft?.submitting||draft?.preparing||draft&&!retry&&localTurns.has(id))return false;
     const composer=drafts.composer(id);
-    const reply=!retry && !draft ? composer.reply : undefined;
-    const replyKey=reply && composer.replyKey(JSON.stringify([content,attachments.map(a=>a.id),localFiles,delivery]));
-    const turn = localTurns.begin({session_id:id,content,attachments,local_files:localFiles,agent_id,dispatch,project_id,delivery,reply},retry,replyKey);
+    const reply=retry ? retry.reply : draft ? undefined : composer.reply;
+    if(reply && !replySource(session,reply)){
+      noticeError(lang==="zh"?"引用已变化，请重新选择。":"The original changed. Select it again.");
+      return false;
+    }
+    const replyKey=!retry && reply ? composer.replyKey(JSON.stringify([content,attachments.map(a=>a.id),localFiles,delivery])) : undefined;
+    const lazySession=retry?.lazySession ?? Boolean(draft&&!draft.preparationAttempted&&!draft.prepared);
+    const turn = localTurns.begin({bot_id:bot.bot_id,session_id:id,lazySession,content,attachments,
+      local_files:localFiles,agent_id,dispatch,project_id,delivery,reply},retry,replyKey);
     if(!turn)return false;
     const {controller,clientMessageId} = turn;
     const originalText = draft?.text;
@@ -1526,13 +1533,17 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const epoch = authEpoch.current;
     let receiptRevision=++revision.current,lateFirstReceipt=false;
     try {
+      if(navigator.onLine===false){
+        localTurns.fail(turn,"offline");
+        return true;
+      }
       // A valid file selection may have reserved an empty server shell even
       // if its upload failed. Reuse that exact ID conventionally.
-      if(draft?.preparationAttempted&&!draft.prepared)await prepareAttachmentSession(draft);
-      const lazy=draft&&!draft.prepared;
+      if(!lazySession && draft?.preparationAttempted&&!draft.prepared)await prepareAttachmentSession(draft);
+      if(controller.signal.aborted||epoch!==authEpoch.current||workspaceRef.current?.account?.user_id!==state?.account?.user_id)return false;
       const sent = await api.send(
         {
-          ...(lazy?{new_session_id:id,bot_id:bot.bot_id}:{session_id:id,bot_id:bot.bot_id}),client_message_id:clientMessageId,
+          ...(lazySession?{new_session_id:id,bot_id:bot.bot_id}:{session_id:id,bot_id:bot.bot_id}),client_message_id:clientMessageId,
           content, agent_id, dispatch, project_id, delivery, reply,
           signal:controller.signal, attachment_ids:attachments.map(a=>a.id),
           ...(localFiles.length?{local_files:localFiles}:{}),
@@ -1583,57 +1594,44 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if(epoch!==authEpoch.current||controller.signal.aborted)return false;
         if(draft)drafts.update(draft,{clientMessageId:undefined,text:draft.text||originalText||content});
         if(retry){
-          if(!draft&&!drafts.composer(id).read())drafts.composer(id).setText(content);
+          if(!draft&&!reply&&!drafts.composer(id).read())drafts.composer(id).setText(content);
           drafts.localFiles(id).add(localFiles);
         }
         return false;
       };
       if (turn.accepted) return true;
+      if(e instanceof RemoteRequestError && e.status===409 && e.code==="PAI_HOST_OFFLINE" && !e.message_id){
+        localTurns.fail(turn,"hostOffline");
+        return true;
+      }
       if (await handleCloudConflict(e)) return restore();
       // A lost response is not evidence of a failed admission. Look for
       // the exact intent, even if this was the first send in a new session.
+      const rejected=e instanceof RemoteRequestError&&e.status>=400&&e.status<500&&![408,429,499].includes(e.status);
       try {
-        const signal=AbortSignal.timeout(5000);
-        const refreshed=await (api.sync?.({sessionIds:[id],domains:reply?["projects"]:undefined,signal})??api.load(signal));
+        const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(5000)]);
+        const admission=rejected?undefined:{session,key:clientMessageId,quote:reply?.id};
+        const refreshed=await (api.sync?.({sessionIds:[id],domains:reply?["projects"]:undefined,signal,admission})??api.load(signal));
         if(turn.accepted||controller.signal.aborted||epoch!==authEpoch.current||workspaceRef.current?.account?.user_id!==state?.account?.user_id)return true;
         localTurns.observe(refreshed.sessions);
         setState(prev => reconcileWorkspace(prev,refreshed.offline&&turn.accepted&&prev?{...prev,offline:true}:refreshed));
         updateLiveChats(settleLiveChats(liveChatsRef.current,new Map(),refreshed));
       } catch { /* preserve last known authoritative state */ }
-      if(reply && !turn.accepted && !controller.signal.aborted && epoch===authEpoch.current){
-        noticeError(e instanceof RemoteRequestError && e.status===409
-          ? (lang==="zh"?"引用已变化，请重新选择。":"The original changed. Select it again.")
-          : (lang==="zh"?"未能确认发送结果，请核对后重试。":"Delivery is unconfirmed. Check the chat before retrying."));
-        return false;
-      }
-      const stopped=e instanceof RemoteRequestError&&e.status===409&&/session was reset or deleted|会话已重置或删除/i.test(e.message);
-      if(turn.accepted||stopped||(e instanceof RemoteRequestError&&e.message_id)){
+      if(controller.signal.aborted||epoch!==authEpoch.current)return true;
+      if(turn.accepted||(e instanceof RemoteRequestError&&e.message_id)){
         if(draft&&turn.accepted)promoteDraft(id);
         attachmentDrafts.consume(attachments);return true;
       }
-      if(controller.signal.aborted||epoch!==authEpoch.current)return true;
-      if(!(e instanceof RemoteRequestError&&e.status>=400&&e.status<500&&![408,429,499].includes(e.status))){
+      if(!rejected){
         localTurns.fail(turn);
         return true; // The outbox now owns the text and all references.
       }
       restore();
-      if(draft&&e.code==="SESSION_ID_CONFLICT"&&drafts.isCurrent(draft)){
-        const text=draft.text;
-        const replacement=drafts.open(draft.botId,true);
-        if(replacement){
-          drafts.update(replacement,{text});
-          drafts.moveLocalFiles(id,replacement.draftSessionId);
-          setSessionId(current=>current===id?replacement.draftSessionId:current);
-        }
-        drafts.remove(draft);
-      }
-      // Older gateways could reject a busy conversation. Preserve the draft
-      // without telling the user that an accepted turn failed.
-      if(e.status===409&&/session (?:is )?busy/i.test(e.message))return false;
       const {code}=e;
       const hint=quotaErrorMessage(code,lang)??attachmentErrorMessage(code,lang);
       noticeError(hint??(code === "APPROVAL_EXPIRED" || code === "SESSION_ENGINE_UNAVAILABLE" || code === "SESSION_CLOSED"
         ? cleanClientError(e,lang)
+        : e.status===409 ? (lang==="zh"?"消息未发送，请核对会话和内容。":"Message not sent. Check the conversation and content.")
         : (lang === "zh" ? "消息未发送，请检查内容和附件后重试。" : "Check the message and attachments, then try again.")));
       return false;
     } finally {
@@ -1642,15 +1640,17 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     }
   }
   function retryLocal(turn:LocalTurn) {
-    if(!session||!bot||session.session_id!==turn.session_id||!turn.failed)return;
+    if(!session||!bot||session.session_id!==turn.session_id||turn.bot_id!==bot.bot_id||!turn.failed)return;
+    if(state?.offline||navigator.onLine===false){
+      noticeError(lang==="zh"?"网络未连接，请联网后重发。":"You’re offline. Reconnect before resending.");
+      return;
+    }
+    if(session.closed_at||session.deleting_at||bot.deleting_at){
+      noticeError(lang==="zh"?"当前会话无法发送消息。":"You can’t send messages in this conversation.");
+      return;
+    }
     void sendTo({bot,session,draft:drafts.byId(turn.session_id)},turn.content,turn.agent_id,turn.dispatch,turn.project_id,
       turn.attachments,turn.delivery,turn.local_files,turn);
-  }
-  function discardLocal(turn:LocalTurn) {
-    if(!turn.failed)return;
-    localTurns.finish(turn);
-    const draft=drafts.byId(turn.session_id);
-    if(draft)drafts.update(draft,{clientMessageId:undefined});
   }
   async function chatOperation(action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) {
     if(workspaceRef.current?.offline)return false;
@@ -1915,7 +1915,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           cancelWorker={id => cancelTask(id, "worker")}
           cancelCollaboration={id => cancelTask(id, "collaboration")}
           send={send}
-          outbox={outbox} retryLocal={retryLocal} discardLocal={discardLocal}
+          outbox={outbox} retryLocal={retryLocal}
           chatOperation={chatOperation}
           attachmentApi={api}
           connectorApi={api}

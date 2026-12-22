@@ -186,6 +186,12 @@ async function auditOutbox(browser,origin,options){
     const content=zh?'帮我整理一下今天的会议记录。':"Summarize today's meeting notes.";
     const attempts=[];
     let disconnect;
+    const lookups=[];
+    await page.route('**/sessions/chat-live/messages?client_message_id=*',async route=>{
+      const request=route.request();
+      lookups.push([request.method(),Object.fromEntries(new URL(request.url()).searchParams)]);
+      await route.fulfill({json:{items:[{id:'different',role:'user',client_message_id:'other',content}],has_more:false}});
+    });
     await page.route('**/bots/member/chat',async route=>{
       const data=route.request().postDataJSON();
       attempts.push(data);
@@ -214,9 +220,15 @@ async function auditOutbox(browser,origin,options){
     await capture('sending');
     disconnect();
     await page.locator('[data-local-send=failed]').waitFor();
-    assert.equal(await page.locator('.send-feedback button').count(),2);
+    assert.equal(await page.locator('.send-failure').count(),1);
     await capture('failed');
-    await page.getByRole('button',{name:zh?'重试':'Retry',exact:true}).click();
+    assert.deepEqual(lookups,[['GET',{client_message_id:attempts[0].client_message_id}]]);
+    await page.locator('.send-failure').click();
+    const dialog=page.getByRole('dialog',{name:zh?'发送失败':'Send failed'});
+    assert.ok((await dialog.innerText()).includes(zh?'未能确认':'couldn’t be confirmed'));
+    await capture('unconfirmed');
+    assert.equal(attempts.length,1);
+    await dialog.getByRole('button',{name:zh?'重新发送':'Resend',exact:true}).click();
     await page.locator('#message-receipt').waitFor();
     await eventually(()=>reads.some(r=>r.fields?.includes('sessions')));
     await page.mouse.move(0,0);
@@ -255,7 +267,9 @@ async function auditLazyChat(browser,origin,options){
     await eventually(()=>!!followupRequest);assert.equal(followupRequest.session_id,id);
     await page.locator('[data-local-send=failed]').waitFor();
     assert.equal(await input.inputValue(),'');
-    await page.locator('.send-feedback button').first().click();await page.locator('[data-message-id=followup-1]').waitFor();
+    await page.locator('.send-failure').click();
+    await page.locator('.resend-dialog .primary').click();
+    await page.locator('[data-message-id=followup-1]').waitFor();
     await input.fill('Follow-up on real ID');await page.locator('.send-button').click();
     await page.locator('[data-message-id=followup-2]').waitFor();assert.equal(receipts.size,2);
     assert.equal(followupKeys[0],followupKeys[1]);assert.notEqual(followupKeys[1],followupKeys[2]);

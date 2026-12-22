@@ -77,7 +77,9 @@ extension AppState {
         let agent: AgentChoice?
         let interrupt: Bool
         let explicitQueue: Bool
-        var failed = false
+        enum Failure { case offline, hostOffline, unconfirmed }
+        var failure: Failure?
+        var failed: Bool { failure != nil }
 
         func matches(_ user: ChatMessage) -> Bool {
             user.user && user.client_message_id == id && user.quote?.message_id == reply?.id
@@ -126,7 +128,7 @@ extension AppState {
                 $0.slots == slots && $0.dispatch == dispatch && $0.agent == agent
             }) {
                 guard localSends[index].failed else { return nil }
-                localSends[index].failed = false
+                localSends[index].failure = nil
                 return localSends[index]
             }
         }
@@ -166,8 +168,15 @@ extension AppState {
     @discardableResult
     func retrySend(_ key: String) async -> Bool {
         guard let index = localSends.firstIndex(where: { $0.id == key && $0.failed }) else { return false }
-        localSends[index].failed = false
         let send = localSends[index]
+        guard current(send), let row = chatConversation(send.sessionID), row.closed_at == nil,
+              row.deleting_at == nil, !send.matches(row) else { return false }
+        guard networkAvailable != false else {
+            showLocalToast(zh: "网络未连接，请联网后重发。", en: "You’re offline. Reconnect before resending.",
+                           resourceType: "session", resourceID: send.sessionID, error: true)
+            return false
+        }
+        localSends[index].failure = nil
         if let draft = newChatDraft(for: send.sessionID) { newChatDrafts[draft.storageKey]?.submitting = true }
         return await deliver(send)
     }
@@ -177,29 +186,44 @@ extension AppState {
             chatConversation(send.sessionID)?.botID == send.bot.id && localSends.contains { $0.id == send.id }
     }
 
-    private func replaceConflictingDraft(_ id: String) {
-        guard let old = newChatDraft(for: id) else { return }
-        let next = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        let draft = NewChatDraft(accountID: old.accountID, botID: old.botID, draftSessionId: next,
-                                 isDelegation: old.isDelegation, text: old.text)
-        newChatDrafts.removeValue(forKey: old.storageKey)
-        newChatDrafts[draft.storageKey] = draft
-        attachmentDrafts[next] = attachmentDrafts.removeValue(forKey: id)
-        if activeConversation == id {
-            activeConversation = next
-            navigationRequest = Destination(id: old.botID, conversation: next)
+    // Older servers ignore the filter and return the latest page instead.
+    private struct RecoveryMessage: Decodable {
+        let sessionID: String?
+        let message: ChatMessage
+        enum CodingKeys: String, CodingKey { case session_id }
+        init(from decoder: Decoder) throws {
+            sessionID = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(String.self, forKey: .session_id)
+            message = try ChatMessage(from: decoder)
         }
-        replacedDraft = (id, next)
     }
 
-    // Only a matching user row can settle an ambiguous POST. Do not replace the
-    // workspace with this read: another admission or SSE may already be newer.
-    private func recover(_ send: LocalSend, messageID: String? = nil) async {
+    private func lookup(_ send: LocalSend) async throws -> ChatMessage? {
+        let path = sessionPath(send.sessionID, suffix: "/messages?")
+        var query = "client_message_id=" + HTTPClient.segment(send.id)
+        var seen = Set<String>()
+        for _ in 0..<3 {
+            let page: ItemsPage<RecoveryMessage> = try await repository.get(path + query)
+            guard current(send) else { break }
+            if let hit = page.items.first(where: {
+                ($0.sessionID ?? send.sessionID) == send.sessionID && !$0.message.id.isEmpty && send.matches($0.message)
+            }) { return hit.message }
+            guard let cursor = page.next_before_cursor, !cursor.isEmpty, seen.insert(cursor).inserted else { break }
+            query = "message_limit=30&before_cursor=" + HTTPClient.segment(cursor)
+        }
+        return nil
+    }
+
+    // Merge only the matching user row. A concurrent SSE may already be newer.
+    private func recover(_ send: LocalSend, messageID: String? = nil, uncertain: Bool = false) async {
         let id = send.sessionID
-        guard let fresh = try? await ChatRecovery.$reading.withValue(true, operation: {
-            try await repository.loadChanges(from: syncBase, refreshProjects: send.reply != nil, sessionIDs: [id])
-        }), current(send), let row = fresh.sessions.first(where: { $0.id == id && $0.botID == send.bot.id }),
-              let user = row.messages.first(where: { send.matches($0) || (send.reply == nil && $0.user && $0.id == messageID) }) else { return }
+        let result = await ChatRecovery.$deadline.withValue(Date().addingTimeInterval(5)) { () -> (Conversation, ChatMessage)? in
+            if uncertain, let user = try? await lookup(send), let row = chatConversation(id) { return (row, user) }
+            guard current(send), let fresh = try? await repository.loadChanges(from: syncBase, refreshProjects: send.reply != nil, sessionIDs: [id]),
+                  let row = fresh.sessions.first(where: { $0.id == id && $0.botID == send.bot.id }),
+                  let user = row.messages.first(where: { send.matches($0) || (send.reply == nil && $0.user && $0.id == messageID) }) else { return nil }
+            return (row, user)
+        }
+        guard let (row, user) = result, current(send) else { return }
         if newChatDraft(for: id) != nil { promoteNewChat(row, admittedMessage: true) }
         mergeAdmission(ChatResponse(session_id: id, session: row, message: user), sessionID: id, observedTurn: nil)
         admitted(send)
@@ -217,6 +241,13 @@ extension AppState {
         }
         var accepted = true
         let succeeded = await perform(chatSession: id, concurrentChat: true) {
+            @MainActor func fail(_ reason: LocalSend.Failure) {
+                guard let index = localSends.firstIndex(where: { $0.id == send.id }) else { return }
+                localSends[index].failure = reason
+                if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
+                accepted = false
+            }
+            guard networkAvailable != false else { fail(.offline); return }
             do {
                 if !send.lazySession, let draft = newChatDraft(for: id), draft.shell == nil {
                     try await ensureAttachmentShell(botID: send.bot.id, sessionID: id)
@@ -231,7 +262,8 @@ extension AppState {
                 guard send.reply == nil || (result.message.map(send.matches) ?? result.messages?.contains(where: send.matches)) == true,
                       result.message != nil || result.messages?.isEmpty == false || result.text != nil,
                       result.session_id == id, result.session.map({ $0.id == id && $0.botID == send.bot.id }) != false,
-                      result.message.map({ $0.user && !$0.id.isEmpty && ($0.client_message_id ?? send.id) == send.id &&
+                      result.message.map({ $0.user && !$0.id.isEmpty && $0.quote?.message_id == send.reply?.id &&
+                          ($0.client_message_id ?? send.id) == send.id &&
                           (result.message_id ?? $0.id) == $0.id }) != false else { throw SkiffError.invalidResponse }
                 if let draft = newChatDraft(for: id) {
                     guard let row = result.session ?? draft.shell else { throw SkiffError.invalidResponse }
@@ -263,19 +295,11 @@ extension AppState {
                 try? await reload(refreshProjects: send.reply != nil, sessionIDs: [id])
             } catch {
                 guard current(send) else { return }
-                if send.reply != nil {
-                    switch error {
-                    case SkiffError.http(409, _), SkiffError.persistedMessageFailure(409, _, _, _),
-                         SkiffError.workspaceActionExpired, SkiffError.executionRoute, SkiffError.sessionEngineUnavailable:
-                        localSends.removeAll { $0.id == send.id }
-                        replyUnavailable(id)
-                        accepted = false
-                        return
-                    default: break
-                    }
+                if case SkiffError.http(409, "PAI_HOST_OFFLINE") = error {
+                    fail(.hostOffline)
+                    return
                 }
-                if send.reply == nil, case SkiffError.persistedMessageFailure(_, _, let sid, let messageID) = error,
-                   sid.isEmpty || sid == id {
+                if case SkiffError.persistedMessageFailure(_, _, let sid, let messageID) = error, sid == id {
                     await recover(send, messageID: messageID)
                     guard current(send) else { return }
                     if newChatDraft(for: id) != nil { promoteNewChat(previous, admittedMessage: true) }
@@ -284,16 +308,17 @@ extension AppState {
                         var sent = send.message
                         sent.id = messageID
                         sent.status = "sent"
+                        sent.quote = send.reply?.quote(in: previous)
                         conversations[index].messages.append(sent)
                         requestSync(workspace: true, transfers: false, sessionIDs: [id])
                     }
                     admitted(send)
                     return
                 }
-                if case SkiffError.http(409, "session was reset or deleted") = error {
-                    localSends.removeAll { $0.id == send.id }
-                    try? await reload(sessionIDs: [id])
-                    return
+                if case SkiffError.http(409, _) = error {
+                    await recover(send)
+                    guard current(send) else { return }
+                    requestSync(workspace: true, transfers: false, refreshProjects: send.reply != nil, sessionIDs: [id])
                 }
                 let rejected: Bool
                 switch error {
@@ -304,27 +329,20 @@ extension AppState {
                 default: rejected = false
                 }
                 if !rejected {
-                    await recover(send)
-                    guard current(send), let index = localSends.firstIndex(where: { $0.id == send.id }) else { return }
-                    localSends[index].failed = true
-                    if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
-                    accepted = false
+                    await recover(send, uncertain: true)
+                    fail(.unconfirmed)
                     return
-                }
-                if send.reply != nil, let index = localSends.firstIndex(where: { $0.id == send.id }) {
-                    localSends[index].failed = true
-                    throw error
                 }
                 localSends.removeAll { $0.id == send.id }
                 if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
-                restoreDraftIfEmpty(sessionID: id, text: send.message.content, attachments: send.slots)
-                if case SkiffError.http(409, "SESSION_ID_CONFLICT") = error { replaceConflictingDraft(id) }
-                if case SkiffError.http(409, let reason) = error {
-                    let normalized = reason.lowercased().replacingOccurrences(of: "_", with: " ")
-                    if normalized.contains("session busy") || normalized.contains("session is busy") {
-                        accepted = false
-                        return
-                    }
+                if send.reply == nil {
+                    restoreDraftIfEmpty(sessionID: id, text: send.message.content, attachments: send.slots)
+                }
+                if case SkiffError.http(409, _) = error {
+                    showLocalToast(zh: "消息未发送，请核对会话和内容。", en: "Message not sent. Check the conversation and content.",
+                                   resourceType: "session", resourceID: id, error: true)
+                    accepted = false
+                    return
                 }
                 throw error
             }

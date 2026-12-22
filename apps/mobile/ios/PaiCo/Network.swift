@@ -4,7 +4,7 @@ import Security
 import UIKit
 
 enum ChatRecovery {
-    @TaskLocal static var reading = false
+    @TaskLocal static var deadline: Date?
 }
 
 enum SkiffError: Error, Equatable {
@@ -317,7 +317,11 @@ struct HTTPClient {
         if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         for (key, value) in headers { req.setValue(value, forHTTPHeaderField: key) }
         if path.hasSuffix("/chat") { req.timeoutInterval = 15 }
-        if ChatRecovery.reading { req.timeoutInterval = 5 }
+        if let deadline = ChatRecovery.deadline {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { throw URLError(.timedOut) }
+            req.timeoutInterval = min(remaining, 5)
+        }
         if path == "/api/logout" { req.timeoutInterval = 5 }
         let (data, response): (Data, URLResponse)
         do {
@@ -362,9 +366,20 @@ struct HTTPClient {
                 // Never pass login endpoint diagnostics or user input into a presentable error.
                 throw failure?.code.flatMap(CloudFailure.init(rawValue:)) ?? CloudFailure.unavailable
             }
-            if path.hasSuffix("/chat"), let messageID = failure?.message_id, !messageID.isEmpty {
-                throw SkiffError.persistedMessageFailure(http.statusCode, failure?.code ?? failure?.error ?? "",
-                                                        sessionID: failure?.session_id ?? "", messageID: messageID)
+            if path.hasSuffix("/chat"), let failure {
+                let gatewayCodes = ["bad_gateway", "identity_unavailable", "protection_state_unavailable",
+                                    "rate_limit_exceeded", "concurrency_limit_exceeded", "duplicate_request_limit_exceeded",
+                                    "request_body_too_large", "insufficient_scope", "unauthorized", "invalid_access_token",
+                                    "invalid_request_path", "workload_principal_not_supported"]
+                let code = failure.code.flatMap { $0.isEmpty ? nil : $0 } ?? gatewayCodes.first { $0 == failure.error } ?? ""
+                if let sessionID = failure.session_id, let messageID = failure.message_id, !messageID.isEmpty {
+                    throw SkiffError.persistedMessageFailure(http.statusCode, code, sessionID: sessionID, messageID: messageID)
+                }
+                if http.statusCode == 409, failure.execution_route == nil, failure.status != "expired",
+                   code != CloudFailure.setupRequired.rawValue, code != "SESSION_ENGINE_UNAVAILABLE", code != "SESSION_CLOSED" {
+                    throw SkiffError.http(409, code)
+                }
+                if http.statusCode >= 500 { throw SkiffError.http(http.statusCode, code) }
             }
             if failure?.code == CloudFailure.setupRequired.rawValue { throw CloudFailure.setupRequired }
             if http.statusCode == 409, failure?.status == "expired" { throw SkiffError.workspaceActionExpired }
@@ -755,7 +770,7 @@ actor AuthService {
     }
     func request(_ path: String, method: String = "GET", fields: [String: Any]? = nil) async throws -> Data {
         guard path.hasPrefix("/api/") else { throw SkiffError.invalidResponse }
-        let replay = method == "GET" || (!path.hasPrefix("/api/v1/cloud/") && fields?["chat"] == nil)
+        let replay = method == "GET" || (!path.hasSuffix("/chat") && !path.hasPrefix("/api/v1/cloud/") && fields?["chat"] == nil)
         return try await authorized(replay: replay) { token in
             if path == "/api/v1/cloud/preferences", let fields, fields["agent"] != nil {
                 let body = try JSONSerialization.data(withJSONObject: fields)

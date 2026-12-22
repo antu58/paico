@@ -95,7 +95,9 @@ function node(value: unknown) {
   const configured = n.host_configured === true, ready = n.host_ready === true, disabled = n.all_agents_disabled === true;
   if (attached) {
     nodeId(key);
-    check((n.host_protocol === undefined || n.host_protocol === 1) && ["desktop","server","cloud"].includes(type));
+    // The abbreviated onboarding projection carries no ownership or permissions.
+    const summary = n.host_protocol === undefined && n.owned === undefined && n.capabilities === undefined;
+    check((summary || n.host_protocol === 1) && ["desktop","server","cloud"].includes(type));
     flag(n.host_configured); flag(n.host_ready); flag(n.all_agents_disabled);
   }
   check(attached || (!configured && !disabled && n.host_protocol !== 1));
