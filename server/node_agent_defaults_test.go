@@ -137,16 +137,12 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: currentTestNode, UserID: user, NodeID: nodeID, Name: "Test desktop", Engines: engines, DetectedEngines: func() *[]string {
+		if err := ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: currentTestNode, UserID: user, NodeID: nodeID, Name: "Test desktop", Engines: engines, DetectedEngines: func() *[]string {
 			return &engines
 		}(), Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}); err != nil {
 			t.Fatal(err)
 		}
-		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
-		var m protocol.Message
-		if err := ws.ReadJSON(&m); err != nil || m.Type != "registered" {
-			t.Fatalf("WS register %+v %v", m, err)
-		}
+		readHostRegistration(t, ws)
 		return ws
 	}
 	connect := func(engines ...string) *websocket.Conn { return connectAt(server.URL, node, engines...) }

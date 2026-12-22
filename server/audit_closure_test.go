@@ -45,9 +45,6 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	a := &app{db: db, root: t.TempDir(), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, sourceSecret: strings.Repeat("r", 32), runtimeSecret: strings.Repeat("r", 32)}
 
 	p := actor{Subject: "owner", UserID: a.testOwner(t, "owner"), Expires: time.Now().Add(time.Hour)}
-	connect, closeNode := reauditSocket(t, a, p, "claude")
-	ws := connect("remote")
-	defer closeNode(ws, "remote")
 	invoke := func(fn http.HandlerFunc, method, key, body string, status int) map[string]any {
 		t.Helper()
 		r := httptest.NewRequest(method, "/", strings.NewReader(body)).WithContext(context.WithValue(ctx, contextKey{}, p))
@@ -77,6 +74,9 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	project := create("projects", `{"name":"共享项目","bot_ids":["`+member+`"]}`)["id"].(string)
 	other := create("bots", `{"host_node_id":"fixture-host","name":"无关成员"}`)["id"].(string)
 	create("projects", `{"name":"无关项目","bot_ids":["`+other+`"]}`)
+	connect, closeNode := reauditSocket(t, a, p, "claude")
+	ws := connect("remote")
+	defer closeNode(ws, "remote")
 	// B02: unavailable/offline cards keep the online default-ready choices.
 	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents,online) VALUES($1,'offline',$2,'Offline','desktop',true,false),($1,'not-ready',$2,'Unavailable','desktop',true,true)", p.UserID, p.Subject)
 	for _, node := range []string{"offline", "not-ready"} {

@@ -120,7 +120,7 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = socket.SetReadDeadline(time.Now().Add(time.Second))
-		if err := socket.WriteJSON(protocol.Message{Type: "register", UserID: user, NodeID: "device", Name: "Test desktop", OSVersion: osVersion, AllowedRepos: &[]string{"/fixture/Socket", "/fixture/Socket", "", "bad\npath"}, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, SupportsFileTransfer: true, MCPCapabilities: json.RawMessage(`[]`)}}); err != nil {
+		if err := socket.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, UserID: user, NodeID: "device", Name: "Test desktop", OSVersion: osVersion, AllowedRepos: &[]string{"/fixture/Socket", "/fixture/Socket", "", "bad\npath"}, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, SupportsFileTransfer: true, MCPCapabilities: json.RawMessage(`[]`)}}); err != nil {
 			t.Fatal(err)
 		}
 		return socket
@@ -128,9 +128,7 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 	socket := connect(" macOS 26.2\r\n\x00 ")
 	defer socket.Close()
 	var registered protocol.Message
-	if err := socket.ReadJSON(&registered); err != nil || registered.Type != "registered" {
-		t.Fatalf("WS registration failed: %v %+v", err, registered)
-	}
+	readHostRegistration(t, socket)
 	checkNode := func(osVersion string) {
 		t.Helper()
 		checkRows := func(rows []map[string]any) {
@@ -170,9 +168,7 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 	socket.Close()
 	socket = connect("")
 	defer socket.Close()
-	if err := socket.ReadJSON(&registered); err != nil || registered.Type != "registered" {
-		t.Fatalf("legacy WS registration failed: %v %+v", err, registered)
-	}
+	readHostRegistration(t, socket)
 	checkNode("macOS 26.2")
 	heartbeat := func(repos *[]string, osVersion string) {
 		t.Helper()
@@ -211,8 +207,8 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 	}
 	checkNode("macOS 26.3")
 	// Updating metadata by REST must not clobber a live WS registration.
-	assertOS(call(app.registerDevice, "POST", strings.Replace(reg, "macOS 15.4", "macOS 26.4", 1), "", 200), "macOS 26.4")
-	checkNode("macOS 26.4")
+	call(app.registerDevice, "POST", strings.Replace(reg, "macOS 15.4", "macOS 26.4", 1), "", 409)
+	checkNode("macOS 26.3")
 	heartbeat(&[]string{}, strings.Repeat("界", 50))
 	checkNode(strings.Repeat("界", 42))
 	exec(ctx, db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Project')", user, project)

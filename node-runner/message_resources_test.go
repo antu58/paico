@@ -42,7 +42,7 @@ func TestSyntheticResourcePeer(t *testing.T) {
 			c := config{NodeID: node, DeviceType: "desktop", Name: node, UserID: args.User, ReceivedDir: filepath.Join(args.Root, "target"), StateDir: t.TempDir()}
 			grantFixture(t, &c, filepath.Join(args.Root, "source"))
 			conn := testConnection(ws)
-			if err = conn.send(protocol.Message{Type: "register", NodeID: node, UserID: c.UserID, Name: node, MessageResources: true, Capabilities: c.capabilities()}); err != nil {
+			if err = conn.send(protocol.Message{Type: "register", HostProtocol: 1, NodeID: node, UserID: c.UserID, Name: node, MessageResources: true, Capabilities: c.capabilities()}); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithCancel(t.Context())

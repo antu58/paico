@@ -38,16 +38,13 @@ func TestCodexResetCreditsRESTAndNodeRPC(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { ws.Close() })
-		_ = ws.SetReadDeadline(time.Now().Add(15 * time.Second))
 		probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Runnable: true, Available: true}}
-		err = ws.WriteJSON(protocol.Message{Type: "register", UserID: user, NodeID: node, Name: node, Engines: []string{"codex"}, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}})
+		err = ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, UserID: user, NodeID: node, Name: node, Engines: []string{"codex"}, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		var m protocol.Message
-		if err = ws.ReadJSON(&m); err != nil || m.Type != "registered" {
-			t.Fatalf("register: %+v %v", m, err)
-		}
+		readHostRegistration(t, ws)
+		_ = ws.SetReadDeadline(time.Now().Add(15 * time.Second))
 		return ws
 	}
 	ws := connect("device")

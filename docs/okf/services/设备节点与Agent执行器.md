@@ -46,14 +46,16 @@ sources:
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-22T17:10:00Z"
+  at: "2026-12-22T19:03:00Z"
 ---
 
 # 节点体系与生命周期
 
 `node-runner` 通过 `packages/host` 注册、续票和发送心跳。Worker 的启动、等待、取消和终态与活跃列表共用连接写锁。进程管理、工作目录授权与命令持久化仍由执行器负责。[^host][^runner]
 
-本人桌面与无头 Server 共用 `host_protocol=1` 和同一条节点连接。登记、曾经配置、全部停用与当前就绪相互独立；浏览器、手机和旧 Worker 节点不算宿主。Core 按同代连接、有效登录、运行时与对话 Agent 判定就绪，派派另验主本状态。工作台与节点详情共用能力投影，节点或派派变化同步失效 nodes、bots、onboarding。[^host]
+桌面、无头 Server 和受信云宿主在 `/ws/node` 注册时必须声明 `host_protocol=1`。缺失或小于 1 时，Core 在写入 `agent_nodes` 前以 WS 1008 `HOST_PROTOCOL_UPGRADE_REQUIRED` 关闭连接；iOS 和 Android 文件传输不声明宿主协议。[^managed-host]
+
+登记、曾经配置、全部停用与当前就绪相互独立；浏览器、手机和旧 Worker 节点不算宿主。Core 按同代连接、有效登录、运行时与对话 Agent 判定就绪，派派另验主本状态。工作台与节点详情共用能力投影，节点或派派变化同步失效 nodes、bots、onboarding。[^host]
 
 `turn.offer` 只预留三秒，不带正文；提交后才发 `turn.start`。Go 管理进程组，Node 24 通过私有 stdio 调用托管 Claude Code、Codex 0.179.0 或 Gemini CLI 0.74.1。聊天中关闭命令、文件和原生 MCP 工具。Agy 1.6.2 只能确认终端沙箱，不能证明禁止原生读文件，仅作 Worker。跨节点执行必须经 Core 核验 `tool.call`，再交目标设备复核目录授权。断线使原代授权和未执行队列失效，收据可查但不自动重发。[^host]
 

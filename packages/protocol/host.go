@@ -6,7 +6,7 @@ import (
 )
 
 // HostProtocol is negotiated independently from the Worker protocol.
-// No host_protocol means Worker only; managed is not a local CLI.
+// Desktop, server and cloud registrations require Host v1; mobile file transfers omit it.
 const (
 	HostProtocol      = 1
 	ManagedEngine     = "managed"

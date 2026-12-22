@@ -73,8 +73,8 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 			t.Fatalf("expected %s: %+v %v", typ, m, err)
 		}
 	}
-	write(protocol.Message{Type: "register", UserID: user, NodeID: node, Name: "Fixture", Engines: []string{"claude"}})
-	read("registered")
+	write(protocol.Message{Type: "register", HostProtocol: 1, UserID: user, NodeID: node, Name: "Fixture", Engines: []string{"claude"}})
+	readHostRegistration(t, ws)
 	heartbeat := func(active *[]string) {
 		t.Helper()
 		write(protocol.Message{Type: "heartbeat", ActiveWorkerIDs: active})

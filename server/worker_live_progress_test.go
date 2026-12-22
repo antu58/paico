@@ -25,14 +25,12 @@ func connectProgressFixture(t *testing.T, f *collaborationFixture, node string, 
 	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1), nil)
 	must(err)
 	t.Cleanup(func() { _ = ws.Close(); <-done })
-	must(ws.SetReadDeadline(time.Now().Add(30 * time.Second)))
-	must(ws.WriteJSON(protocol.Message{Type: "register", UserID: f.p.UserID, NodeID: node, Name: node, Engines: []string{"codex"},
+	must(ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, UserID: f.p.UserID, NodeID: node, Name: node, Engines: []string{"codex"},
 		WorkerLiveProgressSupported: supported, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
-	var reply protocol.Message
-	must(ws.ReadJSON(&reply))
-	if reply.Type != "registered" || !reply.SupportsWorkerUsage {
+	if reply := readHostRegistration(t, ws); !reply.SupportsWorkerUsage {
 		t.Fatal(reply)
 	}
+	must(ws.SetReadDeadline(time.Now().Add(30 * time.Second)))
 	f.a.nodesMu.Lock()
 	n := f.a.nodes[nodeKey(f.p.UserID, node)]
 	f.a.nodesMu.Unlock()

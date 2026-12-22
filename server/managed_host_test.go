@@ -31,6 +31,78 @@ func managedRegister(user, node string) protocol.Message {
 		Capabilities: &protocol.DeviceCapabilities{DeviceType: "cloud", SupportsAgents: true, SupportsFileTransfer: true, MCPCapabilities: json.RawMessage("[]")}, Engines: []string{"managed"}}
 }
 
+func TestHostProtocolAdmission(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	p, key := f.p, id()
+	t.Setenv("PAICO_TRUSTED_MANAGED_HOST_SECRET", key)
+	srv := httptest.NewServer(f.h)
+	defer srv.Close()
+	for _, kind := range []string{"desktop", "server", "cloud", "ios", "android"} {
+		t.Run(kind, func(t *testing.T) {
+			node := "test-" + kind
+			host := kind != "ios" && kind != "android"
+			frame := map[string]any{"type": "register", "user_id": p.UserID, "node_id": node, "name": node,
+				"capabilities": protocol.DeviceCapabilities{DeviceType: kind, SupportsAgents: host, SupportsFileTransfer: true, MCPCapabilities: json.RawMessage("[]")}}
+			dial := func() *websocket.Conn {
+				t.Helper()
+				h := f.headers(p.Subject, "nodeSocket")
+				exp := time.Now().Add(time.Minute)
+				h.Set("X-User-Token-Expires-At", exp.Format(time.RFC3339))
+				if kind == "cloud" {
+					frame["engines"] = []string{"managed"}
+					h.Set(managedHeader, signedHost(key, p, node, "", exp.Unix()))
+				}
+				ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/node", h)
+				must(err)
+				t.Cleanup(func() { ws.Close() })
+				must(ws.SetReadDeadline(time.Now().Add(2 * time.Second)))
+				must(ws.WriteJSON(frame))
+				return ws
+			}
+			if host {
+				snapshot := func() string {
+					return string(many(t.Context(), f.a.db, "SELECT xmin,* FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node))
+				}
+				for _, existing := range []bool{false, true} {
+					if existing {
+						exec(t.Context(), f.a.db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,$2,$3,'original',$4)", p.UserID, node, p.Subject, kind)
+					}
+					before := snapshot()
+					delete(frame, "host_protocol")
+					for _, version := range []any{nil, 0, -1} {
+						if version != nil {
+							frame["host_protocol"] = version
+						}
+						err := dial().ReadJSON(&protocol.Message{})
+						var closeErr *websocket.CloseError
+						if snapshot() != before || !errors.As(err, &closeErr) || closeErr.Code != websocket.ClosePolicyViolation || closeErr.Text != "HOST_PROTOCOL_UPGRADE_REQUIRED" {
+							t.Fatalf("host_protocol=%v existing=%v: expected upgrade rejection without writes, got %v", version, existing, err)
+						}
+					}
+				}
+				if kind == "cloud" {
+					return // TestHostManagedAdmission covers signed renewal and heartbeat.
+				}
+				frame["host_protocol"] = 1
+			}
+			ws := dial()
+			r := readAgentProbeFrame(t, ws)
+			if r.Type != "registered" || host && (r.HostProtocol != 1 || readAgentProbeFrame(t, ws).Type != protocol.HostSync) {
+				t.Fatal("registration failed")
+			}
+			must(ws.WriteJSON(protocol.Message{Type: "heartbeat"}))
+			if readAgentProbeFrame(t, ws).Type != "heartbeat" {
+				t.Fatal("heartbeat failed")
+			}
+			assertProbeHTTP(t, f.call(p.Subject, "POST", "/nodes/"+node+"/renew-connection", "renewNodeConnection", `{"connection_id":"`+r.ConnectionID+`"}`), 204, "")
+			if !exists(t.Context(), f.a.db, `SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online AND connection_id=$3
+				AND connection_expires_at>now()+interval '30 minutes' AND supports_file_transfer AND supports_agents=$4 AND (host_protocol=1)=$4`, p.UserID, node, r.ConnectionID, host) {
+				t.Fatal("renewal or capabilities mismatch")
+			}
+		})
+	}
+}
+
 func TestHostManagedAdmission(t *testing.T) {
 	f := newAgentProbeFixture(t)
 	p := f.p
@@ -118,6 +190,9 @@ func TestHostManagedAdmission(t *testing.T) {
 	renew(signedHost(key, p, node, "", exp+30), 403)
 	grant := signedHost(key, p, node, r.ConnectionID, exp+30)
 	renew(grant, 204)
+	if !exists(t.Context(), f.a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND connection_expires_at=$4", p.UserID, node, r.ConnectionID, time.Unix(exp+30, 0)) {
+		t.Fatal("managed renewal not persisted")
+	}
 	renew(grant, 403)
 	check := func(engines []string, ready bool) {
 		t.Helper()

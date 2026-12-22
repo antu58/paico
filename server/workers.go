@@ -121,6 +121,10 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	trusted := managedNode != ""
+	if m.HostProtocol < 1 && (trusted || m.Capabilities == nil || hardwareDevice(m.Capabilities.DeviceType)) {
+		_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "HOST_PROTOCOL_UPGRADE_REQUIRED"), time.Now().Add(time.Second))
+		return
+	}
 	cloud := m.Capabilities != nil && m.Capabilities.DeviceType == "cloud"
 	if trusted && (!cloud || m.NodeID != managedNode || m.UserID != p.UserID || m.HostProtocol != protocol.HostProtocol ||
 		!m.Capabilities.SupportsAgents || m.Engines == nil || !managedReport(m) || !p.Expires.After(time.Now())) ||
