@@ -59,7 +59,7 @@ type cloudChatTarget struct {
 	Engine, Model, Thinking           string
 	ExternalSessionID                 string
 	Generation                        int
-	HandoffPending                    bool
+	HandoffPending, NativeSwitch      bool
 }
 
 type sessionEngineUnavailable struct{ engine string }
@@ -114,6 +114,7 @@ type chatModelReply struct {
 	memoryDelivery    *memoryDelivery
 	MemoryAck         string `json:"memory_ack,omitempty"`
 	NeedFull          bool   `json:"memory_need_full,omitempty"`
+	NeedHandoff       bool   `json:"history_need_handoff,omitempty"`
 	historyAudience   string
 	Text              string `json:"text"`
 	Thinking          string `json:"thinking"`

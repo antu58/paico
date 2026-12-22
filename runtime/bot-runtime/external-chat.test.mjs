@@ -647,6 +647,12 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
         if(mode==="none")assert.equal((await lstat(file)).ino,stamp);
         stamp=(await lstat(file)).ino;
       }
+      const state=join(dirname(dirname(file)),"external-chat.json"),before=await readFile(state);
+      const ask=await ok("/chat",payload(engine,"0","projection fixture",{session_key,turn_id:"6".repeat(32),
+        external_session_id:"wrong",memory_sync:{boot:"core",generation:0,current:"1",seen:"1"}}));
+      assert.deepEqual(ask,{history_need_handoff:true});
+      assert.deepEqual(await readFile(state),before);
+      assert.equal((await lstat(file)).ino,stamp);
     }
     // Even a stale owner ref, cached turn ID and handoff prefix must not
     // select private CLI history when Core switches the same session to IM.

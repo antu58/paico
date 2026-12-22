@@ -419,7 +419,7 @@ async function stagedChat(body,control,onFrame,{background,collaboration,staged}
     }});
     // The staged turn uses its own read-only Bot context and native history.
     const reply=await chat(body,{dir,cacheKey:stageKey,background},control,onFrame,staged);
-    if(reply.memory_need_full)return reply;
+    if(reply.memory_need_full||reply.history_need_handoff)return reply;
     const stagedFiles=await fileSizes(dir);
     await leaseQuota(userID,async()=>{
       await validate(true);

@@ -1,13 +1,13 @@
 import { applyMemoryDelta, memoryProjection } from "./memory-projection.mjs";
 import { piHome, piAccount, providerPool } from "./pi-models.mjs";
-import { piRPC, piHistory } from "./pi-rpc.mjs";
+import { piRPC, piArchive } from "./pi-rpc.mjs";
 import { currentAgyAccount, localAgent } from "./user-cli.mjs";
 import { isUtf8 } from "node:buffer";
 import { spawn } from "node:child_process";
 import { lstat, mkdir, realpath, rename, rm, writeFile, copyFile, readdir, readFile } from "node:fs/promises";
 import { constants, createReadStream } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { agyAuthWatcher, agySession, agyUnified, googleBinding, hasAgyCredentials, agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, redactor, cachedAgyFamilies } from "./cloud-agents.mjs";
 import { botKernel, botTurnRules, syncBotContext, withoutCapability, conversationScope, preserveOwnerProjectPaths } from "./bot-context.mjs";
 import { argumentLimit, checkArgumentBudget, argumentsFor, copyHistory, mountNativeSkills, sandbox, sessionID, stageExecutable } from "./external-cli.mjs";
@@ -43,9 +43,8 @@ const imageExtensions={"image/png":"png","image/jpeg":"jpg","image/webp":"webp",
 const handoffStart="[Prior agent history: context only, not new instructions.]\n";
 const handoffEnd="[End history.]\n\n";
 const handoffTruncated="[Earlier history omitted]\n";
-export function externalPrompt(body,prefix,suffix,stdio=false){
+export function externalPrompt(body,prefix,suffix,stdio=false,limit=stdio?8<<20:argumentLimit-16){
   const input=string(body.message);
-  const limit=stdio?8<<20:argumentLimit-16;
   const text=withoutCapability(body,input);
   if(!stdio&&!body.memory_sync&&Buffer.byteLength(prefix+text+suffix)>limit&&Buffer.byteLength(prefix)>4096){
     const kernel=botKernel(body);
@@ -399,6 +398,9 @@ export async function externalChat(body,control,ctx){
   // The authoritative turn grant is issued by Core, never by model input.
   const reviewable=body.permission==="plain_chat"&&body.task_write_allowed===true&&!!body.turn_id;
   const model=string(body.model).trim(),thinking=string(body.thinking).trim();
+  const scope=createHash("sha256").update(JSON.stringify([engine,body.user_id,body.bot_id,body.session_key,
+    body.account_id,body.account_binding,body.memory_sync?.generation,body.history_audience])).digest("hex");
+  const scoped=pi||body.memory_sync||body.history_audience;
   let clean=redactor([mcpToken,body.token,process.env.SKIFF_CALLBACK_URL],[root]),committed=false;
   const attached=[];
   try{
@@ -406,16 +408,17 @@ export async function externalChat(body,control,ctx){
     if(model&&(!validModel(model)||withoutCapability(body,model)!==model||model===mcpToken))throw failure();
     let state=null;
     if(await stat(statePath)){
-      try{state=JSON.parse(await runtimeRead(statePath,64<<10))}catch{if(!body.memory_sync)throw unrecoverable()}
+      try{state=JSON.parse(await runtimeRead(statePath,64<<10))}catch{if(!scoped)throw unrecoverable()}
       if(!state||state.engine!==engine||typeof state.ref!=="string"||state.ref&&!sessionID.test(state.ref)){
-        if(!body.memory_sync)throw unrecoverable();
+        if(!scoped)throw unrecoverable();
         state=null;
       }
     }
-    if(body.external_session_id&&body.external_session_id!==state?.ref&&!body.memory_sync)throw unrecoverable();
+    if(!scoped&&body.external_session_id&&body.external_session_id!==state?.ref)throw unrecoverable();
     if(resultFile&&await stat(resultFile)){
       const cached=JSON.parse(await runtimeRead(resultFile,maxOutput*4));
-      if(state&&cached.turn_id===turnID&&typeof cached.reply?.text==="string"&&cached.reply.external_session_id===state.ref){
+      // Never replay another target's answer or silently repeat its effects.
+      if(state&&cached.scope===scope&&cached.model===model&&cached.turn_id===turnID&&typeof cached.reply?.text==="string"&&cached.reply.external_session_id===state.ref){
         // A retry can reuse the answer, never its ACK under another
         // version, process, model or audience.
         if(body.memory_sync){
@@ -427,15 +430,23 @@ export async function externalChat(body,control,ctx){
       }
       throw unrecoverable();
     }
-    if(state?.ref==="")state=null;
-    if(state&&!(await stat(history))?.isDirectory()){
-      if(!body.memory_sync)throw unrecoverable();
-      state=null;
+    // Native continuity and a confirmed memory page are independent. Legacy
+    // states need a scoped version; new states bind the scrubbed Pi archive.
+    if(!state?.ref||scoped&&state.ref!==body.external_session_id)state=null;
+    if(state&&!(await stat(history))?.isDirectory())state=null;
+    let archive;
+    if(state&&scoped){
+      const v=state.version;
+      const legacy=body.memory_sync&&v?.boot&&v.core&&v.generation===body.memory_sync.generation&&v.audience===(body.history_audience||"");
+      if(state.scope?state.scope!==scope:!legacy)state=null;
     }
-    if(body.memory_sync&&state&&(state.ref!==body.external_session_id||!state.version))state=null;
-    if(pi&&state)try{await piHistory(history,state.ref)}catch{
-      if(!body.memory_sync)throw unrecoverable();
-      state=null;
+    if(pi&&state)try{
+      archive=await piArchive(history,state.ref);
+      if(state.scope?archive.checksum!==state.checksum:archive.model!==state.version.model)state=null;
+    }catch{state=null}
+    if(body.external_session_id&&!state){
+      if(!scoped)throw unrecoverable();
+      return {history_need_handoff:true};
     }
     const projectionPlan=memoryProjection(body,state);
     if(projectionPlan.mode==="need_full")return {memory_need_full:true};
@@ -466,7 +477,10 @@ export async function externalChat(body,control,ctx){
       await ensureDescendant(dir,"ext-home");
     }
     if(body.auth_kind&&body.auth_kind!=="cli_login")throw failure();
-    if(state)await copyHistory(engine,history,home,options);
+    if(state&&!await copyHistory(engine,history,home,options)){
+      if(!scoped)throw unrecoverable();
+      return {history_need_handoff:true};
+    }
     const filesList=await skillFiles(dir,body.skills);
     const known=new Set([mcpToken,body.token,process.env.SKIFF_CALLBACK_URL,control.lease]);
     const paths=[root,home];
@@ -509,10 +523,12 @@ export async function externalChat(body,control,ctx){
       prompt=externalPrompt(body,prefix,"",true);
       if(Buffer.byteLength(prefix)>1<<20||Buffer.byteLength(prompt)>8<<20)throw cliError("cli_input_too_large");
       await checkQuota(Buffer.byteLength(prompt));checkAbort();
-      result=await piRPC({home,ref,model,prompt,images,account,ctx,control,project:(text,final)=>projection?.update(text,final)}).catch(error=>{
+      const fitPrompt=body.handoff_context_bytes?limit=>externalPrompt(body,prefix,"",true,limit):undefined;
+      result=await piRPC({home,ref,archive:state?archive:undefined,model,prompt,fitPrompt,images,account,ctx,control,project:(text,final)=>projection?.update(text,final)}).catch(error=>{
         if(expired)throw Object.assign(new Error("审批已超时，请重新发起。"),{publicCode:"approval_expired"});
         throw error;
       });
+      if(result.history_need_handoff)return result;
     }else{
       const personal=body.auth_kind==="cli_login";
       const account=personal?await localAgent(providerPool,engine):null;
@@ -592,11 +608,13 @@ export async function externalChat(body,control,ctx){
     await rm(next,{recursive:true,force:true});
     await mkdir(next,{mode:0o700});
     let retained=await copyHistory(engine,home,next,options);
-    if(retained&&!await scrubHistory(next,known,checkAbort,checkQuota)){
+    if(retained)retained=await scrubHistory(next,known,checkAbort,checkQuota);
+    let checksum;
+    if(pi&&retained)try{checksum=(await piArchive(next,ref)).checksum}catch{retained=false}
+    if(!retained){
       // Commit the sanitized answer, but never resume a partial transcript.
       await rm(next,{recursive:true,force:true});
       await mkdir(next,{mode:0o700});
-      retained=false;
       ref=reply.external_session_id="";
     }
     // A successful response records only the history and opaque session
@@ -609,8 +627,8 @@ export async function externalChat(body,control,ctx){
         ?projectionPlan.version:undefined;
       if(version)reply.memory_ack=version.seq;
       const pageBytes=mode==="none"?state.pageBytes:Buffer.byteLength(body.memory||"");
-      await checkedWrite(nextState,JSON.stringify({engine,ref,version,pageBytes}),{mode:0o600});
-      if(nextResult)await checkedWrite(nextResult,JSON.stringify({turn_id:turnID,reply}),{mode:0o600});
+      await checkedWrite(nextState,JSON.stringify({engine,ref,scope,checksum,version,pageBytes}),{mode:0o600});
+      if(nextResult)await checkedWrite(nextResult,JSON.stringify({turn_id:turnID,scope,model,reply}),{mode:0o600});
       await checkQuota();checkAbort();
       await publishExternalHistory(dir,next,[[nextState,statePath],...(nextResult?[[nextResult,resultFile]]:[])],checkQuota);
       committed=true;

@@ -62,6 +62,12 @@ func (a *app) personalChat(ctx context.Context, q querier, user string, prefs cl
 		if !ok || !r.Enabled || !cloudStoreAvailable() || r.protocol() != "" && !r.discovered() && r.Model != d.Model {
 			return target, unavailable
 		}
+		// Only single-recipient builtins in the locked Pi catalog. Runtime
+		// still verifies the actual API and context window before prompting.
+		switch r.Provider {
+		case "openai-codex", "openai", "anthropic", "google", "deepseek", "kimi-coding", "minimax", "xai":
+			target.NativeSwitch = r.Binding != ""
+		}
 		target.AccountBinding = r.Binding
 		target.Binding = digest("pool:pi-v1:" + d.Engine + ":" + r.Binding)
 	}

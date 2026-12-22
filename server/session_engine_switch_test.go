@@ -393,6 +393,118 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	verifyBackground(next("oauth_openai-codex"), receiptSession, "/collaboration-chat", "earlier worker request", 1)
 }
 
+func TestSessionPiResume(t *testing.T) {
+	a := platformTestApp(t)
+	ctx := t.Context()
+	configureTestCLI(a)
+	patch := switchProviderFixture(t, a)
+	patch(codexAccount, "alpha", "high")
+	user := a.initUser(ctx, "platform-owner")
+	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
+	var bot string
+	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", user).Scan(&bot))
+	f := foregroundTestAPI{t, a, p, bot, a.createChatSession(ctx, a.db, p, bot, "resume")}
+	calls := make(chan map[string]any, 16)
+	var leases sync.Map
+	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]any
+		must(json.NewDecoder(r.Body).Decode(&m))
+		lease := r.Header.Get("X-Model-Lease")
+		if _, used := leases.LoadOrStore(lease, true); lease == "" || used {
+			t.Error("missing or reused model lease")
+		}
+		calls <- m
+		message := m["message"].(string)
+		if message == "partial" {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			fmt.Fprintln(w, `{"type":"delta","delta":"started"}`)
+			fmt.Fprintln(w, `{"type":"result","body":{"history_need_handoff":true}}`)
+			return
+		}
+		if message == "effect" {
+			exec(ctx, a.db, `UPDATE session_messages SET queue_input=queue_input||'{"effect_attempted":true}' WHERE id=$1`, m["message_id"])
+		}
+		if message == "lost" || message == "effect" || strings.HasSuffix(message, "repeat") {
+			jsonOut(w, 200, map[string]bool{"history_need_handoff": true})
+			return
+		}
+		if message == "page" && m["memory"] == nil {
+			jsonOut(w, 200, map[string]bool{"memory_need_full": true})
+			return
+		}
+		ref, _ := m["external_session_id"].(string)
+		if ref == "" {
+			ref = id()
+		}
+		jsonOut(w, 200, map[string]any{"text": "fact " + m["model"].(string), "external_session_id": ref, "memory_ack": m["memory_sync"].(map[string]any)["current"]})
+	}))
+	defer runtime.Close()
+	a.runtimeURL = runtime.URL
+	f.send("start", "queue", nil, 200)
+	first := <-calls
+	var ref string
+	must(a.db.QueryRow("SELECT external_session_id FROM bot_sessions WHERE id=$1", f.session).Scan(&ref))
+	for _, step := range []struct {
+		model, thinking string
+		full            bool
+	}{{"beta", "high", true}, {"beta", "low", false}, {"alpha", "high", true}} {
+		patch(codexAccount, step.model, step.thinking)
+		f.send("next", "queue", nil, 200)
+		got := <-calls
+		if got["session_key"] != first["session_key"] || got["external_session_id"] != ref || got["model"] != step.model || got["thinking"] != step.thinking || got["message"] != "next" || (got["memory"] != nil) != step.full {
+			t.Fatal("wrong native branch or memory cursor", step)
+		}
+	}
+	for _, message := range []string{"page", "lost", "repeat"} {
+		status := 200
+		if message == "repeat" {
+			status = 503
+		}
+		f.send(message, "queue", nil, status)
+		if len(calls) != 2 {
+			t.Fatalf("expected one preflight and one retry for %s, got %d", message, len(calls))
+		}
+		before, after := <-calls, <-calls
+		if before["turn_id"] != after["turn_id"] || before["session_key"] != after["session_key"] || after["memory"] == nil {
+			t.Fatal("retry escaped current turn")
+		}
+		if message == "page" {
+			if after["external_session_id"] != ref || after["message"] != "page" {
+				t.Fatal("page request lost native history")
+			}
+		} else if after["external_session_id"] != nil || !strings.Contains(after["message"].(string), "fact beta") || strings.Count(after["message"].(string), handoffStart) != 1 {
+			t.Fatal("missing or repeated cold history")
+		}
+	}
+	for _, message := range []string{"partial", "effect"} {
+		f.send(message, "queue", nil, 503)
+		if len(calls) != 1 {
+			t.Fatalf("unexpected replay after %s", message)
+		}
+		<-calls
+	}
+	exec(ctx, a.db, "UPDATE cloud_model_accounts SET binding=$2 WHERE user_id=$1 AND id=$3", providerPool, id(), codexAccount)
+	for i, engine := range []string{codexAccount, "oauth_anthropic", "oauth_openrouter", "oauth_openrouter"} {
+		switch i {
+		case 1:
+			exec(ctx, a.db, "UPDATE cloud_model_accounts SET enabled=false WHERE user_id=$1 AND id=$2", providerPool, codexAccount)
+		case 2:
+			exec(ctx, a.db, "DELETE FROM cloud_model_accounts WHERE user_id=$1 AND id='oauth_anthropic'", providerPool)
+			exec(ctx, a.db, `INSERT INTO cloud_model_accounts(user_id,id,provider,binding,ciphertext,nonce,wrapped_dek) VALUES($1,'oauth_openrouter','openrouter',$2,'','','')`, providerPool, id())
+		}
+		model := "alpha"
+		if i == 3 {
+			model = "beta"
+		}
+		patch(engine, model, "high")
+		f.send("cold", "queue", nil, 200)
+		got := <-calls
+		if got["external_session_id"] != nil || got["session_key"] != chatRuntimeKey(p, f.session, i+1) || !strings.Contains(got["message"].(string), "fact beta") {
+			t.Fatal("unsafe recipient change", i)
+		}
+	}
+}
+
 func TestSessionHandoffHistoryBudget(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()
@@ -403,11 +515,63 @@ func TestSessionHandoffHistoryBudget(t *testing.T) {
 	session := a.createChatSession(ctx, a.db, p, bot, "context budget")
 	turn := id()
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", session, turn)
+	call := callContext{Actor: p, Bot: bot, Session: session, Turn: turn, SourceMessageID: id()}
+	mid, source := id(), id()
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,thinking,turn_id,queue_input,reply_to_message_id)
+		VALUES($1,$2,'user','','',$3,'{"owner_workbench":true}',NULL),($4,$2,'assistant','收到','private reasoning',$3,'{}',$1)`, mid, session, source, id())
+	for _, name := range []string{"plan.png", "gone.png", "/private/path.png", "sk-historysecret123.png"} {
+		exec(ctx, a.db, `INSERT INTO session_attachments(id,user_id,bot_id,session_id,message_id,file_object_id,file_batch_id,file_upload_id,filename,mime_type,size_bytes,kind,deleting)
+			VALUES($1,$2,$3,$4,$5,$1,'private batch','private upload',$6,'image/png',10,'image',$6='gone.png')`, id(), user, bot, session, mid, name)
+	}
+	card := func() string {
+		key := id()
+		exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input) VALUES($1,$2,'assistant','',jsonb_build_object('activity_turn_id',$3::text))`, key, session, source)
+		return key
+	}
+	for i, summary := range []string{"构建通过\nprivate log", "构建通过", "failed result", "pending result", "/private/data", "secret=private", "sk-historysecret123"} {
+		key := id()
+		exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,session_id,message_id,status,root_origin)
+			VALUES($1,$2,$3,'cloud','pi','private task',$4,$5,'running','owner_workbench')`, user, key, bot, session, card())
+		status := "succeeded"
+		if i == 2 {
+			status = "failed"
+		}
+		exec(ctx, a.db, "UPDATE workers SET status=$2,log_summary=$3 WHERE id=$1", key, status, summary)
+		if i != 3 {
+			exec(ctx, a.db, "UPDATE task_cards SET status='done' WHERE reply_to_card_id=$1", key)
+		}
+	}
+	peer, key := id(), id()
+	exec(ctx, a.db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'peer','file','avatar.webp')`, user, peer)
+	peerSession := a.createChatSession(ctx, a.db, p, peer, "peer")
+	exec(ctx, a.db, `INSERT INTO task_cards(user_id,id,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,root_id,status,description)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$2,'running','private request')`, user, key, bot, session, card(), peer, peerSession)
+	exec(ctx, a.db, "UPDATE task_cards SET status='done',result_summary='校验完成' WHERE id=$1", key)
+	exec(ctx, a.db, "UPDATE task_cards SET status='done' WHERE reply_to_card_id=$1", key)
+	actual := a.handoffPrompt(ctx, call, "current", "", true)
+	for _, want := range []string{"image (image/png): plan.png", "[redacted]", "device result: \"构建通过\"", "pai result: \"校验完成\""} {
+		if strings.Count(actual, want) != 1 {
+			t.Fatalf("missing or duplicate %q", want)
+		}
+	}
+	for _, bad := range []string{"private", "gone.png", "failed result", "pending result", "historysecret"} {
+		if strings.Contains(actual, bad) {
+			t.Fatal("unsafe handoff", bad)
+		}
+	}
+	other := call
+	other.historyAudience = digest("foreign")
+	if a.handoffPrompt(ctx, other, "current", "", true) != "current" {
+		t.Fatal("metadata crossed audience")
+	}
+	exec(ctx, a.db, `UPDATE session_messages SET queue_input=queue_input||'{"sensitive":[]}' WHERE id=$1`, mid)
+	if a.handoffPrompt(ctx, call, "current", "", true) != "current" {
+		t.Fatal("sensitive source leaked")
+	}
 	for i := 0; i < 205; i++ {
 		exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'user',$3,clock_timestamp(),'{"owner_workbench":true}')`, id(), session, fmt.Sprintf("history-%03d", i))
 	}
-	call := callContext{Actor: p, Bot: bot, Session: session, Turn: turn, SourceMessageID: id()}
-	actual := a.handoffPrompt(ctx, call, "current", "", true)
+	actual = a.handoffPrompt(ctx, call, "current", "", true)
 	if strings.Count(actual, "user:") != 200 || strings.Contains(actual, "history-004") || !strings.Contains(actual, "history-005") ||
 		!strings.Contains(actual, "history-204") || !strings.Contains(actual, handoffTruncated) || strings.Index(actual, "history-005") >= strings.Index(actual, "history-204") {
 		t.Fatal("count or chronology limit violated")

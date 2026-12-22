@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -46,7 +47,7 @@ func (a *app) resolveCloudChatTarget(ctx context.Context, t *sql.Tx, user, sessi
 	}
 	require(!active, 409, "当前回复仍在处理中")
 	target.Generation, target.ExternalSessionID, target.HandoffPending = old.Generation, old.ExternalSessionID, old.HandoffPending
-	if old.Engine == target.Engine && (old.Model == target.Model || target.Engine == googleID) && old.Binding == target.Binding {
+	if old.Engine == target.Engine && (old.Model == target.Model || target.Engine == googleID || target.NativeSwitch) && old.Binding == target.Binding {
 		if old.Model != target.Model || old.Thinking != target.Thinking {
 			exec(ctx, t, `UPDATE bot_sessions SET chat_engine=$2,chat_thinking=$3,chat_binding=$4,memory_seen_seq=CASE WHEN chat_model=$5 THEN memory_seen_seq END,chat_model=$5,updated_at=now() WHERE id=$1`, session, target.Engine, target.Thinking, target.Binding, target.Model)
 		}
@@ -85,15 +86,38 @@ const (
 	handoffTruncated   = "[Earlier history omitted]\n"
 )
 
+// Only a short prose conclusion, never a path, structured trace or tool body.
+var handoffConclusion = regexp.MustCompile(`^[\pL\pN ，。！？：、,.!?:;；()（）%+_-]+$`)
+
 // Delivery is not a committed exchange. With a dispatch anchor, restore
 // the initiating owner exchange and (only on a cold start) its prior context.
 // A later interjection never becomes the source of the device request.
 func (a *app) handoffPrompt(ctx context.Context, call callContext, prompt, dispatchTurn string, cold bool) string {
 	mask := a.sourceMask(ctx, a.db, call.Actor.UserID)
-	rows, err := a.db.QueryContext(ctx, `SELECT m.role,m.content FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
+	rows, err := a.db.QueryContext(ctx, `SELECT m.role,m.content,coalesce(files.names,''),coalesce(done.to_kind,''),coalesce(done.result_summary,'')
+		FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
+		LEFT JOIN LATERAL (
+			SELECT string_agg(a.kind||' ('||a.mime_type||'): '||a.filename, E'\n' ORDER BY a.created_at,a.id) AS names
+			FROM session_attachments a WHERE (a.user_id,a.bot_id,a.session_id,a.message_id)=(s.user_id,s.bot_id,s.id,m.id)
+			AND NOT a.deleting AND a.filename !~ '[[:cntrl:]/\\]' AND a.mime_type ~ '^[[:alnum:].+-]+/[[:alnum:].+-]+$'
+		) files ON m.role='user'
+		LEFT JOIN (
+			SELECT coalesce(receipt.origin_message_id,src.id) AS anchor,req.to_kind,req.result_summary
+			FROM task_cards req JOIN session_messages src ON src.session_id=req.origin_session_id AND src.id=req.origin_message_id
+			LEFT JOIN task_cards receipt ON receipt.user_id=req.user_id AND receipt.reply_to_card_id=req.id
+			WHERE $8 AND $6='' AND req.user_id=$1 AND req.from_bot_id=$2 AND req.origin_session_id=$3
+			AND req.kind='request' AND req.to_kind IN ('device','pai') AND req.status='done'
+			AND req.origin IN ('owner_workbench','schedule') AND req.grant_ref IS NULL AND req.secret_refs='[]'
+			AND (NOT req.need_callback AND $7='' OR receipt.status='done' AND receipt.target_session_id=$3)
+			AND src.role='assistant' AND src.history_audience=$6 AND src.status='sent' AND NOT src.interrupted
+			AND src.queue_input ? 'activity_turn_id' AND NOT (src.queue_input ?| array['sensitive','source','failed_source'])
+			AND NOT EXISTS(SELECT FROM session_messages u WHERE u.session_id=$3 AND u.turn_id=src.queue_input->>'activity_turn_id'
+				AND (u.queue_input ?| array['sensitive','source','failed_source'] OR u.webhook_origin OR u.history_audience<>$6 OR u.status<>'sent' OR u.interrupted))
+		) done ON done.anchor=m.id AND m.role='assistant'
 		LEFT JOIN session_messages origin ON origin.session_id=m.session_id AND origin.role='user' AND origin.id=coalesce(m.reply_to_message_id,m.id)
 		WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND m.id<>$5 AND m.turn_id IS DISTINCT FROM $4
-		AND m.history_audience=$6 AND m.role IN ('user','assistant') AND m.status='sent' AND NOT m.interrupted AND btrim(m.content)<>''
+		AND m.history_audience=$6 AND m.role IN ('user','assistant') AND m.status='sent' AND NOT m.interrupted
+		AND (btrim(m.content)<>'' OR files.names IS NOT NULL OR done.anchor IS NOT NULL)
 		AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(m.session_id,m.id)) AND NOT (m.queue_input ? 'failed_source')
 		AND NOT (m.queue_input ? 'sensitive') AND NOT coalesce(origin.queue_input ? 'sensitive',false)
 		AND (m.reply_to_message_id IS NULL OR origin.status='sent' AND origin.history_audience=$6)
@@ -103,7 +127,7 @@ func (a *app) handoffPrompt(ctx context.Context, call callContext, prompt, dispa
 			AND r.status='sent' AND NOT r.interrupted AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(r.session_id,r.id)) AND btrim(r.content)<>'' AND NOT (r.queue_input ? 'failed_source')))
 		AND ($6<>'' OR NOT m.webhook_origin AND NOT (m.queue_input ? 'source') AND (
             (`+ownerInput+`) OR m.role='assistant' AND origin.id IS NULL AND (
-                m.turn_id IS NULL AND m.id=$10 OR EXISTS (
+                done.anchor IS NOT NULL OR m.turn_id IS NULL AND m.id=$10 OR EXISTS (
                     SELECT FROM task_cards c WHERE c.user_id=s.user_id AND c.target_session_id=s.id AND c.turn_id=m.turn_id
                     AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done'))))
 		AND ($7='' OR EXISTS (
@@ -115,16 +139,33 @@ func (a *app) handoffPrompt(ctx context.Context, call callContext, prompt, dispa
 	must(err)
 	defer rows.Close()
 	var newest []string
+	seen := map[string]bool{}
 	remaining := handoffMaxBytes - len(handoffStart) - len(handoffEnd) - len(handoffTruncated)
 	truncated := false
 	for rows.Next() {
-		var role, content string
-		must(rows.Scan(&role, &content))
+		var role, content, files, kind, summary string
+		must(rows.Scan(&role, &content, &files, &kind, &summary))
 		if len(newest) == handoffMaxMessages {
 			truncated = true
 			break
 		}
-		content = a.searchRedact(mask.text(content))
+		if kind != "" {
+			content, _, _ = strings.Cut(a.searchRedact(mask.text(summary)), "\n")
+			content = strings.TrimSpace(content)
+			if !handoffConclusion.MatchString(content) || !a.cloudPublicText(content, false) || seen[content] {
+				continue
+			}
+			seen[content] = true
+			role, content = kind+" result", textPreview(content, 240)
+		} else {
+			content = a.searchRedact(mask.text(content))
+			if role == "assistant" {
+				seen[content] = true
+			}
+			if files != "" {
+				content += "\n[Attachments: " + a.searchRedact(mask.text(files)) + "]"
+			}
+		}
 		// Quote each message so line breaks and any literal boundary marker
 		// in historical input remain data, not a new message boundary.
 		line := role + ": " + strconv.Quote(content) + "\n"

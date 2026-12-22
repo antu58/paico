@@ -618,13 +618,17 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	// user turn. Pin its own committed request, never the latest user text.
 	native, _ := payload["external_session_id"].(string)
 	cold := target.HandoffPending || native == ""
-	if cold || dispatchTurn != "" {
+	setHistory := func(cold bool) {
+		delete(payload, "handoff_context_bytes")
 		current := notice + prompt
 		message := a.handoffPrompt(ctx, call, current, dispatchTurn, cold)
 		payload["message"] = message
 		if extra := len(message) - len(current); extra > 0 {
 			payload["handoff_context_bytes"] = extra
 		}
+	}
+	if cold || dispatchTurn != "" {
+		setHistory(cold)
 	}
 	a.callsMu.Lock()
 	if a.calls == nil {
@@ -667,20 +671,42 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	runtimeCtx, stop := context.WithCancel(runtimeCtx)
 	defer stop()
 	go a.watchDeviceHandoff(runtimeCtx, stop, handoff, p, key, turn, target.Generation)
-	result, err := a.runtimeRequest(runtimeCtx, path, payload, stream)
-	var reply chatModelReply
-	// Runtime can ask for a cold page only before starting the CLI. A
-	// transport failure or partial response is never a retry signal.
-	if err == nil && delivery != nil && json.Unmarshal(result, &reply) == nil && reply.NeedFull && reply.Text == "" && payload["memory"] == nil && ctx.Err() == nil {
+	invoke := func() (chatModelReply, error) {
+		var reply chatModelReply
+		result, err := a.runtimeRequest(runtimeCtx, path, payload, stream)
+		if err == nil && json.Unmarshal(result, &reply) != nil {
+			err = modelEmpty
+		}
+		return reply, err
+	}
+	reply, err := invoke()
+	// One explicit pre-prompt request, never a retry of inference. Each
+	// runtimeRequest issues its own short-lived model lease.
+	if err == nil && ctx.Err() == nil && reply.Text == "" && reply.Thinking == "" && reply.ExternalSessionID == "" && reply.MemoryAck == "" &&
+		(reply.NeedHandoff && !cold || !reply.NeedHandoff && reply.NeedFull && delivery != nil && payload["memory"] == nil) {
+		retry := false
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
-			requireWorkspaceTurn(ctx, t, call)
-			delivery = a.prepareMemorySync(ctx, t, call, target, payload, true)
+			if pass.mode != "none" {
+				requireWorkspaceTurn(ctx, t, call)
+			}
+			retry = exists(ctx, t, "SELECT"+activeSession+` AND s.engine_generation=$6 AND s.chat_model=$7 AND s.chat_binding=$8
+				AND NOT EXISTS(SELECT FROM session_messages WHERE session_id=s.id AND turn_id=$4 AND queue_input ? 'effect_attempted')
+				AND NOT EXISTS(SELECT FROM task_cards WHERE target_session_id=s.id AND turn_id=$4 AND effect_attempted)`,
+				append(call.liveArgs(), target.Generation, target.Model, target.Binding)...) && !committedCard(ctx, t, key, turn)
+			if retry && delivery != nil {
+				delivery = a.prepareMemorySync(ctx, t, call, target, payload, true)
+			}
 		})
-		result, err = a.runtimeRequest(runtimeCtx, path, payload, stream)
+		if retry {
+			if reply.NeedHandoff {
+				delete(payload, "external_session_id")
+				setHistory(true)
+			}
+			reply, err = invoke()
+		}
 	}
-	reply = chatModelReply{}
-	if err == nil && (json.Unmarshal(result, &reply) != nil || reply.NeedFull || strings.TrimSpace(reply.Text) == "" && !committedCard(ctx, a.db, key, turn)) {
+	if err == nil && (reply.NeedFull || reply.NeedHandoff || strings.TrimSpace(reply.Text) == "" && !committedCard(ctx, a.db, key, turn)) {
 		err = modelEmpty
 	}
 	a.finishSourceGuard(ctx, call, token, err == nil && ctx.Err() == nil)

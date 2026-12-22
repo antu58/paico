@@ -124,6 +124,11 @@ func readRuntimeChatStream(r io.Reader, stream *liveChatStream) (int, []byte, er
 			stream.append(frame.Text, true)
 		case "result":
 			if json.Valid(frame.Body) && len(frame.Body) <= chatStreamMax {
+				// Preflight returns plain JSON. Never replay after a stream.
+				var reply chatModelReply
+				if json.Unmarshal(frame.Body, &reply) != nil || reply.NeedFull || reply.NeedHandoff {
+					return 0, nil, fmt.Errorf("unexpected runtime stream result")
+				}
 				return http.StatusOK, frame.Body, nil
 			}
 			return 0, nil, fmt.Errorf("invalid runtime result record")
