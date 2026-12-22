@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 @MainActor @Observable final class MessageResourceControls {
     var expanded = false
     var fullScreen = false
+    var surface: CanvasSurface?
     var zoom = PreviewZoom()
     var version: Int?
     var errors = [String: String]()
@@ -14,6 +15,8 @@ import UniformTypeIdentifiers
     var work: Task<Void, Never>?
 
     func stop() {
+        surface?.close()
+        surface = nil
         work?.cancel()
         work = nil
         confirming = nil
@@ -146,12 +149,15 @@ struct MessageResourceView: View {
         .padding(.horizontal, 12).padding(.vertical, 6)
         .frame(maxWidth: 620, alignment: .leading)
         .background(LinearStyle.card, in: RoundedRectangle(cornerRadius: 12))
+        .onAppear { attach() }
         .onDisappear { controls.stop() }
+        .onChange(of: state.canvasHost.map(ObjectIdentifier.init)) { controls.stop(); attach() }
         .onChange(of: state.draftGeneration) { controls.stop() }
         .onChange(of: card.rev) {
             controls.stop()
             controls.errors = [:]
             controls.version = nil
+            attach()
         }
         .fileImporter(isPresented: Binding(get: { !controls.downloads.isEmpty }, set: { _ in }),
                       allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
@@ -177,6 +183,16 @@ struct MessageResourceView: View {
             Text(p.text("将 \(count) 项移到 \(name) 的接收目录，逐项校验成功后删除对应源文件。",
                         "Move \(count) to the receiving folder on \(name)? Each source file will be deleted after verification."))
         }
+    }
+
+    private func attach() {
+        guard card.kind == .artifact, controls.surface == nil, controls.version == nil, controls.preview == nil,
+              let host = state.canvasHost, state.draftGeneration == owner,
+              let account = state.workspace.account?.user_id,
+              host.state.scope == .init(account: account, session: sessionID),
+              let row = state.conversations.first(where: { $0.id == sessionID })?.messages.first(where: { $0.id == card.id }),
+              row.resource == card else { return }
+        controls.surface = host.attach(row)
     }
 
     private func offline(_ item: MessageResource.Item) -> Bool {
@@ -239,7 +255,27 @@ struct MessageResourceView: View {
                             .frame(minWidth: 44, minHeight: 44)
                     }.disabled(versions.count == 1)
                 }
-                file(selected)
+                if let surface = controls.surface, surface.lease.version == selected.version {
+                    HStack {
+                        if surface.mode == "snapshot" { caption(p.text("网页快照", "Page snapshot")) }
+                        Spacer()
+                        actionButton(p.text("原件", "Original")) { controls.stop() }
+                        actionButton(p.text("全屏", "Full screen")) { pause(); controls.fullScreen = true }
+                    }
+                    Group {
+                        if controls.fullScreen {
+                            Color.clear.background {
+                                ResourceViewer(title: selected.name, preview: nil, hosted: surface.view, zoom: $controls.zoom) {
+                                    controls.fullScreen = false
+                                }
+                            }
+                        } else {
+                            CanvasMount(surface: surface.view)
+                        }
+                    }.frame(height: 240)
+                } else {
+                    file(selected)
+                }
             }
         }
     }
@@ -406,4 +442,57 @@ private func resourceError(_ code: String) -> (zh: String, en: String) {
     case "DELIVERY_UNKNOWN": ("送达未确认，请先核对接收目录", "Delivery unconfirmed. Check the receiving folder first.")
     default: ("操作失败", "Operation failed")
     }
+}
+
+// Host-supplied, preverified native content only. No URL, script or HTML entry point.
+@MainActor protocol CanvasSurface: AnyObject {
+    var view: UIView { get }
+    var mode: String { get }
+    var lease: CanvasState.Lease { get }
+    var revision: Int { get }
+    var initial: Data { get }
+    var savedEditID: String? { get }
+    func bind(_ restored: Data, report: @escaping (Int, CanvasState.Change, Data) throws -> Void)
+    func close()
+}
+
+@MainActor protocol CanvasHost: AnyObject {
+    var state: CanvasState { get }
+    func authorize(message: String, item: MessageResource.Item) -> CanvasSurface?
+    func drain() throws
+}
+
+extension CanvasHost {
+    func attach(_ message: ChatMessage) -> CanvasSurface? {
+        guard let item = message.canvasCandidate, let mode = item.canvas?.mode, mode != "images",
+              let surface = authorize(message: message.id, item: item) else { return nil }
+        let lease = surface.lease, view = surface.view
+        guard surface.mode == mode, lease.message == message.id, lease.version == item.version,
+              !lease.origin.isEmpty, lease.source == ObjectIdentifier(view) else { surface.close(); return nil }
+        if mode == "snapshot" { state.revoke(message.id) }
+        if mode == "isolated" {
+            guard let data = try? state.open(lease, rev: surface.revision, editID: surface.savedEditID, state: surface.initial)
+            else { surface.close(); return nil }
+            surface.bind(data) { [weak view, weak state] sequence, change, json in
+                guard let view, let window = view.window, window.isKeyWindow, !view.isHidden,
+                      view.convert(view.bounds, to: window).intersects(window.bounds) else { throw CanvasState.Issue.revoked }
+                try state?.report(lease, sequence: sequence, visible: true, change: change, state: json)
+            }
+        }
+        return surface
+    }
+}
+
+struct CanvasMount: UIViewRepresentable {
+    let surface: UIView
+    func makeUIView(context: Context) -> UIView {
+        let slot = UIView()
+        slot.clipsToBounds = true
+        surface.removeFromSuperview()
+        surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        surface.frame = slot.bounds
+        slot.addSubview(surface)
+        return slot
+    }
+    func updateUIView(_ slot: UIView, context: Context) {}
 }

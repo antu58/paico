@@ -37,7 +37,8 @@ internal data class LocalSend(
     val createdAt: String = Instant.now().toString(),
     val failure: Failure? = null,
     val reply: ReplyTarget? = null,
-    val explicitQueue: Boolean = false
+    val explicitQueue: Boolean = false,
+    val canvas: CanvasSession? = null
 ) {
     enum class Failure { Offline, HostOffline, Unconfirmed }
     val failed get() = failure != null
@@ -48,13 +49,20 @@ internal data class LocalSend(
         localFiles = files, createdAt = createdAt)
 
     fun matches(row: Conversation) = row.id == id && row.botId == target.bot &&
-        row.messages.any { it.role == "user" && it.clientMessageId == key && it.quote?.message_id == reply?.id }
+        row.messages.any { it.role == "user" && it.clientMessageId == key && it.quote?.message_id == reply?.id &&
+            (canvas == null || canvas.receipts(this, it) != null) }
+
+    fun admit(message: Message?): Boolean {
+        val state = canvas ?: return true
+        return message != null && state.accepted(this, state.receipts(this, message) ?: return false)
+    }
 
     suspend fun post(repo: Repository): JsonObject {
         val lazy = first?.shellCreated == false
         if (first?.shellCreated == true && !first.shellReady) repo.createConversation(target.bot, id)
         return repo.chatDelivery(target.bot, text, if (lazy) "" else id, execute, agent, attachments.map { it.id },
-            interrupt, newSessionId = id.takeIf { lazy }, clientMessageId = key, localFiles = files, reply = reply, explicitQueue = explicitQueue)
+            interrupt, newSessionId = id.takeIf { lazy }, clientMessageId = key, localFiles = files, reply = reply, explicitQueue = explicitQueue,
+            canvas = canvas?.let { checkNotNull(it.retry(this)) }.orEmpty())
     }
 
     val submission get() = SubmittedDraft(id, text, revision)
@@ -67,12 +75,18 @@ internal data class LocalChatTurns(val rows: List<LocalSend> = emptyList()) {
         it.account == account && it.id == row.id && it.target.bot == row.botId && !it.matches(row)
     }
     fun observe(account: String, sessions: List<Conversation>) =
-        copy(rows = rows.filterNot { it.account != account || sessions.any(it::matches) })
+        copy(rows = rows.filterNot { turn ->
+            turn.account != account || sessions.any { row ->
+                turn.matches(row) && (turn.canvas == null || row.messages.any(turn::admit))
+            }
+        })
     fun begin(turn: LocalSend) = copy(rows = rows + turn)
     fun finish(turn: LocalSend) = copy(rows = rows.filterNot { it === turn })
     fun fail(turn: LocalSend, reason: LocalSend.Failure = LocalSend.Failure.Unconfirmed) =
         copy(rows = rows.map { if (it === turn) it.copy(failure = reason) else it })
-    fun discard(key: String) = copy(rows = rows.filterNot { it.key == key && it.failed })
+    fun discard(key: String) = copy(rows = rows.filterNot {
+        (it.key == key && it.failed).also { discard -> if (discard) it.canvas?.discard(it) }
+    })
     fun retry(key: String): Pair<LocalChatTurns, LocalSend>? {
         val failed = rows.find { it.key == key && it.failed } ?: return null
         val retry = failed.copy(failure = null)

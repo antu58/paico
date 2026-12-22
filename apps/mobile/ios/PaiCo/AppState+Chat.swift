@@ -54,7 +54,10 @@ extension AppState {
         requestSync(workspace: true, transfers: false, refreshProjects: true, sessionIDs: [id])
     }
 
-    private func admitted(_ send: LocalSend) {
+    private func admitted(_ send: LocalSend, user: ChatMessage? = nil) {
+        if let canvas = send.canvas {
+            guard let user, send.matches(user), canvas.accept(send.id, in: send.scope, receipts: user.canvas_ack ?? []) else { return }
+        }
         localSends.removeAll { $0.id == send.id }
         guard let reply = send.reply, replyDrafts[send.sessionID] == reply,
               workspace.account?.user_id == send.account else { return }
@@ -81,11 +84,15 @@ extension AppState {
         var failure: Failure?
         var failed: Bool { failure != nil }
 
-        func matches(_ user: ChatMessage) -> Bool {
-            user.user && user.client_message_id == id && user.quote?.message_id == reply?.id
+        var canvas: CanvasState?
+        var scope: CanvasState.Scope { .init(account: account, session: sessionID) }
+
+        @MainActor func matches(_ user: ChatMessage) -> Bool {
+            user.user && user.client_message_id == id && user.quote?.message_id == reply?.id &&
+                (canvas == nil || (!user.id.isEmpty && canvas?.matches(id, in: scope, receipts: user.canvas_ack ?? []) == true))
         }
 
-        func matches(_ row: Conversation) -> Bool {
+        @MainActor func matches(_ row: Conversation) -> Bool {
             row.id == sessionID && row.botID == bot.id &&
                 row.messages.contains(where: matches)
         }
@@ -93,7 +100,9 @@ extension AppState {
 
     func observeAdmissions(_ rows: [Conversation]) {
         guard !localSends.isEmpty else { return }
-        for send in localSends where rows.contains(where: send.matches) { admitted(send) }
+        for send in localSends where workspace.account?.user_id == send.account {
+            if let row = rows.first(where: send.matches) { admitted(send, user: row.messages.first(where: send.matches)) }
+        }
     }
 
     func outbox(for row: Conversation) -> [LocalSend] {
@@ -145,10 +154,20 @@ extension AppState {
         user.created_at = Conversation.now()
         user.attachments = attachments
         user.local_files = files
-        let send = LocalSend(id: key, account: account, bot: bot, sessionID: id,
+        var send = LocalSend(id: key, account: account, bot: bot, sessionID: id,
                              lazySession: draft != nil && draft?.shell == nil && draft?.shellRequested == false,
                              message: user, slots: slots, reply: reply, dispatch: dispatch, agent: agent, interrupt: reply?.question == true ? false : interrupt,
                              explicitQueue: explicitQueue && reply?.question != true)
+        if let host = canvasHost, host.state.scope == send.scope, draft == nil, reply == nil,
+           !dispatch, agent == nil, hasDraftText(message) {
+            do {
+                if try !host.state.reserve(key, in: send.scope, drain: host.drain).isEmpty { send.canvas = host.state }
+            } catch {
+                showLocalToast(zh: "作品状态未确认，请重试。", en: "Could not confirm the artifact state. Try again.",
+                               resourceType: "session", resourceID: id, error: true)
+                return nil
+            }
+        }
         localSends.append(send)
         if let draft { newChatDrafts[draft.storageKey]?.submitting = true }
         if reply == nil { consumeDraft(sessionID: id, message: message, attachments: attachments, localFiles: files) }
@@ -163,6 +182,7 @@ extension AppState {
     }
 
     func discardSend(_ key: String) {
+        localSends.first { $0.failed && $0.id == key }?.canvas?.release(key)
         localSends.removeAll { $0.failed && $0.id == key }
     }
 
@@ -216,13 +236,13 @@ extension AppState {
             }
             guard current(send), let fresh = try? await loadWorkspace(from: syncBase, refreshProjects: send.reply != nil, sessionIDs: [id]),
                   let row = fresh.sessions.first(where: { $0.id == id && $0.botID == send.bot.id }),
-                  let user = row.messages.first(where: { send.matches($0) || (send.reply == nil && $0.user && $0.id == messageID) }) else { return nil }
+                  let user = row.messages.first(where: { send.matches($0) || (send.canvas == nil && send.reply == nil && $0.user && $0.id == messageID) }) else { return nil }
             return (row, user)
         }
         guard let (row, user) = result, current(send) else { return }
         if newChatDraft(for: id) != nil { promoteNewChat(row, admittedMessage: true) }
         mergeAdmission(ChatResponse(session_id: id, session: row, message: user), sessionID: id, observedTurn: nil)
-        admitted(send)
+        admitted(send, user: user)
         requestSync(workspace: true, transfers: false, refreshProjects: send.reply != nil, sessionIDs: [id])
     }
 
@@ -251,11 +271,13 @@ extension AppState {
                 }
                 guard let result = try await endpoint.send(self, bot: send.bot, previous: previous, lazySession: send.lazySession,
                     userMessage: send.message, reply: send.reply, agent: send.agent, dispatch: send.dispatch, interrupt: send.interrupt, explicitQueue: send.explicitQueue) else {
+                    guard send.canvas == nil else { throw SkiffError.invalidResponse }
                     admitted(send)
                     return
                 }
                 guard current(send) else { return }
-                guard send.reply == nil || (result.message.map(send.matches) ?? result.messages?.contains(where: send.matches)) == true,
+                guard send.canvas == nil || result.message.map(send.matches) == true,
+                      send.reply == nil || (result.message.map(send.matches) ?? result.messages?.contains(where: send.matches)) == true,
                       result.message != nil || result.messages?.isEmpty == false || result.text != nil,
                       result.session_id == id, result.session.map({ $0.id == id && $0.botID == send.bot.id }) != false,
                       result.message.map({ $0.user && !$0.id.isEmpty && $0.quote?.message_id == send.reply?.id &&
@@ -266,7 +288,7 @@ extension AppState {
                     promoteNewChat(row, admittedMessage: true)
                 }
                 revision += 1
-                admitted(send)
+                admitted(send, user: result.message)
                 if result.message != nil {
                     mergeAdmission(result, sessionID: id, observedTurn: previous.active_turn_id)
                     requestSync(workspace: true, transfers: false, refreshProjects: send.reply != nil, sessionIDs: [id])
@@ -295,7 +317,7 @@ extension AppState {
                     fail(.hostOffline)
                     return
                 }
-                if case SkiffError.persistedMessageFailure(_, _, let sid, let messageID) = error, sid == id {
+                if case SkiffError.persistedMessageFailure(_, _, let sid, let messageID) = error, sid == id, send.canvas == nil {
                     await recover(send, messageID: messageID)
                     guard current(send) else { return }
                     if newChatDraft(for: id) != nil { promoteNewChat(previous, admittedMessage: true) }
@@ -329,6 +351,7 @@ extension AppState {
                     fail(.unconfirmed)
                     return
                 }
+                send.canvas?.release(send.id)
                 localSends.removeAll { $0.id == send.id }
                 if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
                 if send.reply == nil {

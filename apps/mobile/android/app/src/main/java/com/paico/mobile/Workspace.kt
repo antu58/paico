@@ -1,6 +1,7 @@
 package com.paico.mobile
 
 import com.google.gson.JsonObject
+import com.google.gson.JsonArray
 import com.google.gson.annotations.SerializedName
 import java.time.Instant
 import java.util.UUID
@@ -606,7 +607,8 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null,
                    val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null, val retryable: Boolean? = null, val task_card: HandoffCard? = null,
                    val secret_export_card: SecretExportCard? = null, val resource: MessageResource? = null,
-                   val replyKind: String? = null, val quote: MessageQuote? = null, val awaitingClaim: Boolean? = null) {
+                   val replyKind: String? = null, val quote: MessageQuote? = null, val awaitingClaim: Boolean? = null,
+                   val canvasAck: JsonArray? = null, val canvasEligible: Boolean = false) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" && activityTurnId == null &&
             (turnId == turn || (owner != null && replyToMessageId == owner) || id == messageId)
@@ -677,7 +679,9 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             if (row.str("role") == "assistant") row.obj("resource_card")?.let { MessageResource.parse(it, row.str("id")) } else null,
             row.str("reply_kind").ifBlank { null }, row.obj("quote")?.let {
                 MessageQuote(it.str("message_id"), it.str("role").ifBlank { null }, it.str("content").ifBlank { null })
-            }, row.str("awaiting_claim").toBooleanStrictOrNull())
+            }, row.str("awaiting_claim").toBooleanStrictOrNull(),
+            row.get("canvas_ack")?.takeIf { it.isJsonArray && it.asJsonArray.size() in 1..3 }?.asJsonArray,
+            row.has("resource_card") && row.str("status") == "sent" && canvasRow(row))
     }
 }
 
@@ -1388,13 +1392,18 @@ class Repository(
                                       agent: Agent? = null, attachmentIds: List<String> = emptyList(),
                                       interrupt: Boolean = false, newSessionId: String? = null,
                                       clientMessageId: String? = newDraftSessionId(),
-                                      localFiles: List<DeviceFileRef> = emptyList(), reply: ReplyTarget? = null, explicitQueue: Boolean = false): JsonObject {
+                                      localFiles: List<DeviceFileRef> = emptyList(), reply: ReplyTarget? = null, explicitQueue: Boolean = false,
+                                      canvas: List<CanvasEdit> = emptyList()): JsonObject {
         require(!execute || (attachmentIds.isEmpty() && localFiles.isEmpty()))
         require(localFiles.size <= MAX_CHAT_DEVICE_FILES)
         require(newSessionId == null || (conversation.isBlank() && attachmentIds.isEmpty() &&
             newSessionId.matches(Regex("[0-9a-f]{32}")) && !clientMessageId.isNullOrBlank() &&
             clientMessageId.toByteArray(Charsets.UTF_8).size <= 128))
         val payload = json("message" to message, "delivery" to if (interrupt) "interrupt" else "queue")
+        if (canvas.isNotEmpty()) {
+            require(!execute && agent == null && reply == null && newSessionId == null && canvas.all { it.key.session == conversation })
+            payload.add("canvas_states", gson.toJsonTree(canvas.map { it.wire() }))
+        }
         if (explicitQueue) payload.addProperty("explicit_queue", true)
         if (reply != null) {
             require(!execute && conversation.isNotBlank() && !clientMessageId.isNullOrBlank() && reply.valid)

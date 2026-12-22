@@ -158,7 +158,7 @@ it("aborts a pending save on revocation and ignores stale host handles",async()=
 it("restores clean state without echo, expires and drops revoked or superseded work",async()=>{
   vi.useFakeTimers();
   const {state,entry,put,restore,current}=setup();
-  state.receive({...saved,state_rev:5,state:'{"focus":"B"}'});
+  state.receive({...saved,state_rev:5,edit_id:"other-device",state:'{"focus":"B"}'});
   expect(restore).toHaveBeenLastCalledWith('{"focus":"B"}');
   await vi.advanceTimersByTimeAsync(400);
   expect(put).not.toHaveBeenCalled();
@@ -210,4 +210,26 @@ it("loses a chat ACK without replay, then posts exactly the original intent on m
   expect(JSON.parse(posts[0])).toMatchObject({message:"就按我调好的继续",canvas_states:[{state:{focus:"B"}}]});
   expect(canvas!.accept("stable",accepted.mock.calls[0][0].canvas_ack)).toBe(true);
   expect((await state.freeze("next"))!.payload("u","s","next")[0].state).toEqual({focus:"C"});
+});
+
+it("718 distinguishes PUT from delivery and absorbs a delayed chat echo",async()=>{
+  vi.useFakeTimers();
+  const {state,entry,issue,put}=setup();
+  entry.edit('{"focus":"A"}');
+  await vi.advanceTimersByTimeAsync(301);
+  const a=(await state.freeze("a"))!;
+  const [first]=a.payload("u","s","a");
+  expect(first).toMatchObject({edit_id:put.mock.calls[0][0].edit_id,base_rev:2});
+  expect(a.accept("a",[ack(first)])).toBe(false);
+  expect(a.accept("a",[{...ack(first),state_rev:2}])).toBe(true);
+  state.receive({...ack(first),state:'{"focus":"A"}'});
+  entry.edit('{"focus":"B"}');
+  const b=(await state.freeze("b"))!;
+  const [second]=b.payload("u","s","b");
+  entry.edit('{"focus":"C"}');
+  state.receive({...ack(second),state:'{"focus":"B"}'});
+  expect(b.accept("b",[ack(second)])).toBe(true);
+  expect(b.accept("b",[ack(second)])).toBe(false);
+  expect(issue).not.toHaveBeenCalled();
+  expect((await state.freeze("c"))!.payload("u","s","c")[0]).toMatchObject({base_rev:3,state:{focus:"C"}});
 });

@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import fixture718 from "../../../tests/fixtures/canvas/v1.json";
+import type { CanvasClient } from "./api/canvasHost";
 import { CanvasState } from "./api/canvasState";
 import { AllSessions } from "./components/SessionList";
 import * as hostRegistry from "./api/hostMode";
@@ -3501,6 +3503,75 @@ it.each([false,true])("keeps failed sends, retrying the immutable intent or reco
   expect(host.querySelector("[data-local-send]")).toBeNull();
   expect(host.querySelectorAll("#message-confirmed")).toHaveLength(1);
   expect(host.querySelector("#message-confirmed")).toBe(local);
+});
+it.each(["isolated","snapshot","denied"])("718 hosts %s in the real conversation",async mode=>{
+  const workspace=await api.load(), owner=workspace.account!.user_id;
+  const session=workspace.sessions.find(s=>s.session_id==="Secretary chat")!, id=session.session_id;
+  const message=structuredClone(fixture718);
+  if (mode==="snapshot") Object.assign(message.resource_card.versions[1].canvas!,{mode,kind:"snapshot"});
+  session.messages=[message as Session["messages"][number]];
+  const state=new CanvasState(owner,id,()=>true,vi.fn(),vi.fn());
+  const flush=vi.fn(async()=>{}), restore=vi.fn(), source={}, close=vi.fn();
+  const authorize=vi.fn<CanvasClient["authorize"]>(async(spec,instance)=>{
+    let seq=0;
+    return {
+      grant:{...spec,owner:mode==="denied"?"other":owner,session:id,instance,schema:1,verified:true,assets:[]},
+      source,origin:"test",saved:{...spec,state_rev:2,edit_id:"old",state:'{"focus":"A"}'},
+      theme:vi.fn(),restore,flush,close,
+      present(node,receive){
+        Object.defineProperty(node,"getClientRects",{value:()=>[{}],configurable:true});
+        node.getBoundingClientRect=()=>({top:0,bottom:100}) as DOMRect;
+        const button=document.createElement("button");
+        button.textContent="B";
+        button.className="fixture-718";
+        button.onclick=()=>receive({source,origin:"test",instance,version:spec.version,seq:++seq,change:"public-user",
+          data:JSON.stringify({type:"state",json:'{"focus":"B"}'})});
+        node.replaceChildren(button);
+      }
+    };
+  });
+  const client={state,authorize}, resources={current:()=>true,bytes:vi.fn(),transfer:vi.fn()};
+  const delivered=vi.fn();
+  const send=vi.fn<SkiffApi["send"]>(async req=>{
+    const edits=req.canvas?.payload(owner,id,req.client_message_id!);
+    delivered(edits);
+    const receipt={message_id:"reply",role:"user" as const,content:req.content,created_at:new Date().toISOString(),
+      client_message_id:req.client_message_id,canvas_ack:edits?.map(e=>({...e,state_rev:3}))};
+    session.messages=[...session.messages,receipt];
+    req.onAccepted!(receipt,session);
+    return {...workspace};
+  });
+  bridge.apiOverride={...api,canvas:()=>client,resourceClient:()=>resources,load:async()=>workspace,sync:async()=>workspace,send};
+  await render();
+  expect(authorize).toHaveBeenCalledOnce();
+  const button=host.querySelector<HTMLButtonElement>(".fixture-718");
+  if(mode==="denied"){
+    expect(button).toBeNull();
+    expect(close).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain("style.html");
+    return;
+  }
+  const dialog=button!.closest("dialog")!;
+  await click(dialog.querySelector<HTMLButtonElement>(".preview-toolbar button[aria-label]")!);
+  expect(dialog.open).toBe(true);
+  await click(button!);
+  await act(async()=>{dialog.dispatchEvent(new Event("cancel",{cancelable:true}));});
+  expect(dialog.open).toBe(false);
+  expect(host.querySelector(".fixture-718")).toBe(button);
+  await typeText(host.querySelector<HTMLTextAreaElement>(".composer textarea")!,"就按我调好的继续");
+  await click(host.querySelector<HTMLButtonElement>(".send-button")!);
+  expect(send).toHaveBeenCalledOnce();
+  expect(host.querySelector(".send-failure")).toBeNull();
+  if(mode==="snapshot"){
+    expect(restore).not.toHaveBeenCalled();
+    expect(flush).not.toHaveBeenCalled();
+    expect(delivered).toHaveBeenCalledWith(undefined);
+  }else{
+    expect(restore).toHaveBeenCalledWith('{"focus":"A"}');
+    expect(flush).toHaveBeenCalledOnce();
+    expect(delivered).toHaveBeenCalledWith([expect.objectContaining({message_id:"m",version:2,state:{focus:"B"}})]);
+  }
+  expect(resources.bytes).not.toHaveBeenCalled();
 });
 it("718 preserves the frozen canvas when a chat receipt lacks its state ACK",async()=>{
   const workspace=await api.load(), owner=workspace.account!.user_id;

@@ -28,7 +28,8 @@ struct PreviewZoom {
 // In particular a fullScreenCover would trigger BotChat.onDisappear and cancel uploads.
 struct ResourceViewer: UIViewRepresentable {
     let title: String
-    let preview: ResourcePreview
+    let preview: ResourcePreview?
+    var hosted: UIView? = nil
     @Binding var zoom: PreviewZoom
     let close: () -> Void
     @EnvironmentObject private var p: Preferences
@@ -78,6 +79,8 @@ struct ResourceViewer: UIViewRepresentable {
         AnyView(NavigationStack {
             Group {
                 switch preview {
+                case nil:
+                    if let hosted { CanvasMount(surface: hosted) }
                 case .image(let image):
                     ZoomedRaster(image: image, zoom: $zoom)
                         .accessibilityLabel(title)

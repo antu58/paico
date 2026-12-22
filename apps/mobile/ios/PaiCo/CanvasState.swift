@@ -8,6 +8,11 @@ struct CanvasMarker: Codable, Equatable {
 }
 
 extension KeyedDecodingContainer {
+    func decodeIfPresent(_ type: [CanvasState.Ack].Type, forKey key: Key) -> [CanvasState.Ack]? {
+        guard let acks = try? decode(type, forKey: key), (1...3).contains(acks.count) else { return nil }
+        return acks
+    }
+
     func decodeIfPresent(_ type: CanvasMarker.Type, forKey key: Key) -> CanvasMarker? {
         try? decode(type, forKey: key)
     }
@@ -43,6 +48,7 @@ extension ChatMessage {
         let version, base_rev: Int
         let edit_id: String
         let state: Data
+        let alreadySaved: Bool
 
         func fields() throws -> [String: Any] {
             ["message_id": message_id, "version": version, "base_rev": base_rev, "edit_id": edit_id,
@@ -51,10 +57,10 @@ extension ChatMessage {
 
         func matches(_ ack: Ack) -> Bool {
             ack.message_id == message_id && ack.version == version && ack.edit_id == edit_id &&
-                (base_rev...base_rev + 1).contains(ack.state_rev) && ack.state_rev <= CanvasState.maxSafe
+                ack.state_rev == base_rev + (alreadySaved ? 0 : 1) && ack.state_rev <= CanvasState.maxSafe
         }
     }
-    struct Ack: Decodable {
+    struct Ack: Codable, Equatable {
         let message_id: String
         let version: Int
         let edit_id: String
@@ -78,6 +84,8 @@ extension ChatMessage {
         var lease: Lease
         var rev: Int
         var saved: Data
+        var savedID: String?
+        var writing: Snapshot?
         var dirty: Edit?
         var sequence = 0
         var started = Date()
@@ -91,11 +99,11 @@ extension ChatMessage {
             self.saved = saved
         }
         var snapshot: Snapshot? {
-            dirty.map { Snapshot(message_id: lease.message, version: lease.version, base_rev: rev, edit_id: $0.id, state: $0.state) }
+            dirty.map { Snapshot(message_id: lease.message, version: lease.version, base_rev: rev, edit_id: $0.id, state: $0.state, alreadySaved: savedID == $0.id) }
         }
     }
 
-    private let scope: Scope
+    let scope: Scope
     private var current: () -> Bool
     private let put: (Snapshot) async throws -> Ack
     private let issue: (Issue) -> Void
@@ -158,14 +166,22 @@ extension ChatMessage {
             if prior.lease.version < lease.version { revoke(lease.message) }
         }
         let e = entries[lease.message] ?? Entry(lease: lease, rev: rev, saved: saved)
+        if entries[lease.message] == nil { e.savedID = editID }
+        guard !e.conflict else { throw Issue.conflict }
         if e.lease != lease { e.sequence = 0; e.lease = lease }
-        if rev > e.rev {
-            if let dirty = e.dirty, dirty.id != editID || dirty.state != saved {
+        if rev > e.rev, editID == nil || e.savedID != editID {
+            let ours: (Snapshot) -> Bool = {
+                $0.message_id == lease.message && $0.version == lease.version && $0.edit_id == editID &&
+                    $0.state == saved && $0.base_rev + 1 == rev && !$0.alreadySaved
+            }
+            if e.dirty != nil, e.writing.map(ours) != true,
+               !frozen.values.contains(where: { $0.contains { ours($0.0) } }) {
                 e.conflict = true
                 e.timer?.cancel()
                 throw Issue.conflict
             }
             e.rev = rev
+            e.savedID = editID
             e.saved = saved
         }
         entries[lease.message] = e
@@ -191,16 +207,19 @@ extension ChatMessage {
             await e.saving?.value
             guard !Task.isCancelled, self.current(), !e.conflict, e.dirty?.held == nil,
                   let snap = e.snapshot, snap.state != e.saved else { return }
+            e.writing = snap
             e.saving = Task {
-                defer { e.saving = nil }
+                defer { e.saving = nil; e.writing = nil }
                 do {
                     let ack = try await self.put(snap)
                     guard !Task.isCancelled, self.current() else { return }
-                    guard snap.matches(ack), ack.state_rev > snap.base_rev, ack.state_rev >= e.rev else { throw Issue.conflict }
+                    guard snap.matches(ack) else { throw Issue.conflict }
+                    guard ack.state_rev > e.rev else { return }
                     e.rev = ack.state_rev
+                    e.savedID = ack.edit_id
                     e.saved = snap.state
                 } catch {
-                    guard !Task.isCancelled, self.current() else { return }
+                    guard !Task.isCancelled, self.current(), e.rev == snap.base_rev else { return }
                     let reason = error as? Issue ?? .offline
                     if reason == .conflict { e.conflict = true }
                     if reason == .revoked { self.revoke(snap.message_id) }
@@ -217,6 +236,13 @@ extension ChatMessage {
             e.timer?.cancel()
             await e.saving?.value
         }
+        return try reserve(key, in: scope) {}
+    }
+
+    // Synchronous host drain at the outbox boundary, even for offline sends.
+    func reserve(_ key: String, in owner: Scope, drain: () throws -> Void) throws -> [Snapshot] {
+        guard current(), owner == scope, !key.isEmpty, frozen[key] == nil else { throw Issue.revoked }
+        try drain()
         guard current(), frozen[key] == nil else { throw Issue.revoked }
         let chosen = entries.values.filter { $0.dirty != nil && $0.dirty?.held == nil }
             .sorted { $0.dirty!.at > $1.dirty!.at }.prefix(3)
@@ -226,7 +252,7 @@ extension ChatMessage {
             return (e.snapshot!, e.dirty!.at)
         }
         guard !batch.isEmpty else { return [] }
-        for e in chosen { e.dirty?.held = key }
+        for e in chosen { e.timer?.cancel(); e.dirty?.held = key }
         frozen[key] = batch
         return batch.map(\.0)
     }
@@ -243,12 +269,16 @@ extension ChatMessage {
         for e in entries.values where e.dirty?.held == key { e.dirty?.held = nil }
     }
 
+    func matches(_ key: String, in owner: Scope, receipts: [Ack]) -> Bool {
+        guard current(), owner == scope, let batch = frozen[key], batch.count == receipts.count else { return false }
+        return batch.allSatisfy { receipts.contains(where: $0.0.matches) }
+    }
+
     func accept(_ key: String, in owner: Scope, receipts: [Ack]) -> Bool {
-        guard current(), owner == scope, let batch = frozen[key], batch.count == receipts.count,
-              batch.allSatisfy({ receipts.contains(where: $0.0.matches) }) else { return false }
+        guard matches(key, in: owner, receipts: receipts), let batch = frozen[key] else { return false }
         for (snap, _) in batch {
             guard let e = entries[snap.message_id], let ack = receipts.first(where: snap.matches) else { continue }
-            if ack.state_rev >= e.rev { e.rev = ack.state_rev; e.saved = snap.state }
+            if ack.state_rev > e.rev { e.rev = ack.state_rev; e.savedID = ack.edit_id; e.saved = snap.state }
             if e.dirty?.id == snap.edit_id { e.dirty = nil }
         }
         release(key)

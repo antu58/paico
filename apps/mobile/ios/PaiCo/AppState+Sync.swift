@@ -610,6 +610,7 @@ extension AppState {
         }
         if conversations != next {
             let removed = Set(conversations.map(\.id)).subtracting(next.map(\.id))
+            if let id = canvasHost?.state.scope.session, removed.contains(id) || deletingSessionIDs.contains(id) { canvasHost = nil }
             localSends.removeAll { removed.contains($0.sessionID) || deletingSessionIDs.contains($0.sessionID) || deletingBotIDs.contains($0.bot.id) }
             for id in removed.union(deletingSessionIDs) { clearMemorySaveHint(for: id) }
             conversations = next

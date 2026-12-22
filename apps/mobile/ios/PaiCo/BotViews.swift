@@ -695,8 +695,11 @@ struct BotChat: View {
         let outbox = state.outbox(for: session)
         let waiting = live == nil ? state.liveChatStreams.waitingRow(in: session) : nil
         let queued = Set(session.waitingQueue.map(\.id))
-        let messages = session.messagesWithLiveReply(live ?? waiting).filter { !queued.contains($0.id) } +
-            outbox.filter { $0.failed || !$0.explicitQueue }.map(\.message)
+        let local = outbox.filter { $0.failed || !$0.explicitQueue }
+        let reserved = Set(local.filter { $0.canvas != nil }.map(\.id))
+        let messages = session.messagesWithLiveReply(live ?? waiting).filter {
+            !queued.contains($0.id) && !($0.user && reserved.contains($0.client_message_id ?? ""))
+        } + local.map(\.message)
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
         let standalone = runningWork.workers.filter { !handedOff.contains($0.id) }

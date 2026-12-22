@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
 @Composable
-internal fun MessageResourceCard(model: AppModel, session: String, card: MessageResource, body: String?) {
+internal fun MessageResourceCard(model: AppModel, session: String, card: MessageResource, body: String?, message: Message? = null) {
     val context = LocalContext.current
     val request = model.resourceJobs[session to card.id]
     val busy = request != null
@@ -138,14 +138,27 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                 }
                 val error = errors[item] ?: item.error_code.takeIf { it.isNotBlank() }?.let(::resourceError)
                 error?.let { Text(model.t(it.first, it.second), color = linear.danger, style = MaterialTheme.typography.labelMedium) }
+                val host = model.canvasFor(session)
+                var original by remember(host, item) { mutableStateOf(false) }
+                val surface = if (host != null && item == card.items.last() && item.canvas != null &&
+                    message?.canvasEligible == true && !original && preview == null) {
+                    remember(host, message, item) { host.attach(message, item) }
+                } else null
                 FlowRow {
-                    LinearTextButton({ inspect(item) }, tap.testTag("preview-${item.id}"), !busy) {
+                    if (surface != null) LinearTextButton({ original = true }, tap) {
+                        Text(model.t("原件", "Original"))
+                    }
+                    if (original && preview == null) LinearTextButton({ original = false }, tap) {
+                        Text(model.t("返回预览", "Back to preview"))
+                    }
+                    if (surface == null) LinearTextButton({ inspect(item) }, tap.testTag("preview-${item.id}"), !busy) {
                         Text(if (preview == item) model.t("关闭预览", "Close preview") else model.t("预览", "Preview"))
                     }
                     LinearTextButton({ download(listOf(item)) }, tap.testTag("download-${item.id}"), !busy) {
                         Text(model.t("下载", "Download"))
                     }
                 }
+                if (surface != null) CanvasPanel(model, surface, item)
                 if (preview == item) key(item) {
                     var full by remember { mutableStateOf(false) }
                     val viewport = remember { ImageViewport() }

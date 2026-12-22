@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>派派协作 · 作品交互样例</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f8f9fb,#121316);--surface:light-dark(white,#1d1f24);--ink:light-dark(#202226,#f4f4f5);--muted:light-dark(#656b75,#a5aab3);--line:light-dark(#e3e6ea,#343741);--accent:light-dark(#555bd6,#a7aaff);font:15px/1.55 system-ui;color:var(--ink);background:var(--bg);accent-color:var(--accent)}
+*{box-sizing:border-box}body{max-width:560px;margin:24px auto;padding:0 14px}header,footer,label,nav{display:flex;align-items:center;justify-content:space-between;gap:10px}header{margin-bottom:8px}small,output{color:var(--muted);font-size:13px}dialog,footer{color:inherit;border:1px solid var(--line);border-radius:14px;padding:12px 16px;background:var(--surface);margin:10px 0;width:100%}dialog:not([open]){position:static;display:block}dialog[open]{margin:0;max-height:none;max-width:none;height:100dvh;border:0;border-radius:0;padding:18px}dialog[open] section{max-width:740px;margin:10vh auto}button,input{font:inherit;color:inherit;border:0;background:transparent;min-height:42px}button{cursor:pointer;color:var(--accent);font-weight:500}button:focus-visible{outline:2px solid var(--accent)}input{min-width:0;flex:1}input[type=range]{width:100%}figure{background:var(--bg);border-radius:8px;text-align:center;margin:6px 0 12px;padding:24px 0}figure b,#send{background:var(--ink);color:var(--surface);display:inline-block;border-radius:10px;padding:9px 18px;font-weight:500}label span{width:54px;text-align:right;font-variant-numeric:tabular-nums}.bar{width:100%;display:flex;align-items:center;gap:12px;color:var(--muted);padding:0;text-align:left}.bar i{height:20px;background:var(--line);border-radius:4px}.bar[aria-pressed=true] i{background:var(--accent)}.bar[aria-pressed=true]{color:var(--accent)}footer{padding:6px 8px 6px 14px}output{display:block;overflow-wrap:anywhere}#send:disabled{opacity:.5}aside{padding:18px;background:var(--bg);border-radius:8px}p{margin:4px 0}
+</style>
+<header><b>派派协作</b><small>本地交互样例</small></header>
+<p>调好按钮，再点选一组数据。</p>
+<dialog aria-label="按钮样式">
+<nav><strong>按钮样式</strong><button>全屏</button></nav>
+<section><figure><b id="sample">开始创作</b></figure>
+<label>圆角<input type="range" id="radius" min="0" max="24" value="10"><span id="value"></span></label></section>
+</dialog>
+<dialog aria-label="方案对比">
+<nav><strong>方案对比</strong><button>全屏</button></nav>
+<section>
+<button class="bar" aria-pressed="true">A<i style="width:55%"></i>55%</button>
+<button class="bar" aria-pressed="false">B<i style="width:73%"></i>73%</button>
+</section>
+</dialog>
+<dialog aria-label="网页快照">
+<nav><strong>网页快照</strong><button>全屏</button></nav>
+<section><aside><small>设计周刊 · 12 月</small><p>简洁的按钮如何帮助读者做选择</p></aside></section>
+</dialog>
+<footer><input id="text" aria-label="消息" value="就按我调好的继续"><button id="send">模拟发送</button></footer>
+<header><label><input type="checkbox" id="offline">模拟断网</label><small id="save">只在本页演示</small></header>
+<output id="result" aria-live="polite"></output>
+<script>
+const $=id=>document.getElementById(id), bars=[...document.querySelectorAll(".bar")];
+let dirty={},pending,timer;
+for(const panel of document.querySelectorAll("dialog")){
+ const toggle=panel.querySelector("nav button");
+ toggle.onclick=()=>{if(panel.open)panel.close();else{panel.showModal();toggle.textContent="退出全屏"}};
+ panel.onclose=()=>{toggle.textContent="全屏";toggle.focus({preventScroll:true})};
+}
+function change(key,value){
+ dirty[key]=value;
+ clearTimeout(timer);
+ $("save").textContent="有新调整";
+ timer=setTimeout(()=>{$("save").textContent="已暂存本页，尚未发送"},300);
+}
+function paint(){
+ const radius=+$("radius").value;
+ $("sample").style.borderRadius=radius+"px";
+ $("value").textContent=radius+" px";
+}
+paint();
+$("radius").oninput=()=>{paint();change("按钮",{radius:+$("radius").value})};
+bars.forEach((bar,i)=>bar.onclick=()=>{
+ if(bar.ariaPressed==="true")return;
+ bars.forEach(b=>b.ariaPressed=String(b===bar));
+ change("对比",{focus:i?"B":"A"});
+});
+$("send").onclick=()=>{
+ if(!pending){
+  if(!$("text").value.trim())return;
+  clearTimeout(timer);
+  pending={message:$("text").value,...dirty};
+  dirty={};$("text").value="";$("save").textContent="";
+ }
+ const fail=$("offline").checked;
+ $("result").textContent=(fail?"离线，未发送 · ":"模拟回执 · ")+JSON.stringify(pending);
+ $("send").textContent=fail?"重发":"模拟发送";
+ if(!fail)pending=null;
+};
+</script>
+</html>

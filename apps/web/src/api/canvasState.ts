@@ -37,6 +37,7 @@ type Entry = {
   work:Work; rev:number; json:string; dirty?:Edit; conflict?:boolean;
   timer?:ReturnType<typeof setTimeout>; saving?:Promise<void>; flush?:()=>Promise<void>;
   restore?:(json:string)=>void;
+  savedId?:string; held?:Map<string,Edit>;
   writing?:Edit; request?:AbortController;
 };
 export type FrozenCanvas = {
@@ -82,7 +83,7 @@ export class CanvasState {
     if (prior && prior.work.version > work.version) throw Error("STALE_VERSION");
     if (prior && prior.work.version !== work.version) this.revoke(work.message_id);
     const entry:Entry=this.entries.get(work.message_id) ?? {
-      work:{message_id:work.message_id,version:work.version},rev:saved.state_rev,json
+      work:{message_id:work.message_id,version:work.version},rev:saved.state_rev,json,savedId:saved.edit_id
     };
     this.entries.set(work.message_id,entry);
     entry.flush=flush;
@@ -108,8 +109,10 @@ export class CanvasState {
   receive(saved:Saved) {
     const e=this.entries.get(saved.message_id);
     if (!e || !this.live(e) || !same(e.work,saved) || !revision(saved.state_rev) || saved.state_rev<=e.rev) return;
+    if (saved.edit_id && e.savedId===saved.edit_id) return;
     const json=canvasJSON(saved.state);
-    if (e.dirty && ![e.dirty,e.writing].some(edit=>edit?.id===saved.edit_id && edit?.json===json)) {
+    const echo=e.writing?.id===saved.edit_id ? e.writing : e.held?.get(saved.edit_id);
+    if (e.dirty && (!echo || echo.json!==json || saved.state_rev!==e.rev+1)) {
       e.conflict=true;
       clearTimeout(e.timer);
       this.issue("conflict");
@@ -117,6 +120,7 @@ export class CanvasState {
     }
     e.json=json;
     e.rev=saved.state_rev;
+    e.savedId=saved.edit_id;
     if (!e.dirty) e.restore?.(json);
   }
   private async save(e:Entry):Promise<void> {
@@ -131,12 +135,15 @@ export class CanvasState {
       return this.put(s,request.signal);
     }).then(ack=>{
       if (!this.live(e)) return;
-      if (!matches(s,ack) || ack.state_rev!==s.base_rev+1 || e.rev>ack.state_rev) throw Error("CONFLICT");
+      if (!matches(s,ack) || ack.state_rev!==s.base_rev+1) throw Error("CONFLICT");
+      if (ack.state_rev<=e.rev) return;
       e.rev=ack.state_rev;
+      e.savedId=ack.edit_id;
       e.json=json; // A saved edit still hasn't been included in a conversation.
     }).catch(error=>{
       if (!this.live(e)) return;
       if (["ACCESS_REVOKED","NOT_FOUND"].includes(error?.message)) return this.revoke(s.message_id);
+      if (e.rev>s.base_rev) return;
       if (error?.message==="CONFLICT") e.conflict=true;
       this.issue(e.conflict?"conflict":"offline");
     }).finally(()=>{ e.saving=undefined; e.writing=undefined; e.request=undefined; });
@@ -164,8 +171,18 @@ export class CanvasState {
       throw Error("STALE_STATE");
     }
     const frozen=chosen.map(snapshot);
-    chosen.forEach((e,i)=>{ clearTimeout(e.timer); edits[i].reserved=key; });
-    const release=()=>edits.forEach(edit=>{ if(edit.reserved===key) delete edit.reserved; });
+    const expected=chosen.map((e,i)=>e.rev+Number(e.savedId!==edits[i].id));
+    chosen.forEach((e,i)=>{
+      clearTimeout(e.timer);
+      edits[i].reserved=key;
+      (e.held??=new Map()).set(edits[i].id,edits[i]);
+    });
+    const release=()=>edits.forEach((edit,i)=>{
+      if(edit.reserved===key) {
+        delete edit.reserved;
+        chosen[i].held?.delete(edit.id);
+      }
+    });
     return {
       payload:(owner,session,k)=>{
         if (k!==key || !this.active(owner,session) ||
@@ -174,10 +191,10 @@ export class CanvasState {
       },
       accept:(k,ack)=>{
         if (k!==key || !Array.isArray(ack) || ack.length!==chosen.length ||
-            !chosen.every((e,i)=>this.live(e) && edits[i].reserved===k && ack.some(a=>matches(frozen[i],a)))) return false;
+            !chosen.every((e,i)=>this.live(e) && edits[i].reserved===k && ack.some(a=>matches(frozen[i],a) && a.state_rev===expected[i]))) return false;
         chosen.forEach((e,i)=>{
           const a=ack.find(a=>matches(frozen[i],a));
-          if (e.rev<=a.state_rev) { e.rev=a.state_rev; e.json=edits[i].json; }
+          if (e.rev<a.state_rev) { e.rev=a.state_rev; e.json=edits[i].json; e.savedId=a.edit_id; }
           if (e.dirty===edits[i]) delete e.dirty;
         });
         release();

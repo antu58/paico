@@ -1063,6 +1063,43 @@ final class ChatReplyTests: XCTestCase {
         state.beginSend(bot: bot, conversation: "s", message: "Noon", dispatch: false, agent: nil, interrupt: true)
     }
 
+    func test718CanvasRetryThroughChat() async throws {
+        let state = try await fixture()
+        state.selectReply(nil, in: "s")
+        let host = FixtureCanvasHost(account: "test")
+        state.canvasHost = host
+        _ = try host.state.open(host.lease, rev: 0, editID: nil, state: host.initial)
+        host.pending = {
+            try host.state.report(host.lease, sequence: 1, visible: true, change: .user, state: Data(#"{"focus":"B"}"#.utf8))
+        }
+        let send = try XCTUnwrap(begin(state))
+        var posts = [NSDictionary]()
+        MockProtocol.respond = { request in
+            guard request.url?.path.hasSuffix("/chat") == true else {
+                return (200, MockProtocol.json(["items":[], "cursor":"c", "sessions":[]]))
+            }
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? NSDictionary)
+            posts.append(payload)
+            let edits = try XCTUnwrap(payload["canvas_states"] as? [[String: Any]])
+            XCTAssertEqual(edits.first?["state"] as? [String:String], ["focus":"B"])
+            var row: [String: Any] = ["id":"u", "role":"user", "client_message_id":send.id, "content":"Noon"]
+            if posts.count == 2 {
+                row["canvas_ack"] = [["message_id":"c", "version":2, "edit_id":try XCTUnwrap(edits.first?["edit_id"]), "state_rev":1]]
+            }
+            return (200, MockProtocol.json(["session_id":"s", "message":row]))
+        }
+        let first = await state.deliver(send)
+        XCTAssertFalse(first)
+        XCTAssertEqual(posts.count, 1)
+        try host.state.report(host.lease, sequence: 2, visible: true, change: .user, state: Data(#"{"focus":"C"}"#.utf8))
+        let second = await state.retrySend(send.id)
+        XCTAssertTrue(second)
+        XCTAssertEqual(posts.count, 2)
+        XCTAssertEqual(posts.first, posts.last)
+        XCTAssertTrue(state.localSends.isEmpty)
+        XCTAssertEqual(try host.state.reserve("next", in: host.state.scope) {}.first?.state, Data(#"{"focus":"C"}"#.utf8))
+    }
+
     func test710ChatDoesNotReplayOn401() async throws {
         let state = try await fixture()
         var paths = [String]()

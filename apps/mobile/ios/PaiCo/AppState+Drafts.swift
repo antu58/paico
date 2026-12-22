@@ -315,6 +315,7 @@ extension AppState {
         invalidateUpload(sessionID: sessionID)
         endpoint.discardFiles(self, sessionID: sessionID)
         attachmentDrafts.removeValue(forKey: sessionID)
+        if canvasHost?.state.scope.session == sessionID { canvasHost = nil }
         localSends.removeAll { $0.sessionID == sessionID }
         unsentMessages.removeValue(forKey: sessionID)
         if replyDrafts.removeValue(forKey: sessionID) != nil { persistReplies() }
@@ -326,6 +327,7 @@ extension AppState {
             for suffix in ["", ".text", ".intents", ".replies"] { preferences.defaults.removeObject(forKey: draftScope + suffix) }
         }
         replyDrafts = [:]
+        canvasHost = nil
         localSends = []
         draftScope = nil
         attachmentDrafts = [:]

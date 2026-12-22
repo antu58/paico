@@ -189,6 +189,9 @@ final class AppState: ObservableObject {
     @Published var attachmentDrafts: [String: [PendingAttachment]] = [:]
     @Published var unsentMessages: [String: DraftText] = [:]
     @Published var replyDrafts: [String: ReplyTarget] = [:]
+    @Published var canvasHost: CanvasHost? {
+        didSet { if oldValue !== canvasHost { oldValue?.state.close() } }
+    }
     @Published var localSends: [LocalSend] = []
     var draftWrite: Task<Void, Never>?
     var draftScope: String? {

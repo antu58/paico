@@ -22,6 +22,7 @@ testFilesPreview             文件折叠、鉴权预览，检查浅色裁切和
 testFilesBatchDownload       逐项保存不覆盖、离线失败，检查深色长名称和扩展名。
 testMoveRetryThenConfirm     移动重试后仅待确认子集，检查目标和确认、取消热区。
 testArtifactVersionSwitch    切换后按版本鉴权，检查 v1 源码没有可执行内容。
+testCanvasHostedCard         受控原生作品及只读快照复用同一视图，返回后保留选择。
 testCanvasViewer             合成图片和只读 HTML 全屏，核对深浅、关闭、还原及焦点窗口。
 testCanvasBoundary           作品标记、原卡回退、非对象及超限状态。
 testCanvasHandoff            快拖、冻结、同键重试、丢 ACK、撤权、切号和冲突。
@@ -123,8 +124,15 @@ final class MessageResourceTests: XCTestCase {
             controls.fullScreen = true
         }
         try await Task.sleep(for: .milliseconds(220))
+        let mounted = controls.surface?.view
         let surface = open ? try XCTUnwrap(scene.windows.first { $0.isKeyWindow }) : window
         XCTAssertEqual(surface !== window, open)
+        if let mounted {
+            XCTAssertTrue(mounted.window === surface)
+            if let action = mounted as? UIButton, action.isUserInteractionEnabled {
+                action.sendActions(for: .touchUpInside)
+            }
+        }
         let image = UIGraphicsImageRenderer(bounds: surface.bounds).image { _ in
             XCTAssertTrue(surface.drawHierarchy(in: surface.bounds, afterScreenUpdates: true))
         }
@@ -137,7 +145,10 @@ final class MessageResourceTests: XCTestCase {
             controls.fullScreen = false
             try await Task.sleep(for: .milliseconds(100))
             XCTAssertTrue(window.isKeyWindow)
-            XCTAssertNotNil(controls.preview)
+            if let mounted {
+                XCTAssertTrue(controls.surface?.view === mounted)
+                XCTAssertTrue(mounted.window === window)
+            } else { XCTAssertNotNil(controls.preview) }
             XCTAssertEqual(controls.zoom.scale, scale)
         }
     }
@@ -498,6 +509,29 @@ private final class ResourceLoopback: URLProtocol {
 }
 
 extension MessageResourceTests {
+    func testCanvasHostedCard() async throws {
+        for mode in ["isolated", "snapshot"] {
+            let kind = mode == "snapshot" ? mode : "html"
+            let marker = #"{"schema":1,"kind":"\#(kind)","complete":true,"mode":"\#(mode)","assets":[]}"#
+            let (app, card) = try await fixture(artifact.replacingOccurrences(of: #""version":2"#,
+                with: #""version":2,"canvas":"# + marker), id: "c")
+            app.conversations[0].messages[0].status = "sent"
+            let host = FixtureCanvasHost(account: "one")
+            app.canvasHost = host
+            let controls = MessageResourceControls()
+            controls.fullScreen = true
+            try await render("hosted-" + mode, app, card, controls)
+            XCTAssertEqual(host.presentations, 1)
+            XCTAssertEqual(host.bound, mode == "isolated")
+            let frozen = try host.state.reserve("send", in: host.state.scope) {}
+            if mode == "isolated" {
+                XCTAssertEqual(frozen.first?.state, Data(#"{"focus":"B"}"#.utf8))
+                let restored = try host.state.open(host.lease, rev: 0, editID: nil, state: host.initial)
+                XCTAssertEqual(restored, frozen.first?.state)
+            } else { XCTAssertTrue(frozen.isEmpty) }
+        }
+    }
+
     func testCanvasViewer() async throws {
         let (state, card) = try await fixture(artifact, id: "c")
         let controls = MessageResourceControls()
@@ -559,6 +593,29 @@ extension MessageResourceTests {
         XCTAssertNoThrow(try CanvasState.json(Data(#"{"region":[null,0,false,{"x":0.5}]}"#.utf8)))
     }
 
+    func testCanvasSavedAndDelivered() async throws {
+        let scope = CanvasState.Scope(account: "a", session: "s")
+        let store = CanvasState(scope: scope, current: { true }, put: { _ in throw CanvasState.Issue.offline }, issue: { _ in XCTFail() })
+        let lease = CanvasState.Lease(source: ObjectIdentifier(self), origin: "isolated", message: "m", version: 1)
+        let initial = Data("{}".utf8), a = Data(#"{"focus":"A"}"#.utf8), b = Data(#"{"focus":"B"}"#.utf8)
+        _ = try store.open(lease, rev: 0, editID: nil, state: initial)
+        let frozen = try store.reserve("send", in: scope) {
+            try store.report(lease, sequence: 1, visible: true, change: .user, state: a)
+        }
+        let snap = try XCTUnwrap(frozen.first)
+        try store.report(lease, sequence: 2, visible: true, change: .user, state: b)
+        XCTAssertEqual(try store.open(lease, rev: 1, editID: snap.edit_id, state: a), b)
+        XCTAssertEqual(try store.retry("send", in: scope), frozen)
+        XCTAssertEqual(try store.open(lease, rev: 2, editID: snap.edit_id, state: a), b)
+        let receipt = CanvasState.Ack(message_id: "m", version: 1, edit_id: snap.edit_id, state_rev: 1)
+        XCTAssertTrue(store.accept("send", in: scope, receipts: [receipt]))
+        XCTAssertFalse(store.accept("send", in: scope, receipts: [receipt]))
+        let second = try store.reserve("second", in: scope) {}.first
+        XCTAssertEqual(second?.state, b)
+        XCTAssertEqual(second?.base_rev, 1)
+        store.close()
+    }
+
     func testCanvasHandoff() async throws {
         let scope = CanvasState.Scope(account: "a", session: "s")
         let store = CanvasState(scope: scope, current: { true }, put: { _ in XCTFail(); throw CanvasState.Issue.offline }, issue: { _ in XCTFail() })
@@ -613,9 +670,54 @@ extension MessageResourceTests {
         XCTAssertEqual(try store.open(lease, rev: 0, editID: nil, state: initial), state)
         let batch = try await store.freeze("key") {}
         XCTAssertEqual(batch.first?.base_rev, 1)
+        let id = try XCTUnwrap(batch.first?.edit_id)
+        XCTAssertFalse(store.accept("key", in: scope, receipts: [.init(message_id: "m", version: 1, edit_id: id, state_rev: 2)]))
+        XCTAssertTrue(store.accept("key", in: scope, receipts: [.init(message_id: "m", version: 1, edit_id: id, state_rev: 1)]))
         let later = CanvasState.Lease(source: ObjectIdentifier(self), origin: "isolated", message: "m", version: 2)
         XCTAssertEqual(try store.open(later, rev: 0, editID: nil, state: initial), initial)
         XCTAssertThrowsError(try store.retry("key", in: scope))
         XCTAssertThrowsError(try store.open(lease, rev: 0, editID: nil, state: initial))
     }
+}
+
+@MainActor final class FixtureCanvasHost: CanvasHost, CanvasSurface {
+    let state: CanvasState
+    let button = UIButton(type: .system)
+    var view: UIView { button }
+    var mode = "isolated"
+    lazy var lease = CanvasState.Lease(source: ObjectIdentifier(view), origin: "fixture", message: "c", version: 2)
+    let revision = 0
+    let savedEditID: String? = nil
+    let initial = Data(#"{"focus":"A"}"#.utf8)
+    var presentations = 0
+    var bound = false
+    var pending: (() throws -> Void)?
+    private var report: ((Int, CanvasState.Change, Data) throws -> Void)?
+
+    init(account: String) {
+        state = CanvasState(scope: .init(account: account, session: "s"), current: { true },
+                            put: { _ in throw CanvasState.Issue.offline }, issue: { _ in })
+        button.addAction(UIAction { [weak self] _ in
+            guard let self, let report = self.report else { return }
+            do {
+                try report(1, .user, Data(#"{"focus":"B"}"#.utf8))
+                self.button.setTitle("B", for: .normal)
+            } catch { XCTFail("Rejected visible fixture interaction") }
+        }, for: .touchUpInside)
+    }
+    func authorize(message: String, item: MessageResource.Item) -> CanvasSurface? {
+        guard message == "c", item.version == 2, let mode = item.canvas?.mode else { return nil }
+        self.mode = mode
+        presentations += 1
+        view.isUserInteractionEnabled = mode == "isolated"
+        button.setTitle("对比 A · B", for: .normal)
+        return self
+    }
+    func bind(_ restored: Data, report: @escaping (Int, CanvasState.Change, Data) throws -> Void) {
+        bound = true
+        self.report = report
+        button.setTitle(String(decoding: restored, as: UTF8.self), for: .normal)
+    }
+    func close() { report = nil }
+    func drain() throws { try pending?(); pending = nil }
 }

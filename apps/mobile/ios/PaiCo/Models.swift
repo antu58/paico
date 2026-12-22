@@ -1642,6 +1642,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var task_card: HandoffCard? = nil
     var id = UUID().uuidString
     var client_message_id: String? = nil
+    var canvas_ack: [CanvasState.Ack]? = nil
     var awaiting_claim: Bool? = nil
     var role: String
     var engine_switch: EngineSwitch? = nil

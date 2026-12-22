@@ -17,6 +17,79 @@ class CanvasStateTest {
                 "canvas" to json("schema" to 1, "kind" to "html", "mode" to "isolated", "complete" to true, "assets" to emptyList<String>())))))
     private fun change(raw: String = """{"focus":"A"}""") = state.change(key, grant.window, grant.instance, grant.origin, ++seq, true, true, raw)
 
+    @Test fun roundTripViaRealChatRequest() = kotlinx.coroutines.runBlocking {
+        val posts = mutableListOf<com.google.gson.JsonObject>()
+        val repo = Repository(object : Endpoint by PreviewEndpoint(true) {
+            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                assertEquals("POST", method)
+                assertEquals("/api/v1/bots/bot/chat", path)
+                posts.add(checkNotNull(body))
+                return json()
+            }
+        }, "fixture")
+        turn.post(repo)
+        assertFalse(posts.single().has("canvas_states"))
+        assertTrue(state.open(grant, 1, row(), 3, "{}"))
+        val sent = state.prepare(turn) { assertTrue(change()) }
+        sent.post(repo)
+        val edit = posts.last().rows("canvas_states").single()
+        assertEquals("A", edit.obj("state")!!.str("focus"))
+        val retry = LocalChatTurns().begin(sent).fail(sent).retry(sent.key)!!.second
+        assertFalse(retry.admit(Message.from(sent.bubble.wire())))
+        assertTrue(change("""{"focus":"B"}"""))
+        assertTrue(runCatching { state.prepare(turn.copy(key = "new")) {} }.isFailure)
+        retry.post(repo)
+        assertEquals(posts[1], posts[2])
+        fun receipt(rev: Int) = Message.from(sent.bubble.wire().apply {
+            addProperty("id", "server")
+            add("canvas_ack", gson.toJsonTree(listOf(json("message_id" to "m", "version" to 1,
+                "edit_id" to edit.str("edit_id"), "state_rev" to rev))))
+        })
+        assertFalse(retry.admit(receipt(3)))
+        assertTrue(retry.admit(receipt(4)))
+        assertFalse(retry.admit(receipt(4)))
+        assertEquals("B", state.freeze(turn.copy(key = "new")) {}.single().wire().obj("state")!!.str("focus"))
+    }
+
+    @Test fun putAndChatShareAnEdit() {
+        assertTrue(state.open(grant, 1, row(), 5, "{}"))
+        assertTrue(change())
+        clock = 301
+        val put = state.due(key)!!
+        assertNull(state.due(key))
+        val ack = CanvasAck(key, put.id, 6)
+        assertEquals(put, state.freeze(turn) {}.single())
+        assertTrue(change("""{"focus":"B"}"""))
+        assertTrue(state.receive(key, 6, put.state, put.id))
+        assertTrue(state.accepted(turn, listOf(ack)))
+        state.saved(put, ack)
+        clock += 301
+        val newer = state.due(key)!!
+        assertEquals(6, newer.base)
+        state.saved(newer, CanvasAck(key, newer.id, 7))
+        assertFalse(state.receive(key, 8, newer.state, newer.id))
+        val next = turn.copy(key = "second")
+        assertEquals(7, state.freeze(next) {}.single().base)
+        assertFalse(state.accepted(next, listOf(CanvasAck(key, newer.id, 8))))
+        assertTrue(state.accepted(next, listOf(CanvasAck(key, newer.id, 7))))
+        assertTrue(state.freeze(turn) {}.isEmpty())
+    }
+
+    @Test fun staticHasNoState() {
+        val static = row().apply {
+            obj("resource_card")!!.rows("versions").single().obj("canvas")!!.apply {
+                addProperty("mode", "snapshot")
+                addProperty("kind", "snapshot")
+            }
+        }
+        val grant = CanvasGrant(key, Any(), "static", "verified", "snapshot")
+        val parsed = Message.from(static)
+        assertTrue(parsed.canvasEligible)
+        assertTrue(grant.eligible(1, parsed.wire().apply { addProperty("session_id", key.session) }))
+        assertFalse(state.open(grant, 1, static, 0, "{}"))
+        assertFalse(Message.from(static.apply { remove("status") }).canvasEligible)
+    }
+
     @Test fun strictJson() {
         for (raw in listOf("[]", """{"a":1,"a":2}""", """{"a":NaN}""", """{"a":1e999}""",
             """{"a":-9007199254740992}""", """{"a":[[[[[[]]]]]]}""", """{"a":"${"文".repeat(171)}"}""",

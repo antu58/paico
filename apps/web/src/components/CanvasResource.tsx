@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { canvasSpec, channel, permits, type CanvasClient, type Lease } from "../api/canvasHost";
 import type { Message } from "../api/models";
+import { topDialog } from "./overlays";
 import { PreviewSurface } from "./PreviewSurface";
 
 const active=new Set<string>();
@@ -52,12 +53,15 @@ export function CanvasResource({message,client,owner,session,zh,children}:{
       if (!client.state.active(owner,session) || !frame.source || !frame.origin ||
           !permits(frame.grant,spec,owner,session,instance)) return revoke();
       const visible=()=>!signal.aborted && client.state.active(owner,session) && !document.hidden &&
-        !node.closest("[hidden],[inert]") && (!document.querySelector(":modal") || !!node.closest(":modal")) &&
+        !node.closest("[hidden],[inert]") && (!topDialog() || topDialog()!.contains(node)) &&
         !!node.getClientRects().length && node.getBoundingClientRect().bottom>0 &&
         node.getBoundingClientRect().top<innerHeight;
-      const handle=client.state.open(spec,frame.saved,()=>frame.flush(),json=>frame.restore(json));
-      detach=handle.detach;
-      const receive=channel(frame,spec,instance,visible,height=>node.style.height=height+"px",handle.edit);
+      if (spec.mode!=="isolated") client.state.revoke(spec.message_id);
+      const handle=spec.mode==="isolated"
+        ? client.state.open(spec,frame.saved,()=>frame.flush(),json=>frame.restore(json))
+        : undefined;
+      detach=handle?.detach;
+      const receive=channel(frame,spec,instance,visible,height=>node.style.height=height+"px",json=>handle?.edit(json));
       observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
       theme();
       frame.present(node,event=>{try { receive(event); } catch { revoke(); }});

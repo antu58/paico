@@ -610,9 +610,10 @@ private fun Chat(
     val waiting = remember(slot, conversation?.messages, conversation?.activeTurnId) {
         if (live == null) conversation?.let(model.liveChatStreams::waitingRow) else null
     }
-    val messages = remember(conversation?.messages, conversation?.activeTurnId, live, waiting) {
+    val reserved = local.filter { it.canvas != null }.map { it.key }
+    val messages = remember(conversation?.messages, conversation?.activeTurnId, live, waiting, reserved) {
         val queued = conversation?.waitingQueue.orEmpty().mapTo(mutableSetOf()) { it.id }
-        chatTimeline(conversation?.messages.orEmpty(), live ?: waiting).filterNot { it.id in queued }
+        chatTimeline(conversation?.messages.orEmpty(), live ?: waiting).filterNot { it.id in queued || it.role == "user" && it.clientMessageId in reserved }
     }
     val answers = remember(messages) {
         messages.filter { it.role == "user" && it.quote?.content != null }
@@ -827,7 +828,7 @@ private fun Chat(
                                         else if (text != null) SharedMarkdown(text)
                                         message.resource?.let { card ->
                                             key(model.cloudRepository, model.workspace.account?.user_id, conversation.id, card.id) {
-                                                MessageResourceCard(model, conversation.id, card, text)
+                                                MessageResourceCard(model, conversation.id, card, text, message)
                                             }
                                         }
                                         MessageAttachments(model, conversation.id, message.attachments)
