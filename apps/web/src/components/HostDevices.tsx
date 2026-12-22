@@ -18,7 +18,7 @@ const idle = () => () => {};
 
 export function useHostDevices(enabled = true) {
   const sync = hostMode && enabled ? api.hosts : undefined;
-  return useSyncExternalStore(sync?.observe ?? idle, () => sync?.confirmed);
+  return useSyncExternalStore(sync?.observe ?? idle, () => sync?.confirmed, () => undefined);
 }
 
 export function hostDeviceName(node: Node, lang: Lang) {
