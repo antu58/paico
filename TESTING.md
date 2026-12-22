@@ -122,7 +122,7 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 | --- | --- |
 | 跨功能 E2E | [记忆与设备](tests/e2e/lifeline/README.md)（Node 20+，M1–M4、C1–C6 不同于 API 编号）· [本机工作台](deploy/local/README.md) · [排队与打断](deploy/local/README.md#连发排队停止与打断验收) · [事件](tests/e2e/events/verify.py) |
 | 隔离恢复与稳定性 | [升级、账号隔离、重连、配额、并发与调度](tests/api/README.md#隔离与恢复选测) |
-| 专项 | [网关与钥匙串](tests/security) · [Linux 沙箱](runtime/bot-runtime/test-linux.sh) · [部署契约](deploy/test_contract_checks.py) · [平台同步](scripts/test_sync_platform_base.py) · [图标](tests/ui/branding/verify-icon-pack.py)。容器、数据库和 macOS 测试用户须隔离 |
+| 专项 | [网关与钥匙串](tests/security) · [Linux 沙箱](runtime/bot-runtime/test-linux.sh) · [部署契约](deploy/test_contract_checks.py) · [平台同步](scripts/test_sync_platform_base.py) · [图标](tests/ui/branding/README.md)。容器、数据库和 macOS 测试用户须隔离 |
 
 ## MCP 选测示例
 

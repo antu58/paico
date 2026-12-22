@@ -113,8 +113,8 @@ func run() throws {
         throw SyncError(message: "Delivery pack must be separate from the target asset catalog")
     }
     let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: pack.appendingPathComponent("manifest.json")))
-    guard manifest.version == "3.0.0" else {
-        throw SyncError(message: "Expected delivery pack version 3.0.0; got \(manifest.version)")
+    guard manifest.version == "4.0.0" else {
+        throw SyncError(message: "Expected delivery pack version 4.0.0; got \(manifest.version)")
     }
     // Validate every source before modifying any target files.
     let dark = try verifiedPNG("ios/AppIcon-1024-dark.png", role: .launcher, in: pack, manifest: manifest)

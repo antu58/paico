@@ -1,5 +1,5 @@
 const { execFileSync } = require("node:child_process");
-const { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } = require("node:fs");
+const { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } = require("node:fs");
 const { dirname, join, resolve } = require("node:path");
 const { desktop, root, web, npm, buildDesktop, bundleHost } = require("./package-build.cjs");
 const pkg = require("../package.json");
@@ -29,6 +29,20 @@ async function electronZip() {
     // Electron ships its release SHASUMS256 in npm. Verify cache hits offline too.
     checksums: require("electron/checksums.json"),
   });
+}
+
+// Explorer uses the EXE resource, independently of Electron's window and tray icons.
+function installWindowsIcon(executable) {
+  const { NtExecutable, NtExecutableResource, Resource, Data } = require("resedit");
+  const exe = NtExecutable.from(readFileSync(executable));
+  const resources = NtExecutableResource.from(exe);
+  const groups = Resource.IconGroupEntry.fromEntries(resources.entries);
+  if (groups.length !== 1) throw Error("Expected one Electron application icon group");
+  const { id, lang } = groups[0];
+  const icons = Data.IconFile.from(readFileSync(join(desktop, "assets/icon-light.ico"))).icons;
+  Resource.IconGroupEntry.replaceIconsForResource(resources.entries, id, lang, icons.map(icon => icon.data));
+  resources.outputResource(exe);
+  writeFileSync(executable, Buffer.from(exe.generate()));
 }
 
 function verifyEntries(entries) {
@@ -82,6 +96,7 @@ async function main() {
     const appRoot = join(resources, "app");
     python(["-m", "zipfile", "-e", zip, app]);
     renameSync(join(app, "electron.exe"), join(app, "PaiCo.exe"));
+    installWindowsIcon(join(app, "PaiCo.exe"));
     rmSync(join(resources, "default_app.asar"), { force: true });
     writeFileSync(join(resources, "skiff-build-config.json"), JSON.stringify({
       ...config, version: pkg.version, build_number: pkg.build_number,
@@ -102,7 +117,7 @@ async function main() {
   }
 }
 
-module.exports = { releasePath, verifyEntries };
+module.exports = { releasePath, verifyEntries, installWindowsIcon };
 if (require.main === module) main().catch(error => {
   console.error(error.response ? `Electron 下载失败：HTTP ${error.response.status}` : error.message);
   process.exitCode = 1;
