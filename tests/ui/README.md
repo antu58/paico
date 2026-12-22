@@ -48,7 +48,7 @@ SKIFF_QA_URL=http://127.0.0.1:4664/ python3 tests/run.py ui/chat/repeat-copy.aud
 SKIFF_QA_URL=http://127.0.0.1:4664/ python3 tests/run.py ui/chat/repeat-copy.audit.cjs electron light engine
 ```
 
-`engine` 检查普通用户不出现登录或密钥输入，核对执行设置、设备工具、单派派真实来源与档位、菜单展开和保存回显。管理台使用合成回执和内存剪贴板，检查系统默认、添加 Key、ChatGPT 设备码重复复制、断网保留原码和恢复。未连接厂商。
+`engine` 检查普通用户不出现登录或密钥输入，核对执行设置、设备工具、单派派真实来源与档位、菜单展开和保存回显。管理台使用合成回执和内存剪贴板，检查系统默认新增与编辑、思考档位必选与不可调省略、未知禁存、添加 Key、ChatGPT 设备码重复复制、断网保留原码和恢复。未连接厂商。
 
 ## 消息引用与待答
 

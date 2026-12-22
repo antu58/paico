@@ -22,7 +22,11 @@ async function operations(page,base,zh,snap,repeat) {
     if(path==="/identity-api/api/me")return send({is_admin:true});
     if(!path.startsWith(root))return route.fallback();
     const id=url.searchParams.get("account_id");
-    if(id)return send({id,models:[{id:"gemini-pro",thinking:["low","high"]}]});
+    if(id)return send({id,models:[
+      {id:"gemini-pro",thinking:["low","high","off"],exec_thinking:{state:"auto",value:"off"}},
+      {id:"fixed",exec_thinking:{state:"unsupported"}},
+      {id:"unknown",exec_thinking:{state:"unknown"}},
+    ]});
     if(path===root&&req.method()==="GET")return send(catalog);
     if(path===root+"/defaults"){
       Object.assign(catalog,req.postDataJSON());
@@ -47,11 +51,26 @@ async function operations(page,base,zh,snap,repeat) {
   const save=()=>btn(zh?"保存":"Save").click();
   await page.locator(".ops-provider-defaults .cloud-default").last().click();
   await dialog.locator("select").first().selectOption("oauth_google");
-  await dialog.locator("select").nth(1).selectOption("gemini-pro");
-  await dialog.locator("select").last().selectOption("high");
+  const model=dialog.locator("select").nth(1),level=dialog.locator("select").last();
+  await model.selectOption("gemini-pro");
+  assert.deepEqual(await level.locator("option").evaluateAll(rows=>rows.map(row=>row.value)),["low","high","off"]);
+  assert.equal(await level.inputValue(),"off");
+  await level.selectOption("high");
+  await snap("admin-default");
   await save();
   await dialog.waitFor({state:"hidden"});
   assert.deepEqual(catalog.exec,{...chat,thinking:"high"});
+  await page.locator(".ops-provider-defaults .cloud-default").last().click();
+  await level.locator("option[value=high]").waitFor({state:"attached"});
+  assert.equal(await level.inputValue(),"high");
+  await model.selectOption("unknown");
+  assert.ok(await btn(zh?"保存":"Save").isDisabled());
+  await dialog.locator(".cloud-error button").waitFor();
+  await model.selectOption("fixed");
+  assert.ok(await level.isDisabled());
+  await save();
+  await dialog.waitFor({state:"hidden"});
+  assert.deepEqual(catalog.exec,{account_id:chat.account_id,model:"fixed"});
   await btn(zh?"添加 API Key":"Add API key").click();
   await dialog.locator('input[type=password]').waitFor();
   await snap("admin-key");

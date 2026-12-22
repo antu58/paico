@@ -76,6 +76,7 @@ func TestModelPickerContract(t *testing.T) {
 	query := "?bot_id=" + bot
 	for _, route := range [][2]string{{directoryRoot, "listUserCloudAgents"}, {"/api/v1/chat-resources", "listChatResources"}} {
 		callPlatformAs(t, a, "other", "GET", route[0]+query, route[1], "", false, 404)
+		callPlatform(t, a, "GET", route[0]+"?bot_id=", route[1], "", false, 404)
 		callPlatform(t, a, "GET", route[0]+"?bot_id="+id(), route[1], "", false, 404)
 		callPlatform(t, a, "GET", route[0]+query+"&account_id="+one, route[1], "", false, 400)
 		callPlatform(t, a, "GET", route[0]+query, route[1], "", false, 200)
@@ -95,8 +96,14 @@ func TestModelPickerContract(t *testing.T) {
 		w := callPlatform(t, a, "GET", directoryRoot+query, "listUserCloudAgents", "", false, 200)
 		var v view
 		must(json.Unmarshal(w.Body.Bytes(), &v))
-		if v.Revision == "" || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "fixture-only") {
-			t.Fatal("unsafe or unversioned catalog")
+		if v.Revision == "" || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("unversioned or cacheable catalog")
+		}
+		raw := w.Body.String()
+		for _, private := range []string{"fixture-only", "example.invalid", `"email":`, `"quota":`, `"used_percent":`, `"api_key":`} {
+			if strings.Contains(raw, private) {
+				t.Fatal("private data in user catalog", private)
+			}
 		}
 		return v
 	}
@@ -150,7 +157,7 @@ func TestModelPickerContract(t *testing.T) {
 		t.Fatal("cross-user override")
 	}
 	v = change("rename", false, func() { admin("PATCH", "/"+one, `{"name":"person@example.invalid"}`, 204) })
-	if !strings.HasPrefix(v.Bot.Name, "自定义来源 · ") || strings.Contains(string(mustJSON(v)), "example.invalid") {
+	if !strings.HasPrefix(v.Bot.Name, "自定义来源 · ") {
 		t.Fatal(v)
 	}
 	offline.Store(true)
@@ -165,6 +172,11 @@ func TestModelPickerContract(t *testing.T) {
 	exec(ctx, a.db, `UPDATE bots SET chat_engine=$2 WHERE id=$1`, bot, "key_"+id())
 	if bad := read(); bad.Current.Status != "invalid" || bad.Bot.Status != "invalid" || bad.Bot.Inherited || bad.Platform.Status != "ready" {
 		t.Fatal(bad)
+	}
+	callPlatform(t, a, "PATCH", "/api/v1/bots/"+bot, "update_bots", `{"chat":null}`, false, 200)
+	callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", `{"exec":null}`, false, 204)
+	if cleared := read(); cleared.Bot != v.Chat || cleared.Current != v.Platform || cleared.Revision != v.Revision {
+		t.Fatal("cleared overrides did not resolve current platform defaults", cleared)
 	}
 	set(one)
 	v = change("disable", true, func() { admin("PATCH", "/"+one, `{"enabled":false}`, 204) })
