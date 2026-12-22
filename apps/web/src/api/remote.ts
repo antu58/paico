@@ -118,8 +118,6 @@ const blank = (): Workspace => ({
   schedule_limits: defaultScheduleLimits,
   notifications: [],
 });
-const diff = <T>(a: T[], b: T[]) =>
-  a.filter((x) => !b.some((y) => JSON.stringify(x) === JSON.stringify(y)));
 export function createRemoteApi(base: string): SkiffApi {
   const copy = (zh: string, en: string) => currentLanguage() === "zh" ? zh : en;
   const auth = new RemoteAuth(base);
@@ -664,20 +662,39 @@ export function createRemoteApi(base: string): SkiffApi {
         break;
       }
       case "bot.profile":
-        await write("/bots/" + encodeURIComponent(a.bot_id), "PATCH", a.patch); break;
       case "bot.save": {
-        const b = a.bot,
-          old = cache.bots.find((x) => x.bot_id === b.bot_id);
-        if (!old) throw Error(copy("派派不存在","Pai not found"));
-        const config = {name:b.name,avatar:old.avatar === b.avatar ? undefined : b.avatar,summary:b.summary};
-        const saved = await write("/bots/" + b.bot_id, "PATCH", config);
-        for (const skill of diff(b.skill_ids, old?.skill_ids || []))
-          await write("/bots/" + saved.id + "/skills", "POST", {
-            skill_id: skill,
-          });
-        for (const skill of diff(old?.skill_ids || [], b.skill_ids))
-          await write("/bots/" + saved.id + "/skills/" + skill, "DELETE");
-        break;
+        const identity=authIdentity(), generation=authGeneration();
+        const current=()=>{
+          if(!identity || cacheIdentity!==identity || authIdentity()!==identity ||
+            accountGeneration!==generation || authGeneration()!==generation) throw new DOMException("Account changed","AbortError");
+          const bot=cache.bots.find(b=>b.bot_id===a.bot_id);
+          if(!bot || bot.deleting_at) throw Error(copy("派派不存在","Pai not found"));
+          return bot;
+        };
+        const bot=current(), url="/bots/"+encodeURIComponent(a.bot_id), patch=a.patch;
+        if ("add" in patch) {
+          let changed=false;
+          const additions=new Set(patch.add);
+          for (const id of new Set([...additions,...patch.remove])) {
+            const add=additions.has(id);
+            if (current().skill_ids.includes(id)===add) continue;
+            if (!cache.skills.some(s=>s.skill_id===id)) throw Error(copy("技能不存在","Skill not found"));
+            if (add) await write(url+"/skills","POST",{skill_id:id});
+            else await write(url+"/skills/"+encodeURIComponent(id),"DELETE");
+            changed=true;
+          }
+          if (!changed) return cache;
+        } else {
+          const [field,value]="name" in patch ? ["name",patch.name] as const
+            : "summary" in patch ? ["summary",patch.summary] as const : ["avatar",patch.avatar] as const;
+          if (value===(bot[field]??"")) return cache;
+          await write(url,"PATCH",{[field]:value});
+        }
+        current();
+        const refreshed=await sync({domains:["bots","skills"]});
+        current();
+        if (refreshed.offline) throw Error(copy("请重新连接","Reconnect and try again"));
+        return refreshed;
       }
       case "bot.delete": await write("/bots/" + a.bot_id, "DELETE"); break;
       case "session.create": {

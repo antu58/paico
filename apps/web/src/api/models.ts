@@ -57,6 +57,7 @@ export type Node = {
   metrics?: NodeMetrics;
   working_folders?: string[];
 };
+export type SkillChanges = {add:string[]; remove:string[]};
 export type Bot = ChatDefaults & {
   bot_id: string;
   kind: "secretary" | "project" | "group_manager";
@@ -418,7 +419,7 @@ export type Action =
   | {type:"project.create";data:ProjectInput}
   | {type:"group.create";data:GroupInput}
   | { type: "bot.profile"; bot_id:string; patch: {name:string} | {summary:string} }
-  | { type: "bot.save"; bot: Bot }
+  | { type: "bot.save"; bot_id:string; patch: SkillChanges | {avatar:string} }
   | { type: "bot.delete"; bot_id: string }
   | { type: "session.create"; session: Session }
   | { type: "session.close"; session_id: string }

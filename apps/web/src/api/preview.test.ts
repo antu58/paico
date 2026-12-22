@@ -212,7 +212,7 @@ it("separates the six recommendations from the personal library and migrates old
   api=createPreviewApi(storage,0);
   expect(await api.getRecommendedSkill(id)).toMatchObject({installed:true,installed_skill_id:copy.skill_id,name:detail.name,content:detail.content});
   let state=await api.load();
-  await api.mutate({type:"bot.save",bot:{...state.bots[0],skill_ids:[copy.skill_id]}});
+  await api.mutate({type:"bot.save",bot_id:state.bots[0].bot_id,patch:{add:[copy.skill_id],remove:state.bots[0].skill_ids}});
   state=await api.mutate({type:"skill.delete",skill_id:copy.skill_id});
   expect(state.bots[0].skill_ids).toEqual([]);
   expect(await api.getRecommendedSkill(id)).toMatchObject({installed:false,installed_skill_id:undefined});
@@ -658,7 +658,8 @@ it.each(["feishu", "wechat"] as const)("keeps %s credentials through name edits 
   expect(await api.testBotConnector(bot,row.id)).toMatchObject({ok:true,status:"connected"});
   expect(await api.getBotConnectorStatus(bot,row.id)).toMatchObject({last_test_ok:true,last_tested_at:expect.any(String)});
   const before = (await api.load()).bots.find(b=>b.bot_id===bot)!;
-  await api.mutate({type:"bot.save",bot:{...before,connectors:[],name:"Updated member"}});
+  const patch={connectors:[],name:"Updated member"};
+  await api.mutate({type:"bot.profile",bot_id:before.bot_id,patch});
   expect(await api.listBotConnectors(bot)).toHaveLength(1);
   expect(storage.get("skiff.preview.v2")).not.toContain("private-");
   await api.deleteBotConnector(bot,row.id);

@@ -203,13 +203,24 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       return {...s,created_id:bot.bot_id,bots:[...s.bots,bot]};
     }
     case "bot.profile":
-      return reduceWorkspace(s,{type:"bot.save",bot:{...s.bots.find(b=>b.bot_id===a.bot_id)!,...a.patch}},lang);
     case "bot.save": {
-      const previous = s.bots.find(b=>b.bot_id===a.bot.bot_id);
-      const avatar = canonicalAvatarId(a.bot.avatar, a.bot.kind==="secretary");
-      if (avatar === ellaAvatarId && previous?.kind !== "secretary") throw Error(lang==="zh"?"这是艾拉专属头像":"This avatar is exclusive to Ella");
-      if (previous?.avatar !== a.bot.avatar && avatar !== ellaAvatarId && !mascotAvatars.includes(avatar)) throw Error(lang==="zh"?"请选择其他头像":"Choose another avatar");
-      const bot={...a.bot,avatar,connectors:previous?.connectors};
+      const previous = s.bots.find(b=>b.bot_id===a.bot_id);
+      if (!previous) throw Error(lang==="zh"?"派派不存在":"Pai not found");
+      const patch=a.patch;
+      let bot={...previous};
+      if ("add" in patch) {
+        const ids = new Set(previous.skill_ids);
+        patch.remove.forEach(id=>ids.delete(id));
+        patch.add.forEach(id=>ids.add(id));
+        bot.skill_ids=[...ids];
+      } else if ("avatar" in patch) {
+        const avatar = canonicalAvatarId(patch.avatar, previous.kind==="secretary");
+        if (avatar === ellaAvatarId && previous.kind !== "secretary") throw Error(lang==="zh"?"这是艾拉专属头像":"This avatar is exclusive to Ella");
+        if (previous.avatar !== patch.avatar && avatar !== ellaAvatarId && !mascotAvatars.includes(avatar)) throw Error(lang==="zh"?"请选择其他头像":"Choose another avatar");
+        const asset=s.avatar_pool.find(item=>item.id===avatar);
+        bot={...bot,avatar,avatar_file_id:asset?.file_id,avatar_filename:asset?.filename};
+      } else if ("name" in patch) bot.name=patch.name;
+      else bot.summary=patch.summary;
       return {...s,bots:upsert(s.bots,bot,"bot_id"),schedules:s.schedules.map(t=>({
         ...t,creator_bot_name:t.creator_bot_id===bot.bot_id?bot.name:t.creator_bot_name,
         executor_bot_name:t.executor_bot_id===bot.bot_id?bot.name:t.executor_bot_name,

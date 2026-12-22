@@ -826,9 +826,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       return true;
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
-      if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "session.retry") {
-        // A rejected route can persist a fresh choice card with actual ready alternatives.
-        try { const refreshed=await (api.sync?.(action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined)??api.load());if(epoch===authEpoch.current)setState(prev=>reconcileWorkspace(prev,refreshed)); } catch { /* retain original failure */ }
+      if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="bot.save" || action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "session.retry") {
+        // A skill batch can commit a prefix. Read it back before allowing a retry.
+        const options=action.type==="bot.save"?{domains:["bots","skills"]}
+          :action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined;
+        try {
+          const refreshed=await (api.sync?.(options)??api.load());
+          if(epoch===authEpoch.current)setState(prev=>reconcileWorkspace(prev,refreshed));
+        } catch { /* retain original failure */ }
         // An explicit expired response is authoritative even if a follow-up
         // snapshot is delayed or unavailable.
         if(action.type==="workspace.action.answer"&&e instanceof RemoteRequestError&&e.responseStatus==="expired"&&epoch===authEpoch.current)

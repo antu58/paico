@@ -1322,3 +1322,73 @@ it("ignores legacy cloud projections on full and incremental reads",async()=>{
   for(let i=0;i<3;i++)expect(await api.sync!({domains:["nodes"]})).not.toHaveProperty("cloud_setup");
   expect(api.hosts?.confirmed).toBeUndefined();
 });
+
+describe("Pai profile and skill edits",()=>{
+  async function setup(){
+    let account="owner";
+    vi.stubGlobal("sessionStorage",{getItem:(key:string)=>key==="skiff.auth.session"
+      ? JSON.stringify({loginId:account,token:"fixture",email:"fixture@example.invalid",expiresAt:Date.now()+900_000}) : null});
+    const bot={id:"pai/a",name:"Pai",summary:"Original",avatar:"first",skill_ids:["a","d"]};
+    const skills=["a","b","c","d","e"].map(id=>({id,name:id}));
+    const writes:unknown[]=[];
+    let failure="", switchAccount=false;
+    vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
+      if(url==="/api/me")return Response.json({user_id:account,subject:account});
+      if(url==="/api/v1/bot-avatars")return Response.json([]);
+      if(url.startsWith("/api/v1/workspace"))return Response.json({cursor:"now",bots:[bot],skills});
+      const body=init.body&&JSON.parse(String(init.body));
+      writes.push([init.method,url,body]);
+      if(switchAccount)account="other";
+      if(failure && body?.skill_id===failure)return new Response(null,{status:500});
+      if(init.method==="PATCH"){Object.assign(bot,body);return Response.json({id:"other-pai"});}
+      if(init.method==="POST")bot.skill_ids.push(body.skill_id);
+      if(init.method==="DELETE")bot.skill_ids=bot.skill_ids.filter(id=>!url.endsWith("/"+id));
+      return new Response(null,{status:204});
+    });
+    const api=(await import("./remote")).createRemoteApi("");
+    await api.load();
+    const edit=(add:string[],remove:string[])=>api.mutate({type:"bot.save",bot_id:bot.id,patch:{add,remove}});
+    return {api,bot,edit,writes,fail:(id:string)=>failure=id,switchAccount:()=>switchAccount=true};
+  }
+  it("merges only the intended edits with remote additions, removals and profile changes",async()=>{
+    const {api,bot,edit,writes}=await setup();
+    Object.assign(bot,{name:"Renamed",summary:"Updated",avatar:"second",skill_ids:["b","d"]});
+    await api.sync!();
+    await edit(["b"],["a"]);
+    expect(writes).toEqual([]);
+    const result=await edit(["c"],["d"]);
+    expect(writes).toEqual([["POST","/api/v1/bots/pai%2Fa/skills",{skill_id:"c"}],["DELETE","/api/v1/bots/pai%2Fa/skills/d",undefined]]);
+    expect(result.bots[0]).toMatchObject({name:"Renamed",summary:"Updated",avatar:"second",skill_ids:["b","c"]});
+  });
+  it("patches only a changed profile field and never writes skills for avatar edits",async()=>{
+    const {api,bot,writes}=await setup();
+    const bot_id=bot.id;
+    await api.mutate({type:"bot.profile",bot_id,patch:{name:bot.name}});
+    await api.mutate({type:"bot.profile",bot_id,patch:{summary:bot.summary}});
+    await api.mutate({type:"bot.save",bot_id,patch:{avatar:bot.avatar}});
+    expect(writes).toEqual([]);
+    await api.mutate({type:"bot.save",bot_id,patch:{avatar:"next"}});
+    await api.mutate({type:"bot.profile",bot_id,patch:{summary:""}});
+    expect(writes).toEqual([["PATCH","/api/v1/bots/pai%2Fa",{avatar:"next"}],["PATCH","/api/v1/bots/pai%2Fa",{summary:""}]]);
+  });
+  it("retries only outstanding changes after a partial failure and readback",async()=>{
+    const {api,edit,fail,writes}=await setup();
+    fail("c");
+    await expect(edit(["b","c"],["a"])).rejects.toMatchObject({status:500});
+    expect((await api.sync!({domains:["bots","skills"]})).bots[0].skill_ids).toEqual(["a","d","b"]);
+    fail("");
+    expect((await edit(["b","c"],["a"])).bots[0].skill_ids).toEqual(["d","b","c"]);
+    expect(writes).toEqual([
+      ...["b","c","c"].map(skill_id=>["POST","/api/v1/bots/pai%2Fa/skills",{skill_id}]),
+      ["DELETE","/api/v1/bots/pai%2Fa/skills/a",undefined],
+    ]);
+  });
+  it("stops a batch when the account changes and rejects unknown targets",async()=>{
+    const {api,edit,switchAccount,writes}=await setup();
+    await expect(api.mutate({type:"bot.save",bot_id:"gone",patch:{add:["b"],remove:[]}})).rejects.toThrow();
+    await expect(edit(["hidden"],[])).rejects.toThrow();
+    switchAccount();
+    await expect(edit(["b","c"],["d"])).rejects.toMatchObject({name:"AbortError"});
+    expect(writes).toEqual([["POST","/api/v1/bots/pai%2Fa/skills",{skill_id:"b"}]]);
+  });
+});

@@ -1916,6 +1916,65 @@ describe("member profile autosave and skill picker", () => {
     await click(document.querySelector<HTMLButtonElement>(".modal[open] .modal-footer .secondary")!);
     expect(currentMember().name).not.toBe("新秘书");
   });
+  it("does not write an untouched profile field back after another client changed it",async()=>{
+    let refresh!:()=>void;
+    vi.spyOn(api as Required<SkiffApi>,"subscribe").mockImplementation(async (_user,_signal,listener)=>{refresh=listener;});
+    const panel=await info();
+    await click(panel.querySelector<HTMLButtonElement>('[aria-label="派派更多操作"]')!);
+    await click([...document.querySelectorAll<HTMLButtonElement>(".agent-menu button")].find(b=>b.textContent==="编辑简介")!);
+    await api.mutate({type:"bot.profile",bot_id:currentMember().bot_id,patch:{summary:"Other device"}});
+    const mutate=vi.spyOn(api,"mutate");
+    await act(async()=>{refresh();await vi.advanceTimersByTimeAsync(200);});
+    expect(panel.querySelector(".member-profile p")?.textContent).toBe("Other device");
+    await click(document.querySelector<HTMLButtonElement>(".modal[open] button[type=submit]")!);
+    expect(mutate).not.toHaveBeenCalled();
+    expect(currentMember().summary).toBe("Other device");
+  });
+  it("reads partial skill writes back and lets the owner undo a committed change before retry",async()=>{
+    const panel=await info();
+    await click(panel.querySelector<HTMLButtonElement>(".member-skill-add")!);
+    const modal=document.querySelector(".skill-picker-modal")!;
+    const boxes=modal.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    await click(boxes[0]);
+    await click(boxes[1]);
+    const original=api.mutate.bind(api);
+    const mutate=vi.spyOn(api,"mutate").mockImplementationOnce(async()=>{
+      await original({type:"bot.save",bot_id:currentMember().bot_id,patch:{add:["skill-review"],remove:[]}});
+      throw Error("second write failed");
+    });
+    const submit=modal.querySelector<HTMLButtonElement>(".primary")!;
+    await click(submit);
+    expect(panel.querySelector(".compact-row")?.textContent).toContain("代码审查");
+    expect(boxes[0].checked && boxes[1].checked).toBe(true);
+    await click(boxes[0]);
+    await click(submit);
+    expect(mutate).toHaveBeenLastCalledWith({type:"bot.save",bot_id:currentMember().bot_id,patch:{add:["skill-docs"],remove:["skill-review"]}});
+    expect(currentMember().skill_ids).toEqual(["skill-docs"]);
+    expect(modal.isConnected).toBe(false);
+  });
+  it("drops queued removals and late feedback after switching Pai",async()=>{
+    await render();
+    await click(findSession("开发派派","Dev recent"));
+    const panel=await openDetails();
+    const remove=panel.querySelectorAll<HTMLButtonElement>(".compact-row button");
+    let release!:()=>void;
+    const pending=new Promise<void>(resolve=>{release=resolve;});
+    const original=api.mutate.bind(api);
+    const mutate=vi.spyOn(api,"mutate").mockImplementation(async action=>{
+      if(action.type==="bot.save")await pending;
+      return original(action);
+    });
+    await click(remove[0]);
+    await click(remove[1]);
+    await click(findSession("艾拉","Secretary chat"));
+    expect(panel.isConnected).toBe(false);
+    await act(async()=>release());
+    expect(mutate.mock.calls.map(([action])=>action).filter(action=>action.type==="bot.save")).toEqual([
+      {type:"bot.save",bot_id:"bot-orange",patch:{add:[],remove:["skill-review"]}},
+    ]);
+    expect(currentMember().skill_ids).toEqual([]);
+    expect(document.querySelector(".toast-stack")?.textContent??"").not.toContain("派派技能");
+  });
   it("opens an empty skill picker without bindings and skips unchanged saves", async () => {
     const data = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     delete data.bots.find((bot: {kind: string}) => bot.kind === "secretary").skill_ids;
@@ -2234,6 +2293,29 @@ describe("personal skill library and recommendations", () => {
     expect(install).toHaveBeenCalledTimes(2);
     expect(host.querySelector(".detail-title-row h1")?.textContent).toBe(designName);
   });
+  it("keeps the opening selection across refreshes, ignores toggles undone before saving and retries only the edit",async()=>{
+    const {bots,skills}=previewSeed();
+    const [first,second]=skills;
+    const save=vi.fn(async()=>false), close=vi.fn();
+    const renderPicker=(ids:string[])=>act(async()=>root.render(<MemberSkillsDialog bot={{...bots[0],skill_ids:ids}} skills={skills} lang="en" close={close} save={save}/>));
+    await renderPicker([first.skill_id]);
+    const boxes=document.querySelectorAll<HTMLInputElement>(".skill-picker-modal input[type=checkbox]");
+    const submit=document.querySelector<HTMLButtonElement>(".skill-picker-modal .primary")!;
+    await click(boxes[0]);
+    await click(boxes[0]);
+    await renderPicker([second.skill_id]);
+    await click(submit);
+    expect(save).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
+    await click(boxes[0]);
+    await click(submit);
+    expect(save).toHaveBeenCalledWith({add:[],remove:[first.skill_id]});
+    await renderPicker([first.skill_id,second.skill_id]);
+    expect(boxes[0].checked).toBe(false);
+    await click(submit);
+    expect(save).toHaveBeenLastCalledWith({add:[],remove:[first.skill_id]});
+    expect(close).toHaveBeenCalledOnce();
+  });
   it("protects the member picker even when its inputs bypass workspace sanitization",async()=>{
     const fixture=previewSeed();
     const internal={...fixture.skills[0],skill_id:"internal",name:"project-bootstrap",builtin:true};
@@ -2247,7 +2329,7 @@ describe("personal skill library and recommendations", () => {
     expect(checkbox.disabled).toBe(false);
     await click(checkbox);
     await click(picker.querySelector<HTMLButtonElement>(".modal-footer .primary")!);
-    expect(save).toHaveBeenCalledWith([]);
+    expect(save).toHaveBeenCalledWith({add:[],remove:[fixture.skills[0].skill_id]});
   });
 });
 
