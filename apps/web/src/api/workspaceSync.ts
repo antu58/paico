@@ -1,23 +1,40 @@
-import type {Workspace,Session,Message,Bot} from "./models";
+import type {Workspace,Session,Message,Bot,Project,ProjectGroup} from "./models";
 import { reconcileResources } from "./messageResources";
 
 const botFields = new Set<keyof Bot>([
-  "bot_id","project_relations","kind","role_type","deleting_at","last_node_id","last_engine",
+  "bot_id","kind","role_type","deleting_at","last_node_id","last_engine",
   "name","summary","avatar","avatar_file_id","avatar_filename","color","soul","skill_ids","connectors",
   "chat_engine","chat_model","chat_thinking",
 ]);
 
-// Keep identity for clean rows. Never copy an old Bot wholesale into a new snapshot.
-export function cleanBot(bot: Bot): Bot {
-  const keys = Object.keys(bot) as (keyof Bot)[];
-  if (keys.every(key => botFields.has(key))) return bot;
-  return Object.fromEntries(keys.filter(key => botFields.has(key)).map(key => [key,bot[key]])) as Bot;
+const projectFields = new Set<keyof Project>([
+  "project_id","group_id","name","description","context_note","code","created_at",
+  "archived_task_count","tasks","active_tasks","node_relations",
+]);
+const groupFields = new Set<keyof ProjectGroup>([
+  "group_id","name","description","context_note","code","created_at","updated_at","project_ids",
+]);
+
+// Keep identity for clean rows. Old snapshots must not reintroduce removed fields.
+function cleanRow<T extends object>(row: T, fields: Set<keyof T>): T {
+  const keys = Object.keys(row) as (keyof T)[];
+  if (keys.every(key => fields.has(key))) return row;
+  return Object.fromEntries(keys.filter(key => fields.has(key)).map(key => [key,row[key]])) as T;
+}
+export const cleanBot = (bot: Bot) => cleanRow(bot,botFields);
+
+function cleanRows<T extends object>(rows:T[], fields:Set<keyof T>):T[] {
+  const clean = rows.map(row => cleanRow(row,fields));
+  return clean.every((row,i) => row === rows[i]) ? rows : clean;
+}
+export function cleanWorkspace<T extends Workspace>(state: T): T {
+  const bots = cleanRows(state.bots,botFields);
+  const projects = cleanRows(state.projects,projectFields);
+  const groups = cleanRows(state.groups,groupFields);
+  return bots===state.bots && projects===state.projects && groups===state.groups ? state : {...state,bots,projects,groups};
 }
 
-export function cleanWorkspace<T extends Workspace>(state: T): T {
-  const bots = state.bots.map(cleanBot);
-  return bots.every((bot,i) => bot === state.bots[i]) ? state : {...state,bots};
-}
+export const retiredProjectCard = (kind?: string) => kind === "project-bootstrap" || kind === "project-relation";
 
 // Snapshot equality ignores object insertion order but preserves array order.
 // A heartbeat or reconnect that carries no new facts must not replace state.

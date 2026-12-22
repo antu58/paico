@@ -13,7 +13,6 @@ import { UserAvatar } from "./UserAvatar";
 import { memberDisplayName } from "../api/memberNames";
 import {
   TaskQuestion,
-  ProjectRelationQuestion,
   QuestionOptions,
 } from "./QuestionCard";
 import { cleanClientError } from "../api/clientErrors";
@@ -21,7 +20,7 @@ import { AgentApproval } from "./AgentApproval";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ArrowUp, ChevronRight, Sparkles,
+  ArrowUp, Sparkles,
   MoreHorizontal,
   Square,
   PanelLeftOpen,
@@ -214,9 +213,9 @@ export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSumm
     {detail || (lang==="zh"?"暂无执行说明":"No execution details")}
   </ActivityDisclosure>;
 }
-export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,connectorSyncVersion=0,openConnectorSession}: {
+export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,draftSessionIds=[],draftPreviews,localRows,connectorApi,connectorSyncVersion=0,openConnectorSession}: {
   historyOpened?:()=>void;
-  phone?:boolean;bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;localRows?:Session[];
+  phone?:boolean;bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;localRows?:Session[];
   connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; openConnectorSession?: (id: string) => Promise<boolean>;
 }) {
   const zh=lang==="zh",[tab,setTab]=useState<"info"|"sessions">("info"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
@@ -265,16 +264,6 @@ export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,c
       } else saveFailed("profile");
     } finally {setSaving(false);}
   }
-  const projects=state.projects.filter(p=>p.bot_ids.includes(bot.bot_id));
-  const groups=state.groups.filter(g=>(g.direct_bot_ids||[]).includes(bot.bot_id));
-  const links = [
-    ...projects.map(item=>({key:item.project_id,item,open:()=>openProject(item.project_id)})),
-    ...groups.map(item=>({key:item.group_id,item,open:()=>openGroup(item.group_id)})),
-  ];
-  const role = (item:typeof links[number]["item"])=>{
-    const description = item.members?.find(m=>m.bot_id===bot.bot_id)?.relation_description;
-    return description && <small>{description}</small>;
-  };
   const choice = <HostProfile key={"profile-"+bot.bot_id} id={bot.bot_id} lang={lang}/>;
   const mounted = state.skills.filter(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id));
   const skills = <Section title={zh?"技能":"Skills"} action={<IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/>{phone && (zh?"添加":"Add")}</IconButton>}>
@@ -314,33 +303,11 @@ export function BotPanel({historyOpened,lang="zh",phone=false,bot,state,mutate,c
         {editError&&<p className="member-save-error" role="alert">{editError}</p>}
       </Modal>}
       {avatarOpen&&<Modal title={zh?"选择派派头像":"Choose avatar"} close={()=>setAvatarOpen(false)}><AvatarPicker ella={bot.kind==="secretary"} lang={lang} value={bot.avatar} pool={state.avatar_pool} onChange={async avatar=>{const asset=state.avatar_pool.find(a=>a.id===avatar);if(await saveBot(current=>({...current,avatar,avatar_file_id:asset?.file_id,avatar_filename:asset?.filename}),"avatar"))setAvatarOpen(false);}}/></Modal>}
-      {phone ? <>
-        <div className="pai-config">
-          {choice}
-          <div className="pai-setting"><Sparkles size={20}/>{skills}</div>
-          {connectors}
-        </div>
-        <h3 className="pai-project-title">{zh?"参与的项目":"Projects"} <small>{projects.length}</small>
-          {groups.length > 0 && <small>{zh?"· 项目组":"· Groups"} {groups.length}</small>}
-        </h3>
-        <div className="pai-projects">
-          {links.map(({key, item, open})=><button key={key} onClick={open}>
-            <span><strong>{item.name}</strong><small>{item.code}</small></span><ChevronRight size={16}/>
-            {role(item)}
-          </button>)}
-          {!links.length&&<p className="section-empty">{zh?"暂无关联项目":"No linked projects"}</p>}
-        </div>
-      </> : <>
+      {phone ? <div className="pai-config">
         {choice}
-        {skills}
-        <Section title={zh?"参与的项目":"Projects"}>
-          <div className="member-project-chips">{links.map(({key,item,open})=><button key={key} className="secondary" onClick={open}>
-            <code>{item.code}</code> {item.name}{role(item)}
-          </button>)}</div>
-          {!links.length&&<p className="section-empty">{zh?"暂无关联项目":"No linked projects"}</p>}
-        </Section>
+        <div className="pai-setting"><Sparkles size={20}/>{skills}</div>
         {connectors}
-      </>}
+      </div> : <>{choice}{skills}{connectors}</>}
       {skillsOpen&&<MemberSkillsDialog bot={bot} skills={state.skills} lang={lang} close={()=>setSkillsOpen(false)} save={ids=>saveBot(current=>({...current,skill_ids:ids}))}/>}
     </>}</div>
   </aside>;
@@ -837,8 +804,6 @@ export function BotView({
       draftSessionIds={draftSessionIds}
       draftPreviews={draftPreviews}
       localRows={newDrafts.filter(s => draftPreviews?.has(s.session_id))}
-      openProject={openProject}
-      openGroup={openGroup}
       connectorApi={connectorApi}
       connectorSyncVersion={connectorSyncVersion}
       openConnectorSession={openConnectorSession}
@@ -1010,7 +975,6 @@ export function BotView({
                         card={{...m.question_card.worker_decision,node_name:nodeNameForId(state.nodes,m.question_card.worker_decision.node_id,m.question_card.worker_decision.node_name||"",lang)}}
                         lang={lang} disabled={!ref || disabled || Boolean(running)}
                         submit={(option_id,custom_input)=>mutate({...ref!,type:"worker.decision",session_id:session.session_id,worker_id:m.question_card!.worker_decision!.worker_id,question_id:m.question_card!.worker_decision!.question_id,option_id,custom_input},()=>{})}/>}
-                    {m.question_card?.kind==="project-relation"&&!m.card_status&&<ProjectRelationQuestion card={m.question_card} lang={lang} disabled={!ref || disabled || !session.needs_you} submit={(proposal_id,choice)=>mutate({...ref!,type:"project.relation.answer",session_id:session.session_id,proposal_id,choice})}/>}
                     {!question && m.question_card?.kind==="item-decision" && ref && <TaskQuestion lang={lang} card={m.question_card}
                       source={memberDisplayName(bot,lang)} status={m.card_status}
                       submit={(decision,cancel,expected_version)=>mutate({...ref,type:"task.answer",expected_version,decision,cancel})}/>}

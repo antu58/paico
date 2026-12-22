@@ -86,7 +86,7 @@ export function useComposerMentions(
           aria-selected={selected === i} ref={selected === i ? active : null}
           onPointerDown={e => e.preventDefault()} onMouseMove={() => setIndex(i)} onClick={() => choose(bot)}>
           <Avatar bot={bot} size={20} /><span>{names[i]}</span>
-          {counts.get(names[i])! > 1 && <small>{workspace.projects.find(p => p.bot_ids.includes(bot.bot_id))?.name}</small>}
+          {counts.get(names[i])! > 1 && <small>{bot.summary}</small>}
         </button>
       ))}
     </div>

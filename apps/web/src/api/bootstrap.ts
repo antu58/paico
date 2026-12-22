@@ -19,9 +19,7 @@ export function previewRoute(state:Workspace,bot:Bot,explicit?:string,_explicitE
 export function previewCreateProject(state:Workspace,data:ProjectInput):Workspace {
  const name=data.name.trim(); if(!name)throw Error("请填写项目名称");
  const project_id=uid("project"),n=state.project_code_next||state.projects.length+1,code="P-"+String(n).padStart(3,"0");
- const bot_ids=[...new Set([...(data.bot_ids||[]),...(data.member_relations||[]).map(m=>m.bot_id)])];
- const members=bot_ids.map(bot_id=>({bot_id,relation_description:data.member_relations?.find(m=>m.bot_id===bot_id)?.relation_description||""}));
- return {...state,project_code_next:n+1,projects:[...state.projects,{...data,name,code,project_id,bot_ids,members,created_at:now()}],groups:state.groups.map(g=>g.group_id===data.group_id?{...g,project_ids:[...g.project_ids,project_id]}:g),created_id:project_id};
+ return {...state,project_code_next:n+1,projects:[...state.projects,{...data,name,code,project_id,created_at:now()}],groups:state.groups.map(g=>g.group_id===data.group_id?{...g,project_ids:[...g.project_ids,project_id]}:g),created_id:project_id};
 }
 export function previewGroup(state:Workspace,data:GroupInput):Workspace{
  const projects=state.projects.filter(p=>data.project_ids.includes(p.project_id)&&!p.group_id);
@@ -29,5 +27,5 @@ export function previewGroup(state:Workspace,data:GroupInput):Workspace{
  const name=data.name.trim()||(projects.length?projects.map(p=>p.name).join(" · ").slice(0,30).replace(/项目$/,"")+"项目组":"");if(!name)throw Error("请填写项目组名称");
  const group_id=uid("group"),n=state.group_code_next||state.groups.length+1,code="PG-"+String(n).padStart(3,"0");
  const description=data.description.trim()||projects.map(p=>p.description?p.name+"："+p.description:p.name).join("；");
- return {...state,group_code_next:n+1,groups:[...state.groups,{...data,name,description,group_id,code,direct_bot_ids:[...new Set([...(data.bot_ids||[]),...(data.member_relations||[]).map(m=>m.bot_id)])],members:data.member_relations||[],created_at:now(),updated_at:now()}],projects:state.projects.map(p=>data.project_ids.includes(p.project_id)?{...p,group_id}:p),created_id:group_id};
+ return {...state,group_code_next:n+1,groups:[...state.groups,{...data,name,description,group_id,code,created_at:now(),updated_at:now()}],projects:state.projects.map(p=>data.project_ids.includes(p.project_id)?{...p,group_id}:p),created_id:group_id};
 }

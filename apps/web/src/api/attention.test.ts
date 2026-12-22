@@ -5,15 +5,12 @@ import { createPreviewApi } from "./preview";
 import { emptySession } from "./sessions";
 import type { Action, Message } from "./models";
 
-it.each(["project", "task", "execution"] as const)("retains the pending %s card across a new turn and settles the exact original message", async kind => {
+it.each(["task", "execution"] as const)("retains the pending %s card across a new turn and settles the exact original message", async kind => {
   const state = previewSeed(), session = emptySession("followup", state.bots[0].bot_id);
   const message: Message = {message_id:"pending",created_at:new Date().toISOString(),role:"assistant",content:""};
   const binding = {task_id:"task",activity_id:message.message_id};
   let action: Action;
-  if (kind === "project") {
-    message.question_card = {...binding,kind:"project-relation",relation:{proposal_id:"proposal",action:"create_and_link",name:"New project",relation_description:"Review"}};
-    action={...binding,type:"project.relation.answer",session_id:"followup",proposal_id:"proposal",choice:"skip"};
-  } else if (kind === "task") {
+  if (kind === "task") {
     message.question_card={...binding,kind:"item-decision",title:"Review",version:1};
     action={...binding,type:"task.answer",expected_version:1,decision:"",cancel:true};
   } else {

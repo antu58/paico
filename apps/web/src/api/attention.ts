@@ -14,7 +14,7 @@ export function workspaceActionLabel(action: WorkspaceAction["action"], lang: La
 
 export function hasPendingCard(message: Message): boolean {
   if (message.card_status) return false;
-  return Boolean(message.execution_route || ["workspace-action", "item-decision", "project-relation", "worker-decision", "agent-approval"].includes(message.question_card?.kind || ""));
+  return Boolean(message.execution_route || ["workspace-action", "item-decision", "worker-decision", "agent-approval"].includes(message.question_card?.kind || ""));
 }
 
 export function needsAttention(messages: Message[]): boolean {

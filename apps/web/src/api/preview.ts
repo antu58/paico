@@ -1,4 +1,4 @@
-import { cleanWorkspace } from "./workspaceSync";
+import { cleanWorkspace, retiredProjectCard } from "./workspaceSync";
 import { memoryStatusPayload } from "./memorySaveStatus";
 import { previewDeviceTools } from "./deviceTools";
 import { previewSearch } from "./previewSearch";
@@ -8,7 +8,7 @@ import { memberDisplayName } from "./memberNames";
 import { hasPendingCard, needsAttention } from "./attention";
 import { isUploadComputer } from "./deviceFiles";
 import { publicWorkspace } from "./publicWorkspace";
-import { type Action, type Bot, type ProjectTask, type ProjectActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type QuestionCard, type RelationProposal, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
+import { type Action, type Bot, type ProjectTask, type ProjectActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
 import { sha256 as hashSha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import {
@@ -153,7 +153,7 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   webTasks[2].activities.push(layoutWorker);
   return {...s,task_code_next:11,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks:[...webTasks,...serverTasks],
     closed_project_tasks:[task(5,"task-preview-history","project-web",t("完成任务接口接入","Connect task endpoints"),t("接口和数据契约已验证。","API and data contracts verified."),"done")],
-    projects:s.projects.map(p=>({...p,archived_task_count:p.project_id==="project-web"?1:0,bot_ids:p.project_id==="project-server"?[...p.bot_ids,bot_id]:p.bot_ids,tasks:p.project_id==="project-web"?webTasks:p.project_id==="project-server"?serverTasks:[],
+    projects:s.projects.map(p=>({...p,archived_task_count:p.project_id==="project-web"?1:0,tasks:p.project_id==="project-web"?webTasks:p.project_id==="project-server"?serverTasks:[],
       active_tasks:p.project_id==="project-web"?[...(p.active_tasks||[]),{worker_id:run.id,project_id:p.project_id,project_code:p.code!,project_name:p.name,bot_id,bot_name:webTasks[0].bot_name!,node_id:node.node_id,node_name:node.alias||node.name,session_id,session_title:session.title,title:webTasks[0].title,description:run.summary,status:"running",created_at:at,updated_at:at,started_at:at}]:p.active_tasks,
       node_relations:p.project_id==="project-web"?[{project_id:p.project_id,node_id:node.node_id,node_name:node.alias||node.name,relation_description:t("界面开发与发布前视觉验收","UI development and pre-release visual review")}]:[]}))
   };
@@ -218,7 +218,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     case "bot.delete": {
       const bot=s.bots.find(b=>b.bot_id===a.bot_id);if(!bot)throw Error(lang==="zh"?"派派不存在":"Pai not found");if(bot.kind==="secretary")throw Error(lang==="zh"?`${memberDisplayName(bot,lang)}不可删除`:`${memberDisplayName(bot,lang)} cannot be deleted`);
       if(s.workers.some(w=>w.bot_id===a.bot_id&&(w.status==="running"||w.status==="queued"||w.status==="waiting_user")))throw Error("ACTIVE_WORKERS_EXIST: 仍有任务正在执行，请等待完成或停止后再删除");
-      return {...releasePreviewAttachments(s,{bot_id:a.bot_id}),bots:s.bots.filter(b=>b.bot_id!==a.bot_id),sessions:s.sessions.filter(x=>x.bot_id!==a.bot_id),workers:s.workers.filter(x=>x.bot_id!==a.bot_id),projects:s.projects.map(p=>({...p,bot_ids:p.bot_ids.filter(id=>id!==a.bot_id)})),groups:s.groups.map(g=>({...g,direct_bot_ids:g.direct_bot_ids?.filter(id=>id!==a.bot_id)})),schedules:s.schedules.filter(t=>t.executor_bot_id!==a.bot_id).map(t=>t.creator_bot_id===a.bot_id?{...t,creator_bot_id:null}:t)};
+      return {...releasePreviewAttachments(s,{bot_id:a.bot_id}),bots:s.bots.filter(b=>b.bot_id!==a.bot_id),sessions:s.sessions.filter(x=>x.bot_id!==a.bot_id),workers:s.workers.filter(x=>x.bot_id!==a.bot_id),schedules:s.schedules.filter(t=>t.executor_bot_id!==a.bot_id).map(t=>t.creator_bot_id===a.bot_id?{...t,creator_bot_id:null}:t)};
     }
     case "project.create":return previewCreateProject(s,a.data);
     case "group.create":return previewGroup(s,a.data);
@@ -374,24 +374,6 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       return {...s,projects:upsert(s.projects,a.project,"project_id"),groups:s.groups.map(g=>({...g,project_ids:a.project.group_id===g.group_id?[...new Set([...g.project_ids,a.project.project_id])]:g.project_ids.filter(id=>id!==a.project.project_id)}))};
     case "project.delete":
       return {...s,projects:s.projects.filter(p=>p.project_id!==a.project_id),groups:s.groups.map(g=>({...g,project_ids:g.project_ids.filter(id=>id!==a.project_id)}))};
-    case "project.relation.answer": {
-      const session=s.sessions.find(x=>x.session_id===a.session_id);
-      const pending = session?.messages.find(m => matchesDecision(m,a) && m.question_card?.kind === "project-relation" && m.question_card.relation?.proposal_id === a.proposal_id);
-      const proposal = pending?.question_card?.relation;
-      if(!session?.needs_you||!proposal||proposal.proposal_id!==a.proposal_id)throw Error("项目关系确认已失效");
-      if(!relationCard(proposal).fields![0].options.some(o=>o.id===a.choice))throw Error("无效选择");
-      let next=s,code=proposal.code||"",text="已取消项目关系调整。";
-      if(a.choice==="create_and_link") {next=previewCreateProject(s,{name:proposal.name||proposal.existing_name||"新项目",description:proposal.description||"",context_note:proposal.context_note||"",member_relations:[{bot_id:session.bot_id,relation_description:proposal.relation_description}]});code=next.projects.at(-1)?.code||"";text=`已创建并关联 [${code}]。`;}
-      else if(a.choice!=="skip") {
-        const p=s.projects.find(p=>p.code===code),g=s.groups.find(g=>g.code===code),unlink=a.choice==="unlink";
-        if(!p&&!g)throw Error("项目不存在");
-        const patch=<T extends {members?:import("./models").MemberRelation[]}>(entity:T,ids:string[])=>({...entity,members:[...(entity.members||[]).filter(m=>m.bot_id!==session.bot_id),...(!unlink?[{bot_id:session.bot_id,relation_description:proposal.relation_description,direct:true}]:[])],ids:unlink?ids.filter(id=>id!==session.bot_id):[...new Set([...ids,session.bot_id])]});
-        if(p){const {ids,...fields}=patch(p,p.bot_ids);next={...s,projects:s.projects.map(x=>x===p?{...fields,bot_ids:ids}:x)};}
-        else if(g){const {ids,...fields}=patch(g,g.direct_bot_ids||[]);next={...s,groups:s.groups.map(x=>x===g?{...fields,direct_bot_ids:ids}:x)};}
-        text=`${unlink?"已解除关联":"已关联"} [${code}]。`;
-      }
-      const ts=now();return {...next,sessions:next.sessions.map(x=>x.session_id===session.session_id?{...x,needs_you:needsAttention(x.messages.filter(m => m !== pending)),unread_count:x.unread_count+1,updated_at:ts,last_message_at:ts,last_message_preview:text,messages:[...x.messages.map(m=>m===pending?{...m,card_status:a.choice==="skip"?"canceled" as const:"confirmed" as const}:m),{message_id:uid("msg"),role:"assistant",content:text,created_at:ts}]}:x)};
-    }
     case "worker.decision": {
       const session = s.sessions.find(x => x.session_id === a.session_id);
       const message = session?.messages.find(m => matchesDecision(m,a) && m.question_card?.kind === "worker-decision" &&
@@ -526,25 +508,6 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
 function cancelCard(s:Workspace,id:string,messageID:string,content:string):Workspace {
  const ts=now();return {...s,sessions:s.sessions.map(x=>x.session_id===id?{...x,needs_you:needsAttention(x.messages.filter(m => m.message_id !== messageID)),updated_at:ts,last_message_at:ts,last_message_preview:content,messages:[...x.messages.map(m=>m.message_id===messageID?{...m,card_status:"canceled" as const}:m),{message_id:uid("msg"),role:"assistant",content,created_at:ts}]}:x)};
 }
-function alignProjectRelations(next:Workspace):Workspace {
-  const projects=next.projects.map(p=>({...p,members:p.bot_ids.map(bot_id=>({...p.members?.find(m=>m.bot_id===bot_id),bot_id,relation_description:p.members?.find(m=>m.bot_id===bot_id)?.relation_description||""}))}));
-  const groups=next.groups.map(g=>{const direct=g.direct_bot_ids||[],bot_ids=[...new Set([...direct,...projects.filter(p=>p.group_id===g.group_id).flatMap(p=>p.bot_ids)])];return {...g,bot_ids,members:bot_ids.map(bot_id=>({bot_id,direct:direct.includes(bot_id),relation_description:direct.includes(bot_id)?g.members?.find(m=>m.bot_id===bot_id)?.relation_description||"":""}))};});
-  return {...next,projects,groups,bots:next.bots.map(b=>{
-    return {...b,project_relations:[...projects.filter(p=>p.code&&p.bot_ids.includes(b.bot_id)).map(p=>({entity_id:p.project_id,kind:"project" as const,project_id:p.project_id,code:p.code!,name:p.name,relation_description:p.members.find(m=>m.bot_id===b.bot_id)?.relation_description||""})),...groups.filter(g=>g.code&&g.direct_bot_ids?.includes(b.bot_id)).map(g=>({entity_id:g.group_id,kind:"project_group" as const,group_id:g.group_id,code:g.code!,name:g.name,relation_description:g.members.find(m=>m.bot_id===b.bot_id)?.relation_description||""}))]};
-  })};
-}
-function relationCard(p:RelationProposal):QuestionCard {
- const options=p.action==="link_existing"?[{id:"link_existing",label:`关联到已有项目 [${p.code}] ${p.existing_name}`}]:[];
- options.push(p.action==="unlink"?{id:"unlink",label:"确认解除关联"}:{id:"create_and_link",label:"新建并关联"},{id:"skip",label:"暂不关联"});
- return {kind:"project-relation",title:"确认项目关系",name:p.existing_name||p.name||"",description:p.relation_description,relation:p,fields:[{id:"choice",label:"确认项目关系",mode:"single",options}]};
-}
-function previewProposal(state:Workspace,content:string):QuestionCard|undefined {
- if(!/负责|参与|加入|关联|退出|不再负责|开始为/.test(content))return;
- const match=[...state.projects,...state.groups].find(p=>content.toLowerCase().includes(p.name.toLowerCase())||(p.code&&content.toUpperCase().includes(p.code)));
- if(!match){const name=content.match(/(?:有个|有一个|新建|创建)([^，。；,;]{1,80}?)项目/)?.[1]?.trim();if(name&&!/退出|不再负责|解除关联/.test(content))return relationCard({proposal_id:uid("proposal"),action:"create_and_link",name,relation_description:content.split(/负责|开始为|参与/).at(-1)?.trim()||""});return;}
- const unlink=/退出|不再负责|解除关联/.test(content),relation=content.split(/负责|开始为|参与/).at(-1)?.trim()||"";
- return relationCard({proposal_id:uid("proposal"),action:unlink?"unlink":"link_existing",code:match.code,existing_name:match.name,name:match.name,relation_description:unlink?"":relation});
-}
 type PreviewIncomingMessage = {botId:string; connectorId:string; externalChatId:string; senderId:string; text:string};
 type PreviewApi = SkiffApi & {receivePreviewIM(message: PreviewIncomingMessage): Session};
 
@@ -561,6 +524,13 @@ const previewFields = new Set<keyof PreviewWorkspace | "preview_format">([
 function restorePreviewWorkspace(state: PreviewWorkspace) {
   const keys = Object.keys(state) as (keyof PreviewWorkspace)[];
   const known = keys.filter(k => previewFields.has(k));
+  const sessions = state.sessions.map(session => {
+    if (!session.messages.some(m => retiredProjectCard(m.question_card?.kind))) return session;
+    const messages = session.messages.map(m => retiredProjectCard(m.question_card?.kind)
+      ? {...m,question_card:undefined,card_status:"expired" as const} : m);
+    return {...session,messages,needs_you:needsAttention(messages)};
+  });
+  if (sessions.some((row,i)=>row!==state.sessions[i])) state = {...state,sessions};
   return cleanWorkspace(known.length === keys.length ? state :
     Object.fromEntries(known.map(k => [k,state[k]])) as PreviewWorkspace);
 }
@@ -585,16 +555,14 @@ export function createPreviewApi(
 
   function withDrafts(state:PreviewWorkspace):PreviewWorkspace {
     return publicWorkspace({...state,sessions:state.sessions.map(s=>{
-      const hasOldCard=s.messages.some(m=>m.question_card?.kind==="project-bootstrap");
       const messages=s.messages.map(m=>{
-        if (m.question_card?.kind === "project-bootstrap") return {...m,question_card:undefined,card_status:"expired" as const};
         const card = m.question_card ?? m.execution_route;
         if (!card || card.task_id || card.activity_id || !hasPendingCard(m)) return m;
         const binding = {task_id:"task-"+m.message_id, activity_id:m.message_id};
         return m.question_card ? {...m,question_card:{...m.question_card,...binding}}
           : {...m,execution_route:{...m.execution_route!,...binding}};
       });
-      return {...s,messages,draft_attachments:(state.attachment_drafts||[]).filter(d=>d.session_id===s.session_id).map(d=>d.attachment),needs_you:hasOldCard?needsAttention(messages):s.needs_you};
+      return {...s,messages,draft_attachments:(state.attachment_drafts||[]).filter(d=>d.session_id===s.session_id).map(d=>d.attachment)};
     })});
   }
   function load(): PreviewWorkspace {
@@ -634,7 +602,7 @@ export function createPreviewApi(
           avatar_pool:seed.avatar_pool,
           bots:state.bots.map(b=>({...b,avatar:canonicalAvatarId(b.avatar,b.kind==="secretary"),name:({"项目管理 Bot":"项目经理","项目组管理者 Bot":"项目总监","开发 Bot":"开发","产品 Bot":"产品","设计 Bot":"设计","测试 Bot":"测试","运维 Bot":"运维","增长 Bot":"增长","自定义 Bot":"自定义派派"} as Record<string,string>)[b.name]||b.name,summary:b.summary??memberSummary(b.role_type),kind:b.kind==="secretary"?"secretary":"project"})),
           projects:state.projects.map((p,i)=>({...p,archived_task_count:state.closed_project_tasks?.filter(t=>t.project_id===p.project_id).length,code:p.code||"P-"+String(i+1).padStart(3,"0"),created_at:p.created_at||seed.projects.find(x=>x.project_id===p.project_id)?.created_at})),
-          groups:state.groups.map((g,i)=>({...g,code:g.code||"PG-"+String(i+1).padStart(3,"0"),direct_bot_ids:g.direct_bot_ids||[]})),
+          groups:state.groups.map((g,i)=>({...g,code:g.code||"PG-"+String(i+1).padStart(3,"0")})),
           project_code_next:state.project_code_next||state.projects.length+1,group_code_next:state.group_code_next||state.groups.length+1,
           nodes: state.nodes.map((node) => {
             const example = seed.nodes.find((n) => n.node_id === node.node_id);
@@ -813,8 +781,7 @@ export function createPreviewApi(
     const agent=s.nodes.flatMap(n=>n.agents.map(a=>({...a,node:n}))).find(a=>a.agent_id===req.agent_id);
     const pending=session.messages.some(hasPendingCard);
     const creation=!hasLocalFiles&&bot&&bot.kind==="secretary"&&parsePaiCreationMessage(content);
-    const relation=hasLocalFiles||pending||creation?undefined:previewProposal(s,content);
-    const route=!pending&&!creation&&!relation&&bot?.kind==="project"&&req.dispatch?previewRoute(s,bot,s.nodes.find(n=>content.includes(nodeDisplayName(n))||content.includes(n.name))?.node_id):undefined;
+    const route=!pending&&!creation&&bot?.kind==="project"&&req.dispatch?previewRoute(s,bot,s.nodes.find(n=>content.includes(nodeDisplayName(n))||content.includes(n.name))?.node_id):undefined;
     const zh=currentLanguage()==="zh";
     let creationReply: string | undefined;
     if(creation&&s.account){
@@ -827,7 +794,7 @@ export function createPreviewApi(
         `已为你创建 **${member.name}**。\n\n**自我介绍**\n\n${member.summary}\n\n我已将你的完整描述写入 TA 的自我认知。你现在可以在派派列表中找到 TA，直接开始对话。`:
         `I've created **${member.name}** for you.\n\n**Introduction**\n\n${member.summary}\n\nYour full description is part of this Pai’s self-identity. You can find your new Pai in the list and start a chat.`;
     }
-    const response=creationReply??(relation?"请确认项目关系。":route?route.message:
+    const response=creationReply??(route?route.message:
       zh?"收到，我会先确认目标和交付范围，再整理需要核对的内容，方便你随时跟进。\n\n**本地预览模式**：当前不会调用真实模型。\n\n"+
       (req.dispatch?"设备："+(agent?nodeDisplayName(agent.node,currentLanguage()):"未选择")+"。":"")+"连接后端后，将在这里实时呈现回复、任务状态与待确认事项。":
       "Got it. I'll review the goals and deliverables, then organize the details that need checking so you can follow along.\n\n**Local preview**: no real model is called.\n\n"+
@@ -849,9 +816,9 @@ export function createPreviewApi(
       if(!latest||latest.active_turn_id!==turn)throw new RemoteRequestError("会话已重置或删除",409,messageId);
       const timestamp=now();
       const reply:Message={message_id:uid("msg"),turn_id:turn,reply_to_message_id:messageId,role:"assistant",status:"sent",
-        content:response,question_card:relation,execution_route:route,created_at:timestamp};
+        content:response,execution_route:route,created_at:timestamp};
       const updated:Session={...latest,status:backgroundRunning(current,latest)?"running":"idle",active_turn_id:null,
-        unread_count:latest.unread_count+1,needs_you:Boolean(relation||route||needsAttention(latest.messages)),updated_at:timestamp,last_message_at:timestamp,
+        unread_count:latest.unread_count+1,needs_you:Boolean(route||needsAttention(latest.messages)),updated_at:timestamp,last_message_at:timestamp,
         last_message_preview:response.slice(0,160),messages:[...latest.messages.map(m=>m.message_id===messageId?{...m,status:"sent"}:m),reply]};
       publishSession(current,updated);
       if(streams.get(sessionId)?.turn_id===turn)streams.delete(sessionId);
@@ -1099,7 +1066,7 @@ export function createPreviewApi(
       if(action.type==="session.stop"||action.type==="session.queue.cancel"||action.type==="session.queue.interrupt")return mutateQueue(action);
       const previous={...load(),created_id:undefined};
       let reduced:PreviewWorkspace;
-      try{reduced=alignProjectRelations(reduceWorkspace({...previous,has_active_workers:undefined},action,currentLanguage()));}
+      try{reduced=reduceWorkspace({...previous,has_active_workers:undefined},action,currentLanguage());}
       catch(e){
         if(action.type==="workspace.action.answer"&&e instanceof RemoteRequestError&&e.responseStatus==="expired"){
           save({...previous,sessions:previous.sessions.map(chat=>{

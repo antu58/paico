@@ -966,12 +966,17 @@ describe("member sidebar navigation", () => {
     expect(findSession("艾拉", "Secretary chat")).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(1);
   });
-  it("defaults to three-day-old history on entering a Pai from a project", async () => {
+  it("defaults to three-day-old history on entering a Pai from a project task owner avatar", async () => {
+    const state: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    const project = state.projects.find(p=>p.project_id==="project-notes")!;
+    const task = previewStage2("zh").tasks![0];
+    project.tasks = [{...task,project_id:project.project_id,bot_id:"bot-research",session_id:"Research history",activities:[]}];
+    localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
     await render();
     await click(titleButton("项目"));
     await click([...host.querySelectorAll<HTMLButtonElement>(".project-card-open")].find(b => b.textContent?.includes("个人知识库"))!);
     await click(document.querySelector<HTMLButtonElement>(".project-detail-switch .task-filters button:last-child")!);
-    await click([...document.querySelectorAll<HTMLButtonElement>(".project-member")].find(b => b.textContent?.includes("研究员"))!);
+    await click(document.querySelector<HTMLButtonElement>('.project-drawer-avatars button[aria-label="研究员"]')!);
     expect(heading()).toBe("研究员");
     expect(selected()).toBe("Research history");
     expect(tab("Research history").getAttribute("aria-selected")).toBe("true");
@@ -1074,7 +1079,7 @@ describe("member sidebar navigation", () => {
     const card = [...host.querySelectorAll<HTMLButtonElement>(".project-card-open")].find(b => b.textContent?.includes("PaiCo Web"))!;
     await click(card);
     await click(document.querySelector<HTMLButtonElement>(".project-detail-switch .task-filters button:last-child")!);
-    const developer = [...document.querySelectorAll<HTMLButtonElement>(".project-member")].find(b=>b.textContent?.includes("开发派派"))!;
+    const developer = document.querySelector<HTMLButtonElement>('.project-drawer-avatars button[aria-label="开发派派"]')!;
     await click(developer);
     expect(document.querySelector(".project-drawer")).toBeNull();
     expect(heading()).toBe("开发派派");
@@ -1491,7 +1496,7 @@ describe("workspace title bar", () => {
     expect(removable[0].textContent).toBe("移除");
     await click(removable[0]);
     expect(JSON.parse(localStorage.getItem("skiff.preview.v2")!).bots.find((b: {kind: string}) => b.kind === "secretary").skill_ids).toEqual([]);
-    expect(panel.textContent).toContain("参与的项目");
+    expect([...panel.querySelectorAll("h3")].some(h=>h.textContent?.includes("项目"))).toBe(false);
     expect(panel.textContent).not.toContain("删除派派");
     await click(history);
     expect(history.getAttribute("aria-pressed")).toBe("true");
@@ -1807,7 +1812,7 @@ describe("composer toolbar", () => {
     }
   });
 
-  it("exposes only attachment and send for both secretary and project members", async () => {
+  it("exposes only attachment and send for both Ella and another Pai", async () => {
     await render();
     const verify = () => {
       const bar = host.querySelector(".composer-bar")!;
@@ -3906,6 +3911,51 @@ describe("stage 2 projects and workspace configuration",()=>{
   function fixture(){
     const state=previewStage2("zh");localStorage.setItem("skiff.preview.v2",JSON.stringify(state));return state;
   }
+  it.each(["项目","项目组"])("creates and edits %s without Pai selection, retaining shared context",async kind=>{
+    fixture(); await render(); await openProjects();
+    await click(button(host,"新建"+kind));
+    if(kind==="项目组"){
+      expect(modal().querySelectorAll('input[type="checkbox"]')).toHaveLength(3);
+      await click(button(modal(),"从零新建项目组"));
+    }
+    expect(modal().querySelectorAll("input,textarea")).toHaveLength(2);
+    await typeText(modal().querySelector("input")!,"验证"+kind);
+    await typeText(modal().querySelector("textarea")!,"首版");
+    await click(button(modal(),"创建"));
+    expect(drawer().querySelector("h2")?.textContent).toBe("验证"+kind);
+    if(kind==="项目") await click(button(drawer(),"资料"));
+    expect([...drawer().querySelectorAll(".project-section h3")].map(h=>h.textContent))
+      .toEqual(kind==="项目"?["简介","共享信息","设备","项目组"]:["简介","共享信息","项目列表"]);
+    expect(drawer().querySelector(".project-drawer-avatars")).toBeNull();
+    const edit=async(index:number)=>click(drawer().querySelectorAll<HTMLButtonElement>(".project-section header button")[index]);
+    await edit(0);
+    expect(modal().querySelectorAll("input,textarea")).toHaveLength(2);
+    expect(modal().querySelector("textarea")?.value).toBe("首版");
+    await typeText(modal().querySelector("input")!,"改名"+kind);
+    await click(button(modal(),"保存"));
+    expect(drawer().querySelector("h2")?.textContent).toBe("改名"+kind);
+    await edit(1);
+    await typeText(modal().querySelector("textarea")!,"**协作笔记**");
+    await click(button(modal(),"保存"));
+    expect(drawer().querySelector(".shared-context strong")?.textContent).toBe("协作笔记");
+  });
+  it("shows unique active task owners for each project and its group",async()=>{
+    const state=fixture();
+    const group=state.groups[0], project=state.projects[0];
+    group.project_ids=[project.project_id];
+    project.group_id=group.group_id;
+    project.tasks!.push({...state.closed_project_tasks![0],bot_id:"bot-server"});
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+    await render();await openProjects();
+    expect(host.querySelectorAll(".group-card .project-avatars > span")).toHaveLength(1);
+    await click(button(host,group.name));
+    const owners=()=>[...drawer().querySelectorAll(".project-drawer-avatars button")].map(b=>b.getAttribute("aria-label"));
+    expect(owners()).toEqual(["开发派派"]);
+    await click(drawer().querySelector(".project-child")!);
+    expect(drawer().querySelector("h2")?.textContent).toBe(project.name);
+    expect(owners()).toEqual(["开发派派"]);
+    expect(card(drawer(),"task-preview-release")).toBeTruthy();
+  });
   it("groups personal and linked tasks, keeps blocked visible and returns to the same filter", async()=>{
     const state=fixture();
     state.tasks!.push({...state.tasks![0],id:"personal",code:"T-012",project_id:null,project_code:null,project_name:null,activities:[]});

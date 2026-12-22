@@ -29,15 +29,11 @@ export function publicWorkspace<T extends Workspace>(state: T): T {
     return unchanged ? state : {...state, skills, bots};
   }
   const visible = (id: string | null | undefined) => !id || !hidden.has(id);
-  const members = <M extends {bot_id: string}>(rows?: M[]) => rows?.filter(m => visible(m.bot_id));
   return {...state,
     bots, skills,
     sessions: state.sessions.filter(s => visible(s.bot_id)),
     collaborations: state.collaborations?.filter(c => visible(c.from_bot_id) && visible(c.to_bot_id)),
     workers: state.workers.filter(w => visible(w.bot_id)),
-    projects: state.projects.map(p => ({...p, bot_ids: p.bot_ids.filter(visible), members: members(p.members)})),
-    groups: state.groups.map(g => ({...g, bot_ids: g.bot_ids?.filter(visible), direct_bot_ids: g.direct_bot_ids?.filter(visible),
-      members: members(g.members)})),
     schedules: state.schedules?.filter(s => visible(s.executor_bot_id) && visible(s.creator_bot_id)),
     notifications: state.notifications?.filter(n => n.resource_type !== "bot" || visible(n.resource_id)),
   };

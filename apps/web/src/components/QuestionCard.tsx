@@ -1,10 +1,8 @@
 import { Check, GitBranch } from "lucide-react";
 import { DecisionOption } from "./WorkerDecisionQuestion";
-import { memberDisplayName } from "../api/memberNames";
 import { useState } from "react";
 import {
   type ProjectInput,
-  type RelationChoice,
   type GroupInput,
   type QuestionCard as Card,
   type QuestionField,
@@ -12,7 +10,7 @@ import {
   type Workspace,
 } from "../api/models";
 import { DialogActions } from "./overlays";
-import { Avatar, Field, Modal } from "./ui";
+import { Field, Modal } from "./ui";
 
 export function QuestionOptions({field,selected,setSelected,custom,setCustom,lang="zh",disabled=false}:{field:QuestionField;selected:string[];setSelected:(value:string[])=>void;custom:string;setCustom:(value:string)=>void;lang?:"zh"|"en";disabled?:boolean}) {
   return <fieldset className="question-field" disabled={disabled}>
@@ -25,12 +23,11 @@ export function QuestionOptions({field,selected,setSelected,custom,setCustom,lan
     {field.custom_input&&<textarea aria-label={field.label+(lang==="zh"?" 补充说明":" Additional notes")} rows={2} value={custom} onChange={e=>setCustom(e.target.value)} placeholder={lang==="zh"?"补充说明（选填）":"Additional notes (optional)"}/>}
   </fieldset>;
 }
-export function BootstrapDialog({lang="zh",state,close,submit}: {lang?:"zh"|"en";state:Workspace;close:()=>void;submit:(data:ProjectInput)=>Promise<boolean>}) {
- const zh=lang==="zh",[name,setName]=useState(""),[description,setDescription]=useState(""),[ids,setIds]=useState<string[]>([]),[relations,setRelations]=useState<Record<string,string>>({}),[busy,setBusy]=useState(false);
- return <Modal title={zh?"新建项目":"New project"} close={close} dismissible={!busy} onSubmit={async e=>{e.preventDefault();setBusy(true);try{await submit({name:name.trim(),description,member_relations:ids.map(bot_id=>({bot_id,relation_description:relations[bot_id]||""}))});}finally{setBusy(false);}}}>
+export function BootstrapDialog({lang="zh",close,submit}: {lang?:"zh"|"en";close:()=>void;submit:(data:ProjectInput)=>Promise<boolean>}) {
+ const zh=lang==="zh",[name,setName]=useState(""),[description,setDescription]=useState(""),[busy,setBusy]=useState(false);
+ return <Modal title={zh?"新建项目":"New project"} close={close} dismissible={!busy} onSubmit={async e=>{e.preventDefault();setBusy(true);try{await submit({name:name.trim(),description});}finally{setBusy(false);}}}>
  <Field label={zh?"名称":"Name"}><input autoFocus required maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></Field>
  <Field label={zh?"描述（可选）":"Description (optional)"}><textarea rows={3} value={description} onChange={e=>setDescription(e.target.value)}/></Field>
- <fieldset className="question-field"><legend>{zh?"关联已有派派（可选）":"Link existing Pais (optional)"}</legend><div className="group-project-picker">{state.bots.map(b=><div key={b.bot_id} className="member-relation-option"><label className="question-option"><input type="checkbox" checked={ids.includes(b.bot_id)} onChange={e=>setIds(old=>e.target.checked?[...old,b.bot_id]:old.filter(id=>id!==b.bot_id))}/><Avatar bot={b} size={24}/><span>{memberDisplayName(b,lang)}<small className="question-option-detail">{b.summary}</small></span></label>{ids.includes(b.bot_id)&&<textarea rows={2} maxLength={1000} aria-label={(zh?"关系描述：":"Relationship: ")+memberDisplayName(b,lang)} placeholder={zh?"关系描述（可选）":"Relationship (optional)"} value={relations[b.bot_id]||""} onChange={e=>setRelations(r=>({...r,[b.bot_id]:e.target.value}))}/>}</div>)}</div></fieldset>
  <DialogActions><button type="button" className="secondary ghost" onClick={close}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||!name.trim()}>{zh?"创建":"Create"}</button></DialogActions></Modal>;
 }
 export function GroupDialog({lang="zh",state,close,submit}: {lang?:"zh"|"en";state:Workspace;close:()=>void;submit:(data:GroupInput)=>Promise<boolean>}) {
@@ -91,37 +88,4 @@ export function TaskQuestion({card, status, source, lang, submit}: {
       </div>
     </>}
   </div>;
-}
-
-export function ProjectRelationQuestion({card,disabled,lang="zh",submit}:{card:Card;disabled:boolean;lang?:"zh"|"en";submit:(id:string,choice:RelationChoice)=>Promise<boolean>}) {
- const proposal=card.relation,zh=lang==="zh",[busy,setBusy]=useState(false);
- if(!proposal)return null;
- const choices:RelationChoice[]=proposal.action==="unlink"?["unlink","skip"]:proposal.action==="link_existing"?["link_existing","create_and_link","skip"]:["create_and_link","skip"];
- const label = (choice: RelationChoice) => {
-   switch (choice) {
-     case "link_existing":
-       return zh ? `关联已有项目 [${proposal.code}] ${proposal.existing_name}` : `Link [${proposal.code}] ${proposal.existing_name}`;
-     case "create_and_link":
-       return zh ? `新建并关联${proposal.name ? `「${proposal.name}」` : ""}` : `Create and link ${proposal.name || "new project"}`;
-     case "unlink":
-       return zh ? `确认解除关联 [${proposal.code}] ${proposal.existing_name}` : `Unlink [${proposal.code}] ${proposal.existing_name}`;
-     case "skip":
-       return zh ? (proposal.action === "unlink" ? "取消" : "暂不关联") : "Skip";
-   }
- };
- return <section className="question-card project-relation-card">
-   <h3>{zh ? "项目关联" : "Project link"}</h3>
-   {proposal.relation_description && <p>{proposal.relation_description}</p>}
-   {disabled && proposal.action === "create_and_link" && <p>{proposal.name}</p>}
-   {disabled ? <small className="muted">{zh ? "已处理" : "Handled"}</small> :
-     <div className="relation-choices">
-       {choices.map((choice, i) => (
-         <button key={choice} className={i === 0 ? "primary" : choice === "skip" ? "secondary ghost" : "secondary"} disabled={busy} onClick={async () => {
-           setBusy(true);
-           try { await submit(proposal.proposal_id, choice); }
-           finally { setBusy(false); }
-         }}>{label(choice)}</button>
-       ))}
-     </div>}
- </section>;
 }

@@ -95,16 +95,15 @@ export function previewSearch(workspace: PreviewWorkspace, options: SearchOption
   }
   const projects: Ranked<SearchResult["projects"][number]>[] = [];
   if (scope === "all" || scope === "projects") {
-    const belongs = (ids: string[] | undefined) => !options.bot_id || ids?.includes(options.bot_id);
+    const tasks = [...(workspace.tasks ?? workspace.projects.flatMap(p => p.tasks || [])), ...(workspace.closed_project_tasks ?? [])];
+    const owned = new Set(tasks.filter(t => t.bot_id === options.bot_id).map(t => t.project_id));
+    const filtered = options.bot_id ? workspace.projects.filter(p => owned.has(p.project_id)) : workspace.projects;
     const entities = [
-      ...workspace.projects.filter(p => belongs(p.bot_ids) || belongs(workspace.groups.find(g => g.group_id === p.group_id)?.direct_bot_ids))
-        .map(p => ({...p, id: p.project_id, kind: "project" as const, updated_at: p.created_at ?? ""})),
-      ...workspace.groups.filter(g => belongs(g.direct_bot_ids) || workspace.projects.some(p => p.group_id === g.group_id && belongs(p.bot_ids)))
+      ...filtered.map(p => ({...p, id: p.project_id, kind: "project" as const, updated_at: p.created_at ?? ""})),
+      ...workspace.groups.filter(g => !options.bot_id || filtered.some(p => p.group_id === g.group_id))
         .map(g => ({...g, id: g.group_id, kind: "group" as const, updated_at: g.updated_at ?? g.created_at ?? ""})),
     ];
-    const task = /^[Tt]-[0-9]+$/.test(query)
-      ? [...(workspace.tasks ?? workspace.projects.flatMap(p => p.tasks || [])), ...(workspace.closed_project_tasks ?? [])].find(t => t.code === query.toUpperCase())
-      : undefined;
+    const task = /^[Tt]-[0-9]+$/.test(query) ? tasks.find(t => t.code === query.toUpperCase()) : undefined;
     for (const e of entities) {
       const fields = [e.code ?? "", e.name, e.description, e.context_note ?? ""].map(redact), lower = fields.map(needle);
       if (e.kind === "project" && task?.project_id === e.id) {

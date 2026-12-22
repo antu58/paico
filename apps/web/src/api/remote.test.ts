@@ -1015,6 +1015,34 @@ it("uses the authoritative 202 queue receipt and precise stop/interrupt/cancel w
   ]);
 });
 
+it("sends only editable project and group fields on create and update", async () => {
+  const auth=JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000});
+  vi.stubGlobal("sessionStorage",{getItem:(k:string)=>k==="skiff.auth.session"?auth:null});
+  const fields={name:"Site",description:"Release",context_note:"# Notes"};
+  const project={...fields,group_id:"group"}, group={...fields,project_ids:["project"]};
+  const writes:unknown[]=[];
+  const snapshot={cursor:"current",projects:[{...project,id:"project"}],groups:[{...group,id:"group"}]};
+  vi.stubGlobal("fetch", async (path:string,init:RequestInit) => {
+    if(path==="/api/me") return Response.json({user_id:"u",subject:"s"});
+    if(path==="/api/v1/bot-avatars") return Response.json([]);
+    if(path.startsWith("/api/v1/workspace")) return Response.json(snapshot);
+    writes.push([path,init.method,JSON.parse(String(init.body))]);
+    return Response.json({id:"created"});
+  });
+  const api=(await import("./remote")).createRemoteApi("");
+  const initial=await api.load();
+  const createProject={...project,unrecognized:"discard"}, createGroup={...group,unrecognized:"discard"};
+  expect((await api.mutate({type:"project.create",data:createProject})).created_id).toBe("created");
+  expect((await api.mutate({type:"group.create",data:createGroup})).created_id).toBe("created");
+  await api.mutate({type:"project.save",project:{...initial.projects[0],group_id:null}});
+  await api.mutate({type:"group.update",group:{...initial.groups[0],name:"Renamed"}});
+  expect(writes).toEqual([
+    ["/api/v1/projects","POST",project], ["/api/v1/project-groups","POST",group],
+    ["/api/v1/projects/project","PATCH",{...fields,group_id:null}],
+    ["/api/v1/project-groups/group","PATCH",{...fields,name:"Renamed"}],
+  ]);
+});
+
 it("retains task and source projections across unrelated deltas and reads project details by ID", async () => {
   const memory = new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
