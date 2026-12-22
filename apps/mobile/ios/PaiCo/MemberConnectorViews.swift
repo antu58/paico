@@ -142,101 +142,112 @@ struct MemberConnectorSection: View {
     @EnvironmentObject private var p: Preferences
     @ObservedObject var presentation: MemberConnectorPresentation
     let botID: String
+    var inline = false
 
     var body: some View {
-        let rows = state.memberConnectors(botID)
-        VStack(alignment: .leading, spacing: 8) {
-            SkiffSectionHeader(p.text("连接器", "Connectors")) {
-                Menu {
-                    ForEach(ConnectorKind.allCases) { kind in
-                        Button { presentation.sheet = .edit(kind, nil) } label: { Label(kind.label(p), systemImage: kind.symbol) }
-                            .accessibilityIdentifier("skiff-connector-create-" + kind.rawValue)
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .frame(width: 24, height: 24)
-                        .background(SkiffTheme.card, in: Circle())
-                        .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(p.text("添加连接器", "Add connector"))
-                .accessibilityIdentifier("skiff-add-connector")
-                .padding(.trailing, 2)
+        if inline {
+            MemberSettingRow(symbol: "link", title: p.text("连接器", "Connectors")) { addMenu }
+            connectorRows
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                SkiffSectionHeader(p.text("连接器", "Connectors")) { addMenu.padding(.trailing, 2) }
+                SkiffGroupedCard { connectorRows }
             }
+        }
+    }
 
-            SkiffGroupedCard {
-                if rows.isEmpty {
-                    EmptySectionText(p.text("暂无连接器", "No connectors"))
-                } else {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        if index > 0 { SkiffHairlineDivider() }
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(row.name)
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle(SkiffTheme.ink)
-                                    .lineLimit(2)
-                                Text([row.kind == .webhook ? "Webhook" : row.kind.label(p), p.status(row.status)].joined(separator: " · "))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(SkiffTheme.muted)
-                                if let tested = row.last_tested_at, let ok = row.last_test_ok {
-                                    Text((ok ? p.text("测试通过", "Test passed") : p.text("测试失败", "Test failed")) + " · " + webhookDate(tested, p))
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(ok ? SkiffTheme.success : SkiffTheme.danger)
-                                    if !ok, let reason = row.last_test_error, !reason.isEmpty {
-                                        Text(p.connectorTestMessage(reason))
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(SkiffTheme.muted)
-                                    }
-                                }
-                            }
-                            Spacer(minLength: 6)
-                            Toggle(row.name, isOn: Binding(get: { row.enabled }, set: { enabled in
-                                Task {
-                                    do {
-                                        try await state.setConnectorEnabled(row, enabled: enabled)
-                                        state.showLocalToast(zh: enabled ? "连接器已启用" : "连接器已停用",
-                                                             en: enabled ? "Connector enabled" : "Connector disabled",
-                                                             resourceType: "connector", resourceID: row.id)
-                                    } catch {
-                                        state.showLocalToast(zh: "无法更新连接器，请重试。", en: "Could not update the connector. Try again.",
-                                                             resourceType: "connector", resourceID: row.id, error: true)
-                                    }
-                                }
-                            }))
-                            .labelsHidden()
-                            .fixedSize()
-                            .accessibilityIdentifier("skiff-connector-toggle-" + row.id)
+    private var addMenu: some View {
+        Menu {
+            ForEach(ConnectorKind.allCases) { kind in
+                Button { presentation.sheet = .edit(kind, nil) } label: { Label(kind.label(p), systemImage: kind.symbol) }
+                    .accessibilityIdentifier("skiff-connector-create-" + kind.rawValue)
+            }
+        } label: {
+            if inline { MemberAddLabel() } else {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(SkiffTheme.muted)
+                    .frame(width: 24, height: 24)
+                    .background(SkiffTheme.card, in: Circle())
+                    .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+        }
+        .accessibilityLabel(p.text("添加连接器", "Add connector"))
+        .accessibilityIdentifier("skiff-add-connector")
+    }
 
-                            Menu {
-                                Button(p.text("编辑", "Edit"), systemImage: "pencil") { presentation.sheet = .edit(row.kind, row) }
-                                Button(p.text("测试连接", "Test connection"), systemImage: "network") {
-                                    Task { await presentation.perform(p) { try await state.testMemberConnector(row) } }
-                                }
-                                if row.kind == .webhook, row.config.inbound_enabled == true {
-                                    Button(p.text("最近投递", "Recent deliveries"), systemImage: "clock") { presentation.sheet = .deliveries(row) }
-                                    Button(p.text("轮换密钥", "Rotate secret"), systemImage: "key") { presentation.sheet = .rotate(row) }
-                                }
-                                Divider()
-                                Button(p.text("删除", "Delete"), systemImage: "trash", role: .destructive) { presentation.confirmationName = ""; presentation.deletion = row }
-                            } label: {
-                                Image(systemName: "ellipsis")
-                                    .font(.system(size: 14))
+    @ViewBuilder private var connectorRows: some View {
+        let rows = state.memberConnectors(botID)
+        if rows.isEmpty {
+            if !inline { EmptySectionText(p.text("暂无连接器", "No connectors")) }
+        } else {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                if inline { ProfileSeparator(inset: 50) } else if index > 0 { SkiffHairlineDivider() }
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(row.name)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(SkiffTheme.ink)
+                            .lineLimit(2)
+                        Text([row.kind == .webhook ? "Webhook" : row.kind.label(p), p.status(row.status)].joined(separator: " · "))
+                            .font(.system(size: 12))
+                            .foregroundStyle(SkiffTheme.muted)
+                        if let tested = row.last_tested_at, let ok = row.last_test_ok {
+                            Text((ok ? p.text("测试通过", "Test passed") : p.text("测试失败", "Test failed")) + " · " + webhookDate(tested, p))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(ok ? SkiffTheme.success : SkiffTheme.danger)
+                            if !ok, let reason = row.last_test_error, !reason.isEmpty {
+                                Text(p.connectorTestMessage(reason))
+                                    .font(.system(size: 11.5))
                                     .foregroundStyle(SkiffTheme.muted)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
                             }
-                            .accessibilityLabel(p.text("管理", "Manage") + " · " + row.name)
-                            .accessibilityIdentifier("skiff-connector-actions-" + row.id)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .disabled(state.busy)
                     }
+                    Spacer(minLength: 6)
+                    Toggle(row.name, isOn: Binding(get: { row.enabled }, set: { enabled in
+                        Task {
+                            do {
+                                try await state.setConnectorEnabled(row, enabled: enabled)
+                                state.showLocalToast(zh: enabled ? "连接器已启用" : "连接器已停用",
+                                                     en: enabled ? "Connector enabled" : "Connector disabled",
+                                                     resourceType: "connector", resourceID: row.id)
+                            } catch {
+                                state.showLocalToast(zh: "无法更新连接器，请重试。", en: "Could not update the connector. Try again.",
+                                                     resourceType: "connector", resourceID: row.id, error: true)
+                            }
+                        }
+                    }))
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityIdentifier("skiff-connector-toggle-" + row.id)
+
+                    Menu {
+                        Button(p.text("编辑", "Edit"), systemImage: "pencil") { presentation.sheet = .edit(row.kind, row) }
+                        Button(p.text("测试连接", "Test connection"), systemImage: "network") {
+                            Task { await presentation.perform(p) { try await state.testMemberConnector(row) } }
+                        }
+                        if row.kind == .webhook, row.config.inbound_enabled == true {
+                            Button(p.text("最近投递", "Recent deliveries"), systemImage: "clock") { presentation.sheet = .deliveries(row) }
+                            Button(p.text("轮换密钥", "Rotate secret"), systemImage: "key") { presentation.sheet = .rotate(row) }
+                        }
+                        Divider()
+                        Button(p.text("删除", "Delete"), systemImage: "trash", role: .destructive) { presentation.confirmationName = ""; presentation.deletion = row }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 14))
+                            .foregroundStyle(SkiffTheme.muted)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(p.text("管理", "Manage") + " · " + row.name)
+                    .accessibilityIdentifier("skiff-connector-actions-" + row.id)
                 }
+                .padding(.leading, inline ? 50 : 14)
+                .padding(.trailing, inline ? 6 : 14)
+                .padding(.vertical, 10)
+                .disabled(state.busy)
             }
         }
     }

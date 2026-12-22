@@ -1948,6 +1948,59 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["skiff-sidebar-session-" + suffix].exists)
     }
 
+    @MainActor func testPhonePaiInformation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for mode in ["empty", "added", "large", "unlinked"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", mode == "unlinked" ? "--preview-empty-panels" : "--preview-pai-info",
+                                   mode == "added" ? "--preview-dark" : "--preview-light"]
+            if mode != "unlinked" { app.launchArguments += ["--preview-cloud-managed"] }
+            if mode == "empty" { app.launchArguments += ["--preview-empty-skills"] }
+            if mode == "large" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
+            app.launch()
+            defer { app.terminate() }
+            func tap(_ id: String) {
+                let button = app.buttons[id].firstMatch
+                XCTAssertTrue(button.waitForExistence(timeout: 8), id)
+                button.tap()
+            }
+            tap(mode == "large" ? "skiff-compose-preview-member" : "skiff-compose-preview-bot")
+            tap("skiff-chat-member-details")
+            tap("信息")
+            XCTAssertTrue(app.buttons["skiff-member-add-skills"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.staticTexts["此派派"].exists)
+            XCTAssertFalse(app.staticTexts["暂无技能"].exists)
+            XCTAssertFalse(app.staticTexts["暂无连接器"].exists)
+            screenshot("682-" + mode)
+            if mode == "unlinked" {
+                XCTAssertTrue(app.staticTexts["暂无项目"].exists)
+                XCTAssertFalse(app.buttons["cloud-override"].exists)
+                XCTAssertFalse(app.staticTexts["记忆更新"].exists)
+                app.navigationBars.buttons.firstMatch.tap()
+                XCTAssertTrue(app.buttons["skiff-chat-member-details"].waitForExistence(timeout: 5))
+            } else if mode == "large" {
+                XCTAssertTrue(app.buttons["cloud-override"].label.contains("跟随平台推荐"))
+                tap("会话")
+                XCTAssertFalse(app.buttons["cloud-override"].exists)
+                tap("信息")
+                tap("skiff-add-connector")
+                XCTAssertTrue(app.buttons["skiff-connector-create-webhook"].waitForExistence(timeout: 5))
+                screenshot("682-connector")
+            } else {
+                XCTAssertTrue(app.staticTexts["4"].exists)
+                XCTAssertEqual(app.buttons["skiff-member-remove-skill-preview-skill"].exists, mode == "added")
+                XCTAssertEqual(app.buttons["skiff-connector-actions-preview-alerts"].exists, mode == "added")
+                let last = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "照片分析")).firstMatch
+                if !last.isHittable { app.scrollViews["skiff-member-info-scroll"].firstMatch.swipeUp() }
+                XCTAssertTrue(last.isHittable)
+                last.tap()
+                XCTAssertTrue(app.navigationBars["P-004 · 照片分析"].waitForExistence(timeout: 5))
+                screenshot("682-project-" + mode)
+            }
+        }
+    }
+
     @MainActor func testMemoryChangeInPaiInformation() {
         for en in [false, true] {
             let app = XCUIApplication()

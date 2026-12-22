@@ -1,6 +1,6 @@
 import { useToast } from "./Toast";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Ellipsis, History, KeyRound, MessageSquare, MessagesSquare, Pencil, Plus, Send, Trash2, Webhook, Zap } from "lucide-react";
+import { Link, Ellipsis, History, KeyRound, MessageSquare, MessagesSquare, Pencil, Plus, Send, Trash2, Webhook, Zap } from "lucide-react";
 import type { ConnectorKind, ConnectorStatus, MemberConnector, MemberConnectorApi, MemberConnectorResult } from "../api/types";
 import type { Lang } from "../preferences";
 import { ConnectorForm, connectorName, CopyValue } from "./ConnectorForms";
@@ -156,8 +156,8 @@ function ConnectorMenu({label, children, items, disabled}: {label: string; child
 type Dialog = {kind: "create"; channel: ConnectorKind} | {kind: "edit" | "rotate" | "history" | "delete"; id: string}
   | {kind: "credentials"; url: string; secret: string};
 
-export function MemberConnectors({botId, snapshot, api, lang, syncVersion, disabled, openSession}: {
-  botId: string; snapshot?: MemberConnector[]; api: MemberConnectorApi; lang: Lang; syncVersion: number;
+export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion, disabled, openSession}: {
+  phone?:boolean; botId: string; snapshot?: MemberConnector[]; api: MemberConnectorApi; lang: Lang; syncVersion: number;
   disabled?: boolean; openSession: (id: string) => Promise<boolean>;
 }) {
   const t = translate(lang);
@@ -224,14 +224,14 @@ export function MemberConnectors({botId, snapshot, api, lang, syncVersion, disab
   }
   const row = dialog && "id" in dialog ? rows.find(c => c.id === dialog.id) : undefined;
   const saving = busy || Boolean(disabled);
-  return <Section title={t("连接器", "Connectors")} action={<ConnectorMenu label={t("添加连接器", "Add connector")} disabled={saving}
+  const section = <Section title={t("连接器", "Connectors")} action={<ConnectorMenu label={t("添加连接器", "Add connector")} disabled={saving}
     items={Object.entries(channels).map(([id, Icon]) => {
       const channel = id as ConnectorKind;
       return {label: channel === "webhook" ? t("自定义 Webhook", "Custom Webhook") : connectorName(channel, lang),
         icon: <Icon size={16}/>, action: () => show({kind: "create", channel})};
-    })}><Plus size={16}/></ConnectorMenu>}>
+    })}><Plus size={16}/>{phone && t("添加","Add")}</ConnectorMenu>}>
     {loadError && <div className="webhook-load-error"><small role="alert">{loadError}</small><button className="text-button" onClick={() => void reload()}>{t("重试", "Retry")}</button></div>}
-    {!rows.length && !loadError && <p className="section-empty">{t("暂无连接器", "No connectors")}</p>}
+    {!phone && !rows.length && !loadError && <p className="section-empty">{t("暂无连接器", "No connectors")}</p>}
     <div className="member-connectors">{rows.map(c => {
       const status = states[c.enabled ? c.status : "disabled"] || states.disconnected;
       const items: MenuItem[] = [
@@ -244,7 +244,7 @@ export function MemberConnectors({botId, snapshot, api, lang, syncVersion, disab
       );
       items.push({label: t("删除", "Delete"), icon: <Trash2 size={15}/>, danger: true, disabled: saving, action: () => show({kind: "delete", id: c.id})});
       return <article className="member-connector" key={c.id}>
-        <div className="member-connector-heading"><strong title={c.name}>{c.name}</strong><span className="webhook-tag">{connectorName(c.kind, lang)}</span>
+        <div className="member-connector-heading"><strong title={c.name}>{c.name}</strong>{!phone && <span className="webhook-tag">{connectorName(c.kind, lang)}</span>}
           <Toggle checked={c.enabled} disabled={saving} label={t("启用", "Enable ") + c.name}
             onChange={enabled => void run(async () => {
               put(await api.updateBotConnector(botId, c.id, {enabled}));
@@ -252,7 +252,7 @@ export function MemberConnectors({botId, snapshot, api, lang, syncVersion, disab
             })}/>
           <ConnectorMenu label={t(c.name + "的操作", c.name + " actions")} items={items} disabled={busy}><Ellipsis size={17}/></ConnectorMenu>
         </div>
-        <div className="member-connector-status"><span className={"connector-status-dot status-" + (c.enabled ? c.status : "disabled")}/>{t(...status)}</div>
+        <div className="member-connector-status"><span className={"connector-status-dot status-" + (c.enabled ? c.status : "disabled")}/>{phone && connectorName(c.kind, lang) + " · "}{t(...status)}</div>
         {c.last_tested_at && <div className={"member-connector-test" + (c.last_test_ok ? "" : " danger-text")} role="status">
           {c.last_test_ok ? t("测试通过", "Test passed") : testFailure(c.last_test_error || "", lang)}
           {" · "}<time dateTime={c.last_tested_at}>{new Date(c.last_tested_at).toLocaleString(lang, {dateStyle: "short", timeStyle: "short"})}</time>
@@ -280,4 +280,5 @@ export function MemberConnectors({botId, snapshot, api, lang, syncVersion, disab
       toast(t("连接器已删除", "Connector deleted"), {tone:"success"});
     })}/>}
   </Section>;
+  return phone ? <div className="pai-setting"><Link size={20}/>{section}</div> : section;
 }

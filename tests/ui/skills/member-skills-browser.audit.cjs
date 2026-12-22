@@ -24,9 +24,27 @@ async function audit(page, scene, width, theme, lang) {
   const skill = {id:"review", name:"Review", version:1, description:"Check changes", tags:["QA"]};
   const state = {bots:[bot], skills:[skill], nodes:[], workers:[], projects:[], items:[], groups:[],
     sessions:[{id:"chat", title:"Session", bot_id:bot.id, status:"idle", messages:[], updated_at:stamp, last_message_at:stamp}]};
+  if (scene === "info") {
+    bot.avatar = "mascot:ella";
+    bot.name = t("艾拉", "Ella");
+    bot.summary = t("你的默认派派与个人工作台总入口", "Your personal workspace assistant");
+    bot.memory_change = {at: stamp, source: "chat"};
+    state.cloud_setup = {auth_mode:"platform", user_managed_models:false, setup_required:false};
+    if (theme === "dark") {
+      bot.skill_ids = [skill.id];
+      bot.chat = {account_id:"sample", model:"gemini-pro"};
+      bot.connectors = [{id:"example", bot_id:bot.id, kind:"webhook", name:t("发布提醒","Release alerts"),
+        status:"configured", enabled:true, configured:true, config:{}}];
+    }
+    state.projects = ["PaiCo","MotoLife",t("异地协作项目的长名称与阶段计划","Very long mobile project name for testing"),"Photo"].map((name,i)=>({
+      id:"info-"+i, code:"P-00"+(i+1), name, description:"", bot_ids:[bot.id], created_at:stamp,
+      members:[{bot_id:bot.id,relation_description:t("负责项目统筹、任务拆解与跨派派协调，安排后续验收", "Track progress and coordinate project delivery across teams")}]
+    }));
+  }
   if (scene === "empty") { delete bot.skill_ids; state.skills = []; }
   if (scene === "malformed") { bot.skill_ids = {}; skill.tags = {}; skill.description = null; }
   const writes = [];
+  let failConnectors = scene === "info" && theme === "dark";
   let release;
   const pending = new Promise(resolve => { release = resolve; });
   await page.route("**/*", async route => {
@@ -40,6 +58,12 @@ async function audit(page, scene, width, theme, lang) {
       case "/api/v1/workspace": return send(state);
       case "/api/v1/workspace/streams": return send({streams:[]});
       case "/api/v1/chat-resources": return send({accounts:[],chat:null});
+      case "/api/v1/bots/member/connectors":
+        if (failConnectors) {
+          failConnectors = false;
+          return route.fulfill({contentType:"application/json", body:"{"});
+        }
+        return send(bot.connectors || []);
       case "/api/v1/bots/member": return send(Object.assign(bot, request.postDataJSON()));
       case "/api/v1/bots/member/skills": {
         writes.push(request.postDataJSON().skill_id);
@@ -107,8 +131,48 @@ async function audit(page, scene, width, theme, lang) {
         else await button(page, t("展开派派详情", "Expand Pai Details")).click();
       }
       await button(panel, t("信息", "Info")).click();
-      await panel.getByText(t("暂无技能", "No skills"), {exact:true}).waitFor();
+      await panel.getByText(t("暂无技能", "No skills"), {exact:true}).waitFor({state:width < 768 ? "hidden" : "visible"});
       const add = button(panel, t("添加技能", "Add skills"));
+      if (scene === "info") {
+        const model = panel.locator(".cloud-choice");
+        const projects = panel.locator(".pai-projects button");
+        await projects.first().waitFor();
+        assert.equal(await projects.count(), 4);
+        assert.equal(await panel.locator(".pai-project-title small").textContent(), "4");
+        assert.equal(await panel.locator(".pai-config .section-empty").count(), 0);
+        assert.equal(await panel.locator(".member-connector").count(), theme === "dark" ? 1 : 0);
+        assert.equal(await model.locator("small").textContent(), theme === "dark" ? "gemini-pro" : t("跟随平台推荐","Follow platform recommendation"));
+        assert(await panel.locator(".panel-scroll").evaluate(el=>el.scrollWidth <= el.clientWidth));
+        if (theme === "dark") {
+          const alert = panel.getByRole("alert");
+          await alert.waitFor();
+          await button(panel,t("重试","Retry")).click();
+          await alert.waitFor({state:"hidden"});
+        }
+        assert(await add.evaluate(el=>{
+          const plus = el.querySelector("svg").getBoundingClientRect();
+          return el.clientHeight >= 44 && plus.right < el.getBoundingClientRect().right - 20;
+        }));
+        await shot("info");
+        await model.click();
+        await modal.waitFor();
+        await page.keyboard.press("Escape");
+        await add.click();
+        await modal.locator(".skill-picker-list").waitFor();
+        await page.keyboard.press("Escape");
+        await button(panel, t("添加连接器", "Add connector")).click();
+        await panel.getByRole("menuitem").first().waitFor();
+        await shot("menu");
+        await page.keyboard.press("Escape");
+        await button(panel,t("历史会话","Chat history")).click();
+        await model.waitFor({state:"hidden"});
+        await button(panel,t("信息","Info")).click();
+        await projects.last().scrollIntoViewIfNeeded();
+        await projects.last().click();
+        await page.locator(".project-detail-switch").waitFor();
+        console.log("PASS", prefix);
+        return;
+      }
       const save = button(modal, t("保存", "Save"));
       const option = modal.getByRole("checkbox", {name:"Review"});
       await add.click();
@@ -176,8 +240,9 @@ async function audit(page, scene, width, theme, lang) {
   const browser = await chromium.launch({channel:"chrome", headless:true});
   console.log("Chrome", browser.version());
   try {
-    for (const [width, theme, lang] of [[1440,"light","zh"], [1440,"dark","en"], [390,"dark","zh"], [390,"light","en"]]) {
-      const scenes = ["save", "retry", "empty", "unchanged", "malformed"];
+    const info = process.argv[2] === "info";
+    for (const [width, theme, lang] of info ? [[390,"light","zh"], [320,"dark","en"]] : [[1440,"light","zh"], [1440,"dark","en"], [390,"dark","zh"], [390,"light","en"]]) {
+      const scenes = info ? ["info"] : ["save", "retry", "empty", "unchanged", "malformed"];
       if (width >= 768) scenes.push("manual", "link");
       for (const scene of scenes) {
         const page = await browser.newPage({viewport:{width, height:width < 768 ? 844 : 900}, locale:lang === "zh" ? "zh-CN" : "en-US",

@@ -21,7 +21,7 @@ import { AgentApproval } from "./AgentApproval";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ArrowUp,
+  ArrowUp, Box, ChevronRight, History, Sparkles,
   MoreHorizontal,
   Square,
   PanelLeftOpen,
@@ -98,7 +98,7 @@ const messageClocks = {
   en: new Intl.DateTimeFormat("en-US", {hour: "2-digit", minute: "2-digit"}),
 };
 
-function MemoryChange({change, lang}: {change: Bot["memory_change"]; lang: "zh" | "en"}) {
+function MemoryChange({change, lang, phone}: {phone:boolean; change: Bot["memory_change"]; lang: "zh" | "en"}) {
   if (!change?.at || !["chat", "upkeep"].includes(change.source)) return null;
   const date = new Date(change.at);
   if (!Number.isFinite(date.getTime())) return null;
@@ -106,8 +106,10 @@ function MemoryChange({change, lang}: {change: Bot["memory_change"]; lang: "zh" 
   const day = date.toDateString() === today.toDateString() ? "" : date.toLocaleDateString(zh ? "zh-CN" : "en-US",
     {month:"numeric", day:"numeric", year: date.getFullYear() === today.getFullYear() ? undefined : "numeric"}) + " ";
   const time = day + messageClocks[lang].format(date);
-  return <small className="memory-change">{zh ? `记忆更新：${time} · ${chat ? "对话保存" : "自动整理"}`
-    : `Memory: ${time} · ${chat ? "Saved in chat" : "Auto-organized"}`}</small>;
+  const detail = time + " · " + (zh ? (chat ? "对话保存" : "自动整理") : (chat ? "Saved in chat" : "Auto-organized"));
+  if (phone) return <small className="memory-change"><History size={16}/>{zh?"记忆更新":"Memory"}
+    <span>{detail}</span></small>;
+  return <small className="memory-change">{zh?"记忆更新：":"Memory: "}{detail}</small>;
 }
 
 function MessageTimestamp({value, lang, text, sending, reply}: {value?: string; sending?: boolean; lang: "zh" | "en"; text?: string; reply?:()=>void}) {
@@ -198,8 +200,8 @@ export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSumm
     {detail || (lang==="zh"?"暂无执行说明":"No execution details")}
   </ActivityDisclosure>;
 }
-export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,cloudRevision=0,connectorSyncVersion=0,openConnectorSession}: {
-  bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;localRows?:Session[];
+export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,cloudRevision=0,connectorSyncVersion=0,openConnectorSession}: {
+  phone?:boolean;bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;localRows?:Session[];
   connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; cloudRevision?: number; openConnectorSession?: (id: string) => Promise<boolean>;
 }) {
   const zh=lang==="zh",[tab,setTab]=useState<"info"|"sessions">("info"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
@@ -249,16 +251,37 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
   }
   const projects=state.projects.filter(p=>p.bot_ids.includes(bot.bot_id));
   const groups=state.groups.filter(g=>(g.direct_bot_ids||[]).includes(bot.bot_id));
-  return <aside className="bot-panel" aria-label={zh?"派派详情":"Pai Details"}>
+  const links = [
+    ...projects.map(item=>({key:item.project_id,item,open:()=>openProject(item.project_id)})),
+    ...groups.map(item=>({key:item.group_id,item,open:()=>openGroup(item.group_id)})),
+  ];
+  const role = (item:typeof links[number]["item"])=>{
+    const description = item.members?.find(m=>m.bot_id===bot.bot_id)?.relation_description;
+    return description && <small>{description}</small>;
+  };
+  const modelTitle = zh ? "对话模型" : "Chat model";
+  const choice = <ChatOverride key={JSON.stringify([state.account?.user_id,bot.bot_id])} title={phone ? modelTitle : zh?"此派派":"This Pai"}
+    value={bot.chat} client={api} lang={lang} disabled={state.offline} revision={cloudRevision} save={chat=>mutate({type:"bot.profile",bot_id:bot.bot_id,patch:{chat}})}/>;
+  const mounted = state.skills.filter(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id));
+  const skills = <Section title={zh?"技能":"Skills"} action={<IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/>{phone && (zh?"添加":"Add")}</IconButton>}>
+        {!phone && !mounted.length&&<p className="section-empty">{zh?"暂无技能":"No skills"}</p>}
+        {mounted.map(s=><div className="compact-row" key={s.skill_id}><span>{s.name}</span><button type="button" className="text-button" onClick={()=>void saveBot(current=>({...current,skill_ids:current.skill_ids.filter(id=>id!==s.skill_id)}))}>{zh?"移除":"Remove"}</button></div>)}
+      </Section>;
+  const connectors = connectorApi && openConnectorSession && <MemberConnectors phone={phone} key={bot.bot_id} botId={bot.bot_id} snapshot={bot.connectors} api={connectorApi} lang={lang}
+        syncVersion={connectorSyncVersion} disabled={Boolean(bot.deleting_at)} openSession={openConnectorSession}/>;
+  return <aside className={phone?"bot-panel phone-pai":"bot-panel"} aria-label={zh?"派派详情":"Pai Details"}>
+    {phone&&<header><strong>{zh?"派派详情":"Pai Details"}</strong>
+      <IconButton className="panel-close" label={zh?"折叠派派详情":"Close Pai Details"} onClick={close}><X size={19}/></IconButton>
+    </header>}
     <div className="tabs">
       <button className={tab==="info"?"active":""} aria-pressed={tab==="info"} onClick={()=>setTab("info")}>{zh?"信息":"Info"}</button>
       <button className={tab==="sessions"?"active":""} aria-pressed={tab==="sessions"} onClick={()=>setTab("sessions")}>{zh?"历史会话":"Chat history"}</button>
-      {showClose&&<IconButton className="panel-close" label={zh?"折叠派派详情":"Close Pai Details"} onClick={close}><X size={18} strokeWidth={1.5}/></IconButton>}
+      {showClose&&!phone&&<IconButton className="panel-close" label={zh?"折叠派派详情":"Close Pai Details"} onClick={close}><X size={18} strokeWidth={1.5}/></IconButton>}
     </div>
     <div className="panel-scroll">{tab==="sessions"?<AllSessions draftPreviews={draftPreviews} localRows={localRows} bots={state.bots} sessions={sessions} selected={selectedSession} select={selectSession} mutate={mutate} draftSessionIds={draftSessionIds} lang={lang}/>:<>
       <div className="member-profile">
         <div className="member-avatar-field">
-          <button className="member-avatar-button" type="button" disabled={Boolean(bot.deleting_at||state.offline)} aria-label={zh?"更换头像":"Change avatar"} title={zh?"更换头像":"Change avatar"} onClick={()=>setAvatarOpen(true)}><Avatar bot={bot} variant="circle" size={54}/></button>
+          <button className="member-avatar-button" type="button" disabled={Boolean(bot.deleting_at||state.offline)} aria-label={zh?"更换头像":"Change avatar"} title={zh?"更换头像":"Change avatar"} onClick={()=>setAvatarOpen(true)}><Avatar bot={bot} variant="circle" size={phone?62:54}/></button>
           <div className="member-profile-text">
             <div className="member-profile-heading"><strong title={memberDisplayName(bot,lang)}>{memberDisplayName(bot,lang)}</strong>
               {bot.deleting_at?<small>{zh?"删除中…":"Deleting…"}</small>:<button type="button" className="icon-button" ref={menuAnchor} disabled={state.offline} aria-label={zh?"派派更多操作":"More Pai actions"} aria-expanded={menuOpen} aria-haspopup="menu" onClick={()=>setMenuOpen(!menuOpen)}><MoreHorizontal size={18}/></button>}
@@ -271,25 +294,41 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
             {bot.kind!=="secretary"&&<button className="danger" onClick={()=>{setMenuOpen(false);requestDeleteMember(bot);}}>{zh?"删除":"Delete"} </button>}
           </Popover>}
         </div>
-        <MemoryChange change={bot.memory_change} lang={lang}/>
+        <MemoryChange phone={phone} change={bot.memory_change} lang={lang}/>
       </div>
       {editing&&<Modal title={editing==="name"?(zh?"修改名称":"Rename"):(zh?"编辑简介":"Edit summary")} close={()=>setEditing(undefined)} closeLabel={zh?"关闭":"Close"} dismissible={!saving} onSubmit={saveProfile} footer={<div className="actions"><button type="button" className="secondary ghost" disabled={saving} onClick={()=>setEditing(undefined)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={saving} type="submit">{zh?"保存":"Save"}</button></div>}>
         {editing==="name"?<input autoFocus aria-label={zh?"名称":"Name"} aria-invalid={Boolean(editError)} value={value} maxLength={60} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/>:<><textarea autoFocus aria-label={zh?"简介":"Summary"} aria-invalid={Boolean(editError)} rows={4} maxLength={120} value={value} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/><small className="member-summary-count">{value.length}/120</small></>}
         {editError&&<p className="member-save-error" role="alert">{editError}</p>}
       </Modal>}
       {avatarOpen&&<Modal title={zh?"选择派派头像":"Choose avatar"} close={()=>setAvatarOpen(false)}><AvatarPicker ella={bot.kind==="secretary"} lang={lang} value={bot.avatar} pool={state.avatar_pool} onChange={async avatar=>{const asset=state.avatar_pool.find(a=>a.id===avatar);if(await saveBot(current=>({...current,avatar,avatar_file_id:asset?.file_id,avatar_filename:asset?.filename}),"avatar"))setAvatarOpen(false);}}/></Modal>}
-      <Section title={zh?"对话模型":"Chat model"}>
-        <ChatOverride key={JSON.stringify([state.account?.user_id,bot.bot_id])} title={zh?"此派派":"This Pai"} value={bot.chat} client={api} lang={lang} disabled={state.offline}
-          revision={cloudRevision} save={chat=>mutate({type:"bot.profile",bot_id:bot.bot_id,patch:{chat}})}/>
-      </Section>
-      <Section title={zh?"技能":"Skills"} action={<IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/></IconButton>}>
-        {!state.skills.some(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id))&&<p className="section-empty">{zh?"暂无技能":"No skills"}</p>}
-        {state.skills.filter(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id)).map(s=><div className="compact-row" key={s.skill_id}><span>{s.name}</span><button type="button" className="text-button" onClick={()=>void saveBot(current=>({...current,skill_ids:current.skill_ids.filter(id=>id!==s.skill_id)}))}>{zh?"移除":"Remove"}</button></div>)}
-      </Section>
+      {phone ? <>
+        <div className="pai-config">
+          <div className="pai-model"><Box size={20}/>{choice}</div>
+          <div className="pai-setting"><Sparkles size={20}/>{skills}</div>
+          {connectors}
+        </div>
+        <h3 className="pai-project-title">{zh?"参与的项目":"Projects"} <small>{projects.length}</small>
+          {groups.length > 0 && <small>{zh?"· 项目组":"· Groups"} {groups.length}</small>}
+        </h3>
+        <div className="pai-projects">
+          {links.map(({key, item, open})=><button key={key} onClick={open}>
+            <span><strong>{item.name}</strong><small>{item.code}</small></span><ChevronRight size={16}/>
+            {role(item)}
+          </button>)}
+          {!links.length&&<p className="section-empty">{zh?"暂无关联项目":"No linked projects"}</p>}
+        </div>
+      </> : <>
+        <Section title={modelTitle}>{choice}</Section>
+        {skills}
+        <Section title={zh?"参与的项目":"Projects"}>
+          <div className="member-project-chips">{links.map(({key,item,open})=><button key={key} className="secondary" onClick={open}>
+            <code>{item.code}</code> {item.name}{role(item)}
+          </button>)}</div>
+          {!links.length&&<p className="section-empty">{zh?"暂无关联项目":"No linked projects"}</p>}
+        </Section>
+        {connectors}
+      </>}
       {skillsOpen&&<MemberSkillsDialog bot={bot} skills={state.skills} lang={lang} close={()=>setSkillsOpen(false)} save={ids=>saveBot(current=>({...current,skill_ids:ids}))}/>}
-      <Section title={zh?"参与的项目":"Projects"}><div className="member-project-chips">{projects.map(p=><button key={p.project_id} className="secondary" onClick={()=>openProject(p.project_id)}><code>{p.code}</code> {p.name}{p.members?.find(m=>m.bot_id===bot.bot_id)?.relation_description&&<small>{p.members.find(m=>m.bot_id===bot.bot_id)?.relation_description}</small>}</button>)}{groups.map(g=><button key={g.group_id} className="secondary" onClick={()=>openGroup(g.group_id)}><code>{g.code}</code> {g.name}{g.members?.find(m=>m.bot_id===bot.bot_id)?.relation_description&&<small>{g.members.find(m=>m.bot_id===bot.bot_id)?.relation_description}</small>}</button>)}</div>{!projects.length&&!groups.length&&<p className="section-empty">{zh?"暂无关联项目":"No linked projects"}</p>}</Section>
-      {connectorApi && openConnectorSession && <MemberConnectors key={bot.bot_id} botId={bot.bot_id} snapshot={bot.connectors} api={connectorApi} lang={lang}
-        syncVersion={connectorSyncVersion} disabled={Boolean(bot.deleting_at)} openSession={openConnectorSession}/>}
     </>}</div>
   </aside>;
 }
@@ -773,6 +812,7 @@ export function BotView({
       state={state}
       mutate={mutate}
       close={() => setPanel(false)}
+      phone={mobile && !desktop}
       showClose={panelLayout !== "inline"}
       sessions={sessions}
       selectedSession={session?.session_id}

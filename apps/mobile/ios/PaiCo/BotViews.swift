@@ -433,9 +433,9 @@ struct BotChat: View {
                     state.memberDeletionRequest = member
                 })
             }
-            .navigationTitle(bot.displayName(chinese: p.chinese))
+            .navigationTitle(UIDevice.current.userInterfaceIdiom == .phone ? p.text("派派详情", "Pai Details") : bot.displayName(chinese: p.chinese))
             .navigationBarTitleDisplayMode(.inline)
-            .background(SkiffTheme.canvas.ignoresSafeArea())
+            .background((UIDevice.current.userInterfaceIdiom == .phone ? ProfileStyle.canvas : SkiffTheme.canvas).ignoresSafeArea())
         }
         .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: max(1, 5 - drafts.filter { $0.deviceFile == nil }.count), matching: .images)
         .onChange(of: photos) { _, items in
@@ -3307,12 +3307,24 @@ struct BotPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             let rows = state.conversationRows(for: bot.id)
-            SkiffSegmentedControl(options: [
-                (false, p.text("会话", "Conversations")),
-                (true, p.text("信息", "Information"))
-            ], selection: $information)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            Group {
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    Picker(p.text("派派详情", "Pai Details"), selection: $information) {
+                        Text(p.text("会话", "Conversations")).tag(false)
+                        Text(p.text("信息", "Information")).tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                } else {
+                    SkiffSegmentedControl(options: [
+                        (false, p.text("会话", "Conversations")),
+                        (true, p.text("信息", "Information"))
+                    ], selection: $information)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+            }
             .accessibilityIdentifier("skiff-member-details-tabs")
 
             if information {
@@ -3584,6 +3596,36 @@ struct MemberDeletionPrompt: ViewModifier {
     }
 }
 
+struct MemberSettingRow<Content: View>: View {
+    let symbol: String
+    let title: String
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).frame(width: 22)
+            Text(title).layoutPriority(1)
+            Spacer(minLength: 0)
+            content()
+        }
+        .font(.callout).foregroundStyle(SkiffTheme.ink)
+        .padding(.horizontal, 16).frame(minHeight: 55).contentShape(Rectangle())
+    }
+}
+
+struct MemberAddLabel: View {
+    @EnvironmentObject private var p: Preferences
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "plus")
+            Text(p.text("添加", "Add"))
+        }
+        .font(.subheadline.weight(.medium)).foregroundStyle(SkiffTheme.railActiveFg)
+        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }
+}
+
 struct MemberInformation: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -3628,138 +3670,225 @@ struct MemberInformation: View {
         .disabled(state.busy)
     }
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                SkiffCard {
-                    HStack(alignment: .top, spacing: 12) {
-                        Button { avatarSheet = true } label: {
-                            MemberAvatar(bot: bot, size: 64, variant: .circle)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(p.text("更换头像", "Change avatar"))
-                        .accessibilityIdentifier("skiff-member-avatar")
-                        .disabled(state.busy || bot.deleting_at != nil)
+    private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .center, spacing: 6) {
-                                Text(bot.displayName(chinese: p.chinese))
-                                    .font(.system(size: 15.5, weight: .semibold))
-                                    .foregroundStyle(SkiffTheme.ink)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .accessibilityIdentifier("skiff-member-name")
-                                Spacer(minLength: 4)
-                                if bot.deleting_at != nil {
-                                    Text(p.text("删除中…", "Deleting…"))
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(SkiffTheme.muted)
-                                } else if requestDeletion == nil {
-                                    memberMenu
-                                }
-                            }
-                            if let summary = bot.summary, !summary.isEmpty {
-                                Text(summary)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(SkiffTheme.muted)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .accessibilityIdentifier("skiff-member-summary")
-                            }
-                        }
+    private var profile: some View {
+        HStack(alignment: phone ? .center : .top, spacing: phone ? 14 : 12) {
+            Button { avatarSheet = true } label: {
+                MemberAvatar(bot: bot, size: phone ? 60 : 64, variant: .circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(p.text("更换头像", "Change avatar"))
+            .accessibilityIdentifier("skiff-member-avatar")
+            .disabled(state.busy || bot.deleting_at != nil)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(bot.displayName(chinese: p.chinese))
+                        .font(phone ? .title3.weight(.semibold) : .system(size: 15.5, weight: .semibold))
+                        .foregroundStyle(SkiffTheme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("skiff-member-name")
+                    Spacer(minLength: 4)
+                    if bot.deleting_at != nil {
+                        Text(p.text("删除中…", "Deleting…"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(SkiffTheme.muted)
+                    } else if requestDeletion == nil {
+                        memberMenu
                     }
                 }
-
-                if let label = bot.memory_change?.label(chinese: p.chinese) {
-                    Text(label).font(.caption).foregroundStyle(SkiffTheme.muted)
+                if let summary = bot.summary, !summary.isEmpty {
+                    Text(summary)
+                        .font(phone ? .subheadline : .system(size: 13))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("skiff-member-summary")
                 }
+            }
+        }
+    }
 
-                // Connectors
-                MemberConnectorSection(presentation: connectorPresentation, botID: bot.id)
+    @ViewBuilder private var skillRows: some View {
+        let selectedSkills = state.workspace.skills.filter { mounts.contains($0.id) }
+        if selectedSkills.isEmpty {
+            if !phone { EmptySectionText(p.text("暂无技能", "No skills")) }
+        } else {
+            ForEach(Array(selectedSkills.enumerated()), id: \.element.id) { index, skill in
+                if phone { ProfileSeparator(inset: 50) } else if index > 0 { SkiffHairlineDivider() }
+                HStack(spacing: 10) {
+                    if !phone {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 13))
+                            .foregroundStyle(SkiffTheme.muted)
+                    }
+                    Text(skill.name)
+                        .font(phone ? .subheadline : .system(size: 13.5, weight: .medium))
+                        .foregroundStyle(SkiffTheme.ink)
+                    Spacer()
+                    Button(role: .destructive) {
+                        Task { _ = await state.setBotSkill(botID: bot.id, skillID: skill.id, mounted: false) }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                            .font(.system(size: 15))
+                            .foregroundStyle(SkiffTheme.muted)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(state.busy)
+                    .accessibilityLabel(p.text("移除技能", "Remove skill"))
+                    .accessibilityIdentifier("skiff-member-remove-skill-" + skill.id)
+                }
+                .padding(.leading, phone ? 50 : 14)
+                .padding(.trailing, 14)
+                .padding(.vertical, phone ? 0 : 6)
+            }
+        }
+    }
 
+    private func projectRow(_ relation: ProjectRelation) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 9) {
+                    Text(relation.name).font(.callout.weight(.medium)).lineLimit(1)
+                    if !relation.code.isEmpty {
+                        Text(relation.code).font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.muted).fixedSize()
+                    }
+                }
+                if !relation.relation_description.isEmpty {
+                    Text(relation.relation_description).font(.footnote).foregroundStyle(SkiffTheme.muted).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(SkiffTheme.weak)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12).frame(minHeight: 55).contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var projectRows: some View {
+        let relations = bot.project_relations ?? []
+        if relations.isEmpty {
+            EmptySectionText(p.text("暂无项目", "No projects"))
+        } else {
+            ForEach(Array(relations.enumerated()), id: \.element.id) { index, relation in
+                if index > 0 {
+                    if phone { ProfileSeparator() } else { SkiffHairlineDivider() }
+                }
+                NavigationLink {
+                    WorkspaceDetail(area: .projects,
+                                    id: relation.kind == "project_group" ? "group:" + relation.entity_id : relation.entity_id,
+                                    showsBackButton: true)
+                } label: {
+                    if phone {
+                        projectRow(relation)
+                    } else {
+                        SkiffSurfaceRow(title: relation.code + " " + relation.name,
+                                        subtitle: relation.relation_description,
+                                        chevron: true)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var phoneInformation: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ProfileGroup {
+                profile.padding(.horizontal, 16).padding(.vertical, 18)
+                if let detail = bot.memory_change?.detail(chinese: p.chinese) {
+                    ProfileSeparator(inset: 0).padding(.horizontal, 16)
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.arrow.circlepath")
+                        Text(p.text("记忆更新", "Memory"))
+                        Spacer(minLength: 0)
+                        Text(detail).monospacedDigit().multilineTextAlignment(.trailing)
+                    }
+                    .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                    .padding(.horizontal, 16).padding(.vertical, 6).frame(minHeight: 45)
+                }
+            }
+            ProfileGroup {
                 if state.workspace.cloudSetup != nil {
-                    SkiffSectionHeader(p.text("对话模型", "Chat model"))
-                    CloudChoice(target: .bot(bot.id), value: bot.chat, title: p.text("此派派", "This Pai"))
+                    CloudChoice(target: .bot(bot.id), value: bot.chat, title: p.text("对话模型", "Chat model"), inline: true)
+                    ProfileSeparator(inset: 50)
                 }
-                // Skills
-                VStack(alignment: .leading, spacing: 8) {
-                    SkiffSectionHeader(p.text("技能", "Skills")) {
-                        Button { addSkill = true } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(SkiffTheme.muted)
-                                .frame(width: 24, height: 24)
-                                .background(SkiffTheme.card, in: Circle())
-                                .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
-                                .frame(width: 44, height: 44, alignment: .trailing)
-                                .contentShape(Rectangle())
-                        }
+                MemberSettingRow(symbol: "sparkles", title: p.text("技能", "Skills")) {
+                    Button { addSkill = true } label: { MemberAddLabel() }
                         .buttonStyle(.plain)
                         .accessibilityLabel(p.text("添加技能", "Add skills"))
                         .accessibilityIdentifier("skiff-member-add-skills")
-                        .padding(.trailing, 12)
                         .disabled(state.busy)
-                    }
-                    let selectedSkills = state.workspace.skills.filter { mounts.contains($0.id) }
-                    SkiffGroupedCard {
-                        if selectedSkills.isEmpty {
-                            EmptySectionText(p.text("暂无技能", "No skills"))
-                        } else {
-                            ForEach(Array(selectedSkills.enumerated()), id: \.element.id) { index, skill in
-                                if index > 0 { SkiffHairlineDivider() }
-                                HStack(spacing: 10) {
-                                    Image(systemName: "sparkles")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(SkiffTheme.muted)
-                                    Text(skill.name)
-                                        .font(.system(size: 13.5, weight: .medium))
-                                        .foregroundStyle(SkiffTheme.ink)
-                                    Spacer()
-                                    Button(role: .destructive) {
-                                        Task { _ = await state.setBotSkill(botID: bot.id, skillID: skill.id, mounted: false) }
-                                    } label: {
-                                        Image(systemName: "minus.circle")
-                                            .font(.system(size: 15))
-                                            .foregroundStyle(SkiffTheme.muted)
-                                            .frame(width: 44, height: 44)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(state.busy)
-                                    .accessibilityLabel(p.text("移除技能", "Remove skill"))
-                                    .accessibilityIdentifier("skiff-member-remove-skill-" + skill.id)
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 6)
-                            }
-                        }
-                    }
                 }
-
-                // Projects
-                VStack(alignment: .leading, spacing: 8) {
-                    SkiffSectionHeader(p.text("参与的项目", "Projects"))
-                    let relations = state.workspace.bots.first(where: { $0.id == bot.id })?.project_relations ?? []
-                    SkiffGroupedCard {
-                        if relations.isEmpty {
-                            EmptySectionText(p.text("暂无项目", "No projects"))
-                        } else {
-                            ForEach(Array(relations.enumerated()), id: \.element.id) { index, relation in
-                                if index > 0 { SkiffHairlineDivider() }
-                                NavigationLink {
-                                    WorkspaceDetail(area: .projects,
-                                                    id: relation.kind == "project_group" ? "group:" + relation.entity_id : relation.entity_id,
-                                                    showsBackButton: true)
-                                } label: {
-                                    SkiffSurfaceRow(title: relation.code + " " + relation.name,
-                                                    subtitle: relation.relation_description,
-                                                    chevron: true)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
+                skillRows
+                ProfileSeparator(inset: 50)
+                MemberConnectorSection(presentation: connectorPresentation, botID: bot.id, inline: true)
             }
-            .padding(14)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 7) {
+                    Text(p.text("参与的项目", "Projects")).font(.subheadline.weight(.medium))
+                    if let relations = bot.project_relations {
+                        let groups = relations.filter { $0.kind == "project_group" }.count
+                        Text(String(relations.count - groups)).font(.footnote)
+                        if groups > 0 {
+                            Text(p.text("· 项目组", "· Groups") + " " + String(groups)).font(.footnote)
+                        }
+                    }
+                }
+                .foregroundStyle(SkiffTheme.muted).padding(.leading, 5).padding(.top, 6)
+                ProfileGroup { projectRows }
+            }
+        }
+        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 16)
+    }
+
+    var body: some View {
+        ScrollView {
+            if phone {
+                phoneInformation
+            } else {
+                VStack(alignment: .leading, spacing: 18) {
+                    SkiffCard { profile }
+                    if let label = bot.memory_change?.label(chinese: p.chinese) {
+                        Text(label).font(.caption).foregroundStyle(SkiffTheme.muted)
+                    }
+
+                    // Connectors
+                    MemberConnectorSection(presentation: connectorPresentation, botID: bot.id)
+
+                    if state.workspace.cloudSetup != nil {
+                        SkiffSectionHeader(p.text("对话模型", "Chat model"))
+                        CloudChoice(target: .bot(bot.id), value: bot.chat, title: p.text("此派派", "This Pai"))
+                    }
+                    // Skills
+                    VStack(alignment: .leading, spacing: 8) {
+                        SkiffSectionHeader(p.text("技能", "Skills")) {
+                            Button { addSkill = true } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(SkiffTheme.muted)
+                                    .frame(width: 24, height: 24)
+                                    .background(SkiffTheme.card, in: Circle())
+                                    .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
+                                    .frame(width: 44, height: 44, alignment: .trailing)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(p.text("添加技能", "Add skills"))
+                            .accessibilityIdentifier("skiff-member-add-skills")
+                            .padding(.trailing, 12)
+                            .disabled(state.busy)
+                        }
+                        SkiffGroupedCard { skillRows }
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        SkiffSectionHeader(p.text("参与的项目", "Projects"))
+                        SkiffGroupedCard { projectRows }
+                    }
+                }
+                .padding(14)
+            }
         }
         .accessibilityIdentifier("skiff-member-info-scroll")
         .toolbar {

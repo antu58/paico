@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -50,15 +51,16 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
         snapshotFlow { model.busy }.first { !it }
         model.loadMemberConnectors(member.id)
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Heading(model.t("连接器", "Connectors")) {
+    val phone = !LocalWide.current
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (phone) 0.dp else 8.dp)) {
+        val addMenuAction: @Composable () -> Unit = {
             Box {
-                LinearIconAction(
-                    glyph = "+",
-                    description = model.t("添加连接器", "Add connector"),
-                    onClick = { addMenu = true },
-                    modifier = Modifier.size(48.dp).testTag("add-connector")
-                )
+                if (phone) {
+                    MemberAddButton(model, model.t("添加连接器", "Add connector"), "add-connector") { addMenu = true }
+                } else {
+                    LinearIconAction(glyph = "+", description = model.t("添加连接器", "Add connector"),
+                        onClick = { addMenu = true }, modifier = Modifier.size(48.dp).testTag("add-connector"))
+                }
                 LinearDropdownMenu(addMenu, { addMenu = false }) {
                     connectorKinds.forEach { kind ->
                         LinearDropdownItem(
@@ -71,14 +73,20 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
                 }
             }
         }
+        val title = model.t("连接器", "Connectors")
+        if (phone) {
+            MemberAddRow(title, { Icon(painterResource(R.drawable.ic_engine_link), null, tint = linear.ink) }, addMenuAction)
+        } else Heading(title, action = addMenuAction)
         member.connectors.forEach { row ->
             key(row.id) {
                 var menu by remember { mutableStateOf(false) }
+                if (phone) ProfileDivider(icon = true)
                 Surface(
                     Modifier.fillMaxWidth().testTag("connector-${row.id}"),
-                    shape = LinearTokens.md, border = linearBorder, color = linear.panel, tonalElevation = 0.dp
+                    shape = LinearTokens.md, border = if (phone) null else linearBorder,
+                    color = if (phone) ProfileStyle.card else linear.panel, tonalElevation = 0.dp
                 ) {
-                    Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.padding(start = if (phone) 47.dp else 12.dp, end = 12.dp, top = 9.dp, bottom = 9.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 row.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,

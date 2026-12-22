@@ -5166,7 +5166,7 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 }
 
 /* Shared inset surfaces for profile pages and the compact device list. */
-.maintenance-modal, .profile-canvas, .device-sidebar, .device-list-page, .cloud-computer, .chatgpt-login, .account-options {
+.phone-pai, .maintenance-modal, .profile-canvas, .device-sidebar, .device-list-page, .cloud-computer, .chatgpt-login, .account-options {
   --profile-bg: light-dark(#f3f4f7, #0d0f13);
   --profile-card: light-dark(#fff, #181b22);
   --profile-track: light-dark(#ecedf2, #232731);
@@ -5338,3 +5338,43 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .local-setup .managed-cli:last-child { border-bottom-left-radius:12px; border-bottom-right-radius:12px; }
 .local-setup .managed-cli + .managed-cli { border-top:1px solid var(--line); }
 .local-setup .working-folders { margin-top:20px; }
+
+/* Narrow web Pai details inherit the profile palette. */
+.web-member-drawer:has(.phone-pai) { width: min(100vw, 460px); max-width: 100vw; border: 0; }
+.web-member-drawer > .phone-pai { background: var(--profile-bg); }
+.phone-pai > header { display: grid; place-items: center; position: relative; min-height: 52px; font-size: 17px; }
+.phone-pai > header .panel-close { position: absolute; right: 10px; width: 44px; height: 44px; }
+.bot-panel.phone-pai .tabs {
+  gap: 0; margin: 0 16px; padding: 2px; border: 0; background: var(--profile-track); border-radius: 24px;
+}
+.bot-panel.phone-pai .tabs > button { flex: 1; padding: 0; border: 0; border-radius: 22px; }
+.phone-pai .tabs > button.active { background: var(--profile-card); }
+.phone-pai .panel-scroll { padding-top: 16px; }
+.phone-pai :is(.member-profile, .pai-config, .pai-projects) { background: var(--profile-card); border-radius: 16px; padding: 0 16px; border: 0; }
+.phone-pai .member-avatar-field { margin: 0; padding: 14px 0; }
+.phone-pai .member-profile-heading strong { white-space: normal; overflow-wrap: anywhere; font-size: 20px; }
+.phone-pai .member-profile-text p { font-size: 14px; line-height: 1.45; margin: 0; }
+.phone-pai .memory-change { display: flex; align-items: center; gap: 6px; margin: 0; min-height: 45px; font-size: 13px; border-top: 1px solid var(--profile-separator); }
+.phone-pai .memory-change span { margin-left: auto; text-align: right; }
+.phone-pai .pai-config { margin-top: 16px; }
+.pai-setting, .pai-model { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; }
+.pai-setting > svg, .pai-model > svg { margin-top: 17px; }
+.bot-panel.phone-pai .pai-setting .section { padding: 0; border: 0; }
+.phone-pai .pai-setting:not(:first-child) .section, .phone-pai :is(.compact-row, .member-connector) { border-top: 1px solid var(--profile-separator); border-bottom: 0; }
+.phone-pai .pai-config :is(.section-heading, .cloud-choice) { min-height: 55px; margin: 0; }
+.phone-pai .pai-config :is(.section-heading h3, .cloud-choice) { color: var(--text); font-size: 16px; font-weight: 450; }
+.phone-pai .cloud-choice :is(small, svg) { color: var(--muted); }
+.phone-pai .cloud-choice small { font-weight: 400; margin-left: auto; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-pai .cloud-choice :is(span, svg) { flex: none; }
+.phone-pai .pai-config .section-heading .icon-button { display: inline-flex; justify-content: flex-end; width: auto; gap: 4px; font-size: 14px; color: var(--rail-active-fg); }
+.phone-pai .pai-config .compact-row span { overflow-wrap: anywhere; }
+.phone-pai .pai-project-title { margin: 20px 5px 10px; font-size: 14px; font-weight: 500; color: var(--muted); }
+.phone-pai .pai-project-title small { margin-left: 4px; font-weight: 400; }
+.pai-projects > button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; width: 100%; min-height: 55px; padding: 12px 0; text-align: left; }
+.pai-projects > button + button { border-top: 1px solid var(--profile-separator); }
+.pai-projects span { display: flex; gap: 9px; align-items: baseline; }
+.pai-projects strong { font-weight: 550; font-size: 16px; }
+.pai-projects :is(strong, button > small) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pai-projects small { font-size: 13px; color: var(--muted); }
+.pai-projects span small { flex: none; font-size: 12px; }
+.pai-projects svg { grid-column: 2; grid-row: 1 / 3; color: var(--profile-weak); }

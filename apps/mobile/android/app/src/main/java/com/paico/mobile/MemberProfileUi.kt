@@ -32,16 +32,35 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 
 @Composable
+internal fun MemberAddRow(title: String, icon: @Composable () -> Unit, action: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 55.dp).padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+        icon()
+        Text(title, Modifier.weight(1f), color = linear.ink, fontSize = 16.sp)
+        action()
+    }
+}
+
+@Composable
+internal fun MemberAddButton(model: AppModel, label: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
+    TextButton(onClick, Modifier.testTag(tag).semantics { contentDescription = label }, enabled = enabled) {
+        Text(model.t("＋ 添加", "＋ Add"), color = if (enabled) linear.railActiveFg else linear.weak)
+    }
+}
+
+@Composable
 internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () -> Unit) {
+    val phone = !LocalWide.current
     var avatarPicker by remember(member.id) { mutableStateOf(false) }
     var menu by remember(member.id) { mutableStateOf(false) }
     var editing by remember(member.id) { mutableStateOf<String?>(null) }
     Row(
-        Modifier.fillMaxWidth().testTag("member-profile"),
+        Modifier.fillMaxWidth().testTag("member-profile").padding(if (phone) 16.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -50,15 +69,15 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
                 .clickable(enabled = !model.busy, role = Role.Button) { avatarPicker = true }
                 .semantics { contentDescription = model.t("更换头像", "Change avatar") }
         ) {
-            Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, 50.dp, variant = AvatarVariant.Circle)
+            Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, if (phone) 60.dp else 50.dp, variant = AvatarVariant.Circle)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     model.memberName(member),
                     Modifier.weight(1f).testTag("member-profile-name"),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                    style = (if (phone) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium).copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = if (phone) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis
                 )
                 if (member.deletingAt.isNotEmpty()) {
                     Text(model.t("删除中…", "Deleting…"), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
@@ -95,7 +114,13 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
         }
     }
     member.memory_change?.label(model.display.english())?.let {
-        Text(it, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+        if (phone) {
+            ProfileDivider()
+            Row(Modifier.padding(horizontal = 16.dp).heightIn(min = 45.dp), verticalAlignment = Alignment.CenterVertically) {
+                PageGlyph(Page.Schedules, 16.dp, linear.secondary)
+                Text(it, Modifier.padding(start = 6.dp), fontSize = 13.sp, color = linear.secondary)
+            }
+        } else Text(it, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
     }
     if (avatarPicker) MemberAvatarPicker(model, member) { avatarPicker = false }
     editing?.let { field ->

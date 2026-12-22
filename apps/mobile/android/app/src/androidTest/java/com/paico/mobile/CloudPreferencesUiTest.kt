@@ -43,12 +43,38 @@ class CloudPreferencesUiTest {
         waitForTag("cloud-exec")
     }
 
+    @Test fun phonePaiInformation() {
+        org.junit.Assume.assumeTrue(compose.activity.resources.configuration.screenWidthDp < 600)
+        enter(CloudPreviewMode.Pool, Language.zh, Appearance.light)
+        val state = model
+        compose.runOnIdle { state.openChat("bot-2", "s-5") }
+        compose.openChatMemberDetails("详情")
+        compose.onNodeWithText("信息").performClick()
+        tag("cloud-override").assertTextContains("跟随平台推荐")
+        compose.onNodeWithText("此派派").assertDoesNotExist()
+        compose.onNodeWithText("暂无技能").assertDoesNotExist()
+        compose.onNodeWithText("参与的项目  1").assertIsDisplayed()
+        captureUxScreenshot("682-empty")
+        compose.onNodeWithText("会话").performClick()
+        compose.onNodeWithTag("cloud-override").assertDoesNotExist()
+        compose.onNodeWithText("信息").performClick()
+        compose.onNodeWithTag("add-connector").performClick()
+        compose.onNodeWithTag("add-webhook").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithTag("add-member-skills").performClick()
+        compose.onNodeWithTag("member-skill-picker").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithText("P-003").performScrollTo().performClick()
+        waitForTag("project-detail-p-1")
+    }
+
     @Test fun paiOverride665() {
         enter(CloudPreviewMode.Pool, Language.en, Appearance.dark)
         val state = model
         compose.runOnIdle { state.openChat("bot-1", "s-1") }
         compose.openChatMemberDetails("Details")
         compose.onNodeWithText("Info").performClick()
+        captureUxScreenshot("pai-information-en-dark")
         tag("cloud-override").performScrollTo().performClick()
         click("cloud-model-oauth_google-gemini-pro")
         click("thinking-high")

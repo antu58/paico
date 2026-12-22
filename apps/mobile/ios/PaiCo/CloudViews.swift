@@ -108,6 +108,7 @@ struct CloudChoice: View {
     let target: CloudTarget
     let value: CloudSelection?
     let title: String
+    var inline = false
     var inherited = false
     var catalog: CloudCatalog?
     var revision = 0
@@ -129,21 +130,37 @@ struct CloudChoice: View {
         return value?.model ?? "—"
     }
 
+    private var modelRow: some View {
+        Button { open = true } label: {
+            let detail = Text(summary).font(.subheadline).foregroundStyle(SkiffTheme.muted).multilineTextAlignment(.trailing)
+            if inline {
+                MemberSettingRow(symbol: "cube", title: title) {
+                    detail
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(SkiffTheme.weak)
+                }
+            } else {
+                SkiffSurfaceRow(title: title, chevron: true, trailing: { detail })
+            }
+        }.accessibilityIdentifier(execution ? "cloud-choice" : "cloud-override")
+    }
+
     var body: some View {
-        ProfileGroup {
-            Button { open = true } label: {
-                SkiffSurfaceRow(title: title, chevron: true, trailing: {
-                    Text(summary).font(.subheadline).foregroundStyle(SkiffTheme.muted).multilineTextAlignment(.trailing)
-                })
-            }.accessibilityIdentifier(execution ? "cloud-choice" : "cloud-override")
-            if execution {
-                let editable = !follows && !invalid && selected?.levels.isEmpty == false
-                ProfileSeparator()
-                Button { open = true } label: {
-                    SkiffSurfaceRow(title: p.thinkingStrength, chevron: editable, trailing: {
-                        Text(strength).font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                    })
-                }.disabled(!editable).opacity(editable ? 1 : 0.65)
+        Group {
+            if inline {
+                modelRow
+            } else {
+                ProfileGroup {
+                    modelRow
+                    if execution {
+                        let editable = !follows && !invalid && selected?.levels.isEmpty == false
+                        ProfileSeparator()
+                        Button { open = true } label: {
+                            SkiffSurfaceRow(title: p.thinkingStrength, chevron: editable, trailing: {
+                                Text(strength).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                            })
+                        }.disabled(!editable).opacity(editable ? 1 : 0.65)
+                    }
+                }
             }
         }
         .buttonStyle(.plain)

@@ -95,11 +95,15 @@ struct MemoryChange: Codable, Equatable {
     var source: String
 
     func label(chinese: Bool) -> String? {
+        detail(chinese: chinese).map { (chinese ? "记忆更新：" : "Memory: ") + $0 }
+    }
+
+    func detail(chinese: Bool) -> String? {
         guard ["chat", "upkeep"].contains(source),
               let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: at.contains(".")).parse(at) else { return nil }
         let time = date.formatted(messageTimeStyle(date, today: .now, locale: Locale(identifier: chinese ? "zh_CN" : "en_US")))
-        return chinese ? "记忆更新：\(time) · \(source == "chat" ? "对话保存" : "自动整理")"
-            : "Memory: \(time) · \(source == "chat" ? "Saved in chat" : "Auto-organized")"
+        return chinese ? "\(time) · \(source == "chat" ? "对话保存" : "自动整理")"
+            : "\(time) · \(source == "chat" ? "Saved in chat" : "Auto-organized")"
     }
 }
 

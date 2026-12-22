@@ -169,6 +169,21 @@ extension PreviewRepository {
                 config: .init(inbound_enabled: true, outbound_enabled: false, adapter: "github",
                               inbound_url: "https://preview.example.test/api/v1/webhooks/inbound/preview", inbound_secret_hint: "••••7e52"))
             state.workspace.bots[i].connectors = [alerts]
+            #if DEBUG
+            if cloudArgs.contains("--preview-pai-info") {
+                state.workspace.bots[i].memory_change = .init(at: Date.now.addingTimeInterval(-86400).ISO8601Format(), source: "chat")
+                state.workspace.bots[i].summary = "你的默认派派与个人工作台总入口"
+                state.workspace.bots[i].chat = .init(account_id: "oauth_google", model: "gemini-pro")
+                if cloudArgs.contains("--preview-empty-skills") { state.workspace.bots[i].connectors = [] }
+                for (index, name) in ["PaiCo", "MotoLife", "时光旅记", "照片分析"].enumerated() {
+                    state.workspace.projects.append(.init(id: "info-\(index)", name: name, bot_ids: [owner.id],
+                        code: "P-00\(index + 1)", members: [.init(bot_id: owner.id, relation_description: "默认派派，负责项目总入口统筹、任务拆解与跨派派协调")]))
+                }
+                if let index = state.workspace.bots.firstIndex(where: { $0.id == "preview-member" }) {
+                    state.workspace.bots[index].name = "跨地区产品体验与无障碍设计协作助手"
+                }
+            }
+            #endif
             if ProcessInfo.processInfo.arguments.contains("--preview-connectors") {
                 var chat = Conversation(id: "preview-channel", botID: owner.id, title: state.preferences.text("发布确认", "Release check"))
                 chat.connector_kind = .webhook

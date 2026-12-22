@@ -9,7 +9,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -105,6 +107,17 @@ internal fun CloudChoice(model: AppModel, current: CloudSelection?, bot: String?
         }
         CloudRow(thinking, effort, "exec-thinking",
             if (selected?.thinking.isNullOrEmpty()) null else ({ open = true }))
+    } else if (!LocalWide.current) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 55.dp).testTag("cloud-override").clickable { open = true }
+            .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+            PageGlyph(Page.Bots, 20.dp, linear.ink)
+            Text(title, color = linear.ink, fontSize = 16.sp)
+            Text(label, Modifier.weight(1f),
+                textAlign = TextAlign.End,
+                color = linear.secondary, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            LinearChevronRight(color = linear.weak, size = 14.dp)
+        }
     } else Box(Modifier.background(linear.floating, LinearTokens.md)) {
         CloudRow(model.t("此派派", "This Pai"), label, "cloud-override") { open = true }
     }

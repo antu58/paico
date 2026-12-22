@@ -233,7 +233,8 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         if (detailMember != null && (!wide || !inlineDetails)) Column(
             Modifier.align(Alignment.CenterEnd).width(chatWidth).fillMaxHeight().background(linear.canvas)
         ) {
-            PageTopBar(model, model.memberName(detailMember), back = { detailsMemberId = "" })
+            PageTopBar(model, if (wide) model.memberName(detailMember) else model.t("派派详情", "Pai Details"),
+                back = { detailsMemberId = "" }, containerColor = if (wide) linear.canvas else ProfileStyle.canvas)
             Box(Modifier.weight(1f)) {
                 MemberDetails(
                     model, detailMember, { deleteMember = detailMember },
@@ -1131,6 +1132,7 @@ private fun MemberDetails(
     removeSession: (Conversation) -> Unit, close: () -> Unit, select: (String) -> Unit,
     showHeader: Boolean = true, onInfoVisibility: (Boolean) -> Unit = {}
 ) {
+    val phone = !LocalWide.current
     var info by rememberSaveable(member.id) { mutableStateOf(false) }
     DisposableEffect(info, member.id) {
         onInfoVisibility(info)
@@ -1139,7 +1141,7 @@ private fun MemberDetails(
     var addSkill by remember(member.id) { mutableStateOf(false) }
     val (conversationScroll, infoScroll) = key(member.id) { rememberScrollState() to rememberScrollState() }
     Column(
-        Modifier.fillMaxSize().background(linear.floating).testTag("member-details"),
+        Modifier.fillMaxSize().background(if (phone) ProfileStyle.canvas else linear.floating).testTag("member-details"),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
         if (showHeader) {
@@ -1151,8 +1153,20 @@ private fun MemberDetails(
                 }
             }
         }
-        LinearUnderlineTabs(
-            tabs = listOf(model.t("会话", "Conversations"), model.t("信息", "Info")),
+        val tabs = listOf(model.t("会话", "Conversations"), model.t("信息", "Info"))
+        if (phone) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("member-details-top-bar")) {
+                tabs.forEachIndexed { index, title ->
+                    SegmentedButton(selected = info == (index == 1), onClick = { info = index == 1 },
+                        shape = SegmentedButtonDefaults.itemShape(index, tabs.size), icon = {},
+                        border = BorderStroke(0.dp, Color.Transparent),
+                        colors = SegmentedButtonDefaults.colors(activeContainerColor = ProfileStyle.card,
+                            inactiveContainerColor = ProfileStyle.subtle, activeContentColor = linear.ink,
+                            inactiveContentColor = linear.secondary)) { Text(title) }
+                }
+            }
+        } else LinearUnderlineTabs(
+            tabs = tabs,
             selectedIndex = if (info) 1 else 0,
             onSelect = { info = it == 1 },
             modifier = Modifier.testTag("member-details-top-bar"),
@@ -1179,6 +1193,21 @@ private fun MemberDetails(
                             manage = !local
                         )
                     }
+                } else if (phone) {
+                    ProfileCard { MemberProfileFields(model, member, deleteMember) }
+                    ProfileCard {
+                        if (model.cloudRepository != null) {
+                            CloudChoice(model, member.chat, member.id)
+                            ProfileDivider(icon = true)
+                        }
+                        MemberAddRow(model.t("技能", "Skills"), { PageGlyph(Page.Skills, 20.dp, linear.ink) }) {
+                            MemberAddButton(model, model.t("添加技能", "Add skills"), "add-member-skills", !model.busy) { addSkill = true }
+                        }
+                        MemberSkillRows(model, member)
+                        ProfileDivider(icon = true)
+                        MemberConnectors(model, member)
+                    }
+                    MemberProjects(model, member, close)
                 } else {
                     MemberProfileFields(model, member, deleteMember)
                     HorizontalDivider(color = linear.border)
@@ -1197,22 +1226,7 @@ private fun MemberDetails(
                                 modifier = Modifier.testTag("add-member-skills")
                             )
                         }
-                        val rows = model.workspace.userSkills.filter { it.id in member.skills }
-                        if (rows.isEmpty()) SectionEmptyState(model.t("暂无技能", "No skills"))
-                        rows.forEach { skill ->
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(skill.name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = linear.ink)
-                                LinearTextButton(
-                                    onClick = { model.removeBotSkill(member.id, skill.id) },
-                                    modifier = Modifier.testTag("unmount-skill-${skill.id}"),
-                                    enabled = !model.busy,
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                ) { Text(model.t("移除", "Remove"), style = MaterialTheme.typography.labelSmall) }
-                            }
-                        }
+                        MemberSkillRows(model, member)
                     }
                     HorizontalDivider(color = linear.border)
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1244,6 +1258,61 @@ private fun MemberDetails(
         }
     }
     if (addSkill) AddMemberSkillsDialog(model, member) { addSkill = false }
+}
+
+@Composable
+private fun MemberSkillRows(model: AppModel, member: Bot) {
+    val phone = !LocalWide.current
+    val rows = model.workspace.userSkills.filter { it.id in member.skills }
+    if (!phone && rows.isEmpty()) SectionEmptyState(model.t("暂无技能", "No skills"))
+    rows.forEach { skill ->
+        if (phone) ProfileDivider(icon = true)
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 2.dp).padding(start = if (phone) 47.dp else 0.dp, end = if (phone) 10.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(skill.name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = linear.ink)
+            LinearTextButton(
+                onClick = { model.removeBotSkill(member.id, skill.id) },
+                modifier = Modifier.testTag("unmount-skill-${skill.id}"),
+                enabled = !model.busy,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+            ) { Text(model.t("移除", "Remove"), style = MaterialTheme.typography.labelSmall) }
+        }
+    }
+}
+
+@Composable
+private fun MemberProjects(model: AppModel, member: Bot, close: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val groups = member.project_relations.count { it.kind == "project_group" }
+        val count = member.project_relations.size - groups
+        val suffix = if (groups == 0) "" else model.t(" · 项目组 ", " · Groups ") + groups
+        Text(model.t("参与的项目", "Projects") + "  " + count + suffix,
+            Modifier.padding(start = 5.dp), color = linear.secondary, fontSize = 14.sp)
+        ProfileCard {
+            if (member.project_relations.isEmpty()) SectionEmptyState(model.t("暂无关联项目", "No linked projects"))
+            member.project_relations.forEachIndexed { index, relation ->
+                if (index > 0) ProfileDivider()
+                Row(Modifier.fillMaxWidth().heightIn(min = 55.dp)
+                    .clickable { close(); model.openProject(relation.entity_id, relation.kind) }
+                    .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(relation.name, Modifier.weight(1f, fill = false), fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(relation.code, color = linear.secondary, fontSize = 12.sp)
+                        }
+                        if (relation.relation_description.isNotBlank()) {
+                            Text(relation.relation_description, fontSize = 13.sp, color = linear.secondary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    LinearChevronRight(color = linear.weak, size = 14.dp)
+                }
+            }
+        }
+    }
 }
 
 @Composable
