@@ -38,7 +38,7 @@ const memoryChange = `coalesce(
     WHERE (d.user_id,d.bot_id)=(x.user_id,x.id) AND d.xmin=e.xmin AND d.withdrawn_at<=e.created_at)))
  ) m ORDER BY m.at DESC LIMIT 1))`
 
-const botColumns = `CASE WHEN x.chat_engine ~ '^(oauth|key)_' THEN jsonb_strip_nulls(jsonb_build_object('account_id',x.chat_engine,'model',x.chat_model,'thinking',nullif(x.chat_thinking,''))) END AS chat,x.chat_engine,x.chat_model,x.chat_thinking,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
+const botColumns = `x.host_node_id,x.host_epoch,CASE WHEN x.chat_engine ~ '^(oauth|key)_' THEN jsonb_strip_nulls(jsonb_build_object('account_id',x.chat_engine,'model',x.chat_model,'thinking',nullif(x.chat_thinking,''))) END AS chat,x.chat_engine,x.chat_model,x.chat_thinking,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
  x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.deleting_at`
 const botSelect = "SELECT " + botColumns + "," + botProjectRelations + " AS project_relations FROM bots x WHERE x.user_id=$1"
 const botProjectRelations = `COALESCE((SELECT json_agg(r ORDER BY r.code) FROM (SELECT p.id AS entity_id,'project'::text AS kind,p.id AS project_id,NULL::text AS group_id,p.code,p.name,pb.relation_description,pb.updated_at FROM project_bots pb JOIN projects p ON (p.user_id,p.id)=(pb.user_id,pb.project_id) WHERE pb.user_id=x.user_id AND pb.bot_id=x.id UNION ALL SELECT g.id,'project_group',NULL::text,g.id,g.code,g.name,gb.relation_description,gb.updated_at FROM project_bots gb JOIN project_groups g ON (g.user_id,g.id)=(gb.user_id,gb.group_id) WHERE gb.user_id=x.user_id AND gb.bot_id=x.id) r),'[]')`
@@ -73,6 +73,16 @@ func (a *app) listQuery(r *http.Request, t, onlyID string) (string, []any) {
 func (a *app) list(w http.ResponseWriter, r *http.Request, t string) {
 	q, args := a.listQuery(r, t, "")
 	rows := many(r.Context(), a.db, q, args...)
+	if t == "bots" {
+		var bots []map[string]any
+		must(json.Unmarshal(rows, &bots))
+		hosts := a.hosts(r.Context(), a.db, who(r))
+		for _, b := range bots {
+			hosts.decorate(b)
+		}
+		jsonOut(w, 200, bots)
+		return
+	}
 	if t == "projects" {
 		rows = a.attachProjectTasks(r.Context(), a.db, who(r).UserID, rows, "", false)
 	}
@@ -86,6 +96,10 @@ func (a *app) get(w http.ResponseWriter, r *http.Request, t string) {
 			require(a.botAccess(ctx, t, p, bot), 404, "Pai not found")
 			a.syncSoulProfile(ctx, t, p.UserID, bot, false)
 		})
+	}
+	if t == "bots" {
+		jsonOut(w, 200, a.hostBot(r.Context(), a.db, who(r), safeID(r.PathValue("id"))))
+		return
 	}
 	q, args := a.listQuery(r, t, safeID(r.PathValue("id")))
 	row := one(r.Context(), a.db, q, args...)
@@ -126,7 +140,7 @@ func (a *app) ensureBotFiles(user, bot, name, persona, background string, summar
 		must(f.Close())
 	}
 }
-func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key, project string, i input) {
+func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key, project string, i input, host ...string) {
 	if project != "" {
 		require(a.projectAccess(ctx, t, p, safeID(project)), 404, "project not found")
 	}
@@ -153,11 +167,18 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key, project st
 	}
 	avatar := a.projectAvatar(ctx, t, p.UserID, "", requestedAvatar)
 	asset := a.avatarAsset(avatar)
-	a.checkQuota(ctx, t, p.UserID, botFileBytes(name, persona, "", summary))
-	exec(ctx, t, `INSERT INTO bots(user_id,id,name,persona,role_type,avatar,avatar_file_id,avatar_filename,summary) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, p.UserID, key, name, persona, roleType, asset.ID, asset.FileID, asset.Filename, summary)
+	var node *string
+	if len(host) > 0 {
+		node = &host[0]
+	} else {
+		a.checkQuota(ctx, t, p.UserID, botFileBytes(name, persona, "", summary))
+	}
+	exec(ctx, t, `INSERT INTO bots(user_id,id,name,persona,role_type,avatar,avatar_file_id,avatar_filename,summary,host_node_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, p.UserID, key, name, persona, roleType, asset.ID, asset.FileID, asset.Filename, summary, node)
 	a.mountRecommended(ctx, t, p.UserID, key, roleType, name+" "+persona)
-	onTransactionRollback(t, func() { _ = os.RemoveAll(filepath.Join(a.root, p.UserID, "bots", key)) })
-	a.ensureBotFiles(p.UserID, key, name, persona, "", summary)
+	if node == nil {
+		onTransactionRollback(t, func() { _ = os.RemoveAll(filepath.Join(a.root, p.UserID, "bots", key)) })
+		a.ensureBotFiles(p.UserID, key, name, persona, "", summary)
+	}
 	if project != "" {
 		exec(ctx, t, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", p.UserID, project, key)
 	}
@@ -165,6 +186,10 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key, project st
 
 func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {
 	p, i, ctx := who(r), readInput(w, r), r.Context()
+	if t == "bots" && (a.hostLogin || i["host_node_id"] != nil || !exists(ctx, a.db, "SELECT FROM bots WHERE user_id=$1 AND kind='secretary' AND host_node_id IS NULL", p.UserID)) {
+		a.createHosted(w, r, i, false)
+		return
+	}
 	key := id()
 	name := i.str("name")
 	if t == "bots" || t == "skills" {
@@ -191,6 +216,15 @@ func validateThinking(v string) {
 }
 func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 	p, i, ctx, key := who(r), readInput(w, r), r.Context(), safeID(r.PathValue("id"))
+	if t == "bots" {
+		if i["host_node_id"] != nil || i["host_epoch"] != nil {
+			panic(hostError{"HOST_MOVE_REQUIRED", "", false})
+		}
+		if a.hosted(ctx, a.db, p.UserID, key) {
+			a.patchHost(w, r, p, key, i)
+			return
+		}
+	}
 	var choice *chatChoice
 	var binding string
 	if t == "bots" && i["chat"] != nil {
@@ -265,7 +299,7 @@ func (a *app) deleteMember(ctx context.Context, p actor, key string, op *asyncOp
 		var kind string
 		var deleting bool
 		must(q.QueryRowContext(ctx, `SELECT kind,deleting_at IS NOT NULL FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL`, p.UserID, key).Scan(&kind, &deleting))
-		require(kind != "secretary", 409, "SECRETARY_PROTECTED: 艾拉是受保护的默认派派，无法删除")
+		require(kind != "secretary", 409, "SECRETARY_PROTECTED: 默认派派无法删除")
 		require(op != nil || !deleting, 409, deletionInProgress)
 		require(!exists(ctx, q, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND deleting_at IS NOT NULL", p.UserID, key), 409, deletionInProgress)
 		require(!exists(ctx, q, activeMemberTasks, p.UserID, key), 409, activeWorkersError)
@@ -291,6 +325,7 @@ func (a *app) deleteMember(ctx context.Context, p actor, key string, op *asyncOp
 	})
 	a.imManager().Wake()
 	a.chatStreams.cancelBot(p.UserID, key)
+	a.syncHosts(p)
 }
 
 // A recursive removal can partially succeed before an I/O failure. Preserve
@@ -384,6 +419,10 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
 	require(a.botAccess(ctx, a.db, p, bot), 404, "Pai not found")
 	w.Header().Set("Cache-Control", "private, no-store")
+	if a.hosted(ctx, a.db, p.UserID, bot) {
+		a.readHostMemory(w, r, p, bot)
+		return
+	}
 	var change *json.RawMessage
 	if r.Method == "GET" {
 		must(a.db.QueryRowContext(ctx, "SELECT "+memoryChange+" FROM bots x WHERE x.user_id=$1 AND x.id=$2", p.UserID, bot).Scan(&change))

@@ -25,7 +25,7 @@ const (
 	workspaceCheckpointInterval = 30 * time.Minute
 )
 
-var workspaceDomains = []string{"bots", "notifications", "schedules", "projects", "groups", "skills", "workers", "collaborations", "sessions", "nodes", "profile", "cloud_setup"}
+var workspaceDomains = []string{"onboarding", "bots", "notifications", "schedules", "projects", "groups", "skills", "workers", "collaborations", "sessions", "nodes", "profile", "cloud_setup"}
 
 // A cursor records transaction visibility, not the maximum outbox ID. A
 // transaction may allocate its outbox ID before another transaction commits;
@@ -282,7 +282,6 @@ func (a *app) workspaceDelta(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	response := map[string]any{"resync_required": true}
-	var valid bool
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		current := workspaceCursorAt(ctx, t, p.UserID)
@@ -290,13 +289,10 @@ func (a *app) workspaceDelta(w http.ResponseWriter, r *http.Request) {
 		if !ok || !readWorkspaceChanges(ctx, t, prior, current, &selection) {
 			return
 		}
-		valid = true
 		response = map[string]any{"cursor": current.encode(), "resync_required": false}
 		a.readWorkspaceDomains(ctx, t, p, selection, response)
 	})
-	if valid && selection.domains["nodes"] {
-		response["nodes"] = a.nodeProjection(ctx, p, "")
-	}
+	response["host_schema_version"] = 1
 	jsonOut(w, http.StatusOK, response)
 }
 

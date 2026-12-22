@@ -24,6 +24,7 @@ import (
 const nodeHeartbeatTimeout = 45 * time.Second
 
 type nodeConn struct {
+	host                  *hostLink
 	messageResources      bool
 	secretPublicKey       []byte
 	userCLISupported      bool
@@ -158,6 +159,12 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 		toolSupported:         m.NodeID != "cloud" && hardwareDevice(caps.DeviceType) && len(m.Tools) > 0,
 		reportedEngines:       reported, registrationDone: make(chan struct{}),
 	}
+	if m.HostProtocol != 0 {
+		if m.HostProtocol != protocol.HostProtocol || !personal {
+			return
+		}
+		n.host = &hostLink{done: make(chan struct{}), actor: p, node: nid, pending: map[string]*hostWait{}, turns: map[string]*hostTurn{}}
+	}
 	n.expiresAt.Store(p.Expires.UnixNano())
 	ctx := context.Background()
 	// Register under the user lock, and fence the previous connection.
@@ -174,6 +181,10 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			require(a.owner(ctx, t, p), 403, "user access revoked")
 			// Automatic reconnects of the deleted WS login cannot resurrect
 			// it. A fresh login or explicit register-device clears the fence.
+			if exists(ctx, t, "SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND host_protocol=1 AND (device_type<>$3 OR $4<>1)", p.UserID, nid, caps.DeviceType, m.HostProtocol) {
+				blocked = true
+				return
+			}
 			if exists(ctx, t, "SELECT 1 FROM deleted_node_sessions WHERE user_id=$1 AND node_id=$2 AND expires_at>now() AND expires_at>=$3", p.UserID, nid, p.Expires) {
 				blocked = true
 				return
@@ -192,7 +203,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			 os_version=COALESCE(NULLIF(excluded.os_version,''),agent_nodes.os_version) WHERE agent_nodes.owner_subject=excluded.owner_subject`,
 				p.UserID, nid, p.Subject, m.Name, n.generation, caps.DeviceType, caps.SupportsAgents, caps.SupportsFileTransfer, caps.SupportsTerminal, caps.SupportsRemoteDesktop, string(caps.MCPCapabilities), p.Expires, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion), update)
 			require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, nid, p.Subject), 403, "device owner mismatch")
-			exec(ctx, t, "UPDATE agent_nodes SET agent_probes=$3::jsonb WHERE user_id=$1 AND id=$2", p.UserID, nid, probeJSON(probes))
+			exec(ctx, t, "UPDATE agent_nodes SET agent_probes=$3::jsonb,host_protocol=$4 WHERE user_id=$1 AND id=$2", p.UserID, nid, probeJSON(probes), m.HostProtocol)
 			if n.toolSupported {
 				storeDeviceTools(ctx, t, p.UserID, nid, m.Tools)
 			}
@@ -237,6 +248,9 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() {
 		n.closeSessions()
+		if n.host != nil {
+			close(n.host.done)
+		}
 		a.nodesMu.Lock()
 		if a.nodes[key] == n {
 			delete(a.nodes, key)
@@ -255,6 +269,9 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			var failures []string
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
+				if n.host != nil {
+					a.loseHost(ctx, t, p, n)
+				}
 				res, err := t.ExecContext(ctx, "UPDATE agent_nodes SET online=false WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online", p.UserID, nid, n.generation)
 				must(err)
 				count, err := res.RowsAffected()
@@ -272,13 +289,16 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}()
-	if n.send(protocol.Message{Type: "registered", WorkerProgress: true, SupportsWorkerUsage: true, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
+	if n.send(protocol.Message{Type: "registered", HostProtocol: m.HostProtocol, WorkerProgress: true, SupportsWorkerUsage: true, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
 		return
 	}
 	n.commandMu.Lock()
 	n.registered = true
 	n.commandMu.Unlock()
 	close(n.registrationDone)
+	if n.host != nil {
+		a.syncHost(ctx, n)
+	}
 	if !a.deliverWorkerCommands(ctx, p.UserID, nid, n) {
 		return
 	}
@@ -335,6 +355,9 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 		a.nodesMu.Unlock()
 		if !current {
 			return
+		}
+		if n.host != nil && a.hostFrame(ctx, n, m) {
+			continue
 		}
 		switch m.Type {
 		case "update_status":
@@ -601,6 +624,9 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 				registerReadyAgents(ctx, t, user, node, next)
 			}
 			refreshExternalAgentReadiness(ctx, t, user, node, next)
+			if n.host != nil {
+				a.markHostReady(ctx, t, n.host.actor, node)
+			}
 			a.nodesMu.Lock()
 			n.engines = next
 			a.nodesMu.Unlock()
@@ -671,11 +697,12 @@ func (a *app) agentList(ctx context.Context, p actor, bot string) json.RawMessag
 	return a.nodeProjection(ctx, p, bot)
 }
 func (a *app) nodeProjection(ctx context.Context, p actor, bot string) json.RawMessage {
-	storage := a.reportedStorage(ctx, p.UserID)
-	a.cloudAgentSyncMu.RLock()
-	defer a.cloudAgentSyncMu.RUnlock()
+	return a.projectNodesWithHosts(ctx, a.db, p, bot, a.hosts(ctx, a.db, p))
+}
+func (a *app) projectNodesWithHosts(ctx context.Context, q querier, p actor, bot string, hosts hostRoster) json.RawMessage {
+	storage := storageSnapshot(ctx, q, p.UserID)
 	snapshot := a.cloudAgentSnapshot()
-	rows := cleanTelemetryRows(many(ctx, a.db, `SELECT n.user_id,n.id AS node_id,n.name,n.alias,(n.online AND (n.device_type NOT IN ('ios','android') OR n.last_seen > now()-interval '90 seconds')) AS online,n.last_seen,n.created_at,n.device_type,CASE WHEN n.device_type='cloud' THEN 'cloud' ELSE 'device' END AS kind,n.supports_agents,n.supports_file_transfer,n.supports_terminal,n.supports_remote_desktop,n.mcp_capabilities,n.default_worker_engine,n.agent_probes,n.os_version,n.owner_subject=$2 AS owned,
+	rows := cleanTelemetryRows(many(ctx, q, `SELECT n.user_id,n.id AS node_id,n.name,n.alias,(n.online AND (n.device_type NOT IN ('ios','android') OR n.last_seen > now()-interval '90 seconds')) AS online,n.last_seen,n.created_at,n.device_type,CASE WHEN n.device_type='cloud' THEN 'cloud' ELSE 'device' END AS kind,n.supports_agents,n.supports_file_transfer,n.supports_terminal,n.supports_remote_desktop,n.mcp_capabilities,n.default_worker_engine,n.agent_probes,n.os_version,n.owner_subject=$2 AS owned,
  CASE WHEN n.id='cloud' THEN jsonb_build_object('tools',n.metrics->'tools') ELSE n.metrics END AS metrics,
  CASE WHEN n.id='cloud' THEN $4::bigint END AS storage_used_bytes, CASE WHEN n.id='cloud' THEN $5::bigint END AS storage_quota_bytes, CASE WHEN n.id='cloud' THEN $6::bigint END AS bot_used_bytes, CASE WHEN n.id='cloud' THEN $7::bigint END AS worker_used_bytes, CASE WHEN n.id='cloud' THEN $8::bigint END AS free_bytes,
  CASE WHEN n.id='cloud' THEN '[]'::json ELSE COALESCE((SELECT json_agg(na.engine ORDER BY na.engine) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND na.enabled AND na.ready),'[]') END AS engines,
@@ -687,7 +714,8 @@ func (a *app) nodeProjection(ctx context.Context, p actor, bot string) json.RawM
 			delete(row, "tools")
 			delete(row, "working_folders")
 		}
-		a.projectSelection(ctx, a.db, p.UserID, row)
+		a.projectSelection(ctx, q, p.UserID, row)
+		hosts.node(row)
 	})
 	if bot != "" {
 		return rows
@@ -695,7 +723,22 @@ func (a *app) nodeProjection(ctx context.Context, p actor, bot string) json.RawM
 	return a.appendBrowserPresence(p, rows)
 }
 func (a *app) agents(w http.ResponseWriter, r *http.Request) {
-	jsonOut(w, 200, a.agentList(r.Context(), who(r), ""))
+	a.requireOwner(r)
+	var rows []input
+	must(json.Unmarshal(a.agentList(r.Context(), who(r), ""), &rows))
+	node := r.PathValue("nodeId")
+	out := []input{}
+	for _, row := range rows {
+		if node != "" && row.str("node_id") == node {
+			jsonOut(w, 200, row)
+			return
+		}
+		if r.URL.Query().Get("hosts_only") != "true" || row.yes("host_attached") {
+			out = append(out, row)
+		}
+	}
+	require(node == "", 404, "device not found")
+	jsonOut(w, 200, out)
 }
 
 type dispatchOrigin struct {

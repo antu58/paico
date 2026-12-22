@@ -42,6 +42,16 @@ python3 deploy/local/login.py node-owner@skiff.test --output deploy/local/.local
 SKIFF_TOKEN="$(cat deploy/local/.local/access.token)" ./bin/node-runner -config /path/to/node.json
 ```
 
+### Server 与桌面共用的派派宿主
+
+Server 是自有 Linux、macOS 或 Windows 上的常驻客户端，只需出站 HTTPS/WSS，不需要图形桌面、数据库或 Docker。保留稳定的 `node_id` 和私有持久 `state_dir`，在上述配置里增加 `"device_type":"server"`、`"host_node"`（同捆 Node 24 可执行文件绝对路径）和 `"host_module"`（同版 `runtime/bot-runtime/host.mjs` 绝对路径）。这两个路径只由本机管理员配置，文件须来自受信套件，不能放在可交给 Worker 改写的工作目录。编译可用 `CGO_ENABLED=0 go build -o bin/node-runner ./node-runner`。
+
+本人在该机独立登录。以同一配置执行 `node-runner -config <路径> -local-cli install -agent claude`，将 install 换为 login、probe 可在本机交互登录、核验。由本机服务管理器守护 `node-runner -config <路径>`，通过受保护的环境注入设备票、私有标准输入续票，不写进配置、日志或启动链接。在线后可用同样的 `-local-cli enable -agent claude` 和本人票显式启用。首次就绪可在设备列表核对归属并命名首派。当前只有托管 Claude Code 声明受限对话能力，其他执行适配器仍可做 Worker；未配运行时只按原节点能力工作。
+
+工作文件夹不是聊天前提。限本机受保护的守护进程 stdin 每行一个 JSON，例如 `{"folders":{"id":"11111111111111111111111111111111","action":"add","paths":["/absolute/project"]}}`；list 查询，remove 撤销单根。读取对应的 `SKIFF_FOLDERS` 回执；绝不把该输入代理给远端。撤销会重验队列并停止关联执行，不能依靠协议上报的目录授权。
+
+桌面与 Server 同用 `packages/host`。Go 只在收到当代预留对应的 start 后启动单轮 stdio 进程，不给对话原生文件、命令或 MCP 权限。记忆保存在 `state_dir/hosts/<服务账号节点摘要>/<派派ID>/memory.sqlite`，独占写入，`MEMORY.md` 可再生。缺盘或代次不符时停止接手，勿用新空目录重建。账号时区默认 03:00 在线空闲整理明确的记忆证据，不外发、不派工。
+
 ## 本机托管工具箱
 
 在设备详情安装 Codex、Claude Code、Gemini CLI 和 Agy，登录后可启用或禁用。实体电脑只执行托管版本，忽略这四款工具的 PATH、`engines` 和 `SKIFF_AGENT_CONFIG` 路径。桌面端的支持清单只取工具仓适配当前系统和架构的托管工具。注册、心跳和操作结束时自动核实状态，进入设备、配置本机和回前台时通过已连接的本机进程读取安装与进度。独立服务器对其他适配器保留配置和自动发现。体检区分未安装、需登录、就绪和有更新；有更新的就绪版本仍可执行。云电脑使用独立的 Pi 或 Agy 执行环境。

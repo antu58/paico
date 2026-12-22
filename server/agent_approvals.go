@@ -25,10 +25,12 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	call, ok := a.calls[token]
 	a.callsMu.Unlock()
 	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
+	a.approveTool(w, r.Context(), call, token, readInputLimit(w, r, 2048))
+}
+func (a *app) approveTool(w http.ResponseWriter, ctx context.Context, call callContext, token string, i input) {
 	require(call.pass().execute, 403, "owner turn required")
-	ctx := r.Context()
-	i := readInputLimit(w, r, 2048)
-	scheduleFields(i, "operation", "target", "timeout_seconds", "action", "args_digest", "item_digest", "connector_id", "session_id", "name", "summary")
+	scheduleFields(i, "operation", "target", "timeout_seconds", "action", "args_digest", "item_digest", "connector_id", "session_id", "name", "summary", "host_node_id")
+	require(i["host_node_id"] == nil || call.host != nil, 400, "unexpected host")
 	lang := userLanguage(ctx, a.db, call.Actor.UserID)
 	op := i.str("operation")
 	label := map[string]string{"command": localized(lang, "执行命令", "run a command"), "file": localized(lang, "修改文件", "modify files"), "permissions": localized(lang, "扩大访问权限", "expand access"), "tool": localized(lang, "调用外部工具", "use an external tool")}[op]
@@ -64,6 +66,14 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 			spec.Properties["summary"].validate("summary", i["summary"])
 			require(i.str("name") != "" && i.str("summary") != "", 400, "missing Pai preview")
 			suffix = " · " + i.str("name") + " — " + i.str("summary")
+			if call.host != nil {
+				node := i.raw("host_node_id")
+				require(validNode.MatchString(node), 400, "invalid host")
+				if _, code := a.prepareTarget(ctx, a.db, call.Actor, node); code != "" {
+					panic(hostError{code, node, false})
+				}
+				suffix += " → " + node
+			}
 			destination = paiPreviewDigest(i)
 		}
 		if action == "connectors.send" {
@@ -99,6 +109,9 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 		if pai {
 			title, summary = actionLabel+" · "+i.str("name"), actionLabel+suffix
 			card["title"], card["description"] = title, i.str("summary")
+			if call.host != nil {
+				card["description"] = i.str("summary") + " → " + i.raw("host_node_id")
+			}
 		}
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
@@ -200,9 +213,24 @@ func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
 			})
 			fail(409, "approval expired")
 		}
+		var preflight *foregroundJob
+		if status == "allowed" {
+			bot := a.chatSessionBot(ctx, a.db, p, session)
+			if a.hosted(ctx, a.db, p.UserID, bot) {
+				preflight = &foregroundJob{p: p, bot: bot, session: session, messageID: approval, turn: id()}
+				if e := a.offerHost(ctx, preflight, "internal"); e.code != "" {
+					panic(e)
+				}
+			}
+		}
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
 			a.chatSessionBot(ctx, t, p, session)
+			if preflight != nil {
+				if e := a.recheckHost(ctx, t, preflight); e.code != "" {
+					panic(e)
+				}
+			}
 			decideAdmission(ctx, t, p, session, task, activity, approval, status)
 		})
 		a.foregroundDispatcher().signal()

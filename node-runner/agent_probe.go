@@ -811,6 +811,9 @@ func reportAgentProbesWithCache(ctx context.Context, c config, localOnly bool, c
 	names := c.agentCatalog()
 	resolved, seq := discovery.prepare(c, localOnly)
 	statuses := probeResolvedAgents(ctx, names, resolved, true, localOnly, cache, c.toolbox)
+	for i, p := range statuses {
+		statuses[i].SupportsChat = c.HostModule != "" && p.Managed && p.Engine == "claude" && p.Runnable
+	}
 	result := []string{}
 	for _, p := range statuses {
 		if p.Found {

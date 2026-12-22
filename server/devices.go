@@ -52,6 +52,7 @@ func (a *app) registerDevice(w http.ResponseWriter, r *http.Request) {
 	osVersion := cleanOSVersion(configString(i, "os_version"))
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
+		require(!exists(ctx, t, "SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND host_protocol=1", p.UserID, nid), 409, "HOST_CHANGED: registered host")
 		wasOnline := exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online", p.UserID, nid)
 		exec(ctx, t, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,online,allowed_repos,os_version)
 		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'{}',$12)
@@ -180,6 +181,10 @@ func (a *app) updateNode(w http.ResponseWriter, r *http.Request) {
 		userLock(ctx, t, p.UserID)
 		a.updateNodeTx(ctx, t, p, node, i)
 	})
+	if exists(ctx, a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND host_protocol=1", p.UserID, node) {
+		a.agents(w, r)
+		return
+	}
 	jsonOut(w, 200, cleanTelemetryRow(one(ctx, a.db, "SELECT "+nodeColumns+" FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node), func(row map[string]json.RawMessage) {
 		cleanNodeRow(row)
 		cleanCloudNodeRow(row, a.cloudAgentSnapshot())
@@ -286,7 +291,9 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
+		defer a.markHostReady(ctx, t, p, node)
 		if r.Method == "DELETE" {
+			guardAgent(ctx, t, p.UserID, node, key, "")
 			changed(ctx, t, "UPDATE node_agents SET enabled=false,ready=false,quota=NULL WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key)
 			return
 		}
@@ -306,6 +313,9 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 			} else {
 				must(err)
 				key = existing
+			}
+			if !enabled && !created {
+				guardAgent(ctx, t, p.UserID, node, key, engine)
 			}
 			if enabled || created {
 				requireAgentAvailable(ctx, t, p.UserID, node, engine)
@@ -342,6 +352,7 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 						requireAgentAvailable(ctx, t, p.UserID, node, currentEngine)
 					}
 					if !i.yes(f) {
+						guardAgent(ctx, t, p.UserID, node, key, currentEngine)
 						exec(ctx, t, "UPDATE node_agents SET quota=NULL WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key)
 					}
 				}
@@ -434,9 +445,16 @@ func (a *app) deleteNode(w http.ResponseWriter, r *http.Request) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		require(!exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND node_id=$2 AND status IN ('queued','running','waiting_user')", p.UserID, node), 409, "NODE_BUSY: 设备有活动任务")
+		if exists(ctx, t, "SELECT FROM bots WHERE user_id=$1 AND host_node_id=$2", p.UserID, node) {
+			panic(hostError{"HOST_IN_USE", node, false})
+		}
 		require(!a.nodeHasTransfers(p.UserID, node), 409, "NODE_BUSY: 设备有未完成传输")
 		exec(ctx, t, "DELETE FROM workers WHERE user_id=$1 AND node_id=$2", p.UserID, node)
-		setUploadTarget(ctx, t, p.UserID, "cloud", node)
+		fallback := ""
+		if !a.hostLogin && exists(ctx, t, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='cloud' AND host_protocol=0", p.UserID) {
+			fallback = "cloud"
+		}
+		setUploadTarget(ctx, t, p.UserID, fallback, node)
 		// Rebuild the preference projection before removing the registration.
 		// This also removes legacy appended entries for the deleted node.
 		a.removeNodePreferences(ctx, t, p.UserID, node)

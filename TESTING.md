@@ -41,6 +41,15 @@ python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs --case C1 --dry-run
 
 ### 单测与集成：服务、引擎和设备
 
+宿主 v1：仅在一次性回环 PostgreSQL 16 设置 `SKIFF_TEST_DATABASE_URL`，Node 24 在 PATH，使用已缓存的 Go 模块。单项可直接按名称选跑：
+
+```bash
+go test -race -count=1 ./server -run '^TestHost(FirstLostHeaders|Loop|WorkerRevoke)$' -v
+go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEnableAgent|WorkingFoldersRevoke|WorkingFoldersWaitingAfterReconnect)$' -v
+```
+
+分别检查 HTTP 提交后未出响应头的重投、独立客户端同/异意图争用、四种节点读取的完整能力、断链与旧代、记忆失效及双节点真实派工撤权。Worker 集成用隔离 HOME 和合成托管 CLI，非真实服务商登录。缺 PG 或 Node 24 导致的 skip 不计通过。全量 race 含千次调度，可设 `GOFLAGS=-timeout=40m`。
+
 | 变更与风险 | 最小选测与断言 |
 | --- | --- |
 | 宿主协议与消息对账 | `go test -race -count=1 ./packages/host ./packages/protocol ./server/... ./node-runner -run '^Test(Host.*\|ExactClientMessage\|WorkspaceMemoryBoundary\|NullableUploadTarget\|LegacySourceTags\|MemorySaveStatusSSEOnly\|ConnectTwoStageRegisterAndHeartbeat)$'`。隔离 PostgreSQL 16 验证只读对账、空值上传偏好、工作台与 SSE 记忆隔离；[共用样本](packages/protocol/testdata/host-v1) 覆盖帧、HTTP、错误和事件，未接通的宿主路径仅验契约。 |

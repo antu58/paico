@@ -60,7 +60,7 @@ func requireNotDraining(ctx context.Context, t *sql.Tx, user, source, target str
 
 // Admission of workers, transfers and the drain fence share the account lock.
 func (a *app) updateBusy(ctx context.Context, t *sql.Tx, user, node string) bool {
-	if exists(ctx, t, "SELECT FROM workers WHERE user_id=$1 AND node_id=$2 AND status IN "+collaborationActive, user, node) ||
+	if exists(ctx, t, `SELECT FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id) WHERE s.user_id=$1 AND b.host_node_id=$2 AND s.active_turn_id IS NOT NULL`, user, node) || exists(ctx, t, "SELECT FROM workers WHERE user_id=$1 AND node_id=$2 AND status IN "+collaborationActive, user, node) ||
 		exists(ctx, t, `SELECT FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1
  AND m.queue_input @> '{"resource_card":{"kind":"transfer","status":"running"}}'
  AND (m.queue_input#>>'{resource_card,target_node_id}'=$2 OR m.queue_input#>'{resource_card,items}' @> jsonb_build_array(jsonb_build_object('node_id',$2::text)))`, user, node) {

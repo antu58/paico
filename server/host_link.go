@@ -1,0 +1,234 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/server/eventbus"
+)
+
+type hostWait struct {
+	frame protocol.Message
+	reply string
+	ch    chan protocol.Message
+}
+type hostLink struct {
+	actor      actor
+	node       string
+	done       chan struct{}
+	state      atomic.Pointer[protocol.HostStatePayload]
+	syncMu, mu sync.Mutex
+	syncID     string
+	assigned   map[string]int64
+	pending    map[string]*hostWait
+	turns      map[string]*hostTurn
+}
+
+func hostEnvelope(kind string, m protocol.Message, body any) protocol.Message {
+	return protocol.Message{Type: kind, RequestID: m.RequestID, ConnectionID: m.ConnectionID, BotID: m.BotID, HostEpoch: m.HostEpoch, SessionID: m.SessionID, TurnID: m.TurnID, Payload: mustJSON(body)}
+}
+func matchesHost(x, y protocol.Message) bool {
+	return x.ConnectionID == y.ConnectionID && x.RequestID == y.RequestID && x.BotID == y.BotID && x.HostEpoch == y.HostEpoch && x.SessionID == y.SessionID && x.TurnID == y.TurnID
+}
+func (n *nodeConn) sendHost(m protocol.Message) bool {
+	return len(mustJSON(m)) <= protocol.MaxHostFrameBytes && n.send(m) == nil
+}
+func (n *nodeConn) askHost(ctx context.Context, m protocol.Message, reply string, d time.Duration, out any) string {
+	l := n.host
+	w := &hostWait{m, reply, make(chan protocol.Message, 1)}
+	l.mu.Lock()
+	if len(l.pending) >= 64 {
+		l.mu.Unlock()
+		return "HOST_TIMEOUT"
+	}
+	l.pending[m.RequestID] = w
+	l.mu.Unlock()
+	defer func() { l.mu.Lock(); delete(l.pending, m.RequestID); l.mu.Unlock() }()
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	failed := make(chan struct{})
+	go func() {
+		if !n.sendHost(m) {
+			close(failed)
+		}
+	}()
+	select {
+	case <-ctx.Done():
+		return "HOST_TIMEOUT"
+	case <-failed:
+	case <-l.done:
+	case got := <-w.ch:
+		if json.Unmarshal(got.Payload, out) == nil {
+			return ""
+		}
+	}
+	return "PAI_HOST_OFFLINE"
+}
+func (a *app) syncHosts(p actor) {
+	a.nodesMu.Lock()
+	var list []*nodeConn
+	for _, n := range a.nodes {
+		if n.host != nil && n.host.actor.UserID == p.UserID {
+			list = append(list, n)
+		}
+	}
+	a.nodesMu.Unlock()
+	for _, n := range list {
+		a.syncHost(context.Background(), n)
+	}
+}
+func (a *app) syncHost(ctx context.Context, n *nodeConn) {
+	l := n.host
+	l.syncMu.Lock()
+	defer l.syncMu.Unlock()
+	p := l.actor
+	upkeep := memoryUpkeepConfig()
+	s := protocol.HostSyncPayload{Timezone: userZone(ctx, a.db, p.UserID).String(), NightlyHour: upkeep.hour}
+	must(a.db.QueryRowContext(ctx, `SELECT memory_upkeep_enabled FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL`, p.UserID, p.Subject).Scan(&s.UpkeepEnabled))
+	s.UpkeepEnabled = s.UpkeepEnabled && upkeep.enabled
+	must(json.Unmarshal(many(ctx, a.db, `SELECT id,host_epoch,profile_seq FROM bots WHERE user_id=$1 AND host_node_id=$2 AND deleted_at IS NULL AND deleting_at IS NULL ORDER BY id`, p.UserID, l.node), &s.Bots))
+	req := id()
+	l.mu.Lock()
+	l.syncID = req
+	l.assigned = map[string]int64{}
+	for _, b := range s.Bots {
+		l.assigned[b.ID] = b.HostEpoch
+	}
+	l.mu.Unlock()
+	if !n.sendHost(protocol.Message{Type: protocol.HostSync, ConnectionID: n.generation, RequestID: req, Payload: mustJSON(s)}) {
+		n.ws.Close()
+	}
+}
+func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bool {
+	switch m.Type {
+	case protocol.HostState, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryResult, protocol.MemoryChanged, protocol.UpkeepContext, protocol.TurnStream, protocol.TurnFinish, protocol.HostToolCall:
+	default:
+		return false
+	}
+	l := n.host
+	p := l.actor
+	if len(mustJSON(m)) > protocol.MaxHostFrameBytes || !validID.MatchString(m.RequestID) || m.ConnectionID != n.generation || m.UserID != "" && m.UserID != p.UserID || len(m.Payload) == 0 {
+		return true
+	}
+	switch m.Type {
+	case protocol.HostState:
+		var s protocol.HostStatePayload
+		if m.BotID != "" || m.HostEpoch != 0 || json.Unmarshal(m.Payload, &s) != nil || s.Bots == nil {
+			return true
+		}
+		tx(ctx, a.db, func(t *sql.Tx) {
+			userLock(ctx, t, p.UserID)
+			l.mu.Lock()
+			current := l.syncID == m.RequestID && len(s.Bots) == len(l.assigned)
+			seen := map[string]bool{}
+			for _, b := range s.Bots {
+				if seen[b.ID] || b.HostEpoch <= 0 || l.assigned[b.ID] != b.HostEpoch || (b.State != "initializing" && b.State != "ready" && b.State != "storage_unavailable") {
+					current = false
+					break
+				}
+				seen[b.ID] = true
+			}
+			l.mu.Unlock()
+			if !current || !exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online`, p.UserID, l.node, n.generation) {
+				return
+			}
+			if reflect.DeepEqual(l.state.Load(), &s) {
+				return
+			}
+			old := l.state.Swap(&s)
+			onTransactionRollback(t, func() { l.state.Store(old) })
+			a.markHostReady(ctx, t, p, l.node)
+			exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('node.updated',$1,'node',$2,'{}')`, p.UserID, l.node)
+		})
+	case protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryResult:
+		l.mu.Lock()
+		w := l.pending[m.RequestID]
+		l.mu.Unlock()
+		if w != nil && w.reply == m.Type && matchesHost(w.frame, m) {
+			select {
+			case w.ch <- m:
+			default:
+			}
+		}
+	case protocol.MemoryChanged, protocol.UpkeepContext:
+		if !a.hostOwns(ctx, a.db, n, m) {
+			return true
+		}
+		if m.Type == protocol.MemoryChanged {
+			if a.liveBus != nil {
+				_ = a.liveBus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "bot.memory.changed", UserID: p.UserID, ResourceType: "bot", ResourceID: m.BotID, OccurredAt: time.Now().UTC(), Payload: json.RawMessage(`{}`)})
+			}
+		} else {
+			a.hostUpkeep(ctx, n, m)
+		}
+	default:
+		a.hostTurnFrame(ctx, n, m)
+	}
+	return true
+}
+func (a *app) hostOwns(ctx context.Context, q querier, n *nodeConn, m protocol.Message) bool {
+	l := n.host
+	return exists(ctx, q, `SELECT FROM bots b JOIN agent_nodes n ON (n.user_id,n.id)=(b.user_id,b.host_node_id) JOIN users u ON u.id=b.user_id WHERE u.id=$1 AND u.subject=$2 AND u.deleted_at IS NULL AND b.id=$3 AND b.host_epoch=$4 AND b.deleted_at IS NULL AND b.deleting_at IS NULL AND n.id=$5 AND n.connection_id=$6 AND n.online AND n.connection_expires_at>clock_timestamp()`, l.actor.UserID, l.actor.Subject, m.BotID, m.HostEpoch, l.node, n.generation)
+}
+func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m protocol.Message) {
+	var req protocol.UpkeepContextPayload
+	if json.Unmarshal(m.Payload, &req) != nil || req.Limit < 1 || req.Limit > 64 {
+		return
+	}
+	user := n.host.actor.UserID
+	out := protocol.UpkeepResultPayload{Messages: []json.RawMessage{}, Closures: []json.RawMessage{}, Timezone: userZone(ctx, a.db, user).String()}
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, user)
+		if !memoryUpkeepConfig().enabled || !a.hostOwns(ctx, t, n, m) || !exists(ctx, t, `SELECT FROM users WHERE id=$1 AND memory_upkeep_enabled AND NOT EXISTS(SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND active_turn_id IS NOT NULL)`, user, m.BotID) {
+			return
+		}
+		out.Enabled = true
+		mask := a.sourceMask(ctx, t, user)
+		rows, err := t.QueryContext(ctx, `SELECT origin.id,origin.content FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerInput+` AND origin.status='sent' AND NOT (origin.queue_input ? 'sensitive') AND (origin.created_at,origin.id)>(coalesce((SELECT x.created_at FROM session_messages x JOIN bot_sessions bs ON bs.id=x.session_id WHERE bs.user_id=$1 AND bs.bot_id=$2 AND x.id=$3),'-infinity'),$3) ORDER BY origin.created_at,origin.id LIMIT $4`, user, m.BotID, req.AfterMessage, req.Limit)
+		must(err)
+		defer rows.Close()
+		for rows.Next() {
+			var body string
+			must(rows.Scan(&req.AfterMessage, &body))
+			body = a.upkeepText(a.receiptSafeText(mask.text(body)))
+			if body != "" {
+				out.Messages = append(out.Messages, mustJSON(map[string]string{"id": req.AfterMessage, "content": clipMemoryBytes(body, 1024)}))
+			}
+		}
+		must(rows.Err())
+		rows.Close()
+		after, _ := strconv.ParseInt(req.AfterActivity, 10, 64)
+		closures, last := a.upkeepClosures(ctx, t, user, m.BotID, after, mask)
+		for line := range strings.Lines(closures) {
+			out.Closures = append(out.Closures, json.RawMessage(line))
+		}
+		req.AfterActivity = strconv.FormatInt(last, 10)
+		out.Next = mustJSON(req)
+	})
+	n.sendHost(hostEnvelope(protocol.UpkeepResult, m, out))
+}
+func guardAgent(ctx context.Context, t *sql.Tx, user, node, key, engine string) {
+	if !exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND host_protocol=1`, user, node) {
+		return
+	}
+	if engine == "" {
+		must(t.QueryRowContext(ctx, `SELECT engine FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3`, user, node, key).Scan(&engine))
+	}
+	if exists(ctx, t, `SELECT FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id) WHERE b.user_id=$1 AND b.host_node_id=$2 AND s.active_turn_id IS NOT NULL AND s.active_turn_engine=$3`, user, node, engine) {
+		panic(hostError{"ACTIVE_TURNS_EXIST", node, false})
+	}
+	if exists(ctx, t, `SELECT FROM workers WHERE user_id=$1 AND node_id=$2 AND engine=$3 AND status IN ('queued','running','waiting_user')`, user, node, engine) {
+		panic(hostError{"ACTIVE_WORKERS_EXIST", node, false})
+	}
+	if key != "" {
+		exec(ctx, t, `UPDATE agent_nodes SET default_worker_engine=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine=$3`, user, node, engine)
+	}
+}

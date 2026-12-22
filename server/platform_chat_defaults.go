@@ -33,6 +33,9 @@ func botChatSelection(ctx context.Context, q querier, user, bot string) (platfor
 
 // All callers (including retries and maintenance) resolve the same account.
 func (a *app) resolveBackgroundChatTarget(ctx context.Context, q querier, user, bot, session string) (cloudChatTarget, error) {
+	if a.hosted(ctx, q, user, bot) {
+		return cloudChatTarget{}, sessionEngineUnavailable{"host"}
+	}
 	prefs := readCLI(ctx, q, user)
 	d, err := botChatSelection(ctx, q, user, bot)
 	if err != nil {

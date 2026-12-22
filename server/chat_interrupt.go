@@ -99,7 +99,7 @@ func (a *app) admitInterrupt(ctx context.Context, j *foregroundJob, stopped *sto
 }
 
 func (a *app) abortChatTurn(p actor, session, turn string, generation int) {
-	if turn == "" {
+	if turn == "" || a.cancelHost(p, turn) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -120,6 +120,7 @@ func (a *app) recoverChatTurns(ctx context.Context) {
 	}
 	var turns []abandoned
 	tx(ctx, a.db, func(t *sql.Tx) {
+		exec(ctx, t, `UPDATE session_messages SET status='failed',error='PAI_HOST_OFFLINE' WHERE status='queued' AND queue_input ? 'host_connection_id' AND NOT(queue_input ? 'canceling')`)
 		rows, err := t.QueryContext(ctx, `SELECT s.user_id,u.subject,s.id,s.active_turn_id,coalesce(s.active_turn_generation,0) FROM bot_sessions s JOIN users u ON u.id=s.user_id WHERE s.active_turn_id IS NOT NULL`)
 		must(err)
 		for rows.Next() {
@@ -286,6 +287,16 @@ func (a *app) cancelQueuedMessage(w http.ResponseWriter, r *http.Request) {
 func (a *app) interruptWithQueuedMessage(w http.ResponseWriter, r *http.Request) {
 	p, ctx, session, message := who(r), r.Context(), safeID(r.PathValue("id")), safeID(r.PathValue("messageId"))
 	j := &foregroundJob{p: p, session: session, messageID: message, turn: id(), readBound: true}
+	j.bot = a.requireWritableChat(ctx, a.db, p, session)
+	if a.hosted(ctx, a.db, p.UserID, j.bot) {
+		var opts []byte
+		must(a.db.QueryRowContext(ctx, "SELECT content,attachment_count,queue_input FROM session_messages WHERE session_id=$1 AND id=$2 AND status='queued' AND role='user'", session, message).Scan(&j.message, &j.expectedAttachments, &opts))
+		must(json.Unmarshal(opts, &j.options))
+		require(a.claimHost(ctx, j, true), 409, "message is no longer queued")
+		go a.startHost(j)
+		jsonOut(w, 202, a.chatAccepted(ctx, a.db, j))
+		return
+	}
 	var stopped stoppedChatTurn
 	var accepted map[string]any
 	a.admitInterrupt(ctx, j, &stopped, func(t *sql.Tx) {
