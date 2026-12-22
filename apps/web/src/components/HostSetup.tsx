@@ -1,3 +1,4 @@
+import { HostExtension, type HostExtensions } from "./HostExtensions";
 import { useState, type ReactNode } from "react";
 import { ChevronRight, Laptop, RefreshCw, Server } from "lucide-react";
 import { deviceEngineNames } from "../api/agentModels";
@@ -42,8 +43,8 @@ function RefreshStatus({lang, refresh}: Refresh) {
 }
 
 // The same options can be mounted in Devices without the first-run heading.
-type Options = Refresh & {children?: ReactNode; download?: () => void};
-export function HostOptions({lang, refresh, children, download}: Options) {
+type Options = Refresh & {extensions?: HostExtensions; download?: () => void};
+export function HostOptions({lang, refresh, extensions, download}: Options) {
   const [guide, setGuide] = useState<"desktop" | "server">();
   const zh = lang === "zh";
   const server = guide === "server";
@@ -59,7 +60,7 @@ export function HostOptions({lang, refresh, children, download}: Options) {
         <span>{zh ? "自建 Server" : "Self-hosted Server"}<small>{zh ? "服务器、NAS 或家用主机" : "Server, NAS or home computer"}</small></span>
         <ChevronRight size={16} aria-hidden/>
       </button>
-      {children}
+      {extensions && <HostExtension extensions={extensions} slot="host.acquire" lang={lang}/>}
     </div>
     {guide && <Modal className="host-guide" close={() => setGuide(undefined)} closeLabel={zh ? "关闭" : "Close"}
       title={server ? (zh ? "接入自建 Server" : "Connect a self-hosted Server") : (zh ? "接入自己的电脑" : "Connect your computer")}
@@ -80,10 +81,10 @@ export function HostOptions({lang, refresh, children, download}: Options) {
   </>;
 }
 
-export function HostGuide({theme, lang, refresh, children, download}: Setup & Options) {
+export function HostGuide({theme, lang, refresh, extensions, download}: Setup & Options) {
   return <Step theme={theme} title={lang === "zh" ? "派派在哪里运行？" : "Where will Pai run?"}
     detail={lang === "zh" ? "接入一台设备，就能在这里与派派对话。" : "Connect a device to chat with Pai here."}>
-    <HostOptions lang={lang} refresh={refresh} download={download}>{children}</HostOptions>
+    <HostOptions lang={lang} refresh={refresh} download={download} extensions={extensions}/>
     <RefreshStatus lang={lang} refresh={refresh}/>
   </Step>;
 }

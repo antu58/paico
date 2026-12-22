@@ -24,6 +24,12 @@ export class HostSync {
   private full = false;
   private reads = new Map<string,{controller: AbortController; generation: number}>();
 
+  private listeners = new Set<() => void>();
+  observe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
   get snapshot() { return this.current; }
   get requiresFull() { return this.full; }
   get confirmed() { return this.connected && !this.dirty ? this.current : undefined; }
@@ -41,6 +47,7 @@ export class HostSync {
     this.dirty = true;
     this.full ||= full;
     this.retire();
+    this.listeners.forEach(notify => notify());
   }
 
   connection(ready: boolean) {
@@ -92,6 +99,7 @@ export class HostSync {
           const a = before && readable(before,id), b = readable(result,id);
           if (!a || !b || a.epoch !== b.epoch || a.node !== b.node || a.revision !== b.revision) this.retire(id);
         }
+        this.listeners.forEach(notify => notify());
       },
     };
   }
