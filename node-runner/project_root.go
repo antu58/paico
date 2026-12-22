@@ -217,11 +217,11 @@ func resolveNativeProject(c config, routerDir, approved, engine string) nativePr
 		return result
 	}
 	if engine == "codex" {
-		if root := g.codexProject(approved, g.home); root != "" {
+		if root := g.codexProject(approved, managedHome()); root != "" {
 			result.dir = root
 			return result
 		}
-	} else if root, id := g.agyProject(approved, g.home); root != "" {
+	} else if root, id := g.agyProject(approved, managedHome()); root != "" {
 		result.dir, result.agyProjectID = root, id
 		return result
 	}

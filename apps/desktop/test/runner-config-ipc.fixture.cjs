@@ -4,7 +4,8 @@ const childProcess = require("node:child_process");
 const { EventEmitter } = require("node:events");
 const { PassThrough } = require("node:stream");
 const { writeFileSync, readFileSync, mkdirSync } = require("node:fs");
-const { join } = require("node:path");
+const { join,dirname } = require("node:path");
+const { createHash } = require("node:crypto");
 const { assertIsolatedDesktopUserData, assertDesktopUserData } = require("./auth-session-harness.cjs");
 const profile = assertIsolatedDesktopUserData(process.argv.find(arg=>arg.startsWith("--user-data-dir=")).slice("--user-data-dir=".length));
 const first=join(profile,"first");
@@ -38,7 +39,7 @@ childProcess.execFile=(file,...args)=>{
 childProcess.spawn=(file,args,options)=>{
   if(file!==process.env.SKIFF_RUNNER_BINARY)return spawn(file,args,options);
   assert.equal(child?.exitCode??null,child?0:null,"old runner exits before reload");
-  configurations.push(read("runner-config.json"));
+  configurations.push(JSON.parse(readFileSync(args[1])));
   environments.push(options.env);
   child=new EventEmitter();
   Object.assign(child,{exitCode:null,signalCode:null,pid:1000+configurations.length,stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough()});
@@ -52,14 +53,20 @@ async function check(window){
   for(const method of ["probeLocalAgents","allowedRepos","addAllowedRepo","removeAllowedRepo","selectDirectory"])
     assert.equal(await window.webContents.executeJavaScript(`typeof window.skiffDesktop.${method}`),"undefined");
   const legacy=await invoke("runnerStatus");
-  assert.equal(legacy.node_id,"fixture-node");
+  assert.equal(legacy.node_id,"");
   assert.equal(Object.hasOwn(legacy,"allowed_repos"),false);
-  assert.deepEqual(legacy.agents,agents);
+  assert.deepEqual(legacy.agents,[]);
   assert.deepEqual(read("runner-settings.json").allowed_repos,[first]);
   assert.equal(read("runner-settings.json").extra,"keep");
   assert.equal(typeof await window.webContents.executeJavaScript("window.skiffDesktop.appVersion"),"string");
   const connection=await invoke("serverSettings");
-  await invoke("storeAuthSession",{gateway:connection.baseUrl,clientId:connection.clientId,token:"fixture",email:"fixture@example.invalid",loginId:"fixture-login",expiresAt:Date.now()+3600000});
+  const account="a".repeat(32);
+  const oldID=createHash("sha256").update([connection.baseUrl,account,"fixture-node"].join("\0")).digest("hex");
+  mkdirSync(join(profile,"node-state",account,"hosts",oldID),{recursive:true});
+  const login=token=>invoke("storeAuthSession",{gateway:connection.baseUrl,clientId:connection.clientId,token,refreshToken:"refresh",email:"fixture@example.invalid",loginId:"fixture-login",expiresAt:Date.now()+3600000});
+  await login("fixture");
+  assert.equal((await invoke("runnerStatus")).node_id,"fixture-node");
+  assert.equal(await invoke("claimSetupHint",account),true);
   await invoke("configureRunner",{server:connection.baseUrl,user_id:"a".repeat(32),token:"fixture",agents});
   await invoke("startRunner");
   assert.equal(configurations.length,1);
@@ -69,8 +76,9 @@ async function check(window){
   assert.equal(config.host_node, process.env.PAICO_HOST_NODE);
   assert.equal(config.host_module, join(__dirname, "../../../runtime/bot-runtime/host.mjs"));
   assert.deepEqual(config.engines,{});
-  assert.deepEqual(read("runner-settings.json").agents,agents);
-  const account="a".repeat(32);
+  const currentRoot=dirname(dirname(config.state_dir));
+  const scoped=name=>JSON.parse(readFileSync(join(currentRoot,name)));
+  assert.deepEqual(scoped("runner-settings.json").agents,agents);
   const requests=[];
   child.stdin.on("data",line=>{
     const {toolbox_id:id}=JSON.parse(String(line));
@@ -139,12 +147,14 @@ async function check(window){
   await configure(emptySelection);
   await invoke("startRunner");
   assert.deepEqual(configurations.at(-1).engines,{});
-  const emptySelectionConfig=read("runner-config.json");
+  const emptySelectionConfig=scoped("runner-config.json");
   const environment=environments.at(-1);
   for(const key of ["HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"])assert.equal(environment[key],proxy);
   assert.equal(environment.NO_PROXY,"localhost,127.0.0.1,::1");
   assert.equal(environment.no_proxy,environment.NO_PROXY);
-  assert.equal(environment.OPENAI_API_KEY,"external-fixture-key");
+  assert.equal(environment.OPENAI_API_KEY,undefined);
+  assert.equal(environment.CODEX_HOME,join(config.state_dir,"cli-home",".codex"));
+  assert.equal(environment.CLAUDE_CONFIG_DIR,join(config.state_dir,"cli-home",".claude"));
   for(const key of ["SKIFF_LLM_TOKEN","SKIFF_DEFAULT_PI_FIXTURE"])assert.equal(Object.hasOwn(environment,key),false);
   assert.equal(environment.SKIFF_TOKEN,"fixture");
   // Agent switches are server-owned; refreshing their compatibility
@@ -153,10 +163,12 @@ async function check(window){
   const stdin=[];
   active.stdin.on("data",data=>stdin.push(data.toString()));
   const withCodex=emptySelection.map(agent=>({...agent,enabled:agent.kind==="codex"}));
+  await assert.rejects(configure(withCodex,"forged"));
+  await invoke("refreshAuthSession","fixture");
   assert.equal((await configure(withCodex,"new-fixture-token")).running,true);
   assert.deepEqual((await invoke("runnerStatus")).agents,withCodex);
-  assert.deepEqual(read("runner-settings.json").agents,withCodex);
-  assert.deepEqual(read("runner-config.json"),emptySelectionConfig);
+  assert.deepEqual(scoped("runner-settings.json").agents,withCodex);
+  assert.deepEqual(scoped("runner-config.json"),emptySelectionConfig);
   assert.deepEqual(stdin.map(line=>JSON.parse(line)),[{token:"new-fixture-token"}]);
   assert.equal(child,active);
   assert.equal((await configure(emptySelection,"new-fixture-token")).running,true);
@@ -166,19 +178,43 @@ async function check(window){
   assert.equal(stops.length,1);
   assert.equal(read("runner-settings.json").extra,"keep");
   // Switching accounts must reject a status read already sent to the old child.
-  await configure(emptySelection);
   const sent=new Promise(resolve=>active.stdin.once("data",resolve));
   const pending=assert.rejects(readStatus(),/Local toolbox unavailable/);
   await sent;
-  await invoke("configureRunner",{server:connection.baseUrl,user_id:"b".repeat(32),token:"another-account",agents:emptySelection});
+  await login("another-account"); // even a repeated login label cannot rebind the old child
+  const other="b".repeat(32);
+  const otherStatus=await invoke("runnerStatus");
+  assert.notEqual(otherStatus.node_id,"fixture-node");
+  assert.deepEqual(otherStatus.agents,[]);
+  assert.equal(otherStatus.running,false);
+  assert.equal(await invoke("claimSetupHint",account),false);
+  assert.equal(await invoke("claimSetupHint",other),true);
+  await assert.rejects(configure(agents,"another-account"),/Login changed/);
+  await assert.rejects(configure(agents,"new-fixture-token"),/Login changed/);
+  await invoke("configureRunner",{server:connection.baseUrl,user_id:other,token:"another-account",agents:[]});
+  await invoke("startRunner");
+  assert.notEqual(configurations.at(-1).state_dir,config.state_dir);
+  assert.notEqual(environments.at(-1).CODEX_HOME,environment.CODEX_HOME);
+  await assert.rejects(invoke("workingFoldersList",account));
   await pending;
   await assert.rejects(readStatus(),/Local device unavailable/);
   assert.equal(configurations.length,3);
   assert.equal(stops.length,2);
-  assert.equal(configurations.at(-1).user_id,"b".repeat(32));
+  assert.equal(configurations.at(-1).user_id,other);
   assert.notEqual(child,active);
-  await invoke("stopRunner");
+  await invoke("clearAuthSession");
   assert.equal(stops.length,3);
+  await assert.rejects(configure(agents));
+  assert.equal((await invoke("runnerStatus")).node_id,"");
+  await login("fixture");
+  assert.equal((await invoke("runnerStatus")).node_id,config.node_id);
+  assert.equal(await invoke("claimSetupHint",account),false);
+  await configure(agents);
+  await invoke("startRunner");
+  assert.deepEqual(configurations.at(-1),config);
+  assert.equal(environments.at(-1).CODEX_HOME,environment.CODEX_HOME);
+  await invoke("stopRunner");
+  assert.equal(stops.length,4);
   assert.equal(scans,0);
 }
 app.once("browser-window-created",(_event,window)=>window.webContents.once("did-finish-load",()=>check(window).then(()=>app.quit(),error=>{console.error(error);app.exit(1);})));

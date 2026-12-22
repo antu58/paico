@@ -51,7 +51,7 @@ func (c config) blockedFolder(path string) bool {
 	if err != nil || inside(path, canonicalProjectPath(home)) {
 		return true
 	}
-	if c.DeviceType == "desktop" && filepath.Base(filepath.Dir(c.StateDir)) == "node-state" && inside(filepath.Dir(filepath.Dir(c.StateDir)), path) {
+	if c.DeviceType == "desktop" && inside(c.desktopData(), path) {
 		return true
 	}
 	lower := "/" + strings.Trim(strings.ToLower(filepath.ToSlash(strings.TrimPrefix(path, filepath.VolumeName(path)))), "/") + "/"

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,94 +10,6 @@ import (
 	"strings"
 	"time"
 )
-
-func (a *app) runtimeRequest(ctx context.Context, path string, payload any, streams ...*liveChatStream) (json.RawMessage, error) {
-	if a.runtimeURL == "" {
-		return nil, fmt.Errorf("runtime not configured")
-	}
-	if data, ok := payload.(map[string]any); ok && path != "/chat/abort" && a.db != nil {
-		if user, _ := data["user_id"].(string); user != "" {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithCancel(ctx)
-			handle := &runtimeRequestHandle{cancel}
-			a.runtimeRequests.Store(handle, user)
-			defer a.runtimeRequests.Delete(handle)
-			defer cancel()
-			// Register first so deletion either cancels us or is visible here.
-			var active bool
-			if err := a.db.QueryRowContext(ctx, "SELECT deleted_at IS NULL FROM users WHERE id=$1", user).Scan(&active); err != nil || !active {
-				return nil, sessionUnavailable
-			}
-		}
-	}
-	b, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(a.runtimeURL, "/")+path, bytes.NewReader(b))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+a.runtimeSecret)
-	var model *modelLease
-	if data, ok := payload.(map[string]any); ok && data["engine"] == "pi" && path != "/chat/abort" {
-		model = &modelLease{User: providerPool, Account: data["account_id"].(string), Binding: data["account_binding"].(string), Model: data["model"].(string)}
-		lease := a.issueModelLease(model)
-		defer a.modelLeases.Delete(lease)
-		req.Header.Set("X-Model-Lease", lease)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	var stream *liveChatStream
-	if len(streams) > 0 {
-		stream = streams[0]
-	}
-	if stream != nil {
-		req.Header.Set("Accept", "application/x-ndjson")
-	}
-	client := &http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if e, ok := err.(interface{ Timeout() bool }); ok && e.Timeout() {
-			return nil, modelTimeout
-		}
-		return nil, runtimeUnavailable
-	}
-	defer resp.Body.Close()
-	status := resp.StatusCode
-	var body []byte
-	if stream != nil && status == http.StatusOK && strings.HasPrefix(resp.Header.Get("Content-Type"), "application/x-ndjson") {
-		status, body, err = readRuntimeChatStream(resp.Body, stream)
-	} else {
-		// A runtime deployed before this feature still returns authoritative
-		// JSON. No fabricated intermediate text is emitted.
-		body, err = io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	}
-	if err != nil {
-		return nil, err
-	}
-	if status < 200 || status >= 300 {
-		if status == http.StatusRequestEntityTooLarge {
-			var detail struct {
-				Code string `json:"code"`
-				cloudStorage
-			}
-			if json.Unmarshal(body, &detail) == nil && detail.Code == quotaExceededCode {
-				return nil, quotaExceeded{detail.cloudStorage}
-			}
-		}
-		return nil, runtimeFailure(status, body)
-	}
-	if !json.Valid(body) {
-		return nil, fmt.Errorf("invalid runtime response")
-	}
-	if model != nil {
-		a.captureCodexQuota(model, body)
-	}
-	return body, nil
-}
 
 // The internal runtime may emit one NDJSON object per CLI text update.
 // A final frame is mandatory; partial content must never become a persisted

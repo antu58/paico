@@ -87,8 +87,6 @@ def main():
     request("/bots/"+secretary,"PATCH",{"avatar":"mascot:ella"})
     check("27 selectable static Pai avatars (26 ordinary and Ella exclusive), logical file references, short-lived PNG download, protected deletion and avatar updates")
     # The shared host discovers new accounts on its next refresh.
-    cloud = eventually(lambda: next((node for node in request("/nodes") if node["node_id"] == "cloud" and node["online"]), None))
-    assert cloud["kind"] == "cloud" and set(cloud["engines"]) <= {"codex","claude","agy","zcode","gemini","copilot","cursor","kimi"}
     assert {skill["name"] for skill in request("/bots/" + secretary + "/skills")} == {"device-onboarding"}
     request("/bots/" + secretary, "DELETE", expected=409)
     member = request("/bots", "POST", {"name": "独立开发派派", "description": "开发和文档"}, 201)
@@ -102,8 +100,8 @@ def main():
     assert len(request("/bots")) == 3
     changed = request("/projects/"+p1["id"],"PATCH",{"name":"项目 A 改名","context_note":"# 共享信息"})
     assert changed["code"] == p1["code"] and changed["context_note"] == "# 共享信息"
-    request("/projects/"+p1["id"]+"/nodes","POST",{"node_id":"cloud"},(403,404,405))
-    request("/projects/"+p1["id"]+"/nodes/cloud","DELETE",expected=(403,404,405))
+    request("/projects/"+p1["id"]+"/nodes","POST",{"node_id":"unregistered"},(403,404,405))
+    request("/projects/"+p1["id"]+"/nodes/unregistered","DELETE",expected=(403,404,405))
     other.request(BASE+"/projects/"+p1["id"],expected=404)
     other.request(BASE+"/bots/"+member["id"]+"/memory",expected=404)
     g = request("/project-groups", "POST", {"name":"测试项目组","project_ids":[p1["id"],p2["id"]]},201)
@@ -116,12 +114,6 @@ def main():
 
     member_api = "/bots/" + member["id"]
     sid = request(member_api + "/sessions", "POST", {"title": "本机验收"}, 201)["id"]
-    catalog = request("/cloud/agents")
-    assert "accounts" in catalog and "chat" in catalog
-    setup = request("/workspace")["cloud_setup"]
-    if setup["user_managed_models"] and setup["setup_required"]:
-        blocked = request(member_api + "/chat", "POST", {"session_id": sid, "message": "验证首登配置"}, 409)
-        assert blocked["error"].startswith("CLOUD_AGENT_SETUP_REQUIRED:")
     with tempfile.TemporaryDirectory(prefix="skiff-audit-fixture-") as tmp:
         tmp = Path(tmp).resolve()
         repo=tmp/"repo"; repo.mkdir()
@@ -149,7 +141,6 @@ def main():
             request("/nodes/audit-pc", "PATCH", {"default_worker_engine": "codex"})
             route = request(route_path)
             assert route["status"] == "ready" and route["engine"] == "codex"
-            # Direct device dispatch needs no cloud model setup or provider login.
             result = request(member_api + "/workers", "POST", {"task": "验证临时仓库中的文档", "node_id": "audit-pc", "local_path": str(repo)}, 202)
             job=eventually(lambda: (lambda w:w if w["status"] in ("succeeded","failed") else None)(request("/workers/"+result["worker_id"])))
             assert job["status"] == "succeeded" and job["node_id"] == "audit-pc" and job["engine"] == "codex", job

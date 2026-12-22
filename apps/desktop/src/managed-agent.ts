@@ -34,14 +34,15 @@ export function removeRetiredDefaultAgentFiles(userData: string) {
 }
 
 export function runnerEnvironment(
-  base: NodeJS.ProcessEnv,
+  base: NodeJS.ProcessEnv, home: string,
 ): NodeJS.ProcessEnv {
-  return Object.fromEntries(
+  const clean = Object.fromEntries(
     Object.entries(base).filter(
       ([key]) =>
         !key.startsWith("SKIFF_DEFAULT_PI_") &&
         key !== "SKIFF_LLM_TOKEN" &&
-        key !== "SKIFF_TOKEN",
+        !/^(SKIFF_TOKEN|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY)$/i.test(key),
     ),
   );
+  return {...clean, PAICO_MANAGED_HOME:home, CODEX_HOME:join(home,".codex"), CLAUDE_CONFIG_DIR:join(home,".claude")};
 }

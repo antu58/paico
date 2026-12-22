@@ -17,7 +17,7 @@ import (
 // URLs, bodies, headers or runtime diagnostics are recorded.
 type timingSample struct{ last atomic.Int64 }
 
-var workspaceTiming, cloudAgentsTiming timingSample
+var workspaceTiming timingSample
 
 func (s *timingSample) due(start time.Time) bool {
 	last := s.last.Load()

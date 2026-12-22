@@ -81,8 +81,21 @@ func (e engine) commandArgs(args []string) []string {
 	return args
 }
 
+func managedHome() string {
+	if home := os.Getenv("PAICO_MANAGED_HOME"); filepath.IsAbs(home) {
+		return home
+	}
+	home, _ := os.UserHomeDir()
+	return home
+}
+
 func managedEnv(e engine) []string {
 	env := localProcessEnv(safeEnv())
+	if home := os.Getenv("PAICO_MANAGED_HOME"); filepath.IsAbs(home) {
+		for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"} {
+			env = withEnv(env, key, home)
+		}
+	}
 	var keys []string
 	switch e.managed {
 	case "codex":
@@ -380,7 +393,7 @@ func managedCommand(ctx context.Context, e engine, args ...string) (string, erro
 	defer cancel()
 	cmd := exec.CommandContext(ctx, e.Executable, e.commandArgs(args)...)
 	cmd.Env = managedEnv(e)
-	cmd.Dir, _ = os.UserHomeDir()
+	cmd.Dir = managedHome()
 	cmd.WaitDelay = 200 * time.Millisecond
 	configureProcess(cmd)
 	var out boundedProbeOutput
@@ -483,7 +496,7 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 		}
 		ready = *result.LoggedIn
 	case "agy":
-		home, _ := os.UserHomeDir()
+		home := managedHome()
 		key, credentials := agyCredentials(home, e.Executable)
 		data := cache.latest(key)
 		if key.invalid || credentials && len(data) == 0 {
@@ -492,7 +505,7 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 		}
 		ready = credentials && models.Available && len(parseAgyModels(data).models) > 0
 	case "gemini":
-		home, _ := os.UserHomeDir()
+		home := managedHome()
 		auth := probeJSONFile(filepath.Join(home, ".gemini", "oauth_creds.json"))
 		expiry, _ := auth["expiry_date"].(float64)
 		oauth := field(auth, "refresh_token") != "" || field(auth, "access_token") != "" && expiry > float64(time.Now().UnixMilli())

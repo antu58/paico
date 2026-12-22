@@ -100,8 +100,6 @@ async function verify(page, platform, width, theme, lang) {
     };
     await showInfo();
     assert.equal(await details.locator(".member-profile input,.member-profile textarea").count(),0);
-    assert.ok((await details.innerText()).includes(t("对话模型","Chat model")));
-    assert.equal(await details.locator(".cloud-choice").count(),1);
     assert.equal(await details.locator("select").count(),0);
     await shot("info");
     if (scene) { assert.deepEqual(errors,[]); console.log("PASS "+prefix+" info"); return; }

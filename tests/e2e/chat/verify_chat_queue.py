@@ -152,7 +152,6 @@ def verify_api(owner, bot, session, worker):
 @contextlib.contextmanager
 def device_fixture(owner, user_id):
     # A real authenticated device connection reports progress without touching
-    # the user's machine or holding the cloud worker's storage-writer lease.
     with tempfile.TemporaryDirectory(prefix="skiff-queue-device-") as tmp:
         runner = Path(tmp) / "device"
         subprocess.run(["go", "build", "-o", str(runner), str(HERE.parents[1] / "tests/fixtures/chat/chat-queue-device-fixture.go")],

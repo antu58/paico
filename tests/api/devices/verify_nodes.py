@@ -243,7 +243,6 @@ def main(browser_command):
                 "sha256": hashlib.sha256(payload).hexdigest(),
                 "target_node_id": target,
             }
-            initial = owner.request("/api/me")["cloud_storage"]["used_bytes"]
             # A REST-only device is not a viable P2P target; node WS must be online.
             offline = owner.request(PREFIX, "POST", {**metadata,"target_node_id":"test-ios"},409)
             assert offline["code"]=="NODE_OFFLINE"
@@ -253,11 +252,10 @@ def main(browser_command):
             other.request(path, expected=404)
             failed=owner.request(path+"/fail","POST",{})
             assert failed["status"]=="failed" and "点对点直连失败" in failed["error_message"]
-            assert owner.request("/api/me")["cloud_storage"]["used_bytes"]==initial
             assert any(r["id"]==transfer["id"] for r in owner.request(PREFIX+"?node_id="+target))
             absent = owner.request(base+"/nodes/"+target+"/agents","POST",{"engine":"custom","name":"Unsupported"},400)
             assert absent.get("error")
-            check("P2P session metadata, offline refusal, owner isolation and zero cloud usage")
+            check("P2P session metadata, offline refusal, owner isolation")
             other.request("/api/v1/nodes/" + target + "/session-ticket",
                           "POST", {"kind": "terminal"}, 403)
             websocket_check(owner, target, "terminal")
@@ -283,8 +281,7 @@ def main(browser_command):
                 assert Path(row["saved_path"]).read_bytes()==payload
                 assert (received/fixture.name).read_bytes()==b"existing-name"
                 assert Path(row["saved_path"]).name!=fixture.name
-                assert owner.request("/api/me")["cloud_storage"]["used_bytes"]==initial
-                check("Chrome → real Pion runner: exact bytes, collision preserved, zero cloud bytes")
+                check("Chrome → real Pion runner: exact bytes, collision preserved")
     print("ALL NODE CAPABILITY CHECKS PASSED", flush=True)
 
 

@@ -26,13 +26,10 @@ func TestCodexResetCreditsRESTAndNodeRPC(t *testing.T) {
 	exec(ctx, db, `INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled) VALUES
 		($1,'device',$2,'codex','Codex',true),($1,'device',$3,'agy','Agy',true),($1,'offline',$4,'codex','Codex',true)`, user, agent, agy, disabled)
 
-	connect := func(node string, shared bool) *websocket.Conn {
+	connect := func(node string) *websocket.Conn {
 		t.Helper()
 		srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			c := context.WithValue(r.Context(), contextKey{}, p)
-			if shared {
-				c = context.WithValue(c, sharedNodeKey{}, true)
-			}
 			a.nodeSocket(w, r.WithContext(c))
 		})))
 		t.Cleanup(srv.Close)
@@ -53,7 +50,7 @@ func TestCodexResetCreditsRESTAndNodeRPC(t *testing.T) {
 		}
 		return ws
 	}
-	ws := connect("device", false)
+	ws := connect("device")
 	call := func(p actor, node, agent, method, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "/api/v1/nodes/"+node+"/agents/"+agent+"/reset-credits", strings.NewReader(body))
 		r.SetPathValue("nodeId", node)

@@ -85,11 +85,11 @@ def smoke(api, case):
         return row['id']
 
     try:
-        bot = created('/bots', {'name': f.tag, 'persona': '仅回答本轮合成问题，不操作设备、项目或外发。'})
+        if not api.host:
+            raise Blocked('请指定专用 PAICO_E2E_HOST')
+        bot = created('/bots', {'host_node_id': api.host, 'name': f.tag, 'persona': '仅回答本轮合成问题，不操作设备、项目或外发。'})
         path = '/bots/' + bot
         cleanup.append(path)
-        choice = api.call('PATCH', path, {'chat': api.target})
-        require(choice['chat'] == api.target and choice['name'] == f.tag, '临时派派模型不匹配')
         question = '只回复 ' + marker
         if case == 'web':
             source = 'https://www.rfc-editor.org/rfc/rfc9457.txt'
@@ -190,9 +190,8 @@ def main(args):
         return 2
     try:
         api, engine = connect()
-        with api.preferences(engine):
-            print('PASS: check 命中 1 条；指定渠道、主体一致、普通权限及模型目录')
-            smoke(api, args[0])
+        print('PASS: 指定渠道、主体一致与普通权限')
+        smoke(api, args[0])
         return 0
     except Blocked as error:
         print('BLOCKED:', error)

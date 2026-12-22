@@ -110,11 +110,7 @@ func parseConfig(path string) (config, error) {
 	// Legacy allowed_repos whitelist is retired; tolerate it in old config files
 	// without blocking startup on stale or unmounted entries.
 	c.AllowedRepos = nil
-	data := c.StateDir
-	if c.DeviceType == "desktop" && filepath.Base(filepath.Dir(data)) == "node-state" {
-		data = filepath.Dir(filepath.Dir(data))
-	}
-	c.toolbox = newToolbox(data)
+	c.toolbox = newToolbox(c.desktopData())
 	for name, e := range c.Engines {
 		if !slices.Contains(externalEngines, name) {
 			return c, fmt.Errorf("unsupported engine %s", name)
@@ -140,6 +136,17 @@ func parseConfig(path string) (config, error) {
 	err = c.loadFolders()
 	return c, err
 }
+func (c config) desktopData() string {
+	if c.DeviceType != "desktop" || filepath.Base(filepath.Dir(c.StateDir)) != "node-state" {
+		return c.StateDir
+	}
+	data := filepath.Dir(filepath.Dir(c.StateDir))
+	if validHash.MatchString(filepath.Base(data)) && filepath.Base(filepath.Dir(data)) == "accounts" {
+		return filepath.Dir(filepath.Dir(data))
+	}
+	return data
+}
+
 func inside(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && (rel == "." || (!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != ".."))
@@ -1104,7 +1111,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	defer clear(material)
 	if j.Engine == "agy" && c.shared == nil {
-		home, _ = os.UserHomeDir()
+		home = managedHome()
 		if _, err := readAgyProfile(home); err != nil {
 			fail("Agy 登录资料无效")
 			return
@@ -1609,14 +1616,6 @@ func main() {
 		_ = json.NewEncoder(os.Stdout).Encode(probes)
 		return
 	}
-	if os.Getenv("CLOUD_NODE_SECRET") != "" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		if err := runSharedHost(ctx); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
 	c, err := parseConfig(*file)
 	if err != nil {
 		log.Fatal(err)
@@ -1656,8 +1655,8 @@ func main() {
 	}
 	go func() {
 		tokens.read(os.Stdin)
-		// A failed desktop startup must release the device lock before rollback.
-		if c.DeviceType == "desktop" && c.SelfUpdate {
+		// Electron owns this pipe. EOF also covers crashes and Windows shutdown.
+		if c.DeviceType == "desktop" && (c.SelfUpdate || os.Getenv("PAICO_MANAGED_HOME") != "") {
 			cancel()
 		}
 	}()

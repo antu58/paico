@@ -23,7 +23,7 @@ module.exports = async (page) => {
         persona: "测试",
         memory: "# 测试记忆",
         model: "mock",
-        default_node_id: "cloud",
+        default_node_id: "fixture-host",
         default_engine: "codex",
         skill_ids: [],
       },
@@ -33,7 +33,7 @@ module.exports = async (page) => {
         id: "independent",
         name: "独立测试项目",
         description: "test",
-        node_ids: ["cloud"],
+        node_ids: ["fixture-host"],
         bot_ids: ["secretary"],
       },
       {
@@ -41,7 +41,7 @@ module.exports = async (page) => {
         name: "组内项目一",
         description: "test",
         group_id: "group",
-        node_ids: ["cloud"],
+        node_ids: ["fixture-host"],
         bot_ids: ["secretary"],
       },
       {
@@ -49,7 +49,7 @@ module.exports = async (page) => {
         name: "组内项目二",
         description: "test",
         group_id: "group",
-        node_ids: ["cloud"],
+        node_ids: ["fixture-host"],
         bot_ids: ["secretary"],
       },
     ],
@@ -64,9 +64,9 @@ module.exports = async (page) => {
     ],
     nodes: [
       {
-        node_id: "cloud",
-        name: "Cloud",
-        device_type: "cloud",
+        node_id: "fixture-host",
+        name: "Server",
+        device_type:"server",
         online: true,
         owned: true,
         supports_agents: true,

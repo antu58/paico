@@ -8,8 +8,6 @@ for(const theme of ['dark','light'])for(const viewport of [{width:1280,height:80
  const mobile=viewport.width<768;
  if(mobile){await page.getByRole('navigation',{name:'手机导航'}).getByRole('button',{name:'我的',exact:true}).click();await page.getByRole('button',{name:'设备',exact:true}).click();}else await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'设备',exact:true}).click();
  const list=page.locator('.context-sidebar');await list.getByText('我的设备',{exact:true}).waitFor();
- assert.equal(await list.getByText('云端默认节点',{exact:true}).count(),0);
- const cloud=list.locator('.cloud-node-card');assert.equal(await cloud.locator('.status-dot').count(),0);assert.equal(await cloud.locator('progress').count(),1);assert.match(await cloud.innerText(),/云电脑\s+已用.*5\.0 GB/s);assert.doesNotMatch(await cloud.innerText(),/CPU|GPU|硬盘|在线|Agent/);
  for(const card of await list.locator('.device-node-card').all()){assert.equal(await card.locator('.status-dot').count(),1);assert.ok(await card.locator('.linear-pill').count());assert.doesNotMatch(await card.innerText(),/在线|离线/);}
  assert.equal(await list.locator('.device-node-card').filter({hasText:'Linux Server'}).locator('.node-metrics-line').count(),0);
  if(screenshots){fs.mkdirSync(screenshots,{recursive:true});await page.screenshot({path:path.join(screenshots,`${theme}-${viewport.width}-list.png`)});}
@@ -22,7 +20,7 @@ for(const theme of ['dark','light'])for(const viewport of [{width:1280,height:80
  await pick('Linux Server');await detail.getByText('设备离线',{exact:true}).waitFor();assert.equal(await detail.locator('.hardware-detail').count(),0);
  await pick('Chrome · macOS');await detail.getByText('设备在线',{exact:true}).waitFor();assert.equal(await detail.getByText('设备能力',{exact:true}).count(),0);assert.equal(await detail.getByText('删除设备',{exact:true}).count(),0);
  await pick('iPhone');await detail.getByRole('button',{name:'发送文件',exact:true}).waitFor();assert.equal(await detail.getByRole('button',{name:'开启终端',exact:true}).count(),0);
- await pick('云电脑');await detail.getByText('云端托管',{exact:true}).waitFor();assert.equal(await detail.locator('.hardware-detail').count(),0);assert.equal(await detail.locator('.cloud-storage-track').count(),1);assert.equal(await page.getByRole('navigation').getByRole('button',{name:'文件',exact:true}).count(),0);
+ assert.equal(await page.getByRole('navigation').getByRole('button',{name:'文件',exact:true}).count(),0);
  assert.deepEqual(errors,[]);console.log(`PASS ${theme} ${viewport.width}x${viewport.height}: nodes, agent click Portal, conditional capabilities, no file history, no overflow, zero console errors`);await context.close();
 }
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1});

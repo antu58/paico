@@ -2,15 +2,15 @@
 
 存放 `server/`、`node-runner/`、`runtime/bot-runtime/` 与 `apps/web/` 共享的消息信封、节点注册、派工指令、Skill 缓存校验、流式事件与错误码契约定义。
 
-## 云电脑
+## 宿主与执行设备
 
-`/api/v1/nodes` 与工作台中的 `node_id:"cloud"` 为云电脑。`agents`、`engines`、`default_worker_engine` 只投影生效的执行选择，不支持实体机托管 CLI、扫描或 Agent 开关。云电脑用 `GET /api/v1/cloud/agents?view=execution` 读取已就绪来源，用 `PATCH /api/v1/cloud/preferences` 提交 `agent` 动作或兼容旧 `exec`；全关时不继承平台推荐。单派派用 `PATCH /api/v1/bots/{id}` 设置 `chat`，传 null 跟随平台推荐，详见[模型契约](../../server/README.md#云端模型与受控登录)。[远程 MCP](../../server/README.md#账号级远程-mcp) 属于账号，不是节点注册能力。
+桌面和无头 Server 使用 Host v1，按账号注册真实节点。受信托管节点由 Core 验证签发、归属与代次，仅投影只读 `managed` 能力；配置写入返回 `409 HOST_MANAGED`。见[接入契约](../../server/README.md#受信托管宿主可选)。
 
 ## 设备第三方工具
 
 [DeviceTool](device_tools.go) 是注册、心跳、扫描和工作台共用的公开快照：`status` 仅取 `not_installed/logged_out/logged_in`，未登录时账号字段为空，离线时不允许远程登录。首批注册 GitHub。
 
-实体电脑的 `tool_login_start/tool_login_status/tool_login_cancel/tool_logout` 使用连接内 `request_id` 与 `tool_result` 配对。状态查询及取消另带 `session_id`。一次性挑战仅位于 `tool_login`，不属于 `tools`；终态清除挑战，登录或退出后主动更新心跳。云电脑同一 HTTP 契约由 Runtime 执行，不使用共享宿主账号。
+实体电脑的 `tool_login_start/tool_login_status/tool_login_cancel/tool_logout` 使用连接内 `request_id` 与 `tool_result` 配对。状态查询及取消另带 `session_id`。一次性挑战仅位于 `tool_login`，不属于 `tools`；终态清除挑战，登录或退出后主动更新心跳。
 
 ## Worker 节点消息
 
@@ -25,11 +25,11 @@ Worker 执行输出仅供节点本地提取最终答复，工具调用和过程�
 
 `worker_question` 可附带 `session_ref`（执行器会话引用）；`worker_resume` 携带 Job、原问题 ID 和用户决定，可保留原问题标题与摘要。`cancel` 是每张有效卡片的独立动作，不要求模型在 options 中声明；服务端可使用 WorkerOptionAllowed 校验。
 
-`worker_command_ack` 确认持久接单，重连后使用 `worker_reconcile` 与 `worker_reconcile_result` 对账未开工指令，避免重复执行。云电脑与本地执行器共用该协议。
+`worker_command_ack` 确认持久接单，重连后使用 `worker_reconcile` 与 `worker_reconcile_result` 对账未开工指令，避免重复执行。
 
 ## Agent 按需探测
 
-支持的非云节点在 `register` 中附加 `probe_agents_supported: true`（旧端省略）。Core 可在当前节点连接发送 `probe_agents_request`，仅携带 32 位小写十六进制 `request_id`。节点异步回传同 ID 的 `probe_agents_result`，成功载荷为现有 `detected_engines` 和 `agent_probes`（空列表明确表示无结果）；失败则仅带 `error`（`AGENT_PROBE_BUSY`、`AGENT_PROBE_TIMEOUT`、`AGENT_PROBE_UNAVAILABLE`）。不得下发待执行命令或路径，也不回传本机安装路径、参数、凭据。未声明能力的旧节点继续通过注册与心跳上报。
+支持扫描的个人节点在 `register` 中附加 `probe_agents_supported: true`（旧端省略）。Core 可在当前节点连接发送 `probe_agents_request`，仅携带 32 位小写十六进制 `request_id`。节点异步回传同 ID 的 `probe_agents_result`，成功载荷为现有 `detected_engines` 和 `agent_probes`（空列表明确表示无结果）；失败则仅带 `error`（`AGENT_PROBE_BUSY`、`AGENT_PROBE_TIMEOUT`、`AGENT_PROBE_UNAVAILABLE`）。不得下发待执行命令或路径，也不回传本机安装路径、参数、凭据。未声明能力的旧节点继续通过注册与心跳上报。
 
 ## Codex 重置卡
 

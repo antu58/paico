@@ -1,7 +1,7 @@
 ---
 name: paico-design
 description: >-
-  PaiCo设计风格适用于派派协作及同类 AI 工作台的界面设计、实现和评审。按场景检查深浅主题、原生导航、会话与任务、设备、派派引擎、模型选择和 MCP 服务。
+  PaiCo设计风格适用于派派协作及同类 AI 工作台的界面设计、实现和评审。按场景检查深浅主题、原生导航、会话与任务、设备、宿主接入、智能体选择和 MCP 服务。
   Use to design, build or review minimal cool-gray AI collaboration interfaces on Web, Electron, iOS, iPadOS and Android, including streaming chat, async decisions, device and account settings.
 license: MIT
 metadata:
@@ -27,7 +27,7 @@ metadata:
 - [视觉细节](references/visual-craft.md)　嵌套圆角、胶囊、分层阴影和顶部 Toast。
 - [跨端交互](references/cross-platform-craft.md)　窗口与原生外壳、导航、热区、表单和反馈。
 - [工作台](references/workspace-patterns.md)　会话、草稿、输入、异步协作、任务动态、项目、设备与个人菜单。
-- [添加账号与授权](references/workspace-patterns.md#派派引擎与账号授权)、[默认模型](references/workspace-patterns.md#派派引擎模型选择器)、[自定义 API](references/workspace-patterns.md#自定义-openai-兼容-api) 和 [MCP 服务](references/workspace-patterns.md#mcp-服务)。
+- [宿主与设备授权](references/workspace-patterns.md#宿主与设备授权)和 [MCP 服务](references/workspace-patterns.md#mcp-服务)。
 
 ## 实现与评审
 

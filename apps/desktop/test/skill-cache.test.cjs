@@ -162,16 +162,18 @@ test("symlinks, hardlinks and unexpected files are never traversed or chmodded",
 test("real Electron main/preload IPC invokes the actual offline and running runner with isolated state", async t=>{
   const f=fixture(t); const a=f.version(1),b=f.version(2);
   f.json(`worker-skills/${worker}.json`,[pin(1)]);
-  const gateway=createServer((_req,res)=>res.end("<!doctype html><title>Skill cache fixture</title>"));
+  const gateway=createServer((req,res)=>res.end(req.url==="/api/me"?JSON.stringify({user_id:user}):"<!doctype html><title>Skill cache fixture</title>"));
   try{
     await new Promise((resolve,reject)=>{gateway.once("error",reject);gateway.listen(0,"127.0.0.1",resolve);});
     const origin="http://127.0.0.1:"+gateway.address().port;
+    const root=require("../dist/runner-profile").runnerProfile(f.userData,origin,user).state;
+    for(const name of fs.readdirSync(f.node(user)))fs.renameSync(join(f.node(user),name),join(root,name));
     const isolatedHome=resolveDesktopTestUserData();t.after(isolatedHome.cleanup);
     const home=isolatedHome.userData;
     const env={...process.env,HOME:home,USERPROFILE:home,APPDATA:home,LOCALAPPDATA:home,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:home,CODEX_HOME:home,CLAUDE_CONFIG_DIR:home,PI_CODING_AGENT_DIR:home,SKIFF_WEB_URL:origin,SKIFF_GATEWAY_URL:origin,SKIFF_OIDC_CLIENT_ID:"skiff-local-cli",SKIFF_RUNNER_BINARY:binary,SKIFF_AGENT_CONFIG:"{}"};
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.CLOUD_NODE_SECRET;
     await promisify(execFile)(require("electron"),[join(__dirname,"skill-cache-ipc.fixture.cjs"),"--user-data-dir="+f.userData,"--disable-gpu"],{env,timeout:45000,killSignal:"SIGKILL"});
-    assert.equal(fs.existsSync(a.dir),true);assert.equal(fs.existsSync(b.dir),false);
+    assert.equal(fs.existsSync(join(root,"skill-cache",skill,"1")),true);assert.equal(fs.existsSync(join(root,"skill-cache",skill,"2")),false);
   }finally{await new Promise(resolve=>gateway.close(resolve));}
 });

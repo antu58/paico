@@ -352,7 +352,7 @@ func forwardStream(w http.ResponseWriter, body io.Reader, key []byte, anthropic 
 		}
 	}
 	if !sent {
-		jsonOut(w, 503, map[string]string{"error": cliUnavailable})
+		jsonOut(w, 503, map[string]string{"error": "model stream unavailable"})
 		return false
 	}
 	_, _ = io.WriteString(w, "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Invalid stream\"}}\n\n")

@@ -547,7 +547,7 @@ func (c *agyModelsCache) executionDiscovery(executable string) modelDiscovery {
 	if c == nil {
 		return modelDiscovery{}
 	}
-	home, _ := os.UserHomeDir()
+	home := managedHome()
 	key, _ := agyCredentials(home, executable)
 	d := parseAgyModels(c.latest(key))
 	if model, thinking := agySettings(home); model != "" || thinking != "" {
@@ -629,7 +629,7 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		return p
 	}
 	p.Found, p.Status = true, "unavailable"
-	home, _ := os.UserHomeDir()
+	home := managedHome()
 	root := func(parts ...string) string { return filepath.Join(append([]string{home}, parts...)...) }
 	var d modelDiscovery
 	ready := false

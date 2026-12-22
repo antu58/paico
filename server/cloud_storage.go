@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -154,71 +152,3 @@ func (a *app) grantStorageLease(w http.ResponseWriter, r *http.Request, user str
 
 // Only bootstrap from the environment once. The first admin edit is also
 // authoritative if an installation was provisioned before its first boot.
-func (a *app) initCloudStorage(ctx context.Context) {
-	tx(ctx, a.db, func(t *sql.Tx) {
-		var initialized bool
-		must(t.QueryRowContext(ctx, "SELECT value='initialized' FROM platform_settings WHERE key='cloud_storage' FOR UPDATE").Scan(&initialized))
-		if initialized {
-			return
-		}
-		n, err := strconv.ParseInt(env("SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES", "5368709120"), 10, 64)
-		require(err == nil && n >= 64<<20 && n <= 10<<40, 500, "invalid SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES")
-		exec(ctx, t, "UPDATE platform_settings SET value='initialized',default_cloud_storage_quota_bytes=$1 WHERE key='cloud_storage'", n)
-	})
-}
-
-func requireCapacityRange(n int64) {
-	require(n >= 64<<20 && n <= 10<<40, 400, "容量应在 64 MiB 到 10 TiB 之间 / Capacity must be between 64 MiB and 10 TiB")
-}
-
-func (a *app) adminCloudStorage(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	if r.Method == "GET" {
-		query := strings.TrimSpace(r.URL.Query().Get("q"))
-		jsonOut(w, 200, one(ctx, a.db, `SELECT default_cloud_storage_quota_bytes default_quota_bytes,
-   coalesce((SELECT json_agg(x ORDER BY subject,user_id) FROM (`+storageUsageSQL+` WHERE strpos(lower(u.subject),lower($1))>0 OR strpos(u.id,lower($1))>0) x),'[]') users
-   FROM platform_settings WHERE key='cloud_storage'`, query))
-		return
-	}
-	i := readInput(w, r)
-	require(len(i) == 1, 400, "invalid storage configuration")
-	user := r.PathValue("user_id")
-	if user == "" {
-		n := i.integer("default_quota_bytes")
-		requireCapacityRange(n)
-		tx(ctx, a.db, func(t *sql.Tx) {
-			changed(ctx, t, `UPDATE platform_settings SET value='initialized',default_cloud_storage_quota_bytes=$1,updated_at=clock_timestamp() WHERE key='cloud_storage'`, n)
-			exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'cloud_storage.updated',id,'workspace',id,'{}' FROM users WHERE cloud_storage_quota_bytes IS NULL`)
-		})
-		jsonOut(w, 200, map[string]int64{"default_quota_bytes": n})
-		return
-	}
-	safeID(user)
-	var custom *int64
-	if string(i["quota_bytes"]) != "null" {
-		n := i.integer("quota_bytes")
-		custom = &n
-	}
-	require(exists(ctx, a.db, "SELECT 1 FROM users WHERE id=$1", user), 404, "user not found")
-	defer a.releaseWriter(a.storageLease(ctx, user))
-	a.reportBotFiles(ctx, user)
-	var effective, used int64
-	tx(ctx, a.db, func(t *sql.Tx) {
-		must(t.QueryRowContext(ctx, `SELECT default_cloud_storage_quota_bytes FROM platform_settings WHERE key='cloud_storage' FOR SHARE`).Scan(&effective))
-		if custom != nil {
-			effective = *custom
-		}
-		used = storageSnapshot(ctx, t, user).UsedBytes
-		if effective <= used {
-			return
-		}
-		requireCapacityRange(effective)
-		changed(ctx, t, `UPDATE users SET cloud_storage_quota_bytes=$2,cloud_storage_updated_at=clock_timestamp() WHERE id=$1`, user, custom)
-		exec(ctx, t, storageEventSQL, user)
-	})
-	if effective <= used {
-		jsonOut(w, 400, map[string]any{"code": "QUOTA_BELOW_USED", "error": "新容量必须大于该用户当前已用空间 / New capacity must exceed this user’s current usage", "used_bytes": used})
-		return
-	}
-	jsonOut(w, 200, map[string]any{"user_id": user, "custom_quota_bytes": custom, "effective_quota_bytes": effective})
-}

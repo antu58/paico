@@ -7,6 +7,8 @@ const profile=assertIsolatedDesktopUserData(process.argv.find(arg=>arg.startsWit
 async function check(window){
   await assertDesktopUserData({evaluate:fn=>fn({app})},profile);
   const call=(method,...args)=>window.webContents.executeJavaScript(`window.skiffDesktop.${method}(${args.map(JSON.stringify).join(",")})`);
+  const settings=await call("serverSettings");
+  await call("storeAuthSession",{gateway:settings.baseUrl,clientId:settings.clientId,token:"fixture",email:"fixture@example.invalid",expiresAt:Date.now()+3600000});
   assert.equal((await call("runnerStatus")).running,false);
   assert.equal((await call("skillCacheStats")).versions,2);
   assert.equal((await call("skillCacheStats")).protectedVersions,1);
@@ -14,9 +16,8 @@ async function check(window){
   assert.equal((await call("skillCacheStats")).bytes,4);
   // Exercise the live stdin/stdout protocol with the real managed process.
   // The loopback fixture deliberately never registers a worker connection.
-  const dir=join(profile,"node-state","a".repeat(32),"skill-cache","b".repeat(32),"3");
+  const dir=join(require("../dist/runner-profile").runnerProfile(profile,settings.baseUrl,"a".repeat(32)).state,"skill-cache","b".repeat(32),"3");
   fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(join(dir,"SKILL.md"),"body",{mode:0o400});fs.chmodSync(join(dir,"SKILL.md"),0o400);fs.chmodSync(dir,0o500);
-  const settings=await call("serverSettings");
   await call("configureRunner",{server:settings.baseUrl,user_id:"a".repeat(32),token:"fixture",agents:[]});
   assert.equal((await call("startRunner")).running,true);
   try {

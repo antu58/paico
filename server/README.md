@@ -24,7 +24,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 - 令 `B = base64url(JSON)`，`S = base64url(HMAC-SHA256(key, "paico/managed-host/v1." + B))`，均不带填充，签名输入是前缀与 B 的 ASCII 字节。请求头值 `B.S` 最多 4096 字节。Core 在 Upgrade 前原子核销账号内的一次性 jti，防重放记录保留至 exp；即使握手或注册失败也须重签。签发未开启、验签失败、身份不匹配、过期或重放均返回 403。
 - `GET /ws/node` 升级后首帧 `register` 必须带签发一致的 `user_id,node_id`、`name`、`host_protocol:1`、`capabilities:{"device_type":"cloud","supports_agents":true}` 和 `engines:["managed"]` 或 `engines:[]`。越权注册在已升级的连接上以 WS 1008 拒绝，不发 `registered`。注册不沿用旧代就绪态。沿用 `registered → host.sync → host.state`，每 15 秒心跳，45 秒超时。心跳省略 engines 保持原值，空数组停用就绪，不停用 Agent；不接受物理探测目录。连接最迟在本人票和签发授权中较早者到期时失效。
 - 续期用本人票和全新授权调用 `POST /nodes/{nodeId}/renew-connection`，声明和请求体均带当代 `connection_id`，其他绑定不变。成功 204，仅延长未过期的同代连接。重连必须重新签发建连授权。
-- Core 只维护一条只读「平台智能体」；可用时默认对话引擎为 `managed`，否则为 null。只开放对话、只读记忆和 Worker；可与本人实体节点双向派工。CLI 读写、探测、Agent 增删改、默认引擎和派派 chat 写入（含 null）均返回 409 `HOST_MANAGED`。可另按既有协议在注册时声明 `tools` 并在心跳更新公开状态，工具登录与退出只走本人的同代 WS。文件接收另需 `capabilities.supports_file_transfer:true`。
+- Core 只维护一条只读「平台智能体」；可用时默认对话引擎为 `managed`，否则为 null。按能力开放对话、只读记忆、Worker、文件传输与设备工具；可与本人实体节点双向派工。CLI 读写、探测、Agent 增删改、默认引擎和派派 chat 写入（含 null）均返回 409 `HOST_MANAGED`。可另按既有协议在注册时声明 `tools` 并在心跳更新公开状态，工具登录与退出只走本人的同代 WS。文件接收另需 `capabilities.supports_file_transfer:true`。
 
 工作台的 `onboarding.extensions` 由 Core 启动时读取的 `PAICO_ONBOARDING_EXTENSIONS` 配置，格式为按 Core user_id 索引的 JSON 对象，例如 `{"<user_id>":{"node_detail":true,"node.list.banner":true}}`。独立键为 `host_acquisition`、`node_detail`、`account_extensions`、`file_destinations`、`operations_panels`、`node.list.banner`（最后一项是带点的单个键）。未配置账号或缺失项均为 false。仅声明入口，不授予任何资源权限。
 
@@ -249,7 +249,6 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 
 | 接口 | 契约 |
 | --- | --- |
-| `GET /api/v1/me/token-usage?days=7&tz=Asia%2FShanghai` | 仅主人。按 IANA 时区取含今天的 1、7 或 30 个自然日。省略 `tz` 时使用最近同步的设备系统时区或部署默认；显式无效值返回 400。返回 `total_tokens`、`input_tokens`、`output_tokens` 和 `bots`、`nodes` 两组，每项含 `id,name,total_tokens,models[{series,model,total_tokens}]`。未收到计数时仅返回两个空数组。按段首份快照归日，保留 90 天，与上游剩余配额无关。[计量与保留](../docs/okf/data-models/个人工作台与项目模型.md#token-统计) |
 | `GET /api/v1/me/profile` | 返回 `user_id`、`avatar_url`、`avatar_sha256`、`avatar_updated_at`、`preferred_locale`、`preferred_timezone`、`default_locale`、`default_timezone`，无头像或偏好时对应字段为 null。 |
 | `PATCH /api/v1/me/profile` | 本人更新 `preferred_locale`（BCP-47）、`preferred_timezone`（IANA），省略保留、null 清除。客户端启动或回前台时仅在系统时区与资料不同时上报 `preferred_timezone`；重复上报同一时区不触发 `profile.updated`。请求语言按有效 `Accept-Language`、个人偏好、部署默认依次选择；离线决策推送优先采用个人偏好；未指定时按推送设备登记语言选择，设备缺失语言则使用部署默认。 |
 | `PUT /api/v1/me/avatar` | 单个 multipart `file` 或二进制 PNG/JPEG/WebP，原图 ≤2 MiB，宽高分别 ≤4096、≤16777216 像素；中心正方形裁切、最大 256×256，不放大，重新编码 PNG（≤512 KiB），剥离所有元数据。非法图像 400，超大请求 413；同规范化内容幂等返回当前 profile（200）。 |
@@ -337,7 +336,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 [消息资源 v1：三类样例、接口与预览隔离](../packages/protocol/message-resources.md)。按需发现 `resources.files`、`resources.artifact`、`resources.transfer`，只接受当前主人工作台直发轮次。主人设备结果回执也可发引用和作品，不可发传输提案。创建、更新以工具操作 ID 去重；传输由主人在消息卡上确认，工具本身不能执行。
 
-文件每批同源 1–10 个，每个 ≤20 MiB。Core 只保存引用与指纹：来源限本会话主人选定的单个文件或已成功设备执行的工作目录（`activity`），不接受目录打包。下载和跨设备复制复用已认证的设备 WebSocket 与接收器，按 64 KiB 分块校验和转发，不在 Core 落盘；既有 WebRTC 由发送客户端发起，不具备远端按引用读取能力。移动逐项要求目标回读校验、授权仍有效、源文件身份和内容未变；提交结果不明不会重放或补删。作品版本独立存储，每版上限 64 KiB、每卡 50 版，计入个人云空间。
+文件每批同源 1–10 个，每个 ≤20 MiB。Core 只保存引用与指纹：来源限本会话主人选定的单个文件或已成功设备执行的工作目录（`activity`），不接受目录打包。下载和跨设备复制复用已认证的设备 WebSocket 与接收器，按 64 KiB 分块校验和转发，不在 Core 落盘；既有 WebRTC 由发送客户端发起，不具备远端按引用读取能力。移动逐项要求目标回读校验、授权仍有效、源文件身份和内容未变；提交结果不明不会重放或补删。作品版本独立存储，每版上限 64 KiB、每卡 50 版。
 
 **隔离接口回归**（仓库根目录，Go 1.26 及模块缓存、Node 22.12+、本地 Docker 缓存 `postgres:16-alpine`）：
 
@@ -352,7 +351,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 | 方法/路径（均以 /api/v1 开头） | 请求和响应 |
 | --- | --- |
 | PATCH /account/upload-target | 主人提交 `{node_id}`，值为支持传输的本人桌面、服务器或已登记的受信托管宿主 ID，或 `null`。离线不改投，删除所选设备时恢复 `null`，变更发 `profile.updated`。 |
-| POST /attachments | multipart/form-data `file`（单文件 ≤20 MiB）、必填真实 `session_id`、可选匹配该会话的 `bot_id`、可选 `client_upload_id`（同会话幂等上传，同键不同文件 409）；201 Attachment；文件或云空间超限 413。 |
+| POST /attachments | multipart/form-data `file`（单文件 ≤20 MiB）、必填真实 `session_id`、可选匹配该会话的 `bot_id`、可选 `client_upload_id`（同会话幂等上传，同键不同文件 409）；201 Attachment；文件超限 413。 |
 | GET /attachments/{id}/content | 200 真实字节，跨用户 404；`X-Content-Type-Options: nosniff`、`Cache-Control: private, max-age=3600`、`Vary: Authorization`，非图片 `Content-Disposition: attachment`。 |
 | DELETE /attachments/{id} | 204 取消未发草稿并立即释放空间；已绑定消息 409。 |
 
@@ -442,7 +441,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 会话为 `{session_id,node_id,tool,status,flow,expires_at,auth_url?,user_code?,tools?}`。状态为 `pending/completed/failed/expired/canceled`，有效期 5 分钟；GitHub 使用 `device_code`。起始响应可能尚无挑战。仅接受完整的 GitHub 官方设备页和一次性设备码，完成后读取 `tools`。离线或忙返回 409，会话不存在返回 404，节点异常返回 502/504，运行时不可用返回 503。
 
-实体电脑通过 `/ws/node` 注册 `client_version`、`build_number`、`protocol_version`、`self_update`。协议最低 1，客户端最低 1.0.1、推荐 1.0.2；缺失或无效版本按需更新处理。设备与 `devices.list` 返回 `node_update.compatibility`（compatible / update_available / update_required），不兼容只拦新执行，云电脑不参与。版本快照与更新阶段按连接代次记录在 `agent_nodes.metrics`。电脑节点的兼容字段 `auto_update` 固定返回 `false`，历史值不参与授权。
+实体电脑通过 `/ws/node` 注册 `client_version`、`build_number`、`protocol_version`、`self_update`。协议最低 1，客户端最低 1.0.1、推荐 1.0.2；缺失或无效版本按需更新处理。设备与 `devices.list` 返回 `node_update.compatibility`（compatible / update_available / update_required），不兼容只拦新执行。版本快照与更新阶段按连接代次记录在 `agent_nodes.metrics`。电脑节点的兼容字段 `auto_update` 固定返回 `false`，历史值不参与授权。
 
 主人可直接调用 `POST /api/v1/nodes/{nodeId}/update`（空请求体或 `{}`），向支持 `self_update` 的在线桌面发送更新指令，不生成会话确认卡。成功返回 202 `{"node_id":"<nodeId>","status":"checking"}`；请求无效返回 400，设备不存在或不属于本人返回 404，离线、不支持、连接失效或正在更新返回 409 `{"error":"..."}`。
 
@@ -462,7 +461,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 ### WebSocket
 
 - `GET /ws/node`：Bearer 认证，首消息 `{type:"register",user_id,node_id,name,engines:string[],detected_engines:string[],capabilities:{device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities}}`。user_id 必须与认证一致；响应 registered（user_id,node_id），heartbeat、dispatch（job）、retire_skill；Worker worker_running/worker_result、transfer_signal/transfer_status、terminal_*、desktop_* 详见 [协议结构](../packages/protocol/protocol.go)。注册与心跳的 detected_engines 是本机实时探测的五类外部引擎，`agent_probes:[{engine,found,runnable,reason?}]` 区分安装与执行适配器就绪（Agy/ZCode 须有本机审核过的参数），engines 是已启用且配置的执行能力；不自动写入手动 Agent 表。
-- 按需扫描：个人电脑注册声明 `probe_agents_supported: true`；Core 向当前连接发送 `probe_agents_request`，按 32 位小写十六进制 `request_id` 等待 `probe_agents_result`，15 秒超时。成功结果需含 `detected_engines` 和 `agent_probes`（显式空数组表示无结果）；完整探测清单为权威，清洗后按连接代次、归属及消息顺序更新，不改变启用开关或云电脑管控。未匹配/过期的结果不落库，不传本机路径、命令参数或凭据。
+- 按需扫描：个人电脑注册声明 `probe_agents_supported: true`；Core 向当前连接发送 `probe_agents_request`，按 32 位小写十六进制 `request_id` 等待 `probe_agents_result`，15 秒超时。成功结果需含 `detected_engines` 和 `agent_probes`（显式空数组表示无结果）；完整探测清单为权威，清洗后按连接代次、归属及消息顺序更新，不改变启用开关或托管节点的只读边界。未匹配/过期的结果不落库，不传本机路径、命令参数或凭据。
 - Worker 生命周期：节点启动执行发送 `worker_running`（Worker ID，续跑附命令和决定 ID），15 秒心跳附带 `active_worker_ids`（空数组表示当前无活跃 Worker，省略表示未声明活跃集）；服务端仅更新当前账户、节点及连接代次的运行记录存活时间。任务结束发送 `worker_result`（Worker ID、终态、`log` 精炼摘要及可选 `failure`）。派工拒绝向派派返回 `code`、`reason`、`suggested_action`；失败回执和 `tasks.list` 的设备活动通过 `failure` 提供同一结构。失败报告保留引用，不自动展开。服务端将摘要写入 `log_summary`；空成功摘要收敛为 failed。执行过程、工具调用与 stdout/stderr 留在节点本地，过程帧不落库、不广播。
 - 按需实时进展：有 `worker_live_progress_supported` 注册能力且在线的在途 Worker 通过 `worker_progress_read` / `worker_progress_result` 按 RequestID 和 Worker ID 关联，5 秒内读取单次有界快照。成功返回 `live_source=node_live` 与 `live_progress`；离线、未声明能力、超时或节点无记录返回 `live_source=database`、当前状态、`log_summary` 和 `live_note`。终态直接读取数据库，不请求节点；响应前重新校验归属和终态。快照不写数据库、不发 SSE，不触发任务派发、续跑或取消。
 - Worker 续跑与取消：物理节点的 `worker_resume` / `worker_cancel` 携带顶层 `command_id`、`decision_id` 和 `worker_id`。当前节点持久接单后返回匹配的 `worker_command_ack`，确认送达并剥离载荷；实际执行由 `worker_running` 或 `worker_question` 确认。断线或服务重启保留未开工续跑，已开工任务收敛为失败。重连先通过 `worker_reconcile` 对账本地排队命令（每批最多 256 项），服务端回 `worker_reconcile_result`，逐项返回 `proceed`（可继续）、`canceled`（已取消）或 `drop`（不再执行）；未 ACK 的有效续跑及取消命令仍会补投。
@@ -524,8 +523,7 @@ data: {"event_id":"123","type":"node.registered","user_id":"0123456789abcdef0123
 | session.updated | session | 增改删、消息摘要、未读/已读/进行中/需要你；bot_id、status、unread_count、needs_you |
 | collaboration.updated | collaboration | 协作状态或进度更新，载荷为 `operation`、来源 `session_id` 与 `expect_reply`。 |
 | message.created | message | 消息新增、状态/卡片修改或删除；operation、session_id、role（不广播正文） |
-| attachment.updated | attachment | 上传、绑定、草稿/排队消息删除或级联清理；operation、session_id；补同步受影响会话与云空间 |
-| token_usage.updated | token_usage | 仅刷新已打开的 Token 统计页 |
+| attachment.updated | attachment | 上传、绑定、草稿/排队消息删除或级联清理；operation、session_id；补同步受影响会话 |
 | question.updated | session | 决策消息事件携带 `task_id,activity_id,status`，按原卡刷新 |
 | transfer.updated / transfer.signal | transfer | 内存会话创建、状态、字节进度和信令可读；source_node_id、target_node_id、file_name、status、file_size、bytes_transferred |
 | worker.updated / item.updated / skill.updated / connector.updated | worker / item / skill / connector | 工作台其他持久变更 |

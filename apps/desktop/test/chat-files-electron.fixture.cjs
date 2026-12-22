@@ -27,6 +27,7 @@ async function check(window) {
   await assertDesktopUserData({ evaluate: fn => fn({ app }) }, profile);
   const wc = window.webContents;
   const execute = js => wc.executeJavaScript(js);
+  await execute('skiffDesktop.serverSettings().then(s=>skiffDesktop.storeAuthSession({gateway:s.baseUrl,clientId:s.clientId,token:"fixture",email:"fixture@example.invalid",expiresAt:Date.now()+3600000}))');
   const localNodeId = (await execute("skiffDesktop.runnerStatus()")).node_id;
   if (process.platform === "darwin") {
     const selected = await execute("skiffDesktop.pickChatFiles()");

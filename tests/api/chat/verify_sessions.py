@@ -16,7 +16,6 @@ import time
 CONFIG = Path(os.environ.get("SKIFF_LOCAL_CONFIG_DIR", Path(__file__).resolve().parents[3] / "deploy/local"))
 sys.path.insert(0, str(CONFIG))
 from login import login_registered as login, Client  # noqa: E402
-from api.quota.verify_quota_registration import set_user_quota
 def check_sessions():
     suffix = secrets.token_hex(5)
     owner = login(f"chat-owner-{suffix}@skiff.test")
@@ -98,30 +97,6 @@ def check_sessions():
         owner.request(sp(failed), "DELETE", expected=204)
         owner.request(sp(b), "DELETE", expected=204)
         print("PASS: authenticated session CRUD, owner boundaries, ordinary text reply, unread/read/needs-you, queue admission, error/stop/delete fencing", flush=True)
-        # Exercise the runtime's admission too: the incoming prompt fits,
-        # but materializing the model/Skill/system files for a new CLI session does not.
-        fresh=owner.request(sessions,"POST",{},201)["id"]
-        me=owner.request("/api/me")
-        uid=me["user_id"]
-        initial=me["cloud_storage"]
-        try:
-            set_user_quota(uid,initial["used_bytes"]+128)
-            error=chat(fresh,"fits prompt",413)
-            assert error["code"]=="CLOUD_STORAGE_QUOTA_EXCEEDED",error
-            assert owner.request("/api/me")["cloud_storage"]["used_bytes"]==initial["used_bytes"]
-            set_user_quota(uid,initial["quota_bytes"])
-            chat(fresh,"seed conversation")
-            baseline=owner.request("/api/me")["cloud_storage"]["used_bytes"]
-            # The message fits, but echoed model output and JSONL history
-            # would surpass the quota. A rejected turn retains prior history.
-            set_user_quota(uid,baseline+1150)
-            error=chat(fresh,"x"*1024,413)
-            assert error["code"]=="CLOUD_STORAGE_QUOTA_EXCEEDED",error
-            assert owner.request("/api/me")["cloud_storage"]["used_bytes"]<=baseline
-            print("PASS: runtime file admission and over-quota model session rollback",flush=True)
-        finally:
-            set_user_quota(uid,initial["quota_bytes"])
-            owner.request(sp(fresh),"DELETE",expected=204)
     finally:
         owner.request(base + "/projects/" + project, "DELETE", expected=204)
 

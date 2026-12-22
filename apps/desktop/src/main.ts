@@ -1,4 +1,4 @@
-import { CloudCallback } from "./cloud-callback";
+import { runnerProfile } from "./runner-profile";
 import { AppUpdater } from "./app-updater";
 import { updateHealthy } from "./app-install";
 import { NodeUpdate } from "./node-update";
@@ -40,7 +40,7 @@ import { hostname, tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { localOSVersion } from "./os-version";
 import { createInterface } from "node:readline";
-import { claimSetupHint, patchDesktopSettings, receiveDirectory, revealableFile } from "./desktop-settings";
+import { claimSetupHint, readDesktopSettings, patchDesktopSettings, receiveDirectory, revealableFile } from "./desktop-settings";
 import { randomUUID } from "node:crypto";
 import { createPageServer } from "./page-server";
 import { terminateChild } from "./runner-lifecycle";
@@ -128,7 +128,7 @@ function chatFileDevice() {
 }
 
 async function pickChatFiles(parent: BrowserWindow) {
-  const active = runner;
+  const active = runner, owner = profile;
   let properties: OpenDialogOptions["properties"];
   if (process.platform === "darwin") properties = ["openFile", "openDirectory", "multiSelections"];
   else {
@@ -145,7 +145,7 @@ async function pickChatFiles(parent: BrowserWindow) {
     properties = mode === "folder" ? ["openDirectory"] : ["openFile", "multiSelections"];
   }
   const choice = await dialog.showOpenDialog(parent, {properties});
-  if (active !== runner) throw Error("Login changed");
+  if (active !== runner || owner !== profile) throw Error("Login changed");
   return recordSelection(selectChatPaths(choice.canceled ? [] : choice.filePaths.slice(0, maxChatFileSelection + 1), chatFileDevice(), true));
 }
 
@@ -159,7 +159,37 @@ type LocalSettings = {
   node_id: string;
   agents: Choice[];
 };
-let settings: LocalSettings;
+let settings: LocalSettings = {node_id:"", agents:[]};
+let profile: ReturnType<typeof runnerProfile> | undefined;
+let lookup: Promise<void> | undefined;
+function resetProfile() {
+  lookup = profile = undefined;
+  settings = {node_id:"", agents:[]};
+  runnerMessage = "";
+}
+async function accountProfile() {
+  if (profile) return profile;
+  const auth = authStore.publicSession();
+  if (!auth) throw Error("Login required");
+  // renderer asks for a node ID before registration. Never accept a
+  // renderer-provided account, login label or email as the disk identity.
+  const pending = lookup ??= Promise.resolve().then(async () => {
+    const response = await desktopSession().fetch(gateway()+"/api/me", {
+      credentials:"omit", redirect:"error", cache:"no-store",
+      headers:{Authorization:"Bearer "+auth.token}, signal:AbortSignal.timeout(4000),
+    });
+    if (!response.ok) throw Error("Device identity unavailable");
+    const {user_id} = await response.json();
+    if (authStore.publicSession()?.token !== auth.token || lookup !== pending) throw Error("Login changed");
+    const next = runnerProfile(app.getPath("userData"),gateway(),user_id);
+    const {agents} = readDesktopSettings(next.path);
+    settings = {node_id:next.node_id, agents:Array.isArray(agents)?agents:[]};
+    profile = next;
+  });
+  try { await pending; } finally { if (lookup === pending) lookup = undefined; }
+  if (!profile) throw Error("Login changed");
+  return profile as ReturnType<typeof runnerProfile>;
+}
 let runnerConfig:
   | { server: string; user_id: string; token: string }
   | undefined;
@@ -230,9 +260,9 @@ const runnerBinary = () =>
     "node-runner" + (process.platform === "win32" ? ".exe" : ""),
   );
 const desktopSettingsPath = () => join(app.getPath("userData"), "desktop-settings.json");
-const currentReceiveDir = () => receiveDirectory(desktopSettingsPath(), app.getPath("downloads"));
+const currentReceiveDir = () => profile ? receiveDirectory(profile.path, app.getPath("downloads")) : app.getPath("downloads");
 async function changeReceiveDir(dir:string) {
-  patchDesktopSettings(desktopSettingsPath(),{receiveDir:dir});
+  patchDesktopSettings((await accountProfile()).path,{receiveDir:dir});
   await reloadRunningRunner();
   return currentReceiveDir();
 }
@@ -245,28 +275,6 @@ async function reloadRunningRunner() {
     if (runner === previous) runner = null;
     await startRunner();
   }
-}
-const settingsPath = () =>
-  join(app.getPath("userData"), "runner-settings.json");
-function readSettings(): LocalSettings {
-  let parsed: Partial<LocalSettings> = {};
-  try {
-    const raw = JSON.parse(
-      readFileSync(settingsPath(), "utf8"),
-    );
-    if (raw && typeof raw === "object" && !Array.isArray(raw)) parsed = raw;
-  } catch {
-    /* not configured */
-  }
-  const initial: LocalSettings = {
-    node_id: parsed.node_id || "desktop-" + randomUUID().replaceAll("-", "").slice(0, 24),
-    agents: Array.isArray(parsed.agents) ? parsed.agents : [],
-  };
-  if (!parsed.node_id || !Array.isArray(parsed.agents)) persistSettings(initial);
-  return initial;
-}
-function persistSettings(value: LocalSettings) {
-  patchDesktopSettings(settingsPath(), value);
 }
 // The operating system version does not change during this app session.
 const osVersion = localOSVersion();
@@ -315,12 +323,8 @@ async function startRunner() {
     runnerMessage = "请先登录并设置 SKIFF_RUNNER_BINARY。";
     return status();
   }
-  const configPath = join(app.getPath("userData"), "runner-config.json"),
-    stateDir = join(
-      app.getPath("userData"),
-      "node-state",
-      runnerConfig.user_id,
-    );
+  if (!profile || runnerConfig.user_id !== profile.user || runnerConfig.token !== authStore.publicSession()?.token) throw Error("Login changed");
+  const configPath = join(profile.root,"runner-config.json"), stateDir = profile.state;
   writeFileSync(
     configPath,
     JSON.stringify({
@@ -347,10 +351,10 @@ async function startRunner() {
   const proxy = gatewayProxy || await providerProxy();
   const directHosts =
     !gatewayProxy && proxy ? [new URL(activeConfig.server).hostname] : [];
-  if (quitting || runnerConfig !== activeConfig || runner) return status();
+  if (quitting || runnerConfig !== activeConfig || runner || !profile || activeConfig.token !== authStore.publicSession()?.token) return status();
   runner = spawn(runnerBinary(), ["-config", configPath], {
     env: {
-      ...runnerEnvironment(process.env),
+      ...runnerEnvironment(process.env, profile.home),
       ...runnerProxy(proxy, directHosts),
       SKIFF_TOKEN: activeConfig.token,
       SKIFF_RECEIVED_DIR: currentReceiveDir(),
@@ -391,14 +395,14 @@ async function startRunner() {
       return;
     }
     if(skillCache.receiveLine(child,line))return;
-    if(!line.startsWith("SKIFF_TRANSFER_EVENT "))return;
+    if(child!==runner || activeConfig!==runnerConfig || !line.startsWith("SKIFF_TRANSFER_EVENT "))return;
     try {
       const event=JSON.parse(line.slice("SKIFF_TRANSFER_EVENT ".length));
       if(typeof event.file_name!=="string"||!["completed","failed"].includes(event.status))return;
       const title=event.status==="completed"?"已接收文件":"文件接收失败";
       const text=event.file_name+" · "+(event.status==="completed"?event.saved_path:event.error_message);
       if(window&&!window.isDestroyed()&&new URL(window.webContents.getURL()||"about:blank").origin===trustedOrigin)window.webContents.send("skiff:transfer-result",{message:title+"："+text,record:{...event,target_node_id:settings.node_id,source_node_id:event.source_node_id||null,created_at:event.created_at||new Date().toISOString()}});
-      if(Notification.isSupported()){const note=new Notification({title,body:text});if(event.status==="completed"&&typeof event.saved_path==="string")note.on("click",()=>{try{shell.showItemInFolder(revealableFile(currentReceiveDir(),event.saved_path));}catch{/* Path may have moved. */}});note.show();}
+      if(Notification.isSupported()){const note=new Notification({title,body:text});if(event.status==="completed"&&typeof event.saved_path==="string")note.on("click",()=>{if(activeConfig!==runnerConfig)return;try{shell.showItemInFolder(revealableFile(currentReceiveDir(),event.saved_path));}catch{/* Path may have moved. */}});note.show();}
     } catch { /* Ignore invalid process output. */ }
   });
   child.once("error", (error) => {
@@ -425,7 +429,6 @@ async function startRunner() {
   });
   return status();
 }
-const cloudCallback = new CloudCallback();
 const ipcChannels: string[] = [];
 function installIpc() {
   const handle = (
@@ -454,28 +457,15 @@ function installIpc() {
         : fn(...args);
     });
   };
-  handle("skiff:cloud-callback", (url: string, expires: number) => cloudCallback.wait(url, expires), false, true);
-  handle("skiff:close-cloud-callback", () => cloudCallback.close(), false, true);
-  handle("skiff:open-cloud-authorization", async (raw: unknown) => {
-    try {
-      if (typeof raw !== "string") return false;
-      const url = new URL(raw);
-      if (url.protocol !== "https:" || !url.hostname || url.username || url.password) return false;
-      await shell.openExternal(url.href);
-      return true;
-    } catch {
-      return false;
-    }
-  }, false, true);
-  const avatarCacheRoot = join(app.getPath("userData"), "bot-avatars");
-  const userAvatarCacheRoot = join(app.getPath("userData"), "user-avatars");
   handle("skiff:set-titlebar-theme", (theme: unknown) => {
     if (theme !== "light" && theme !== "dark") throw Error("Invalid title bar theme");
     rendererTitleBarTheme = theme;
     applyWindowChromeTheme(window, process.platform, theme);
   });
-  handle("skiff:claim-setup-hint", (user:unknown) =>
-    claimSetupHint(desktopSettingsPath(), gateway(), settings.node_id, user), false, true);
+  handle("skiff:claim-setup-hint", async (user:unknown) => {
+    const current = await accountProfile();
+    return current.user === user && claimSetupHint(current.path, gateway(), current.node_id, user);
+  }, false, true);
   handle("skiff:set-theme-preference", (theme: unknown) => {
     if (theme !== "system" && theme !== "light" && theme !== "dark") throw Error("Invalid app theme preference");
     rendererThemePreference = theme;
@@ -507,13 +497,15 @@ function installIpc() {
   handle("skiff:auth-state",()=>authStore.authState());
   handle("skiff:auth-retry-restore",()=>authStore.retryRestore());
   handle("skiff:auth-store",async(value:Session)=>{
-    if (runnerConfig && authStore.publicSession()?.loginId !== value.loginId) await stopRunner();
+    if (runner || runnerConfig) await stopRunner();
+    pushNotices.clear();
+    resetProfile();
     return authStore.store(value);
   },true,true);
   handle("skiff:auth-refresh",(token?:string)=>authStore.refresh(token));
   handle("skiff:auth-account-token",(rejectedToken?:string)=>authStore.accountToken(rejectedToken));
   handle("skiff:auth-clear",async()=>{
-    const value=authStore.publicSession();authStore.clear();clearUserAvatarCache(userAvatarCacheRoot);await stopRunner();
+    const value=authStore.publicSession();authStore.clear();pushNotices.clear();await stopRunner();
     const sso=session.fromPartition(storagePolicy.ssoPartition);
     try{await sso.fetch(gateway()+"/api/logout",{method:"POST",credentials:"include",headers:{Origin:gateway(),"Content-Type":"application/json",...(value?{Authorization:"Bearer "+value.token}:{})},body:"{}"});}catch{/* Clearing the local credential is unconditional. */}
     await sso.clearStorageData({origin:gateway()});
@@ -625,25 +617,25 @@ function installIpc() {
       throw error;
     }
   });
-  handle("skiff:avatar-cache-read", (filename: string) =>
-    readAvatarCache(avatarCacheRoot, filename),
+  handle("skiff:avatar-cache-read", async (filename: string) =>
+    readAvatarCache(join((await accountProfile()).root,"bot-avatars"), filename),
   );
-  handle("skiff:avatar-cache-write", (filename: string, bytes: Uint8Array) =>
-    writeAvatarCache(avatarCacheRoot, filename, bytes),
+  handle("skiff:avatar-cache-write", async (filename: string, bytes: Uint8Array) =>
+    writeAvatarCache(join((await accountProfile()).root,"bot-avatars"), filename, bytes),
   );
-  handle("skiff:user-avatar-cache-read", (userId: string, sha256: string) =>
-    readUserAvatarCache(userAvatarCacheRoot, userId, sha256),
+  handle("skiff:user-avatar-cache-read", async (userId: string, sha256: string) =>
+    readUserAvatarCache(join((await accountProfile()).root,"user-avatars"), userId, sha256),
   );
-  handle("skiff:user-avatar-cache-write", (userId: string, sha256: string, bytes: Uint8Array) =>
-    writeUserAvatarCache(userAvatarCacheRoot, userId, sha256, bytes),
+  handle("skiff:user-avatar-cache-write", async (userId: string, sha256: string, bytes: Uint8Array) =>
+    writeUserAvatarCache(join((await accountProfile()).root,"user-avatars"), userId, sha256, bytes),
   );
   handle("skiff:user-avatar-cache-clear", (userId?: string, keepSha256?: string | null) =>
-    clearUserAvatarCache(userAvatarCacheRoot, userId, keepSha256),
+    profile && clearUserAvatarCache(join(profile.root,"user-avatars"), userId, keepSha256),
   );
-  handle("skiff:runner-status", status);
+  handle("skiff:runner-status", async () => { if (authStore.publicSession()) await accountProfile(); return status(); });
   handle("skiff:toolbox-status", toolboxStatus, false, true);
-  handle("skiff:skill-cache-stats", () => skillCache.run(runnerBinary(), app.getPath("userData"), runner, false), true);
-  handle("skiff:skill-cache-clear", () => skillCache.run(runnerBinary(), app.getPath("userData"), runner, true), true);
+  handle("skiff:skill-cache-stats", async () => skillCache.run(runnerBinary(), (await accountProfile()).root, runner, false), true);
+  handle("skiff:skill-cache-clear", async () => skillCache.run(runnerBinary(), (await accountProfile()).root, runner, true), true);
   handle("skiff:runner-start", startRunner, true);
   handle("skiff:runner-stop", stopRunner, true);
   handle(
@@ -668,30 +660,14 @@ function installIpc() {
         )
       )
         throw Error("Invalid runner configuration");
-      if (runnerConfig?.server === config.server && runnerConfig.user_id === config.user_id) {
-        // This is a server-side switch snapshot, not a new runner identity.
-        // Preserve active workers, update the compatibility settings, and
-        // refresh the token through the existing private stdin channel.
-        settings = { ...settings, agents: config.agents };
-        persistSettings(settings);
-        if (runnerConfig.token !== config.token) {
-          runnerConfig.token = config.token;
-          if(runner?.stdin?.writable)runner.stdin.write(JSON.stringify({token:config.token})+"\n");
-        }
-        return status();
-      }
-      const previous = runner;
-      await stopRunner();
-      settings = { ...settings, agents: config.agents };
-      persistSettings(settings);
-      runnerConfig = {
-        server: config.server,
-        user_id: config.user_id,
-        token: config.token,
-      };
-      return previous ? startRunner() : status();
+      const current = await accountProfile();
+      if (config.token !== authStore.publicSession()?.token || config.user_id !== current.user) throw Error("Login changed");
+      settings = {node_id:current.node_id, agents:config.agents};
+      patchDesktopSettings(current.path, settings);
+      runnerConfig ??= {server:config.server, user_id:current.user, token:config.token};
+      return status();
     },
-    true,
+    true, true,
   );
   let locked=false, suspended=false;
   const viewChanged=()=>{if(window&&!window.isDestroyed())window.webContents.send("skiff:view-change",!locked && !suspended);};
@@ -771,9 +747,13 @@ function installIpc() {
   handle("skiff:receive-dir",currentReceiveDir);
   handle("skiff:select-receive-dir",async()=>{
     if(!window)return currentReceiveDir();
+    const owner=await accountProfile();
     const result=await dialog.showOpenDialog(window,{title:"选择接收文件目录",properties:["openDirectory","createDirectory"]});
-    return result.canceled||!result.filePaths[0]?currentReceiveDir():changeReceiveDir(realpathSync(result.filePaths[0]));
-  },true);
+    return withRunnerLock(() => {
+      if (owner !== profile) throw Error("Login changed");
+      return result.canceled||!result.filePaths[0]?currentReceiveDir():changeReceiveDir(realpathSync(result.filePaths[0]));
+    });
+  },false,true);
   handle("skiff:reset-receive-dir",()=>changeReceiveDir(app.getPath("downloads")),true);
   handle("skiff:reveal-received-file",(path:unknown)=>shell.showItemInFolder(revealableFile(currentReceiveDir(),path)));
 }
@@ -814,12 +794,6 @@ async function createWindow() {
     if (new URL(url).origin !== trustedOrigin) event.preventDefault();
   });
   const created = window;
-  const closeCallback = () => cloudCallback.close();
-  created.webContents.on("did-start-navigation", details => {
-    if (details.isMainFrame && !details.isSameDocument) closeCallback();
-  });
-  created.webContents.on("render-process-gone", closeCallback);
-  created.on("close", closeCallback);
   const broadcastMaximized = () => {
     if (
       window === created &&
@@ -849,7 +823,7 @@ async function createWindow() {
 }
 let windowCreation: Promise<void> | undefined;
 function showWindow() {
-  if (quitting || !settings || !connection) return;
+  if (quitting || !connection) return;
   if (window && !window.isDestroyed()) {
     if (window.isMinimized()) window.restore();
     window.show();
@@ -887,18 +861,18 @@ function refreshTrayMenu() {
     )),
   );
 }
-const profile = desktopProfile(
+const appProfile = desktopProfile(
   app.getPath("appData"),
   app.commandLine.getSwitchValue("user-data-dir"),
 );
-mkdirSync(profile.path, { recursive: true, mode: 0o700 });
-app.setPath("userData", profile.path);
+mkdirSync(appProfile.path, { recursive: true, mode: 0o700 });
+app.setPath("userData", appProfile.path);
 let signing: unknown;
 if (process.platform === "darwin" && app.isPackaged) {
   try { signing = JSON.parse(readFileSync(join(process.resourcesPath, "skiff-signing.json"), "utf8")); }
   catch { /* Other local builds without signing metadata use temporary sessions. */ }
 }
-const storagePolicy = credentialStorage(profile, process.platform, app.isPackaged, signing);
+const storagePolicy = credentialStorage(appProfile, process.platform, app.isPackaged, signing);
 const sessionData = storagePolicy.sessionData ||
   mkdtempSync(join(tmpdir(), "skiff-desktop-session-"));
 mkdirSync(sessionData, { recursive: true, mode: 0o700 });
@@ -969,7 +943,6 @@ if (!primaryInstance) {
         });
       }, systemTitleBarTheme());
       removeRetiredDefaultAgentFiles(app.getPath("userData"));
-      settings = readSettings();
       connection = loadServerSettings(app.isPackaged);
       powerSave = new PowerSaveManager(
         join(app.getPath("userData"), "desktop-settings.json"),
@@ -987,7 +960,7 @@ if (!primaryInstance) {
       await applyProxy();
       authStore=new AuthSessionStore(storagePolicy.authFile,safeStorage,()=>connection,(url,init)=>net.isOnline()?desktopSession().fetch(url,init):Promise.reject(Error("Network offline")), (value:PublicSession|null)=>{
         if(value&&runnerConfig){runnerConfig.token=value.token;if(runner?.stdin?.writable)runner.stdin.write(JSON.stringify({token:value.token})+"\n");}
-        if(!value&&runnerConfig)void withRunnerLock(()=>stopRunner()).catch(()=>{});
+        if (!value) { resetProfile(); if (runnerConfig) void withRunnerLock(()=>stopRunner()).catch(()=>{}); }
         if(window&&!window.isDestroyed()&&new URL(window.webContents.getURL()||"about:blank").origin===trustedOrigin)window.webContents.send("skiff:auth-session-changed",value);
       }, (value:DesktopAuthState)=>{
         if(window&&!window.isDestroyed()&&new URL(window.webContents.getURL()||"about:blank").origin===trustedOrigin)window.webContents.send("skiff:auth-state-changed",value);

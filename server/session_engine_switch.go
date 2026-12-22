@@ -2,73 +2,11 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
-
-// A pending transition carries completed history into the next generation.
-// DividerMessageID is retained for reading the legacy persisted shape.
-type engineHandoff struct {
-	FromEngine                string    `json:"from_engine"`
-	ToEngine                  string    `json:"to_engine"`
-	ToModel                   string    `json:"to_model"`
-	DividerMessageID          string    `json:"divider_message_id"`
-	PreviousExternalSessionID string    `json:"previous_external_session_id"`
-	PreviousEngineGeneration  int       `json:"previous_engine_generation"`
-	SwitchedAt                time.Time `json:"switched_at"`
-	Started                   bool      `json:"started,omitempty"`
-}
-
-// Resolve and persist the effective account target only when the next turn
-// is admitted. Caller holds the session row and cloud projection gate.
-func (a *app) resolveCloudChatTarget(ctx context.Context, t *sql.Tx, user, session string) (cloudChatTarget, error) {
-	var old cloudChatTarget
-	var bot string
-	var history, attempted, active bool
-	err := t.QueryRowContext(ctx, `SELECT coalesce(s.chat_engine,''),s.chat_model,s.chat_thinking,s.engine_generation,s.external_session_id,s.engine_handoff IS NOT NULL,
-		s.bot_id,coalesce(s.chat_binding,''),
-		EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.role IN ('user','assistant') AND m.status='sent' AND NOT m.interrupted),
-		EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.turn_id IS NOT NULL),
-		s.active_turn_id IS NOT NULL
-		FROM bot_sessions s WHERE s.user_id=$1 AND s.id=$2 FOR UPDATE OF s`, user, session).
-		Scan(&old.Engine, &old.Model, &old.Thinking, &old.Generation, &old.ExternalSessionID, &old.HandoffPending, &bot, &old.Binding, &history, &attempted, &active)
-	if err != nil {
-		return old, err
-	}
-	target, err := a.resolveBackgroundChatTarget(ctx, t, user, bot, session)
-	if err != nil {
-		// Queued callers still claim a failed turn without changing its
-		// existing engine or native reference.
-		return old, err
-	}
-	require(!active, 409, "当前回复仍在处理中")
-	target.Generation, target.ExternalSessionID, target.HandoffPending = old.Generation, old.ExternalSessionID, old.HandoffPending
-	if old.Engine == target.Engine && (old.Model == target.Model || target.Engine == googleID || target.NativeSwitch) && old.Binding == target.Binding {
-		if old.Model != target.Model || old.Thinking != target.Thinking {
-			exec(ctx, t, `UPDATE bot_sessions SET chat_engine=$2,chat_thinking=$3,chat_binding=$4,memory_seen_seq=CASE WHEN chat_model=$5 THEN memory_seen_seq END,chat_model=$5,updated_at=now() WHERE id=$1`, session, target.Engine, target.Thinking, target.Binding, target.Model)
-		}
-		return target, nil
-	}
-	// Never insert a transcript divider. Completed messages are handed off
-	// exactly once when the new engine next succeeds.
-	var pending any
-	target.ExternalSessionID = ""
-	target.HandoffPending = history
-	if history || attempted || old.ExternalSessionID != "" || old.HandoffPending {
-		target.Generation++
-	}
-	if history {
-		pending = string(mustJSON(engineHandoff{FromEngine: old.Engine, ToEngine: target.Engine, ToModel: target.Model,
-			PreviousExternalSessionID: old.ExternalSessionID, PreviousEngineGeneration: old.Generation, SwitchedAt: time.Now().UTC()}))
-	}
-	exec(ctx, t, `UPDATE bot_sessions SET chat_engine=$2,chat_model=$3,chat_thinking=$4,memory_seen_seq=NULL,external_session_id='',external_session_audience='',engine_generation=$5,engine_handoff=$6,chat_binding=$7,updated_at=now() WHERE id=$1`,
-		session, target.Engine, target.Model, target.Thinking, target.Generation, pending, target.Binding)
-	return target, nil
-}
 
 func chatRuntimeKey(p actor, session string, generation int) string {
 	key := "plain-chat|" + p.Subject + "|" + session

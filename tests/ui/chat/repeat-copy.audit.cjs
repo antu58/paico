@@ -3,10 +3,9 @@ const assert = require("node:assert/strict");
 const {join, resolve} = require("node:path");
 const {chromium, _electron} = require("playwright");
 const {resolveDesktopTestUserData, assertDesktopUserData} = require("../../../apps/desktop/test/auth-session-harness.cjs");
-const {checkEngine}=require("./engine-login.cjs");
 const [platform, theme, action="copy"] = process.argv.slice(2);
-assert.ok(process.argv.length<=5 && ["copy","engine"].includes(action) && ["chrome","electron"].includes(platform) && ["light","dark"].includes(theme),
-  "Expected: chrome|electron light|dark [copy|engine]");
+assert.ok(process.argv.length<=5 && action==="copy" && ["chrome","electron"].includes(platform) && ["light","dark"].includes(theme),
+  "Expected: chrome|electron light|dark [copy]");
 const url = new URL(process.env.SKIFF_QA_URL);
 assert.equal(url.hostname, "127.0.0.1");
 
@@ -63,11 +62,6 @@ async function check(page, lang, app) {
   }
   const base = platform==="electron" ? new URL(page.url()).origin : url.origin;
   await page.context().route("**/*",r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
-  if(action==="engine") {
-    await checkEngine(page,app,zh,snap,base,repeat);
-    console.log("PASS",name,"engine");
-    return;
-  }
   await page.goto(base);
   await page.locator("[data-auth-state=signed-in]").waitFor();
   assert.equal(await page.evaluate(()=>!!window.skiffDesktop?.isDesktop),platform==="electron");

@@ -59,10 +59,9 @@ test("650-1 ChatGPT device login and exchange use CONNECT; Core and loopback sta
   assert.ok((await fetch(`http://[::1]:${ipv6.address().port}/check`)).ok);
   assert.equal((await fetch(`http://outside.invalid:${port}/check`)).status,403);
   const login=once(core,"request");
-  const res=await fetch(`http://127.0.0.1:${runtime.address().port}/internal/user-cli/login/start`,{
-    method:"POST",headers:{Authorization:"Bearer "+process.env.BOT_RUNTIME_SECRET},
-    body:JSON.stringify({user_id:user,provider:"openai-codex",method:"device_code",lease:"b".repeat(64)})});
-  assert.equal((await res.json()).user_code,"DEMO-CODE");
+  const {LoginManager}=await import("./user-cli.mjs");
+  const account=await new LoginManager().start(user,"openai-codex","device_code","b".repeat(64));
+  assert.equal(account.user_code,"DEMO-CODE");
   assert.equal((await login)[0].url,"/internal/v1/cloud-model/login");
   assert.deepEqual(paths,Object.keys(replies));
   assert.deepEqual([...new Set(tunnels)],["auth.openai.com:443"]);

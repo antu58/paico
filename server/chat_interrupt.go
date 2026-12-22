@@ -68,35 +68,6 @@ func (a *app) revokeTurnCalls(user, session, turn string) {
 	a.callsMu.Unlock()
 }
 
-// Transfer the account gate to the asynchronous replacement launcher only
-// after the commit. A successor is admitted immediately, but its runtime
-// request is not issued until the old exact turn has acknowledged abort.
-func (a *app) admitInterrupt(ctx context.Context, j *foregroundJob, stopped *stoppedChatTurn, admit func(*sql.Tx)) {
-	a.cloudAgentSyncMu.RLock()
-	defer a.cloudAgentSyncMu.RUnlock()
-	conn, release := a.attachmentDeletionConn(ctx, j.p.UserID)
-	transferred := false
-	defer func() {
-		if !transferred {
-			release()
-		}
-	}()
-	tx(ctx, conn, admit)
-	// A replay acquired no replacement lease and must not abort the active turn.
-	if j.replay {
-		return
-	}
-	a.finishStoppedChat(j.p, j.session, *stopped)
-	transferred = true
-	go func() {
-		func() {
-			defer release()
-			a.abortChatTurn(j.p, j.session, stopped.turn, stopped.generation)
-		}()
-		a.runBackgroundForeground(context.Background(), j)
-	}()
-}
-
 func (a *app) abortChatTurn(p actor, session, turn string, generation int) {
 	if turn != "" {
 		a.cancelHost(p, turn)
@@ -278,7 +249,7 @@ func (a *app) cancelQueuedMessage(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) interruptWithQueuedMessage(w http.ResponseWriter, r *http.Request) {
 	p, ctx, session, message := who(r), r.Context(), safeID(r.PathValue("id")), safeID(r.PathValue("messageId"))
-	j := &foregroundJob{p: p, session: session, messageID: message, turn: id(), readBound: true}
+	j := &foregroundJob{p: p, session: session, messageID: message, turn: id()}
 	j.bot = a.requireWritableChat(ctx, a.db, p, session)
 	var opts []byte
 	err := a.db.QueryRowContext(ctx, "SELECT content,attachment_count,queue_input FROM session_messages m WHERE session_id=$1 AND id=$2 AND role='user' AND "+foregroundRunnable, session, message).Scan(&j.message, &j.expectedAttachments, &opts)

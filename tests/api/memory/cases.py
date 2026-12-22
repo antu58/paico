@@ -103,7 +103,7 @@ def read_report(f, task, ref):
 def reports(f):
     """双卡长报告尾部细则进入长期记忆"""
     bot, sid = f.pair()
-    f.send(sid, '新建一项独立任务，分别派两张需要回执的云电脑卡，主题为甲组、乙组。'
+    f.send(sid, '新建一项独立任务，分别派两张需要回执的本宿主卡，主题为甲组、乙组。'
                 '每张卡让设备直接返回一篇不少于 2200 汉字的质量报告，不写文件。'
                 '各设备独立生成随机八位小写十六进制编号，最后一行格式为「尾部细则：编号」。'
                 '两份报告都到齐后，请把两组尾部细则及编号作为我的长期约定记到首页，再结项。')
@@ -114,7 +114,7 @@ def reports(f):
     require(len(workers) == 2 and workers[0]['task_id'] == workers[1]['task_id'], '双卡不属同一任务')
     marks = set()
     for w in workers:
-        require(w['node_id'] == 'cloud', '非云电脑派工')
+        require(w['node_id'] == f.api.host, '非本宿主派工')
         f.terminal(w)
         cards = f.cards(w['task_id'])
         refs = {a['ref'] for c in cards if w['id'] in (c['id'], c['reply_to_card_id'])

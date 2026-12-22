@@ -32,58 +32,47 @@ import (
 var migrations embed.FS
 
 type app struct {
-	extensions                                         map[string]hostExtensions
-	sourceSecret                                       string
-	workspaceCLI                                       workspaceCLICache
-	modelCatalogs                                      modelCatalogCache
-	modelTransport                                     http.RoundTripper
-	modelLeases, modelTests                            sync.Map
-	accountQuotas, quotaNotices                        sync.Map
-	db                                                 *sql.DB
-	leases                                             storageLeases
-	cloudUploadURL                                     string
-	platformSkillMu                                    sync.Mutex
-	root, issuer, gatewayIP, runtimeURL, runtimeSecret string
-	nodesMu, callsMu                                   sync.Mutex
-	fileLocks, reportLocks, toolLocks, secretLocks     accountLocks
-	cliSettingsLocks                                   accountLocks
-	measureFiles                                       func(context.Context, string) (int64, error)
-	preferences                                        preferenceQueue
-	nodes                                              map[string]*nodeConn
-	calls                                              map[string]callContext
-	runtimeRequests                                    sync.Map // *runtimeRequestHandle -> user ID
-	approvals                                          sync.Map // activity ID -> approvalWaiter
-	imOnce                                             sync.Once
-	imQueue                                            *imDispatcher
-	managerOnce                                        sync.Once
-	connectorManager                                   *connector.Manager
-	mcpTransport                                       *http.Transport
-	connectorHTTP                                      connectorHTTPOptions
-	cloudAgentsMu                                      sync.RWMutex
-	cloudAgentSyncMu                                   sync.RWMutex
-	cloudAgentRefreshMu                                sync.Mutex
-	cloudAgents                                        cloudAgentSnapshot
-	registerMu                                         sync.Mutex
-	deviceTickets                                      map[string]deviceTicket
-	avatars                                            *avatarStore
-	attachmentIdentity                                 attachmentIdentity
-	userAvatarIdentity                                 attachmentIdentity
-	userAvatarDirectoryIdentity                        attachmentIdentity
-	userAvatarCache                                    userAvatarLRU
-	transferMu                                         sync.Mutex
-	transferEntries                                    map[string]transferEntry
-	presenceMu                                         sync.Mutex
-	browserEntries                                     map[string]browserPresence
-	liveBus                                            eventbus.Bus
-	chatStreams                                        chatStreamRegistry
-	foregroundOnce                                     sync.Once
-	foregroundQueue                                    *foregroundDispatcher
-	collaborationOnce                                  sync.Once
-	collaborationQueue                                 *collaborationDispatcher
-	scheduleOnce                                       sync.Once
-	scheduleQueue                                      *scheduleDispatcher
-	webhookOnce                                        sync.Once
-	webhookQueue                                       *webhookDispatcher
+	extensions                             map[string]hostExtensions
+	sourceSecret                           string
+	modelLeases                            sync.Map
+	db                                     *sql.DB
+	leases                                 storageLeases
+	platformSkillMu                        sync.Mutex
+	root, issuer, gatewayIP, runtimeSecret string
+	nodesMu, callsMu                       sync.Mutex
+	fileLocks, reportLocks, secretLocks    accountLocks
+	measureFiles                           func(context.Context, string) (int64, error)
+	preferences                            preferenceQueue
+	nodes                                  map[string]*nodeConn
+	calls                                  map[string]callContext
+	approvals                              sync.Map // activity ID -> approvalWaiter
+	imOnce                                 sync.Once
+	imQueue                                *imDispatcher
+	managerOnce                            sync.Once
+	connectorManager                       *connector.Manager
+	mcpTransport                           *http.Transport
+	connectorHTTP                          connectorHTTPOptions
+	registerMu                             sync.Mutex
+	deviceTickets                          map[string]deviceTicket
+	avatars                                *avatarStore
+	attachmentIdentity                     attachmentIdentity
+	userAvatarIdentity                     attachmentIdentity
+	userAvatarDirectoryIdentity            attachmentIdentity
+	userAvatarCache                        userAvatarLRU
+	transferMu                             sync.Mutex
+	transferEntries                        map[string]transferEntry
+	presenceMu                             sync.Mutex
+	browserEntries                         map[string]browserPresence
+	liveBus                                eventbus.Bus
+	chatStreams                            chatStreamRegistry
+	foregroundOnce                         sync.Once
+	foregroundQueue                        *foregroundDispatcher
+	collaborationOnce                      sync.Once
+	collaborationQueue                     *collaborationDispatcher
+	scheduleOnce                           sync.Once
+	scheduleQueue                          *scheduleDispatcher
+	webhookOnce                            sync.Once
+	webhookQueue                           *webhookDispatcher
 }
 type contextKey struct{}
 type actor struct {
@@ -187,12 +176,6 @@ func recoverHTTP(next http.Handler) http.Handler {
 					e.write(w)
 				case quotaExceeded:
 					quotaErrorResponse(w, e)
-				case sessionEngineUnavailable:
-					if e.engine == "cli_login" {
-						jsonOut(w, 409, map[string]string{"code": "CLOUD_AGENT_SETUP_REQUIRED", "error": setupRequired})
-						return
-					}
-					jsonOut(w, 409, map[string]string{"code": "SESSION_ENGINE_UNAVAILABLE", "error": e.Error()})
 				case executionRouteError:
 					jsonOut(w, 409, map[string]any{"error": e.route.Message, "code": strings.ToUpper(e.route.Status), "execution_route": e.route, "failure": e.failure})
 				case versionConflict:

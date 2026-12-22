@@ -12,7 +12,6 @@ from pathlib import Path
 
 from login import API, Client, login_registered
 from api.notifications.verify_notifications import Stream
-from api.quota.verify_quota_registration import check_storage, set_user_quota
 
 
 PROJECT = os.environ.get("SKIFF_COMPOSE_PROJECT", "")
@@ -83,20 +82,12 @@ def main():
     draft_path = lambda att: f'/api/v1/attachments/{att["id"]}'
     session_path = lambda sid: f"/api/v1/sessions/{sid}"
 
-    def usage():
-        storage = owner.request("/api/me")["cloud_storage"]
-        cloud = next(n for n in owner.request("/api/v1/workspace")["nodes"] if n["node_id"] == "cloud")
-        check_storage(storage, cloud)
-        return storage["used_bytes"]
 
     def attachments(message):
         return message.get("attachments") or []
 
     try:
         draft_session = owner.request(bp+"/sessions", "POST", {}, 201)["id"]
-        initial = usage()
-        default_quota = owner.request("/api/me")["cloud_storage"]["quota_bytes"]
-        assert default_quota > 0
         upload(owner, "orphan.png", PNG, "image/png", expected=400)
         upload_id = secrets.token_hex(16)
         draft = upload(owner, "pixel.png", PNG, "image/png", bot_id=bot, session_id=draft_session, client_upload_id=upload_id)
@@ -107,7 +98,6 @@ def main():
         obj = object_id(draft)
         assert_retained(obj)
         stream.wait("attachment.updated", draft["id"])
-        assert usage() == initial + len(PNG)
         body, headers = raw(owner, draft["content_url"])
         assert body == PNG and headers["Content-Type"] == "image/png" and headers["X-Content-Type-Options"] == "nosniff" and "private" in headers["Cache-Control"]
         raw(other, draft["content_url"], expected=(403,404))
@@ -115,24 +105,17 @@ def main():
         other.request(draft_path(draft), "DELETE", expected=(403,404))
         owner.request(draft_path(draft), "DELETE", expected=204)
         stream.wait("attachment.updated", draft["id"])
-        assert not physical_object(obj) and usage() == initial
-        print("PASS actual File Platform upload, permanent retention, byte-exact storage usage, SSE, Bearer content, account isolation, draft cancellation", flush=True)
+        assert not physical_object(obj)
+        print("PASS actual File Platform upload, permanent retention, SSE, Bearer content, account isolation, draft cancellation", flush=True)
 
-        set_user_quota(uid, initial + len(PNG)-1)
-        try:
-            refused = upload(owner, "overflow.png", PNG, "image/png", expected=413, session_id=draft_session)
-            assert refused["code"] == "CLOUD_STORAGE_QUOTA_EXCEEDED" and usage() == initial
-            assert sql(f"SELECT count(*) FROM session_attachments WHERE user_id='{uid}'") == "0"
-        finally:
-            set_user_quota(uid, default_quota)
         upload(owner, "oversize.bin", bytes(20*1024**2+1), "application/octet-stream", expected=413, session_id=draft_session)
         large = upload(owner, "multi-chunk.bin", bytes(12*1024**2), "application/octet-stream", session_id=draft_session)
         large_obj = object_id(large)
-        assert physical_object(large_obj) and usage() == initial + 12*1024**2
+        assert physical_object(large_obj)
         owner.request(draft_path(large), "DELETE", expected=204)
-        assert not physical_object(large_obj) and usage() == initial
+        assert not physical_object(large_obj)
         owner.request(session_path(draft_session), "DELETE", expected=204)
-        print("PASS quota reject without DB row, single-file 20 MiB limit, 12 MiB multipart through real Gateway and File Platform chunks", flush=True)
+        print("PASS single-file 20 MiB limit, 12 MiB multipart through real Gateway and File Platform chunks", flush=True)
 
         s1 = owner.request(bp+"/sessions", "POST", {}, 201)["id"]
         s2 = owner.request(bp+"/sessions", "POST", {}, 201)["id"]
@@ -172,12 +155,10 @@ def main():
         objects.append(object_id(file_only))
         result = owner.request(bp+"/chat", "POST", {"message":"", "session_id":s3, "attachment_ids":[file_only["id"]]})
         assert result["text"] == "attachment-document-ok"
-        before_delete = usage()
         owner.request(bp, "DELETE", expected=204)
         for obj in objects: assert not physical_object(obj)
         assert sql(f"SELECT count(*) FROM session_attachments WHERE user_id='{uid}'") == "0"
-        assert usage() < before_delete and usage() < initial
-        print("PASS session delete and member cascade physically remove all objects including unsent drafts; cloud space immediately released", flush=True)
+        print("PASS session delete and member cascade physically remove all objects including unsent drafts", flush=True)
     finally:
         stream.close()
 

@@ -19,7 +19,7 @@ let chatResourceReads = 0;
 const session=(id,title,age)=>({id,title,bot_id:'member',status:'idle',chat_engine:null,active_turn_id:null,last_message_at:new Date(Date.now()-age).toISOString(),updated_at:stamp(),has_unread:false,unread_count:0,needs_you:false,messages:[]});
 function reset(){
   assert.equal(clients.size,0);chatResourceReads=0;followupKeys=[];receipts=new Map();lazyRequest=undefined;lazyResponse=undefined;followupRequest=undefined;shellWrites=0;seq=0;revision=0;turn='turn-fixture';active=undefined;changes=[];reads=[];pendingReply=undefined;
-  state={bots:[{id:'member',kind:'secretary',name:'测试派派',chat_engine:'agy',chat_model:'gemini',chat_thinking:'high',avatar:'mascot:A1',persona:'Fixture',memory:'',skill_ids:[]}],projects:[],groups:[],skills:[],items:[],workers:[],connectors:[],schedules:[],notifications:[],nodes:[{node_id:'cloud',name:'Cloud',device_type:'cloud',owned:true,online:true,supports_agents:true,default_worker_engine:'agy',agents:[{id:'agy',engine:'agy',name:'Agy',enabled:true,ready:true,model:'worker-model',thinking:'low'}],agent_probes:[{engine:'agy',found:true,available:true,models:[{id:'gemini',name:'Worker fixture',supported_thinking_levels:['low'],default_thinking:'high'}],default_model:'gemini',default_thinking:'high'}]}],sessions:[session('chat-live','实时同步会话',1000),session('chat-other','草稿中的会话',10000)]};
+  state={bots:[{id:'member',kind:'secretary',name:'测试派派',chat_engine:'agy',chat_model:'gemini',chat_thinking:'high',avatar:'mascot:A1',persona:'Fixture',memory:'',skill_ids:[]}],projects:[],groups:[],skills:[],items:[],workers:[],connectors:[],schedules:[],notifications:[],nodes:[{node_id:'fixture-host',name:'Server',device_type:"server",owned:true,online:true,supports_agents:true,default_worker_engine:'agy',agents:[{id:'agy',engine:'agy',name:'Agy',enabled:true,ready:true,model:'worker-model',thinking:'low'}],agent_probes:[{engine:'agy',found:true,available:true,models:[{id:'gemini',name:'Worker fixture',supported_thinking_levels:['low'],default_thinking:'high'}],default_model:'gemini',default_thinking:'high'}]}],sessions:[session('chat-live','实时同步会话',1000),session('chat-other','草稿中的会话',10000)]};
 }
 function notify(kind,resource,id,payload){
   const e={event_id:String(++seq),type:kind,user_id:'owner-fixture',resource_type:resource,resource_id:id,occurred_at:stamp(),payload};
@@ -34,10 +34,6 @@ const fixture=http.createServer(async(req,res)=>{
   if(!/^Bearer fixture-/.test(token||'')){json(res,{error:'fixture auth'},401);return;}
   if(url.pathname==='/api/me'){json(res,{user_id:'owner-fixture',subject:'fixture'});return;}
   if(url.pathname==='/api/v1/bot-avatars'){json(res,[]);return;}
-  if(url.pathname==='/api/v1/chat-resources'){
-    chatResourceReads++;
-    json(res,{accounts:[{id:'oauth_google',provider:'google',status:'ready'}],chat:{account_id:'oauth_google',model:'gemini'}});return;
-  }
   if(url.pathname==='/notifications/stream'){
     assert.equal(req.headers['x-skiff-notification-features'],'chat-stream-v1,notice-v1');
     res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','x-accel-buffering':'no'});
@@ -146,7 +142,7 @@ async function audit(browser,origin,variants){
       assert.equal(await v.page.locator('.user-message').count(),1);
     }
     active.seq=2;active.text+=' 第二段继续补齐。';stream('delta',{seq:2,delta:' 第二段继续补齐。'});stream('delta',{seq:2,delta:' 第二段继续补齐。'});
-    state.nodes[0].online=false;state.nodes[0].default_worker_engine='codex';changes.push({rev:++revision,node:true});notify('node.updated','node','cloud',{});
+    state.nodes[0].online=false;state.nodes[0].default_worker_engine='codex';changes.push({rev:++revision,node:true});notify('node.updated','node','fixture-host',{});
     await eventually(()=>reads.some(r=>r.kind==='delta'&&r.fields.includes('nodes')&&r.fields.length===2));
     for(const v of [a,b]){
       await live(v.page).getByText(active.text,{exact:true}).waitFor();
@@ -289,7 +285,7 @@ async function auditProjectTasks(browser, origin) {
   projectDetailReads = 0;
   const task = {
     worker_id: "notes", project_id: "release", project_code: "P-001", project_name: "Release",
-    bot_id: "member", bot_name: "Editor", node_id: "cloud", node_name: "Cloud",
+    bot_id: "member", bot_name: "Editor", node_id: "fixture-host", node_name: "Server",
     session_id: "chat-live", session_title: "Release notes", title: "Draft release notes",
     description: "Summarize the changes for Thursday.", status: "queued",
     created_at: stamp(), started_at: null, updated_at: stamp(),
@@ -319,7 +315,7 @@ async function auditProjectTasks(browser, origin) {
     for (const card of [listCard, detailCard]) await eventually(async () => await card.getAttribute("data-status") === "running");
     // An unrelated delta omits projects. The active task must survive it.
     changes.push({ rev: ++revision, node: true });
-    notify("node.updated", "node", "cloud", { operation: "update" });
+    notify("node.updated", "node", "fixture-host", { operation: "update" });
     await eventually(() => reads.slice(-2).every(r => r.fields?.includes("nodes")));
     assert.equal(await detailCard.getAttribute("data-status"), "running");
     change([], "project.updated", "project", "release");

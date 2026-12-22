@@ -14,6 +14,43 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func TestHostAccountRoundTrip(t *testing.T) {
+	state, bot, a, b := t.TempDir(), nonce(), nonce(), nonce()
+	open := func(service, user string) *Kernel {
+		k, err := NewKernel(t.Context(), state, service, user, "same-node", nonce(), Runtime{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	for _, step := range []struct{ service, user, body string }{
+		{"one", a, "A private"}, {"one", b, "B private"}, {"two", a, "other gateway"}, {"one", a, ""},
+	} {
+		k := open(step.service, step.user)
+		if step.body != "" {
+			if _, err := openPrimary(k.root, bot, 1, false); err == nil {
+				t.Fatal("existing primary crossed identity")
+			}
+		}
+		p, err := openPrimary(k.root, bot, 1, step.body != "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		k.stores[bot] = p
+		if step.body != "" {
+			if ok, err := p.commit(t.Context(), "turn", []Change{{Body: step.body, Evidence: nonce()}}, nil); err != nil || !ok {
+				t.Fatal(err)
+			}
+		} else if body, err := os.ReadFile(filepath.Join(p.dir, "MEMORY.md")); err != nil || string(body) != "- A private\n" {
+			t.Fatal("missing or mixed memory", err)
+		}
+		k.Close()
+		if _, err := openPrimary(k.root, bot, 2, false); err == nil {
+			t.Fatal("stale epoch accepted")
+		}
+	}
+}
+
 func TestHostPrimary(t *testing.T) {
 	root, bot, mid := t.TempDir(), nonce(), nonce()
 	ctx := t.Context()

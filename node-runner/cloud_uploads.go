@@ -1,9 +1,7 @@
 package main
 
 import (
-	"crypto/hmac"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,79 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
-	"syscall"
 	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/protocol"
 )
 
-// Use the registered tenant's real container lock and reporting sequence.
-// Never construct a tenant or choose a host directory from an HTTP request.
-type cloudUploads struct {
-	secret  string
-	tenants sync.Map // user ID -> uploadTenant
-}
-
 type uploadTenant struct {
 	cfg   config
 	token string
-}
-
-func (h *cloudUploads) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if len(h.secret) < 32 || len(r.Header.Values("Authorization")) != 1 || !hmac.Equal([]byte(r.Header.Get("Authorization")), []byte("Bearer "+h.secret)) {
-		w.WriteHeader(401)
-		return
-	}
-	q := r.URL.Query()
-	user, session, name := q.Get("user_id"), q.Get("session_id"), q.Get("filename")
-	if !validID.MatchString(user) || !validID.MatchString(session) || !protocol.ValidUploadName(name) || r.ContentLength <= 0 {
-		w.WriteHeader(400)
-		return
-	}
-	if r.ContentLength > protocol.MaxCloudUploadBytes {
-		w.WriteHeader(413)
-		return
-	}
-	v, ok := h.tenants.Load(user)
-	if !ok {
-		w.WriteHeader(503)
-		return
-	}
-	t := v.(uploadTenant)
-	box := t.cfg.shared.box
-	// A legacy job-local runner has no shared account workspace. Never
-	// acknowledge files that would be invisible to the next dispatched job.
-	if box == nil || box.user != user {
-		w.WriteHeader(503)
-		return
-	}
-	// A live turn publishes a complete workspace snapshot and may itself be
-	// waiting for Core's write lease. Do not wait, race it or lose an upload.
-	if !box.mu.TryLock() {
-		w.WriteHeader(429)
-		return
-	}
-	defer box.mu.Unlock()
-	if box.uncertain {
-		w.WriteHeader(503)
-		return
-	}
-	result, err := t.store(r, session, name, nil)
-	if err != nil {
-		switch {
-		case errors.Is(err, syscall.ENOSPC):
-			w.WriteHeader(507)
-		case errors.Is(err, io.ErrUnexpectedEOF):
-			w.WriteHeader(400)
-		default:
-			w.WriteHeader(503)
-		}
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(result)
 }
 
 // Each component must be a real directory, not even a symlink to a sibling

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -137,45 +136,6 @@ type memoryDelivery struct {
 	generation                                     int
 	seen                                           *int64
 	current                                        int64
-}
-
-// Caller holds userLock. NULL is distinct from a confirmed version zero.
-// Global event IDs can have holes between two changes for this Pai.
-func (a *app) prepareMemorySync(ctx context.Context, q querier, c callContext, target cloudChatTarget, payload map[string]any, force bool) *memoryDelivery {
-	d := &memoryDelivery{user: c.Actor.UserID, bot: c.Bot, session: c.Session, turn: c.Turn, generation: target.Generation, model: target.Model}
-	var gap bool
-	must(q.QueryRowContext(ctx, `SELECT s.memory_seen_seq,s.external_session_id,s.external_session_audience,coalesce(max(e.id),0),
-    CASE WHEN s.memory_seen_seq=0 THEN count(e.id)>=100 ELSE NOT coalesce(bool_or(e.id=s.memory_seen_seq),false) END
-    FROM bot_sessions s LEFT JOIN bot_memory_events e ON (e.user_id,e.bot_id)=(s.user_id,s.bot_id)
-    WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 GROUP BY s.id`, d.user, d.bot, d.session, d.turn).Scan(&d.seen, &d.ref, &d.audience, &d.current, &gap))
-	sync := map[string]any{"boot": memoryCoreBoot, "current": fmt.Sprint(d.current), "generation": target.Generation}
-	payload["memory_sync"] = sync
-	delete(payload, "memory")
-	delete(payload, "memory_delta")
-	warm := !force && d.seen != nil && !gap && !target.HandoffPending && d.ref != "" && payload["external_session_id"] == d.ref
-	if warm {
-		sync["seen"] = fmt.Sprint(*d.seen)
-		if *d.seen == d.current {
-			return d
-		}
-	}
-	page := a.hotPage(ctx, q, c)
-	if warm {
-		var raw []byte
-		must(q.QueryRowContext(ctx, `SELECT CASE WHEN bool_and(change_refs IS NOT NULL) THEN jsonb_agg(change_refs ORDER BY id) END
-    FROM bot_memory_events WHERE user_id=$1 AND bot_id=$2 AND id>$3`, d.user, d.bot, *d.seen).Scan(&raw))
-		var refs []memoryRange
-		if json.Unmarshal(raw, &refs) == nil && len(refs) > 0 {
-			if changes, ok := visibleChanges(page, refs); ok {
-				if len(changes) > 0 {
-					payload["memory_delta"] = changes
-				}
-				return d
-			}
-		}
-	}
-	payload["memory"] = page
-	return d
 }
 
 // Called while the exact active turn is locked, in the reply transaction.
