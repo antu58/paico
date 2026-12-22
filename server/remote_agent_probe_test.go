@@ -194,7 +194,7 @@ func TestManageNodeCLI(t *testing.T) {
 		node, tool, body string
 		status           int
 	}{
-		{"cloud", "codex", `{"action":"install"}`, 403}, {"wrong", "codex", `{"action":"install"}`, 403},
+		{"cloud", "codex", `{"action":"install"}`, 404}, {"wrong", "codex", `{"action":"install"}`, 403},
 		{"old", "codex", `{"action":"install"}`, 409}, {"offline", "codex", `{"action":"install"}`, 409},
 		{"desktop", "other", `{"action":"install"}`, 400}, {"desktop", "codex", `{"action":"shell"}`, 400},
 		{"desktop", "codex", `{"action":"install","url":"https://example.org"}`, 400},
@@ -260,7 +260,7 @@ func TestRemoteAgentProbeRPC(t *testing.T) {
 		{f.p.Subject, "missing", "", 404},
 		{"other-owner", "desktop", "", 404},
 		{f.p.Subject, "wrong-owner", "", 403},
-		{f.p.Subject, "cloud", "AGENT_PROBE_FORBIDDEN", 403},
+		{f.p.Subject, "cloud", "HOST_MANAGED", 409},
 		{f.p.Subject, "offline", "AGENT_PROBE_OFFLINE", 409},
 		{f.p.Subject, "old", "AGENT_PROBE_UNSUPPORTED", 409},
 		{f.p.Subject, "phone", "AGENT_PROBE_UNAVAILABLE", 409},

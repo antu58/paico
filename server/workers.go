@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 const nodeHeartbeatTimeout = 45 * time.Second
 
 type nodeConn struct {
+	TrustedCloud          bool
 	host                  *hostLink
 	messageResources      bool
 	secretPublicKey       []byte
@@ -68,13 +70,16 @@ func (a *app) renewNodeConnection(w http.ResponseWriter, r *http.Request) {
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
 	i := readInput(w, r)
 	gen := safeID(i.str("connection_id"))
-	require(validNode.MatchString(node) && node != "cloud", 400, "invalid device")
+	require(validNode.MatchString(node), 400, "invalid device")
 	a.registerMu.Lock()
 	defer a.registerMu.Unlock()
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(p.UserID, node)]
 	a.nodesMu.Unlock()
 	require(n != nil && n.generation == gen, 409, "connection no longer active")
+	if n.TrustedCloud {
+		require(a.managedLease(r, &p, gen) == node, 403, "managed host mismatch")
+	}
 	require(time.Unix(0, n.expiresAt.Load()).After(time.Now()), 409, "connection expired")
 	if p.Expires.After(time.Unix(0, n.expiresAt.Load())) {
 		res, err := a.db.ExecContext(ctx, "UPDATE agent_nodes SET connection_expires_at=$4 WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND owner_subject=$5 AND online", p.UserID, node, gen, p.Expires, p.Subject)
@@ -99,6 +104,10 @@ var allowedEngine = func() map[string]bool {
 func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	p := who(r)
+	var managedNode string
+	if len(r.Header.Values(managedHeader)) != 0 {
+		managedNode = a.managedLease(r, &p, "")
+	}
 	up := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == "" }}
 	ws, err := up.Upgrade(w, r, nil)
 	if err != nil {
@@ -111,23 +120,36 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	if ws.ReadJSON(&m) != nil {
 		return
 	}
-	if m.Type != "register" || !validNode.MatchString(m.NodeID) || m.NodeID == "cloud" || (m.Capabilities != nil && m.Capabilities.DeviceType == "cloud") || strings.HasPrefix(m.NodeID, "browser-") || m.UserID != p.UserID || len(m.Engines) > len(allowedEngine) || len(m.Name) > 128 {
+	trusted := managedNode != ""
+	cloud := m.Capabilities != nil && m.Capabilities.DeviceType == "cloud"
+	if trusted && (!cloud || m.NodeID != managedNode || m.UserID != p.UserID || m.HostProtocol != protocol.HostProtocol ||
+		!m.Capabilities.SupportsAgents || m.Engines == nil || !managedReport(m) || !p.Expires.After(time.Now())) ||
+		!trusted && (cloud || m.NodeID == "cloud" || slices.Contains(m.Engines, protocol.ManagedEngine)) {
+		_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "403 invalid managed registration"), time.Now().Add(time.Second))
 		return
 	}
-	caps := deviceCapabilities(m.Capabilities, m.Engines)
+	if m.Type != "register" || !validNode.MatchString(m.NodeID) || strings.HasPrefix(m.NodeID, "browser-") || m.UserID != p.UserID || len(m.Engines) > len(allowedEngine) || len(m.Name) > 128 {
+		return
+	}
+	var caps protocol.DeviceCapabilities
+	if trusted {
+		caps = protocol.DeviceCapabilities{DeviceType: "cloud", SupportsAgents: true, SupportsFileTransfer: m.Capabilities.SupportsFileTransfer, MCPCapabilities: json.RawMessage("[]")}
+	} else {
+		caps = deviceCapabilities(m.Capabilities, m.Engines)
+	}
 	detected, valid := detectedEngines(m.DetectedEngines)
 	if !valid {
 		return
 	}
 	seen := map[string]bool{}
 	for _, e := range m.Engines {
-		if !allowedEngine[e] {
+		if !trusted && !allowedEngine[e] {
 			return
 		}
 		seen[e] = true
 	}
 	reported := seen
-	personal := caps.SupportsAgents && hardwareDevice(caps.DeviceType)
+	personal := !trusted && caps.SupportsAgents && hardwareDevice(caps.DeviceType)
 	if personal && m.AgentProbes == nil {
 		// Legacy runners could advertise only configured execution engines.
 		detected = legacyPersonalDetection(detected, reported)
@@ -136,14 +158,14 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		return
 	}
-	if personal || m.AgentProbes != nil && caps.SupportsAgents {
+	if personal {
 		seen = probeReadyEngines(probes)
 	}
 	nid := m.NodeID
 	update := versionSnapshot(m.NodeVersion, caps.DeviceType)
 	key := nodeKey(p.UserID, nid)
 	n := &nodeConn{
-		ws: ws, generation: id(), engines: seen, secretPublicKey: m.SecretPublicKey,
+		ws: ws, generation: id(), engines: seen, secretPublicKey: m.SecretPublicKey, TrustedCloud: trusted,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
 		messageResources:      m.MessageResources && personal && caps.SupportsFileTransfer,
 		managedCLISupported:   personal && m.ManagedCLISupported,
@@ -152,7 +174,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 		reportedEngines:       reported, registrationDone: make(chan struct{}),
 	}
 	if m.HostProtocol != 0 {
-		if m.HostProtocol != protocol.HostProtocol || !personal {
+		if m.HostProtocol != protocol.HostProtocol || !personal && !trusted {
 			return
 		}
 		n.host = &hostLink{done: make(chan struct{}), actor: p, node: nid, pending: map[string]*hostWait{}, turns: map[string]*hostTurn{}}
@@ -171,7 +193,8 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			require(a.owner(ctx, t, p), 403, "user access revoked")
 			// Automatic reconnects of the deleted WS login cannot resurrect
 			// it. A fresh login or explicit register-device clears the fence.
-			if exists(ctx, t, "SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND host_protocol=1 AND (device_type<>$3 OR $4<>1)", p.UserID, nid, caps.DeviceType, m.HostProtocol) {
+			if !p.Expires.After(time.Now()) || exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND
+				(host_protocol=1 AND (device_type<>$3 OR $4<>1) OR $3='cloud' AND host_protocol<>1)`, p.UserID, nid, caps.DeviceType, m.HostProtocol) {
 				blocked = true
 				return
 			}
@@ -200,12 +223,13 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			if personal && m.AgentProbes != nil {
 				registerReadyAgents(ctx, t, p.UserID, nid, seen)
 			}
-			readyEngines := []string{}
-			for engine := range seen {
-				readyEngines = append(readyEngines, engine)
+			if trusted {
+				exec(ctx, t, `INSERT INTO node_agents(user_id,node_id,id,engine,name) VALUES($1,$2,$3,'managed','平台智能体')
+					ON CONFLICT(user_id,node_id,engine) DO NOTHING`, p.UserID, nid, id())
+			} else {
+				storeAgentQuotas(ctx, t, p.UserID, nid, seen, m.AgentQuotas, true)
 			}
-			exec(ctx, t, "UPDATE node_agents SET ready=COALESCE(enabled AND engine=ANY($3),false) WHERE user_id=$1 AND node_id=$2", p.UserID, nid, pq.Array(readyEngines))
-			storeAgentQuotas(ctx, t, p.UserID, nid, seen, m.AgentQuotas, true)
+			refreshExternalAgentReadiness(ctx, t, p.UserID, nid, seen)
 			if m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
 				notifyDeviceJoined(ctx, t, p.UserID, nid)
 			}
@@ -535,6 +559,11 @@ func failNodeWorkers(ctx context.Context, t *sql.Tx, user, node, reason string, 
 }
 
 func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn, caps protocol.DeviceCapabilities, m protocol.Message) bool {
+	if n.TrustedCloud && (!managedReport(m) || m.NodeID != "" && m.NodeID != node || m.UserID != "" && m.UserID != user ||
+		m.Capabilities != nil && m.Capabilities.DeviceType != "cloud") ||
+		!n.TrustedCloud && (slices.Contains(m.Engines, protocol.ManagedEngine) || m.Capabilities != nil && m.Capabilities.DeviceType == "cloud") {
+		return false
+	}
 	detected, valid := detectedEngines(m.DetectedEngines)
 	if !valid {
 		return false
@@ -542,7 +571,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 	a.nodesMu.Lock()
 	engines := n.engines
 	a.nodesMu.Unlock()
-	personal := caps.SupportsAgents && hardwareDevice(caps.DeviceType)
+	personal := !n.TrustedCloud && caps.SupportsAgents && hardwareDevice(caps.DeviceType)
 	configured := engines
 	if personal && m.AgentProbes == nil && n.reportedEngines != nil {
 		configured = n.reportedEngines
@@ -587,10 +616,13 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		if m.DetectedEngines != nil || m.AgentProbes != nil {
 			exec(ctx, t, "UPDATE agent_nodes SET agent_probes=$3::jsonb WHERE user_id=$1 AND id=$2", user, node, probeJSON(probes))
 		}
-		if caps.SupportsAgents && (m.AgentProbes != nil || (personal && m.DetectedEngines != nil)) {
+		if n.TrustedCloud && m.Engines != nil || personal && (m.AgentProbes != nil || m.DetectedEngines != nil) {
 			// Explicit probes replace external readiness; legacy discovery
 			// augments the advertised startup capability on personal devices.
 			next := probeReadyEngines(probes)
+			if n.TrustedCloud && len(m.Engines) != 0 {
+				next[protocol.ManagedEngine] = true
+			}
 			if personal && m.AgentProbes != nil {
 				registerReadyAgents(ctx, t, user, node, next)
 			}
@@ -603,7 +635,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 			a.nodesMu.Unlock()
 			engines = next
 		}
-		if hardwareDevice(caps.DeviceType) && len(m.AgentQuotas) > 0 {
+		if personal && len(m.AgentQuotas) > 0 {
 			storeAgentQuotas(ctx, t, user, node, engines, m.AgentQuotas, false)
 		}
 		if m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
@@ -774,7 +806,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		job.NodeID = route.NodeID
 		job.Engine = route.Engine
 		job.Model, job.Thinking = route.Model, route.Thinking
-		require(allowedEngine[job.Engine] && exists(ctx, t, "SELECT 1 FROM node_agents na JOIN agent_nodes n ON (na.user_id,na.node_id)=(n.user_id,n.id) WHERE na.user_id=$1 AND na.node_id=$2 AND na.engine=$3 AND na.enabled AND na.ready AND n.online AND n.supports_agents", p.UserID, job.NodeID, job.Engine), 409, "agent is unavailable")
 		path := i.str("local_path")
 		// A directory hint never overrides device or OS boundaries.
 		if path != "" {

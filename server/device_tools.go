@@ -14,7 +14,7 @@ import (
 
 const toolUnavailable = "DEVICE_TOOL_UNAVAILABLE: 暂时无法连接第三方工具"
 
-// Called under the physical connection fence or the cloud account lock. Store only
+// Called under the node connection fence. Store only
 // the public snapshot; the existing node trigger publishes a small invalidation
 // (not the contents of metrics). No challenge travels through the database.
 func storeDeviceTools(ctx context.Context, q querier, user, node string, tools []protocol.DeviceTool) {
@@ -71,11 +71,11 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 	var owner, kind, generation string
 	var online bool
 	var raw []byte
-	err := a.db.QueryRowContext(ctx, `SELECT owner_subject,device_type,online,COALESCE(connection_id,''),metrics->'tools' FROM agent_nodes WHERE user_id=$1 AND id=$2`, p.UserID, node).Scan(&owner, &kind, &online, &generation, &raw)
+	err := a.db.QueryRowContext(ctx, `SELECT owner_subject,device_type,online,COALESCE(connection_id,''),metrics->'tools' FROM agent_nodes WHERE user_id=$1 AND id=$2 AND (device_type<>'cloud' OR host_protocol=1)`, p.UserID, node).Scan(&owner, &kind, &online, &generation, &raw)
 	require(!errors.Is(err, sql.ErrNoRows), 404, "device not found")
 	must(err)
 	require(owner == p.Subject, 403, "device owner mismatch")
-	require(kind == "desktop" || kind == "server", 409, toolUnavailable)
+	require(hardwareDevice(kind), 409, toolUnavailable)
 	tool, sid := r.PathValue("tool"), r.PathValue("session_id")
 	list := func(tools []protocol.DeviceTool) { jsonOut(w, 200, map[string]any{"node_id": node, "tools": tools}) }
 	if r.Method == "GET" && sid == "" {
@@ -111,7 +111,7 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 	n := a.nodes[nodeKey(p.UserID, node)]
 	a.nodesMu.Unlock()
 	require(n != nil && n.generation == generation && n.expiresAt.Load() > time.Now().UnixNano(), 409, "DEVICE_TOOL_OFFLINE: 设备离线")
-	require(n.toolSupported, 409, toolUnavailable)
+	require(n.toolSupported && (kind != "cloud" || n.TrustedCloud), 409, toolUnavailable)
 	m := n.deviceRPC(ctx, protocol.Message{Type: frame, Tool: tool, SessionID: sid}, 20*time.Second, "DEVICE_TOOL")
 	require(m.Error != "not_found", 404, "DEVICE_TOOL_LOGIN_NOT_FOUND: 登录会话不存在")
 	require(m.Error != "busy", 409, "DEVICE_TOOL_BUSY: 请稍后重试")

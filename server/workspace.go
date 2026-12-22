@@ -84,7 +84,9 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 	if selection.domains["bots"] || selection.domains["nodes"] || selection.domains["onboarding"] {
 		hosts := a.hosts(ctx, t, p)
 		snapshot["nodes"] = a.projectNodesWithHosts(ctx, t, p, "", hosts)
-		snapshot["onboarding"] = hosts.onboarding(ctx, t, p)
+		o := hosts.onboarding(ctx, t, p)
+		o.Extensions = a.extensions[p.UserID]
+		snapshot["onboarding"] = o
 		connectors := a.connectorsFor(ctx, t, p.UserID, "")
 		var bots []map[string]any
 		raw := many(ctx, t, `SELECT `+botColumns+`,COALESCE((SELECT json_agg(bs.skill_id ORDER BY bs.skill_id) FROM bot_skills bs JOIN skills s ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) WHERE bs.user_id=x.user_id AND bs.bot_id=x.id AND (NOT s.builtin OR s.builtin_mountable) AND s.deleted_at IS NULL),'[]') AS skill_ids,`+botProjectRelations+` AS project_relations FROM bots x WHERE x.user_id=$1 AND x.deleted_at IS NULL ORDER BY x.name,x.id`, p.UserID)

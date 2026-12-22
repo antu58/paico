@@ -16,6 +16,18 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 - `GET /bots/{id}/memory` 可带 entry_id，仅在线本人请求、5 秒超时，回包复核归属与权限，private, no-store。写入返回 405；停用最后一个 Agent 不删除历史，在线仍可读记忆。SSE `bot.memory.changed` 仅带空对象，撤下旧页后按需重读；node 与 bot 事件合并刷新三域。个人记忆与夜间游标只在[宿主](../node-runner/README.md#独立运行)。
 - 对话记忆先暂存，Core 在持久回复后复核来源。只有当前轮 `turn.committed` 成功、带消息 ID 和 `memory_write:true` 时，宿主才提交有原文依据的修改。设备回执只带原请求对应的历史，不能把设备输出当作主人记忆写入。
 
+### 受信托管宿主（可选）
+
+默认不接受 `cloud` 或 `managed` 自报。启用时仅 Core 和受信签发服务持有独立的 `PAICO_TRUSTED_MANAGED_HOST_SECRET`（至少 32 字节随机密钥，按环境变量原始 UTF-8 字节使用，不解码）。签发服务须核实本人对该节点的授权；不把密钥发给节点或用户。非回环使用 WSS/HTTPS，网关照常校验本人 Bearer，透传单个 `X-Pai-Managed-Host`，不在 URL、日志或事件中记录授权头。
+
+- 声明为 UTF-8 JSON 对象：`user_id`、`subject` 均须与网关登录对应的 Core 账号一致；`node_id` 为合法设备 ID（非 `browser-` 前缀），`device_type` 固定 `"cloud"`；`exp` 为 Unix 整秒，满足 `now < exp <= now + 3600`；`jti` 为每次独立随机 16 字节的小写十六进制。建连不带 `connection_id`。
+- 令 `B = base64url(JSON)`，`S = base64url(HMAC-SHA256(key, "paico/managed-host/v1." + B))`，均不带填充，签名输入是前缀与 B 的 ASCII 字节。请求头值 `B.S` 最多 4096 字节。Core 在 Upgrade 前原子核销账号内的一次性 jti，防重放记录保留至 exp；即使握手或注册失败也须重签。签发未开启、验签失败、身份不匹配、过期或重放均返回 403。
+- `GET /ws/node` 升级后首帧 `register` 必须带签发一致的 `user_id,node_id`、`name`、`host_protocol:1`、`capabilities:{"device_type":"cloud","supports_agents":true}` 和 `engines:["managed"]` 或 `engines:[]`。越权注册在已升级的连接上以 WS 1008 拒绝，不发 `registered`。注册不沿用旧代就绪态。沿用 `registered → host.sync → host.state`，每 15 秒心跳，45 秒超时。心跳省略 engines 保持原值，空数组停用就绪，不停用 Agent；不接受物理探测目录。连接最迟在本人票和签发授权中较早者到期时失效。
+- 续期用本人票和全新授权调用 `POST /nodes/{nodeId}/renew-connection`，声明和请求体均带当代 `connection_id`，其他绑定不变。成功 204，仅延长未过期的同代连接。重连必须重新签发建连授权。
+- Core 只维护一条只读「平台智能体」；可用时默认对话引擎为 `managed`，否则为 null。只开放对话、只读记忆和 Worker；可与本人实体节点双向派工。CLI 读写、探测、Agent 增删改、默认引擎和派派 chat 写入（含 null）均返回 409 `HOST_MANAGED`。可另按既有协议在注册时声明 `tools` 并在心跳更新公开状态，工具登录与退出只走本人的同代 WS。文件接收另需 `capabilities.supports_file_transfer:true`。
+
+工作台的 `onboarding.extensions` 由 Core 启动时读取的 `PAICO_ONBOARDING_EXTENSIONS` 配置，格式为按 Core user_id 索引的 JSON 对象，例如 `{"<user_id>":{"node_detail":true,"node.list.banner":true}}`。独立键为 `host_acquisition`、`node_detail`、`account_extensions`、`file_destinations`、`operations_panels`、`node.list.banner`（最后一项是带点的单个键）。未配置账号或缺失项均为 false。仅声明入口，不授予任何资源权限。
+
 ## Core 接单与恢复
 
 迁移后用独立 PostgreSQL 连接获取会话锁 `4075141`，与平台配置更新的事务锁 `4075140` 分离。切换版本先停止在用 Core，避免两个实例同时接单。等待上限由 `CORE_LOCK_WAIT` 控制，默认 30 秒。持锁后才恢复运行状态、启动消费者并接单。每秒检查锁，连接失效或失锁时停止接单并关闭服务。设备成功后异步合并派派偏好，写前核对最新完成记录。
@@ -339,7 +351,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 | 方法/路径（均以 /api/v1 开头） | 请求和响应 |
 | --- | --- |
-| PATCH /account/upload-target | 主人提交 `{node_id}`，值为支持传输的本人桌面/服务器 ID 或 `null`。删除所选设备时恢复 `null`，变更发 `profile.updated`。 |
+| PATCH /account/upload-target | 主人提交 `{node_id}`，值为支持传输的本人桌面、服务器或已登记的受信托管宿主 ID，或 `null`。离线不改投，删除所选设备时恢复 `null`，变更发 `profile.updated`。 |
 | POST /attachments | multipart/form-data `file`（单文件 ≤20 MiB）、必填真实 `session_id`、可选匹配该会话的 `bot_id`、可选 `client_upload_id`（同会话幂等上传，同键不同文件 409）；201 Attachment；文件或云空间超限 413。 |
 | GET /attachments/{id}/content | 200 真实字节，跨用户 404；`X-Content-Type-Options: nosniff`、`Cache-Control: private, max-age=3600`、`Vary: Authorization`，非图片 `Content-Disposition: attachment`。 |
 | DELETE /attachments/{id} | 204 取消未发草稿并立即释放空间；已绑定消息 409。 |
@@ -381,14 +393,14 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/u
 
 | 方法/路径 | 契约 |
 | --- | --- |
-| GET /nodes | Node[]：`user_id,node_id,name,alias,kind:"device",online,last_seen,created_at,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,owned,engines:string[],agents:NodeAgent[],agent_probes?,tools?:DeviceTool[],default_worker_engine?,metrics?`；云电脑另含 `storage_used_bytes,storage_quota_bytes`，在线浏览器带 `ephemeral:true,device_type:"browser"`，四项远程能力均 false |
+| GET /nodes | Node[]：`user_id,node_id,name,alias,kind:"device",online,last_seen,created_at,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,owned,engines:string[],agents:NodeAgent[],agent_probes?,tools?:DeviceTool[],default_worker_engine?,metrics?`；受信托管宿主为 `kind:"cloud"`，在线浏览器带 `ephemeral:true,device_type:"browser"`，四项远程能力均 false |
 | POST /nodes/register-device | `{node_id,name,device_type:"desktop"|"server"|"ios"|"android",supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities?}`；200 Node，不含 engines/agents/owned；同账户同 ID 刷新上报名称且保留别名，桌面在线依 WS，移动 90s 未刷新显示离线 |
 | PATCH /nodes/{nodeId} | `{alias?: string,default_worker_engine?: string|null,auto_update?: boolean}`；200 Node，各字段独立可选。旧客户端仍可为本人支持 `self_update` 的桌面提交 `auto_update`，服务端只校验，不保存或触发更新。别名 trim 后 0–60 Unicode 字，禁止控制字符及换行，空字符串清除；当前账户持久节点均可修改，临时浏览器不可修改。默认引擎 null/空字符串清空默认项，指定引擎必须是节点已登记且启用的 Agent，禁用或删除时重置。配置变更后发 `node.updated`，若有活动项目任务同时发 `project.updated`。 |
 | DELETE /nodes/{nodeId} | 204；承载派派时返回 409 HOST_IN_USE，禁止删除有活动任务/传输的节点；允许在线硬删 |
 | GET/POST /nodes/{nodeId}/agents；PATCH/DELETE /nodes/{nodeId}/agents/{agentId} | `{id,user_id,node_id,engine,name,enabled,auth_status,ready,model?,thinking?,quota?}`。物理节点每种引擎唯一，启用前检查节点在线、安装状态与就绪状态。模型与思考档位由探针提供，停用或删除时清空相关默认选择。 |
 | GET /nodes/{nodeId}/cli/{tool} | 读取本人在线实体电脑的单项托管探测结果，含版本和可选的下载进度或失败原因。 |
 | POST /nodes/{nodeId}/cli/{tool} | 仅接受 `{"action":"install"}`、`update`、`cancel`、`uninstall`，工具限 `codex`、`agy`、`claude`、`gemini`。设备声明 `managed_cli_supported`，通过 `/ws/node` 的 `manage_cli` 接单后返回 202；进度及完成结果随 `agent_probes` 和 `node.updated` 同步。默认或执行任务中的工具不能卸载。登录复用终端票据和 `login` 工具名，不接受自定义命令。 |
-| POST /nodes/{nodeId}/probe-agents | 本人在线电脑/服务器远程按需扫描 Agent，无需请求体；设备须声明 supports_agents 和 probe_agents_supported。200 `{node_id,agent_probes:AgentProbeStatus[],tools:DeviceTool[]}`，清洗后的探测结果和外部 Agent 就绪状态同事务更新，由既有节点事件跨端同步；404 不存在，403 非所有者或云电脑，409 离线、能力不支持或忙，504 超时，502 其他扫描失败。 |
+| POST /nodes/{nodeId}/probe-agents | 本人在线电脑/服务器远程按需扫描 Agent，无需请求体；设备须声明 supports_agents 和 probe_agents_supported。200 `{node_id,agent_probes:AgentProbeStatus[],tools:DeviceTool[]}`，清洗后的探测结果和外部 Agent 就绪状态同事务更新，由既有节点事件跨端同步；404 不存在，403 非所有者，409 托管宿主（HOST_MANAGED）、离线、能力不支持或忙，504 超时，502 其他扫描失败。 |
 | GET /nodes/{nodeId}/agents/{agentId}/reset-credits | 查询该节点 Codex 账号的重置卡：`{available_count,credits,quota?}`，其中 `credits:null` 表示仅知张数。 |
 | POST /nodes/{nodeId}/agents/{agentId}/reset-credits/consume | `{credit_id?:string\|null,idempotency_key?:string}`；缺少幂等键时服务端生成 UUID。返回 `{outcome,available_count?,credits?,quota?}`，outcome 为 reset/nothingToReset/noCredit/alreadyRedeemed。 |
 | GET /transfers?node_id= | 当前内存 Transfer[]（可选节点过滤，终态最多保留 2 分钟供确认） |

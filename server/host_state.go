@@ -102,6 +102,7 @@ type hostExtensions struct {
 	AccountExtensions bool `json:"account_extensions"`
 	FileDestinations  bool `json:"file_destinations"`
 	OperationsPanels  bool `json:"operations_panels"`
+	NodeListBanner    bool `json:"node.list.banner"`
 }
 
 type onboarding struct {

@@ -68,6 +68,12 @@ func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
 		n := a.nodes[nodeKey(p.UserID, h.NodeID)]
 		a.nodesMu.Unlock()
 		h.Online = h.Online && h.Owned && n != nil && n.host != nil && n.generation == h.ConnectionID && time.Now().UnixNano() < n.expiresAt.Load()
+		if h.DeviceType == "cloud" {
+			// Only a signed registration can persist a cloud v1 host. Keep
+			// attachment offline, but never infer a live lease from SQL.
+			h.TrustedCloud = len(h.Agents) == 1 && h.Agents[0].Engine == protocol.ManagedEngine
+			h.Online = h.Online && h.TrustedCloud && n.TrustedCloud
+		}
 		if h.Online {
 			select {
 			case <-n.host.done:
@@ -82,7 +88,8 @@ func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
 				h.RuntimeReady = s.RuntimeReady
 			}
 		}
-		h.Capabilities = hostCapabilities{Chat: supports, MemoryRead: h.Owned, Worker: supports, ManageCLI: supports, ProbeAgents: supports, ConfigureAgents: supports, ConfigureChat: supports, WorkingFolders: supports}
+		configurable := supports && h.DeviceType != "cloud"
+		h.Capabilities = hostCapabilities{Chat: supports, MemoryRead: h.Owned, Worker: supports, ManageCLI: configurable, ProbeAgents: configurable, ConfigureAgents: configurable, ConfigureChat: configurable, WorkingFolders: configurable}
 		out[h.NodeID] = h
 	}
 	must(rows.Err())
@@ -175,6 +182,9 @@ func (h *hostSnapshot) choose(c hostChat) (hostChat, string) {
 		if v.Engine != c.Engine || !v.Enabled || !h.usable(v) {
 			continue
 		}
+		if h.TrustedCloud {
+			return hostChat{Engine: protocol.ManagedEngine, Source: "host_default"}, "ready"
+		}
 		for _, p := range h.Probes {
 			if p.Engine != v.Engine {
 				continue
@@ -233,19 +243,16 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 		userLock(ctx, t, p.UserID)
 		require(a.botAccess(ctx, t, p, bot), 404, "Pai not found")
 		if raw := i["chat"]; raw != nil {
-			var node string
+			var node, kind string
 			var epoch int64
-			must(t.QueryRowContext(ctx, "SELECT host_node_id,host_epoch FROM bots WHERE user_id=$1 AND id=$2 FOR UPDATE", p.UserID, bot).Scan(&node, &epoch))
+			must(t.QueryRowContext(ctx, `SELECT b.host_node_id,b.host_epoch,n.device_type FROM bots b
+				JOIN agent_nodes n ON (n.user_id,n.id)=(b.user_id,b.host_node_id) WHERE b.user_id=$1 AND b.id=$2 FOR UPDATE OF b`, p.UserID, bot).Scan(&node, &epoch, &kind))
+			requireUnmanaged(kind, node)
 			h := a.hosts(ctx, t, p)[node]
 			if h == nil || !h.Online {
 				panic(hostError{"PAI_HOST_OFFLINE", node, false})
 			}
-			if !h.Capabilities.ConfigureChat && h.DeviceType != "cloud" {
-				fail(403, "host configuration denied")
-			}
-			if h.DeviceType == "cloud" {
-				panic(hostError{"HOST_MANAGED", node, false})
-			}
+			require(h.Capabilities.ConfigureChat, 403, "host configuration denied")
 			e, v := r.Header.Get("X-Pai-Host-Epoch"), r.Header.Get("X-Pai-Host-Revision")
 			if e == "" || v == "" {
 				panic(hostError{"INVALID_INPUT", node, false})

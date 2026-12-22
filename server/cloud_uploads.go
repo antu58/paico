@@ -38,7 +38,7 @@ func (a *app) updateUploadTarget(w http.ResponseWriter, r *http.Request) {
 		userLock(ctx, t, p.UserID)
 		if node != "" {
 			require(exists(ctx, t, `SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3
-				AND supports_file_transfer AND device_type IN ('desktop','server') FOR SHARE`, p.UserID, node, p.Subject), 404, "upload target not found")
+				AND supports_file_transfer AND (device_type IN ('desktop','server') OR device_type='cloud' AND host_protocol=1) FOR SHARE`, p.UserID, node, p.Subject), 404, "upload target not found")
 		}
 		setUploadTarget(ctx, t, p.UserID, node, "")
 	})

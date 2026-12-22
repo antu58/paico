@@ -7,13 +7,19 @@ import (
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/gorilla/websocket"
 )
 
 func TestDeviceToolsWebSocket(t *testing.T) {
 	f := newAgentProbeFixture(t)
 	tool := protocol.DeviceTool{ID: "github", Installed: true, Name: "private-diagnostic", Version: "private-version"}
 	ws := f.connect("computer", true, nil, nil, nil, tool)
-	base := "/nodes/computer/tools"
+	checkDeviceTools(t, f, ws, "computer", tool)
+}
+
+func checkDeviceTools(t *testing.T, f *agentProbeFixture, ws *websocket.Conn, node string, tool protocol.DeviceTool) {
+	t.Helper()
+	base := "/nodes/" + node + "/tools"
 	owner := f.p.Subject
 	check := func(w *httptest.ResponseRecorder, code int) {
 		t.Helper()
