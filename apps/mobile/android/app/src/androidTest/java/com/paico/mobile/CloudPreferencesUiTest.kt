@@ -59,13 +59,17 @@ class CloudPreferencesUiTest {
         compose.onNodeWithTag("cloud-override").assertDoesNotExist()
         compose.onNodeWithText("信息").performClick()
         compose.onNodeWithTag("add-connector").performClick()
-        compose.onNodeWithTag("add-webhook").assertIsDisplayed()
-        androidx.test.espresso.Espresso.pressBack()
-        compose.onNodeWithTag("add-member-skills").performClick()
-        compose.onNodeWithTag("member-skill-picker").assertIsDisplayed()
-        androidx.test.espresso.Espresso.pressBack()
+        tag("add-webhook").assertIsDisplayed().performClick()
+        tag("connector-name").assertIsDisplayed()
+        captureUxScreenshot("pai-connector")
+        compose.onNodeWithContentDescription("取消").performClick()
+        tag("add-member-skills").performClick()
+        tag("member-skill-picker").assertIsDisplayed()
+        captureUxScreenshot("pai-skills")
+        compose.onNodeWithContentDescription("关闭").performClick()
         compose.onNodeWithText("P-003").performScrollTo().performClick()
         waitForTag("project-detail-p-1")
+        captureUxScreenshot("pai-project")
     }
 
     @Test fun paiOverride665() {
@@ -74,8 +78,9 @@ class CloudPreferencesUiTest {
         compose.runOnIdle { state.openChat("bot-1", "s-1") }
         compose.openChatMemberDetails("Details")
         compose.onNodeWithText("Info").performClick()
+        tag("cloud-override").performScrollTo().assertIsDisplayed()
         captureUxScreenshot("pai-information-en-dark")
-        tag("cloud-override").performScrollTo().performClick()
+        tag("cloud-override").performClick()
         click("cloud-model-oauth_google-gemini-pro")
         click("thinking-high")
         captureUxScreenshot("686-pai-model")

@@ -328,12 +328,13 @@ describe("686 cloud computer", () => {
     await click(titleButton("MCP servers"));
     expect(document.querySelector(".mcp-dialog")).toBeTruthy();
   });
-  it("665 saves a Pai override including thinking and restores inheritance",async()=>{
+  it.each([390, 1440])("665 saves a Pai override including thinking and restores inheritance at %ipx",async width=>{
     const fixture=createPreviewApi(storage,0,"pool");
     bridge.apiOverride=fixture;
     const updates=vi.spyOn(fixture,"mutate");
-    await render();
+    await render(width);
     const panel=await openDetails("en");
+    expect(panel.classList.contains("phone-pai")).toBe(width === 390);
     const choice=()=>panel.querySelector<HTMLButtonElement>(".cloud-choice")!;
     await click(choice());
     await click(button("gemini-pro"));await click(button("High"));await click(button("Save"));
@@ -1113,7 +1114,7 @@ describe("member sidebar navigation", () => {
     expect(document.querySelector(".context-sidebar")).toBeNull();
     await openHistory();
     expect(document.querySelector("dialog[open] .bot-panel")?.textContent).toContain("Dev recent");
-    const close = document.querySelector<HTMLButtonElement>(".bot-panel .tabs button[aria-label='折叠派派详情']")!;
+    const close = document.querySelector<HTMLButtonElement>(".phone-pai > header button[aria-label='折叠派派详情']")!;
     expect(close.querySelector("svg.lucide-x")).not.toBeNull();
     expect(document.querySelector(".bot-panel .panel-title")).toBeNull();
     await click(close);

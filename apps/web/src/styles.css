@@ -5363,7 +5363,7 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .phone-pai .pai-config :is(.section-heading, .cloud-choice) { min-height: 55px; margin: 0; }
 .phone-pai .pai-config :is(.section-heading h3, .cloud-choice) { color: var(--text); font-size: 16px; font-weight: 450; }
 .phone-pai .cloud-choice :is(small, svg) { color: var(--muted); }
-.phone-pai .cloud-choice small { font-weight: 400; margin-left: auto; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-pai .cloud-choice small { font-weight: 400; font-size: 15px; text-align: right; white-space: normal; overflow-wrap: anywhere; }
 .phone-pai .cloud-choice :is(span, svg) { flex: none; }
 .phone-pai .pai-config .section-heading .icon-button { display: inline-flex; justify-content: flex-end; width: auto; gap: 4px; font-size: 14px; color: var(--rail-active-fg); }
 .phone-pai .pai-config .compact-row span { overflow-wrap: anywhere; }
