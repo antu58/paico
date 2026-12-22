@@ -260,7 +260,7 @@ internal class WorkspaceNotifications(
 
     /** Null event means re-read both snapshots (ready, including after resync). */
     suspend fun subscribe(onConnection: (Boolean) -> Unit, onEvent: (WorkspaceEvent?) -> Unit,
-                          onUnauthorized: suspend () -> Unit) {
+                          onUnauthorized: suspend () -> Unit, onResync: () -> Unit = {}) {
         var backoff = 250L
         var rejected: String? = null
         var retried = false
@@ -281,7 +281,7 @@ internal class WorkspaceNotifications(
                             onConnection(true)
                             onEvent(null)
                         }
-                        "resync-required" -> throw IOException("Notification resync required")
+                        "resync-required" -> { onResync(); throw IOException("Notification resync required") }
                         else -> cursor.accept(frame)?.let(onEvent)
                     }
                 }

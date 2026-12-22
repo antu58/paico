@@ -175,7 +175,9 @@ internal fun loginErrorText(e: Throwable, english: Boolean, phone: Boolean = fal
 }
 
 class AppModel internal constructor(application: Application, val gateway: Gateway,
-                                    transport: Transport = HttpTransport(gateway)) : AndroidViewModel(application) {
+                                    transport: Transport = HttpTransport(gateway),
+                                    private val hostV1: Boolean = BuildConfig.HOST_V1,
+                                    private val hostExtensions: HostExtensions = HostExtensions()) : AndroidViewModel(application) {
     // The production ViewModel always uses the official gateway. Tests can inject a fixture in code.
     constructor(application: Application) : this(application, Gateway())
     internal var clipboard: AppClipboard = SystemClipboard(application)
@@ -223,10 +225,43 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         } catch (e: SessionExpired) { resetWorkspace(); throw e }
     }
     private var repository: Repository? = null
+    internal var hosts by mutableStateOf<HostClient?>(null)
+        private set
+    private var hostLogin = 0L
+
+    internal fun createFirst(host: String, name: String) {
+        val client = hosts ?: return
+        viewModelScope.launch {
+            client.createFirst(host, name)
+            if (hosts === client) requestWorkspaceSync(refreshNodes = true)
+        }
+    }
+
+    internal fun refreshHosts() {
+        if (!notificationConnected && !preview) reconnectRealtime()
+        else requestWorkspaceSync(refreshNodes = true)
+    }
+
+    internal fun saveHostChat(snapshot: HostSnapshot, botId: String, choice: HostChat?) {
+        val client = hosts ?: return
+        viewModelScope.launch {
+            try {
+                client.saveChat(snapshot, botId, choice)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (hosts === client) showOperationToast("未能保存，请重新选择", "Couldn’t save. Choose again.", error = true)
+            } finally {
+                if (hosts === client) requestWorkspaceSync(refreshNodes = true)
+            }
+        }
+    }
+
     internal val deviceTools = DeviceToolsController(viewModelScope)
     private var toolNetworkAvailable by mutableStateOf(true)
 
     internal fun setToolNetworkAvailable(available: Boolean) {
+        if (!available) hosts?.sync?.connectionReady(false)
+        else if (!toolNetworkAvailable && hosts != null) reconnectRealtime()
         toolNetworkAvailable = available
         deviceTools.reconcile()
     }
@@ -916,11 +951,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun t(zh: String, en: String) = if (display.english()) en else zh
     fun nodeDisplayName(node: Node): String =
-        if (node.isCloud)
+        if (node.isCloud && (hosts == null || node.displayName == node.node_id))
             t("云电脑", "Cloud Computer") else node.displayName
     fun nodeDisplayName(id: String?, fallback: String? = null): String? =
         if (id == "cloud") t("云电脑", "Cloud Computer") else workspace.nodes.firstOrNull { it.node_id == id }?.let(::nodeDisplayName) ?: fallback
-    fun memberName(bot: Bot) = bot.displayName(display.english())
+    fun memberName(bot: Bot) = if (hosts != null) bot.name else bot.displayName(display.english())
     fun memberName(id: String, fallback: String = "") = workspace.bots.firstOrNull { it.id == id }?.let(::memberName) ?: fallback
     fun changeLanguage(value: Language) {
         if (!signedIn || preview) {
@@ -1128,6 +1163,15 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val device = device(demo)
         val repo = Repository(endpoint, email, device, isForeground = { foreground })
         zoneJob?.cancel()
+        hosts?.sync?.close()
+        hosts = null
+        if (hostV1) repo.hostClient = { identity ->
+            hosts?.also { require(it.sync.account.userId == identity.user_id) } ?: run {
+                val sync = HostSync(HostAccount(gateway.canonical, identity.user_id, ++hostLogin))
+                sync.foreground(foreground)
+                HostClient(sync, endpoint, hostExtensions).also { hosts = it }
+            }
+        }
         repository = repo
         preview = demo
         previewChatEndpoint = (endpoint as? PreviewEndpoint)?.also { fixture ->
@@ -1189,6 +1233,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         resetWorkspace()
     }
     private fun resetWorkspace() {
+        hosts?.sync?.close()
+        hosts = null
         cancelResourceJobs()
         zoneJob?.cancel()
         deviceTools.detach()
@@ -1243,6 +1289,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun setActive(value: Boolean) {
         if (foreground != value) sceneGeneration++
         active = value; foreground = value
+        hosts?.sync?.foreground(value)
         deviceTools.setForeground(value)
         if (value) { syncSystemZone(); nodeOperations?.start(); reconnectRealtime(); consumePushLink() }
         else stopRealtime()
@@ -1255,6 +1302,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         startRealtime()
     }
     private fun stopRealtime() {
+        hosts?.sync?.connectionReady(false)
         realtimeGeneration++
         viewJob?.cancel(); viewJob = null
         notificationJob?.cancel(); notificationJob = null
@@ -1304,6 +1352,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             stream.subscribe(
                 onConnection = { connected ->
                     if (current()) {
+                        hosts?.sync?.connectionReady(connected && toolNetworkAvailable)
                         if (!connected || !notificationConnected) clearMemorySaveHints()
                         notificationConnected = connected
                         renewView()
@@ -1311,6 +1360,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 },
                 onEvent = { event ->
                     if (current()) {
+                        if (event != null) hosts?.sync?.let { sync ->
+                            val confirmed = sync.current != null
+                            sync.event(event)
+                            if (confirmed && sync.current == null) requestWorkspaceSync(refreshNodes = true)
+                        }
                         if (event == null || event.type == "node.updated" && event.resourceId == "cloud")
                             repo.cloudDirectory.invalidate()
                         else if (event.type == "bot.updated") repo.cloudDirectory.invalidate(event.resourceId)
@@ -1334,6 +1388,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             nodeOperations?.registrationRemoved()
                     }
                 },
+                onResync = { if (current()) hosts?.sync?.resync() },
                 onUnauthorized = {
                     if (current()) {
                         actionJob?.cancel()
@@ -1446,6 +1501,23 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             liveChatStreams = liveChatStreams.reconcile(next.sessions, ended,
                 if (next.cursor == null) emptyMap() else checkedTurns, next.sessionChanges)
             applyWorkspace(next, repo, baseTools)
+            val client = hosts
+            if (client != null && client.welcome && repository === repo) {
+                val snapshot = client.sync.current ?: return@withLock
+                val bot = snapshot.onboarding.firstBotId ?: return@withLock
+                val session = snapshot.onboarding.firstSessionId
+                if (session == null || book.sessions.none { it.botId == bot && it.id == session }) {
+                    val rows = repo.memberSessions(bot)
+                    if (repository !== repo || client.sync.current !== snapshot) return@withLock
+                    val ids = book.sessions.mapTo(mutableSetOf()) { it.id }
+                    val missing = rows.filter { (it.botId.isEmpty() || it.botId == bot) && ids.add(it.id) }
+                        .map { it.copy(botId = bot) }
+                    book = book.copy(sessions = book.sessions + missing)
+                }
+                client.consumeWelcome()
+                if (session != null && book.sessions.any { it.id == session && it.botId == bot }) openChat(bot, session)
+                else { page = Page.Bots; updateSelection(Selection(bot)) }
+            }
             if (refreshProjects) projectHistoryRevision++
         } catch (e: Exception) {
             if (repository === repo) {
@@ -1456,6 +1528,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 pendingStreams = pendingStreams || recoverStreams
                 pendingIdentity = pendingIdentity || refreshIdentity
                 pendingSessionIds = pendingSessionIds + sessionIds
+                if (e is StaleHostRead) { invalidations.request(); return@withLock }
             }
             throw e
         }
@@ -3125,6 +3198,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             repo.retryMessage(sessionId, messageId)
     }
     override fun onCleared() {
+        hosts?.sync?.close()
         deviceTools.detach()
         nodeOperations?.close()
         previewChatEndpoint?.disableLiveChat()

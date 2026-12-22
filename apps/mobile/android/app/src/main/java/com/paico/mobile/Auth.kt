@@ -228,7 +228,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             }.method(method, payload).build()
             val toolRequest = path.matches(Regex("/api/v1/nodes/[^/]+/tools(?:/.*)?"))
             val client = when {
-                path.nodeMaintenance() || method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
+                path == "/api/v1/bots/first" || path.nodeMaintenance() || method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
                 method in setOf("POST", "PATCH", "DELETE") &&
                     (path == "/api/v1/mcp-servers" || path.startsWith("/api/v1/mcp-servers/")) -> noReplayHttp
                 toolRequest -> toolsHttp
@@ -635,18 +635,29 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             path == "/api/v1/me/profile" && body?.has("preferred_timezone") == true ||
             path.startsWith("/api/v1/bots/") && body?.has("chat") == true)
         val memoryRead = method == "GET" && path.startsWith("/api/v1/bots/") && path.substringBefore('?').endsWith("/memory")
-        val owner = if (path.nodeMaintenance() || preference || memoryRead) ownerGeneration else null
+        val hostRequest = memoryRead || path == "/api/v1/bots/first" || path.startsWith("/api/v1/workspace")
+        val owner = if (path.nodeMaintenance() || preference || hostRequest) ownerGeneration else null
         val result = apiRequest(path, method, body, owner)
-        if (memoryRead && owner != ownerGeneration) throw SessionExpired()
+        if (hostRequest && owner != ownerGeneration) throw SessionExpired()
         return result
     }
 
-    private suspend fun apiRequest(path: String, method: String, body: JsonObject?, owner: Long?): JsonElement {
+    internal suspend fun saveHostChat(pai: HostPai, revision: String, body: JsonObject): HostPai {
+        val owner = ownerGeneration
+        val reply = apiRequest("/api/v1/bots/${pai.id}", "PATCH", body, owner, mapOf(
+            "X-Pai-Host-Epoch" to pai.epoch.toString(), "X-Pai-Host-Revision" to revision))
+        if (owner != ownerGeneration) throw SessionExpired()
+        return reply.asJsonObject.hostPai()
+    }
+
+    private suspend fun apiRequest(path: String, method: String, body: JsonObject?, owner: Long?,
+                                   extra: Map<String, String> = emptyMap()): JsonElement {
         require(path.startsWith("/api/") && !path.contains(".."))
         val sensitive = owner != null || path.startsWith("/api/v1/cloud/agents") || path == "/api/v1/cloud/preferences" ||
             path == "/api/v1/chat-resources" || (method == "PATCH" && body?.has("chat") == true)
         return authorized(replay = !sensitive || method == "GET" && !path.nodeMaintenance(), owner = owner) { token ->
             val headers = mutableMapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")
+            headers.putAll(extra)
             if (sensitive) headers["Cache-Control"] = "no-store"
             http.send(path, method, body?.toString(), headers).value
         }

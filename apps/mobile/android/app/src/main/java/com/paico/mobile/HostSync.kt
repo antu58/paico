@@ -18,7 +18,8 @@ internal enum class HostResult { Applied, Stale, Resync, Failed }
 
 /** One main-thread instance per authenticated login. Never restore a workspace cursor from disk. */
 internal class HostSync(val account: HostAccount) {
-    private var baseline: HostSnapshot? = null
+    var baseline by mutableStateOf<HostSnapshot?>(null)
+        private set
     private var request: HostRequest? = null
     private var generation by mutableLongStateOf(0L)
     private var forceFull = true
@@ -69,7 +70,8 @@ internal class HostSync(val account: HostAccount) {
             "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
             "notice.ready", "notice.closed", "notification.created", "notification.updated", "toast",
             "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot", "chat.stream.end",
-            "connector.updated", "project.updated", "token_usage.updated", "cloud_storage.updated",
+            "transfer.updated", "transfer.completed", "transfer.failed", "transfer.signal",
+            "attachment.updated", "schedule.updated", "connector.updated", "project.updated", "token_usage.updated", "cloud_storage.updated",
             MEMORY_SAVE_EVENT_TYPE -> Unit
             else -> {
                 forceFull = true
@@ -78,9 +80,14 @@ internal class HostSync(val account: HostAccount) {
         }
     }
 
-    fun begin(): HostRequest? {
-        if (retired || !connected || !foreground || request != null) return null
-        return HostRequest(account, generation, baseline?.cursor.takeUnless { forceFull }, current == null)
+    fun resync() {
+        forceFull = true
+        invalidate()
+    }
+
+    fun begin(workspace: Boolean = false, force: Boolean = false): HostRequest? {
+        if (retired || (!workspace && (!connected || !foreground)) || request != null) return null
+        return HostRequest(account, generation, baseline?.cursor.takeUnless { forceFull }, force || current == null)
             .also { request = it }
     }
 
@@ -99,7 +106,7 @@ internal class HostSync(val account: HostAccount) {
         forceFull = false
         invalidations = invalidations.filterKeys { it in snapshot.bots }
         baseline = snapshot
-        current = snapshot
+        current = snapshot.takeIf { foreground && connected }
         return HostResult.Applied
     }
 

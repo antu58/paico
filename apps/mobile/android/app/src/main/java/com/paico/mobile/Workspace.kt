@@ -984,6 +984,7 @@ class Repository(
         objectAt("/bots/${enc(id)}/sessions").rows("items").filter { it.str("deleting_at").isBlank() }.map(Conversation::from)
     internal suspend fun projectDetail(id: String) = Project.from(objectAt("/projects/${enc(id)}"))
     internal suspend fun groupDetail(id: String) = Group.from(objectAt("/project-groups/${enc(id)}"))
+    internal var hostClient: ((Account) -> HostClient)? = null
     private var registered = false
     suspend fun load(previous: Workspace? = null, refreshNodes: Boolean = false,
                      sessionIds: Set<String> = emptySet(), refreshIdentity: Boolean = true,
@@ -996,6 +997,9 @@ class Repository(
             registered = true
         }
         val old = previous?.takeIf { it.account?.user_id == identity.user_id && it.account.subject == identity.subject }
+        hostClient?.let { factory ->
+            return factory(identity).load(identity, old, refreshNodes, refreshProfile, refreshProjects, sessionIds)
+        }
         if (!old?.cursor.isNullOrBlank()) {
             val domains = buildList {
                 if (refreshNodes) add("nodes")

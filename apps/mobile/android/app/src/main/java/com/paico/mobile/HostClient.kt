@@ -1,0 +1,155 @@
+package com.paico.mobile
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import java.io.IOException
+
+internal class StaleHostRead : IOException()
+
+internal enum class FirstState { Idle, Sending, Checking, Rejected }
+
+/** One per login. Uses the repository's serialized read, never a second workspace stream. */
+internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extensions: HostExtensions) {
+    var first by mutableStateOf(FirstState.Idle)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+    var refreshing by mutableStateOf(false)
+        private set
+    var welcome by mutableStateOf(false)
+        private set
+
+    suspend fun load(identity: Account, old: Workspace?, nodes: Boolean, profile: Boolean,
+                     projects: Boolean, sessions: Set<String>): Workspace {
+        require(identity.user_id == sync.account.userId)
+        if (sync.baseline?.cursor != old?.cursor) sync.resync()
+        refreshing = true
+        try {
+            while (true) {
+                val ticket = sync.begin(workspace = true, force = nodes) ?: throw IOException()
+                val delta = ticket.cursor != null
+                val domains = buildList {
+                    if (ticket.force) addAll(listOf("onboarding", "nodes", "bots"))
+                    if (profile) add("profile")
+                    if (projects) add("projects")
+                }
+                val path = if (!delta) ticket.path else buildString {
+                    append("/api/v1/workspace/delta?since=").append(enc(ticket.cursor!!)).append("&message_limit=30")
+                    if (domains.isNotEmpty()) append("&domains=").append(domains.joinToString(","))
+                    if (sessions.isNotEmpty()) append("&session_ids=").append(sessions.sorted().joinToString(",") { enc(it) })
+                }
+                val reply = try {
+                    endpoint.request(path).asJsonObject
+                } catch (e: Exception) {
+                    sync.finish(ticket, null)
+                    if (delta && e is ApiFailure && e.status == 404) {
+                        sync.resync()
+                        continue
+                    }
+                    throw e
+                }
+                val before = sync.baseline?.onboarding?.stage
+                when (sync.finish(ticket, reply)) {
+                    HostResult.Resync -> continue
+                    HostResult.Stale -> throw StaleHostRead()
+                    HostResult.Failed -> {
+                        // Legacy history is readable, but never a source of onboarding or capabilities.
+                        if (old == null && reply.str("host_schema_version") != "1") {
+                            failed = true
+                            return mergeWorkspace(Workspace(account = identity), reply, full = true)
+                                .copy(cursor = null, defaultUploadNodeId = "")
+                        }
+                        throw IOException("Unavailable workspace")
+                    }
+                    HostResult.Applied -> Unit
+                }
+                val snapshot = requireNotNull(sync.baseline)
+                val base = if (delta) requireNotNull(old).copy(account = identity)
+                    else Workspace(account = identity, sessions = old?.sessions.orEmpty())
+                val merged = mergeWorkspace(base, reply, full = !delta)
+                if (before != null && before != HostStage.complete && snapshot.onboarding.stage == HostStage.complete) {
+                    welcome = true
+                    first = FirstState.Idle
+                }
+                failed = false
+                return merged.copy(defaultUploadNodeId = snapshot.defaultUploadNodeId.orEmpty(), cloudSetup = null,
+                    bots = merged.bots.map { it.copy(chat = null) },
+                    nodes = merged.nodes.map { node ->
+                        val host = snapshot.nodes.getValue(node.node_id)
+                        val managed = host.deviceType == "cloud"
+                        node.copy(name = host.name.ifBlank { host.id }, owned = host.owned, supports_agents = host.supportsAgents,
+                            supports_file_transfer = host.supportsFileTransfer && !managed,
+                            supports_terminal = host.supportsTerminal && !managed,
+                            supports_remote_desktop = host.supportsRemoteDesktop && !managed,
+                            agent_probes = if (managed) emptyList() else node.agent_probes,
+                            agents = if (managed) emptyList() else node.agents,
+                            node_update = node.node_update?.takeIf { host.selfUpdate && host.owned })
+                    })
+            }
+        } catch (e: StaleHostRead) {
+            throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed = true
+            sync.resync()
+            throw e
+        } finally {
+            refreshing = false
+        }
+    }
+
+    fun consumeWelcome() { welcome = false }
+
+    suspend fun createFirst(hostId: String, input: String) {
+        val state = sync.current?.onboarding ?: return
+        val name = input.trim()
+        if (first == FirstState.Sending || first == FirstState.Checking || !state.canCreateFirst ||
+            hostId !in state.readyHostNodeIds || !validPaiName(name)) return
+        first = FirstState.Sending
+        try {
+            val result = endpoint.request("/api/v1/bots/first", "POST", json("name" to name, "host_node_id" to hostId)).asJsonObject
+            require(result.obj("bot")?.hostPai()?.hostId == hostId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is ApiFailure && (e.status == 400 || e.body.str("code") in setOf("HOST_NOT_FOUND",
+                    "HOST_UNSUPPORTED", "PAI_HOST_OFFLINE", "HOST_AGENT_UNAVAILABLE"))) {
+                first = FirstState.Rejected
+                return
+            }
+        } finally {
+            if (first == FirstState.Sending) {
+                first = FirstState.Checking
+                sync.resync()
+            }
+        }
+    }
+
+    suspend fun saveChat(snapshot: HostSnapshot, botId: String, choice: HostChat?) {
+        require(sync.current === snapshot)
+        val pai = snapshot.bots.getValue(botId)
+        val host = snapshot.nodes.getValue(pai.hostId)
+        require(host.chatChoices.isNotEmpty())
+        val chat = choice?.let {
+            require(host.chatChoices.any { agent -> agent.engine == it.engine })
+            val models = host.probes.single { probe -> probe.engine == it.engine }.models
+            val model = models.singleOrNull { model -> model.id == it.model }
+            require(it.model.isEmpty() || model != null)
+            require(it.thinking.isEmpty() || model?.supported_thinking_levels?.contains(it.thinking) == true)
+            json("engine" to it.engine, "model" to it.model, "thinking" to it.thinking)
+        }
+        try {
+            val saved = (endpoint as AuthClient).saveHostChat(pai, host.revision, json("chat" to chat))
+            require(saved.id == pai.id && saved.hostId == pai.hostId && saved.epoch == pai.epoch)
+        } finally {
+            if (sync.current === snapshot) sync.resync()
+        }
+    }
+}
+
+internal fun validPaiName(value: String) = value.trim().let {
+    it.codePointCount(0, it.length) in 1..60 && it.none(Char::isISOControl)
+}

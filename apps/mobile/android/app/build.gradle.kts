@@ -45,6 +45,7 @@ android {
         testApplicationId = "$appId.test"
         testInstrumentationRunner = "com.paico.mobile.IsolatedAndroidJUnitRunner"
         buildConfigField("boolean", "UI_TEST_STORAGE", "false")
+        buildConfigField("boolean", "HOST_V1", "false")
     }
 
     buildTypes {
@@ -53,6 +54,7 @@ android {
             applicationIdSuffix = ".uitest"
             matchingFallbacks += "debug"
             buildConfigField("boolean", "UI_TEST_STORAGE", "true")
+            buildConfigField("boolean", "HOST_V1", (providers.gradleProperty("paiHostV1").orNull == "true").toString())
         }
         release {
             isMinifyEnabled = false
