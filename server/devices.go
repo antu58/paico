@@ -184,9 +184,20 @@ func (a *app) updateNode(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, cleanTelemetryRow(one(ctx, a.db, "SELECT "+nodeColumns+" FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node), cleanNodeRow))
 }
 
+func ownedDeviceType(ctx context.Context, q querier, p actor, node string) string {
+	var kind string
+	err := q.QueryRowContext(ctx, "SELECT device_type FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, node, p.Subject).Scan(&kind)
+	require(err != sql.ErrNoRows, 404, "device not found")
+	must(err)
+	return kind
+}
+
 // Caller holds account lock.
 func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string, i input) {
-	require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, node, p.Subject), 404, "device not found")
+	deviceType := ownedDeviceType(ctx, t, p, node)
+	if i["default_worker_engine"] != nil {
+		requireUnmanaged(deviceType, node)
+	}
 	if raw, ok := i["auto_update"]; ok { // Legacy preference: validate but never enable.
 		require(string(raw) == "true" || string(raw) == "false", 400, "invalid update preference")
 		require(a.owner(ctx, t, p), 403, "owner required")
@@ -199,7 +210,6 @@ func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string,
 	if _, ok := i["default_worker_engine"]; !ok {
 		return
 	}
-	require(node != "cloud", 409, "managed device")
 	engine := configString(i, "default_worker_engine")
 	if engine == "" {
 		exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine IS NOT NULL", p.UserID, node)
@@ -217,7 +227,14 @@ func (a *app) agentReady(ctx context.Context, q querier, user, node, engine stri
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(user, node)]
 	a.nodesMu.Unlock()
-	if n == nil || !allowedEngine[engine] || n.expiresAt.Load() <= time.Now().UnixNano() {
+	if n == nil || n.expiresAt.Load() <= time.Now().UnixNano() {
+		return false
+	}
+	if n.TrustedCloud {
+		return engine == protocol.ManagedEngine && exists(ctx, q, `SELECT FROM agent_nodes n JOIN node_agents a ON (n.user_id,n.id)=(a.user_id,a.node_id)
+			WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$3 AND n.online AND n.device_type='cloud' AND a.engine='managed' AND a.enabled AND a.ready`, user, node, n.generation)
+	}
+	if !allowedEngine[engine] {
 		return false
 	}
 	// Personal device discovery is independent of the startup enable
@@ -231,18 +248,14 @@ func (a *app) agentReady(ctx context.Context, q querier, user, node, engine stri
 
 // Device capabilities are available only to the owning human principal.
 func (a *app) requireDevice(ctx context.Context, p actor, node, capability string) {
-	require(validNode.MatchString(node) && node != "cloud", 400, "invalid device")
-	require(exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3 AND "+capability, p.UserID, node, p.Subject), 403, "device capability unavailable")
+	require(validNode.MatchString(node), 400, "invalid device")
+	require(exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3 AND (device_type<>'cloud' OR host_protocol=1 AND $4) AND "+capability, p.UserID, node, p.Subject, capability == "supports_file_transfer"), 403, "device capability unavailable")
 }
 
 func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
-	require(validNode.MatchString(node) && exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node), 404, "device not found")
+	require(validNode.MatchString(node), 404, "device not found")
 	var deviceType string
-	must(a.db.QueryRowContext(ctx, "SELECT device_type FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node).Scan(&deviceType))
-	if deviceType == "cloud" && r.Method != "GET" {
-		panic(hostError{"HOST_MANAGED", node, false})
-	}
 	clean := func(row map[string]json.RawMessage) {
 		var engine string
 		_ = json.Unmarshal(row["engine"], &engine)
@@ -257,6 +270,7 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 		cleanAgentRow(row, "user")
 	}
 	if r.Method == "GET" {
+		deviceType = ownedDeviceType(ctx, a.db, p, node)
 		jsonOut(w, 200, cleanTelemetryRows(many(ctx, a.db, `SELECT * FROM node_agents WHERE user_id=$1 AND node_id=$2 ORDER BY name,engine,id`, p.UserID, node), clean))
 		return
 	}
@@ -264,11 +278,12 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 	created := false
 	if r.Method == "POST" {
 		key = id()
-	} else {
-		safeID(key)
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
+		deviceType = ownedDeviceType(ctx, t, p, node)
+		requireUnmanaged(deviceType, node)
+		safeID(key)
 		defer a.markHostReady(ctx, t, p, node)
 		if r.Method == "DELETE" {
 			guardAgent(ctx, t, p.UserID, node, key, "")
@@ -413,7 +428,7 @@ func validAgentKind(kind string) bool {
 }
 func (a *app) deleteNode(w http.ResponseWriter, r *http.Request) {
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
-	require(validNode.MatchString(node) && node != "cloud" && !strings.HasPrefix(node, "browser-"), 409, "CLOUD_NODE_PROTECTED: 云电脑不可删除")
+	require(validNode.MatchString(node) && !strings.HasPrefix(node, "browser-"), 400, "invalid device")
 	require(!exists(ctx, a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND node_id=$2 AND status IN ('queued','running','waiting_user')", p.UserID, node), 409, "NODE_BUSY: 设备有活动任务")
 
 	// Serialize deletion with WS registration, and close the old connection

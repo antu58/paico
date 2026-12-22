@@ -24,7 +24,6 @@ func (a *app) personalAgentNode(r *http.Request) *nodeConn {
 	a.requireOwner(r)
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
 	require(validNode.MatchString(node), 404, "device not found")
-	require(node != "cloud", 403, "AGENT_PROBE_FORBIDDEN: 云电脑不支持远程扫描")
 	var owner, generation, deviceType string
 	var online, supported bool
 	err := a.db.QueryRowContext(ctx, `SELECT owner_subject,COALESCE(connection_id,''),device_type,online,supports_agents
@@ -32,6 +31,7 @@ func (a *app) personalAgentNode(r *http.Request) *nodeConn {
 	require(!errors.Is(err, sql.ErrNoRows), 404, "device not found")
 	must(err)
 	require(owner == p.Subject, 403, "device owner mismatch")
+	requireUnmanaged(deviceType, node)
 	require(supported && (deviceType == "desktop" || deviceType == "server"), 409, "AGENT_PROBE_UNAVAILABLE: 该设备不支持 Agent")
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(p.UserID, node)]

@@ -129,7 +129,7 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, proje
 		}
 		available := []string{}
 		for _, kind := range nodes[idx].Engines {
-			if allowedEngine[kind] && nodes[idx].Online && a.agentReady(ctx, q, p.UserID, nodes[idx].ID, kind, true) {
+			if nodes[idx].Online && a.agentReady(ctx, q, p.UserID, nodes[idx].ID, kind, true) {
 				available = append(available, kind)
 			}
 		}

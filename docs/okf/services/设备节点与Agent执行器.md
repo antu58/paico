@@ -1,10 +1,13 @@
 ---
 type: Service
 title: "设备节点与Agent执行器"
-description: "托管工具箱、工作文件夹授权、设备手动更新与额度、云电脑隔离、执行回执与远程能力。"
+description: "Host v1 接入、受信托管宿主、设备工具与目录授权、执行回执与远程能力。"
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
+  - id: managed-host
+    resource: "本仓库 server/managed_host.go、server/workers.go、server/host_projection.go、server/device_tools.go、server/devices.go、server/routing.go、server/cloud_uploads.go、server/workspace.go、server/managed_host_test.go"
+    title: "托管授权、只读投影、节点派工与扩展隔离测试"
   - id: host
     resource: "本仓库 packages/host、packages/protocol/host.go、packages/protocol/testdata/host-v1、server/host_state.go、server/host_link.go、server/host_turn.go、server/host_projection.go、server/host_api.go、node-runner/host.go、runtime/bot-runtime/host.mjs"
     title: "节点连接、宿主协议样本与独立判定"
@@ -49,7 +52,7 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-22T14:07:00Z"
+  at: "2026-12-22T15:37:12Z"
 ---
 
 # 节点体系与生命周期
@@ -67,6 +70,14 @@ generated:
 - **设备节点（`desktop` / `server` / `ios` / `android`）**：桌面端与独立服务器通过出站 WebSocket（`node-runner`）维持在线态；iOS / Android 登录或回前台自动注册为移动设备节点；原生客户端通过同一节点 WS 信令契约实现 P2P 收发。桌面/服务器与移动设备断线保留登记。
 - **在线浏览器（`device_type=browser, ephemeral=true`）**：纯 Web 的 SSE 会话附浏览器 ID 与展示名，由通知服务与内存 presence 维护；15 秒服务端保活，断连 3 秒宽限，45 秒超时自动删除。远程能力均为 false，不能删除、关联项目或作为传输目标，PostgreSQL 不保存记录，也不支持修改设备名称。
 - **移除设备**：个人设备若未承载派派，且无活动 Worker 或未完成传输，均可随时硬删除（同步清理节点 Agent）；若该设备后续重新登录，则按全新节点记录重新注册并生成新的 `created_at`，其他在线端实时可见。
+
+## 受信托管宿主
+
+Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_TRUSTED_MANAGED_HOST_SECRET`。除本人网关身份外，`/ws/node` 还须提供一次性 `X-Pai-Managed-Host`，绑定账号、主体、设备、类型和过期时间，续期再绑定连接代次。详见[签发格式](../../../server/README.md#受信托管宿主可选)。节点名或固定 ID 不构成授权。[^managed-host]
+
+`cloud` 宿主只用 `engines:["managed"]` 或空数组上报可用性。心跳省略不改，重连重验。派派使用只读默认项；CLI、探测、Agent 和引擎配置受 `409 HOST_MANAGED` 保护。对话、记忆读取和双向跨节点 Worker 复用 Host v1 权限与任务绑定。本人可使用同代设备工具，支持传输的节点可作上传目标，离线不改投。[^managed-host]
+
+`PAICO_ONBOARDING_EXTENSIONS` 按账号声明工作台入口。原有五项和独立键 `node.list.banner` 均缺省为 false，不替代操作授权。[^managed-host]
 
 ## 云电脑独立容器
 
@@ -228,6 +239,7 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 [^agy-models]: `node-runner/agent_probe.go`、`node-runner/main.go`、`packages/protocol/agy.go`、`server/agy_preferences.go`、`server/devices.go`、`server/routing.go`。
 [^devices]: `server/codex_reset_credits.go`、`server/devices.go`、`server/cloud_agents.go`、`server/routing.go`、`server/workers.go`、`server/worker_decisions.go`、`server/activity_transitions.go`、`server/workspace_config.go`、`server/worker_commands.go`、`server/shared_node.go`、`server/transfers.go`、`server/device_sessions.go`、`server/quota.go`、`server/telemetry.go`、`server/node_lookup.go`、`server/migrations/001_initial.sql`、`server/browser_presence.go`、`server/notification/service.go`、`server/README.md`。
 [^container]: `node-runner/user_container.go`、`node-runner/container_turn.go`、`node-runner/shared_workspace.go`、`node-runner/user-sandbox.Dockerfile`、`node-runner/user_container_test.go`。
+[^managed-host]: `server/managed_host.go` 校验签名并核销授权；`server/managed_host_test.go` 覆盖双连接、只读门禁、工具与扩展位。
 [^host]: `packages/host/connection.go`、`packages/host/worker.go`、`packages/protocol/host.go`、`packages/protocol/testdata/host-v1/`、`server/host_state.go`、`server/host_link.go`、`server/host_turn.go`、`node-runner/host.go`、`runtime/bot-runtime/host.mjs`。
 [^runner]: `node-runner/telemetry.go`、`node-runner/codex_reset_credits.go`、`node-runner/worker_report.go`、`server/task_reports.go`、`node-runner/worker_commit.go`、`node-runner/cloud_paths.go`、`node-runner/worker_summary.go`、`node-runner/project_root.go`、`node-runner/codex_reset_credits.go`、`node-runner/telemetry.go`、`node-runner/shared_host.go`、`node-runner/main.go`、`node-runner/router_bot.go`、`node-runner/worker_sessions.go`、`node-runner/worker_queue.go`、`node-runner/worker_state.go`、`node-runner/worker_skills.go`、`node-runner/proc_unix.go`、`node-runner/proc_windows.go`、`packages/protocol/protocol.go`、`packages/protocol/worker_question.go`、`packages/protocol/telemetry/`。
 [^notify]: [工作台事件广播与通知服务](工作台事件广播与通知服务.md)。

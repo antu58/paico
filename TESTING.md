@@ -40,6 +40,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 python3 -m unittest discover -s deploy
 ```
 
+[受信托管宿主](server/README.md#受信托管宿主可选)：隔离 PostgreSQL 16 跑 `go test -race -count=1 -v ./server -run '^Test(HostManaged.*|HostOnboardingSamples|DeviceToolsWebSocket|RemoteAgentProbeRPC|ManageNodeCLI|NullableUploadTarget)$'`。合成签发检查默认拒绝、身份与设备绑定、重放和同代续期、心跳与重连、只读门禁、设备工具登录/退出、上传目标、六个扩展位逐项隔离；双 WS 检查首建、后续建派、对话记忆、离线拒收、双向派工与任务终态。不使用真实账号或密钥。
+
 检查未知 CLI、版本变更、原生读写与命令请求被拒；宿主断线后 409、同键重放、队列失效、在线只读记忆不进工作台，以及 H1 派工到 E2 后撤销文件夹授权。`TestSessionAttachmentsPostgres` 验证本轮附件只传引用、重试复用及删除撤销；`TestFoundationAdmissionAndAgyRouting` 验证原卡授权和独立设备派工。`TestCoreWithoutCloud` 反查开户、表列、API 和内部代理；旧云专属用例由商业版承接。下方旧云客户端场景仅供迁移对照。
 
 ## 分组索引

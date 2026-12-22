@@ -1,0 +1,327 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/antu58/paico/packages/host"
+	"github.com/antu58/paico/packages/protocol"
+	"github.com/gorilla/websocket"
+)
+
+func signedHost(key string, p actor, node, gen string, exp int64) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	body := enc(mustJSON(map[string]any{"subject": p.Subject, "user_id": p.UserID, "node_id": node, "device_type": "cloud", "jti": id(), "exp": exp, "connection_id": gen}))
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte("paico/managed-host/v1." + body))
+	return body + "." + enc(mac.Sum(nil))
+}
+
+func managedRegister(user, node string) protocol.Message {
+	return protocol.Message{Type: "register", UserID: user, NodeID: node, Name: node, HostProtocol: 1,
+		Capabilities: &protocol.DeviceCapabilities{DeviceType: "cloud", SupportsAgents: true, SupportsFileTransfer: true, MCPCapabilities: json.RawMessage("[]")}, Engines: []string{"managed"}}
+}
+
+func TestHostManagedAdmission(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	p := f.p
+	key := id()
+	const node = "pool-1"
+	exp := time.Now().Add(time.Minute).Unix()
+	token := signedHost(key, p, node, "", exp)
+	register := managedRegister(p.UserID, node)
+	register.Tools = []protocol.DeviceTool{{ID: "github", Installed: true, Name: "private-diagnostic"}}
+	srv := httptest.NewServer(f.h)
+	defer srv.Close()
+	dial := func(token string, status int) *websocket.Conn {
+		t.Helper()
+		h := f.headers(p.Subject, "nodeSocket")
+		if token != "" {
+			h.Set("X-Pai-Managed-Host", token)
+		}
+		ws, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/node", h)
+		if resp == nil || resp.StatusCode != status || (err == nil) != (status == 101) {
+			t.Fatalf("want %d, got %v", status, err)
+		}
+		resp.Body.Close()
+		return ws
+	}
+	reject := func(token string, m protocol.Message) {
+		t.Helper()
+		ws := dial(token, 101)
+		defer ws.Close()
+		must(ws.WriteJSON(m))
+		must(ws.SetReadDeadline(time.Now().Add(2 * time.Second)))
+		if err := ws.ReadJSON(&protocol.Message{}); !websocket.IsCloseError(err, websocket.ClosePolicyViolation) {
+			t.Fatalf("expected policy close: %v", err)
+		}
+	}
+	t.Setenv("PAICO_TRUSTED_MANAGED_HOST_SECRET", "")
+	dial(token, 403)
+	reject("", register)
+	physical := managedRegister(p.UserID, node)
+	physical.Capabilities.DeviceType = "desktop"
+	reject("", physical)
+	t.Setenv("PAICO_TRUSTED_MANAGED_HOST_SECRET", key)
+	reject("", register)
+	dial(signedHost(id(), p, node, "", exp), 403)
+	dial(signedHost(key, p, node, "", time.Now().Unix()), 403)
+	dial(signedHost(key, actor{UserID: id(), Subject: p.Subject}, node, "", exp), 403)
+	dial(signedHost(key, actor{UserID: p.UserID, Subject: "other"}, node, "", exp), 403)
+	reject(signedHost(key, p, "other", "", exp), register)
+	reject(signedHost(key, p, node, "", exp), physical)
+	foreign := register
+	foreign.UserID = id()
+	reject(signedHost(key, p, node, "", exp), foreign)
+	for _, engines := range [][]string{nil, {"claude"}, {"managed", "managed"}} {
+		m := register
+		m.Engines = engines
+		reject(signedHost(key, p, node, "", exp), m)
+	}
+	if exists(t.Context(), f.a.db, "SELECT FROM agent_nodes WHERE user_id=$1", p.UserID) {
+		t.Fatal("unauthorized registration")
+	}
+	assertProbeHTTP(t, f.call(p.Subject, "GET", "/nodes/"+node+"/tools", "listDeviceTools", ""), 404, "")
+	ws := dial(token, 101)
+	defer ws.Close()
+	dial(token, 403)
+	register.Engines = []string{}
+	must(ws.WriteJSON(register))
+	r := readAgentProbeFrame(t, ws)
+	if r.Type != "registered" || r.HostProtocol != 1 {
+		t.Fatal("register")
+	}
+	syncFrame := readAgentProbeFrame(t, ws)
+	must(ws.WriteJSON(hostEnvelope(protocol.HostState, syncFrame, protocol.HostStatePayload{RuntimeReady: true, Bots: []protocol.HostBotState{}})))
+	renew := func(grant string, status int) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/v1/nodes/"+node+"/renew-connection", strings.NewReader(`{"connection_id":"`+r.ConnectionID+`"}`))
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header = f.headers(p.Subject, "renewNodeConnection")
+		if grant != "" {
+			req.Header.Set(managedHeader, grant)
+		}
+		w := httptest.NewRecorder()
+		f.h.ServeHTTP(w, req)
+		assertProbeHTTP(t, w, status, "")
+	}
+	renew("", 403)
+	renew(signedHost(key, p, node, "", exp+30), 403)
+	grant := signedHost(key, p, node, r.ConnectionID, exp+30)
+	renew(grant, 204)
+	renew(grant, 403)
+	check := func(engines []string, ready bool) {
+		t.Helper()
+		must(ws.WriteJSON(protocol.Message{Type: "heartbeat", Engines: engines}))
+		if readAgentProbeFrame(t, ws).Type != "heartbeat" {
+			t.Fatal("heartbeat")
+		}
+		row := platformObject(t, f.call(p.Subject, "GET", "/nodes/"+node, "getNode", ""))
+		agents := row["agents"].([]any)
+		if row["host_ready"] != ready || row["host_attached"] != true || row["all_agents_disabled"] != false || row["default_chat_engine"] != map[bool]any{true: "managed"}[ready] || len(agents) != 1 || len(row["agent_probes"].([]any)) != 0 {
+			t.Fatal(row)
+		}
+		a := agents[0].(map[string]any)
+		if a["engine"] != "managed" || a["enabled"] != true || a["name"] != "平台智能体" || a["auth_status"] != "not_required" || a["ready"] != ready || a["model"] != "" || a["thinking"] != "" {
+			t.Fatal(a)
+		}
+		caps := row["capabilities"].(map[string]any)
+		if len(caps) != 9 {
+			t.Fatal(caps)
+		}
+		for k, v := range caps {
+			if v != (k == "chat" || k == "worker" || k == "memory_read") {
+				t.Fatal(caps)
+			}
+		}
+	}
+	check(nil, false)
+	check([]string{"managed"}, true)
+	check(nil, true)
+	check([]string{}, false)
+	check([]string{"managed"}, true)
+	t.Run("DeviceTools", func(t *testing.T) { checkDeviceTools(t, f, ws, node, register.Tools[0]) })
+	var agent string
+	must(f.a.db.QueryRow("SELECT id FROM node_agents WHERE node_id=$1", node).Scan(&agent))
+	for _, tc := range []struct{ method, path, op, body string }{
+		{"GET", "/cli/codex", "getNodeCLI", ""}, {"POST", "/cli/codex", "manageNodeCLI", `{"action":"install"}`},
+		{"POST", "/probe-agents", "probeNodeAgents", "{}"}, {"POST", "/agents", "createNodeAgent", `{"engine":"codex"}`},
+		{"PATCH", "/agents/" + agent, "updateNodeAgent", `{"enabled":false}`}, {"DELETE", "/agents/" + agent, "deleteNodeAgent", ""},
+		{"PATCH", "", "updateNode", `{"default_worker_engine":""}`},
+	} {
+		assertProbeHTTP(t, f.call(p.Subject, tc.method, "/nodes/"+node+tc.path, tc.op, tc.body), 409, "HOST_MANAGED")
+	}
+	target := func(subject string, status int) {
+		assertProbeHTTP(t, f.call(subject, "PATCH", "/account/upload-target", "updateUploadTarget", `{"node_id":"pool-1"}`), status, "")
+	}
+	target("other", 404)
+	target(p.Subject, 200)
+	transfer := func(status int) {
+		assertProbeHTTP(t, f.call(p.Subject, "POST", "/transfers", "createTransfer", `{"target_node_id":"pool-1","file_name":"note.txt","file_size":0,"sha256":"`+digest("")+`"}`), status, "")
+	}
+	transfer(201)
+	ws.Close()
+	queueEventually(t, func() bool {
+		return exists(t.Context(), f.a.db, `SELECT FROM agent_nodes WHERE id=$1 AND NOT online`, node)
+	})
+	snapshot := func() any {
+		return platformObject(t, f.call(p.Subject, "GET", "/workspace", "workspaceSnapshot", ""))["default_upload_node_id"]
+	}
+	transfer(409)
+	if snapshot() != node {
+		t.Fatal("offline preference lost")
+	}
+	reconnected := dial(signedHost(key, p, node, "", exp), 101)
+	defer reconnected.Close()
+	register.Capabilities.SupportsFileTransfer = false
+	must(reconnected.WriteJSON(register))
+	if readAgentProbeFrame(t, reconnected).Type != "registered" || !exists(t.Context(), f.a.db, "SELECT FROM node_agents WHERE node_id=$1 AND id=$2 AND NOT ready", node, agent) {
+		t.Fatal("reconnect must re-establish readiness and preserve the agent ID")
+	}
+	target(p.Subject, 404)
+	assertProbeHTTP(t, f.call(p.Subject, "DELETE", "/nodes/"+node, "deleteNode", ""), 204, "")
+	if snapshot() != nil {
+		t.Fatal("removed preference")
+	}
+}
+
+func TestHostManagedExtensions(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	read := func(subject string) map[string]any {
+		v := platformObject(t, f.call(subject, "GET", "/workspace", "workspaceSnapshot", ""))
+		return v["onboarding"].(map[string]any)["extensions"].(map[string]any)
+	}
+	keys := []string{"host_acquisition", "node_detail", "account_extensions", "file_destinations", "operations_panels", "node.list.banner"}
+	for _, enabled := range append([]string{""}, keys...) {
+		raw := ""
+		if enabled != "" {
+			raw = string(mustJSON(map[string]map[string]bool{f.p.UserID: {enabled: true}}))
+		}
+		t.Setenv("PAICO_ONBOARDING_EXTENSIONS", raw)
+		f.a.extensions = configuredExtensions()
+		for _, subject := range []string{f.p.Subject, "another"} {
+			got := read(subject)
+			if len(got) != len(keys) {
+				t.Fatal(got)
+			}
+			for _, k := range keys {
+				if got[k] != (subject == f.p.Subject && k == enabled) {
+					t.Fatal(k, got)
+				}
+			}
+		}
+	}
+}
+
+func TestHostManagedLoop(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	ctx, p, a := t.Context(), f.p, f.a
+	key := id()
+	t.Setenv("PAICO_TRUSTED_MANAGED_HOST_SECRET", key)
+	srv := httptest.NewServer(f.h)
+	t.Cleanup(srv.Close)
+	jobs := make(chan protocol.Job, 2)
+	connect := func(node, target, engine string) func() {
+		h := f.headers(p.Subject, "nodeSocket")
+		m := managedRegister(p.UserID, node)
+		if engine == "managed" {
+			h.Set(managedHeader, signedHost(key, p, node, "", time.Now().Add(time.Minute).Unix()))
+		} else {
+			m.Capabilities.DeviceType = "desktop"
+			m.Engines = []string{engine}
+			m.NodeVersion = currentTestNode
+			m.AgentProbes = &[]protocol.AgentProbeStatus{{Engine: engine, Found: true, Available: true, Runnable: true, Managed: true, SupportsChat: true, Status: "ready", Version: "2.1.1"}}
+		}
+		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/node", h)
+		must(err)
+		c := host.NewConnection(ws, p.UserID, node)
+		must(c.Send(m))
+		r := readAgentProbeFrame(t, ws)
+		child, cancel := context.WithCancel(ctx)
+		rt := host.Runtime{Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == engine }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []host.Change, error) {
+			if d.Engine != engine {
+				return "", nil, errors.New("wrong turn engine")
+			}
+			v, err := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", OperationID: digest(d.MessageID), Args: mustJSON(map[string]any{"node_id": target, "task": "check files", "need_callback": false})})
+			if err != nil || !v.OK {
+				return "", nil, errors.New("dispatch denied")
+			}
+			return "completed", []host.Change{{Body: "中文周报"}}, nil
+		}}
+		k, err := host.NewKernel(child, t.TempDir(), srv.URL, p.UserID, node, r.ConnectionID, rt, c.Send)
+		must(err)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			defer k.Close()
+			_ = c.Run(child, host.Loop{Handle: k.Handle, Dispatch: func(j protocol.Job, _ *protocol.SecretBox) {
+				jobs <- j
+				_ = c.Send(protocol.Message{Type: protocol.WorkerResult, WorkerID: j.ID, Status: "succeeded", Log: "checked"})
+			}})
+		}()
+		stop := sync.OnceFunc(func() {
+			cancel()
+			c.Close()
+			<-done
+			queueEventually(t, func() bool {
+				return !exists(context.Background(), a.db, "SELECT FROM agent_nodes WHERE id=$1 AND online", node)
+			})
+		})
+		t.Cleanup(stop)
+		queueEventually(t, func() bool { h := a.hosts(ctx, a.db, p)[node]; return h != nil && h.project().Ready })
+		return stop
+	}
+	stop := connect("pool", "desk", "managed")
+	connect("desk", "pool", "claude")
+	call := func(method, path, op, body string, status int) map[string]any {
+		t.Helper()
+		w := f.call(p.Subject, method, path, op, body)
+		assertProbeHTTP(t, w, status, "")
+		return platformObject(t, w)
+	}
+	first := call("POST", "/bots/first", "createFirstPai", `{"name":"禾","host_node_id":"pool"}`, 201)
+	bot, session := first["bot"].(map[string]any)["id"].(string), first["session_id"].(string)
+	add := func(node string) string {
+		return call("POST", "/bots", "create_bots", `{"name":"派`+node+`","summary":"翻译","persona":"双语","host_node_id":"`+node+`"}`, 201)["id"].(string)
+	}
+	add("pool")
+	desk := add("desk")
+	run := func(bot, session, target, engine string) {
+		t.Helper()
+		queueEventually(t, func() bool { return a.hostBot(ctx, a.db, p, bot)["online"] == true })
+		call("POST", "/bots/"+bot+"/chat", "plainChat", `{"session_id":"`+session+`","message":"dispatch 中文周报","client_message_id":"`+id()+`"}`, 202)
+		select {
+		case j := <-jobs:
+			if j.NodeID != target || j.Engine != engine || j.BotID != bot || j.TaskID == "" {
+				t.Fatal("wrong worker route")
+			}
+			queueEventually(t, func() bool {
+				return exists(ctx, a.db, `SELECT FROM workers w JOIN items i ON i.id=w.task_id AND i.user_id=w.user_id WHERE w.id=$1 AND w.session_id=$2 AND w.status='succeeded' AND EXISTS(SELECT FROM session_messages WHERE session_id=$2 AND role='assistant' AND content='completed')`, j.ID, session)
+			})
+		case <-time.After(5 * time.Second):
+			t.Fatal("no dispatch to " + target)
+		}
+	}
+	run(bot, session, "desk", "claude")
+	run(desk, call("POST", "/bots/"+desk+"/sessions", "createChatSession", "{}", 201)["id"].(string), "pool", "managed")
+	path := "/bots/" + bot
+	queueEventually(t, func() bool {
+		w := f.call(p.Subject, "GET", path+"/memory", "getMemory", "")
+		return w.Code == 200 && w.Header().Get("Cache-Control") == "private, no-store" && strings.Contains(w.Body.String(), "中文周报")
+	})
+	foregroundTestAPI{t: t, a: a, p: p}.call(a.memory, "PUT", bot, "{}", "", 405)
+	assertProbeHTTP(t, f.call(p.Subject, "PATCH", path, "update_bots", `{"chat":{"engine":"claude"}}`), 409, "HOST_MANAGED")
+	stop()
+	assertProbeHTTP(t, f.call(p.Subject, "PATCH", path, "update_bots", `{"chat":null}`), 409, "HOST_MANAGED")
+	assertProbeHTTP(t, f.call(p.Subject, "GET", path+"/memory", "getMemory", ""), 409, "PAI_HOST_OFFLINE")
+	assertProbeHTTP(t, f.call(p.Subject, "POST", path+"/chat", "plainChat", `{"session_id":"`+session+`","message":"offline","client_message_id":"off"}`), 409, "PAI_HOST_OFFLINE")
+}
