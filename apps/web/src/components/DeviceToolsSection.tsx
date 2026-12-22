@@ -8,6 +8,7 @@ import {loginPoll} from "./loginPoll";
 import {desktop} from "../desktop";
 import type {Lang} from "../preferences";
 import {DialogActions, Modal} from "./overlays";
+import {DeviceSectionHelp} from "./AgentHelp";
 import {Section} from "./ui";
 import "./device-tools.css";
 
@@ -114,7 +115,13 @@ export function DeviceToolsSection({client,node,lang,offline}:Props) {
       setResult({base:current.current,tools:value.tools}); close();
     } catch { setError(t("断开失败，请重试。","Could not disconnect. Try again.")); setBusy(false); }
   }
-  return <Section title={t("第三方工具","Third-Party Tools")}>
+  return <Section title={t("第三方工具","Third-Party Tools")} action={
+    <DeviceSectionHelp lang={lang} label={t("第三方工具使用说明", "About third-party tools")}
+      title={t("第三方工具有什么用？", "What do third-party tools do?")}>
+      <p>{t("连接后，派派可以在这台电脑上按你授权的范围使用 GitHub 等第三方服务。",
+        "Once connected, Pai can use services like GitHub on this computer within the permissions you grant.")}</p>
+    </DeviceSectionHelp>
+  }>
     {!tools?.length && <p className="section-empty">{t("暂时无法获取工具状态","Tool status unavailable")}</p>}
     {tools?.map(tool=><div className="device-tool" key={tool.id}>
       {tool.id==="github" ? <ServiceMark provider={tool.id}/> : <Plug size={17} aria-hidden/>}

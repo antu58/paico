@@ -441,8 +441,11 @@ struct DeviceToolsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SkiffSectionHeader(p.text("第三方工具", "Third-Party Tools"))
-                .accessibilityIdentifier("device-tools-heading")
+            DeviceHelpHeading(title: p.text("第三方工具", "Third-Party Tools"),
+                label: p.text("第三方工具使用说明", "About third-party tools"),
+                question: p.text("第三方工具有什么用？", "What do third-party tools do?"),
+                message: p.text("连接后，派派可以在这台电脑上按你授权的范围使用 GitHub 等第三方服务。", "Once connected, Pai can use services like GitHub on this computer within the permissions you grant."),
+                identifier: "device-tools-heading")
             if let tools = node.tools, !tools.isEmpty {
                 ForEach(Array(tools.enumerated()), id: \.offset) { _, tool in
                     toolCard { row(tool) }

@@ -106,7 +106,7 @@ it("working folders: native-only edits, embedded summary and account isolation",
  const notify=vi.fn();
  const draw=(local:boolean,userId:string)=>act(async()=>root.render(<WorkingFoldersPanel lang="zh" userId={userId} local={local} embedded onStateChange={notify} folders={["/demo/remote"]}/>));
  await draw(false,"a");
- expect(list).not.toHaveBeenCalled();expect(host.querySelector("button")).toBeNull();expect(host.textContent).toContain("请在这台电脑上选择文件夹");
+ expect(list).not.toHaveBeenCalled();expect(host.querySelector("button:not(.agent-help)")).toBeNull();expect(host.textContent).toContain("请在这台电脑上选择文件夹");
  await draw(true,"a");
  expect(host.textContent).not.toContain("/demo/remote");expect(notify).toHaveBeenLastCalledWith({count:1,loading:false});
  await act(async()=>host.querySelector<HTMLButtonElement>(".working-folders .secondary")!.click());
@@ -129,10 +129,12 @@ it("692 only lists on the local Mac and never infers child folder access",async(
    folderPermissionsList:list,folderPermissionCheck:check} as unknown as DesktopBridge;
  const draw=(node:typeof mac)=>act(async()=>root.render(<NodeView node={node} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
  await draw({...mac,node_id:"remote",working_folders:["/Demo/Remote"]});
- expect(host.querySelector(".working-folders button")).toBeNull();
+ expect([...host.querySelectorAll(".working-folders button")].map(b=>b.getAttribute("aria-label"))).toEqual(["工作文件夹使用说明"]);
  await draw(seed.nodes.find(n=>n.type==="cloud")!);
+ expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual(["第三方工具使用说明"]);
  expect(list).not.toHaveBeenCalled();
  await draw(mac);
+ expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual(["工作文件夹使用说明","智能体使用说明","第三方工具使用说明"]);
  expect(list).toHaveBeenCalledOnce();
  expect(host.querySelector(".working-folders + .folder-permissions-setting")?.textContent).toContain("访问被拒绝");
  expect(host.querySelector(".working-folder")?.textContent).toContain("/Demo/Documents/Design");

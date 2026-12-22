@@ -32,6 +32,16 @@ class NodeScreenUiTest {
                 model.changeAppearance(if (zh) Appearance.light else Appearance.dark)
             }
             val theme = if (zh) "zh-light" else "en-dark"
+            for ((label, text, name) in listOf(
+                Triple(if (zh) "工作文件夹使用说明" else "About working folders", if (zh) "受系统保护" else "system permissions", "folders"),
+                Triple(if (zh) "第三方工具使用说明" else "About third-party tools", if (zh) "授权的范围" else "permissions you grant", "tools")
+            )) {
+                compose.onNodeWithContentDescription(label).performScrollTo().performClick()
+                compose.onNode(hasAnyAncestor(isDialog()) and hasText(text, substring = true)).assertIsDisplayed()
+                captureUxScreenshot("700-$name-$theme")
+                compose.onNodeWithText(if (zh) "关闭" else "Close").performClick()
+                compose.onNode(isDialog()).assertDoesNotExist()
+            }
             val title = compose.onNodeWithText(if (zh) "智能体有什么用？" else "What do agents do?")
             title.assertDoesNotExist()
             compose.onNodeWithContentDescription(if (zh) "智能体使用说明" else "About agents").performScrollTo().performClick()

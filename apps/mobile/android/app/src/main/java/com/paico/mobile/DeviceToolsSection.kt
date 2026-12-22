@@ -34,8 +34,10 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.testTag("device-tools-heading")) {
-            val title = model.t("第三方工具", "Third-Party Tools")
-            if (node.isCloud) EngineHeading(title) else Heading(title)
+            DeviceHelpHeading(model, node, model.t("第三方工具", "Third-Party Tools"),
+                model.t("第三方工具使用说明", "About third-party tools"),
+                model.t("第三方工具有什么用？", "What do third-party tools do?"),
+                model.t("连接后，派派可以在这台电脑上按你授权的范围使用 GitHub 等第三方服务。", "Once connected, Pai can use services like GitHub on this computer within the permissions you grant."))
         }
         if (node.tools.isEmpty()) toolCard {
             Box(Modifier.heightIn(min = 64.dp).padding(12.dp), contentAlignment = Alignment.Center) {

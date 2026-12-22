@@ -485,6 +485,35 @@ private fun PhysicalDevicesEmptyState(model: AppModel) {
 }
 
 @Composable
+internal fun DeviceHelpHeading(
+    model: AppModel, node: Node, title: String, label: String, question: String, message: String,
+    action: @Composable () -> Unit = {}
+) {
+    var open by remember(node.node_id) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(start = if (node.isCloud) 12.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f, fill = false),
+                style = if (node.isCloud) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (node.isCloud) linear.secondary else linear.ink)
+            IconButton(onClick = { open = true }) {
+                Box(Modifier.size(18.dp).border(1.4.dp, linear.secondary, CircleShape)
+                    .clearAndSetSemantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+                    Text("?", style = MaterialTheme.typography.labelMedium, color = linear.secondary)
+                }
+            }
+        }
+        action()
+    }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(question) },
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = { open = false }) { Text(model.t("关闭", "Close")) } }
+    )
+}
+
+@Composable
 fun NodeScreen(model: AppModel, wide: Boolean) {
     if (model.foreground && !model.preview) {
         LaunchedEffect(model) { model.observeDevices() }
@@ -637,7 +666,10 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                         }
                                     }
                                     if (n.isPhysical && n.device_type == "desktop") Panel {
-                                        Heading(model.t("工作文件夹授权", "Working folders"))
+                                        DeviceHelpHeading(model, n, model.t("工作文件夹授权", "Working folders"),
+                                            model.t("工作文件夹使用说明", "About working folders"),
+                                            model.t("派派能在哪里启动任务？", "Where can Pai start tasks?"),
+                                            model.t("派派只能在已添加的工作文件夹内启动任务。访问受系统保护的位置时，可能还需另行授权。", "Pai can start tasks only in folders you add. Access to protected locations may require additional system permissions."))
                                         n.working_folders.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                         Text(model.t("请在这台电脑上选择文件夹", "Select folders on this computer."),
                                             style = MaterialTheme.typography.bodySmall, color = linear.secondary)
@@ -648,27 +680,12 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                 NodeDetailSection.Agents -> if (n.isCloud) {
                                     CloudPanel(model)
                                 } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(model.t("智能体", "Agents"), style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold, color = linear.ink)
-                                        var help by remember(n.node_id) { mutableStateOf(false) }
-                                        IconButton(onClick = { help = true }) {
-                                            Box(Modifier.size(18.dp).border(1.4.dp, linear.secondary, CircleShape)
-                                                .clearAndSetSemantics { contentDescription = model.t("智能体使用说明", "About agents") },
-                                                contentAlignment = Alignment.Center) {
-                                                Text("?", style = MaterialTheme.typography.labelMedium, color = linear.secondary)
-                                            }
-                                        }
-                                        if (help) AlertDialog(
-                                            onDismissRequest = { help = false },
-                                            title = { Text(model.t("智能体有什么用？", "What do agents do?")) },
-                                            text = { Text(model.t(
-                                                "启用智能体后，派派就能使用这台电脑工作，比如运行项目、整理文件。要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。",
-                                                "Enable an agent so Pai can run projects or organize files on this computer. To work with its files, add the relevant work folder on that computer first."
-                                            )) },
-                                            confirmButton = { TextButton(onClick = { help = false }) { Text(model.t("关闭", "Close")) } }
-                                        )
-                                        Spacer(Modifier.weight(1f))
+                                    DeviceHelpHeading(model, n, model.t("智能体", "Agents"),
+                                        model.t("智能体使用说明", "About agents"),
+                                        model.t("智能体有什么用？", "What do agents do?"),
+                                        model.t("启用智能体后，派派就能使用这台电脑工作，比如运行项目、整理文件。要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。",
+                                            "Enable an agent so Pai can run projects or organize files on this computer. To work with its files, add the relevant work folder on that computer first.")
+                                    ) {
                                         if (n.canManageExternalAgents()) ManageAgentsAction(model.display.english()) { manageAgents = true }
                                     }
                                     val managed = n.agent_probes.filter { it.managed && n.canManageExternalAgents() }

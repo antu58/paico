@@ -3386,6 +3386,21 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
             app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
             app.buttons["skiff-node-row-preview-mac"].firstMatch.tap()
+            for (label, text, name) in [
+                (zh ? "工作文件夹使用说明" : "About working folders", zh ? "受系统保护" : "system permissions", "folders"),
+                (zh ? "第三方工具使用说明" : "About third-party tools", zh ? "授权的范围" : "permissions you grant", "tools")
+            ] {
+                let button = app.buttons[label]
+                XCTAssertTrue(button.waitForExistence(timeout: 8))
+                if !button.isHittable { app.swipeUp() }
+                button.tap()
+                let popup = app.alerts.element
+                XCTAssertTrue(popup.waitForExistence(timeout: 5))
+                XCTAssertTrue(popup.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists)
+                screenshot("700-" + name + (zh ? "-zh" : "-en"))
+                popup.buttons[zh ? "关闭" : "Close"].tap()
+                XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+            }
             let help = app.buttons[zh ? "智能体使用说明" : "About agents"].firstMatch
             XCTAssertTrue(help.waitForExistence(timeout: 8))
             if !help.isHittable { app.swipeUp() }
