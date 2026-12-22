@@ -1132,7 +1132,7 @@ private fun SendFailureIndicator(model: AppModel, turn: LocalSend) {
             TextButton({ confirming = false }, Modifier.testTag("local-cancel")) { Text(model.t("取消", "Cancel")) }
         },
         confirmButton = {
-            TextButton({ confirming = false; model.retrySend(turn.key) }, Modifier.testTag("local-retry")) {
+            TextButton({ confirming = false; model.retrySend(turn.key) }, Modifier.testTag("local-retry"), enabled = model.canSubmitChat(turn.target.bot)) {
                 Text(model.t("重新发送", "Resend"))
             }
         }

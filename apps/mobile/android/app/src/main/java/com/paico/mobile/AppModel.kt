@@ -2996,7 +2996,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
 
     fun send(input: String, execute: Boolean, agent: Agent? = null, interrupt: Boolean = false, queue: Boolean = false) {
-        if (repository == null) return
+        if (repository == null || !canSubmitChat(selection.bot)) return
         val target = selection
         val id = target.conversation
         val first = sessionDraft(target)
@@ -3040,9 +3040,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         outbox = outbox.discard(key)
     }
 
+    internal fun canSubmitChat(bot: String) = !hostV1 || hosts?.sync?.current?.canChat(bot) == true
+
     internal fun retrySend(key: String) {
         val (next, turn) = outbox.retry(key) ?: return
-        if (repository == null || turn.account != draftAccountScope || selection != turn.target ||
+        if (!canSubmitChat(turn.target.bot) || repository == null || turn.account != draftAccountScope || selection != turn.target ||
             workspace.bots.none { it.id == turn.target.bot && it.deletingAt.isEmpty() }) return
         val row = book.sessions.find { it.id == turn.id && it.botId == turn.target.bot }
             ?: sessionDraft(turn.target)?.render() ?: return

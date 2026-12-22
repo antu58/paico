@@ -176,12 +176,13 @@ internal fun FirstPaiForm(
             Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = linear.danger)
         LinearPrimaryButton({
             val value = name.trim()
-            if (!submitting && validPaiName(value)) {
+            if (!pending && !submitting && validPaiName(value)) {
                 pending = true
                 failed = false
                 scope.launch {
                     try {
                         create(value)
+                        if (client != null) pending = false // The session now owns the in-flight state.
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
