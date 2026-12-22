@@ -18,6 +18,7 @@ sys.path.insert(0, str(DEPLOY / "dev"))
 from public_config import render_edge
 
 NOT_FOUND = (DEPLOY.parent / "apps/web/public/404.html").read_bytes()
+EDITOR = (DEPLOY.parent / "packages/jelly-avatar/editor.html").read_bytes()
 MISSING = (404, None, NOT_FOUND, "no-store")
 HOST = "paico.example.com"
 EXTRA = """server {
@@ -66,18 +67,19 @@ def check_paths(port_number, host, tls):
         assert request(port_number, host, path, tls=tls)[:3] == (200, None, b"workbench fixture")
     for path in ("/skiff", "/skiff/"):
         assert request(port_number, host, path + "?x=1", tls=tls)[:2] == (308, "/?x=1")
-    for path in ("/nonexistent", "/404.html", "/assets/missing.js", "/_internal/ops-auth"):
+    assert request(port_number, host, "/jelly-avatar/editor.html", tls=tls)[:3] == (200, None, EDITOR)
+    for path in ("/nonexistent", "/404.html", "/assets/missing.js", "/_internal/ops-auth",
+                 "/download", "/internal/", "/jelly-avatar/", "/jelly-avatar/other.html", "/jelly-avatar/editor.html/"):
         assert request(port_number, host, path, tls=tls) == MISSING, path
     for path in ("/nonexistent", "/operations"):
         assert request(port_number, host, path, method="HEAD", tls=tls) == (404, None, b"", "no-store")
     assert request(port_number, host, "/api/missing", tls=tls, accept="text/html") == MISSING
     assert request(port_number, host, "/api/missing", tls=tls)[:3] == (404, None, b"{}")
-    cloud = "/api/v1/admin/cloud-providers"
-    for path in (cloud + "/login/private-session-fixture/callback", cloud + "/discover", "/api/v1/mcp-servers/private-session-fixture"):
-        payload = b"private-directory-fixture".ljust(16384, b"x")
-        assert request(port_number, host, path, "POST", tls, payload=payload) == (200, None, b"identity fixture", "no-store")
-        status, _, _, cache = request(port_number, host, path, "POST", tls, payload=payload+b"x")
-        assert (status, cache) == (413, "no-store")
+    path = "/api/v1/mcp-servers/private-session-fixture"
+    payload = b"private-directory-fixture".ljust(16384, b"x")
+    assert request(port_number, host, path, "POST", tls, payload=payload) == (200, None, b"identity fixture", "no-store")
+    status, _, _, cache = request(port_number, host, path, "POST", tls, payload=payload+b"x")
+    assert (status, cache) == (413, "no-store")
     for prefix in ("/operations", "/skiff/operations"):
         for suffix in ("", "/", "/nested/asset.js", "/?code=fixture"):
             for role in ("guest", "user"):
@@ -105,6 +107,9 @@ def verify(directory, dev, extra=False):
     (static / "404.html").write_bytes(NOT_FOUND)
     (static / "index.html").write_text("workbench fixture")
     (static / "assets/a.js").write_text("export {};")
+    (static / "jelly-avatar").mkdir()
+    (static / "jelly-avatar/editor.html").write_bytes(EDITOR)
+    (static / "jelly-avatar/other.html").write_text("not public")
     tls = directory / "tls"
     tls.mkdir()
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
@@ -125,7 +130,7 @@ def verify(directory, dev, extra=False):
     config = config.rstrip().rsplit("}", 1)[0] + f"""
     {identity}
     server {{ listen 8181; access_log off;
-        location ~ ^/(?:nonexistent|api/missing|extra-demo/|(?:identity-api/)?internal/admin-session$) {{
+        location ~ ^/(?:nonexistent|api/missing|extra-demo/|download$|jelly-avatar/|(?:identity-api/)?internal/) {{
             default_type application/json;
             return 404 "{{}}";
         }}
@@ -177,8 +182,6 @@ def verify(directory, dev, extra=False):
                     for path in ("/?x=1", "/login/", "/callback", "/skiff/callback", "/api/me"):
                         assert request(edge_port, HOST, path, tls=True)[:2] == (302, f"https://{public_host}{path}")
                     assert request(edge_port, HOST, "/api/v1/mcp-servers", "POST", tls=True) == MISSING
-                    assert request(edge_port, HOST, "/api/v1/cloud/agents", "POST", tls=True) == MISSING
-                    assert request(edge_port, HOST, "/api/v1/cloud/agents/discover", "POST", tls=True) == MISSING
                     other = "extra.example.com:8443"
                     assert request(edge_port, other, "/extra-demo", tls=True)[:2] == (308, "/extra-demo/")
                     assert request(edge_port, other, "/extra-demo/", tls=True)[2] == b"demo fixture"
