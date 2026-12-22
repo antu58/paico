@@ -1,5 +1,6 @@
 import {createContext, useEffect, useRef, useState, type ReactNode} from "react";
 import {api} from "../api";
+import {HostAcquisition,useHostAcquisition} from "./useHostAcquisition";
 import {hostExtensions} from "../api/hostMode";
 import type {HostNode} from "../api/hostCommands";
 import type {Workspace} from "../api/models";
@@ -9,7 +10,7 @@ import type {Mutate} from "./BotView";
 import {DesktopHostSetup, FirstPai, HostGuide, HostWaiting} from "./HostSetup";
 import {useHostDevices} from "./HostDevices";
 import {Modal} from "./overlays";
-import {validName} from "../api/hostCommands";
+import {readyForCreation,validName} from "../api/hostCommands";
 
 export type RefreshHost = (sessions?:string[])=>Promise<void>;
 export const RefreshHostContext=createContext<RefreshHost | undefined>(undefined);
@@ -28,10 +29,11 @@ function Target({nodes,selected,select,lang}:{nodes:HostNode[];selected:string;s
 
 type Props={
   state:Workspace; theme:ResolvedTheme;lang:Lang;mutate:Mutate;refresh:RefreshHost;
+  navigation:object;requestDevices:()=>void;openDevice:(id:string)=>void;
   open:(bot:string,session:string|null)=>void; children:ReactNode; offlineNotice:ReactNode;
 };
 
-export function HostRoute({state,theme,lang,mutate,refresh,open,children,offlineNotice}:Props) {
+export function HostRoute({state,theme,lang,mutate,refresh,open,children,offlineNotice,navigation,requestDevices,openDevice}:Props) {
   const hosts=useHostDevices(), sync=api.hosts;
   const setup=hosts?.onboarding;
   const local=desktop && state.nodes.find(n=>n.local && n.owned && n.device_type==="desktop");
@@ -46,6 +48,17 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
   const zh=lang==="zh";
   const account=state.account!.user_id;
   const localID=local?.node_id;
+  const acquisition=useHostAcquisition(sync,navigation,state,hosts,requestDevices,id=>{
+    started.current=false;
+    openDevice(id);
+  },id=>{
+    if(!draft && !posting && !checking && !chosen)select(id);
+  });
+  const wrap=(body:ReactNode)=><HostAcquisition.Provider value={acquisition.accept}>
+    {body}
+    {acquisition.waiting && (hasHistory || initial?.stage==="complete") && <button className="secondary acquired-refresh"
+      onClick={requestDevices}>{zh?"刷新设备状态":"Refresh device status"}</button>}
+  </HostAcquisition.Provider>;
   const common={theme,lang,refresh:async()=>{
     if(desktop && !local)await api.retryLocalRunner?.();
     await refresh();
@@ -62,7 +75,7 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
     if(!setup)return;
     if(setup.stage!=="complete"){ started.current=true; return; }
     const id=setup.first_bot_id;
-    if(!started.current || !id || !state.bots.some(b=>b.bot_id===id))return;
+    if(acquisition.waiting || !started.current || !id || !state.bots.some(b=>b.bot_id===id))return;
     started.current=false;
     const session=setup.first_session_id;
     if (!session) open(id,null);
@@ -87,7 +100,7 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
   const firstLocal=here && setup?.setup_host_node_id===here.node_id;
   const toolbox=canSetUp && (setup?.stage==="host_required" || optional ||
     setup?.stage==="first_pai_required" && firstLocal && !here.host_ready);
-  const ready=hosts?.nodes.filter(n=>n.host_ready && (!firstLocal || n.node_id===here.node_id)) ?? [];
+  const ready=hosts?.nodes.filter(n=>readyForCreation(n) && (!firstLocal || n.node_id===here.node_id)) ?? [];
   const target=ready.length===1 ? ready[0] : ready.find(n=>n.node_id===chosen);
   const scope=JSON.stringify([account,localID,target?.node_id]);
   useEffect(()=>{
@@ -105,7 +118,7 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
       skip={optional ? ()=>skip(true) : undefined}
       toggle={async(engine,enabled)=>!!sync?.confirmed && mutate({type:"node.agent.enable",node_id:local.node_id,engine,enabled})}/>;
   } else if (hasHistory || initial?.stage==="complete") {
-    return children;
+    return wrap(children);
   } else if (state.offline) page=offlineNotice;
   else if (!setup) page=wait("failed");
   else if(setup.stage==="host_required") {
@@ -119,7 +132,7 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
       <Target lang={lang} nodes={ready} selected="" select={select}/></section>;
   } else {
     page=<FirstPai lang={lang} theme={theme} scope={scope}
-      locked={!!posting} initialName={draft?.scope===scope ? draft.name : ""} remember={name=>setDraft({scope,name})}
+      locked={!!posting} initialName={draft?.scope===scope ? draft.name : ""} remember={name=>{select(target.node_id);setDraft({scope,name});}}
       device={deviceName(target,lang)} change={!posting && ready.length>1?()=>select(""):undefined} create={async name=>{
         if(pending.current || !api.hostCommands)return;
         const request=new AbortController();
@@ -137,15 +150,15 @@ export function HostRoute({state,theme,lang,mutate,refresh,open,children,offline
         await refresh().catch(()=>{ /* Recheck the same intent only. */ });
       }}/>;
   }
-  return <main className="host-entry" data-auth-state="signed-in" data-connection-state={state.offline?"offline":"online"}>{page}
+  return wrap(<main className="host-entry" data-auth-state="signed-in" data-connection-state={state.offline?"offline":"online"}>{page}
     <button className="text-button host-sign-out" onClick={()=>void mutate({type:"account.logout"})}>{zh?"退出登录":"Sign out"}</button>
-  </main>;
+  </main>);
 }
 
 export function CreateHostedPai({lang,close,created,refresh}:{
   lang:Lang;close:()=>void;created:(id:string)=>void;refresh:RefreshHost;
 }) {
-  const hosts=useHostDevices(),nodes=hosts?.nodes.filter(n=>n.host_ready)??[];
+  const hosts=useHostDevices(),nodes=hosts?.nodes.filter(readyForCreation)??[];
   const [name,rename]=useState(""),[selected,select]=useState("");
   const [busy,setBusy]=useState(false),[failed,fail]=useState(false);
   const controller=useRef<AbortController | null>(null);

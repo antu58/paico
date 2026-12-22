@@ -626,6 +626,9 @@ extension AppState {
            let catalog = try? await repository.recommendedSkills(), session == currentSession, revision == currentRevision {
             mergeRecommendedCatalog(catalog)
         }
-        if hosts != nil { await resolveFirstPai() }
+        if let hosts {
+            hosts.reconcileAcquisition(in: workspace)
+            if hosts.arrival == nil { await resolveFirstPai() }
+        }
     }
 }

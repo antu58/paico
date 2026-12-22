@@ -5082,3 +5082,48 @@ it.each([[390,true],[390,false],[1440,true],[1440,false]] as const)("mounts one 
   act(()=>sync.connection(false));
   expect(banner()).toHaveLength(0);
 });
+
+it.each(["host.acquire","node.list.banner"] as const)("routes %s once to the acquired device after SSE removes the slot",async slot=>{
+  const fixture=createPreviewApi(storage);
+  bridge.apiOverride=fixture;
+  const workspace=await fixture.load();
+  const refresh=vi.fn(async()=>workspace);
+  let finish!:()=>void;
+  refresh.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve(workspace);}));
+  fixture.sync=refresh;
+  let acquired!:(id:string)=>void;
+  const Entry=({onHostAcquired}:{onHostAcquired:(id:string)=>void})=>{
+    acquired=onHostAcquired;
+    return <button>Test acquisition</button>;
+  };
+  vi.spyOn(hostRegistry,"hostExtensions").mockImplementation(sync=>({sync,registered:{[slot]:Entry}}));
+  await render();
+  await click(titleButton("设备"));
+  const sync=api.hosts!,base=sync.snapshot!;
+  const publish=(grant:boolean)=>act(()=>sync.begin().publish({...base,onboarding:{...base.onboarding,
+    extensions:{...base.onboarding.extensions,host_acquisition:grant,"node.list.banner":grant}}}));
+  publish(true);
+  if(slot==="host.acquire")await click(host.querySelector<HTMLButtonElement>(".host-device-access")!);
+  expect(document.body.textContent).toContain("Test acquisition");
+  if(slot==="host.acquire"){
+    await act(async()=>vi.advanceTimersByTimeAsync(160));
+    expect(refresh).toHaveBeenCalledOnce();
+  }
+  publish(false);
+  expect(document.body.textContent).not.toContain("Test acquisition");
+  act(()=>{acquired("node-mac");acquired("node-linux");});
+  await act(async()=>vi.advanceTimersByTimeAsync(160));
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(host.querySelector(".device-row.selected")?.textContent).not.toContain("MacBook Pro");
+  await act(async()=>finish());
+  publish(false);
+  await act(async()=>vi.advanceTimersByTimeAsync(160));
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(host.querySelector(".device-row.selected")?.textContent).toContain("MacBook Pro");
+  expect(host.querySelector(".node-detail-main h1")?.textContent).toContain("MacBook Pro");
+  expect(document.querySelector("dialog,.acquired-refresh")).toBeNull();
+  await click(titleButton("对话"));
+  act(()=>acquired("node-mac"));
+  publish(false);
+  expect(host.querySelector(".chat-area")).not.toBeNull();
+});

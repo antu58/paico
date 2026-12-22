@@ -47,10 +47,12 @@ function id(value: unknown) {
   check(/^[a-f0-9]{32}$/.test(key));
   return key;
 }
+export function validNodeId(value:unknown):value is string {
+  return typeof value==="string" && /^[a-zA-Z0-9_-]{1,64}$/.test(value) && !value.startsWith("browser-");
+}
 function nodeId(value: unknown) {
-  const key = string(value);
-  check(/^[a-zA-Z0-9_-]{1,64}$/.test(key) && !key.startsWith("browser-"));
-  return key;
+  check(validNodeId(value));
+  return value;
 }
 function chat(value: unknown) {
   if (value === null) return null;

@@ -82,10 +82,10 @@ internal fun HostAccessGuide(
                     Text(hint, color = linear.secondary, textAlign = TextAlign.Center)
                 }
                 ProfileCard {
-                    HostOption(t("自己的电脑", "Your computer"), t("Mac 或 Windows 桌面端", "Mac or Windows desktop app")) { server = false }
+                    HostOption(t("自己的电脑", "Your computer"), t("Mac 或 Windows 桌面端", "Mac or Windows desktop app")) { sync.cancelAcquisition(); server = false }
                     ProfileDivider()
-                    HostOption(t("自建 Server", "Your own server"), t("服务器、NAS 或家用主机", "Server, NAS or home computer")) { server = true }
-                    extensions.resolve(HostSlot.Acquire, sync)?.invoke()
+                    HostOption(t("自建 Server", "Your own server"), t("服务器、NAS 或家用主机", "Server, NAS or home computer")) { sync.cancelAcquisition(); server = true }
+                    extensions.Acquisition(HostSlot.Acquire, sync, refresh)
                 }
             } else {
                 val steps = if (server == true) listOf(

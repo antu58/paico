@@ -1,4 +1,5 @@
-import { useSyncExternalStore, isValidElement, type ReactElement, type ComponentType } from "react";
+import {HostAcquisition,acquisitionLifetime} from "./useHostAcquisition";
+import { useContext,useLayoutEffect,useMemo,useSyncExternalStore, isValidElement, type ReactElement, type ComponentType } from "react";
 import type { ExtensionKey } from "../api/hostSnapshot";
 import type { HostSync } from "../api/hostSync";
 import type { Lang } from "../preferences";
@@ -18,9 +19,11 @@ type Context = {lang: Lang} & (
   | {slot:"operations.panels"; administrator:boolean}
   | {slot:Exclude<Slot,"node.detail" | "operations.panels">}
 );
+type Entry="host.acquire"|"node.list.banner";
+type EntryProps={slot:Entry;lang:Lang;onHostAcquired:(nodeId:string)=>void};
 export type HostExtensions = {
   sync: HostSync;
-  registered?: Readonly<Partial<Record<Exclude<Slot,"node.detail">,ComponentType<Context>>> & {
+  registered?: Readonly<Partial<Record<Exclude<Slot,"node.detail"|Entry>,ComponentType<Context>> & Record<Entry,ComponentType<EntryProps>>> & {
     // A pure resolver returns the complete agent section or declines this node.
     "node.detail"?: (context: Extract<Context,{slot:"node.detail"}> & {deviceType:string}) => ReactElement | null;
   }>;
@@ -32,8 +35,21 @@ export function HostExtension({extensions,children=null,...context}: Context & {
   const {sync,registered} = extensions;
   const state = useSyncExternalStore(sync.observe, () => sync.confirmed);
   const key = context.slot;
+  const accept=useContext(HostAcquisition);
+  const granted=state?.onboarding.extensions[permissions[key]]===true;
+  const lease=useMemo(()=>({until:Infinity,used:false}),[key,accept,granted]);
+  useLayoutEffect(()=>{
+    lease.until=Infinity;
+    return ()=>{lease.until=Date.now()+acquisitionLifetime;};
+  },[lease]);
   if (!state || !registered || !Object.hasOwn(registered,key) || !Object.hasOwn(permissions,key) ||
-      !state.onboarding.extensions[permissions[key]]) return children;
+      !granted) return children;
+  if(key==="host.acquire" || key==="node.list.banner"){
+    const Entry=registered[key];
+    return Entry ? <Entry slot={key} lang={context.lang} onHostAcquired={id=>{
+      if(!lease.used && Date.now()<lease.until && accept?.(id))lease.used=true;
+    }}/> : null;
+  }
   if (key === "node.detail") {
     const device=state.nodes.find(n=>n.host_attached && n.node_id===context.nodeId);
     if (!device || (device.device_type==="cloud" && !device.owned)) return children;

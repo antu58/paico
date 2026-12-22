@@ -56,3 +56,10 @@
 .host-entry select, .host-creation :is(input,select) { width: 100%; min-height: 44px; margin-top: 12px; }
 .host-creation { min-width: 0; border: 0; padding: 0; }
 .host-guide code { overflow-wrap: anywhere; }
+.acquired-refresh {
+  position: fixed;
+  inset: auto auto calc(72px + env(safe-area-inset-bottom)) 50%;
+  transform: translateX(-50%);
+  min-height: 44px;
+  z-index: 5;
+}

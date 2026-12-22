@@ -141,7 +141,7 @@ struct HostWaitingView: View {
     }
 }
 
-private struct RefreshHostStatus: View {
+struct RefreshHostStatus: View {
     @EnvironmentObject private var p: Preferences
     let refresh: () async throws -> Void
     @State private var busy = false
@@ -299,6 +299,7 @@ struct HostLanding: View {
                     if targets.count > 1 {
                         ToolbarItem(placement: .topBarLeading) {
                             Button(p.text("更换设备", "Change device")) {
+                                hosts.cancelAcquisition()
                                 hosts.selectedHost = nil
                                 hosts.firstDraft = FirstPaiDraft()
                             }
@@ -309,6 +310,7 @@ struct HostLanding: View {
             List(targets, id: \.node_id) { device in
                 Button(device.displayName) {
                     hosts.firstDraft = FirstPaiDraft()
+                    hosts.cancelAcquisition()
                     hosts.selectedHost = device.node_id
                 }
             }

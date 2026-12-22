@@ -124,9 +124,9 @@ final class HostSetupTests: XCTestCase {
             let node = try XCTUnwrap(state.workspace.nodes.first)
             show(NavigationStack { NodeDetail(node: node) }.environmentObject(state))
             try await capture("managed")
-            state.hostExtensions = HostExtensions(workspace: hosts, registered: [
-                .nodeListBanner: { _,_ in AnyView(Text("List fixture")) },
-                .nodeDetail: { _,_ in AnyView(Text("Detail fixture")) }
+            state.hostExtensions = state.makeHostExtensions([
+                .nodeListBanner: { _ in AnyView(Text("List fixture")) },
+                .nodeDetail: { _ in AnyView(Text("Detail fixture")) }
             ])
             try await install("zero", grants: true)
             let list = WorkspaceList(area: .nodes, embeddedSidebar: tablet)
@@ -147,7 +147,31 @@ final class HostSetupTests: XCTestCase {
             try await capture("detail-extension")
             try await install("managed")
             try await capture("revoked")
-            state.hostExtensions = HostExtensions(workspace: hosts)
+            for created in [false, true] {
+                let slot: HostSlot = created ? .nodeListBanner : .acquire
+                var context: HostExtensions.Context?
+                state.hostExtensions = state.makeHostExtensions([slot: { value in
+                    context = value
+                    return AnyView(Text("Fixture"))
+                }])
+                hosts.reset(HostExample.account)
+                _ = hosts.receive(.ready, from: HostExample.account)
+                let initial = HostExample.acquisition(created: created, grant: slot, acquired: false)
+                state.workspace = try await HostExample.install(initial, on: hosts)
+                XCTAssertNotNil(state.hostExtensions.view(slot))
+                let callback = try XCTUnwrap(context).onHostAcquired
+                show(Workbench(initialArea: .nodes).environmentObject(state))
+                try await Task.sleep(for: .milliseconds(300))
+                callback("studio-2")
+                let fresh = HostExample.acquisition(created: created)
+                state.workspace = try await HostExample.install(fresh, on: hosts)
+                XCTAssertNotEqual(state.workspace.nodesByName(p).first?.id, "studio-2")
+                try await Task.sleep(for: .milliseconds(500))
+                XCTAssertNil(hosts.arrival)
+                XCTAssertFalse(hosts.waitingForAcquisition)
+                try await capture(created ? "acquired-detail" : "acquired-name")
+            }
+            state.hostExtensions = state.makeHostExtensions()
         }
 
         let probe = MemoryProbe()

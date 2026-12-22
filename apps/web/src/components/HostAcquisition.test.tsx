@@ -1,0 +1,145 @@
+// @vitest-environment jsdom
+import {act} from "react";
+import {createRoot,type Root} from "react-dom/client";
+import {afterEach,beforeEach,expect,it,vi} from "vitest";
+import vectors from "../../../../packages/protocol/testdata/host-v1/http.json";
+import {api} from "../api";
+import * as registry from "../api/hostMode";
+import {HostSync} from "../api/hostSync";
+import {decodeHosts,type HostSnapshot} from "../api/hostSnapshot";
+import {previewSeed} from "../api/seed";
+import {HostRoute} from "./HostRoute";
+import {HostExtension} from "./HostExtensions";
+
+const desk=decodeHosts(vectors.complete.body).nodes[0];
+const other={...desk,node_id:"other",name:"Other"};
+const openDevice=vi.fn(),requestDevices=vi.fn(),create=vi.fn(),chat=vi.fn();
+let sync:HostSync,root:Root,view:HTMLDivElement,navigation:object;
+let callback:(id:string)=>void;
+function publish(value:HostSnapshot){
+  act(()=>sync.begin().publish(value));
+}
+function complete() {
+  const base=decodeHosts(vectors.complete.body);
+  base.nodes.push(other);
+  base.onboarding.extensions["node.list.banner"]=true;
+  base.onboarding.ready_host_node_ids.push(other.node_id);
+  base.onboarding.configured_host_node_ids.push(other.node_id);
+  return base;
+}
+function draw(first=false) {
+  const state=previewSeed();
+  state.bots=first ? [] : [{...state.bots[0],bot_id:vectors.bot.body.id}];
+  state.sessions=[];
+  state.nodes=[desk,other].map(n=>({...state.nodes[0],node_id:n.node_id,device_type:"desktop",type:"device",owned:true}));
+  act(()=>root.render(<HostRoute state={state} lang="en" theme="light" mutate={vi.fn()} refresh={vi.fn()}
+    open={chat} openDevice={openDevice} navigation={navigation} requestDevices={requestDevices} offlineNotice={null}>
+    <HostExtension slot="node.list.banner" extensions={registry.hostExtensions(sync)} lang="en"/>
+  </HostRoute>));
+}
+beforeEach(()=>{
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  view=document.body.appendChild(document.createElement("div"));
+  root=createRoot(view);
+  navigation={};
+  sync=new HostSync();
+  sync.connection(true);
+  vi.spyOn(api,"hosts","get").mockImplementation(()=>sync);
+  vi.spyOn(api.hostCommands!,"first").mockImplementation(create);
+  const Entry=({onHostAcquired}:{onHostAcquired:(id:string)=>void})=>{
+    callback=onHostAcquired;
+    return <span>Test option</span>;
+  };
+  vi.spyOn(registry,"hostExtensions").mockImplementation(sync=>({sync,registered:{
+    "host.acquire":Entry,"node.list.banner":Entry,
+  }}));
+});
+afterEach(()=>{
+  act(()=>root.unmount());
+  view.remove();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it("uses the authoritative first host after acquisition without posting or replacing a typed name",()=>{
+  const zero=decodeHosts(vectors.zero.body);
+  zero.onboarding.extensions.host_acquisition=true;
+  publish(zero);
+  draw(true);
+  const fromGuide=callback;
+  act(()=>fromGuide("other"));
+  const first=complete();
+  first.bots=[];
+  first.onboarding={...first.onboarding,stage:"first_pai_required",first_bot_id:null,first_session_id:null,can_create_first:true};
+  publish(first);
+  expect(view.textContent).toContain(desk.name);
+  expect(view.textContent).not.toContain("Other");
+  const input=view.querySelector("input")!;
+  act(()=>{
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"Keep");
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+    fromGuide("other");
+  });
+  publish({...first});
+  expect(view.querySelector("input")!.value).toBe("Keep");
+  expect(requestDevices).toHaveBeenCalledOnce();
+  expect(create).not.toHaveBeenCalled();
+  expect(openDevice).not.toHaveBeenCalled();
+  expect(chat).not.toHaveBeenCalled();
+});
+
+it("waits for the exact target on later SSE and allows only read-only retry",()=>{
+  publish(complete());draw();
+  const done=callback;
+  act(()=>{done("");done("browser-1");done(" /other");done("other/");});
+  expect(requestDevices).not.toHaveBeenCalled();
+  act(()=>{done("other");done("other");});
+  publish({...sync.confirmed!,cursor:"unrelated"});
+  expect(openDevice).not.toHaveBeenCalled();
+  publish(decodeHosts(vectors.complete.body));
+  expect(openDevice).not.toHaveBeenCalled();
+  expect(requestDevices).toHaveBeenCalledOnce();
+  act(()=>view.querySelector<HTMLButtonElement>(".acquired-refresh")!.click());
+  expect(requestDevices).toHaveBeenCalledTimes(2);
+  publish(complete());publish(complete());
+  expect(openDevice.mock.calls).toEqual([["other"]]);
+  expect(create).not.toHaveBeenCalled();
+});
+
+it("discards a callback when the originating route is gone before the response",()=>{
+  publish(complete());draw();
+  const late=callback;
+  navigation={};draw();
+  act(()=>late("other"));
+  publish(complete());
+  expect(requestDevices).not.toHaveBeenCalled();
+  expect(openDevice).not.toHaveBeenCalled();
+});
+
+it.each(["user navigation","new login","revoked ownership","detached","deadline","expired callback"])("does not redirect after %s",reason=>{
+  publish(complete());draw();
+  const done=callback;
+  if(reason!=="expired callback")act(()=>done("other"));
+  if(reason==="user navigation"){navigation={};draw();}
+  if(reason==="new login"){sync=new HostSync();sync.connection(true);draw();}
+  if(reason==="deadline")act(()=>vi.advanceTimersByTime(30_001));
+  if(reason==="expired callback"){
+    publish(decodeHosts(vectors.complete.body));
+    act(()=>{vi.advanceTimersByTime(30_001);done("other");});
+    expect(requestDevices).not.toHaveBeenCalled();
+  }
+  if(reason==="revoked ownership" || reason==="detached"){
+    const closed=complete();
+    closed.nodes[1]={...other,owned:reason!=="revoked ownership",host_attached:reason!=="detached"};
+    publish(closed);
+  }
+  publish(complete());
+  act(()=>done("other"));
+  publish(complete());
+  expect(openDevice).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+  expect(requestDevices.mock.calls.length).toBe(reason==="expired callback"?0:1);
+});

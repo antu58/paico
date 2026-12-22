@@ -1,5 +1,6 @@
 import { Plus } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import {HostAcquisition} from "./useHostAcquisition";
+import { useContext, useMemo, useState, useSyncExternalStore } from "react";
 import { api } from "../api";
 import { hostExtensions } from "../api/hostMode";
 import type { HostSnapshot } from "../api/hostSnapshot";
@@ -84,13 +85,21 @@ export function DeviceSummary({node,device,lang,mobile,notificationEntry,openLis
 
 export function HostDeviceAccess({lang, refresh}: {lang: Lang; refresh: () => Promise<void>}) {
   const [open,setOpen] = useState(false);
+  const accept=useContext(HostAcquisition);
+  const view=useMemo(()=>({cancelled:false}),[open,accept]);
   const label = lang === "zh" ? "接入设备" : "Connect a device";
   return <>
     <button className="secondary ghost host-device-access" onClick={() => setOpen(true)}>
       <Plus size={16} aria-hidden/>{label}
     </button>
-    {open && <Modal title={label} closeLabel={lang === "zh" ? "关闭" : "Close"} close={() => setOpen(false)}>
-      <HostOptions lang={lang} refresh={refresh} extensions={api.hosts && hostExtensions(api.hosts)}/>
+    {open && <Modal title={label} closeLabel={lang === "zh" ? "关闭" : "Close"} close={() => {view.cancelled=true;setOpen(false);}}>
+      <HostAcquisition.Provider value={id=>{
+        if(view.cancelled || !accept?.(id))return false;
+        setOpen(false);
+        return true;
+      }}>
+        <HostOptions lang={lang} refresh={refresh} extensions={api.hosts && hostExtensions(api.hosts)}/>
+      </HostAcquisition.Provider>
     </Modal>}
   </>;
 }

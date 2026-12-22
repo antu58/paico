@@ -881,6 +881,19 @@ struct Workbench: View {
         } message: { c in
             Text(state.deleteConfirmationMessage(c))
         }
+        .onChange(of: area) { _, _ in state.hosts?.cancelAcquisition() }
+        .onChange(of: nodePath) { _, _ in state.hosts?.cancelAcquisition() }
+        .onChange(of: state.hosts?.arrival, initial: true) { _, arrival in
+            guard arrival != nil, let route = state.hosts?.takeArrival(in: state.workspace) else { return }
+            switch route {
+            case .naming:
+                botPath = []
+                area = .bots
+            case .detail(let id):
+                nodePath = [Destination(id: id, conversation: nil)]
+                area = .nodes
+            }
+        }
         .onChange(of: state.navigationRequest, initial: true) { _, request in
             guard let original = request, let request = original.resolvingDraft(in: state) else { return }
             let needsNewStack = area != .bots || (!botPath.isEmpty && botPath != [request])

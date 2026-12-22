@@ -18,7 +18,15 @@ internal fun HostClient.slot(slot: HostSlot) {
 
 @Composable
 internal fun HostRoot(model: AppModel, client: HostClient) = key(client.sync.account) {
-    val known = client.sync.baseline
+    val sync = client.sync
+    val known = sync.baseline
+    if (sync.awaitingAcquisition) {
+        val operation = sync.acquisitionId
+        LaunchedEffect(operation) {
+            kotlinx.coroutines.delay(HostSync.ACQUISITION_MS)
+            if (sync.acquisitionId == operation) sync.cancelAcquisition()
+        }
+    }
     val en = model.display.english()
     when {
         known?.onboarding?.stage == HostStage.host_required ->
@@ -27,6 +35,11 @@ internal fun HostRoot(model: AppModel, client: HostClient) = key(client.sync.acc
         known == null && model.workspace.bots.isEmpty() ->
             HostWaitPage(en, if (client.refreshing) HostWait.Loading else HostWait.Failed, client.refreshing, model::logout, model::refreshHosts)
         else -> Column {
+            if (sync.awaitingAcquisition && !client.addingHost && !client.failed) {
+                LinearTextButton(model::refreshHosts, Modifier.statusBarsPadding().fillMaxWidth(), enabled = !client.refreshing) {
+                    Text(model.t("刷新设备状态", "Refresh device status"))
+                }
+            }
             if (client.failed) LinearTextButton(model::refreshHosts, Modifier.statusBarsPadding().fillMaxWidth(), enabled = !client.refreshing) {
                 Text(model.t("无法确认设备状态，点按重试", "Couldn’t check devices. Tap to retry."))
             }
@@ -44,8 +57,7 @@ internal fun HostFirst(model: AppModel, client: HostClient) {
     val snapshot = client.sync.current
     val setup = snapshot?.onboarding
     val targets = client.sync.baseline?.firstTargets.orEmpty()
-    var selected by remember(client, targets) { mutableStateOf(targets.singleOrNull()) }
-    var name by remember(client) { mutableStateOf("") }
+    val selected = client.firstHost?.takeIf { it in targets } ?: targets.singleOrNull()
     val host = selected?.let { snapshot?.nodes?.get(it) }
     when {
         client.first == FirstState.Checking -> HostPage(model.t("正在确认创建结果", "Checking creation status"), en, null) {
@@ -64,12 +76,12 @@ internal fun HostFirst(model: AppModel, client: HostClient) {
         }
         host == null -> HostPage(model.t("选择派派所在的设备", "Choose a device for your Pai"), en, null) {
             targets.forEach { id ->
-                LinearSecondaryButton({ selected = id }, Modifier.fillMaxWidth()) { Text(snapshot.nodes.getValue(id).label(model)) }
+                LinearSecondaryButton({ client.sync.cancelAcquisition(); client.firstHost = id }, Modifier.fillMaxWidth()) { Text(snapshot.nodes.getValue(id).label(model)) }
             }
         }
         else -> FirstPaiForm(en, client.sync.account.userId, host.id, host.label(model), client,
-            initialName = name, rememberName = { name = it },
-            change = if (targets.size > 1) ({ selected = null }) else null) { model.createFirst(host.id, it) }
+            initialName = client.firstName, rememberName = { client.firstName = it },
+            change = if (targets.size > 1) ({ client.sync.cancelAcquisition(); client.firstHost = null }) else null) { model.createFirst(host.id, it) }
     }
 }
 

@@ -7,7 +7,8 @@ import org.junit.Test
 
 class HostSyncTest {
     private val account = HostAccount("test", "owner", 1)
-    private val sync = HostSync(account).apply { foreground(true); connectionReady(true) }
+    private var now = 0L
+    private val sync = HostSync(account) { now }.apply { foreground(true); connectionReady(true) }
     private val bot = "b".repeat(32)
     private val entry = "e".repeat(32)
     private val marker = "private-" + java.util.UUID.randomUUID()
@@ -89,12 +90,12 @@ class HostSyncTest {
         assertEquals(listOf("low"), node.probes.single().models.single().supported_thinking_levels)
         assertTrue(node.copy(probes = emptyList()).chatChoices.isEmpty())
         assertEquals(setOf(HostSlot.Acquire), sync.current!!.onboarding.extensions)
-        val registry = HostExtensions(mapOf(HostSlot.Acquire to {}, HostSlot.NodeDetail to {}))
-        assertNull(HostExtensions().resolve(HostSlot.Acquire, sync))
+        val registry = HostExtensions(mapOf(HostSlot.NodeDetail to {}), acquisition = mapOf(HostSlot.Acquire to {}))
+        assertNull(HostExtensions().acquisitionSlot(HostSlot.Acquire, sync))
         assertNull(registry.resolve(HostSlot.NodeDetail, sync))
-        assertNotNull(registry.resolve(HostSlot.Acquire, sync))
+        assertNotNull(registry.acquisitionSlot(HostSlot.Acquire, sync))
         event("profile.updated")
-        assertNull(registry.resolve(HostSlot.Acquire, sync))
+        assertNull(registry.acquisitionSlot(HostSlot.Acquire, sync))
         apply(snapshot(type = "cloud", host = "any-id", epoch = 2))
         val managed = sync.current!!.nodes.getValue("any-id")
         assertFalse(managed.capabilities.configureChat)
@@ -259,29 +260,124 @@ class HostSyncTest {
     @Test fun nodeListBannerRequiresExactLiveGrantForThisAccount() {
         val slot = HostSlot.NodeListBanner
         assertEquals("node.list.banner", slot.key)
-        val registry = HostExtensions(mapOf(slot to {}))
+        val registry = HostExtensions(acquisition = mapOf(slot to {}))
         for (grant in listOf(null, false, "true", true)) {
             val projection = snapshot(configured = false, attached = false)
             projection.obj("onboarding")!!.add("extensions", json(
                 "host_acquisition" to true, "node_list_banner" to true, "node.list.banner" to grant))
             apply(projection)
-            assertNull(HostExtensions().resolve(slot, sync))
-            assertEquals(grant == true, registry.resolve(slot, sync) != null)
+            assertNull(HostExtensions().acquisitionSlot(slot, sync))
+            assertEquals(grant == true, registry.acquisitionSlot(slot, sync) != null)
         }
         sync.connectionReady(false)
-        assertNull(registry.resolve(slot, sync))
+        assertNull(registry.acquisitionSlot(slot, sync))
         sync.connectionReady(true)
         val granted = snapshot()
         granted.obj("onboarding")!!.add("extensions", json("node.list.banner" to true))
         apply(granted)
-        assertNotNull(registry.resolve(slot, sync))
+        assertNotNull(registry.acquisitionSlot(slot, sync))
         assertEquals(setOf(slot), sync.current!!.onboarding.extensions)
         apply(snapshot())
-        assertNull(registry.resolve(slot, sync))
+        assertNull(registry.acquisitionSlot(slot, sync))
         apply(granted)
         sync.close()
-        assertNull(registry.resolve(slot, sync))
-        assertNull(registry.resolve(slot, HostSync(account.copy(userId = "another", authEpoch = 2))))
+        assertNull(registry.acquisitionSlot(slot, sync))
+        assertNull(registry.acquisitionSlot(slot, HostSync(account.copy(userId = "another", authEpoch = 2))))
+    }
+
+    private fun acquiredWorkspace() = sync.current!!.let { current ->
+        Workspace(account = Account("fixture", account.userId), cursor = current.cursor,
+            bots = current.bots.values.map { Bot(it.id, it.name) },
+            nodes = current.nodes.values.map { Node(it.id, it.name, it.online, emptyList(), it.deviceType, owned = it.owned) })
+    }
+
+    @Test fun acquisitionSurvivesInvalidationAndCoalescesWithAForcedRead() {
+        apply(snapshot(configured = false, attached = false))
+        val operation = sync.acquisitionContext(HostSlot.Acquire) { fail("Already refreshing") }!!
+        event("node.registered")
+        val ticket = sync.begin()!!
+        operation.onHostAcquired("desk")
+        operation.onHostAcquired("other")
+        assertTrue(sync.awaitingAcquisition)
+        assertEquals(HostResult.Applied, sync.finish(ticket, snapshot(complete = false)))
+        assertEquals(HostSync.Arrival.Name("desk"), sync.takeAcquisition(acquiredWorkspace()))
+        assertNull(sync.takeAcquisition(acquiredWorkspace()))
+        operation.onHostAcquired("desk")
+        assertFalse(sync.awaitingAcquisition)
+    }
+
+    @Test fun bannerAwaitsExactNodeAndFreshOnboardingAndUsesOnlySetupForNaming() {
+        fun page(extra: Boolean, complete: Boolean) = snapshot(complete = complete).apply {
+            val setup = obj("onboarding")!!
+            setup.add("extensions", json("node.list.banner" to true))
+            if (extra) {
+                getAsJsonArray("nodes").add(snapshot(type = "server", host = "target", complete = false).rows("nodes").single())
+                setup.getAsJsonArray("configured_host_node_ids").add("target")
+                setup.getAsJsonArray("ready_host_node_ids").add("target")
+            }
+        }
+        var reads = 0
+        for (complete in listOf(false, true)) {
+            apply(page(false, complete))
+            val operation = sync.acquisitionContext(HostSlot.NodeListBanner) { reads++ }!!
+            apply(page(false, complete).apply { obj("onboarding")!!.remove("extensions") })
+            operation.detach()
+            operation.onHostAcquired("target")
+            assertNull(sync.takeAcquisition(acquiredWorkspace()))
+            apply(page(false, complete))
+            assertNull(sync.takeAcquisition(acquiredWorkspace()))
+            assertTrue(sync.awaitingAcquisition)
+            apply(page(true, complete).apply { obj("onboarding")!!.remove("extensions") })
+            val expected = if (complete) HostSync.Arrival.Detail("target") else HostSync.Arrival.Name("desk")
+            assertEquals(expected, sync.takeAcquisition(acquiredWorkspace()))
+            assertFalse(sync.awaitingAcquisition)
+        }
+        assertEquals(2, reads)
+    }
+
+    @Test fun detachedCallbackHasBoundedGraceAndCannotRunOnBackgroundThreads() {
+        apply(snapshot())
+        val token = sync.acquisitionContext(HostSlot.Acquire) {}!!
+        Thread { token.onHostAcquired("desk") }.apply { start(); join() }
+        assertFalse(sync.awaitingAcquisition)
+        token.detach()
+        now += HostSync.ACQUISITION_MS
+        token.onHostAcquired("desk")
+        assertFalse(sync.awaitingAcquisition)
+    }
+
+    @Test fun acquisitionRejectsBadInputStaleLoginNavigationAndUnauthorizedOrExpiredTargets() {
+        apply(snapshot())
+        val old = sync.acquisitionContext(HostSlot.Acquire) { fail("No active operation") }!!
+        for (bad in listOf("", " ", " browser", "browser-1", "a/b", "a".repeat(65))) {
+            old.onHostAcquired(bad)
+        }
+        assertNull(sync.acquisitionContext(HostSlot.NodeListBanner) {})
+        sync.cancelAcquisition()
+        old.onHostAcquired("desk")
+        for (reason in listOf("unowned", "expired", "wrong-owner", "temporary", "cancelled")) {
+            apply(snapshot())
+            sync.acquisitionContext(HostSlot.Acquire) {}!!.onHostAcquired("desk")
+            assertTrue(sync.awaitingAcquisition)
+            assertNull(sync.takeAcquisition(acquiredWorkspace()))
+            apply(snapshot().apply {
+                if (reason == "unowned") rows("nodes").single().addProperty("owned", false)
+            })
+            if (reason == "expired") now += HostSync.ACQUISITION_MS
+            if (reason == "cancelled") sync.cancelAcquisition()
+            val work = acquiredWorkspace()
+            val changed = when (reason) {
+                "wrong-owner" -> work.copy(account = Account("fixture", "someone"))
+                "temporary" -> work.copy(nodes = listOf(work.nodes.single().copy(ephemeral = true)))
+                else -> work
+            }
+            assertNull(reason, sync.takeAcquisition(changed))
+            assertFalse(reason, sync.awaitingAcquisition)
+        }
+        val oldLogin = sync.acquisitionContext(HostSlot.Acquire) { fail("Signed out") }!!
+        sync.close()
+        oldLogin.onHostAcquired("desk")
+        assertFalse(sync.awaitingAcquisition)
     }
 
     @Test fun managedAgentProviderOnlyResolvesTheCurrentGrantedNode() {

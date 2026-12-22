@@ -516,16 +516,16 @@ internal fun DeviceHelpHeading(
 @Composable
 fun NodeScreen(model: AppModel, wide: Boolean) {
     val client = model.hosts
-    var add by remember(client) { mutableStateOf(false) }
-    if (client != null && add) {
+    if (client != null && client.addingHost) {
         HostAccessGuide(model.display.english(), client.sync, client.refreshing, client.failed, model::refreshHosts,
-            back = { add = false }, extensions = client.extensions)
+            back = { client.sync.cancelAcquisition(); client.addingHost = false }, extensions = client.extensions)
         return
     }
     if (client == null && model.foreground && !model.preview) {
         LaunchedEffect(model) { model.observeDevices() }
     }
-    var selected by rememberSaveable { mutableStateOf("") }
+    val selection: MutableState<String> = client?.selectedNode ?: rememberSaveable { mutableStateOf("") }
+    var selected by selection
     var operation by remember { mutableStateOf<Pair<Node, NodeAction>?>(null) }
     var login by remember { mutableStateOf<String?>(null) }
     var fileTarget by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
@@ -561,6 +561,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
         if (uri != null) chooseTree(uri)
     }
     fun selectAction(target: Node, action: NodeDetailAction) {
+        client?.sync?.cancelAcquisition()
         when (action) {
             NodeDetailAction.Update -> updateOpen = true
             NodeDetailAction.SendFile -> {
@@ -598,7 +599,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
         NodeActionScreen(model, ops, actionTarget, action.second, wide, login) { closeSession() }
         return
     }
-    Split(model, wide, node != null, { selected = "" }, {
+    Split(model, wide, node != null, { client?.sync?.cancelAcquisition(); selected = "" }, {
         val english = model.display.english()
         val nodes = remember(model.workspace.nodes, english, attached) {
             val order = java.text.Collator.getInstance(if (english) java.util.Locale.ENGLISH else java.util.Locale.CHINESE)
@@ -612,12 +613,12 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (wide) 8.dp else 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (wide) 2.dp else 10.dp)
         ) {
-            if (client != null) LinearTextButton({ add = true }, Modifier.heightIn(min = 48.dp).testTag("host-add")) {
+            if (client != null) LinearTextButton({ client.sync.cancelAcquisition(); client.addingHost = true }, Modifier.heightIn(min = 48.dp).testTag("host-add")) {
                 Text(model.t("添加设备", "Add device"))
             }
-            client?.slot(HostSlot.NodeListBanner)
+            if (client != null) client.extensions.Acquisition(HostSlot.NodeListBanner, client.sync, model::refreshHosts)
             nodes.forEach { n -> key(n.node_id, n.created_at) {
-                NodeListCard(model, n, node?.node_id == n.node_id, wide, { selectAction(n, it) }) { selected = n.node_id }
+                NodeListCard(model, n, node?.node_id == n.node_id, wide, { selectAction(n, it) }) { client?.sync?.cancelAcquisition(); selected = n.node_id }
             } }
         }
     }, {

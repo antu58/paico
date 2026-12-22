@@ -12,6 +12,10 @@ internal enum class FirstState { Idle, Sending, Checking, Rejected, AgentUnavail
 
 /** One per login. Uses the repository's serialized read, never a second workspace stream. */
 internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extensions: HostExtensions) {
+    val selectedNode = mutableStateOf("")
+    var addingHost by mutableStateOf(false)
+    var firstHost by mutableStateOf<String?>(null)
+    var firstName by mutableStateOf("")
     var first by mutableStateOf(FirstState.Idle)
         private set
     var failed by mutableStateOf(false)

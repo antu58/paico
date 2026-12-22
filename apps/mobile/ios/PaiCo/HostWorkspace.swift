@@ -275,6 +275,19 @@ struct HostPage: Decodable {
     private(set) var cursor: String?
     private(set) var uploadTarget: String?
     private var baseline: HostSnapshot?
+    private var projection = UUID()
+    private(set) var acquisitionID = UUID()
+    private static let acquisitionLifetime: Duration = .seconds(30)
+    fileprivate final class Entry {
+        var expires: ContinuousClock.Instant?
+    }
+    @ObservationIgnored fileprivate var entries: [HostSlot: Entry] = [:]
+    private var acquisition: (target: String, previous: UUID, expires: ContinuousClock.Instant)?
+    private(set) var readingProjection = false
+    private var expiration: Task<Void, Never>?
+    enum Arrival: Equatable { case naming(String), detail(String) }
+    private(set) var arrival: Arrival?
+    var waitingForAcquisition: Bool { acquisition != nil && arrival == nil }
     private var connection: UUID?
     private var generation = UUID()
     private var forceDomains = true
@@ -292,6 +305,7 @@ struct HostPage: Decodable {
     var current: HostSnapshot? { connection != nil && !forceDomains ? baseline : nil }
 
     func reset(_ account: AccountScope?) {
+        cancelAcquisition()
         self.account = account
         selectedHost = nil
         firstDraft = FirstPaiDraft()
@@ -300,19 +314,98 @@ struct HostPage: Decodable {
         submitting = false
         checking = false
         syncing = nil
+        readingProjection = false
         baseline = nil
         cursor = nil
         uploadTarget = nil
         disconnect()
     }
 
+    // The operation belongs to the signed-in shell, not the extension view.
+    // SSE can legitimately remove either entry before its confirmation returns.
+    func cancelAcquisition() {
+        expiration?.cancel()
+        expiration = nil
+        acquisition = nil
+        arrival = nil
+        acquisitionID = UUID()
+    }
+
+    fileprivate func acquired(_ target: String, owner: AccountScope, operation: UUID) -> Bool {
+        guard account == owner, acquisitionID == operation, acquisition == nil,
+              !firstDraft.pending, HostSnapshot.validNodeID(target) else { return false }
+        acquisition = (target, projection, .now + Self.acquisitionLifetime)
+        expiration = Task { [weak self] in
+            do { try await Task.sleep(for: Self.acquisitionLifetime) } catch { return }
+            if self?.acquisitionID == operation { self?.cancelAcquisition() }
+        }
+        return true
+    }
+
+    // Only a newly installed host projection may authorize the route. A
+    // missing target waits for another event or an explicit read, never a POST.
+    func reconcileAcquisition(in workspace: Workspace) {
+        guard let request = acquisition else { return }
+        guard request.expires > .now, account?.userID == workspace.account?.user_id, !firstDraft.pending else {
+            cancelAcquisition()
+            return
+        }
+        guard request.previous != projection, let current, cursor == workspace.cursor,
+              let node = current.nodes[request.target] else { return }
+        guard node.host_attached, node.host_protocol == 1, node.owned == true else {
+            cancelAcquisition()
+            return
+        }
+        guard let row = workspace.nodes.first(where: { $0.id == request.target }), row.device_type == node.device_type else { return }
+        guard row.owned == true, !row.isBrowser else {
+            cancelAcquisition()
+            return
+        }
+        let setup = current.onboarding
+        if let first = setup.first_bot_id {
+            guard workspace.bots.contains(where: { $0.id == first }) else { return }
+            arrival = .detail(node.node_id)
+        } else if setup.can_create_first, let id = setup.setup_host_node_id,
+                  setup.ready_host_node_ids.contains(id), current.nodes[id]?.owned == true {
+            if let selectedHost, selectedHost != id, !firstDraft.name.isEmpty {
+                cancelAcquisition()
+                return
+            }
+            arrival = .naming(id)
+        }
+    }
+
+    func takeArrival(in workspace: Workspace) -> Arrival? {
+        arrival = nil
+        reconcileAcquisition(in: workspace)
+        guard let route = arrival else { return nil }
+        switch route {
+        case .naming(let id): selectedHost = id
+        case .detail: awaitingFirst = false
+        }
+        cancelAcquisition()
+        return route
+    }
+
+    private func updateEntries(_ setup: HostOnboarding?) {
+        for slot in [HostSlot.acquire, .nodeListBanner] {
+            if setup?.extensions?.permits(slot) == true {
+                if entries[slot] == nil { entries[slot] = Entry() }
+            } else {
+                entries.removeValue(forKey: slot)?.expires = .now + Self.acquisitionLifetime
+            }
+        }
+    }
+
     func disconnect() {
+        updateEntries(nil)
         connection = nil
         pending = false
         invalidate()
     }
 
     private func invalidate() {
+        arrival = nil
         generation = UUID()
         forceDomains = true
         memoryGeneration.removeAll()
@@ -341,6 +434,8 @@ struct HostPage: Decodable {
                 return false
             case "bot.created":
                 if awaitingFirst { cursor = nil }
+            case "node.deleted" where event.resource_id == acquisition?.target:
+                cancelAcquisition()
             case "node.registered", "node.updated", "node.deleted", "node.agent.updated",
                  "bot.updated", "bot.deleted", "profile.updated":
                 break
@@ -370,12 +465,13 @@ struct HostPage: Decodable {
         let syncID = UUID()
         syncing = syncID
         checking = true
-        defer { if syncing == syncID { syncing = nil; checking = false } }
+        defer { if syncing == syncID { syncing = nil; checking = false; readingProjection = false } }
         repeat {
             pending = false
             let ticket = generation
             let since = cursor
             let force = forceDomains || forceNodes
+            readingProjection = force || since == nil
             let path: String
             if let since {
                 let domains = force ? "&domains=onboarding,nodes,bots" : ""
@@ -410,11 +506,13 @@ struct HostPage: Decodable {
                         awaitingFirst = true
                         let targets = next.onboarding.ready_host_node_ids
                         if !firstDraft.pending, selectedHost.map(targets.contains) != true {
-                            if selectedHost != nil { firstDraft = FirstPaiDraft() }
+                            if selectedHost != nil && firstDraft.name.isEmpty { firstDraft = FirstPaiDraft() }
                             selectedHost = targets.count == 1 ? targets.first : nil
                         }
                     }
                     baseline = next
+                    projection = UUID()
+                    updateEntries(next.onboarding)
                     memoryGeneration = memoryGeneration.filter { next.bots[$0.key] != nil }
                 } else if force || since == nil {
                     throw SkiffError.invalidResponse
@@ -447,13 +545,22 @@ struct HostPage: Decodable {
 }
 
 @MainActor struct HostExtensions {
-    typealias Content = (HostWorkspace.AccountScope, HostDevice?) -> AnyView?
+    struct Context {
+        let account: HostWorkspace.AccountScope
+        let node: HostDevice?
+        // Call after a confirmed acquisition and before closing its UI.
+        let onHostAcquired: @MainActor (String) -> Void
+    }
+    typealias Content = @MainActor (Context) -> AnyView?
     let workspace: HostWorkspace
     let registered: [HostSlot: Content]
+    private let refresh: @MainActor () -> Void
 
-    init(workspace: HostWorkspace, registered: [HostSlot: Content] = [:]) {
+    init(workspace: HostWorkspace, registered: [HostSlot: Content] = [:],
+         refresh: @escaping @MainActor () -> Void = {}) {
         self.workspace = workspace
         self.registered = registered
+        self.refresh = refresh
     }
 
     func view(_ slot: HostSlot, nodeID: String? = nil) -> AnyView? {
@@ -463,7 +570,14 @@ struct HostPage: Decodable {
         if slot == .nodeDetail {
             guard let node, node.host_attached, node.device_type == "cloud", node.owned == true else { return nil }
         }
-        return build(account, node).map { AnyView($0.id(account).id(nodeID)) }
+        let operation = workspace.acquisitionID
+        let entry = workspace.entries[slot]
+        let context = Context(account: account, node: node) { [weak workspace, refresh] target in
+            guard let entry, entry.expires.map({ $0 > .now }) != false, let workspace,
+                  workspace.acquired(target, owner: account, operation: operation) else { return }
+            if !workspace.readingProjection { refresh() }
+        }
+        return build(context).map { AnyView($0.id(account).id(nodeID)) }
     }
 }
 

@@ -255,12 +255,20 @@ struct WorkspaceList: View {
                 }
             }
 
-            if area == .nodes, state.hosts != nil {
-                Button { addingHost = true } label: {
+            if area == .nodes, let hosts = state.hosts {
+                Button {
+                    hosts.cancelAcquisition()
+                    addingHost = true
+                } label: {
                     Label(p.text("添加设备", "Add device"), systemImage: "plus")
                         .frame(minHeight: 44)
                 }
-                .sheet(isPresented: $addingHost) {
+                .onChange(of: hosts.arrival) { _, route in
+                    if route != nil { addingHost = false }
+                }
+                .sheet(isPresented: $addingHost, onDismiss: {
+                    if hosts.arrival == nil && !hosts.waitingForAcquisition { hosts.cancelAcquisition() }
+                }) {
                     NavigationStack {
                         HostSetup(addingDevice: true, downloadPage: state.gateway.downloadPage,
                                   refresh: state.refreshHosts, extensions: state.hostExtensions)
@@ -272,6 +280,9 @@ struct WorkspaceList: View {
                     }
                 }
                 state.hostExtensions.view(.nodeListBanner)
+                if hosts.waitingForAcquisition {
+                    RefreshHostStatus(refresh: state.refreshHosts)
+                }
             }
             listContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -152,7 +152,7 @@ class HostAccessUiTest {
 
     @Test fun extensionRequiresLiveGrant() {
         val sync = host("A").apply { update(true) }
-        val extensions = HostExtensions(mapOf(HostSlot.Acquire to { Text("Sample") }))
+        val extensions = HostExtensions(acquisition = mapOf(HostSlot.Acquire to { Text("Sample") }))
         compose.setContent {
             Theme(dark = false) { HostAccessGuide(false, sync, false, false, {}, extensions = extensions) }
         }

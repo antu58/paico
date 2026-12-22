@@ -17,7 +17,8 @@ internal class HostRequest(val account: HostAccount, val generation: Long, val c
 internal enum class HostResult { Applied, Stale, Resync, Failed }
 
 /** One main-thread instance per authenticated login. Never restore a workspace cursor from disk. */
-internal class HostSync(val account: HostAccount) {
+internal class HostSync(val account: HostAccount, private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    companion object { const val ACQUISITION_MS = 30_000L }
     var baseline by mutableStateOf<HostSnapshot?>(null)
         private set
     private var request: HostRequest? = null
@@ -31,12 +32,68 @@ internal class HostSync(val account: HostAccount) {
     var current by mutableStateOf<HostSnapshot?>(null)
         private set
 
+    // A live slot can disappear on SSE invalidation before the extension finishes.
+    // Bind to this login and navigation instead of the composition lifetime.
+    var acquisitionId by mutableLongStateOf(0L)
+        private set
+    private var projection = 0L
+    private data class Acquisition(val id: String, val before: Long, val expires: Long)
+    private var acquisition by mutableStateOf<Acquisition?>(null)
+    val awaitingAcquisition get() = acquisition != null
+
+    fun cancelAcquisition() {
+        acquisitionId++
+        acquisition = null
+    }
+
+    fun canAcquire(slot: HostSlot) = (slot == HostSlot.Acquire || slot == HostSlot.NodeListBanner) &&
+        current?.onboarding?.extensions?.contains(slot) == true
+
+    fun acquisitionContext(slot: HostSlot, refresh: () -> Unit): HostAcquisitionContext? {
+        if (!canAcquire(slot)) return null
+        val operation = acquisitionId
+        return HostAcquisitionContext(now) { id ->
+            if (!retired && operation == acquisitionId && !awaitingAcquisition && validHostNodeId(id)) {
+                acquisition = Acquisition(id, projection, now() + ACQUISITION_MS)
+                if (request?.force != true) refresh()
+            }
+        }
+    }
+
+    sealed interface Arrival {
+        data class Name(val id: String) : Arrival
+        data class Detail(val id: String) : Arrival
+    }
+
+    fun takeAcquisition(workspace: Workspace): Arrival? {
+        val intent = acquisition ?: return null
+        val snapshot = current ?: return null
+        if (intent.before == projection || workspace.cursor != snapshot.cursor) return null
+        val setup = snapshot.onboarding
+        val node = snapshot.nodes[intent.id]
+        val row = workspace.nodes.find { it.node_id == intent.id }
+        val route = when {
+            now() >= intent.expires || workspace.account?.user_id != account.userId -> null
+            node == null -> return null
+            !node.attached || !node.owned || node.protocol != 1L -> null
+            row == null || row.device_type != node.deviceType -> return null
+            row.owned != true || row.isTemporary -> null
+            setup.stage == HostStage.complete && workspace.bots.any { it.id == setup.firstBotId } -> Arrival.Detail(intent.id)
+            setup.canCreateFirst && setup.setupHostNodeId in snapshot.firstTargets &&
+                snapshot.nodes[setup.setupHostNodeId]?.owned == true -> Arrival.Name(requireNotNull(setup.setupHostNodeId))
+            else -> return null
+        }
+        cancelAcquisition()
+        return route
+    }
+
     private fun invalidate() {
         generation++
         current = null
     }
 
     fun close() {
+        cancelAcquisition()
         retired = true
         invalidate()
         request = null
@@ -105,6 +162,7 @@ internal class HostSync(val account: HostAccount) {
         }
         forceFull = false
         invalidations = invalidations.filterKeys { it in snapshot.bots }
+        if (reply.has("onboarding")) projection++
         baseline = snapshot
         current = snapshot.takeIf { foreground && connected }
         return HostResult.Applied

@@ -146,7 +146,7 @@ enum HostExample {
     func testSnapshotsAndStaticExtensions() async throws {
         let workspace = Sample.connected()
         var calls = 0
-        let extensions = HostExtensions(workspace: workspace, registered: [.acquire: { _, _ in
+        let extensions = HostExtensions(workspace: workspace, registered: [.acquire: { _ in
             calls += 1
             return AnyView(Text("Test"))
         }])
@@ -452,15 +452,15 @@ extension HostWorkspaceTests {
         let workspace = Sample.connected()
         var bannerCalls = 0, detailCalls = 0
         let provider = HostExtensions(workspace: workspace, registered: [
-            .nodeListBanner: { account, node in
-                XCTAssertEqual(account, Sample.account)
-                XCTAssertNil(node)
+            .nodeListBanner: { context in
+                XCTAssertEqual(context.account, Sample.account)
+                XCTAssertNil(context.node)
                 bannerCalls += 1
                 return AnyView(Text("List fixture"))
             },
-            .nodeDetail: { _, node in
+            .nodeDetail: { context in
                 detailCalls += 1
-                return node?.node_id == "desk" ? AnyView(Text("Detail fixture")) : nil
+                return context.node?.node_id == "desk" ? AnyView(Text("Detail fixture")) : nil
             }])
         func apply(_ value: [String: Any], _ grants: [String: Any]) async throws {
             var value = value
@@ -480,7 +480,7 @@ extension HostWorkspaceTests {
         XCTAssertNil(provider.view(.nodeListBanner))
         try await apply(Sample.first, grants)
         XCTAssertNil(HostExtensions(workspace: workspace).view(.nodeListBanner))
-        XCTAssertNil(HostExtensions(workspace: workspace, registered: [.nodeListBanner: { _,_ in nil }]).view(.nodeListBanner))
+        XCTAssertNil(HostExtensions(workspace: workspace, registered: [.nodeListBanner: { _ in nil }]).view(.nodeListBanner))
         XCTAssertNotNil(provider.view(.nodeListBanner))
         XCTAssertEqual(bannerCalls, 1)
         try await apply(Sample.page(created: false), grants)
@@ -759,5 +759,192 @@ extension HostWorkspaceTests {
         XCTAssertNil(hosts.account)
         XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
         XCTAssertEqual(state.draftText(for: sid), "")
+    }
+}
+
+extension HostExample {
+    static func acquisition(created: Bool, grant: HostSlot? = nil, acquired: Bool = true, owned: Bool = true) -> [String: Any] {
+        var page = page(created: created)
+        var setup = page["onboarding"] as! [String: Any]
+        setup["extensions"] = ["host_acquisition": grant == .acquire, "node.list.banner": grant == .nodeListBanner]
+        if acquired {
+            let first = Self.page(node: "other", kind: "cloud", created: false)
+            let second = Self.page(node: "studio-2", kind: "cloud", created: false)
+            var device = (second["nodes"] as! [[String: Any]])[0]
+            device["name"] = "Studio Two"
+            device["owned"] = owned
+            page["nodes"] = (page["nodes"] as! [[String: Any]]) + (first["nodes"] as! [[String: Any]]) + [device]
+            setup["configured_host_node_ids"] = ["desk", "other", "studio-2"]
+            setup["ready_host_node_ids"] = ["desk", "other", "studio-2"]
+        }
+        page["onboarding"] = setup
+        return page
+    }
+
+    @MainActor static func install(_ value: [String: Any], on hosts: HostWorkspace) async throws -> Workspace {
+        let data = MockProtocol.json(value)
+        try await hosts.refresh { _ in data }
+        let page = try JSONDecoder().decode(HostPage.self, from: data)
+        let base = Workspace(account: Account(subject: "fixture", user_id: account.userID))
+        let workspace = try page.projection(data).applying(to: base)
+        hosts.reconcileAcquisition(in: workspace)
+        return workspace
+    }
+}
+
+extension HostWorkspaceTests {
+    func testAcquisitionUsesFreshOnboardingEvenIfExtensionDisappearsFirst() async throws {
+        for slot in [HostSlot.acquire, .nodeListBanner] {
+            for created in [true, false] {
+                let hosts = Sample.connected()
+                var captured: HostExtensions.Context?
+                var reads = 0
+                let entries = HostExtensions(workspace: hosts, registered: [slot: {
+                    captured = $0
+                    return AnyView(Text("Fixture"))
+                }], refresh: { reads += 1 })
+                _ = try await Sample.install(Sample.acquisition(created: created, grant: slot, acquired: false), on: hosts)
+                XCTAssertNil(HostExtensions(workspace: hosts).view(slot))
+                XCTAssertNotNil(entries.view(slot))
+                let action = try XCTUnwrap(captured).onHostAcquired
+                let draft = hosts.firstDraft
+                draft.name = "Keep this draft"
+                let value = Sample.acquisition(created: created)
+                let before = try await Sample.install(value, on: hosts)
+                XCTAssertNil(entries.view(slot))
+                for invalid in ["", "  ", "a/b", "browser-1", String(repeating: "x", count: 65)] { action(invalid) }
+                XCTAssertEqual(reads, 0)
+                action("studio-2")
+                action("studio-2")
+                XCTAssertEqual(reads, 1)
+                XCTAssertNil(hosts.takeArrival(in: before), "The callback is not a read receipt")
+                let fresh = try await Sample.install(value, on: hosts)
+                XCTAssertEqual(hosts.takeArrival(in: fresh), created ? .detail("studio-2") : .naming("desk"))
+                XCTAssertNil(hosts.takeArrival(in: fresh))
+                XCTAssertTrue(hosts.firstDraft === draft)
+                XCTAssertEqual(draft.name, "Keep this draft")
+                XCTAssertEqual(hosts.current?.onboarding.setup_host_node_id, "desk")
+                action("studio-2")
+                XCTAssertEqual(reads, 1)
+            }
+        }
+    }
+
+    func testAcquisitionInvalidationAndInFlightRefresh() async throws {
+        let hosts = Sample.connected()
+        var captured: HostExtensions.Context?
+        var reads = 0
+        let entries = HostExtensions(workspace: hosts, registered: [.nodeListBanner: {
+            captured = $0
+            return AnyView(Text("Fixture"))
+        }], refresh: { reads += 1 })
+        let initial = Sample.acquisition(created: true, grant: .nodeListBanner, acquired: false)
+        let latest = Sample.acquisition(created: true)
+        func entry() async throws -> @MainActor (String) -> Void {
+            _ = try await Sample.install(initial, on: hosts)
+            XCTAssertNotNil(entries.view(.nodeListBanner))
+            return try XCTUnwrap(captured).onHostAcquired
+        }
+        let abandoned = try await entry()
+        hosts.cancelAcquisition()
+        abandoned("studio-2")
+        XCTAssertEqual(reads, 0)
+        let cancel = try await entry()
+        cancel("studio-2")
+        hosts.cancelAcquisition()
+        _ = try await Sample.install(latest, on: hosts)
+        XCTAssertNil(hosts.arrival)
+        let denied = try await entry()
+        denied("studio-2")
+        _ = try await Sample.install(Sample.acquisition(created: true, owned: false), on: hosts)
+        XCTAssertFalse(hosts.waitingForAcquisition)
+        _ = try await Sample.install(latest, on: hosts)
+        XCTAssertNil(hosts.arrival)
+        let lost = try await entry()
+        lost("studio-2")
+        _ = hosts.receive(try Sample.event("node.deleted", id: "studio-2"), from: Sample.account)
+        _ = try await Sample.install(latest, on: hosts)
+        XCTAssertNil(hosts.arrival)
+        let old = try await entry()
+        old("studio-2")
+        let newLogin = HostWorkspace.AccountScope(origin: Sample.account.origin, userID: Sample.account.userID, authEpoch: UUID())
+        hosts.reset(newLogin)
+        _ = hosts.receive(.ready, from: newLogin)
+        old("studio-2")
+        _ = try await Sample.install(latest, on: hosts)
+        XCTAssertNil(hosts.arrival)
+        XCTAssertEqual(reads, 4)
+        let action = try await entry()
+        try await hosts.refresh(forceNodes: true) { path in
+            XCTAssertTrue(path.contains("domains=onboarding,nodes,bots"))
+            action("studio-2")
+            return MockProtocol.json(initial)
+        }
+        XCTAssertNil(hosts.arrival)
+        XCTAssertTrue(hosts.waitingForAcquisition)
+        XCTAssertEqual(reads, 4, "An in-flight projection handles the callback")
+        let target = try await Sample.install(latest, on: hosts)
+        hosts.disconnect()
+        XCTAssertNil(hosts.takeArrival(in: target))
+        _ = hosts.receive(.ready, from: newLogin)
+        let fresh = try await Sample.install(latest, on: hosts)
+        XCTAssertEqual(hosts.takeArrival(in: fresh), .detail("studio-2"))
+    }
+}
+
+extension HostWorkspaceTests {
+    func testAcquisitionRefreshesOnceThenWaitsForSSE() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let store = storage.makeSessionStore()
+        try store.write(.init(token: "fixture", email: "owner@example.test", expiresAt: .distantFuture, origin: Gateway.local))
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: try Gateway(Gateway.local),
+                           store: store, transport: MockProtocol.session(), notificationTransport: HostStream.session(), storage: storage)
+        let hosts = try XCTUnwrap(app.hosts)
+        let lock = NSLock()
+        var synced = false, reads = 0
+        defer { app.resetWorkspace(); MockProtocol.respond = nil }
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            let url = try XCTUnwrap(request.url)
+            if url.path == "/api/v1/nodes/register-device" { return (200, Data()) }
+            XCTAssertEqual(request.httpMethod, "GET")
+            switch url.path {
+            case "/api/me": return (200, MockProtocol.json(["subject":"fixture","user_id":"owner"]))
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams":[]]))
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
+                if url.path.hasSuffix("delta") { XCTAssertTrue(url.query?.contains("onboarding,nodes,bots") == true) }
+                let available = lock.withLock { reads += 1; return synced }
+                return (200, MockProtocol.json(Sample.acquisition(created: true, grant: available ? nil : .nodeListBanner,
+                                                                 acquired: available)))
+            default: XCTFail("Unexpected request: " + url.path); return (404, Data())
+            }
+        }
+        func waitFor(_ condition: () -> Bool) async throws {
+            for _ in 0..<120 where !condition() { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertTrue(condition())
+        }
+        await app.restore()
+        try await waitFor { app.notificationReady && hosts.current != nil && app.syncTask == nil }
+        var context: HostExtensions.Context?
+        app.hostExtensions = app.makeHostExtensions([.nodeListBanner: { context = $0; return AnyView(Text("Fixture")) }])
+        XCTAssertNotNil(app.hostExtensions.view(.nodeListBanner))
+        let callback = try XCTUnwrap(context).onHostAcquired
+        let before = lock.withLock { reads }
+        callback("studio-2")
+        callback("studio-2")
+        try await waitFor { app.syncTask == nil }
+        XCTAssertEqual(lock.withLock { reads }, before + 1)
+        XCTAssertTrue(hosts.waitingForAcquisition)
+        XCTAssertNil(hosts.arrival)
+        lock.withLock { synced = true }
+        HostStream.send("id: 7\nevent: node.updated\ndata: {\"event_id\":\"7\",\"type\":\"node.updated\",\"user_id\":\"owner\",\"resource_type\":\"node\",\"resource_id\":\"studio-2\",\"occurred_at\":\"2026-12-22T03:00:00Z\",\"payload\":{}}\n\n")
+        try await waitFor { hosts.arrival != nil && app.syncTask == nil }
+        XCTAssertNil(app.hostExtensions.view(.nodeListBanner))
+        XCTAssertEqual(hosts.takeArrival(in: app.workspace), .detail("studio-2"))
+        XCTAssertEqual(lock.withLock { reads }, before + 2)
+        callback("studio-2")
+        XCTAssertNil(app.syncTask)
+        XCTAssertNil(hosts.arrival)
     }
 }

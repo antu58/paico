@@ -86,3 +86,18 @@ it("reads the winning Pai's existing sessions without creating a replacement",as
   expect(fetcher.mock.lastCall![0]).toBe(vectors.sessions.path);
   expect(fetcher.mock.lastCall![1].method).toBe("GET");
 });
+
+it("rejects a worker-only probe even if a detailed host still advertises readiness",async()=>{
+  const state=decodeHosts(vectors.first.body);
+  const node=decodeHosts(vectors.complete.body).nodes[0];
+  state.nodes=[node];
+  const command=hostCommands("",()=>state);
+  node.agent_probes[0].supports_chat=false;
+  expect(await command.first("小禾",node.node_id,signal)).toBe("rejected");
+  expect(fetcher).not.toHaveBeenCalled();
+  node.agent_probes[0].supports_chat=true;
+  node.capabilities.configure_chat=false;
+  reply(vectors.create_first);
+  expect(await command.first("小禾",node.node_id,signal)).toBe("confirm");
+  expect(fetcher).toHaveBeenCalledOnce();
+});

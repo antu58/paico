@@ -112,7 +112,7 @@ class HostFlowUiTest {
         val visible = mutableStateOf(true)
         val applicable = mutableStateOf(true)
         val model = restoredModel(endpoint, HostExtensions(
-            mapOf(HostSlot.NodeListBanner to { if (visible.value) Text("设备提示") }),
+            acquisition = mapOf(HostSlot.NodeListBanner to { if (visible.value) Text("设备提示") }),
             managedAgents = { node ->
                 if (node.id == "host-3" && applicable.value) ({ Text("设备附加信息") }) else null
             }
@@ -162,6 +162,122 @@ class HostFlowUiTest {
         compose.onNodeWithText("智能体").assertIsDisplayed()
         shot("managed-revoked")
         assertEquals(emptyList<String>(), legacyRequests)
+    }
+
+    private class AcquisitionEndpoint(initial: String) : Endpoint by PreviewEndpoint(false) {
+        val cases = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
+            JsonParser.parseReader(it).asJsonObject
+        }
+        @Volatile var stage = initial
+        @Volatile var extra = false
+        @Volatile var grant = true
+        @Volatile var reads = 0
+        private val preview = PreviewEndpoint(false)
+
+        override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+            check(path != "/api/v1/bots/first")
+            if (path.substringBefore('?') !in setOf("/api/v1/workspace", "/api/v1/workspace/delta"))
+                return preview.request(path, method, body)
+            assertEquals("GET", method)
+            reads++
+            fun response(key: String) = cases.obj(key)!!.obj("body")!!.deepCopy()
+            return response(stage).apply {
+                val setup = obj("onboarding")!!
+                setup.add("extensions", json("host_acquisition" to grant, "node.list.banner" to grant))
+                if (stage == "first") {
+                    val desk = response("complete").rows("nodes").single().apply { remove("host_bot_ids") }
+                    add("nodes", gson.toJsonTree(listOf(desk)))
+                }
+                if (extra) {
+                    val other = response("managed").rows("nodes").single().apply {
+                        addProperty("owned", true)
+                        addProperty("name", "第二台设备")
+                    }
+                    getAsJsonArray("nodes").add(other)
+                    setup.getAsJsonArray("configured_host_node_ids").add("host-3")
+                    setup.getAsJsonArray("ready_host_node_ids").add("host-3")
+                }
+            }
+        }
+    }
+
+    @Test fun acquireAfterSseKeepsNameDraft() {
+        val api = AcquisitionEndpoint("zero")
+        lateinit var callback: (String) -> Unit
+        val model = restoredModel(api, HostExtensions(acquisition = mapOf(HostSlot.Acquire to { context ->
+            SideEffect { callback = context.onHostAcquired }
+            Text("接入示例")
+        })))
+        render(model) { AuthStateContent(model) }
+        connect()
+        compose.waitUntil(10_000) { model.signedIn && !model.busy && model.hosts?.sync?.current != null }
+        compose.onNodeWithText("接入示例").assertExists()
+        val client = model.hosts!!
+        api.stage = "first"
+        api.grant = false
+        val event = json("event_id" to "111", "type" to "node.registered", "user_id" to client.sync.account.userId,
+            "resource_id" to "desk-1", "resource_type" to "node")
+        stream!!.getOutputStream().write("id: 111\nevent: node.registered\ndata: $event\n\n".toByteArray())
+        compose.waitUntil(10_000) { client.sync.current?.onboarding?.canCreateFirst == true }
+        compose.onNodeWithText("接入示例").assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).performTextInput("保留草稿")
+        Espresso.closeSoftKeyboard()
+        val before = api.reads
+        compose.runOnIdle {
+            callback("desk-1")
+            callback("other")
+        }
+        compose.waitUntil(10_000) { client.firstHost == "desk-1" && !client.sync.awaitingAcquisition }
+        compose.onNode(hasSetTextAction()).assertTextContains("保留草稿")
+        compose.runOnIdle { callback("desk-1") }
+        assertEquals(before + 1, api.reads)
+        assertEquals(emptyList<String>(), legacyRequests)
+        shot("acquired-name")
+    }
+
+    @Test fun bannerWaitsForExactNodeAndHonorsNavigation() {
+        val api = AcquisitionEndpoint("complete")
+        lateinit var callback: (String) -> Unit
+        val model = restoredModel(api, HostExtensions(acquisition = mapOf(HostSlot.NodeListBanner to { context ->
+            SideEffect { callback = context.onHostAcquired }
+            Text("设备示例")
+        })))
+        connect()
+        compose.waitUntil(10_000) { model.signedIn && !model.busy && model.hosts?.sync?.current != null }
+        compose.runOnIdle { model.page = Page.Nodes }
+        render(model) { AuthStateContent(model) }
+        compose.onNodeWithText("设备示例").assertIsDisplayed()
+        val client = model.hosts!!
+        val abandoned = callback
+        compose.runOnIdle {
+            abandoned("host-3")
+            model.page = Page.Me
+            model.page = Page.Nodes
+            abandoned("desk-1")
+            check(!client.sync.awaitingAcquisition)
+        }
+        compose.waitForIdle()
+        val accepted = callback
+        val before = api.reads
+        compose.runOnIdle {
+            api.grant = false
+            accepted("host-3")
+            accepted("desk-1")
+        }
+        compose.waitUntil(10_000) { api.reads > before && client.sync.current?.onboarding?.extensions?.isEmpty() == true }
+        compose.onNodeWithText("设备示例").assertDoesNotExist()
+        compose.onNodeWithText("刷新设备状态").assertIsDisplayed()
+        assertEquals("", client.selectedNode.value)
+        shot("acquired-pending")
+        api.extra = true
+        compose.onNodeWithText("刷新设备状态").performClick()
+        compose.waitUntil(10_000) { client.selectedNode.value == "host-3" && !client.sync.awaitingAcquisition }
+        compose.onNodeWithTag("resource-detail-pane").assertIsDisplayed()
+        compose.onNodeWithText("平台智能体").assertIsDisplayed()
+        compose.runOnIdle { accepted("desk-1") }
+        assertEquals("host-3", client.selectedNode.value)
+        assertEquals(emptyList<String>(), legacyRequests)
+        shot("acquired-detail")
     }
 
     @OptIn(ExperimentalTestApi::class)

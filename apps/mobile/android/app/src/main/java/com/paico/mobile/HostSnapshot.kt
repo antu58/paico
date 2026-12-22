@@ -89,6 +89,7 @@ internal data class HostSnapshot(
 
 internal val hostRecordId = Regex("[0-9a-f]{32}")
 private val nodeId = Regex("[A-Za-z0-9_-]{1,64}")
+internal fun validHostNodeId(id: String) = id.matches(nodeId) && !id.startsWith("browser-")
 private fun JsonElement.stringValue(): String {
     require(isJsonPrimitive && asJsonPrimitive.isString)
     return asString
@@ -138,7 +139,7 @@ private fun JsonObject.hostNode(): HostNode {
     val editable = attached && type != "cloud"
     if (attached) {
         val summary = protocol == null && !has("owned") && !has("capabilities")
-        require(id.matches(nodeId) && !id.startsWith("browser-") && (summary || protocol == 1L) &&
+        require(validHostNodeId(id) && (summary || protocol == 1L) &&
             type in setOf("desktop", "server", "cloud") && !allows("ephemeral"))
     } else require(protocol != 1L && !ready && !disabled && !configured)
     require(!ready || (online && configured && !disabled))
@@ -192,7 +193,7 @@ internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Bool
     val cursor = text("cursor")
     val target = if (has("default_upload_node_id")) nullable("default_upload_node_id")
         else previous?.defaultUploadNodeId.takeIf { delta }
-    require(target == null || target.matches(nodeId) && !target.startsWith("browser-"))
+    require(target == null || validHostNodeId(target))
     if (delta && !forceDomains && !has("nodes") && !has("bots") && !has("onboarding"))
         return requireNotNull(previous).copy(cursor = cursor, defaultUploadNodeId = target)
     val setup = requireNotNull(obj("onboarding")).onboarding()

@@ -26,7 +26,14 @@ final class AppState: ObservableObject {
     let feed = WorkspaceFeed()
     private let remoteHosts = HostWorkspace()
     var hosts: HostWorkspace? { preview ? nil : remoteHosts }
-    lazy var hostExtensions = HostExtensions(workspace: remoteHosts)
+    lazy var hostExtensions = makeHostExtensions()
+
+    func makeHostExtensions(_ registered: [HostSlot: HostExtensions.Content] = [:]) -> HostExtensions {
+        HostExtensions(workspace: remoteHosts, registered: registered) { [weak self] in
+            self?.requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true)
+        }
+    }
+
     var deviceWorkspace: Workspace {
         _ = feed.deviceRevision
         return feed.value

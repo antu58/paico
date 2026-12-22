@@ -134,7 +134,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const {show: showToast, clear: clearToasts} = useToast();
   const noticeSuccess = (message: string) => showToast(message, {tone: "success"});
   const noticeError = (message: string) => showToast(message, {tone: "error"});
-  const requestDeviceSync = useRef<(() => void) | undefined>(undefined);
+  const requestDeviceSync = useRef<((join?:boolean) => void) | undefined>(undefined);
   const [state, setState] = useState<Workspace | null>(null);
   const [readyAccount,setReadyAccount]=useState<string>();
   const workspaceRef=useRef(state);
@@ -287,6 +287,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   );
   const [selected, setSelected] = useState<Partial<Record<Page, string>>>({});
   const [drawer, setDrawer] = useState(false);
+  const hostNavigation=useMemo(()=>({}),[page,selected,drawer,searchOpen,settingsTab,accountCenterOpen]);
   const [historyTarget, setHistoryTarget] = useState<string>();
   const [panel, setPanel] = useState(() => Boolean(desktop) && window.innerWidth >= 1200);
   const [creation, setCreation] = useState<Creation | null>(null);
@@ -495,6 +496,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     let snapshotController:AbortController|undefined;
     let pending = false,
       refreshing = false,
+      refreshingHosts = false,
       retryDelay = 100;
     const domains=new Set<string>(),sessionIds=new Set<string>();
     const deliverReminder=async(event:WorkspaceEvent)=>{
@@ -513,8 +515,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     };
     // Use the same single-flight queue as SSE. Events received during a
     // heartbeat sample are merged into the next snapshot.
-    requestDeviceSync.current = () => {
-      if (!isCurrent() || document.hidden) return;
+    requestDeviceSync.current = join => {
+      if (!isCurrent() || document.hidden || (join && refreshingHosts)) return;
       domains.add("nodes");
       schedule();
     };
@@ -529,6 +531,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       pending = false;
       const snapshot=new AbortController();snapshotController=snapshot;
       const requestedSessions=[...sessionIds],requestedDomains=[...domains],streamsBefore=liveChatsRef.current;
+      refreshingHosts=domains.has("nodes") || domains.has("bots");
       if(requestedSessions.length>512)requestedDomains.push("sessions");
       domains.clear();sessionIds.clear();
       let applied=false;
@@ -554,7 +557,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if(!snapshot.signal.aborted)retryDelay = Math.min(Math.max(1000, retryDelay * 2), 15_000);
       } finally {
         if(!applied){requestedDomains.forEach(d=>domains.add(d));requestedSessions.forEach(id=>sessionIds.add(id));}
-        refreshing = false;
+        refreshing = refreshingHosts = false;
         if(immediatePending&&isCurrent()){immediatePending=false;retryDelay=100;void refresh();}
         else if (pending && isCurrent()) schedule();
       }
@@ -2133,6 +2136,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   );
   return <RefreshHostContext.Provider value={refreshHosts}>
     <HostRoute key={JSON.stringify([owner,resourceEpoch])} state={state} theme={resolvedTheme} lang={lang}
+      navigation={hostNavigation} requestDevices={()=>requestDeviceSync.current?.(true)} openDevice={id=>select("nodes",id)}
       offlineNotice={offlineNotice} mutate={mutate} refresh={refreshHosts} open={(id,session)=>{
         if(session)selectSession(session,id);
         else {setBotId(id);setSessionId(null);switchPage("bots");setHistoryTarget(id);}

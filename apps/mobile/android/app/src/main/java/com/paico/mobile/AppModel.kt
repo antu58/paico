@@ -244,6 +244,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
 
     internal fun createFirst(host: String, name: String) {
         val client = hosts ?: return
+        client.sync.cancelAcquisition()
         viewModelScope.launch {
             client.createFirst(host, name)
             if (hosts === client) requestWorkspaceSync(refreshNodes = true)
@@ -758,7 +759,16 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
     internal var taskDetail by mutableStateOf<ProjectTask?>(null)
-    var page by mutableStateOf(Page.Bots)
+    private var activePage by mutableStateOf(Page.Bots)
+    var page: Page
+        get() = activePage
+        set(value) {
+            if (value != activePage) {
+                hosts?.sync?.cancelAcquisition()
+                hosts?.addingHost = false
+                activePage = value
+            }
+        }
     var loading by mutableStateOf(true)
         private set
     var busy by mutableStateOf(false)
@@ -1516,6 +1526,22 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 if (next.cursor == null) emptyMap() else checkedTurns, next.sessionChanges)
             applyWorkspace(next, repo, baseTools)
             val client = hosts
+            if (client != null && client.sync.awaitingAcquisition && repository === repo) {
+                client.consumeWelcome()
+                when (val arrival = client.sync.takeAcquisition(workspace)) {
+                    is HostSync.Arrival.Name -> {
+                        if (client.firstHost !in client.sync.current?.firstTargets.orEmpty()) client.firstHost = arrival.id
+                        client.addingHost = false
+                        page = Page.Bots
+                    }
+                    is HostSync.Arrival.Detail -> {
+                        client.addingHost = false
+                        client.selectedNode.value = arrival.id
+                        page = Page.Nodes
+                    }
+                    null -> Unit
+                }
+            }
             if (client != null && client.welcome && repository === repo) {
                 val snapshot = client.sync.current ?: return@withLock
                 val bot = snapshot.onboarding.firstBotId ?: return@withLock

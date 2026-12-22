@@ -6,12 +6,20 @@ export type HostNode = HostSnapshot["nodes"][number];
 export type ChatChoice = {engine:string; model:string; thinking:string};
 type Current = () => HostSnapshot | undefined;
 
-export function choices(node:HostNode) {
-  if (!node.online || !node.host_ready || !node.capabilities.configure_chat ||
-      !node.capabilities.chat || node.device_type==="cloud") return [];
+function chatAgents(node:HostNode) {
+  if (!node.online || !node.host_ready || !node.capabilities.chat || node.device_type==="cloud") return [];
   return node.agent_probes.filter(p=>p.managed && p.found && p.runnable && p.available && p.supports_chat &&
     ["ready","update_available"].includes(p.status) && node.agents.some(a=>a.engine===p.engine &&
       a.enabled && a.ready && ["authenticated","not_required"].includes(a.auth_status)));
+}
+
+export function choices(node:HostNode) {
+  return node.capabilities.configure_chat ? chatAgents(node) : [];
+}
+
+export function readyForCreation(node:HostNode) {
+  // The abbreviated onboarding projection has no probe catalog.
+  return node.host_ready && (node.host_protocol===undefined || node.device_type==="cloud" || chatAgents(node).length>0);
 }
 
 export function validHostChoice(engines:ReturnType<typeof choices>,chat:ChatChoice) {
@@ -41,16 +49,16 @@ export function hostCommands(base:string,current:Current) {
   }
   return {
     async create(name:string,node:string,signal:AbortSignal) {
-      const setup=current()?.onboarding;
-      if(!validName(name) || setup?.stage!=="complete" || !setup.ready_host_node_ids.includes(node))throw Error("No ready host");
+      const snapshot=current();
+      if(!validName(name) || snapshot?.onboarding.stage!=="complete" || !snapshot.nodes.some(n=>n.node_id===node && readyForCreation(n)))throw Error("No ready host");
       const {status,data}=await send("","POST",{name:name.trim(),host_node_id:node},signal);
       if(status!==201 || typeof data?.id!=="string" || !/^[a-f0-9]{32}$/.test(data.id) || data.host_node_id!==node)
         throw Error("Creation unconfirmed");
       return data.id as string;
     },
     async first(name:string,node:string,signal:AbortSignal) {
-      const setup=current()?.onboarding;
-      if (!validName(name) || !setup?.can_create_first || !setup.ready_host_node_ids.includes(node)) return "rejected";
+      const snapshot=current();
+      if (!validName(name) || !snapshot?.onboarding.can_create_first || !snapshot.nodes.some(n=>n.node_id===node && readyForCreation(n))) return "rejected";
       const {status,data}=await send("first","POST",{name:name.trim(),host_node_id:node},signal);
       // A lost ACK or another device winning must never unlock a different intent.
       if(status===409 && data?.code==="HOST_AGENT_UNAVAILABLE")return "agent_unavailable";

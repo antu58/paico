@@ -1,6 +1,8 @@
 package com.paico.mobile
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 
 internal enum class HostSlot(val key: String, val permission: String) {
     Acquire("host.acquire", "host_acquisition"),
@@ -10,11 +12,34 @@ internal enum class HostSlot(val key: String, val permission: String) {
     Destinations("file.destinations", "file_destinations")
 }
 
+/** On the main thread, after server confirmation and before dismissal, pass only the stable node ID. */
+internal class HostAcquisitionContext(private val now: () -> Long, accept: (String) -> Unit) {
+    private val main = Thread.currentThread()
+    private var expires = Long.MAX_VALUE
+    val onHostAcquired: (String) -> Unit = { id ->
+        if (Thread.currentThread() === main && now() < expires) accept(id)
+    }
+
+    internal fun detach() { expires = now() + HostSync.ACQUISITION_MS }
+}
+
 /** Registration is compiled into the app. A server flag cannot supply a renderer. */
 internal class HostExtensions(
     private val registered: Map<HostSlot, @Composable () -> Unit> = emptyMap(),
+    private val acquisition: Map<HostSlot, @Composable (HostAcquisitionContext) -> Unit> = emptyMap(),
     private val managedAgents: ((HostNode) -> (@Composable () -> Unit)?)? = null
 ) {
+    fun acquisitionSlot(slot: HostSlot, sync: HostSync) = acquisition[slot]?.takeIf { sync.canAcquire(slot) }
+
+    @Composable
+    fun Acquisition(slot: HostSlot, sync: HostSync, refresh: () -> Unit) {
+        val render = acquisitionSlot(slot, sync) ?: return
+        val operation = sync.acquisitionId
+        val context = remember(sync, slot, operation) { sync.acquisitionContext(slot, refresh) } ?: return
+        DisposableEffect(context) { onDispose { context.detach() } }
+        render(context)
+    }
+
     fun managedAgentSection(nodeId: String, sync: HostSync): (@Composable () -> Unit)? {
         val current = sync.current ?: return null
         if (HostSlot.NodeDetail !in current.onboarding.extensions) return null
