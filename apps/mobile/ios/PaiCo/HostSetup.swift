@@ -70,7 +70,11 @@ struct HostGuide: View {
                 if server {
                     step(1, p.text("在 Linux、Mac、Windows 主机或 NAS 上安装并启动派派协作 Server 无头版。",
                                    "Install and start headless PaiCo Server on Linux, Mac, Windows or a NAS."))
-                    step(2, p.text("在终端登录同一个派派协作账号。", "Sign in to the same PaiCo account in the terminal."))
+                    step(2, p.text("在终端登录同一个派派协作账号，配置设备名称、标识和固定的数据目录。", "Sign in with the same PaiCo account. Set a device name, ID and persistent data directory."))
+                    Text("node-runner -config <" + p.text("本机配置路径", "local config path") + ">")
+                        .font(.footnote.monospaced()).textSelection(.enabled).padding(.leading, 40)
+                    Text(p.text("用系统服务管理器保持运行，允许 HTTPS 和 WSS 出站连接。", "Keep it running with the system service manager. Allow outbound HTTPS and WSS."))
+                        .font(.footnote).foregroundStyle(SkiffTheme.muted).padding(.leading, 40)
                 } else {
                     step(1, p.text("在电脑上下载并安装派派协作 Mac 或 Windows 桌面端。",
                                    "Download and install PaiCo for Mac or Windows on your computer."))
@@ -176,17 +180,30 @@ private struct RefreshHostStatus: View {
 @Observable final class FirstPaiDraft {
     var name = "" { didSet { rejected = false } }
     private(set) var pending = false
+    private var started = false
+
+    func begin(_ value: String) -> Bool {
+        guard pending, !started, value == trimmed else { return false }
+        started = true
+        return true
+    }
+
     private(set) var rejected = false
     var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func submit(_ create: (String) -> Void) {
         guard !pending, !trimmed.isEmpty else { return }
+        guard trimmed.unicodeScalars.count <= 60, trimmed.rangeOfCharacter(from: .controlCharacters) == nil else {
+            rejected = true
+            return
+        }
         rejected = false
         pending = true
         create(trimmed)
     }
 
     func creationRejected() {
+        started = false
         pending = false
         rejected = true
     }
@@ -198,6 +215,7 @@ struct FirstPaiForm: View {
     @Bindable var draft: FirstPaiDraft
     let host: String
     let create: (String) -> Void
+    var confirm: (() async throws -> Void)?
 
     var body: some View {
         CenteredPanel {
@@ -215,13 +233,98 @@ struct FirstPaiForm: View {
                     Text(p.text("未能创建派派，请重试。", "Couldn’t create your Pai. Try again."))
                         .font(.footnote).foregroundStyle(SkiffTheme.danger)
                 }
-                SkiffPrimaryButton(title: p.text("创建派派", "Create Pai"), busy: draft.pending, fullWidth: true) {
-                    draft.submit(create)
+                if draft.pending, let confirm {
+                    Text(p.text("正在确认创建结果…", "Checking creation status…")).font(.subheadline)
+                    RefreshHostStatus(refresh: confirm)
+                } else {
+                    SkiffPrimaryButton(title: p.text("创建派派", "Create Pai"), busy: draft.pending, fullWidth: true) {
+                        draft.submit(create)
+                    }
+                    .disabled(draft.pending || draft.trimmed.isEmpty)
                 }
-                .disabled(draft.pending || draft.trimmed.isEmpty)
             }
             .frame(maxWidth: 420)
         }
         .skiffCanvasBackground()
+    }
+}
+
+struct HostLanding: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let hosts: HostWorkspace
+    @State private var logout = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let snapshot = hosts.current {
+                    if snapshot.onboarding.stage == .host_required {
+                        HostSetup(downloadPage: state.gateway.downloadPage, refresh: state.refreshHosts,
+                                  extensions: state.hostExtensions)
+                    } else {
+                        first(snapshot)
+                    }
+                } else {
+                    HostWaitingView(reason: hosts.checking || state.busy || state.loading ? .loading : .failed,
+                                    refresh: state.refreshHosts)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button(p.text("退出登录", "Sign out")) { logout = true }
+                    } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel(p.text("账号", "Account"))
+                }
+            }
+            .confirmationDialog(p.text("退出登录？", "Sign out?"), isPresented: $logout) {
+                Button(p.text("退出登录", "Sign out"), role: .destructive) { Task { await state.signOut() } }
+            }
+        }
+        .id(hosts.account)
+    }
+
+    @ViewBuilder private func first(_ snapshot: HostSnapshot) -> some View {
+        let setup = snapshot.onboarding
+        let targets = setup.ready_host_node_ids.compactMap { snapshot.nodes[$0] }
+        let selected = hosts.selectedHost.flatMap { target in targets.first { $0.node_id == target } }
+        if hosts.firstDraft.pending, let id = hosts.selectedHost {
+            form(id, snapshot.nodes[id]?.displayName ?? id)
+        } else if setup.can_create_first, let node = selected ?? (targets.count == 1 ? targets.first : nil) {
+            form(node.node_id, node.displayName)
+                .toolbar {
+                    if targets.count > 1 {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button(p.text("更换设备", "Change device")) {
+                                hosts.selectedHost = nil
+                                hosts.firstDraft = FirstPaiDraft()
+                            }
+                        }
+                    }
+                }
+        } else if setup.can_create_first {
+            List(targets, id: \.node_id) { device in
+                Button(device.displayName) {
+                    hosts.firstDraft = FirstPaiDraft()
+                    hosts.selectedHost = device.node_id
+                }
+            }
+            .navigationTitle(p.text("选择设备", "Choose a device"))
+        } else if let device = setup.setup_host_node_id.flatMap({ snapshot.nodes[$0] }) {
+            HostWaitingView(reason: device.online ? .needsAgent(device.displayName) : .offline(device.displayName),
+                            refresh: state.refreshHosts)
+        } else {
+            HostWaitingView(reason: .failed, refresh: state.refreshHosts)
+        }
+    }
+
+    private func form(_ id: String, _ name: String) -> some View {
+        let draft = hosts.firstDraft
+        return FirstPaiForm(draft: draft, host: name, create: { entered in
+            hosts.selectedHost = id
+            Task { await state.createFirstPai(name: entered, target: id, draft: draft) }
+        }, confirm: state.refreshHosts)
+        .id(id)
     }
 }

@@ -309,3 +309,146 @@ extension HostWorkspaceTests {
         XCTAssertEqual(Set(errors.map(\.body.code)).count, 24)
     }
 }
+
+// URLProtocol provides a real URLSession byte stream held open until the test
+// disconnects. No server, production auth, APNs or WebSocket is involved.
+private final class HostStream: URLProtocol {
+    static let lock = NSLock()
+    static weak var live: HostStream?
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HostStream.self]
+        return URLSession(configuration: config)
+    }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type":"text/event-stream"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        Self.lock.withLock { Self.live = self }
+        client?.urlProtocol(self, didLoad: Data("event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n".utf8))
+    }
+    override func stopLoading() { Self.lock.withLock { if Self.live === self { Self.live = nil } } }
+    static func send(_ frame: String) {
+        guard let stream = lock.withLock({ live }) else { return XCTFail("Missing stream") }
+        stream.client?.urlProtocol(stream, didLoad: Data(frame.utf8))
+    }
+}
+
+extension HostWorkspaceTests {
+    func testRemoteHostSessionAndCreation() async throws {
+        try await exerciseRemoteHost(firstStatus: 409)
+    }
+
+    func testMissingFirstReceiptChecksWithoutRepeating() async throws {
+        try await exerciseRemoteHost(firstStatus: 503)
+    }
+
+    func testFirstReceiptAndSession() async throws {
+        try await exerciseRemoteHost(firstStatus: 201)
+    }
+
+    private func exerciseRemoteHost(firstStatus: Int) async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let store = storage.makeSessionStore()
+        try store.write(.init(token: "fixture", email: "owner@example.test", expiresAt: .distantFuture, origin: Gateway.local))
+        let state = AppState(preferences: prefs, gateway: try Gateway(Gateway.local), store: store,
+                             transport: MockProtocol.session(), notificationTransport: HostStream.session(), storage: storage)
+        XCTAssertNil(state.hosts)
+        state.enableHostClient()
+        let hosts = try XCTUnwrap(state.hosts)
+        let examples = try HostVectors.http()
+        let lock = NSLock()
+        var stage = "first", sent = 0, memoryReads = 0, edits = 0
+        let sid = String(repeating: "c", count: 32)
+        let uid = String(repeating: "a", count: 32)
+        defer {
+            state.resetWorkspace()
+            MockProtocol.respond = nil
+        }
+        MockProtocol.respond = { request in
+            try lock.withLock {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+                switch request.url?.path {
+                case "/api/me": return (200, MockProtocol.json(["subject":"fixture","user_id":uid]))
+                case "/api/v1/nodes/register-device": return (200, Data())
+                case "/api/v1/transfers": return (200, MockProtocol.json([]))
+                case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams":[]]))
+                case "/api/v1/workspace", "/api/v1/workspace/delta":
+                    var result = try XCTUnwrap(examples[stage]?["body"] as? [String:Any])
+                    if stage == "complete" {
+                        let chat = Conversation(id: sid, botID: Sample.bot)
+                        result["sessions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode([chat]))
+                    }
+                    return (200, MockProtocol.json(result))
+                case "/api/v1/bots/first":
+                    XCTAssertEqual(request.httpMethod, "POST")
+                    sent += 1
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+                    if firstStatus == 503 { return (503, Data()) }
+                    stage = "complete"
+                    if firstStatus == 201 {
+                        return (201, MockProtocol.json(try XCTUnwrap(examples["create_first"]?["body"])))
+                    }
+                    return (409, MockProtocol.json(["code":"FIRST_PAI_EXISTS","first_bot_id":Sample.bot]))
+                case "/api/v1/bots/" + Sample.bot + "/memory":
+                    memoryReads += 1
+                    return (200, MockProtocol.json(try XCTUnwrap(examples["memory"]?["body"])))
+                case "/api/v1/bots/" + Sample.bot:
+                    edits += 1
+                    XCTAssertEqual(request.httpMethod, "PATCH")
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "X-Pai-Host-Epoch"),"1")
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "X-Pai-Host-Revision"),"r1")
+                    return (200, MockProtocol.json(try XCTUnwrap(examples["choose_chat"]?["body"])))
+                default: return (404, Data())
+                }
+            }
+        }
+        func waitFor(_ test: () -> Bool) async throws {
+            let deadline = Date.now.addingTimeInterval(3)
+            while !test(), Date.now < deadline { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertTrue(test())
+        }
+        await state.restore()
+        try await waitFor { hosts.current?.onboarding.can_create_first == true && state.syncTask == nil }
+        let draft = hosts.firstDraft
+        draft.name = "小禾"
+        draft.submit { _ in }
+        await state.createFirstPai(name: draft.trimmed, target: "desk-1", draft: draft)
+        if firstStatus == 503 {
+            XCTAssertTrue(draft.pending)
+            draft.submit { _ in XCTFail("Duplicated uncertain creation") }
+            await state.createFirstPai(name: draft.trimmed, target: "desk-1", draft: draft)
+            XCTAssertNil(state.navigationRequest)
+            lock.withLock { stage = "complete" }
+            try await state.refreshHosts()
+        }
+        try await waitFor { state.navigationRequest?.conversation == sid }
+        XCTAssertEqual(lock.withLock { sent }, 1)
+        XCTAssertEqual(lock.withLock { memoryReads }, 0)
+        XCTAssertEqual(state.workspace.bots.first?.name, "小禾")
+        guard firstStatus == 409 else { return }
+        let scope = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
+        let content = try await hosts.readMemory(scope, using: state.readHostMemory)
+        XCTAssertTrue(content.contains("周报"))
+        let choice = HostChoice(engine: "codex", model: "model-a", thinking: "low")
+        let configuration = try XCTUnwrap(hosts.configuration(Sample.bot))
+        XCTAssertFalse(HostChoice(engine: "codex", model: "missing").valid(in: try XCTUnwrap(hosts.current?.nodes["desk-1"])))
+        try await state.saveHostChoice(choice, scope: configuration)
+        try await waitFor { hosts.current != nil }
+        XCTAssertEqual(lock.withLock { edits }, 1)
+        let beforeEvent = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
+        HostStream.send("id: 7\nevent: node.updated\ndata: {\"event_id\":\"7\",\"type\":\"node.updated\",\"user_id\":\"\(uid)\",\"resource_type\":\"node\",\"resource_id\":\"desk-1\",\"occurred_at\":\"2026-12-22T03:00:00Z\",\"payload\":{}}\n\n")
+        try await waitFor { hosts.memoryScope(botID: Sample.bot) != beforeEvent }
+        try await waitFor { hosts.current != nil }
+        await state.setSceneActive(false)
+        XCTAssertNil(hosts.current)
+        XCTAssertEqual(state.conversations.first?.id, sid)
+        state.resetWorkspace()
+        XCTAssertNil(hosts.account)
+        XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
+    }
+}

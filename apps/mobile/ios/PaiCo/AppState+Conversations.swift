@@ -274,7 +274,7 @@ extension AppState {
     func prepareSourceConversation(_ botID: String, sessionID: String) async throws {
         if !conversations.contains(where: { $0.id == sessionID && $0.botID == botID }), !preview {
             try await mutateMemberResource(botID) {
-                let fresh = try await repository.loadChanges(from: workspace, sessionIDs: [sessionID])
+                let fresh = try await loadWorkspace(from: workspace, sessionIDs: [sessionID])
                 try await applySnapshot(fresh)
             }
         }
@@ -311,7 +311,7 @@ extension AppState {
             switch target {
             case .conversation(let botID, let sessionID, let messageID):
                 if !workspace.bots.contains(where: { $0.id == botID }) {
-                    let fresh = try await repository.load(account: account)
+                    let fresh = try await loadWorkspace(from: Workspace(account: account))
                     try checkAccount()
                     try await applySnapshot(fresh)
                 }

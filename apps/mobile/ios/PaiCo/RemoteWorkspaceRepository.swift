@@ -21,6 +21,9 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         let account: Account = try await state.repository.get("/api/me")
         guard state.session == session else { return }
         let initialLoad = state.workspace.account?.user_id != account.user_id
+        if let hosts = state.hosts, let session, hosts.account?.userID != account.user_id {
+            hosts.reset(.init(origin: session.origin, userID: account.user_id, authEpoch: UUID()))
+        }
         if state.workspace.account == nil {
             state.initialAccount = account
             state.startNotifications()
@@ -47,13 +50,13 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
                 base = state.syncBase
                 baseTools = AppState.deviceToolSnapshots(base.nodes)
                 historyRevision = state.projectHistoryRevision
-                fresh = try await state.repository.loadChanges(from: base, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, sessionIDs: Set(ended.keys).union(sessionIDs))
+                fresh = try await state.loadWorkspace(from: base, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, sessionIDs: Set(ended.keys).union(sessionIDs))
                 guard state.workspace.account?.user_id == account.user_id else { return }
             } while historyRevision != state.projectHistoryRevision || (state.workspace.cursor != base.cursor && state.workspace.cursor != fresh.cursor)
             fresh.account = account
         } else {
             state.clearMemorySaveHints()
-            fresh = try await state.repository.load(account: account)
+            fresh = try await state.loadWorkspace(from: Workspace(account: account))
         }
         guard state.session == session else { return }
         // The first full response supersedes the early bell request. Events

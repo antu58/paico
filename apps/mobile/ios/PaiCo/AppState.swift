@@ -24,6 +24,16 @@ final class AppState: ObservableObject {
     let notificationTransport: URLSession?
     let cloudDirectory = CloudDirectory()
     let feed = WorkspaceFeed()
+    private(set) var hosts: HostWorkspace?
+    var hostExtensions: HostExtensions?
+    #if DEBUG
+    func enableHostClient() {
+        guard storage.isIsolated, hosts == nil, session == nil else { return }
+        let workspace = HostWorkspace()
+        hosts = workspace
+        hostExtensions = HostExtensions(workspace: workspace)
+    }
+    #endif
     var deviceWorkspace: Workspace {
         _ = feed.deviceRevision
         return feed.value
@@ -260,6 +270,9 @@ final class AppState: ObservableObject {
         transfers = DeviceTransferController(defaults: preferences.defaults, storage: storage)
         avatarCache = BotAvatarCache(directory: storage.cachesDirectory.appendingPathComponent("SkiffBotAvatars", isDirectory: true))
         userAvatarCache = UserAvatarCache(directory: storage.cachesDirectory.appendingPathComponent("UserAvatars", isDirectory: true))
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--host-v1") { enableHostClient() }
+        #endif
         if transport == nil && !storage.isIsolated {
             networkMonitor.pathUpdateHandler = { [weak self] path in
                 let available = path.status == .satisfied

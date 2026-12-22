@@ -296,7 +296,7 @@ struct HTTPClient {
         let release = url.path == "/release/v1/public/apps/paico/check"
         let mcp = pathParts.prefix(3) == ["api", "v1", "mcp-servers"]
         let memory = url.path.hasPrefix("/api/v1/bots/") && url.path.hasSuffix("/memory")
-        let protected = memory || deviceTools || models || release || mcp || resourceLimit != nil
+        let protected = memory || url.path == "/api/v1/bots/first" || deviceTools || models || release || mcp || resourceLimit != nil
         if protected {
             if deviceTools && (url.query != nil || url.fragment != nil) { throw SkiffError.invalidResponse }
             req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -729,6 +729,16 @@ actor AuthService {
             return try await send(renewed.token)
         }
         // Don't discard a late start receipt here: the controller uses its ID to cancel.
+    }
+    func hostWrite(_ path: String, method: String, fields: [String: Any], headers: [String: String] = [:]) async throws -> Data {
+        let body = try JSONSerialization.data(withJSONObject: fields)
+        return try await authorized(replay: false) { token in
+            let (data, response) = try await http.response(path, method: method, body: body, token: token, headers: headers)
+            guard response.statusCode == 200 || (method == "POST" && response.statusCode == 201) else {
+                throw SkiffError.invalidResponse
+            }
+            return data
+        }
     }
     func deviceCommand(_ path: String, fields: [String: Any]) async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("/api/v1/nodes/") else { throw SkiffError.invalidResponse }

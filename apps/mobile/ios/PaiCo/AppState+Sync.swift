@@ -94,6 +94,7 @@ extension AppState {
 
     func networkAvailabilityChanged(_ available: Bool) async {
         let recovered = networkAvailable == false && available
+        if !available { hosts?.disconnect() }
         networkAvailable = available
         deviceTools.reconcile()
         if recovered && sceneActive { await recoverConnectedWorkspace(restartNode: true) }
@@ -157,6 +158,12 @@ extension AppState {
         }
     }
     func handleNotificationSignal(_ signal: NotificationSignal, session: AuthSession) async {
+        if let hosts, let account = hosts.account, self.session == session,
+           account.userID == transportAccount?.user_id, sceneActive, networkAvailable != false {
+            if hosts.receive(signal, from: account), case .changed = signal {
+                requestSync(workspace: true, transfers: false, refreshNodes: true)
+            }
+        }
         switch signal {
         case .ready:
             clearMemorySaveHints()
@@ -356,6 +363,7 @@ extension AppState {
         }
     }
     func stopNotifications() {
+        hosts?.disconnect()
         viewGeneration = ""
         viewLeaseTask?.cancel()
         viewLeaseTask = nil
@@ -422,7 +430,7 @@ extension AppState {
                         let checkedTurns = self.liveChatStreams.activeTurns
                         sessionIDs.formUnion(ended.keys)
                         let baseTools = AppState.deviceToolSnapshots(self.workspace.nodes)
-                        var fresh = try await self.repository.loadChanges(from: self.syncBase, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, refreshCloud: refreshCloud, sessionIDs: sessionIDs)
+                        var fresh = try await self.loadWorkspace(from: self.syncBase, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, refreshCloud: refreshCloud, sessionIDs: sessionIDs)
                         if refreshIdentity {
                             let account: Account = try await self.repository.get("/api/me")
                             guard account.user_id == fresh.account?.user_id else { throw SkiffError.expired }
@@ -638,5 +646,6 @@ extension AppState {
            let catalog = try? await repository.recommendedSkills(), session == currentSession, revision == currentRevision {
             mergeRecommendedCatalog(catalog)
         }
+        if hosts != nil { await resolveFirstPai() }
     }
 }

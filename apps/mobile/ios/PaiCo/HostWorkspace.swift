@@ -251,10 +251,23 @@ struct HostPage: Decodable {
     private var syncing: UUID?
     private var pending = false
 
+    var submitting = false
+    var awaitingFirst = false
+    var pendingWelcome: String?
+    var firstDraft = FirstPaiDraft()
+    var selectedHost: String?
+    var checking = false
+    var hasConfiguredHost: Bool { baseline?.onboarding.ever_configured == true }
     var current: HostSnapshot? { connection != nil && !forceDomains ? baseline : nil }
 
     func reset(_ account: AccountScope?) {
         self.account = account
+        selectedHost = nil
+        firstDraft = FirstPaiDraft()
+        awaitingFirst = false
+        pendingWelcome = nil
+        submitting = false
+        checking = false
         syncing = nil
         baseline = nil
         cursor = nil
@@ -311,19 +324,28 @@ struct HostPage: Decodable {
         return true
     }
 
-    func refresh(using fetch: (String) async throws -> Data) async throws {
-        guard let owner = account, connection != nil else { return }
+    func requireFull() {
+        cursor = nil
+        invalidate()
+    }
+
+    func refresh(allowDisconnected: Bool = false, forceNodes: Bool = false,
+                 validate: (Data, HostPage, Bool) throws -> Void = { _, _, _ in },
+                 using fetch: (String) async throws -> Data) async throws {
+        guard let owner = account, connection != nil || allowDisconnected else { return }
         guard syncing == nil else { pending = true; return }
         let syncID = UUID()
         syncing = syncID
-        defer { if syncing == syncID { syncing = nil } }
+        checking = true
+        defer { if syncing == syncID { syncing = nil; checking = false } }
         repeat {
             pending = false
             let ticket = generation
             let since = cursor
+            let force = forceDomains || forceNodes
             let path: String
             if let since {
-                let domains = forceDomains ? "&domains=onboarding,nodes,bots" : ""
+                let domains = force ? "&domains=onboarding,nodes,bots" : ""
                 path = "/workspace/delta?since=" + HTTPClient.segment(since) + domains + "&message_limit=30"
             } else {
                 path = "/workspace?message_limit=30"
@@ -337,7 +359,10 @@ struct HostPage: Decodable {
                 invalidate()
                 throw error
             }
-            guard owner == account, ticket == generation, cursor == since else { continue }
+            guard owner == account, ticket == generation, cursor == since else {
+                if allowDisconnected, connection != nil { pending = true }
+                continue
+            }
             do {
                 let page = try JSONDecoder().decode(HostPage.self, from: data)
                 if let next = page.snapshot {
@@ -347,10 +372,21 @@ struct HostPage: Decodable {
                                 (bot.host_epoch == old.host_epoch && bot.host_node_id == old.host_node_id)
                         else { throw SkiffError.invalidResponse }
                     }
+                    try validate(data, page, since == nil)
+                    if next.onboarding.stage != .complete {
+                        awaitingFirst = true
+                        let targets = next.onboarding.ready_host_node_ids
+                        if !firstDraft.pending, selectedHost.map(targets.contains) != true {
+                            if selectedHost != nil { firstDraft = FirstPaiDraft() }
+                            selectedHost = targets.count == 1 ? targets.first : nil
+                        }
+                    }
                     baseline = next
                     memoryGeneration = memoryGeneration.filter { next.bots[$0.key] != nil }
-                } else if forceDomains || since == nil {
+                } else if force || since == nil {
                     throw SkiffError.invalidResponse
+                } else {
+                    try validate(data, page, false)
                 }
                 if let target = page.uploadTarget { uploadTarget = target }
                 else if since == nil { uploadTarget = nil }
@@ -393,5 +429,22 @@ struct HostPage: Decodable {
         let node = nodeID.flatMap { current.nodes[$0] }
         guard slot != .nodeDetail || node?.host_attached == true else { return nil }
         return build(account, node)
+    }
+}
+
+extension HostWorkspace {
+    struct Configuration: Hashable {
+        let owner: AccountScope
+        let bot, node, revision: String
+        let epoch: Int64
+        let generation: UUID
+    }
+
+    func configuration(_ id: String) -> Configuration? {
+        guard let account, let current, let bot = current.bots[id], bot.host_online,
+              let node = current.nodes[bot.host_node_id], !node.chatProbes.isEmpty,
+              let revision = node.host_revision, bot.availability.memoryAvailable else { return nil }
+        return Configuration(owner: account, bot: id, node: node.node_id, revision: revision,
+                             epoch: bot.host_epoch, generation: generation)
     }
 }

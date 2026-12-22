@@ -98,6 +98,8 @@
         DA6110000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServers.swift; sourceTree = "<group>"; };
         DA6620000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenUsage.swift; sourceTree = "<group>"; };
         DA7130000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostSetup.swift; sourceTree = "<group>"; };
+        DC7130000000000000000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostClient.swift; sourceTree = "<group>"; };
+        DC7130000000000000000008 = {isa = PBXBuildFile; fileRef = DC7130000000000000000007; };
         DC7130000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostWorkspace.swift; sourceTree = "<group>"; };
         DB7130000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiHost.swift; sourceTree = "<group>"; };
         DD3900000000000000000002 = {isa = PBXBuildFile; fileRef = DD3900000000000000000001; };
@@ -260,6 +262,7 @@
                 DA6620000000000000000001,
                 DA7130000000000000000001,
                 DC7130000000000000000001,
+                DC7130000000000000000007,
                 DB7130000000000000000001,
                 "BB0000000000000000000007",
                 "BB0000000000000000000009",
@@ -537,6 +540,7 @@
                 DA6620000000000000000002,
                 DA7130000000000000000002,
                 DC7130000000000000000002,
+                DC7130000000000000000008,
                 DB7130000000000000000002,
                 "BB0000000000000000000032",
                 E50200000000000000000002,

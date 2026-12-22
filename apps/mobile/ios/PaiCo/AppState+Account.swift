@@ -183,6 +183,7 @@ extension AppState {
     }
     func signOut() async {
         await perform {
+            hosts?.disconnect()
             deviceTools.detach()
             await unregisterPush()
             try await auth.logout()
@@ -191,6 +192,7 @@ extension AppState {
         }
     }
     func resetWorkspace() {
+        hosts?.reset(nil)
         cloudDirectory.reset()
         deviceTools.detach()
 

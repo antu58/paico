@@ -376,7 +376,7 @@ struct Node: Codable, Identifiable, Equatable {
     var trimmedAlias: String { (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     var displayName: String { trimmedAlias.isEmpty ? name : trimmedAlias }
     func localizedDisplayName(chinese: Bool) -> String {
-        if isCloud { return chinese ? "云电脑" : "Cloud Computer" }
+        if isCloud && !projectedHost { return chinese ? "云电脑" : "Cloud Computer" }
         return displayName
     }
     var hasDistinctAlias: Bool { !trimmedAlias.isEmpty && trimmedAlias != name }
@@ -412,7 +412,8 @@ struct Node: Codable, Identifiable, Equatable {
         if enabled { return online && availability(engine) == .available }
         return externalAgent(engine).map { $0.enabled && !$0.id.isEmpty } ?? false
     }
-    var isCloud: Bool { kind == "cloud" || device_type == "cloud" || node_id == "cloud" }
+    var projectedHost = false
+    var isCloud: Bool { projectedHost ? device_type == "cloud" : kind == "cloud" || device_type == "cloud" || node_id == "cloud" }
     // MCP capability objects are reserved by the backend; this release does not invoke them.
     var type: String { isCloud ? "cloud" : device_type ?? "server" }
     var symbol: String {
