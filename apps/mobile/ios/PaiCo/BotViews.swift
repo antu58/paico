@@ -2860,7 +2860,7 @@ private struct SendFailureIndicator: ViewModifier {
                 .accessibilityIdentifier("skiff-send-failed")
                 .alert(title, isPresented: $confirming) {
                     Button(p.text("取消", "Cancel"), role: .cancel) {}
-                    Button(p.text("重发", "Resend")) {
+                    Button(p.text("重新发送", "Resend")) {
                         Task {
                             guard state.activeConversation == send.sessionID else { return }
                             await state.retrySend(send.id)

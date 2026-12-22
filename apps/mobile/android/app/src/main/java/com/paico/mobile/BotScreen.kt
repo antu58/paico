@@ -1124,7 +1124,7 @@ private fun SendFailureIndicator(model: AppModel, turn: LocalSend) {
         },
         confirmButton = {
             TextButton({ confirming = false; model.retrySend(turn.key) }, Modifier.testTag("local-retry")) {
-                Text(model.t("重发", "Resend"))
+                Text(model.t("重新发送", "Resend"))
             }
         }
     )

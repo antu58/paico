@@ -2880,7 +2880,7 @@ final class PaiCoUITests: XCTestCase {
             alert.buttons[zh ? "取消" : "Cancel"].tap()
             XCTAssertTrue(failed.exists)
             failed.tap()
-            alert.buttons[zh ? "重发" : "Resend"].tap()
+            alert.buttons[zh ? "重新发送" : "Resend"].tap()
             XCTAssertTrue(failed.waitForNonExistence(timeout: 4))
             app.terminate()
         }

@@ -228,7 +228,7 @@ async function auditOutbox(browser,origin,options){
     assert.ok((await dialog.innerText()).includes(zh?'未能确认':'couldn’t be confirmed'));
     await capture('unconfirmed');
     assert.equal(attempts.length,1);
-    await dialog.getByRole('button',{name:zh?'重发':'Resend',exact:true}).click();
+    await dialog.getByRole('button',{name:zh?'重新发送':'Resend',exact:true}).click();
     await page.locator('#message-receipt').waitFor();
     await eventually(()=>reads.some(r=>r.fields?.includes('sessions')));
     await page.mouse.move(0,0);

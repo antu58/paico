@@ -2081,6 +2081,7 @@ final class PaiCoTests: XCTestCase {
         let localID = DeviceIdentity.id(installation: prefs.installationID, origin: Gateway.local, subject: account)
         let lock = NSLock()
         let reached = expectation(description: "Second draft reached server before response")
+        let lookup = expectation(description: "Read original key after lost receipt")
         let release = DispatchSemaphore(value: 0)
         var requests: [[String: Any]] = []
         var rows: [String: [String: Any]] = [:]
@@ -2095,6 +2096,16 @@ final class PaiCoTests: XCTestCase {
             case "/api/v1/workspace/delta":
                 let ids = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "session_ids" })?.value }?.components(separatedBy: ",") ?? []
                 return (200, MockProtocol.json(["cursor": "same", "session_ids": ids, "sessions": lock.withLock { ids.compactMap { rows[$0] } }]))
+            case let path? where path.hasSuffix("/messages"):
+                let sent = try XCTUnwrap(lock.withLock { requests.last })
+                let id = try XCTUnwrap(sent["session_id"] as? String)
+                let key = try XCTUnwrap(sent["client_message_id"] as? String)
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertEqual(path, "/api/v1/sessions/\(id)/messages")
+                let query = URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false)?.queryItems
+                XCTAssertEqual(query, [URLQueryItem(name: "client_message_id", value: key)])
+                lookup.fulfill()
+                return (200, MockProtocol.json(["items": [], "has_more": false]))
             case "/api/v1/bots/b/chat":
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 let count = lock.withLock { requests.append(fields); return requests.count }
@@ -2177,6 +2188,7 @@ final class PaiCoTests: XCTestCase {
         app.setDraftText("identical", sessionID: id)
         let unavailable = await app.send(bot: bot, conversation: id, message: "identical", dispatch: false, agent: nil)
         XCTAssertFalse(unavailable)
+        await fulfillment(of: [lookup], timeout: 1)
         XCTAssertEqual(app.draftText(for: id), "")
         let failed = try XCTUnwrap(app.localSends.first)
         XCTAssertTrue(failed.failed)

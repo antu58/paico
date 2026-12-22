@@ -132,7 +132,7 @@ function SendFailure({reason,offline,zh,retry}:{reason:LocalTurn["failed"];offli
         : (zh?"未能确认消息是否送达，要重发吗？":"Delivery couldn’t be confirmed. Resend this message?")}</p>
       <div className="actions justify-end">
         <button type="button" className="secondary ghost" onClick={()=>setConfirming(false)}>{zh?"取消":"Cancel"}</button>
-        <button type="button" className="primary" onClick={()=>{setConfirming(false);retry();}}>{zh?"重发":"Resend"}</button>
+        <button type="button" className="primary" onClick={()=>{setConfirming(false);retry();}}>{zh?"重新发送":"Resend"}</button>
       </div>
     </DialogSurface>}
   </>;

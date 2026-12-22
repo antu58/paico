@@ -1609,14 +1609,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         return true; // The outbox now owns the text and all references.
       }
       restore();
-      if(e.status===409){
-        noticeError(lang==="zh"?"消息未发送，请核对会话和内容。":"Message not sent. Check the conversation and content.");
-        return false;
-      }
       const {code}=e;
       const hint=quotaErrorMessage(code,lang)??attachmentErrorMessage(code,lang);
       noticeError(hint??(code === "APPROVAL_EXPIRED" || code === "SESSION_ENGINE_UNAVAILABLE" || code === "SESSION_CLOSED"
         ? cleanClientError(e,lang)
+        : e.status===409 ? (lang==="zh"?"消息未发送，请核对会话和内容。":"Message not sent. Check the conversation and content.")
         : (lang === "zh" ? "消息未发送，请检查内容和附件后重试。" : "Check the message and attachments, then try again.")));
       return false;
     } finally {

@@ -336,7 +336,7 @@ async function flow(page,theme,lang,prefix) {
     assert.equal(await page.evaluate(()=>window.attempts.length),1);
     await input.fill("Draft");
     await icon.click();
-    await dialog.getByRole("button",{name:t("重发","Resend")}).click();
+    await dialog.getByRole("button",{name:t("重新发送","Resend")}).click();
     await icon.waitFor({state:"detached"});
     await page.locator(".user-message:not([data-local-send])").waitFor();
     const ids=await page.evaluate(()=>window.attempts);
