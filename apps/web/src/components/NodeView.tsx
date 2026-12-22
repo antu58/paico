@@ -29,12 +29,22 @@ import { DetailHeader } from "./DetailHeader";
 import { useClientUpdate } from "./ClientUpdate";
 import { ResetCardsDialog } from "./ResetCardsDialog";
 import { CloudModelSettings, type CloudProjectionChange } from "./CloudModels";
-export function NodeView(props:React.ComponentProps<typeof DeviceDetail>) {
-  return <DeviceDetail key={JSON.stringify([props.state.account?.user_id,props.node.node_id,props.node.created_at])} {...props}/>;
+import { hostMode } from "../api/hostMode";
+import { AgentSummary, canManageDevice, DeviceExtension, DeviceSummary, deviceAvailability, hostDeviceName,
+  useHostDevices, type Device } from "./HostDevices";
+
+export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"device">) {
+  const {node,state} = props;
+  const device = useHostDevices()?.nodes.find(d => d.node_id === node.node_id);
+  if (hostMode && (state.offline || !canManageDevice(node,device)))
+    return <DeviceSummary {...props} device={state.offline ? undefined : device}/>;
+  return <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,device?.host_revision])}
+    {...props} device={device}/>;
 }
 
 function DeviceDetail({
   node,
+  device,
   state,
   lang,
   mutate,
@@ -47,6 +57,7 @@ function DeviceDetail({
   onUpdateAccepted,
 }: {
   node: Node;
+  device?: Device;
   state: Workspace;
   lang: "zh" | "en";
   mutate: Mutate;
@@ -86,10 +97,16 @@ function DeviceDetail({
   const [defaultSaving, setDefaultSaving] = useState(false);
   const t = (zh: string, en: string) => lang === "en" ? en : zh;
   const managed = node.type==="cloud"||node.owned===false ? [] : node.agent_probes?.filter(p=>p.managed) || [];
-  const writable = Boolean(desktop?.isDesktop && runnerState?.node_id===node.node_id && deviceType(node)==="desktop" && !node.ephemeral && node.owned!==false);
-  const manageable = node.type!=="cloud"&&!node.ephemeral&&node.owned!==false&&node.supports_agents!==false;
-  const update=useClientUpdate(node,!!state.offline,lang,onUpdateAccepted);
-  const desktopAgents = !!desktop?.isDesktop && manageable && deviceType(node)==="desktop";
+  const writable = Boolean(desktop?.isDesktop && runnerState?.node_id===node.node_id && deviceType(node)==="desktop" && !node.ephemeral && node.owned!==false && (!device || node.local));
+  const caps = device?.capabilities;
+  const folders = !device || (caps?.working_folders && device.online);
+  const manageable = node.type!=="cloud"&&!node.ephemeral&&node.owned!==false&&node.supports_agents!==false &&
+    (!device || (device.online && device.supports_agents && device.capabilities.configure_agents));
+  const update=useClientUpdate(device && node.node_update?.self_update !== true ?
+    {...node,node_update:undefined} : node,!!state.offline,lang,onUpdateAccepted);
+  const desktopAgents = !!desktop?.isDesktop && manageable && deviceType(node)==="desktop" &&
+    (!device || (writable && device.capabilities.manage_cli));
+  const canAdd = manageable && (!caps || desktopAgents || caps.probe_agents);
   const visibleAgents=desktopAgents?[]:node.agents.filter(agent=>agent.enabled&&!managed.some(p=>p.engine===agent.kind));
   const installs = useDesktopInstalls(node,desktopAgents,!!state.offline,lang,node.local||writable?state.account?.user_id:undefined);
   const manageLabel=desktopAgents?t("添加智能体","Add agent"):t("管理智能体","Manage agents");
@@ -141,7 +158,7 @@ function DeviceDetail({
           <ManagedNodeActions key={node.node_id} node={node} lang={lang} transferRevision={transferRevision} mutate={mutate} onUpdate={update.onUpdate} updateAvailable={update.updateAvailable}>
             {menu=><div className="node-detail-main">
               {!(mobile && isCloud) && <div className="detail-title-row node-title-row">
-                <h1>{nodeDisplayName(node,lang)}</h1>
+                <h1>{device ? hostDeviceName(node,lang) : nodeDisplayName(node,lang)}</h1>
                 {(writable||menu)&&<div className="node-title-actions">
                   {writable&&<div title={runnerLabel}><Toggle label={runnerLabel} checked={runnerState!.running} disabled={busy||state.offline} onChange={value=>void runner(value)}/></div>}
                   {menu}
@@ -150,23 +167,28 @@ function DeviceDetail({
               <Section title={node.type==="cloud" ? t("个人云空间","Personal Cloud Space") : t("设备信息", "Device Info")}>
                 {node.type!=="cloud"&&node.alias?.trim()&&node.alias.trim()!==node.name&&<p className="device-original-name muted"><span>{t("原名称","Original name")}</span><span>{node.name}</span></p>}
                 {node.type==="cloud" ? <CloudStorage node={node} lang={lang}/> : <DeviceRuntime node={node} lang={lang}/>}
+                {device?.host_attached && device.online && !device.host_ready && <p className="muted" role="status">{deviceAvailability(device,lang)}</p>}
                 {!isCloud && update.notice}
               </Section>
-              {deviceType(node)==="desktop" && !node.ephemeral && node.owned!==false &&
+              {device && <DeviceExtension device={device} lang={lang}/>}
+              {folders && (deviceType(node)==="desktop" || (device && deviceType(node)==="server")) && !node.ephemeral && node.owned!==false &&
                 <WorkingFoldersPanel key={node.node_id+":"+runnerState?.running} lang={lang} userId={state.account?.user_id ?? ""}
                   local={writable} folders={node.working_folders}/>}
-              {writable && <FolderPermissionsSetting lang={lang}/>}
+              {folders && writable && <FolderPermissionsSetting lang={lang}/>}
               {isCloud && <CloudModelSettings key={state.account?.user_id} client={api} lang={lang} revision={cloudRevision} offline={state.offline}
                   onProjection={onCloudProjection}/>}
-              {!isCloud && node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={<>
+              {device && !manageable ? <AgentSummary device={device} lang={lang}/> : !isCloud && node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={<>
                 <AgentHelp key={node.node_id} local={writable} lang={lang}/>
-                {manageable && <button type="button" className="icon-button node-add-agent" title={manageLabel}
+                {canAdd && <button type="button" className="icon-button node-add-agent" title={manageLabel}
                   aria-label={manageLabel} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}
               </>}>
                 {(desktopAgents ? installs.visible : managed).map(row=>{
                   const a=node.agents.find(agent=>agent.kind===row.engine);
                   const name=agentLabel(row.engine);
                   const current=node.default_worker_engine===row.engine;
+                  if (device && restrictedAgent(device,row,writable))
+                    return <HostAgentRow key={row.engine} row={row} node={node} lang={lang} disabled={update.active}
+                      save={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}/>;
                   return <ManagedCLI key={row.engine} row={row} name={name} node={node} lang={lang} disabled={!!state.offline||update.active}
                     installPhase={desktopAgents&&!row.found ? installs.pending.includes(row)?"requesting":"installing" : undefined}
                     toggle={enabled=>mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}
@@ -184,13 +206,13 @@ function DeviceDetail({
                     resetCards={a.kind==="codex"?()=>setResetId(target):undefined} resetDisabled={resetDisabled}
                     setDefault={async()=>{setDefaultSaving(true);try{await mutate({type:"node.default-worker",node_id:node.node_id,engine:a.kind});}finally{setDefaultSaving(false);}}}/>;
                 })}
-                {!desktopAgents && !managed.length && !visibleAgents.length && <p className="section-empty">{manageable?t("点击 + 查看并启用已安装的智能体","Click + to view and enable installed agents"):t("暂无智能体","No agents")}</p>}
+                {!desktopAgents && !managed.length && !visibleAgents.length && <p className="section-empty">{canAdd?t("点击 + 查看并启用已安装的智能体","Click + to view and enable installed agents"):t("暂无智能体","No agents")}</p>}
               </Section>}
-              {!node.ephemeral && node.owned!==false && ["cloud","server","desktop"].includes(deviceType(node)) &&
+              {(!device || !!node.tools?.length) && !node.ephemeral && node.owned!==false && ["cloud","server","desktop"].includes(deviceType(node)) &&
                 <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={state.offline}/>}
             </div>}
           </ManagedNodeActions>
-          {manageable && probeOpen && (desktopAgents ?
+          {canAdd && probeOpen && (desktopAgents ?
             <Modal title={manageLabel} close={()=>setProbeOpen(false)} closeLabel={t("关闭","Close")} className="manage-agents-modal">
               {!node.online || state.offline ? <p role="status">{t("设备离线，连接后可添加智能体。","Reconnect the device to add agents.")}</p> :
                 installs.waiting ? null : !installs.candidates || installs.failed ? <p role="status">{t("暂时无法获取智能体状态","Agent status is unavailable")}</p> :
@@ -200,10 +222,10 @@ function DeviceDetail({
                     install={candidate=>{setProbeOpen(false);void installs.install(candidate);}}/>
                 )}</div>}
             </Modal> :
-            <ProbeAgentsDialog node={node} lang={lang} readOnly={state.offline} close={()=>setProbeOpen(false)}
+            <ProbeAgentsDialog node={node} lang={lang} readOnly={state.offline} device={device} local={writable} close={()=>setProbeOpen(false)}
               scan={()=>api.probeNodeAgents(node.node_id)}
               save={(engine,enabled)=>mutate({type:"node.agent.enable",node_id:node.node_id,engine,enabled})}/>)}
-          {!isCloud && agentDraft && (
+          {manageable && agentDraft && (
             <AgentConfigDialog
               key={agentDraft.agent_id}
               agent={agentDraft}
@@ -215,7 +237,7 @@ function DeviceDetail({
           )}
           {update.panel}
           {target&&target===resetId&&codex&&<ResetCardsDialog key={target} device={nodeDisplayName(node,lang)} quota={withQuota(codex).quota} nodeId={node.node_id} agentId={target} lang={lang} close={()=>setResetId(undefined)} onQuota={quota=>setResetQuota({agentId:codex.agent_id,quota,agents:node.agents})}/>}
-          {node.type!=="cloud" && agentDelete && (
+          {manageable && agentDelete && (
             <Modal title={t("删除智能体", "Delete agent")} closeLabel={t("关闭", "Close")} close={() => setAgentDelete(null)}>
               <p>{t("移除","Remove")} {agentDelete.name || agentDelete.kind}{t(" 的登记？"," from this device?")}</p>
               <DialogActions>
@@ -250,7 +272,20 @@ function DeviceDetail({
   );
 }
 
-export function ManagedNodeActions({mutate, ...props}: React.ComponentProps<typeof NodeActions> & {mutate: Mutate}) {
+type ActionProps = React.ComponentProps<typeof NodeActions> & {mutate: Mutate};
+export function ManagedNodeActions(props: ActionProps) {
+  const {node} = props;
+  const snapshot = useHostDevices();
+  if (!hostMode) return <DeviceActions {...props}/>;
+  const device = snapshot?.nodes.find(d => d.node_id === node.node_id);
+  if (!canManageDevice(node,device)) return props.children?.(null) ?? null;
+  return <DeviceActions key={device.host_revision} {...props}
+    protectedNode={props.protectedNode || snapshot?.bots.some(b => b.host_node_id === node.node_id)}
+    node={{...node,supports_file_transfer:device.supports_file_transfer,supports_terminal:device.supports_terminal,
+      supports_remote_desktop:device.supports_remote_desktop}}/>;
+}
+
+function DeviceActions({mutate, ...props}: ActionProps) {
   const {node,lang="zh"}=props;
   const t=(zh:string,en:string)=>lang==="zh"?zh:en;
   const [nodeDelete, setNodeDelete] = useState(false);
@@ -259,7 +294,7 @@ export function ManagedNodeActions({mutate, ...props}: React.ComponentProps<type
   return <>
     <NodeActions {...props} onDelete={()=>setNodeDelete(true)} onRename={()=>setRenaming(true)}/>
     {renaming&&<RenameDeviceDialog node={node} lang={lang} close={()=>setRenaming(false)} save={(alias,onError)=>mutate({type:"node.rename",node_id:node.node_id,alias},onError)}/>}
-    {nodeDelete && (
+    {nodeDelete && !props.protectedNode && (
       <Modal title={t("删除设备","Delete device")} closeLabel={t("关闭","Close")} close={() => setNodeDelete(false)}>
         <p>
           {t(`确认删除 ${nodeDisplayName(node,lang)}？设备本地文件不受影响，再次登录将作为新设备加入。`,`Delete ${nodeDisplayName(node,lang)}? Local files will not be affected. The device will join as a new device when it signs in again.`)}
@@ -381,7 +416,26 @@ function agentLabel(engine:AgentKind) {
  return engine==="custom"?engine:deviceEngineNames[engine]||engine;
 }
 
-export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false}:{node:Node;lang:"zh"|"en";close:()=>void;scan:()=>Promise<AgentCapability[]>;save:(engine:AgentKind,enabled:boolean)=>Promise<boolean>;readOnly?:boolean}) {
+function restrictedAgent(device: Device, row: AgentCapability, local = false) {
+  return !device.capabilities.manage_cli || (row.status === "needs_login" && (!local || !device.supports_terminal));
+}
+
+function HostAgentRow({row,node,lang,save,disabled}:{
+  row: AgentCapability; node: Node; lang: "zh"|"en"; save:(enabled:boolean)=>Promise<boolean>; disabled:boolean;
+}) {
+  const [busy,setBusy] = useState(false);
+  const enabled = node.agents.some(a => a.kind === row.engine && a.enabled);
+  const name = agentLabel(row.engine);
+  const zh = lang === "zh";
+  return <div className="manage-agent-row">
+    <strong>{name}</strong>
+    {row.status === "needs_login" ? <small className="muted">{zh ? "请在设备上登录" : "Sign in on the device"}</small>
+      : <Toggle label={name} checked={enabled} disabled={disabled || busy || (!enabled && !(row.found && row.available && row.runnable))}
+        onChange={async value=>{setBusy(true);try{await save(value);}finally{setBusy(false);}}}/>}
+  </div>;
+}
+
+export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false,device,local}:{node:Node;lang:"zh"|"en";close:()=>void;scan:()=>Promise<AgentCapability[]>;save:(engine:AgentKind,enabled:boolean)=>Promise<boolean>;readOnly?:boolean;device?:Device;local?:boolean}) {
  const t=(zh:string,en:string)=>lang==="zh"?zh:en;
  const {show} = useToast();
  const [rows,setRows]=useState<AgentCapability[]>(node.agent_probes||[]),[scanning,setScanning]=useState(false),[busy,setBusy]=useState(false);
@@ -408,6 +462,9 @@ export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false}:{no
  return <Modal title={t("管理智能体","Manage agents")} close={close} closeLabel={t("关闭","Close")} className="manage-agents-modal">
   <div className="manage-agent-list">{supportedAgents.map(({engine,name})=>{
    const row=rows.find(p=>p.engine===engine);
+   if(device&&!row)return null;
+   if(device&&row?.managed&&restrictedAgent(device,row,local))
+     return <HostAgentRow key={engine} row={row} node={node} lang={lang} disabled={scanning||readOnly} save={value=>save(engine,value)}/>;
    if(row?.managed)return <ManagedCLI key={engine} row={row} name={name} node={node} lang={lang} disabled={readOnly||scanning} toggle={value=>save(engine,value)}/>;
    const available=row?.status==="available"||row?.available===true||(row?.status===undefined&&row?.runnable===true);
    const installed=available||row?.status==="unavailable"||(row?.status===undefined&&row?.found===true);

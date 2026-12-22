@@ -6,7 +6,13 @@ import http from "../../../../packages/protocol/testdata/host-v1/http.json";
 import { HostSync } from "../api/hostSync";
 import { api } from "../api";
 import { HostDeviceAccess, deviceAvailability } from "./HostDevices";
+import { NodeView } from "./NodeView";
+import type { Node } from "../api/models";
+import { previewSeed } from "../api/seed";
+import type { DesktopBridge } from "../desktop";
 
+const bridge = vi.hoisted(()=>({desktop:undefined as DesktopBridge | undefined}));
+vi.mock("../desktop",()=>({get desktop(){return bridge.desktop;}}));
 vi.mock("../api/mode", () => ({isPreviewMode:()=>false}));
 vi.mock("../api/hostMode", () => ({
   hostMode: true,
@@ -25,6 +31,8 @@ const button = (text: string) => [...document.querySelectorAll("button")].find(b
 const click = async (text: string) => act(async()=>button(text)!.click());
 
 beforeEach(()=>{
+  bridge.desktop = undefined;
+  vi.stubGlobal("ResizeObserver",class{observe(){} disconnect(){}});
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   HTMLDialogElement.prototype.showModal = function(){this.open=true;};
   HTMLDialogElement.prototype.close = function(){this.open=false;};
@@ -32,6 +40,112 @@ beforeEach(()=>{
   sync.connection(true);
   vi.spyOn(api,"hosts","get").mockReturnValue(sync);
   root = createRoot(document.body.appendChild(document.createElement("div")));
+});
+
+const desk = http.complete.body.nodes[0];
+function renderDevice(node: Partial<Node>, mutate = vi.fn(async()=>true)) {
+  const state = previewSeed();
+  const view: Node = {node_id:desk.node_id,device_type:"desktop",type:"device",name:desk.name,owned:true,
+    online:true,supports_agents:true,supports_terminal:false,agents:[{kind:"codex",name:"Codex",agent_id:"a",enabled:true}],
+    agent_probes:[{engine:"codex",managed:true,status:"ready",runnable:true,available:true,found:true}],...node};
+  return act(async()=>root.render(<NodeView node={view} state={{...state,nodes:[view]}} lang="en" mutate={mutate} openList={()=>{}}/>));
+}
+const byLabel = (label:string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+const openMenu = () => act(async()=>byLabel("More device actions")!.click());
+
+it("mounts only a read-only managed node, with no old storage, catalog, CLI or write controls",async()=>{
+  const catalog = vi.spyOn(api,"executionAgents");
+  const tools = vi.spyOn(api,"listDeviceTools");
+  const sample = http.managed.body;
+  const node = sample.nodes[0];
+  publish({...sample,nodes:[{...node,owned:true,capabilities:{manage_cli:true,configure_agents:true}}],
+    onboarding:{...sample.onboarding,extensions:{node_detail:true}}});
+  await renderDevice({node_id:node.node_id,device_type:"cloud",type:"cloud",name:"",alias:"Studio",tools:[]});
+  const text = () => document.body.textContent;
+  expect(text()).toContain("Studio");
+  expect(text()).toContain(node.agents[0].name);
+  expect(text()).toContain("Test details");
+  expect(text()).not.toMatch(/Codex|Personal Cloud Space|Default|Sign in/);
+  expect(document.querySelector("button,select")).toBeNull();
+  expect(catalog).not.toHaveBeenCalled();
+  expect(tools).not.toHaveBeenCalled();
+  act(()=>sync.connection(false));
+  expect(text()).toContain("Checking…");
+  expect(text()).not.toContain("Test details");
+  expect(text()).not.toContain(node.agents[0].name);
+});
+
+it("allows only confirmed physical capabilities and immediately closes the menu on revocation",async()=>{
+  publish(http.complete.body);
+  await renderDevice({supports_terminal:true,node_update:{self_update:true,compatibility:"compatible"}});
+  await openMenu();
+  expect(button("Open terminal")).toBeUndefined();
+  expect(button("Send file")).toBeDefined();
+  expect(button("Delete device")!.disabled).toBe(true);
+  await click("Client update");
+  expect(button("Check and update")!.disabled).toBe(false);
+  act(()=>sync.event({type:"node.updated",resource_id:desk.node_id}));
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(byLabel("Manage agents")).toBeNull();
+  publish({...http.complete.body,nodes:[{...desk,owned:undefined}]});
+  expect(byLabel("More device actions")).toBeNull();
+  expect(document.querySelector(".working-folders")).toBeNull();
+  expect(document.querySelector('[role="switch"]')).toBeNull();
+});
+
+it("does not open a remote credential terminal or grant remote folders on a Server",async()=>{
+  publish({...http.complete.body,nodes:[{...desk,device_type:"server",supports_terminal:true}]});
+  await renderDevice({device_type:"server",supports_terminal:true,working_folders:["/test/folder"],
+    agent_probes:[{engine:"codex",managed:true,status:"needs_login",found:true,runnable:false}]});
+  expect(document.body.textContent).toContain("Sign in on the device");
+  expect(document.body.textContent).toContain("/test/folder");
+  expect(button("Add folders")).toBeUndefined();
+  expect(document.querySelector(".managed-cli button")).toBeNull();
+  await openMenu();
+  await click("Client update");
+  expect(button("Check and update")!.disabled).toBe(true);
+  expect(document.body.textContent).toContain("Update manually");
+});
+
+it("uses the local authenticated toolbox to complete setup without enabling agents automatically",async()=>{
+  const row = {engine:"codex",managed:true,status:"not_installed",found:false,runnable:false} as const;
+  const toolboxStatus = vi.fn(async()=>[row]);
+  const install = vi.spyOn(api,"manageNodeCLI").mockResolvedValue(undefined);
+  const mutate = vi.fn(async()=>true);
+  const list = vi.fn(async()=>[]);
+  bridge.desktop={isDesktop:true,runnerStatus:async()=>({node_id:desk.node_id,running:true}),
+    workingFoldersList:list,workingFoldersAdd:vi.fn(),workingFoldersRemove:vi.fn(),toolboxStatus} as unknown as DesktopBridge;
+  const sample = http.attached.body;
+  publish({...sample,nodes:[{...desk,...sample.nodes[0],agents:[],host_bot_ids:[],agent_probes:[row]}]});
+  await renderDevice({local:true,agents:[],agent_probes:[row]},mutate);
+  expect(toolboxStatus).toHaveBeenCalledWith(expect.any(String),desk.node_id);
+  expect(list).toHaveBeenCalledOnce();
+  expect(button("Add folders")).toBeDefined();
+  await act(async()=>byLabel("Add agent")!.click());
+  await click("Install");
+  expect(install).toHaveBeenCalledWith(desk.node_id,"codex","install");
+  expect(mutate).not.toHaveBeenCalled();
+  act(()=>sync.connection(false));
+  expect(button("Add folders")).toBeUndefined();
+});
+
+it("rejects an old scan after revocation and keeps partial capability grants independent",async()=>{
+  publish(http.complete.body);
+  let resolve!: (value: Node["agent_probes"])=>void;
+  vi.spyOn(api,"probeNodeAgents").mockImplementation(()=>new Promise(done=>{resolve=value=>done(value??[]);}));
+  await renderDevice({});
+  await act(async()=>byLabel("Manage agents")!.click());
+  await click("Rescan");
+  act(()=>sync.event({type:"node.agent.updated",resource_id:desk.node_id}));
+  expect(document.querySelector("dialog")).toBeNull();
+  publish({...http.complete.body,nodes:[{...desk,host_revision:"revoked",capabilities:{configure_agents:true}}]});
+  await act(async()=>resolve([{engine:"claude",managed:true,status:"not_installed",found:false,runnable:false}]));
+  expect(byLabel("Manage agents")).toBeNull();
+  expect(document.querySelector(".working-folders")).toBeNull();
+  expect(document.querySelector(".managed-cli")).toBeNull();
+  expect(button("Install")).toBeUndefined();
+  expect(byLabel("Codex")).not.toBeNull();
+  expect(document.body.textContent).not.toContain("Claude");
 });
 afterEach(()=>{
   act(()=>root.unmount());

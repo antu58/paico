@@ -1,1 +1,3 @@
 .host-device-access { width: 100%; min-height: 44px; margin-block: 4px; }
+.main-area > .host-device-access { width: fit-content; margin: auto; display: flex; }
+.agent-compact-row > strong.agent-card-info { overflow-wrap: anywhere; }
