@@ -126,12 +126,13 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 | `/admin/cloud-providers` | 管理账号、授权、目录与连接测试。凭据只写不返，授权会话只在管理端可查。 |
 | `PATCH /admin/cloud-providers/defaults` | 分别保存系统 `chat`、`exec`，每项含 `account_id,model`。有可选档位时必传目录内的 `thinking`（含允许的 `off`）；不可调时省略。目录核验失败不写入，成功 204。 |
 | `GET /cloud/agents`、`GET /chat-resources` | 保留 `chat`、`exec` 和继承标志。另返回安全来源、`default_exec`、`catalog_revision` 与[生效摘要](../docs/okf/services/云端模型与受控登录.md#生效摘要与缓存)。带 `bot_id` 只读本人派派的对话目标；带 `account_id` 读取模型、档位及省略档位时的对话和执行解析。 |
-| `PATCH /cloud/preferences` | 仅写 `exec:{account_id,model,thinking?}`，`exec:null` 恢复平台推荐，省略保留。兼容旧客户端：忽略 `chat`，仅传 `chat` 也返回 204，不写入。 |
+| `GET /cloud/agents?view=execution` | 本人就绪来源 `{all_disabled,agents:[{id,kind,display_name,enabled,is_default,model,thinking,status}]}`；选模用原 `?account_id=…` 目录。 |
+| `PATCH /cloud/preferences` | `agent:{account_id,…}` 只提交一个[启停、默认或模型动作](../docs/okf/services/云端模型与受控登录.md#云电脑智能体)，成功 204。旧 `exec:{account_id,model,thinking?}` 选择已启用来源，`exec:null` 恢复继承但不改变开关。忽略旧 `chat`。 |
 | `PATCH /bots/{id}` | 仅覆盖该派派的 `chat:{account_id,model,thinking?}`；`chat:null` 跟随平台推荐。 |
 
-前台、定时、协作与回执均优先使用单派派选择，否则使用平台推荐。会话只记录实际模型与绑定。云电脑按个人、系统依次选择执行目标；物理节点继续使用设备配置。禁用、删除或换绑清除受影响的选择并取消对应云任务。无可用目标时明确报错。
+前台、定时、协作与回执均优先使用单派派选择，否则使用平台推荐。会话只记录实际模型与绑定。云电脑仅用个人启用的指定或默认来源；显式全关阻断新云任务，不影响在途任务或物理节点。管理员禁用、删除或换绑清除受影响的选择并取消对应云任务。无可用目标时明确报错。
 
-`users.cloud_preferences` 中的 `shared` 只读取个人执行选择和绑定，忽略历史对话偏好。独立的不可登录主体保存系统默认、Google 绑定和 `cloud_model_accounts` 密文；不自动引入存量个人凭据。离线提升指定账号须先检查授权和备份，按[存量授权说明](../docs/okf/services/云端模型与受控登录.md#会话与平台设置)试跑并核对绑定。工作区、原生会话、记忆和 Token 统计按实际用户归属。Google 使用[专用授权卷](../runtime/bot-runtime/README.md#用户登录目录与安装)。
+`users.cloud_preferences` 中的 `shared` 只读取个人执行偏好及绑定，忽略历史对话偏好。独立的不可登录主体保存系统默认、Google 绑定和 `cloud_model_accounts` 密文；不自动引入存量个人凭据。离线提升指定账号须先检查授权和备份，按[存量授权说明](../docs/okf/services/云端模型与受控登录.md#会话与平台设置)试跑并核对绑定。工作区、原生会话、记忆和 Token 统计按实际用户归属。Google 使用[专用授权卷](../runtime/bot-runtime/README.md#用户登录目录与安装)。
 
 同步执行时，登录失效、缺少二进制、模型不可用和额度不足分别返回 HTTP 409 `CLI_AUTH_REQUIRED`、`CLI_NOT_FOUND`、`CLI_MODEL_UNAVAILABLE`、`CLI_QUOTA_EXHAUSTED`。已异步入库的消息通过权威投影显示失败原因，不自动重试。
 
@@ -337,15 +338,15 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | PATCH /sessions/{id}/state | `{title?,status?:"idle"|"running",has_unread?,needs_you?}`；状态按运行中的工作和原卡重算，打断使用 `POST /sessions/{id}/stop`；200 BotSession |
 | DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
 | POST /sessions/{id}/retry | `{message_id}`；按失败的原用户消息重新请求模型（含纯文本），复用已绑定附件，成功响应为 ChatReply；已成功重试返回已有回复，并发 409 |
-| POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id?,quoted_message_id?,expected_version?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,engine?,model?,thinking?}`；带键、懒创建或忙碌入队返回 202 `{session_id,message_id,queued,session,message}`，无键空闲保留同步 200 ChatReply。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
+| POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id?,quoted_message_id?,expected_version?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,account_id?,engine?,model?,thinking?}`；带键、懒创建或忙碌入队返回 202 `{session_id,message_id,queued,session,message}`，无键空闲保留同步 200 ChatReply。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
 | POST /sessions/{id}/stop | 默认或 `scope:"turn"` 只停止生成，`cancel_queued:true` 可一并取消前台队列及附件。`scope:"all"` 同时停止当前轮次、取消前台队列和本会话未终态 Worker、撤销待处理回执、终止本会话接单；对要求回执的发单递归终止关联协作轮次和设备执行，保留目标会话中无关的工作。可选 `turn_id` 不匹配时不执行。200 `{session,stopped_turn_id,interrupted_message_id,canceled_queued,canceled_workers}`，无对应 ID 时返回空字符串。 |
 | DELETE /sessions/{id}/queue/{messageId} | 取消仍为 queued 的用户消息，释放已绑定附件；成功 204，消息已开始执行返回 409、附件清理失败返回 503 可重试 |
 | POST /sessions/{id}/queue/{messageId}/interrupt | 立即中止当前回复并优先认领指定 queued 消息，其它排队项仍按原顺序保留；202 `{session_id,message_id,queued:false,session,message}`，消息已开始执行返回 409 |
 | POST /sessions/{id}/question | 410 `PROJECT_BOOTSTRAP_REMOVED`；项目关系确认使用 `/sessions/{id}/project-relation` |
 | POST /sessions/{id}/worker-decision | `{task_id,activity_id,worker_id,question_id,option_id,custom_input?}`；仅处理本会话当前 `waiting_user` 问题，服务器核验设备归属、任务和原卡；已失效返回 409 |
-| GET /bots/{id}/execution-route?project_id=&node_id=&engine=&model=&thinking= | ExecutionRoute（账户内设备）；显式 node_id 也可匹配节点名 |
-| POST /sessions/{id}/execution | `{task_id,activity_id,confirm:true,node_id?,local_path?}`；202 `{session_id,worker_id,text}`；实际提交前再次检查节点与 Agent，未就绪返回 409 并使原卡过期；新 `execution_route` 保留 `task_id`，须按新 `activity_id` 选择设备并确认；`confirm:false` 或 `cancel:true` 取消，200 `{session_id,text,canceled:true}` |
-| POST /bots/{id}/workers | `{task,task_id?,task_code?,project_id?,node_id?,engine?,model?,thinking?,local_path?,secret_refs?}`；202 `{worker_id,task_id,user_id,bot_id,project_id,node_id,engine,model?,thinking?}`；显式任务提交入口 |
+| GET /bots/{id}/execution-route?project_id=&node_id=&account_id= | ExecutionRoute（账户内设备）；显式 node_id 也可匹配节点名 |
+| POST /sessions/{id}/execution | `{task_id,activity_id,confirm:true,node_id?,account_id?,local_path?}`；202 `{session_id,worker_id,text}`；实际提交前再次检查节点与 Agent，未就绪返回 409 并使原卡过期；新 `execution_route` 保留 `task_id`，须按新 `activity_id` 选择设备并确认；`confirm:false` 或 `cancel:true` 取消，200 `{session_id,text,canceled:true}` |
+| POST /bots/{id}/workers | `{task,task_id?,task_code?,project_id?,node_id?,account_id?,engine?,model?,thinking?,local_path?,secret_refs?}`；202 `{worker_id,task_id,user_id,bot_id,project_id,node_id,engine,model?,thinking?}`；显式任务提交入口 |
 | GET /workers；GET /workers/{id} | Worker 记录含 `user_id,id,task_id,bot_id,user_subject,session_id?,message_id?,project_id,node_id,engine,model,thinking,task,local_path,status,log_summary,created_at,updated_at,skills`；`log_summary` 仅保存终态答复或失败原因（最多 8 KiB），运行中为空 |
 | POST /workers/{id}/cancel | 无需请求体；仅账户所有者。取消 queued/running/waiting_user Worker，200 `{worker_id,status:"canceled",session_id}`；已终态 409。同步取消未处理决策卡，在线物理节点补投取消命令，云端先中止运行，再异步回收运行文件。 |
 | GET /workers/{id}/skills/{skill}/{version} | text/plain；X-Content-SHA256；仅活动任务当前设备所有者 |
@@ -411,7 +412,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 QuestionCard 支持 `kind,title,name,description,fields`；字段 `mode` 为 single 或 multiple，`options` 可选 `reason/online/agent_count`，`custom_input` 可补充输入。事项与明确执行在对应会话确认。建组通过 `projects.create_group` 或 REST `POST /api/v1/project-groups` 发起，普通对话不按关键词触发建组。
 
-ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/cloud_agent_setup_required/update_required/updating，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。云电脑使用生效的 `exec_selection`；物理节点使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法核验，设备独立校验存在性与原生权限，并按原生项目主目录执行；云电脑保留沙箱隔离。
+ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/cloud_agent_setup_required/update_required/updating，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。云电脑使用已启用的默认来源；路由预览及派工指定 `node_id:"cloud"` 时可加 `account_id`，停用、未就绪或全关时拒绝派工（409 `CLOUD_AGENT_SETUP_REQUIRED`）；物理节点使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法核验，设备独立校验存在性与原生权限，并按原生项目主目录执行；云电脑保留沙箱隔离。
 
 ## Skills、Items、连接器
 

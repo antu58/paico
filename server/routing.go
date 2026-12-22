@@ -109,6 +109,10 @@ func selectExecutionNode(nodes []executionNode, explicit, remembered string) (ex
 	return executionNode{}, "select_node"
 }
 func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, project, explicit string) executionRoute {
+	return a.routeExecution(ctx, q, p, bot, project, explicit, a.prepareExecution(ctx, p.UserID, explicit, ""))
+}
+
+func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, project, explicit string, plan *executionPlan) executionRoute {
 	lang := userLanguage(ctx, q, p.UserID)
 	var last sql.NullString
 	must(q.QueryRowContext(ctx, "SELECT last_node_id FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot).Scan(&last))
@@ -125,7 +129,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		if nodes[idx].ID == "cloud" {
 			nodes[idx].Engines = []string{}
 			nodes[idx].DefaultWorkerEngine = nil
-			if pref, ok := a.cloudPreference(ctx, q, p.UserID); ok {
+			if pref, ok := a.plannedExecution(ctx, q, p.UserID, plan); ok {
 				cloud, piAccount = pref.Exec, pref.piAccount
 				nodes[idx].DefaultWorkerEngine = &cloud.Engine
 				ready := a.personalWorkerReady(ctx, q, p.UserID, cloud.Engine)
@@ -169,6 +173,9 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		}
 	}
 	selected, status := selectExecutionNode(candidates, explicit, last.String)
+	if explicit == "cloud" && selected.ID != "cloud" {
+		return executionRoute{NodeID: "cloud", Status: "cloud_agent_setup_required", Message: setupRequired, Options: options}
+	}
 	if status != "ready" {
 		return executionRoute{Status: status, Message: localized(lang, "请选择本次设备；成功执行后将记住该选择。", "Select a device. Your choice will be saved after a successful run."), Options: options}
 	}
@@ -180,9 +187,12 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 	}
 	if selected.ID == "cloud" {
 		route := executionRoute{NodeID: selected.ID, NodeName: selected.Name, Options: options}
-		if cloud == nil {
+		if cloud == nil || plan == nil && selected.Online {
 			route.Status = "cloud_agent_setup_required"
 			route.Message = setupRequired
+			if plan != nil && plan.disabled {
+				route.Message = localized(lang, "请先启用云电脑智能体。", "Enable a cloud agent first.")
+			}
 			return route
 		}
 		if !selected.Online {
@@ -264,7 +274,9 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 func (a *app) executionRouteHTTP(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
 	q := r.URL.Query()
-	jsonOut(w, 200, a.resolveExecution(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("project_id"), q.Get("node_id")))
+	require(!q.Has("account_id") || len(q["account_id"]) == 1 && accountID(q.Get("account_id")), 400, invalidSelection)
+	plan := a.prepareExecution(r.Context(), p.UserID, q.Get("node_id"), q.Get("account_id"))
+	jsonOut(w, 200, a.routeExecution(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("project_id"), q.Get("node_id"), plan))
 }
 
 type executionState struct {
@@ -291,10 +303,13 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 			explicit = matched[0]
 		}
 	}
-	route := a.resolveExecution(ctx, a.db, p, bot, "", explicit)
+	route := a.routeExecution(ctx, a.db, p, bot, "", explicit, a.prepareExecution(ctx, p.UserID, explicit, i.executionAccount()))
 	content := route.Message
 	if route.Status == "ready" {
 		args := input{"task": mustJSON(message), "node_id": mustJSON(route.NodeID)}
+		if i["account_id"] != nil {
+			args["account_id"] = i["account_id"]
+		}
 		job := a.dispatch(ctx, p, bot, args, "full", "", dispatchOrigin{Session: key, Turn: turn})
 		return true, map[string]any{"session_id": key, "worker_id": job.ID, "worker_ids": []string{job.ID}, "text": localized(lang, "已提交任务，设备：", "Submitted to ") + route.NodeName + localized(lang, "。", ".")}
 	}
@@ -340,7 +355,7 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	explicit := i.def("node_id", state.Route.NodeID)
-	route := a.resolveExecution(ctx, a.db, p, bot, "", explicit)
+	route := a.routeExecution(ctx, a.db, p, bot, "", explicit, a.prepareExecution(ctx, p.UserID, explicit, i.executionAccount()))
 	var job protocol.Job
 	if route.Status == "ready" {
 		func() {
@@ -355,6 +370,9 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 			}()
 			args := input{"task": jsonString(state.Task), "node_id": jsonString(route.NodeID), "local_path": jsonString(i.str("local_path"))}
 			args["task_id"] = i["task_id"]
+			if i["account_id"] != nil {
+				args["account_id"] = i["account_id"]
+			}
 			job = a.dispatch(ctx, p, bot, args, "full", "", dispatchOrigin{Session: key, Turn: turn, Activity: i.str("activity_id")})
 		}()
 	}

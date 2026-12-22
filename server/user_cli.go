@@ -19,9 +19,11 @@ const cliUnavailable = "CLOUD_AGENT_UNAVAILABLE: 暂时无法连接云端模型"
 const invalidSelection = "INVALID_CLOUD_SELECTION: 请选择可用的账号、模型和思考强度"
 
 type cliPreferences struct {
-	Chat           *platformChatDefaults `json:"chat_selection"`
-	Exec           *platformChatDefaults `json:"exec_selection"`
-	ExecBinding    string                `json:"exec_binding,omitempty"`
+	Chat           *platformChatDefaults       `json:"chat_selection"`
+	Exec           *platformChatDefaults       `json:"exec_selection"`
+	ExecBinding    string                      `json:"exec_binding,omitempty"`
+	Agents         map[string]executionSetting `json:"exec_agents,omitempty"`
+	AllDisabled    bool                        `json:"all_disabled,omitempty"`
 	execInherited  bool
 	piAccount      *accountRecord
 	GoogleBinding  string `json:"google_binding,omitempty"`
@@ -130,14 +132,27 @@ func (a *app) cliProbe(ctx context.Context, user string, targets map[string]stri
 func readCLI(ctx context.Context, q querier, user string) cliPreferences {
 	var b []byte
 	var p cliPreferences
-	// Only the execution pair may override the pool. Ignore legacy personal chat and login state.
+	// Only execution settings may override the pool. Ignore personal chat and login state.
 	must(q.QueryRowContext(ctx, `SELECT coalesce(pool.cloud_preferences,'{}') ||
+		jsonb_build_object('exec_agents',u.cloud_preferences#>'{shared,exec_agents}',
+			'all_disabled',u.cloud_preferences#>'{shared,all_disabled}') ||
 		CASE WHEN u.cloud_preferences#>>'{shared,exec_selection}' IS NULL THEN '{}'::jsonb
 		ELSE jsonb_build_object('exec_selection',u.cloud_preferences#>'{shared,exec_selection}',
 			'exec_binding',u.cloud_preferences#>'{shared,exec_binding}') END,
 		u.cloud_preferences#>>'{shared,exec_selection}' IS NULL
 		FROM users u LEFT JOIN users pool ON pool.id=$2 WHERE u.id=$1`, user, providerPool).Scan(&b, &p.execInherited))
 	must(json.Unmarshal(b, &p))
+	key := executionID(p.Exec)
+	if !p.enabled(key) {
+		p.Exec, p.ExecBinding, p.execInherited = nil, "", false
+	} else if setting := p.Agents[key]; p.execInherited && setting.Model != "" {
+		// Platform defaults can move onto a source with a personal model.
+		p.Exec.Model, p.Exec.Thinking, p.execInherited = setting.Model, setting.Thinking, false
+		if key != googleID {
+			r, _ := loadAccount(ctx, q, providerPool, key, false)
+			p.ExecBinding = r.executionBinding(*p.Exec)
+		}
+	}
 	if p.Chat != nil {
 		var v struct {
 			Chat chatChoice `json:"chat_selection"`
@@ -220,13 +235,37 @@ func (a *app) requirePiGrant(ctx context.Context, t *sql.Tx, r *accountRecord) {
 	}
 }
 
-func (a *app) checkWorkerSelection(ctx context.Context, q querier, user, kind string, d platformChatDefaults) cliPreferences {
-	p, ok := a.cloudPreference(ctx, q, user)
-	require(ok && *p.Exec == d && p.piAccount.workerAuth() == kind && a.personalWorkerReady(ctx, q, user, d.Engine), 409, setupRequired)
+// An existing job owns its model and credential generation, not the current
+// default. Only legacy single-selection clients fenced pending jobs on edit.
+func (a *app) checkWorkerSelection(ctx context.Context, q querier, user, worker, kind string, d platformChatDefaults) cliPreferences {
+	require(a.personalWorkerReady(ctx, q, user, d.Engine), 409, setupRequired)
+	p := readCLI(ctx, q, user)
+	if p.Agents == nil && exists(ctx, q, `SELECT FROM workers w JOIN users u ON u.id=w.user_id
+		WHERE w.user_id=$1 AND w.id=$2 AND w.status<>'running'
+		AND w.created_at < (u.cloud_preferences#>>'{shared,exec_changed_at}')::timestamptz`, user, worker) {
+		current, ok := a.boundExecution(ctx, q, p)
+		require(ok && *current.Exec == d && current.piAccount.workerAuth() == kind, 409, setupRequired)
+		return current
+	}
+	if d.Engine == "agy" {
+		require(kind == "cli_login" && p.googleAvailable(), 409, setupRequired)
+		return p
+	}
+	require(d.Engine == "pi" && cloudStoreAvailable(), 409, setupRequired)
+	var accounts []accountRecord
+	must(json.Unmarshal(many(ctx, q, `SELECT user_id AS owner,id,binding,provider,base_url AS url,model,version,enabled
+		FROM cloud_model_accounts WHERE user_id=$1 AND enabled`, providerPool), &accounts))
+	for _, r := range accounts {
+		if r.workerAuth() == kind {
+			p.piAccount = &r
+			return p
+		}
+	}
+	fail(409, setupRequired)
 	return p
 }
 
-func (a *app) chatChoice(ctx context.Context, raw json.RawMessage, binding *string, system bool) *chatChoice {
+func (a *app) chatChoice(ctx context.Context, raw json.RawMessage, binding *string, strict bool) *chatChoice {
 	if string(raw) == "null" {
 		return nil
 	}
@@ -244,8 +283,8 @@ func (a *app) chatChoice(ctx context.Context, raw json.RawMessage, binding *stri
 		*binding = r.Binding
 	}
 	model := d.validateModels(func(refresh bool) []modelOption { return a.accountModels(ctx, providerPool, d.ID, refresh) })
-	if system && d.Thinking == "" {
-		require(len(model.Thinking) == 0, 400, "INVALID_CLOUD_SELECTION: 请为平台默认模型指定思考强度")
+	if strict && d.Thinking == "" {
+		require(len(model.Thinking) == 0, 400, "INVALID_CLOUD_SELECTION: 请为该模型指定思考强度")
 		var fields struct {
 			Thinking json.RawMessage `json:"thinking"`
 		}
@@ -264,7 +303,7 @@ func (d chatChoice) validateModels(load func(bool) []modelOption) modelOption {
 		require(!refresh && !keyID.MatchString(d.ID), 400, invalidSelection)
 	}
 }
-func checkSelection(ctx context.Context, t *sql.Tx, d platformChatDefaults, binding string) string {
+func checkSelection(ctx context.Context, t querier, d platformChatDefaults, binding string) string {
 	if d.Engine == "agy" || d.Engine == googleID {
 		p := readCLI(ctx, t, providerPool)
 		require(p.googleAvailable() && p.GoogleBinding == binding, 409, invalidSelection)
@@ -275,10 +314,23 @@ func checkSelection(ctx context.Context, t *sql.Tx, d platformChatDefaults, bind
 	return rec.executionBinding(d)
 }
 
+func saveCLI(ctx context.Context, t *sql.Tx, user string, patch map[string]any) {
+	exec(ctx, t, `UPDATE users SET cloud_preferences=CASE WHEN id=$3 THEN jsonb_strip_nulls(cloud_preferences||$2::jsonb)
+		ELSE jsonb_set(cloud_preferences,'{shared}',jsonb_strip_nulls(coalesce(cloud_preferences->'shared','{}')||$2::jsonb)) END
+		WHERE id=$1`, user, string(mustJSON(patch)), providerPool)
+	must(notifyCLI(ctx, t, user))
+}
+
 func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string) {
 	ctx := r.Context()
 	i := readInputLimit(w, r, 16384)
 	require(len(i) > 0, 400, invalidSelection)
+	if raw, ok := i["agent"]; ok {
+		require(user != providerPool && len(i) == 1, 400, invalidSelection)
+		a.patchExecutionAgent(ctx, user, raw)
+		w.WriteHeader(204)
+		return
+	}
 	var binding, chatBinding string
 	patch := map[string]any{}
 	for k, raw := range i {
@@ -308,7 +360,11 @@ func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string
 		return
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
-		providerReadLock(ctx, t)
+		if user == providerPool {
+			providerLock(ctx, t)
+		} else {
+			providerReadLock(ctx, t)
+		}
 		userLock(ctx, t, user)
 		if d, ok := patch["chat_selection"].(*chatChoice); ok && d != nil {
 			checkSelection(ctx, t, d.defaults(), chatBinding)
@@ -316,10 +372,28 @@ func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string
 		if d, ok := patch["exec_selection"].(*platformChatDefaults); ok && d != nil {
 			patch["exec_binding"] = checkSelection(ctx, t, *d, binding)
 		}
-		exec(ctx, t, `UPDATE users SET cloud_preferences=CASE WHEN id=$3 THEN jsonb_strip_nulls(cloud_preferences||$2::jsonb)
-			ELSE jsonb_set(cloud_preferences,'{shared}',jsonb_strip_nulls(coalesce(cloud_preferences->'shared','{}')||$2::jsonb)) END
-			WHERE id=$1`, user, string(mustJSON(patch)), providerPool)
-		must(notifyCLI(ctx, t, user))
+		if user != providerPool {
+			p := readCLI(ctx, t, user)
+			d := patch["exec_selection"].(*platformChatDefaults)
+			if d != nil {
+				require(p.enabled(executionID(d)), 409, agentConflict)
+			}
+			if p.Agents == nil {
+				var changed time.Time
+				must(t.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&changed))
+				patch["exec_changed_at"] = changed
+			} else {
+				p.rememberExecution()
+				if d == nil {
+					d = readCLI(ctx, t, providerPool).Exec
+				}
+				if d != nil && p.enabled(executionID(d)) {
+					delete(p.Agents, executionID(d))
+				}
+				patch["exec_agents"] = p.Agents
+			}
+		}
+		saveCLI(ctx, t, user, patch)
 	})
 	a.workspaceCLI.invalidate(user)
 	w.WriteHeader(204)
@@ -329,6 +403,11 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	a.requireOwner(r)
 	user := who(r).UserID
+	if r.Method == "GET" && r.URL.RawQuery == "view=execution" && strings.HasSuffix(r.URL.Path, "/cloud/agents") {
+		require(r.ContentLength == 0, 400, invalidSelection)
+		jsonOut(w, 200, a.executionAgents(r.Context(), user))
+		return
+	}
 	if r.Method == "PATCH" {
 		require(r.URL.RawQuery == "", 400, invalidSelection)
 		defer a.cliSettingsLocks.lock(user)()
@@ -366,6 +445,16 @@ func (a *app) cloudCatalog(w http.ResponseWriter, r *http.Request, user string) 
 			return c
 		}
 		return nil
+	}
+	if p.Agents != nil && !p.AllDisabled && ready(p.Exec) == nil {
+		// A revoked default may leave only a per-source choice.
+		sources := readySources(accounts)
+		if s := sourceByID(sources, p.defaultSource(sources)); s.id != "" {
+			d := s.choice(p, readCLI(ctx, a.db, providerPool), a.pickerModels(ctx, s.id))
+			if d.Model != "" {
+				p.Exec, p.ExecBinding, p.execInherited = &d, checkSelection(ctx, a.db, d, s.binding), false
+			}
+		}
 	}
 	out := map[string]any{"accounts": accounts, "chat": ready(p.Chat), "exec": ready(p.Exec)}
 	if user == providerPool {

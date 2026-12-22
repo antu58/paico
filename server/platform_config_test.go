@@ -505,6 +505,10 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	exec(ctx, a.db, "UPDATE skills SET scope='both' WHERE id=$1", builtin)
 	runtimePayload := make(chan map[string]json.RawMessage, 2)
 	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/user-cli/probe" {
+			jsonOut(w, 200, workerGoogleFixture())
+			return
+		}
 		var payload map[string]json.RawMessage
 		_ = json.NewDecoder(r.Body).Decode(&payload)
 		runtimePayload <- payload

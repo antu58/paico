@@ -4,7 +4,7 @@
 
 ## 云电脑
 
-`/api/v1/nodes` 与工作台中的 `node_id:"cloud"` 为云电脑。`agents`、`engines`、`default_worker_engine` 只投影生效的执行选择，不支持实体机托管 CLI、扫描或 Agent 开关。云电脑用 `PATCH /api/v1/cloud/preferences` 设置 `exec`；单派派用 `PATCH /api/v1/bots/{id}` 设置 `chat`。两者分别传 null 跟随各自的平台推荐，详见[模型契约](../../server/README.md#云端模型与受控登录)。[远程 MCP](../../server/README.md#账号级远程-mcp) 属于账号，不是节点注册能力。
+`/api/v1/nodes` 与工作台中的 `node_id:"cloud"` 为云电脑。`agents`、`engines`、`default_worker_engine` 只投影生效的执行选择，不支持实体机托管 CLI、扫描或 Agent 开关。云电脑用 `GET /api/v1/cloud/agents?view=execution` 读取已就绪来源，用 `PATCH /api/v1/cloud/preferences` 提交 `agent` 动作或兼容旧 `exec`；全关时不继承平台推荐。单派派用 `PATCH /api/v1/bots/{id}` 设置 `chat`，传 null 跟随平台推荐，详见[模型契约](../../server/README.md#云端模型与受控登录)。[远程 MCP](../../server/README.md#账号级远程-mcp) 属于账号，不是节点注册能力。
 
 ## 设备第三方工具
 

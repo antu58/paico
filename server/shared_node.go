@@ -108,7 +108,7 @@ func (a *app) admitCloudAgent(w http.ResponseWriter, r *http.Request) {
 	require(err == nil && kind != "", 409, "cloud account changed")
 	in := readInput(w, r)
 	require(in.str("auth_kind") == kind, 409, setupRequired)
-	p := a.checkWorkerSelection(ctx, a.db, user, kind, d)
+	p := a.checkWorkerSelection(ctx, a.db, user, r.PathValue("id"), kind, d)
 	if d.Engine == "pi" {
 		require(in.str("model") == d.Model && in.str("thinking") == d.Thinking, 409, setupRequired)
 		w.Header().Set("Cache-Control", "no-store")
@@ -116,7 +116,11 @@ func (a *app) admitCloudAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, reachable := a.cliProbe(ctx, providerPool, nil)
-	require(reachable && c.googleReady(p), 409, setupRequired)
+	// Google jobs share the cli_login marker. A replacement during the
+	// probe must not let a canceled job start with the new login.
+	require(reachable && c.googleReady(p) && exists(ctx, a.db, `SELECT FROM workers w JOIN users pool ON pool.id=$3
+		WHERE w.user_id=$1 AND w.id=$2 AND w.status IN ('queued','running')
+		AND pool.cloud_preferences->>'google_binding'=$4 AND coalesce(pool.cloud_preferences->>'google_pending','')=''`, user, r.PathValue("id"), providerPool, c.Binding), 409, setupRequired)
 	jsonOut(w, 200, struct{}{})
 }
 
@@ -162,7 +166,7 @@ func (a *app) piWorkerMaterial(ctx context.Context, user, worker, kind string, d
 		providerReadLock(ctx, t)
 		userLock(ctx, t, user)
 		require(exists(ctx, t, "SELECT FROM workers WHERE user_id=$1 AND id=$2 AND node_id='cloud' AND status IN ('queued','running') AND auth_kind=$3 AND engine='pi' AND model=$4 AND thinking=$5", user, worker, kind, d.Model, d.Thinking), 409, setupRequired)
-		a.checkWorkerSelection(ctx, t, user, kind, d)
+		a.checkWorkerSelection(ctx, t, user, worker, kind, d)
 		current, found := loadAccount(ctx, t, rec.Owner, rec.ID, true)
 		require(found && current.Enabled && current.Binding == rec.Binding, 409, setupRequired)
 		if oauth {

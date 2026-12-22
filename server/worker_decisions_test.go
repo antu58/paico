@@ -43,7 +43,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	must(migrate(db))
 	user, bot, subject := id(), id(), "worker-decisions-owner"
 	p := actor{UserID: user, Subject: subject, Expires: time.Now().Add(time.Hour)}
-	a := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
+	a := &app{db: db, root: t.TempDir(), runtimeSecret: strings.Repeat("r", 32), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
 	configureTestCLI(a)
 
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, subject)
@@ -61,6 +61,10 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	var summaryCalls atomic.Int32
 	question := protocol.WorkerQuestionPayload{Kind: "decision", Title: "请选择方案", Summary: "选择 A 或取消", Options: []protocol.WorkerOption{{ID: "retry", Label: "继续", Style: "primary"}, {ID: "cancel", Label: "取消", Style: "danger"}}, AllowCustomInput: true}
 	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/user-cli/probe" {
+			jsonOut(w, 200, workerGoogleFixture())
+			return
+		}
 		summaryCalls.Add(1)
 		var request map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&request)

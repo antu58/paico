@@ -158,13 +158,17 @@ func cloudRevision(user, key, binding string, version int64) string {
 }
 
 func (a *app) accounts(ctx context.Context, user string) []modelAccount {
+	catalog, ok := a.cliProbe(ctx, user, nil)
+	return accountRows(ctx, a.db, user, catalog, ok)
+}
+
+func accountRows(ctx context.Context, q querier, user string, catalog cliCatalog, ok bool) []modelAccount {
 	accounts := make([]modelAccount, 0, len(loginProviders))
 	for _, p := range loginProviders {
 		accounts = append(accounts, modelAccount{ID: "oauth_" + p.provider, Provider: p.provider, Methods: p.methods, Status: "disconnected"})
 	}
-	catalog, ok := a.cliProbe(ctx, user, nil)
 	google := &accounts[len(accounts)-1]
-	p := readCLI(ctx, a.db, user)
+	p := readCLI(ctx, q, user)
 	google.binding = p.GoogleBinding
 	google.Revision = cloudRevision(user, googleID, p.GoogleBinding, 0)
 	if p.GoogleBinding == "" || p.GoogleBinding == "disconnected" {
@@ -181,7 +185,7 @@ func (a *app) accounts(ctx context.Context, user string) []modelAccount {
 		google.Status = "reauth"
 		google.Added = true
 	}
-	rows, err := a.db.QueryContext(ctx, `SELECT id,provider,name,base_url,model,enabled,binding,version FROM cloud_model_accounts WHERE user_id=$1 ORDER BY id`, user)
+	rows, err := q.QueryContext(ctx, `SELECT id,provider,name,base_url,model,enabled,binding,version FROM cloud_model_accounts WHERE user_id=$1 ORDER BY id`, user)
 	must(err)
 	defer rows.Close()
 	available := cloudStoreAvailable()
@@ -376,6 +380,8 @@ func (a *app) revokeProvider(ctx context.Context, t *sql.Tx, key, auth string) {
 	exec(ctx, t, `UPDATE users SET cloud_preferences=CASE WHEN id=$2 THEN cloud_preferences-'exec_selection'-'exec_binding'
 		ELSE cloud_preferences#-'{shared,exec_selection}'#-'{shared,exec_binding}' END
 		WHERE (CASE WHEN id=$2 THEN cloud_preferences ELSE cloud_preferences->'shared' END)#>>'{exec_selection,engine}'=$1`, engine, providerPool)
+	exec(ctx, t, `UPDATE users SET cloud_preferences=cloud_preferences #- ARRAY['shared','exec_agents',$1]
+		WHERE cloud_preferences#>'{shared,exec_agents}' ? $1`, key)
 	exec(ctx, t, `UPDATE users SET cloud_preferences=cloud_preferences-'chat_selection'
 		WHERE id=$2 AND cloud_preferences#>>'{chat_selection,account_id}'=$1`, key, providerPool)
 	exec(ctx, t, `UPDATE bots SET chat_engine='',chat_model='',chat_thinking='' WHERE chat_engine=$1`, key)

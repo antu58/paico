@@ -734,6 +734,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	var node *nodeConn
 	receipt := toolIntent(ctx)
 	replayed := false
+	plan := a.prepareExecution(ctx, p.UserID, i.str("node_id"), i.executionAccount())
 	// Hold the projection gate only through the dispatch commit. Cloud
 	// worker admission checks once more immediately before sending.
 	a.cloudAgentTx(ctx, func(t *sql.Tx) {
@@ -764,7 +765,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			consumeAdmission(ctx, t, p.UserID, bot, job.TaskID, job.Task, job.ID, origins[0])
 		}
 		require(projectScope == "" || job.ProjectID == projectScope, 403, "project scope mismatch")
-		route := a.resolveExecution(ctx, t, p, bot, job.ProjectID, i.str("node_id"))
+		route := a.routeExecution(ctx, t, p, bot, job.ProjectID, i.str("node_id"), plan)
 		if route.Status != "ready" {
 			panic(executionRouteError{route, dispatchFailure(ctx, t, p.UserID, route)})
 		}
