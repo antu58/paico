@@ -77,8 +77,6 @@ export type Bot = ChatDefaults & {
   avatar_filename?:string;
   color: string;
   soul: string;
-  memory: string;
-  memory_change?: {at: string; source: "chat" | "upkeep"} | null;
   skill_ids: string[];
   connectors?: MemberConnector[];
 };

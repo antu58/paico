@@ -1,5 +1,6 @@
 import type { Skill, Workspace } from "./models";
 import { normalizeSkillMetadata } from "./skillSearch";
+import { cleanWorkspace } from "./workspaceSync";
 
 export function visiblePersonalSkills(skills: Skill[]) {
   if (!Array.isArray(skills)) return [];
@@ -9,6 +10,7 @@ export function visiblePersonalSkills(skills: Skill[]) {
 
 // Routing is an implementation detail, never a selectable member.
 export function publicWorkspace<T extends Workspace>(state: T): T {
+  state = cleanWorkspace(state);
   const hidden = new Set(state.bots.filter(b =>
     [b.kind, b.role_type].some(value => ["router", "routing", "implicit_router", "system_router", "router_bot"].includes(value || ""))
   ).map(b => b.bot_id));

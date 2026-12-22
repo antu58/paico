@@ -14,7 +14,6 @@ export type MemorySaveStatus = {
   bot_id?: string;
   status: MemorySavePhase;
   count?: number;
-  summary?: string;
   exiting?: boolean;
 };
 
@@ -27,8 +26,12 @@ export type ParsedMemorySaveEvent = {
   status: MemorySavePhase | "idle";
   changed: boolean;
   count?: number;
-  summary?: string;
 };
+
+export function memoryStatusPayload(payload: Record<string,unknown>) {
+  const {session_id,bot_id,status,changed,count,operation} = payload;
+  return {session_id,bot_id,status,changed,count,operation};
+}
 
 export function parseMemorySaveStatusEvent(event: WorkspaceEvent): ParsedMemorySaveEvent | undefined {
   if (!event || event.type !== "memory.save.status") return;
@@ -45,13 +48,9 @@ export function parseMemorySaveStatusEvent(event: WorkspaceEvent): ParsedMemoryS
   const count = typeof payload.count === "number" && Number.isInteger(payload.count) && payload.count > 0
     ? payload.count
     : undefined;
-  const summary = typeof payload.summary === "string" && payload.summary.trim() ? payload.summary.trim() : undefined;
   const op = payload.operation;
-  const operation = op === "add" || op === "update" || op === "forget" ? op
-    : summary === "已更新长期记忆" || summary === "Long-term memory updated." ? "update"
-    : summary === "已移除长期记忆" || summary === "Long-term memory removed." ? "forget"
-    : summary === "已保存长期记忆" || summary === "Long-term memory saved." ? "add" : undefined;
-  return { session_id: sessionId, bot_id: botId, status, changed, count, summary, operation };
+  const operation = op === "add" || op === "update" || op === "forget" ? op : undefined;
+  return { session_id: sessionId, bot_id: botId, status, changed, count, operation };
 }
 
 type SessionTimers = {
@@ -122,7 +121,7 @@ export function createMemorySaveStatusStore(
   function applyEvent(event: WorkspaceEvent): boolean {
     const parsed = parseMemorySaveStatusEvent(event);
     if (!parsed) return false;
-    const { session_id, bot_id, status, changed, count, summary, operation } = parsed;
+    const { session_id, bot_id, status, changed, count, operation } = parsed;
     if (status === "idle" || (status === "saved" && !changed)) {
       clearSession(session_id);
       return true;
@@ -137,9 +136,9 @@ export function createMemorySaveStatusStore(
     }
     const last = entries.get(session_id);
     const total = status === "saved" && last?.status === "saved" && !last.exiting && count && last.count &&
-      operation === last.operation && (operation !== undefined || last.summary === summary)
+      operation === last.operation
       ? count + last.count : count;
-    entries.set(session_id, { session_id, bot_id, status, operation, count:total, summary, exiting: false });
+    entries.set(session_id, { session_id, bot_id, status, operation, count:total, exiting: false });
     const sessionTimers: SessionTimers = {};
     if (savedFadeMs > 0 && savedDisplayMs > savedFadeMs) {
       sessionTimers.fade = setTimeout(() => {
@@ -173,7 +172,7 @@ export function previewMemorySaveMode(search: string): MemorySavePhase | undefin
 export function previewMemorySaveSample(
   mode: MemorySavePhase,
   sessionId: string,
-  lang: "zh" | "en",
+  _lang: "zh" | "en",
 ): MemorySaveStatus {
   if (mode === "saving") {
     return { session_id: sessionId, status: "saving" };
@@ -182,6 +181,5 @@ export function previewMemorySaveSample(
     session_id: sessionId,
     status: "saved",
     count: 2,
-    summary: lang === "zh" ? "新增：长期规则；更正：旧偏好" : "Added: long-term rule; Updated: preference",
   };
 }

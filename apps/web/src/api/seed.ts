@@ -194,8 +194,6 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       avatar: "mascot:cat",
       color: "orange",
       soul: lang === "zh" ? "# 开发派派\n\n我专注产品与研发。我会拆解任务，遇到重要决策先和你确认。" : "# Dev Pai\n\nI work on product design and development. I break down tasks and check with you before making important decisions.",
-      memory:
-        "# MEMORY.md\n\n· 优先遵循项目内的 AGENTS.md。\n· 重要决策需要负责人确认。\n· 在项目关联设备开展工作。",
       skill_ids: ["skill-review", "skill-docs"],
       connectors: [
         {id:"connector-feishu", bot_id:"bot-orange", name:lang === "zh" ? "研发群" : "Engineering", kind:"feishu", enabled:true, configured:true, status:"connected",
@@ -216,12 +214,11 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       avatar: "mascot:data",
       color: "purple",
       soul: "# 研究员\n\n严谨地收集资料，清晰总结。",
-      memory: "# MEMORY.md\n\n暂无记录。",
       skill_ids: ["skill-docs"],
     },
-    {bot_id:"bot-secretary",kind:"secretary",role_type:"secretary",name:"艾拉",summary:"协助安排个人事务、创建项目并协调派派之间的协作",avatar:ellaAvatarId,color:"teal",soul:"你的个人工作台总入口",memory:"# 个人工作台",skill_ids:[]},
-    {bot_id:"bot-server",kind:"project",role_type:"project_manager",name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:product",color:"teal",soul:"管理服务端项目",memory:"# 项目背景：Go 云端大脑与业务服务",skill_ids:[]},
-    ...["web","notes"].map(project=>({bot_id:"bot-"+project+"-manager",kind:"project" as const,role_type:"project_manager",name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:product",color:"teal",soul:"管理项目",memory:"# 项目管理："+project,skill_ids:[]})),
+    {bot_id:"bot-secretary",kind:"secretary",role_type:"secretary",name:"艾拉",summary:"协助安排个人事务、创建项目并协调派派之间的协作",avatar:ellaAvatarId,color:"teal",soul:"你的个人工作台总入口",skill_ids:[]},
+    {bot_id:"bot-server",kind:"project",role_type:"project_manager",name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:product",color:"teal",soul:"管理服务端项目",skill_ids:[]},
+    ...["web","notes"].map(project=>({bot_id:"bot-"+project+"-manager",kind:"project" as const,role_type:"project_manager",name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:product",color:"teal",soul:"管理项目",skill_ids:[]})),
   ],
   // The secretary is always pinned above project groups.
   sessions: [

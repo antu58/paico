@@ -4211,11 +4211,11 @@ describe("memory save status hint", () => {
     return state;
   }
 
-  it.each(["zh", "en"] as const)("localizes operations and personal change in %s", async lang => {
+  it.each(["zh", "en"] as const)("localizes operations and ignores legacy memory summaries in %s", async lang => {
     localStorage.setItem("skiff.language", lang);
     const state = setupWorkspace();
     const zh = lang === "zh";
-    state.bots.find(b=>b.bot_id==="bot-secretary")!.memory_change = {at: new Date().toISOString(), source: zh ? "chat" : "upkeep"};
+    Object.assign(state.bots[0], {memory_change: {at: new Date().toISOString(), source:"chat"}});
     let emit!: (event?: WorkspaceEvent) => void;
     bridge.apiOverride = {...api, load: async () => state, sync: async () => state,
       subscribe: async (_uid, _signal, onChange) => { emit = onChange; }};
@@ -4224,15 +4224,15 @@ describe("memory save status hint", () => {
       ["add", "Long-term memory removed.", zh ? "已保存 1 条长期记忆" : "1 long-term memory saved"],
       ["update", "Memory saved.", zh ? "已更新长期记忆" : "Memory updated"],
       ["forget", "Memory saved.", zh ? "已移除长期记忆" : "Memory removed"],
-      [undefined, "Long-term memory removed.", zh ? "已移除 2 条长期记忆" : "2 memories removed"],
-      [undefined, "Long-term memory updated.", zh ? "已更新长期记忆" : "Memory updated"],
+      [undefined, "Long-term memory removed.", zh ? "已保存 1 条长期记忆" : "1 long-term memory saved"],
+      [undefined, "Long-term memory updated.", zh ? "已保存 2 条长期记忆" : "2 long-term memories saved"],
     ]) {
       await act(async () => emit(memoryEvent(state.account!.user_id, "session-alpha", {status:"saved", changed:true, count:1, operation, summary})));
       expect(hint()?.textContent).toBe(expected);
       expect(hint()?.getAttribute("aria-label")).toBe(expected);
     }
     const panel = await openDetails(lang);
-    expect(panel.querySelector(".memory-change")?.textContent).toContain(zh ? "· 对话保存" : "· Auto-organized");
+    expect(panel.querySelector(".memory-change")).toBeNull();
   });
 
   it("shows saving -> saved with 3s auto-fade, isolates per session, and never triggers notifications, sync, or persistence", async () => {
@@ -4287,8 +4287,8 @@ describe("memory save status hint", () => {
     });
     expect(hint()?.getAttribute("data-memory-save-status")).toBe("saved");
     expect(hint()?.textContent).toBe("已保存 2 条长期记忆");
-    expect(hint()?.getAttribute("title")).toBe("新增：长期规则；更正：旧偏好");
-    expect(hint()?.getAttribute("aria-label")).toBe("已保存 2 条长期记忆：新增：长期规则；更正：旧偏好");
+    expect(hint()?.getAttribute("title")).toBeNull();
+    expect(hint()?.getAttribute("aria-label")).toBe("已保存 2 条长期记忆");
     expect(host.querySelector(".notification-badge")).toBeNull();
     expect(setItemSpy).not.toHaveBeenCalled();
 
@@ -4376,7 +4376,7 @@ describe("memory save status hint", () => {
       }));
     });
     expect(hint()?.textContent).toBe("1 long-term memory saved");
-    expect(hint()?.getAttribute("aria-label")).toBe("1 long-term memory saved: Added: preferred style");
+    expect(hint()?.getAttribute("aria-label")).toBe("1 long-term memory saved");
     for (const [operation, label] of [["update", "Memory updated"], ["forget", "Memory removed"]]) {
       await act(async () => emit(memoryEvent(state.account!.user_id, "session-alpha", {status:"saved", changed:true, count:1, operation})));
       expect(hint()?.textContent).toBe(label);

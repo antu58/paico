@@ -1,3 +1,5 @@
+import { cleanWorkspace } from "./workspaceSync";
+import { memoryStatusPayload } from "./memorySaveStatus";
 import { previewDeviceTools } from "./deviceTools";
 import { previewSearch } from "./previewSearch";
 import { nodeDisplayName, nodeNameForId, aliasValidationError } from "./nodeNames";
@@ -79,7 +81,7 @@ function previewPai(state: Workspace, description: string, lang: "zh" | "en"): B
     `I’m ${name}. I help with ${focus} and ${style?`work ${style[2]}.`:"keep you informed."}`;
   const soul=zh?`# 自我认知\n\n${summary}\n\n## 职责与协作风格\n\n${description}`:
     `# Self-identity\n\n${summary}\n\n## Responsibilities and collaboration style\n\n${description}`;
-  return {bot_id:uid("bot"),kind:"project",name,summary,soul,memory:"# Memory",
+  return {bot_id:uid("bot"),kind:"project",name,summary,soul,
     avatar:unusedAvatar(state.bots.map(b=>b.avatar)),color:"teal",skill_ids:[]};
 }
 const taskCode = (n:number) => "T-"+String(n).padStart(3,"0");
@@ -438,7 +440,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       }
       const timestamp=now(),worker_id=uid("worker");
       const title=session.messages.slice(0,session.messages.indexOf(pending!)).reverse().find(m=>m.role==="user")?.content.trim() || (lang==="zh"?"演示任务":"Demo task");
-      return {...s,bots:s.bots.map(b=>b.bot_id===bot.bot_id?{...b,last_node_id:ready.node_id,last_engine:ready.engine as AgentKind,memory:b.memory.replace(/^最近(?:工作节点|设备)：.*\n?/gm,"")+"\n最近设备："+ready.node_name}:b),workers:[...s.workers,{worker_id,session_id:session.session_id,bot_id:bot.bot_id,title,agent_id:s.nodes.find(n=>n.node_id===ready.node_id)?.agents.find(a=>a.kind===ready.engine)?.agent_id||"",status:"completed",progress:100,detail:lang==="zh"?"模拟执行":"Simulated run",model:ready.model,thinking:ready.thinking}],sessions:s.sessions.map(x=>x.session_id===session.session_id?{...x,needs_you:needsAttention(x.messages.filter(m => m !== pending)),unread_count:x.unread_count+1,last_message_at:timestamp,updated_at:timestamp,last_message_preview:title.slice(0,160),messages:[...x.messages.map(m=>m===pending?{...m,card_status:"confirmed" as const}:m),{message_id:uid("msg"),role:"assistant",content:"",created_at:timestamp,task_card:{id:worker_id,kind:"request" as const,from_kind:"pai",to_kind:"device",status:"done",created_seq:1,created_at:timestamp,description:title,need_callback:true}}]}:x)};
+      return {...s,bots:s.bots.map(b=>b.bot_id===bot.bot_id?{...b,last_node_id:ready.node_id,last_engine:ready.engine as AgentKind}:b),workers:[...s.workers,{worker_id,session_id:session.session_id,bot_id:bot.bot_id,title,agent_id:s.nodes.find(n=>n.node_id===ready.node_id)?.agents.find(a=>a.kind===ready.engine)?.agent_id||"",status:"completed",progress:100,detail:lang==="zh"?"模拟执行":"Simulated run",model:ready.model,thinking:ready.thinking}],sessions:s.sessions.map(x=>x.session_id===session.session_id?{...x,needs_you:needsAttention(x.messages.filter(m => m !== pending)),unread_count:x.unread_count+1,last_message_at:timestamp,updated_at:timestamp,last_message_preview:title.slice(0,160),messages:[...x.messages.map(m=>m===pending?{...m,card_status:"confirmed" as const}:m),{message_id:uid("msg"),role:"assistant",content:"",created_at:timestamp,task_card:{id:worker_id,kind:"request" as const,from_kind:"pai",to_kind:"device",status:"done",created_seq:1,created_at:timestamp,description:title,need_callback:true}}]}:x)};
     }
     case "skill.save": {
       // The catalog origin belongs to the installed copy, not its editable fields.
@@ -525,20 +527,11 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
 function cancelCard(s:Workspace,id:string,messageID:string,content:string):Workspace {
  const ts=now();return {...s,sessions:s.sessions.map(x=>x.session_id===id?{...x,needs_you:needsAttention(x.messages.filter(m => m.message_id !== messageID)),updated_at:ts,last_message_at:ts,last_message_preview:content,messages:[...x.messages.map(m=>m.message_id===messageID?{...m,card_status:"canceled" as const}:m),{message_id:uid("msg"),role:"assistant",content,created_at:ts}]}:x)};
 }
-function alignProjectMemories(next:Workspace,previous:Workspace):Workspace {
+function alignProjectRelations(next:Workspace):Workspace {
   const projects=next.projects.map(p=>({...p,members:p.bot_ids.map(bot_id=>({...p.members?.find(m=>m.bot_id===bot_id),bot_id,relation_description:p.members?.find(m=>m.bot_id===bot_id)?.relation_description||""}))}));
   const groups=next.groups.map(g=>{const direct=g.direct_bot_ids||[],bot_ids=[...new Set([...direct,...projects.filter(p=>p.group_id===g.group_id).flatMap(p=>p.bot_ids)])];return {...g,bot_ids,members:bot_ids.map(bot_id=>({bot_id,direct:direct.includes(bot_id),relation_description:direct.includes(bot_id)?g.members?.find(m=>m.bot_id===bot_id)?.relation_description||"":""}))};});
-  const start="<!-- skiff:project-memory:start -->",end="<!-- skiff:project-memory:end -->";
   return {...next,projects,groups,bots:next.bots.map(b=>{
-    const entries=new Map<string,string>(),old=b.memory||"# Memory";
-    const first=old.indexOf(start),last=old.indexOf(end,first+start.length);
-    if(first>=0&&last>=0)for(const line of old.slice(first+start.length,last).split("\n")){const m=line.match(/^- \[([^\]]+)\]/);if(m)entries.set(m[1],line.includes("已删除（历史归档，不再有效）")?line:`- [${m[1]}] 已不再参与`);}
-    for(const p of previous.projects)if(p.code&&p.bot_ids.includes(b.bot_id)&&!next.projects.some(n=>n.project_id===p.project_id))entries.set(p.code,`- [${p.code}] 已删除（历史归档，不再有效）`);
-    for(const g of previous.groups)if(g.code&&(g.bot_ids||g.direct_bot_ids||[]).includes(b.bot_id)&&!groups.some(n=>n.group_id===g.group_id))entries.set(g.code,`- [${g.code}] 已删除（历史归档，不再有效）`);
-    for(const p of projects)if(p.code&&p.bot_ids.includes(b.bot_id)){const g=groups.find(g=>g.group_id===p.group_id),relation=p.members.find(m=>m.bot_id===b.bot_id)?.relation_description;entries.set(p.code,`- [${p.code}] 名称：${JSON.stringify(p.name)}；描述：${JSON.stringify(p.description)}；${relation?`我的关系：${relation}；`:""}${g?`所属项目组：[${g.code}] ${g.name}`:"当前独立项目"}`);}
-    for(const g of groups)if(g.code&&g.bot_ids.includes(b.bot_id))entries.set(g.code,`- [${g.code}] 名称：${JSON.stringify(g.name)}；描述：${JSON.stringify(g.description)}；${g.members.find(m=>m.bot_id===b.bot_id)?.relation_description?`我的关系：${g.members.find(m=>m.bot_id===b.bot_id)?.relation_description}；`:""}子项目：${next.projects.filter(p=>p.group_id===g.group_id).map(p=>`[${p.code}]`).join(", ")}`);
-    const block=start+"\n"+[...entries].sort(([a],[b])=>a.localeCompare(b)).map(([,line])=>line).join("\n")+"\n"+end;
-    return {...b,project_relations:[...projects.filter(p=>p.code&&p.bot_ids.includes(b.bot_id)).map(p=>({entity_id:p.project_id,kind:"project" as const,project_id:p.project_id,code:p.code!,name:p.name,relation_description:p.members.find(m=>m.bot_id===b.bot_id)?.relation_description||""})),...groups.filter(g=>g.code&&g.direct_bot_ids?.includes(b.bot_id)).map(g=>({entity_id:g.group_id,kind:"project_group" as const,group_id:g.group_id,code:g.code!,name:g.name,relation_description:g.members.find(m=>m.bot_id===b.bot_id)?.relation_description||""}))],memory:entries.size?first>=0&&last>=0?old.slice(0,first)+block+old.slice(last+end.length):old+"\n"+block+"\n":old};
+    return {...b,project_relations:[...projects.filter(p=>p.code&&p.bot_ids.includes(b.bot_id)).map(p=>({entity_id:p.project_id,kind:"project" as const,project_id:p.project_id,code:p.code!,name:p.name,relation_description:p.members.find(m=>m.bot_id===b.bot_id)?.relation_description||""})),...groups.filter(g=>g.code&&g.direct_bot_ids?.includes(b.bot_id)).map(g=>({entity_id:g.group_id,kind:"project_group" as const,group_id:g.group_id,code:g.code!,name:g.name,relation_description:g.members.find(m=>m.bot_id===b.bot_id)?.relation_description||""}))]};
   })};
 }
 function relationCard(p:RelationProposal):QuestionCard {
@@ -602,7 +595,14 @@ export function createPreviewApi(
     try {
       const stored = storage.getItem(key);
       if (stored) {
-        const {recommended_skill_installs: legacyInstalls, ...state} = publicWorkspace(migratePreviewConnectors(JSON.parse(stored)));
+        const raw = JSON.parse(stored) as PreviewWorkspace;
+        const migrated = migratePreviewConnectors(raw);
+        const restored = cleanWorkspace(migrated);
+        // Only the synthetic preview has a persisted workspace. Upgrade before exposing it.
+        if (restored !== migrated) {
+          storage.setItem(key, JSON.stringify({...restored, preview_format: 3}));
+        }
+        const {recommended_skill_installs: legacyInstalls, ...state} = publicWorkspace(restored);
         restoreTaskCodes(state);
         // Preserve the source of copies made before Skill carried the catalog ID.
         if (legacyInstalls) {
@@ -673,6 +673,7 @@ export function createPreviewApi(
     return withDrafts(seed);
   }
   function save(s: PreviewWorkspace) {
+    s = cleanWorkspace(s);
     const projects = s.projects.map(project => ({...project, active_tasks:project.active_tasks?.flatMap(task => {
       const worker = s.workers.find(w => w.worker_id === task.worker_id);
       const status = worker?.status ?? task.status;
@@ -701,7 +702,7 @@ export function createPreviewApi(
       tasks:s.tasks?.filter(t=>!t.project_id||projects.some(p=>p.project_id===t.project_id)).map(refreshTask),
       closed_project_tasks:s.closed_project_tasks?.filter(t=>!t.project_id||projects.some(p=>p.project_id===t.project_id)).map(refreshTask)});
     const {cloud_setup: _cloudSetup, ...persisted} = next;
-    storage.setItem(key, JSON.stringify(persisted));
+    storage.setItem(key, JSON.stringify({...persisted, preview_format: 3}));
     return next;
   }
   function resetCardState(nodeId:string,agentId:string) {
@@ -1090,7 +1091,7 @@ export function createPreviewApi(
             resource_type:"session",
             resource_id:sessionId,
             occurred_at:now(),
-            payload:detail,
+            payload:memoryStatusPayload(detail),
           });
         };
         listeners.add(onChange);
@@ -1120,7 +1121,7 @@ export function createPreviewApi(
       if(action.type==="session.stop"||action.type==="session.queue.cancel"||action.type==="session.queue.interrupt")return mutateQueue(action);
       const previous={...load(),created_id:undefined};
       let reduced:PreviewWorkspace;
-      try{reduced=alignProjectMemories(reduceWorkspace({...previous,has_active_workers:undefined},action,currentLanguage()),previous);}
+      try{reduced=alignProjectRelations(reduceWorkspace({...previous,has_active_workers:undefined},action,currentLanguage()));}
       catch(e){
         if(action.type==="workspace.action.answer"&&e instanceof RemoteRequestError&&e.responseStatus==="expired"){
           save({...previous,sessions:previous.sessions.map(chat=>{

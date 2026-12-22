@@ -53,7 +53,7 @@ describe("memory.save.status transient store", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("transitions saving -> saved (with summary) and smoothly fades out after 3s", () => {
+  it("transitions saving -> saved (without keeping summary) and smoothly fades out after 3s", () => {
     vi.useFakeTimers();
     const store = createMemorySaveStatusStore();
     expect(store.applyEvent(memoryEvent({ bot_id: "bot-1", session_id: "s-1", status: "saving", changed: false }))).toBe(true);
@@ -72,7 +72,6 @@ describe("memory.save.status transient store", () => {
       bot_id: "bot-1",
       status: "saved",
       count: 2,
-      summary: "新增：长期规则；更正：旧偏好",
       exiting: false,
     });
 
@@ -145,7 +144,7 @@ describe("memory.save.status transient store", () => {
     expect(store.get("s-1")?.count).toBe(14);
     for (const status of ["noop","rejected"]) {
       store.applyEvent(memoryEvent({session_id:"s-1",status,changed:false,count:0,summary:"未写入"}));
-      expect(store.get("s-1")).toMatchObject({status,summary:"未写入"});
+      expect(store.get("s-1")).toMatchObject({status});
       vi.advanceTimersByTime(3300);
       expect(store.get("s-1")).toBeUndefined();
     }
@@ -185,7 +184,8 @@ describe("memory.save.status transient store", () => {
     };
     vi.stubGlobal("sessionStorage", storage);
     vi.stubGlobal("localStorage", storage);
-    const event = memoryEvent({ bot_id: "bot-1", session_id: "s-1", status: "saving", changed: false }, { event_id: "mem-1" });
+    const event = memoryEvent({ bot_id: "bot-1", session_id: "s-1", status: "saving", changed: false,
+      summary:"W1-private-713", memory:"W1-private-713" }, { event_id: "mem-1" });
     const frame = "event: memory.save.status\ndata: " + JSON.stringify(event) + "\n\n";
     let attempts = 0;
     vi.stubGlobal("fetch", vi.fn(async () => {
@@ -203,14 +203,17 @@ describe("memory.save.status transient store", () => {
       controller.abort();
     });
     const { subscribeWorkspace } = await import("./notifications");
+    const received: WorkspaceEvent[] = [];
     const task = subscribeWorkspace("", "owner", controller.signal, (incoming) => {
       if (!incoming) store.clear();
-      else if (incoming.type === "memory.save.status") store.applyEvent(incoming);
+      else if (incoming.type === "memory.save.status") {received.push(incoming); store.applyEvent(incoming);}
     }, onDisconnect);
 
     await vi.advanceTimersByTimeAsync(0);
     await task;
     expect(onDisconnect).toHaveBeenCalledTimes(1);
+    expect(received).toHaveLength(1);
+    expect(JSON.stringify(received)).not.toContain("W1-private-713");
     expect(store.snapshot().size).toBe(0);
   });
 });

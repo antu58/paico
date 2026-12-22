@@ -2,6 +2,7 @@ import type { UserNotification, NotificationToast, Workspace } from "./models";
 import { authorizedFetch, getAuth, validAuth } from "./auth";
 import {viewStream} from "./visibility";
 import {desktop} from "../desktop";
+import { memoryStatusPayload } from "./memorySaveStatus";
 import type { Lang } from "../preferences";
 
 // Older persisted deletion notifications still carry the former system copy.
@@ -196,6 +197,8 @@ export async function subscribeWorkspace(
             if (!event || event.type !== type || event.user_id !== userId || !event.event_id || seen.has(event.event_id)) return;
             seen.add(event.event_id);
             if (seen.size > 2048) seen.delete(seen.values().next().value!);
+            if (type === "memory.save.status") event.payload = memoryStatusPayload(event.payload || {});
+            if (type === "bot.memory.changed") event.payload = {};
             onChange(event);
           });
         }

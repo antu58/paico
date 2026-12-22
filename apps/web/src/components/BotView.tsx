@@ -21,7 +21,7 @@ import { AgentApproval } from "./AgentApproval";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ArrowUp, ChevronRight, History, Sparkles,
+  ArrowUp, ChevronRight, Sparkles,
   MoreHorizontal,
   Square,
   PanelLeftOpen,
@@ -97,20 +97,6 @@ const messageClocks = {
   zh: new Intl.DateTimeFormat("zh-CN", {hour: "2-digit", minute: "2-digit"}),
   en: new Intl.DateTimeFormat("en-US", {hour: "2-digit", minute: "2-digit"}),
 };
-
-function MemoryChange({change, lang, phone}: {phone:boolean; change: Bot["memory_change"]; lang: "zh" | "en"}) {
-  if (!change?.at || !["chat", "upkeep"].includes(change.source)) return null;
-  const date = new Date(change.at);
-  if (!Number.isFinite(date.getTime())) return null;
-  const zh = lang === "zh", chat = change.source === "chat", today = new Date();
-  const day = date.toDateString() === today.toDateString() ? "" : date.toLocaleDateString(zh ? "zh-CN" : "en-US",
-    {month:"numeric", day:"numeric", year: date.getFullYear() === today.getFullYear() ? undefined : "numeric"}) + " ";
-  const time = day + messageClocks[lang].format(date);
-  const detail = time + " · " + (zh ? (chat ? "对话保存" : "自动整理") : (chat ? "Saved in chat" : "Auto-organized"));
-  if (phone) return <small className="memory-change"><History size={16}/>{zh?"记忆更新":"Memory"}
-    <span>{detail}</span></small>;
-  return <small className="memory-change">{zh?"记忆更新：":"Memory: "}{detail}</small>;
-}
 
 function MessageTimestamp({value, lang, text, sending, reply}: {value?: string; sending?: boolean; lang: "zh" | "en"; text?: string; reply?:()=>void}) {
   const copy = useCopyText(lang);
@@ -293,7 +279,6 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
             {bot.kind!=="secretary"&&<button className="danger" onClick={()=>{setMenuOpen(false);requestDeleteMember(bot);}}>{zh?"删除":"Delete"} </button>}
           </Popover>}
         </div>
-        <MemoryChange phone={phone} change={bot.memory_change} lang={lang}/>
       </div>
       {editing&&<Modal title={editing==="name"?(zh?"修改名称":"Rename"):(zh?"编辑简介":"Edit summary")} close={()=>setEditing(undefined)} closeLabel={zh?"关闭":"Close"} dismissible={!saving} onSubmit={saveProfile} footer={<div className="actions"><button type="button" className="secondary ghost" disabled={saving} onClick={()=>setEditing(undefined)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={saving} type="submit">{zh?"保存":"Save"}</button></div>}>
         {editing==="name"?<input autoFocus aria-label={zh?"名称":"Name"} aria-invalid={Boolean(editError)} value={value} maxLength={60} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/>:<><textarea autoFocus aria-label={zh?"简介":"Summary"} aria-invalid={Boolean(editError)} rows={4} maxLength={120} value={value} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/><small className="member-summary-count">{value.length}/120</small></>}
