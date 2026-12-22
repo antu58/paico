@@ -51,6 +51,8 @@
 
 将测试目标替换为 `-only-testing:PaiCoUITests` 可运行 UI 测试。测试存储、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。
 
+宿主界面定向测试用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.host713`，在空闲的 iPhone 和 iPad 模拟器上串行运行 `-only-testing:PaiCoTests/HostSetupTests`。检查首派命名防重复提交，以及接入引导、等待状态、离线遮挡和切换后迟到的记忆读取结果。截图随测试结果保存，使用合成数据，不连接真实宿主。
+
 云电脑和单派派模型回归使用独立包名、离线预览和空闲的既有模拟器，按上面的串行命令选测：
 
 - `-only-testing:PaiCoUITests/PaiCoUITests/testCloudComputerNavigation` 检查云电脑置顶、静态容量、选择接替项与取消停用、单项模型与思考强度、精简设置和独立 MCP 入口。
