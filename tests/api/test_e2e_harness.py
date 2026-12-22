@@ -65,7 +65,11 @@ class Handler(BaseHTTPRequestHandler):
             status, data = 200, {'id': 'oauth_google', 'models': [{'id': state.new['model']}]}
         elif path == '/bots/' + state.bot and self.command in ('GET', 'PATCH'):
             if self.command == 'PATCH':
-                state.bot_choice = json.loads(body)['chat']
+                payload = json.loads(body)
+                if set(payload) != {'chat'}:
+                    self.send_error(400)
+                    return
+                state.bot_choice = payload['chat']
             status, data = 200, {'id': state.bot, 'chat': state.bot_choice}
         elif path == '/cloud/preferences':
             state.changes.append(json.loads(body))
@@ -241,8 +245,18 @@ class Harness(unittest.TestCase):
         with patch.dict(os.environ, PAICO_E2E_ALLOW_DEFAULT='1'):
             status, _, note = runner.run_case(self.api, runner.platform.inheritance)
         self.assertEqual((status, note), ('PASS', ''))
-        self.assertEqual(s.changes, [{'chat': s.new, 'exec': s.new}, {'exec': None}])
+        self.assertEqual(s.changes, [{'exec': s.new}, {'exec': None}])
         self.assertIsNone(s.bot_choice)
+
+    def test_platform_refuses_personal_chat_before_any_write(self):
+        f = Mock()
+        choice = self.server.new
+        f.api.get.return_value = dict(chat=choice, exec=choice, chat_inherited=False, exec_inherited=True,
+                                      accounts=[dict(id=choice['account_id'], status='ready')])
+        with self.assertRaises(Check):
+            runner.platform.inheritance(f)
+        f.api.call.assert_not_called()
+        f.bot.assert_not_called()
 
     def test_platform_defaults_restored_on_failed_bot_write(self):
         api = Mock(target=None)

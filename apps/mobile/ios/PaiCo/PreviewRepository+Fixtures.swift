@@ -111,6 +111,7 @@ extension PreviewRepository {
         else if cloudArgs.contains("--preview-cloud-managed") || cloudArgs.contains("--preview-cloud-platform") { previewCloud = PreviewCloudClient() }
         initialWorkspace.cloudSetup = previewCloud?.setup
         if previewCloud == nil { previewCloud = PreviewCloudClient() }
+        if cloudArgs.contains("--preview-no-cloud") { initialWorkspace.nodes.removeAll(where: \.isCloud) }
         if cloudArgs.contains("--preview-no-devices") {
             initialWorkspace.nodes.removeAll { !$0.isCloud }
         }

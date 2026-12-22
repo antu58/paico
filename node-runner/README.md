@@ -7,13 +7,13 @@
 - 逐个校验 Skill 版本和哈希。外部 CLI 从当轮提示读取只读缓存路径。用户工作目录中不创建技能链接。执行器在当前授权范围内完成任务并汇总结果；
 - 遇真实的操作系统权限不足（`Operation not permitted` / `EACCES` / `Permission denied` / `Read-only file system`）或需人工决策时，通过固定结构化 `worker_question` 挂起并直通原会话弹卡片，收到 `worker_resume`/`worker_cancel` 后直接续跑或取消；内置文件护栏拒绝不视为系统权限不足，不触发权限卡片；
 - 桌面端由 Electron 内置自动拉起，无头 Linux 服务器可直接单文件裸跑。
-- 桌面与派派引擎均可零引擎上线。个人设备首次报告就绪的引擎自动纳入候选，显式禁用优先。Agy 1.5.31 的统一登录主文件与零字节会话标志必须成对且均为单链接常规文件；残缺状态不能由旧凭据或模型缓存兜底。
+- 桌面与云电脑均可零引擎上线。个人设备首次报告就绪的引擎自动纳入候选，显式禁用优先。Agy 1.5.31 的统一登录主文件与零字节会话标志必须成对且均为单链接常规文件；残缺状态不能由旧凭据或模型缓存兜底。
 
 ## Worker 生命周期与结果
 
 - Worker 执行过程、工具调用与 stdout/stderr 留在节点本地。节点通过 `worker_running` 告知开始运行，每 15 秒随 `heartbeat` 上报 `active_worker_ids`（含等待用户确认中的任务；空数组表示空闲），遇权限或决策卡点上报固定结构化 `worker_question` 挂起并等待 `worker_resume`/`worker_cancel`，结束时以 `worker_result` 上报 `succeeded` / `failed` / `canceled` 和精炼终态摘要。
 - 进展观察器随原有流式扫描提取 Codex、Agy、Claude 的步骤和通用 CLI 文本，在节点连接内存保留阶段、1-based 排队位次、最近活动与静默时间、待确认摘要、最多 12 条精炼事件及最多 2 KiB 文本尾部。凭据脱敏，UTF-8 安全截断，单次 RPC 回包最多 4 KiB。注册声明 `worker_live_progress_supported`；仅收到 `worker_progress_read` 时短协程回复 `worker_progress_result`（回显 RequestID、Worker ID），没有记录时返回 `not_found`。终态及取消立即清除，连接结束释放内存；最多保留 512 个最近待确认快照。进展查询不读会话文件、不暂停或重启执行器，不主动上传日志。
-- `copilot`、`cursor-agent`、`kimi` 使用账号配置的私有副本。Cursor 仅在完整扫描核对 `agent --help` 特征后接受通用别名，不运行同名编辑器。GitHub Copilot CLI 和 Kimi Code CLI 使用设备授权，Cursor CLI 使用浏览器验证链接。派派引擎登录见[受控登录](../runtime/bot-runtime/README.md)；实体电脑先在本机完成原生登录。仅保存在系统钥匙串的凭据不能复制到云端。
+- `copilot`、`cursor-agent`、`kimi` 使用账号配置的私有副本。Cursor 仅在完整扫描核对 `agent --help` 特征后接受通用别名，不运行同名编辑器。GitHub Copilot CLI 和 Kimi Code CLI 使用设备授权，Cursor CLI 使用浏览器验证链接。云端模型登录见[受控登录](../runtime/bot-runtime/README.md)；实体电脑先在本机完成原生登录。仅保存在系统钥匙串的凭据不能复制到云端。
 - 三者分别读取 Copilot JSONL、Cursor stream-json 和 Kimi assistant 消息。仅使用本任务记录的会话标识续跑；Kimi 首轮以任务 ID 指定会话。独立 HOME 中的 stdio MCP 只提供设备规则，不继承派派授权；无 Node 的实体电脑仍通过任务提示接收规则。
 - Codex 提取最终 `agent_message`，Agy（Antigravity CLI 1.5.31）通过 `--output-format stream-json` 的终态 `result` 提取最终答复，ZCode 非交互适配器通过 stdout 单行 JSON `{"type":"worker_result","summary":"最终答复"}` 标识结果。未提供有效最终答复时报告失败（不伪报成功）；仅当结构化工具失败还未解决，或进程非零退出/明确报告失败且诊断包含权限错误时，转为权限卡片；成功摘要引用权限错误原文不发卡。摘要上限 8 KiB，过滤已知登录凭据、Agent 环境密钥和常见凭据格式；失败通过 `failure` 提供安全的 `code`、`reason` 和 `suggested_action`，与派工拒绝、回执、任务动态口径一致。
 
@@ -50,7 +50,7 @@ SKIFF_TOKEN="$(cat deploy/local/.local/access.token)" ./bin/node-runner -config 
 
 Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，目录 0500、文件 0400，缓存命中仍重新验证哈希。删除/升级后由服务端通知回收；每个 Worker 的版本引用与退休记录持久化，等待用户确认及重连时仍保留，任务终态或取消后释放。文件权限不是同 UID 的硬沙箱，Codex 保留 `workspace-write` 原生沙箱，不传实际具有可写含义的 `--add-dir`，避免令 Skill 共享缓存变成可写目录。
 
-派派引擎在独立目录暂存作业，发布时才获取账户写入租约并按实际净增量复核配额。终态文本或代码块中的有效 `device_question`（兼容 `worker_question`）转为待确认；明确缺少命令执行能力时报告失败。权限提示只显示可确认的工作区相对位置，未知位置不推断为根目录。
+云电脑在独立目录暂存作业，发布时才获取账户写入租约并按实际净增量复核配额。终态文本或代码块中的有效 `device_question`（兼容 `worker_question`）转为待确认；明确缺少命令执行能力时报告失败。权限提示只显示可确认的工作区相对位置，未知位置不推断为根目录。
 
 ## 本机工作文件夹授权
 
@@ -64,7 +64,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 - Codex 只读查找 `$HOME/.codex/config.toml` 中登记的项目目录，按最深有效目录匹配批准路径；未命中时取最近含 `.git` 的项目根。
 - Agy 只读查找 `$HOME/.gemini/config/projects/*.json` 的单根资源目录（支持 `file://` URI，忽略多根项目），按最深命中根启动；首次会话传 `--project <id>`，无匹配时采用最近 Git 根或有效批准目录并传 `--new-project`。已有会话只按持久化原生 ID `--resume`，不重复创建项目。
-- 项目根和 Git 向上查找均止于授权目录，真实路径校验排除系统根、家目录本身、过宽的系统临时目录根、隐藏目录和运行状态目录；这些目录不触发新原生项目注册。若归根到批准目录的父级，提示附上本轮实际子目录焦点。配置损坏或不可读时安全降级；派派引擎始终使用原沙箱工作目录，不读取宿主项目配置或向上查找宿主项目根。启动前不扫描桌面或挂载卷。
+- 项目根和 Git 向上查找均止于授权目录，真实路径校验排除系统根、家目录本身、过宽的系统临时目录根、隐藏目录和运行状态目录；这些目录不触发新原生项目注册。若归根到批准目录的父级，提示附上本轮实际子目录焦点。配置损坏或不可读时安全降级；云电脑始终使用原沙箱工作目录，不读取宿主项目配置或向上查找宿主项目根。启动前不扫描桌面或挂载卷。
 
 ## 两层设备记忆
 
@@ -83,7 +83,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 主人发起时只运行固定的 `gh auth login --hostname github.com --git-protocol https --web`，5 分钟超时，取消或断线终止进程组。成功后用 `gh auth setup-git` 生成独立 Git include，仅补缺失的提交身份。退出执行 `gh auth logout` 并移除受管 include，保留原有 Git 身份。工具操作不依赖远程终端。
 
-派派引擎基础镜像预装 Git 与 `gh`；自定义镜像也须安装这两个命令。运行时负责登录，编排器不执行登录命令。每轮校验当前账号工具子目录，已发布的 GitHub 配置通过 `GH_CONFIG_DIR` 和 `GIT_CONFIG_GLOBAL` 生效。首次登录和退出后按需重建挂载不同的容器；不挂载其他账号或登录暂存目录。
+云电脑基础镜像预装 Git 与 `gh`；自定义镜像也须安装这两个命令。运行时负责登录，编排器不执行登录命令。每轮校验当前账号工具子目录，已发布的 GitHub 配置通过 `GH_CONFIG_DIR` 和 `GIT_CONFIG_GLOBAL` 生效。首次登录和退出后按需重建挂载不同的容器；不挂载其他账号或登录暂存目录。
 
 ## 设备能力
 
@@ -111,7 +111,7 @@ REST 与 WebSocket 协议及本机验证入口见 [server/README.md](../server/R
 
 ## 共享云宿主
 
-`skiff-cloud-node` 是受信任的编排器。用 `CORE_SERVICE_URL`、`CLOUD_NODE_SECRET`、`WORKER_WORKSPACES_DIR` 启动后，它为每个账号保持独立的 `/ws/node` 连接，处理注册、心跳、派工、取消、实时进度、写入租约和用量报告。用户容器休眠时，派派引擎仍然在线。云端不使用个人设备的 PATH 回退，不接受远程选择可执行文件；Docker 模式只在编排器内读取安装元数据，不在持有 Docker Socket 的进程空间运行外部 CLI。
+`skiff-cloud-node` 是受信任的编排器。用 `CORE_SERVICE_URL`、`CLOUD_NODE_SECRET`、`WORKER_WORKSPACES_DIR` 启动后，它为每个账号保持独立的 `/ws/node` 连接，处理注册、心跳、派工、取消、实时进度、写入租约和用量报告。用户容器休眠时，云节点仍然在线。云端不使用个人设备的 PATH 回退，不接受远程选择可执行文件；Docker 模式只在编排器内读取安装元数据，不在持有 Docker Socket 的进程空间运行外部 CLI。
 
 ### 每用户轻容器
 

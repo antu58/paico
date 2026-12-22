@@ -14,7 +14,7 @@ final class MCPServersUITests: XCTestCase {
         for zh in languages {
             let language = zh ? "zh" : "en"
             let theme = zh ? "light" : "dark"
-            app.launchArguments = ["--ui-testing-fresh", "--preview", "--preview-" + language, "--preview-" + theme,
+            app.launchArguments = ["--ui-testing-fresh", "--preview", "--preview-no-cloud", "--preview-" + language, "--preview-" + theme,
                                    "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
             if !zh { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
             app.launch()

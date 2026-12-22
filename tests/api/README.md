@@ -37,7 +37,7 @@ python3 tests/run.py api --case P-8 --dry-run
 | --- | --- |
 | P-5 | 另用 `PAICO_E2E_SECOND_FILE` 提供同源 `origin,personal_access_token`。两个静止账号均有独立派派用量，核对用户参数不改变归属、计量不串号。 |
 | P-6 | 个人云账号新增、编辑、启动登录请求必须被拒绝。 |
-| P-7 | 仅限继承平台执行默认的可丢弃账号，默认对话提供商须有两个模型。清除引擎与模型覆盖，获准临时写入后设置 `PAICO_E2E_ALLOW_DEFAULT=1`。验证旧客户端混合写入只改 `exec`，单派派 `chat` 覆盖与恢复不影响执行。清理时恢复 `exec:null` 并回读；中断后核对恢复。实际路由另验 `TestProviderInheritanceAndTenancy`。 |
+| P-7 | 仅限继承平台执行默认的可丢弃账号，默认对话提供商须有两个模型。清除引擎与模型覆盖，获准临时写入后设置 `PAICO_E2E_ALLOW_DEFAULT=1`。云电脑仅写 `exec`，单派派仅写 `chat`，分别回读，覆盖与恢复互不影响。清理时恢复 `exec:null` 并回读；中断后核对恢复。旧客户端混合写入忽略 `chat` 和实际路由另验 `TestProviderInheritanceAndTenancy`。 |
 | P-8 | 随机不存在节点、浏览器及额外字段拒绝，不接触真实更新器。 |
 | P-9 | `PAICO_E2E_UPDATE_FIXTURE` 仅指向本账号在线、支持自更新、只回报状态的合成桌面，ID 为 `e2e-update-` 加 32 位小写十六进制。只验 POST 受理和 checking，不证明安装。 |
 | P-10 | 云电脑在线，执行默认选非 Google 登录的 OAuth 或任一 Key。触发一次可能计费的 Pi 计算，核对模型、执行器和真实终态；凭据隔离另跑[沙箱回归](../../node-runner/README.md#个人云电脑执行回归)。 |

@@ -58,7 +58,7 @@ Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开�
 
 默认 `CLOUD_CLI_APPROVAL_MODE=prompt`。MCP 桥按授权动作、请求标识和参数摘要向 Core 申请审批，超时即撤销授权并停轮。`full_auto` 仍须确认 `connectors.send` 的实际目标和 `pais.create` 的名称与简介，派派不能代替主人确认。外发正文和派派工作方式不随审批请求发送。
 
-## 派派引擎第三方工具
+## 云电脑第三方工具
 
 Core 通过内部鉴权的 `POST /internal/user-cli/device-tools` 发送主人 ID 和固定操作。设备工具授权与模型登录独立。GitHub 使用镜像内预装的 Git 和 GitHub CLI（`gh`），不继承宿主账号、密钥或调试开关。每用户只允许一个待授权会话，5 分钟超时；只回传官方设备页和一次性设备码，取消与失败清理暂存目录。
 

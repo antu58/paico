@@ -8085,14 +8085,18 @@ final class PlatformChatDefaultsTests: XCTestCase {
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         await app.startPreview()
         let bot = try XCTUnwrap(app.workspace.secretary)
-        _ = await app.setDefaultWorker(nodeID:"cloud", engine:"agy")
+        let choice = CloudSelection(account_id: "oauth_google", model: "gemini-pro")
+        try await app.cloudClient.saveCloud(.exec, choice)
         let first = await app.newConversation(bot.id)
         XCTAssertNil(app.chatConversation(first)?.chatEngine, "A draft does not assign the platform's engine")
         let id = try XCTUnwrap(first)
         let sent = await app.send(bot: bot, conversation: id, message: "Hello", dispatch: false, agent: nil)
         XCTAssertTrue(sent)
         XCTAssertEqual(app.chatConversation(first)?.chatEngine, "codex")
-        XCTAssertEqual(app.workspace.nodes.first { $0.id == "cloud" }?.default_worker_engine, "agy")
+        let catalog = try await app.cloudClient.cloudAgents()
+        XCTAssertEqual(catalog.exec, choice)
+        XCTAssertEqual(catalog.exec_inherited, false)
+        XCTAssertEqual(catalog.chat_inherited, true)
     }
 
     @MainActor func testClosedSessionErrorPreservesWireCodeWithDescription() async throws {

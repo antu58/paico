@@ -39,7 +39,7 @@ SKIFF_QA_URL=http://127.0.0.1:4664/ python3 tests/run.py ui/chat/repeat-copy.aud
 
 ## 云电脑与 ChatGPT 登录
 
-在本机回环地址启动 Web 的 Vite 开发预览（`VITE_MODE=preview`）。运行 `SKIFF_QA_URL=http://127.0.0.1:4664/ SKIFF_QA_DIR="$PWD/tests/.runs/686/web" node tests/ui/accounts/cloud-agents-browser.audit.cjs`。用 `DEVICE_CASE=mobile-light` 可单选手机浅色。完整检查覆盖 Chrome 宽屏、手机、320 大字号和隔离 Electron 渲染进程的深浅主题，断言执行偏好请求、设备隔离、MCP 入口和弹层边界。
+在本机回环地址启动 Web 的 Vite 开发预览（`VITE_MODE=preview`）。运行 `SKIFF_QA_URL=http://127.0.0.1:4664/ SKIFF_QA_DIR="$RUN_DIR/web" node tests/ui/accounts/cloud-agents-browser.audit.cjs`。用 `DEVICE_CASE=mobile-light` 可单选手机浅色。完整检查覆盖 Chrome 宽屏、手机、320 大字号和隔离 Electron 渲染进程的深浅主题，断言执行偏好请求、设备隔离、无云节点时的 MCP 入口和弹层边界。复用同一预览与隔离环境，另选 [cloud-switch](accounts/cloud-switch-browser.audit.cjs) 验证空目录、重试和恢复平台默认。
 
 沿用上节本机预览、桌面构建和 Playwright。最后一项选 `engine` 验证云电脑详情与设备码异常，选 `copy`（默认）验证消息反复复制及顶部提示。
 

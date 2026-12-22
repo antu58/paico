@@ -1,4 +1,4 @@
-# 派派引擎服务图标
+# 模型提供商与第三方工具图标
 
 ChatGPT 结形标、Google 彩色 G 和 GitHub 猫标的矢量路径取自事项 663 随附并获确认的交互稿 `engine-663-final-46a8.html` 中的 `svg.mark`。Web 与 Electron 共用组件，Apple 和 Android 使用相同路径的本地资源。单色图标跟随前景色，Google 保留原色。
 

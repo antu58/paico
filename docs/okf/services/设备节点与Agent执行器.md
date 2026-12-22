@@ -43,14 +43,14 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-21T16:41:20Z"
+  at: "2026-12-22T03:33:50Z"
 ---
 
 # 节点体系与生命周期
 
 派派协作将可执行或协同的终端统一呈现为**「设备 / Devices」**（内部节点模型），设备登录即自动加入账户列表，并经 [工作台事件广播与通知服务](工作台事件广播与通知服务.md) 同步给同账号其他在线端：[^devices][^notify]
 
-- **共享云宿主**。每个用户获得 ID 为 cloud 的标准节点。云宿主通过与电脑相同的 WebSocket 注册和心跳协议上线，按用户编排独立轻容器。宿主声明 Pi 和 Agy 执行能力，Core 按[云端模型与受控登录](云端模型与受控登录.md)校验归属。云任务使用共享授权和个人独立沙箱。Google 从只读卷复制授权文件，Pi 只接收当次执行材料，续跑前再次校验。云宿主挂载 `WORKER_WORKSPACES_DIR` 并报告每位用户的实测占用。客户端在「派派引擎」展示个人云空间，设备列表只列实体设备。[^devices][^runner]
+- **共享云宿主**。每个用户获得 ID 为 cloud 的标准节点。云宿主通过与电脑相同的 WebSocket 注册和心跳协议上线，按用户编排独立轻容器。宿主声明 Pi 和 Agy 执行能力，Core 按[云端模型与受控登录](云端模型与受控登录.md)校验归属。云任务使用共享授权和个人独立沙箱。Google 从只读卷复制授权文件，Pi 只接收当次执行材料，续跑前再次校验。云宿主挂载 `WORKER_WORKSPACES_DIR` 并报告每位用户的实测占用。四端从[设备列表](多端客户端形态.md#文件与设备)进入云电脑；禁止对云电脑调用实体机托管 CLI、探测和智能体增删或开关接口。[^devices][^runner]
 - **设备节点（`desktop` / `server` / `ios` / `android`）**：桌面端与独立服务器通过出站 WebSocket（`node-runner`）维持在线态；iOS / Android 登录或回前台自动注册为移动设备节点；原生客户端通过同一节点 WS 信令契约实现 P2P 收发。桌面/服务器与移动设备断线保留登记。
 - **在线浏览器（`device_type=browser, ephemeral=true`）**：纯 Web 的 SSE 会话附浏览器 ID 与展示名，由通知服务与内存 presence 维护；15 秒服务端保活，断连 3 秒宽限，45 秒超时自动删除。远程能力均为 false，不能删除、关联项目或作为传输目标，PostgreSQL 不保存记录，也不支持修改设备名称。
 - **移除设备**：非云端设备若无活动 Worker 或未完成传输，均可随时硬删除（同步清理节点 Agent）；若该设备后续重新登录，则按全新节点记录重新注册并生成新的 `created_at`，其他在线端实时可见。
@@ -179,7 +179,7 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 | `metrics?` | `cpu_percent?`、`gpu_percent?`、`gpu_name?`、`gpu_memory_used_mb?`、`gpu_memory_total_mb?`、`disk_used_bytes?`、`disk_total_bytes?`、`memory_used_bytes?`、`memory_total_bytes?`、`scope?`、`sampled_at?`。电脑/服务器每 30 秒随既有心跳采样 CPU、状态目录分区与内存；NVIDIA 探测每 60 秒缓存最忙卡数据。移动设备、浏览器、云电脑省略。个人云空间按 `bot_used_bytes`、`worker_used_bytes`、`free_bytes` 分段，节点增量中的总配额为 `storage_quota_bytes`。 |
 | `agents[].quota?` | `scope?`、`label?`、`windows?: [{group?,name,used_percent,resets_at?}]`、`summary?`、`updated_at?`；scope 为 `user` 或 `shared`。`group?` 为通用模型分组名（无分组如 Codex 省略；Agy 按 `Gemini Models`/`Claude and GPT models` 分组并配标准 `7天窗口`/`5小时窗口`）。实体电脑和服务器注册后异步调用托管 Codex 的 `account/rateLimits/read`，仅取 5 小时和 7 天窗口，排除重置卡明细，不读取私有转录。通常缓存 5 分钟，任务结束或重置时可提前刷新，失败时最多沿用 10 分钟。迟到的后台读不能覆盖换号或手动重置结果[^runner]；Agy 每 5 分钟以 5 秒超时获取 `agy usage` 官方剩余比例并换算。未取得真实有效数据的字段或窗口省略。 |
 
-`register`/`heartbeat` 通过 `metrics`、按 engine 映射的 `agent_quotas` 上报快照；服务端仅为当前账户节点、连接代次及已启用且广播的 Agent 持久化，显式空快照清除旧值。云电脑只展示个人云空间，不返回宿主机负载或提供商额度。
+`register`/`heartbeat` 通过 `metrics`、按 engine 映射的 `agent_quotas` 上报快照；服务端仅为当前账户节点、连接代次及已启用且广播的 Agent 持久化，显式空快照清除旧值。云电脑的资源统计仅展示个人云空间，不返回宿主机负载或提供商额度。
 
 ## Codex 重置卡
 

@@ -179,7 +179,7 @@ def inheritance(f):
         check(None)
 
     f.defer(restore)
-    api.call('PATCH', '/cloud/preferences', {'chat': override, 'exec': execution}, (204,))
+    api.call('PATCH', '/cloud/preferences', {'exec': execution}, (204,))
     check(execution)
     for choice in (override, None):
         api.call('PATCH', path, {'chat': choice})
