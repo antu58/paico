@@ -106,7 +106,11 @@ func managedEnv(e engine) []string {
 // current is one atomic file, including the rollback slot. Its contents are
 // directory basenames generated locally, never commands or supplied paths.
 func (b *toolbox) slots(name string) (current, previous string) {
-	data := readProbeFile(filepath.Join(b.root, name, "current"))
+	path := filepath.Join(b.root, name, "current")
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return "", ""
+	}
+	data := readProbeFile(path)
 	if len(data) == 0 {
 		return "", ""
 	}
@@ -172,7 +176,10 @@ func (b *toolbox) acquire(name string) (engine, func(), bool) {
 		b.pins[e.Executable]--
 		if b.pins[e.Executable] == 0 {
 			delete(b.pins, e.Executable)
-			b.prune(name)
+			if lock, err := b.lockPackage(name); err == nil {
+				b.prune(name)
+				lock.Close()
+			}
 		}
 	}, true
 }
@@ -186,17 +193,43 @@ func (b *toolbox) prune(name string) {
 	entries, _ := os.ReadDir(dir)
 	for _, entry := range entries {
 		v := entry.Name()
-		if !versionDirectory.MatchString(v) || v == current || v == previous {
+		if !entry.IsDir() || !versionDirectory.MatchString(v) || v == current || v == previous {
 			continue
 		}
 		path := filepath.Join(dir, v)
-		if b.pins[managedEngine(name, path).Executable] == 0 {
+		if b.pins[managedEngine(name, path).Executable] == 0 && ownedPackage(path, name) {
 			_ = os.RemoveAll(path)
 		}
 	}
 }
 
+// Different desktop accounts have separate runner processes but share the
+// toolbox. Keep the lock outside the package so uninstall cannot unlink it.
+func (b *toolbox) lockPackage(name string) (*os.File, error) {
+	if !b.safePath(name) {
+		return nil, errPackage
+	}
+	if err := os.MkdirAll(b.root, 0700); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(b.root)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	lock, err := lockStateFile(root, "."+name+".lock")
+	if err != nil {
+		return nil, errors.New("busy")
+	}
+	return lock, nil
+}
+
 func (b *toolbox) uninstall(name string) error {
+	lock, err := b.lockPackage(name)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.safePath(name) {
@@ -211,35 +244,96 @@ func (b *toolbox) uninstall(name string) error {
 	return os.RemoveAll(dir)
 }
 
-func (b *toolbox) install(ctx context.Context, name string, progress downloadProgress) error {
-	if !b.safePath(name) {
+const packageMarker = ".paico-package"
+
+func ownedPackage(dir, name string) bool {
+	path := filepath.Join(dir, packageMarker)
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() == int64(len(name)) && string(readProbeFile(path)) == name
+}
+
+var stagingDirectory = regexp.MustCompile(`^staging-[0-9]{1,10}$`)
+var packagePointer = regexp.MustCompile(`^v-[0-9]{1,10}\n(v-[0-9]{1,10})?$`)
+
+// Older packages had no marker. Only recognize their interrupted download,
+// never arbitrary contents under a staging-like name.
+func cleanInterrupted(dir, name string) error {
+	if real, err := filepath.EvalSymlinks(dir); err != nil || real != dir {
 		return errPackage
 	}
-	d, err := b.release(ctx, name)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(b.root, name)
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	// An abrupt power loss may leave a partial download or pointer behind.
+	defer root.Close()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		if entry.Name() == "current.next" || strings.HasPrefix(entry.Name(), "staging-") {
-			if err = os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+		base := entry.Name()
+		path := filepath.Join(dir, base)
+		switch {
+		case base == "current" || base == "current.next":
+			if !entry.Type().IsRegular() || !packagePointer.Match(readProbeFile(path)) {
+				return errPackage
+			}
+			if base == "current" {
+				continue
+			}
+			if err := root.Remove(base); err != nil {
+				return err
+			}
+		case entry.IsDir() && stagingDirectory.MatchString(base):
+			if !ownedPackage(path, name) {
+				files, err := os.ReadDir(path)
+				if err != nil || len(files) != 1 || !files[0].Type().IsRegular() {
+					continue
+				}
+				download := "download.gz"
+				if name == "claude" || name == "gemini" {
+					download = "download.tgz"
+				}
+				if name == "agy" && runtime.GOOS == "windows" {
+					download = "agy.exe"
+				}
+				if files[0].Name() != download {
+					continue
+				}
+			}
+			if err := root.RemoveAll(base); err != nil {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+func (b *toolbox) install(ctx context.Context, name string, progress downloadProgress) error {
+	lock, err := b.lockPackage(name)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	dir := filepath.Join(b.root, name)
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	if err = cleanInterrupted(dir, name); err != nil {
+		return err
+	}
+	d, err := b.release(ctx, name)
+	if err != nil {
+		return err
 	}
 	stage, err := os.MkdirTemp(dir, "staging-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(stage)
+	if err = os.WriteFile(filepath.Join(stage, packageMarker), []byte(name), 0600); err != nil {
+		return err
+	}
 	if err = b.stage(ctx, stage, name, d, progress); err != nil {
 		return err
 	}
@@ -258,11 +352,11 @@ func (b *toolbox) install(ctx context.Context, name string, progress downloadPro
 	}
 	defer b.prune(name)
 	tmp := filepath.Join(dir, "current.next")
-	defer os.Remove(tmp)
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
+	defer os.Remove(tmp)
 	_, err = f.WriteString(version + "\n" + current)
 	closeErr := f.Close()
 	if err != nil {

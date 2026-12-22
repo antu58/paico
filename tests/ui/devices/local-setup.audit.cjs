@@ -85,7 +85,7 @@ async function run(platform,restart=false,audit) {
         bots:[{id:"ella",kind:"secretary",role_type:"secretary",name:lang==="zh"?"艾拉":"Ella",avatar:"mascot:ella"}],
         nodes:mode==="unbound"?[]:[mac]};
     }
-    async function open(user,mode="welcome",lang="zh",width=1280,theme=lang==="zh"?"light":"dark") {
+    async function open(user,mode="welcome",lang="zh",width=1280,theme=lang==="zh"?"light":"dark",configure) {
       await page.setViewportSize({width,height:width<800?710:840});
       await page.goto(origin+"/seed");
       await page.evaluate(({lang,theme})=>{
@@ -97,6 +97,7 @@ async function run(platform,restart=false,audit) {
       },{lang,theme});
       if(electron)await control({user,pick:"cancel"});
       setWorkspace(user,mode,lang);
+      configure?.(mac);
       await page.goto(origin+"/");
       await field.waitFor();
       if(electron) await page.evaluate(async()=>{

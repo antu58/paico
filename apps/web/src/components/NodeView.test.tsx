@@ -670,3 +670,89 @@ it("667 requires current local capabilities and an accessible work folder before
  node.local=false;await draw({});expect(done()).toBe(false);
  expect(dialog().querySelector(".working-folders")).toBeNull();
 });
+
+describe("697 desktop agent installs",()=>{
+  afterEach(()=>vi.restoreAllMocks());
+  const missing:AgentCapability={engine:"claude",managed:true,found:false,runnable:false,status:"not_installed"};
+  const active:AgentCapability={...missing,progress:{action:"install",bytes:12,total:100}};
+  const main=()=>host.querySelector(".node-detail-main")!;
+  const add=()=>act(async()=>main().querySelector<HTMLButtonElement>(".node-add-agent")!.click());
+  async function fixture(){
+    const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+    const state=previewSeed(),node=state.nodes.find(n=>n.device_type==="desktop")!;
+    bridge.desktop={isDesktop:true,runnerStatus:async()=>({node_id:"node-mac",running:true})} as DesktopBridge;
+    return (row:AgentCapability,user="a",id="node-mac",online=true)=>act(async()=>root.render(
+      <ToastProvider lang="en"><NodeView node={{...node,node_id:id,owned:true,online,agents:[],agent_probes:[row]}}
+        state={{...state,account:{user_id:user,email:"",name:user}}} lang="en" mutate={async()=>true} openList={()=>{}}/></ToastProvider>
+    ));
+  }
+  it("closes immediately, accepts only one click, drops old callbacks on account and device changes",async()=>{
+    const draw=await fixture();
+    let reject!:(err:Error)=>void;
+    const manage=vi.spyOn(api,"manageNodeCLI").mockImplementation(()=>new Promise((_,fail)=>{reject=fail;}));
+    await draw(missing);
+    expect(main().querySelector(".managed-cli")).toBeNull();
+    expect(main().querySelector(".agent-help")).not.toBeNull();
+    await add();
+    const button=document.querySelector<HTMLButtonElement>("dialog .managed-cli button")!;
+    await act(async()=>{button.click();button.click();});
+    expect(manage).toHaveBeenCalledExactlyOnceWith("node-mac","claude","install");
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(main().textContent).toContain("Requesting installation");
+    expect(main().querySelector(".managed-cli")?.textContent).not.toContain("%");
+    await draw(missing,"b");
+    expect(main().querySelector(".managed-cli")).toBeNull();
+    await act(async()=>reject(Error("old")));
+    expect(document.querySelector(".toast")).toBeNull();
+    await add();
+    await act(async()=>document.querySelector<HTMLButtonElement>("dialog .managed-cli button")!.click());
+    await draw(active,"b");
+    expect(main().textContent).toContain("12%");
+    await draw(missing,"b","other");
+    expect(main().querySelector(".managed-cli")).toBeNull();
+  });
+  it("rechecks a coalesced retry once and waits for installation after all bytes arrive",async()=>{
+    const draw=await fixture();
+    vi.useFakeTimers();
+    const failed:AgentCapability={...missing,progress:{action:"install",error:"network"}};
+    vi.spyOn(api,"manageNodeCLI").mockResolvedValue(undefined);
+    const scan=vi.spyOn(api,"probeNodeAgents").mockResolvedValue([active]);
+    try {
+      await draw(failed);
+      await add();
+      expect(document.querySelector("dialog .managed-cli")?.textContent).not.toContain("Download failed");
+      await act(async()=>document.querySelector<HTMLButtonElement>("dialog .managed-cli button")!.click());
+      await draw({...failed});
+      expect(main().querySelector(".managed-cli")?.textContent).toContain("Requesting");
+      await act(async()=>vi.advanceTimersByTimeAsync(5000));
+      expect(scan).toHaveBeenCalledOnce();
+      expect(main().querySelector(".managed-cli")?.textContent).toContain("12%");
+      for(const total of [undefined,100]){
+        await draw({...missing,progress:{action:"install",bytes:100,total}});
+        expect(main().querySelector(".managed-cli")?.textContent).toContain("Installing…");
+        expect(main().querySelector(".managed-cli")?.textContent).not.toContain("%");
+      }
+      await draw({...missing,found:true,status:"needs_login"});
+      expect(main().querySelector(".managed-cli")?.textContent).toContain("Sign in");
+    }finally{vi.useRealTimers();}
+  });
+  it("checks a cached install on return, ignores dead progress, keeps installed offline and disabled agents",async()=>{
+    const draw=await fixture();
+    const scan=vi.spyOn(api,"probeNodeAgents").mockResolvedValueOnce([missing]).mockResolvedValue([active]);
+    await draw(active);
+    expect(scan).toHaveBeenCalledExactlyOnceWith("node-mac");
+    expect(main().querySelector(".managed-cli")).toBeNull();
+    await add();
+    expect(document.querySelector("dialog .managed-cli button")?.textContent).toBe("Install");
+    await draw(active,"b");
+    expect(main().textContent).toContain("12%");
+    await add();
+    expect(document.querySelector("dialog .managed-cli")).toBeNull();
+    await draw(missing,"b");
+    expect(main().querySelector(".managed-cli")).toBeNull();
+    await draw({...missing,found:true,status:"needs_login"},"b","other",false);
+    expect(main().textContent).toContain("Sign in");
+    await draw({...missing,found:true,status:"ready",available:true,runnable:true},"b","other",false);
+    expect(main().querySelector('.managed-cli [role="switch"]')?.getAttribute("aria-checked")).toBe("false");
+  });
+});
