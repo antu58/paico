@@ -29,6 +29,8 @@ import { SessionSource } from "./CollaborationCard";
 import { ManagedNodeActions } from "./NodeView";
 import type { Mutate } from "./BotView";
 import { DeviceIcon } from "./NodeActions";
+import { hostMode } from "../api/hostMode";
+import { HostDeviceAccess, deviceAvailability, hostDeviceName, useHostDevices } from "./HostDevices";
 
 export type Page =
   | "bots"
@@ -88,7 +90,7 @@ function ListRow({
   );
 }
 export function nodeListName(node: Node, lang: "zh" | "en") {
-  return nodeDisplayName(node,lang);
+  return hostMode ? hostDeviceName(node,lang) : nodeDisplayName(node,lang);
 }
 function SidebarStatus({status, lang, observe}: {
   observe?: React.Ref<HTMLSpanElement>;
@@ -131,6 +133,7 @@ export function WorkspaceSidebar({
   closeList,
   mergedHeader=false,
   retryRunner,
+  refreshHosts,
   retryingRunner=false,
 }: {
   state: Workspace;
@@ -156,8 +159,10 @@ export function WorkspaceSidebar({
   closeList: () => void;
   mergedHeader?:boolean;
   retryRunner?:()=>void;
+  refreshHosts?:()=>Promise<void>;
   retryingRunner?:boolean;
 }) {
+  const devices = useHostDevices(page === "nodes");
   const skills = state.skills.filter(s=>s.builtin!==true);
   const renderBot = (b: Bot) => {
     const ownSidebarSessions = sidebar.filter(s => s.bot_id === b.bot_id);
@@ -368,10 +373,13 @@ export function WorkspaceSidebar({
           <>
             {nodes.map(n=>{
               const active = state.workers.some(w=>w.node_id===n.node_id && ["queued","running","waiting_user"].includes(w.status));
-              const status = !n.online ? "offline" : active ? "running" : "standby";
+              const device = devices?.nodes.find(d => d.node_id === n.node_id);
+              const online = hostMode ? device?.online : n.online;
+              const status = online === undefined ? "checking" : !online ? "offline" : active ? "running" : "standby";
+              const legacyCloud = !hostMode && n.type === "cloud";
               const labels = {running: ["正在执行","Running"], standby: ["待命","Standby"], offline: ["离线","Offline"]};
               return <ManagedNodeActions key={n.node_id} node={n} lang={lang} mutate={mutate} quick protectedNode={active || (n.local && n.online)}>
-                {menu=><div className={"device-row"+(currentNode?.node_id===n.node_id?" selected":"")} data-status={n.type==="cloud" ? undefined : status}>
+                {menu=><div className={"device-row"+(currentNode?.node_id===n.node_id?" selected":"")} data-status={legacyCloud ? undefined : status}>
                   <button type="button" className={"list-row device-node-card "+(currentNode?.node_id===n.node_id?"selected":"")} onClick={()=>select("nodes",n.node_id)}>
                     <span className="device-icon"><DeviceIcon node={n} size={17}/></span>
                     <span className="device-copy">
@@ -379,13 +387,17 @@ export function WorkspaceSidebar({
                         <strong title={nodeListName(n,lang)}>{nodeListName(n,lang)}</strong>
                         {n.type!=="cloud"&&n.local&&<span className="device-local">{lang==="zh"?"本机":"This device"}</span>}
                       </span>
-                      <span className="device-status">{n.type==="cloud" ? storageSummary(n.cloud_storage,lang) : <><span className="status-dot"/>{labels[status][lang==="zh"?0:1]}</>}</span>
+                      <span className="device-status">{legacyCloud ? storageSummary(n.cloud_storage,lang) : <>
+                        {status !== "checking" && <span className="status-dot"/>}
+                        {status === "checking" || (hostMode && status !== "running") ? deviceAvailability(device,lang) : labels[status][lang==="zh"?0:1]}
+                      </>}</span>
                     </span>
                   </button>
                   {menu}
                 </div>}
               </ManagedNodeActions>;
             })}
+            {hostMode && refreshHosts && nodes.length > 0 && <HostDeviceAccess lang={lang} refresh={refreshHosts}/>}
           </>
         )}
       </div>
