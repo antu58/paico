@@ -43,8 +43,9 @@ async function audit({page,open,shot},platform) {
       await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==="/api/v1/workspace"),page.evaluate(()=>window.dispatchEvent(new Event("focus")))]);
     }
     await enter();
-    await details.locator(".agent-help").waitFor();
-    await details.locator(".agent-help").evaluate(el=>el.scrollIntoView({block:"center"}));
+    const help=details.getByRole("button",{name:/智能体使用说明|About agents/});
+    await help.waitFor();
+    await help.evaluate(el=>el.scrollIntoView({block:"center"}));
     await details.getByRole("switch",{name:"Codex",checked:true}).waitFor();
     assert.match(await details.innerText(),/gpt-5.4/);
     assert.deepEqual(await details.locator(".quota-percent").allTextContents(),["88%","62%"]);
@@ -89,7 +90,7 @@ async function audit({page,open,shot},platform) {
     mac.agent_probes.forEach(p=>Object.assign(p,{found:false,status:"not_installed",available:false,runnable:false}));
     await sync({});
     await details.locator(".managed-cli").first().waitFor({state:"hidden"});
-    assert.ok(await add.isVisible() && await details.locator(".agent-help").isVisible());
+    assert.ok(await add.isVisible() && await help.isVisible());
     await photo("empty");
     if(lang==="en"){
       await sync({progress:{action:"install",bytes:41,total:100}});

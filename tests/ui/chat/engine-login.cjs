@@ -67,7 +67,8 @@ async function operations(page,base,zh,snap,repeat) {
   await dialog.locator(".cloud-error button").waitFor();
   await model.selectOption("fixed");
   assert.equal(await levels.count(),0);
-  assert.ok(await dialog.locator("fieldset.ops-effort").isDisabled());
+  assert.ok(await dialog.locator("fieldset.ops-effort").evaluate(el=>el.disabled));
+  assert.equal(await dialog.locator(".ops-effort span").innerText(),zh?"不可调节":"Not adjustable");
   await save();
   await dialog.waitFor({state:"hidden"});
   assert.deepEqual(catalog.exec,{account_id:chat.account_id,model:"fixed"});

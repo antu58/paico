@@ -32,6 +32,7 @@ class NodeScreenUiTest {
                 model.changeAppearance(if (zh) Appearance.light else Appearance.dark)
             }
             val theme = if (zh) "zh-light" else "en-dark"
+            compose.onAllNodesWithText(if (zh) "工作文件夹授权" else "Working folders").assertCountEquals(1)
             for ((label, text, name) in listOf(
                 Triple(if (zh) "工作文件夹使用说明" else "About working folders", if (zh) "受系统保护" else "system permissions", "folders"),
                 Triple(if (zh) "第三方工具使用说明" else "About third-party tools", if (zh) "授权的范围" else "permissions you grant", "tools")
@@ -105,7 +106,13 @@ class NodeScreenUiTest {
             tag("node-more-menu").assertDoesNotExist()
             tag("me-entry-Mcp").assertDoesNotExist()
             shot(theme, "detail")
-            tag("storage-view").performClick()
+            compose.onNodeWithContentDescription(if (en) "About third-party tools" else "第三方工具使用说明")
+                .performScrollTo().performClick()
+            compose.onNode(hasAnyAncestor(isDialog()) and hasText(if (en) "permissions you grant" else "授权的范围", substring = true)).assertIsDisplayed()
+            shot(theme, "tools-help")
+            compose.onNodeWithText(if (en) "Close" else "关闭").performClick()
+            compose.onNode(isDialog()).assertDoesNotExist()
+            tag("storage-view").performScrollTo().performClick()
             tag("cloud-close").performClick()
             tag("cloud-exec").performScrollTo().performClick()
             tag("cloud-model-oauth_google-gemini-pro").performClick()
