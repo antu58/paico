@@ -1,0 +1,23 @@
+.pai-origin {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.pai-origin > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.pai-origin > :last-child { display: inline-flex; align-items: center; gap: 5px; }
+.pai-origin > :last-child::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.pai-origin [data-online=true]::before { background: var(--success); }
+.pai-memory { margin-top: 16px; }
+.pai-memory p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
