@@ -53,7 +53,7 @@ class ApprovalContractTest {
                     assertEquals("POST", method)
                     writes.add(path to requireNotNull(body))
                 }
-                if (path.endsWith("/messages")) reads++
+                if (method == "GET" && path.substringBefore('?').endsWith("/messages")) reads++
                 return fixture.request(path, method, body)
             }
         }, "preview")

@@ -131,7 +131,7 @@ class Stage3Test {
                 return preview.request(path, method, body)
             }
         }, "preview")
-        val node = repo.load().nodes.first { it.node_id == "demo-mac" }.copy(owned = false)
+        val node = repo.load().nodes.first { it.node_id == "demo-mac" }
         val agent = node.agents.first { it.engine == "codex" }
         val catalog = agentCatalog(node, agent)
         val first = effectiveModel(catalog, null)
@@ -142,6 +142,10 @@ class Stage3Test {
         assertEquals("low", effectiveThinking(catalog, "gpt-5.4-mini", "xhigh"))
         assertEquals(listOf("关闭", "极低", "低", "中", "高", "极高", "最大"), thinkingOptions(false).map { it.second })
         assertEquals(listOf("Off", "Minimal", "Low", "Medium", "High", "Extra High", "Max"), thinkingOptions(true).map { it.second })
+        val before = calls.size
+        assertTrue(runCatching { repo.configureAgent(node.copy(owned = false), agent, "gpt-5.4-mini", "low") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertEquals(before, calls.size)
         repo.configureAgent(node, agent, "gpt-5.4-mini", "low")
         assertEquals(Triple("/api/v1/nodes/demo-mac/agents/codex", "PATCH", json("model" to "gpt-5.4-mini", "thinking" to "low")), calls.last())
     }
