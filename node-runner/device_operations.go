@@ -122,20 +122,22 @@ func newDeviceOperations(ctx context.Context, c config, token string, conn *conn
 }
 
 func (d *deviceOperations) idleForUpdate() bool {
-	d.conn.mu.Lock()
-	active := len(d.conn.activeWorkers)
-	if b := d.config.toolbox; b != nil {
-		b.mu.Lock()
-		for _, op := range b.operations {
-			if op.cancel != nil {
-				active++
+	if !d.conn.Idle(func() bool {
+		if b := d.config.toolbox; b != nil {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			for _, op := range b.operations {
+				if op.cancel != nil {
+					return false
+				}
 			}
 		}
-		b.mu.Unlock()
+		return true
+	}) {
+		return false
 	}
-	d.conn.mu.Unlock()
 	d.mu.Lock()
-	active += len(d.transfers) + len(d.sessions)
+	active := len(d.transfers) + len(d.sessions)
 	d.mu.Unlock()
 	d.resources.Lock()
 	defer d.resources.Unlock()
@@ -248,14 +250,11 @@ func (d *deviceOperations) handleProbeAgents(requestID string) {
 				response.Error = protocol.AgentProbeTimeout
 				response.DetectedEngines, response.AgentProbes = nil, nil
 			}
-			// Select the freshest completed scan while serializing the
-			// response with heartbeats so an old snapshot cannot follow it.
-			d.conn.mu.Lock()
-			defer d.conn.mu.Unlock()
 			if response.Error == "" {
-				d.config.discovery.applyLatest(&response)
+				_ = d.conn.SendLatest(response, d.config.discovery.applyLatest)
+			} else {
+				_ = d.conn.send(response)
 			}
-			_ = d.conn.sendLocked(response)
 		})
 	default:
 		response.Error = protocol.AgentProbeBusy

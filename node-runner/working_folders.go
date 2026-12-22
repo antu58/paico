@@ -262,7 +262,7 @@ func (q *workerQueue) trackWaiting(id, generation string) {
 func (q *workerQueue) revokeWaiting(id string) {
 	q.conn.finishWorker(id, "failed", protocol.GrantRequired)
 	q.cleanup(id)
-	if q.takeUnsent(id) != nil {
+	if q.conn.TakeUnsent(id) != nil {
 		return // Retry from the receipt on reconnect.
 	}
 	state, err := loadCommandState(q.config, id)
@@ -274,7 +274,7 @@ func (q *workerQueue) revokeWaiting(id string) {
 		state.Records[i].Outcome = nil
 	}
 	if saveCommandState(q.config, id, state) != nil {
-		_ = q.conn.ws.Close()
+		_ = q.conn.Close()
 	}
 }
 
@@ -304,14 +304,14 @@ func (q *workerQueue) revoke(root string) {
 		}
 		id := p.job.ID
 		if p.commandID != "" {
-			if q.updateCommand(id, p.commandID, "started") != nil || q.conn.startWorkerCommand(id, p.commandID, p.decisionKey) != nil {
-				_ = q.conn.ws.Close()
+			if q.updateCommand(id, p.commandID, "started") != nil || q.conn.StartWorker(id, p.commandID, p.decisionKey) != nil {
+				_ = q.conn.Close()
 				return true
 			}
 		}
 		q.conn.finishWorker(id, "failed", grantRequired.Error())
-		if p.commandID != "" && q.updateCommandOutcome(id, p.commandID, "handled", q.takeUnsent(id)) != nil {
-			_ = q.conn.ws.Close()
+		if p.commandID != "" && q.updateCommandOutcome(id, p.commandID, "handled", q.conn.TakeUnsent(id)) != nil {
+			_ = q.conn.Close()
 		}
 		q.cleanup(id)
 		return true

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 )
 
 func visibleChatSessionSQL(alias string) string {
@@ -25,13 +26,17 @@ func optionalSessionID(i input, field string) string {
 	return key
 }
 
+func validClientMessageID(key string) bool {
+	return len(key) > 0 && len(key) <= 128 && utf8.ValidString(key) && key == strings.TrimSpace(key) && !strings.ContainsRune(key, 0)
+}
+
 func optionalClientMessageID(i input) string {
 	raw, ok := i["client_message_id"]
 	if !ok {
 		return ""
 	}
 	var key *string
-	require(json.Unmarshal(raw, &key) == nil && key != nil && len(*key) > 0 && len(*key) <= 128 && *key == strings.TrimSpace(*key) && !strings.ContainsRune(*key, 0),
+	require(json.Unmarshal(raw, &key) == nil && key != nil && validClientMessageID(*key),
 		400, "INVALID_CLIENT_MESSAGE_ID: invalid client_message_id")
 	return *key
 }

@@ -1,0 +1,234 @@
+// Package host owns one authenticated node connection and its Worker lifecycle.
+// The caller supplies local capabilities, command persistence and execution.
+package host
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
+	"github.com/gorilla/websocket"
+)
+
+type Connection struct {
+	ws               *websocket.Conn
+	userID, nodeID   string
+	mu               sync.Mutex
+	active, canceled map[string]bool
+	unsent           map[string]protocol.Message
+}
+
+// NewConnection wraps an already authenticated socket with its immutable identity.
+func NewConnection(ws *websocket.Conn, userID, nodeID string) *Connection {
+	return &Connection{ws: ws, userID: userID, nodeID: nodeID, active: map[string]bool{}, canceled: map[string]bool{}, unsent: map[string]protocol.Message{}}
+}
+
+func (c *Connection) Close() error { return c.ws.Close() }
+
+func (c *Connection) sendLocked(m protocol.Message) error {
+	_ = c.ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	return c.ws.WriteJSON(m)
+}
+
+func (c *Connection) Send(m protocol.Message) error { return c.SendLatest(m, nil) }
+
+// Select the latest completed probe under the same lock as heartbeats.
+func (c *Connection) SendLatest(m protocol.Message, apply func(*protocol.Message)) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if apply != nil {
+		apply(&m)
+	}
+	return c.sendLocked(m)
+}
+
+// Dial uses the caller's validated origin (HTTPS for remote devices). The
+// original internal shared runner also supports service-local HTTP.
+func Dial(ctx context.Context, server, token string, registration protocol.Message) (*Connection, protocol.Message, error) {
+	var reply protocol.Message
+	u, err := url.Parse(server)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil, reply, errors.New("invalid node origin")
+	}
+	if u.Scheme == "https" {
+		u.Scheme = "wss"
+	} else {
+		u.Scheme = "ws"
+	}
+	u.Path = "/ws/node"
+	ws, _, err := websocket.DefaultDialer.DialContext(ctx, u.String(), http.Header{"Authorization": []string{"Bearer " + token}})
+	if err != nil {
+		return nil, reply, err
+	}
+	// Jobs may carry up to 50 bounded skill manifests, not their bodies.
+	ws.SetReadLimit(5 << 20)
+	c := NewConnection(ws, registration.UserID, registration.NodeID)
+	registration.Type = "register"
+	registration.ProtocolVersion = protocol.NodeProtocol
+	if err = c.Send(registration); err == nil {
+		_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+		err = ws.ReadJSON(&reply)
+	}
+	if err == nil && (reply.Type != "registered" || reply.NodeID != registration.NodeID || reply.UserID != "" && reply.UserID != registration.UserID || reply.HostProtocol > registration.HostProtocol) {
+		err = errors.New("registration rejected")
+	}
+	if err != nil {
+		ws.Close()
+		return nil, protocol.Message{}, err
+	}
+	return c, reply, nil
+}
+
+// Loop hooks run for one generation. Handle must not block on job execution.
+// Sample runs separately so slow probes cannot stall the heartbeat writer.
+type Loop struct {
+	Initial   protocol.Message
+	Sample    func(context.Context) protocol.Message
+	Heartbeat func(protocol.Message) error
+	Changes   <-chan struct{}
+	Handle    func(protocol.Message) bool
+	Reconcile func([]protocol.WorkerReconcileItem) error
+	Accept    func(protocol.Message) error
+	Dispatch  func(protocol.Job, *protocol.SecretBox)
+}
+
+func (c *Connection) Run(ctx context.Context, l Loop) error {
+	if l.Heartbeat == nil {
+		l.Heartbeat = func(m protocol.Message) error { return c.Heartbeat(m, nil) }
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer func() { cancel(); c.Close(); wg.Wait() }()
+	var latest atomic.Pointer[protocol.Message]
+	latest.Store(&l.Initial)
+	enriched := make(chan struct{}, 1)
+	if l.Sample != nil {
+		wg.Go(func() {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			for first := true; ctx.Err() == nil; first = false {
+				m := l.Sample(ctx)
+				latest.Store(&m)
+				if first {
+					enriched <- struct{}{}
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		})
+	}
+	wg.Go(func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		defer c.Close()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			case <-enriched:
+			case <-l.Changes:
+			}
+			if l.Heartbeat(*latest.Load()) != nil {
+				return
+			}
+		}
+	})
+	for {
+		_ = c.ws.SetReadDeadline(time.Now().Add(45 * time.Second))
+		var m protocol.Message
+		if err := c.ws.ReadJSON(&m); err != nil {
+			return err
+		}
+		if m.Type == "heartbeat" || l.Handle != nil && l.Handle(m) {
+			continue
+		}
+		if err := c.worker(&l, m); err != nil {
+			return err
+		}
+	}
+}
+
+var workerID = regexp.MustCompile(`^[a-f0-9]{32}$`)
+
+func (c *Connection) worker(l *Loop, m protocol.Message) error {
+	switch m.Type {
+	case protocol.WorkerReconcileResult:
+		if l.Reconcile != nil {
+			return l.Reconcile(m.Reconcile)
+		}
+	case protocol.WorkerCancel:
+		if l.Accept == nil {
+			break
+		}
+		if workerID.MatchString(m.WorkerID) {
+			return l.Accept(m)
+		}
+		return nil
+	case "dispatch", protocol.WorkerResume:
+		j := m.Job
+		if j == nil {
+			break
+		}
+		if !workerID.MatchString(j.ID) || j.NodeID != c.nodeID || j.UserID != c.userID {
+			return nil
+		}
+		if m.Type == protocol.WorkerResume {
+			if l.Accept == nil {
+				break
+			}
+			if m.WorkerID != j.ID || m.Decision == nil || m.Decision.QuestionID == "" || len(j.ResumeHistory) == 0 || j.ResumeHistory[len(j.ResumeHistory)-1] != *m.Decision {
+				return nil
+			}
+			return l.Accept(m)
+		}
+		if l.Dispatch != nil {
+			l.Dispatch(*j, m.SecretBox)
+			return nil
+		}
+	}
+	return errors.New("unknown message")
+}
+
+// Renew never changes generations. Legacy servers omit the connection ID.
+func Renew(ctx context.Context, client *http.Client, server, node, generation, last string, token func() string, updates <-chan struct{}) {
+	if generation == "" {
+		return
+	}
+	body, _ := json.Marshal(map[string]string{"connection_id": generation})
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		if next := token(); next != last {
+			req, err := http.NewRequestWithContext(ctx, "POST", server+"/api/v1/nodes/"+url.PathEscape(node)+"/renew-connection", bytes.NewReader(body))
+			if err != nil {
+				return
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+next)
+			if res, err := client.Do(req); err == nil {
+				res.Body.Close()
+				if res.StatusCode == http.StatusNoContent {
+					last = next
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-updates:
+		case <-ticker.C:
+		}
+	}
+}

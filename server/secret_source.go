@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"sync"
 )
@@ -22,7 +21,13 @@ type secretTag struct {
 }
 
 func (a *app) sourceKey(user string) []byte {
-	h := hmac.New(sha256.New, []byte(a.runtimeSecret))
+	// Keep the v1 root unchanged until Core takes custody of this same key.
+	return deriveSourceKey([]byte(a.runtimeSecret), user)
+}
+
+func deriveSourceKey(root []byte, user string) []byte {
+	require(len(root) > 0, 500, "source key unavailable")
+	h := hmac.New(sha256.New, root)
 	h.Write([]byte("paico/secret-source/v1/" + user))
 	return h.Sum(nil)
 }
@@ -243,15 +248,8 @@ func (a *app) finishSourceGuard(ctx context.Context, c callContext, token string
 	for _, i := range pending {
 		func() {
 			defer func() {
-				if err := recover(); err != nil {
-					summary := "未满足保存条件"
-					if key := i.str("entry_id"); key != "" {
-						summary = "记忆 " + key + "：" + summary
-						if conflict, ok := err.(versionConflict); ok {
-							summary = fmt.Sprintf("记忆 %s 已更新，当前版本 %d", key, conflict.current)
-						}
-					}
-					a.publishMemorySaveStatus(ctx, memorySaveKey{c.Actor.UserID, c.Bot}, c.Session, i.str("action"), "rejected", 0, summary)
+				if recover() != nil {
+					a.publishMemorySaveStatus(ctx, memorySaveKey{c.Actor.UserID, c.Bot}, c.Session, i.str("action"), "rejected", 0)
 				}
 			}()
 			a.saveMemory(ctx, c, token, i)

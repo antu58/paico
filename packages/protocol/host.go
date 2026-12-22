@@ -1,0 +1,195 @@
+package protocol
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// HostProtocol is negotiated independently from the Worker protocol.
+// No host_protocol means Worker only; managed is not a local CLI.
+const (
+	HostProtocol      = 1
+	ManagedEngine     = "managed"
+	MaxHostFrameBytes = 256 << 10
+	TurnOfferTimeout  = 3 * time.Second
+	MemoryReadTimeout = 5 * time.Second
+
+	HostSync       = "host.sync"
+	HostState      = "host.state"
+	PaiPrepare     = "pai.prepare"
+	PaiPrepared    = "pai.prepared"
+	TurnOffer      = "turn.offer"
+	TurnReady      = "turn.ready"
+	TurnStart      = "turn.start"
+	TurnCancel     = "turn.cancel"
+	TurnStream     = "turn.stream"
+	TurnFinish     = "turn.finish"
+	TurnCommitted  = "turn.committed"
+	HostToolCall   = "tool.call"
+	HostToolResult = "tool.result"
+	MemoryRead     = "memory.read"
+	MemoryResult   = "memory.result"
+	MemoryChanged  = "memory.changed"
+	UpkeepContext  = "upkeep.context"
+	UpkeepResult   = "upkeep.result"
+
+	CodePaiHostOffline         = "PAI_HOST_OFFLINE"
+	CodeHostInitializing       = "HOST_INITIALIZING"
+	CodeHostStorageUnavailable = "HOST_STORAGE_UNAVAILABLE"
+	CodeHostAgentUnavailable   = "HOST_AGENT_UNAVAILABLE"
+	CodeHostModelUnavailable   = "HOST_MODEL_UNAVAILABLE"
+	CodeHostMoving             = "HOST_MOVING"
+	CodeHostTimeout            = "HOST_TIMEOUT"
+	CodeHostChanged            = "HOST_CHANGED"
+	CodeHostInUse              = "HOST_IN_USE"
+	CodeHostNotFound           = "HOST_NOT_FOUND"
+	CodeHostUnsupported        = "HOST_UNSUPPORTED"
+	CodeHostManaged            = "HOST_MANAGED"
+	CodeHostMoveRequired       = "HOST_MOVE_REQUIRED"
+	CodeFirstPaiExists         = "FIRST_PAI_EXISTS"
+	CodeFirstPaiRequired       = "FIRST_PAI_REQUIRED"
+	CodeMemoryEntryNotFound    = "MEMORY_ENTRY_NOT_FOUND"
+	CodeActiveTurnsExist       = "ACTIVE_TURNS_EXIST"
+	CodeActiveWorkersExist     = "ACTIVE_WORKERS_EXIST"
+	CodeInvalidInput           = "INVALID_INPUT"
+	CodeInvalidClientMessageID = "INVALID_CLIENT_MESSAGE_ID"
+	CodeVersionConflict        = "VERSION_CONFLICT"
+	CodeIntentConflict         = "INTENT_CONFLICT"
+	CodeIntentCanceled         = "INTENT_CANCELED"
+	CodeSessionIDConflict      = "SESSION_ID_CONFLICT"
+)
+
+type HostAssignment struct {
+	ID         string `json:"id"`
+	HostEpoch  int64  `json:"host_epoch"`
+	ProfileSeq int64  `json:"profile_seq"`
+}
+
+type HostSyncPayload struct {
+	Bots          []HostAssignment `json:"bots"`
+	Timezone      string           `json:"timezone"`
+	UpkeepEnabled bool             `json:"upkeep_enabled"`
+	NightlyHour   int              `json:"nightly_hour"`
+}
+
+type HostBotState struct {
+	ID        string `json:"id"`
+	HostEpoch int64  `json:"host_epoch"`
+	State     string `json:"state"` // ready, initializing, storage_unavailable
+}
+
+type HostStatePayload struct {
+	RuntimeReady bool           `json:"runtime_ready"`
+	Bots         []HostBotState `json:"bots"`
+}
+
+type PaiPreparePayload struct{}
+type PaiPreparedPayload struct {
+	OK   bool   `json:"ok"`
+	Code string `json:"code,omitempty"`
+}
+
+type TurnEngine struct {
+	MessageID        string `json:"message_id"`
+	Engine           string `json:"engine"`
+	Model            string `json:"model"`
+	Thinking         string `json:"thinking"`
+	EngineGeneration int64  `json:"engine_generation"`
+}
+
+type TurnOfferPayload struct {
+	TurnEngine
+	Mode     string    `json:"mode"` // direct, queue, interrupt, internal
+	Deadline time.Time `json:"deadline"`
+}
+
+type TurnReadyPayload = PaiPreparedPayload
+
+// Start follows committed admission. Embedded documents are scoped by Core;
+// no authority, credentials or memory are inferred from model input.
+type TurnStartPayload struct {
+	TurnEngine
+	Origin       string            `json:"origin"`
+	Profile      json.RawMessage   `json:"profile"`
+	History      []json.RawMessage `json:"history"`
+	Input        json.RawMessage   `json:"input"`
+	Resources    []json.RawMessage `json:"resources"`
+	AllowedTools []string          `json:"allowed_tools"`
+	MemoryMode   string            `json:"memory_mode"`
+	ExpiresAt    time.Time         `json:"expires_at"`
+}
+
+type TurnCancelPayload struct {
+	Reason string `json:"reason"`
+}
+
+type TurnStreamPayload struct {
+	Seq   int64   `json:"seq"`
+	Delta *string `json:"delta,omitempty"`
+	Text  *string `json:"text,omitempty"`
+}
+
+type TurnFinishPayload struct {
+	Seq    int64   `json:"seq"`
+	Status string  `json:"status"` // succeeded, failed, canceled
+	Text   *string `json:"text,omitempty"`
+	Code   string  `json:"code,omitempty"`
+}
+
+type TurnCommittedPayload struct {
+	Status    string `json:"status"`
+	MessageID string `json:"message_id"`
+}
+
+type ToolCallPayload struct {
+	OperationID string          `json:"operation_id"`
+	Tool        string          `json:"tool"`
+	Args        json.RawMessage `json:"args"`
+}
+
+type ToolResultPayload struct {
+	OK     bool            `json:"ok"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Code   string          `json:"code,omitempty"`
+}
+
+type MemoryReadPayload struct {
+	EntryID string `json:"entry_id,omitempty"`
+}
+
+type MemoryEntry struct {
+	EntryID     string `json:"entry_id"`
+	Revision    int64  `json:"revision"`
+	Body        string `json:"body"`
+	OwnerLocked bool   `json:"owner_locked"`
+}
+
+type MemoryChange struct {
+	At     time.Time `json:"at"`
+	Source string    `json:"source"`
+}
+
+// Core adds host_node_id, host_epoch and host_revision after rechecking ownership.
+type MemoryResultPayload struct {
+	Content      *string       `json:"content,omitempty"`
+	ContentHash  string        `json:"content_hash,omitempty"`
+	Entries      []MemoryEntry `json:"entries,omitzero"`
+	MemoryChange *MemoryChange `json:"memory_change"`
+	Code         string        `json:"code,omitempty"`
+}
+
+type MemoryChangedPayload struct{}
+
+type UpkeepContextPayload struct {
+	AfterMessage  string `json:"after_message"`
+	AfterActivity string `json:"after_activity"`
+	Limit         int    `json:"limit"`
+}
+
+type UpkeepResultPayload struct {
+	Messages []json.RawMessage `json:"messages"`
+	Closures []json.RawMessage `json:"closures"`
+	Next     json.RawMessage   `json:"next"`
+	Enabled  bool              `json:"enabled"`
+	Timezone string            `json:"timezone"`
+}

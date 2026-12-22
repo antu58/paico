@@ -30,10 +30,9 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
-	"github.com/gorilla/websocket"
 )
 
 type engine struct {
@@ -668,142 +667,45 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 }
 
 type connection struct {
-	generation         string
-	secretKey          *ecdh.PrivateKey
-	liveProgress       liveProgressStore
-	discovery          *agentDiscovery
-	progress           bool
-	workerUsage        bool
-	ws                 *websocket.Conn
-	mu                 sync.Mutex
-	activeWorkers      map[string]bool
-	canceledWorkers    map[string]bool
-	unsentWorkerFrames map[string]protocol.Message
+	generation   string
+	secretKey    *ecdh.PrivateKey
+	liveProgress liveProgressStore
+	discovery    *agentDiscovery
+	progress     bool
+	workerUsage  bool
+	*host.Connection
 }
 
-func (c *connection) sendLocked(m protocol.Message) error {
-	_ = c.ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	return c.ws.WriteJSON(m)
-}
-func (c *connection) send(m protocol.Message) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.sendLocked(m)
-}
+func (c *connection) send(m protocol.Message) error { return c.Send(m) }
 
-// Serialize lifecycle messages with the active-set snapshot. A heartbeat cannot
-// overtake a start or terminal result on this connection.
-func (c *connection) startWorker(id string) error {
-	return c.startWorkerCommand(id, "", "")
-}
-func (c *connection) startWorkerCommand(id, commandID, decisionID string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.canceledWorkers[id] {
-		return context.Canceled
-	}
-	if err := c.sendLocked(protocol.Message{Type: protocol.WorkerRunning, WorkerID: id, CommandID: commandID, DecisionID: decisionID}); err != nil {
-		_ = c.ws.Close()
-		return err
-	}
-	if c.activeWorkers == nil {
-		c.activeWorkers = make(map[string]bool)
-	}
-	c.activeWorkers[id] = true
-	return nil
-}
+func (c *connection) startWorker(id string) error { return c.StartWorker(id, "", "") }
+
 func (c *connection) finishWorker(id, status, summary string) {
 	c.finishWorkerReport(id, status, summary, nil, nil)
 }
 
 func (c *connection) finishWorkerReport(id, status, summary string, report *reportSpool, failure *protocol.WorkerFailure) {
-	// Release the write lock between chunks so heartbeats, cancellation and
-	// unrelated executions are never queued behind a large attachment.
-	var offset int64
-	digest := sha256.New()
-	if report != nil && status != "canceled" && report.err == nil {
-		reader := bufio.NewReaderSize(report.section(0, report.size), protocol.MaxReportChunkBytes+1)
-		for offset < report.size {
-			buf, err := reader.Peek(int(min(report.size-offset, protocol.MaxReportChunkBytes+1)))
-			if err != nil {
-				report.err = err
-				break
-			}
-			end := min(len(buf), protocol.MaxReportChunkBytes)
-			for end < len(buf) && !utf8.RuneStart(buf[end]) {
-				end--
-			}
-			c.mu.Lock()
-			if c.canceledWorkers[id] {
-				c.mu.Unlock()
-				break
-			}
-			err = c.sendLocked(protocol.Message{Type: protocol.WorkerReportChunk, WorkerID: id, ReportBytes: report.size, ReportOffset: offset, ReportChunk: string(buf[:end])})
-			c.mu.Unlock()
-			if err != nil {
-				_ = c.ws.Close()
-				report.err = err
-				break
-			}
-			digest.Write(buf[:end])
-			reader.Discard(end)
-			offset += int64(end)
+	frame := protocol.Message{WorkerID: id, Status: status, Log: summary, Failure: failure}
+	if report != nil && status != "canceled" {
+		if report.err == nil {
+			report.err = c.SendReport(&frame, report.section(0, report.size), report.size)
 		}
+		frame.ReportUnavailable = report.err != nil
 	}
 	c.liveProgress.remove(id)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.canceledWorkers[id] {
-		status = "canceled"
-	}
-	if status == "canceled" {
-		failure = protocol.ExecutionFailure("execution_canceled", 0, false)
-		summary = failure.Reason
-	} else if status == "failed" && failure == nil {
-		failure = protocol.LegacyFailure(summary, false)
-	}
-	frame := protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: status, Log: summary, Failure: failure}
-	if status != "canceled" && report != nil {
-		frame.ReportBytes = offset
-		frame.ReportDigest = hex.EncodeToString(digest.Sum(nil))
-		frame.ReportUnavailable = report.err != nil || offset != report.size
-	}
-	if err := c.sendLocked(frame); err != nil {
-		if c.unsentWorkerFrames == nil {
-			c.unsentWorkerFrames = map[string]protocol.Message{}
-		}
-		c.unsentWorkerFrames[id] = frame
-		_ = c.ws.Close()
-	}
-	delete(c.activeWorkers, id)
+	c.FinishWorker(frame)
 }
+
 func (c *connection) questionWorker(id string, q *protocol.WorkerQuestionPayload) {
 	c.liveProgress.phase(id, "waiting_user", q.Title+": "+q.Summary)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	frame := protocol.Message{Type: protocol.WorkerQuestion, WorkerID: id, Question: q, SessionRef: q.SessionRef}
-	if err := c.sendLocked(frame); err != nil {
-		if c.unsentWorkerFrames == nil {
-			c.unsentWorkerFrames = map[string]protocol.Message{}
-		}
-		c.unsentWorkerFrames[id] = frame
-		_ = c.ws.Close()
-	}
+	c.QuestionWorker(id, q)
 }
+
 func (c *connection) heartbeat(m protocol.Message) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.discovery != nil {
-		c.discovery.applyLatest(&m)
+		return c.Heartbeat(m, c.discovery.applyLatest)
 	}
-	ids := make([]string, 0, len(c.activeWorkers))
-	for id := range c.activeWorkers {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	m.Type = "heartbeat"
-	m.ActiveWorkerIDs = &ids
-	return c.sendLocked(m)
+	return c.Heartbeat(m, nil)
 }
 func taskDirectoryContext(c config, routerDir, approved, projectDir string) string {
 	if c.shared != nil {
@@ -1539,71 +1441,46 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	c.projectFolders(&registration)
 	osVersion := cachedOSVersion()
 	registration.OSVersion = osVersion
-	u, _ := url.Parse(c.Server)
-	if u.Scheme == "https" {
-		u.Scheme = "wss"
-	} else {
-		u.Scheme = "ws"
-	}
-	u.Path = "/ws/node"
 	token := tokens.get()
-	h := http.Header{"Authorization": []string{"Bearer " + token}}
-	ws, _, err := websocket.DefaultDialer.DialContext(ctx, u.String(), h)
-	if err != nil {
-		return err
-	}
-	defer ws.Close()
-	// A job may carry up to 50 bounded skill manifests, not their bodies.
-	ws.SetReadLimit(5 << 20)
-	conn := &connection{ws: ws, activeWorkers: map[string]bool{}, discovery: c.discovery}
-	names := []string{}
+	var names []string
 	for _, p := range *registration.AgentProbes {
 		if p.Available {
 			names = append(names, p.Engine)
 		}
 	}
 	sort.Strings(names)
-	registration.Type, registration.UserID, registration.NodeID, registration.Name = "register", c.UserID, c.NodeID, c.Name
+	registration.UserID, registration.NodeID, registration.Name = c.UserID, c.NodeID, c.Name
 	registration.Engines, registration.Capabilities = names, c.capabilities()
 	registration.NodeVersion = c.NodeVersion
-	registration.ProtocolVersion = protocol.NodeProtocol
 	if registration.ClientVersion == "" {
 		registration.ClientVersion = "1.0.2"
 	}
 	registration.SelfUpdate = c.SelfUpdate && c.DeviceType == "desktop" && (runtime.GOOS == "darwin" || runtime.GOOS == "windows")
-	conn.secretKey, err = ecdh.X25519().GenerateKey(rand.Reader)
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return errors.New("credential channel unavailable")
 	}
-	registration.SecretPublicKey = conn.secretKey.PublicKey().Bytes()
+	registration.SecretPublicKey = key.PublicKey().Bytes()
 	registration.WorkerLiveProgressSupported = true
 	registration.MessageResources = c.shared == nil || c.shared.box != nil
 	registration.ProbeAgentsSupported = c.shared == nil
 	registration.ManagedCLISupported = c.toolbox != nil
 	registration.UserCLISupported = c.shared != nil
 	registration.PiWorkerSupported = c.shared != nil && c.shared.box != nil && c.shared.box.manager.piWorker
-	if err = conn.send(registration); err != nil {
+	client, m, err := host.Dial(ctx, c.Server, token, registration)
+	if err != nil {
 		return err
 	}
-	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-	var m protocol.Message
-	if err = ws.ReadJSON(&m); err != nil {
-		return err
-	}
-	if m.Type != "registered" || m.NodeID != c.NodeID {
-		return errors.New("registration rejected")
-	}
+	conn := &connection{Connection: client, discovery: c.discovery, secretKey: key, progress: m.WorkerProgress, workerUsage: m.SupportsWorkerUsage}
 	tokens.registered.Store(true)
 	log.Printf("registered device %s (%s)", c.NodeID, strings.Join(names, ", "))
-	conn.progress = m.WorkerProgress
-	conn.workerUsage = m.SupportsWorkerUsage
 	child, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	operations := newDeviceOperations(child, c, token, conn)
 	operations.telemetry = samples
 	defer func() {
 		cancel()
-		ws.Close()
+		conn.Close()
 		wg.Wait()
 		operations.wg.Wait()
 		if m := tokens.maintenance; m != nil {
@@ -1612,44 +1489,16 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 			m.mu.Unlock()
 		}
 	}()
-	// The sampling loop owns all mutable telemetry caches. The heartbeat
-	// writer stays responsive even while a network-backed CLI is stalled.
-	var latest atomic.Pointer[protocol.Message]
 	initial := protocol.Message{
 		DetectedEngines: registration.DetectedEngines,
 		AgentProbes:     registration.AgentProbes,
 		Metrics:         registration.Metrics,
 		AgentQuotas:     registration.AgentQuotas,
 	}
-	latest.Store(&initial)
-	syncNow := make(chan struct{}, 1)
 	var folderChanges <-chan struct{}
 	if c.folders != nil {
 		folderChanges = c.folders.changed
 	}
-	wg.Go(func() {
-		ticker := time.NewTicker(15 * time.Second)
-		defer ticker.Stop()
-		refresh := func() {
-			snapshot := samples.nodeSnapshot(child, c, false)
-			latest.Store(&snapshot)
-		}
-		refresh()
-		if child.Err() != nil {
-			return
-		}
-		// Publish the initial enrichment as soon as it has completed,
-		// rather than waiting for the regular heartbeat.
-		syncNow <- struct{}{}
-		for {
-			select {
-			case <-child.Done():
-				return
-			case <-ticker.C:
-				refresh()
-			}
-		}
-	})
 	cache := &cache{root: filepath.Join(c.StateDir, "skill-cache"), origin: c.Server, token: token, tokens: tokens, client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if m := tokens.maintenance; m != nil {
 		m.mu.Lock()
@@ -1673,145 +1522,45 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 			fmt.Println("SKIFF_UPDATE disconnected", generation)
 		}()
 	}
-	// Renew the authenticated WS generation via a fresh bearer REST request.
-	// Older servers omit the generation, in which case reconnect uses the latest token.
-	if generation != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			last := token
-			renew := func() {
-				next := tokens.get()
-				if next == last {
-					return
-				}
-				body, _ := json.Marshal(map[string]string{"connection_id": generation})
-				req, err := http.NewRequestWithContext(child, "POST", c.Server+"/api/v1/nodes/"+url.PathEscape(c.NodeID)+"/renew-connection", bytes.NewReader(body))
-				if err != nil {
-					return
-				}
-				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Authorization", "Bearer "+next)
-				res, err := cache.client.Do(req)
-				if err == nil {
-					res.Body.Close()
-					if res.StatusCode == 204 {
-						last = next
-					}
-				}
-			}
-			ticker := time.NewTicker(5 * time.Second)
-			defer ticker.Stop()
-			for {
-				renew()
-				select {
-				case <-child.Done():
-					return
-				case <-tokens.updates:
-				case <-ticker.C:
-				}
-			}
-		}()
-	}
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ticker := time.NewTicker(15 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-child.Done():
-				ws.Close()
-				return
-			case <-ticker.C:
-			case <-syncNow:
-			case <-folderChanges:
-			}
-			message := *latest.Load()
+	wg.Go(func() {
+		host.Renew(child, cache.client, c.Server, c.NodeID, generation, token, tokens.get, tokens.updates)
+	})
+	return conn.Run(child, host.Loop{
+		Initial: initial, Changes: folderChanges,
+		Sample: func(ctx context.Context) protocol.Message { return samples.nodeSnapshot(ctx, c, false) },
+		Heartbeat: func(message protocol.Message) error {
 			c.projectFolders(&message)
 			message.OSVersion = osVersion
-			if samples.heartbeat(conn, message) != nil {
-				ws.Close()
-				return
-			}
-		}
-	}()
-	for {
-		_ = ws.SetReadDeadline(time.Now().Add(45 * time.Second))
-		m = protocol.Message{}
-		if err = ws.ReadJSON(&m); err != nil {
-			return err
-		}
-		if m.Type == "heartbeat" {
-			continue
-		}
-		if m.Type == "trigger_update" || m.Type == "update_idle" {
-			if !registration.SelfUpdate {
-				_ = conn.send(protocol.Message{Type: "update_status", Status: "failed", Error: "remote update unsupported"})
-			} else if m.ConnectionID == conn.generation && conn.generation != "" {
-				if m.Type == "trigger_update" {
-					fmt.Println("SKIFF_UPDATE trigger", conn.generation)
-				} else if validID.MatchString(m.RequestID) && operations.idleForUpdate() {
-					fmt.Println("SKIFF_UPDATE idle", conn.generation, m.RequestID)
+			return samples.heartbeat(conn, message)
+		},
+		Reconcile: queue.reconcile, Accept: queue.accept,
+		Dispatch: func(j protocol.Job, sealed *protocol.SecretBox) { queue.submitDispatch(j, "", sealed) },
+		Handle: func(m protocol.Message) bool {
+			if m.Type == "trigger_update" || m.Type == "update_idle" {
+				if !registration.SelfUpdate {
+					_ = conn.send(protocol.Message{Type: "update_status", Status: "failed", Error: "remote update unsupported"})
+				} else if m.ConnectionID == conn.generation && conn.generation != "" {
+					if m.Type == "trigger_update" {
+						fmt.Println("SKIFF_UPDATE trigger", conn.generation)
+					} else if validID.MatchString(m.RequestID) && operations.idleForUpdate() {
+						fmt.Println("SKIFF_UPDATE idle", conn.generation, m.RequestID)
+					}
 				}
+				return true
 			}
-			continue
-		}
-		if m.Type == "worker_workspace_cleanup" && c.shared != nil && validID.MatchString(m.WorkerID) {
-			if err := queue.cleanSharedWorkspace(child, m, tokens.get()); err != nil {
-				log.Printf("workspace cleanup deferred: %v", err)
-			}
-			continue
-		}
-		if m.Type == "retire_skill" && m.UserID == c.UserID {
-			cache.retire(m.SkillID, m.Version)
-			continue
-		}
-		if operations.handle(m) {
-			continue
-		}
-		if m.Type == protocol.WorkerReconcileResult {
-			if err := queue.reconcile(m.Reconcile); err != nil {
-				return err
-			}
-			continue
-		}
-		if m.Type == protocol.WorkerCancel {
-			if validID.MatchString(m.WorkerID) {
-				if err := queue.accept(m); err != nil {
-					return err
+			if m.Type == "worker_workspace_cleanup" && c.shared != nil && validID.MatchString(m.WorkerID) {
+				if err := queue.cleanSharedWorkspace(child, m, tokens.get()); err != nil {
+					log.Printf("workspace cleanup deferred: %v", err)
 				}
+				return true
 			}
-			continue
-		}
-		if (m.Type != "dispatch" && m.Type != protocol.WorkerResume) || m.Job == nil {
-			return errors.New("unknown message")
-		}
-		j := *m.Job
-		if !validID.MatchString(j.ID) || j.NodeID != c.NodeID || j.UserID != c.UserID {
-			continue
-		}
-		if m.Type == protocol.WorkerResume {
-			if m.WorkerID != j.ID || m.Decision == nil || len(j.ResumeHistory) == 0 || j.ResumeHistory[len(j.ResumeHistory)-1] != *m.Decision {
-				continue
+			if m.Type == "retire_skill" && m.UserID == c.UserID {
+				cache.retire(m.SkillID, m.Version)
+				return true
 			}
-		}
-		key := ""
-		if m.Type == protocol.WorkerResume {
-			key = m.Decision.QuestionID
-			if key == "" {
-				continue
-			}
-		}
-		if m.Type == protocol.WorkerResume {
-			if err := queue.accept(m); err != nil {
-				return err
-			}
-		} else {
-			queue.submitDispatch(j, key, m.SecretBox)
-		}
-	}
+			return operations.handle(m)
+		},
+	})
 }
 func main() {
 	probe := flag.Bool("probe-agents", false, "scan supported local Agent CLIs")

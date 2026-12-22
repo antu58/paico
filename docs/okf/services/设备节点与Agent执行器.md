@@ -5,6 +5,9 @@ description: "托管工具箱、工作文件夹授权、设备手动更新与额
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
+  - id: host
+    resource: "本仓库 packages/host、packages/protocol/host.go、packages/protocol/testdata/host-v1、server/host_state.go"
+    title: "节点连接、宿主协议样本与独立判定"
   - id: maintenance
     resource: "本仓库 node-runner/toolbox.go、node-runner/working_folders.go、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
     title: "本机托管、工作目录授权、额度、更新与失败协议"
@@ -46,10 +49,14 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-22T08:25:23Z"
+  at: "2026-12-22T12:34:47Z"
 ---
 
 # 节点体系与生命周期
+
+`node-runner` 通过 `packages/host` 注册、续票和发送心跳。Worker 的启动、等待、取消和终态与活跃列表共用连接写锁。进程管理、工作目录授权与命令持久化仍由执行器负责。[^host][^runner]
+
+`host_protocol=1` 的帧、HTTP 和 SSE 样本定义宿主契约，不代表已开放新接口。宿主判定区分登记、曾经配置、全部显式停用与当前就绪；浏览器、手机和未声明协议的节点不计入。该判定不接管现有登录、对话或设备路由。[^host]
 
 派派协作将可执行或协同的终端统一呈现为**「设备 / Devices」**（内部节点模型），设备登录即自动加入账户列表，并经 [工作台事件广播与通知服务](工作台事件广播与通知服务.md) 同步给同账号其他在线端：[^devices][^notify]
 
@@ -216,6 +223,7 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 [^agy-models]: `node-runner/agent_probe.go`、`node-runner/main.go`、`packages/protocol/agy.go`、`server/agy_preferences.go`、`server/devices.go`、`server/routing.go`。
 [^devices]: `server/codex_reset_credits.go`、`server/devices.go`、`server/cloud_agents.go`、`server/routing.go`、`server/workers.go`、`server/worker_decisions.go`、`server/activity_transitions.go`、`server/workspace_config.go`、`server/worker_commands.go`、`server/shared_node.go`、`server/transfers.go`、`server/device_sessions.go`、`server/quota.go`、`server/telemetry.go`、`server/node_lookup.go`、`server/migrations/001_initial.sql`、`server/browser_presence.go`、`server/notification/service.go`、`server/README.md`。
 [^container]: `node-runner/user_container.go`、`node-runner/container_turn.go`、`node-runner/shared_workspace.go`、`node-runner/user-sandbox.Dockerfile`、`node-runner/user_container_test.go`。
+[^host]: `packages/host/connection.go`、`packages/host/worker.go`、`packages/protocol/host.go`、`packages/protocol/testdata/host-v1/`、`server/host_state.go`。
 [^runner]: `node-runner/telemetry.go`、`node-runner/codex_reset_credits.go`、`node-runner/worker_report.go`、`server/task_reports.go`、`node-runner/worker_commit.go`、`node-runner/cloud_paths.go`、`node-runner/worker_summary.go`、`node-runner/project_root.go`、`node-runner/codex_reset_credits.go`、`node-runner/telemetry.go`、`node-runner/shared_host.go`、`node-runner/main.go`、`node-runner/router_bot.go`、`node-runner/worker_sessions.go`、`node-runner/worker_queue.go`、`node-runner/worker_state.go`、`node-runner/worker_skills.go`、`node-runner/proc_unix.go`、`node-runner/proc_windows.go`、`packages/protocol/protocol.go`、`packages/protocol/worker_question.go`、`packages/protocol/telemetry/`。
 [^notify]: [工作台事件广播与通知服务](工作台事件广播与通知服务.md)。
 [^live-progress]: `packages/protocol/protocol.go`、`node-runner/worker_live_progress.go`、`node-runner/worker_summary.go` 与 `server/worker_live_progress.go`。

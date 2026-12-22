@@ -381,7 +381,7 @@ func (a *app) saveMemory(ctx context.Context, call callContext, token string, i 
 	if status == "pending" {
 		return map[string]any{"queued": true, "saved": false, "status": "pending"}
 	}
-	a.publishMemorySaveStatus(context.WithoutCancel(ctx), memorySaveKey{user, bot}, call.Session, point.Action, status, count, summary)
+	a.publishMemorySaveStatus(context.WithoutCancel(ctx), memorySaveKey{user, bot}, call.Session, point.Action, status, count)
 	out := map[string]any{"queued": false, "async": false, "saved": status == "saved", "save_id": point.SaveID, "status": status, "summary": summary, "count": count}
 	if point.resultID != "" {
 		out["id"], out["rev"] = point.resultID, point.resultRev

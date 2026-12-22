@@ -329,12 +329,14 @@ func TestMemorySaveStatusSSEOnly(t *testing.T) {
 			}
 		}
 		for n, payload := range []string{
-			`{"bot_id":"bot","session_id":"session","status":"saving","changed":false}`,
-			`{"bot_id":"bot","session_id":"session","status":"saved","changed":true,"count":2,"operation":"update","summary":"长期偏好"}`,
-			`{"bot_id":"bot","session_id":"session","status":"idle","changed":false}`,
+			`{"bot_id":"bot","session_id":"session","status":"saving","changed":false,"count":0}`,
+			`{"bot_id":"bot","session_id":"session","status":"saved","changed":true,"count":2,"operation":"update"}`,
+			`{"bot_id":"bot","session_id":"session","status":"idle","changed":false,"count":0}`,
 		} {
 			e := eventbus.Event{ID: fmt.Sprint(n + 1), UserID: "a", Type: "memory.save.status", ResourceType: "session", ResourceID: "session", Payload: json.RawMessage(payload)}
-			if err := bus.Publish(ctx, e); err != nil {
+			legacyEvent := e
+			legacyEvent.Payload = json.RawMessage(strings.TrimSuffix(payload, "}") + `,"summary":"private-` + e.ID + `","memory":"private-body"}`)
+			if err := bus.Publish(ctx, legacyEvent); err != nil {
 				t.Fatal(err)
 			}
 			next(legacy, e)

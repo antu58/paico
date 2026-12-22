@@ -80,7 +80,7 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 	}
 	if selection.domains["profile"] {
 		snapshot["profile"] = readUserProfile(ctx, t, p.UserID).profile
-		var target string
+		var target *string
 		must(t.QueryRowContext(ctx, "SELECT default_upload_node_id FROM users WHERE id=$1", p.UserID).Scan(&target))
 		snapshot["default_upload_node_id"] = target
 	}

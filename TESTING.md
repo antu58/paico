@@ -43,6 +43,7 @@ python3 tests/run.py e2e/lifeline/beta-lifeline-smoke.mjs --case C1 --dry-run
 
 | 变更与风险 | 最小选测与断言 |
 | --- | --- |
+| 宿主协议与消息对账 | `go test -race -count=1 ./packages/host ./packages/protocol ./server/... ./node-runner -run '^Test(Host.*\|ExactClientMessage\|WorkspaceMemoryBoundary\|NullableUploadTarget\|LegacySourceTags\|MemorySaveStatusSSEOnly\|ConnectTwoStageRegisterAndHeartbeat)$'`。隔离 PostgreSQL 16 验证只读对账、空值上传偏好、工作台与 SSE 记忆隔离；[共用样本](packages/protocol/testdata/host-v1) 覆盖帧、HTTP、错误和事件，未接通的宿主路径仅验契约。 |
 | Go / Node 单测 | [服务](server) / [设备](node-runner) / [协议](packages/protocol) 按 Go 包和 `-run`；[对话运行时](runtime/bot-runtime) / [桌面](apps/desktop/test) 用 `--test-name-pattern` |
 | 客户端单测 | [Web](apps/web/src) 用文件名和 `-t`；[Apple](apps/mobile/ios/PaiCoTests) 用 `-only-testing`，[Android](apps/mobile/android/app/src/test) 用 `--tests` |
 | 方案 B：切模型续档与压缩（#687） | 隔离 PostgreSQL：`go test -race -count=1 ./server -run '^Test(SessionPiResume\|SessionEngineSwitchHandoff\|SessionHandoffHistoryBudget\|DeviceHandoffReceiptHistory\|HandoffHistoryBoundaries)$'`；`node --test runtime/bot-runtime/{pi-resume,pi-rpc,external-chat,memory-projection,token-usage}.test.mjs`。同绑定、同协议且窗口足够的 Pi 换模保留原生档，压缩成功保留摘要并重发记忆全页，失败不重置游标；换绑、丢档或超预算检查冷交接边界与缓存不重放。 |

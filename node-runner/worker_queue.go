@@ -70,12 +70,7 @@ func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string
 		}
 	}
 	delete(q.waiting, j.ID)
-	q.conn.mu.Lock()
-	if q.conn.activeWorkers == nil {
-		q.conn.activeWorkers = map[string]bool{}
-	}
-	q.conn.activeWorkers[j.ID] = true
-	q.conn.mu.Unlock()
+	q.conn.Track(j.ID)
 	if len(q.pending) >= workerQueueLimit && commandID == "" {
 		q.conn.liveProgress.enqueue(j.ID, j.Engine, len(q.pending)+1)
 		if sealed != nil {
@@ -104,7 +99,7 @@ func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string
 			}
 			if decisionKey != "" {
 				if err := writePrivateFile(q.config.StateDir, q.receipt(j.ID, decisionKey), []byte("handled")); err != nil {
-					_ = q.conn.ws.Close()
+					_ = q.conn.Close()
 					return
 				}
 			}
@@ -132,7 +127,7 @@ func (q *workerQueue) startLocked() {
 		if next.commandID != "" {
 			if err := q.updateCommand(j.ID, next.commandID, "started"); err != nil {
 				q.pending = append([]queuedWorker{next}, q.pending...)
-				_ = q.conn.ws.Close()
+				_ = q.conn.Close()
 				return
 			}
 		}
@@ -144,11 +139,9 @@ func (q *workerQueue) startLocked() {
 			q.runningJobs = make(map[string]protocol.Job)
 		}
 		q.runningJobs[j.ID] = j
-		q.conn.mu.Lock()
-		delete(q.conn.unsentWorkerFrames, j.ID)
-		q.conn.mu.Unlock()
+		q.conn.TakeUnsent(j.ID)
 		if next.commandID != "" {
-			if err := q.conn.startWorkerCommand(j.ID, next.commandID, next.decisionKey); err != nil {
+			if err := q.conn.StartWorker(j.ID, next.commandID, next.decisionKey); err != nil {
 				stop(nil)
 				delete(q.running, j.ID)
 				delete(q.runningJobs, j.ID)
@@ -175,14 +168,14 @@ func (q *workerQueue) startLocked() {
 					if err := writePrivateFile(q.config.StateDir, q.receipt(j.ID, next.decisionKey), []byte("handled")); err != nil {
 						// A local I/O failure cannot safely promise replay
 						// deduplication. Stop this connection.
-						_ = q.conn.ws.Close()
+						_ = q.conn.Close()
 					}
 				}
 				if question != nil {
 					q.ask(j, question)
 				}
 			}
-			frame := q.takeUnsent(j.ID)
+			frame := q.conn.TakeUnsent(j.ID)
 			if next.commandID != "" {
 				if q.canceled[j.ID] {
 					frame = nil
@@ -190,7 +183,7 @@ func (q *workerQueue) startLocked() {
 					frame = &protocol.Message{Type: protocol.WorkerQuestion, WorkerID: j.ID, Question: question, SessionRef: question.SessionRef}
 				}
 				if err := q.updateCommandOutcome(j.ID, next.commandID, "handled", frame); err != nil {
-					_ = q.conn.ws.Close()
+					_ = q.conn.Close()
 				}
 			}
 			delete(q.running, j.ID)
@@ -198,17 +191,6 @@ func (q *workerQueue) startLocked() {
 			q.startLocked()
 		})
 	}
-}
-
-func (q *workerQueue) takeUnsent(id string) *protocol.Message {
-	q.conn.mu.Lock()
-	defer q.conn.mu.Unlock()
-	m, ok := q.conn.unsentWorkerFrames[id]
-	if !ok {
-		return nil
-	}
-	delete(q.conn.unsentWorkerFrames, id)
-	return &m
 }
 
 func (q *workerQueue) ask(j protocol.Job, question *protocol.WorkerQuestionPayload) {
@@ -247,13 +229,7 @@ func (q *workerQueue) cancelLocked(id string, job *protocol.Job) {
 	q.canceled[id] = true
 	q.conn.liveProgress.remove(id)
 	delete(q.reconciling, id)
-	q.conn.mu.Lock()
-	delete(q.conn.activeWorkers, id)
-	if q.conn.canceledWorkers == nil {
-		q.conn.canceledWorkers = map[string]bool{}
-	}
-	q.conn.canceledWorkers[id] = true
-	q.conn.mu.Unlock()
+	q.conn.CancelWorker(id)
 	for i, p := range q.pending {
 		if p.job.ID == id {
 			q.pending = append(q.pending[:i], q.pending[i+1:]...)
@@ -472,12 +448,7 @@ func (q *workerQueue) restoreCommands() error {
 			}
 			if r.Outcome != nil {
 				if r.Outcome.Type == protocol.WorkerQuestion {
-					q.conn.mu.Lock()
-					if q.conn.activeWorkers == nil {
-						q.conn.activeWorkers = map[string]bool{}
-					}
-					q.conn.activeWorkers[id] = true
-					q.conn.mu.Unlock()
+					q.conn.Track(id)
 				}
 				if err := q.conn.send(*r.Outcome); err != nil {
 					return err
@@ -503,20 +474,14 @@ func (q *workerQueue) restoreCommands() error {
 	sort.SliceStable(accepted, func(i, j int) bool { return accepted[i].AcceptedAt < accepted[j].AcceptedAt })
 	q.reconciling = make(map[string]workerCommandRecord)
 	var items []protocol.WorkerReconcileItem
-	q.conn.mu.Lock()
-	if q.conn.activeWorkers == nil {
-		q.conn.activeWorkers = map[string]bool{}
-	}
 	for _, r := range accepted {
 		if _, exists := q.reconciling[r.WorkerID]; exists {
-			q.conn.mu.Unlock()
 			return errors.New("multiple accepted commands for worker")
 		}
 		q.reconciling[r.WorkerID] = r
-		q.conn.activeWorkers[r.WorkerID] = true
+		q.conn.Track(r.WorkerID)
 		items = append(items, protocol.WorkerReconcileItem{WorkerID: r.WorkerID, CommandID: r.CommandID, DecisionID: r.DecisionID, Status: "accepted"})
 	}
-	q.conn.mu.Unlock()
 	if len(items) > 0 {
 		return q.conn.send(protocol.Message{Type: protocol.WorkerReconcile, Reconcile: items})
 	}
@@ -559,9 +524,7 @@ func (q *workerQueue) reconcile(items []protocol.WorkerReconcileItem) error {
 			return err
 		}
 		delete(q.reconciling, item.WorkerID)
-		q.conn.mu.Lock()
-		delete(q.conn.activeWorkers, item.WorkerID)
-		q.conn.mu.Unlock()
+		q.conn.Untrack(item.WorkerID)
 	}
 	sort.SliceStable(ready, func(i, j int) bool { return ready[i].AcceptedAt < ready[j].AcceptedAt })
 	for _, r := range ready {

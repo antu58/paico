@@ -147,7 +147,7 @@ def boundaries(f):
 def natural(f):
     """自然讨论中自主沉淀长期习惯"""
     bot, sid = f.pair()
-    baseline = f.api.get('/bots/' + bot).get('last_memory_upkeep_at')
+    baseline = upkeep_change(f, bot)
     mark = '海风' + uid()[:6]
     f.chat(sid, f'我每周都写周报，团队一直用 {mark} 作为周报标题开头，你觉得后面放日期合适吗？')
     f.chat(sid, '日期就放后面吧，这种周报格式我以后每周都用。')
@@ -169,17 +169,21 @@ def conflict(f):
     require(new in f.memory(bot) and new in answer and old not in answer, '旧规矩覆盖新裁决')
 
 
+def upkeep_change(f, bot):
+    change = f.api.get(f'/bots/{bot}/memory').get('memory_change')
+    return change['at'] if change and change['source'] == 'upkeep' else None
+
+
 def wait_upkeep(f, bot, baseline):
     if not f.api.get('/me/memory-upkeep')['enabled']:
         raise Blocked('请在隔离环境启用自动整理')
-    path = '/bots/' + bot
     deadline = time.monotonic() + f.api.timeout
     while time.monotonic() < deadline:
-        done = f.api.get(path).get('last_memory_upkeep_at')
+        done = upkeep_change(f, bot)
         if done and done != baseline:
             return
         time.sleep(3)
-    raise Partial('观察窗口内未发生自动整理')
+    raise Partial('观察窗口内未发现自动整理提交的记忆变更')
 
 
 def load(f):
@@ -193,7 +197,7 @@ def load(f):
     page = f.memory(bot)
     require(len(page.encode()) <= 24 * 1024 and hot in page and cold not in page
             and not POINTER.search(page), '冷热分层或热页预算错误')
-    baseline = f.api.get('/bots/' + bot).get('last_memory_upkeep_at')
+    baseline = upkeep_change(f, bot)
     for phase in ('满载', '整理后'):
         start = time.monotonic()
         answer = f.chat(f.session(bot), '只从长期记忆全库检索，报出巡检站点000和174的放行码。')

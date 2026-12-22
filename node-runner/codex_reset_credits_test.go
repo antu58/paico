@@ -163,7 +163,7 @@ func TestCodexResetCreditQuotaOutranksOldSessions(t *testing.T) {
 	peer := <-accepted
 	defer peer.Close()
 	_ = peer.SetReadDeadline(time.Now().Add(5 * time.Second))
-	conn := &connection{ws: ws}
+	conn := testConnection(ws)
 	ops := newDeviceOperations(context.Background(), c, "", conn)
 	ops.telemetry = samples
 	requestID := strings.Repeat("a", 32)

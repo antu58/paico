@@ -297,6 +297,14 @@ class Harness(unittest.TestCase):
         self.assertEqual(self.cli('--dry-run')[0], 2)
         self.assertEqual(self.server.calls, [])
 
+    def test_memory_upkeep_requires_committed_change(self):
+        from api.memory.cases import upkeep_change
+        f = Mock()
+        for source, expected in [('chat', None), ('upkeep', 'now')]:
+            f.api.get.return_value = {'memory_change': {'source': source, 'at': 'now'}}
+            self.assertEqual(upkeep_change(f, 'pai'), expected)
+            f.api.get.assert_called_with('/bots/pai/memory')
+
     def test_blocked_preflight_and_missing_measurement(self):
         with patch('socket.socket.connect', side_effect=AssertionError), \
                 patch('api.common.external', side_effect=AssertionError):
