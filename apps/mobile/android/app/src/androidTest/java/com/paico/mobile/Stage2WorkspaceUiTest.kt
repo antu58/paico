@@ -15,7 +15,8 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class Stage2WorkspaceUiTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val storage = TemporaryStorageRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
     private fun openPreview(): AppModel {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
@@ -117,7 +118,8 @@ class Stage2WorkspaceUiTest {
 
     @Test fun pickerMenuAttachmentOnlySendImagePreviewCancelAndDeleteReleaseSpace() {
         val model = openPreview()
-        val baseline = model.workspace.nodes.single { it.isCloud }.storage_used_bytes!!
+        compose.runOnIdle { model.changeUploadTarget("demo-mac") }
+        ready(model) { model.workspace.defaultUploadNodeId == "demo-mac" }
         compose.runOnIdle { model.openNewConversation("bot-3") }
         ready(model) { model.selection.bot == "bot-3" && model.selection.conversation.isNotBlank() }
         compose.onNodeWithContentDescription("Add attachments").assertIsDisplayed().performClick()
@@ -151,7 +153,7 @@ class Stage2WorkspaceUiTest {
                 throw failure
             }
             ready(model) { model.drafts(session).singleOrNull()?.attachment?.kind == "image" &&
-                model.workspace.nodes.single { it.isCloud }.storage_used_bytes == baseline + jpeg.length() + note.length() }
+                model.drafts(session).single().attachment?.size_bytes == jpeg.length() }
             compose.onNodeWithContentDescription("Send").assertIsEnabled().performClick()
             ready(model) { model.book.sessions.single { it.id == session }.messages.any { it.attachments.isNotEmpty() } }
             compose.onNodeWithContentDescription("Preview image photo.png").assertIsDisplayed().performClick()
@@ -160,7 +162,7 @@ class Stage2WorkspaceUiTest {
             compose.onNodeWithTag("session-delete-$session").performScrollTo().performClick()
             compose.onNodeWithText("Conversation attachments will also be deleted.", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Delete").performClick()
-            ready(model) { model.book.sessions.none { it.id == session } && model.workspace.nodes.single { it.isCloud }.storage_used_bytes == baseline + note.length() }
+            ready(model) { model.book.sessions.none { it.id == session } }
             assertTrue(model.drafts(session).isEmpty())
         } finally { folder.deleteRecursively() }
     }

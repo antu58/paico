@@ -174,7 +174,7 @@ class HostClientTest {
             assertEquals("old", state!!.sessions.single().id)
             assertEquals("Orbit", state!!.bots.single().name)
             assertEquals("", state!!.defaultUploadNodeId)
-            assertNull(state!!.cloudSetup)
+            assertTrue(state!!.nodes.isEmpty())
             assertNull(state!!.cursor)
             assertTrue(client.failed)
             assertNull(client.sync.current)

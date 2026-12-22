@@ -64,7 +64,6 @@ internal fun nodeDetailSections(node: Node): List<NodeDetailSection> = buildList
     add(NodeDetailSection.DeviceInfo)
     if (!node.isCloud && node.showsDeviceTools) add(NodeDetailSection.ThirdPartyTools)
     if (node.isCloud || !node.isTemporary && node.supports_agents) add(NodeDetailSection.Agents)
-    if (node.isCloud && node.showsDeviceTools) add(NodeDetailSection.ThirdPartyTools)
 }
 
 internal enum class NodeDetailAction { Update, SendFile, ReceiveFolder, ResetReceiveFolder, ConnectionSettings, Terminal, Desktop, Rename, Delete }
@@ -230,59 +229,6 @@ internal fun capabilityLabels(node: Node, english: Boolean): List<String> = buil
         if (node.supports_terminal) add(if (english) "Terminal" else "终端")
         if (node.supports_remote_desktop) add(if (english) "Remote desktop" else "远程桌面")
         if (node.supports_agents) add(if (english) "Agents" else "智能体")
-    }
-}
-
-internal fun CloudUsage.usedLabel(model: AppModel): String {
-    val used = cloudStorageBytes(used_bytes)
-    return model.t("已用 $used", "$used used")
-}
-
-@Composable
-internal fun CloudStorageCard(model: AppModel) {
-    ProfileCard(model.t("个人云空间", "Personal Cloud Space")) {
-        Box(Modifier.padding(15.dp)) { CloudStorageUsage(model) }
-    }
-}
-
-@Composable
-internal fun CloudStorageUsage(model: AppModel) {
-    val usage = model.workspace.account?.cloud_storage
-    if (usage == null || usage.quota_bytes <= 0) {
-        Text(model.t("云空间用量暂不可用", "Storage usage unavailable"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
-        return
-    }
-    val colors = if (linear.dark) listOf(Color(0xFF7B86F2), Color(0xFF4EB38B), Color(0xFF262A34))
-        else listOf(Color(0xFF5E6AD2), Color(0xFF3B8F6E), Color(0xFFE5E7EE))
-    val idle = if (linear.dark) Color(0xFF4C5260) else Color(0xFFC7CCD6)
-    Column(Modifier.fillMaxWidth().testTag("storage-breakdown"), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(usage.usedLabel(model), color = linear.ink, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
-        Canvas(Modifier.fillMaxWidth().height(6.dp).clip(LinearTokens.pill)) {
-            var x = 0f
-            usage.widths(size.width, 3.dp.toPx()).forEachIndexed { i, width ->
-                drawRect(colors[i], Offset(x, 0f), Size(width, size.height))
-                x += width
-            }
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            listOf(
-                model.t("派派", "Pais") to usage.bot_used_bytes,
-                model.t("任务", "Tasks") to usage.worker_used_bytes,
-                model.t("闲置", "Free") to usage.free_bytes,
-                model.t("共", "Total") to usage.quota_bytes
-            ).forEachIndexed { i, (label, bytes) ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (i < 3) Canvas(Modifier.size(6.dp)) { drawCircle(if (i == 2) idle else colors[i]) }
-                    Text(
-                        label + " " + cloudStorageBytes(bytes),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = linear.secondary
-                    )
-                }
-            }
-        }
-        if (usage.used_bytes >= usage.quota_bytes) Text(model.t("空间已满", "Storage full"), style = MaterialTheme.typography.labelSmall, color = linear.danger)
-        else if (usage.used_bytes >= usage.quota_bytes * 0.85) Text(model.t("空间即将用尽", "Nearly full"), style = MaterialTheme.typography.labelSmall, color = linear.warning)
     }
 }
 

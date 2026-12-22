@@ -77,7 +77,6 @@ private fun sharedLabel(english: Boolean) = if (english) "Shared" else "共享"
 internal data class MetricPart(val text: String, val high: Boolean = false)
 internal data class HardwareLine(val scope: String?, val parts: List<MetricPart>)
 
-/** The host disk is independent of the account's cloud storage quota. */
 internal fun hardwareLine(node: Node, english: Boolean): HardwareLine? {
     if (!node.online || node.isCloud || node.isTemporary || node.device_type !in setOf("desktop", "server")) return null
     val m = node.metrics ?: return null
@@ -99,14 +98,7 @@ internal fun hardwareLine(node: Node, english: Boolean): HardwareLine? {
     return HardwareLine(if (m.scope == "shared") sharedLabel(english) else null, parts)
 }
 
-internal fun cloudStorageFraction(node: Node): Float? {
-    if (!node.isCloud) return null
-    val used = node.storage_used_bytes?.takeIf { it >= 0 } ?: return null
-    val total = node.storage_quota_bytes?.takeIf { it > 0 } ?: return null
-    return (used.toDouble() / total).coerceIn(0.0, 1.0).toFloat()
-}
-
-internal fun cloudStorageBytes(value: Long): String = when {
+internal fun fileSizeLabel(value: Long): String = when {
     value >= GIB -> String.format(Locale.ROOT, "%.1f GiB", value.toDouble() / GIB)
     value >= 1024 * 1024 -> String.format(Locale.ROOT, "%.1f MiB", value.toDouble() / (1024 * 1024))
     value >= 1024 -> String.format(Locale.ROOT, "%.1f KiB", value.toDouble() / 1024)

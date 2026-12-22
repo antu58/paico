@@ -161,6 +161,8 @@ class LocalChatTurnsTest {
             "CLOUD_AGENT_SETUP_REQUIRED", "当前平台默认对话智能体暂不可用，请稍后重试或联系管理员。")) {
             assertEquals(guidance, deviceFailureHint(reason))
         }
+        assertEquals("请检查设备上的智能体。" to "Check the agent on the device.",
+            deviceFailureHint("当前模型不可用，请在云端模型设置中切换模型。"))
         assertNull(deviceFailureHint("INTENT_CONFLICT"))
         assertEquals("存储空间不足，请释放空间后重试。" to "Storage is full. Free up space and try again.",
             deviceFailureHint("CLOUD_STORAGE_QUOTA_EXCEEDED"))
@@ -171,29 +173,17 @@ class LocalChatTurnsTest {
         }
     }
 
-    @Test fun executionRetryAndTargetedCatalogUseDedicatedRoutes() = runBlocking {
+    @Test fun executionRetryDoesNotFetchModels() = runBlocking {
         val paths = mutableListOf<String>()
         val repo = Repository(object : Endpoint by PreviewEndpoint(true) {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 paths.add(path)
-                if (path.endsWith("/retry")) {
-                    assertEquals("POST", method)
-                    assertEquals(json("message_id" to "real"), body)
-                    return json()
-                }
-                assertEquals("GET", method)
-                return if (path.contains('?')) json("id" to "oauth_google", "models" to emptyList<Any>())
-                    else json("accounts" to emptyList<Any>())
+                assertEquals("POST", method)
+                assertEquals(json("message_id" to "real"), body)
+                return json()
             }
         }, "fixture")
         repo.retryMessage("session", "real")
-        assertTrue(repo.cloudAgents().accounts.isEmpty())
-        assertTrue(repo.cloudModels("oauth_google", chat = true).isEmpty())
-        assertEquals(listOf("/api/v1/sessions/session/retry", "/api/v1/cloud/agents", "/api/v1/cloud/agents?account_id=oauth_google"), paths)
-        for (code in listOf("CLI_AUTH_REQUIRED", "CLI_NOT_FOUND", "CLI_MODEL_UNAVAILABLE", "CLI_QUOTA_EXHAUSTED")) {
-            assertEquals(code, CloudCode.from(ApiFailure(409, json("code" to code)))?.wire)
-            assertNotNull(cliHint(code, true))
-            assertNotEquals(cliHint(code, true), cliHint(code.lowercase(), false))
-        }
+        assertEquals(listOf("/api/v1/sessions/session/retry"), paths)
     }
 }

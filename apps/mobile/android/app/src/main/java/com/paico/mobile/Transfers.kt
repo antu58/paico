@@ -66,8 +66,8 @@ internal fun List<TransferIssue>.withoutIssue(nodeId: String) = filterNot { it.n
 
 internal fun transferStage(row: TransferRecord, english: Boolean): String {
     if (row.status == "connecting") return if (english) "Connecting directly…" else "正在建立直连…"
-    val bytes = cloudStorageBytes((row.bytes_transferred ?: 0L).coerceIn(0L, row.file_size.coerceAtLeast(0L)))
-    val total = cloudStorageBytes(row.file_size.coerceAtLeast(0L))
+    val bytes = fileSizeLabel((row.bytes_transferred ?: 0L).coerceIn(0L, row.file_size.coerceAtLeast(0L)))
+    val total = fileSizeLabel(row.file_size.coerceAtLeast(0L))
     return if (english) "Transferring ${row.percent}% ($bytes / $total)" else "传输中 ${row.percent}%（$bytes / $total）"
 }
 

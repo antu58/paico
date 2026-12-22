@@ -38,7 +38,7 @@ class AuthRenewalTest {
         })
         auth.restore()
         val writes = mapOf("/api/v1/me/profile" to json("preferred_timezone" to "Europe/Paris"),
-            "/api/v1/bots/one" to json("chat" to null), "/api/v1/cloud/preferences" to json("exec" to null))
+            "/api/v1/bots/one" to json("chat" to null))
         writes.forEach { (path, body) ->
             assertEquals(401, (runCatching { auth.request(path, "PATCH", body) }.exceptionOrNull() as ApiFailure).status)
         }

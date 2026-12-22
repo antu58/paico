@@ -189,9 +189,6 @@ class GatewayIntegrationTest {
         val initial = repository.load()
         assertNotNull(initial.account)
         assertTrue(initial.account!!.user_id.isNotBlank())
-        val engines = externalAgents.map { it.first }.toSet()
-        assertTrue(initial.nodes.single { it.isCloud }.agents.all { it.engine in engines })
-        assertTrue(repository.chatResources().accounts.all { it.id.isNotBlank() })
         val local = device.id(initial.account!!.subject)
         val registered = initial.nodes.single { it.node_id == local }
         assertTrue(registered.canTransfer)
@@ -262,7 +259,6 @@ class GatewayIntegrationTest {
         repository.markRead(session.id)
         assertFalse(repository.load().sessions.first { it.id == session.id }.needsYou)
         val payload = "Android integration attachment".toByteArray()
-        val beforeUpload = repository.load().nodes.single { it.isCloud }.storage_used_bytes!!
         val uploadKey = UUID.randomUUID().toString()
         val uploaded = repository.uploadAttachment(botId, session.id, "integration.txt", "text/plain", payload, uploadKey)
         assertEquals(uploaded, repository.uploadAttachment(botId, session.id, "integration.txt", "text/plain", payload, uploadKey))
@@ -271,10 +267,8 @@ class GatewayIntegrationTest {
         assertEquals(listOf(uploaded), otherClient.load().sessions.single { it.id == session.id }.draft_attachments)
         assertTrue(otherClient.load().sessions.single { it.id == session.id }.needsDeleteConfirmation)
         assertArrayEquals(payload, repository.attachmentContent(uploaded))
-        assertEquals(beforeUpload + payload.size, repository.load().nodes.single { it.isCloud }.storage_used_bytes)
         repository.deleteConversation(session.id)
         assertTrue(repository.load().sessions.none { it.id == session.id })
-        assertEquals(beforeUpload, repository.load().nodes.single { it.isCloud }.storage_used_bytes)
         checkAvatarCache(renewedClient, repository, secretary)
         val kept = repository.createConversation(botId)
         repository.delete("projects", p.id)
@@ -297,7 +291,6 @@ class GatewayIntegrationTest {
         val repo = Repository(client, agentDefaultsEmail)
         val initial = repo.load()
         val account = requireNotNull(initial.account)
-        assertNotNull(account.cloud_storage)
         val nodeId = "android-agent-defaults-" + UUID.randomUUID().toString().take(12)
         val frames = LinkedBlockingQueue<com.google.gson.JsonObject>()
         val http = OkHttpClient()
@@ -481,10 +474,6 @@ class GatewayIntegrationTest {
             assertTrue(socket.send(json("type" to "heartbeat", "agent_quotas" to mapOf("codex" to quota)).toString()))
             assertEquals("heartbeat", frames.poll(10, TimeUnit.SECONDS))
             fun verify(nodes: List<Node>, updated: Boolean) {
-                val cloud = nodes.single { it.isCloud }
-                assertNull(hardwareLine(cloud, true))
-                assertEquals(5 * gib, cloud.storage_quota_bytes)
-                assertNotNull(cloudStorageFraction(cloud))
                 val mobile = nodes.single { it.node_id == device.id(account.subject) }
                 assertNull(mobile.metrics)
                 assertNull(hardwareLine(mobile, true))

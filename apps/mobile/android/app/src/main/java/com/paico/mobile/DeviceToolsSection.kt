@@ -28,9 +28,8 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
         onDispose { controller.detach(presentation) }
     }
     @Composable fun toolCard(content: @Composable () -> Unit) {
-        Surface(Modifier.fillMaxWidth(), shape = if (node.isCloud) ProfileStyle.shape else LinearTokens.lg,
-            color = if (node.isCloud) ProfileStyle.card else linear.panel,
-            border = if (node.isCloud) null else linearBorder, content = content)
+        Surface(Modifier.fillMaxWidth(), shape = LinearTokens.lg, color = linear.panel,
+            border = linearBorder, content = content)
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.testTag("device-tools-heading")) {

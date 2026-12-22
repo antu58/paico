@@ -70,9 +70,9 @@ class AuditClosureTest {
         val conflict = repo.confirmExecution(session.id, repo.conversationMessages(session.id).last(), ExecutionConfirmation("demo-no-cli"))!!
         assertEquals("agent_unavailable", conflict.status)
         assertNull(conflict.engine)
-        assertTrue(conflict.options.orEmpty().any { it.id == "cloud" && it.online })
+        assertTrue(conflict.options.orEmpty().any { it.id == "demo-mac" && it.online })
         val previousSize = repo.conversationMessages(session.id).size
-        assertNull(repo.confirmExecution(session.id, repo.conversationMessages(session.id).last(), ExecutionConfirmation("cloud")))
+        assertNull(repo.confirmExecution(session.id, repo.conversationMessages(session.id).last(), ExecutionConfirmation("demo-mac")))
         val history = repo.conversationMessages(session.id)
         assertEquals(1, history.count { it.role == "user" })
         assertEquals("Stable original task", history.first().text)
