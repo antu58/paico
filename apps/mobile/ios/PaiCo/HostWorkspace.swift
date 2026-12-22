@@ -121,11 +121,11 @@ struct HostSnapshot {
             guard !node.node_id.isEmpty, devices[node.node_id] == nil else { throw invalid }
             if node.host_attached {
                 guard ["desktop", "server", "cloud"].contains(node.device_type),
-                      node.host_protocol == 1,
+                      node.host_protocol == nil || node.host_protocol == 1,
                       Self.validNodeID(node.node_id), node.host_revision?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
                       !node.host_ready || (node.online && node.host_configured && !node.all_agents_disabled) else { throw invalid }
             } else if node.host_protocol == 1 || node.host_ready || node.host_configured || node.all_agents_disabled { throw invalid }
-            if !node.host_attached || node.owned != true { node.capabilities = nil }
+            if !node.host_attached || node.host_protocol != 1 || node.owned != true { node.capabilities = nil }
             if node.device_type == "cloud" {
                 node.capabilities?.manage_cli = false
                 node.capabilities?.configure_agents = false
@@ -195,7 +195,7 @@ struct HostSnapshot {
     }
 }
 
-private struct HostPage: Decodable {
+struct HostPage: Decodable {
     enum CodingKeys: CodingKey { case host_schema_version, cursor, resync_required, onboarding, nodes, bots, default_upload_node_id }
     let cursor: String
     let snapshot: HostSnapshot?

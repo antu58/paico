@@ -36,6 +36,8 @@
         DA6110000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServersTests.swift; sourceTree = "<group>"; };
         DA6620000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenUsageTests.swift; sourceTree = "<group>"; };
         DA7130000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostSetupTests.swift; sourceTree = "<group>"; };
+        DC7130000000000000000005 = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../../packages/protocol/testdata/host-v1"; sourceTree = SOURCE_ROOT; };
+        DC7130000000000000000006 = {isa = PBXBuildFile; fileRef = DC7130000000000000000005; };
         DC7130000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostWorkspaceTests.swift; sourceTree = "<group>"; };
         DD3900000000000000000004 = {isa = PBXBuildFile; fileRef = DD3900000000000000000003; };
         DA6110000000000000000004 = {isa = PBXBuildFile; fileRef = DA6110000000000000000003; };
@@ -315,6 +317,7 @@
 				DA6620000000000000000003,
 				DA7130000000000000000003,
 				DC7130000000000000000003,
+                DC7130000000000000000005,
 				E50300000000000000000001,
                 F20000000000000000000001,
 			);
@@ -655,6 +658,7 @@
 			"buildActionMask" = 2147483647;
 			"files" = (
                 F20000000000000000000004,
+                DC7130000000000000000006,
 			);
 			"runOnlyForDeploymentPostprocessing" = 0;
 		};
