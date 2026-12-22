@@ -163,8 +163,14 @@ async function check(window){
   assert.equal(configurations.length,2);
   assert.equal(stops.length,1);
   assert.equal(read("runner-settings.json").extra,"keep");
-  // Changing the account still uses the existing stop-before-start path.
+  // Switching accounts must reject a status read already sent to the old child.
+  await configure(emptySelection);
+  const sent=new Promise(resolve=>active.stdin.once("data",resolve));
+  const pending=assert.rejects(readStatus(),/Local toolbox unavailable/);
+  await sent;
   await invoke("configureRunner",{server:connection.baseUrl,user_id:"b".repeat(32),token:"another-account",agents:emptySelection});
+  await pending;
+  await assert.rejects(readStatus(),/Local device unavailable/);
   assert.equal(configurations.length,3);
   assert.equal(stops.length,2);
   assert.equal(configurations.at(-1).user_id,"b".repeat(32));

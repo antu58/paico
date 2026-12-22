@@ -56,7 +56,8 @@ func TestManagedCLI(t *testing.T) {
 	home := isolatedAgentHome(t)
 	t.Setenv("PATH", filepath.Join(home, "bin"))
 	ctx := context.Background()
-	writeAgentFixture(t, home, "bin/codex", "#!/bin/sh\necho shadowed\n", 0700)
+	const external = "#!/bin/sh\necho shadowed\n"
+	writeAgentFixture(t, home, "bin/codex", external, 0700)
 	b := newToolbox(t.TempDir())
 	c := config{toolbox: b, Engines: map[string]engine{"codex": {Executable: filepath.Join(home, "bin/codex")}}}
 	if _, ok := resolveExecutionEngine(c, "codex"); ok {
@@ -234,6 +235,9 @@ esac
 	}
 	if p := b.probe(ctx, "codex", false, nil); p.Status != "not_installed" {
 		t.Fatal(p)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(home, "bin/codex")); string(raw) != external {
+		t.Fatal("uninstall modified the system executable")
 	}
 	if raw, _ := os.ReadFile(filepath.Join(home, ".codex/auth.json")); string(raw) != `{"fixture":true}` {
 		t.Fatal("uninstall modified credentials")

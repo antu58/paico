@@ -89,7 +89,7 @@ async function prepare({lang,desktop,managed,countOnly}) {
 
 async function check(page, platform, theme) {
   const desktop = platform==="electron", mobile = platform==="mobile" || platform==="narrow";
-  const managed = desktop !== (theme==="dark"), lang = theme==="light"?"zh":"en";
+  const managed = desktop || theme==="dark", lang = theme==="light"?"zh":"en";
   const countOnly = platform==="mobile" && theme==="light";
   const t = (zh,en) => lang==="zh"?zh:en;
   const label = platform+"-"+theme;
