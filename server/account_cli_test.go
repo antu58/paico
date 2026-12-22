@@ -95,7 +95,9 @@ func TestCloudModelAccounts(t *testing.T) {
 	call("PATCH", root+"/"+one, "updateCloudAccount", `{"name":"B"}`, 204)
 	call("POST", root+"/"+one+"/test", "testCloudAccount", "", 204)
 	call("POST", root+"/"+one+"/test", "testCloudAccount", "", 429)
-	choice := func(k string) string { return `{"chat":{"account_id":"` + k + `","model":"example"}}` }
+	choice := func(k string) string {
+		return `{"chat":{"account_id":"` + k + `","model":"example","thinking":"high"}}`
+	}
 	call("PATCH", root+"/defaults", "", choice(one), 204)
 	if p, ok := a.cloudPreference(ctx, a.db, user); ok || p.Exec != nil || !p.configured() {
 		t.Fatal("key became an execution target")

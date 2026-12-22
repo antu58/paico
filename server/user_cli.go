@@ -226,7 +226,7 @@ func (a *app) checkWorkerSelection(ctx context.Context, q querier, user, kind st
 	return p
 }
 
-func (a *app) chatChoice(ctx context.Context, raw json.RawMessage, binding *string) *chatChoice {
+func (a *app) chatChoice(ctx context.Context, raw json.RawMessage, binding *string, system bool) *chatChoice {
 	if string(raw) == "null" {
 		return nil
 	}
@@ -243,16 +243,26 @@ func (a *app) chatChoice(ctx context.Context, raw json.RawMessage, binding *stri
 		require(found, 404, notFoundAccount)
 		*binding = r.Binding
 	}
-	d.validateModels(func(refresh bool) []modelOption { return a.accountModels(ctx, providerPool, d.ID, refresh) })
+	model := d.validateModels(func(refresh bool) []modelOption { return a.accountModels(ctx, providerPool, d.ID, refresh) })
+	if system && d.Thinking == "" {
+		require(len(model.Thinking) == 0, 400, "INVALID_CLOUD_SELECTION: 请为平台默认模型指定思考强度")
+		var fields struct {
+			Thinking json.RawMessage `json:"thinking"`
+		}
+		require(json.Unmarshal(raw, &fields) == nil && fields.Thinking == nil, 400, "INVALID_CLOUD_SELECTION: 该模型不可调节思考强度，请省略 thinking")
+	}
 	return d
 }
-func (d chatChoice) validateModels(load func(bool) []modelOption) {
-	matches := func(m modelOption) bool {
-		return m.ID == d.Model && (d.Thinking == "" || slices.Contains(m.Thinking, d.Thinking))
+func (d chatChoice) validateModels(load func(bool) []modelOption) modelOption {
+	for refresh := false; ; refresh = true {
+		for _, m := range load(refresh) {
+			if m.ID == d.Model && (d.Thinking == "" || slices.Contains(m.Thinking, d.Thinking)) {
+				return m
+			}
+		}
+		// Only login catalogs and preset edits can need one revalidation.
+		require(!refresh && !keyID.MatchString(d.ID), 400, invalidSelection)
 	}
-	// API key selections use a fresh connection directory or an immutable
-	// preset. Only login catalogs and preset edits can need revalidation.
-	require(slices.ContainsFunc(load(false), matches) || !keyID.MatchString(d.ID) && slices.ContainsFunc(load(true), matches), 400, invalidSelection)
 }
 func checkSelection(ctx context.Context, t *sql.Tx, d platformChatDefaults, binding string) string {
 	if d.Engine == "agy" || d.Engine == googleID {
@@ -276,12 +286,12 @@ func (a *app) setPreferences(w http.ResponseWriter, r *http.Request, user string
 		case "chat":
 			// Older clients send both roles together. Never validate or persist their chat choice.
 			if user == providerPool {
-				patch["chat_selection"] = a.chatChoice(ctx, raw, &chatBinding)
+				patch["chat_selection"] = a.chatChoice(ctx, raw, &chatBinding, true)
 			}
 		case "exec":
 			var e *platformChatDefaults
 			patch["exec_binding"] = nil
-			if d := a.chatChoice(ctx, raw, &binding); d != nil {
+			if d := a.chatChoice(ctx, raw, &binding, user == providerPool); d != nil {
 				target := d.defaults()
 				e = &target
 				if d.ID == googleID {

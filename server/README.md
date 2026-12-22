@@ -124,7 +124,7 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 | 接口 | 契约 |
 | --- | --- |
 | `/admin/cloud-providers` | 管理账号、授权、目录与连接测试。凭据只写不返，授权会话只在管理端可查。 |
-| `PATCH /admin/cloud-providers/defaults` | 分别保存系统 `chat`、`exec`，每项为 `{account_id,model,thinking?}`，成功 204。 |
+| `PATCH /admin/cloud-providers/defaults` | 分别保存系统 `chat`、`exec`，每项含 `account_id,model`。有可选档位时必传目录内的 `thinking`（含允许的 `off`）；不可调时省略。目录核验失败不写入，成功 204。 |
 | `GET /cloud/agents`、`GET /chat-resources` | 保留 `chat`、`exec` 和继承标志。另返回安全来源、`default_exec`、`catalog_revision` 与[生效摘要](../docs/okf/services/云端模型与受控登录.md#生效摘要与缓存)。带 `bot_id` 只读本人派派的对话目标；带 `account_id` 读取模型、档位及省略档位时的对话和执行解析。 |
 | `PATCH /cloud/preferences` | 仅写 `exec:{account_id,model,thinking?}`，`exec:null` 恢复平台推荐，省略保留。兼容旧客户端：忽略 `chat`，仅传 `chat` 也返回 204，不写入。 |
 | `PATCH /bots/{id}` | 仅覆盖该派派的 `chat:{account_id,model,thinking?}`；`chat:null` 跟随平台推荐。 |

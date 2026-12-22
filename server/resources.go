@@ -202,7 +202,7 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 		a.cloudAgentSyncMu.RLock()
 		defer a.cloudAgentSyncMu.RUnlock()
 		defer a.cliSettingsLocks.lock(p.UserID)()
-		choice = a.chatChoice(ctx, i["chat"], &binding)
+		choice = a.chatChoice(ctx, i["chat"], &binding, false)
 	}
 	if t == "bots" || t == "skills" {
 		defer a.quotaWriteLock(ctx, p.UserID)()

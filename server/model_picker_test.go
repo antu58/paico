@@ -112,10 +112,10 @@ func TestModelPickerContract(t *testing.T) {
 	}
 	choice := func(key, effort string) chatChoice { return chatChoice{key, "m", effort} }
 	defaults := func(key string) {
-		admin("PATCH", "/defaults", string(mustJSON(map[string]any{"chat": choice(key, ""), "exec": choice(key, "off")})), 204)
+		admin("PATCH", "/defaults", string(mustJSON(map[string]any{"chat": choice(key, "medium"), "exec": choice(key, "off")})), 204)
 	}
 	set := func(key string) {
-		callPlatform(t, a, "PATCH", "/api/v1/bots/"+bot, "update_bots", string(mustJSON(map[string]any{"chat": choice(key, "")})), false, 200)
+		callPlatform(t, a, "PATCH", "/api/v1/bots/"+bot, "update_bots", string(mustJSON(map[string]any{"chat": choice(key, "medium")})), false, 200)
 		callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", string(mustJSON(map[string]any{"exec": choice(key, "off")})), false, 204)
 	}
 	events := func(user, kind, key string) int {
@@ -135,7 +135,7 @@ func TestModelPickerContract(t *testing.T) {
 		return after
 	}
 	v := change("defaults", false, func() { defaults(one) })
-	if v.Chat.Thinking != (thinkingResolution{"auto", "medium"}) || v.Bot != v.Chat || v.Current != v.Platform || v.Current.Thinking != (thinkingResolution{"explicit", "off"}) {
+	if v.Chat.Thinking != (thinkingResolution{"explicit", "medium"}) || v.Bot != v.Chat || v.Current != v.Platform || v.Current.Thinking != (thinkingResolution{"explicit", "off"}) {
 		t.Fatal(v)
 	}
 	set(one)
@@ -218,9 +218,11 @@ func TestModelPickerReconnect(t *testing.T) {
 	read := func() map[string]any {
 		return platformObject(t, callPlatform(t, a, "GET", directoryRoot, "listUserCloudAgents", "", false, 200))
 	}
-	set := func(model string) {
-		d := chatChoice{googleID, model, ""}
+	set := func(model, level string) {
+		d := chatChoice{googleID, model, level}
 		callPlatform(t, a, "PATCH", providerRoot+"/defaults", "", string(mustJSON(map[string]any{"chat": d, "exec": d})), true, 204)
+		// Recreate pre-mandatory defaults to exercise legacy omitted-level resolution.
+		exec(ctx, a.db, `UPDATE users SET cloud_preferences=cloud_preferences#-'{chat_selection,thinking}'#-'{exec_selection,thinking}' WHERE id=$1`, providerPool)
 	}
 	bus, hub := &eventbus.Memory{}, &notification.Hub{}
 	go hub.Run(ctx, bus)
@@ -241,7 +243,7 @@ func TestModelPickerReconnect(t *testing.T) {
 	}
 	conn, scan := open()
 	go eventbus.RunOutbox(ctx, a.db, bus)
-	set("plain")
+	set("plain", "high")
 	seen := false
 	for scan.Scan() {
 		if !strings.HasPrefix(scan.Text(), "data: ") {
@@ -262,7 +264,7 @@ func TestModelPickerReconnect(t *testing.T) {
 	if !strings.Contains(string(mustJSON(v["effective_chat"])), `"state":"provider_default"`) {
 		t.Fatal(v)
 	}
-	set("family")
+	set("family", "high")
 	queueEventually(t, func() bool {
 		return !exists(ctx, a.db, "SELECT FROM event_outbox WHERE user_id=$1 AND payload IS NOT NULL", user)
 	})
@@ -277,7 +279,7 @@ func TestModelPickerReconnect(t *testing.T) {
 		t.Fatal(bad)
 	}
 	incomplete.Store(false)
-	set("gemini-pro-orchestrator")
+	set("gemini-pro-orchestrator", "")
 	if !strings.Contains(string(mustJSON(read()["effective_exec"])), `"state":"unsupported"`) {
 		t.Fatal("orchestrator should be unsupported")
 	}

@@ -68,7 +68,8 @@ function ModelField({label,placeholder,value,options,disabled,loading,select}:{
   </Field>;
 }
 
-type Picker = Editor & {title:string;value?:CloudSelection|null;role?:"chat"|"exec";save:(chat:CloudSelection|null)=>Promise<boolean>};
+type AdminModel = CloudModel & Partial<Record<"chat_thinking"|"exec_thinking",{state:string;value?:string}>>;
+type Picker = Editor & {title:string;value?:CloudSelection|null;role:"chat"|"exec";save:(chat:CloudSelection|null)=>Promise<boolean>};
 function ModelPicker({client,lang,title,value,role,save,close,source}:Picker & {
   source:ReturnType<typeof useCatalog>;
 }) {
@@ -108,13 +109,17 @@ function ModelPicker({client,lang,title,value,role,save,close,source}:Picker & {
   },[snapshot]);
   const outdated=!!snapshot&&snapshot===expired;
   const rows=outdated?[]:snapshot?.rows??[];
-  const model=rows.find(m=>m.id===choice?.model);
-  const levels=model?.thinking??[];
+  const model:AdminModel|undefined=rows.find(m=>m.id===choice?.model);
   const loading=!!key&&!offline&&!response&&(attempt>0||!fresh(snapshot));
-  const locked=saving||offline||reading||!!failure;
-  const ready=!!account&&!locked&&!loading&&!response?.error;
-  const valid=draft===null ? !saving&&!offline : ready&&model&&(!choice?.thinking||levels.includes(choice.thinking));
   const err=failure||response?.error;
+  const ready=!!account&&!offline&&!reading&&!loading&&!err;
+  const levels=ready&&Array.isArray(model?.thinking)?intensity(model):[];
+  const resolution=model?.[`${role}_thinking`];
+  // An unknown omitted-level resolution does not invalidate a verified list of explicit levels.
+  const unknown=!!err||outdated||!!model&&!levels.length&&(resolution?.state==="unknown"||!!model.thinking?.length);
+  const level=[choice?.thinking,resolution?.state==="auto"?resolution.value:undefined,"medium"].find(v=>v&&levels.includes(v))??levels[0];
+  const selection=ready&&model&&!unknown?modelSelection(account.id,model,level):undefined;
+  const valid=!saving&&!offline&&(draft===null||!!selection);
   const needAccount=!!failure||!account;
   const code=cloudErrorCode(err);
   const reconnect=code==="CLI_AUTH_REQUIRED"||code==="CLOUD_ACCOUNT_NOT_FOUND";
@@ -129,18 +134,18 @@ function ModelPicker({client,lang,title,value,role,save,close,source}:Picker & {
     :response?.error?snapshot?t("模型未能刷新，显示上次结果","Could not refresh. Showing previous models."):t("模型加载失败","Failed to load models")
     :!rows.length?t("暂无可用模型","No models available")
     :choice?.model&&!model?t(`原模型 ${choice.model} 已不可用，请重新选择`,`Model ${choice.model} is unavailable. Choose another.`)
-    :choice?.thinking&&!levels.includes(choice.thinking)?t(`原思考深度 ${choice.thinking} 已不可用，请重新选择`,`Thinking level ${choice.thinking} is unavailable. Choose again.`):"";
+    :unknown?t("无法核实思考强度","Could not verify thinking effort"):"";
   function edit(next:CloudSelection|null){set(next);report("");}
   async function submit(){
     if(!valid)return;
     pending(true);report("");
-    try{if(await save(choice??null)&&live.current)close();}
+    try{if(await save(selection??null)&&live.current)close();}
     catch(e){
       if(!live.current)return;
       cache.invalidate(e,key);
       if(key&&cloudErrorCode(e)==="INVALID_CLOUD_SELECTION"){
         retry(x=>x+1);
-      }else if(key&&(cloudErrorStatus(e)===401||["CLOUD_ACCOUNT_NOT_FOUND","CLI_AUTH_REQUIRED"].includes(cloudErrorCode(e)??""))){
+      }else if(key&&([401,503].includes(cloudErrorStatus(e)??0)||["CLOUD_ACCOUNT_NOT_FOUND","CLI_AUTH_REQUIRED","CLOUD_DIRECTORY_DENIED"].includes(cloudErrorCode(e)??""))){
         receive({key,attempt,error:e});
       }else report(cloudError(e,lang));
     }
@@ -154,32 +159,28 @@ function ModelPicker({client,lang,title,value,role,save,close,source}:Picker & {
     <button className="primary" disabled={!valid} onClick={submit}>{saving?<span className="cloud-spinner" aria-label={t("保存中","Saving")}/>:t("保存","Save")}</button>
   </>}>
     <div className="cloud-fields cloud-picker">
-      {role&&<p className="cloud-hint">{role==="chat"?t("派派默认使用这个模型回复你的消息。","Pai uses this model to reply to your messages by default."):
-        t("派派默认使用这个模型在云电脑上执行任务。","Pai uses this model for cloud tasks by default.")}</p>}
       <ModelField label={t("账号","Account")} value={account?.id} loading={reading&&!offline}
         placeholder={reading?wait:options.length?notSelected:t("无可用账号","No accounts available")}
-        options={options.map(a=>[a.id,displayName(a),loginSlot(a)?a.provider:undefined])} disabled={!!locked||(options.length===1&&!!account)} select={id=>{
+        options={options.map(a=>[a.id,displayName(a),loginSlot(a)?a.provider:undefined])} disabled={saving||offline||reading||!!failure||(options.length===1&&!!account)} select={id=>{
           const next=options.find(a=>a.id===id);
           if(!next||next===account)return;
           if(key&&choice)drafts.current.set(key,choice);
           receive(undefined);retry(0);edit(drafts.current.get(directoryKey(next))??{account_id:id,model:""});
         }}/>
-      <ModelField label={t("模型","Model")} value={model?.id} loading={loading} disabled={!ready}
+      <ModelField label={t("模型","Model")} value={model?.id} loading={loading} disabled={saving||!ready}
         placeholder={loading?choice?.model||wait:rows.length?notSelected:"—"} options={rows.map(m=>[m.id,m.id])} select={id=>{
           const next=rows.find(m=>m.id===id);
           if(next&&account&&next!==model)edit(modelSelection(account.id,next));
         }}/>
-      <ModelField label={t("思考深度","Thinking")} disabled={!ready||!levels.length}
-        placeholder={loading?wait:model?levels.length?notSelected:t("不支持","Not supported"):"—"}
-        value={levels.length&&(!choice?.thinking||levels.includes(choice.thinking))?choice?.thinking??"":undefined}
-        options={levels.length?[["",t("默认","Default")],...levels.map((v):[string,string]=>[v,thinkingLabel(v,lang)])]:[]}
+      <ModelField label={t("思考强度","Thinking effort")} disabled={saving||!levels.length}
+        placeholder={loading?wait:unknown?t("暂时未知","Temporarily unknown"):model?t("不可调节","Not adjustable"):"—"}
+        value={level} options={levels.map(v=>[v,thinkingLabel(v,lang)])}
         select={level=>{if(account&&model)edit(modelSelection(account.id,model,level));}}/>
       {problem&&<div role="alert" className="cloud-error">{problem}
-        {!offline&&(needAccount||response?.error||empty)?<button className="secondary" disabled={saving} onClick={needAccount?source.retry:()=>retry(x=>x+1)}>{empty?t("刷新","Refresh"):t("重试","Retry")}</button>
-          :ready&&model&&!levels.length&&choice?.thinking&&<button className="secondary" onClick={()=>edit(modelSelection(account!.id,model))}>{t("恢复默认","Use default")}</button>}
+        {!offline&&(needAccount||unknown||empty)&&<button className="secondary" disabled={saving} onClick={needAccount?source.retry:()=>retry(x=>x+1)}>{empty?t("刷新","Refresh"):t("重试","Retry")}</button>}
       </div>}
       {saveError&&<div role="alert" className="cloud-error">{saveError}</div>}
-      {choice&&value&&(!role||!catalog?.[`${role}_inherited`])&&<button className="secondary" disabled={saving} onClick={()=>edit(null)}>{role&&catalog?.chat_inherited===undefined?t("清除","Clear"):t("跟随默认","Follow default")}</button>}
+      {choice&&value&&<button className="secondary" disabled={saving} onClick={()=>edit(null)}>{t("清除模型","Clear model")}</button>}
     </div>
   </Modal>;
 }
