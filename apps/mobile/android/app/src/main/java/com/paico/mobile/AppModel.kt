@@ -224,7 +224,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     private var repository: Repository? = null
     internal val deviceTools = DeviceToolsController(viewModelScope)
-    private var toolNetworkAvailable by mutableStateOf(true)
+    internal var toolNetworkAvailable by mutableStateOf(true)
+        private set
 
     internal fun setToolNetworkAvailable(available: Boolean) {
         toolNetworkAvailable = available
@@ -2877,7 +2878,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             message.quote?.message_id == turn.reply?.id &&
             (message.clientMessageId == null || message.clientMessageId == turn.key) &&
             reply.str("message_id").let { it.isEmpty() || it == message.id })
-        val base = current ?: checkNotNull(projection?.takeIf { sessionDraft(turn.target) != null })
+        val base = current ?: checkNotNull(sessionDraft(turn.target)?.let { projection ?: it.render() })
         val liveTurn = liveChatStreams.entries[id]?.takeUnless { it.ended }?.stream?.turnId
         val summary = projection?.takeUnless { current != null && current.updatedAt > it.updatedAt } ?: base
         val known = base.messages.any { it.id == message.id || it.role == "user" && it.clientMessageId == turn.key }
@@ -2959,34 +2960,38 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
 
     internal fun retrySend(key: String) {
         val (next, turn) = outbox.retry(key) ?: return
-        if (repository == null || turn.account != draftAccountScope) return
+        if (repository == null || turn.account != draftAccountScope || selection != turn.target ||
+            workspace.bots.none { it.id == turn.target.bot && it.deletingAt.isEmpty() }) return
+        val row = book.sessions.find { it.id == turn.id && it.botId == turn.target.bot }
+            ?: sessionDraft(turn.target)?.render() ?: return
+        if (row.closedAt.isNotEmpty() || row.deletingAt.isNotEmpty() || turn.matches(row)) return
+        if (!toolNetworkAvailable) {
+            showOperationToast("网络未连接，请联网后重发。", "You’re offline. Reconnect before resending.", error = true)
+            return
+        }
         if (turn.reply != null && !currentReply(turn.id, turn.reply)) return
         outbox = next
         sessionDraft(turn.target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(submitting = true)) }
         deliver(turn)
     }
 
-    private fun rejectSend(turn: LocalSend, conflict: Boolean) {
+    private fun rejectSend(turn: LocalSend) {
         outbox = outbox.finish(turn)
         val draft = sessionDraft(turn.target)
         val text = draft?.text?.ifEmpty { turn.text }.orEmpty()
         val slots = (drafts(turn.id) + turn.slots).distinctBy { it.attachment?.id ?: it.deviceFile?.key ?: it.localId }
-        if (draft != null && conflict) {
-            val key = draft.key
-            val replacement = NewSessionDraft(if (key.delegationId.isBlank()) key else key.copy(delegationId = newDraftSessionId()), text = text)
-            newSessionDrafts = newSessionDrafts.remove(draft).put(replacement)
-            setDrafts(turn.id, emptyList())
-            setDrafts(replacement.draftSessionId, slots)
-            if (selection == turn.target) updateSelection(replacement.selection)
-        } else {
-            if (draft != null) newSessionDrafts = newSessionDrafts.put(draft.copy(text = text, submitting = false))
-            else realTextDrafts = turn.submission.restore(realTextDrafts, textRevisions[turn.id])
-            setDrafts(turn.id, slots)
-        }
+        if (draft != null) newSessionDrafts = newSessionDrafts.put(draft.copy(text = text, submitting = false))
+        else realTextDrafts = turn.submission.restore(realTextDrafts, textRevisions[turn.id])
+        setDrafts(turn.id, slots)
     }
 
     private fun deliver(turn: LocalSend) = launchChat(turn.target) { repo, id ->
         if (!outbox.owns(turn)) return@launchChat
+        if (!toolNetworkAvailable) {
+            outbox = outbox.fail(turn, LocalSend.Failure.Offline)
+            sessionDraft(turn.target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(submitting = false)) }
+            return@launchChat
+        }
         try {
             val reply = kotlinx.coroutines.withTimeout(15_000) { turn.post(repo) }
             if (!outbox.owns(turn) || repository !== repo) return@launchChat
@@ -2997,48 +3002,51 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             currentCoroutineContext().ensureActive()
             if (repository !== repo || !outbox.owns(turn)) return@launchChat
             val failure = e as? ApiFailure
-            if (turn.reply != null && e !is SessionExpired) {
+            val code = failure?.chatCode
+            val saved = failure?.body?.takeIf { it.str("session_id") == id }?.str("message_id").orEmpty()
+            val hostOffline = failure?.status == 409 && code == "PAI_HOST_OFFLINE"
+            val uncertain = uncertainAdmission(e)
+            if (uncertain || saved.isNotBlank() || failure?.status == 409 && !hostOffline) {
                 try {
                     kotlinx.coroutines.withTimeout(5_000) {
-                        syncWorkspace(repo, requestedSessions = setOf(id), forceProjects = true, background = true)
+                        val hit = if (uncertain && saved.isBlank()) try {
+                            repo.findAdmission(turn)
+                        } catch (_: Exception) { currentCoroutineContext().ensureActive(); null } else null
+                        if (repository !== repo || !outbox.owns(turn)) return@withTimeout
+                        if (hit != null) {
+                            mergeChatReceipt(repo, turn, json("session_id" to id, "message" to hit))
+                            if (turn.reply != null && repository === repo) acceptReply(turn)
+                            requestWorkspaceSync(sessionIds = setOf(id), refreshProjects = turn.reply != null)
+                        } else syncWorkspace(repo, requestedSessions = setOf(id), forceProjects = turn.reply != null, background = true)
                     }
                 } catch (_: Exception) { currentCoroutineContext().ensureActive() }
                 if (repository !== repo || !outbox.owns(turn)) return@launchChat
-                if (failure?.status == 409) {
-                    outbox = outbox.finish(turn)
-                    showOperationToast("消息已更新，请核对后再回复。", "Message changed. Review before replying.", error = true)
-                } else outbox = outbox.fail(turn)
+            }
+            if (saved.isNotBlank()) {
+                // A persisted input belongs to the assistant retry path even if the read failed.
+                val base = book.sessions.firstOrNull { it.id == id && it.botId == turn.target.bot } ?: sessionDraft(turn.target)?.render()
+                if (base != null && base.messages.none { it.id == saved }) {
+                    val sent = turn.bubble.copy(id = saved, status = "sent", quote = turn.reply?.let { MessageQuote(it.id) })
+                    val used = base.copy(messages = base.messages + sent)
+                    book = book.copy(sessions = book.sessions.filterNot { it.id == id } + used)
+                    promoteDraft(used)
+                }
+                if (turn.reply != null) acceptReply(turn)
+                outbox = outbox.finish(turn)
+                requestWorkspaceSync(sessionIds = setOf(id))
                 return@launchChat
             }
-            val code = failure?.body?.let { it.str("code").ifBlank { it.str("error") } }
-            val stopped = failure?.status == 409 && code == "session was reset or deleted"
-            val saved = failure?.body?.takeIf { it.str("session_id").ifBlank { id } == id }?.str("message_id").orEmpty()
-            if (uncertainAdmission(e) || saved.isNotBlank() || stopped) {
-                try {
-                    kotlinx.coroutines.withTimeout(5_000) { syncWorkspace(repo, requestedSessions = setOf(id), background = true) }
-                } catch (_: Exception) { currentCoroutineContext().ensureActive() }
-                if (repository !== repo || !outbox.owns(turn)) return@launchChat
-                if (saved.isNotBlank() || stopped) {
-                    if (saved.isNotBlank() && !stopped) {
-                        // A persisted failure owns a real message ID even when the read is offline.
-                        // It must use /retry, never replay the original /chat.
-                        val base = book.sessions.firstOrNull { it.id == id && it.botId == turn.target.bot } ?: sessionDraft(turn.target)?.render()
-                        if (base != null && base.messages.none { it.id == saved }) {
-                            val sent = turn.bubble.copy(id = saved, status = "sent")
-                            val used = base.copy(messages = base.messages + sent)
-                            book = book.copy(sessions = book.sessions.filterNot { it.id == id } + used)
-                            promoteDraft(used)
-                        }
-                    }
-                    outbox = outbox.finish(turn)
-                    requestWorkspaceSync(sessionIds = setOf(id))
-                } else outbox = outbox.fail(turn)
+            if (hostOffline || uncertain) {
+                outbox = outbox.fail(turn, if (hostOffline) LocalSend.Failure.HostOffline else LocalSend.Failure.Unconfirmed)
                 sessionDraft(turn.target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(submitting = false)) }
                 return@launchChat
             }
-            rejectSend(turn, code == "SESSION_ID_CONFLICT")
+            if (turn.reply == null) rejectSend(turn) else outbox = outbox.finish(turn)
             if (code == CloudCode.SetupRequired.wire) refreshCloudWorkspace()
-            if (failure?.status == 409 && code in setOf("session busy", "session is busy")) return@launchChat
+            else if (failure?.status == 409) {
+                showOperationToast("消息未发送，请核对会话和内容。", "Message not sent. Check the conversation and content.", error = true)
+                return@launchChat
+            }
             throw e
         }
         if (repository === repo) requestWorkspaceSync(refreshProjects = turn.reply != null, sessionIds = setOf(id))

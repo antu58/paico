@@ -2,6 +2,14 @@
 
 从根目录执行。先按[变更影响](../../TESTING.md)选业务脚本，局部改动只运行目标平台、视口和状态。预览和拦截只验交互，后端写入、真实问答另按[接口选测](../api/README.md)核对。改公共组件补代表调用方，不用全量后过滤截图。新增高频路径或修复问题时，在原脚本增加可独立选择的断言和失败反例。
 
+## 消息发送失败与重发（710）
+
+仅用隔离夹具。Web 和 Electron 预览运行 `node tests/ui/chat/chat-queue-browser.audit.cjs resend`，实拍中英深浅、键盘取消、重发和新草稿。正式 Web 构建按 [回环脚本](workspace/workspace-live-browser.audit.cjs) 文件头准备，用 `SKIFF_QA_OUTBOX_ONLY=1` 或 `SKIFF_QA_DRAFT_ONLY=1` 各跑一次。Web 单测选 `npm --prefix apps/web test -- src/App.test.tsx src/api/remote.test.ts -t '710 |chat reply|keeps failed sends|queues real rows'`。
+
+Apple 选 `PaiCoUITests/test710ResendConfirmation`、`PaiCoTests/testOptimisticOutboxNativeScreens` 和 `ChatReplyTests/testRetryAndAdmission`。Android 选 `UnusedSessionUiTest#optimisticSendFailureRetryAndTargetedRefresh`、`ChatReplyUiTest#retrySameIntent` 和 `LocalChatTurnsTest`。手机和平板分别核对红色感叹号与气泡中心对齐、确认框、取消、断线重连不自发、同键单次重发。宿主离线用合成 409 验证，实际服务准入需另验。
+
+精确对账选 Web 的 `710 reads only the matching admission` 和 `710 never replays`，Apple 的 `ChatReplyTests/test710KeyLookupAndLegacyPaging` 和 `test710ChatDoesNotReplayOn401`，Android 的 `LocalChatTurnsTest.exactAdmissionAndLegacyPaging`、`AuthRenewalTest.rejectedChatDoesNotRefreshAndReplay`、`ChatReplyUiTest#lostReceipt`。检查原会话原键、忽略过滤的旧服务、游标重复、空结果、404 和 401。只读查询和分页参数互斥，不得触发聊天 POST。
+
 ## 手机对话运行状态
 
 用隔离预览和下文的 Playwright 环境执行 `node tests/ui/chat/chat-queue-browser.audit.cjs running`。设 `SKIFF_QA_SURFACE=chrome` 或 `electron` 可单选。检查两组活动、草稿引用、选区、滚动位置、逐项停止和宽窄切换。窄窗口 Electron 仍用浮层。触控跳转另选 `tests/ui/tasks/task-return-browser.audit.cjs`。

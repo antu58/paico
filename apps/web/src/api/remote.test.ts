@@ -27,6 +27,55 @@ describe("chat reply",()=>{
     const request={session_id:"s",content:"Details",agent_id:"",client_message_id:"stable",reply:replyTarget(source),delivery:"interrupt" as const};
     return {api,request,posts,reads,message};
   }
+  it.each(["exact","legacy","loop","missing","empty"])("710 reads only the matching admission (%s)",async mode=>{
+    const {api}=await load("message");
+    const session=(await api.sync!()).sessions[0];
+    const item={id:"saved",session_id:"s",role:"user",client_message_id:"a+b",quote:{message_id:"original"},content:"Details"};
+    const paths:string[]=[];
+    vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
+      expect(init.method).toBe("GET");
+      if(url.includes("/workspace/delta"))return Response.json({cursor:"next",sessions:[{id:"s",bot_id:"bot",messages:[]}]});
+      paths.push(url);
+      if(mode==="missing")return new Response(null,{status:404});
+      if(mode==="empty")return Response.json({items:[],has_more:false});
+      if(mode==="exact"||mode==="legacy"&&paths.length===2)return Response.json({items:[item],has_more:false});
+      return Response.json({items:[{...item,client_message_id:"other"},{...item,session_id:"other"},
+        {...item,role:"assistant"},{...item,quote:null}],has_more:true,next_before_cursor:"c+d"});
+    });
+    const result=await api.sync!({admission:{session,key:"a+b",quote:"original"},sessionIds:["s"]});
+    const base="/api/v1/sessions/s/messages?";
+    expect(paths).toEqual([base+"client_message_id=a%2Bb",...(["legacy","loop"].includes(mode)?[base+"message_limit=30&before_cursor=c%2Bd"]:[])]);
+    expect(result.sessions[0].messages.filter(m=>m.message_id==="saved")).toHaveLength(["exact","legacy"].includes(mode)?1:0);
+  });
+  it("710 never replays plain chat on 401",async()=>{
+    const {api,request}=await load("message");
+    const calls:string[]=[];
+    vi.stubGlobal("fetch",async(url:string)=>{calls.push(url);return new Response(null,{status:401});});
+    await expect(api.send({...request,reply:undefined},()=>{})).rejects.toMatchObject({status:401});
+    expect(calls).toEqual(["/api/v1/bots/bot/chat"]);
+  });
+  it("710 preserves Core codes, filters gateway errors and rejects mismatched receipts",async()=>{
+    const {api,request}=await load("message");
+    const onAccepted=vi.fn();
+    const post=()=>api.send({...request,onAccepted},()=>{});
+    for(const [status,body,code] of [
+      [503,{code:"HTTP_503",error:"bad_gateway"},"HTTP_503"],
+      [503,{error:"identity_unavailable"},"identity_unavailable"],
+      [409,{error:"PAI_HOST_OFFLINE"},undefined],
+      [409,{code:"PAI_HOST_OFFLINE",error:"secret"},"PAI_HOST_OFFLINE"],
+      [502,null,undefined]
+    ] as const){
+      vi.stubGlobal("fetch",async()=>body?Response.json(body,{status}):new Response(null,{status}));
+      await expect(post()).rejects.toMatchObject({status,code});
+    }
+    for(const patch of [{client_message_id:"wrong"},{role:"assistant"},{quote:{message_id:"wrong"}},{id:"other"}]){
+      vi.stubGlobal("fetch",async()=>Response.json({queued:true,session:{id:"s",bot_id:"bot"},message_id:"answer",
+        message:{id:"answer",role:"user",quote:{message_id:"original"},...patch}},{status:202}));
+      await expect(post()).rejects.toThrow("Invalid chat receipt");
+    }
+    expect(onAccepted).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["question","item-decision",7],["question","worker-decision",undefined],
     ["message","item-decision",undefined],["message",undefined,undefined],
@@ -570,7 +619,7 @@ it("ignores legacy items, answers the bound task and distinguishes approval expi
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/workspace?message_limit=48")return Response.json({items});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/bots/bot/chat")return Response.json({code:"APPROVAL_EXPIRED",message_id:"turn"},{status:chatStatus});
+    if(path==="/api/v1/bots/bot/chat")return Response.json({code:"APPROVAL_EXPIRED",session_id:"s",message_id:"turn"},{status:chatStatus});
     writes.push([path,init.method,JSON.parse(String(init.body))]);
     return new Response(null,{status:204});
   });

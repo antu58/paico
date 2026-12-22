@@ -65,7 +65,7 @@ import {
   Thinking,
 } from "./ui";
 import { activeOutgoingCollaborations, chatMessages, decisionRef, deviceRequestId, isActiveWorker, sessionWorkers, sessionDisplayTitle } from "../api/sessions";
-import { Popover } from "./overlays";
+import { DialogSurface, Popover } from "./overlays";
 
 import { cardStatus, CollaborationCard, ActivityDisclosure } from "./CollaborationCard";
 import { markdownSummary } from "./markdownSummary";
@@ -110,6 +110,32 @@ function MemoryChange({change, lang, phone}: {phone:boolean; change: Bot["memory
   if (phone) return <small className="memory-change"><History size={16}/>{zh?"记忆更新":"Memory"}
     <span>{detail}</span></small>;
   return <small className="memory-change">{zh?"记忆更新：":"Memory: "}{detail}</small>;
+}
+
+function SendFailure({reason,offline,zh,retry}:{reason:LocalTurn["failed"];offline?:boolean;zh:boolean;retry:()=>void}) {
+  const [confirming,setConfirming]=useState(false);
+  return <>
+    <button type="button" className="send-failure" aria-label={zh?"发送失败":"Send failed"}
+      aria-haspopup="dialog" onClick={()=>setConfirming(true)}>
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+        <circle cx="9" cy="9" r="9" fill="currentColor"/>
+        <path d="M9 4.4v5.4" stroke="white" strokeWidth="1.9" strokeLinecap="round"/>
+        <circle cx="9" cy="13.1" r="1.09" fill="white"/>
+      </svg>
+    </button>
+    {confirming && <DialogSurface className="resend-dialog" labelledBy="resend-title" close={()=>setConfirming(false)}>
+      <h2 id="resend-title">{zh?"发送失败":"Send failed"}</h2>
+      <p>{offline||navigator.onLine===false
+        ? (zh?"网络未连接，请联网后重发。":"You’re offline. Reconnect before resending.")
+        : reason==="offline" ? (zh?"发送时网络未连接，要重发吗？":"You were offline. Resend this message?")
+        : reason==="hostOffline" ? (zh?"派派所在的设备已离线，请在设备上线后重发。":"This Pai’s device is offline. Resend when it’s online.")
+        : (zh?"未能确认消息是否送达，要重发吗？":"Delivery couldn’t be confirmed. Resend this message?")}</p>
+      <div className="actions justify-end">
+        <button type="button" className="secondary ghost" onClick={()=>setConfirming(false)}>{zh?"取消":"Cancel"}</button>
+        <button type="button" className="primary" onClick={()=>{setConfirming(false);retry();}}>{zh?"重发":"Resend"}</button>
+      </div>
+    </DialogSurface>}
+  </>;
 }
 
 function MessageTimestamp({value, lang, text, sending, reply}: {value?: string; sending?: boolean; lang: "zh" | "en"; text?: string; reply?:()=>void}) {
@@ -395,7 +421,7 @@ export function BotView({
   cancelWorker,
   cancelCollaboration,
   send,
-  outbox, retryLocal, discardLocal,
+  outbox, retryLocal,
   chatOperation,
   attachmentApi,
   resources,
@@ -459,7 +485,6 @@ export function BotView({
   ) => Promise<boolean>;
   outbox: LocalTurn[];
   retryLocal: (turn:LocalTurn)=>void;
-  discardLocal: (turn:LocalTurn)=>void;
   chatOperation: (action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) => Promise<boolean>;
   attachmentApi: Pick<SkiffApi,"attachmentContent"|"taskReport"|"taskCards"|"secrets">;
   resources?: ResourceClient;
@@ -567,7 +592,9 @@ export function BotView({
     if (!turn.failed && turn.delivery === "enqueue") continue;
     const message_id="local:"+turn.clientMessageId;
     localRows.set(message_id,turn);
+    const source=turn.reply && replySource(session,turn.reply);
     timeline.push({message_id,client_message_id:turn.clientMessageId,role:"user",content:turn.content,
+      quote:turn.reply && {message_id:turn.reply.id,role:source && (source.role==="user"?"user":"assistant"),content:source && replyText(source)},
       attachments:turn.attachments,local_files:turn.local_files,created_at:turn.startedAt});
   }
   const lastLocal = localRows.get(timeline.at(-1)?.message_id ?? "");
@@ -696,7 +723,7 @@ export function BotView({
   const firstChat = useFirstChat(state, session, desktop && !running && !outbox.length && !reply && !messageJump, hasDraft);
   const original=reply && replySource(session,reply);
   const answering=reply?.kind==="question";
-  const replying=outbox.some(t=>t.reply);
+  const replying=outbox.some(t=>t.reply&&!t.failed);
   const canSend=!composerDisabled&&!replying&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
   const cursor=useRef<{session?:string;id:string}>(undefined);
   function selectReply(m:Message, focus=true) {
@@ -941,12 +968,7 @@ export function BotView({
                       <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                       <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                       {markdown}
-                      {local?.failed && <div className="send-feedback">
-                        <span role="status">{zh?"发送失败":"Send failed"}</span>
-                        <button type="button" onClick={()=>retryLocal(local)}>{zh?"重试":"Retry"}</button>
-                        <button type="button" onClick={()=>discardLocal(local)}>{zh?"删除":"Delete"}</button>
-                      </div>}
-
+                      {local?.failed && <SendFailure reason={local.failed} offline={state.offline} zh={zh} retry={()=>retryLocal(local)}/>}
                     </div>
                     {timestamp}
                   </div>
