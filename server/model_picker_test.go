@@ -206,10 +206,65 @@ func TestModelPickerContract(t *testing.T) {
 	}
 }
 
-func TestModelPickerReconnect(t *testing.T) {
-	a := platformTestApp(t)
+func checkCloudReconnect(t *testing.T, a *app, user string, online, offline func()) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
+	bus, hub := &eventbus.Memory{}, &notification.Hub{}
+	// Fixture events must not satisfy the live update assertion.
+	for {
+		n, err := eventbus.DispatchBatch(ctx, a.db, bus)
+		must(err)
+		if n == 0 {
+			break
+		}
+	}
+	go hub.Run(ctx, bus)
+	queueEventually(t, hub.Ready)
+	service := notification.Service{Hub: hub, Authenticate: func(*http.Request) (string, time.Time, bool) { return user, time.Now().Add(time.Minute), true }}
+	srv := httptest.NewServer(service.Handler())
+	defer srv.Close()
+	open := func() (io.ReadCloser, *bufio.Scanner) {
+		req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/notifications/stream", nil)
+		must(err)
+		res, err := http.DefaultClient.Do(req)
+		must(err)
+		scan := bufio.NewScanner(res.Body)
+		if !scan.Scan() || scan.Text() != "event: ready" {
+			t.Fatal("missing ready")
+		}
+		return res.Body, scan
+	}
+	conn, scan := open()
+	go eventbus.RunOutbox(ctx, a.db, bus)
+	online()
+	seen := false
+	for scan.Scan() {
+		if !strings.HasPrefix(scan.Text(), "data: ") {
+			continue
+		}
+		var e eventbus.Event
+		must(json.Unmarshal([]byte(strings.TrimPrefix(scan.Text(), "data: ")), &e))
+		if e.Type == "node.updated" && e.ResourceID == "cloud" && e.UserID == user {
+			seen = true
+			break
+		}
+	}
+	if !seen {
+		t.Fatal("missing node.updated")
+	}
+	conn.Close()
+	offline()
+	queueEventually(t, func() bool {
+		return !exists(ctx, a.db, "SELECT FROM event_outbox WHERE user_id=$1 AND payload IS NOT NULL", user)
+	})
+	conn, _ = open()
+	conn.Close()
+}
+
+func TestModelPickerReconnect(t *testing.T) {
+	a := platformTestApp(t)
+	ctx := t.Context()
 	a.loadCloudPolicy(ctx)
 	user := a.initUser(ctx, "platform-owner")
 	exec(ctx, a.db, `UPDATE users SET cloud_preferences='{"google_binding":"verified"}' WHERE id=$1`, providerPool)
@@ -236,52 +291,16 @@ func TestModelPickerReconnect(t *testing.T) {
 		// Recreate pre-mandatory defaults to exercise legacy omitted-level resolution.
 		exec(ctx, a.db, `UPDATE users SET cloud_preferences=cloud_preferences#-'{chat_selection,thinking}'#-'{exec_selection,thinking}' WHERE id=$1`, providerPool)
 	}
-	bus, hub := &eventbus.Memory{}, &notification.Hub{}
-	go hub.Run(ctx, bus)
-	queueEventually(t, hub.Ready)
-	service := notification.Service{Hub: hub, Authenticate: func(*http.Request) (string, time.Time, bool) { return user, time.Now().Add(time.Minute), true }}
-	srv := httptest.NewServer(service.Handler())
-	defer srv.Close()
-	open := func() (io.ReadCloser, *bufio.Scanner) {
-		req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/notifications/stream", nil)
-		must(err)
-		res, err := http.DefaultClient.Do(req)
-		must(err)
-		scan := bufio.NewScanner(res.Body)
-		if !scan.Scan() || scan.Text() != "event: ready" {
-			t.Fatal("missing ready")
+	var v map[string]any
+	checkCloudReconnect(t, a, user, func() {
+		set("plain", "high")
+	}, func() {
+		v = read()
+		if !strings.Contains(string(mustJSON(v["effective_chat"])), `"state":"provider_default"`) {
+			t.Fatal(v)
 		}
-		return res.Body, scan
-	}
-	conn, scan := open()
-	go eventbus.RunOutbox(ctx, a.db, bus)
-	set("plain", "high")
-	seen := false
-	for scan.Scan() {
-		if !strings.HasPrefix(scan.Text(), "data: ") {
-			continue
-		}
-		var e eventbus.Event
-		must(json.Unmarshal([]byte(strings.TrimPrefix(scan.Text(), "data: ")), &e))
-		if e.Type == "node.updated" && e.ResourceID == "cloud" && e.UserID == user {
-			seen = true
-			break
-		}
-	}
-	if !seen {
-		t.Fatal("missing node.updated")
-	}
-	conn.Close()
-	v := read()
-	if !strings.Contains(string(mustJSON(v["effective_chat"])), `"state":"provider_default"`) {
-		t.Fatal(v)
-	}
-	set("family", "high")
-	queueEventually(t, func() bool {
-		return !exists(ctx, a.db, "SELECT FROM event_outbox WHERE user_id=$1 AND payload IS NOT NULL", user)
+		set("family", "high")
 	})
-	conn, _ = open()
-	defer conn.Close()
 	next := read()
 	if v["catalog_revision"] == next["catalog_revision"] || !strings.Contains(string(mustJSON(next["effective_chat"])), `"value":"high"`) || !strings.Contains(string(mustJSON(next["effective_exec"])), `"value":"low"`) {
 		t.Fatal(next)

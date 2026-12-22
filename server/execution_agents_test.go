@@ -298,6 +298,19 @@ func TestExecutionAgentReenablePlatformDefault(t *testing.T) {
 	f.view(t, f.user.Subject, googleID, false)
 }
 
+func TestExecutionAgentReconnect(t *testing.T) {
+	f := newExecutionFixture(t)
+	checkCloudReconnect(t, f.app, f.user.UserID, func() {
+		f.patch(t, f.key, `"enabled":false`, 204)
+	}, func() {
+		if f.view(t, f.user.Subject, googleID, false)[f.key].Enabled {
+			t.Fatal("disabled agent still enabled after node.updated")
+		}
+		f.patch(t, googleID, `"enabled":false,"confirm_disable_all":true`, 204)
+	})
+	f.view(t, f.user.Subject, "", true)
+}
+
 func TestExecutionAgentConcurrentSwitch(t *testing.T) {
 	f := newExecutionFixture(t)
 	other := f.add(t)

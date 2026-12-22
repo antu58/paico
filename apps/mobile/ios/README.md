@@ -18,7 +18,7 @@
 
 - 搜索消息并回到原会话，连续发送消息或停止生成。
 - 在任务页新建个人任务或项目任务，关联、更换或解除项目；查看动态并在原会话逐卡确认。
-- 在「设备 → 云电脑」查看个人云空间、选择执行来源、模型与思考强度，或管理该设备的 GitHub 等第三方授权。
+- 在「设备 → 云电脑」查看个人云空间、启停智能体、设置默认项或管理 GitHub 等第三方授权。轻点智能体名称调整模型与思考强度。
 - 在派派详情「信息」查看或更改当前生效的对话来源、模型与思考强度。可调模型须选定档位后保存。
 - 在手机「我的 → 扩展」或 iPad 主导航的「技能」下方管理账号级 MCP 服务，无需云节点。时区自动跟随系统，已指定时区的定时任务保持原设置。
 - 查看在线电脑的可用工具。
@@ -53,9 +53,9 @@
 
 云电脑和单派派模型回归使用独立包名、离线预览和空闲的既有模拟器，按上面的串行命令选测：
 
-- `-only-testing:PaiCoUITests/PaiCoUITests/testCloudComputerNavigation` 检查云电脑置顶、容量明细、执行模型与思考强度、精简设置和独立 MCP 入口。
+- `-only-testing:PaiCoUITests/PaiCoUITests/testCloudComputerNavigation` 检查云电脑置顶、静态容量、选择接替项与取消停用、单项模型与思考强度、精简设置和独立 MCP 入口。
 - `-only-testing:PaiCoUITests/MCPServersUITests/testManagement` 验证无云节点时仍可管理账号级 MCP。
-- `-only-testing:PaiCoTests/NodeQuotaTests` 检查云电脑禁止实体机操作。`-only-testing:PaiCoTests/CloudPreferencesTests/test686SystemZoneSync` 检查时区同步去重和请求正文。
+- `-only-testing:PaiCoTests/CloudAgentListTests` 检查智能体列表；`-only-testing:PaiCoTests/NodeQuotaTests` 检查云电脑禁止实体机操作。`-only-testing:PaiCoTests/CloudPreferencesTests/test686SystemZoneSync` 检查时区同步去重和请求正文。
 - `-only-testing:PaiCoUITests/PaiCoUITests/test663SavedChoices` 检查跨账号同名模型、取消、底部工具和无账号管理入口。
 - `-only-testing:PaiCoUITests/PaiCoUITests/test665PaiChoice` 检查派派生效摘要、来源菜单、搜索、必选强度、保存与取消。`-only-testing:PaiCoTests/CloudPreferencesTests` 检查用途隔离、档位省略边界、目录缓存、事件失效、失败与乱序回包。
 - `-only-testing:PaiCoTests/PaiCoTests/test664RepeatCopy` 和 `-only-testing:PaiCoUITests/PaiCoUITests/test664MessageCopy` 验证消息复制。

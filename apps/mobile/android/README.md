@@ -18,7 +18,7 @@
 
 - 搜索历史消息，切换会话时保留输入中的草稿。
 - 从任务页新建个人任务或项目任务，关联、更换或解除项目；查看派派协作与设备动态，在原会话逐卡确认。
-- 在「设备 → 云电脑」查看个人云空间、查看当前来源、执行模型与思考强度，管理 GitHub 授权。
+- 在「设备 → 云电脑」查看个人云空间、启停智能体、设置默认项或管理 GitHub 授权。点智能体名称调整模型与思考强度。
 - 在派派详情「信息」查看和设置此派派的对话模型。点来源行可切换来源，模型支持调节时须选择一个思考档位再保存。
 - 账号级 MCP 服务与技能并列，无需云节点。手机从「我的 → 扩展」进入，平板宽屏从主导航进入。
 - 自动同步系统时区，已建定时任务保留原时区。
@@ -60,9 +60,9 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 ### 云电脑、派派模型与 MCP（#685、#691）
 
-按上面的定向截图步骤使用独立包、只读模拟器和唯一的 `runId`，切换宽度后恢复原值。选 `NodeScreenUiTest#cloudComputerNavigation` 验证手机和平板导航、容量、精简设置、无实体机及无云节点；`CloudPreferencesUiTest` 验证执行和单派派当前值、来源菜单、取消、失效和重试；`McpUiTest#lightChinese` 验证独立管理；`DeviceToolsUiTest#offlineDeviceToolsMatrix` 验证模拟 GitHub 授权。JVM 选 `CloudModelsTest`、`AgentConfigurationTest`、`TokenUsageTest` 和 `SchedulesTest`，覆盖请求、云节点写保护、时区同步和已有任务时区保留。无需修改系统时区。
+按上面的定向截图步骤使用独立包、只读模拟器和唯一的 `runId`，切换宽度后恢复原值。选 `NodeScreenUiTest#cloudComputerNavigation` 验证手机和平板导航、容量、精简设置、无实体机及无云节点；`CloudAgentListUiTest` 验证同名来源、默认交接与全关确认；`CloudPreferencesUiTest` 验证单项执行模型、派派对话来源菜单、取消、失效和重试；`McpUiTest#lightChinese` 验证独立管理；`DeviceToolsUiTest#offlineDeviceToolsMatrix` 验证模拟 GitHub 授权。JVM 选 `CloudModelsTest`、`AgentConfigurationTest`、`TokenUsageTest` 和 `SchedulesTest`，覆盖请求、云节点写保护、时区同步和已有任务时区保留。无需修改系统时区。
 
-模型设置可单跑 `CloudPreferencesUiTest#paiOverride665` 和 `#separateSavedAccountAndModel`。分别核对同源真实档位、返回只关菜单、搜索、必选、关闭档位及取消不写。用 `#cachedSummaryRequiresVerificationAndProtectsDraft` 核对重开复用、事件后禁止提交未核实结果和草稿重确认。截图名为 `<viewport>-691-pai-source.png`、`<viewport>-691-exec-source.png`。JVM 单测 `CloudModelsTest` 覆盖请求用途、脱敏名、缺档或失效不猜测、不可调时省略档位、缓存隔离和乱序。
+模型设置可单跑 `CloudPreferencesUiTest#paiOverride665` 和 `#separateSavedAccountAndModel`。分别核对同源真实档位、返回只关菜单、搜索、必选、关闭档位及取消不写。用 `#cachedSummaryRequiresVerificationAndProtectsDraft` 核对重开复用、事件后禁止提交未核实结果和草稿重确认。截图名为 `<viewport>-691-pai-source.png`、`<viewport>-698-exec.png`。JVM 单测 `CloudModelsTest` 覆盖请求用途、脱敏名、缺档或失效不猜测、不可调时省略档位、缓存隔离和乱序。
 
 ### 连续复制与顶部提示（664）
 

@@ -108,7 +108,7 @@ SKIFF_QA_DIR="$OUT/help" node tests/ui/devices/section-help.audit.cjs
 
 桌面智能体安装（697）可单跑第三个脚本，检查目标工具仓清单、零发现请求、前台自动核实、已安装项、添加、进度、失败重进、重试、空态、重启活跃任务及普通 Web 对照。组件选测 `npm --prefix apps/web test -- src/components/NodeView.test.tsx -t "697|667|managed CLI"`，临时目录假工具、假安装源和并发清理用 `go test -race -count=1 ./node-runner -run "^Test(DesktopToolbox|ManagedCLI|ConnectTwoStageRegisterAndHeartbeat)"`。启动和本机身份隔离用 `node --test apps/desktop/test/{runner-config-ipc,account-agent-ipc}.test.cjs`。
 
-设备标题帮助（700）可单跑第四个脚本。检查工作文件夹、智能体、第三方工具各有一个问号，云电脑仅保留第三方工具帮助。核对热区、键盘操作、焦点返回、浮层边界和权限及连接请求没有增加。原生端单选 Apple `test667AgentHelp`、Android `NodeScreenUiTest#agentHelp667`。
+设备标题帮助（700）可单跑第四个脚本。检查工作文件夹、智能体、第三方工具各有一个问号，云电脑有智能体和第三方工具帮助。核对热区、键盘操作、焦点返回、浮层边界和权限及连接请求没有增加。原生端单选 Apple `test667AgentHelp`、Android `NodeScreenUiTest#agentHelp667`。
 
 工作文件夹与 macOS 系统权限（692）可单跑第二个脚本。确认进入、折叠和刷新没有目录访问请求，点击单项后只检查对应位置，系统允许访问不改变工作文件夹。Chrome 模拟 Mac 与 Windows 桌面桥，Electron 使用正式 preload 和合成 IPC 返回值。
 
