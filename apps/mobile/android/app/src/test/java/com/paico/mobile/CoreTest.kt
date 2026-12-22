@@ -171,12 +171,12 @@ class CoreTest {
         assertTrue(w.bots.all { skill.id !in it.skills })
         val member = r.createMember("Document archive assistant")
         assertFalse(member.protected)
-        assertTrue(member.project_relations.isEmpty())
         r.saveBot(member.copy(name = "Archive", summary = "Organizes documents"), member)
         assertEquals("Organizes documents", r.load().bots.single { it.id == member.id }.summary)
-        val id = r.saveProject(Project("", "Document archive", members = listOf(ProjectMember(member.id, relation_description = "Organizes docs"))))
+        val id = r.saveProject(Project("", "Document archive"))
         val project = r.load().projects.single { it.id == id }
-        assertEquals(listOf(member.id), project.bot_ids)
+        assertEquals("Document archive", project.name)
+        assertTrue(project.resolvedActiveTasks(r.load()).isEmpty())
         Unit
     }
     @Test fun previewSessionEndpointsReadDeleteAndChat() = runBlocking {
@@ -216,29 +216,23 @@ class CoreTest {
         val initialIds = w.bots.map { it.id }.toSet()
         val member = w.bots.single { it.id == "bot-2" }
         val session = r.createConversation(member.id)
-        val projectId = r.saveProject(Project("", "Reference", context_note = "# Shared\n- Markdown",
-            members = listOf(ProjectMember(member.id, relation_description = "Reviews documents"))))
+        val projectId = r.saveProject(Project("", "Reference", context_note = "# Shared\n- Markdown"))
         w = r.load()
         val project = w.projects.single { it.id == projectId }
         assertTrue(project.code.startsWith("P-"))
         assertEquals("# Shared\n- Markdown", project.context_note)
-        assertEquals("Reviews documents", project.members.single().relation_description)
+        assertTrue(project.resolvedActiveTasks(w).isEmpty())
         assertEquals(initialIds, w.bots.map { it.id }.toSet())
-        assertTrue(w.bots.single { it.id == member.id }.project_relations.any { it.code == project.code })
         r.saveProject(project.copy(name = "Renamed", context_note = "New notes"))
         assertEquals(project.code, r.load().projects.single { it.id == project.id }.code)
-        r.memberRel("project", project.id, member.id, "Updated responsibility")
-        assertEquals("Updated responsibility", r.load().projects.single { it.id == project.id }.members.single().relation_description)
+        assertEquals("New notes", r.projectDetail(project.id).context_note)
         val groupId = r.saveGroup(Group("", "", project_ids = listOf(project.id)))
         w = r.load()
         val group = w.groups.single { it.id == groupId }
         assertTrue(group.code.startsWith("PG-"))
         assertEquals(listOf(project.id), group.project_ids)
-        assertEquals(setOf(member.id), group.bot_ids.toSet())
-        assertFalse(group.members.single().direct)
-        assertTrue(group.direct_bot_ids.isEmpty())
-        r.memberRel("project_group", group.id, member.id, "Coordinates the group")
-        assertEquals("Coordinates the group", r.load().groups.single { it.id == groupId }.members.single().relation_description)
+        r.saveGroup(group.copy(context_note = "Shared group notes"))
+        assertEquals("Shared group notes", r.groupDetail(groupId).context_note)
         r.delete("project-groups", groupId)
         assertTrue(r.load().standaloneProjects.any { it.id == project.id })
         r.delete("projects", project.id)
@@ -252,7 +246,7 @@ class CoreTest {
         assertTrue(r.load().projects.any { it.id == "p-1" })
     }
 
-    @Test fun itemDecisionAndProjectRelationConfirmationAreSessionScoped() = runBlocking {
+    @Test fun itemDecisionAndApprovalAreSessionScoped() = runBlocking {
         val r = Repository(PreviewEndpoint(true), "preview@test")
         val initial = r.load()
         val decision = initial.sessions.single { s -> s.messages.any { it.decisionTaskId == "i-1" } }
@@ -262,18 +256,13 @@ class CoreTest {
 
         val chat = initial.sessions.single { it.id == "s-5" }
         val card = chat.messages.last().question_card!!
-        assertEquals("project-relation", card.kind)
-        val relation = card.relation!!
-        assertEquals("P-002", relation.code)
-        assertEquals("Provides engineering support", relation.relation_description)
-        assertEquals(setOf("link_existing", "create_and_link", "skip"), card.fields.single().options.map { it.id }.toSet())
-        val conflict = runCatching { r.confirmProjectRelation(chat.id, chat.messages.last().copy(question_card = card.copy(relation = relation.copy(proposal_id = "stale-proposal"))), "link_existing") }.exceptionOrNull() as ApiFailure
+        val conflict = runCatching { r.answerApproval(chat.id, chat.messages.last().copy(question_card = card.copy(approval_id = "stale")), "allow") }.exceptionOrNull() as ApiFailure
         assertEquals(409, conflict.status)
-        r.confirmProjectRelation(chat.id, chat.messages.last(), "link_existing")
+        assertEquals("allowed", r.answerApproval(chat.id, chat.messages.last(), "allow"))
         val after = r.load()
         assertFalse(after.sessions.single { it.id == chat.id }.needsYou)
-        assertEquals("Provides engineering support", after.bots.single { it.id == chat.botId }.project_relations.single { it.code == "P-002" }.relation_description)
-        assertEquals(409, (runCatching { r.confirmProjectRelation(chat.id, chat.messages.last(), "link_existing") }.exceptionOrNull() as ApiFailure).status)
+        assertEquals("allowed", after.sessions.single { it.id == chat.id }.messages.single().card_status)
+        assertEquals("allowed", r.answerApproval(chat.id, chat.messages.last(), "deny"))
     }
 
     @Test fun externalNodeAgentCrudInPreview() = runBlocking {

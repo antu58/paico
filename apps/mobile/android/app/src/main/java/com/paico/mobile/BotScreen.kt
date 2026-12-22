@@ -849,9 +849,6 @@ private fun Chat(
                                                 card.kind == "worker-decision" -> card.worker_decision?.let { decision ->
                                                     WorkerDecisionCard(model, conversation.id, message, decision, message.pendingWorkerDecision, message.card_status)
                                                 } ?: LinearStatus(cardStatusText(model, "expired"))
-                                                card.kind == "project-relation" -> ProjectRelationCard(
-                                                    model, conversation.id, card, active, message.card_status, message
-                                                )
                                                 card.kind == "item-decision" -> DecisionCard(model, card, message, conversation.botId, active, message.card_status)
                                             }
                                         }
@@ -1237,7 +1234,6 @@ private fun MemberDetails(
                         ProfileDivider(icon = true)
                         MemberConnectors(model, member)
                     }
-                    MemberProjects(model, member, close)
                 } else {
                     MemberProfileFields(model, member, deleteMember)
                     HorizontalDivider(color = linear.border)
@@ -1255,31 +1251,6 @@ private fun MemberDetails(
                             )
                         }
                         MemberSkillRows(model, member)
-                    }
-                    HorizontalDivider(color = linear.border)
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Heading(model.t("参与的项目", "Projects"))
-                        if (member.project_relations.isEmpty()) SectionEmptyState(model.t("暂无关联项目", "No linked projects"))
-                        member.project_relations.forEach { relation ->
-                            Surface(
-                                shape = LinearTokens.md, color = linear.panel, border = linearBorder, tonalElevation = 0.dp,
-                                modifier = Modifier.fillMaxWidth().clickable { close(); model.openProject(relation.entity_id, relation.kind) }
-                            ) {
-                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        LinearStatus(relation.code)
-                                        Text(
-                                            relation.name, Modifier.weight(1f), maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium)
-                                        )
-                                        LinearChevronRight(color = linear.secondary, size = 13.dp)
-                                    }
-                                    if (relation.relation_description.isNotBlank()) {
-                                        Text(relation.relation_description, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -1306,39 +1277,6 @@ private fun MemberSkillRows(model: AppModel, member: Bot) {
                 enabled = !model.busy,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
             ) { Text(model.t("移除", "Remove"), style = MaterialTheme.typography.labelSmall) }
-        }
-    }
-}
-
-@Composable
-private fun MemberProjects(model: AppModel, member: Bot, close: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        val groups = member.project_relations.count { it.kind == "project_group" }
-        val count = member.project_relations.size - groups
-        val suffix = if (groups == 0) "" else model.t(" · 项目组 ", " · Groups ") + groups
-        Text(model.t("参与的项目", "Projects") + "  " + count + suffix,
-            Modifier.padding(start = 5.dp), color = linear.secondary, fontSize = 14.sp)
-        ProfileCard {
-            if (member.project_relations.isEmpty()) SectionEmptyState(model.t("暂无关联项目", "No linked projects"))
-            member.project_relations.forEachIndexed { index, relation ->
-                if (index > 0) ProfileDivider()
-                Row(Modifier.fillMaxWidth().heightIn(min = 55.dp)
-                    .clickable { close(); model.openProject(relation.entity_id, relation.kind) }
-                    .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(relation.name, Modifier.weight(1f, fill = false), fontSize = 16.sp, fontWeight = FontWeight.Medium,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(relation.code, color = linear.secondary, fontSize = 12.sp)
-                        }
-                        if (relation.relation_description.isNotBlank()) {
-                            Text(relation.relation_description, fontSize = 13.sp, color = linear.secondary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    LinearChevronRight(color = linear.weak, size = 14.dp)
-                }
-            }
         }
     }
 }
@@ -1521,41 +1459,6 @@ private fun WorkspaceActionCard(
     }
 }
 
-/** Keep short choices together, giving the leading action its own line on narrow cards. */
-@Composable
-private fun <T> MessageChoices(
-    options: List<T>,
-    compactLast: Boolean = false,
-    content: @Composable (T, Modifier) -> Unit
-) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val columns = when {
-            maxWidth >= 360.dp * scale -> 3
-            maxWidth >= 184.dp * scale -> 2
-            else -> 1
-        }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-            maxItemsInEachRow = columns
-        ) {
-            options.forEachIndexed { index, option ->
-                val leading = index == 0 && options.size == 3 && columns == 2
-                val modifier = when {
-                    leading -> Modifier.fillMaxWidth()
-                    compactLast && index == options.lastIndex && columns == 2 -> Modifier.widthIn(min = 80.dp)
-                    else -> Modifier.weight(1f)
-                }
-                content(option, modifier.heightIn(min = 48.dp))
-            }
-        }
-    }
-}
-
-private val messageButtonPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-
 @Composable
 private fun DecisionNote(
     value: String, onChange: (String) -> Unit, hint: String, enabled: Boolean,
@@ -1663,56 +1566,6 @@ private fun WorkerDecisionCard(model: AppModel, sessionId: String, message: Mess
                 decision.answer?.let { answer ->
                     if (answer.option_label.isNotBlank()) Text(answer.option_label)
                     if (answer.custom_input.isNotBlank()) Text(answer.custom_input, color = linear.secondary)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProjectRelationCard(
-    model: AppModel, sessionId: String, card: QuestionCard, active: Boolean, status: String?, message: Message
-) {
-    val proposal = card.relation ?: return
-    val possible = when (proposal.action) {
-        "link_existing" -> listOf("link_existing", "create_and_link", "skip")
-        "create_and_link" -> listOf("create_and_link", "skip")
-        "unlink" -> listOf("unlink", "skip")
-        else -> emptyList()
-    }
-    val serverChoices = card.fields.find { it.id == "choice" }?.options?.map { it.id }.orEmpty()
-    val choices = possible.filter { serverChoices.isEmpty() || it in serverChoices }
-    Panel {
-        val heading = model.t("确认项目关系", "Confirm project relationship")
-        if (message.text.trim().trimEnd('.', '。') != heading) {
-            Text(heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        }
-        if (proposal.code.isNotBlank() || proposal.existing_name.isNotBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (proposal.code.isNotBlank()) LinearStatus(proposal.code)
-                Text(proposal.existing_name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        if (proposal.relation_description.isNotBlank()) Text(proposal.relation_description, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-        if ("create_and_link" in choices && proposal.name.isNotBlank()) Text(model.t("拟新建：", "New project: ") + proposal.name, style = MaterialTheme.typography.bodySmall)
-        if (!active) LinearStatus(cardStatusText(model, status))
-        else MessageChoices(choices, compactLast = choices.lastOrNull() == "skip") { choice, slot ->
-            val label = when (choice) {
-                "link_existing" -> model.t("关联到已有项目", "Link existing project")
-                "create_and_link" -> model.t("新建并关联", "Create and link")
-                "unlink" -> model.t("解除关联", "Unlink")
-                else -> if (proposal.action == "unlink") model.t("取消", "Cancel") else model.t("暂不关联", "Skip")
-            }
-            val submit = { model.confirmProjectRelation(sessionId, message, choice) }
-            when (choice) {
-                choices.first() -> LinearPrimaryButton(submit, slot, !model.busy, messageButtonPadding) {
-                    Text(label, textAlign = TextAlign.Center)
-                }
-                "skip" -> LinearTextButton(submit, slot, !model.busy, contentPadding = messageButtonPadding) {
-                    Text(label, textAlign = TextAlign.Center)
-                }
-                else -> LinearSecondaryButton(submit, slot, !model.busy, messageButtonPadding) {
-                    Text(label, textAlign = TextAlign.Center)
                 }
             }
         }

@@ -250,20 +250,18 @@ class GatewayIntegrationTest {
         val botId = member.id
         assertFalse(member.protected)
         repository.saveBot(member.copy(name = "Android integration assistant", summary = "Connectivity test"), member)
-        val first = repository.saveProject(Project("", "Android document archive", context_note = "# Shared notes",
-            members = listOf(ProjectMember(botId, relation_description = "Organizes docs"))))
+        val first = repository.saveProject(Project("", "Android document archive", context_note = "# Shared notes"))
         val second = repository.saveProject(Project("", "Internal design reference"))
         val workspace = repository.load()
         val p = workspace.projects.single { it.id == first }
         assertTrue(p.code.startsWith("P-"))
         assertEquals("# Shared notes", p.context_note)
-        assertEquals(listOf(botId), p.bot_ids)
-        assertEquals("Organizes docs", p.members.single().relation_description)
+        assertTrue(p.resolvedActiveTasks(workspace).isEmpty())
         val group = repository.saveGroup(Group("", "Android test group", project_ids = listOf(first, second)))
         val grouped = repository.load()
         assertTrue(grouped.groups.single { it.id == group }.code.startsWith("PG-"))
         assertEquals(2, grouped.projects.count { it.group_id == group })
-        assertTrue(grouped.groups.single { it.id == group }.members.any { it.bot_id == botId && !it.direct })
+        assertEquals(setOf(first, second), grouped.groups.single { it.id == group }.project_ids.toSet())
         repository.delete("project-groups", group)
         assertTrue(repository.load().projects.all { it.group_id == null })
         repository.saveProject(repository.load().projects.single { it.id == p.id }.copy(name = "Renamed"))

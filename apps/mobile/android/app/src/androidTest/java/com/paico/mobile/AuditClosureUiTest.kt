@@ -66,8 +66,8 @@ class AuditClosureUiTest {
         ready(model) { model.book.sessions.single { it.id == "s-2" }.messages.first().card_status == "confirmed" }
 
         chat(model, "bot-2", "s-5")
-        compose.onNodeWithText("Skip").performScrollTo().performClick()
-        ready(model) { model.book.sessions.single { it.id == "s-5" }.messages.first().card_status == "canceled" }
+        compose.onNodeWithTag("approval-deny-m-5").performScrollTo().performClick()
+        ready(model) { model.book.sessions.single { it.id == "s-5" }.messages.first().card_status == "denied" }
 
         compose.runOnIdle { model.addConversation() }
         ready(model) { model.selection.conversation != "s-5" }

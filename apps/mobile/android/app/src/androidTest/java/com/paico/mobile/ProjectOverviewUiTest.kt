@@ -31,7 +31,9 @@ class ProjectOverviewUiTest {
                     labels.forEachIndexed { i, title ->
                         projects.add(json("id" to "grid-$i", "name" to title, "code" to "P-00${4+i}",
                             "description" to if (i == 0) "" else if (english) "Coordinate the next release" else "跟进下一版本的准备工作",
-                            "created_at" to "2025-01-0${6-i}T12:00:00Z", "bot_ids" to listOf("bot-1", "bot-2")))
+                            "created_at" to "2025-01-0${6-i}T12:00:00Z", "tasks" to listOf("bot-1", "bot-2", "bot-1").mapIndexed { n, owner ->
+                                json("id" to "$i-$n", "project_id" to "grid-$i", "bot_id" to owner, "status" to "doing")
+                            }))
                     }
                 }
                 return result
@@ -51,7 +53,11 @@ class ProjectOverviewUiTest {
             val first = tile("p-3").getUnclippedBoundsInRoot()
             val second = tile("grid-0").getUnclippedBoundsInRoot()
             val third = tile("grid-1").getUnclippedBoundsInRoot()
-            android.util.Log.i("ProjectOverview", "$width $theme $first $second $third")
+            val owner = hasContentDescription(if (english) "Project lead" else "项目协调员")
+            val secondOwner = hasContentDescription(if (english) "Developer" else "开发助手")
+            val onCard = hasAnyAncestor(hasTestTag("project-tile-grid-0"))
+            compose.onAllNodes(owner and onCard, useUnmergedTree = true).assertCountEquals(1)
+            compose.onAllNodes(secondOwner and onCard, useUnmergedTree = true).assertCountEquals(1)
             assertEquals((first.bottom-first.top).value, (second.bottom-second.top).value, 0.5f)
             assertEquals(width >= 600.dp, first.top == second.top)
             assertEquals(width >= 960.dp, first.top == third.top)
