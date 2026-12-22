@@ -88,7 +88,6 @@ struct Bot: Codable, Identifiable, Equatable {
     var last_node_id: String? = nil
     var last_engine: String? = nil
     var summary: String? = nil
-    var project_relations: [ProjectRelation]? = nil
     var deleting_at: String? = nil
     var connectors: [Connector]? = nil
     var chat_engine: String? = nil
@@ -833,37 +832,22 @@ extension AgentQuota {
         (windows ?? []).compactMap { RemainingQuotaWindow(window: $0, now: now) }
     }
 }
-struct ProjectRelation: Codable, Identifiable, Equatable {
-    var entity_id: String; var kind: String; var project_id: String?; var group_id: String?
-    var code: String; var name: String; var relation_description: String; var updated_at: String?
-    var id: String { entity_id }
-}
-struct MemberRelation: Codable, Identifiable, Equatable {
-    var bot_id: String; var name: String?; var summary: String?; var relation_description: String; var updated_at: String?; var direct: Bool?
-    var id: String { bot_id }
-    var fields: [String: String] { ["bot_id": bot_id, "relation_description": relation_description] }
-}
 struct GroupRecord: Codable, Identifiable, Equatable {
     var id = UUID().uuidString; var name = ""; var description = ""
     var project_ids: [String]? = nil
     var code: String? = nil
     var context_note: String? = nil
     var created_at: String? = nil
-    var bot_ids: [String]? = nil
-    var direct_bot_ids: [String]? = nil
     var updated_at: String? = nil
-    var members: [MemberRelation]? = nil
 }
 struct Project: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var name = ""
     var description = ""
     var group_id: String?
-    var bot_ids: [String] = []
     var code: String? = nil
     var context_note: String? = nil
     var created_at: String? = nil
-    var members: [MemberRelation]? = nil
     var active_tasks: [ProjectActiveTask]? = nil
     var archived_task_count: Int? = nil
     var tasks: [ProjectTask]? = nil
@@ -1109,10 +1093,6 @@ private extension KeyedDecodingContainer {
         try decodeIfPresent(type, forKey: key) ?? []
     }
 }
-struct RelationProposal: Codable, Equatable {
-    var proposal_id: String; var action: String; var code: String?; var existing_name: String?
-    var name: String?; var description: String?; var context_note: String?; var relation_description: String
-}
 struct WorkerDecision: Codable, Equatable {
     struct Answer: Codable, Equatable { var option_label: String; var custom_input: String }
     var answer: Answer? = nil
@@ -1184,7 +1164,6 @@ struct QuestionCard: Codable, Equatable {
     var version: Int?
     var decision: String?
     var collaboration: BotCollaboration? = nil
-    var relation: RelationProposal? = nil
     var worker_decision: WorkerDecision? = nil
     var workspace_action: WorkspaceAction? = nil
     var task_id: String?
@@ -1200,10 +1179,10 @@ struct QuestionCard: Codable, Equatable {
     }
 
     init(kind: String, title: String, name: String, description: String, fields: [QuestionField],
-         relation: RelationProposal? = nil, worker_decision: WorkerDecision? = nil,
+         worker_decision: WorkerDecision? = nil,
          workspace_action: WorkspaceAction? = nil) {
         self.kind = kind; self.title = title; self.name = name; self.description = description
-        self.fields = fields; self.relation = relation
+        self.fields = fields
         self.worker_decision = worker_decision; self.workspace_action = workspace_action
     }
     init(from decoder: Decoder) throws {
@@ -1224,7 +1203,6 @@ struct QuestionCard: Codable, Equatable {
         fields = try c.decodeIfPresent([QuestionField].self, forKey: .fields) ?? []
         version = try? c.decode(Int.self, forKey: .version)
         decision = try c.decodeIfPresent(String.self, forKey: .decision)
-        relation = kind == "project-relation" ? try c.decodeIfPresent(RelationProposal.self, forKey: .relation) : nil
     }
 }
 struct ExecutionRoute: Codable, Equatable {
@@ -1680,7 +1658,10 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         return online ? .pending : .offline
     }
     var settledCardStatus: String? { card_status == "pending" ? nil : card_status }
-    var pendingCard: Bool { settledCardStatus == nil && question_card?.kind != "bot-collaboration" && (question_card != nil || execution_route != nil) }
+    var pendingCard: Bool {
+        settledCardStatus == nil && (execution_route != nil || isApproval || question_card?.kind == "item-decision" ||
+                                     workerDecision != nil || workspaceAction != nil)
+    }
     var workspaceAction: WorkspaceAction? { question_card?.kind == "workspace-action" ? question_card?.workspace_action : nil }
     var workerDecision: WorkerDecision? { question_card?.kind == "worker-decision" ? question_card?.worker_decision : nil }
     func completes(_ turn: String?, owner: String? = nil, messageID: String? = nil) -> Bool {
@@ -1883,13 +1864,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     var history_pending: Bool?
     var draft_attachments: [Attachment]? = nil
     var pendingStandardCards: [ChatMessage] {
-        messages.filter { message in
-            guard message.pendingCard else { return false }
-            switch message.question_card?.kind {
-            case "worker-decision", "workspace-action", "bot-collaboration": return false
-            default: return true
-            }
-        }
+        messages.filter { $0.pendingCard && $0.workerDecision == nil && $0.workspaceAction == nil }
     }
     func pendingDecision(_ messageID: String?, kind: String) -> ChatMessage? {
         let candidates = pendingStandardCards.filter {
@@ -1902,14 +1877,8 @@ struct Conversation: Codable, Identifiable, Equatable {
     var pendingStandardCard: ChatMessage? { pendingStandardCards.last }
     var pendingWorkspaceActions: [ChatMessage] { messages.filter { $0.workspaceAction != nil && $0.pendingCard } }
     var pendingWorkerDecisions: [ChatMessage] { messages.filter { $0.workerDecision != nil && $0.pendingCard } }
-    var pendingCard: ChatMessage? {
-        let standard = Set(pendingStandardCards.map(\.id))
-        return messages.last {
-            standard.contains($0.id) || ($0.workerDecision != nil && $0.pendingCard) || ($0.workspaceAction != nil && $0.pendingCard)
-        }
-    }
+    var pendingCard: ChatMessage? { messages.last(where: \.pendingCard) }
     func attentionEntries(collaborations: [BotCollaboration], chinese: Bool = true) -> [AttentionEntry] {
-        let standard = Set(pendingStandardCards.map(\.id))
         var entries: [AttentionEntry] = []
         var listed = Set<String>()
         for message in messages {
@@ -1920,7 +1889,7 @@ struct Conversation: Codable, Identifiable, Equatable {
                 }
             } else if let action = message.workspaceAction, message.pendingCard {
                 entries.append(.init(id: message.id, title: action.displayTitle(chinese: chinese)))
-            } else if standard.contains(message.id) || (message.workerDecision != nil && message.pendingCard) {
+            } else if message.pendingCard {
                 entries.append(.init(id: message.id, title: message.workerDecision?.title ?? message.question_card?.title ?? message.execution_route?.message ?? message.content))
             }
         }
@@ -2227,10 +2196,6 @@ struct Workspace: Equatable {
         }
     }
     var secretary: Bot? { bots.first { $0.protected && $0.deleting_at == nil } }
-    func bots(in project: String) -> [Bot] {
-        let ids = projects.first { $0.id == project }?.bot_ids ?? []
-        return bots.filter { ids.contains($0.id) }.sorted { $0.name < $1.name }
-    }
     func agents(for bot: Bot) -> [AgentChoice] { agentChoices }
     var orderedMembers: [Bot] {
         bots.sorted {
@@ -2281,9 +2246,9 @@ struct Workspace: Equatable {
                          metrics: .init(cpu_percent: 18, gpu_percent: 91, gpu_name: "NVIDIA", disk_used_bytes: 470 * gib, disk_total_bytes: 512 * gib, scope: "user"),
                          agent_probes: [.preview("codex", found: true, available: true), .preview("claude", found: true, available: false)], tools: [.preview(.notInstalled)]),
                    .init(node_id: "preview-browser", name: "Safari", online: true, engines: [], device_type: "browser", osVersion: "iPadOS · Safari", ephemeral: true)]
-        w.groups = [.init(id: "preview-group", name: t("个人工作", "Personal work"), project_ids: ["preview-project"], code: "PG-001", context_note: "# Shared notes", created_at: Conversation.now(), bot_ids: ["preview-manager", "preview-member"])]
-        w.projects = [.init(id: "preview-project", name: t("产品计划", "Product roadmap"), description: t("协作推进产品计划", "Collaborate on the product roadmap"), group_id: "preview-group", bot_ids: ["preview-manager", "preview-member"], code: "P-001", context_note: "# Roadmap", created_at: Conversation.now(), members: [.init(bot_id: "preview-manager", relation_description: t("跟踪进度", "Track progress")), .init(bot_id: "preview-member", relation_description: t("实现需求", "Implement features"))])]
-        w.projects.append(.init(id: "preview-independent", name: t("客户反馈", "Customer feedback"), description: t("整理客户反馈与后续行动。", "Collect and organize customer feedback."), bot_ids: ["preview-independent-manager"], code: "P-002", created_at: Conversation.now(), members: [.init(bot_id: "preview-independent-manager", relation_description: "")]))
+        w.groups = [.init(id: "preview-group", name: t("个人工作", "Personal work"), project_ids: ["preview-project"], code: "PG-001", context_note: "# Shared notes", created_at: Conversation.now())]
+        w.projects = [.init(id: "preview-project", name: t("产品计划", "Product roadmap"), description: t("协作推进产品计划", "Collaborate on the product roadmap"), group_id: "preview-group", code: "P-001", context_note: "# Roadmap", created_at: Conversation.now())]
+        w.projects.append(.init(id: "preview-independent", name: t("客户反馈", "Customer feedback"), description: t("整理客户反馈与后续行动。", "Collect and organize customer feedback."), code: "P-002", created_at: Conversation.now()))
         w.skills = [.init(id: "preview-skill", name: t("会议纪要", "Meeting notes"), description: t("整理行动事项", "Summarize action items"), tags: ["会议", "协作"])]
         w.skillContent["preview-skill"] = "# Meeting notes\n- Decisions\n- Action items"
         w.botDetails[bot.id] = .init(skills: ["preview-skill"])

@@ -274,7 +274,7 @@ final class Preferences: ObservableObject {
         case SkiffError.http(_, "CODEX_RESET_UNAVAILABLE"): text("暂时无法获取 Codex 重置卡，请检查登录状态后重试。", "Could not access Codex reset cards. Check sign-in and try again.")
         case SkiffError.persistedMessageFailure: text("回复失败，请在会话中重试。", "The reply failed. Retry in the chat.")
         case SkiffError.http(503, "QUEUE_CANCEL_RETRY"): text("附件暂时无法清理，请重试取消排队。", "Couldn't remove the attachments. Try canceling again.")
-        case SkiffError.http(409, "STALE_RELATION"), SkiffError.http(409, "PROJECT_RELATION_EXPIRED"), SkiffError.http(409, "WORKER_DECISION_EXPIRED"): text("此确认已处理或过期。", "This confirmation was already handled or expired.")
+        case SkiffError.http(409, "WORKER_DECISION_EXPIRED"): text("此确认已处理或过期。", "This confirmation was already handled or expired.")
         case SkiffError.workspaceActionExpired: text("配置已变化，确认卡已失效，请重新提出。", "Configuration changed. This request expired; ask again.")
         case SkiffError.http(409, _): text("当前状态不允许此操作，请刷新并检查设备、引用或权限。", "This operation conflicts with the current state. Refresh and check devices, references or permissions.")
         case SkiffError.http(let status, _): text("网关请求失败 (\(status))。", "Gateway request failed (\(status)).")

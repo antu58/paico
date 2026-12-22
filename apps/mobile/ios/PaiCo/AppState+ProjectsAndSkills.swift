@@ -3,26 +3,25 @@ import NetworkBasePush
 import CryptoKit
 
 extension AppState {
-    func createProject(name: String, description: String, context: String = "", groupID: String? = nil, relations: [MemberRelation] = []) async -> Bool {
+    func createProject(name: String, description: String, context: String = "", groupID: String? = nil) async -> Bool {
         await perform {
             guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SkiffError.invalidInput }
-            try await endpoint.createProject(self, name: name, description: description, context: context, groupID: groupID, relations: relations)
+            try await endpoint.createProject(self, name: name, description: description, context: context, groupID: groupID)
             try await reload()
         }
     }
-    func createGroup(name: String, description: String, projects: [String], context: String = "", relations: [MemberRelation] = []) async -> Bool {
+    func createGroup(name: String, description: String, projects: [String], context: String = "") async -> Bool {
         await perform {
             guard !projects.isEmpty || !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SkiffError.invalidInput }
             guard projects.allSatisfy({ id in workspace.projects.contains { $0.id == id && $0.group_id == nil } }) else { throw SkiffError.invalidInput }
-            try await endpoint.createGroup(self, name: name, description: description, projects: projects, context: context, relations: relations)
+            try await endpoint.createGroup(self, name: name, description: description, projects: projects, context: context)
             try await reload()
         }
     }
     func saveGroup(_ group: GroupRecord, baseline: GroupRecord? = nil) async -> Bool {
         await perform {
             guard let old = workspace.groups.first(where: { $0.id == group.id }) else { throw SkiffError.invalidInput }
-            let relations = group.members?.filter { $0.direct != false } ?? []
-            try await endpoint.saveGroup(self, group: group, baseline: baseline, old: old, relations: relations)
+            try await endpoint.saveGroup(self, group: group, baseline: baseline, old: old)
             try await reload()
         }
     }
@@ -35,8 +34,7 @@ extension AppState {
     func saveProject(_ project: Project, baseline: Project? = nil) async -> Bool {
         await perform {
             guard let old = workspace.projects.first(where: { $0.id == project.id }) else { throw SkiffError.invalidInput }
-            let relations = project.members ?? []
-            try await endpoint.saveProject(self, project: project, baseline: baseline, old: old, relations: relations)
+            try await endpoint.saveProject(self, project: project, baseline: baseline, old: old)
             try await reload()
         }
     }
