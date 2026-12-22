@@ -2054,7 +2054,8 @@ final class PaiCoUITests: XCTestCase {
             member.tap()
             app.buttons["skiff-chat-member-details"].tap()
             app.buttons[en ? "Information" : "信息"].firstMatch.tap()
-            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", en ? "Auto-organized" : "自动整理")).firstMatch.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["skiff-member-avatar"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", en ? "Auto-organized" : "自动整理")).firstMatch.exists)
             screenshot(en ? "Memory en dark" : "Memory zh light")
         }
     }
@@ -5610,7 +5611,7 @@ final class MemorySaveHintUITests: XCTestCase {
             let savedHint = app.descendants(matching: .any)["skiff-memory-save-hint-saved"].firstMatch
             XCTAssertTrue(savedHint.waitForExistence(timeout: 8))
             XCTAssertTrue(savedHint.label.contains(zh ? "已保存 1 条长期记忆" : "1 long-term memory saved"))
-            XCTAssertTrue(savedHint.label.contains(zh ? "新增：周报偏好" : "Added: weekly report preference"))
+            XCTAssertFalse(savedHint.label.contains(zh ? "新增：周报偏好" : "Added: weekly report preference"))
             XCTAssertFalse(app.descendants(matching: .any)["skiff-memory-save-hint-saving"].firstMatch.exists)
             XCTAssertTrue(composerElement.isEnabled, "Composer must stay interactive when memory saved hint shows")
             snap("saved_\(language)_\(theme)")

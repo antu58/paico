@@ -90,23 +90,6 @@ enum NewPaiDelegation {
     }
 }
 
-struct MemoryChange: Codable, Equatable {
-    var at: String
-    var source: String
-
-    func label(chinese: Bool) -> String? {
-        detail(chinese: chinese).map { (chinese ? "记忆更新：" : "Memory: ") + $0 }
-    }
-
-    func detail(chinese: Bool) -> String? {
-        guard ["chat", "upkeep"].contains(source),
-              let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: at.contains(".")).parse(at) else { return nil }
-        let time = date.formatted(messageTimeStyle(date, today: .now, locale: Locale(identifier: chinese ? "zh_CN" : "en_US")))
-        return chinese ? "\(time) · \(source == "chat" ? "对话保存" : "自动整理")"
-            : "\(time) · \(source == "chat" ? "Saved in chat" : "Auto-organized")"
-    }
-}
-
 struct Bot: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var name = ""
@@ -117,8 +100,6 @@ struct Bot: Codable, Identifiable, Equatable {
     var avatar_file_id: String? = nil
     var avatar_filename: String? = nil
     var softAvatarID: String { SoftAvatarCatalog.shared.normalize(avatar, ella: protected) }
-    var memory: String? = nil
-    var memory_change: MemoryChange? = nil
     var skill_ids: [String]? = nil
     var last_node_id: String? = nil
     var last_engine: String? = nil
@@ -487,6 +468,7 @@ struct AgentProbe: Codable, Equatable {
         var error: String?
     }
     var managed: Bool? = nil
+    var supports_chat: Bool? = nil
     var latest_version: String? = nil
     var progress: Progress? = nil
     var running: Bool { progress != nil && progress?.error == nil }
@@ -2108,7 +2090,6 @@ struct ItemsPage<T: Decodable>: Decodable {
     var draft_attachments: [Attachment]? = nil
 }
 struct BotDetails: Equatable {
-    var memory = ""
     var skills: Set<String> = []
 }
 struct ScheduleLimits: Codable, Equatable {
@@ -2275,7 +2256,7 @@ struct Workspace: Equatable {
         let bot = Bot(id: "preview-bot", name: "艾拉", kind: "secretary", avatar: SoftAvatarCatalog.ellaID, summary: t("整理日程与行动事项", "Organize schedules and action items"))
         w.bots = [bot,
                   Bot(id: "preview-manager", name: t("项目助手", "Project assistant"), kind: "project", avatar: "mascot:starling", summary: t("协调交付与进度", "Coordinate delivery and progress")),
-                  Bot(id: "preview-member", name: t("开发助手", "Developer"), kind: "project", avatar: "mascot:cat", memory_change: MemoryChange(at: Date.now.ISO8601Format(), source: "upkeep"), summary: t("实现需求与维护代码", "Implement features and maintain code")),
+                  Bot(id: "preview-member", name: t("开发助手", "Developer"), kind: "project", avatar: "mascot:cat", summary: t("实现需求与维护代码", "Implement features and maintain code")),
                   Bot(id: "preview-independent-manager", name: t("客户研究", "Customer research"), kind: "project", avatar: "mascot:sproutling", summary: t("整理客户反馈", "Organize customer feedback"))]
         let gib: Double = 1_073_741_824
         w.account?.cloud_storage = CloudUsage(quota_bytes: 5 * Int64(gib), bot_used_bytes: 120_000_000,
@@ -2327,7 +2308,7 @@ struct Workspace: Equatable {
         w.projects.append(.init(id: "preview-independent", name: t("客户反馈", "Customer feedback"), description: t("整理客户反馈与后续行动。", "Collect and organize customer feedback."), bot_ids: ["preview-independent-manager"], code: "P-002", created_at: Conversation.now(), members: [.init(bot_id: "preview-independent-manager", relation_description: "")]))
         w.skills = [.init(id: "preview-skill", name: t("会议纪要", "Meeting notes"), description: t("整理行动事项", "Summarize action items"), tags: ["会议", "协作"])]
         w.skillContent["preview-skill"] = "# Meeting notes\n- Decisions\n- Action items"
-        w.botDetails[bot.id] = .init(memory: "# MEMORY\n", skills: ["preview-skill"])
+        w.botDetails[bot.id] = .init(skills: ["preview-skill"])
         w.schedules = ScheduledTask.preview(chinese: chinese)
         return w
     }
