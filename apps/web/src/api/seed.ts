@@ -319,7 +319,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
     })),
   ],
   groups: [{group_id:"group-search",code:"PG-001",name:"发布项目组",description:"发布协作记录",project_ids:[],
-    created_at:"2026-12-03T10:00:00Z",updated_at:"2026-12-05T10:00:00Z",direct_bot_ids:["bot-orange"],bot_ids:["bot-orange"],
+    created_at:"2026-12-03T10:00:00Z",updated_at:"2026-12-05T10:00:00Z",
     context_note:"😀飞书 Release：发布记录与共享档案。"}],
   avatar_pool:[...mascotAvatars,ellaAvatarId].map(id=>({id,file_id:"",filename:"",protected:true,...(id===ellaAvatarId?{exclusive_to:"ella"}:{})})),
   projects: [
@@ -328,20 +328,17 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       name: "PaiCo Web",
       active_tasks: [releaseTask(lang)],
       description: "派派协作统一 Web、PWA 与 Electron 客户端。",
-      bot_ids: ["bot-web-manager","bot-orange"],
     },
     {
       project_id: "project-server",code:"P-002",created_at:"2026-12-04T10:00:00Z",
       name: "PaiCo Server",
       description: "Go 工作台与业务服务。",
-      bot_ids: ["bot-server"],
     },
     {
       project_id: "project-notes",code:"P-001",created_at:"2026-12-03T10:00:00Z",
       name: "个人知识库",
       description: "日常文档与研究资料。",
       context_note: "😀飞书 Release 12小时：共享档案记录了验收清单与发布计划。",
-      bot_ids: ["bot-notes-manager","bot-research"],
     },
   ],
   skills: [

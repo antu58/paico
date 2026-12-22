@@ -62,7 +62,6 @@ protocol WorkspaceRepository: AnyObject {
     func didSettle(_ state: AppState, sessionID: String, task: String, activity: String, status: String)
     func approve(_ state: AppState, sessionID: String, current: ChatMessage, approval: String, task: String, decision: String) async throws -> String
     func answerWorkspace(_ state: AppState, sessionID: String, message: ChatMessage, action: WorkspaceAction, choice: String) async throws
-    func answerRelation(_ state: AppState, sessionID: String, proposal: RelationProposal, choice: String, fields: [String: Any]) async throws
     func cancelCollaboration(_ state: AppState, collaboration: BotCollaboration) async throws
     func cancelWorker(_ state: AppState, workerID: String) async throws
     func didCancelWorker(_ state: AppState, sessionID: String)
@@ -76,11 +75,11 @@ protocol WorkspaceRepository: AnyObject {
     func retryNotification(_ state: AppState, notice: UserNotification) async throws
     func dismissNotification(_ state: AppState, notice: UserNotification) async throws
     func deleteBot(_ state: AppState, bot: Bot) async throws
-    func createProject(_ state: AppState, name: String, description: String, context: String, groupID: String?, relations: [MemberRelation]) async throws
-    func createGroup(_ state: AppState, name: String, description: String, projects: [String], context: String, relations: [MemberRelation]) async throws
-    func saveGroup(_ state: AppState, group: GroupRecord, baseline: GroupRecord?, old: GroupRecord, relations: [MemberRelation]) async throws
+    func createProject(_ state: AppState, name: String, description: String, context: String, groupID: String?) async throws
+    func createGroup(_ state: AppState, name: String, description: String, projects: [String], context: String) async throws
+    func saveGroup(_ state: AppState, group: GroupRecord, baseline: GroupRecord?, old: GroupRecord) async throws
     func dissolveGroup(_ state: AppState, group: GroupRecord) async throws
-    func saveProject(_ state: AppState, project: Project, baseline: Project?, old: Project, relations: [MemberRelation]) async throws
+    func saveProject(_ state: AppState, project: Project, baseline: Project?, old: Project) async throws
     func deleteProject(_ state: AppState, project: Project) async throws
 
     // MARK: - Devices

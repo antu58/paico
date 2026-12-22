@@ -145,10 +145,6 @@ extension PreviewRepository {
             if previewArgs.contains("--preview-pai-info") {
                 state.workspace.bots[i].summary = "你的默认派派与个人工作台总入口"
                 if previewArgs.contains("--preview-empty-skills") { state.workspace.bots[i].connectors = [] }
-                for (index, name) in ["PaiCo", "MotoLife", "时光旅记", "照片分析"].enumerated() {
-                    state.workspace.projects.append(.init(id: "info-\(index)", name: name, bot_ids: [owner.id],
-                        code: "P-00\(index + 1)", members: [.init(bot_id: owner.id, relation_description: "默认派派，负责项目总入口统筹、任务拆解与跨派派协调")]))
-                }
                 if let index = state.workspace.bots.firstIndex(where: { $0.id == "preview-member" }) {
                     state.workspace.bots[index].name = "跨地区产品体验与无障碍设计协作助手"
                 }
@@ -320,7 +316,7 @@ extension PreviewRepository {
             state.conversations[index].chatEngine = "codex"
         }
         state.ensureConversations()
-        syncPreviewRelations(state)
+        syncGroupProjects(state)
     }
     #if DEBUG
     private func seedPreviewGlobalSearch(_ state: AppState) {
@@ -357,6 +353,7 @@ extension PreviewRepository {
         closed.last_message_preview = closed.messages.last?.content
         state.conversations.append(contentsOf: [current, historic, closed])
         if let i = state.workspace.projects.firstIndex(where: { $0.id == "preview-project" }) {
+            state.workspace.projects[i].tasks = [.init(id: "preview-search-task", project_id: "preview-project", bot_id: closed.botID, title: closed.title, status: "todo")]
             state.workspace.projects[i].context_note = "# " + keyword + state.preferences.text("：共享档案。", ": Shared project notes.")
         }
         if let i = state.workspace.groups.firstIndex(where: { $0.id == "preview-group" }) {
@@ -434,18 +431,6 @@ extension PreviewRepository {
             var ids = state.workspace.bots[idx].skill_ids ?? []
             if !ids.contains("preview-skill") { ids.append("preview-skill") }
             state.workspace.bots[idx].skill_ids = ids
-        }
-
-        // Ensure preview-member participates in both preview-independent and preview-project.
-        if let idx = state.workspace.projects.firstIndex(where: { $0.id == "preview-independent" }) {
-            if !state.workspace.projects[idx].bot_ids.contains(botID) {
-                state.workspace.projects[idx].bot_ids.append(botID)
-            }
-            var members = state.workspace.projects[idx].members ?? []
-            if !members.contains(where: { $0.bot_id == botID }) {
-                members.append(.init(bot_id: botID, relation_description: t("负责界面验收与发布", "Owns UI review and release")))
-                state.workspace.projects[idx].members = members
-            }
         }
 
         var runActivity = ProjectActivity(
@@ -539,7 +524,7 @@ extension PreviewRepository {
             ]
             for (index, sample) in samples.enumerated() {
                 state.workspace.projects.append(Project(id: "grid-\(index)", name: sample.0, description: sample.1,
-                    bot_ids: ["preview-manager", "preview-member"], code: "P-00\(index + 4)",
+                    code: "P-00\(index + 4)",
                     created_at: "2025-01-0\(6 - index)T12:00:00Z"))
             }
         }

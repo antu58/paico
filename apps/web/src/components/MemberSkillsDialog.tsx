@@ -1,37 +1,35 @@
 import { useState } from "react";
-import type { Bot, Skill } from "../api/models";
+import type { Bot, Skill, SkillChanges } from "../api/models";
 import { visiblePersonalSkills } from "../api/publicWorkspace";
 import { matchesSkillQuery } from "../api/skillSearch";
 import { Modal } from "./ui";
-
-export function sameSkillSet(a: string[], b: string[]) {
-  const ids = new Set(a);
-  return ids.size === new Set(b).size && b.every(id => ids.has(id));
-}
 
 export function MemberSkillsDialog({ bot, skills, lang, close, save }: {
   bot: Bot;
   skills: Skill[];
   lang: "zh" | "en";
   close: () => void;
-  save: (ids: string[]) => Promise<boolean>;
+  save: (changes: SkillChanges) => Promise<boolean>;
 }) {
   const zh = lang === "zh";
   const visible = visiblePersonalSkills(skills);
   const visibleIds = new Set(visible.map(skill=>skill.skill_id));
-  const assigned = Array.isArray(bot.skill_ids) ? bot.skill_ids.filter(id => visibleIds.has(id)) : [];
-  const [selected, setSelected] = useState(() => new Set(assigned));
+  const [initial] = useState(() => new Set(Array.isArray(bot.skill_ids) ? bot.skill_ids : []));
+  const [selected, setSelected] = useState(initial);
+  const [submitted, setSubmitted] = useState(new Set<string>());
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const results = visible.filter(skill => matchesSkillQuery(skill, query));
 
   async function submit() {
     if (busy) return;
-    const ids = [...selected].filter(id=>visibleIds.has(id));
-    if (sameSkillSet(ids, assigned)) { close(); return; }
+    // A failed batch may have committed some edits. Let the owner undo those too.
+    const edits = [...visibleIds].filter(id => submitted.has(id) || selected.has(id) !== initial.has(id));
+    if (!edits.length) { close(); return; }
+    setSubmitted(new Set(edits));
     setBusy(true);
     try {
-      if (await save(ids)) close();
+      if (await save({add: edits.filter(id => selected.has(id)), remove: edits.filter(id => !selected.has(id))})) close();
     } finally { setBusy(false); }
   }
 

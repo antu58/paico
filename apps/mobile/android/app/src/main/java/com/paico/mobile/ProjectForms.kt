@@ -32,7 +32,7 @@ import java.time.Instant
 
 private data class ProjectTile(
     val id: String, val group: Boolean, val code: String, val name: String, val description: String,
-    val createdAt: String, val botIds: List<String>, val members: List<ProjectMember>,
+    val createdAt: String,
     val tasks: List<ProjectActiveTask> = emptyList(), val project: Project? = null, val projectCount: Int = 0
 ) {
     val key get() = if (group) "g:$id" else "p:$id"
@@ -44,8 +44,8 @@ internal fun projectColumns(width: Dp) = when {
     else -> 1
 }
 
-private fun Project.tile() = ProjectTile(id, false, code, name, description, created_at, bot_ids, members, active_tasks, this)
-private fun Group.tile() = ProjectTile(id, true, code, name, description, created_at, bot_ids, members, projectCount = project_ids.size)
+private fun Project.tile() = ProjectTile(id, false, code, name, description, created_at, active_tasks, this)
+private fun Group.tile() = ProjectTile(id, true, code, name, description, created_at, projectCount = project_ids.size)
 
 private fun List<ProjectTile>.newestFirst() = sortedWith(compareByDescending<ProjectTile> {
     runCatching { Instant.parse(it.createdAt) }.getOrDefault(Instant.MIN)
@@ -189,9 +189,10 @@ private fun ProjectCard(model: AppModel, tile: ProjectTile, open: () -> Unit) {
                     Text(tile.description, Modifier.heightIn(min = 20.dp), color = linear.secondary, style = MaterialTheme.typography.bodySmall,
                         maxLines = 1, minLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                ProjectSummary(model, project)
+                val tasks = project.resolvedActiveTasks(model.workspace)
+                ProjectSummary(model, project, tasks)
                 Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { StackedMembers(model, tile) }
+                    Box(Modifier.weight(1f)) { TaskOwners(model, tasks) }
                     val n = project.archived_task_count
                     val label = if (n > 0) model.t("历史 $n", "$n archived") else model.t("详情", "Details")
                     Text("$label  ›", color = linear.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
@@ -210,8 +211,7 @@ private fun ProjectCode(code: String) {
 }
 
 @Composable
-private fun ProjectSummary(model: AppModel, project: Project) {
-    val tasks = project.resolvedActiveTasks(model.workspace)
+private fun ProjectSummary(model: AppModel, project: Project, tasks: List<ProjectTask>) {
     val structured = project.hasStructuredTasks(model.workspace)
     val counts = (if (structured) tasks.map { it.status } else project.active_tasks.map { it.status })
         .groupingBy { it }.eachCount()
@@ -289,24 +289,25 @@ private fun ActiveTaskRow(model: AppModel, task: ProjectActiveTask) {
 }
 
 @Composable
-private fun StackedMembers(model: AppModel, tile: ProjectTile) {
-    val ids = (tile.botIds + tile.members.map { it.bot_id }).distinct()
+private fun TaskOwners(model: AppModel, tasks: List<ProjectTask>) {
+    val owners = tasks.filter { !it.bot_id.isNullOrBlank() }.distinctBy { it.bot_id }
     Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
         // The tightened PNGs include about 6% of transparency on each side.
         // Overlap only those transparent margins, not the mascots themselves.
         Row(horizontalArrangement = Arrangement.spacedBy((-2).dp), verticalAlignment = Alignment.CenterVertically) {
-            ids.take(3).forEach { id ->
-                val bot = model.workspace.bots.find { it.id == id }
-                val name = bot?.name ?: tile.members.find { it.bot_id == id }?.name.orEmpty()
-                Avatar(model, name, bot?.avatarId.orEmpty(), bot?.avatar_file_id.orEmpty(), bot?.avatar_filename.orEmpty(), size = 28.dp)
+            owners.take(3).forEach { owner ->
+                val bot = model.workspace.bots.find { it.id == owner.bot_id }
+                val name = bot?.let(model::memberName) ?: owner.bot_name
+                Avatar(model, name, bot?.avatarId.orEmpty(), bot?.avatar_file_id.orEmpty(), bot?.avatar_filename.orEmpty(),
+                    size = 28.dp, modifier = Modifier.semantics { contentDescription = name })
             }
         }
-        if (ids.size > 3) Surface(
+        if (owners.size > 3) Surface(
             shape = LinearTokens.pill, border = BorderStroke(1.5.dp, linear.navigation), color = linear.selected,
             modifier = Modifier.size(28.dp), tonalElevation = 0.dp
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Text("+${ids.size - 3}", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = linear.muted)
+                Text("+${owners.size - 3}", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = linear.muted)
             }
         }
     }
@@ -319,20 +320,14 @@ private fun ProjectDetail(
 ) {
     val tile = project?.tile() ?: requireNotNull(group).tile()
     LaunchedEffect(project?.id) { project?.let { model.refreshProjectTasks(it.id) } }
-    val kind = if (tile.group) "project_group" else "project"
     var info by rememberSaveable { mutableStateOf(false) }
     var editProfile by remember { mutableStateOf(false) }
     var editContext by remember { mutableStateOf(false) }
-    var addMembers by remember { mutableStateOf(false) }
-    var editRelation by remember { mutableStateOf<ProjectMember?>(null) }
-    var unlink by remember { mutableStateOf<ProjectMember?>(null) }
     var move by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     var addChild by remember { mutableStateOf(false) }
     var moveChild by remember { mutableStateOf(false) }
     val parent = project?.let { p -> model.workspace.groups.find { it.id == p.group_id } }
-    val directIds = if (group != null) group.direct_bot_ids.toSet() else tile.botIds.toSet()
-    val directMembers = tile.members.filter { !tile.group || it.direct || it.bot_id in directIds }.map { it.bot_id }.toSet() + directIds
     val contextNote = project?.context_note ?: group?.context_note.orEmpty()
 
     Column(Modifier.fillMaxSize().background(linear.canvas).testTag("project-detail-${tile.id}")) {
@@ -401,23 +396,6 @@ private fun ProjectDetail(
                         }
                         if (contextNote.isBlank()) SectionEmptyState(model.t("暂无共享信息", "No shared information"))
                         else SharedMarkdown(contextNote)
-                    }
-                    Panel {
-                        Heading(model.t("关联派派", "Pais")) {
-                            LinearTextButton(
-                                onClick = { addMembers = true },
-                                enabled = !model.busy && model.workspace.bots.any { it.id !in directMembers }
-                            ) { Text(model.t("添加派派", "Link Pais")) }
-                        }
-                        if (tile.members.isEmpty()) SectionEmptyState(model.t("暂无关联派派", "No Pais"))
-                        tile.members.forEach { member ->
-                            key(member.bot_id) {
-                                ProjectMemberRow(
-                                    model, member, member.bot_id in directMembers,
-                                    edit = { editRelation = member }, remove = { unlink = member }
-                                )
-                            }
-                        }
                     }
                     if (project != null) ProjectDevicesSection(model, project)
                     if (group != null) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -500,25 +478,6 @@ private fun ProjectDetail(
             }
         ) { Field(note, { note = it }, model.t("共享信息", "Shared information"), 8) }
     }
-    if (addMembers) AddMembersDialog(model, directMembers, close = { addMembers = false }) { members ->
-        model.memberRels(kind, tile.id, members)
-    }
-    editRelation?.let { member ->
-        var description by remember(member.bot_id) { mutableStateOf(member.relation_description) }
-        FormDialog(
-            model, model.t("编辑关系描述", "Edit relationship"), { editRelation = null },
-            description.codePointCount(0, description.length) <= 1000,
-            save = { model.memberRel(kind, tile.id, member.bot_id, description.trim()) }
-        ) {
-            Text(model.memberName(member.bot_id, member.name), style = MaterialTheme.typography.titleSmall)
-            Field(description, { description = it }, model.t("关系描述", "Relationship description"), 4)
-        }
-    }
-    unlink?.let { member ->
-        Confirm(model, model.t("移除关联？", "Remove relationship?"), member.name, { unlink = null }) {
-            model.memberRel(kind, tile.id, member.bot_id, null)
-        }
-    }
     if (move && project != null) MoveProjectDialog(model, project) { move = false }
     if (addChild && group != null) NewProjectDialog(model, group.id) { addChild = false }
     if (moveChild && group != null) MoveIntoGroupDialog(model, group.id) { moveChild = false }
@@ -526,75 +485,30 @@ private fun ProjectDetail(
         model,
         if (tile.group) model.t("删除项目组？", "Delete group?") else model.t("删除项目？", "Delete project?"),
         if (tile.group) model.t(
-            "组内项目将恢复独立，并同步更新关联派派的记忆；派派及会话不受影响。",
-            "Its projects become standalone and linked Pais’ memory is updated. Pais and conversations are retained."
+            "组内项目将恢复独立。",
+            "Projects in this group will become standalone."
         ) else model.t(
-            "将同步更新关联派派的记忆；不会删除派派和会话。",
-            "Linked Pais’ memory is updated; Pais and conversations are retained."
+            "项目资料将被删除，此操作不可撤销。",
+            "The project details will be deleted. This cannot be undone."
         ),
         { delete = false },
         { if (tile.group) model.removeGroup(tile.id) else model.removeProject(tile.id) }
     )
 }
 
-@Composable
-private fun ProjectMemberRow(model: AppModel, member: ProjectMember, direct: Boolean, edit: () -> Unit, remove: () -> Unit) {
-    val bot = model.workspace.bots.find { it.id == member.bot_id }
-    var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Avatar(model, member.name, bot?.avatarId.orEmpty(), bot?.avatar_file_id.orEmpty(), bot?.avatar_filename.orEmpty(), size = 32.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(model.memberName(member.bot_id, member.name), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (member.relation_description.isNotBlank()) {
-                Text(member.relation_description, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
-            } else if (!direct) {
-                Text(model.t("子项目派派", "Project Pai"), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
-            }
-        }
-        if (direct) Box {
-            LinearIconAction(
-                glyph = "⋯",
-                description = model.t("管理关联", "Manage relationship"),
-                onClick = { menu = true },
-                enabled = !model.busy,
-                modifier = Modifier.size(34.dp)
-            )
-            LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                LinearDropdownItem(text = model.t("编辑关系描述", "Edit relationship"), onClick = { menu = false; edit() })
-                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
-                LinearDropdownItem(text = model.t("移除关联", "Remove relationship"), danger = true, onClick = { menu = false; remove() })
-            }
-        }
-    }
-}
-
 private fun validName(name: String) = name.trim().let { it.isNotBlank() && it.codePointCount(0, it.length) <= 80 }
-private fun validRelations(selected: Map<String, String>) = selected.values.all { it.codePointCount(0, it.length) <= 1000 }
-private fun chosenMembers(selected: Map<String, String>, bots: List<Bot>) = bots.filter { it.id in selected }.map {
-    ProjectMember(bot_id = it.id, relation_description = selected[it.id].orEmpty().trim())
-}
 
 @Composable
 internal fun NewProjectDialog(model: AppModel, groupId: String? = null, close: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
-    var members by remember { mutableStateOf(emptyMap<String, String>()) }
     FormDialog(
-        model, model.t("新建项目", "New project"), close, validName(name) && validRelations(members),
+        model, model.t("新建项目", "New project"), close, validName(name),
         saveLabel = model.t("创建项目", "Create project"),
-        save = {
-            model.saveProject(
-                Project(
-                    id = "", name = name.trim(), description = description.trim(), group_id = groupId,
-                    members = chosenMembers(members, model.workspace.bots)
-                )
-            )
-        }
+        save = { model.saveProject(Project("", name.trim(), description.trim(), groupId)) }
     ) {
         Field(name, { name = it }, model.t("名称", "Name"))
         Field(description, { description = it }, model.t("简短描述（选填）", "Description (optional)"), 3)
-        Text(model.t("关联派派（选填）", "Pais (optional)"), style = MaterialTheme.typography.labelLarge, color = linear.ink)
-        MemberSelection(model, emptySet(), members) { members = it }
     }
 }
 
@@ -637,52 +551,6 @@ internal fun NewGroupDialog(model: AppModel, close: () -> Unit) {
 }
 
 private fun Project.matchesProject(query: String): Boolean = listOf(name, code, description).any { it.contains(query.trim(), ignoreCase = true) }
-
-@Composable
-private fun MemberSelection(model: AppModel, excluded: Set<String>, selected: Map<String, String>, change: (Map<String, String>) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    Field(query, { query = it }, model.t("搜索派派", "Search Pais"))
-    val bots = model.workspace.bots.filter { bot ->
-        bot.id !in excluded && (bot.id in selected || listOf(model.memberName(bot), bot.summary).any { it.contains(query.trim(), true) })
-    }
-    if (bots.isEmpty()) SectionEmptyState(model.t("暂无匹配的派派", "No matching Pais"))
-    bots.forEach { bot ->
-        key(bot.id) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 42.dp).toggleable(
-                    value = bot.id in selected, role = Role.Checkbox,
-                    onValueChange = { checked -> change(if (checked) selected + (bot.id to "") else selected - bot.id) }
-                ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Checkbox(bot.id in selected, onCheckedChange = null)
-                Avatar(model, bot.name, bot.avatarId, bot.avatar_file_id, bot.avatar_filename, size = 28.dp)
-                Column(Modifier.weight(1f)) {
-                    Text(model.memberName(bot), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                    if (bot.summary.isNotBlank()) Text(
-                        bot.summary, style = MaterialTheme.typography.labelSmall,
-                        color = linear.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            if (bot.id in selected) Field(
-                selected[bot.id].orEmpty(), { change(selected + (bot.id to it)) },
-                model.t("关系描述", "Relationship description"), 2
-            )
-        }
-    }
-}
-
-@Composable
-private fun AddMembersDialog(model: AppModel, excluded: Set<String>, close: () -> Unit, save: (List<ProjectMember>) -> Unit) {
-    var selected by remember { mutableStateOf(emptyMap<String, String>()) }
-    val members = chosenMembers(selected.filterKeys { it !in excluded }, model.workspace.bots)
-    FormDialog(
-        model, model.t("添加派派", "Link Pais"), close, members.isNotEmpty() && validRelations(selected),
-        saveLabel = model.t("添加", "Add"), save = { save(members) }
-    ) { MemberSelection(model, excluded, selected) { selected = it } }
-}
 
 @Composable
 private fun MoveProjectDialog(model: AppModel, project: Project, close: () -> Unit) {

@@ -595,8 +595,9 @@ private struct ProjectOverview: View {
             .background(SkiffTheme.muted.opacity(0.10), in: Capsule())
     }
 
-    private var members: some View {
-        let bots = workspace.bots.filter { card.botIDs.contains($0.id) }
+    private func taskOwners(_ tasks: [ProjectTask]) -> some View {
+        let ids = Set(tasks.compactMap(\.bot_id))
+        let bots = workspace.bots.filter { ids.contains($0.id) }
         return HStack(spacing: -1) {
             ForEach(bots.prefix(4)) { bot in MemberAvatar(bot: bot, size: 26) }
             if bots.count > 4 { Text("+\(bots.count - 4)").padding(.leading, 5) }
@@ -620,9 +621,10 @@ private struct ProjectOverview: View {
                         title
                         Text(card.description).font(.system(size: 13)).frame(minHeight: 18)
                     }
-                    summary(project).frame(height: 22)
+                    let tasks = workspace.activeTasks(for: project)
+                    summary(project, tasks: tasks).frame(height: 22)
                     HStack {
-                        members
+                        taskOwners(tasks)
                         Spacer(minLength: 4)
                         let n = project.archived_task_count ?? workspace.projectTaskHistory[project.id]?.count ?? 0
                         Text(n > 0 ? p.text("历史 \(n)", "\(n) archived") : p.text("详情", "Details"))
@@ -647,8 +649,7 @@ private struct ProjectOverview: View {
         .lineLimit(1)
     }
 
-    private func summary(_ project: Project) -> some View {
-        let tasks = workspace.activeTasks(for: project)
+    private func summary(_ project: Project, tasks: [ProjectTask]) -> some View {
         let statuses = workspace.hasStructuredTasks(for: project) ? tasks.map(\.status) : (project.active_tasks ?? []).map(\.status)
         let counts = statuses.reduce(into: [String:Int]()) { $0[$1, default: 0] += 1 }
         let activityCount = tasks.reduce(0) { $0 + $1.activities.count }
@@ -718,7 +719,6 @@ struct ProjectCardData: Identifiable {
     let name: String
     let description: String
     let created: String
-    let botIDs: [String]
     var group: Bool { project == nil }
     var project: Project?
     var projectCount = 0
@@ -726,8 +726,8 @@ struct ProjectCardData: Identifiable {
     static func columns(width: CGFloat) -> Int { width >= 960 ? 3 : width >= 600 ? 2 : 1 }
 
     static func mixed(_ workspace: Workspace) -> [Self] {
-        let groups = workspace.groups.map { Self(id: "group:" + $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", botIDs: $0.bot_ids ?? [], projectCount: $0.project_ids?.count ?? 0) }
-        let projects = workspace.projects.filter { $0.group_id == nil }.map { Self(id: $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", botIDs: $0.bot_ids, project: $0) }
+        let groups = workspace.groups.map { Self(id: "group:" + $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", projectCount: $0.project_ids?.count ?? 0) }
+        let projects = workspace.projects.filter { $0.group_id == nil }.map { Self(id: $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", project: $0) }
         let formatter = ISO8601DateFormatter()
         func date(_ value: String) -> Date {
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

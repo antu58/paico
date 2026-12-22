@@ -1031,7 +1031,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             "ATTACHMENT_TOO_LARGE" -> t("单个附件不能超过 20 MiB。", "An attachment cannot exceed 20 MiB.")
             "CHAT_IMAGE_SIZE_EXCEEDED" -> t("每条消息的图片合计不能超过 40 MiB。", "Images cannot exceed 40 MiB per message.")
             "CHAT_ATTACHMENT_LIMIT" -> t("每条消息最多添加 5 个附件。", "Add up to 5 attachments per message.")
-            "PROJECT_RELATION_STALE", "PROJECT_RELATION_EXPIRED" -> t("该项目关系确认已处理或失效。", "This project relationship confirmation was already handled or has expired.")
             "PENDING_CONFIRMATION" -> t("请先处理当前确认卡。", "Resolve the pending confirmation first.")
             "CLI_DEFAULT" -> t("请先更改默认智能体", "Change the default agent first")
             "ACTIVE_WORKERS_EXIST" -> t("仍有任务正在执行，请等待完成或停止后再删除。", "Tasks are still running. Wait for them to finish or stop them before deleting.")
@@ -2130,7 +2129,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
 
-    fun confirmProjectRelation(id: String, message: Message, choice: String) = mutate { confirmProjectRelation(id, message, choice) }
     fun submitWorkerDecision(sessionId: String, message: Message, optionId: String, customInput: String = "") {
         val session = book.sessions.firstOrNull { it.id == sessionId } ?: return
         if (!message.bound || session.messages.none { it.id == message.id && it.pendingWorkerDecision && it.question_card == message.question_card }) return
@@ -2572,12 +2570,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (group.id.isBlank()) openProject(id, "project_group")
     }
     fun removeGroup(id: String) = mutate { delete("project-groups", id) }
-    fun memberRel(kind: String, id: String, botId: String, description: String?) = mutate {
-        memberRel(kind, id, botId, description)
-    }
-    fun memberRels(kind: String, id: String, members: List<ProjectMember>) = mutate {
-        memberRels(kind, id, members)
-    }
     fun loadRecommendedSkills() {
         if (busy) return
         val repo = repository ?: return

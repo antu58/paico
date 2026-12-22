@@ -14,9 +14,6 @@ class PaiInformationUiTest {
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
     private val model get() = ViewModelProvider(compose.activity)[AppModel::class.java]
-    private fun waitForTag(tag: String) = compose.waitUntil(8_000) {
-        compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
-    }
     private fun tag(id: String) = compose.onNodeWithTag(id)
 
     @Test fun phonePaiInformation() {
@@ -35,7 +32,7 @@ class PaiInformationUiTest {
         tag("cloud-override").assertDoesNotExist()
         compose.onNodeWithText("此派派").assertDoesNotExist()
         compose.onNodeWithText("暂无技能").assertDoesNotExist()
-        compose.onNodeWithText("参与的项目  1").assertIsDisplayed()
+        compose.onNodeWithText("参与的项目", substring = true).assertDoesNotExist()
         captureUxScreenshot("682-empty")
         compose.onNodeWithText("会话").performClick()
         compose.onNodeWithTag("cloud-override").assertDoesNotExist()
@@ -49,9 +46,8 @@ class PaiInformationUiTest {
         tag("member-skill-picker").assertIsDisplayed()
         captureUxScreenshot("pai-skills")
         compose.onNodeWithContentDescription("关闭").performClick()
-        compose.onNodeWithText("P-003").performScrollTo().performClick()
-        waitForTag("project-detail-p-1")
-        captureUxScreenshot("pai-project")
+        tag("add-member-skills").assertIsDisplayed()
+        compose.onNodeWithText("P-003").assertDoesNotExist()
     }
 
 }

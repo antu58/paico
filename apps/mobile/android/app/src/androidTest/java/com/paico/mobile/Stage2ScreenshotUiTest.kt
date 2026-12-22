@@ -50,20 +50,21 @@ class Stage2ScreenshotUiTest {
             }
             compose.onAllNodesWithText("艾拉").onFirst().assertIsDisplayed()
             compose.onAllNodesWithText("项目协调员").onFirst().assertIsDisplayed()
-            compose.onNodeWithTag("member-list").performScrollToNode(hasTestTag("conversation-row-s-1"))
-            compose.onAllNodesWithText("移动端规划").onFirst().assertExists()
+            compose.onNodeWithTag("member-list").performScrollToNode(hasTestTag("conversation-row-s-2"))
+            compose.onAllNodesWithText("需求确认").onFirst().assertExists()
             compose.onNodeWithText("归档设计").assertDoesNotExist()
             capture(theme, "members")
 
             compose.runOnIdle { model.openChat("bot-2", "s-5") }
             compose.waitUntil(10_000) { !model.busy && model.selection.conversation == "s-5" }
-            compose.onNodeWithText("关联到已有项目").assertIsDisplayed()
-            capture(theme, "project-relation")
+            compose.onNodeWithTag("approval-deny-m-5").assertIsDisplayed()
+            capture(theme, "delivery-approval")
 
             compose.runOnIdle { model.openChat("bot-1", "s-1") }
             compose.waitUntil(10_000) { !model.busy && model.selection.conversation == "s-1" }
             compose.openChatMemberDetails("详情")
             compose.onNodeWithText("会话").assertIsSelected()
+            compose.onNode(hasText("移动端规划") and hasAnyAncestor(hasTestTag("member-details"))).performScrollTo().assertIsDisplayed()
             capture(theme, "member-sessions")
             compose.onNodeWithText("信息").performClick()
             compose.onNodeWithTag("add-member-skills").performScrollTo().assertIsDisplayed()
@@ -85,7 +86,8 @@ class Stage2ScreenshotUiTest {
             compose.onNodeWithText("P-003").assertDoesNotExist()
             capture(theme, "project-grid")
             compose.runOnIdle { model.openProject("p-1", "project") }
-            compose.onNodeWithText("P-003").assertIsDisplayed()
+            compose.onNodeWithTag("project-detail-code").assertTextEquals("P-003")
+            compose.onNodeWithTag("project-info-tab").performClick()
             compose.onNodeWithText("共享信息").assertIsDisplayed()
             capture(theme, "project-detail")
             compose.onNodeWithContentDescription("返回").performClick()

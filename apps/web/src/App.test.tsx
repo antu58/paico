@@ -966,12 +966,17 @@ describe("member sidebar navigation", () => {
     expect(findSession("艾拉", "Secretary chat")).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(1);
   });
-  it("defaults to three-day-old history on entering a Pai from a project", async () => {
+  it("defaults to three-day-old history on entering a Pai from a project task owner avatar", async () => {
+    const state: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    const project = state.projects.find(p=>p.project_id==="project-notes")!;
+    const task = previewStage2("zh").tasks![0];
+    project.tasks = [{...task,project_id:project.project_id,bot_id:"bot-research",session_id:"Research history",activities:[]}];
+    localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
     await render();
     await click(titleButton("项目"));
     await click([...host.querySelectorAll<HTMLButtonElement>(".project-card-open")].find(b => b.textContent?.includes("个人知识库"))!);
     await click(document.querySelector<HTMLButtonElement>(".project-detail-switch .task-filters button:last-child")!);
-    await click([...document.querySelectorAll<HTMLButtonElement>(".project-member")].find(b => b.textContent?.includes("研究员"))!);
+    await click(document.querySelector<HTMLButtonElement>('.project-drawer-avatars button[aria-label="研究员"]')!);
     expect(heading()).toBe("研究员");
     expect(selected()).toBe("Research history");
     expect(tab("Research history").getAttribute("aria-selected")).toBe("true");
@@ -1074,7 +1079,7 @@ describe("member sidebar navigation", () => {
     const card = [...host.querySelectorAll<HTMLButtonElement>(".project-card-open")].find(b => b.textContent?.includes("PaiCo Web"))!;
     await click(card);
     await click(document.querySelector<HTMLButtonElement>(".project-detail-switch .task-filters button:last-child")!);
-    const developer = [...document.querySelectorAll<HTMLButtonElement>(".project-member")].find(b=>b.textContent?.includes("开发派派"))!;
+    const developer = document.querySelector<HTMLButtonElement>('.project-drawer-avatars button[aria-label="开发派派"]')!;
     await click(developer);
     expect(document.querySelector(".project-drawer")).toBeNull();
     expect(heading()).toBe("开发派派");
@@ -1491,7 +1496,7 @@ describe("workspace title bar", () => {
     expect(removable[0].textContent).toBe("移除");
     await click(removable[0]);
     expect(JSON.parse(localStorage.getItem("skiff.preview.v2")!).bots.find((b: {kind: string}) => b.kind === "secretary").skill_ids).toEqual([]);
-    expect(panel.textContent).toContain("参与的项目");
+    expect([...panel.querySelectorAll("h3")].some(h=>h.textContent?.includes("项目"))).toBe(false);
     expect(panel.textContent).not.toContain("删除派派");
     await click(history);
     expect(history.getAttribute("aria-pressed")).toBe("true");
@@ -1807,7 +1812,7 @@ describe("composer toolbar", () => {
     }
   });
 
-  it("exposes only attachment and send for both secretary and project members", async () => {
+  it("exposes only attachment and send for both Ella and another Pai", async () => {
     await render();
     const verify = () => {
       const bar = host.querySelector(".composer-bar")!;
@@ -1910,6 +1915,65 @@ describe("member profile autosave and skill picker", () => {
     await edit(document.querySelector<HTMLInputElement>(".modal[open] input")!,"新秘书");
     await click(document.querySelector<HTMLButtonElement>(".modal[open] .modal-footer .secondary")!);
     expect(currentMember().name).not.toBe("新秘书");
+  });
+  it("does not write an untouched profile field back after another client changed it",async()=>{
+    let refresh!:()=>void;
+    vi.spyOn(api as Required<SkiffApi>,"subscribe").mockImplementation(async (_user,_signal,listener)=>{refresh=listener;});
+    const panel=await info();
+    await click(panel.querySelector<HTMLButtonElement>('[aria-label="派派更多操作"]')!);
+    await click([...document.querySelectorAll<HTMLButtonElement>(".agent-menu button")].find(b=>b.textContent==="编辑简介")!);
+    await api.mutate({type:"bot.profile",bot_id:currentMember().bot_id,patch:{summary:"Other device"}});
+    const mutate=vi.spyOn(api,"mutate");
+    await act(async()=>{refresh();await vi.advanceTimersByTimeAsync(200);});
+    expect(panel.querySelector(".member-profile p")?.textContent).toBe("Other device");
+    await click(document.querySelector<HTMLButtonElement>(".modal[open] button[type=submit]")!);
+    expect(mutate).not.toHaveBeenCalled();
+    expect(currentMember().summary).toBe("Other device");
+  });
+  it("reads partial skill writes back and lets the owner undo a committed change before retry",async()=>{
+    const panel=await info();
+    await click(panel.querySelector<HTMLButtonElement>(".member-skill-add")!);
+    const modal=document.querySelector(".skill-picker-modal")!;
+    const boxes=modal.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    await click(boxes[0]);
+    await click(boxes[1]);
+    const original=api.mutate.bind(api);
+    const mutate=vi.spyOn(api,"mutate").mockImplementationOnce(async()=>{
+      await original({type:"bot.save",bot_id:currentMember().bot_id,patch:{add:["skill-review"],remove:[]}});
+      throw Error("second write failed");
+    });
+    const submit=modal.querySelector<HTMLButtonElement>(".primary")!;
+    await click(submit);
+    expect(panel.querySelector(".compact-row")?.textContent).toContain("代码审查");
+    expect(boxes[0].checked && boxes[1].checked).toBe(true);
+    await click(boxes[0]);
+    await click(submit);
+    expect(mutate).toHaveBeenLastCalledWith({type:"bot.save",bot_id:currentMember().bot_id,patch:{add:["skill-docs"],remove:["skill-review"]}});
+    expect(currentMember().skill_ids).toEqual(["skill-docs"]);
+    expect(modal.isConnected).toBe(false);
+  });
+  it("drops queued removals and late feedback after switching Pai",async()=>{
+    await render();
+    await click(findSession("开发派派","Dev recent"));
+    const panel=await openDetails();
+    const remove=panel.querySelectorAll<HTMLButtonElement>(".compact-row button");
+    let release!:()=>void;
+    const pending=new Promise<void>(resolve=>{release=resolve;});
+    const original=api.mutate.bind(api);
+    const mutate=vi.spyOn(api,"mutate").mockImplementation(async action=>{
+      if(action.type==="bot.save")await pending;
+      return original(action);
+    });
+    await click(remove[0]);
+    await click(remove[1]);
+    await click(findSession("艾拉","Secretary chat"));
+    expect(panel.isConnected).toBe(false);
+    await act(async()=>release());
+    expect(mutate.mock.calls.map(([action])=>action).filter(action=>action.type==="bot.save")).toEqual([
+      {type:"bot.save",bot_id:"bot-orange",patch:{add:[],remove:["skill-review"]}},
+    ]);
+    expect(currentMember().skill_ids).toEqual([]);
+    expect(document.querySelector(".toast-stack")?.textContent??"").not.toContain("派派技能");
   });
   it("opens an empty skill picker without bindings and skips unchanged saves", async () => {
     const data = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
@@ -2229,6 +2293,29 @@ describe("personal skill library and recommendations", () => {
     expect(install).toHaveBeenCalledTimes(2);
     expect(host.querySelector(".detail-title-row h1")?.textContent).toBe(designName);
   });
+  it("keeps the opening selection across refreshes, ignores toggles undone before saving and retries only the edit",async()=>{
+    const {bots,skills}=previewSeed();
+    const [first,second]=skills;
+    const save=vi.fn(async()=>false), close=vi.fn();
+    const renderPicker=(ids:string[])=>act(async()=>root.render(<MemberSkillsDialog bot={{...bots[0],skill_ids:ids}} skills={skills} lang="en" close={close} save={save}/>));
+    await renderPicker([first.skill_id]);
+    const boxes=document.querySelectorAll<HTMLInputElement>(".skill-picker-modal input[type=checkbox]");
+    const submit=document.querySelector<HTMLButtonElement>(".skill-picker-modal .primary")!;
+    await click(boxes[0]);
+    await click(boxes[0]);
+    await renderPicker([second.skill_id]);
+    await click(submit);
+    expect(save).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
+    await click(boxes[0]);
+    await click(submit);
+    expect(save).toHaveBeenCalledWith({add:[],remove:[first.skill_id]});
+    await renderPicker([first.skill_id,second.skill_id]);
+    expect(boxes[0].checked).toBe(false);
+    await click(submit);
+    expect(save).toHaveBeenLastCalledWith({add:[],remove:[first.skill_id]});
+    expect(close).toHaveBeenCalledOnce();
+  });
   it("protects the member picker even when its inputs bypass workspace sanitization",async()=>{
     const fixture=previewSeed();
     const internal={...fixture.skills[0],skill_id:"internal",name:"project-bootstrap",builtin:true};
@@ -2242,7 +2329,7 @@ describe("personal skill library and recommendations", () => {
     expect(checkbox.disabled).toBe(false);
     await click(checkbox);
     await click(picker.querySelector<HTMLButtonElement>(".modal-footer .primary")!);
-    expect(save).toHaveBeenCalledWith([]);
+    expect(save).toHaveBeenCalledWith({add:[],remove:[fixture.skills[0].skill_id]});
   });
 });
 
@@ -3906,6 +3993,51 @@ describe("stage 2 projects and workspace configuration",()=>{
   function fixture(){
     const state=previewStage2("zh");localStorage.setItem("skiff.preview.v2",JSON.stringify(state));return state;
   }
+  it.each(["项目","项目组"])("creates and edits %s without Pai selection, retaining shared context",async kind=>{
+    fixture(); await render(); await openProjects();
+    await click(button(host,"新建"+kind));
+    if(kind==="项目组"){
+      expect(modal().querySelectorAll('input[type="checkbox"]')).toHaveLength(3);
+      await click(button(modal(),"从零新建项目组"));
+    }
+    expect(modal().querySelectorAll("input,textarea")).toHaveLength(2);
+    await typeText(modal().querySelector("input")!,"验证"+kind);
+    await typeText(modal().querySelector("textarea")!,"首版");
+    await click(button(modal(),"创建"));
+    expect(drawer().querySelector("h2")?.textContent).toBe("验证"+kind);
+    if(kind==="项目") await click(button(drawer(),"资料"));
+    expect([...drawer().querySelectorAll(".project-section h3")].map(h=>h.textContent))
+      .toEqual(kind==="项目"?["简介","共享信息","设备","项目组"]:["简介","共享信息","项目列表"]);
+    expect(drawer().querySelector(".project-drawer-avatars")).toBeNull();
+    const edit=async(index:number)=>click(drawer().querySelectorAll<HTMLButtonElement>(".project-section header button")[index]);
+    await edit(0);
+    expect(modal().querySelectorAll("input,textarea")).toHaveLength(2);
+    expect(modal().querySelector("textarea")?.value).toBe("首版");
+    await typeText(modal().querySelector("input")!,"改名"+kind);
+    await click(button(modal(),"保存"));
+    expect(drawer().querySelector("h2")?.textContent).toBe("改名"+kind);
+    await edit(1);
+    await typeText(modal().querySelector("textarea")!,"**协作笔记**");
+    await click(button(modal(),"保存"));
+    expect(drawer().querySelector(".shared-context strong")?.textContent).toBe("协作笔记");
+  });
+  it("shows unique active task owners for each project and its group",async()=>{
+    const state=fixture();
+    const group=state.groups[0], project=state.projects[0];
+    group.project_ids=[project.project_id];
+    project.group_id=group.group_id;
+    project.tasks!.push({...state.closed_project_tasks![0],bot_id:"bot-server"});
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+    await render();await openProjects();
+    expect(host.querySelectorAll(".group-card .project-avatars > span")).toHaveLength(1);
+    await click(button(host,group.name));
+    const owners=()=>[...drawer().querySelectorAll(".project-drawer-avatars button")].map(b=>b.getAttribute("aria-label"));
+    expect(owners()).toEqual(["开发派派"]);
+    await click(drawer().querySelector(".project-child")!);
+    expect(drawer().querySelector("h2")?.textContent).toBe(project.name);
+    expect(owners()).toEqual(["开发派派"]);
+    expect(card(drawer(),"task-preview-release")).toBeTruthy();
+  });
   it("groups personal and linked tasks, keeps blocked visible and returns to the same filter", async()=>{
     const state=fixture();
     state.tasks!.push({...state.tasks![0],id:"personal",code:"T-012",project_id:null,project_code:null,project_name:null,activities:[]});

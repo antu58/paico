@@ -86,17 +86,6 @@ extension AppState {
         }
     }
 
-    // Actual confirmation is always performed by the session endpoint.
-    func answerRelation(sessionID: String, proposal: RelationProposal, choice: String, messageID: String? = nil) async -> Bool {
-        await perform {
-            guard let conversation = conversations.first(where: { $0.id == sessionID }),
-                  let message = conversation.pendingDecision(messageID, kind: "project-relation"),
-                  message.question_card?.relation == proposal else { throw SkiffError.http(409, "STALE_RELATION") }
-            let fields = try message.decisionFields(["proposal_id": proposal.proposal_id, "choice": choice])
-            try await endpoint.answerRelation(self, sessionID: sessionID, proposal: proposal, choice: choice, fields: fields)
-            try await reload()
-        }
-    }
     func cancelCollaboration(_ collaboration: BotCollaboration) async {
         await perform {
             try await endpoint.cancelCollaboration(self, collaboration: collaboration)

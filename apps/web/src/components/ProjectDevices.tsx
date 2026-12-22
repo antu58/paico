@@ -18,7 +18,7 @@ export function ProjectDevices({project,state,lang,mutate}:{project:Project;stat
     try{if(await mutate({type:"project.node.relation",project_id:project.project_id,node_id:nodeId,relation_description:value.trim()}))setEditing(false);}finally{setBusy(false);}
   };
   return <section className="project-section"><header><h3>{zh?"设备":"Devices"}</h3>{available.length>0&&<button className="secondary" onClick={()=>start(available[0].node_id,"")}><Plus size={14}/>{zh?"添加用途":"Add purpose"}</button>}</header>
-    {relations.map(r=><div className="project-device-row" key={r.node_id}><span className="project-device-icon"><Monitor size={19}/></span><div><strong>{nodeNameForId(state.nodes,r.node_id,r.node_name,lang)}</strong>{r.relation_description&&<small className="member-relation-description">{r.relation_description}</small>}</div>
+    {relations.map(r=><div className="project-device-row" key={r.node_id}><span className="project-device-icon"><Monitor size={19}/></span><div><strong>{nodeNameForId(state.nodes,r.node_id,r.node_name,lang)}</strong>{r.relation_description&&<small>{r.relation_description}</small>}</div>
       <button className="icon-button" aria-label={(zh?"编辑用途":"Edit purpose")+" · "+nodeNameForId(state.nodes,r.node_id,r.node_name,lang)} onClick={()=>start(r.node_id,r.relation_description)}><Pencil size={15}/></button></div>)}
     {!relations.length&&<span className="section-empty">{zh?"暂无设备用途备注":"No device purposes"}</span>}
     {editing&&<Modal title={existing?zh?"编辑设备用途":"Edit device purpose":zh?"添加设备用途":"Add device purpose"} closeLabel={zh?"关闭":"Close"} close={()=>setEditing(false)} dismissible={!busy} onSubmit={e=>{e.preventDefault();void submit();}}>

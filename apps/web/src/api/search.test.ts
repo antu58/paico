@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { previewSeed } from "./seed";
 import { highlightParts, searchParams, validSearchQuery } from "./search";
 import { previewSearch, previewSnippet } from "./previewSearch";
-import { createPreviewApi } from "./preview";
+import { createPreviewApi, previewStage2 } from "./preview";
 import type { Workspace } from "./models";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -47,19 +47,25 @@ describe("workspace search contract", () => {
     const r=previewSearch(state,{q:"飞书 release",bot_id:"bot-orange",connector_kind:"feishu"});
     expect(r.messages[0]).toMatchObject({session_id:"session-search-closed",connector_kind:"feishu"});
     expect(r.messages[0].closed_at).not.toBeNull();
-    expect(r.projects.map(p=>p.code)).toEqual(["PG-001"]);
+    expect(r.projects).toEqual([]);
     expect(previewSearch(state,{q:"飞书 release",bot_id:"bot-research",connector_kind:"manual"}).messages).toHaveLength(2);
     expect(previewSearch(state,{q:"飞书 release",connector_kind:"wechat"}).counts).toEqual({messages:0,sessions:0,projects:2});
     state.bots.find(b=>b.bot_id==="bot-orange")!.deleting_at=new Date().toISOString();
     expect(previewSearch(state,{q:"飞书 release",bot_id:"bot-orange"}).counts).toEqual({messages:0,sessions:0,projects:0});
   });
-  it("combines project field matching and both direct/group member relationships", () => {
-    const state=previewSeed();
+  it("filters projects and their groups by task owner, including after moving a task", () => {
+    const state=previewStage2("zh");
+    const task=state.tasks![0];
+    task.project_id="project-notes";
+    task.bot_id="bot-research";
     state.projects.find(p=>p.code==="P-001")!.group_id="group-search";
     state.groups[0].project_ids=["project-notes"];
-    const both=previewSearch(state,{q:"P-001 飞书",bot_id:"bot-orange",scope:"projects"});
+    const both=previewSearch(state,{q:"P-001 飞书",bot_id:"bot-research",scope:"projects"});
     expect(both.projects[0]).toMatchObject({code:"P-001",matched_field:"code",snippet:"P-001",highlights:[{start:0,end:5}]});
-    expect(previewSearch(state,{q:"飞书 release",bot_id:"bot-research",scope:"projects"}).projects.map(p=>p.code)).toEqual(["PG-001","P-001"]);
+    const search=()=>previewSearch(state,{q:"飞书 release",bot_id:"bot-research",scope:"projects"}).projects.map(p=>p.code);
+    expect(search()).toEqual(["PG-001","P-001"]);
+    task.project_id="project-web";
+    expect(search()).toEqual([]);
   });
   it("keeps excerpts bounded, merges overlapping ranges, and treats symbols and redactions literally", () => {
     const s=previewSnippet("a".repeat(80)+"😀飞书12小时"+"b".repeat(200),["飞书","书12","12小时"]);

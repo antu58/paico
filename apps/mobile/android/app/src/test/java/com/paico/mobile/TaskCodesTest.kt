@@ -60,6 +60,24 @@ class TaskCodesTest {
         ).planQueue().map { it.id })
     }
 
+    @Test fun projectTaskOwnerAndCollaborationFollowMovesAndUnlink() = runBlocking {
+        val repo = Repository(PreviewEndpoint(true), "preview")
+        val original = repo.tasks(taskCode = "T-001").tasks.single()
+        assertEquals("bot-2", original.activities.single { it.activity_type == "collaboration" }.target_bot_id)
+        for (project in listOf("p-2", null, "p-1")) {
+            val task = repo.linkTask(original.id, project).task
+            assertEquals(original.code, task.code)
+            assertEquals(original.bot_id, task.bot_id)
+            assertEquals(original.activities, task.activities)
+            val workspace = repo.load()
+            val containers = workspace.projects.filter { it.resolvedActiveTasks(workspace).contains(task) }
+            assertEquals(listOfNotNull(project), containers.map { it.id })
+            assertEquals(project == null, workspace.personalTasks.contains(task))
+            assertEquals(listOfNotNull(project),
+                repo.search(SearchOptions(task.code, SearchScope.Projects, task.bot_id)).projects.map { it.id })
+        }
+    }
+
     @Test fun personalTodoKeepsCodeWhenLinked() = runBlocking {
         val repo = Repository(PreviewEndpoint(true), "preview")
         val task = repo.createProjectTask(null, "Review", status = "todo")

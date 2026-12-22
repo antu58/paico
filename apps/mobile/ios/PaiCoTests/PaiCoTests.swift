@@ -3611,8 +3611,10 @@ final class PaiCoTests: XCTestCase {
         var route = ChatMessage(id: "route", user: false, content: "Select a device")
         route.execution_route = .init(status: "ready", message: "Select a device")
         let linked = card("item-decision","linked")
-        conversation.messages = [card("project-relation","first"), route,
-                                 card("project-relation","project"), linked, ChatMessage(user: true, content: "Progress?")]
+        conversation.messages = [card("item-decision","first"), route,
+                                 card("item-decision","project"), linked, card("retired","unknown"), ChatMessage(user: true, content: "Progress?")]
+        XCTAssertFalse(conversation.messages[4].pendingCard)
+        XCTAssertEqual(conversation.pendingCard?.id, "linked")
         XCTAssertEqual(conversation.attentionEntries(collaborations: []).map(\.id), ["first","route","project","linked"])
         conversation.messages[2].card_status = "confirmed"
         XCTAssertEqual(conversation.attentionEntries(collaborations: []).map(\.id), ["first","route","linked"])
@@ -4875,17 +4877,9 @@ final class PaiCoTests: XCTestCase {
 
         try await snapshot("Linear - Chat - Dark") { BotChat(bot: bot, requestedSession: conversation.id) }
         try await snapshot("Linear - Chat - Light", style: .light) { BotChat(bot: bot, requestedSession: conversation.id) }
-        try await snapshot("Linear - Project anchored bot hierarchy") { WorkspaceList(area: .bots) }
+        try await snapshot("Linear - Pai sidebar") { WorkspaceList(area: .bots) }
         try await snapshot("Linear - Project bootstrap") { ProjectBootstrapEditor(onSaved: {}) }
         try await snapshot("Linear - Group bootstrap", style: .light) { GroupBootstrapEditor(onSaved: {}) }
-        let card = QuestionCard(kind: "project-relation", title: "Confirm project", name: "Design QA", description: "Plan a design system", fields: [
-            .init(id: "choice", label: "Relationship", mode: "single", options: [
-                .init(id: "link_existing", label: "Link existing", recommended: true, reason: nil, online: nil, agent_count: nil),
-                .init(id: "create_and_link", label: "Create", recommended: nil, reason: nil, online: nil, agent_count: nil),
-                .init(id: "skip", label: "Skip", recommended: nil, reason: nil, online: nil, agent_count: nil)
-            ], default: nil, custom_input: nil)
-        ], relation: .init(proposal_id: "proposal", action: "link_existing", code: "P-001", existing_name: "Design QA", name: "Design QA", relation_description: "Review design"))
-        try await snapshot("Linear - Structured question card") { ScrollView { SessionQuestionView(sessionID: conversation.id, card: card, disabled: false).padding(12) } }
         try await snapshot("Linear - Desktop CLI agents") { NodeDetail(node: desktop) }
         try await snapshot("Linear - Markdown code block") {
             ScrollView {
@@ -6233,9 +6227,9 @@ final class PaiCoTests: XCTestCase {
         let decoded = try JSONDecoder().decode(Bot.self, from: json)
         XCTAssertTrue(decoded.protected)
         XCTAssertNil(decoded.fields["persona"])
-        let project = try JSONDecoder().decode(Project.self, from: MockProtocol.json(["id": "p", "name": "Project", "description": "", "group_id": NSNull(), "bot_ids": ["bot"]]))
-        XCTAssertEqual(project.bot_ids, ["bot"])
-                let page = try JSONDecoder().decode(ItemsPage<Conversation>.self, from: MockProtocol.json(["items": [
+        let project = try JSONDecoder().decode(Project.self, from: MockProtocol.json(["id": "p", "name": "Project", "description": "", "group_id": NSNull()]))
+        XCTAssertNil(project.group_id)
+        let page = try JSONDecoder().decode(ItemsPage<Conversation>.self, from: MockProtocol.json(["items": [
             ["id": "s", "bot_id": "b", "title": "Hi", "status": "idle", "unread_count": 2, "has_unread": false, "last_message_at": "2026-12-05T12:00:00Z"]
         ]]))
         XCTAssertTrue(page.items[0].unread)
@@ -6362,13 +6356,12 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(app.newChatDraft(for: session)?.botID, member.id)
         XCTAssertFalse(app.conversations.contains { $0.id == session })
         let before = app.workspace.bots.count
-        let relation = MemberRelation(bot_id: member.id, relation_description: "Review requirements")
-        let first = await app.createProject(name: "First project", description: "Delivery", context: "# Shared", relations: [relation]); XCTAssertTrue(first)
+        let first = await app.createProject(name: "First project", description: "Delivery", context: "# Shared"); XCTAssertTrue(first)
         let project = try XCTUnwrap(app.workspace.projects.first { $0.name == "First project" })
-        XCTAssertEqual(project.bot_ids, [member.id])
+        XCTAssertTrue(app.workspace.activeTasks(for: project).isEmpty)
         XCTAssertEqual(app.workspace.bots.count, before)
-        XCTAssertEqual(app.workspace.bots.first { $0.id == member.id }?.project_relations?.first?.relation_description, "Review requirements")
-        var updated = project; updated.name = "Renamed"; updated.context_note = "# Updated"; updated.members?[0].relation_description = "Review tests"
+        XCTAssertEqual(project.context_note, "# Shared")
+        var updated = project; updated.name = "Renamed"; updated.context_note = "# Updated"
         let saved = await app.saveProject(updated); XCTAssertTrue(saved)
         XCTAssertEqual(app.workspace.projects.first { $0.id == project.id }?.code, project.code)
         XCTAssertEqual(app.workspace.projects.first { $0.id == project.id }?.context_note, "# Updated")
@@ -7205,53 +7198,46 @@ final class PaiCoTests: XCTestCase {
         XCTAssertFalse(app.signedIn)
         XCTAssertTrue(app.conversations.isEmpty)
     }
-    @MainActor func testProjectRelationConfirmationWireAndExpiredCard() async throws {
-        let key = "skiff.relation." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: key)!
-        defer { defaults.removePersistentDomain(forName: key) }
-        let p = Preferences(defaults: defaults)
-        let store = MemoryStore(); store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
-        let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: key)
-        var activeChoice = "link_existing"; var pending = true; var posts: [String] = []; var stale = false
-        func proposal() -> RelationProposal { .init(proposal_id: "proposal-" + activeChoice, action: activeChoice, code: "P-001", existing_name: "Project", name: "New project", relation_description: "Review") }
+    @MainActor func testProjectAndGroupWriteFields() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults),
+                           gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                           store: store, transport: MockProtocol.session(), storage: storage)
+        _ = try await app.auth.restore()
+        var paths = [String]()
         MockProtocol.respond = { request in
-            switch request.url?.path {
-            case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
-            case "/api/v1/nodes/register-device": return (201, Data())
-            case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/workspace", "/api/v1/workspace/delta":
-                let member: [String: Any] = ["id": HostExample.bot, "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
-                var card = QuestionCard(kind: "project-relation", title: "Confirm", name: "Project", description: "Review", fields: [], relation: proposal())
-                card.task_id = "task"; card.activity_id = "message"
-                let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(card))
-                var payload: [String: Any] = ["bots": [member], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]], "sessions": [["id": "session", "bot_id": HostExample.bot, "needs_you": pending, "messages": [["id": "message", "role": "assistant", "content": "Confirm", "question_card": raw, "card_status": pending ? NSNull() : (stale ? "expired" : "confirmed") as Any]]]]]
-                for name in ["projects", "groups", "tasks", "skills", "workers", "connectors"] { payload[name] = [] }
-                return (200, HostExample.workspace(payload))
-            case "/api/v1/sessions/session/project-relation":
-                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
-                XCTAssertEqual(fields, ["task_id": "task", "activity_id": "message", "proposal_id": proposal().proposal_id, "choice": activeChoice])
-                posts.append(activeChoice); pending = false
-                return stale ? (409, MockProtocol.json(["error": "proposal expired", "code": "PROJECT_RELATION_EXPIRED"])) : (200, Data())
-            case "/api/logout": return (200, Data())
-            default: XCTFail("Unexpected request"); return (500, Data())
+            let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+            let path = try XCTUnwrap(request.url?.path)
+            paths.append(path)
+            if path == "/api/v1/projects" {
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertEqual(fields as? [String: String], ["name": "P", "description": "Plan", "context_note": "Note", "group_id": "g"])
+                return (201, MockProtocol.json(["id": "p", "name": "P", "description": "Plan", "group_id": "g"]))
             }
+            if path == "/api/v1/project-groups" {
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertEqual(Set(fields.keys), ["name", "description", "context_note", "project_ids"])
+                XCTAssertEqual(fields["project_ids"] as? [String], ["p"])
+                return (201, MockProtocol.json(["id": "g", "name": "Group", "description": "Team"]))
+            }
+            XCTAssertEqual(request.httpMethod, "PATCH")
+            XCTAssertEqual(fields as? [String: String], ["context_note": "Changed"])
+            return (204, Data())
         }
-        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
-        await app.setSceneActive(false); await app.restore()
-        for choice in ["link_existing", "create_and_link", "unlink", "skip"] {
-            activeChoice = choice; pending = true
-            await app.refresh()
-            let saved = await app.answerRelation(sessionID: "session", proposal: proposal(), choice: choice)
-            XCTAssertTrue(saved)
-            XCTAssertFalse(app.conversations.first?.needs_you ?? true)
-        }
-        XCTAssertEqual(posts, ["link_existing", "create_and_link", "unlink", "skip"])
-        stale = true; pending = true; await app.refresh()
-        let expired = await app.answerRelation(sessionID: "session", proposal: proposal(), choice: activeChoice)
-        XCTAssertFalse(expired)
-        XCTAssertEqual(app.error as? SkiffError, .http(409, "PROJECT_RELATION_EXPIRED"))
-        XCTAssertFalse(app.conversations.first?.needs_you ?? true)
-        await app.signOut()
+        defer { MockProtocol.respond = nil }
+        app.workspace.account = .init(subject: "fixture", user_id: "owner")
+        let repo = app.endpoint
+        try await repo.createGroup(app, name: "Group", description: "Team", projects: ["p"], context: "")
+        try await repo.createProject(app, name: "P", description: "Plan", context: "Note", groupID: "g")
+        let group = GroupRecord(id: "g", name: "Group", context_note: "Changed")
+        let project = Project(id: "p", name: "P", context_note: "Changed")
+        try await repo.saveGroup(app, group: group, baseline: nil, old: group)
+        try await repo.saveProject(app, project: project, baseline: nil, old: project)
+        try await repo.saveGroup(app, group: group, baseline: .init(id: "g", name: "Group"), old: group)
+        try await repo.saveProject(app, project: project, baseline: .init(id: "p", name: "P"), old: project)
+        XCTAssertEqual(paths, ["/api/v1/project-groups", "/api/v1/projects", "/api/v1/project-groups/g", "/api/v1/projects/p"])
     }
     @MainActor func testWorkerDecisionConfirmationWireAndExpiredCard() async throws {
         let key = "skiff.worker-decision." + UUID().uuidString
@@ -8588,11 +8574,8 @@ final class LiveGatewayTests: XCTestCase {
         try await waitFor { app.workspace.projects.first { $0.id == project.id }?.context_note == "# Event shared context" }
         let group: GroupRecord = try await other.write(Repository.base + "/project-groups", "POST", ["project_ids": [project.id]])
         try await waitFor { app.workspace.groups.contains { $0.id == group.id } && app.workspace.projects.first { $0.id == project.id }?.group_id == group.id }
-        let liveSecretary = try XCTUnwrap(app.workspace.secretary)
-        try await other.change(Repository.base + "/projects/" + project.id, "PATCH", ["member_relations": [["bot_id": liveSecretary.id, "relation_description": "Live member"]]])
-        try await waitFor { app.workspace.groups.first { $0.id == group.id }?.members?.contains { $0.bot_id == liveSecretary.id && $0.direct == false } == true }
-        try await other.change(Repository.base + "/projects/" + project.id, "PATCH", ["unlink_bot_ids": [liveSecretary.id]])
-        try await waitFor { app.workspace.groups.first { $0.id == group.id }?.members?.contains { $0.bot_id == liveSecretary.id } == false }
+        try await other.change(Repository.base + "/project-groups/" + group.id, "PATCH", ["context_note": "Shared group"])
+        try await waitFor { app.workspace.groups.first { $0.id == group.id }?.context_note == "Shared group" }
         try await other.change(Repository.base + "/project-groups/" + group.id, "DELETE")
         try await waitFor { !app.workspace.groups.contains { $0.id == group.id } && app.workspace.projects.first { $0.id == project.id }?.group_id == nil }
         try await other.change(Repository.base + "/projects/" + project.id, "DELETE")
@@ -8804,78 +8787,30 @@ final class LiveGatewayTests: XCTestCase {
         let reset = await app.resetConversationState(sessionID, status: "idle", needsYou: false)
         XCTAssertTrue(reset)
         XCTAssertFalse(app.conversations.first { $0.id == sessionID }?.unread ?? true)
-        let relation = MemberRelation(bot_id: member.id, relation_description: "QA reports")
-        let didCreate = await app.createProject(name: "iOS QA", description: "Testing workspace", context: "# Shared QA", relations: [relation])
+        let didCreate = await app.createProject(name: "iOS QA", description: "Testing workspace", context: "# Shared QA")
         XCTAssertTrue(didCreate, String(describing: app.error))
         let project = try XCTUnwrap(app.workspace.projects.first { $0.name == "iOS QA" })
         let projectID = project.id
         XCTAssertTrue(project.code?.hasPrefix("P-") == true)
-        XCTAssertEqual(project.bot_ids, [member.id])
         XCTAssertEqual(project.context_note, "# Shared QA")
-        var edited = project; edited.name = "Updated QA"; edited.context_note = "## Plan"; edited.members?[0].relation_description = "Review UI"
+        var edited = project; edited.name = "Updated QA"; edited.context_note = "## Plan"
         let edit = await app.saveProject(edited); XCTAssertTrue(edit, String(describing: app.error))
         XCTAssertEqual(app.workspace.projects.first { $0.id == projectID }?.code, project.code)
-        XCTAssertEqual(app.workspace.bots.first { $0.id == member.id }?.project_relations?.first?.relation_description, "Review UI")
+        XCTAssertEqual(app.workspace.projects.first { $0.id == projectID }?.context_note, "## Plan")
         let groupCreated = await app.createGroup(name: "", description: "", projects: [projectID]); XCTAssertTrue(groupCreated, String(describing: app.error))
         let group = try XCTUnwrap(app.workspace.groups.first { $0.project_ids?.contains(projectID) == true })
         XCTAssertTrue(group.code?.hasPrefix("PG-") == true)
-        XCTAssertEqual(group.bot_ids, [member.id])
-        var editedGroup = group; editedGroup.context_note = "**Shared group**"; editedGroup.members = [.init(bot_id: member.id, relation_description: "Review group", direct: true)]
+        XCTAssertEqual(app.workspace.projects.first { $0.id == projectID }?.group_id, group.id)
+        var editedGroup = group; editedGroup.context_note = "**Shared group**"
         let savedGroup = await app.saveGroup(editedGroup); XCTAssertTrue(savedGroup)
         XCTAssertEqual(app.workspace.groups.first { $0.id == group.id }?.context_note, "**Shared group**")
-        let childCreated = await app.createProject(name: "Child without direct membership", description: "", groupID: group.id)
+        let childCreated = await app.createProject(name: "Child project", description: "", groupID: group.id)
         XCTAssertTrue(childCreated)
-        let child = try XCTUnwrap(app.workspace.projects.first { $0.name == "Child without direct membership" })
-        XCTAssertTrue(child.bot_ids.isEmpty)
+        let child = try XCTUnwrap(app.workspace.projects.first { $0.name == "Child project" })
+        XCTAssertEqual(child.group_id, group.id)
         let dissolved = await app.dissolveGroup(group); XCTAssertTrue(dissolved)
         XCTAssertNil(app.workspace.projects.first { $0.id == projectID }?.group_id)
-        let second: Project = try await repo.write(base + "/projects", "POST", ["name": "iOS Relation QA", "description": "Review release quality"])
-        await app.refresh()
-        let relationSessionValue = await app.newConversation(member.id)
-        let relationSession = try XCTUnwrap(relationSessionValue)
-        // The live CLI model is not a deterministic fixture. Retry a
-        // persisted failure by its original message ID (never duplicate it),
-        // or clarify a non-card reply. Still require the real proposal below.
-        func askRelation(_ prompt: String) async throws -> RelationProposal {
-            var attempted = false
-            for _ in 0..<3 {
-                let current = try XCTUnwrap(app.conversations.first { $0.id == relationSession })
-                if let proposal = current.pendingCard?.question_card?.relation { return proposal }
-                if attempted, let failed = current.messages.last(where: \.user), failed.status == "failed" {
-                    _ = await app.retryMessage(sessionID: relationSession, messageID: failed.id)
-                } else {
-                    let request = attempted ? prompt + " 请直接调用项目关系提议工具，生成待我确认的卡片。" : prompt
-                    _ = await app.send(bot: member, conversation: relationSession, message: request, dispatch: false, agent: nil)
-                }
-                attempted = true
-                if let proposal = app.conversations.first(where: { $0.id == relationSession })?.pendingCard?.question_card?.relation {
-                    return proposal
-                }
-                try await Task.sleep(for: .seconds(1))
-            }
-            let last = app.conversations.first { $0.id == relationSession }?.messages.last
-            XCTFail("Live project-relation proposal missing after bounded retry; last status: \(last?.status ?? "none"), error: \(last?.error ?? "none")")
-            throw SkiffError.invalidResponse
-        }
-        let prompt = "请加入已有项目 " + (second.code ?? "") + "，负责评审测试报告。先查询项目并请求我确认关联，不要直接修改。"
-        let proposal = try await askRelation(prompt)
-        XCTAssertEqual(proposal.code, second.code)
-        XCTAssertFalse(app.workspace.projects.first { $0.id == second.id }?.bot_ids.contains(member.id) ?? true)
-        let linked = await app.answerRelation(sessionID: relationSession, proposal: proposal, choice: "link_existing")
-        XCTAssertTrue(linked, String(describing: app.error))
-        XCTAssertTrue(app.workspace.projects.first { $0.id == second.id }?.bot_ids.contains(member.id) ?? false)
-        XCTAssertFalse(app.conversations.first { $0.id == relationSession }?.needs_you ?? true)
-        do {
-            try await repo.change(base + "/sessions/" + relationSession + "/project-relation", "POST", ["proposal_id": proposal.proposal_id, "choice": "link_existing"])
-            XCTFail("Duplicate project relation accepted")
-        } catch SkiffError.http(409, _) {}
-        let unlinkPrompt = "请退出项目 " + (second.code ?? "") + "，先查询项目并请求我确认解除关联。"
-        let unlinkProposal = try await askRelation(unlinkPrompt)
-        XCTAssertEqual(unlinkProposal.action, "unlink")
-        let unlinked = await app.answerRelation(sessionID: relationSession, proposal: unlinkProposal, choice: "unlink")
-        XCTAssertTrue(unlinked, String(describing: app.error))
-        XCTAssertFalse(app.workspace.projects.first { $0.id == second.id }?.bot_ids.contains(member.id) ?? true)
-        try await repo.change(base + "/projects/" + second.id, "DELETE")
+        XCTAssertNil(app.workspace.projects.first { $0.id == child.id }?.group_id)
         let decision: ProjectTask = try await repo.write(base + "/tasks", "POST", ["title": "Native decision", "description": "Confirm QA"])
         try await repo.change(base + "/tasks/" + decision.id, "PATCH", ["status": "needs-you"])
         await app.refresh()
@@ -9932,7 +9867,9 @@ final class GlobalSearchTests: XCTestCase {
         let member = try await app.searchWorkspace(.init(query: "FEISHU RELEASE", botID: "preview-manager", channel: .feishu))
         XCTAssertEqual(member.messages.map(\.id), ["preview-search-closed-message"])
         XCTAssertNotNil(member.messages.first?.closed_at)
-        XCTAssertEqual(member.projects.count, 2)
+        XCTAssertEqual(Set(member.projects.map(\.id)), ["preview-group", "preview-project"])
+        let other = try await app.searchWorkspace(.init(query: "FEISHU RELEASE", botID: "preview-member"))
+        XCTAssertTrue(other.projects.isEmpty)
         let manual = try await app.searchWorkspace(.init(query: "飞书 12小时", scope: .messages, channel: .manual))
         XCTAssertEqual(Set(manual.messages.map(\.id)), ["preview-search-current-message", "preview-search-history-message"])
         let historic: SearchTarget = .conversation(botID: "preview-member", sessionID: "preview-search-history", messageID: "preview-search-history-message")
@@ -10472,7 +10409,7 @@ final class ApprovalContractTests: XCTestCase {
     func testDecisionIdentityAndDeadlines() throws {
         let deadline = Date(timeIntervalSince1970: 2_000_000_000)
         var message = ChatMessage(id: "m", user: false, content: "")
-        for kind in ["worker-decision", "workspace-action", "item-decision", "project-relation", "execution-route", "agent-approval"] {
+        for kind in ["worker-decision", "workspace-action", "item-decision", "execution-route", "agent-approval"] {
             let bytes = MockProtocol.json(["kind": kind, "activity_id": "m", "task_id": "task", "approval_id": "a",
                 "expires_at": deadline.ISO8601Format()])
             message.question_card = try JSONDecoder().decode(QuestionCard.self, from: bytes)

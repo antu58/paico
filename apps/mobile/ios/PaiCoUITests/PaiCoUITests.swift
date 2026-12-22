@@ -1292,9 +1292,9 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(newProjectMenu.waitForExistence(timeout: 8))
             newProjectMenu.tap()
             app.buttons[zh ? "新建项目" : "New project"].firstMatch.tap()
-            let linkPais = app.staticTexts[zh ? "关联派派（可选）" : "Link Pais (optional)"]
-            XCTAssertTrue(linkPais.waitForExistence(timeout: 8))
-            screenshot("Project link Pais " + suffix)
+            XCTAssertTrue(app.textFields[zh ? "名称" : "Name"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertEqual(app.switches.count, 0)
+            screenshot("New project " + suffix)
             app.buttons[zh ? "取消" : "Cancel"].firstMatch.tap()
 
             if phone {
@@ -1314,6 +1314,82 @@ final class PaiCoUITests: XCTestCase {
             privacy.tap()
             XCTAssertTrue(app.staticTexts[zh ? "本政策说明派派协作客户端如何处理你的账号、工作台和设备数据。" : "This policy explains how the PaiCo client handles your account, workspace and device data."].waitForExistence(timeout: 8))
             screenshot("Brand privacy " + suffix)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testProjectAndGroupFormsAndTaskOwners() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for zh in [true, false] {
+            let theme = zh ? "light" : "dark"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-stage2", "--preview-" + theme,
+                                   zh ? "--preview-zh" : "--preview-en", "-AppleLanguages", zh ? "(zh-Hans)" : "(en)"]
+            app.launch()
+            func tap(_ id: String) {
+                let button = app.buttons[id].firstMatch
+                XCTAssertTrue(button.waitForExistence(timeout: 8), id)
+                button.tap()
+            }
+            func card(_ name: String) -> XCUIElement {
+                app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'skiff-project-' AND label CONTAINS %@", name)).firstMatch
+            }
+            showProjects(app)
+            let create = zh ? "新建" : "Create"
+            let field = app.textFields.firstMatch
+            for group in [false, true] {
+                let name = group ? "Atlas" : "Delta"
+                tap(create)
+                let sheet = group ? (zh ? "新建项目组" : "New group") : (zh ? "新建项目" : "New project")
+                tap(sheet)
+                XCTAssertTrue(field.waitForExistence(timeout: 5))
+                // SwiftUI exposes both the Toggle row and its nested switch.
+                XCTAssertEqual(app.switches.count, group ? 4 : 0)
+                if group {
+                    for project in ["Delta QA", zh ? "客户反馈" : "Customer feedback"] {
+                        XCTAssertTrue(app.switches.matching(NSPredicate(format: "label CONTAINS %@", project)).firstMatch.exists)
+                    }
+                }
+                screenshot("create-\(name)-\(theme)")
+                field.tap()
+                field.typeText(name)
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    field.typeText(XCUIKeyboardKey.return.rawValue)
+                    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+                    let confirm = app.navigationBars[sheet].buttons[zh ? "创建" : "Create"].firstMatch
+                    XCTAssertTrue(confirm.isEnabled)
+                    confirm.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                } else { tap(zh ? "创建" : "Create") }
+                XCTAssertTrue(card(name).waitForExistence(timeout: 6))
+                card(name).tap()
+                if !group { tap("project-info-tab") }
+                XCTAssertTrue(field.waitForExistence(timeout: 5))
+                XCTAssertEqual(field.value as? String, name)
+                XCTAssertEqual(app.switches.count, 0)
+                XCTAssertTrue(app.staticTexts[zh ? "共享信息" : "Shared information"].exists)
+                screenshot("edit-\(name)-\(theme)")
+                field.tap()
+                field.clearAndEnterText(name + " QA")
+                tap(zh ? "保存" : "Save")
+                app.navigationBars.buttons.firstMatch.tap()
+                XCTAssertTrue(card(name + " QA").waitForExistence(timeout: 5))
+            }
+            screenshot("projects-" + theme)
+            tap("skiff-project-preview-independent")
+            XCTAssertTrue(app.buttons["skiff-project-task-task-preview-release"].waitForExistence(timeout: 5))
+            screenshot("project-tasks-" + theme)
+            tap("skiff-project-task-task-preview-release")
+            let review = app.buttons["task-source-activity-stage2-review"].firstMatch
+            XCTAssertTrue(review.waitForExistence(timeout: 5))
+            XCTAssertTrue(review.label.contains(zh ? "协作" : "worked with"))
+            screenshot("task-collaboration-" + theme)
+            review.tap()
+            tap("skiff-chat-member-details")
+            tap(zh ? "信息" : "Information")
+            XCTAssertTrue(app.buttons["skiff-member-add-skills"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "P-00")).firstMatch.exists)
+            screenshot("pai-info-" + theme)
             app.terminate()
         }
     }
@@ -1825,8 +1901,8 @@ final class PaiCoUITests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
         continueAfterFailure = false
         let app = XCUIApplication()
-        for mode in ["empty", "added", "large", "unlinked"] {
-            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", mode == "unlinked" ? "--preview-empty-panels" : "--preview-pai-info",
+        for mode in ["empty", "added", "large", "minimal"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", mode == "minimal" ? "--preview-empty-panels" : "--preview-pai-info",
                                    mode == "added" ? "--preview-dark" : "--preview-light"]
             if mode == "empty" { app.launchArguments += ["--preview-empty-skills"] }
             if mode == "large" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
@@ -1845,8 +1921,8 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertFalse(app.staticTexts["暂无技能"].exists)
             XCTAssertFalse(app.staticTexts["暂无连接器"].exists)
             screenshot("682-" + mode)
-            if mode == "unlinked" {
-                XCTAssertTrue(app.staticTexts["暂无项目"].exists)
+            if mode == "minimal" {
+                XCTAssertFalse(app.staticTexts["暂无项目"].exists)
                 XCTAssertFalse(app.buttons["cloud-override"].exists)
                 XCTAssertFalse(app.staticTexts["记忆更新"].exists)
                 app.navigationBars.buttons.firstMatch.tap()
@@ -1860,15 +1936,9 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertTrue(app.buttons["skiff-connector-create-webhook"].waitForExistence(timeout: 5))
                 screenshot("682-connector")
             } else {
-                XCTAssertTrue(app.staticTexts["4"].exists)
+                XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "P-00")).firstMatch.exists)
                 XCTAssertEqual(app.buttons["skiff-member-remove-skill-preview-skill"].exists, mode == "added")
                 XCTAssertEqual(app.buttons["skiff-connector-actions-preview-alerts"].exists, mode == "added")
-                let last = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "照片分析")).firstMatch
-                if !last.isHittable { app.scrollViews["skiff-member-info-scroll"].firstMatch.swipeUp() }
-                XCTAssertTrue(last.isHittable)
-                last.tap()
-                XCTAssertTrue(app.navigationBars["P-004 · 照片分析"].waitForExistence(timeout: 5))
-                screenshot("682-project-" + mode)
             }
         }
     }

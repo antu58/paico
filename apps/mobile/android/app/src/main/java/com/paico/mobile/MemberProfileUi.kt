@@ -372,8 +372,8 @@ internal fun DeleteMemberDialog(model: AppModel, member: Bot, close: () -> Unit,
                         val keyboard = LocalSoftwareKeyboardController.current
                         Text(
                             model.t(
-                                "删除后将永久清空该派派的全部记忆与配置、全部历史会话、会话内上传的图片与文件，以及项目关联与渠道绑定。已创建的项目本身不会被删除，此操作不可撤销。",
-                                "Permanently removes all memory and settings, conversation history, uploaded chat images and files, plus project and connector links for this Pai. Existing projects are not deleted. This action cannot be undone."
+                                "删除后将永久清空该派派的全部记忆与配置、历史会话、会话内上传的图片与文件，以及渠道绑定。此操作不可撤销。",
+                                "Permanently removes all memory, settings, conversation history, uploaded chat images and files, and connector links for this Pai. This action cannot be undone."
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = linear.secondary
