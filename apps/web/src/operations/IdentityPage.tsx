@@ -1,3 +1,5 @@
+import {HostExtension,type HostExtensions} from "../components/HostExtensions";
+import {hostMode} from "../api/hostMode";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, HardDrive, Cpu, Puzzle, Users, Sun, Moon } from "lucide-react";
 import { RemoteAuth } from "../api/auth";
@@ -22,7 +24,7 @@ const panels = [
   {id: "skiff-cloud-agents-panel", label: t("服务提供商", "Service providers"), icon: Cpu, Panel: SkiffCloudAgentsPanel},
   {id: "skiff-skills-panel", label: t("推荐技能", "Recommended skills"), icon: Puzzle, Panel: SkiffRecommendedSkillsPanel},
   {id: "push-panel", label: t("消息推送", "Push notifications"), icon: Bell, Panel: PushPanel},
-];
+].filter(panel=>!hostMode || !panel.id.startsWith("skiff-cloud-"));
 const currentPanel = () => panels.find(panel => location.hash === `#${panel.id}`) || panels[0];
 const message = (error: unknown) => error instanceof AccountError ? error.message : typeof error === "string" ? error : t("连接失败，请重试", "Connection failed. Please retry.");
 type Verification = {receipt: VerificationReceipt; resolve: () => void; reject: (error: Error) => void};
@@ -92,12 +94,12 @@ function Verify({client, pending, close}: {client: AccountClient; pending: Verif
   </Modal>;
 }
 
-export function IdentityPage({login}: {login: boolean}) {
+export function IdentityPage({login,extensions}: {login: boolean; extensions?:HostExtensions}) {
   const language = useLanguagePreference();
-  return <ToastProvider lang={language[2]}><IdentityContent login={login} languagePreference={language}/></ToastProvider>;
+  return <ToastProvider lang={language[2]}><IdentityContent extensions={extensions} login={login} languagePreference={language}/></ToastProvider>;
 }
 
-function IdentityContent({login, languagePreference}: {login: boolean; languagePreference: ReturnType<typeof useLanguagePreference>}) {
+function IdentityContent({login, extensions, languagePreference}: {login: boolean; extensions?:HostExtensions; languagePreference: ReturnType<typeof useLanguagePreference>}) {
   const [language, setLanguage, lang] = languagePreference;
   const {show} = useToast();
   const [, setTheme, theme] = useThemePreference();
@@ -145,7 +147,9 @@ function IdentityContent({login, languagePreference}: {login: boolean; languageP
   const themeLabel = theme === "dark" ? t("切换到浅色模式", "Switch to light mode") : t("切换到深色模式", "Switch to dark mode");
   return <div className="ops-shell">
     <aside><div className="ops-brand"><AppIcon theme={theme} />{t("派派协作", "PaiCo")}<span>{t("运维台", "Operations")}</span></div>
-      <nav>{panels.map(({id, label, icon: Icon}) => <a key={id} href={`#${id}`} aria-current={panel.id === id ? "page" : undefined}><Icon />{label}</a>)}</nav>
+      <nav>{panels.map(({id, label, icon: Icon}) => <a key={id} href={`#${id}`} aria-current={panel.id === id ? "page" : undefined}><Icon />{label}</a>)}
+        {hostMode && extensions && <HostExtension extensions={extensions} slot="operations.panels" lang={lang} administrator/>}
+      </nav>
       <button className="icon-button ops-theme" title={themeLabel} aria-label={themeLabel} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
         {theme === "dark" ? <Sun /> : <Moon />}
       </button>

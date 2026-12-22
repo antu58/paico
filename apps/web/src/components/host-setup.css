@@ -48,3 +48,10 @@
 .host-refresh { margin-top: 8px; text-align: center; }
 .host-refresh button { color: var(--ink-muted); }
 .host-refresh [role=alert], .host-step [role=alert] { color: var(--danger); font-size: 14px; }
+
+.host-entry { position: relative; height: 100dvh; overflow: auto; }
+.host-sign-out { position: absolute; inset-inline-end: 16px; top: 8px; min-height: 44px; -webkit-app-region: no-drag; }
+.host-entry .host-step { padding-top: 56px; }
+.host-entry select, .host-creation :is(input,select) { width: 100%; min-height: 44px; margin-top: 12px; }
+.host-creation { min-width: 0; border: 0; padding: 0; }
+.host-guide code { overflow-wrap: anywhere; }

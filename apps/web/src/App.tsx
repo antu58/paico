@@ -1,3 +1,7 @@
+import {hostMode,hostExtensions} from "./api/hostMode";
+import {HostRoute,CreateHostedPai,RefreshHostContext} from "./components/HostRoute";
+import {HostDeviceAccess} from "./components/HostDevices";
+import {HostExtension} from "./components/HostExtensions";
 import { watchSystemZone } from "./api/systemZone";
 import { createRef, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
@@ -624,7 +628,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       memorySaveStore.clear();
       domains.add("nodes");
       domains.add("profile");
-      domains.add("cloud_setup");
+      if(!hostMode)domains.add("cloud_setup");
       storageDirty=true;
       restoreStreams();schedule();
       setConnectorSyncVersion(value => value + 1);
@@ -663,7 +667,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       retryDelay=100;
       clearTimeout(timer);timer=undefined;
       pending=true;domains.add("nodes");domains.add("profile");
-      domains.add("cloud_setup");
+      if(!hostMode)domains.add("cloud_setup");
       storageDirty=true;
       // Ready shares this pending refresh; a stalled handshake must not
       // prevent foreground recovery.
@@ -730,12 +734,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       }
     };
     restartStream();
+    if(hostMode)window.addEventListener("paico:local-host-ready",resync);
     document.addEventListener("visibilitychange", foreground);
     window.addEventListener("online", foreground);
     window.addEventListener("offline", offline);
     window.addEventListener("pageshow", foreground);
     window.addEventListener("focus", foreground);
     return () => {
+      window.removeEventListener("paico:local-host-ready",resync);
       clearTimeout(modelTimer);
       requestDeviceSync.current = undefined;
       controller.abort();disconnectStream();snapshotController?.abort();restoring?.abort();
@@ -1765,8 +1771,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     </button>
   );
   const usageTitle=lang==="zh"?"Token 统计":"Token Usage";
-  const usagePanel=<TokenUsagePanel key={cloudUser} lang={lang} revision={usageRevision}/>;
+  const usagePanel=!hostMode && <TokenUsagePanel key={cloudUser} lang={lang} revision={usageRevision}/>;
   const extensionEntries = <>
+    {hostMode && api.hosts && <HostExtension extensions={hostExtensions(api.hosts)} slot="account.extensions" lang={lang}/>}
     <button type="button" className="profile-link profile-item" onClick={()=>{setAccountPinned(false);setSecretsOpen(true);}}>
       <KeyRound size={20} aria-hidden="true"/>{lang==="zh"?"密钥":"Secrets"}
       <ChevronRight size={17} aria-hidden="true"/>
@@ -1836,12 +1843,22 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         </button>
       </div>
     </>);
+  const currentEpoch=authEpoch.current;
+  const refreshHosts=async (ids?:string[])=>{
+    if(currentEpoch!==authEpoch.current)throw Error("Account changed");
+    const data=await (ids && api.sync ? api.sync({sessionIds:ids}) : api.load());
+    if(currentEpoch!==authEpoch.current || data.account?.user_id!==state.account?.user_id || data.offline)
+      throw Error("Account unavailable");
+    revision.current++;
+    setState(prev=>reconcileWorkspace(prev,data));
+  };
   const profileProps = {
     lang, preview: api.mode === "preview", language, theme, setTheme, regionBusy,
     setLanguage: (value: typeof language) => void saveLanguage(value==="system"?null:value==="zh"?"zh-CN":"en-US"),
     account: state.account, accountName: accountProfile?.name ?? state.account.name,
     accountEmail: accountProfile ? accountProfile.email || accountProfile.phone || "" : state.account.email,
     avatarUrl: userAvatarUrl, offline: state.offline, nodes: state.nodes,
+    hostSlots:hostMode && api.hosts ? hostExtensions(api.hosts) : undefined,
     uploadTarget: state.default_upload_node_id,
     setUploadTarget: (node_id: string) => mutate({type:"account.upload-target",node_id},()=>{}),
     close: () => setSettingsTab(undefined),
@@ -1990,7 +2007,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           openList={() => setDrawer(true)}
         />
       ) : (
-        <Empty title={lang === "zh" ? "还没有绑定的实体设备" : "No physical devices linked"} icon={<Monitor size={32} strokeWidth={1.4} aria-hidden="true" />}>
+        hostMode ? <HostDeviceAccess lang={lang} refresh={refreshHosts}/> : <Empty title={lang === "zh" ? "还没有绑定的实体设备" : "No physical devices linked"} icon={<Monitor size={32} strokeWidth={1.4} aria-hidden="true" />}>
           <p className="device-empty-guide">{lang === "zh" ? "安装派派协作桌面端并登录，即可让派派直接使用你的电脑" : "Install PaiCo on your computer and sign in so Pai can use it directly."}</p>
         </Empty>
       )
@@ -2006,9 +2023,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       <div className="profile-page profile-canvas">
         <div className="profile-page-heading"><h1>{lang === "zh" ? "我的" : "Me"}</h1>{mobileNotification}</div>
         <ProfileHero {...profileProps}/>
-        <button className="profile-item profile-card usage-entry" onClick={()=>setUsageOpen(true)}>
+        {!hostMode && <button className="profile-item profile-card usage-entry" onClick={()=>setUsageOpen(true)}>
           <ChartColumn size={20}/>{usageTitle}<ChevronRight size={17}/>
-        </button>
+        </button>}
         <h2 className="profile-label">{lang==="zh"?"扩展":"Extensions"}</h2>
         <div className="profile-card">
           {nav
@@ -2041,7 +2058,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       </div>
     );
   const listSidebar = (
-    <WorkspaceSidebar
+    <WorkspaceSidebar refreshHosts={refreshHosts}
       observeRunning={sidebarRing.observe}
       mutate={mutate}
       state={state}
@@ -2067,7 +2084,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       retryingRunner={retryingRunner}
     />
   );
-  return (<DirectoryContext.Provider value={directory}>
+  const shell=(<DirectoryContext.Provider value={directory}>
     <div
       data-auth-state="signed-in"
       data-connection-state={state.offline?"offline":"online"}
@@ -2222,7 +2239,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       )}
       {creation === "skill" && <AddSkillDialog lang={lang} skills={personalSkills} close={()=>setCreation(null)}
         create={(name,link,body)=>create("skill",name,link,body)} install={installSkill}/>}
-      {creation === "bot" && (
+      {creation === "bot" && (hostMode ? <CreateHostedPai lang={lang} close={()=>setCreation(null)}
+        refresh={refreshHosts} created={id=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");}}/> :
         <CreateDialog
           type={creation}
           lang={lang}
@@ -2241,6 +2259,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
   </DirectoryContext.Provider>);
+  if(!hostMode)return shell;
+  return <RefreshHostContext.Provider value={refreshHosts}>
+    <HostRoute key={JSON.stringify([owner,resourceEpoch])} state={state} theme={resolvedTheme} lang={lang}
+      mutate={mutate} refresh={refreshHosts} open={(id,session)=>{
+        if(session)selectSession(session,id);
+        else {setBotId(id);setSessionId(null);switchPage("bots");setPanel(true);}
+      }}>{shell}</HostRoute>
+  </RefreshHostContext.Provider>;
 }
 function adjacentTab(tabs: string[], closing: string, valid: ReadonlySet<string>) {
   const index = tabs.indexOf(closing);

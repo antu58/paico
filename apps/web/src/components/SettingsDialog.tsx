@@ -1,3 +1,5 @@
+import {hostMode} from "../api/hostMode";
+import {HostExtension,type HostExtensions} from "./HostExtensions";
 import { useToast } from "./Toast";
 import { useState } from "react";
 import { ChartColumn, ChevronRight, Info, Laptop, Settings2, Globe, SunMoon, FolderDown, ShieldCheck } from "lucide-react";
@@ -34,6 +36,7 @@ type Props = {
   usage?: React.ReactNode;
   extensionEntries?: React.ReactNode;
   nodes?:Node[];
+  hostSlots?:HostExtensions;
   uploadTarget?:string | null;
   setUploadTarget?:(target:string)=>Promise<boolean>;
   offline?: boolean;
@@ -51,7 +54,7 @@ export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl
   </div>;
 }
 
-export function ProfilePreferences({lang, language, setLanguage, regionBusy, theme, setTheme, nodes=[], uploadTarget="cloud", setUploadTarget, offline}: Props) {
+export function ProfilePreferences({lang, language, setLanguage, regionBusy, theme, setTheme, nodes=[], hostSlots, uploadTarget=hostMode?null:"cloud", setUploadTarget, offline}: Props) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [savingTarget,setSavingTarget]=useState(false);
   const {show} = useToast();
@@ -76,9 +79,10 @@ export function ProfilePreferences({lang, language, setLanguage, regionBusy, the
         <FolderDown/><strong>{targetLabel}</strong>
         <select aria-label={targetLabel} value={uploadTarget ?? ""} disabled={offline||savingTarget} onChange={e=>void changeTarget(e.target.value)}>
           {uploadTarget===null&&<option value="" disabled>{t("选择设备","Choose")}</option>}
-          <option value="cloud">{t("个人云空间","Personal Cloud Space")}</option>
+          {!hostMode && <option value="cloud">{t("个人云空间","Personal Cloud Space")}</option>}
+          {hostSlots && <HostExtension extensions={hostSlots} slot="file.destinations" lang={lang}/>}
           {computers.map(n=><option key={n.node_id} value={n.node_id}>{nodeDisplayName(n,lang)} · {n.online?t("在线","Online"):t("离线","Offline")}</option>)}
-          {uploadTarget!==null&&uploadTarget!=="cloud"&&!computers.some(n=>n.node_id===uploadTarget)&&<option value={uploadTarget} disabled>{t("设备不可用","Device unavailable")}</option>}
+          {uploadTarget!==null&&(hostMode||uploadTarget!=="cloud")&&!computers.some(n=>n.node_id===uploadTarget)&&<option value={uploadTarget} disabled>{t("设备不可用","Device unavailable")}</option>}
         </select>
       </label>
     </>}

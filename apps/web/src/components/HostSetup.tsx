@@ -1,3 +1,4 @@
+import {validName} from "../api/hostCommands";
 import { HostExtension, type HostExtensions } from "./HostExtensions";
 import { useState, type ReactNode } from "react";
 import { ChevronRight, Laptop, RefreshCw, Server } from "lucide-react";
@@ -67,15 +68,17 @@ export function HostOptions({lang, refresh, extensions, download}: Options) {
       footer={<RefreshStatus lang={lang} refresh={refresh}/>}>
       <ol>
         {server ? <>
-          <li>{zh ? "在服务器或 NAS 上安装并启动派派协作 Server 无头版。" : "Install and start the headless PaiCo Server on your server or NAS."}</li>
-          <li>{zh ? "在终端登录同一个派派协作账号。" : "Sign in to the same PaiCo account from the terminal."}</li>
+          <li>{zh ? "在 Linux、Mac 或 Windows 上安装派派协作 Server 套件。" : "Install PaiCo Server on Linux, Mac or Windows."}</li>
+          <li>{zh ? "在终端登录同一账号，固定设备 ID 和专用数据目录。" : "Sign in to the same account in the terminal. Keep the device ID and dedicated data directory stable."}</li>
+          <li>{zh ? "用本机配置启动并保持运行" : "Start with your local configuration and keep it running"} <code>node-runner -config {zh ? "<配置路径>" : "<config path>"}</code></li>
+          <li>{zh ? "如需工作文件夹，请在服务器本机授权。" : "Grant optional folder access on the server itself."}</li>
         </> : <>
           <li>{zh ? "在派派协作官网下载并打开 Mac 或 Windows 桌面端。" : "Download and open the Mac or Windows app from the PaiCo website."}
             {download && <button className="text-button" onClick={download}>{zh ? "打开官网下载页" : "Open download page"}</button>}
           </li>
           <li>{zh ? "登录同一个派派协作账号，在内置工具箱安装智能体。" : "Sign in to the same PaiCo account and install an agent from the built-in toolbox."}</li>
         </>}
-        <li>{zh ? "在那台设备上登录智能体账号，就绪后回到这里刷新状态。" : "Sign in to the agent on that device. When it’s ready, refresh the status here."}</li>
+        <li>{zh ? "在那台设备上安装、登录并启用智能体，就绪后回到这里刷新状态。" : "Install, sign in and enable an agent on that device. When it’s ready, refresh the status here."}</li>
       </ol>
     </Modal>}
   </>;
@@ -128,11 +131,12 @@ export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh
   </Step>;
 }
 
-export function FirstPai({theme, lang, device, scope, create}: Setup & {
-  device: string; scope: string; create: (name: string) => Promise<void>;
+export function FirstPai({theme, lang, device, scope, create, change}: Setup & {
+  device: string; scope: string; change?:()=>void; create: (name: string) => Promise<void>;
 }) {
   return <Step theme={theme} title={lang === "zh" ? "给你的第一个派派取名" : "Name your first Pai"}
     detail={device + (lang === "zh" ? " · 全能助理" : " · General assistant")}>
+    {change && <button className="text-button" onClick={change}>{lang==="zh"?"更换设备":"Change device"}</button>}
     <NameForm key={scope} lang={lang} create={create}/>
   </Step>;
 }
@@ -144,7 +148,7 @@ function NameForm({lang, create}: {lang: Lang; create: (name: string) => Promise
   const zh = lang === "zh";
   return <form onSubmit={async event => {
     event.preventDefault();
-    if (busy || !name.trim()) return;
+    if (busy || !validName(name)) return;
     setBusy(true);
     setFailed(false);
     // Success (including a concurrent first creation) leaves this step.
@@ -156,7 +160,7 @@ function NameForm({lang, create}: {lang: Lang; create: (name: string) => Promise
         onChange={event => { setName(event.target.value); setFailed(false); }}/>
     </label>
     {failed && <p role="alert">{zh ? "创建失败，请重试。" : "Couldn’t create Pai. Try again."}</p>}
-    <button className="primary" disabled={busy || !name.trim()}>
+    <button className="primary" disabled={busy || !validName(name)}>
       {busy ? (zh ? "正在创建…" : "Creating…") : (zh ? "创建派派" : "Create Pai")}
     </button>
   </form>;
