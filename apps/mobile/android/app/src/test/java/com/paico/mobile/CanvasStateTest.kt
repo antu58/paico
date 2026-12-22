@@ -1,0 +1,130 @@
+package com.paico.mobile
+
+import org.junit.Assert.*
+import org.junit.Test
+
+/** From apps/mobile/android run ./gradlew --offline :app:testUiTestUnitTest --tests com.paico.mobile.CanvasStateTest */
+class CanvasStateTest {
+    private var clock = 0L
+    private var seq = 0L
+    private val state = CanvasSession("account", "session") { clock }
+    private val key = CanvasKey("account", "session", "m", 1)
+    private val grant = CanvasGrant(key, Any(), "instance", "isolated")
+    private val turn = LocalSend("account", Selection("bot", "session"), "继续", emptyList(), false, null, false, null, 1)
+    private fun row(version: Long = 1) = json("id" to "m", "session_id" to "session", "role" to "assistant", "status" to "sent",
+        "resource_card" to json("schema" to 1, "id" to "m", "rev" to version, "title" to "Demo", "kind" to "artifact",
+            "versions" to listOf(json("name" to "demo.html", "mime_type" to "text/html", "version" to version, "size_bytes" to 60,
+                "canvas" to json("schema" to 1, "kind" to "html", "mode" to "isolated", "complete" to true, "assets" to emptyList<String>())))))
+    private fun change(raw: String = """{"focus":"A"}""") = state.change(key, grant.window, grant.instance, grant.origin, ++seq, true, true, raw)
+
+    @Test fun strictJson() {
+        for (raw in listOf("[]", """{"a":1,"a":2}""", """{"a":NaN}""", """{"a":1e999}""",
+            """{"a":-9007199254740992}""", """{"a":[[[[[[]]]]]]}""", """{"a":"${"文".repeat(171)}"}""",
+            """{"a":[${List(127) { 1 }.joinToString()}]}""", """{"a":1}""" + " ".repeat(4090), """{"a":1} {}""")) {
+            assertNull(raw.take(50), canvasState(raw))
+        }
+        for (name in listOf("__proto__", "prototype", "constructor", "passWord", "credential", "secret", "token", "passcode", "x".repeat(41))) {
+            assertNull(canvasState("""{"nested":{"$name":1}}"""))
+        }
+        assertNotNull(canvasState("""{"chart":[0,1.1,true,null,{"series":"甲"}]}"""))
+    }
+
+    @Test fun nativeCardsAndOrdinaryFilesStayNative() {
+        for (field in listOf("question_card", "task_card", "secret_export_card", "execution_route", "source", "card_status")) {
+            assertFalse(field, grant.eligible(1, row().apply { add(field, json()) }))
+        }
+        for (field in listOf("attachments", "local_files")) {
+            assertFalse(field, grant.eligible(1, row().apply { add(field, gson.toJsonTree(listOf(json("name" to "ordinary.html")))) }))
+        }
+        fun named(name: String) = row().apply { obj("resource_card")!!.rows("versions").single().addProperty("name", name) }
+        assertFalse(grant.eligible(1, named("demo.html.txt")))
+        assertTrue(grant.eligible(1, named("DEMO.HTM")))
+        assertTrue(grant.eligible(1, named("demo.html")))
+    }
+
+    @Test fun failClosed() {
+        assertFalse(state.open(grant, 0, row(), 0, "{}"))
+        for (bad in listOf(row().apply { addProperty("status", "streaming") }, row().apply { addProperty("interrupted", true) },
+            row().apply { add("question_card", json()) }, row().apply { addProperty("role", "user") },
+            row().apply { obj("resource_card")!!.rows("versions").single().remove("canvas") },
+            row().apply { obj("resource_card")!!.rows("versions").single().obj("canvas")!!.addProperty("complete", false) },
+            row().apply { obj("resource_card")!!.rows("versions").single().obj("canvas")!!.addProperty("mode", "images") })) {
+            assertFalse(state.open(grant, 1, bad, 0, "{}"))
+        }
+        assertTrue(state.open(grant, 1, row(), 0, "{}"))
+        val payload = """{"radius":14}"""
+        assertFalse(state.change(key, grant.window, grant.instance, "other", ++seq, true, true, payload))
+        assertFalse(state.change(key, Any(), grant.instance, grant.origin, ++seq, true, true, payload))
+        assertFalse(state.change(key, grant.window, "old", grant.origin, ++seq, true, true, payload))
+        assertFalse(state.change(key, grant.window, grant.instance, grant.origin, ++seq, false, true, payload))
+        assertFalse(state.change(key, grant.window, grant.instance, grant.origin, ++seq, true, false, payload))
+        assertFalse(state.change(key.copy(account = "other"), grant.window, grant.instance, grant.origin, ++seq, true, true, payload))
+        assertFalse(state.change(key, grant.window, grant.instance, grant.origin, 1, true, true, payload))
+        assertTrue(state.freeze(turn) {}.isEmpty())
+    }
+
+    @Test fun drainRetryAndAck() {
+        assertTrue(state.open(grant, 1, row(), 5, "{}"))
+        repeat(20) { assertTrue(change("""{"radius":$it}""")) }
+        assertNull(state.due(key))
+        assertTrue(state.freeze(turn.copy(account = "other")) { fail() }.isEmpty())
+        assertTrue(state.freeze(turn.copy(target = Selection("bot", "other"))) { fail() }.isEmpty())
+        val sent = state.freeze(turn) { assertTrue(change("""{"radius":42}""")) }.single()
+        assertEquals(42, sent.wire().obj("state")!!.get("radius").asInt)
+        assertTrue(change())
+        val failed = LocalChatTurns().begin(turn).fail(turn)
+        val retry = failed.retry(turn.key)!!.second
+        assertNull(state.retry(retry.copy(text = "改写")))
+        assertEquals(sent, state.retry(retry)!!.single())
+        val ack = CanvasAck(key, sent.id, 6)
+        assertFalse(state.accepted(turn, emptyList()))
+        assertFalse(state.accepted(turn.copy(key = "other"), listOf(ack)))
+        assertFalse(state.accepted(turn, listOf(ack.copy(edit = "wrong"))))
+        assertFalse(state.accepted(turn, listOf(ack.copy(revision = 4))))
+        assertTrue(state.accepted(retry, listOf(ack)))
+        val later = state.freeze(turn.copy(key = "next")) {}.single()
+        assertEquals(6L, later.base)
+        assertEquals("A", later.wire().obj("state")!!.str("focus"))
+        assertTrue(state.accepted(turn.copy(key = "next"), listOf(CanvasAck(key, later.id, 7))))
+        assertTrue(state.freeze(turn.copy(key = "again")) {}.isEmpty())
+    }
+
+    @Test fun reattachAndClose() {
+        assertTrue(state.open(grant, 1, row(), 0, "{}"))
+        assertTrue(change())
+        assertTrue(state.open(CanvasGrant(key, Any(), "next", "isolated"), 1, row(), 0, "{}"))
+        assertFalse(change("{}"))
+        assertEquals("""{"focus":"A"}""", state.restore(key))
+        val edit = state.freeze(turn) {}.single()
+        clock += 600_001
+        assertNull(state.retry(turn))
+        state.close()
+        assertNull(state.restore(key))
+        assertFalse(state.accepted(turn, listOf(CanvasAck(key, edit.id, 1))))
+        assertFalse(state.open(grant, 1, row(), 0, "{}"))
+    }
+
+    @Test fun conflictExpiryAndRevoke() {
+        assertTrue(state.open(grant, 1, row(), 2, "{}"))
+        assertTrue(state.receive(key, 3, """{"focus":"A"}"""))
+        assertFalse(change())
+        assertTrue(change("""{"focus":"B"}"""))
+        clock = 300
+        val put = state.due(key)!!
+        state.saved(put, CanvasAck(key, put.id, 4))
+        assertNull(state.due(key))
+        assertFalse(state.receive(key, 5, "{}"))
+        assertTrue(state.freeze(turn) {}.isEmpty())
+        assertEquals("""{"focus":"B"}""", state.restore(key))
+        val newer = key.copy(version = 2)
+        assertTrue(state.open(CanvasGrant(newer, grant.window, "v2", "isolated"), 1, row(2), 0, "{}"))
+        assertNull(state.restore(key))
+        assertFalse(change())
+        repeat(30) { assertTrue(state.change(newer, grant.window, "v2", grant.origin, ++seq, true, true, """{"point":$it}""")) }
+        assertFalse(state.change(newer, grant.window, "v2", grant.origin, ++seq, true, true, "{}"))
+        clock += 600_001
+        assertTrue(state.freeze(turn) {}.isEmpty())
+        state.revoke("m")
+        assertNull(state.restore(newer))
+    }
+}

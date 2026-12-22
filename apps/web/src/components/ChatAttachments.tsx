@@ -4,7 +4,7 @@ import type { Attachment, SkiffApi } from "../api/models";
 import type { AttachmentDraft } from "../api/attachmentDrafts";
 import { formatStorage } from "../api/cloudStorage";
 import { imageMimeTypes } from "../api/attachments";
-import { Modal } from "./overlays";
+import { ImagePreview } from "./PreviewSurface";
 
 type ContentApi = Pick<SkiffApi,"attachmentContent">;
 
@@ -40,7 +40,7 @@ export function AttachmentImage({attachment,file,api,compact=false}:{attachment?
     <button type="button" className={"attachment-image"+(compact?" compact":"")} aria-label={failed?`重试图片 ${name}`:`预览图片 ${name}`} title={failed?"图片加载失败，点击重试":name} disabled={!url&&!failed} onClick={()=>failed?retry():setOpen(true)}>
       {url?<img src={url} alt={name} onError={markFailed}/>:<span className="attachment-placeholder">{failed?<><RefreshCw size={16}/><small>加载失败 · 重试</small></>:<LoaderCircle className="attachment-spinner" size={17}/>}</span>}
     </button>
-    {open&&url&&<Modal className="attachment-preview-modal" title={name} close={()=>setOpen(false)}><img className="attachment-full-image" src={url} alt={name}/></Modal>}
+    {url && <ImagePreview key={url} src={url} title={name} zh={document.documentElement.lang!=="en"} thumbnailOpen={open} close={()=>setOpen(false)}/>}
   </>;
 }
 

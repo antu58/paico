@@ -3,7 +3,8 @@ import UniformTypeIdentifiers
 
 @MainActor @Observable final class MessageResourceControls {
     var expanded = false
-    var large = false
+    var fullScreen = false
+    var zoom = PreviewZoom()
     var version: Int?
     var errors = [String: String]()
     var preview: ResourcePreview?
@@ -19,7 +20,8 @@ import UniformTypeIdentifiers
         downloads = []
         preview = nil
         previewKey = nil
-        large = false
+        fullScreen = false
+        zoom = PreviewZoom()
     }
 
     func read(_ items: [MessageResource.Item], card: MessageResource, state: AppState,
@@ -266,23 +268,29 @@ struct MessageResourceView: View {
                 HStack {
                     if case .source = preview { caption(p.text("只读源码", "Read-only source")) }
                     Spacer()
-                    icon(controls.large ? p.text("收起", "Collapse") : p.text("展开", "Expand"),
-                         controls.large ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", item) {
+                    icon(p.text("全屏", "Full screen"), "arrow.up.left.and.arrow.down.right", item) {
                         pause()
-                        controls.large.toggle()
+                        controls.fullScreen = true
                     }
                     icon(p.text("关闭", "Close"), "xmark", item) { controls.stop() }
                 }
-                let height: CGFloat = controls.large ? 420 : 144
+                .background {
+                    if controls.fullScreen {
+                        ResourceViewer(title: item.name, preview: preview, zoom: $controls.zoom) {
+                            controls.fullScreen = false
+                        }
+                    }
+                }
                 switch preview {
                 case .source(let text):
                     ScrollView {
                         Text(verbatim: text).font(.caption.monospaced())
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sourceHeight = $0 }
-                    }.frame(height: min(height, sourceHeight))
+                    }.frame(height: min(264, sourceHeight))
                 case .image(let image):
-                    Image(decorative: image, scale: 1).resizable().scaledToFit().frame(maxHeight: height)
+                    Image(decorative: image, scale: 1).resizable().scaledToFit().frame(maxHeight: 264)
+                        .onTapGesture { pause(); controls.fullScreen = true }
                 }
             }
         }

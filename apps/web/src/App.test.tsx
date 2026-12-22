@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { CanvasState } from "./api/canvasState";
 import { AllSessions } from "./components/SessionList";
 import * as hostRegistry from "./api/hostMode";
 import {fixtureHosts} from "./hostFixture";
@@ -3500,6 +3501,38 @@ it.each([false,true])("keeps failed sends, retrying the immutable intent or reco
   expect(host.querySelector("[data-local-send]")).toBeNull();
   expect(host.querySelectorAll("#message-confirmed")).toHaveLength(1);
   expect(host.querySelector("#message-confirmed")).toBe(local);
+});
+it("718 preserves the frozen canvas when a chat receipt lacks its state ACK",async()=>{
+  const workspace=await api.load(), owner=workspace.account!.user_id;
+  const session=workspace.sessions.find(s=>s.session_id==="Secretary chat")!, id=session.session_id;
+  const state=new CanvasState(owner,id,()=>true,vi.fn(),vi.fn());
+  const work={message_id:"work",version:1};
+  const entry=state.open(work,{...work,state_rev:0,edit_id:"",state:"{}"},async()=>{},vi.fn());
+  entry.edit('{"focus":"B"}');
+  const send=vi.fn<SkiffApi["send"]>(async req=>{
+    const snapshots=req.canvas!.payload(owner,id,req.client_message_id!);
+    const row={message_id:"confirmed",role:"user" as const,client_message_id:req.client_message_id,
+      content:req.content,created_at:new Date().toISOString(),canvas_ack:send.mock.calls.length===1?[]:
+        snapshots.map(s=>({...s,state_rev:1}))};
+    session.messages=[row];
+    req.onAccepted!(row,session);
+    return {...workspace};
+  });
+  bridge.apiOverride={...api,canvas:()=>({state,authorize:vi.fn()}),load:async()=>workspace,sync:async()=>workspace,send};
+  await render();
+  const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+  await typeText(input,"就按我调好的继续");
+  await click(host.querySelector<HTMLButtonElement>(".send-button")!);
+  expect(send).toHaveBeenCalledOnce();
+  expect(host.querySelectorAll(".user-bubble")).toHaveLength(1);
+  entry.edit('{"focus":"C"}');
+  await click(host.querySelector<HTMLButtonElement>(".send-failure")!);
+  await confirmResend();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][0].canvas).toBe(send.mock.calls[0][0].canvas);
+  expect(send.mock.calls[1][0].client_message_id).toBe(send.mock.calls[0][0].client_message_id);
+  expect(host.querySelector(".send-failure")).toBeNull();
+  expect((await state.freeze("later"))!.payload(owner,id,"later")[0].state).toEqual({focus:"C"});
 });
 it("710 blocks offline resend, waits for confirmation after reconnect and single-flights a second failure",async()=>{
   const state=await api.load();

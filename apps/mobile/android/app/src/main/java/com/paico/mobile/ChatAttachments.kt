@@ -34,7 +34,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -169,7 +168,7 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
                     } else {
                         val image = draft.attachment?.takeIf { it.kind == "image" && !it.deleting }
                         Box(Modifier.size(36.dp).clip(LinearTokens.sm).background(linear.raised), contentAlignment = Alignment.Center) {
-                            if (image != null) AttachmentImage(model, sessionId, image, Modifier.fillMaxSize(), false)
+                            if (image != null) AttachmentImage(model, sessionId, image, Modifier.fillMaxSize())
                             else if (draft.sourceUri != null && draft.uploading) LocalDraftImage(draft.sourceUri, Modifier.fillMaxSize())
                             else if (draft.uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
                             else FileGlyph()
@@ -258,7 +257,8 @@ private fun decodeAttachmentBitmap(bytes: ByteArray, maxPixels: Int): ImageBitma
 }
 
 @Composable
-private fun AttachmentImage(model: AppModel, sessionId: String, attachment: Attachment, modifier: Modifier, large: Boolean) {
+private fun AttachmentImage(model: AppModel, sessionId: String, attachment: Attachment, modifier: Modifier, viewport: ImageViewport? = null) {
+    val large = viewport != null
     var failed by remember(attachment.id, large) { mutableStateOf(false) }
     val bitmap by produceState<ImageBitmap?>(null, model.workspace.account?.user_id, sessionId, attachment.id, large) {
         value = null
@@ -272,10 +272,8 @@ private fun AttachmentImage(model: AppModel, sessionId: String, attachment: Atta
     }
     Box(modifier, contentAlignment = Alignment.Center) {
         val decoded = bitmap
-        if (decoded != null) Image(
-            decoded, contentDescription = attachment.filename, modifier = Modifier.fillMaxSize(),
-            contentScale = if (large) ContentScale.Fit else ContentScale.Crop
-        )
+        if (decoded != null && viewport != null) ZoomableImage(decoded, attachment.filename, viewport)
+        else if (decoded != null) Image(decoded, attachment.filename, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else if (failed) Text(
             if (large) model.t("无法加载图片", "Unable to load image") else "▧",
             color = linear.secondary, style = MaterialTheme.typography.bodySmall
@@ -287,19 +285,25 @@ private fun AttachmentImage(model: AppModel, sessionId: String, attachment: Atta
 @Composable
 internal fun MessageAttachments(model: AppModel, sessionId: String, attachments: List<Attachment>) {
     if (attachments.isEmpty()) return
-    var selected by remember(sessionId) { mutableStateOf<Attachment?>(null) }
+
     val context = LocalContext.current
     val coroutine = rememberCoroutineScope()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         attachments.forEach { attachment ->
             if (attachment.kind == "image" && attachment.mime_type in setOf("image/png", "image/jpeg", "image/webp", "image/gif")) {
+                val owner = model.workspace.account?.user_id
+                var selected by remember(owner, sessionId, attachment.id) { mutableStateOf(false) }
+                val viewport = remember(owner, sessionId, attachment.id) { ImageViewport() }
                 Surface(
                     shape = LinearTokens.md, color = linear.canvas, tonalElevation = 0.dp,
                     modifier = Modifier.widthIn(max = 220.dp).fillMaxWidth().height(152.dp)
-                        .clickable { selected = attachment }
+                        .clickable { selected = true }
                         .semantics { contentDescription = model.t("预览图片 ", "Preview image ") + attachment.filename }
                 ) {
-                    AttachmentImage(model, sessionId, attachment, Modifier.fillMaxSize(), false)
+                    AttachmentImage(model, sessionId, attachment, Modifier.fillMaxSize())
+                }
+                if (selected) ResourceFullscreen(attachment.filename, model.t("关闭图片", "Close image"), { selected = false }) {
+                    AttachmentImage(model, sessionId, attachment, Modifier.fillMaxSize(), viewport)
                 }
             } else {
                 var downloading by remember(attachment.id) { mutableStateOf(false) }
@@ -335,26 +339,6 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
                         }
                         FileGlyph(download = true)
                     }
-                }
-            }
-        }
-    }
-    selected?.let { attachment ->
-        KeyboardDismissDialog(onDismissRequest = { selected = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(
-                shape = LinearTokens.floating, color = linear.floating, border = linearFloatingBorder,
-                shadowElevation = if (linear.dark) 16.dp else 10.dp, tonalElevation = 0.dp,
-                modifier = Modifier.padding(16.dp).widthIn(max = 720.dp).fillMaxWidth().heightIn(max = 660.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LinearTopBar(
-                        tag = "attachment-top-bar",
-                        title = { Text(attachment.filename, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        containerColor = linear.floating,
-                        navigationIcon = { LinearIconAction("×", model.t("关闭图片", "Close image")) { selected = null } }
-                    )
-                    AttachmentImage(model, sessionId, attachment, Modifier.fillMaxWidth().weight(1f, fill = true), true)
-                    Text(cloudStorageBytes(attachment.size_bytes), Modifier.padding(start = 16.dp, bottom = 14.dp), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

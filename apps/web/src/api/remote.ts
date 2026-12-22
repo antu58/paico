@@ -87,7 +87,7 @@ type WorkspaceSnapshot = {
   cursor?: string; session_ids?: string[]; resync_required?: boolean;
 };
 const mapMessage = (m: Row): Message => ({awaiting_claim:m.awaiting_claim,client_message_id:m.client_message_id??undefined,message_id:m.id,
-  reply_kind:m.reply_kind,quote:m.quote,
+  reply_kind:m.reply_kind,quote:m.quote,canvas_ack:m.role==="user"?m.canvas_ack:undefined,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
   task_card:m.task_card??undefined,secret_export_card:m.secret_export_card??undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card?.kind==="project-bootstrap"?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
 const mapSession = (row: Row): Session => ({session_id:row.id,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,chat:row.chat,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
@@ -122,7 +122,7 @@ const blank = (): Workspace => ({
 });
 const diff = <T>(a: T[], b: T[]) =>
   a.filter((x) => !b.some((y) => JSON.stringify(x) === JSON.stringify(y)));
-export function createRemoteApi(base: string): SkiffApi {
+export function createRemoteApi(base: string, canvas?:SkiffApi["canvas"]): SkiffApi {
   const copy = (zh: string, en: string) => currentLanguage() === "zh" ? zh : en;
   const auth = new RemoteAuth(base);
   let cache = blank(),
@@ -835,7 +835,7 @@ export function createRemoteApi(base: string): SkiffApi {
     await desktop.configureRunner({server:gateway,user_id:userId,token:getAuth()!.token,agents:agents.filter(a=>Object.hasOwn(deviceEngineNames,a.engine)).map(a=>({kind:a.engine,enabled:a.enabled}))});
   }
   return {
-    mode: "remote",
+    mode: "remote", canvas,
     get hosts() { return hosts; },
     hostCommands:hostCommands(base,()=>accountGeneration===authGeneration() && cacheIdentity===authIdentity()
       ? hosts.confirmed : undefined),
@@ -1179,8 +1179,18 @@ export function createRemoteApi(base: string): SkiffApi {
         answering && (!req.content.trim() || req.attachment_ids?.length || req.local_files?.length)))
         throw new RemoteRequestError(copy("引用不可用","Reply unavailable"),409);
       const identity=authIdentity();
+      const owner=cache.account?.user_id;
+      let states;
+      if (req.canvas) {
+        if (!owner || !id || !req.client_message_id || req.dispatch || reply || req.new_session_id ||
+            !identity || cacheIdentity!==identity || !canvas?.(owner,id)?.state.active(owner,id))
+          throw new RemoteRequestError(copy("作品已失效","Artifact unavailable"),409);
+        try { states=req.canvas.payload(owner,id,req.client_message_id); }
+        catch { throw new RemoteRequestError(copy("作品已失效","Artifact unavailable"),409); }
+      }
       const result=await request<{text?:string;queued?:boolean;session?:Row;message?:Row;session_id?:string;message_id?:string}>(path("/bots/"+encodeURIComponent(botId)+"/chat"),"POST",{
         message:req.content,
+        ...(states?{canvas_states:states}:{}),
         client_message_id:req.client_message_id??=chatID(),
         ...(req.new_session_id?{new_session_id:req.new_session_id}:{session_id:id,execute:reply?undefined:req.dispatch||false}),
         ...(reply?{quoted_message_id:reply.id,expected_version:reply.version}:{}),
@@ -1193,7 +1203,7 @@ export function createRemoteApi(base: string): SkiffApi {
         const message=mapMessage(result.message),session=mapSession(result.session);
         if(session.session_id!==id || session.bot_id!==botId || message.role!=="user" || !message.message_id ||
           (result.message_id && result.message_id!==message.message_id) ||
-          (message.client_message_id!=null && message.client_message_id!==req.client_message_id) ||
+          ((req.canvas || message.client_message_id!=null) && message.client_message_id!==req.client_message_id) ||
           message.quote?.message_id!==reply?.id)throw new Error("Invalid chat receipt");
         // Accept before the next snapshot. The caller can immediately send a
         // follow-up with the real ID even if the refresh has not finished.

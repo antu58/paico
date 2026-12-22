@@ -21,7 +21,11 @@ xcrun xcresulttool export attachments --path "$RUN/results.xcresult" --output-pa
 testFilesPreview             文件折叠、鉴权预览，检查浅色裁切和 SVG 纯源码。
 testFilesBatchDownload       逐项保存不覆盖、离线失败，检查深色长名称和扩展名。
 testMoveRetryThenConfirm     移动重试后仅待确认子集，检查目标和确认、取消热区。
-testArtifactVersionSwitch    切换后按版本鉴权，检查展开的 v1 源码没有可执行内容。
+testArtifactVersionSwitch    切换后按版本鉴权，检查 v1 源码没有可执行内容。
+testCanvasViewer             合成图片和只读 HTML 全屏，核对深浅、关闭、还原及焦点窗口。
+testCanvasBoundary           作品标记、原卡回退、非对象及超限状态。
+testCanvasHandoff            快拖、冻结、同键重试、丢 ACK、撤权、切号和冲突。
+testCanvasDebounce           静默合并、回显及新版本隔离。
 testTransferDeliveryErrors   送达未确认、保留源文件、设备忙、配额不足和成功逐项区分，无错误重试入口。检查中英文、深浅主题，断言 10 项各 20 MiB 和 50 版各 64 KiB 的边界不截断。
 testTransferCancelConflict   409 只刷新一次，检查真实字节和进度。
 testLoopbackDownload         本机合成服务，逐字节核对批量落盘内容和展开的文件。
@@ -98,6 +102,8 @@ final class MessageResourceTests: XCTestCase {
         defer { window.isHidden = true; previous?.makeKeyAndVisible() }
         state.preferences.language = dark ? .en : .zh
         window.overrideUserInterfaceStyle = dark ? .dark : .light
+        let open = controls.fullScreen
+        controls.fullScreen = false
         let content = Group {
             if thread {
                 NavigationStack { BotChat(bot: state.workspace.bots[0], requestedSession: "s") }
@@ -112,14 +118,28 @@ final class MessageResourceTests: XCTestCase {
             .environmentObject(state).environmentObject(state.preferences).environment(\.locale, state.preferences.locale)
         window.rootViewController = UIHostingController(rootView: content)
         window.makeKeyAndVisible()
+        if open {
+            try await Task.sleep(for: .milliseconds(100))
+            controls.fullScreen = true
+        }
         try await Task.sleep(for: .milliseconds(220))
-        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-            XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+        let surface = open ? try XCTUnwrap(scene.windows.first { $0.isKeyWindow }) : window
+        XCTAssertEqual(surface !== window, open)
+        let image = UIGraphicsImageRenderer(bounds: surface.bounds).image { _ in
+            XCTAssertTrue(surface.drawHierarchy(in: surface.bounds, afterScreenUpdates: true))
         }
         let shot = XCTAttachment(image: image)
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
+        if open {
+            let scale = controls.zoom.scale
+            controls.fullScreen = false
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertTrue(window.isKeyWindow)
+            XCTAssertNotNil(controls.preview)
+            XCTAssertEqual(controls.zoom.scale, scale)
+        }
     }
 
     func testMessageContract() throws {
@@ -263,7 +283,6 @@ final class MessageResourceTests: XCTestCase {
             XCTAssertTrue(code.contains("<script>"))
             XCTAssertTrue(code.contains("v" + item.key))
         }
-        controls.large = true
         try await render("artifact-v1", state, card, controls, dark: true)
     }
 
@@ -476,4 +495,127 @@ private final class ResourceLoopback: URLProtocol {
         forwarding?.resume()
     }
     override func stopLoading() { forwarding?.cancel() }
+}
+
+extension MessageResourceTests {
+    func testCanvasViewer() async throws {
+        let (state, card) = try await fixture(artifact, id: "c")
+        let controls = MessageResourceControls()
+        controls.preview = .source("<h1>作品</h1>\n<script>alert(1)</script>")
+        controls.previewKey = "2"
+        controls.fullScreen = true
+        try await render("source-full", state, card, controls, dark: true)
+        let (imageState, imageCard) = try await fixture(files.replacingOccurrences(of: "report.pdf", with: "chart.png")
+            .replacingOccurrences(of: "application/pdf", with: "image/png"))
+        let bytes = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180)).pngData { ctx in
+            UIColor.secondarySystemBackground.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 320, height: 180))
+            UIColor.systemIndigo.setFill()
+            for (i, h) in [30, 42, 118, 74, 65, 90].enumerated() {
+                UIBezierPath(roundedRect: CGRect(x: 20 + i * 48, y: 156 - h, width: 36, height: h), cornerRadius: 5).fill()
+            }
+        }
+        var attachment = Attachment(id: "a", filename: "chart.png", mime_type: "image/png",
+                                    size_bytes: Int64(bytes.count), kind: "image", content_url: "")
+        let image = try attachmentRaster(bytes, for: attachment, edge: 960)
+        attachment.mime_type = "image/jpeg"
+        XCTAssertThrowsError(try attachmentRaster(bytes, for: attachment, edge: 960))
+        controls.preview = .image(image)
+        controls.previewKey = "f"
+        controls.expanded = true
+        controls.fullScreen = true
+        controls.zoom.scale = 1.1
+        try await render("image-full", imageState, imageCard, controls)
+        controls.stop()
+        XCTAssertEqual(controls.zoom.scale, 1)
+    }
+
+    func testCanvasBoundary() throws {
+        let valid = #"{"schema":1,"kind":"html","complete":true,"mode":"isolated","assets":[]}"#
+        func row(_ marker: String) throws -> ChatMessage {
+            var m = try message(artifact.replacingOccurrences(of: #""version":2"#, with: #""version":2,"canvas":"# + marker), id: "c")
+            m.status = "sent"
+            return m
+        }
+        var candidate = try row(valid)
+        XCTAssertEqual(candidate.canvasCandidate?.version, 2)
+        candidate.interrupted = true
+        XCTAssertNil(candidate.canvasCandidate)
+        candidate.interrupted = false
+        candidate.status = "streaming"
+        XCTAssertNil(candidate.canvasCandidate)
+        for marker in ["null", "42", valid.replacingOccurrences(of: "true", with: "false"),
+                       valid.replacingOccurrences(of: "[]", with: #"["../a"]"#)] {
+            let original = try row(marker)
+            XCTAssertEqual(original.resource?.kind, .artifact)
+            XCTAssertNil(original.canvasCandidate)
+        }
+        for raw in [#"{"Password":"x"}"#, #"{"x":{"prototype":null}}"#, #"{"x":[[[[[[]]]]]]}"#,
+                    #"{"n":9007199254740992}"#, "[]", String(repeating: " ", count: 4096) + "{}",
+                    "{\"s\":\"" + String(repeating: "界", count: 171) + "\"}",
+                    "{\"many\":[" + String(repeating: "1,", count: 126) + "1]}"] {
+            XCTAssertThrowsError(try CanvasState.json(Data(raw.utf8)))
+        }
+        XCTAssertNoThrow(try CanvasState.json(Data(#"{"region":[null,0,false,{"x":0.5}]}"#.utf8)))
+    }
+
+    func testCanvasHandoff() async throws {
+        let scope = CanvasState.Scope(account: "a", session: "s")
+        let store = CanvasState(scope: scope, current: { true }, put: { _ in XCTFail(); throw CanvasState.Issue.offline }, issue: { _ in XCTFail() })
+        let lease = CanvasState.Lease(source: ObjectIdentifier(self), origin: "isolated", message: "m", version: 1)
+        let initial = Data("{}".utf8)
+        _ = try store.open(lease, rev: 0, editID: nil, state: initial)
+        func change(_ seq: Int, _ kind: CanvasState.Change = .user) throws {
+            try store.report(lease, sequence: seq, visible: true, change: kind, state: Data("{\"radius\":\(seq)}".utf8))
+        }
+        try change(1, .restore)
+        try change(2, .sensitive)
+        let empty = try await store.freeze("passive") {}
+        XCTAssertTrue(empty.isEmpty)
+        XCTAssertThrowsError(try store.report(lease, sequence: 3, visible: false, change: .user, state: initial))
+        let impostor = CanvasState.Lease(source: ObjectIdentifier(self), origin: "isolated", message: "m", version: 1)
+        XCTAssertThrowsError(try store.report(impostor, sequence: 3, visible: true, change: .user, state: initial))
+        for seq in 3...24 { try change(seq) }
+        let frozen = try await store.freeze("send") { try change(25) }
+        let snap = try XCTUnwrap(frozen.first)
+        XCTAssertEqual(try snap.fields()["state"] as? [String: Int], ["radius":25])
+        try change(26)
+        XCTAssertThrowsError(try change(26))
+        XCTAssertEqual(try store.retry("send", in: scope), frozen)
+        XCTAssertThrowsError(try store.retry("send", in: .init(account: "b", session: "s")))
+        XCTAssertThrowsError(try store.retry("send", in: .init(account: "a", session: "other")))
+        XCTAssertFalse(store.accept("send", in: scope, receipts: []))
+        XCTAssertFalse(store.accept("send", in: scope, receipts: [.init(message_id: "m", version: 2, edit_id: snap.edit_id, state_rev: 1)]))
+        XCTAssertTrue(store.accept("send", in: scope, receipts: [.init(message_id: "m", version: 1, edit_id: snap.edit_id, state_rev: 1)]))
+        let next = try await store.freeze("later") {}
+        XCTAssertEqual(next.first?.base_rev, 1)
+        XCTAssertEqual(next.first?.state, Data(#"{"radius":26}"#.utf8))
+        XCTAssertThrowsError(try store.open(lease, rev: 2, editID: "other", state: initial))
+        XCTAssertThrowsError(try store.retry("later", in: scope))
+        store.close()
+        XCTAssertThrowsError(try change(27))
+    }
+
+    func testCanvasDebounce() async throws {
+        let scope = CanvasState.Scope(account: "a", session: "s")
+        var writes = [CanvasState.Snapshot]()
+        let store = CanvasState(scope: scope, current: { true }, put: { item in
+            writes.append(item)
+            return .init(message_id: "m", version: item.version, edit_id: item.edit_id, state_rev: 1)
+        }, issue: { _ in XCTFail() })
+        let lease = CanvasState.Lease(source: ObjectIdentifier(self), origin: "isolated", message: "m", version: 1)
+        let initial = Data("{}".utf8), state = Data(#"{"focus":"B"}"#.utf8)
+        _ = try store.open(lease, rev: 0, editID: nil, state: initial)
+        try store.report(lease, sequence: 1, visible: true, change: .user, state: Data(#"{"focus":"A"}"#.utf8))
+        try store.report(lease, sequence: 2, visible: true, change: .user, state: state)
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertEqual(writes.map(\.state), [state])
+        XCTAssertEqual(try store.open(lease, rev: 0, editID: nil, state: initial), state)
+        let batch = try await store.freeze("key") {}
+        XCTAssertEqual(batch.first?.base_rev, 1)
+        let later = CanvasState.Lease(source: ObjectIdentifier(self), origin: "isolated", message: "m", version: 2)
+        XCTAssertEqual(try store.open(later, rev: 0, editID: nil, state: initial), initial)
+        XCTAssertThrowsError(try store.retry("key", in: scope))
+        XCTAssertThrowsError(try store.open(lease, rev: 0, editID: nil, state: initial))
+    }
 }

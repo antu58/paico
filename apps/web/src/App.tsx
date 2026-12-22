@@ -1449,6 +1449,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const epoch = authEpoch.current;
     let receiptRevision=++revision.current,lateFirstReceipt=false;
     try {
+      if (!retry && !draft && !dispatch && !agent_id && !reply && content.trim() && api.canvas && state?.account) {
+        try { turn.canvas=await api.canvas(state.account.user_id,id)?.state.freeze(clientMessageId); }
+        catch {
+          noticeError(lang==="zh"?"作品状态未确认，请检查后再发。":"Check the artifact state before sending.");
+          return false;
+        }
+        if (controller.signal.aborted || epoch!==authEpoch.current) { turn.canvas?.release(); return false; }
+      }
       if(navigator.onLine===false){
         localTurns.fail(turn,"offline");
         return true;
@@ -1460,14 +1468,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const sent = await api.send(
         {
           ...(lazySession?{new_session_id:id,bot_id:bot.bot_id}:{session_id:id,bot_id:bot.bot_id}),client_message_id:clientMessageId,
-          content, agent_id, dispatch, project_id, delivery, reply,
+          content, agent_id, dispatch, project_id, delivery, reply, canvas:turn.canvas,
           signal:controller.signal, attachment_ids:attachments.map(a=>a.id),
           ...(localFiles.length?{local_files:localFiles}:{}),
           onAccepted(message, authoritative) {
             if(controller.signal.aborted||epoch!==authEpoch.current||authoritative.session_id!==id||authoritative.bot_id!==bot.bot_id||
                 workspaceRef.current?.account?.user_id!==state?.account?.user_id||!workspaceRef.current?.bots.some(b=>b.bot_id===bot.bot_id&&!b.deleting_at))return;
             lateFirstReceipt=Boolean(draft&&turn.accepted);
-            localTurns.accepted(turn,message.message_id);
+            localTurns.accepted(turn,message);
             attachmentDrafts.consume(attachments);
             // A snapshot that began before the receipt must not undo it.
             receiptRevision=++revision.current;
@@ -1493,6 +1501,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       );
       if (!controller.signal.aborted&&epoch===authEpoch.current&&workspaceRef.current?.account?.user_id===state?.account?.user_id&&workspaceRef.current?.bots.some(b=>b.bot_id===bot.bot_id&&!b.deleting_at)) {
         localTurns.observe(sent.sessions);
+        if (turn.canvas && !turn.accepted) throw Error("Missing canvas receipt");
         // A late first receipt cannot replace a newer SSE snapshot or the
         // user's selected chat. Its own authoritative row was merged above.
         if(!draft||(!lateFirstReceipt&&receiptRevision===revision.current)||!turn.accepted){
@@ -1533,7 +1542,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         updateLiveChats(settleLiveChats(liveChatsRef.current,new Map(),refreshed));
       } catch { /* preserve last known authoritative state */ }
       if(controller.signal.aborted||epoch!==authEpoch.current)return true;
-      if(turn.accepted||(e instanceof RemoteRequestError&&e.message_id)){
+      if(turn.accepted||(!turn.canvas&&e instanceof RemoteRequestError&&e.message_id)){
         if(draft&&turn.accepted)promoteDraft(id);
         attachmentDrafts.consume(attachments);return true;
       }

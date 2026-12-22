@@ -83,6 +83,7 @@ import type { AttachmentDraft } from "../api/attachmentDrafts";
 import { isChatImage } from "../api/deviceFiles";
 import { attachmentErrorMessage, imageMimeTypes, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
 import { DraftAttachments, MessageAttachments } from "./ChatAttachments";
+import { CanvasResource } from "./CanvasResource";
 import { MessageResource } from "./MessageResource";
 import type { ResourceCard } from "../api/messageResources";
 import type { ResourceClient } from "../api/resourceRequests";
@@ -474,7 +475,7 @@ export function BotView({
   outbox: LocalTurn[];
   retryLocal: (turn:LocalTurn)=>void;
   chatOperation: (action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) => Promise<boolean>;
-  attachmentApi: Pick<SkiffApi,"attachmentContent"|"taskReport"|"taskCards"|"secrets">;
+  attachmentApi: Pick<SkiffApi,"canvas"|"attachmentContent"|"taskReport"|"taskCards"|"secrets">;
   resources?: ResourceClient;
   updateResource?: (card: ResourceCard) => void;
   connectorApi?: MemberConnectorApi;
@@ -579,6 +580,8 @@ export function BotView({
   const localRows = new Map<string,LocalTurn>();
   for(const turn of outbox) {
     if (!turn.failed && turn.delivery === "enqueue") continue;
+    const matched=turn.canvas && rows.find(m=>m.role==="user" && m.client_message_id===turn.clientMessageId);
+    if (matched) { localRows.set(matched.message_id,turn); continue; }
     const message_id="local:"+turn.clientMessageId;
     localRows.set(message_id,turn);
     const source=turn.reply && replySource(session,turn.reply);
@@ -998,9 +1001,12 @@ export function BotView({
                         ? <button type="button" className="reply-question" onClick={()=>selectReply(m)}>{text}</button>
                         : markdown}
                     {m.status === "failed" && m.resource_card && markdown}
-                    {m.resource_card && resources && updateResource && <MessageResource
+                    {m.resource_card && resources && updateResource && <CanvasResource
                       key={JSON.stringify([state.account?.user_id, session.session_id, m.message_id, m.resource_card.rev])}
-                      card={m.resource_card} body={trimmed} client={resources} update={updateResource} zh={zh} nodes={state.nodes}/>}
+                      message={m} owner={state.account?.user_id ?? ""} session={session.session_id} zh={zh}
+                      client={!state.offline && !approval && !collaboration && settled ? attachmentApi.canvas?.(state.account?.user_id ?? "",session.session_id) : undefined}>
+                      <MessageResource card={m.resource_card} body={trimmed} client={resources} update={updateResource} zh={zh} nodes={state.nodes}/>
+                    </CanvasResource>}
                     {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!approval&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&m.question_card?.kind!=="workspace-action"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {m.question_card?.kind==="workspace-action"&&m.question_card.workspace_action&&<WorkspaceActionQuestion key={m.question_card.workspace_action.proposal_id}
                       card={m.question_card} status={m.card_status} state={state} lang={lang} disabled={!ref||disabled||Boolean(running)||!session.needs_you}

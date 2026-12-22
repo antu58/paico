@@ -40,7 +40,7 @@ export function mountFloatingLayer(surface: HTMLElement, onMove: () => void) {
   };
 }
 
-function register(dialog: HTMLDialogElement) {
+export function registerDialog(dialog: HTMLDialogElement) {
   stack.push(dialog);
   document.documentElement.dataset.modalOpen = "true";
   dialogListeners.forEach(listener => listener());
@@ -78,7 +78,7 @@ export function DialogSurface({
     const dialog = ref.current!;
     const previous = document.activeElement;
     dialog.showModal();
-    const unregister = register(dialog);
+    const unregister = registerDialog(dialog);
     return () => {
       const wasTop = topDialog() === dialog;
       unregister();

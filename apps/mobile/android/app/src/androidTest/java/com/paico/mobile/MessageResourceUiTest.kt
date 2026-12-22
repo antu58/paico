@@ -40,7 +40,8 @@ import org.junit.Test
  * transferErrors (wide) — verify delivery warning, retained source, quota, busy and success without retry in errors.png.
  * fullArtifact (wide) — verify the last text at 64 KiB in full.png.
  * retryMove (phone) — retry excludes success, new rev needs confirmation, partial.png, confirm.png, running.png.
- * switchVersion (phone) — v2 then v1, expanded plain text with no navigation in version.png.
+ * switchVersion (phone) — v2 then v1, fullscreen plain text and return in version-full.png, version.png.
+ * fullscreenRoundTrip (wide) — double tap, Back, retained zoom and no second read, zoom.png, zoom-closed.png.
  * For the two actions below, use a fresh TestMessageResourcePreview and its RESOURCE_SNAPSHOT.
  * Set PORT to that local fixture port. No user tokens or cookies are forwarded.
  *   adb reverse tcp:$PORT tcp:$PORT
@@ -156,6 +157,33 @@ class MessageResourceUiTest {
         }
     }
 
+    @Test fun fullscreenRoundTrip() {
+        val bitmap = Bitmap.createBitmap(480, 320, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.LTGRAY)
+        android.graphics.Canvas(bitmap).drawCircle(240f, 160f, 90f, android.graphics.Paint().apply {
+            color = android.graphics.Color.DKGRAY
+        })
+        val bytes = java.io.ByteArrayOutputStream().also { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }.toByteArray()
+        bitmap.recycle()
+        open("files", listOf(item.copy(name = "Study.png", size_bytes = bytes.size.toLong())),
+            dark = true, binary = mapOf("a" to bytes))
+        tag("resource-files-res").performClick()
+        tag("preview-a").performClick()
+        compose.waitUntil(5000) { model.resourceJobs.isEmpty() }
+        tag("resource-expand").performClick()
+        tag("resource-zoom").performTouchInput { doubleClick() }
+        tag("resource-zoom").assert(hasStateDescription("200%"))
+        shot("zoom")
+        androidx.test.espresso.Espresso.pressBack()
+        tag("resource-fullscreen").assertDoesNotExist()
+        tag("resource-bitmap").performClick()
+        tag("resource-zoom").assert(hasStateDescription("200%"))
+        compose.onNodeWithContentDescription("Exit full screen").performClick()
+        tag("resource-bitmap").assertIsDisplayed()
+        assertEquals(1, reads.size)
+        shot("zoom-closed")
+    }
+
     @Test fun downloadBatch() {
         open("files", listOf(item, item.copy(id = "b", device_name = "Offline PC", name = "Notes.txt")), dark = true)
         tag("resource-files-res").performClick()
@@ -218,7 +246,11 @@ class MessageResourceUiTest {
         compose.onNodeWithText("v1").performClick()
         compose.waitUntil(5_000) { reads.size == 2 && model.resourceJobs.isEmpty() }
         assertEquals(listOf("2", "1"), reads.map { it.substringAfterLast("/") })
-        compose.onNodeWithText("展开预览").performClick()
+        tag("resource-expand").performClick()
+        tag("resource-full-source").assertIsDisplayed()
+        compose.onAllNodesWithText(source).assertCountEquals(2)
+        shot("version-full")
+        compose.onNodeWithContentDescription("退出全屏").performClick()
         compose.onNodeWithText(source).assertIsDisplayed()
         shot("version")
     }

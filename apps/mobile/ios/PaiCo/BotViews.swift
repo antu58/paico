@@ -1718,11 +1718,11 @@ struct AttachmentThumbnail: View {
     @EnvironmentObject private var state: AppState
     var attachment: Attachment
     var size: CGFloat = 190
-    @State private var image: UIImage?
+    @State private var image: CGImage?
     var body: some View {
         Group {
             if let image {
-                Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: size, maxHeight: size)
+                Image(decorative: image, scale: 1).resizable().scaledToFit().frame(maxWidth: size, maxHeight: size)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             } else {
                 Image(systemName: "photo")
@@ -1731,8 +1731,11 @@ struct AttachmentThumbnail: View {
                     .background(SkiffTheme.card, in: RoundedRectangle(cornerRadius: 8))
             }
         }
-        .task(id: attachment.id) {
-            if let data = try? await state.attachmentData(attachment), !Task.isCancelled { image = UIImage(data: data) }
+        .task(id: [state.draftGeneration.uuidString, attachment.id]) {
+            image = nil
+            guard attachment.size_bytes <= 20 * 1024 * 1024,
+                  let data = try? await state.attachmentData(attachment), !Task.isCancelled else { return }
+            image = try? attachmentRaster(data, for: attachment, edge: Int(size * 3))
         }
     }
 }
@@ -1742,18 +1745,20 @@ struct AttachmentRow: View {
     @EnvironmentObject private var state: AppState
     var attachment: Attachment
     @State private var preview = false
-    @State private var image: UIImage?
+    @State private var image: CGImage?
+    @State private var zoom = PreviewZoom()
     @State private var file: URL?
     @State private var loading = false
     var body: some View {
         Button {
+            let owner = state.draftGeneration
             Task {
                 loading = true; defer { loading = false }
                 do {
                     let bytes = try await state.attachmentData(attachment)
-                    if attachment.isImage {
-                        guard let decoded = UIImage(data: bytes) else { throw SkiffError.invalidResponse }
-                        image = decoded; preview = true
+                    guard owner == state.draftGeneration else { return }
+                    if attachment.isImage, let raster = try? attachmentRaster(bytes, for: attachment, edge: 3072) {
+                        image = raster
                     } else {
                         let path = state.storage.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
                         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
@@ -1788,23 +1793,21 @@ struct AttachmentRow: View {
         }
         .buttonStyle(.plain)
         .disabled(loading)
-        .sheet(isPresented: $preview, onDismiss: clear) {
-            VStack(spacing: 0) {
-                Group {
-                    if let image {
-                        ScrollView([.horizontal, .vertical]) {
-                            Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 1000)
-                        }
-                    } else if let file {
-                        CenteredPanel {
-                            ShareLink(item: file) {
-                                Label(p.text("共享文件", "Share file"), systemImage: "square.and.arrow.up")
-                            }
-                            .buttonStyle(SkiffPrimaryButtonStyle())
-                        }
-                    }
+        .background {
+            if let image {
+                ResourceViewer(title: attachment.filename, preview: .image(image), zoom: $zoom) {
+                    self.image = nil
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .sheet(isPresented: $preview, onDismiss: clear) {
+            CenteredPanel {
+                if let file {
+                    ShareLink(item: file) {
+                        Label(p.text("共享文件", "Share file"), systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(SkiffPrimaryButtonStyle())
+                }
             }
             .navigationTitle(attachment.filename)
             .navigationBarTitleDisplayMode(.inline)
@@ -1815,9 +1818,13 @@ struct AttachmentRow: View {
             }
             .skiffSheetNavigation()
         }
+        .onChange(of: state.draftGeneration) { clear() }
+        .onChange(of: attachment.id) { clear() }
         .onDisappear { clear() }
     }
     private func clear() {
+        zoom = PreviewZoom()
+        preview = false
         image = nil
         if let file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         file = nil

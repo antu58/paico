@@ -1,0 +1,188 @@
+// Untrusted data crosses the boundary as bounded JSON text, never a DOM dump.
+const bytes = (s: string) => new TextEncoder().encode(s).length;
+const revision = (n: number) => Number.isSafeInteger(n) && n >= 0;
+const lifetime = 600_000;
+export function canvasJSON(raw: string) {
+  if (typeof raw !== "string" || raw.length > 4096 || bytes(raw) > 4096) throw Error("TOO_LARGE");
+  let nodes = 0, keys = 0;
+  function validate(value: unknown, depth: number): boolean {
+    if (++nodes > 128) return false;
+    if (value === null || typeof value === "boolean") return true;
+    if (typeof value === "string") return bytes(value) <= 512;
+    if (typeof value === "number") return Math.abs(value) <= Number.MAX_SAFE_INTEGER;
+    if (typeof value !== "object" || depth > 6) return false;
+    if (Array.isArray(value)) return value.every(item => validate(item, depth+1));
+    keys += Object.keys(value).length;
+    return Object.entries(value).every(([key,item]) =>
+      /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(key) &&
+      !/^(constructor|prototype|password|passcode|secret|token|credential)$/i.test(key) && validate(item, depth+1));
+  }
+  const state = JSON.parse(raw);
+  if (!state || typeof state !== "object" || Array.isArray(state) || !validate(state,1)) throw Error("INVALID_STATE");
+  // JSON.parse collapses duplicate keys. Count complete JSON string tokens used as keys.
+  for (const token of raw.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)) if (token[1]) keys--;
+  if (keys) throw Error("INVALID_STATE");
+  const json = JSON.stringify(state, (_, v) => v && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map(k => [k,v[k]])) : v);
+  if (bytes(json) > 4096) throw Error("TOO_LARGE");
+  return json;
+}
+
+export type Work = {message_id:string; version:number};
+export type Snapshot = Work & {base_rev:number; edit_id:string; state:unknown};
+export type Saved = Work & {state_rev:number; edit_id:string; state:string};
+type Ack = Omit<Saved,"state">;
+type Edit = {json:string; id:string; at:number; reserved?:string};
+type Entry = {
+  work:Work; rev:number; json:string; dirty?:Edit; conflict?:boolean;
+  timer?:ReturnType<typeof setTimeout>; saving?:Promise<void>; flush?:()=>Promise<void>;
+  restore?:(json:string)=>void;
+  writing?:Edit; request?:AbortController;
+};
+export type FrozenCanvas = {
+  payload:(owner:string,session:string,key:string)=>Snapshot[];
+  accept:(key:string,ack:unknown)=>boolean;
+  release:()=>void;
+};
+const same = (a:Work,b:Work) => a.message_id === b.message_id && a.version === b.version;
+const snapshot = (e:Entry):Snapshot => ({...e.work,base_rev:e.rev,edit_id:e.dirty!.id,state:JSON.parse(e.dirty!.json)});
+const matches = (s:Snapshot,a:Ack) => a && same(s,a) && s.edit_id === a.edit_id &&
+  revision(a.state_rev) && a.state_rev >= s.base_rev && a.state_rev <= s.base_rev+1;
+
+// One instance per authenticated account/session. Only the trusted host owns this object.
+export class CanvasState {
+  private entries = new Map<string,Entry>();
+  private closed = false;
+  constructor(readonly owner:string, readonly session:string,
+    private current:()=>boolean,
+    private put:(snapshot:Snapshot,signal:AbortSignal)=>Promise<Ack>,
+    private issue:(reason:"conflict"|"offline"|"expired")=>void) {}
+
+  active(owner:string,session:string) {
+    return !!owner && !!session && !this.closed && owner===this.owner && session===this.session && this.current();
+  }
+  private live(e:Entry) {
+    return this.active(this.owner,this.session) && this.entries.get(e.work.message_id) === e;
+  }
+  revoke(id:string) {
+    const e=this.entries.get(id);
+    clearTimeout(e?.timer);
+    e?.request?.abort();
+    this.entries.delete(id);
+  }
+  close() {
+    this.closed=true;
+    for (const id of this.entries.keys()) this.revoke(id);
+  }
+  open(work:Work, saved:Saved, flush:()=>Promise<void>, restore:(json:string)=>void) {
+    if (!this.active(this.owner,this.session) || !same(saved,work) || !revision(saved.state_rev) ||
+        !work.message_id || !revision(work.version) || !work.version) throw Error("INVALID_SCOPE");
+    const json=canvasJSON(saved.state);
+    const prior=this.entries.get(work.message_id);
+    if (prior && prior.work.version > work.version) throw Error("STALE_VERSION");
+    if (prior && prior.work.version !== work.version) this.revoke(work.message_id);
+    const entry:Entry=this.entries.get(work.message_id) ?? {
+      work:{message_id:work.message_id,version:work.version},rev:saved.state_rev,json
+    };
+    this.entries.set(work.message_id,entry);
+    entry.flush=flush;
+    entry.restore=undefined;
+    this.receive(saved);
+    entry.restore=restore;
+    restore(entry.dirty?.json ?? entry.json);
+    return {
+      edit:(raw:string)=>{
+        if (!this.live(entry) || entry.flush!==flush || entry.conflict) return;
+        const next=canvasJSON(raw);
+        if (next===(entry.dirty?.json ?? entry.json)) return;
+        entry.dirty={json:next,id:crypto.randomUUID(),at:Date.now()};
+        clearTimeout(entry.timer);
+        entry.timer=setTimeout(()=>void this.save(entry),300);
+      },
+      detach:()=>{
+        if(entry.flush===flush) { entry.flush=undefined; entry.restore=undefined; }
+      }
+    };
+  }
+  // Called after an authenticated invalidation read, never directly from author messages.
+  receive(saved:Saved) {
+    const e=this.entries.get(saved.message_id);
+    if (!e || !this.live(e) || !same(e.work,saved) || !revision(saved.state_rev) || saved.state_rev<=e.rev) return;
+    const json=canvasJSON(saved.state);
+    if (e.dirty && ![e.dirty,e.writing].some(edit=>edit?.id===saved.edit_id && edit?.json===json)) {
+      e.conflict=true;
+      clearTimeout(e.timer);
+      this.issue("conflict");
+      return;
+    }
+    e.json=json;
+    e.rev=saved.state_rev;
+    if (!e.dirty) e.restore?.(json);
+  }
+  private async save(e:Entry):Promise<void> {
+    while (e.saving) await e.saving;
+    if (!this.live(e) || !e.dirty || e.conflict || e.dirty.reserved || e.dirty.json===e.json) return;
+    const s=snapshot(e), json=e.dirty.json;
+    e.writing=e.dirty;
+    const request=e.request=new AbortController();
+    e.saving=Promise.resolve().then(()=>{
+      if (!this.live(e)) throw Error("ACCESS_REVOKED");
+      if (e.conflict) throw Error("CONFLICT");
+      return this.put(s,request.signal);
+    }).then(ack=>{
+      if (!this.live(e)) return;
+      if (!matches(s,ack) || ack.state_rev!==s.base_rev+1 || e.rev>ack.state_rev) throw Error("CONFLICT");
+      e.rev=ack.state_rev;
+      e.json=json; // A saved edit still hasn't been included in a conversation.
+    }).catch(error=>{
+      if (!this.live(e)) return;
+      if (["ACCESS_REVOKED","NOT_FOUND"].includes(error?.message)) return this.revoke(s.message_id);
+      if (error?.message==="CONFLICT") e.conflict=true;
+      this.issue(e.conflict?"conflict":"offline");
+    }).finally(()=>{ e.saving=undefined; e.writing=undefined; e.request=undefined; });
+    await e.saving;
+  }
+  async freeze(key:string):Promise<FrozenCanvas|undefined> {
+    if (!key || !this.active(this.owner,this.session)) throw Error("INVALID_SCOPE");
+    const entries=[...this.entries.values()];
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try {
+      await Promise.race([
+        Promise.all(entries.map(async e=>{ await e.flush?.(); await e.saving; })),
+        new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error("INTERRUPTED")),1500);})
+      ]);
+    } finally { clearTimeout(timer); }
+    if (!this.active(this.owner,this.session)) throw Error("ACCESS_REVOKED");
+    if (entries.some(e=>!this.live(e) && e.dirty)) throw Error("ACCESS_REVOKED");
+    const chosen=entries.filter(e=>e.dirty && !e.dirty.reserved)
+      .sort((a,b)=>b.dirty!.at-a.dirty!.at).slice(0,3);
+    if (!chosen.length) return;
+    const fresh=(e:Entry,at:number)=>this.live(e) && !e.conflict && Date.now()>=at && Date.now()-at<=lifetime;
+    const edits=chosen.map(e=>e.dirty!);
+    if (chosen.some((e,i)=>!fresh(e,edits[i].at))) {
+      this.issue(chosen.some(e=>e.conflict)?"conflict":"expired");
+      throw Error("STALE_STATE");
+    }
+    const frozen=chosen.map(snapshot);
+    chosen.forEach((e,i)=>{ clearTimeout(e.timer); edits[i].reserved=key; });
+    const release=()=>edits.forEach(edit=>{ if(edit.reserved===key) delete edit.reserved; });
+    return {
+      payload:(owner,session,k)=>{
+        if (k!==key || !this.active(owner,session) ||
+            chosen.some((e,i)=>!fresh(e,edits[i].at) || edits[i].reserved!==k)) throw Error("STALE_STATE");
+        return structuredClone(frozen);
+      },
+      accept:(k,ack)=>{
+        if (k!==key || !Array.isArray(ack) || ack.length!==chosen.length ||
+            !chosen.every((e,i)=>this.live(e) && edits[i].reserved===k && ack.some(a=>matches(frozen[i],a)))) return false;
+        chosen.forEach((e,i)=>{
+          const a=ack.find(a=>matches(frozen[i],a));
+          if (e.rev<=a.state_rev) { e.rev=a.state_rev; e.json=edits[i].json; }
+          if (e.dirty===edits[i]) delete e.dirty;
+        });
+        release();
+        return true;
+      },release
+    };
+  }
+}

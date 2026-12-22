@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { ArrowRightLeft, ChevronDown, CodeXml, Download, Eye, FileText, Files, X } from "lucide-react";
+import { ArrowRightLeft, ChevronDown, CodeXml, Download, Eye, FileText, Files } from "lucide-react";
 import { formatStorage } from "../api/cloudStorage";
 import type { Node } from "../api/models";
 import type { ResourceCard, ResourceFile, TransferStatus } from "../api/messageResources";
 import { actions, previewLimit, type Action, type ResourceClient, type ResourceEntry } from "../api/resourceRequests";
 import { Modal } from "./overlays";
+import { ImagePreview, PreviewSurface } from "./PreviewSurface";
 import { useToast } from "./Toast";
 import "./MessageResource.css";
 
@@ -241,13 +242,13 @@ export function MessageResource({card, body, client, update, zh, nodes}: {
     </>}
     {busy && <div className="resource-row"><small role="status">{busy}</small>
       <button onClick={() => active.current?.abort()}>{t("取消","Cancel")}</button></div>}
-    {view && <div className="resource-preview">
-      <div className="resource-row"><small>{view.image ? t("图片","Image") : t("纯文本预览","Plain text preview")}{files.length > 1 && " · " + safeFilename(view.file.name)}</small>
-        <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? t("收起","Collapse") : t("展开","Expand")}</button>
-        <button aria-label={t("关闭预览","Close preview")} onClick={closeView}><X size={16}/></button></div>
-      <div className={expanded ? "resource-full" : "resource-compact"} tabIndex={0}>
-        {view.image ? <img src={view.image} alt={view.file.name}/> : <pre>{view.text || t("空文件","Empty file")}</pre>}
-      </div>
+    {view && <div className={expanded ? "resource-preview" : "resource-preview resource-compact"}>
+      {view.image
+        ? <ImagePreview src={view.image} title={safeFilename(view.file.name)} zh={zh} close={closeView}/>
+        : <PreviewSurface title={t("纯文本预览","Plain text preview")+" · "+safeFilename(view.file.name)} zh={zh} close={closeView}
+            actions={<button type="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded ? t("收起","Collapse") : t("展开","Expand")}</button>}>
+            <pre>{view.text || t("空文件","Empty file")}</pre>
+          </PreviewSurface>}
     </div>}
   </section>;
 }

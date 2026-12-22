@@ -2,7 +2,7 @@ import type { Message, Session, Workspace } from "./models";
 
 type Metadata = { name: string; size_bytes: number; mime_type: string };
 export type ResourceFile = Metadata & { id: string; node_id: string; device_name: string };
-export type ResourceVersion = Metadata & { version: number };
+export type ResourceVersion = Metadata & { version: number; canvas?: unknown };
 const itemStates = ["pending", "running", "completed", "failed", "canceled"] as const;
 export type TransferStatus = typeof itemStates[number] | "partial";
 export type TransferItem = ResourceFile & {

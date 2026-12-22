@@ -146,6 +146,7 @@ export type HandoffCard = {
 export type Quote = {message_id:string; role?:"user"|"assistant"; content?:string};
 export type ReplyTarget = {id:string; kind:"message"|"question"; version?:number | null};
 export type Message = {
+  canvas_ack?: unknown;
   reply_kind?: ReplyTarget["kind"] | null;
   quote?: Quote | null;
   resource_card?: import("./messageResources").ResourceCard;
@@ -475,6 +476,7 @@ export type SendMessage = ({
 } | {
   session_id?: never; bot_id: string; new_session_id: string; client_message_id: string;
 }) & {
+  canvas?: import("./canvasState").FrozenCanvas;
   reply?: ReplyTarget;
   content: string;
   agent_id: string;
@@ -540,6 +542,7 @@ export interface SkiffApi extends MemberConnectorApi, CloudExecutionApi, DeviceT
   uploadAttachment(file: File, context?: AttachmentContext): Promise<Attachment>;
   deleteAttachment(id: string): Promise<void>;
   attachmentContent(id: string, signal?: AbortSignal): Promise<Blob>;
+  canvas?(owner:string,session:string): import("./canvasHost").CanvasClient | undefined;
   resourceClient?(userId: string): import("./resourceRequests").ResourceClient;
   getProfile?(signal?: AbortSignal): Promise<UserProfile>;
   updateRegion?(patch: RegionPatch): Promise<UserProfile>;
