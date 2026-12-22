@@ -1,0 +1,216 @@
+package com.paico.mobile
+
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+
+internal enum class HostStage { host_required, first_pai_required, complete }
+internal enum class PaiAvailability {
+    ready, host_offline, host_initializing, storage_unavailable, agent_unavailable, model_unavailable, moving
+}
+
+internal data class HostOnboarding(
+    val stage: HostStage, val everConfigured: Boolean, val setupHostNodeId: String?,
+    val configuredHostNodeIds: List<String>, val readyHostNodeIds: List<String>,
+    val firstBotId: String?, val firstSessionId: String?, val canCreateFirst: Boolean,
+    val extensions: Set<HostSlot>
+)
+
+internal data class HostAgent(
+    val id: String, val engine: String, val name: String, val enabled: Boolean, val ready: Boolean,
+    val authStatus: String, val model: String, val thinking: String
+)
+internal data class HostProbe(
+    val engine: String, val managed: Boolean, val found: Boolean, val available: Boolean, val runnable: Boolean,
+    val status: String, val supportsChat: Boolean, val defaultModel: String, val models: List<ModelCapability>
+)
+
+internal data class HostCapabilities(
+    val chat: Boolean, val memoryRead: Boolean, val worker: Boolean, val manageCli: Boolean,
+    val probeAgents: Boolean, val configureAgents: Boolean, val configureChat: Boolean,
+    val workingFolders: Boolean, val move: Boolean
+)
+
+internal data class HostNode(
+    val id: String, val name: String, val alias: String, val deviceType: String, val owned: Boolean,
+    val protocol: Long?, val attached: Boolean, val configured: Boolean, val online: Boolean,
+    val ready: Boolean, val allAgentsDisabled: Boolean, val revision: String, val botIds: List<String>?,
+    val capabilities: HostCapabilities, val defaultChatEngine: String?, val defaultWorkerEngine: String?,
+    val agents: List<HostAgent>, val probes: List<HostProbe>, val engines: List<String>,
+    val supportsAgents: Boolean, val supportsFileTransfer: Boolean, val supportsTerminal: Boolean,
+    val supportsRemoteDesktop: Boolean, val selfUpdate: Boolean
+) {
+    val displayName get() = alias.takeIf { it.isNotBlank() } ?: name
+    val chatChoices get() = if (!owned || !attached || !online || !ready || allAgentsDisabled ||
+        !capabilities.configureChat || !capabilities.chat || deviceType == "cloud") emptyList() else agents.filter { agent ->
+        agent.enabled && agent.ready && agent.authStatus in setOf("authenticated", "not_required") &&
+            probes.any { it.engine == agent.engine && it.managed && it.found && it.available && it.runnable &&
+                it.supportsChat && it.status in setOf("ready", "update_available") }
+    }
+}
+
+internal data class HostChat(val engine: String, val model: String, val thinking: String, val source: String?)
+internal data class HostPai(
+    val id: String, val name: String, val kind: String, val hostId: String, val epoch: Long, val hostOnline: Boolean,
+    val online: Boolean, val availability: PaiAvailability, val chat: HostChat?, val effectiveChat: HostChat?
+)
+
+internal data class HostSnapshot(
+    val cursor: String, val onboarding: HostOnboarding, val nodes: Map<String, HostNode>,
+    val bots: Map<String, HostPai>, val defaultUploadNodeId: String?
+)
+
+internal val hostRecordId = Regex("[0-9a-f]{32}")
+private val nodeId = Regex("[A-Za-z0-9_-]{1,64}")
+private fun JsonElement.stringValue(): String {
+    require(isJsonPrimitive && asJsonPrimitive.isString)
+    return asString
+}
+private fun JsonObject.text(key: String) = requireNotNull(get(key)).stringValue().also { require(it.isNotBlank()) }
+private fun JsonObject.optional(key: String) = get(key)?.takeUnless { it.isJsonNull }?.stringValue()
+private fun JsonObject.nullable(key: String): String? {
+    require(has(key))
+    return optional(key)?.also { require(it.isNotBlank()) }
+}
+private fun JsonObject.number(key: String): Long {
+    val field = requireNotNull(get(key))
+    require(field.isJsonPrimitive && field.asJsonPrimitive.isNumber)
+    return requireNotNull(field.asString.toLongOrNull())
+}
+private fun JsonObject.flag(key: String): Boolean {
+    val field = requireNotNull(get(key))
+    require(field.isJsonPrimitive && field.asJsonPrimitive.isBoolean)
+    return field.asBoolean
+}
+private fun JsonObject?.allows(key: String) = this?.get(key)?.let {
+    it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && it.asBoolean
+} == true
+private fun JsonObject.array(key: String) = requireNotNull(get(key)).asJsonArray
+private fun JsonObject.ids(key: String) = array(key).map { it.stringValue() }.also { require(it.size == it.toSet().size) }
+private fun <T> List<T>.unique(key: (T) -> String) = associateBy(key).also { require(it.size == size) }
+
+private fun JsonObject.onboarding(): HostOnboarding {
+    val extensions = obj("extensions")
+    return HostOnboarding(HostStage.valueOf(text("stage")), flag("ever_configured"), nullable("setup_host_node_id"),
+        ids("configured_host_node_ids"), ids("ready_host_node_ids"), nullable("first_bot_id"), nullable("first_session_id"),
+        flag("can_create_first"), HostSlot.entries.filterTo(mutableSetOf()) { extensions.allows(it.permission) })
+}
+
+private fun JsonObject.hostNode(): HostNode {
+    val id = text("node_id")
+    val type = text("device_type")
+    val attached = allows("host_attached")
+    val protocol = if (has("host_protocol")) number("host_protocol") else null
+    val configured = if (attached) flag("host_configured") else allows("host_configured")
+    val online = flag("online")
+    val ready = if (attached) flag("host_ready") else allows("host_ready")
+    val disabled = if (attached) flag("all_agents_disabled") else allows("all_agents_disabled")
+    val editable = attached && type != "cloud"
+    if (attached) {
+        require(id.matches(nodeId) && !id.startsWith("browser-") && protocol == 1L &&
+            type in setOf("desktop", "server", "cloud") && !allows("ephemeral"))
+    } else require(protocol != 1L && !ready && !disabled && !configured)
+    require(!ready || (online && configured && !disabled))
+    val caps = obj("capabilities").takeIf { attached && allows("owned") }
+    val capabilities = HostCapabilities(caps.allows("chat"), caps.allows("memory_read"), caps.allows("worker"),
+        editable && caps.allows("manage_cli"), editable && caps.allows("probe_agents"),
+        editable && caps.allows("configure_agents"), editable && caps.allows("configure_chat"),
+        editable && caps.allows("working_folders"), caps.allows("move"))
+    val agents = if (!attached) emptyList() else rows("agents").map {
+        HostAgent(it.text("id").also { key -> require(key.matches(hostRecordId)) }, it.text("engine"), it.str("name"),
+            it.flag("enabled"), it.flag("ready"), it.str("auth_status"), if (editable) it.str("model") else "",
+            if (editable) it.str("thinking") else "")
+    }
+    agents.unique { it.id }
+    agents.unique { it.engine }
+    val probes = if (!editable) emptyList() else rows("agent_probes").map {
+        val models = it.rows("models").map(ModelCapability::from)
+        models.unique { model -> model.id.also { key -> require(key.isNotBlank()) } }
+        HostProbe(it.text("engine"), it.allows("managed"), it.allows("found"), it.allows("available"),
+            it.allows("runnable"), it.str("status"), it.allows("supports_chat"), it.str("default_model"), models)
+    }
+    probes.unique { it.engine }
+    if (type == "cloud" && attached) require(agents.all { it.engine == "managed" })
+    return HostNode(id, str("name"), str("alias"), type, allows("owned"), protocol, attached, configured, online,
+        ready, disabled, if (attached) text("host_revision") else str("host_revision"),
+        if (has("host_bot_ids")) ids("host_bot_ids") else null, capabilities,
+        optional("default_chat_engine")?.takeIf { attached && (editable || it == "managed") },
+        optional("default_worker_engine"), agents, probes, strings("engines"), allows("supports_agents"),
+        allows("supports_file_transfer"), allows("supports_terminal"), allows("supports_remote_desktop"),
+        type == "desktop" && obj("node_update").allows("self_update"))
+}
+
+private fun JsonObject.chat(key: String): HostChat? {
+    val row = requireNotNull(get(key)).takeUnless { it.isJsonNull }?.asJsonObject ?: return null
+    val source = if (key == "effective_chat") row.text("source").also { require(it in setOf("host_default", "bot")) } else null
+    return HostChat(row.text("engine"), row.str("model"), row.str("thinking"), source)
+}
+
+internal fun JsonObject.hostPai(): HostPai {
+    val id = text("id")
+    val epoch = number("host_epoch")
+    val availability = PaiAvailability.valueOf(text("availability"))
+    val online = flag("online")
+    require(id.matches(hostRecordId) && epoch > 0 && online == (availability == PaiAvailability.ready))
+    return HostPai(id, str("name"), str("kind"), text("host_node_id"), epoch, flag("host_online"),
+        online, availability, chat("chat"), chat("effective_chat"))
+}
+
+internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Boolean, delta: Boolean): HostSnapshot {
+    require(number("host_schema_version") == 1L && (!has("resync_required") || !flag("resync_required")))
+    val cursor = text("cursor")
+    val target = if (has("default_upload_node_id")) nullable("default_upload_node_id")
+        else previous?.defaultUploadNodeId.takeIf { delta }
+    require(target == null || target.matches(nodeId) && !target.startsWith("browser-"))
+    if (delta && !forceDomains && !has("nodes") && !has("bots") && !has("onboarding"))
+        return requireNotNull(previous).copy(cursor = cursor, defaultUploadNodeId = target)
+    val setup = requireNotNull(obj("onboarding")).onboarding()
+    val nodes = array("nodes").map { it.asJsonObject.hostNode() }.unique { it.id }
+    val bots = array("bots").map {
+        val bot = it.asJsonObject.hostPai()
+        if (nodes[bot.hostId]?.deviceType != "cloud") bot else {
+            require(bot.chat == null)
+            bot.copy(effectiveChat = bot.effectiveChat?.let { effective ->
+                require(effective.engine == "managed" && effective.source == "host_default")
+                effective.copy(model = "", thinking = "")
+            })
+        }
+    }.unique { it.id }
+    val configured = setup.configuredHostNodeIds
+    val ready = setup.readyHostNodeIds
+    require(configured.toSet() == nodes.values.filter { it.configured }.map { it.id }.toSet())
+    require(ready.toSet() == nodes.values.filter { it.ready }.map { it.id }.toSet())
+    require(setup.setupHostNodeId == configured.firstOrNull() && (configured.isEmpty() || setup.everConfigured))
+    require(!setup.canCreateFirst || (setup.firstBotId == null && ready.isNotEmpty()))
+    require(setup.firstSessionId == null || (setup.firstBotId != null && setup.firstSessionId.matches(hostRecordId)))
+    require(setup.firstBotId == null || setup.firstBotId in bots)
+    require(bots.values.none { it.kind == "secretary" && it.id != setup.firstBotId })
+    require(when (setup.stage) {
+        HostStage.host_required -> configured.isEmpty() && bots.isEmpty()
+        HostStage.first_pai_required -> configured.isNotEmpty() && bots.isEmpty()
+        HostStage.complete -> setup.firstBotId != null
+    })
+    for (bot in bots.values) {
+        val host = requireNotNull(nodes[bot.hostId])
+        require(host.attached && host.configured && host.online == bot.hostOnline && (!bot.online || host.ready))
+        require(host.botIds == null || bot.id in host.botIds)
+        previous?.bots?.get(bot.id)?.let { require(bot.epoch > it.epoch || bot.epoch == it.epoch && bot.hostId == it.hostId) }
+    }
+    nodes.values.forEach { node -> node.botIds?.forEach { require(bots[it]?.hostId == node.id) } }
+    return HostSnapshot(cursor, setup, nodes, bots, target)
+}
+
+internal data class MemoryLease(
+    val account: HostAccount, val paiId: String, val hostId: String, val epoch: Long, val revision: String,
+    val connection: Long, val generation: Long, val invalidation: Long, val entryId: String?
+) {
+    val path get() = "/api/v1/bots/$paiId/memory" + (entryId?.let { "?entry_id=$it" } ?: "")
+
+    fun content(reply: JsonObject): String {
+        require(reply.text("host_node_id") == hostId && reply.number("host_epoch") == epoch &&
+            reply.text("host_revision") == revision)
+        if (entryId == null) return requireNotNull(reply.optional("content"))
+        val entry = reply.rows("entries").single()
+        require(entry.text("entry_id") == entryId && entry.number("revision") > 0)
+        return requireNotNull(entry.optional("body"))
+    }
+}
