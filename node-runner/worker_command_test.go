@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -22,8 +23,7 @@ func TestDurableWorkerCommandAckAndQueuedReplay(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	first, frames := makeQueue(ctx, &wg)
-	// All slots are occupied; accepting cannot execute the queued job.
-	first.running["one"], first.running["two"] = func(error) {}, func(error) {}
+	first.threshold, first.sample = 90, highLoad
 	if err := first.accept(m); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,14 @@ func TestDurableWorkerCancelBeforeStartAndRunning(t *testing.T) {
 	defer func() { cancel(); wg.Wait() }()
 	j.ResumeHistory = []protocol.WorkerDecisionPayload{{QuestionID: "question", OptionID: "retry"}}
 	resume := protocol.Message{Type: protocol.WorkerResume, WorkerID: j.ID, CommandID: "queued", DecisionID: "decision", Job: &j, Decision: &j.ResumeHistory[0]}
-	q.running["one"], q.running["two"] = func(error) {}, func(error) {}
+	var busy atomic.Bool
+	busy.Store(true)
+	q.threshold, q.sample = 90, func(context.Context) (float64, float64) {
+		if busy.Load() {
+			return 95, -1
+		}
+		return 0, -1
+	}
 	if err := q.accept(resume); err != nil {
 		t.Fatal(err)
 	}
@@ -138,8 +145,7 @@ func TestDurableWorkerCancelBeforeStartAndRunning(t *testing.T) {
 	}
 	requireFrame(t, frames, protocol.WorkerCommandAck, j.ID)
 	q.mu.Lock()
-	delete(q.running, "one")
-	delete(q.running, "two")
+	busy.Store(false)
 	q.startLocked()
 	q.mu.Unlock()
 	if _, err := os.Stat(filepath.Join(j.Path, "started.txt")); !os.IsNotExist(err) {
@@ -194,7 +200,7 @@ func TestDurableWorkerReconcileDropsQueuedCommand(t *testing.T) {
 			}
 			ctx, stop := context.WithCancel(context.Background())
 			first, frames := makeQueue(ctx)
-			first.running["one"], first.running["two"] = func(error) {}, func(error) {}
+			first.threshold, first.sample = 90, highLoad
 			m := protocol.Message{Type: protocol.WorkerResume, WorkerID: j.ID, CommandID: "queued", DecisionID: "decision", Job: &j, Decision: &j.ResumeHistory[0]}
 			if err := first.accept(m); err != nil {
 				t.Fatal(err)
@@ -244,33 +250,4 @@ func TestDurableWorkerReconcileDropsQueuedCommand(t *testing.T) {
 	}
 }
 
-func TestSaturatedQueueRetryIsFirstLaunch(t *testing.T) {
-	c, j, _ := localFixture(t, "zcode", "printf '%s\\n' '{\"type\":\"worker_result\",\"summary\":\"done\"}'")
-	conn, frames := workerSocket(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	q := &workerQueue{ctx: ctx, config: c, cache: &cache{root: filepath.Join(c.StateDir, "skill-cache")}, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}
-	defer func() { cancel(); wg.Wait() }()
-	q.running["slot1"], q.running["slot2"] = func(error) {}, func(error) {}
-	q.pending = make([]queuedWorker, workerQueueLimit)
-	q.submit(j, "")
-	requireFrame(t, frames, protocol.WorkerRunning, j.ID)
-	card := requireFrame(t, frames, protocol.WorkerQuestion, j.ID)
-	if card.Question == nil || card.Question.Options[0].ID != "retry" {
-		t.Fatal(card)
-	}
-	record, err := readWorkerSession(c, j.ID, j.Engine)
-	if err != nil || !record.firstLaunch("") {
-		t.Fatalf("no first-launch marker: %+v %v", record, err)
-	}
-	q.pending = nil
-	delete(q.running, "slot1")
-	delete(q.running, "slot2")
-	j.ResumeHistory = []protocol.WorkerDecisionPayload{{QuestionID: "q", OptionID: "retry"}}
-	q.submit(j, "q")
-	requireFrame(t, frames, protocol.WorkerRunning, j.ID)
-	result := requireFrame(t, frames, protocol.WorkerResult, j.ID)
-	if result.Status != "succeeded" {
-		t.Fatal(result)
-	}
-}
+func highLoad(context.Context) (float64, float64) { return 95, -1 }

@@ -60,7 +60,7 @@ Server 是自有 Linux、macOS 或 Windows 上的常驻客户端，只需出站 
 
 桌面托管 CLI 的登录目录按网关、账号隔离；独立 Server 默认使用运行用户的本机环境。工具箱位于桌面应用用户数据或独立节点 `state_dir` 下的 `cli-toolbox/`。Codex 校验官方发布的 SHA-256，Agy 校验官方清单的 SHA-512；Claude Code 平台包和 Gemini CLI 校验 npm integrity，使用校验过 SHA-256 的私有 Node 24 离线安装，禁用包脚本。版本自检通过才切换 `current`，保留回退版本和运行中的版本。安装、更新和卸载按工具跨进程互斥。重试只清理可确认归属的暂存包、仅含对应下载文件的旧版暂存目录及格式有效的临时指针，保留不明内容和无标记的旧版本。无法识别当前或回退版本时，跳过旧版本清理。卸载不清除官方登录目录。登录使用设备终端；Gemini 根据所选认证方式检查本地 OAuth 凭据或环境密钥，不发起计费请求。
 
-注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。实体机任务的显式路径（含续跑、决策卡）必须位于本机已授权工作文件夹内，否则返回 `GRANT_REQUIRED`。没有目标路径的任务只在独立的 `state_dir/empty-work/<worker_id>/` 中启动。执行器产生的修改、未跟踪文件、Git 忽略文件和已有历史在原目录保留；框架不创建隔离副本、不代替用户提交或推送，任务结束和取消只清理运行器自己的会话与技能引用。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
+注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。实体机任务的显式路径（含续跑、决策卡）必须位于本机已授权工作文件夹内，否则返回 `GRANT_REQUIRED`。没有目标路径的任务只在独立的 `state_dir/empty-work/<worker_id>/` 中启动。有目标目录的执行在私有副本中进行，成功后才回写差异。普通文件夹和 Git 项目采用同一路径，保留依赖、未跟踪文件和 Git 忽略文件；节点不代替用户提交或推送。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
 
 Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，目录 0500、文件 0400，缓存命中仍重新验证哈希。删除/升级后由服务端通知回收；每个 Worker 的版本引用与退休记录持久化，等待用户确认及重连时仍保留，任务终态或取消后释放。文件权限不是同 UID 的硬沙箱，Codex 保留 `workspace-write` 原生沙箱，不传实际具有可写含义的 `--add-dir`，避免令 Skill 共享缓存变成可写目录。
 
@@ -72,12 +72,19 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 本机新建与续跑使用 Codex `workspace-write`、Agy `--sandbox`（不支持则提示升级）、Claude Code 内置沙箱配置和 macOS 上的 Gemini CLI Seatbelt。Gemini 其他平台仅用应用层目录检查，不自动启动容器。工具、系统和依赖决定实际写入限制，不提供同用户进程间的读取隔离。
 
+### 隔离、回写与冲突
+
+- 每个 Worker 在 `state_dir/worker-work/<worker_id>/merged` 执行。macOS 优先 APFS 克隆，Linux 优先 OverlayFS、fuse-overlayfs，再尝试 FICLONE；固定的容器绑定目录直接尝试克隆。不可克隆时独立复制，Windows 使用复制。实际模式见 `worker_result.payload.isolation_mode`（`apfs_cow`、`overlay`、`fuse-overlayfs`、`reflink_cow` 或 `copy_fallback`）。Linux 不为挂载提权。Overlay 的只读底层指向原目录，其他写者的更改可能在读取时可见。
+- 单次扫描最多 25 万个条目、32 GiB、128 层；拒绝越界链接、外部 Git 目录指针及设备、管道等特殊文件。扫描成本随条目数和内容字节数增长。工作区隔离不是同用户恶意进程的系统级访问控制。
+- 以 SHA-256、文件类型、权限和链接目标记录基线。待决期间保留私有副本，失败、取消或撤权不发布。成功时按授权根加锁，对全部变更复核授权和基线，再逐文件原子替换，出错回滚；不是整个目录的崩溃原子事务。冲突时不覆盖，回执与完整报告列出冲突，节点保留 `state_dir/worker-conflicts/<evidence>/manifest.json` 和 `files/` 供人工合并。
+- 选测：`go test -race -count=1 ./node-runner ./packages/host -run '^Test(WorkerIsolation.*|WorkerLoadAdmission|WorkerUnconfirmedExit|WorkerLaunchCircuit|WorkerProcessTreeCancellation|Workspace.*|Linux.*|MaxWorkLoadPercent|QuotaCPU|WorkingFoldersRevoke)$'`。Linux 另在非 root、去除全部能力和禁止提升权限的容器中验回退。
+
 ### 本机 Codex/Agy 原生项目归属
 
 由 `node-runner/project_root.go` 负责批准路径与原生项目根的匹配；Core 只校验设备绝对路径语法，实际存在性和授权由目标设备校验。
 
 - Codex 只读查找 `$HOME/.codex/config.toml` 中登记的项目目录，按最深有效目录匹配批准路径；未命中时取最近含 `.git` 的项目根。
-- Agy 只读查找 `$HOME/.gemini/config/projects/*.json` 的单根资源目录（支持 `file://` URI，忽略多根项目），按最深命中根启动；首次会话传 `--project <id>`，无匹配时采用最近 Git 根或有效批准目录并传 `--new-project`。已有会话只按持久化原生 ID `--resume`，不重复创建项目。
+- Agy 只读查找 `$HOME/.gemini/config/projects/*.json` 的单根资源目录（支持 `file://` URI，忽略多根项目），以最深命中根确定副本范围，无匹配时采用最近 Git 根或有效批准目录。首次会话在副本内传 `--new-project`，不传指向原目录的项目 ID。已有会话只按持久化原生 ID `--resume`，不重复创建项目。
 - 项目根和 Git 向上查找均止于授权目录，真实路径校验排除系统根、家目录本身、过宽的系统临时目录根、隐藏目录和运行状态目录；这些目录不触发新原生项目注册。若归根到批准目录的父级，提示附上本轮实际子目录焦点。配置损坏或不可读时安全降级。启动前不扫描桌面或挂载卷。
 
 ## 两层设备记忆
@@ -87,7 +94,11 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 ## 外部 CLI 与 Worker 模型
 
-本机同时执行最多 2 个 Worker；有界队列按顺序等待空槽，排队任务纳入心跳活跃集。带命令标识的 `worker_resume` / `worker_cancel` 先原子写入 `state_dir/worker-state/`，接单与取消生效后回复 `worker_command_ack`；断线补投相同命令或决定只重发 ACK，不重复执行。已 ACK 但未开工的续跑在重连后先通过 worker_reconcile 按命令及决定 ID 与服务端对账，期间仍纳入活跃集，只有收到 proceed 才恢复执行，否则丢弃；开工时 worker_running 携带命令及决定 ID。若进程崩溃时执行已开始、无法确认是否完成，则明确报中断而不盲目重跑。取消支持排队、刚接单、运行与挂起状态；停止进程后释放技能及会话，不删除任务目录或历史工作副本。
+**最大工作占用**默认 85%，硬范围 50%–90%（越界钳位，0 不关闭）。桌面与独立 Server 可在本机配置中设置 `max_work_load_percent`，未设时使用部署参数 `PAICO_MAX_WORK_LOAD_PERCENT`。托管宿主或设置 `PAICO_WORK_LOAD_LOCKED=1` 时只用部署值。CPU 或可读取的 GPU 占用达到阈值时，新任务按序排队，约每秒复测；低于阈值不按派派或 Worker 数量限流。Linux 优先按 cgroup v2/v1 CPU 配额计算，无限额时采样系统 CPU；缺少 GPU 指标不阻塞。
+
+同一任务（无任务 ID 时按 Worker ID）只允许一份在途执行。连续三次启动异常后该任务熔断，节点进程内跨重连保留；成功启动重置连续计数。异常退出留下的 `state_dir/worker-active/<任务标识的 SHA-256>` 不按超时回收，须先人工确认旧进程退出再清理对应标记和残留沙箱，已挂载的目录必须先卸载。
+
+排队任务纳入心跳活跃集。带命令标识的 `worker_resume` / `worker_cancel` 先原子写入 `state_dir/worker-state/`，接单与取消生效后回复 `worker_command_ack`；断线补投相同命令或决定只重发 ACK，不重复执行。已 ACK 但未开工的续跑在重连后先通过 worker_reconcile 按命令及决定 ID 与服务端对账，期间仍纳入活跃集，只有收到 proceed 才恢复执行，否则丢弃；开工时 worker_running 携带命令及决定 ID。若进程崩溃时执行已开始、无法确认是否完成，则明确报中断而不盲目重跑。取消支持排队、刚接单、运行与挂起状态；停止进程后释放技能及会话，不删除任务目录或历史工作副本。
 
 模型与思考强度由调度下发：空值沿用对应 CLI 默认，Agy 家族变体按探测目录还原。Codex 的 `off` 映射为 `none`，`max` 映射为 `xhigh`。Agy 将探测到的档位变体（如 `gemini-4-neon-low` / `gemini-4-neon-high`）合并为家族 `gemini-4-neon`，清理显示名并按 `low`、`medium`、`high`、`xhigh`、`max` 顺序上报实际支持的档位，默认变体同时确定家族和强度。无档位后缀模型支持全档位；Orchestrator 模型保留原 ID 和显示名、不支持思考强度。执行按同账户最新模型缓存还原原始 `--model` ID 和匹配 `--effort`，使用 `--print=<prompt>`。带档位后缀的配置兼容原档位及已探测的同族切换；无缓存则透传模型（后缀与 effort 匹配），Orchestrator 不传 `--effort`。
 

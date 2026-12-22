@@ -58,7 +58,7 @@ func TestHostConnection(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- c.Run(ctx, host.Loop{Sample: func(context.Context) protocol.Message { return protocol.Message{} }, Dispatch: func(j protocol.Job, _ *protocol.SecretBox) {
+		done <- c.Run(ctx, host.Loop{Load: func(context.Context) (float64, float64) { return 10, -1 }, Sample: func(context.Context) protocol.Message { return protocol.Message{} }, Dispatch: func(j protocol.Job, _ *protocol.SecretBox) {
 			if j.UserID != user || j.NodeID != node {
 				t.Error("foreign dispatch")
 			}

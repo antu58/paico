@@ -11,6 +11,34 @@ import (
 	"testing"
 )
 
+func TestSharedSuspensionPreservesPrivateWork(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	c := config{UserID: "user", StateDir: t.TempDir(), shared: &sharedTenant{root: t.TempDir()}}
+	w, err := prepareSharedWorkspace(t.Context(), c, "job")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(w.work, "output"), "pending")
+	if err = w.suspend(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	w.close()
+	if entries, e := os.ReadDir(w.saved); e != nil || len(entries) != 0 {
+		t.Fatal("premature cloud publish")
+	}
+	w, err = prepareSharedWorkspace(t.Context(), c, "job")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.close()
+	checkFixture(t, filepath.Join(w.work, "output"), "pending")
+	writeFixture(t, filepath.Join(w.saved, "output"), "concurrent")
+	if err = w.publish(t.Context(), c, ""); !errors.Is(err, errCloudBusy) {
+		t.Fatal(err)
+	}
+	checkFixture(t, filepath.Join(w.saved, "output"), "concurrent")
+}
+
 func TestSharedWorkspaceAdmitsCompletedBytesBeforePublishing(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -44,10 +72,12 @@ func TestSharedWorkspaceAdmitsCompletedBytesBeforePublishing(t *testing.T) {
 	if err = w.publish(ctx, c, "scoped"); err != nil {
 		t.Fatal(err)
 	}
+	w.close()
 	w, err = prepareSharedWorkspace(ctx, c, "job")
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer w.close()
 	if err = os.WriteFile(filepath.Join(w.work, "out"), []byte("exceeds budget"), 0600); err != nil {
 		t.Fatal(err)
 	}

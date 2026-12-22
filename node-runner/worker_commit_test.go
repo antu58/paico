@@ -61,6 +61,7 @@ func TestCloudWorkerShortCommitLeaseAndCombinedQuota(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(w.close)
 		if err = os.WriteFile(filepath.Join(w.work, "out"), []byte("12345"), 0600); err != nil {
 			t.Fatal(err)
 		}

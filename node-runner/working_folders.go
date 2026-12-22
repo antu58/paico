@@ -20,7 +20,10 @@ var grantRequired = errors.New(protocol.GrantRequired)
 
 // Only the desktop's private stdin can change this list. A generation binds a
 // suspended native session to the grant it started with, even after re-adding.
-type folderGrant struct{ Path, Generation string }
+type folderGrant struct {
+	Path, Generation string
+	publish          *sync.RWMutex
+}
 type workingFolders struct {
 	sync.RWMutex
 	file     string
@@ -35,6 +38,9 @@ func (c *config) loadFolders() error {
 	b, err := readPrivateState(c.StateDir, f.file, 1<<20)
 	if err == nil {
 		err = json.Unmarshal(b, &f.entries)
+		for i := range f.entries {
+			f.entries[i].publish = new(sync.RWMutex)
+		}
 	}
 	if err != nil && !os.IsNotExist(err) {
 		return errors.New("无法读取工作文件夹授权")
@@ -95,7 +101,10 @@ func (c config) grant(path string) string {
 	}
 	f.RLock()
 	defer f.RUnlock()
-	for _, g := range f.entries {
+	return c.grantLocked(path)
+}
+func (c config) grantLocked(path string) string {
+	for _, g := range c.folders.entries {
 		if inside(g.Path, path) && !c.blockedFolder(g.Path) && existingProjectDir(g.Path) == g.Path {
 			return g.Generation
 		}
@@ -103,14 +112,21 @@ func (c config) grant(path string) string {
 	return ""
 }
 
-func (c config) hasGrant(generation string) bool {
-	if c.folders == nil {
-		return false
+// All approved subdirectories of a grant share its publication lock.
+func (c config) workspaceLock(generation string) *sync.RWMutex {
+	if c.folders != nil {
+		c.folders.RLock()
+		defer c.folders.RUnlock()
+		for _, g := range c.folders.entries {
+			if g.Generation == generation {
+				return g.publish
+			}
+		}
 	}
-	c.folders.RLock()
-	defer c.folders.RUnlock()
-	return slices.ContainsFunc(c.folders.entries, func(g folderGrant) bool { return g.Generation == generation })
+	return nil
 }
+
+func (c config) hasGrant(generation string) bool { return c.workspaceLock(generation) != nil }
 
 func (c config) changeFolders(add []string, remove string) error {
 	f := c.folders
@@ -153,7 +169,7 @@ func (c config) changeFolders(add []string, remove string) error {
 			if len(entries) >= 64 {
 				return grantRequired
 			}
-			entries = append(entries, folderGrant{real, rand.Text()})
+			entries = append(entries, folderGrant{real, rand.Text(), new(sync.RWMutex)})
 		}
 	}
 	b, err := json.Marshal(entries)

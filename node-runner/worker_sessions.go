@@ -100,6 +100,7 @@ func saveWorkerSession(c config, id, engine, ref string, usage *usageCounts, bin
 func emptyWorkspace(c config, id string) string { return filepath.Join(c.StateDir, "empty-work", id) }
 func cleanupWorkerSessions(c config, id string) {
 	if validID.MatchString(id) {
+		discardSuspended(c, id)
 		if dir, err := privateStatePath(c.StateDir, workerSessionDir(c, id), false); err == nil {
 			_ = os.RemoveAll(dir)
 		}

@@ -251,12 +251,18 @@ func TestWorkingFoldersRevoke(t *testing.T) {
 		job := j
 		job.ID = strings.Repeat(string("abc"[i]), 32)
 		job.Path = path
+		if i == 2 {
+			q.mu.Lock()
+			q.threshold, q.sample = 90, highLoad
+			q.mu.Unlock()
+		}
 		q.submit(job, "")
 	}
 	for range 2 {
 		requireFrame(t, frames, protocol.WorkerRunning, "")
 	}
-	for _, dir := range []string{j.Path, other} {
+	for _, id := range []string{strings.Repeat("a", 32), j.ID} {
+		dir := filepath.Join(workspaceRoot(c, id), "merged")
 		deadline := time.Now().Add(4 * time.Second)
 		for {
 			if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {

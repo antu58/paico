@@ -90,7 +90,10 @@ esac`, next, first)
 				if card == nil || card.SessionRef != ref {
 					t.Fatalf("first engine launch did not suspend with a real reference: %+v", card)
 				}
-				if body, err := os.ReadFile(filepath.Join(repo, "report.txt")); err != nil || string(body) != "first launch" {
+				if _, err := os.Stat(filepath.Join(repo, "report.txt")); !os.IsNotExist(err) {
+					t.Fatal("suspended output escaped")
+				}
+				if body, err := os.ReadFile(filepath.Join(workspaceRoot(c, j.ID), "merged", "report.txt")); err != nil || string(body) != "first launch" {
 					t.Fatalf("first launch output: %q %v", body, err)
 				}
 				if saved, err := readWorkerSession(c, j.ID, kind); err != nil || saved.PreLaunch || saved.Ref != ref {
@@ -112,14 +115,11 @@ esac`, next, first)
 				requireFrame(t, frames, protocol.WorkerRunning, j.ID)
 				m := requireFrame(t, frames, protocol.WorkerResult, j.ID)
 				calls, err := os.ReadFile(filepath.Join(repo, "calls.txt"))
-				if err != nil {
-					t.Fatal(err)
-				}
 				if mode == "deleted-record" {
-					if m.Status != "failed" || m.Log != unrecoverableSession || string(calls) != "launched" {
+					if m.Status != "failed" || m.Log != unrecoverableSession || !os.IsNotExist(err) {
 						t.Fatalf("lost record ran CLI: %+v calls=%q", m, calls)
 					}
-				} else if m.Status != "succeeded" || m.Log != "resumed" || string(calls) != "launchedlaunched" {
+				} else if err != nil || m.Status != "succeeded" || m.Log != "resumed" || string(calls) != "launchedlaunched" {
 					t.Fatalf("valid session failed to resume: %+v calls=%q", m, calls)
 				}
 			})
@@ -163,7 +163,7 @@ func TestPreLaunchMarkerConsumedWithoutSessionRef(t *testing.T) {
 	if m := requireFrame(t, frames, protocol.WorkerResult, j.ID); m.Status != "failed" || m.Log != unrecoverableSession {
 		t.Fatal(m)
 	}
-	if body, err := os.ReadFile(filepath.Join(repo, "calls.txt")); err != nil || string(body) != "launched" {
+	if body, err := os.ReadFile(filepath.Join(repo, "calls.txt")); !os.IsNotExist(err) {
 		t.Fatalf("lost session launched a second process: %q %v", body, err)
 	}
 }

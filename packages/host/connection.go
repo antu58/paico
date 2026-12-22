@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,8 @@ type Connection struct {
 	mu               sync.Mutex
 	active, canceled map[string]bool
 	unsent           map[string]protocol.Message
+	queued           []protocol.Message
+	tasks            map[string]string // worker ID -> task; includes queued work
 }
 
 // NewConnection wraps an already authenticated socket with its immutable identity.
@@ -90,6 +93,8 @@ func Dial(ctx context.Context, server, token string, registration protocol.Messa
 // Loop hooks run for one generation. Handle must not block on job execution.
 // Sample runs separately so slow probes cannot stall the heartbeat writer.
 type Loop struct {
+	OwnQueue  bool // adapter reserves workers itself, including durable resumes
+	Load      LoadSample
 	Initial   protocol.Message
 	Sample    func(context.Context) protocol.Message
 	Heartbeat func(protocol.Message) error
@@ -109,6 +114,40 @@ func (c *Connection) Run(ctx context.Context, l Loop) error {
 	defer func() { cancel(); c.Close(); wg.Wait() }()
 	var latest atomic.Pointer[protocol.Message]
 	latest.Store(&l.Initial)
+	// Non-durable adapters share one asynchronous pressure sample per batch.
+	if dispatch := l.Dispatch; !l.OwnQueue && dispatch != nil {
+		threshold := MaxWorkLoadPercent(nil, true)
+		if l.Load == nil {
+			l.Load = WorkLoad
+		}
+		probing := false
+		l.Dispatch = func(j protocol.Job, box *protocol.SecretBox) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.queued = append(c.queued, protocol.Message{Job: &j, SecretBox: box})
+			if probing {
+				return
+			}
+			probing = true
+			wg.Go(func() {
+				l.Load.Wait(ctx, threshold, func(ready bool) bool {
+					c.mu.Lock()
+					if !ready && len(c.queued) != 0 {
+						c.mu.Unlock()
+						return false
+					}
+					batch := c.queued
+					c.queued = nil
+					probing = false
+					c.mu.Unlock()
+					for _, m := range batch {
+						dispatch(*m.Job, m.SecretBox)
+					}
+					return true
+				})
+			})
+		}
+	}
 	enriched := make(chan struct{}, 1)
 	if l.Sample != nil {
 		wg.Go(func() {
@@ -173,6 +212,18 @@ func (c *Connection) worker(l *Loop, m protocol.Message) error {
 			break
 		}
 		if workerID.MatchString(m.WorkerID) {
+			if !l.OwnQueue {
+				c.mu.Lock()
+				c.queued = slices.DeleteFunc(c.queued, func(p protocol.Message) bool {
+					if p.Job.ID != m.WorkerID {
+						return false
+					}
+					delete(c.tasks, m.WorkerID)
+					return true
+				})
+				c.mu.Unlock()
+				c.CancelWorker(m.WorkerID)
+			}
 			return l.Accept(m)
 		}
 		return nil
@@ -194,7 +245,9 @@ func (c *Connection) worker(l *Loop, m protocol.Message) error {
 			return l.Accept(m)
 		}
 		if l.Dispatch != nil {
-			l.Dispatch(*j, m.SecretBox)
+			if l.OwnQueue || c.ReserveWorker(*j) {
+				l.Dispatch(*j, m.SecretBox)
+			}
 			return nil
 		}
 	}

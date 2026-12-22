@@ -7,11 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
 func testConnection(ws *websocket.Conn) *connection {
-	return &connection{Connection: host.NewConnection(ws, "", "")}
+	return &connection{Connection: host.NewConnection(ws, "", ""), starts: &sync.Map{}}
 }
 
 func workerSocket(t *testing.T) (*connection, <-chan protocol.Message) {
