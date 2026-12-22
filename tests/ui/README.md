@@ -26,6 +26,10 @@ python3 tests/run.py ui/chat/session-switch-browser.audit.cjs mobile light tempo
 
 仅需整个模块时，省略后三项。例如 `SKIFF_QA_TARGET=electron python3 tests/run.py ui/mcp/mcp-browser.audit.cjs`；同时省略目标平台才是该脚本原完整矩阵。旧[空态布局](workspace/empty-center-browser.audit.cjs)按 `SKIFF_QA_CASE=web-light-zh-390` 筛视口，仍覆盖多个空态，不是单动作。无精确入口时先拆目标或定点手测，不传猜测参数。`python3 -B -m unittest discover -s tests/ui -p test_selection.py` 检查空选、错选和零命中。
 
+## 运维台服务提供商
+
+运行 `npm --prefix apps/web run build`，配置上述 `NODE_PATH` 后执行 `SKIFF_QA_DIR="$RUN_DIR/chrome" node tests/ui/operations/providers-browser.audit.cjs`。脚本拦截全部请求，用合成账号检查中英文、深浅主题、长名称、键鼠焦点、授权入口、取消与保存和删除确认。思考强度的预选、不可调与未知重试单独运行 `npm --prefix apps/web test -- src/operations/SkiffCloudAgentsPanel.test.tsx`。
+
 ## 连续复制与顶部提示
 
 先用 `VITE_MODE=preview npm --prefix apps/web run dev -- --host 127.0.0.1 --port 4664 --strictPort` 启动预览。按上文准备 Playwright，桌面先跑 `npm --prefix apps/desktop run build`。每次选 `chrome|electron` 和 `light|dark` 各一项。

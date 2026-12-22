@@ -9,11 +9,12 @@
 .ops-brand { color: var(--text); font-weight: 600; padding-right: 0; }
 .ops-brand .app-icon { width: 23px; height: 23px; }
 .ops-brand span { color: var(--muted); font-weight: 400; }
-.ops-brand button { margin-left: auto; }
+.ops-shell .ops-theme { margin-top: auto; align-self: flex-start; width: 38px; height: 38px; color: var(--muted); }
+.ops-theme svg { width: 19px; height: 19px; }
+.ops-shell .ops-theme:hover { color: var(--text); }
 .ops-shell aside a:hover { background: var(--hover); }
 .ops-shell nav a[aria-current] { background: var(--selected); color: var(--text); font-weight: 500; }
 .ops-shell nav a[aria-current] svg { color: var(--accent-text); }
-.ops-back { margin-top: auto; }
 .ops-shell main { padding: 30px max(28px, (100% - 1240px) / 2); overflow: auto; container-type: inline-size; }
 .ops-heading, .ops-actions, .ops-pages, .storage-search, .ops-toggle, .ops-import-mode, .cloud-config-header, .ops-modal :is(.actions, .entity-row, .dialog-toolbar) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ops-heading, .cloud-config-header, .ops-modal :is(.entity-row, .dialog-toolbar) { justify-content: space-between; gap: 14px; }
@@ -62,8 +63,6 @@
   .ops-heading[aria-busy=true] .ops-refresh svg, .ops-empty[aria-busy=true] svg { animation: ops-spin 1s linear infinite; }
 }
 .ops-strong { font-weight: 550; }
-.ops-provider-defaults .cloud-accounts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); gap:16px; margin-bottom:24px; }
-.ops-provider-defaults .section { min-width:0; }
 .ops-shell progress { display: block; margin-top: 5px; width: min(100%, 150px); height: 5px; border: none; accent-color: var(--accent); }
 .ops-shell progress::-webkit-progress-bar { background: var(--line-strong); border-radius: 4px; }
 .ops-shell progress::-webkit-progress-value { background: var(--accent); border-radius: 4px; }
@@ -99,9 +98,10 @@
 
 @media (max-width: 1120px) {
   .ops-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .ops-shell aside { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 6px 12px 8px; border: 0; border-bottom: 1px solid var(--line); gap: 6px; }
-  .ops-shell nav { grid-column: 1 / -1; grid-row: 2; display: flex; overflow: auto; scroll-padding-inline: 8px; }
-  .ops-shell .ops-back { grid-column: 2; grid-row: 1; margin: 0; }
+  .ops-shell aside { display: grid; grid-template-columns: auto minmax(0, 1fr); padding: 6px 12px 8px; border: 0; border-bottom: 1px solid var(--line); gap: 6px; }
+  .ops-brand { grid-column: 1 / -1; }
+  .ops-shell nav { grid-column: 2; grid-row: 2; display: flex; overflow: auto; scroll-padding-inline: 8px; }
+  .ops-shell .ops-theme { grid-column: 1; grid-row: 2; margin: 0; width: 44px; height: 44px; }
   .ops-shell main { padding: 20px 16px; }
 }
 
@@ -123,10 +123,10 @@
 }
 @media (max-width: 740px) {
   .ops-modal .form-grid { grid-template-columns: minmax(0, 1fr); }
-  .ops-shell aside a { min-height: 40px; padding-inline: 8px; }
+  .ops-shell aside a { min-height: 44px; padding-inline: 8px; }
   .ops-shell nav a svg, .ops-brand span { display: none; }
   .ops-brand { padding-left: 4px; }
-  .ops-brand .icon-button, .ops-modal .modal-title .icon-button { width: 40px; height: 40px; }
+  .ops-modal .modal-title .icon-button { width: 40px; height: 40px; }
   .ops-modal .modal-title .icon-button { margin: -4px -6px -4px 0; }
   .ops-heading { gap: 10px; margin-bottom: 16px; }
   .ops-heading h1 { font-size: 19px; }
@@ -174,4 +174,98 @@ body:has(.ops-verify[open]) .ops-modal:not(.ops-verify)::backdrop { visibility:h
 
 @media (pointer: coarse), (max-width: 767px) {
   .ops-table .secondary { min-height: 44px; }
+}
+
+#skiff-cloud-agents-panel h1 { font-size: 23px; font-weight: 650; letter-spacing: -.5px; }
+#skiff-cloud-agents-panel h2 { font-size: 17px; font-weight: 600; }
+#skiff-cloud-agents-panel .ops-heading { margin-bottom: 15px; }
+.ops-provider-defaults { margin: 24px 0 36px; }
+.ops-provider-defaults .cloud-accounts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.ops-provider-defaults .secondary { grid-column: 1 / -1; justify-self: start; }
+.ops-provider-defaults .cloud-default {
+  min-width: 0; padding: 17px 20px 20px; text-align: left; border-radius: 14px;
+  background: var(--surface); color: var(--muted); font-size: 13px;
+}
+.cloud-default:enabled:hover { background: var(--hover); }
+.cloud-default > span, .ops-provider { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.cloud-default > span:first-child { justify-content: space-between; font-weight: 500; margin-bottom: 14px; }
+.cloud-default > span + span { min-height: 47px; }
+.cloud-default > span > span, .ops-provider > div { min-width: 0; }
+.cloud-default strong, .cloud-default bdi, .ops-provider bdi { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloud-default strong { color: var(--text); font-size: 18px; font-weight: 600; letter-spacing: -.35px; line-height: 1.35; }
+.cloud-default small { display: flex; align-items: center; margin-top: 3px; font-size: 13px; gap: 9px; }
+.cloud-default small span { flex: none; }
+.cloud-default small span::before { content: ""; display: inline-block; width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .55; margin-right: 9px; vertical-align: middle; }
+.ops-provider { gap: 12px; --mark-size: 25px; }
+.ops-provider small { margin-top: 2px; font-weight: 400; }
+.ops-provider > :is(svg, .service-mark), .cloud-default > span + span > :is(svg, .service-mark) {
+  width: var(--mark-size, 32px); height: var(--mark-size, 32px); stroke-width: 1.7; color: var(--muted);
+}
+#skiff-cloud-agents-panel .ops-table .ops-actions { justify-content: flex-end; flex-wrap: nowrap; }
+#skiff-cloud-agents-panel .ops-table .secondary:nth-child(2) { min-width: 88px; }
+#skiff-cloud-agents-panel .ops-table .text-button { display: grid; place-items: center; width: 32px; color: var(--muted); }
+#skiff-cloud-agents-panel .ops-table .text-button:enabled:hover { color: var(--danger); background: var(--danger-bg); }
+#skiff-cloud-agents-panel .agent-quota-line { flex: 1; min-width: 0; max-width: 200px; }
+#skiff-cloud-agents-panel .quota-reset { grid-column: 1 / -1; font-size: 12px; }
+@container (min-width: 840px) {
+  #skiff-cloud-agents-panel .ops-table { border-radius: 13px; }
+  #skiff-cloud-agents-panel table { table-layout: fixed; }
+  #skiff-cloud-agents-panel th { height: 42px; font-size: 13px; }
+  #skiff-cloud-agents-panel td { height: 79px; }
+  #skiff-cloud-agents-panel :is(td, th):first-child { padding-left: 19px; }
+  #skiff-cloud-agents-panel th:nth-child(2) { width: 15%; }
+  #skiff-cloud-agents-panel th:nth-child(3) { width: 24%; }
+  #skiff-cloud-agents-panel td > .toggle { margin-inline: auto; }
+  #skiff-cloud-agents-panel :is(td, th):nth-child(4) { width: 80px; text-align: center; }
+  #skiff-cloud-agents-panel :is(td, th):last-child { width: 218px; padding-right: 19px; }
+}
+@container (width < 600px) {
+  .ops-provider-defaults { margin: 16px 0 24px; }
+  .ops-provider-defaults .cloud-accounts { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .ops-provider-defaults .cloud-default { padding: 14px 16px; }
+}
+@container (width < 840px) {
+  #skiff-cloud-agents-panel td:last-child::before { content: none; }
+  #skiff-cloud-agents-panel .ops-table .text-button { width: 44px; min-height: 44px; }
+}
+
+.ops-default-dialog.modal { --dialog-width: 410px; --dialog-padding: min(22px, 5vw); border-radius: 16px; }
+.ops-default-dialog .modal-title, .ops-default-dialog .modal-footer { border: 0; }
+.ops-default-dialog .modal-title h2 { font-size: 17px; font-weight: 600; }
+.ops-default-dialog .modal-title .icon-button { margin-right: -6px; }
+.ops-default-dialog .modal-body { padding-block: 4px; }
+.ops-default-dialog .modal-footer { gap: 8px; padding-block: 20px var(--dialog-padding); }
+.ops-default-dialog .modal-footer button { min-height: 36px; padding: 0 12px; font-size: 13px; }
+.ops-default-dialog .ops-clear { margin-right: auto; margin-left: -10px; color: var(--muted); }
+.ops-default-dialog .field > span, .ops-effort legend { color: var(--muted); font-size: 13px; font-weight: 500; }
+.ops-default-dialog .cloud-picker select {
+  height: 44px; padding-inline: 12px 40px; background: var(--surface);
+  border-color: transparent; border-radius: 9px; font-size: 14px; white-space: nowrap; overflow: hidden;
+}
+/* Let the selected text shrink independently of Chrome’s base-select picker. */
+.ops-default-dialog select button { display: none; }
+@supports (appearance: base-select) {
+  .ops-default-dialog select:enabled button { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+}
+.ops-default-dialog .field > svg { position: absolute; bottom: 14px; right: 13px; color: var(--muted); pointer-events: none; }
+.ops-default-dialog .field .cloud-placeholder { right: 40px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ops-default-dialog select:enabled:is(:hover, :focus) { border-color: var(--line-strong); }
+.ops-default-dialog select:focus-visible, .ops-effort label:has(:focus-visible) { outline: 2px solid var(--muted); outline-offset: -2px; }
+.ops-effort { margin: 0; padding: 0; min-width: 0; border: 0; }
+.ops-effort legend { padding: 0; margin-bottom: 8px; }
+.ops-effort > div { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 9px; background: var(--surface); }
+.ops-effort label, .ops-effort span { min-height: 34px; display: grid; place-items: center; padding-inline: 8px; font-size: 14px; }
+.ops-effort span { color: var(--muted); }
+.ops-effort label { flex: 1; min-width: max-content; border-radius: 6px; position: relative; cursor: pointer; }
+.ops-effort input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.ops-effort label:hover { background: var(--hover); }
+.ops-effort label:has(:checked) { background: var(--selection-bg); font-weight: 600; }
+@media (forced-colors: active) {
+  .ops-effort label:has(:checked) { border: 2px solid Highlight; }
+  .ops-effort label:has(:focus-visible) { outline: 2px dashed Highlight; outline-offset: 1px; }
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .ops-default-dialog .modal-footer button, .ops-effort label { min-height: 44px; }
+  .ops-default-dialog .modal-title .icon-button { width: 44px; height: 44px; margin-block: -6px; }
+  .ops-default-dialog .cloud-picker select { font-size: 16px; }
 }

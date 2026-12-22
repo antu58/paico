@@ -17,6 +17,8 @@ const host=document.createElement("div");
 let root:ReturnType<typeof createRoot>;
 const fetcher=vi.fn();
 const fields=()=>document.querySelectorAll<HTMLSelectElement>("dialog select");
+const levels=()=>[...document.querySelectorAll<HTMLInputElement>('dialog input[name="thinking"]')];
+const selected=()=>levels().find(input=>input.checked)!;
 const save=()=>document.querySelector<HTMLButtonElement>("dialog .modal-footer .primary")!;
 const click=(button:HTMLElement)=>act(async()=>button.click());
 async function choose(index:number,value:string){
@@ -24,8 +26,8 @@ async function choose(index:number,value:string){
   field.value=value;
   await act(async()=>{field.dispatchEvent(new Event("change",{bubbles:true}));});
 }
-async function open(index=0,chat?:object){
-  const catalog={accounts:[{id:account_id,provider:"openai",status:"ready"}],chat};
+async function open(index=0,chat?:object,name?:string){
+  const catalog={accounts:[{id:account_id,name,provider:"openai-completions",status:"ready"}],chat};
   fetcher.mockImplementation(async(url:URL,init:RequestInit)=>{
     if(init.method==="PATCH")return new Response(null,{status:204});
     return Response.json(url.search?{id:account_id,models}:catalog);
@@ -50,28 +52,31 @@ it.each([[0,"chat","high"],[1,"exec","off"]] as const)("preselects the role-spec
   await open(index);
   expect(save().disabled).toBe(true);
   await choose(1,"adjustable");
-  expect([...fields()[2].options].map(o=>o.value)).toEqual(models[0].thinking);
-  expect(fields()[2].value).toBe(thinking);
+  expect(levels().map(o=>o.value)).toEqual(models[0].thinking);
+  expect(selected().value).toBe(thinking);
+  expect(selected().required).toBe(true);
+  await click(selected());
+  expect(selected().value).toBe(thinking);
   await click(save());
   expect(patches()).toEqual([[ADMIN_PROVIDERS+"/defaults",{[role]:{account_id,model:"adjustable",thinking}}]]);
 });
 
 it("edits a legacy default without an empty option, falling back to medium then the first allowed level",async()=>{
   await open(0,{account_id,model:"balanced",thinking:""});
-  expect(fields()[2].value).toBe("medium");
+  expect(selected().value).toBe("medium");
   expect(patches()).toEqual([]);
   await choose(1,"limited");
-  expect(fields()[2].value).toBe("off");
-  await choose(2,"high");
+  expect(selected().value).toBe("off");
+  await click(levels().find(input=>input.value==="high")!);
   await click(save());
   expect(patches()).toEqual([[ADMIN_PROVIDERS+"/defaults",{chat:{account_id,model:"limited",thinking:"high"}}]]);
 });
 
 it("keeps a saved level but omits thinking after switching to a fixed model",async()=>{
   await open(0,{account_id,model:"adjustable",thinking:"low"});
-  expect(fields()[2].value).toBe("low");
+  expect(selected().value).toBe("low");
   await choose(1,"fixed");
-  expect(fields()[2].disabled).toBe(true);
+  expect(document.querySelector<HTMLFieldSetElement>("dialog fieldset")!.disabled).toBe(true);
   expect(document.querySelector("dialog")!.textContent).toContain(t("不可调节","Not adjustable"));
   await click(save());
   expect(patches()).toEqual([[ADMIN_PROVIDERS+"/defaults",{chat:{account_id,model:"fixed"}}]]);
@@ -81,11 +86,11 @@ it("stops using cached levels when save-time verification fails",async()=>{
   await open(0,{account_id,model:"adjustable",thinking:"off"});
   fetcher.mockResolvedValueOnce(Response.json({code:"CLOUD_AGENT_UNAVAILABLE"},{status:503}));
   await click(save());
-  expect(fields()[2].options).toHaveLength(0);
+  expect(levels()).toHaveLength(0);
   expect(save().disabled).toBe(true);
   expect(document.querySelector("dialog")!.textContent).toContain(t("暂时未知","Temporarily unknown"));
   await click(document.querySelector<HTMLButtonElement>("dialog .cloud-error button")!);
-  expect(fields()[2].value).toBe("off");
+  expect(selected().value).toBe("off");
   expect(patches()).toHaveLength(1);
 });
 
@@ -94,13 +99,23 @@ it("blocks unknown capabilities and failed probes until a verified retry",async(
   fetcher.mockResolvedValueOnce(Response.json({},{status:503})).mockResolvedValueOnce(Response.json({id:account_id,models:[{id:"unknown",thinking:["high"]}]}));
   for(let i=0;i<2;i++){
     expect(document.querySelector("dialog")!.textContent).toContain(t("暂时未知","Temporarily unknown"));
-    expect(fields()[2].options).toHaveLength(0);
+    expect(levels()).toHaveLength(0);
     expect(save().disabled).toBe(true);
     await click(document.querySelector<HTMLButtonElement>("dialog .cloud-error button")!);
     expect(fetcher.mock.lastCall![0].searchParams.get("refresh")).toBe("1");
   }
   expect(patches()).toEqual([]);
-  expect(fields()[2].value).toBe("high");
+  expect(selected().value).toBe("high");
   await click(save());
   expect(patches()).toEqual([[ADMIN_PROVIDERS+"/defaults",{chat:{account_id,model:"unknown",thinking:"high"}}]]);
+});
+
+it("keeps the complete custom name without appending a protocol",async()=>{
+  const name="Qwen · Plan";
+  await open(0,{account_id,model:"adjustable",thinking:"high"},name);
+  expect(host.querySelector(".ops-provider bdi")?.textContent).toBe(name);
+  expect(host.querySelector(".ops-provider small")?.textContent).toBe("API Key");
+  expect(host.querySelector("#default-chat bdi")?.textContent).toBe(name);
+  expect(fields()[0].selectedOptions[0].text).toBe(name);
+  expect(host.textContent).not.toContain("Completions");
 });

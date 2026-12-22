@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Bell, HardDrive, Cpu, Puzzle, Users, Sun, Moon } from "lucide-react";
+import { Bell, HardDrive, Cpu, Puzzle, Users, Sun, Moon } from "lucide-react";
 import { RemoteAuth } from "../api/auth";
 import { basePath } from "../routes";
 import { AppIcon } from "../components/AppIcon";
@@ -142,11 +142,13 @@ function IdentityContent({login, languagePreference}: {login: boolean; languageP
     callbackError={null} login={async () => {if (auth instanceof RemoteAuth) location.replace(basePath);}} />;
   if (notFound) return <main className="ops-center">404 · {t("页面不存在", "Page not found")}</main>;
   if (!session) return null;
+  const themeLabel = theme === "dark" ? t("切换到浅色模式", "Switch to light mode") : t("切换到深色模式", "Switch to dark mode");
   return <div className="ops-shell">
-    <aside><div className="ops-brand"><AppIcon theme={theme} />{t("派派协作", "PaiCo")}<span>{t("运维台", "Operations")}</span>
-      <button className="icon-button" aria-label={t("切换主题", "Toggle theme")} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun /> : <Moon />}</button></div>
+    <aside><div className="ops-brand"><AppIcon theme={theme} />{t("派派协作", "PaiCo")}<span>{t("运维台", "Operations")}</span></div>
       <nav>{panels.map(({id, label, icon: Icon}) => <a key={id} href={`#${id}`} aria-current={panel.id === id ? "page" : undefined}><Icon />{label}</a>)}</nav>
-      <a className="ops-back" href={basePath}><ArrowLeft />{t("返回工作台", "Back to workspace")}</a>
+      <button className="icon-button ops-theme" title={themeLabel} aria-label={themeLabel} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+        {theme === "dark" ? <Sun /> : <Moon />}
+      </button>
     </aside>
     <main key={panel.id} id={panel.id}><panel.Panel {...session} notify={notify} onError={onError} /></main>
     {pending && <Verify client={session.client} pending={pending} close={() => setPending(undefined)} />}
