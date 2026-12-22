@@ -4,12 +4,28 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
 import java.net.SocketTimeoutException
 
 class LocalChatTurnsTest {
+    @Test fun chatRetryAfterZeroNeverReposts() = runBlocking {
+        MockWebServer().use { server ->
+            val transport = HttpTransport(Gateway(server.url("/").toString()))
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0")
+                .setBody("""{"code":"HTTP_503","error":"bad_gateway"}"""))
+            server.enqueue(MockResponse().setResponseCode(502))
+            val error = runCatching { transport.send("/api/v1/bots/b/chat", "POST", "{}", emptyMap()) }.exceptionOrNull()
+            assertEquals(1, server.requestCount)
+            assertEquals("HTTP_503", (error as ApiFailure).chatCode)
+            assertEquals("", ApiFailure(409, json("error" to "PAI_HOST_OFFLINE")).chatCode)
+            assertEquals("bad_gateway", ApiFailure(502, json("error" to "bad_gateway")).chatCode)
+        }
+    }
+
     private val draft = NewSessionDraft(SessionDraftKey("account", "secretary"))
     private fun turn(first: NewSessionDraft? = null) =
         LocalSend("account", draft.selection, " same ", emptyList(), false, null, false, first, 1L)

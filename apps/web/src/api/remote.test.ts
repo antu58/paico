@@ -27,6 +27,28 @@ describe("chat reply",()=>{
     const request={session_id:"s",content:"Details",agent_id:"",client_message_id:"stable",reply:replyTarget(source),delivery:"interrupt" as const};
     return {api,request,posts,reads,message};
   }
+  it("710 preserves Core codes, filters gateway errors and rejects mismatched receipts",async()=>{
+    const {api,request}=await load("message");
+    const onAccepted=vi.fn();
+    const post=()=>api.send({...request,onAccepted},()=>{});
+    for(const [status,body,code] of [
+      [503,{code:"HTTP_503",error:"bad_gateway"},"HTTP_503"],
+      [503,{error:"identity_unavailable"},"identity_unavailable"],
+      [409,{error:"PAI_HOST_OFFLINE"},undefined],
+      [409,{code:"PAI_HOST_OFFLINE",error:"secret"},"PAI_HOST_OFFLINE"],
+      [502,null,undefined]
+    ] as const){
+      vi.stubGlobal("fetch",async()=>body?Response.json(body,{status}):new Response(null,{status}));
+      await expect(post()).rejects.toMatchObject({status,code});
+    }
+    for(const patch of [{client_message_id:"wrong"},{role:"assistant"},{quote:{message_id:"wrong"}},{id:"other"}]){
+      vi.stubGlobal("fetch",async()=>Response.json({queued:true,session:{id:"s",bot_id:"bot"},message_id:"answer",
+        message:{id:"answer",role:"user",quote:{message_id:"original"},...patch}},{status:202}));
+      await expect(post()).rejects.toThrow("Invalid chat receipt");
+    }
+    expect(onAccepted).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["question","item-decision",7],["question","worker-decision",undefined],
     ["message","item-decision",undefined],["message",undefined,undefined],
@@ -570,7 +592,7 @@ it("ignores legacy items, answers the bound task and distinguishes approval expi
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
     if(path==="/api/v1/workspace?message_limit=48")return Response.json({items});
     if(path==="/api/v1/bot-avatars")return Response.json([]);
-    if(path==="/api/v1/bots/bot/chat")return Response.json({code:"APPROVAL_EXPIRED",message_id:"turn"},{status:chatStatus});
+    if(path==="/api/v1/bots/bot/chat")return Response.json({code:"APPROVAL_EXPIRED",session_id:"s",message_id:"turn"},{status:chatStatus});
     writes.push([path,init.method,JSON.parse(String(init.body))]);
     return new Response(null,{status:204});
   });

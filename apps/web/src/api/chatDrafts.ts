@@ -190,11 +190,6 @@ export function useChatDrafts(accountScope: string | undefined) {
         },
       };
     },
-    moveLocalFiles(from:string,to:string) {
-      const slot=fileSlots.current.get(from);
-      if(!slot)return;
-      fileSlots.current.delete(from);slot.id=to;fileSlots.current.set(to,slot);
-    },
     reconcile(sessions:Session[]) {
       const ids=new Set(sessions.map(s=>s.session_id));
       for(const [id,{attempt,target}] of replies.current){

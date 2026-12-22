@@ -21,6 +21,7 @@ final class PreviewRepository: WorkspaceRepository {
     var previewComputerPaths: [String: Set<String>] = [:]
     var previewUserAvatarBytes: [String: Data] = [:]
     #if DEBUG
+    var failNextPreviewSend = ProcessInfo.processInfo.arguments.contains("--preview-send-failure")
     var failNextPreviewAvatarSave = ProcessInfo.processInfo.arguments.contains("--preview-avatar-save-failure")
     #endif
     var previewProjectSequence = 2
@@ -810,6 +811,10 @@ final class PreviewRepository: WorkspaceRepository {
     }
 
     func send(_ state: AppState, bot: Bot, previous: Conversation, lazySession: Bool, userMessage: ChatMessage, reply: ReplyTarget?, agent: AgentChoice?, dispatch: Bool, interrupt: Bool, explicitQueue: Bool = false) async throws -> ChatResponse? {
+        if failNextPreviewSend {
+            failNextPreviewSend = false
+            throw SkiffError.http(409, "PAI_HOST_OFFLINE")
+        }
         let conversation = previous.id
         guard let index = state.conversations.firstIndex(where: { $0.id == conversation }) else { throw SkiffError.invalidInput }
         let message = userMessage.content

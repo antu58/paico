@@ -2,6 +2,7 @@ package com.paico.mobile
 
 import android.view.WindowInsets
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
@@ -90,7 +91,8 @@ class UnusedSessionUiTest {
         ready(model) { model.outbox.rows.isEmpty() }
         assertEquals("later", model.composerText(original))
         compose.runOnIdle { send("conflict") }
-        ready(model) { model.selection != original }
+        ready(model) { model.outbox.rows.isEmpty() }
+        assertEquals(original, model.selection)
         val next = model.selection
         assertEquals("conflict", model.composerText(next))
         compose.runOnIdle { model.clearError(); send("lost") }
@@ -98,7 +100,7 @@ class UnusedSessionUiTest {
         assertEquals(1, model.book.sessions.single { it.id == next.conversation }.messages.count { it.role == "user" })
         compose.runOnIdle { send("cancel") }
         ready(model) { model.outbox.rows.singleOrNull()?.failed == true }
-        compose.onNodeWithTag("local-delete").performClick()
+        compose.runOnIdle { model.discardSend(model.outbox.rows.single().key) }
         compose.runOnIdle {
             assertTrue(model.outbox.rows.isEmpty())
             send("same")
@@ -121,7 +123,7 @@ class UnusedSessionUiTest {
                     posts.add(requireNotNull(body).deepCopy())
                     if (posts.size % 2 == 1) {
                         gate.await()
-                        throw java.io.IOException("offline")
+                        throw ApiFailure(409, json("code" to "PAI_HOST_OFFLINE"))
                     }
                     return preview.request(path, method, body).asJsonObject.apply { addProperty("queued", false) }
                 }
@@ -133,7 +135,7 @@ class UnusedSessionUiTest {
         for (dark in listOf(false, true)) {
             gate = CompletableDeferred()
             val theme = if (dark) "dark" else "light"
-            val message = if (dark) "Summarize this week’s project updates" else "帮我整理本周的项目进展"
+            val message = if (dark) "Summarize this week’s project updates and list the remaining tasks." else "帮我整理本周的项目进展"
             compose.runOnIdle {
                 model.changeAppearance(if (dark) Appearance.dark else Appearance.light)
                 model.changeLanguage(if (dark) Language.en else Language.zh)
@@ -149,9 +151,28 @@ class UnusedSessionUiTest {
             shot("outbox-$theme-sending")
             gate.complete(Unit)
             ready(model) { model.outbox.rows.singleOrNull()?.failed == true }
-            tag("local-failed").assertIsDisplayed()
-            tag("local-delete").assertIsDisplayed()
+            val icon = tag("local-failed").assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+                .fetchSemanticsNode().boundsInRoot
+            val bubble = tag("message-local-" + model.outbox.rows.single().key).fetchSemanticsNode().boundsInRoot
+            assertTrue(icon.right <= bubble.left && kotlin.math.abs(icon.center.y - bubble.center.y) <= 1f)
+            tag("local-retry").assertDoesNotExist()
+            val count = posts.size
             shot("outbox-$theme-failed")
+            tag("local-failed").performClick()
+            compose.onNodeWithText(if (dark) "This Pai’s device is offline. Resend when it’s online."
+                else "派派所在的设备已离线，请在设备上线后重发。").assertIsDisplayed()
+            shot("outbox-$theme-confirm")
+            tag("local-cancel").performClick()
+            compose.runOnIdle { model.setToolNetworkAvailable(false) }
+            tag("local-failed").performClick()
+            tag("local-retry").performClick()
+            compose.runOnIdle {
+                assertTrue(model.notificationCenter.toasts.any { it.isError && it.title.contains("网络未连接") })
+                model.setToolNetworkAvailable(true)
+            }
+            ready(model) { model.notificationCenter.toasts.isEmpty() }
+            tag("local-failed").performClick()
+            assertEquals(count, posts.size)
             tag("local-retry").performClick()
             ready(model) { model.outbox.rows.isEmpty() && model.sessionDraft(target) == null }
             tag("local-failed").assertDoesNotExist()
@@ -475,6 +496,7 @@ class UnusedSessionUiTest {
             assertEquals(retry.conversation, failed.str("new_session_id"))
             assertFalse(failed.has("session_id"))
             compose.runOnIdle { model.clearError(); hold = true }
+            compose.onNodeWithTag("local-failed").performClick()
             compose.onNodeWithTag("local-retry").performClick()
             compose.waitUntil(10_000) { admitted.isCompleted }
             assertTrue(model.activeSessionDraft!!.submitting)

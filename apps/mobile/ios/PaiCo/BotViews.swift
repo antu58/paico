@@ -505,8 +505,7 @@ struct BotChat: View {
             }
         }
         .onChange(of: current != nil) { _, exists in
-            if !exists, let replacement = state.replacedDraft, replacement.old == selected { choose(replacement.new) }
-            else if showsConversationToolbar, selected != nil, !exists { choose(nil) }
+            if showsConversationToolbar, selected != nil, !exists { choose(nil) }
         }
         .task(id: today) {
             guard let midnight = Calendar.current.dateInterval(of: .day, for: today)?.end else { return }
@@ -817,9 +816,7 @@ struct BotChat: View {
                                                 .foregroundStyle(SkiffTheme.muted)
                                         }
                                     }
-                                    if let local, local.failed {
-                                        LocalSendActions(send: local)
-                                    } else if message.replyFailed {
+                                    if message.replyFailed {
                                         FailedMessageActions(sessionID: session.id, message: message, disabled: session.foregroundBusy)
                                     }
                                 }
@@ -843,6 +840,7 @@ struct BotChat: View {
                                             .allowsHitTesting(false)
                                     }
                                 }
+                                .modifier(SendFailureIndicator(send: local))
                                 .modifier(MessageTimestamp(message: message, today: today, sending: local?.failed == false || message.status == "queued",
                                     canCopy: text != nil && local == nil &&
                                     message.id != live?.id && message.id != waiting?.id && message.isSettled,
@@ -2841,19 +2839,48 @@ private extension ChatMessage {
     }
 }
 
-private struct LocalSendActions: View {
+private struct SendFailureIndicator: ViewModifier {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    let send: AppState.LocalSend
+    let send: AppState.LocalSend?
+    @State private var confirming = false
 
-    var body: some View {
-        Label(p.text("发送失败", "Send failed"), systemImage: "exclamationmark.circle")
-            .font(.caption).foregroundStyle(SkiffTheme.danger)
-        MessageActions {
-            Button(p.text("重试", "Retry")) { Task { await state.retrySend(send.id) } }
-                .buttonStyle(MessageActionStyle(.secondary))
-            Button(p.text("删除", "Delete")) { state.discardSend(send.id) }
-                .buttonStyle(MessageActionStyle(.destructive))
+    func body(content: Content) -> some View {
+        if let send, let failure = send.failure {
+            let title = p.text("发送失败", "Send failed")
+            HStack(spacing: 0) {
+                Button { Task { @MainActor in confirming = true } } label: {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 18)).symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, SkiffTheme.danger)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title)
+                .accessibilityIdentifier("skiff-send-failed")
+                .alert(title, isPresented: $confirming) {
+                    Button(p.text("取消", "Cancel"), role: .cancel) {}
+                    Button(p.text("重发", "Resend")) {
+                        Task {
+                            guard state.activeConversation == send.sessionID else { return }
+                            await state.retrySend(send.id)
+                        }
+                    }
+                } message: {
+                    if state.networkAvailable == false {
+                        Text(p.text("网络未连接，请联网后重发。", "You’re offline. Reconnect before resending."))
+                    } else if failure == .offline {
+                        Text(p.text("发送时网络未连接，要重发吗？", "You were offline. Resend this message?"))
+                    } else if failure == .hostOffline {
+                        Text(p.text("派派所在的设备已离线，请在设备上线后重发。", "This Pai’s device is offline. Resend when it’s online."))
+                    } else {
+                        Text(p.text("未能确认消息是否送达，要重发吗？", "Delivery couldn’t be confirmed. Resend this message?"))
+                    }
+                }
+                content
+            }
+        } else {
+            content
         }
     }
 }
@@ -4259,7 +4286,7 @@ struct TabletComposer: UIViewRepresentable {
         editor.onMention = onMention
         editor.onSubmit = submit
         editor.onTextChange = { text = $0 }
-        editor.onFocusChange = { focused = $0 }
+        editor.onFocusChange = { if focused != $0 { focused = $0 } }
         editor.textColor = UIColor(SkiffTheme.ink)
         editor.tintColor = editor.textColor
         editor.accessibilityLabel = prompt

@@ -71,6 +71,7 @@ class ChatReplyUiTest {
                         throw ApiFailure(409)
                     }
                     if (fail == 503) throw IOException()
+                    if (fail == 710) throw ApiFailure(409, json("code" to "PAI_HOST_OFFLINE", "error" to "VERSION_CONFLICT"))
                     val target = rows.find { it.id == post.str("quoted_message_id") }
                     val sent = Message("user", post.str("message"), "sent${posts.size}", createdAt = if (timestamps) java.time.Instant.now().toString() else time,
                         clientMessageId = post.str("client_message_id"), replyKind = "message",
@@ -274,14 +275,20 @@ class ChatReplyUiTest {
         assertEquals(1, posts.size)
         assertEquals(2, rows.count { it.pendingAnswer })
         tag("composer-input").assertTextContains("An hour")
-        tag("quote-q2").assertIsDisplayed()
+        compose.onAllNodesWithTag("quote-q2", useUnmergedTree = true).assertCountEquals(2)
         shot("retry")
-        fail = 0
+        fail = 710
+        click("local-failed")
         click("local-retry")
-        accepted(2)
-        assertEquals(posts.first(), posts.last())
+        waitFor { posts.size == 2 && model.outbox.rows.singleOrNull()?.failed == true }
+        assertEquals(LocalSend.Failure.HostOffline, model.outbox.rows.single().failure)
+        fail = 0
+        click("local-failed")
+        click("local-retry")
+        accepted(3)
+        assertTrue(posts.all { it == posts.first() })
         assertFalse(posts.first().has("expected_version"))
-        assertEquals(1, rows.count { it.id == "sent2" })
+        assertEquals(1, rows.count { it.id == "sent3" })
     }
 
     @Test fun conflictPreservesDraft() {

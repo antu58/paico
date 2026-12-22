@@ -160,10 +160,20 @@ export function createRemoteApi(base: string): SkiffApi {
       // Do not carry arbitrary CLI/provider diagnostics into client errors.
       if (personalCloud)
         throw new RemoteRequestError("Cloud agent request failed",r.status,undefined,typeof response?.code === "string" ? response.code : undefined);
+      if (path.endsWith("/chat")) {
+        const gatewayCodes=["bad_gateway","identity_unavailable","protection_state_unavailable","rate_limit_exceeded",
+          "concurrency_limit_exceeded","duplicate_request_limit_exceeded","request_body_too_large","insufficient_scope",
+          "unauthorized","invalid_access_token","invalid_request_path","workload_principal_not_supported"];
+        const code=typeof response?.code==="string" && response.code.trim() ? response.code :
+          gatewayCodes.includes(response?.error) ? response.error : undefined;
+        const request=body as {session_id?:string;new_session_id?:string};
+        const saved=response?.session_id===(request.session_id??request.new_session_id) && typeof response?.message_id==="string";
+        const message=code==="APPROVAL_EXPIRED" ? copy("审批已超时，请重新发起。", "Approval timed out. Please request again.") :
+          copy("消息请求失败","Message request failed");
+        throw new RemoteRequestError(message,r.status,saved?response.message_id:undefined,code);
+      }
       if (response?.code === "APPROVAL_EXPIRED")
         throw new RemoteRequestError(copy("审批已超时，请重新发起。", "Approval timed out. Please request again."),r.status,response.message_id,response.code);
-      if (r.status === 503 && path.endsWith("/chat"))
-        throw new RemoteRequestError(copy("云端模型未配置或暂不可用，请联系管理员检查模型配置。", "The cloud model is unavailable. Ask an administrator to check the configuration."),r.status,response.message_id);
       throw new RemoteRequestError(quotaErrorMessage(response.code) || attachmentErrorMessage(response.code) || response.message || response.error || copy("服务请求失败 (", "Request failed (") + r.status + ")",r.status,response.message_id,response.code,response.status);
     }
     if(path==="/api/v1/cloud/preferences"&&body&&typeof body==="object"&&"agent" in body&&r.status!==204)
@@ -1075,7 +1085,7 @@ export function createRemoteApi(base: string): SkiffApi {
         answering && (!req.content.trim() || req.attachment_ids?.length || req.local_files?.length)))
         throw new RemoteRequestError(copy("引用不可用","Reply unavailable"),409);
       const identity=authIdentity();
-      const result=await request<{text?:string;queued?:boolean;session?:Row;message?:Row}>(path("/bots/"+encodeURIComponent(botId)+"/chat"),"POST",{
+      const result=await request<{text?:string;queued?:boolean;session?:Row;message?:Row;session_id?:string;message_id?:string}>(path("/bots/"+encodeURIComponent(botId)+"/chat"),"POST",{
         message:req.content,
         client_message_id:req.client_message_id??=chatID(),
         ...(req.new_session_id?{new_session_id:req.new_session_id}:{session_id:id,execute:reply?undefined:req.dispatch||false}),
@@ -1083,8 +1093,14 @@ export function createRemoteApi(base: string): SkiffApi {
         ...(answering?{delivery:"queue"}:req.delivery==="interrupt"?{delivery:"interrupt"}:req.delivery==="enqueue"?{explicit_queue:true}:{}),...(req.attachment_ids?.length?{attachment_ids:req.attachment_ids}:{}),
         ...(req.local_files?.length?{local_files:req.local_files}:{})},req.signal?AbortSignal.any([req.signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000));
       if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
-      if(typeof result.queued==="boolean"&&result.message&&result.session) {
+      if(result.session_id && result.session_id!==id)throw new Error("Invalid chat session");
+      if(typeof result.queued==="boolean") {
+        if(!result.message || !result.session)throw new Error("Missing chat receipt");
         const message=mapMessage(result.message),session=mapSession(result.session);
+        if(session.session_id!==id || session.bot_id!==botId || message.role!=="user" || !message.message_id ||
+          (result.message_id && result.message_id!==message.message_id) ||
+          (message.client_message_id!=null && message.client_message_id!==req.client_message_id) ||
+          message.quote?.message_id!==reply?.id)throw new Error("Invalid chat receipt");
         // Accept before the next snapshot. The caller can immediately send a
         // follow-up with the real ID even if the refresh has not finished.
         req.onAccepted?.(message,session);
@@ -1096,6 +1112,7 @@ export function createRemoteApi(base: string): SkiffApi {
         loading=merge.catch(()=>{});
       }
       if(typeof result.text==="string")onDelta(result.text);
+      else if(typeof result.queued!=="boolean" && !result.message_id)throw new Error("Missing chat receipt");
       return sync({sessionIds:[id!],domains:reply?["projects"]:undefined});
     },
   };

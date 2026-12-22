@@ -197,7 +197,6 @@ class HttpTransport(private val gateway: Gateway) : Transport {
         .retryOnConnectionFailure(false).connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS).build()
     private val toolsHttp = http.newBuilder().callTimeout(25, TimeUnit.SECONDS).build()
-    private val chatHttp = http.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
     private val noReplayHttp = http.newBuilder().addNetworkInterceptor { chain ->
         // OkHttp follows 503 + Retry-After: 0 even for bodyless DELETE with connection retries off.
         val response = chain.proceed(chain.request())
@@ -206,13 +205,15 @@ class HttpTransport(private val gateway: Gateway) : Transport {
         else response
     }.build()
 
+    private val chatHttp = noReplayHttp.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
+
     override suspend fun send(path: String, method: String, body: String?, headers: Map<String, String>): HttpReply =
         suspendCancellableCoroutine { continuation ->
             require(path.startsWith("/") && !path.startsWith("//"))
             val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.toMediaTypeOrNull()
             val payload = when {
                 // OkHttp may replay a 503 with Retry-After: 0 even when connection retries are off.
-                body != null && (path.startsWith("/api/v1/cloud/agents") || path.startsWith("/api/v1/message-resources/")) -> object : okhttp3.RequestBody() {
+                body != null && (path.endsWith("/chat") || path.startsWith("/api/v1/cloud/agents") || path.startsWith("/api/v1/message-resources/")) -> object : okhttp3.RequestBody() {
                     override fun contentType() = contentType
                     override fun contentLength() = body.toByteArray().size.toLong()
                     override fun writeTo(sink: okio.BufferedSink) { sink.writeUtf8(body) }

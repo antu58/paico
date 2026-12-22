@@ -1060,23 +1060,29 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
             message.source?.label(model.display.english())?.let { src ->
                 Text(src, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
             }
-            Surface(
-                shape = LinearTokens.lg,
-                color = if (highlighted) androidx.compose.ui.graphics.lerp(linear.userBubble, linear.selectionBg, pulse) else linear.userBubble,
-                border = BorderStroke(1.dp, linear.hairline),
-                tonalElevation = 0.dp,
-                modifier = Modifier.widthIn(max = if (wide) 580.dp else 320.dp).testTag(if (highlighted) "search-message-highlight-${message.id}" else "message-${message.id}")
-            ) {
-                Column(
-                    Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (turn?.failed == true) SendFailureIndicator(model, turn)
+                Surface(
+                    shape = LinearTokens.lg,
+                    color = if (highlighted) androidx.compose.ui.graphics.lerp(linear.userBubble, linear.selectionBg, pulse) else linear.userBubble,
+                    border = BorderStroke(1.dp, linear.hairline),
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.widthIn(max = if (wide) 580.dp else 320.dp).testTag(if (highlighted) "search-message-highlight-${message.id}" else "message-${message.id}")
                 ) {
-                    message.quote?.let { QuoteLink(model, it, session = conversation) }
-                    if (text != null) SharedMarkdown(text)
-                    MessageAttachments(model, conversation.id, message.attachments)
-                    message.localFiles.forEach { DeviceFileChip(model, it) }
-                    if (turn?.failed == true) LocalSendFooter(model, turn)
-                    else MessageStatusFooter(model, conversation, message, user = true)
+                    Column(
+                        Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val quote = message.quote ?: turn?.reply?.let {
+                            val source = it.source(conversation)
+                            MessageQuote(it.id, source?.role, source?.draftQuoteText)
+                        }
+                        quote?.let { QuoteLink(model, it, session = conversation) }
+                        if (text != null) SharedMarkdown(text)
+                        MessageAttachments(model, conversation.id, message.attachments)
+                        message.localFiles.forEach { DeviceFileChip(model, it) }
+                        MessageStatusFooter(model, conversation, message, user = true)
+                    }
                 }
             }
             val sending = turn?.failed == false || message.status == "queued" || (message.status == "sending" && message.turnId.isNullOrBlank())
@@ -1090,17 +1096,38 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
 }
 
 @Composable
-private fun LocalSendFooter(model: AppModel, turn: LocalSend) {
-    Text(model.t("发送失败", "Send failed"), Modifier.testTag("local-failed"), color = linear.danger,
-        style = MaterialTheme.typography.labelMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        LinearSecondaryButton({ model.retrySend(turn.key) }, Modifier.testTag("local-retry")) {
-            Text(model.t("重试", "Retry"))
-        }
-        LinearTextButton({ model.discardSend(turn.key) }, Modifier.testTag("local-delete")) {
-            Text(model.t("删除", "Delete"), color = linear.danger)
+private fun SendFailureIndicator(model: AppModel, turn: LocalSend) {
+    val title = model.t("发送失败", "Send failed")
+    var confirming by remember(turn.key) { mutableStateOf(false) }
+    IconButton({ confirming = true }, Modifier.size(48.dp).testTag("local-failed").semantics { contentDescription = title }) {
+        val danger = linear.danger
+        Canvas(Modifier.size(18.dp)) {
+            val unit = size.width / 18
+            drawCircle(danger)
+            drawLine(Color.White, Offset(center.x, 4.4f * unit), Offset(center.x, 9.8f * unit), 1.9f * unit, StrokeCap.Round)
+            drawCircle(Color.White, 1.1f * unit, Offset(center.x, 13.1f * unit))
         }
     }
+    if (confirming) AlertDialog(
+        onDismissRequest = { confirming = false },
+        title = { Text(title) },
+        text = {
+            Text(when {
+                !model.toolNetworkAvailable -> model.t("网络未连接，请联网后重发。", "You’re offline. Reconnect before resending.")
+                turn.failure == LocalSend.Failure.Offline -> model.t("发送时网络未连接，要重发吗？", "You were offline. Resend this message?")
+                turn.failure == LocalSend.Failure.HostOffline -> model.t("派派所在的设备已离线，请在设备上线后重发。", "This Pai’s device is offline. Resend when it’s online.")
+                else -> model.t("未能确认消息是否送达，要重发吗？", "Delivery couldn’t be confirmed. Resend this message?")
+            })
+        },
+        dismissButton = {
+            TextButton({ confirming = false }, Modifier.testTag("local-cancel")) { Text(model.t("取消", "Cancel")) }
+        },
+        confirmButton = {
+            TextButton({ confirming = false; model.retrySend(turn.key) }, Modifier.testTag("local-retry")) {
+                Text(model.t("重发", "Resend"))
+            }
+        }
+    )
 }
 
 @Composable
