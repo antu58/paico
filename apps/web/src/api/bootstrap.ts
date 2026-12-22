@@ -4,9 +4,9 @@ export const isExecutionNode = (n:Node) => !n.ephemeral && n.supports_agents!==f
 export const memberSummary = (role?:string,persona?:string) => ({secretary:"协助安排个人事务、创建项目并协调派派之间的协作",project_manager:"负责项目目标、计划、进度与派派协作",group_manager:"统筹组内项目，协调目标、进度与跨项目协作",product:"梳理产品目标与需求，规划功能及验收标准",design:"负责体验与视觉设计，完善交互及可用性",developer:"负责技术方案、功能开发与代码质量",qa:"制定测试计划，验证功能质量与交付结果",ops:"负责部署、运行维护与服务稳定性",growth:"分析增长机会，推动实验并复盘效果"} as Record<string,string>)[role||""] || persona?.trim().split(/[。\n！？]/).filter(Boolean)[0]?.slice(0,45) || "协助推进项目任务并跟踪交付结果";
 export const executionIntent=(text:string)=>/帮我执行|执行任务|开始工作|帮我开发|帮我实现|帮我编写|运行任务|继续开发|execute the task|run the task|implement the/i.test(text);
 export function previewRoute(state:Workspace,bot:Bot,explicit?:string,_explicitEngine?:string):ExecutionRoute{
- const nodes=state.nodes.filter(isExecutionNode).sort((a,b)=>Number(b.type==="cloud")-Number(a.type==="cloud"));
+ const nodes=state.nodes.filter(isExecutionNode);
  const defaultKind=(n:Node)=>{const ready=n.agents.filter(a=>a.enabled&&a.ready!==false&&a.runnable!==false);return ready.find(a=>a.kind===n.default_worker_engine)?.kind||(ready.length===1?ready[0].kind:n.default_worker_engine||"");};
- const options=nodes.filter(n=>n.online&&n.agents.some(a=>a.kind===defaultKind(n)&&a.enabled&&a.ready!==false&&a.runnable!==false)).map(n=>({id:n.node_id,name:nodeDisplayName(n),online:true,recommended:n.type==="cloud",engines:[defaultKind(n)]}));
+ const options=nodes.filter(n=>n.online&&n.agents.some(a=>a.kind===defaultKind(n)&&a.enabled&&a.ready!==false&&a.runnable!==false)).map(n=>({id:n.node_id,name:nodeDisplayName(n),online:true,engines:[defaultKind(n)]}));
  const selected=explicit?nodes.find(n=>n.node_id===explicit):nodes.length===1?nodes[0]:nodes.find(n=>n.node_id===bot.last_node_id);
  if(!selected)return{status:"select_node",message:"请选择本次设备。",options};
  const result={node_id:selected.node_id,node_name:nodeDisplayName(selected)};

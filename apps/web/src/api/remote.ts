@@ -10,7 +10,7 @@ import { replySource } from "./chatReply";
 import { searchParams, type SearchResult } from "./search";
 import { publicWorkspace } from "./publicWorkspace";
 import { normalizeSkillMetadata } from "./skillSearch";
-import { quotaErrorMessage, quotaExceededCode } from "./cloudStorage";
+import { quotaErrorMessage, quotaExceededCode } from "./storage";
 import { attachmentErrorMessage } from "./attachments";
 import {
   clearUserAvatarCache,
@@ -65,7 +65,6 @@ import { recentSessions } from "./sessions";
 import { mergeChatReceipt, mergeSessionDelta, mergeMessageChanges } from "./workspaceSync";
 import { parseResourceCard, reconcileResources } from "./messageResources";
 import { subscribeWorkspace } from "./notifications";
-import type { CloudSetup } from "./cloudAgents";
 import { deviceEngineNames } from "./agentModels";
 import type { MemberConnector, MemberConnectorResult, MemberConnectorStatus, ConnectorTestResult, ProbeNodeAgentsResult } from "./types";
 import { mcpClient, mcpPath } from "./mcp";
@@ -77,7 +76,6 @@ type Row = { id: string; [key: string]: any }; // API wire rows are normalized a
 type WorkspaceSnapshot = {
   host_schema_version?: unknown;
   default_upload_node_id?: string | null;
-  cloud_setup?: CloudSetup | null;
   profile?: UserProfile;
   tasks?: TaskProjection["tasks"];
   bots?: Row[]; projects?: Row[]; groups?: Row[]; skills?: Row[]; nodes?: Row[];
@@ -90,7 +88,7 @@ const mapMessage = (m: Row): Message => ({awaiting_claim:m.awaiting_claim,client
   reply_kind:m.reply_kind,quote:m.quote,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
   task_card:m.task_card??undefined,secret_export_card:m.secret_export_card??undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card?.kind==="project-bootstrap"?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
-const mapSession = (row: Row): Session => ({session_id:row.id,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,chat:row.chat,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
+const mapSession = (row: Row): Session => ({session_id:row.id,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
 const publicModels = (rows: unknown): AgentModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
 const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,supports_chat:p.supports_chat===true,...(typeof p.interactive_approval==="boolean"?{interactive_approval:p.interactive_approval}:{}),found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,...(p.managed===true?{managed:true,latest_version:p.latest_version,reason:p.reason,progress:p.progress}:{}),status:["available","unavailable","not_installed","ready","needs_login","update_available","update_required"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
 // The skill write endpoints may return skill_id while snapshots use id.
@@ -141,16 +139,15 @@ export function createRemoteApi(base: string): SkiffApi {
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<T> {
-    const modelRequest = path==="/api/v1/chat-resources" || (!!body && typeof body==="object" && "chat" in body) || /^\/api\/v1\/cloud\/(?:agents(?:\/|\?|$)|preferences$)/.test(path);
     const nodeAction = /^\/api\/v1\/nodes\/[^/]+\/(?:update|agents\/[^/]+\/reset-credits(?:\/consume)?)$/.test(path);
     if(nodeAction)signal=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(30_000)]);
-    const protectedRequest = modelRequest || path.startsWith(mcpPath);
-    const personalCloud = protectedRequest || path.startsWith("/api/v1/secrets") || /^\/api\/v1\/nodes\/[^/]+\/tools(?:\/|$)/.test(path);
+    const protectedRequest = path.startsWith(mcpPath);
+    const sensitive = protectedRequest || path.startsWith("/api/v1/secrets") || /^\/api\/v1\/nodes\/[^/]+\/tools(?:\/|$)/.test(path);
     const r = await authorizedFetch(base.replace(/\/$/, "") + path, {
       method,
-      signal: path.startsWith("/api/v1/cloud/agents") ? AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(35_000)]) : signal,
+      signal,
       ...(nodeAction || path.endsWith("/chat") || path.includes("/messages?client_message_id=") ? {cache:"no-store",redirect:"error"} as const : {}),
-      ...(personalCloud ? {cache:"no-store",redirect:"error",keepalive:path.endsWith("/cancel")} as const : {}),
+      ...(sensitive ? {cache:"no-store",redirect:"error",keepalive:path.endsWith("/cancel")} as const : {}),
       ...((path.startsWith("/api/v1/workspace")||path.startsWith("/api/v1/bots")||path.startsWith("/api/v1/search?")||path==="/api/v1/me/profile"||path==="/api/me")?{cache:"no-store" as const}:{}),
       headers: {
         Accept: "application/json",
@@ -164,8 +161,8 @@ export function createRemoteApi(base: string): SkiffApi {
     if (!r.ok) {
       const response = await r.json().catch(() => ({}));
       // Do not carry arbitrary CLI/provider diagnostics into client errors.
-      if (personalCloud)
-        throw new RemoteRequestError("Cloud agent request failed",r.status,undefined,typeof response?.code === "string" ? response.code : undefined);
+      if (sensitive)
+        throw new RemoteRequestError(copy("请求失败", "Request failed"),r.status,undefined,typeof response?.code === "string" ? response.code : undefined);
       if (path.endsWith("/chat")) {
         const gatewayCodes=["bad_gateway","identity_unavailable","protection_state_unavailable","rate_limit_exceeded",
           "concurrency_limit_exceeded","duplicate_request_limit_exceeded","request_body_too_large","insufficient_scope",
@@ -182,8 +179,6 @@ export function createRemoteApi(base: string): SkiffApi {
         throw new RemoteRequestError(copy("审批已超时，请重新发起。", "Approval timed out. Please request again."),r.status,response.message_id,response.code);
       throw new RemoteRequestError(quotaErrorMessage(response.code) || attachmentErrorMessage(response.code) || response.message || response.error || copy("服务请求失败 (", "Request failed (") + r.status + ")",r.status,response.message_id,response.code,response.status);
     }
-    if(path==="/api/v1/cloud/preferences"&&body&&typeof body==="object"&&"agent" in body&&r.status!==204)
-      throw new RemoteRequestError("Invalid agent response",r.status);
     if(nodeAction&&path.endsWith("/update")&&r.status!==202)throw new RemoteRequestError("Invalid update response",r.status);
     return r.status === 204 ? (undefined as T) : ((await r.json()) as T);
   }
@@ -488,8 +483,6 @@ export function createRemoteApi(base: string): SkiffApi {
       supports_remote_desktop: n.supports_remote_desktop===true,
       mcp_capabilities: n.mcp_capabilities || [],
       owned: n.owned===true,
-      storage_used_bytes: typeof n.storage_used_bytes === "number" ? n.storage_used_bytes : undefined,
-      storage_quota_bytes: typeof n.storage_quota_bytes === "number" ? n.storage_quota_bytes : undefined,
       metrics: n.metrics ?? undefined,
       working_folders: n.working_folders,
       default_worker_engine: n.default_worker_engine || null,
@@ -513,7 +506,7 @@ export function createRemoteApi(base: string): SkiffApi {
     }
     const mappedBots:Bot[]=bots?bots.map(b=>({
       connectors: Array.isArray(b.connectors) ? b.connectors as MemberConnector[] : [],
-      bot_id:b.id,chat:b.chat,chat_engine:b.chat_engine,chat_model:b.chat_model,chat_thinking:b.chat_thinking,kind:b.kind,project_relations:b.project_relations||[],last_node_id:b.last_node_id,last_engine:b.last_engine||null,role_type:b.role_type,deleting_at:b.deleting_at??null,
+      bot_id:b.id,chat_engine:b.chat_engine,chat_model:b.chat_model,chat_thinking:b.chat_thinking,kind:b.kind,project_relations:b.project_relations||[],last_node_id:b.last_node_id,last_engine:b.last_engine||null,role_type:b.role_type,deleting_at:b.deleting_at??null,
       name:b.name,summary:b.summary||"",avatar:b.avatar,avatar_file_id:b.avatar_file_id,avatar_filename:b.avatar_filename,color:"teal",soul:b.persona,skill_ids:b.skill_ids||[],
     })):previous.bots;
     const mappedProjects: Project[] = projects?await Promise.all(
@@ -542,7 +535,6 @@ export function createRemoteApi(base: string): SkiffApi {
     signal?.throwIfAborted();
     const next:Workspace = {
       account,
-      cloud_setup: null,
       profile,
       default_upload_node_id:hostState?.default_upload_node_id ?? null,
       avatar_pool,
@@ -646,6 +638,8 @@ export function createRemoteApi(base: string): SkiffApi {
     if ("node_id" in a && a.type.startsWith("node.") && a.type!=="node.rename" && a.node_id) requirePhysical(a.node_id);
     if ("node_id" in a && a.node_id && (a.type.startsWith("node.agent.") || a.type==="node.default-worker"))
       requireHostCapability(a.node_id,"configure_agents");
+    if ((a.type==="bot.profile" || a.type==="session.state") && "chat" in a.patch)
+      throw Error(copy("请重新选择对话模型","Select the chat model again"));
     switch (a.type) {
       case "account.upload-target":
         if (accountGeneration!==authGeneration() || !hosts.confirmed?.nodes.some(n=>n.node_id===a.node_id && n.owned &&
@@ -663,7 +657,6 @@ export function createRemoteApi(base: string): SkiffApi {
       case "project.create": {const saved=await write("/projects","POST",a.data);created_id=saved.id;break;}
       case "group.create": {const saved=await write("/project-groups","POST",a.data);created_id=saved.id;break;}
       case "bot.profile":
-        if ("chat" in a.patch) throw Error(copy("请重新选择对话模型","Select the chat model again"));
         await write("/bots/" + encodeURIComponent(a.bot_id), "PATCH", a.patch); break;
       case "bot.save": {
         const b = a.bot,
@@ -844,13 +837,6 @@ export function createRemoteApi(base: string): SkiffApi {
         throw new DOMException("Expired memory lease","AbortError");
       return readHostMemory(base,lease,signal,entry);
     },
-    async tokenUsage(days,signal) {
-      const identity=authIdentity();
-      const tz=systemZone();
-      const usage=await request<import("./models").TokenUsage>(path("/me/token-usage?days="+days+(tz?"&tz="+encodeURIComponent(tz):"")), "GET", undefined, signal);
-      if (identity!==authIdentity()) throw new DOMException("Account changed","AbortError");
-      return usage;
-    },
     mcp: mcpClient(async <T>(path:string,method:string,body?:unknown,signal?:AbortSignal)=>{
       const identity=authIdentity();
       if (!identity || (cacheIdentity && identity!==cacheIdentity)) throw new RemoteRequestError("Account changed",401);
@@ -954,12 +940,6 @@ export function createRemoteApi(base: string): SkiffApi {
     getDeviceToolLogin: (node,id,signal) => request(toolPath(node)+"/login/"+encodeURIComponent(id),"GET",undefined,signal),
     cancelDeviceToolLogin: (node,id) => request(toolPath(node)+"/login/"+encodeURIComponent(id)+"/cancel","POST"),
     logoutDeviceTool: (node,tool) => request(toolPath(node)+"/"+encodeURIComponent(tool),"DELETE"),
-    executionAgents: signal => request("/api/v1/cloud/agents?view=execution","GET",undefined,signal),
-    updateExecutionAgent: agent => request("/api/v1/cloud/preferences","PATCH",{agent},AbortSignal.timeout(35_000)),
-    listCloudAgents: (signal,botId) => request("/api/v1/cloud/agents"+(botId?"?bot_id="+encodeURIComponent(botId):""),"GET",undefined,signal),
-    cloudModels: (id,signal,refresh) => request("/api/v1/cloud/agents?account_id="+encodeURIComponent(id)+(refresh?"&refresh=1":""),"GET",undefined,signal),
-    updateCloudPreferences: ({exec}) => request("/api/v1/cloud/preferences","PATCH",{exec}),
-    chatResources: signal => request("/api/v1/chat-resources","GET",undefined,signal),
     async triggerNodeUpdate(nodeId) {
       requirePhysical(nodeId);
       const result=await request<{node_id:string;status:"checking"}>(path("/nodes/"+encodeURIComponent(nodeId)+"/update"),"POST",{});
@@ -1020,22 +1000,6 @@ export function createRemoteApi(base: string): SkiffApi {
     deleteBotAsync: id => request(path("/bots/" + encodeURIComponent(id) + "?async=1"), "DELETE"),
     retryNotification: id => request(path("/notifications/" + encodeURIComponent(id) + "/retry"), "POST"),
     dismissNotification: id => request(path("/notifications/" + encodeURIComponent(id) + "/dismiss"), "POST"),
-    async uploadCloudFile(file, context) {
-      const form = new FormData();
-      form.append("file",file,file.name);
-      form.append("session_id",context.session_id);
-      if(context.bot_id)form.append("bot_id",context.bot_id);
-      form.append("client_upload_id",context.client_upload_id??crypto.randomUUID());
-      const send=()=>authorizedFetch(base.replace(/\/$/,"")+path("/cloud/uploads"),{method:"POST",body:form,redirect:"error"});
-      const identity=authIdentity();
-      const response=await send().catch(error=>{
-        if(!(error instanceof TypeError)||identity!==authIdentity())throw error;
-        return send();
-      });
-      const data=await response.json().catch(()=>({}));
-      if(!response.ok)throw new RemoteRequestError("Cloud upload failed",response.status,undefined,data.code);
-      return data;
-    },
     async uploadAttachment(file: File, context: AttachmentContext = {}) {
       const form = new FormData();
       if(!context.session_id)throw Error(copy("请先创建会话", "Start a chat first."));

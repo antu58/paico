@@ -88,7 +88,7 @@ it("updates before login and replaces sign-in on forced releases or HTTP 426", a
   const blocked: UpdateState = {origin, beta:false, status:"idle", required:true};
   act(() => publish(blocked));
   expect(host.querySelectorAll(".login-card button")).toHaveLength(1);
-  expect(host.querySelector(".cloud-window-bar")?.childElementCount).toBe(2);
+  expect(host.querySelector(".window-bar")?.childElementCount).toBe(2);
   for (const label of ["最小化", "关闭窗口"]) host.querySelector<HTMLButtonElement>(`.window-controls [aria-label="${label}"]`)!.click();
   expect(minimizeWindow).toHaveBeenCalledOnce();
   expect(closeWindow).toHaveBeenCalledOnce();

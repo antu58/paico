@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Download, FileText, RefreshCw, LoaderCircle, X } from "lucide-react";
 import type { Attachment, SkiffApi } from "../api/models";
 import type { AttachmentDraft } from "../api/attachmentDrafts";
-import { formatStorage } from "../api/cloudStorage";
+import { formatStorage } from "../api/storage";
 import { imageMimeTypes } from "../api/attachments";
 import { Modal } from "./overlays";
 

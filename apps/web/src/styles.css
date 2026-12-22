@@ -937,26 +937,6 @@ code {
 @media (min-width: 768px) {
   .app-shell.nodes-shell { --sidebar-width: 292px; }
 }
-.cloud-storage {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  min-width: 0;
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-}
-.cloud-storage-track { display:flex; height:6px; overflow:hidden; border-radius:3px; background:light-dark(#e5e7ee,#262a34); }
-.cloud-storage-track > span { min-width:3px; flex-basis:0; }
-.storage-color-0 { background:light-dark(#5e6ad2,#7b86f2); }
-.storage-color-1 { background:light-dark(#3b8f6e,#4eb38b); }
-.storage-legend .storage-color-2 { background:light-dark(#c7ccd6,#4c5260); }
-.storage-legend { display:flex; flex-wrap:wrap; gap:4px 10px; }
-.storage-legend span { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
-.storage-legend span:last-child { margin-left:auto; }
-.storage-legend i { width:6px; height:6px; border-radius:50%; }
-.cloud-storage.warning .cloud-storage-hint { color:var(--amber); }
-.cloud-storage.full .cloud-storage-hint { color:var(--danger); }
 .avatar {
   position: relative;
   display: inline-flex;
@@ -3771,6 +3751,18 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .update-progress progress { flex: 1; min-width: 0; margin: 0; }
 @media (pointer: coarse) { .app-update .notification-actions button { min-height: 44px; } }
 .notification-spinner { animation: session-ring-spin 1s linear infinite; }
+.window-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 14px;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+  -webkit-app-region: drag;
+}
+.window-bar > span { padding-inline: 10px; }
 .window-controls { display: flex; align-items: center; flex: none; gap: 2px; -webkit-app-region: no-drag; }
 .window-controls-divider { height: 19px; width: 1px; background: var(--hairline); margin: 0 5px 0 3px; }
 .window-controls .window-close:hover { color: var(--danger); background: var(--danger-bg); }
@@ -5146,24 +5138,8 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
   .task-detail .task-state { gap:3px; padding-inline:4px; }
 }
 .device-empty-guide { text-wrap: balance; }
-.cloud-computer .device-tool { border:0; background:transparent; padding:0; margin:0; }
-.cloud-computer .device-tool-name { flex-flow:column nowrap; align-items:stretch; }
-.cloud-computer .device-tool-account { max-width:100%; }
-.storage-used { font-size:14px; font-weight:500; color:var(--text); }
-@media(max-width:767px) {
-  .cloud-computer .node-detail-scroll { scrollbar-gutter:auto; background:var(--profile-bg); padding:14px 15px 32px; }
-  .cloud-computer .node-detail-main > .section { border:0; padding:0; margin-bottom:18px; }
-  .cloud-computer .node-detail-main > .section .section-heading { margin:0 3px 8px; }
-  .cloud-computer .section-heading h3 { font-size:13px; color:var(--muted); }
-  .cloud-computer .device-tool { background:var(--profile-card); border-radius:16px; padding:0 15px; }
-  .cloud-computer .cloud-storage { background:var(--profile-card); border-radius:16px; padding:15px; }
-  .cloud-computer .storage-used { font-size:15px; }
-  .cloud-computer .device-tool { min-height:72px; }
-  .cloud-computer .device-tool button { min-height:44px; }
-}
-
 /* Shared inset surfaces for profile pages and the compact device list. */
-.phone-pai, .maintenance-modal, .profile-canvas, .device-sidebar, .device-list-page, .cloud-computer, .chatgpt-login, .account-options {
+.phone-pai, .maintenance-modal, .profile-canvas, .device-sidebar, .device-list-page, .account-options {
   --profile-bg: light-dark(#f3f4f7, #0d0f13);
   --profile-card: light-dark(#fff, #181b22);
   --profile-track: light-dark(#ecedf2, #232731);
@@ -5358,11 +5334,8 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .pai-setting > svg { margin-top: 17px; }
 .bot-panel.phone-pai .pai-setting .section { padding: 0; border: 0; }
 .phone-pai .pai-setting:not(:first-child) .section, .phone-pai :is(.compact-row, .member-connector) { border-top: 1px solid var(--profile-separator); border-bottom: 0; }
-.phone-pai .pai-config :is(.section-heading, .cloud-choice) { min-height: 55px; margin: 0; }
-.phone-pai .pai-config :is(.section-heading h3, .cloud-choice) { color: var(--text); font-size: 16px; font-weight: 450; }
-.phone-pai .cloud-choice :is(small, svg) { color: var(--muted); }
-.phone-pai .cloud-choice small { font-weight: 400; font-size: 15px; text-align: right; white-space: normal; overflow-wrap: anywhere; }
-.phone-pai .cloud-choice :is(span, svg) { flex: none; }
+.phone-pai .pai-config .section-heading { min-height: 55px; margin: 0; }
+.phone-pai .pai-config .section-heading h3 { color: var(--text); font-size: 16px; font-weight: 450; }
 .phone-pai .pai-config .section-heading .icon-button { display: inline-flex; justify-content: flex-end; width: auto; gap: 4px; font-size: 14px; color: var(--rail-active-fg); }
 .phone-pai .pai-config .compact-row span { overflow-wrap: anywhere; }
 .phone-pai .pai-project-title { margin: 20px 5px 10px; font-size: 14px; font-weight: 500; color: var(--muted); }

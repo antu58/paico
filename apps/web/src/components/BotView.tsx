@@ -1108,7 +1108,7 @@ export function BotView({
               <button type="button" className="quote-cancel" aria-label={zh?"取消引用":"Cancel quote"} onClick={()=>{composerDraft?.setReply?.();composerInput.current?.focus();}}><X size={14} aria-hidden/></button>
             </div>}
             <DraftAttachments lang={lang} drafts={attachmentDrafts} api={attachmentApi} disabled={composerDisabled} remove={removeAttachment}>
-              {localFileDraft&&localFiles.length>0&&<DraftLocalFiles draft={localFileDraft} lang={lang} disabled={composerDisabled}/>}
+              {localFileDraft&&localFiles.length>0&&<DraftLocalFiles localNodeId={localNode?.node_id} draft={localFileDraft} lang={lang} disabled={composerDisabled}/>}
             </DraftAttachments>
             <textarea
               ref={composerInput}

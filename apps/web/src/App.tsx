@@ -58,7 +58,7 @@ import { clearUserAvatarCache, prepareUserAvatarUpload } from "./api/userAvatar"
 import { p2pFailure, type Transfer } from "./api/nodeCapabilities";
 import { AuthRequestError, clearDeletedAccount, desktopAuthIdentity, getDesktopAuthState, isDesktopAuthRestoring, retryDesktopAuthRestore, startAuthRefresh, validAuth, authIdentity } from "./api/auth";
 import { cleanClientError, type RunnerNotice } from "./api/clientErrors";
-import { quotaErrorMessage } from "./api/cloudStorage";
+import { quotaErrorMessage } from "./api/storage";
 import { attachmentErrorMessage } from "./api/attachments";
 import {
   defaultSession,

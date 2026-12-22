@@ -53,7 +53,8 @@ const byLabel = (label:string) => document.querySelector<HTMLButtonElement>(`but
 const openMenu = () => act(async()=>byLabel("More device actions")!.click());
 
 it("mounts only a read-only managed node, with no old storage, catalog, CLI or write controls",async()=>{
-  const catalog = vi.spyOn(api,"executionAgents");
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch",fetcher);
   const tools = vi.spyOn(api,"listDeviceTools");
   const sample = http.managed.body;
   const node = sample.nodes[0];
@@ -64,7 +65,8 @@ it("mounts only a read-only managed node, with no old storage, catalog, CLI or w
   expect(text()).toContain("Studio");
   expect(text()).not.toContain(node.agents[0].name);
   expect(text()?.match(/Test details/g)).toHaveLength(1);
-  publish(sample);
+  publish({...sample,nodes:[{...node,owned:true}]});
+  expect(document.querySelectorAll(".agent-compact-row")).toHaveLength(node.agents.length);
   expect(text()).toContain(node.agents[0].name);
   expect(text()).not.toContain("Test details");
   publish({...sample,onboarding:{...sample.onboarding,extensions:{node_detail:true}}});
@@ -78,7 +80,7 @@ it("mounts only a read-only managed node, with no old storage, catalog, CLI or w
   expect(text()).not.toContain("Test details");
   expect(text()).not.toMatch(/Codex|Personal Cloud Space|Default|Sign in/);
   expect(document.querySelector("button,select")).toBeNull();
-  expect(catalog).not.toHaveBeenCalled();
+  expect(fetcher).not.toHaveBeenCalled();
   expect(tools).not.toHaveBeenCalled();
   act(()=>sync.connection(false));
   expect(text()).toContain("Checking…");

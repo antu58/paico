@@ -63,9 +63,6 @@ export interface DesktopBridge {
   refreshAuthSession?(token?:string):Promise<AuthSession|null>;
   clearAuthSession?():Promise<void>;
   onAuthSession?(listener:(value:AuthSession|null)=>void):()=>void;
-  waitCloudCallback?(url:string,expires:number):Promise<string|undefined>;
-  closeCloudCallback?():Promise<void>;
-  openCloudAuthorization?(url:string):Promise<boolean>;
   onWindowHidden?(listener:()=>void):()=>void;
   viewIdle?():Promise<number>;
   onViewChange?(listener:(awake:boolean)=>void):()=>void;

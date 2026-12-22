@@ -65,7 +65,7 @@ export function AgentSummary({device,lang}: {device: Device; lang: Lang}) {
   </Section>;
 }
 
-// Read-only projections never mount the legacy cloud clients or physical command handlers.
+// Read-only projections never mount physical command handlers.
 export function DeviceSummary({node,device,lang,mobile,notificationEntry,openList}: {
   node: Node; device?: Device; lang: Lang; mobile?: boolean; notificationEntry?: React.ReactNode; openList: () => void;
 }) {
