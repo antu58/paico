@@ -66,7 +66,6 @@ func TestSharedProjectMinimalProjection(t *testing.T) {
 	f := newCollaborationFixture(t)
 	user, bot := f.p.UserID, f.bots[0]
 	seedPrivateTasks(t, f.a, f.p, bot)
-	exec(f.ctx, f.a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, f.project, bot)
 	exec(f.ctx, f.a.db, "UPDATE projects SET context_note=$2 WHERE id=$1", f.project, privateTaskMark)
 	exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,bot_id,session_id,title,description,summary,status,project_id) VALUES($1,$2,$3,$4,$5,$5,$5,'done',$6)", user, id(), bot, f.origin, privateTaskMark, f.project)
 	c := f.a.calls[f.sender]
@@ -97,7 +96,6 @@ func TestDeviceReceiptTaskAttachment(t *testing.T) {
 			f, _, mid := personalFixture(t)
 			ctx, db := f.ctx, f.a.db
 			exec(ctx, db, "UPDATE bots SET name='  开发Pai  ' WHERE id=$1", f.bots[1])
-			exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, f.bots[0])
 			dispatch := memoryDeviceDispatcher(t, f, mid)
 			worker := dispatch("核对数据")
 			exec(ctx, db, "UPDATE workers SET status='succeeded',log_summary='核对完成' WHERE id=$1", worker)

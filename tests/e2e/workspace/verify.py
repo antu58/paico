@@ -54,7 +54,7 @@ def verify(owner, other, node):
     created = request("/bots/first", "POST", {"name":"Ella","host_node_id":node}, 200)
     assert created["replayed"]
     bots = request("/bots")
-    assert len(bots) == 1 and bots[0]["kind"] == "secretary" and bots[0]["project_relations"] == []
+    assert len(bots) == 1 and bots[0]["kind"] == "secretary"
     secretary = bots[0]["id"]
     snapshot=request("/workspace")
     assert set(snapshot)>={"bots","projects","groups","skills","nodes","workers","sessions","tasks"}
@@ -93,9 +93,9 @@ def verify(owner, other, node):
     request("/projects", "POST", {"description": "a"}, 400)
     check("OIDC user isolation, protected secretary, independent members")
 
-    p1 = request("/projects", "POST", {"name":"独立项目 A","member_relations":[{"bot_id":member["id"],"relation_description":"研发"}]}, 201)
-    p2 = request("/projects", "POST", {"name":"独立项目 B","bot_ids":[peer["id"]]},201)
-    assert "node_ids" not in p1 and p1["bot_ids"] == [member["id"]]
+    p1 = request("/projects", "POST", {"name":"独立项目 A"}, 201)
+    p2 = request("/projects", "POST", {"name":"独立项目 B"}, 201)
+    assert "node_ids" not in p1
     assert len(request("/bots")) == 3
     changed = request("/projects/"+p1["id"],"PATCH",{"name":"项目 A 改名","context_note":"# 共享信息"})
     assert changed["code"] == p1["code"] and changed["context_note"] == "# 共享信息"
@@ -106,10 +106,10 @@ def verify(owner, other, node):
     g = request("/project-groups", "POST", {"name":"测试项目组","project_ids":[p1["id"],p2["id"]]},201)
     assert set(g["project_ids"]) == {p1["id"], p2["id"]}
     lookup = request("/bots/"+member["id"]+"/collaborators")
-    assert lookup["resolved_scope"] == "project_group" and peer["id"] in {b["bot_id"] for b in lookup["items"]}
+    assert lookup["resolved_scope"] == "global" and peer["id"] in {b["bot_id"] for b in lookup["items"]}
     request("/project-groups/"+g["id"],"DELETE",expected=204)
     assert request("/projects/"+p1["id"])["group_id"] is None
-    check("independent projects, immutable codes, group lookup, obsolete node binding rejected")
+    check("independent projects, immutable codes, account lookup, obsolete node binding rejected")
 
     member_api = "/bots/" + member["id"]
     sid = request(member_api + "/sessions", "POST", {"title": "本机验收"}, 201)["id"]

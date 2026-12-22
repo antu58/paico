@@ -182,7 +182,7 @@ func TestQuotedQuestionRaceAndApprovalFence(t *testing.T) {
 	f.tool(f.sender, "ask_project_task", map[string]any{"question": "Which format?"}, 200)
 	var question, task string
 	must(f.a.db.QueryRow("SELECT id,task_id FROM decisions WHERE session_id=$1", api.session).Scan(&question, &task))
-	for _, kind := range []string{"agent-approval", "workspace-action", "project-relation", "execution-route", "worker-decision"} {
+	for _, kind := range []string{"agent-approval", "workspace-action", "execution-route", "worker-decision"} {
 		activity := id()
 		tx(f.ctx, f.a.db, func(q *sql.Tx) {
 			insertDecision(f.ctx, q, f.p.UserID, api.session, f.turn, task, activity, "approve?", map[string]any{"kind": kind, "worker_decision": map[string]any{"kind": "permission", "allow_custom_input": true}}, nil, nil)
@@ -210,7 +210,7 @@ func TestQuotedQuestionRaceAndApprovalFence(t *testing.T) {
 	if codes[202] != 1 || codes[409] != 1 {
 		t.Fatal(codes)
 	}
-	f.fact(`SELECT FROM decisions WHERE task_id=$1 AND status='pending' HAVING count(*)=5`, task)
+	f.fact(`SELECT FROM decisions WHERE task_id=$1 AND status='pending' HAVING count(*)=4`, task)
 	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND needs_you`, api.session)
 	f.fact(`SELECT FROM session_messages WHERE queue_input->>'quoted_message_id'=$1 HAVING count(*)=1`, question)
 }

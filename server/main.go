@@ -452,13 +452,9 @@ func (a *app) projectAccess(ctx context.Context, q querier, p actor, project str
 	return exists(ctx, q, "SELECT FROM projects WHERE user_id=$1 AND id=$2", p.UserID, project)
 }
 
-const projectFocus = `(EXISTS(SELECT FROM project_bots pb WHERE (pb.user_id,pb.project_id,pb.bot_id)=(x.user_id,x.id,$3))
- OR EXISTS(SELECT FROM project_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(x.user_id,x.group_id,$3)))`
-
 func (a *app) sharedProjectAccess(ctx context.Context, q querier, p actor, project, bot string) bool {
 	return exists(ctx, q, `SELECT FROM projects x JOIN bots b ON b.user_id=x.user_id
- WHERE x.user_id=$1 AND x.id=$2 AND b.id=$3 AND b.deleted_at IS NULL AND b.deleting_at IS NULL
- AND (b.kind='secretary' OR `+projectFocus+")", p.UserID, project, bot)
+ WHERE x.user_id=$1 AND x.id=$2 AND b.id=$3 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, p.UserID, project, bot)
 }
 func (a *app) botAccess(ctx context.Context, q querier, p actor, bot string) bool {
 	return exists(ctx, q, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot)
@@ -552,7 +548,6 @@ func (a *app) routes() []route {
 	add("GET", base+"/projects/{id}/active-tasks", "listProjectActiveTasks", a.listProjectActiveTasks)
 	add("GET", base+"/projects/{id}/nodes", "listProjectNodes", a.projectNodes)
 	add("PATCH", base+"/projects/{id}/nodes/{nodeId}", "updateProjectNodeRelation", a.projectNodes)
-	add("POST", base+"/sessions/{id}/project-relation", "answerProjectRelation", a.answerProjectRelation)
 	add("GET", base+"/bots/{id}/collaborators", "lookupBots", a.collaborators)
 	add("GET", base+"/bots/{id}/execution-route", "resolveExecutionRoute", a.executionRouteHTTP)
 	add("POST", base+"/sessions/{id}/execution", "confirmExecution", a.confirmExecution)

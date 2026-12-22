@@ -169,13 +169,13 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 				return
 			}
 			result = map[string]any{"collaboration": collaborationRow(ctx, t, user, key)}
-			result["in_flight"] = many(ctx, t, collaborationSelect+` AND c.id<>$2 AND c.status IN `+cardActive+` AND (c.to_bot_id=$3 OR ($4<>'' AND c.project_id=$4)) ORDER BY c.created_at,c.id`, user, key, to, project)
+			result["in_flight"] = many(ctx, t, collaborationSelect+` AND c.id<>$2 AND c.status IN `+cardActive+` AND c.project_id=$3 AND EXISTS(SELECT FROM items i WHERE (i.user_id,i.id,i.project_id)=(c.user_id,c.task_id,$3)) ORDER BY c.created_at,c.id`, user, key, project)
 		}
 		receipt := toolIntent(ctx)
 		if saved := receipt.lookup(ctx, t); saved != "" {
 			var project string
-			err := t.QueryRowContext(ctx, `SELECT coalesce(c.project_id,''),c.to_bot_id FROM task_cards c JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
-              WHERE c.user_id=$1 AND c.id=$2 AND c.from_bot_id=$3 AND c.origin_session_id=$4 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, user, saved, call.Bot, call.Session).Scan(&project, &to)
+			err := t.QueryRowContext(ctx, `SELECT coalesce(c.project_id,'') FROM task_cards c JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
+              WHERE c.user_id=$1 AND c.id=$2 AND c.from_bot_id=$3 AND c.origin_session_id=$4 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, user, saved, call.Bot, call.Session).Scan(&project)
 			require(err != sql.ErrNoRows, 403, "collaboration access denied")
 			must(err)
 			projectResult(saved, project)

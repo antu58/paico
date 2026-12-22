@@ -207,7 +207,7 @@ func TestSkillsReadReference(t *testing.T) {
 	must(a.db.QueryRow("SELECT id FROM skills WHERE user_id=$1 AND builtin LIMIT 1", user).Scan(&builtin))
 	read(builtin, "references/note.md", 404)
 	other := a.initUser(ctx, "other-owner")
-	raw, status := a.copyRecommended(ctx, actor{UserID: other, Subject: "other-owner"}, recID, "", input{}, "")
+	raw, status := a.copyRecommended(ctx, actor{UserID: other, Subject: "other-owner"}, recID, input{})
 	if status != 201 {
 		t.Fatal(status)
 	}

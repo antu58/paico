@@ -182,7 +182,6 @@ func TestOneWayCollaborationTargetsAnActiveTask(t *testing.T) {
 	d := f.a.collaborationDispatcher()
 	target := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[1], "Original task")
 	task := id()
-	exec(f.ctx, f.a.db, `INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3),($1,$2,$4)`, f.p.UserID, f.project, f.bots[0], f.bots[1])
 	exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,project_id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,$5,'Existing task','doing')`, f.p.UserID, task, f.project, f.bots[1], target)
 	order := f.send(f.sender, "", map[string]any{"target_task_id": task, "expect_reply": false}, 202)["collaboration"].(map[string]any)
 	if order["target_session_id"] != target || order["expect_reply"] != false {

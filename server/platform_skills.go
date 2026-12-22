@@ -255,11 +255,11 @@ func (a *app) installRecommendedSkill(w http.ResponseWriter, r *http.Request) {
 	if r.Body != http.NoBody && r.ContentLength != 0 {
 		i = readInput(w, r)
 	}
-	result, status := a.copyRecommended(r.Context(), who(r), safeID(r.PathValue("id")), "", i, "")
+	result, status := a.copyRecommended(r.Context(), who(r), safeID(r.PathValue("id")), i)
 	jsonOut(w, status, result)
 }
 
-func (a *app) copyRecommended(ctx context.Context, p actor, key, slug string, i input, bot string) (json.RawMessage, int) {
+func (a *app) copyRecommended(ctx context.Context, p actor, key string, i input) (json.RawMessage, int) {
 	a.platformSkillMu.Lock()
 	defer a.platformSkillMu.Unlock()
 	var newID string
@@ -271,15 +271,9 @@ func (a *app) copyRecommended(ctx context.Context, p actor, key, slug string, i 
 		require(a.owner(ctx, t, p), 403, "owner access required")
 		recheckWorkspaceTurn(ctx, t)
 		var spec recommendedSkill
-		must(json.Unmarshal(one(ctx, t, "SELECT "+recommendedColumns+",r.content FROM recommended_skills r WHERE enabled AND (($1<>'' AND id=$1) OR ($1='' AND slug=$2)) FOR SHARE", key, slug), &spec))
-		if bot != "" {
-			require(a.botAccess(ctx, t, p, safeID(bot)), 404, "Pai not found")
-		}
+		must(json.Unmarshal(one(ctx, t, "SELECT "+recommendedColumns+",r.content FROM recommended_skills r WHERE enabled AND id=$1 FOR SHARE", key), &spec))
 		err := t.QueryRowContext(ctx, "SELECT id FROM skills WHERE user_id=$1 AND recommended_skill_id=$2 AND deleted_at IS NULL", p.UserID, spec.ID).Scan(&newID)
 		if err == nil {
-			if bot != "" {
-				exec(ctx, t, "INSERT INTO bot_skills(user_id,bot_id,skill_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", p.UserID, bot, newID)
-			}
 			status = 200
 			result = one(ctx, t, skillSelect+" AND s.id=$2", p.UserID, newID)
 			return
@@ -297,9 +291,6 @@ func (a *app) copyRecommended(ctx context.Context, p actor, key, slug string, i 
 		parent := skillDirectory(a.root, p.UserID, "skill-files", newID)
 		onTransactionRollback(t, func() { _ = os.RemoveAll(parent) })
 		cleanup = replaceSkillFiles(t, parent, "1", files)
-		if bot != "" {
-			exec(ctx, t, "INSERT INTO bot_skills(user_id,bot_id,skill_id) VALUES($1,$2,$3)", p.UserID, bot, newID)
-		}
 		result = one(ctx, t, skillSelect+" AND s.id=$2", p.UserID, newID)
 	})
 	if cleanup != nil {

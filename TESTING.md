@@ -132,6 +132,8 @@ go test -race -count=1 ./packages/host ./node-runner -run '^Test(Host.*|ServerEn
 npm --prefix apps/web test -- src/components/McpDialog.test.tsx -t 'retries list failures'
 ```
 
+**技能、远程 MCP 与项目任务**：隔离 PostgreSQL 下运行 `go test -race -count=1 ./server -run '^Test(OwnerSkillActions|MCPResourceAndActions|ToolGrantCeiling|HostLoop|FlexibleProjectsAndLookup|ProjectCollaborationContextIsolation|EllaCreatePaiInOwnerTurn)$'`。覆盖直发授权、跨账号拒绝、凭据保护、超限提示、项目共享说明和协作隔离；动作契约用 Node 24 执行 `node --test runtime/bot-runtime/{host,skiff-mcp}.test.mjs`。
+
 **改共享 `findActions` 分页**：选[运行时测试](runtime/bot-runtime/skiff-mcp.test.mjs)两条，覆盖内置动作排序与翻页、远程 MCP 混排与停用，不跑管理界面。
 
 ```sh

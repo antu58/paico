@@ -68,7 +68,6 @@ func TestPreferenceAndPrivateStorageIsolation(t *testing.T) {
 		return a.preferences.running == 0
 	})
 	f.fact("SELECT 1 FROM bots WHERE id=$1 AND last_node_id='desk' AND last_engine='claude'", f.bots[0])
-	_ = a.projectNotes(f.ctx, a.db, f.p.UserID, f.bots[0])
 	if _, err := os.Stat(filepath.Join(dir, "MEMORY.md")); !os.IsNotExist(err) {
 		t.Fatal("Core wrote personal memory")
 	}

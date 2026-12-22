@@ -137,6 +137,12 @@ func hostLoop(t *testing.T, drop bool) {
 			return "", nil, ctx.Err()
 		}
 		if strings.Contains(string(d.Input), "create on E2") {
+			for _, name := range []string{"list_skills", "list_mcp_servers"} {
+				v, e := tool(protocol.ToolCallPayload{Tool: name, OperationID: digest(name + d.MessageID), Args: json.RawMessage(`{}`)})
+				if e != nil || !v.OK || !strings.Contains(string(v.Result), "items") {
+					return "", nil, errors.New("missing owner tools")
+				}
+			}
 			v, e := tool(protocol.ToolCallPayload{Tool: "create_pai", OperationID: digest(d.MessageID), Args: json.RawMessage(`{"name":"小乔","summary":"翻译","persona":"双语","host_node_id":"E2"}`)})
 			if e != nil || !v.OK {
 				return "", nil, errors.New("creation denied")
@@ -502,6 +508,16 @@ func hostLoop(t *testing.T, drop bool) {
 	queueEventually(t, func() bool {
 		return starts.Load() == 5 && exists(ctx, a.db, `SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL`, session)
 	})
+	skill := a.createSkill(ctx, p, id(), input{"name": jsonString("large"), "content": jsonString(strings.Repeat("x", 300<<10))})
+	a.setBotSkill(ctx, p, bot, skill, true)
+	send("large skill", 202)
+	queueEventually(t, func() bool {
+		return exists(ctx, a.db, `SELECT FROM session_messages m JOIN bot_sessions b ON b.id=m.session_id WHERE b.id=$1 AND b.active_turn_id IS NULL AND m.status='failed' AND m.error LIKE '%256 KiB%'`, session)
+	})
+	a.setBotSkill(ctx, p, bot, skill, false)
+	if starts.Load() != 5 {
+		t.Fatal("oversized input reached Host")
+	}
 	disable(200, "")
 	if a.hostBot(ctx, a.db, p, bot)["availability"] != "agent_unavailable" || snapshot()["onboarding"].(map[string]any)["stage"] != "complete" {
 		t.Fatal("removed history")

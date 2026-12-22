@@ -25,7 +25,6 @@ func TestActionBridgeReplay(t *testing.T) {
 	f.a.callsMu.Lock()
 	f.a.calls[f.sender] = c
 	f.a.callsMu.Unlock()
-	exec(f.ctx, f.a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, f.bots[0])
 	server := httptest.NewServer(f.a.toolTestHandler())
 	defer server.Close()
 	node, err := osExec.LookPath("node")
@@ -74,7 +73,6 @@ func (f *collaborationFixture) answerReview(approval, task, activity, choice str
 
 func TestCodexApprovalBoundOnce(t *testing.T) {
 	f := newCollaborationFixture(t)
-	exec(f.ctx, f.a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, f.bots[0])
 	token := f.sender
 	c := f.a.calls[token]
 	c.ChatEngine = "codex"

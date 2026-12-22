@@ -40,7 +40,7 @@ func TestBilingualSystemEvents(t *testing.T) {
 }
 
 func TestMemoryLanguageSwitch(t *testing.T) {
-	if !skippedLocation("Unlinked project location: folder") || containsHan(localizedNodePreference("en-US", "", "desk", "codex")) {
+	if containsHan(localizedNodePreference("en-US", "", "desk", "codex")) {
 		t.Fatal("device memory localization")
 	}
 }

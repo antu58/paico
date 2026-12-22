@@ -92,8 +92,7 @@ func TestProjectSecretSource(t *testing.T) {
 			c.SourceMessageID, c.sourceGuard = mid, &sourceGuard{}
 			f.a.calls[f.sender] = c
 			x, y := id()[:14], id()[:14]
-			user, db, ctx := f.p.UserID, f.a.db, f.ctx
-			exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, f.project, c.Bot)
+			db, ctx := f.a.db, f.ctx
 			exec(ctx, db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, x+" 与 "+y)
 			if order == "reverse" {
 				x, y = y, x
@@ -101,13 +100,12 @@ func TestProjectSecretSource(t *testing.T) {
 			attempt := func(text string, status int) {
 				t.Helper()
 				f.tool(f.sender, "use_action", map[string]any{"action": "projects.create", "input": map[string]string{"name": "新项目", "description": text}}, status)
-				for _, field := range []string{"description", "context_note", "relation_description"} {
+				for _, field := range []string{"description", "context_note"} {
 					data := map[string]any{"code": f.code, field: text}
 					if field == "context_note" {
 						data["append_context_note"] = true
 					}
 					f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": data}, status)
-					f.tool(f.sender, "propose_project_relation", map[string]any{"action": "link_existing", "code": f.code, field: text}, 403)
 				}
 			}
 			save := func(handle, target, value string, status int) {
@@ -126,11 +124,11 @@ func TestProjectSecretSource(t *testing.T) {
 			for _, v := range []string{x, y} {
 				attempt("核对 "+v, 400)
 			}
-			f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": map[string]string{"code": f.code, "description": "凭据代号 ci", "context_note": "只用 ci", "relation_description": "核对 ci"}}, 200)
+			f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": map[string]string{"code": f.code, "description": "凭据代号 ci", "context_note": "只用 ci"}}, 200)
 			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions) AND (SELECT count(*) FROM projects)=1")
 			f.send(f.sender, f.bots[1], nil, 202)
 			j, _ := f.claim()
-			view := j.Prompt + strings.Join(f.a.projectNotes(ctx, db, user, c.Bot), "") + string(f.a.lookupProjects(ctx, db, f.p, "", "", c.Bot))
+			view := j.Prompt + string(f.a.lookupProjects(ctx, db, f.p, "", ""))
 			if strings.Contains(view, x) || strings.Contains(view, y) || !strings.Contains(j.Prompt, "凭据代号 ci") {
 				t.Fatal("unsafe project context")
 			}
@@ -196,11 +194,10 @@ func TestProjectSourceAfterWrite(t *testing.T) {
 	say := func(s string) { exec(ctx, a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, s) }
 	say("请新建项目春游计划")
 	project := f.tool(f.sender, "use_action", map[string]any{"action": "projects.create", "input": map[string]any{"name": "春游计划"}}, 201)
-	say("项目说明改成三月出发，代号 spring，职责是行程规划")
-	f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": project["code"], "description": "三月出发", "context_note": "代号 spring", "relation_description": "行程规划"}}, 200)
-	exec(ctx, a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", user, f.project, c.Bot)
+	say("项目说明改成三月出发，代号 spring")
+	f.tool(f.sender, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": project["code"], "description": "三月出发", "context_note": "代号 spring"}}, 200)
 	value := id() + "中文"
-	f.tool(f.sender, "update_project", map[string]any{"code": f.code, "description": value, "context_note": "内容 " + value, "relation_description": value}, 200)
+	f.tool(f.sender, "update_project", map[string]any{"code": f.code, "description": value, "context_note": "内容 " + value}, 200)
 	f.tool(f.sender, "save_memory", map[string]any{"note": "短行 " + value}, 403)
 	f.tool(f.sender, "save_memory", map[string]any{"note": strings.Repeat("记", 89) + value + strings.Repeat("记", 400)}, 403)
 	say("保存 " + value)
@@ -215,8 +212,7 @@ func TestProjectSourceAfterWrite(t *testing.T) {
 		}
 	}
 	check(j.Prompt)
-	check(strings.Join(a.projectNotes(ctx, a.db, user, c.Bot), ""))
-	check(string(a.lookupProjects(ctx, a.db, f.p, "", "", c.Bot)))
+	check(string(a.lookupProjects(ctx, a.db, f.p, "", "")))
 	check(string(mustJSON(a.searchWorkspaceTool(ctx, c, input{"query": mustJSON(f.code), "scope": mustJSON("projects")}))))
 	check(a.sourceMask(ctx, a.db, user).text(value))
 }

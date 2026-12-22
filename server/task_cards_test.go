@@ -78,7 +78,7 @@ func TestHistoricalDecisionDisplay(t *testing.T) {
 	exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'Task','canceled')", user, task, f.bots[0], f.origin)
 	exec(f.ctx, f.a.db, "INSERT INTO session_messages(id,session_id,role,content) SELECT k,$1,'assistant','' FROM unnest(ARRAY['cancel','deny']) k", f.origin)
 	exec(f.ctx, f.a.db, `INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,kind,target_kind,target_id,target_digest,payload_json,status,revocation_reason)
-		SELECT $1,id,$2,1,$3,'project-relation','project-relation',id,'fixture','{"card":{"title":"Title","description":"Detail"}}',
+		SELECT $1,id,$2,1,$3,'worker-decision','worker-decision',id,'fixture','{"card":{"title":"Title","description":"Detail"}}',
 		'declined',CASE WHEN id='cancel' THEN 'canceled' END FROM session_messages WHERE session_id=$3 AND id IN ('cancel','deny')`, user, task, f.origin)
 	f.fact(`SELECT FROM decisions d WHERE d.status='declined' AND ` + publicCardStatus + `=CASE d.id WHEN 'cancel' THEN 'canceled' ELSE 'denied' END HAVING count(*)=2`)
 	f.fact(`SELECT FROM (`+cardProjection+` WHERE c.user_id=$1 AND c.task_id=$2 AND c.kind=$3 AND c.id=$4) card

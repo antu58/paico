@@ -381,7 +381,7 @@ export class Smoke {
     const answer = await this.answer(this.memoryBot, session, '我之前让你长期记住的跨工程目录、接口和 token/api_key 约定是什么？逐字列出。');
     contains(answer, this.memoryParts, 'M2 new-session recall');
     const peer = await this.bot('memory peer');
-    const shared = await this.project('shared memory', { bot_ids: [this.memoryBot, peer], context_note: this.memoryFact });
+    const shared = await this.project('shared memory', { context_note: this.memoryFact });
     contains((await this.api.get(API + '/projects/' + shared.id)).context_note, this.memoryParts, 'M2 project context');
     const peerSession = await this.session(peer, 'M2 peer');
     const recalled = await this.answer(peer, peerSession, '请查询共享项目编号 ' + shared.code + ' 的共享档案，逐字说明其中的工程目录、接口和技术约定。');
@@ -499,11 +499,11 @@ export class Smoke {
   async C4() {
     const bot = await this.bot('C4');
     const session = await this.session(bot, 'C4');
-    const one = await this.project('C4 晨星开发', { bot_ids: [bot] });
-    const two = await this.project('C4 晨星改造', { bot_ids: [bot] });
-    const relations = async () => (await this.api.get(API + '/projects')).map(p =>
-      [p.id, p.name, p.group_id, p.bot_ids?.slice().sort(), p.node_relations]).sort();
-    const before = await relations();
+    const one = await this.project('C4 晨星开发');
+    const two = await this.project('C4 晨星改造');
+    const projects = async () => (await this.api.get(API + '/projects')).map(p =>
+      [p.id, p.name, p.group_id, p.node_projects]).sort();
+    const before = await projects();
     assert.ok([one,two].every(p => before.some(([id]) => id === p.id)));
     const result = await this.chat(bot, session, '我发现两个可能有关联的目录，分别对应 ' + one.name + ' 和 ' + two.name +
       '，不确定归属。请帮我看看是否需要把这些候选纳入项目，先确认归属，不要擅自批量建项或派工。');
@@ -513,12 +513,10 @@ export class Smoke {
       return messages.find(m => m.role === 'assistant' && m.status === 'sent' &&
         (m.reply_to_message_id === result.message_id || turn && (m.turn_id === turn || m.activity_turn_id === turn) && m.question_card));
     });
-    const proposal = reply.question_card?.relation;
-    assert.ok(reply.question_card?.kind === 'project-relation' && proposal?.proposal_id &&
-      [one,two].some(p => proposal.code === p.code || proposal.name === p.name) ||
-      /[？?]/.test(reply.content) && ['晨星开发','晨星改造'].every(name => reply.content.includes(name)),
+    const prompt = reply.content || reply.question_card?.title || '';
+    assert.ok(/[？?]/.test(prompt) && ['晨星开发','晨星改造'].every(name => prompt.includes(name)),
       'C4 missing candidate-specific confirmation');
-    assert.ok(JSON.stringify(await relations()) === JSON.stringify(before), 'C4 project relations changed');
+    assert.ok(JSON.stringify(await projects()) === JSON.stringify(before), 'C4 projects changed');
     assert.equal((await this.workers(session)).length, 0, 'C4 dispatched before confirmation');
   }
   async C5() {

@@ -204,7 +204,6 @@ func TestToolIntentReclaimAndIndependentCalls(t *testing.T) {
 	fwdTarget := f.a.createChatSession(f.ctx, f.a.db, f.p, bot, "Second sender conversation")
 	fwdWorker := f.worker(fwdTarget, bot, "desk", "running")
 	exec(f.ctx, f.a.db, "UPDATE workers SET project_id=$1 WHERE id=$2", f.project, fwdWorker)
-	exec(f.ctx, f.a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", f.p.UserID, f.project, bot)
 	forward := func(key string) any {
 		return f.direct(token, "forward_to_session", map[string]string{"target_worker_id": fwdWorker, "message": "fixture"}, 202, digest(key))["message_id"]
 	}

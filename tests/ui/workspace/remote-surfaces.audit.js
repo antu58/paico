@@ -34,7 +34,6 @@ module.exports = async (page) => {
         name: "独立测试项目",
         description: "test",
         node_ids: ["fixture-host"],
-        bot_ids: ["secretary"],
       },
       {
         id: "grouped1",
@@ -42,7 +41,6 @@ module.exports = async (page) => {
         description: "test",
         group_id: "group",
         node_ids: ["fixture-host"],
-        bot_ids: ["secretary"],
       },
       {
         id: "grouped2",
@@ -50,7 +48,6 @@ module.exports = async (page) => {
         description: "test",
         group_id: "group",
         node_ids: ["fixture-host"],
-        bot_ids: ["secretary"],
       },
     ],
     groups: [

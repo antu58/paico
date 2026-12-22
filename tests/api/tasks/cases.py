@@ -186,7 +186,7 @@ def receipt_handoff(f):
     """设备回执结项后同轮按派派名称和 project_id 新开协作，无需主人追发或处理 403"""
     a, sid = f.pair()
     b = f.bot('B')
-    project = f.api.post('/projects', {'name': f.tag, 'bot_ids': [a, b]}, 201)['id']
+    project = f.api.post('/projects', {'name': f.tag}, 201)['id']
     f.projects.add(project)
     mid = f.send(sid, '只派一次本宿主只读计算 47×53，需要回执。收到设备回执后先结项原任务，'
                  f'再在该轮用 cards.send 给 pai:{f.tag}B 发一张无需回执的协作卡同步结果，'
@@ -227,10 +227,10 @@ def receipt_handoff(f):
 
 
 def project_handoff(f):
-    """非成员收到项目背景，无需关联即可新建项目子任务并派设备"""
+    """接单派派按任务获取项目背景、独立创建项目子任务并派设备"""
     a, sid = f.pair()
     b, mark = f.bot('B'), uid()[:8]
-    p = f.api.post('/projects', {'name': f.tag, 'description': '校验批次：' + mark, 'bot_ids': [a]}, 201)
+    p = f.api.post('/projects', {'name': f.tag, 'description': '校验批次：' + mark}, 201)
     f.projects.add(p['id'])
     f.send(sid, f'用 project_code={p["code"]} 向 pai:{f.tag}B 发协作卡并要求回执，不转述项目资料。'
                 '要求对方从随卡项目简介读取校验批次，在该项目新建一条自己的子任务，派本宿主只读计算'
@@ -241,7 +241,7 @@ def project_handoff(f):
         return next((r for r in rows if r['origin_session_id'] == sid and r['to_bot_id'] == b
                      and r['project_id'] == p['id'] and r['status'] == 'completed'), None)
 
-    card = f.until(completed, '非成员协作未完成')
+    card = f.until(completed, '跨派派协作未完成')
     target = card['target_session_id']
     workers = f.workers(target)
     require(all(v not in card[k] for v in (mark, '2627') for k in ('title', 'request_body'))
@@ -249,8 +249,7 @@ def project_handoff(f):
     require(len(workers) == 1 and workers[0]['node_id'] == f.api.host
             and workers[0]['project_id'] == p['id'] and '2627' in f.terminal(workers[0])['log_summary']
             and any(t['id'] == workers[0]['task_id'] != card['task_id'] and t['project_id'] == p['id']
-                    and t['bot_id'] == b for t in f.tasks(target)), '非成员未独立建项目子任务并派设备')
-    require(b not in f.api.get('/projects/' + p['id'])['bot_ids'], '临时协作改变成员关系')
+                    and t['bot_id'] == b for t in f.tasks(target)), '接单派派未独立建项目子任务并派设备')
     header = f.evidence('handoff_description_sha256', [card['id']], optional=True)
     if header:
         require(header == [sha256(('校验批次：' + mark).encode()).hexdigest()], '随卡项目背景不符')

@@ -215,9 +215,6 @@ batch:
 	if len(keep) > 0 && strings.HasPrefix(keep[0], "#") {
 		at = 1
 	}
-	for at < len(keep) && skippedLocation(factText(keep[at])) {
-		at++
-	}
 	page := strings.Join(slices.Insert(keep, at, lines...), "\n")
 	require(len(parsePersonalIndex(page).personal) == len(visible), 409, "受管记忆由平台维护")
 	return page, visible

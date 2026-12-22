@@ -84,7 +84,7 @@ async function audit(page,platform,theme,lang,width,height) {
       [t("发布日志","Release notes"),t("记录每个版本的重要变化。","Document updates in each release.")],
     ].entries()){
       state.projects.push({...notes,project_id:"sample-"+index,code:"P-00"+(4+index),name,description,
-        created_at:"2026-12-01T09:00:00Z",bot_ids:[state.bots[index].bot_id]});
+        created_at:"2026-12-01T09:00:00Z"});
     }
     localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
   },lang);

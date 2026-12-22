@@ -435,7 +435,6 @@ class Harness(unittest.TestCase):
         f.pair.return_value = sender, origin
         f.bot.return_value = receiver
         f.api.post.return_value = {'id': project, 'code': 'P-001'}
-        f.api.get.return_value = {'bot_ids': [sender]}
         f.until.return_value = card = {'id': uid(), 'title': mark[:8], 'request_body': '计算',
                                       'result_summary': mark[:8] + ' 2627', 'target_session_id': target, 'task_id': uid()}
         f.workers.return_value = [{'node_id': f.api.host, 'project_id': project, 'task_id': task}]

@@ -133,15 +133,16 @@ func (a *app) startHost(j *foregroundJob) {
 	ctx := context.Background()
 	l := x.n.host
 	started := false
+	var failure error = context.Canceled
 	defer func() {
 		if recover() != nil || !started {
 			l.mu.Lock()
 			delete(l.turns, j.turn)
 			l.mu.Unlock()
 			if x.card != nil {
-				a.collaborationDispatcher().saveOutcome(x.card, chatModelReply{}, context.Canceled)
+				a.collaborationDispatcher().saveOutcome(x.card, chatModelReply{}, failure)
 			} else {
-				a.finishPlainChat(p, j.session, j.turn, "", "", false)
+				a.finishPlainChat(p, j.session, j.turn, "", "", false, chatFailureReason(failure, ""))
 			}
 		}
 	}()
@@ -234,7 +235,12 @@ func (a *app) startHost(j *foregroundJob) {
 	live := l.turns[j.turn] == x
 	l.mu.Unlock()
 	if live {
-		started = x.n.sendHost(hostEnvelope(protocol.TurnStart, x.frame, data))
+		frame := hostEnvelope(protocol.TurnStart, x.frame, data)
+		if len(mustJSON(frame)) > protocol.MaxHostFrameBytes {
+			failure = hostInputTooLarge
+			return
+		}
+		started = x.n.send(frame) == nil
 	}
 }
 func (x *hostTurn) live(ctx context.Context, q querier) bool {
@@ -353,7 +359,11 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 		l.mu.Lock()
 		x.busy = false
 		l.mu.Unlock()
-		x.n.sendHost(hostEnvelope(protocol.HostToolResult, x.frame, out))
+		frame := hostEnvelope(protocol.HostToolResult, x.frame, out)
+		if len(mustJSON(frame)) > protocol.MaxHostFrameBytes {
+			frame = hostEnvelope(protocol.HostToolResult, x.frame, protocol.ToolResultPayload{Code: "TOOL_RESULT_TOO_LARGE"})
+		}
+		_ = x.n.send(frame)
 	}()
 	ctx, cancel := context.WithDeadline(context.Background(), x.call.Until)
 	defer cancel()

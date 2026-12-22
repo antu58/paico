@@ -6,8 +6,7 @@ import (
 	"sync"
 )
 
-// Current projections already fit. Bound imported files too, excluding
-// legacy managed project blocks (focus is always queried live).
+// Bound imported files too.
 func (idx personalIndex) hotView() string {
 	var lines []string
 	left := memoryHotIndexBytes
@@ -15,15 +14,7 @@ func (idx personalIndex) hotView() string {
 		left -= 80
 	}
 	personal, omitted := 0, 0
-	inProject := false
 	for n, line := range idx.lines {
-		if strings.Contains(line, strings.TrimSpace(projectMemoryStart)) {
-			inProject = true
-		}
-		if inProject {
-			inProject = !strings.Contains(line, projectMemoryEnd)
-			continue
-		}
 		fits := len(line)+1 <= left
 		if personal < len(idx.personal) && idx.personal[personal] == n {
 			personal++

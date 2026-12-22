@@ -24,13 +24,20 @@ else
   /bin/cat reply
 fi
 `, {mode:0o700});
-  function run(call, options = {}) {
+  function run(call, options = {}, response = "") {
     rmSync(join(cwd,'staged'), {force:true});
     writeFileSync(join(cwd,'reply'), JSON.stringify({result:JSON.stringify(call)}));
     const turn = {engine:'claude', input:{message:'Remember: weekly'}, memory_mode:'read_write',
       allowed_tools:['save_memory','dispatch_worker'], ...options};
     return spawnSync(process.execPath, [adapter], {cwd, encoding:'utf8', timeout:5000, env:{},
-      input:JSON.stringify({executable,turn,memory:'- private example\n'})+'\n'});
+      input:JSON.stringify({executable,turn,memory:'- private example\n'})+'\n'+response});
+  }
+  for(const tool of ['mount_skill','create_mcp_server']){
+    const call={tool,args:tool==='mount_skill'?{skill_id:'personal'}:{name:'example',url:'https://example.org'}};
+    assert.equal(run(call).status,1);
+    const result=run(call,{allowed_tools:[tool]},'{"ok":true}\n');
+    assert.equal(result.status,0);
+    assert.equal(JSON.parse(result.stdout.split('\n')[0]).tool,tool);
   }
   const save = {tool:'save_memory',args:{body:'weekly'}};
   const ok = run(save);

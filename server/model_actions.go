@@ -21,6 +21,7 @@ type actionField struct {
 	MinLength, MaxLength, Minimum, Maximum, MinItems, MaxItems int
 	Pattern                                                    string
 	Items                                                      *actionField
+	AdditionalProperties                                       *actionField
 	Properties                                                 map[string]actionField
 	Required                                                   []string
 }
@@ -32,6 +33,7 @@ type actionContract struct {
 	Required     []string
 	AnyOf, OneOf [][]string
 	Timing       bool
+	Host         bool
 	Internal     bool
 	Upkeep       bool
 }
@@ -40,6 +42,17 @@ var actionCatalog = func() map[string]actionContract {
 	var catalog map[string]actionContract
 	must(json.Unmarshal(actions.Catalog, &catalog))
 	return catalog
+}()
+
+// Host v1 calls these backends by name. Use the same closed input contract as use_action.
+var hostActions = func() map[string]string {
+	m := map[string]string{}
+	for name, op := range actionCatalog {
+		if op.Host {
+			m[op.Backend] = name
+		}
+	}
+	return m
 }()
 
 func validateFields(data input, fields map[string]actionField, required []string) {
@@ -73,7 +86,13 @@ func (f actionField) validate(key string, v json.RawMessage) {
 	case "object":
 		var obj input
 		require(json.Unmarshal(v, &obj) == nil, 400, bad)
-		validateFields(obj, f.Properties, f.Required)
+		if f.AdditionalProperties != nil {
+			for _, value := range obj {
+				f.AdditionalProperties.validate(key, value)
+			}
+		} else {
+			validateFields(obj, f.Properties, f.Required)
+		}
 	case "array":
 		var items []json.RawMessage
 		require(json.Unmarshal(v, &items) == nil && len(items) >= f.MinItems && (f.MaxItems == 0 || len(items) <= f.MaxItems), 400, bad)
@@ -137,6 +156,14 @@ func (op actionContract) actionInput(i input) (string, input) {
 	if op.Timing {
 		field := map[string]string{"once": "run_at", "cron": "cron_expr", "interval": "interval_seconds"}[data.str("schedule_kind")]
 		require(data[field] != nil, 400, "missing "+field)
+	}
+	if op.Backend == "create_skill" || op.Backend == "update_skill" {
+		switch data.str("scope") {
+		case "pai":
+			data["scope"] = jsonString("bot")
+		case "device":
+			data["scope"] = jsonString("worker")
+		}
 	}
 	if op.Backend == "create_pai" {
 		require(data.str("name") != "" && data.str("summary") != "" && data.str("persona") != "", 400, "incomplete Pai profile")
@@ -274,7 +301,8 @@ func taskProjectID(ctx context.Context, q querier, user string, i input) string 
 	scheduleString(i, "project_code", &code)
 	if code = strings.ToUpper(code); code != "" {
 		require(len(code) <= 64 && !strings.HasPrefix(code, "PG-"), 400, "a project code is required")
-		resolved, _, _ := resolveProjectCode(ctx, q, user, code)
+		var resolved string
+		must(q.QueryRowContext(ctx, "SELECT id FROM projects WHERE user_id=$1 AND code=$2", user, code).Scan(&resolved))
 		require(project == "" || project == resolved, 400, "project identity mismatch")
 		return resolved
 	}

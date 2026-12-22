@@ -34,7 +34,7 @@ async function electronZip() {
 function verifyEntries(entries) {
   const files = new Set(entries);
   for (const file of [
-    "PaiCo.exe", "resources/node-runner.exe", "resources/node.exe", "resources/runtime/bot-runtime/host.mjs", "resources/skiff-build-config.json", "resources/web/index.html",
+    "PaiCo.exe", "resources/node-runner.exe", "resources/node.exe", "resources/runtime/bot-runtime/host.mjs", "resources/runtime/bot-runtime/actions/catalog.json", "resources/skiff-build-config.json", "resources/web/index.html",
     "resources/app/package.json", "resources/app/package-lock.json", "resources/app/dist/main.js",
     "resources/app/dist/preload.js", "resources/app/assets/icon-light.ico", "resources/app/assets/icon-dark.ico",
   ]) {

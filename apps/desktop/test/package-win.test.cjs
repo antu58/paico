@@ -18,6 +18,7 @@ const layout = [
   "PaiCo/resources/node-runner.exe",
   "PaiCo/resources/node.exe",
   "PaiCo/resources/runtime/bot-runtime/host.mjs",
+  "PaiCo/resources/runtime/bot-runtime/actions/catalog.json",
   "PaiCo/resources/skiff-build-config.json",
   "PaiCo/resources/web/index.html",
   "PaiCo/resources/app/package.json",

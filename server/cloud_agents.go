@@ -12,7 +12,7 @@ var cloudExternalEngines = protocol.ExternalEngines()
 // Only fixed readiness errors are safe to surface verbatim in persisted
 // queue failures. Never publish arbitrary runtime diagnostics.
 func chatFailureReason(err error, fallback string) string {
-	if category := failureClass(err); category.cliCode() != "" {
+	if category := failureClass(err); category == hostInputTooLarge || category.cliCode() != "" {
 		return category.reason()
 	}
 	return fallback

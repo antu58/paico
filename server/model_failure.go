@@ -16,6 +16,7 @@ type modelFailure string
 func (f modelFailure) Error() string { return string(f) }
 
 const (
+	hostInputTooLarge     modelFailure = "host_input_too_large"
 	modelTimeout          modelFailure = "model_timeout"
 	approvalExpired       modelFailure = "approval_expired"
 	approvalExpiredCode                = "APPROVAL_EXPIRED"
@@ -107,6 +108,8 @@ func (f modelFailure) reason() string {
 		return "当前模型额度不足，请切换模型或联系管理员"
 	case modelImageUnsupported:
 		return "当前模型不支持图片，请切换模型"
+	case hostInputTooLarge:
+		return "消息和已挂载技能合计超过 256 KiB，请缩短消息或精简、卸载技能后重试"
 	case cliInputTooLarge:
 		return "单次输入过长，请分段发送"
 	case approvalExpired:

@@ -323,6 +323,33 @@ func TestMCPResourceAndActions(t *testing.T) {
 	if public["enabled"] != false || len(public["header_names"].([]any)) != 0 {
 		t.Fatal("unexpected public server projection")
 	}
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id,queue_input) VALUES($1,$2,'user',$3,$4,'{"owner_workbench":true}')`, id(), c.Session, original, c.Turn)
+	manage := func(action string, args map[string]any, status int) map[string]any {
+		t.Helper()
+		result := f.tool(token, "use_action", map[string]any{"action": "mcp_servers." + action, "input": args}, status)
+		for _, hidden := range []string{original, replacement, peerKey, "ciphertext", "wrapped_dek", "nonce"} {
+			if strings.Contains(string(mustJSON(result)), hidden) {
+				t.Fatal("private MCP data leaked")
+			}
+		}
+		return result
+	}
+	manage("create", map[string]any{"name": "test", "url": "https://127.0.0.1/"}, 400)
+	managed := manage("create", map[string]any{"name": "Agent", "url": mcpTestURL + "/old", "headers": map[string]string{"Authorization": "Bearer " + original}}, 201)["id"].(string)
+	if len(manage("list", map[string]any{}, 200)["items"].([]any)) != 2 {
+		t.Fatal("wrong server scope")
+	}
+	manage("update", map[string]any{"id": managed, "enabled": false, "name": "Paused"}, 200)
+	manage("update", map[string]any{"id": managed, "enabled": true, "expected_version": 1}, 409)
+	manage("update", map[string]any{"id": managed, "enabled": true}, 200)
+	manage("update", map[string]any{"id": managed, "url": mcpTestURL + "/new"}, 400)
+	manage("update", map[string]any{"id": peerKey, "enabled": false}, 404)
+	manage("delete", map[string]any{"id": peerKey}, 404)
+	f.tool(token, "use_action", map[string]any{"action": "skills.create", "input": map[string]any{"name": "test", "content": "fixture", "tags": []string{original}}}, 400)
+	manage("delete", map[string]any{"id": managed}, 200)
+	if exists(ctx, a.db, "SELECT FROM mcp_servers WHERE id=$1", managed) || exists(ctx, a.db, "SELECT FROM session_messages WHERE session_id=$1 AND content=$2", c.Session, original) {
+		t.Fatal("MCP delete or credential redaction failed")
+	}
 	if invoked.Load() != 4 {
 		t.Fatal("unexpected remote call count")
 	}

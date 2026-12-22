@@ -282,11 +282,10 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 		('worker.updated',$1,'worker',$2,'{}'),('schedule.updated',$1,'schedule',$2,'{}'),('connector.updated',$1,'connector',$2,'{}'),('notification.updated',$1,'notification',$2,'{}')`, p.UserID, id())
 	modules := delta(p, cursor(nodeChanged), "")
 	assertOnly(modules, "nodes", "onboarding", "bots", "workers", "schedules", "schedule_limits", "notifications")
-	// Projects, groups, member labels and connector binding validity share
-	// a projection dependency; a project rename must keep all four aligned.
+	// Project changes refresh task labels and the containing group.
 	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('project.updated',$1,'project',$2,'{}')`, p.UserID, id())
 	relations := delta(p, cursor(modules), "")
-	assertOnly(relations, "nodes", "onboarding", "bots", "projects", "groups", "tasks")
+	assertOnly(relations, "projects", "groups", "tasks")
 	var projected []map[string]json.RawMessage
 	must(json.Unmarshal(relations["projects"], &projected))
 	for _, project := range projected {

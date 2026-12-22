@@ -264,7 +264,7 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id) LEFT JOIN projects p ON (p.user_id,p.id)=(c.user_id,c.project_id) AND c.grant_ref IS NULL
 		WHERE c.user_id=$1 AND c.id=$2`, j.User, j.Collaboration)
 	var mode struct {
-		Project string `json:"project_code"`
+		Project string `json:"project_id"`
 		Task    string `json:"task_id"`
 	}
 	must(json.Unmarshal(header, &mode))
@@ -278,8 +278,8 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		return fmt.Sprintf("Collaboration · %s\nTask: %s\n%s", header, mask.json(task), mask.text(j.Body))
 	}
 	if j.Targeted {
-		cards := d.app.projectActiveTasks(ctx, t, j.User, "", j.Bot, j.Session)
-		tasks := d.app.projectTasks(ctx, t, j.User, "", j.Bot, j.Session, "active")
+		cards := d.app.projectActiveTasks(ctx, t, j.User, mode.Project, j.Bot, j.Session)
+		tasks := d.app.projectTasks(ctx, t, j.User, mode.Project, j.Bot, j.Session, "active")
 		route := ""
 		if j.TargetWorker != "" {
 			route = "\nDevice task: " + j.TargetWorker
@@ -289,14 +289,17 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		}
 		return fmt.Sprintf("Project collaboration · %s%s\nActive device tasks: %s\nProject tasks: %s\n\n%s", header, route, modelEvent(mask.json(cards)), modelEvent(mask.json(tasks)), mask.text(j.Body))
 	}
-	return fmt.Sprintf("Collaboration · %s\n%s\n\n%s", header, d.app.memberActiveWork(ctx, t, j.User, j.Bot, mask), mask.text(j.Body))
+	return fmt.Sprintf("Collaboration · %s\n%s\n\n%s", header, d.app.memberActiveWork(ctx, t, j.User, j.Bot, mode.Project, mask), mask.text(j.Body))
 }
 
-func (a *app) memberActiveWork(ctx context.Context, q querier, user, bot string, mask sourceMask) string {
+func (a *app) memberActiveWork(ctx context.Context, q querier, user, bot, project string, mask sourceMask) string {
 	active := many(ctx, q, `SELECT c.id,c.title,c.purpose AS kind,c.status,c.from_bot_id AS from_pai_id,c.to_bot_id AS to_pai_id,p.code AS project_code,c.depends_on_id,c.progress_note FROM task_cards c
-		LEFT JOIN projects p ON (p.user_id,p.id)=(c.user_id,c.project_id) WHERE c.user_id=$1 AND (c.to_bot_id=$2 OR c.from_bot_id=$2)
-		AND c.kind='request' AND c.status IN `+cardActive+` ORDER BY c.created_at,c.id`, user, bot)
-	workers := many(ctx, q, `SELECT id AS activity,node_id AS device,session_id,status,left(task,160) AS goal FROM workers WHERE user_id=$1 AND bot_id=$2 AND status IN `+collaborationActive+` ORDER BY created_at,id`, user, bot)
+		JOIN items i ON (i.user_id,i.id,i.project_id)=(c.user_id,c.task_id,c.project_id) JOIN projects p ON (p.user_id,p.id)=(c.user_id,c.project_id) WHERE c.user_id=$1 AND c.project_id=$3 AND (c.to_bot_id=$2 OR c.from_bot_id=$2)
+		AND c.kind='request' AND c.status IN `+cardActive+` ORDER BY c.created_at,c.id`, user, bot, project)
+	workers := many(ctx, q, `SELECT w.id AS activity,w.node_id AS device,w.session_id,w.status,left(w.task,160) AS goal
+		FROM workers w LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
+		WHERE w.user_id=$1 AND w.bot_id=$2 AND CASE WHEN i.id IS NULL THEN w.project_id ELSE i.project_id END=$3
+		AND w.status IN `+collaborationActive+` ORDER BY w.created_at,w.id`, user, bot, project)
 	return fmt.Sprintf("Current collaborations: %s\nActive device tasks: %s", a.connectorText(string(mask.json(active)), ""), a.connectorText(string(mask.json(workers)), ""))
 }
 

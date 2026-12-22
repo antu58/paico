@@ -132,10 +132,9 @@ func TestWorkspaceSearch(t *testing.T) {
 	exec(ctx, db, "INSERT INTO projects(user_id,id,name,description,created_at) VALUES($1,$2,'部署','飞书 12小时 P-001',$3)", owner.UserID, description, recent)
 	exec(ctx, db, "INSERT INTO projects(user_id,id,name,context_note,created_at) VALUES($1,$2,'档案','# 共享 Markdown\n飞书 12小时 skiff-server',$3)", owner.UserID, note, recent)
 	exec(ctx, db, "INSERT INTO projects(user_id,id,name,context_note) VALUES($1,$2,'飞书 12小时','foreign-marker')", other.UserID, foreignProject)
-	exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3),($1,$4,$5)", owner.UserID, direct, alice, description, deleting)
-	exec(ctx, db, "INSERT INTO project_bots(user_id,group_id,bot_id) VALUES($1,$2,$3)", owner.UserID, group, bob)
-	// A separately linked child also makes the group visible by that member.
-	exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", owner.UserID, inherited, alice)
+	for _, pair := range [][2]string{{direct, alice}, {description, deleting}, {inherited, bob}, {inherited, alice}} {
+		exec(ctx, db, "INSERT INTO items(user_id,id,project_id,bot_id,title,status) VALUES($1,$2,$3,$4,'fixture','done')", owner.UserID, id(), pair[0], pair[1])
+	}
 
 	requestRaw := func(p actor, rawQuery string, status int) searchResult {
 		t.Helper()

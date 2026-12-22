@@ -51,7 +51,7 @@ Identity 发布的 `user.deleted` 由 [Core 账号生命周期消费者](../docs
 `GET /api/v1/search`（`searchWorkspace`，OAuth2 `skiff.access`）仅查询可信账户内未删除的资源，包括已关闭和超过 24 小时的历史连接器会话。参数：
 
 - `q`：必填，去首尾空白后 1–200 Unicode 码点，空白分词 AND，英文大小写不敏感；`%`、`_`、`\` 为字面字符。
-- `scope`：`all`（默认）/ `messages` / `sessions` / `projects`（含项目组）；`bot_id` 限定派派，项目含直接与组关联。
+- `scope`：`all`（默认）/ `messages` / `sessions` / `projects`（含项目组）；`bot_id` 限定派派，项目及所属组按负责的任务筛选。
 - `connector_kind`：`manual` / `feishu` / `wechat` / `webhook`，仅过滤消息和会话，`manual` 返回 `connector_kind:null`。
 - `limit`：每个启用分组 1–50 条，默认 20；非法参数返回 400。无需筛选时省略可选参数。
 
@@ -123,35 +123,34 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 | 方法/路径（均以 /api/v1 开头） | 请求和响应 |
 | --- | --- |
-| GET /projects；GET /projects/{id} | `id,user_id,code,name,description,group_id,created_at,context_note,bot_ids[],members[],node_relations[],tasks[],active_tasks[]` |
-| POST /projects | `{name,description?,context_note?,group_id?,bot_ids?,member_relations?}`；201 Project，名称必填，不生成派派 |
-| PATCH /projects/{id} | `{name?,description?,context_note?,group_id?,bot_ids?,link_bot_ids?,unlink_bot_ids?,member_relations?}`；200 Project |
-| DELETE /projects/{id} | 204，从派派的项目聚焦列表移除，保留派派与会话；有活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；有未完成任务（含计划中）返回 409，需先完成或取消。删除项目后已关闭任务解除关联，保留编号和历史 |
+| GET /projects；GET /projects/{id} | `id,user_id,code,name,description,group_id,created_at,context_note,node_relations[],tasks[],active_tasks[]` |
+| POST /projects | `{name,description?,context_note?,group_id?}`；201 Project，名称必填，不生成派派 |
+| PATCH /projects/{id} | `{name?,description?,context_note?,group_id?}`；200 Project |
+| DELETE /projects/{id} | 204，保留派派与会话；有活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；有未完成任务（含计划中）返回 409，需先完成或取消。删除项目后已关闭任务解除关联，保留编号和历史 |
 | GET /projects/{id}/nodes | 用途备注数组 `[{project_id,node_id,node_name,relation_description}]`；不参与设备路由 |
 | PATCH /projects/{id}/nodes/{nodeId} | `{relation_description:"一句话"}`；200 返回备注行，空字符串清空备注，未有关系时 upsert |
 | POST/DELETE /projects/{id}/nodes[/nodeId] | 410 PROJECT_NODES_REMOVED；不提供设备绑定/解绑式路由 |
-| GET /project-groups；GET /project-groups/{id} | `id,user_id,code,name,description,created_at,updated_at,project_ids[],direct_bot_ids[],bot_ids[],members[],context_note`（聚合去重） |
-| POST /project-groups | `{name?,description?,context_note?,project_ids?,bot_ids?,member_relations?}`；201 Group；合并项目时可省略名称，空组名称必填 |
-| PATCH /project-groups/{id} | `{name?,description?,context_note?,bot_ids?,link_bot_ids?,unlink_bot_ids?,member_relations?}`；派派关系为直接关联，项目通过 PATCH Project.group_id 移入移出 |
-| DELETE /project-groups/{id} | 204；派派记忆标记已删除；子项目恢复独立 |
-| GET /bots；GET /bots/{id} | 独立派派：`id,user_id,host_node_id,host_epoch,kind,role_type,name,summary,persona,avatar,avatar_file_id,avatar_filename,deleted_at,project_relations[]`；`kind=secretary` 表示受保护，项目归属按关系读取 |
-| POST /bots | 已有首派后提交 `{name,host_node_id,summary?,persona?,avatar?,role_type?,project_id?}`；201 `Bot` |
+| GET /project-groups；GET /project-groups/{id} | `id,user_id,code,name,description,created_at,updated_at,project_ids[],context_note` |
+| POST /project-groups | `{name?,description?,context_note?,project_ids?}`；201 Group；合并项目时可省略名称，空组名称必填 |
+| PATCH /project-groups/{id} | `{name?,description?,context_note?}`；项目通过 PATCH Project.group_id 移入移出 |
+| DELETE /project-groups/{id} | 204；子项目恢复独立 |
+| GET /bots；GET /bots/{id} | 独立派派：`id,user_id,host_node_id,host_epoch,kind,role_type,name,summary,persona,avatar,avatar_file_id,avatar_filename,deleted_at`；`kind=secretary` 表示受保护 |
+| POST /bots | 已有首派后提交 `{name,host_node_id,summary?,persona?,avatar?,role_type?}`；201 `Bot` |
 | PATCH /bots/{id} | `{name?,summary?,persona?,avatar?,chat?}`；200 `Bot` |
-| DELETE /bots/{id} | 204；首派受保护；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；未完成的任务须先完成或取消，否则 409；清理派派会话及关系，项目保留 |
+| DELETE /bots/{id} | 204；首派受保护；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；未完成的任务须先完成或取消，否则 409；清理派派会话，项目保留 |
 | GET /bots/{id}/memory | 本人在线只读，返回主本页和哈希；按 `?entry_id=…` 读单条。未命中返回 `MEMORY_ENTRY_NOT_FOUND`；不支持写入。 |
-| GET /bots/{id}/collaborators?query=&role=&scope= | `{resolved_scope,items:[{bot_id,name,summary,kind,project_codes[]}]}` |
+| GET /bots/{id}/collaborators?query=&role= | `{resolved_scope,items:[{bot_id,name,summary,kind}]}` |
 
-编号按账户及前缀原子递增，`P-001`、`PG-001` 分别独立编号；终身不可变、删除不复用。`members[]` 含 `bot_id,name,summary,relation_description,updated_at`（组聚合额外 `direct`，间接关系描述为空）；`member_relations[]` 写入/upsert `{bot_id,relation_description}`，可在关联时提供（1000 字内），`bot_ids` 为兼容的全量关系替换。派派 `project_relations[]` 含 `entity_id,kind,project_id,group_id,code,name,relation_description,updated_at`。`context_note` 自由 Markdown（1 MiB 内），不含密钥密码。`project_bots` 每行只关联项目或项目组之一，项目与设备相互独立。旧建项字段 `bot_templates`,`custom_bots`,`node_ids` 不生成派派或关联设备。用户信任上下文提供工具身份。
+编号按账户及前缀原子递增，`P-001`、`PG-001` 分别独立编号；终身不可变、删除不复用。`context_note` 为 1 MiB 内的 Markdown，不含密钥密码。派派通过任务参与项目，项目组只组织项目。
 
 | Core 会话工具接口 | 参数与行为 |
 | --- | --- |
-| `lookup_projects` | `query?` 或 `code?`，项目及组的编号、名称、描述、共享信息、归属组与关联派派（含关系描述） |
-| `create_project` | `name`（1..80 字）、`description?`、`context_note?`、`group_code?`、`link_self?`（默认 true）、`relation_description?` |
-| `update_project` | `code` 或 `project_id`、`name?`、`description?`、`context_note?`、`relation_description?`（自身已有关系）；直接加入/离开返回 409 PROJECT_RELATION_CONFIRMATION_REQUIRED，由主人在工作台管理关系 |
+| `lookup_projects` | `query?` 或 `code?`，项目及组的编号、名称、描述、共享信息、归属组和任务 |
+| `create_project` | `name`（1..80 字）、`description?`、`context_note?`、`group_code?` |
+| `update_project` | `code` 或 `project_id`、`name?`、`description?`、`context_note?`、`append_context_note?`（只供项目去重追加共享说明） |
 
-`POST /api/v1/sessions/{id}/project-relation`：`{task_id,activity_id,proposal_id,choice}`，choice 为 `link_existing`,`create_and_link`,`unlink`,`skip`，仅处理当前用户当前待确认会话提议；成功返回 `{session_id,code,entity_id,text}`，choice=skip/cancel 或 confirm:false 可取消；重复或过期确认 409。目标项目删除时确认自动失效并重算 needs_you，返回 409 PROJECT_RELATION_EXPIRED。消息 `question_card.kind=project-relation`，`relation={proposal_id,action,code?,existing_name?,name?,description?,context_note?,relation_description}`，`fields[0].options` 为允许选项。
 
-内部派派可查本账号全部项目，更新项目说明、建任务和派工不要求成员身份。`is_member` 标记直接关联或项目组继承，决定默认聚焦，不改写个人文件。项目协作卡附编号、名称和描述；共享只读会话限定绑定项目，外部准入限定原任务。事务事件通知所有客户端。
+内部派派可查本账号项目、更新项目说明、建任务和派工。协作卡附编号、名称和描述，随附在途工作仅限该项目。共享只读会话限定授权项目，外部准入限定原任务。
 
 ## 项目任务（Task）与动态（Activity）
 
@@ -202,7 +201,7 @@ IM 和 Webhook 统一使用 [入口信任](../docs/okf/integrations/连接器与
 
 [activity_transitions.go](activity_transitions.go) 在账号锁与业务事务内同步执行、协作、原消息和会话待办；[session_pending.go](session_pending.go) 逐卡登记、锁定与结算。`session_messages` 只锚定时间线。`decisions` 保存原卡、公开执行路线和私有提议，结算一次写入状态与答案。客户端只读公开卡片、路线和结果，不能获取私有参数。同一会话可有多张同类卡。独立决策可创建 `decision_only` 任务，满足条件时随卡关闭；单次执行、协作或决策不能自动关闭已有父任务。
 
-宿主通过 `tool.call` 申请业务操作。Core 复核原连接、轮次和工具授权。创建派派另用 `agent-approval` 卡展示名称、简介与目标宿主，按规范参数摘要绑定原轮次和卡片，核销一次。卡片和日志不复制完整参数。`full_auto` 不扩大 Core 业务权限。
+宿主通过 `tool.call` 申请业务操作。Core 复核原连接、轮次和工具授权。创建派派另用 `agent-approval` 卡展示名称、简介与目标宿主，按规范参数摘要绑定原轮次和卡片，核销一次。卡片和日志不复制完整参数。`full_auto` 不扩大 Core 业务权限。 `turn.start` 整帧（含消息和已挂载技能）超过 256 KiB 时停止本轮并在原会话提示精简消息或卸载技能。
 
 主人通过 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。Core 校验账号、活跃轮次、有效期和卡片，提交后唤醒原请求；重复或失效提交返回 409。有效期默认 150 秒且不超过轮次授权期限。若等锁跨过截止时间，Core 不建卡，直接向 Runtime 返回 HTTP 409 `APPROVAL_EXPIRED`；已建卡后超时则返回 `status:"expired"`。两种超时均终止轮次并撤销授权，原消息记录失败，同步对话返回 HTTP 409 `APPROVAL_EXPIRED`，已打开的 NDJSON 流用终止错误帧携带同一状态和代码。断连、停止或重启后不得续用审批。
 
@@ -214,18 +213,21 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 
 | 来源 | 可用工作台写操作（Core 独立复核，越权 403；MCP 同步隐藏） |
 | --- | --- |
-| `owner_workbench` 主人直发 | 任务、记忆、设备执行、协作、项目查询与维护、定时任务、搜索、连接器；危险操作由主人确认 |
+| `owner_workbench` 主人直发 | 任务、记忆、设备执行、协作、项目查询与维护、定时任务、个人技能、远程 MCP 服务、搜索、连接器；危险操作由主人确认 |
 | 主人来源的设备、跨派派协作或有效定时执行 | 管理自己的任务、核实与追加记忆、更新本账号项目描述和笔记 |
 | `external_im/external_webhook/memory_upkeep/business_event` 及派生链 | 无工作台配置写权限 |
 | 转达、无有效认领的定时来源 | 不授予工作台写权限 |
 
-资料、技能挂载、设备配置和会话管理由客户端维护。模型工具不提供账号安全操作或后台整理开关。
+仅主人工作台直发可委托派派管理技能和远程 MCP 服务。资料、设备配置和会话管理由客户端维护。模型工具不提供账号安全操作或后台整理开关。
+
+- `skills.list/list_recommended/install_recommended/create/update/mount/unmount`：查询个人库、查询推荐库、安装个人副本、创建或更新个人技能、挂载或卸载。推荐安装不自动挂载。挂载目标默认为当前派派，可用 `pai_id` 指定本人其他派派。
+- `mcp_servers.list/create/update/delete`：管理账号级公网 HTTPS 服务。更新 `enabled` 可启停；认证头只写，省略保留、空对象清除。更换地址须替换或清除原凭据。
 
 ### 对话创建派派
 
-主人工作台直发时，任一派派都可通过 `pais.create` 申请建档。必填 `name`（1–60 字）、`summary`（1–120 字）、`persona`，可选 `role_type`、`avatar`、`project_code` 和 `project_id`。Core 只在主人允许后于原轮次核销一次 `agent-approval`，按来源消息和操作 ID 去重。拒绝或超时不建档。
+主人工作台直发时，任一派派都可通过 `pais.create` 申请建档。必填 `name`（1–60 字）、`summary`（1–120 字）、`persona`，可选 `role_type`、`avatar`、`host_node_id`。Core 只在主人允许后于原轮次核销一次 `agent-approval`，按来源消息和操作 ID 去重。拒绝或超时不建档。
 
-名称、完整简介（不拼接前缀、不截断）、第一人称工作方式分别保存于 `bots.name/summary/persona`；缺省角色按 `inferRole` 推断（`secretary` 为保留角色），缺省头像分配首个未用普通预设，非法或艾拉专属 `mascot:ella` 返回 400。REST 建档的可选已有 `project_id` 必须属于当前账户，创建时关联项目。与 REST 创建共用 `insertBot`，预检目标宿主后在账户事务内挂载适用技能。事务触发器发布用户级 `bot.created`（关联项目另有 `project.updated`）并记录工作台增量；客户端通过 SSE 驱动 delta 刷新侧栏，不轮询业务列表。
+名称、完整简介（不拼接前缀、不截断）、第一人称工作方式分别保存于 `bots.name/summary/persona`；缺省角色按 `inferRole` 推断（`secretary` 为保留角色），缺省头像分配首个未用普通预设，非法或艾拉专属 `mascot:ella` 返回 400。与 REST 创建共用 `insertBot`，预检目标宿主后在账户事务内挂载适用技能。事务触发器发布用户级 `bot.created`并记录工作台增量；客户端通过 SSE 驱动 delta 刷新侧栏，不轮询业务列表。
 
 ### 配置确认卡
 
@@ -241,7 +243,7 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 
 最新资料和 `profile_seq` 在 `turn.start.profile` 中作为数据传给宿主，不拼入可信规则。Core 不创建或改写 `SOUL.md`。
 
-项目共享 `context_note` 是共享 project.md；派派-项目职责是 `project_bots.relation_description`，按成员关系查询；设备-项目用途是 `project_nodes.relation_description`，通过项目 `node_relations[]`、GET/PATCH 及受控查询读取，不创建设备-项目长 Markdown 文件、不会影响执行路由。主人直发任务先核对已有项目；明确独立且无同名或疑似关联的项目直接 调用 `projects.create` 并传 `link_self:true`，归属不确定或发现多个候选工程先向主人确认。可信延续轮可更新参与项目的共享笔记和自身职责，提出关系确认仅限主人直发。派工优先从共享档案或个人记忆取目标设备的项目主目录，传入 `local_path`。
+项目共享 `context_note` 记录背景和公共约定，可信延续轮可维护描述与笔记。设备用途保存在 `project_nodes.relation_description`，通过 `node_relations[]` 和设备备注接口读取，不改变执行路由。
 
 ## 用户个人资料与自定义头像
 
@@ -278,7 +280,7 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 
 权威静态资产位于 `packages/flat-avatars/`，服务端 256px PNG 种子位于 `server/assets/flat-bot-avatars/`（随 Go 服务嵌入，SHA-256 与权威包一致）。服务启动使用真实 network-base Identity client_credentials workload，通过私有 File Platform control/data API 初始化，按内容哈希与文件名查重、分片校验、完成批次并永久 retain。全部 27 张可选头像就绪后发布目录。服务启动只加载历史文件索引，不修改已有派派的头像 ID、文件引用或其他资料。旧 3D PNG 和 WebP 永久留存，不进入可选目录。File Platform 只在 skiff-local 内网，控制面不开放用户路由，私有权限端点仅接受 file-service 内部凭据；系统头像初始化 workload 仅有 upload/retain 权限，禁止 manage/delete；没有释放系统持久绑定的用户接口。短期读取由 File Platform 签发 read credential，Go 只代理受保护的小型头像文件，客户端不会获得底层存储路径或长期权限。
 
-协作者查找：caller 为路径中的 `bot_id`（派派 ID）；query 按名称、role 按名称/人设匹配，scope 默认自动晋升。所有独立派派按直接共同项目 project → 同组 project_group → 账户 global 自动晋升，显式 global 可跨项目查找。返回不变项目编号 project_codes；派派名称非全局唯一。共享项目 `read_only` 会话限定固定项目及允许的派派，禁止自动晋升，`devices.list` / `devices.list_agents` 返回 403。当前派派连接器的会话权限见[派派连接器](../docs/okf/integrations/连接器与飞书机器人.md)。
+协作者查找：caller 为路径中的 `bot_id`（派派 ID）；query 按名称、role 按名称/人设匹配。按账号查找，派派名称非全局唯一。共享项目 `read_only` 会话只查询该项目有活跃任务的派派，`devices.list` / `devices.list_agents` 返回 403。当前派派连接器的会话权限见[派派连接器](../docs/okf/integrations/连接器与飞书机器人.md)。
 
 ## 对话、提问卡片与执行路由
 
@@ -296,7 +298,7 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 | POST /sessions/{id}/stop | 默认或 `scope:"turn"` 只停止生成，`cancel_queued:true` 可一并取消前台队列及附件。`scope:"all"` 同时停止当前轮次、取消前台队列和本会话未终态 Worker、撤销待处理回执、终止本会话接单；对要求回执的发单递归终止关联协作轮次和设备执行，保留目标会话中无关的工作。可选 `turn_id` 不匹配时不执行。200 `{session,stopped_turn_id,interrupted_message_id,canceled_queued,canceled_workers}`，无对应 ID 时返回空字符串。 |
 | DELETE /sessions/{id}/queue/{messageId} | 取消仍为 queued 的用户消息，释放已绑定附件；成功 204，消息已开始执行返回 409、附件清理失败返回 503 可重试 |
 | POST /sessions/{id}/queue/{messageId}/interrupt | 立即中止当前回复并优先认领指定 queued 消息，其它排队项仍按原顺序保留；202 `{session_id,message_id,queued:false,session,message}`，消息已开始执行返回 409 |
-| POST /sessions/{id}/question | 410 `PROJECT_BOOTSTRAP_REMOVED`；项目关系确认使用 `/sessions/{id}/project-relation` |
+| POST /sessions/{id}/question | 410 `PROJECT_BOOTSTRAP_REMOVED` |
 | POST /sessions/{id}/worker-decision | `{task_id,activity_id,worker_id,question_id,option_id,custom_input?}`；仅处理本会话当前 `waiting_user` 问题，服务器核验设备归属、任务和原卡；已失效返回 409 |
 | GET /bots/{id}/execution-route?project_id=&node_id=&account_id= | ExecutionRoute（账户内设备）；显式 node_id 也可匹配节点名 |
 | POST /sessions/{id}/execution | `{task_id,activity_id,confirm:true,node_id?,account_id?,local_path?}`；202 `{session_id,worker_id,text}`；实际提交前再次检查节点与 Agent，未就绪返回 409 并使原卡过期；新 `execution_route` 保留 `task_id`，须按新 `activity_id` 选择设备并确认；`confirm:false` 或 `cancel:true` 取消，200 `{session_id,text,canceled:true}` |
@@ -305,13 +307,13 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 | POST /workers/{id}/cancel | 无需请求体；仅账户所有者。取消 queued/running/waiting_user Worker，200 `{worker_id,status:"canceled",session_id}`；已终态 409。同步取消未处理决策卡，在线物理节点补投取消命令。 |
 | GET /workers/{id}/skills/{skill}/{version} | text/plain；X-Content-SHA256；仅活动任务当前设备所有者 |
 
-BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unread_count,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,task_card?,execution_route?,created_project_id?,created_group_id?,engine_switch?`（可空字段 JSON null）。未读由 `unread_count>0` 派生。按会话和活动 ID 关联工作台 `workers`；执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
+BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unread_count,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,task_card?,execution_route?,engine_switch?`（可空字段 JSON null）。未读由 `unread_count>0` 派生。按会话和活动 ID 关联工作台 `workers`；执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
 
 工作台快照、会话增量及 `session.updated.payload` 提供 `runtime_activity`：`active_turn` 表示有活跃生成，`running_workers` 统计本会话排队、运行或等待确认的设备任务，`active_collaborations` 统计相同状态的接单和要求回执的发单，`pending_receipts` 包含待处理的回执卡，`queued_messages` 统计未开始取消的前台队列项。`running` 为上述任一项活跃，普通进行中任务不算运行。
 
 时间线按 `created_at`（保留微秒）稳定升序。同轮回复用 `reply_to_message_id`，动态卡用 `activity_turn_id` 对应用户消息的 `turn_id`。只有后续用户消息先于本轮产物落库时，才将跨过该消息的同轮产物按时间移到它之前；无轮次标识的旧设备或协作卡仅在跨队列回复区间推断归属。流式占位与中断回复遵循相同规则，独立回执不前移。
 
-消息 `status` 为 queued/sending/failed/sent，失败返回简短 `error`；`turn_id` 标识实际生成轮次，尚未认领时为空。正常和停止后的助手消息可通过 `reply_to_message_id` 关联用户消息。停止时原用户消息为 sent，非空部分助手回复标记 `interrupted:true`，无文本时不新增助手消息。同会话排队消息以 `created_at,id` FIFO 认领，重启恢复仍未认领的消息；已开始而实际失败的原用户消息与附件保留供重试。停止生成以 `active_turn_id` 为准，不能使用会话 status 推断（设备任务或派派协作仍可使会话 running）。已持久化的项目关系提议在失败、复位、重启后仍可确认或取消。侧栏排序与快捷位见[四端交互规则](../docs/okf/services/多端客户端形态.md#会话草稿与确认)。
+消息 `status` 为 queued/sending/failed/sent，失败返回简短 `error`；`turn_id` 标识实际生成轮次，尚未认领时为空。正常和停止后的助手消息可通过 `reply_to_message_id` 关联用户消息。停止时原用户消息为 sent，非空部分助手回复标记 `interrupted:true`，无文本时不新增助手消息。同会话排队消息以 `created_at,id` FIFO 认领，重启恢复仍未认领的消息；已开始而实际失败的原用户消息与附件保留供重试。停止生成以 `active_turn_id` 为准，不能使用会话 status 推断（设备任务或派派协作仍可使会话 running）。侧栏排序与快捷位见[四端交互规则](../docs/okf/services/多端客户端形态.md#会话草稿与确认)。
 
 未使用新会话由客户端内存草稿持有，首发复用预生成 ID 和消息幂等键（最多 128 字节），有效附件先准备会话再上传；列表、工作台全量/增量及搜索按 `bot_sessions.activated_at IS NOT NULL` 判断可见性。仅由附件激活的会话清空附件后可再次隐藏，不物理删除；详见[会话历史可见性](../docs/okf/data-models/个人工作台与项目模型.md#会话历史可见性)及[附件契约](../docs/okf/data-models/会话附件模型.md)。
 
@@ -516,7 +518,7 @@ data: {"event_id":"123","type":"node.registered","user_id":"0123456789abcdef0123
 | --- | --- | --- |
 | node.registered / node.updated / node.deleted | node | 新注册、名称/别名/状态/心跳/能力变更、硬删除；operation、device_type、online、last_seen、created_at、alias |
 | node.agent.updated | node_agent | Agent 增改删、登录或就绪变化；node_id、engine、auth_status、ready |
-| project.created / project.updated / project.deleted | project | 增改删、派派关系及归属组变化 |
+| project.created / project.updated / project.deleted | project | 增改删及归属组变化 |
 | notice.ready / notice.closed | session | 展示或关闭本地提醒，以 payload.notice_id 幂等；ready 另含 bot_id、session_id、title、body、needs_you |
 | task.updated | task | 任务增改删、关联动态变化；project.updated 同步项目投影，不新增离线推送 |
 | project_group.created / project_group.updated / project_group.deleted | project_group | 增改删 |

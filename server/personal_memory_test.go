@@ -16,18 +16,6 @@ func personalFixture(t *testing.T) (*collaborationFixture, string, string) {
 	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id,queue_input) VALUES($1,$2,'user','用简体中文',$3,'{"owner_workbench":true}')`, mid, f.origin, f.turn)
 	return f, filepath.Join(f.a.root, f.p.UserID, "bots", f.bots[0]), mid
 }
-func TestLegacyMemoryReplacementPreservesManagedOrder(t *testing.T) {
-	a := &app{}
-	const skipped = "- 2026-12-08 暂不关联的项目位置：目录"
-	block := projectMemoryStart + "- [P-001] 项目\n" + projectMemoryEnd
-	old := "# Memory\n旧事实\n" + skipped + "\n" + block
-	for _, submitted := range []string{"# Memory\n新事实\n" + block, "# Memory\n新事实\n" + block + "\n" + skipped} {
-		if got := a.checkedMemoryReplacement(old, submitted); got != "# Memory\n新事实\n"+skipped+"\n"+block {
-			t.Fatal(got)
-		}
-	}
-}
-
 func TestNightlyExcerptDoesNotSkipUnconsumedMessages(t *testing.T) {
 	f, _, mid := personalFixture(t)
 	ctx, a, user, bot := f.ctx, f.a, f.p.UserID, f.bots[0]

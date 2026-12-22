@@ -45,6 +45,17 @@ try {
   await invoke("secrets.save",credential,409);
   await invoke("secrets.export_card",{handles:["bridge"]});
   await invoke("cards.send",{to:"device:missing",description:"inspect"},404);
+  await invoke("skills.list");
+  await invoke("skills.list_recommended");
+  await invoke("skills.install_recommended",{recommended_skill_id:missing},404);
+  const {skill_id}=await invoke("skills.create",{name:"Bridge skill",content:"fixture"},201);
+  await invoke("skills.update",{skill_id,content:"new version"});
+  await invoke("skills.mount",{skill_id});
+  await invoke("skills.unmount",{skill_id});
+  await invoke("mcp_servers.list");
+  await invoke("mcp_servers.create",{name:"Invalid",url:"https://127.0.0.1"},400);
+  await invoke("mcp_servers.update",{id:"mcp_"+missing,enabled:false},404);
+  await invoke("mcp_servers.delete",{id:"mcp_"+missing},404);
   await invoke("projects.list");
   await invoke("projects.create",{name:"Bridge project"},201);
   await invoke("projects.update",{code:project,context_note:"note"});
@@ -53,7 +64,7 @@ try {
   const task=await invoke("tasks.create",{title:"Bridge task",status:"todo"},201);
   await invoke("tasks.update",{task_code:task.code,status:"doing",expected_version:task.version});
   await invoke("pais.list");
-  await invoke("pais.create",{host_node_id:"fixture-host",name:"Bridge Pai",summary:"Design & UI",persona:"Accessibility",project_code:project},201);
+  await invoke("pais.create",{host_node_id:"fixture-host",name:"Bridge Pai",summary:"Design & UI",persona:"Accessibility"},201);
   await invoke("cards.send",{to:"pai:B",title:"Test",description:"hello"},202);
   await invoke("cards.finish",{card_id:missing,status:"done",summary:"ok"},403);
   await invoke("schedules.list");

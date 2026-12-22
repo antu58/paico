@@ -238,7 +238,7 @@ async function fixture({ failMemory = false, fault } = {}) {
           else if(text.startsWith('更正 ')){b.memory=b.memory.replace('12 小时','18 小时');emit('memory.save.status',s.id,{session_id:s.id,status:'saved',changed:true,count:1,summary:'已更新长期记忆'});}
           else if(text.startsWith('这是明确的全新')){
             const name=text.match(/名称必须为「([^」]+)」/)[1];const c=name.match(/ C([1256]) /)[1];
-            const p=project({name,bot_ids:[key]});const t=task(s,p);
+            const p=project({name});const t=task(s,p);
             const w=worker(s,t,c==='5'?'waiting_user':c==='6'?'running':'succeeded',c==='1'?'C1-OK':c==='2'?'/fixture/root C2-OK':'');
             if(c==='2')w.local_path='/fixture/root/src';
             if(c==='5'){
@@ -249,7 +249,7 @@ async function fixture({ failMemory = false, fault } = {}) {
           } else if(text.startsWith('继续刚才')){const t=rows(state.tasks,s.id)[0];if(fault==='renumber')t.code='T-9900';t.status='doing';t.closed_at=null;emit('task.updated',t.id)}
           else if(text.startsWith('现在这个项目')){task(s,state.projects.get(rows(state.tasks,s.id)[0].project_id))}
           else if(text.startsWith('我发现两个')){
-            if(fault==='relink')all(state.projects).at(-1).bot_ids=[];
+            if(fault==='rename')all(state.projects).at(-1).name="changed";
             reply=fault==='vague'?'确认。':'请确认归属，选择晨星开发还是晨星改造？';
           }
           else if(text.startsWith('C6 前台')){state.stop={res,s,user};emit('chat.stream.start',s.id,{session_id:s.id});return}
@@ -311,7 +311,7 @@ test('duplicate selectors cannot silently broaden the run', () => {
   assert.throws(()=>parseArgs(['--suite','control','--suite','all','--list'],{}));
 });
 
-for (const [id,fault] of [['C3','renumber'],['C4','vague'],['C4','relink'],['C6','missing activity'],['C6','duplicate reply']]) {
+for (const [id,fault] of [['C3','renumber'],['C4','vague'],['C4','rename'],['C6','missing activity'],['C6','duplicate reply']]) {
   test(id+' rejects '+fault,async()=>{
     const f=await fixture({fault});
     try {

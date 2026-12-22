@@ -94,7 +94,10 @@ func TestRestrictedCollaborationProjection(t *testing.T) {
 				}
 			}
 			f.tool(f.sender, "list_collaborations", nil, 403)
-			if len(f.send(token, target, nil, 202)["in_flight"].([]any)) != 2 {
+			if len(f.send(token, target, nil, 202)["in_flight"].([]any)) != 0 {
+				t.Fatal("projectless response included unrelated tasks")
+			}
+			if len(f.tool(token, "list_collaborations", map[string]any{"direction": "sent", "active_only": true}, 200)["items"].([]any)) != 3 {
 				t.Fatal("internal view lost")
 			}
 			f.claim() // earlier private task
@@ -338,8 +341,9 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				callback(in.Token, "use_action", save, 409)
 			}
 			callback(in.Token, "use_action", export, map[bool]int{true: 200, false: 403}[canWrite])
-			if bytes.Contains(callback(in.Token, "read_memory_index", map[string]any{}, 403), []byte(`"projects"`)) {
-				t.Error("project focus leaked to ingress")
+			callback(in.Token, "read_memory_index", map[string]any{}, 403)
+			for _, action := range []string{"skills.list", "mcp_servers.list"} {
+				callback(in.Token, "use_action", map[string]any{"action": action, "input": map[string]any{}}, 403)
 			}
 			callback(in.Token, "use_action", map[string]any{"action": "projects.list", "input": map[string]any{}}, 403)
 			callback(in.Token, "save_memory", map[string]any{"note": "测试偏好为简明摘要"}, 403)

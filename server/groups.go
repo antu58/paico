@@ -9,18 +9,13 @@ import (
 )
 
 type groupData struct {
-	Name            string           `json:"name"`
-	Description     string           `json:"description"`
-	ContextNote     string           `json:"context_note,omitempty"`
-	ProjectIDs      []string         `json:"project_ids"`
-	BotIDs          []string         `json:"bot_ids"`
-	MemberRelations []memberRelation `json:"member_relations,omitempty"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	ContextNote string   `json:"context_note,omitempty"`
+	ProjectIDs  []string `json:"project_ids"`
 }
 
-const groupMembers = `COALESCE((SELECT json_agg(json_build_object('bot_id',b.id,'name',b.name,'summary',b.summary,'relation_description',COALESCE(gb.relation_description,''),'updated_at',gb.updated_at,'direct',gb.bot_id IS NOT NULL) ORDER BY b.name,b.id) FROM bots b LEFT JOIN project_bots gb ON (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,b.id) WHERE b.user_id=g.user_id AND b.deleted_at IS NULL AND (gb.bot_id IS NOT NULL OR EXISTS(SELECT 1 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id AND pb.bot_id=b.id))),'[]')`
-const groupSelect = `SELECT g.user_id,g.id,g.name,g.description,g.created_at,g.updated_at,g.code,g.context_note,COALESCE((SELECT json_agg(p.id ORDER BY p.name,p.id) FROM projects p WHERE p.user_id=g.user_id AND p.group_id=g.id),'[]') AS project_ids,
- COALESCE((SELECT json_agg(bot_id ORDER BY bot_id) FROM project_bots gb WHERE gb.user_id=g.user_id AND gb.group_id=g.id),'[]') AS direct_bot_ids,
- COALESCE((SELECT json_agg(bot_id ORDER BY bot_id) FROM (SELECT bot_id FROM project_bots gb WHERE gb.user_id=g.user_id AND gb.group_id=g.id UNION SELECT pb.bot_id FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) WHERE p.user_id=g.user_id AND p.group_id=g.id) b),'[]') AS bot_ids,` + groupMembers + ` AS members FROM project_groups g WHERE g.user_id=$1`
+const groupSelect = `SELECT g.user_id,g.id,g.name,g.description,g.created_at,g.updated_at,g.code,g.context_note,COALESCE((SELECT json_agg(p.id ORDER BY p.name,p.id) FROM projects p WHERE p.user_id=g.user_id AND p.group_id=g.id),'[]') AS project_ids FROM project_groups g WHERE g.user_id=$1`
 
 func parseGroup(i input) groupData {
 	b, err := json.Marshal(i)
@@ -39,8 +34,6 @@ func parseGroup(i input) groupData {
 	require(len(ids) > 0 || data.Name != "", 400, "请填写项目组名称")
 	require(len([]rune(data.Name)) <= 80, 400, "name too long")
 	require(len(data.ContextNote) <= 1<<20, 400, "shared context too long")
-	data.BotIDs = idList(i, "bot_ids")
-	data.MemberRelations = memberRelations(i)
 	return data
 }
 func (a *app) insertGroup(ctx context.Context, t *sql.Tx, p actor, key string, data groupData) {
@@ -66,11 +59,48 @@ func (a *app) insertGroup(ctx context.Context, t *sql.Tx, p actor, key string, d
 	}
 	a.checkProjectText(ctx, t, p.UserID, data.Name, data.Description, data.ContextNote)
 	exec(ctx, t, "INSERT INTO project_groups(user_id,id,name,description,context_note) VALUES($1,$2,$3,$4,$5)", p.UserID, key, data.Name, data.Description, data.ContextNote)
-	b, err := json.Marshal(data.BotIDs)
-	must(err)
-	a.changeProjectMembers(ctx, t, p, key, true, input{"link_bot_ids": b, "member_relations": relationPayload(data.MemberRelations)})
 	for _, project := range data.ProjectIDs {
 		changed(ctx, t, "UPDATE projects SET group_id=$3 WHERE user_id=$1 AND id=$2 AND group_id IS NULL", p.UserID, project, key)
+	}
+}
+
+func (a *app) updateProjectEntity(ctx context.Context, t *sql.Tx, p actor, key string, group bool, i input) {
+	table := "projects"
+	if group {
+		table = "project_groups"
+	}
+	require(exists(ctx, t, "SELECT 1 FROM "+table+" WHERE user_id=$1 AND id=$2", p.UserID, key), 404, "project not found")
+	updateText := func(field, value string) {
+		a.checkProjectText(ctx, t, p.UserID, value)
+		set := field + "=$3"
+		// Only groups have an updated_at column in the immutable baseline.
+		// Keep it current for search relevance when searchable text changes.
+		if group {
+			set += ",updated_at=clock_timestamp()"
+		}
+		exec(ctx, t, "UPDATE "+table+" SET "+set+" WHERE user_id=$1 AND id=$2 AND "+field+" IS DISTINCT FROM $3", p.UserID, key, value)
+	}
+	if _, ok := i["name"]; ok {
+		name := required(i.str("name"))
+		require(len([]rune(name)) <= 80, 400, "name too long")
+		updateText("name", name)
+	}
+	if _, ok := i["description"]; ok {
+		desc := i.raw("description")
+		require(len(desc) <= 32<<10, 400, "description too long")
+		updateText("description", desc)
+	}
+	if _, ok := i["context_note"]; ok {
+		note := i.raw("context_note")
+		require(len(note) <= 1<<20, 400, "shared context too long")
+		updateText("context_note", note)
+	}
+	if _, ok := i["group_id"]; ok && !group {
+		g := i.str("group_id")
+		if g != "" {
+			require(exists(ctx, t, "SELECT 1 FROM project_groups WHERE user_id=$1 AND id=$2", p.UserID, safeID(g)), 404, "group not found")
+		}
+		exec(ctx, t, "UPDATE projects SET group_id=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, i.nullable("group_id"))
 	}
 }
 

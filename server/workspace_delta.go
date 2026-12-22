@@ -157,9 +157,6 @@ func (s workspaceSelection) sortedSessionIDs() []string {
 	return ids
 }
 
-// Resource-to-projection mapping includes denormalized relation views. For
-// example a project rename also changes the related members' labels, but never
-// requires loading unrelated conversation histories.
 func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 	switch resource {
 	case "profile":
@@ -181,10 +178,11 @@ func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 		if session != "" {
 			s.addSession(session)
 		}
-	case "bot", "project", "project_group":
-		// Read-only connector bindings also derive validity from these
-		// member/project/group relationships.
-		s.add("bots", "projects", "groups")
+	case "bot":
+		// Active task projections include the responsible Pai’s display name.
+		s.add("bots", "projects")
+	case "project", "project_group":
+		s.add("projects", "groups")
 	case "skill":
 		s.add("skills", "bots", "workers", "nodes")
 	case "collaboration":

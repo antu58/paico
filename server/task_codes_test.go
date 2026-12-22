@@ -93,7 +93,6 @@ func TestPlannedTaskToolsAndAttachment(t *testing.T) {
 	exec(ctx, a.db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Project')`, p.UserID, project)
 	seedTestHost(ctx, a.db, p.UserID)
 	exec(ctx, a.db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Peer','seed','seed.webp')`, p.UserID, peer)
-	exec(ctx, a.db, `INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)`, p.UserID, project, peer)
 	f := collaborationFixture{t: t, ctx: ctx, a: a, p: p, code: "P-001"}
 	session, turn := a.createChatSession(ctx, a.db, p, bot, "Queue"), id()
 	exec(ctx, a.db, `UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1`, session, turn)

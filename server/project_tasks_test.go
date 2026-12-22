@@ -29,7 +29,6 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	seedTestHost(ctx, a.db, p.UserID)
 	exec(ctx, a.db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Peer','seed','seed.webp')`, p.UserID, otherBot)
 	a.ensureBotFiles(p.UserID, otherBot, "Peer", "", "")
-	exec(ctx, a.db, `INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$4),($1,$3,$4)`, p.UserID, projectA, projectB, otherBot)
 	session, turn := a.createChatSession(ctx, a.db, p, bot, "Parallel projects"), id()
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", session, turn)
 	token := f.cap(p, bot, session, turn)
@@ -310,9 +309,6 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, ctx := f.a, f.ctx
-	for _, bot := range f.bots[:2] {
-		exec(ctx, a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, bot)
-	}
 	create := func(title string) string {
 		return f.tool(f.sender, "create_project_task", map[string]any{"project_code": f.code, "title": title}, 201)["id"].(string)
 	}

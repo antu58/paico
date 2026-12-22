@@ -313,15 +313,12 @@ func (a *app) searchProjects(ctx context.Context, tx *sql.Tx, user string, o sea
 		coalesce(i.code || ' ' || i.title,'') AS task_match
 	FROM projects p
 	LEFT JOIN items i ON (i.user_id,i.project_id,i.code)=(p.user_id,p.id,$4)
-	WHERE p.user_id=$1 AND ($2='' OR (
-		EXISTS(SELECT 1 FROM project_bots pb WHERE (pb.user_id,pb.project_id,pb.bot_id)=(p.user_id,p.id,$2))
-		OR EXISTS(SELECT 1 FROM project_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(p.user_id,p.group_id,$2))))
+	WHERE p.user_id=$1 AND ($2='' OR EXISTS(SELECT FROM items t WHERE (t.user_id,t.project_id,t.bot_id)=(p.user_id,p.id,$2) AND (i.id IS NULL OR t.id=i.id)))
 	UNION ALL
 	SELECT 'group',g.id,g.code,g.name,g.description,g.context_note,g.updated_at,''
-	FROM project_groups g WHERE g.user_id=$1 AND ($2='' OR (
-		EXISTS(SELECT 1 FROM project_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,$2))
-		OR EXISTS(SELECT 1 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id)
-			WHERE (p.user_id,p.group_id,pb.bot_id)=(g.user_id,g.id,$2))))
+	FROM project_groups g WHERE g.user_id=$1 AND ($2='' OR EXISTS(
+		SELECT FROM projects p JOIN items t ON (t.user_id,t.project_id)=(p.user_id,p.id)
+		WHERE (p.user_id,p.group_id,t.bot_id)=(g.user_id,g.id,$2)))
 	) e WHERE ($2='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL AND b.deleting_at IS NULL))
 	AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS needle(term)
 		WHERE strpos(lower(concat_ws(E'\n',code,name,description,context_note,task_match)),needle.term)=0)

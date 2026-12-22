@@ -166,19 +166,6 @@ CREATE TABLE bots (
     CONSTRAINT bots_pkey PRIMARY KEY (user_id, id)
 );
 
-CREATE TABLE project_bots (
-    user_id text NOT NULL,
-    project_id text,
-    bot_id text NOT NULL,
-    created_at timestamptz DEFAULT now() NOT NULL,
-    relation_description text DEFAULT ''::text NOT NULL,
-    updated_at timestamptz DEFAULT now() NOT NULL,
-    group_id text,
-    CHECK (num_nonnulls(project_id,group_id)=1),
-    UNIQUE (user_id,project_id,bot_id),
-    UNIQUE (user_id,group_id,bot_id)
-);
-
 CREATE TABLE project_nodes (
     user_id text NOT NULL,
     project_id text NOT NULL,
@@ -314,8 +301,6 @@ CREATE TABLE session_messages (
     role text NOT NULL,
     content text NOT NULL,
     thinking text DEFAULT ''::text NOT NULL,
-    created_project_id text,
-    created_group_id text,
     created_at timestamptz DEFAULT now() NOT NULL,
     status text DEFAULT 'sent'::text NOT NULL,
     error text DEFAULT ''::text NOT NULL,
@@ -513,7 +498,7 @@ CREATE TABLE decisions (
         AND jsonb_typeof(answer_json->'option_label')='string' AND jsonb_typeof(answer_json->'custom_input')='string'))),
     -- Foundation recorded cancellations as declined. Only the verified backfill carries a reason at revision one.
     CONSTRAINT decision_revocation CHECK (((status='revoked')=(revocation_reason IS NOT NULL) AND revocation_reason IN ('canceled','revoked'))
-        OR (status='declined' AND revocation_reason='canceled' AND kind IN ('project-relation','worker-decision')
+        OR (status='declined' AND revocation_reason='canceled' AND kind='worker-decision'
             AND revision=1 AND num_nonnulls(decided_at,decided_by,result_ref,expires_at)=0)),
     FOREIGN KEY (session_id,id) REFERENCES session_messages(session_id,id) DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE CASCADE,
@@ -1031,17 +1016,10 @@ ALTER TABLE ONLY items
 ALTER TABLE ONLY node_agents
     ADD CONSTRAINT node_agents_user_id_node_id_fkey FOREIGN KEY (user_id, node_id) REFERENCES agent_nodes(user_id, id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY project_bots
-    ADD CONSTRAINT project_bots_user_id_bot_id_fkey FOREIGN KEY (user_id, bot_id) REFERENCES bots(user_id, id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY project_bots
-    ADD CONSTRAINT project_bots_user_id_project_id_fkey FOREIGN KEY (user_id, project_id) REFERENCES projects(user_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY project_code_counters
     ADD CONSTRAINT project_code_counters_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY project_bots
-    ADD CONSTRAINT project_bots_user_id_group_id_fkey FOREIGN KEY (user_id, group_id) REFERENCES project_groups(user_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY project_groups
     ADD CONSTRAINT project_groups_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
@@ -1124,7 +1102,6 @@ CREATE UNIQUE INDEX bot_webhook_delivery_dedup ON bot_webhook_deliveries USING b
 CREATE INDEX bot_webhook_delivery_recent ON bot_webhook_deliveries USING btree (webhook_id, created_at DESC);
 CREATE UNIQUE INDEX one_secretary_per_user ON bots USING btree (user_id) WHERE (kind = 'secretary'::text);
 CREATE INDEX personal_chat_recent ON bot_sessions USING btree (user_id, bot_id, last_message_at DESC, id);
-CREATE INDEX project_bots_member ON project_bots USING btree (user_id, bot_id);
 CREATE INDEX scheduled_tasks_due_idx ON scheduled_tasks USING btree (status, enabled, next_run_at);
 CREATE INDEX scheduled_tasks_executor_idx ON scheduled_tasks USING btree (user_id, executor_bot_id);
 CREATE INDEX scheduled_tasks_user_idx ON scheduled_tasks USING btree (user_id, updated_at DESC);
@@ -1214,21 +1191,6 @@ BEGIN
         FROM connectors c WHERE c.user_id=recipient AND c.bot_id=member AND c.kind='webhook' AND c.enabled
           AND c.config @> '{"outbound_enabled":true}' AND c.config->'events' ? event_name;
     RETURN NEW;
-END $$;
-
-CREATE FUNCTION enqueue_project_member_event() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE r project_bots; resource text;
-BEGIN
-    IF TG_OP='UPDATE' AND NEW.relation_description IS NOT DISTINCT FROM OLD.relation_description THEN RETURN NULL; END IF;
-    IF TG_OP='DELETE' THEN r:=OLD; ELSE r:=NEW; END IF;
-    resource:=CASE WHEN r.project_id IS NULL THEN 'project_group' ELSE 'project' END;
-    INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-        SELECT 'project_group.updated',r.user_id,'project_group',group_id,'{}' FROM projects
-        WHERE user_id=r.user_id AND id=r.project_id AND group_id IS NOT NULL;
-    INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES
-        (resource||'.updated',r.user_id,resource,coalesce(r.project_id,r.group_id),'{}'),
-        ('bot.updated',r.user_id,'bot',r.bot_id,'{}');
-    RETURN NULL;
 END $$;
 
 CREATE FUNCTION enqueue_schedule_event() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1435,12 +1397,6 @@ CREATE FUNCTION skiff_session_pending(session_key text) RETURNS boolean LANGUAGE
  );
 $$;
 
-CREATE FUNCTION touch_project_member_relation() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF NEW.relation_description IS DISTINCT FROM OLD.relation_description THEN NEW.updated_at:=clock_timestamp(); END IF;
-    RETURN NEW;
-END $$;
-
 -- Triggers.
 
 CREATE TRIGGER bot_webhook_delivery_event AFTER INSERT OR UPDATE ON bot_webhook_deliveries FOR EACH ROW EXECUTE FUNCTION enqueue_bot_webhook_event();
@@ -1452,8 +1408,6 @@ CREATE TRIGGER immutable_group_code BEFORE INSERT OR UPDATE ON project_groups FO
 CREATE TRIGGER immutable_project_code BEFORE INSERT OR UPDATE ON projects FOR EACH ROW EXECUTE FUNCTION assign_project_code('P');
 CREATE TRIGGER immutable_skill_version BEFORE UPDATE ON skill_versions FOR EACH ROW EXECUTE FUNCTION prevent_skill_version_mutation();
 
-CREATE TRIGGER project_member_event AFTER INSERT OR DELETE OR UPDATE OF relation_description ON project_bots FOR EACH ROW EXECUTE FUNCTION enqueue_project_member_event();
-CREATE TRIGGER relation_touch BEFORE UPDATE OF relation_description ON project_bots FOR EACH ROW EXECUTE FUNCTION touch_project_member_relation();
 CREATE TRIGGER detach_deleted_bot BEFORE DELETE OR UPDATE OF deleted_at ON bots FOR EACH ROW EXECUTE FUNCTION detach_deleted_bot();
 CREATE TRIGGER scheduled_task_event AFTER INSERT OR DELETE OR UPDATE ON scheduled_tasks FOR EACH ROW EXECUTE FUNCTION enqueue_schedule_event();
 

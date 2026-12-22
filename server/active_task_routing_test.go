@@ -32,7 +32,6 @@ func TestRouteToActiveTaskSessionScope(t *testing.T) {
 	f := newCollaborationFixture(t)
 	target := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "活动会话")
 	foreign := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[1], "其他成员")
-	exec(f.ctx, f.a.db, `INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)`, f.p.UserID, f.project, f.bots[0])
 	worker := f.worker(target, f.bots[0], "desk", "running")
 	other := f.worker(foreign, f.bots[1], "desk", "running")
 	self := f.worker(f.origin, f.bots[0], "desk", "running")

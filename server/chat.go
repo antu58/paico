@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -86,6 +87,9 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	require(call.RootOrigin != originWebhook || call.IngressID != "", 403, "webhook admission required")
 	p, ctx, bot := call.Actor, r.Context(), call.Bot
 	taskResult := func(status int, v any) {
+		if action := hostActions[tool]; action != "" {
+			log.Printf("event=workspace_tool turn_id=%s action=%s status=%d", call.Turn, action, status)
+		}
 		if mask := a.sourceMask(ctx, a.db, p.UserID); mask != nil {
 			v = mask.json(mustJSON(v))
 		}
@@ -118,6 +122,9 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		a.protectSecretSource(ctx, call, "", token, hint)
 		jsonOut(w, 200, map[string]any{})
 		return
+	}
+	if action := hostActions[tool]; action != "" {
+		i, tool = input{"action": jsonString(action), "input": mustJSON(i)}, "use_action"
 	}
 	modelAction := tool == "use_action"
 	envelope := i
@@ -156,7 +163,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "send_to_bot", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update":
+	case "send_to_bot", "dispatch_worker", "run_on_node", "create_project_task", "ask_project_task", "export_secret_card", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -188,6 +195,14 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	case "create_pai":
 		require(modelAction, 403, "use_action required")
 		taskResult(201, a.createPaiTool(ctx, call, envelope, i, token, r))
+		return
+	case "list_skills", "list_recommended_skills", "install_recommended_skill", "create_skill", "update_skill", "mount_skill", "unmount_skill":
+		status, result := a.skillAction(ctx, call, tool, i)
+		taskResult(status, result)
+		return
+	case "list_mcp_servers", "create_mcp_server", "update_mcp_server", "delete_mcp_server":
+		status, result := a.mcpServerAction(ctx, call, tool, i)
+		taskResult(status, result)
 		return
 	case "list_mcp_actions":
 		jsonOut(w, 200, a.findMCPActions(ctx, p.UserID, i))
@@ -287,14 +302,14 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	case "lookup_projects", "create_project", "update_project":
 		switch tool {
 		case "lookup_projects":
-			jsonOut(w, 200, a.lookupProjects(ctx, a.db, p, i.str("query"), i.str("code"), bot))
+			jsonOut(w, 200, a.lookupProjects(ctx, a.db, p, i.str("query"), i.str("code")))
 		case "create_project":
-			jsonOut(w, 201, a.createProjectTool(ctx, p, bot, i))
+			jsonOut(w, 201, a.createProjectTool(ctx, p, i))
 		case "update_project":
 			if pass.mode == "continuation" {
-				scheduleFields(i, "code", "project_id", "description", "context_note", "append_context_note", "relation_description")
+				scheduleFields(i, "code", "project_id", "description", "context_note", "append_context_note")
 			}
-			jsonOut(w, 200, a.updateProjectTool(ctx, p, bot, i))
+			jsonOut(w, 200, a.updateProjectTool(ctx, p, i))
 		}
 	case "lookup_bots":
 		if call.IngressID != "" {
@@ -302,7 +317,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
     AND strpos(lower(name),lower($3))>0 AND strpos(lower(summary),lower($4))>0 ORDER BY name,id`, p.UserID, bot, i.str("query"), i.str("role"))})
 			return
 		}
-		jsonOut(w, 200, a.lookupBots(ctx, a.db, p, bot, i.str("query"), i.str("role"), i.str("scope")))
+		jsonOut(w, 200, a.lookupBots(ctx, a.db, p, bot, i.str("query"), i.str("role")))
 	case "save_secret", "export_secret_card":
 		require(modelAction, 403, "use_action required")
 		a.secretAction(ctx, w, call, tool, i)

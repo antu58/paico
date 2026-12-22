@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,8 +27,19 @@ const (
 
 var memoryDate = regexp.MustCompile(`^- [0-9]{4}-[0-9]{2}-[0-9]{2}\s+`)
 
-func skippedLocation(s string) bool {
-	return strings.HasPrefix(s, "暂不关联的项目位置：") || strings.HasPrefix(s, "Unlinked project location: ")
+func memoryQuoted(s string) string {
+	b, err := json.Marshal(s)
+	must(err)
+	return string(b)
+}
+
+func replaceMemoryFile(path string, body []byte) error {
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return writeMemoryFile(dir, filepath.Base(path), memoryFile{body: string(body), exists: true})
 }
 
 // Memory accepts ordinary engineering language and paths verbatim. It is
@@ -82,7 +94,6 @@ func checkMemorySize(s, prior string) {
 func (a *app) memoryText(s, token string) string {
 	s = a.safeMemoryText(s, token)
 	require(factText(s) != "" && !memoryProjection.MatchString(s), 400, "请使用事实原文")
-	require(!skippedLocation(factText(memoryLine(s))), 400, "跳过的项目位置由平台维护")
 	return s
 }
 
@@ -95,17 +106,9 @@ type personalIndex struct {
 
 func parsePersonalIndex(s string) personalIndex {
 	idx := personalIndex{lines: strings.Split(s, "\n")}
-	inBlock := false
 	for n, line := range idx.lines {
 		v := strings.TrimSpace(line)
-		if strings.Contains(v, strings.TrimSpace(projectMemoryStart)) {
-			inBlock = true
-		}
-		protected := inBlock || strings.Contains(v, "<!-- skiff:") || (memoryDate.MatchString(v) && skippedLocation(factText(v)))
-		if strings.Contains(v, projectMemoryEnd) {
-			inBlock = false
-		}
-		if protected {
+		if strings.Contains(v, "<!-- skiff:") {
 			idx.managed = append(idx.managed, n)
 			continue
 		}
@@ -250,24 +253,6 @@ func (a *app) editPreference(ctx context.Context, t *sql.Tx, user, bot, session,
 		page, _ := store.page(parsePersonalIndex(next))
 		a.publishPage(ctx, t, root, user, bot, session, "remember", source, old, page)
 	}
-}
-
-func (a *app) rememberSkippedProjectLocation(ctx context.Context, t *sql.Tx, user, bot, session, note string) {
-	entry := localized(userLanguage(ctx, t, user), "暂不关联的项目位置：", "Unlinked project location: ") + memoryQuoted(strings.TrimSpace(a.memoryRuntimeText(note, "")))
-	a.editPreference(ctx, t, user, bot, session, "project", func(body string) string {
-		idx := parsePersonalIndex(body)
-		for _, n := range idx.managed {
-			if strings.HasSuffix(idx.lines[n], " "+entry) {
-				return body
-			}
-		}
-		at := 0
-		if strings.HasPrefix(idx.lines[0], "#") {
-			at = 1
-		}
-		line := "- " + time.Now().In(userZone(ctx, t, user)).Format("2006-01-02") + " " + entry
-		return strings.Join(slices.Insert(idx.lines, at, line), "\n")
-	})
 }
 
 func isMemoryTool(tool string) bool {
@@ -434,11 +419,7 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 		store.ensure(idx)
 		if !write {
 			store.verify(idx)
-			index := store.search(i, token)
-			if pass.workspace && i["id"] == nil && i["query"] == nil && memoryOffset(i, "offset") == 0 {
-				index["projects"] = a.projectNotes(ctx, t, user, bot)
-			}
-			result = index
+			result = store.search(i, token)
 			return
 		}
 		defer a.fileLocks.lock(user)()

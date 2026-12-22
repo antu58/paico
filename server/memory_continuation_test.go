@@ -140,7 +140,6 @@ func TestContinuationDispatchMemory(t *testing.T) {
 					a := dispatch("先检查")
 					exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE id=$1", a)
 				} else {
-					exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", f.p.UserID, f.project, f.bots[0])
 					f.send(f.sender, f.bots[1], nil, 202)
 					if kind == "receipt" {
 						j, _ := f.claim()

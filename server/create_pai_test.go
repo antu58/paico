@@ -170,7 +170,6 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 	f := newEllaFixture(t)
 	a := f.a
 	args := createPaiArgs()
-	args["project_code"] = f.code
 	args["summary"] = strings.Repeat("我会用心打磨体验。", 12) + "我会让每个小细节更可靠。"
 	if len([]rune(args["summary"].(string))) != 120 {
 		t.Fatal("invalid test fixture")
@@ -229,7 +228,6 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 	asset := a.avatars.catalog[ordinaryAvatarIDs[0]]
 	f.fact("SELECT FROM bots WHERE id=$1 AND avatar=$2 AND avatar_file_id=$3 AND avatar_filename=$4", key, asset.ID, asset.FileID, asset.Filename)
 	f.fact("SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND name=$3 AND summary=$4 AND persona=$5 AND role_type='design' AND kind='project'", f.p.UserID, key, args["name"], args["summary"], args["persona"])
-	f.fact("SELECT 1 FROM project_bots WHERE user_id=$1 AND bot_id=$2 AND project_id=$3", f.p.UserID, key, f.project)
 	f.fact("SELECT 1 FROM bot_skills WHERE user_id=$1 AND bot_id=$2 AND skill_id=$3", f.p.UserID, key, digest(f.p.UserID + ":design")[:32])
 	dir := filepath.Join(a.root, f.p.UserID, "bots", key)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -264,7 +262,7 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 		t.Fatal("missing bot.created SSE", scan.Err())
 	}
 	delta := read("/api/v1/workspace/delta?since="+url.QueryEscape(cursor), a.workspaceDelta)
-	if string(delta["resync_required"]) != "false" || !strings.Contains(string(delta["bots"]), key) || !strings.Contains(string(delta["projects"]), key) {
+	if string(delta["resync_required"]) != "false" || !strings.Contains(string(delta["bots"]), key) || strings.Contains(string(delta["projects"]), key) {
 		t.Fatal("missing created Pai in delta", delta)
 	}
 }
@@ -330,7 +328,7 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 		value any
 	}{
 		{"name", ""}, {"name", strings.Repeat("字", 61)}, {"summary", ""}, {"summary", strings.Repeat("字", 121)}, {"persona", " "}, {"persona", nil},
-		{"persona", 12}, {"role_type", "secretary"}, {"kind", "secretary"},
+		{"persona", 12}, {"role_type", "secretary"}, {"kind", "secretary"}, {"project_id", f.project}, {"project_code", f.code},
 	} {
 		t.Run(tc.field+" invalid", func(t *testing.T) {
 			args := createPaiArgs()
@@ -338,13 +336,8 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 			f.tool(f.sender, "use_action", paiAction(args), 400)
 		})
 	}
-	args := createPaiArgs()
-	args["project_id"] = id()
-	f.createPai(args, 404)
-	args["project_code"] = f.code
-	f.createPai(args, 400)
 	for _, avatar := range []string{ellaAvatarID, "mascot:unknown"} {
-		args = createPaiArgs()
+		args := createPaiArgs()
 		args["avatar"] = avatar
 		f.createPai(args, 400)
 	}
@@ -352,22 +345,6 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 	must(a.db.QueryRow("SELECT count(*) FROM bots WHERE user_id=$1", f.p.UserID).Scan(&count))
 	if count != len(f.bots) {
 		t.Fatal("unauthorized creation changed bots", count)
-	}
-	// A rejected link must roll back the Pai and leave no private files in Core.
-	exec(f.ctx, a.db, `CREATE FUNCTION reject_pai_link() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture link failure'; END $$`)
-	exec(f.ctx, a.db, `CREATE TRIGGER reject_pai_link BEFORE INSERT ON project_bots FOR EACH ROW EXECUTE FUNCTION reject_pai_link()`)
-	args = createPaiArgs()
-	args["project_id"] = f.project
-	f.createPai(args, 500)
-	exec(f.ctx, a.db, "DROP TRIGGER reject_pai_link ON project_bots")
-	dirs, err := os.ReadDir(filepath.Join(a.root, f.p.UserID, "bots"))
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	must(a.db.QueryRow("SELECT count(*) FROM bots WHERE user_id=$1", f.p.UserID).Scan(&count))
-	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM event_outbox o WHERE o.type='bot.created' AND o.user_id=$1 AND NOT EXISTS(SELECT 1 FROM bots b WHERE b.user_id=o.user_id AND b.id=o.resource_id))`, f.p.UserID)
-	if len(dirs) != 0 || count != len(f.bots) {
-		t.Fatal("rollback left Pai files or database rows", len(dirs), count)
 	}
 }
 

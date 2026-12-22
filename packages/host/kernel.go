@@ -330,7 +330,9 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 				}
 			}
 		}
-		if err := k.reply(m, protocol.HostToolCall, v); err != nil {
+		if err := k.reply(m, protocol.HostToolCall, v); err == os.ErrInvalid {
+			return protocol.ToolResultPayload{Code: "TOOL_INPUT_TOO_LARGE"}, nil
+		} else if err != nil {
 			return out, err
 		}
 		select {

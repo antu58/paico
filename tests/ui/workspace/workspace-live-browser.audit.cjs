@@ -291,7 +291,7 @@ async function auditProjectTasks(browser, origin) {
     created_at: stamp(), started_at: null, updated_at: stamp(),
   };
   state.projects.push({ id: "release", code: "P-001", name: "Release", description: "",
-    bot_ids: ["member"], created_at: stamp(), active_tasks: [task] });
+    created_at: stamp(), active_tasks: [task] });
   const list = await pageFor(browser, origin, { width: 1280, theme: "light", lang: "en" }, "fixture-list");
   const detail = await pageFor(browser, origin, { width: 390, theme: "dark", lang: "zh" }, "fixture-detail");
   try {

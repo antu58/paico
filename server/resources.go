@@ -16,14 +16,12 @@ func (a *app) me(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, map[string]any{"subject": p.Subject, "user_id": p.UserID})
 }
 
-const projectMembers = `COALESCE((SELECT json_agg(json_build_object('bot_id',b.id,'name',b.name,'summary',b.summary,'relation_description',pb.relation_description,'updated_at',pb.updated_at) ORDER BY b.name,b.id) FROM project_bots pb JOIN bots b ON (b.user_id,b.id)=(pb.user_id,pb.bot_id) WHERE pb.user_id=x.user_id AND pb.project_id=x.id AND b.deleted_at IS NULL),'[]')`
 const projectNodeRelationProjection = `COALESCE((SELECT json_agg(json_build_object('project_id',pn.project_id,'node_id',pn.node_id,'node_name',coalesce(nullif(n.alias,''),n.name),'relation_description',pn.relation_description) ORDER BY pn.node_id) FROM project_nodes pn JOIN agent_nodes n ON (n.user_id,n.id)=(pn.user_id,pn.node_id) WHERE pn.user_id=x.user_id AND pn.project_id=x.id),'[]')`
-const projectSelect = `SELECT x.*,COALESCE((SELECT json_agg(b.bot_id ORDER BY b.bot_id) FROM project_bots b WHERE b.user_id=x.user_id AND b.project_id=x.id),'[]') AS bot_ids,` + projectMembers + ` AS members,` + projectNodeRelationProjection + ` AS node_relations FROM projects x WHERE x.user_id=$1`
+const projectSelect = `SELECT x.*,` + projectNodeRelationProjection + ` AS node_relations FROM projects x WHERE x.user_id=$1`
 
 const botColumns = `x.host_node_id,x.host_epoch,NULL AS chat,x.chat_engine,x.chat_model,x.chat_thinking,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
  x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.deleting_at`
-const botSelect = "SELECT " + botColumns + "," + botProjectRelations + " AS project_relations FROM bots x WHERE x.user_id=$1"
-const botProjectRelations = `COALESCE((SELECT json_agg(r ORDER BY r.code) FROM (SELECT p.id AS entity_id,'project'::text AS kind,p.id AS project_id,NULL::text AS group_id,p.code,p.name,pb.relation_description,pb.updated_at FROM project_bots pb JOIN projects p ON (p.user_id,p.id)=(pb.user_id,pb.project_id) WHERE pb.user_id=x.user_id AND pb.bot_id=x.id UNION ALL SELECT g.id,'project_group',NULL::text,g.id,g.code,g.name,gb.relation_description,gb.updated_at FROM project_bots gb JOIN project_groups g ON (g.user_id,g.id)=(gb.user_id,gb.group_id) WHERE gb.user_id=x.user_id AND gb.bot_id=x.id) r),'[]')`
+const botSelect = "SELECT " + botColumns + " FROM bots x WHERE x.user_id=$1"
 const skillSelect = `SELECT s.user_id,s.id AS skill_id,s.id,s.name,s.description,s.scope,s.builtin,s.builtin_mountable,s.recommended_roles,s.tags,s.recommended_skill_id,v.version,v.content_hash,v.source_type,v.source_ref,v.references_manifest AS references,jsonb_array_length(v.references_manifest) AS reference_count,v.created_at FROM skills s JOIN LATERAL (SELECT * FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1) v ON true WHERE s.user_id=$1 AND s.deleted_at IS NULL AND (NOT s.builtin OR s.builtin_mountable)`
 
 func skillSearch(param string) string {
@@ -114,10 +112,7 @@ func (a *app) ensureBotFiles(user, bot, name, persona, background string, summar
 		must(f.Close())
 	}
 }
-func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key, project string, i input, node string) {
-	if project != "" {
-		require(a.projectAccess(ctx, t, p, safeID(project)), 404, "project not found")
-	}
+func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key string, i input, node string) {
 	name, persona := i.str("name"), i.raw("persona")
 	if persona == "" {
 		persona = i.raw("description")
@@ -143,9 +138,6 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key, project st
 	asset := a.avatarAsset(avatar)
 	exec(ctx, t, `INSERT INTO bots(user_id,id,name,persona,role_type,avatar,avatar_file_id,avatar_filename,summary,host_node_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, p.UserID, key, name, persona, roleType, asset.ID, asset.FileID, asset.Filename, summary, node)
 	a.mountRecommended(ctx, t, p.UserID, key, roleType, name+" "+persona)
-	if project != "" {
-		exec(ctx, t, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", p.UserID, project, key)
-	}
 }
 
 func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {

@@ -104,7 +104,7 @@ func (a *app) createHosted(w http.ResponseWriter, r *http.Request, i input, firs
 		}
 		status = 201
 		if !first {
-			a.insertBot(ctx, t, p, bot, i.str("project_id"), i, node)
+			a.insertBot(ctx, t, p, bot, i, node)
 			result = a.hostBot(ctx, t, p, bot)
 			return
 		}

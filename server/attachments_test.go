@@ -531,35 +531,6 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	textBody, _ := json.Marshal(map[string]string{"message_id": failedInfo.MessageID})
 	retry(textBody, 202)
 	checkStart(retrySession, "retry-text-only")
-	// A tool can commit a pending relationship before its model reply fails.
-	// Retrying the original turn preserves that exact actionable card.
-	proposalTurn, proposalMessage := id(), id()
-	proposal := projectRelationProposal{ProposalID: id(), Action: "create_and_link", Name: "Fixture project"}
-	exec(ctx, db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", retrySession, proposalTurn)
-	tx(ctx, db, func(t *sql.Tx) {
-		var bot string
-		must(t.QueryRowContext(ctx, "SELECT bot_id FROM bot_sessions WHERE id=$1", retrySession).Scan(&bot))
-		card := map[string]any{"kind": "project-relation", "relation": proposal}
-		task := a.decisionTask(ctx, t, callContext{Actor: p, Bot: bot, Session: retrySession}, "proposal", card)
-		insertDecision(ctx, t, p.UserID, retrySession, proposalTurn, task, id(), "", card, proposal, nil)
-	})
-	exec(ctx, db, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input) VALUES($1,$2,'user','relation fixture','sending',$3,'{"owner_workbench":true}')`, proposalMessage, retrySession, proposalTurn)
-	a.finishPlainChat(p, retrySession, proposalTurn, "", "", false)
-	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json->'proposal'->>'proposal_id'=$2) AND status='idle'`, retrySession, proposal.ProposalID) || !exists(ctx, db, `SELECT 1 FROM decisions WHERE session_id=$1 AND payload_json->'card'->'relation'->>'proposal_id'=$2`, retrySession, proposal.ProposalID) {
-		t.Fatal("failed model reply lost pending relationship card")
-	}
-	retryProposal, _ := json.Marshal(map[string]string{"message_id": proposalMessage})
-	retry(retryProposal, 202)
-	checkStart(retrySession, "relation fixture")
-	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json->'proposal'->>'proposal_id'=$2)
-	AND (SELECT count(*) FROM decisions WHERE session_id=$1 AND payload_json->'card'->'relation'->>'proposal_id'=$2)=1`, retrySession, proposal.ProposalID) {
-		t.Fatal("retry cleared or duplicated the pending relationship card")
-	}
-	cancelProposal, _ := json.Marshal(map[string]string{"proposal_id": proposal.ProposalID, "choice": "skip"})
-	call("POST", "/api/v1/sessions/"+retrySession+"/project-relation", "answerProjectRelation", owner, strings.NewReader(decisionInput(db, retrySession, string(cancelProposal))), "application/json", 200)
-	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you", retrySession) {
-		t.Fatal("canceled recovered relation still pending")
-	}
 	call("DELETE", "/api/v1/sessions/"+retrySession, "deleteChatSession", owner, nil, "", 204)
 	fixture.check(t, 3)
 
