@@ -58,9 +58,9 @@ private fun HostOption(label: String, subtitle: String, open: () -> Unit) {
 
 @Composable
 internal fun HostAccessGuide(
-    english: Boolean, accountScope: String, refreshing: Boolean, refreshFailed: Boolean, refresh: () -> Unit,
-    back: (() -> Unit)? = null, additionalOptions: @Composable () -> Unit = {}
-) = key(accountScope) {
+    english: Boolean, sync: HostSync, refreshing: Boolean, refreshFailed: Boolean, refresh: () -> Unit,
+    back: (() -> Unit)? = null, extensions: HostExtensions = HostExtensions()
+) = key(sync) {
     fun t(zh: String, en: String) = if (english) en else zh
     var server by remember { mutableStateOf<Boolean?>(null) }
     val title = when (server) {
@@ -78,7 +78,7 @@ internal fun HostAccessGuide(
                     HostOption(t("自己的电脑", "Your computer"), t("Mac 或 Windows 桌面端", "Mac or Windows desktop app")) { server = false }
                     ProfileDivider()
                     HostOption(t("自建 Server", "Your own server"), t("服务器、NAS 或家用主机", "Server, NAS or home computer")) { server = true }
-                    additionalOptions()
+                    extensions.resolve(HostSlot.Acquire, sync)?.invoke()
                 }
             } else {
                 val steps = if (server == true) listOf(
