@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -27,7 +28,36 @@ type agentDiscovery struct {
 	probes                 *[]protocol.AgentProbeStatus
 }
 
-func (d *agentDiscovery) scan(c config, localOnly bool) (map[string]engine, uint64) {
+// Only the target runner knows its package platform. A missing installation
+// still has a catalog entry. A PATH hit never creates one on the desktop.
+func (c config) agentCatalog() []string {
+	if c.DeviceType != "desktop" {
+		return externalEngines
+	}
+	names := []string{}
+	if c.toolbox != nil && supportedPlatform() {
+		for _, name := range externalEngines {
+			if protocol.ManagedCLI(name) {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+func (d *agentDiscovery) prepare(c config, localOnly bool) (map[string]engine, uint64) {
+	var resolved map[string]engine
+	if c.DeviceType != "desktop" {
+		resolved = discoverExternalAgents(c, localOnly)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.paths = maps.Clone(resolved)
+	d.seq++
+	return resolved, d.seq
+}
+
+func discoverExternalAgents(c config, localOnly bool) map[string]engine {
 	configured := configuredAgents(c)
 	resolved := make(map[string]engine, len(externalEngines))
 	for _, name := range externalEngines {
@@ -41,16 +71,7 @@ func (d *agentDiscovery) scan(c config, localOnly bool) (map[string]engine, uint
 			resolved[name] = e
 		}
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	// Replace the entire cache, including removals. The returned map is
-	// immutable; dispatch updates its own cached entries separately.
-	d.paths = make(map[string]engine, len(resolved))
-	for name, e := range resolved {
-		d.paths[name] = e
-	}
-	d.seq++
-	return resolved, d.seq
+	return resolved
 }
 
 func (d *agentDiscovery) publish(seq uint64, detected *[]string, probes *[]protocol.AgentProbeStatus) {
@@ -101,11 +122,10 @@ func (d *agentDiscovery) resolveExternal(name string) (engine, bool) {
 }
 
 // Dispatch is authorized by the server. Preserve explicit local adapter
-// settings, but no longer require a local enable-list entry for external
-// desktop/server engines. Shared cloud tenants still require
-// explicit configuration.
+// settings on servers. Desktop uses only managed tools and shared cloud
+// tenants still require explicit configuration.
 func resolveExecutionEngine(c config, name string) (engine, bool) {
-	if !slices.Contains(externalEngines, name) {
+	if !slices.Contains(c.agentCatalog(), name) {
 		return engine{}, false
 	}
 	if c.toolbox != nil && protocol.ManagedCLI(name) {

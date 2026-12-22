@@ -2,7 +2,9 @@
 const assert = require("node:assert/strict");
 const run = require("./local-setup.audit.cjs");
 
-async function audit({page,open,shot},platform) {
+async function audit({page,app,control,open,shot},platform) {
+  const scans=[];
+  page.on("request",req=>{if(req.url().includes("/probe-agents"))scans.push(req.url());});
   const errors=[], calls=[];
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/nodes/node-mac/cli/claude",route=>{
@@ -34,11 +36,15 @@ async function audit({page,open,shot},platform) {
         quota:{windows:[{name:"5h",used_percent:12},{name:"1w",used_percent:38}]}}];
       node.agent_probes.forEach(p=>Object.assign(p,p.engine==="codex"?
         {found:true,status:"ready",available:true,runnable:true}:{found:false,status:"not_installed",available:false,runnable:false}));
+      if(platform==="electron"){
+        node.agent_probes.push({engine:"cursor",found:true,available:true,runnable:true});
+        node.agents.push({id:"outside",engine:"cursor",enabled:true,ready:true,runnable:true});
+      }
     });
     const row=mac.agent_probes.find(p=>p.engine==="claude");
-    await page.route("**/nodes/node-mac/probe-agents",route=>route.fulfill({json:{agent_probes:mac.agent_probes}}));
     async function sync(change){
       Object.assign(row,change);
+      await control({toolbox:mac.agent_probes.filter(p=>p.managed)});
       await page.waitForTimeout(330);
       await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==="/api/v1/workspace"),page.evaluate(()=>window.dispatchEvent(new Event("focus")))]);
     }
@@ -54,6 +60,8 @@ async function audit({page,open,shot},platform) {
       await photo("web");
       continue;
     }
+    assert.equal(await page.evaluate(()=>typeof window.skiffDesktop.probeLocalAgents),"undefined");
+    assert.doesNotMatch(await details.innerText(),/Cursor|扫描|Rescan|Not scanned|Not found/);
     assert.equal(await details.locator(".managed-cli").count(),1);
     await details.locator(".agent-more").waitFor();
     await photo("installed");
@@ -61,7 +69,8 @@ async function audit({page,open,shot},platform) {
       await add.click();
       await dialog.waitFor();
       assert.equal(await dialog.locator(".managed-cli").count(),3);
-      assert.ok(await dialog.locator(".manage-agent-row").count()>0);
+      assert.equal(await dialog.locator(".manage-agent-row").count(),0);
+      assert.doesNotMatch(await dialog.innerText(),/Cursor|扫描|Rescan|Not scanned|Not found/);
       await photo("add");
       await dialog.locator(".managed-cli").filter({hasText:"Claude Code"}).getByRole("button",{name:/^(安装|Install)$/}).click();
       await dialog.waitFor({state:"hidden"});
@@ -92,6 +101,27 @@ async function audit({page,open,shot},platform) {
     await details.locator(".managed-cli").first().waitFor({state:"hidden"});
     assert.ok(await add.isVisible() && await help.isVisible());
     await photo("empty");
+    if(lang==="zh"){
+      for(const [catalog,expected,name] of [[[row],"Claude Code","changed-catalog"],[[],"暂无可添加","empty-catalog"],[null,"暂时无法获取","unavailable"]]){
+        await control({toolbox:catalog});
+        await page.waitForTimeout(330);
+        await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+        await add.click();
+        await dialog.getByText(expected,{exact:false}).waitFor();
+        assert.equal(await dialog.locator(".managed-cli").count(),catalog?.length||0);
+        await photo(name);
+        await page.keyboard.press("Escape");
+      }
+    }
+    if(lang==="zh"){
+      mac.online=false;
+      await sync({});
+      await add.click();
+      await dialog.getByText(/设备离线/).waitFor();
+      assert.equal(await dialog.locator(".managed-cli").count(),0);
+      await photo("offline");
+      await page.keyboard.press("Escape");
+    }
     if(lang==="en"){
       await sync({progress:{action:"install",bytes:41,total:100}});
       await claude.getByText(/41%/).waitFor();
@@ -99,11 +129,15 @@ async function audit({page,open,shot},platform) {
   }
   assert.deepEqual(calls,platform==="chrome"?[]:Array(4).fill("install"));
   assert.deepEqual(errors,[]);
+  assert.deepEqual(scans,[]);
+  const reads=platform==="electron"?await app.evaluate(()=>globalThis.qa.toolboxCalls):[];
+  if(platform==="electron")assert.ok(reads.length>=4);
+  console.log(JSON.stringify({platform,scans,reads,calls}));
 }
 (async()=>{
   for(const platform of ["electron","chrome"]) await run(platform,false,ctx=>audit(ctx,platform));
-  // Restart with two cached installs. Only one survives the live scan.
-  await run("electron",true,async({page,open,shot})=>{
+  // Restart with two cached installs. Only one survives the live status read.
+  await run("electron",true,async({page,open,shot,control})=>{
     let fresh;
     await open("install-en","history","en",980,"light",node=>{
       node.agent_probes.forEach(p=>Object.assign(p,{found:false,status:"not_installed",available:false,runnable:false}));
@@ -112,7 +146,7 @@ async function audit({page,open,shot},platform) {
       delete fresh[2].progress;
       fresh[1].progress.bytes=58;
     });
-    await page.route("**/nodes/node-mac/probe-agents",route=>route.fulfill({json:{agent_probes:fresh}}));
+    await control({toolbox:fresh});
     await page.locator(".rail").getByRole("button",{name:"Devices"}).click();
     await page.locator(".device-node-card:visible").first().click();
     const rows=page.locator(".node-detail-main .managed-cli");

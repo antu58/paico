@@ -20,7 +20,8 @@ import (
 func TestConnectTwoStageRegisterAndHeartbeat(t *testing.T) {
 	home := isolatedAgentHome(t)
 	t.Setenv("PATH", filepath.Join(home, "bin"))
-	writeAgentFixture(t, home, "bin/agy", `#!/bin/sh
+	b := newToolbox(home)
+	writeManagedFixture(t, b, "agy", `#!/bin/sh
 printf '%s\n' "$1" >> "$HOME/agy-calls"
 case "$1" in
 models)
@@ -33,8 +34,9 @@ usage)
   ;;
 --version) printf 'agy 1.5.25\n';;
 esac
-`, 0700)
-	writeAgentFixture(t, home, "bin/codex", fakeCodexUsage, 0700)
+`)
+	writeManagedFixture(t, b, "codex", fakeCodexUsage)
+	writeAgentFixture(t, home, "bin/zcode", "#!/bin/sh\nexit 0\n", 0700)
 	writeAgentFixture(t, home, ".gemini/antigravity-cli/antigravity-oauth-token", "fixture", 0600)
 	writeAgentFixture(t, home, ".gemini/antigravity-cli/settings.json", `{"model":"gemini-local","effort":"high"}`, 0600)
 	writeAgentFixture(t, home, ".codex/auth.json", `{"tokens":{"access_token":"fixture"}}`, 0600)
@@ -60,8 +62,7 @@ esac
 	defer server.Close()
 	c := config{
 		Server: server.URL, UserID: strings.Repeat("a", 32), NodeID: "two-stage", DeviceType: "desktop",
-		StateDir: t.TempDir(),
-		// External agents are discovered from PATH, not only this static map.
+		StateDir: t.TempDir(), toolbox: b,
 	}
 	samples := &nodeTelemetry{}
 	done := make(chan error, 1)
@@ -100,10 +101,10 @@ esac
 	if elapsed := time.Since(start); elapsed >= time.Second {
 		t.Fatalf("register took %s", elapsed)
 	}
-	if register.ProtocolVersion != protocol.NodeProtocol || register.ClientVersion == "" || register.SelfUpdate || register.Type != "register" || register.DetectedEngines == nil || !slices.Equal(register.Engines, []string{"agy", "codex"}) || register.AgentQuotas["agy"] != nil || register.Metrics == nil {
+	if register.ProtocolVersion != protocol.NodeProtocol || register.ClientVersion == "" || register.SelfUpdate || register.Type != "register" || register.DetectedEngines == nil || len(register.Engines) != 0 || !slices.Equal(*register.DetectedEngines, []string{"codex", "agy"}) || register.AgentQuotas["agy"] != nil || register.Metrics == nil {
 		t.Fatalf("unexpected registration: %+v", register)
 	}
-	if p := agyProbe(register); !p.Found || !p.Available || !p.Runnable || p.Version != "" || p.DefaultModel != "gemini-local" || p.DefaultThinking != "high" || len(p.Models) != 1 {
+	if p := agyProbe(register); !p.Managed || !p.Found || p.Available || p.Runnable || p.Version != "" || p.Reason != "checking" || len(p.Models) != 0 {
 		t.Fatalf("register should carry only local metadata: %+v", p)
 	}
 	if _, err := os.Stat(filepath.Join(home, "agy-calls")); !os.IsNotExist(err) {

@@ -294,7 +294,7 @@ esac
 	})
 	conn, received := workerSocket(t)
 	conn.discovery = &agentDiscovery{box: b}
-	c := config{toolbox: b, discovery: conn.discovery}
+	c := config{DeviceType: "desktop", toolbox: b, discovery: conn.discovery}
 	reportAgentProbes(t.Context(), c, true)
 	ops := newDeviceOperations(t.Context(), c, "", conn)
 	send := func(action string) protocol.AgentProbeStatus {

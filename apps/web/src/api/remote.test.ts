@@ -661,6 +661,7 @@ it("registers the desktop OS version without legacy allowed_repos and ignores in
 
 describe("desktop runner boot",()=>{
   async function fixture(){
+    vi.resetModules();
     const session={token:"fixture",email:"fixture@test",expiresAt:Date.now()+900000,loginId:"desktop-login"};
     const runner={running:false,configured:true,node_id:"desktop",name:"Local"};
     let authSession:(value:typeof session|null)=>void=()=>{};
@@ -709,7 +710,7 @@ describe("desktop runner boot",()=>{
     expect(fetcher.mock.calls.filter(([path])=>path==="/api/v1/nodes/register-device")).toHaveLength(1);
     expect(bridge.startRunner).toHaveBeenCalledOnce();
     reject(Error("Error invoking remote method 'skiff:runner-start': Error: 无法扫描本机 Agent"));
-    await vi.waitFor(()=>expect(notices).toEqual([{zh:"无法扫描本机智能体，可在设备中重试。",en:"Could not scan local agents. Retry in Devices.",failed:true}]));
+    await vi.waitFor(()=>expect(notices).toEqual([{zh:"本机设备启动失败，可在设备中重试。",en:"Could not start the local device. Retry in Devices.",failed:true}]));
     await api.load();
     expect(bridge.startRunner).toHaveBeenCalledOnce();
     bridge.startRunner.mockResolvedValue({...runner,running:true});

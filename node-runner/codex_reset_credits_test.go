@@ -21,9 +21,9 @@ import (
 const mockCodexAppServer = `#!/usr/bin/env python3
 import json,os,sys,time
 assert sys.argv[1:] == ["app-server", "--listen", "stdio://"]
-assert os.environ["CODEX_HOME"] == os.environ["MOCK_CODEX_HOME"]
+assert os.environ["CODEX_HOME"] == %q
 assert os.environ["HTTPS_PROXY"] == "http://fixture.invalid:1234"
-with open(os.environ["MOCK_PID"],"w") as f: f.write(str(os.getpid()))
+with open(%q,"w") as f: f.write(str(os.getpid()))
 def receive(method):
     value=json.loads(sys.stdin.readline())
     assert value["jsonrpc"]=="2.0" and value["method"]==method, value
@@ -32,12 +32,12 @@ def reply(req,result):
     print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":result}),flush=True)
 init=receive("initialize")
 assert init["params"]=={"clientInfo":{"name":"skiff","version":"0.1.0"},"capabilities":{"experimentalApi":True}}
-if os.getenv("MOCK_OUTCOME")=="hang":
+outcome=%q
+if outcome=="hang":
     time.sleep(60)
 reply(init,{"serverInfo":{"name":"mock"}})
 ready=receive("initialized")
 assert "id" not in ready and ready["params"]=={}
-outcome=os.environ["MOCK_OUTCOME"]
 if outcome!="read":
     request=receive("account/rateLimitResetCredit/consume")
     assert request["params"]=={"idempotencyKey":"fixture-uuid","creditId": "card-1" if outcome!="noCredit" else None}
@@ -51,7 +51,7 @@ reply(request,{"accountId":"must-not-leave-node","rateLimits":{"primary":{"usedP
     "rateLimitResetCredits":{"availableCount": 0 if outcome=="reset" else 1,
     "credits":None if outcome=="noCredit" else [{"id":"card-1","title":None,"description":"fixture","status":"redeemed" if outcome=="reset" else "available","resetType":"codexRateLimits","grantedAt":1700000000,"expiresAt":None}]}})
 assert sys.stdin.read()==""
-with open(os.environ["MOCK_EXIT"],"w") as f: f.write("graceful")
+with open(%q,"w") as f: f.write("graceful")
 `
 
 func mockCodexConfig(t *testing.T, outcome string) (config, string, string) {
@@ -63,17 +63,12 @@ func mockCodexConfig(t *testing.T, outcome string) (config, string, string) {
 		t.Skip("python3 unavailable")
 	}
 	dir := t.TempDir()
-	bin, pid, exited := filepath.Join(dir, "codex"), filepath.Join(dir, "pid"), filepath.Join(dir, "exited")
-	if err := os.WriteFile(bin, []byte(mockCodexAppServer), 0700); err != nil {
-		t.Fatal(err)
-	}
+	pid, exited := filepath.Join(dir, "pid"), filepath.Join(dir, "exited")
+	b := newToolbox(dir)
+	writeManagedFixture(t, b, "codex", fmt.Sprintf(mockCodexAppServer, dir, pid, outcome, exited))
 	t.Setenv("CODEX_HOME", dir)
-	t.Setenv("MOCK_CODEX_HOME", dir)
 	t.Setenv("HTTPS_PROXY", "http://fixture.invalid:1234")
-	t.Setenv("MOCK_OUTCOME", outcome)
-	t.Setenv("MOCK_PID", pid)
-	t.Setenv("MOCK_EXIT", exited)
-	return config{DeviceType: "desktop", StateDir: dir, Engines: map[string]engine{"codex": {Executable: bin}}}, pid, exited
+	return config{DeviceType: "desktop", StateDir: dir, toolbox: b}, pid, exited
 }
 func assertMockExited(t *testing.T, pid string) {
 	t.Helper()

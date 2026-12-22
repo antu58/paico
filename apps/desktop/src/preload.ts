@@ -96,7 +96,7 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
   selectReceiveDir:()=>ipcRenderer.invoke("skiff:select-receive-dir"),
   resetReceiveDir:()=>ipcRenderer.invoke("skiff:reset-receive-dir"),
   revealReceivedFile:(path:string)=>ipcRenderer.invoke("skiff:reveal-received-file",path),
-  probeLocalAgents:(options?:{localOnly?:boolean})=>ipcRenderer.invoke("skiff:probe-local-agents",options),
+  toolboxStatus:(user:string,node:string)=>ipcRenderer.invoke("skiff:toolbox-status",user,node),
   onTransferResult:(listener:(event:{message:string;record?:unknown})=>void)=>{
     const receive=(_event:Electron.IpcRendererEvent,result:{message:string;record?:unknown})=>listener(result);
     ipcRenderer.on("skiff:transfer-result",receive);

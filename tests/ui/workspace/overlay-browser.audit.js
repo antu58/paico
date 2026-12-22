@@ -32,7 +32,6 @@ module.exports = async (page, options = {}) => {
           proxyUrl: "http://127.0.0.1:7890",
         }),
         runnerStatus: async () => ({ running: true, configured: true, node_id:"node-mac" }),
-        probeLocalAgents: async () => [{engine:"codex",label:"Codex",found:true,runnable:true,path:"/fixture/codex"},{engine:"claude",label:"Claude Code",found:false,runnable:false},{engine:"agy",label:"Agy",found:false,runnable:false},{engine:"gemini",label:"Gemini CLI",found:false,runnable:false},{engine:"zcode",label:"ZCode",found:false,runnable:false}],
         readAvatarCache: async () => null,
         writeAvatarCache: async () => true,
       };

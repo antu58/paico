@@ -27,7 +27,6 @@ export type SystemPrivacyTarget = "files_and_folders" | "full_disk_access";
 export type PowerSaveState = { preventSleep: boolean };
 export type SkillCacheStats = { bytes: number; versions: number; protectedVersions: number; skippedVersions: number; skippedNodes: number };
 export type SkillCacheResult = SkillCacheStats & { releasedBytes: number; clearedVersions: number };
-export type AgentProbe = AgentCapability & {engine:Exclude<AgentKind,"custom">;label?:string;alreadyAdded?:boolean};
 export type DesktopAuthState = {
   status: "signed_out" | "restoring" | "authenticated";
   session: AuthSession | null;
@@ -78,7 +77,7 @@ export interface DesktopBridge {
   selectReceiveDir?():Promise<string>;
   resetReceiveDir?():Promise<string>;
   revealReceivedFile?(path:string):Promise<void>;
-  probeLocalAgents?(options?:{localOnly?:boolean}):Promise<AgentProbe[]>;
+  toolboxStatus?(user:string,node:string):Promise<AgentCapability[]>;
   onTransferResult?(listener:(event:{message:string;record?:Transfer})=>void):()=>void;
   serverSettings(): Promise<ServerSettings>;
   workingFoldersList?(user: string): Promise<string[]>;

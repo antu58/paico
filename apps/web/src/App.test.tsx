@@ -646,7 +646,8 @@ describe("desktop cold boot",()=>{
     await act(async()=>reject(Error("Error invoking remote method 'skiff:runner-start': Error: 无法扫描本机 Agent")));
     expect(host.querySelector('[data-auth-state="signed-in"]')).not.toBeNull();
     expect(document.body.textContent).not.toContain("Error invoking remote method");
-    expect(document.body.textContent).toContain("无法扫描本机智能体");
+    expect(document.body.textContent).toContain("本机设备启动失败");
+    expect(document.body.textContent).not.toContain("扫描本机");
     await click(titleButton("设备"));
     expect(host.querySelector(".context-sidebar")?.textContent).toContain("重试启动本机设备");
     expect(host.querySelector(".sidebar-head")?.textContent).not.toContain("重试启动本机设备");

@@ -9,6 +9,15 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+// Private desktop IPC. Check only the catalog's current slots, without
+// launching tools, reading credentials or replacing full heartbeat results.
+func (c config) toolboxStatus() []protocol.AgentProbeStatus {
+	rows := probeResolvedAgents(context.Background(), c.agentCatalog(), nil, false, true, nil, c.toolbox)
+	m := protocol.Message{AgentProbes: &rows}
+	c.toolbox.applyProgress(&m)
+	return *m.AgentProbes
+}
+
 func (b *toolbox) applyProgress(m *protocol.Message) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

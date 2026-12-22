@@ -3,10 +3,11 @@ import { Monitor } from "lucide-react";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import type { Session, Workspace } from "../api/models";
-import { supportedAgents } from "../api/agentModels";
+import { deviceEngineNames } from "../api/agentModels";
 import { desktop } from "../desktop";
 import type { Mutate } from "./BotView";
 import { AgentHelp } from "./AgentHelp";
+import { useToolbox } from "./useDesktopInstalls";
 import { ManagedCLI } from "./ManagedCLI";
 import { DialogActions, Modal } from "./overlays";
 import { Section } from "./ui";
@@ -50,13 +51,13 @@ export function LocalSetup({state, lang, mutate, close}: {
   const [view,setView] = useState<"hint"|"open"|"closed">("hint");
   const t = (zh:string,en:string) => lang === "zh" ? zh : en;
   const node = state.nodes.find(n => n.local && n.type === "device" && n.device_type === "desktop" && n.owned && !n.ephemeral);
-  const rows = node?.supports_agents ? node.agent_probes?.filter(p => p.managed) : undefined;
   const userId = state.account?.user_id;
   const scope = node?.online && !state.offline && userId ? userId + ":" + node.node_id : undefined;
+  const {rows,failed,waiting} = useToolbox(node?.supports_agents?node:undefined,userId,!!scope && view==="open");
   const [granted,setGranted] = useState<string>();
   if (granted && granted !== scope) setGranted(undefined);
   const enabled = node?.agents.filter(a => a.enabled && rows?.some(row => row.engine === a.kind)).length;
-  const agentReady = scope && node && rows?.some(p =>
+  const agentReady = scope && node && !waiting && !failed && rows?.some(p =>
     (p.status === "ready" || p.status === "update_available") && p.found && p.runnable && p.available && !p.progress &&
     node.agents.some(a => a.kind === p.engine && a.enabled && a.ready && a.runnable && a.auth_status !== "unauthenticated")
   );
@@ -89,9 +90,10 @@ export function LocalSetup({state, lang, mutate, close}: {
       </>}>
         {!node ? <p role="status">{t("本机尚未连接","This computer is not connected yet")}</p> :
           !node.online || state.offline ? <p role="status">{t("本机离线，请在设备中检查连接","This computer is offline. Check its connection in Devices.")}</p> :
-          !rows?.length ? <p role="status">{t("暂未获取智能体状态","Agent status is unavailable")}</p> :
+          waiting && !rows?.length ? null : !rows || failed && !rows.length ? <p role="status">{t("暂未获取智能体状态","Agent status is unavailable")}</p> :
+          !rows.length ? <p role="status">{t("暂无可用的智能体","No agents available")}</p> :
           rows.map(row => <ManagedCLI key={node.node_id + row.engine} node={node} row={row} lang={lang} disabled={!!state.offline}
-            name={supportedAgents.find(a => a.engine === row.engine)?.name || row.engine}
+            name={row.engine==="custom"?row.engine:deviceEngineNames[row.engine] || row.engine}
             toggle={enabled => mutate({type:"node.agent.enable",node_id:node.node_id,engine:row.engine,enabled})}/>)}
       </Section>
       {scope && userId && <WorkingFoldersPanel key={scope} lang={lang} userId={userId} local embedded

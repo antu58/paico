@@ -16,7 +16,13 @@ app.whenReady().then(() => {
   ipcMain.handle("skiff:auth-session",session);
   ipcMain.handle("skiff:auth-state",()=>({status:"authenticated",session:session()}));
   const grants = new Map();
-  const qa=globalThis.qa={user:"new",pick:"cancel",calls:[]};
+  const qa=globalThis.qa={user:"new",pick:"cancel",calls:[],toolboxCalls:[]};
+  ipcMain.handle("skiff:toolbox-status",(_,user,node)=>{
+    if(user!==qa.user || node!=="node-mac") throw Error("Wrong target");
+    qa.toolboxCalls.push([user,node]);
+    if(!qa.toolbox) throw Error("Unavailable");
+    return qa.toolbox;
+  });
   const permissions = require("./folder-permissions.fixture.cjs")();
   qa.permissions = permissions.calls;
   ipcMain.handle("skiff:folder-permissions-list",permissions.folderPermissionsList);

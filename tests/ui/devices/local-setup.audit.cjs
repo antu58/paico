@@ -105,6 +105,7 @@ async function run(platform,restart=false,audit,hasTouch=false) {
       if(electron)await control({user,pick:"cancel"});
       setWorkspace(user,mode,lang);
       configure?.(mac);
+      if(electron)await control({toolbox:mac.agent_probes.filter(p=>p.managed)});
       await page.goto(origin+"/");
       await field.waitFor();
       if(electron) await page.evaluate(async()=>{
@@ -162,7 +163,12 @@ async function run(platform,restart=false,audit,hasTouch=false) {
     await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
     await hint.locator(".primary").click();
     await panel.waitFor();
+    await panel.locator(".managed-cli").first().waitFor();
     assert.deepEqual(await app.evaluate(()=>globalThis.qa.permissions),[]);
+    const reads=await app.evaluate(()=>globalThis.qa.toolboxCalls);
+    assert.equal(reads.length,1);
+    assert.doesNotMatch(await panel.innerText(),/扫描|未找到|Rescan|Not scanned|Not found/);
+    console.log(JSON.stringify({setupReads:reads}));
     await panel.getByRole("button",{name:"工作文件夹使用说明"}).click();
     await panel.getByRole("region",{name:"派派能在哪里启动任务？"}).waitFor();
     await page.keyboard.press("Escape");
@@ -176,6 +182,7 @@ async function run(platform,restart=false,audit,hasTouch=false) {
     await page.keyboard.press("Escape");
     async function probe(change) {
       Object.assign(mac.agent_probes[0],change);
+      await control({toolbox:mac.agent_probes});
       const sync=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/v1/workspace");
       await page.waitForTimeout(320); // Existing foreground event debounce is 300 ms.
       await page.evaluate(()=>window.dispatchEvent(new Event("focus")));

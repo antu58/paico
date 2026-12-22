@@ -1,5 +1,5 @@
 // Real Electron IPC integration using a dedicated temporary userData, downloads,
-// native folder-picker fixture and real Go runner probe.
+// native folder-picker fixture and decoy local executables.
 const assert=require("node:assert/strict");
 const {writeFileSync,mkdirSync,readFileSync,realpathSync,existsSync}=require("node:fs");
 const {resolve,join}=require("node:path");
@@ -29,7 +29,7 @@ require(${JSON.stringify(resolve(__dirname,"../../../apps/desktop/dist/main.js")
 }
 let current;
 async function launch(){
- current=await _electron.launch({executablePath,args:[entry,"--user-data-dir="+profile,"--disable-gpu"],env:{...process.env,HOME:home,SKIFF_WEB_URL:process.env.SKIFF_AUDIT_URL||"http://127.0.0.1:5190",SKIFF_GATEWAY_URL:"http://127.0.0.1:28130",SKIFF_RUNNER_BINARY:binary,SKIFF_AGENT_CONFIG:JSON.stringify(agentConfig)},timeout:30000});
+ current=await _electron.launch({executablePath,args:[entry,"--user-data-dir="+profile,"--use-mock-keychain","--disable-gpu"],env:{...process.env,HOME:home,SKIFF_WEB_URL:process.env.SKIFF_AUDIT_URL||"http://127.0.0.1:5190",SKIFF_GATEWAY_URL:"http://127.0.0.1:28130",SKIFF_RUNNER_BINARY:binary,SKIFF_AGENT_CONFIG:JSON.stringify(agentConfig)},timeout:30000});
  await assertDesktopUserData(current,profile);
  const page=await current.firstWindow();await page.locator(".app-shell").waitFor();
  return page;
@@ -39,26 +39,14 @@ async function launch(){
  prepareFixture();
  let page=await launch();
  assert.equal(await page.evaluate(()=>window.skiffDesktop.receiveDir()),downloads);
- const probes=await page.evaluate(()=>window.skiffDesktop.probeLocalAgents());
- assert.equal(probes.length,5);
- assert.equal(probes.find(x=>x.engine==="codex").found,true);
- // The real runner reports the normalized version, not the CLI banner.
- assert.equal(probes.find(x=>x.engine==="codex").version,"1.0");
- assert.equal(probes.filter(x=>!x.found).length,4);
+ assert.equal(await page.evaluate(()=>typeof window.skiffDesktop.probeLocalAgents),"undefined");
  await page.locator("nav[aria-label=主导航]").getByRole("button",{name:"设备",exact:true}).click();
  await page.getByRole("button",{name:/本机.*Desktop/}).click();
- await page.getByRole("button",{name:"管理智能体",exact:true}).click();
+ await page.getByRole("button",{name:"添加智能体",exact:true}).click();
  const dialog=page.getByRole("dialog");
- await dialog.getByText("Codex",{exact:true}).waitFor();
- // The preview dialog uses its own deterministic catalog. The actual local
- // runner's one-found/four-missing result is asserted via real IPC above.
- await dialog.getByRole("button",{name:"重新扫描",exact:true}).waitFor();
- await dialog.getByText("未安装",{exact:true}).waitFor();
- assert.equal(await dialog.locator(".manage-agent-row").count(),5);
- assert.equal(await dialog.getByRole("switch").count(),4);
- assert.equal(await dialog.getByRole("switch",{name:"Codex",exact:true}).isEnabled(),true);
- assert.equal(await dialog.getByRole("switch",{name:"Claude Code",exact:true}).isDisabled(),true);
- assert.equal(await dialog.getByText("未安装",{exact:true}).count(),1);
+ await dialog.waitFor();
+ assert.doesNotMatch(await dialog.innerText(),/扫描|未找到|ZCode|Cursor|Copilot|Kimi/);
+ assert.equal(await dialog.locator(".manage-agent-row").count(),0);
  const box=await dialog.boundingBox(),viewport=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
  assert.ok(box.x>=0&&box.y>=0&&box.x+box.width<=viewport.width+1&&box.y+box.height<=viewport.height+1);
  if(process.env.SKIFF_QA_DIR){
@@ -76,6 +64,6 @@ async function launch(){
  assert.equal(await page.evaluate(()=>window.skiffDesktop.resetReceiveDir()),downloads);
  assert.equal(JSON.parse(readFileSync(join(profile,"desktop-settings.json"),"utf8")).receiveDir,downloads);
  assert.equal(existsSync(join(home,".skiff")),false);
- console.log("PASS real Electron IPC, isolated userData, native picker fixture, receiveDir persisted/reloaded/reset; real Go probe found 1/missing 4; modal bounded; no retired directory");
+ console.log("PASS real Electron IPC, isolated userData, native picker fixture, receiveDir persisted/reloaded/reset; no discovery IPC; modal bounded; no retired directory");
  }finally{if(current)await current.close();cleanup();}
 })().catch(err=>{console.error(err);process.exitCode=1});

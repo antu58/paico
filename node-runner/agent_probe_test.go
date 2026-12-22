@@ -418,7 +418,7 @@ printf '%s %s\n' "$0" "$1" >> "$HOME/probe-calls"
 		t.Fatalf("probe CLI returned invalid JSON: %s: %v", out, err)
 	}
 	for _, p := range rows {
-		if protocol.ManagedCLI(p.Engine) && (!p.Managed || p.Status != "not_installed" || p.Available || p.Found) {
+		if !protocol.ManagedCLI(p.Engine) || !p.Managed || p.Status != "not_installed" || p.Available || p.Found {
 			t.Fatalf("system installation advertised: %+v", p)
 		}
 	}
