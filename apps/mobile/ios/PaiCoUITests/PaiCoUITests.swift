@@ -1355,10 +1355,10 @@ final class PaiCoUITests: XCTestCase {
                 field.tap()
                 field.typeText(name)
                 if UIDevice.current.userInterfaceIdiom == .pad {
-                    field.typeText(XCUIKeyboardKey.return.rawValue)
-                    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+                    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+                    screenshot("submit-with-keyboard-\(name)-\(theme)")
                     let confirm = app.navigationBars[sheet].buttons[zh ? "创建" : "Create"].firstMatch
-                    XCTAssertTrue(confirm.isEnabled)
+                    XCTAssertTrue(confirm.isEnabled && confirm.isHittable)
                     confirm.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
                 } else { tap(zh ? "创建" : "Create") }
                 XCTAssertTrue(card(name).waitForExistence(timeout: 6))

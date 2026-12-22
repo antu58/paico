@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -69,6 +70,27 @@ func TestCardScheduleThousandOccurrences(t *testing.T) {
 	}
 	if len(seen) != 1000 {
 		t.Fatal(len(seen))
+	}
+}
+
+func TestRetiredProjectDecisionAttention(t *testing.T) {
+	f := newCollaborationFixture(t)
+	ctx, user := f.ctx, f.p.UserID
+	mixed := f.a.createChatSession(ctx, f.a.db, f.p, f.bots[0], "Mixed")
+	only, old, live := id(), id(), id()
+	tx(ctx, f.a.db, func(q *sql.Tx) {
+		for _, row := range [][3]string{{f.origin, only, "project-relation"}, {mixed, old, "project-bootstrap"}, {mixed, live, "item-decision"}} {
+			task := f.a.insertTask(ctx, q, user, "", f.bots[0], row[0], "doing", input{"title": jsonString(row[2])})
+			insertDecision(ctx, q, user, row[0], "", task, row[1], "", map[string]any{"kind": row[2]}, nil, nil)
+		}
+	})
+	f.fact("SELECT FROM bot_sessions WHERE id IN ($1,$2) AND needs_you HAVING count(*)=2", f.origin, mixed)
+	for range 2 {
+		tx(ctx, f.a.db, func(q *sql.Tx) { expireApprovals(ctx, q, "", "") })
+		f.fact("SELECT FROM bot_sessions WHERE id=$1 AND NOT needs_you", f.origin)
+		f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", mixed)
+		f.fact("SELECT FROM decisions WHERE id IN ($1,$2) AND status='expired' AND revision=2 HAVING count(*)=2", only, old)
+		f.fact("SELECT FROM decisions WHERE id=$1 AND status='pending' AND revision=1", live)
 	}
 }
 

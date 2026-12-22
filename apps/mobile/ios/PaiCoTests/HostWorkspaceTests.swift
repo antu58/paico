@@ -322,7 +322,7 @@ extension HostWorkspaceTests {
     func testFrozenHostVectors() async throws {
         let examples = try HostVectors.http()
         let decoder = JSONDecoder()
-        XCTAssertEqual(try decoder.decode([String:HostVectors.HTTP].self, from: HostVectors.data("http")).count, 53)
+        XCTAssertEqual(try decoder.decode([String:HostVectors.HTTP].self, from: HostVectors.data("http")).count, 52)
         let workspace = Sample.connected()
         for key in ["zero","attached","first","offline","disabled","managed","unknown_extension","zero_agents","complete","removed","unchanged"] {
             let data = MockProtocol.json(try XCTUnwrap(examples[key]?["body"]))

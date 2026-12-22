@@ -35,6 +35,10 @@ async function audit(page, scene, width, theme, lang) {
       bot.connectors = [{id:"example", bot_id:bot.id, kind:"webhook", name:t("发布提醒","Release alerts"),
         status:"configured", enabled:true, configured:true, config:{}}];
     }
+    state.projects = ["PaiCo","MotoLife",t("异地协作项目的长名称与阶段计划","Very long mobile project name for testing"),"Photo"].map((name,i)=>({
+      id:"info-"+i, code:"P-00"+(i+1), name, description:"", bot_ids:[bot.id], created_at:stamp,
+      members:[{bot_id:bot.id,relation_description:t("负责项目统筹、任务拆解与跨派派协调，安排后续验收", "Track progress and coordinate project delivery across teams")}]
+    }));
   }
   if (scene === "empty") { delete bot.skill_ids; state.skills = []; }
   if (scene === "malformed") { bot.skill_ids = {}; skill.tags = {}; skill.description = null; }
@@ -128,8 +132,13 @@ async function audit(page, scene, width, theme, lang) {
       await panel.getByText(t("暂无技能", "No skills"), {exact:true}).waitFor({state:width < 768 ? "hidden" : "visible"});
       const add = button(panel, t("添加技能", "Add skills"));
       if (scene === "info") {
+        const projects = panel.locator(".pai-projects button");
+        await add.waitFor();
         assert.equal(await panel.locator(".memory-change").count(), 0);
         assert(!(await panel.innerText()).includes("W1-private-713"));
+        assert.equal(await projects.count(), 0);
+        assert.equal(await panel.locator(".pai-project-title, .pai-projects, .member-project-chips").count(), 0);
+        assert.doesNotMatch(await panel.innerText(), /MotoLife|负责项目统筹|Track progress and coordinate/);
         assert.equal(await panel.locator(".pai-config .section-empty").count(), 0);
         assert.equal(await panel.locator(".member-connector").count(), theme === "dark" ? 1 : 0);
         assert(await panel.locator(".panel-scroll").evaluate(el=>el.scrollWidth <= el.clientWidth));
@@ -153,8 +162,13 @@ async function audit(page, scene, width, theme, lang) {
         await page.keyboard.press("Escape");
         await button(panel,t("历史会话","Chat history")).click();
         await add.waitFor({state:"hidden"});
+        await panel.getByText("Session",{exact:true}).waitFor();
         await button(panel,t("信息","Info")).click();
         await add.waitFor();
+        assert.equal(await projects.count(), 0);
+        assert.equal(await page.locator(".project-detail-switch").count(),0);
+        assert.deepEqual(writes,[]);
+        assert.equal(await page.evaluate(()=>!!window.blank),false);
         console.log("PASS", prefix);
         return;
       }
