@@ -28,6 +28,7 @@
   border: 0;
   background: transparent;
 }
+.host-agent-mark { flex: none; width: 24px; display: grid; place-items: center; color: var(--ink-muted); }
 .host-options > button {
   display: flex;
   align-items: center;

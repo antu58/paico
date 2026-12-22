@@ -1,7 +1,7 @@
 import {beforeEach,expect,it,vi} from "vitest";
 import vectors from "../../../../packages/protocol/testdata/host-v1/http.json";
 import errors from "../../../../packages/protocol/testdata/host-v1/errors.json";
-import {hostCommands,choices,validName} from "./hostCommands";
+import {hostCommands,choices,validHostChoice,validName} from "./hostCommands";
 import {decodeHosts} from "./hostSnapshot";
 
 const fetcher=vi.hoisted(()=>vi.fn());
@@ -50,7 +50,7 @@ it("checks current permission, epoch, revision and supported models before writi
   }
   await expect(command.choose(id,2,"r1",choice,signal)).rejects.toThrow();
   await expect(command.choose(id,1,"r2",choice,signal)).rejects.toThrow();
-  for(const bad of [{model:"other"},{thinking:"invalid"},{engine:"missing"}])
+  for(const bad of [{thinking:""},{model:"other"},{thinking:"invalid"},{engine:"missing"}])
     await expect(command.choose(id,1,"r1",{...choice,...bad},signal)).rejects.toThrow();
   const host=state.nodes[0];
   for(const field of ["found","runnable","managed","supports_chat"] as const) {
@@ -61,6 +61,18 @@ it("checks current permission, epoch, revision and supported models before writi
   host.capabilities.configure_chat=false;
   await expect(command.choose(id,1,"r1",null,signal)).rejects.toThrow();
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("requires a known effort only for an explicitly selected adjustable model",()=>{
+  const engines=choices(decodeHosts(vectors.complete.body).nodes[0]);
+  const choice=vectors.choose_chat.request.chat;
+  expect(validHostChoice(engines,{...choice,model:"",thinking:""})).toBe(true);
+  expect(validHostChoice(engines,{...choice,thinking:""})).toBe(false);
+  engines[0].models[0].supported_thinking_levels=["future"];
+  expect(validHostChoice(engines,{...choice,thinking:"future"})).toBe(false);
+  engines[0].models[0].supported_thinking_levels=[];
+  expect(validHostChoice(engines,{...choice,thinking:""})).toBe(true);
+  expect(validHostChoice(engines,choice)).toBe(false);
 });
 
 it("reads the winning Pai's existing sessions without creating a replacement",async()=>{

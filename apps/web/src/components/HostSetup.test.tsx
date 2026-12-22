@@ -108,6 +108,7 @@ it("uses the managed local catalog, resumes on sign-in and only offers an explic
     user="test" toggle={vi.fn()} refresh={vi.fn()} skip={optional ? skip : undefined}/>));
   await draw(false);
   expect(document.body.textContent).not.toMatch(/跳过|工作文件夹|custom/);
+  expect(document.querySelector(".host-agent-mark [data-mark=chatgpt]")).not.toBeNull();
   await click("安装");
   expect(install).toHaveBeenCalledWith("test","codex","install");
   act(() => root.render(null));
@@ -115,6 +116,14 @@ it("uses the managed local catalog, resumes on sign-in and only offers an explic
   expect(button("登录").disabled).toBe(false);
   await click("跳过，先远程使用");
   expect(skip).toHaveBeenCalledOnce();
+});
+
+it("keeps a neutral visual slot for a managed engine without a local mark",async()=>{
+  toolboxStatus.mockResolvedValueOnce([{engine:"custom",managed:true,status:"not_installed"}]);
+  const node:Node={node_id:"test",name:"Mac",agents:[],type:"device",device_type:"desktop",online:true,local:true,owned:true,supports_agents:true};
+  await act(async()=>root.render(<DesktopHostSetup {...options} node={node} user="test" toggle={vi.fn()} refresh={vi.fn()}/>));
+  expect(document.querySelector(".host-agent-mark[aria-hidden=true] svg")).not.toBeNull();
+  expect(button("安装").disabled).toBe(false);
 });
 
 let sequence = 0;

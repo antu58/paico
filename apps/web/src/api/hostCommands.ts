@@ -1,4 +1,5 @@
 import {authorizedFetch,authGeneration} from "./auth";
+import {supportedLevels} from "./agentModels";
 import type {HostSnapshot} from "./hostSnapshot";
 
 export type HostNode = HostSnapshot["nodes"][number];
@@ -11,6 +12,14 @@ export function choices(node:HostNode) {
   return node.agent_probes.filter(p=>p.managed && p.found && p.runnable && p.available && p.supports_chat &&
     ["ready","update_available"].includes(p.status) && node.agents.some(a=>a.engine===p.engine &&
       a.enabled && a.ready && ["authenticated","not_required"].includes(a.auth_status)));
+}
+
+export function validHostChoice(engines:ReturnType<typeof choices>,chat:ChatChoice) {
+  const probe=engines.find(p=>p.engine===chat.engine);
+  if(!probe)return false;
+  if(!chat.model)return !chat.thinking;
+  const model=probe.models.find(m=>m.id===chat.model);
+  return !!model && (model.supported_thinking_levels.length ? supportedLevels(model).includes(chat.thinking) : !chat.thinking);
 }
 
 export function validName(name:string) {
@@ -64,12 +73,7 @@ export function hostCommands(base:string,current:Current) {
       const node=state?.nodes.find(n=>n.node_id===bot?.host_node_id);
       if(!node || !bot || bot.host_epoch!==epoch || node.host_revision!==revision ||
           bot.availability==="moving" || !node.online || !node.capabilities.configure_chat)throw Error("Host changed");
-      if(chat) {
-        const probe=choices(node).find(p=>p.engine===chat.engine);
-        const model=probe?.models.find(m=>m.id===chat.model);
-        if(!probe || chat.model && !model || chat.thinking && !model?.supported_thinking_levels.includes(chat.thinking))
-          throw Error("Invalid selection");
-      }
+      if(chat && !validHostChoice(choices(node),chat))throw Error("Invalid selection");
       const {status,data}=await send(id,"PATCH",{chat:chat && {engine:chat.engine,model:chat.model,thinking:chat.thinking}},signal,
         {"X-Pai-Host-Epoch":String(epoch),"X-Pai-Host-Revision":revision});
       if(status!==200 || data?.id!==id || data.host_epoch!==epoch || data.host_node_id!==node.node_id)

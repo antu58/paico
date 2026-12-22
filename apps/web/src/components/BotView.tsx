@@ -691,7 +691,8 @@ export function BotView({
   const replying=outbox.some(t=>t.reply);
   const hosts=useHostDevices();
   const hosted=hosts?.bots.find(b=>b.id===bot.bot_id);
-  const available=!hostMode || hosted?.online && hosts?.nodes.some(n=>n.node_id===hosted.host_node_id && n.capabilities.chat);
+  // Core decides acceptance, including an offline rejection for an authorized attempt.
+  const available=!hostMode || hosted && hosts?.nodes.some(n=>n.node_id===hosted.host_node_id && n.capabilities.chat);
   const canSend=!!available&&!composerDisabled&&!replying&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
   const cursor=useRef<{session?:string;id:string}>(undefined);
   function selectReply(m:Message, focus=true) {

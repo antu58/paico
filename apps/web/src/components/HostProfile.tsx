@@ -1,6 +1,7 @@
 import {useContext,useEffect,useRef,useState} from "react";
 import {api} from "../api";
-import {choices,type HostNode,type ChatChoice} from "../api/hostCommands";
+import {isThinkingLevel,supportedLevels,thinkingLabel} from "../api/agentModels";
+import {choices,validHostChoice,type HostNode,type ChatChoice} from "../api/hostCommands";
 import type {HostSnapshot} from "../api/hostSnapshot";
 import type {Lang} from "../preferences";
 import {PaiOrigin,PaiMemoryDialog} from "./PaiHost";
@@ -42,7 +43,7 @@ export function HostProfile({id,lang}:Props) {
     {reading && api.readHostMemory && <PaiMemoryDialog lang={lang} device={node ? deviceName(node,lang) : zh?"设备":"Device"}
       online={node?.online} lease={lease} read={api.readHostMemory} close={()=>read(false)}/>}
     {bot && node?.online && node.host_revision && node.capabilities.configure_chat &&
-      bot.availability!=="moving" && <HostChoice key={JSON.stringify([id,node.node_id,bot.host_epoch,node.host_revision,bot.chat])}
+      bot.availability!=="moving" && <HostChoice key={JSON.stringify([id,node.node_id,bot.host_epoch,node.host_revision])}
       bot={bot} node={node} lang={lang}/>}
   </div>;
 }
@@ -61,14 +62,20 @@ function HostChoice({bot,node,lang}:{bot:Pai;node:HostNode;lang:Lang}) {
   const model=engine?.models.find(m=>m.id===draft?.model);
   const label=(key:string)=>node.agents.find(a=>a.engine===key)?.name || key;
   const effective=bot.effective_chat;
+  const currentModel=engines.find(e=>e.engine===effective?.engine)?.models.find(m=>m.id===effective?.model);
+  const effort=effective?.thinking && isThinkingLevel(effective.thinking) ? thinkingLabel(effective.thinking,lang) : "";
+  const levels=supportedLevels(model);
+  const firstField=useRef<HTMLSelectElement>(null);
+  useEffect(()=>{if(open)firstField.current?.focus();},[open]);
+  useEffect(()=>{show(false);request.current?.abort();save(false);},[bot.chat?.engine,bot.chat?.model,bot.chat?.thinking]);
   const title=zh?"对话智能体":"Chat agent";
   const follow=zh?"跟随设备默认":"Use device default";
-  const valid=!draft || engine && (!draft.model || model) && (!draft.thinking || model?.supported_thinking_levels.includes(draft.thinking));
+  const valid=!draft || validHostChoice(engines,draft);
   if(!engines.length)return null;
   return <>
     <button className="host-choice" onClick={()=>{select(bot.chat);fail(false);show(true);}}>
       <span>{title}</span>
-      <span>{effective ? [label(effective.engine),effective.model].filter(Boolean).join(" · ") : zh?"重新选择":"Choose again"}</span>
+      <span>{effective ? [label(effective.engine),currentModel?.name || effective.model,effort].filter(Boolean).join(" · ") : zh?"重新选择":"Choose again"}</span>
     </button>
     {open && <Modal title={title} close={()=>show(false)} closeLabel={zh?"关闭":"Close"} dismissible={!busy}
       onSubmit={async event=>{
@@ -91,7 +98,7 @@ function HostChoice({bot,node,lang}:{bot:Pai;node:HostNode;lang:Lang}) {
       }} footer={<button type="submit" className="primary" disabled={!valid || busy}>{zh?"保存":"Save"}</button>}>
       <fieldset disabled={busy} className="host-creation">
         <label>{zh?"智能体":"Agent"}
-          <select value={draft?.engine??""} onChange={e=>select(e.target.value ? {engine:e.target.value,model:"",thinking:""} : null)}>
+          <select ref={firstField} value={draft?.engine??""} onChange={e=>select(e.target.value ? {engine:e.target.value,model:"",thinking:""} : null)}>
             <option value="">{follow}</option>
             {draft && !engine && <option disabled value={draft.engine}>{zh?"不可用":"Unavailable"}</option>}
             {engines.map(e=><option key={e.engine} value={e.engine}>{label(e.engine)}</option>)}
@@ -105,9 +112,10 @@ function HostChoice({bot,node,lang}:{bot:Pai;node:HostNode;lang:Lang}) {
           </select>
         </label>}
         {draft && model && (model.supported_thinking_levels.length>0 || draft.thinking) && <label>{zh?"思考强度":"Reasoning"}
-          <select value={draft.thinking} onChange={e=>select({...draft,thinking:e.target.value})}>
-            <option value="">{zh?"跟随智能体":"Use agent default"}</option>
-            {model.supported_thinking_levels.map(level=><option key={level}>{level}</option>)}
+          <select required value={draft.thinking} onChange={e=>select({...draft,thinking:e.target.value})}>
+            <option value="" disabled>{zh?"选择强度":"Choose effort"}</option>
+            {draft.thinking && !levels.includes(draft.thinking) && <option disabled value={draft.thinking}>{zh?"不可用":"Unavailable"}</option>}
+            {levels.map(level=><option key={level} value={level}>{thinkingLabel(level,lang)}</option>)}
           </select>
         </label>}
         {error && <p role="alert">{zh?"未能确认更改，请重新选择。":"Could not confirm the change. Choose again."}</p>}

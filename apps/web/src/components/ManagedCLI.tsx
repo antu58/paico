@@ -12,9 +12,10 @@ function revealInstall(element: HTMLDivElement | null) {
   element?.scrollIntoView?.({block:"center"});
 }
 
-export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children, install, installPhase}: {
+export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, children, install, installPhase, leading}: {
   row: AgentCapability; name: string; node: Node; lang: "zh"|"en"; disabled: boolean;
   install?: (row:AgentCapability)=>void; installPhase?: "requesting"|"installing";
+  leading?: ReactNode;
   toggle?: (value: boolean) => Promise<boolean>; menu?: (close:()=>void)=>ReactNode; children?: ReactNode;
 }) {
   const t = (zh:string,en:string) => lang === "zh" ? zh : en;
@@ -55,6 +56,7 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
   }
   return <div className="agent-compact-row managed-cli" ref={starting ? revealInstall : undefined}>
     <div className="agent-card-header">
+      {leading}
       <div className="agent-card-info"><strong>{name}</strong>
         {label&&<div className="muted small" role="status">{label}</div>}
       </div>

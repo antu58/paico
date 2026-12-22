@@ -1,9 +1,13 @@
 // Local paths from the approved Pai Engine artwork. See apps/SERVICE-MARKS.md.
 export function serviceMark(provider?:string) {
   switch (provider) {
+    case "codex":
     case "openai-codex": return "chatgpt";
+    case "copilot":
     case "github":
     case "github-copilot": return "github";
+    case "gemini":
+    case "agy":
     case "google": return "google";
   }
 }

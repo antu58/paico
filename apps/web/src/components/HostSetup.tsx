@@ -1,7 +1,8 @@
 import {validName} from "../api/hostCommands";
 import { HostExtension, type HostExtensions } from "./HostExtensions";
 import { useState, type ReactNode } from "react";
-import { ChevronRight, Laptop, RefreshCw, Server } from "lucide-react";
+import { ServiceMark, serviceMark } from "./ServiceMark";
+import { Bot, ChevronRight, Laptop, RefreshCw, Server } from "lucide-react";
 import { deviceEngineNames } from "../api/agentModels";
 import type { AgentKind, Node } from "../api/models";
 import type { Lang, ResolvedTheme } from "../preferences";
@@ -124,7 +125,10 @@ export function DesktopHostSetup({theme, lang, node, user, toggle, skip, refresh
         <RefreshStatus lang={lang} refresh={async () => { await refresh(); await toolbox.refresh.current(); }}/>
       </> : <div className="host-options">
         {toolbox.rows.map(row => <ManagedCLI key={JSON.stringify([user,node.node_id,node.created_at,row.engine])}
-          row={row} node={node} lang={lang} name={row.engine === "custom" ? row.engine : deviceEngineNames[row.engine]}
+          row={row} node={node} lang={lang} name={row.engine === "custom" ? row.engine : deviceEngineNames[row.engine] || row.engine}
+          leading={<span className="host-agent-mark" aria-hidden>
+            {serviceMark(row.engine) ? <ServiceMark provider={row.engine}/> : <Bot size={20}/>}
+          </span>}
           disabled={!local} toggle={enabled => toggle(row.engine, enabled)}/>)}
       </div>}
     {skip && <button className="secondary ghost" onClick={skip}>{zh ? "跳过，先远程使用" : "Skip and use Pai remotely"}</button>}
