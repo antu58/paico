@@ -75,6 +75,33 @@ type pickerDirectory struct {
 	status string
 }
 
+func (dir pickerDirectory) resolve(d platformChatDefaults, execution bool) (string, thinkingResolution) {
+	unknown := thinkingResolution{State: "unknown"}
+	if dir.status != "" {
+		return dir.status, unknown
+	}
+	for _, m := range dir.models {
+		if m.ID != d.Model {
+			continue
+		}
+		if d.Thinking != "" {
+			if !slices.Contains(m.Thinking, d.Thinking) {
+				break
+			}
+			return "ready", thinkingResolution{"explicit", d.Thinking}
+		}
+		v := m.Chat
+		if execution {
+			v = m.Exec
+		}
+		if v.State == "unknown" {
+			return "unverified", v
+		}
+		return "ready", v
+	}
+	return "invalid", unknown
+}
+
 // Isolate a failed directory from the other roles, without hiding DB or code errors.
 func (a *app) pickerModels(ctx context.Context, id string) (d pickerDirectory) {
 	defer func() {
@@ -154,30 +181,7 @@ func (a *app) projectPicker(ctx context.Context, user string, p cliPreferences, 
 			dir = a.pickerModels(probeCtx, c.ID)
 			directories[c.ID] = dir
 		}
-		if dir.status != "" {
-			e.Status = dir.status
-			return e
-		}
-		for _, m := range dir.models {
-			if m.ID != c.Model {
-				continue
-			}
-			if c.Thinking != "" {
-				if !slices.Contains(m.Thinking, c.Thinking) {
-					return e
-				}
-				e.Thinking = thinkingResolution{"explicit", c.Thinking}
-			} else if execution != nil {
-				e.Thinking = m.Exec
-			} else {
-				e.Thinking = m.Chat
-			}
-			e.Status = "ready"
-			if e.Thinking.State == "unknown" {
-				e.Status = "unverified"
-			}
-			break
-		}
+		e.Status, e.Thinking = dir.resolve(*d, execution != nil)
 		return e
 	}
 	chat := resolve(p.Chat, true, nil)

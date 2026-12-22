@@ -41,6 +41,9 @@ func foregroundOptions(i input) input {
 	o := input{}
 	if i.yes("execute") {
 		o["execute"] = mustJSON(true)
+		if account := i.executionAccount(); account != "" {
+			o["account_id"] = jsonString(account)
+		}
 		for _, key := range []string{"node_id", "engine", "model", "thinking"} {
 			if v := configString(i, key); v != "" {
 				o[key] = jsonString(v)

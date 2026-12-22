@@ -211,7 +211,7 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 		return true
 	}
 	if job.NodeID == "cloud" {
-		pref := a.checkWorkerSelection(ctx, t, p.UserID, job.AuthKind, platformChatDefaults{job.Engine, job.Model, job.Thinking})
+		pref := a.checkWorkerSelection(ctx, t, p.UserID, job.ID, job.AuthKind, platformChatDefaults{job.Engine, job.Model, job.Thinking})
 		a.requirePiGrant(ctx, t, pref.piAccount)
 	}
 	require(len(job.ResumeHistory) < 32, 409, "too many task decisions")

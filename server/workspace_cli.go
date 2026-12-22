@@ -117,7 +117,7 @@ func (a *app) refreshWorkspaceCLI(user string, e *workspaceCLIEntry) {
 			}
 		}
 		next.Count = count
-		changed := next != e.setup // same immutable preference pointers
+		changed := next.Required != e.setup.Required || next.Count != e.setup.Count
 		e.setup, e.updated = next, time.Now()
 		c.mu.Unlock()
 		if changed {
