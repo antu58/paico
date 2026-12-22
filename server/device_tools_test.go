@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -72,33 +70,4 @@ func TestDeviceToolsWebSocket(t *testing.T) {
 	}
 	tool.LoggedIn = false
 	rpc("DELETE", "/github", "logoutDeviceTool", protocol.ToolLogout, 200)
-}
-
-func TestCloudToolsOwnerAndProjection(t *testing.T) {
-	f := newAgentProbeFixture(t)
-	exec(t.Context(), f.a.db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,online) VALUES($1,'cloud',$2,'Cloud','cloud',true)`, f.p.UserID, f.p.Subject)
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]string
-		if r.URL.Path != "/internal/user-cli/device-tools" || r.URL.RawQuery != "" || r.Header.Get("Authorization") != "Bearer "+f.a.runtimeSecret || json.NewDecoder(r.Body).Decode(&body) != nil || body["user_id"] != f.p.UserID {
-			t.Error("unscoped request")
-			w.WriteHeader(400)
-			return
-		}
-		if body["action"] == "start" {
-			jsonOut(w, 200, protocol.DeviceToolLogin{SessionID: id(), Tool: "github", Flow: "device_code", Status: "pending", ExpiresAt: time.Now().Add(time.Minute)})
-			return
-		}
-		jsonOut(w, 200, map[string]any{"tools": []protocol.DeviceTool{{ID: "github", Installed: true, LoggedIn: true, AccountLabel: "cloud-owner", AccountSource: "gh"}}})
-	}))
-	defer runtime.Close()
-	f.a.runtimeURL = runtime.URL
-	f.a.cloudTools(t.Context(), f.p.UserID, true)
-	if !strings.Contains(string(f.a.nodeProjection(t.Context(), f.p, "")), "cloud-owner") {
-		t.Fatal("missing cloud tool")
-	}
-	for _, op := range []struct{ method, path, name string }{{"GET", "", "listDeviceTools"}, {"POST", "/github/login/start", "startDeviceToolLogin"}, {"DELETE", "/github", "logoutDeviceTool"}} {
-		if w := f.call(f.p.Subject, op.method, "/nodes/cloud/tools"+op.path, op.name, ""); w.Code != 200 {
-			t.Fatal(w.Code)
-		}
-	}
 }

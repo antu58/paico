@@ -627,7 +627,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	setHistory := func(cold bool) {
 		delete(payload, "handoff_context_bytes")
 		current := notice + prompt
-		message := a.handoffPrompt(ctx, call, current, dispatchTurn, cold)
+		message := a.handoffPrompt(ctx, a.db, call, current, dispatchTurn, cold)
 		payload["message"] = message
 		if extra := len(message) - len(current); extra > 0 {
 			payload["handoff_context_bytes"] = extra

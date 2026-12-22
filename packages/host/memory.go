@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -20,6 +21,7 @@ import (
 
 // Only prepare may create a primary. A sync after disk loss must fail closed.
 type primary struct {
+	write sync.Mutex
 	db    *sql.DB
 	lock  *flock.Flock
 	dir   string
@@ -129,7 +131,7 @@ func (p *primary) read(entry string) (out protocol.MemoryResultPayload, err erro
 		if err = rows.Scan(&s); err != nil {
 			return out, err
 		}
-		if b.Len()+len(s) > 32<<10 {
+		if b.Len()+len(s)+3 > 32<<10 {
 			break
 		}
 		fmt.Fprintf(&b, "- %s\n", s)
@@ -176,6 +178,9 @@ type checkpoint struct {
 // Changes and the cursor are one transaction. Evidence is a Core message ID,
 // never a transcript path. The caller establishes origin before constructing it.
 func (p *primary) commit(ctx context.Context, operation string, changes []Change, night *checkpoint) (bool, error) {
+	// Serialize the durable transaction and its projection as one publication.
+	p.write.Lock()
+	defer p.write.Unlock()
 	if !p.available() {
 		return false, os.ErrNotExist
 	}
@@ -190,7 +195,7 @@ func (p *primary) commit(ctx context.Context, operation string, changes []Change
 		source = "upkeep"
 	}
 	for i, c := range changes {
-		if !workerID.MatchString(c.Evidence) || len(c.Body) > 2048 || (!c.Forget && strings.TrimSpace(c.Body) == "") {
+		if !workerID.MatchString(c.Evidence) || len(c.Body) > 2048 || !safeEvidence(c.Body) || (!c.Forget && strings.TrimSpace(c.Body) == "") {
 			return false, os.ErrInvalid
 		}
 		op := fmt.Sprintf("%s:%d", operation, i)

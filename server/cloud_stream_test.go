@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,11 +10,8 @@ import (
 	osexec "os/exec"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/iotest"
-
-	"github.com/antu58/paico/server/secrets"
 )
 
 func TestModelStream(t *testing.T) {
@@ -196,47 +192,4 @@ for(const name of process.argv.slice(1)){
 			}
 		}
 	})
-}
-
-func TestCloudProxyTestTicket(t *testing.T) {
-	a := platformTestApp(t)
-	ctx := t.Context()
-	a.loadCloudPolicy(ctx)
-	user := providerPool
-	t.Setenv("PAICO_SECRET_MASTER_KEY", strings.Repeat("f", 64))
-	// The real transport rejects this literal before any network I/O. Only
-	// one racing test request may reach that check, even after a failure.
-	for _, provider := range []string{"openai-completions", "anthropic-messages"} {
-		r := accountRecord{CloudModel: secrets.CloudModel{Owner: user, ID: "key_" + id(), Binding: id(), Provider: provider, URL: "https://127.0.0.1"}, Enabled: true, Model: "fixture"}
-		tx(ctx, a.db, func(t *sql.Tx) { r.save(ctx, t, []byte("fixture-only")) })
-		for _, test := range []bool{true, false} {
-			l := &modelLease{User: user, Account: r.ID, Binding: r.Binding, Model: r.Model, Test: test}
-			l.version.Store(r.Version)
-			ticket := a.issueModelLease(l)
-			path, header, value := "/chat/completions", "Authorization", "Bearer "+ticket
-			if provider == "anthropic-messages" {
-				path, header, value = "/v1/messages", "x-api-key", ticket
-			}
-			h := a.handler()
-			var wg sync.WaitGroup
-			var attempts atomic.Int32
-			for range 8 {
-				wg.Go(func() {
-					req := httptest.NewRequest("POST", "/internal/v1/cloud-proxy"+path, strings.NewReader(`{"model":"fixture","stream":true}`))
-					req.Header.Set(header, value)
-					w := httptest.NewRecorder()
-					h.ServeHTTP(w, req)
-					if w.Code == 503 {
-						attempts.Add(1)
-					} else if w.Code != 409 {
-						t.Error(w.Code)
-					}
-				})
-			}
-			wg.Wait()
-			if test && attempts.Load() != 1 || !test && attempts.Load() != 8 {
-				t.Fatal(provider, test, attempts.Load())
-			}
-		}
-	}
 }

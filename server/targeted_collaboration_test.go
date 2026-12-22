@@ -17,7 +17,7 @@ func TestUnlinkedPaiProjectHandoff(t *testing.T) {
 	if j.Bot != bot || !strings.Contains(j.Prompt, "版本交接") || !strings.Contains(j.Prompt, "Project") || !strings.Contains(j.Prompt, f.code) || strings.Contains(j.Prompt, "长篇规范") {
 		t.Fatal(j.Prompt)
 	}
-	memoryContinuation(f, bot, j.Session, j.Turn, j.ID, true)
+	readOnlyContinuation(f, j)
 	if len(f.a.projectNotes(ctx, db, user, bot)) != 0 {
 		t.Fatal("collaboration created a subscription")
 	}
@@ -161,14 +161,21 @@ func TestTargetedCollaborationRecoveryAndStopKeepSource(t *testing.T) {
 	j, _ := f.claim()
 	f.a.recoverChatTurns(f.ctx)
 	f.a.recoverCollaborationTurns(f.ctx)
-	f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='pending' AND turn_id IS NULL AND id=$2`, j.ID, key)
-	recovered, _ := f.claim()
-	if recovered.ID != j.ID || recovered.Turn == j.Turn {
-		t.Fatal("recovery lost message or reused lease")
+	f.fact(`SELECT FROM task_cards WHERE id=$1 AND status='failed' AND target_worker_id=$2`, key, original)
+	if f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "late"}, nil) {
+		t.Fatal("recovered stale claim")
+	}
+	f.turn = id()
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", f.origin, f.turn)
+	f.sender = f.cap(f.p, f.bots[0], f.origin, f.turn)
+	key = f.send(f.sender, f.bots[1], map[string]any{"target_worker_id": original}, 202)["collaboration"].(map[string]any)["id"].(string)
+	j, _ = f.claim()
+	if j.ID != key {
+		t.Fatal("wrong stop target")
 	}
 	api := foregroundTestAPI{t: t, a: f.a, p: f.p, bot: f.bots[1], session: session}
 	api.call(f.a.stopChatSession, "POST", session, `{"cancel_queued":true}`, "", 200)
-	f.fact(`SELECT 1 FROM session_messages WHERE id=$1 AND status='sent'`, j.ID)
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL", session)
 	f.fact("SELECT FROM task_cards WHERE target_session_id=$1 AND id=$2 AND status='canceled' AND target_worker_id=$3", session, key, original)
 	api.call(f.a.cancelCollaborationHTTP, "POST", key, "", "", 200)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, original)

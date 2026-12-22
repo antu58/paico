@@ -16,7 +16,7 @@ import (
 )
 
 // The confirmation/session lifecycle is tested against a fresh migration in
-// an isolated schema; the cloud executor is bounded and controllable.
+// an isolated schema; the remote executor is bounded and controllable.
 func TestAuditCoreSessionClosure(t *testing.T) {
 	dsn := os.Getenv("SKIFF_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -40,22 +40,14 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	if err = migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/internal/user-cli/probe" {
-			jsonOut(w, 200, workerGoogleFixture())
-			return
-		}
-		jsonOut(w, 200, map[string]string{"text": "普通回复"})
-	}))
-	defer runtime.Close()
 	avatars := newAvatarStore()
 	avatars.catalog = testAvatarCatalog(t)
-	a := &app{db: db, root: t.TempDir(), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, runtimeURL: runtime.URL, sourceSecret: strings.Repeat("r", 32), runtimeSecret: strings.Repeat("r", 32)}
+	a := &app{db: db, root: t.TempDir(), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, sourceSecret: strings.Repeat("r", 32), runtimeSecret: strings.Repeat("r", 32)}
 
-	p := actor{Subject: "owner", UserID: a.initUser(ctx, "owner"), Expires: time.Now().Add(time.Hour)}
+	p := actor{Subject: "owner", UserID: a.testOwner(t, "owner"), Expires: time.Now().Add(time.Hour)}
 	connect, closeNode := reauditSocket(t, a, p, "claude")
-	ws := connect("cloud")
-	defer closeNode(ws, "cloud")
+	ws := connect("remote")
+	defer closeNode(ws, "remote")
 	invoke := func(fn http.HandlerFunc, method, key, body string, status int) map[string]any {
 		t.Helper()
 		r := httptest.NewRequest(method, "/", strings.NewReader(body)).WithContext(context.WithValue(ctx, contextKey{}, p))
@@ -81,30 +73,47 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	update := func(table, key, body string, status int) map[string]any {
 		return invoke(func(w http.ResponseWriter, r *http.Request) { a.update(w, r, table) }, "PATCH", key, body, status)
 	}
-	member := create("bots", `{"name":"开发助手"}`)["id"].(string)
+	member := create("bots", `{"host_node_id":"fixture-host","name":"开发助手"}`)["id"].(string)
 	project := create("projects", `{"name":"共享项目","bot_ids":["`+member+`"]}`)["id"].(string)
-	other := create("bots", `{"name":"无关成员"}`)["id"].(string)
+	other := create("bots", `{"host_node_id":"fixture-host","name":"无关成员"}`)["id"].(string)
 	create("projects", `{"name":"无关项目","bot_ids":["`+other+`"]}`)
 	// B02: unavailable/offline cards keep the online default-ready choices.
 	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents,online) VALUES($1,'offline',$2,'Offline','desktop',true,false),($1,'not-ready',$2,'Unavailable','desktop',true,true)", p.UserID, p.Subject)
 	for _, node := range []string{"offline", "not-ready"} {
 		route := a.resolveExecution(ctx, db, p, member, "", node)
-		if route.Status != "node_offline" && route.Status != "agent_unavailable" || len(route.Options) != 1 || route.Options[0].ID != "cloud" {
+		if route.Status != "node_offline" && route.Status != "agent_unavailable" || len(route.Options) != 2 {
 			t.Fatal(route)
 		}
 	}
-	// B01: do not start cloud execution until the original session/message
+	// B01: do not start device execution until the original session/message
 	// reference has already committed, and refuse to discard an active job.
 	session := a.createChatSession(ctx, db, p, member, "任务闭环")
-	invoke(a.plainChat, "POST", member, `{"session_id":"`+session+`","message":"执行任务","execute":true,"node_id":"choose-device"}`, 200)
-	confirm := invoke(a.confirmExecution, "POST", session, decisionInput(db, session, `{"confirm":true,"node_id":"cloud","engine":"codex","model":"discarded"}`), 202)
+	rt := setupQueueRuntime(t, a)
+	send := func(bot, sid, message string, execute bool) {
+		t.Helper()
+		queueEventually(t, func() bool { return a.hostBot(ctx, db, p, bot)["online"] == true })
+		body := map[string]any{"session_id": sid, "client_message_id": id(), "message": message}
+		if execute {
+			body["execute"] = true
+			body["node_id"] = "choose-device"
+		}
+		invoke(a.plainChat, "POST", bot, string(mustJSON(body)), 202)
+		if !execute {
+			rt.next(message)
+		}
+		queueEventually(t, func() bool {
+			return exists(ctx, db, "SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL", sid)
+		})
+	}
+	send(member, session, "执行任务", true)
+	confirm := invoke(a.confirmExecution, "POST", session, decisionInput(db, session, `{"confirm":true,"node_id":"remote","engine":"codex","model":"discarded"}`), 202)
 	worker := confirm["worker_id"].(string)
 	var frame protocol.Message
 	must(ws.ReadJSON(&frame))
 	if frame.Job == nil || frame.Job.ID != worker {
 		t.Fatal(frame)
 	}
-	if !exists(ctx, db, "SELECT 1 FROM workers w JOIN session_messages m ON m.id=w.message_id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND s.status='running' AND m.content='' AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.id=w.id AND c.to_kind='device') AND w.engine='agy'", worker) {
+	if !exists(ctx, db, "SELECT 1 FROM workers w JOIN session_messages m ON m.id=w.message_id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND s.status='running' AND m.content='' AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.id=w.id AND c.to_kind='device') AND w.engine='claude'", worker) {
 		t.Fatal("worker/session/message linkage missing")
 	}
 	if res := remove("bots", member, 409); res["code"] != "ACTIVE_WORKERS_EXIST" {
@@ -141,14 +150,14 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	invoke(patchTask, "PATCH", item, `{"status":"needs-you"}`, 200)
 	var itemSession, itemBot string
 	must(db.QueryRow("SELECT s.id,s.bot_id FROM bot_sessions s JOIN decisions m ON m.session_id=s.id WHERE m.kind='item-decision' AND m.task_id=$1", item).Scan(&itemSession, &itemBot))
-	invoke(a.plainChat, "POST", itemBot, `{"session_id":"`+itemSession+`","message":"请解释原因"}`, 200)
+	send(itemBot, itemSession, "请解释原因", false)
 	invoke(a.updateChatSession, "PATCH", itemSession, `{"needs_you":false}`, 200)
 	if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you", itemSession) {
 		t.Fatal("item pending state was cleared by ordinary message")
 	}
 	// B06: project-scoped worker is protected too.
 	projectWorker := id()
-	exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,project_id,node_id,engine,task) VALUES($1,$2,$3,$4,'cloud','claude','fixture')", p.UserID, projectWorker, member, project)
+	exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,project_id,node_id,engine,task) VALUES($1,$2,$3,$4,'remote','claude','fixture')", p.UserID, projectWorker, member, project)
 	remove("projects", project, 409)
 	exec(ctx, db, "UPDATE workers SET status='failed' WHERE id=$1", projectWorker)
 	// B05: use scoped lookup helpers and validate only bound data.
@@ -176,15 +185,14 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 			t.Fatalf("read-only scoped response invalid: %s", tool)
 		}
 	}
-	// Project-only changes never write member files or consume file quota.
+	// Project-only changes never write member files.
 	first := filepath.Join(a.root, p.UserID, "bots", member, "MEMORY.md")
 	second := filepath.Join(a.root, p.UserID, "bots", other, "MEMORY.md")
-	firstBefore, err := os.ReadFile(first)
-	must(err)
-	secondBefore, err := os.ReadFile(second)
-	must(err)
-	current := a.cloudStorage(ctx, db, p.UserID)
-	exec(ctx, db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", p.UserID, current.UsedBytes+32)
+	for _, path := range []string{first, second} {
+		must(os.MkdirAll(filepath.Dir(path), 0700))
+		must(os.WriteFile(path, []byte("private"), 0600))
+	}
+	firstBefore, secondBefore := "private", "private"
 	update("projects", project, `{"description":"`+strings.Repeat("长", 1000)+`","link_bot_ids":["`+other+`"]}`, 200)
 	firstAfter, err := os.ReadFile(first)
 	must(err)
@@ -193,12 +201,10 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	if string(firstAfter) != string(firstBefore) || string(secondAfter) != string(secondBefore) || !exists(ctx, db, "SELECT 1 FROM project_bots WHERE project_id=$1 AND bot_id=$2", project, other) {
 		t.Fatal("project edit touched memory or lost relation")
 	}
-	exec(ctx, db, "UPDATE users SET cloud_storage_quota_bytes=$2 WHERE id=$1", p.UserID, defaultCloudQuotaBytes)
 	update("projects", project, `{"unlink_bot_ids":["`+other+`"]}`, 200)
 	// A failed membership change must not affect projection or any file.
 	func() {
 		defer func() { _ = recover() }()
-		defer a.quotaWriteLock(ctx, p.UserID)()
 		tx(ctx, db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
 			a.updateProjectEntity(ctx, t, p, project, false, input{"description": jsonString("不能落库"), "link_bot_ids": []byte(`["` + other + `"]`)})
@@ -213,7 +219,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 		t.Fatal("rollback changed project memory or relation")
 	}
 	// B09: cancel execution, preserve other real pending facts.
-	invoke(a.plainChat, "POST", itemBot, `{"session_id":"`+itemSession+`","message":"执行任务","execute":true,"node_id":"choose-device"}`, 200)
+	send(itemBot, itemSession, "执行任务", true)
 	invoke(a.confirmExecution, "POST", itemSession, decisionInput(db, itemSession, `{"confirm":false}`), 200)
 	if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND NOT EXISTS(SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json->'proposal'<>'null'::jsonb)", itemSession) {
 		t.Fatal("cancel erased real item or left route pending")
@@ -222,8 +228,8 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	var secretary string
 	must(db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", p.UserID).Scan(&secretary))
 	groupSession := a.createChatSession(ctx, db, p, secretary, "项目组")
-	invoke(a.plainChat, "POST", secretary, `{"session_id":"`+groupSession+`","message":"创建项目组"}`, 200)
-	if !exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='普通回复' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id))", groupSession) {
+	send(secretary, groupSession, "创建项目组", false)
+	if !exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='reply 创建项目组' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id))", groupSession) {
 		t.Fatal("group keywords should reach the chat model")
 	}
 	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR skiff_session_pending(id))", groupSession) {
@@ -247,24 +253,18 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR skiff_session_pending(id))", relationSession) {
 		t.Fatal("stale relation not expired")
 	}
-	// B16: one controlled preference per member, remove it when deleting
+	// B16: one device preference per member, remove it when deleting
 	// that node. Other notes must be left alone.
 	a.rememberNode(ctx, p.UserID, member, "offline", "codex")
 	a.rememberNode(ctx, p.UserID, member, "not-ready", "claude")
-	pref, err := os.ReadFile(first)
-	must(err)
-	if strings.Count(string(pref), nodePreferencePrefix) != 1 || !strings.Contains(string(pref), "not-ready；Agent：claude") || strings.Contains(string(pref), "offline；Agent：codex") {
-		t.Fatal(string(pref))
+	if !exists(ctx, db, "SELECT FROM bots WHERE id=$1 AND last_node_id='not-ready' AND last_engine='claude'", member) {
+		t.Fatal("lost device preference")
 	}
 	invoke(a.deleteNode, "DELETE", "not-ready", "", 204)
-	pref, err = os.ReadFile(first)
-	must(err)
-	if strings.Contains(string(pref), nodePreferencePrefix) || exists(ctx, db, "SELECT 1 FROM bots WHERE id=$1 AND last_node_id IS NOT NULL", member) {
-		t.Fatal("deleted node preference retained")
+	if exists(ctx, db, "SELECT FROM bots WHERE id=$1 AND (last_node_id IS NOT NULL OR last_engine IS NOT NULL)", member) {
+		t.Fatal("deleted preference retained")
 	}
-	// Only marked platform lines are reserved.
-	invoke(a.memory, "POST", member, `{"content":"日常设备使用记录"}`, 200)
-	for _, prefix := range []string{"- 最近成功执行任务的工作节点：", devicePreferencePrefix, devicePreferenceEnglish} {
-		invoke(a.memory, "POST", member, string(mustJSON(map[string]string{"content": prefix + "desktop-1；Agent：codex"})), 200)
+	if b, err := os.ReadFile(first); err != nil || string(b) != firstBefore {
+		t.Fatal("Core preference touched memory")
 	}
 }

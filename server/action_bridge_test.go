@@ -3,11 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"github.com/antu58/paico/packages/protocol"
 	"net/http/httptest"
-	"os"
 	osExec "os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,12 +16,17 @@ import (
 func TestActionBridgeReplay(t *testing.T) {
 	t.Setenv("PAICO_SECRET_STORE", "local")
 	t.Setenv("PAICO_SECRET_MASTER_KEY", digest(id()))
-	f, _, mid := personalFixture(t)
-	c := f.a.calls[f.sender]
-	c.SourceMessageID = mid
+	f := newCollaborationFixture(t)
+	frame, next := f.startOwnerTurn("Bridge")
+	n := f.a.hosts(f.ctx, f.a.db, f.p)["fixture-host"].conn
+	n.host.mu.Lock()
+	c := n.host.turns[frame.TurnID].call
+	n.host.mu.Unlock()
+	f.a.callsMu.Lock()
 	f.a.calls[f.sender] = c
+	f.a.callsMu.Unlock()
 	exec(f.ctx, f.a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, f.bots[0])
-	server := httptest.NewServer(f.a.handler())
+	server := httptest.NewServer(f.a.toolTestHandler())
 	defer server.Close()
 	node, err := osExec.LookPath("node")
 	if err != nil {
@@ -37,51 +40,29 @@ func TestActionBridgeReplay(t *testing.T) {
 	var out strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &out
 	must(cmd.Start())
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	defer cmd.Process.Kill()
 	const pending = "FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json#>>'{card,action_key}'='pais.create'"
-	reauditWait(t, f.a, "SELECT "+pending, f.origin)
+	queueEventually(t, func() bool {
+		select {
+		case err := <-done:
+			t.Fatalf("premature exit: %v %s", err, out.String())
+		default:
+		}
+		return exists(f.ctx, f.a.db, "SELECT "+pending, f.origin)
+	})
 	var approval, task, activity string
 	must(f.a.db.QueryRow("SELECT target_id,task_id,id "+pending, f.origin).Scan(&approval, &task, &activity))
 	f.answerReview(approval, task, activity, "allow")
-	if err := cmd.Wait(); err != nil {
+	if err := <-done; err != nil {
 		t.Fatalf("bridge: %v %s", err, out.String())
 	}
 	f.fact("SELECT FROM bots WHERE user_id=$1 AND name='Bridge Pai' AND summary='Design & UI'", f.p.UserID)
 	f.fact(`SELECT FROM task_cards WHERE user_id=$1 AND to_kind='pai'`, f.p.UserID)
-}
-
-func TestMemoryIndexBoundedPages(t *testing.T) {
-	f, dir, _ := personalFixture(t)
-	var notes strings.Builder
-	for n := range 43 {
-		fmt.Fprintf(&notes, "- 记录-%d\n", n)
-	}
-	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte(notes.String()), 0600))
-	seen := map[string]bool{}
-	for offset := 0; ; {
-		result := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find", "offset": offset}}, 200)
-		rows := result["entries"].([]any)
-		if len(rows) > 20 || len(mustJSON(result)) > 32768 {
-			t.Fatal("unbounded index")
-		}
-		for _, row := range rows {
-			key := row.(map[string]any)["entry_id"].(string)
-			if seen[key] {
-				t.Fatal("duplicate entry")
-			}
-			seen[key] = true
-		}
-		if result["next_offset"] == nil {
-			break
-		}
-		offset = int(result["next_offset"].(float64))
-	}
-	if len(seen) != 43 {
-		t.Fatal("lost entries")
-	}
-	page := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find", "offset": 20}}, 200)
-	if page["next_offset"] != float64(40) || len(page["entries"].([]any)) != 20 {
-		t.Fatal("missing directory continuation")
-	}
+	reply := "done"
+	must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &reply})))
+	next(protocol.TurnCommitted)
 }
 
 func (f *collaborationFixture) answerReview(approval, task, activity, choice string) {

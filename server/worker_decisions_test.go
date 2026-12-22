@@ -4,12 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -53,30 +51,27 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	refs := []protocol.SkillReference{{Path: "references/fixture.md", Size: 3, Hash: digest("ref")}}
 	exec(ctx, db, "INSERT INTO skill_versions(user_id,skill_id,version,content_hash,source_type,content,references_manifest) VALUES($1,$2,1,$4,'manual','internal','[]'),($1,$3,1,$5,'manual','personal',$6)", user, builtin, personal, digest("internal"), digest("personal"), string(mustJSON(refs)))
 	exec(ctx, db, "INSERT INTO bot_skills(user_id,bot_id,skill_id) VALUES($1,$2,$3),($1,$2,$4)", user, bot, builtin, personal)
-	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,online) VALUES($1,'cloud',$2,'Cloud','cloud',true),($1,'device',$2,'Device','server',false)", user, subject)
-	exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,ready) VALUES($1,'cloud','cloud-claude','claude','Claude',true),($1,'device','device-claude','claude','Claude',false)", user)
-	dir := filepath.Join(a.root, user, "bots", bot)
-	must(os.MkdirAll(dir, 0700))
-	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("# Fixture"), 0600))
+	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,online) VALUES($1,'device',$2,'Device','server',false)", user, subject)
+	exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,ready) VALUES($1,'device','device-claude','claude','Claude',false)", user)
+	a.connectTestHost(t, p)
 	var summaryCalls atomic.Int32
 	question := protocol.WorkerQuestionPayload{Kind: "decision", Title: "请选择方案", Summary: "选择 A 或取消", Options: []protocol.WorkerOption{{ID: "retry", Label: "继续", Style: "primary"}, {ID: "cancel", Label: "取消", Style: "danger"}}, AllowCustomInput: true}
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/internal/user-cli/probe" {
-			jsonOut(w, 200, workerGoogleFixture())
+	queuePeers.Store(a, func(m protocol.Message, send func(protocol.Message) error) {
+		if m.Type != protocol.TurnStart {
 			return
 		}
 		summaryCalls.Add(1)
-		var request map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&request)
-		if r.URL.Path == "/collaboration-chat" && request["permission"] == "plain_chat" && strings.Contains(fmt.Sprint(request["message"]), "云电脑执行完成") {
-			jsonOut(w, 200, map[string]string{"text": "云电脑执行完成（正式汇报）"})
-			return
+		var start protocol.TurnStartPayload
+		must(json.Unmarshal(m.Payload, &start))
+		out := protocol.TurnFinishPayload{Seq: 1, Status: "failed"}
+		if strings.Contains(string(start.Input), "远端执行完成") {
+			text := "远端执行完成（正式汇报）"
+			out.Status = "succeeded"
+			out.Text = &text
 		}
-		// Simulate a transient error; terminal details stay on the dynamic card.
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer runtime.Close()
-	a.runtimeURL = runtime.URL
+		_ = send(hostEnvelope(protocol.TurnFinish, m, out))
+	})
+	defer queuePeers.Delete(a)
 	stopQueue := runCollaborationQueueForTest(ctx, a)
 	defer stopQueue()
 
@@ -360,42 +355,40 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	if exists(ctx, db, "SELECT 1 FROM decisions WHERE session_id=$1 AND (payload_json->'card')->>'kind'='worker-decision'", session) {
 		t.Fatal("33rd question created a card")
 	}
-	// A shared cloud node answers and resumes using the same durable protocol.
-	connectCloud, closeCloud := reauditSocket(t, a, p, "claude")
-	cloud := connectCloud("cloud")
-	defer closeCloud(cloud, "cloud")
-	session, turn, worker = dispatch("cloud")
-	if !a.finishPlainChat(p, session, turn, "已提交云电脑", "", true) {
-		t.Fatal("cloud plan lost")
+	// A second personal node answers and resumes using the same durable protocol.
+	connectRemote, closeRemote := reauditSocket(t, a, p, "claude")
+	remote := connectRemote("remote")
+	defer closeRemote(remote, "remote")
+	session, turn, worker = dispatch("remote")
+	if !a.finishPlainChat(p, session, turn, "已提交远端", "", true) {
+		t.Fatal("remote plan lost")
 	}
-	frame := readSharedDispatch(t, cloud)
+	frame := readSharedDispatch(t, remote)
 	if frame.Job == nil || frame.Job.ID != worker {
 		t.Fatal(frame)
 	}
-	must(cloud.WriteJSON(workerMessage{Message: protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker}, Question: &workerQuestionWire{WorkerQuestionPayload: question, SessionRef: "cloud-engine-session"}}))
+	must(remote.WriteJSON(workerMessage{Message: protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker}, Question: &workerQuestionWire{WorkerQuestionPayload: question, SessionRef: "remote-engine-session"}}))
 	wait("SELECT 1 FROM workers WHERE id=$1 AND status='waiting_user'", worker)
 	qid = qidFor(worker)
 	decision(session, worker, qid, "", "  ", 400)
-	decision(session, worker, qid, "", "云端确认", 200)
-	wait(`SELECT 1 FROM decisions WHERE session_id=$1 AND (payload_json->'card')#>>'{worker_decision,question_id}'=$2 AND answer_json->>'custom_input'='云端确认' AND status='accepted'`, session, qid)
-	command := reauditReadCommand(t, cloud, protocol.WorkerResume)
-	cloudJob := command.Job
-	if cloudJob.SessionRef != "cloud-engine-session" || len(cloudJob.ResumeHistory) != 1 || cloudJob.ResumeHistory[0].CustomInput != "云端确认" || cloudJob.ResumeHistory[0].QuestionTitle != question.Title {
+	decision(session, worker, qid, "", "远端确认", 200)
+	wait(`SELECT 1 FROM decisions WHERE session_id=$1 AND (payload_json->'card')#>>'{worker_decision,question_id}'=$2 AND answer_json->>'custom_input'='远端确认' AND status='accepted'`, session, qid)
+	command := reauditReadCommand(t, remote, protocol.WorkerResume)
+	remoteJob := command.Job
+	if remoteJob.SessionRef != "remote-engine-session" || len(remoteJob.ResumeHistory) != 1 || remoteJob.ResumeHistory[0].CustomInput != "远端确认" || remoteJob.ResumeHistory[0].QuestionTitle != question.Title {
 		t.Fatal(command)
 	}
-	must(cloud.WriteJSON(workerMessage{Message: protocol.Message{Type: "worker_command_ack", WorkerID: worker}, CommandID: command.CommandID, DecisionID: command.DecisionID}))
-	must(cloud.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "云电脑执行完成"}))
-	wait("SELECT 1 FROM workers w JOIN bot_sessions s ON s.id=w.session_id JOIN session_messages m ON m.session_id=s.id WHERE w.id=$1 AND w.status='succeeded' AND s.status='idle' AND NOT s.needs_you AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id)='云电脑执行完成'", worker)
-	wait("SELECT 1 FROM session_messages WHERE session_id=$1 AND content='云电脑执行完成（正式汇报）'", session)
+	must(remote.WriteJSON(workerMessage{Message: protocol.Message{Type: "worker_command_ack", WorkerID: worker}, CommandID: command.CommandID, DecisionID: command.DecisionID}))
+	must(remote.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "远端执行完成"}))
+	wait("SELECT 1 FROM workers w JOIN bot_sessions s ON s.id=w.session_id JOIN session_messages m ON m.session_id=s.id WHERE w.id=$1 AND w.status='succeeded' AND s.status='idle' AND NOT s.needs_you AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id)='远端执行完成'", worker)
+	wait("SELECT 1 FROM session_messages WHERE session_id=$1 AND content='远端执行完成（正式汇报）'", session)
 	wait("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2)", worker, qid)
 
-	// A fast physical worker can finish while the cloud planner still owns
-	// its writer lease; node heartbeats must not wait on preference memory.
+	// A fast physical worker can finish while the remote planner still owns
+	// its turn; node heartbeats must not wait on a reply.
 	func() {
 		session, turn, worker := dispatch("device")
 		read("dispatch")
-		release := a.quotaWriteLock(ctx, user)
-		defer release()
 		send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "快速完成"})
 		heartbeat()
 		wait("SELECT 1 FROM bot_sessions WHERE id=$1 AND status='running' AND active_turn_id=$2", session, turn)

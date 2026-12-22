@@ -92,9 +92,9 @@ var handoffConclusion = regexp.MustCompile(`^[\pL\pN ，。！？：、,.!?:;；
 // Delivery is not a committed exchange. With a dispatch anchor, restore
 // the initiating owner exchange and (only on a cold start) its prior context.
 // A later interjection never becomes the source of the device request.
-func (a *app) handoffPrompt(ctx context.Context, call callContext, prompt, dispatchTurn string, cold bool) string {
-	mask := a.sourceMask(ctx, a.db, call.Actor.UserID)
-	rows, err := a.db.QueryContext(ctx, `SELECT m.role,m.content,coalesce(files.names,''),coalesce(done.to_kind,''),coalesce(done.result_summary,'')
+func (a *app) handoffPrompt(ctx context.Context, q querier, call callContext, prompt, dispatchTurn string, cold bool) string {
+	mask := a.sourceMask(ctx, q, call.Actor.UserID)
+	rows, err := q.QueryContext(ctx, `SELECT m.role,m.content,coalesce(files.names,''),coalesce(done.to_kind,''),coalesce(done.result_summary,'')
 		FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
 		LEFT JOIN LATERAL (
 			SELECT string_agg(a.kind||' ('||a.mime_type||'): '||a.filename, E'\n' ORDER BY a.created_at,a.id) AS names

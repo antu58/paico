@@ -1,11 +1,13 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +29,7 @@ type reservation struct {
 	offer protocol.TurnOfferPayload
 }
 type localTurn struct {
+	ctx      context.Context
 	frame    protocol.Message
 	cancel   context.CancelFunc
 	tool     chan protocol.ToolResultPayload
@@ -240,7 +243,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			content = *page.Content
 		}
 		ctx, cancel := context.WithDeadline(k.ctx, data.ExpiresAt)
-		t := &localTurn{frame: m, cancel: cancel, tool: make(chan protocol.ToolResultPayload, 1)}
+		t := &localTurn{ctx: ctx, frame: m, cancel: cancel, tool: make(chan protocol.ToolResultPayload, 1)}
 		k.turns[m.TurnID] = t
 		context.AfterFunc(ctx, func() {
 			k.mu.Lock()
@@ -269,8 +272,8 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			if !t.finished || json.Unmarshal(m.Payload, &v) != nil {
 				return true
 			}
-			if v.Status == "succeeded" && workerID.MatchString(v.MessageID) && len(t.changes) > 0 {
-				if changed, _ := p.commit(k.ctx, m.TurnID, t.changes, nil); changed {
+			if v.Status == "succeeded" && v.MemoryWrite && workerID.MatchString(v.MessageID) && len(t.changes) > 0 {
+				if changed, _ := p.commit(t.ctx, m.TurnID, t.changes, nil); changed {
 					k.changed(m)
 				}
 			}
@@ -303,9 +306,28 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		if !slices.Contains(d.AllowedTools, v.Tool) || strings.Contains(v.Tool, "memory") || ctx.Err() != nil {
 			return out, os.ErrPermission
 		}
-		for line := range strings.Lines(page) {
-			if body, ok := strings.CutPrefix(strings.TrimSpace(line), "- "); ok && body != "" && strings.Contains(string(v.Args), body) {
-				return out, os.ErrPermission
+		if page != "" {
+			// Match decoded keys and values too: JSON escapes must not bypass the boundary.
+			var values strings.Builder
+			values.Write(v.Args)
+			dec := json.NewDecoder(bytes.NewReader(v.Args))
+			for {
+				token, err := dec.Token()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					return out, os.ErrPermission
+				}
+				if text, ok := token.(string); ok {
+					values.WriteByte('\n')
+					values.WriteString(text)
+				}
+			}
+			for line := range strings.Lines(page) {
+				if body, ok := strings.CutPrefix(strings.TrimSpace(line), "- "); ok && body != "" && strings.Contains(values.String(), body) {
+					return out, os.ErrPermission
+				}
 			}
 		}
 		if err := k.reply(m, protocol.HostToolCall, v); err != nil {
@@ -348,7 +370,7 @@ func safeEvidence(v string) bool {
 	if len(v) > 2048 || strings.ContainsAny(v, "\r\n\x00") {
 		return false
 	}
-	for _, s := range []string{"password", "token", "api_key", "secret", "bearer ", "sk-", "密钥", "密码"} {
+	for _, s := range []string{"password", "token", "api_key", "secret", "bearer ", "sk-", "密钥", "密码", "private key", "~/.ssh/", "/user-cli-homes/", "/secrets/", "[redacted]"} {
 		if strings.Contains(strings.ToLower(v), s) {
 			return false
 		}

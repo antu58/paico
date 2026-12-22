@@ -192,15 +192,16 @@ func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m protocol.Message) {
 		}
 		out.Enabled = true
 		mask := a.sourceMask(ctx, t, user)
-		rows, err := t.QueryContext(ctx, `SELECT origin.id,origin.content FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerInput+` AND origin.status='sent' AND NOT (origin.queue_input ? 'sensitive') AND (origin.created_at,origin.id)>(coalesce((SELECT x.created_at FROM session_messages x JOIN bot_sessions bs ON bs.id=x.session_id WHERE bs.user_id=$1 AND bs.bot_id=$2 AND x.id=$3),'-infinity'),$3) ORDER BY origin.created_at,origin.id LIMIT $4`, user, m.BotID, req.AfterMessage, req.Limit)
+		rows, err := t.QueryContext(ctx, `SELECT origin.id,origin.content FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerInput+` AND origin.status='sent' AND `+ownerExchangeComplete+` AND origin.history_audience='' AND NOT (origin.queue_input ?| array['sensitive','failed_source']) AND (origin.created_at,origin.id)>(coalesce((SELECT x.created_at FROM session_messages x JOIN bot_sessions bs ON bs.id=x.session_id WHERE bs.user_id=$1 AND bs.bot_id=$2 AND x.id=$3),'-infinity'),$3) ORDER BY origin.created_at,origin.id LIMIT $4`, user, m.BotID, req.AfterMessage, req.Limit)
 		must(err)
 		defer rows.Close()
 		for rows.Next() {
 			var body string
 			must(rows.Scan(&req.AfterMessage, &body))
 			body = a.upkeepText(a.receiptSafeText(mask.text(body)))
-			if body != "" {
-				out.Messages = append(out.Messages, mustJSON(map[string]string{"id": req.AfterMessage, "content": clipMemoryBytes(body, 1024)}))
+			// Never turn a truncated instruction into durable evidence.
+			if body != "" && len(body) <= 2048 {
+				out.Messages = append(out.Messages, mustJSON(map[string]string{"id": req.AfterMessage, "content": body}))
 			}
 		}
 		must(rows.Err())

@@ -336,30 +336,6 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 			exec(ctx, a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
 			f.fact("SELECT 1 FROM items WHERE id=$1 AND status='doing' AND closed_at IS NULL", task)
 			allowed := origin == originOwner
-			calls := make(chan bool, 1)
-			runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var body map[string]any
-				must(json.NewDecoder(r.Body).Decode(&body))
-				token := body["token"].(string)
-				a.callsMu.Lock()
-				call := a.calls[token]
-				a.callsMu.Unlock()
-				if r.URL.Path != "/collaboration-chat" || !call.Scheduled || !call.Collaboration || call.RootOrigin != origin || body["root_origin"] != origin || body["task_write_allowed"] != allowed {
-					t.Error("receipt did not receive its persisted root-origin task-write grant")
-				}
-				status := 403
-				if allowed {
-					status = 200
-				}
-				callback(t, token, "update_project_task", map[string]any{"task_id": task, "status": "done"}, status)
-				if !allowed {
-					callback(t, token, "create_project_task", map[string]any{"project_code": f.code, "title": "unauthorized"}, 403)
-				}
-				calls <- true
-				jsonOut(w, 200, map[string]string{"text": "receipt handled"})
-			}))
-			defer runtime.Close()
-			a.runtimeURL = runtime.URL
 			drainDomainEvents(ctx, a)
 			d := a.collaborationDispatcher()
 			job := d.claim(ctx)
@@ -383,12 +359,20 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 				}
 			}
 			checkEvent(job.Prompt, "doing", allowed)
-			d.runJob(ctx, job)
-			select {
-			case <-calls:
-			default:
-				t.Fatal("receipt did not invoke runtime")
+			start, token, finish := a.startTestCard(t, job)
+			c := job.hostJob.host.call
+			if !c.Scheduled || !c.Collaboration || start.Origin != origin || c.pass().execute != allowed {
+				t.Errorf("wrong receipt grant for %s", origin)
 			}
+			status := 403
+			if allowed {
+				status = 200
+			}
+			callback(t, token, "update_project_task", map[string]any{"task_id": task, "status": "done"}, status)
+			if !allowed {
+				callback(t, token, "create_project_task", map[string]any{"project_code": f.code, "title": "unauthorized"}, 403)
+			}
+			finish("receipt handled")
 			if allowed {
 				f.fact("SELECT 1 FROM items WHERE id=$1 AND status='done' AND closed_at IS NOT NULL", task)
 				tx(ctx, a.db, func(db *sql.Tx) {
@@ -403,44 +387,36 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 	// A true scheduled turn is not a controlled collaboration continuation.
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", f.origin, f.turn)
 	task := create("Scheduled cannot close")
-	invoked := make(chan bool, 1)
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		must(json.NewDecoder(r.Body).Decode(&body))
-		if r.URL.Path != "/scheduled-chat" || body["root_origin"] != originSchedule || body["task_write_allowed"] != false {
-			t.Error("schedule incorrectly granted task writes")
-		}
-		callback(t, body["token"].(string), "update_project_task", map[string]any{"task_id": task, "status": "done"}, 403)
-		invoked <- true
-		jsonOut(w, 200, map[string]string{"text": "schedule handled"})
-	}))
-	defer runtime.Close()
-	a.runtimeURL = runtime.URL
-	target, err := a.currentCloudChatTarget()
-	must(err)
-	if _, err := a.invokePlainChatModel(ctx, f.p, f.bots[0], f.origin, f.turn, id(), "A", "", "scheduled prompt", target, "", nil, true); err != nil {
-		t.Fatal(err)
+	owner := f.sender
+	card := onceTurn(f)
+	if card.hostJob.host.call.origin() != originSchedule || card.hostJob.host.call.Collaboration || card.Bot != f.bots[0] {
+		t.Fatal("wrong schedule origin")
 	}
-	select {
-	case <-invoked:
-	default:
-		t.Fatal("scheduled runtime was not invoked")
+	f.tool(f.sender, "update_project_task", map[string]any{"task_id": task, "status": "done"}, 403)
+	var taskCode string
+	must(a.db.QueryRow("SELECT code FROM items WHERE id=$1", task).Scan(&taskCode))
+	f.tool(f.sender, "update_project_task", map[string]any{"task_code": taskCode, "status": "canceled"}, 403)
+	if !a.collaborationDispatcher().saveOutcome(card, chatModelReply{Text: "scheduled"}, nil) {
+		t.Fatal("failed scheduled outcome")
 	}
+	f.sender = owner
 	f.fact("SELECT 1 FROM items WHERE id=$1 AND status='doing' AND closed_at IS NULL", task)
 
 	// The owner-rooted cross-member request and return receipt use the same
 	// scheduled collaboration admission, and can only mutate their own tasks.
 	f.send(f.sender, f.bots[1], map[string]any{"task_id": task}, 202)
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
-	collaborationRuntime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		must(json.NewDecoder(r.Body).Decode(&body))
-		token := body["token"].(string)
-		a.callsMu.Lock()
-		call := a.calls[token]
-		a.callsMu.Unlock()
-		if r.URL.Path != "/collaboration-chat" || !call.Collaboration || !call.Scheduled || body["root_origin"] != originOwner || body["task_write_allowed"] != true {
-			t.Error("owner-rooted collaboration lacks task-write grant")
+
+	d := a.collaborationDispatcher()
+	for _, kind := range []string{"request", "receipt"} {
+		job := d.claim(ctx)
+		if job == nil || job.Kind != kind {
+			t.Fatalf("missing collaboration %s: %+v", kind, job)
+		}
+		start, token, finish := a.startTestCard(t, job)
+		call := job.hostJob.host.call
+		if !call.Collaboration || !call.Scheduled || start.Origin != originOwner || !call.pass().execute {
+			t.Fatal("wrong collaboration grant")
 		}
 		if call.Bot == f.bots[1] {
 			callback(t, token, "update_project_task", map[string]any{"task_id": task, "status": "done"}, 403)
@@ -448,17 +424,7 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 		} else {
 			callback(t, token, "update_project_task", map[string]any{"task_id": task, "status": "done"}, 200)
 		}
-		jsonOut(w, 200, map[string]string{"text": "collaboration handled"})
-	}))
-	defer collaborationRuntime.Close()
-	a.runtimeURL = collaborationRuntime.URL
-	d := a.collaborationDispatcher()
-	for _, kind := range []string{"request", "receipt"} {
-		job := d.claim(ctx)
-		if job == nil || job.Kind != kind {
-			t.Fatalf("missing collaboration %s: %+v", kind, job)
-		}
-		d.runJob(ctx, job)
+		finish("collaboration handled")
 	}
 	f.fact("SELECT 1 FROM items WHERE bot_id=$1 AND title='Collaborator task' AND status='doing'", f.bots[1])
 	f.fact("SELECT 1 FROM items WHERE id=$1 AND status='done' AND closed_at IS NOT NULL", task)

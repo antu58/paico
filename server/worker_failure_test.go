@@ -54,8 +54,10 @@ func Test671DispatchRejection(t *testing.T) {
 	reject("My laptop", "", "agent_disabled", 409)
 	exec(ctx, db, "UPDATE agent_nodes SET online=false WHERE id='test-device'")
 	reject("My laptop", "", "device_offline", 409)
-	exec(ctx, db, "UPDATE agent_nodes SET supports_agents=true,online=true WHERE id='cloud'")
-	reject("cloud", "", "cloud_provider_unavailable", 409)
+	out := f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "device:cloud", "description": "fixture"}}, 404)
+	if out["code"] != "HTTP_404" {
+		t.Fatal(out)
+	}
 	f.fact("SELECT 1 WHERE NOT EXISTS(SELECT FROM workers)")
 }
 

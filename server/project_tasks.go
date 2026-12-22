@@ -457,6 +457,7 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 		}
 		required(key)
 		call.checkIngressTarget(key, i.str("project_code"))
+		require(!call.Scheduled || call.Collaboration || key == call.SourceTaskID, 403, "schedule task mismatch")
 		require(exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND id=$2 AND bot_id=$3", call.Actor.UserID, key, call.Bot), 403, "only task owner can update")
 		var status string
 		scheduleString(i, "status", &status)

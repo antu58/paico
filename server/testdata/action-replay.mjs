@@ -16,20 +16,13 @@ async function invoke(action,input={},expected=200){
     body:JSON.stringify({jsonrpc:"2.0",id:++seq,method:"tools/call",params:action==="memory"?{name:"memory",arguments:input}:{name:"use_action",arguments:{action,input}}})});
   const text=(await res.json()).result.content[0].text;
   seen.add(action);
-  if(action==="memory")return JSON.parse(text);
+  if(action==="memory"){assert.match(text,/403|denied|forbidden|unavailable|无权/i);return;}
   if(!text.startsWith("HTTP "+expected+":"))failures.push(action+" expected "+expected+" got "+text.slice(0,100));
   try{return JSON.parse(text.slice(10))}catch{return {}}
 }
 try {
-  const saved=await invoke("memory",{op:"add",text:"fixture memory"});
-  assert.equal(saved.status,"saved");assert.equal(saved.rev,1);
-  const search=await invoke("memory",{op:"find",query:"fixture memory"});
-  assert.equal(search.entries[0].id,saved.id);
-  const {entries}=await invoke("memory",{op:"find",id:saved.id});
-  const patch={op:"update",id:entries[0].id,rev:1,text:"edited"};
-  assert.equal((await invoke("memory",patch)).rev,2);
-  assert.equal((await invoke("memory",{...patch,text:"racing"})).status,"conflict");
-  assert.equal((await invoke("memory",{op:"forget",id:saved.id})).status,"saved");
+  await invoke("memory",{op:"add",text:"fixture memory"});
+  await invoke("memory",{op:"find",query:"fixture memory"});
   await invoke("memory.index",{},403);
   // Upkeep-only actions, unavailable on an ordinary owner turn.
   await invoke("memory.remember",{fact:"hello"},403);
@@ -60,7 +53,7 @@ try {
   const task=await invoke("tasks.create",{title:"Bridge task",status:"todo"},201);
   await invoke("tasks.update",{task_code:task.code,status:"doing",expected_version:task.version});
   await invoke("pais.list");
-  await invoke("pais.create",{name:"Bridge Pai",summary:"Design & UI",persona:"Accessibility",project_code:project},201);
+  await invoke("pais.create",{host_node_id:"fixture-host",name:"Bridge Pai",summary:"Design & UI",persona:"Accessibility",project_code:project},201);
   await invoke("cards.send",{to:"pai:B",title:"Test",description:"hello"},202);
   await invoke("cards.finish",{card_id:missing,status:"done",summary:"ok"},403);
   await invoke("schedules.list");

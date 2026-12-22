@@ -324,7 +324,7 @@ function internalAction(mode,action){
 // Only public preview fields or opaque destination IDs accompany the digest.
 function approvalBinding({action,args}){
   const binding={action,args_digest:approvalDigest(action,args)};
-  if(action==="pais.create")return {...binding,name:args.name,summary:args.summary};
+  if(action==="pais.create")return {...binding,name:args.name,summary:args.summary,...(args.host_node_id?{host_node_id:args.host_node_id}:{})};
   if(action==="connectors.send"){
     binding.connector_id=args.connector_id;
     if(args.session_id)binding.session_id=args.session_id;

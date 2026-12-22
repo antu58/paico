@@ -88,6 +88,9 @@ func (a *app) connectTestHost(t *testing.T, p actor) {
 			if ws.ReadJSON(&m) != nil {
 				return
 			}
+			if v, ok := hostObservers.Load(a); ok && (m.Type == protocol.TurnStart || m.Type == protocol.HostToolResult || m.Type == protocol.TurnCommitted || m.Type == protocol.UpkeepResult) {
+				v.(chan hostPacket) <- hostPacket{m, send}
+			}
 			var reply protocol.Message
 			switch m.Type {
 			case protocol.HostSync:
@@ -160,4 +163,44 @@ func (a *app) startTestCard(t *testing.T, j *collaborationJob) (protocol.TurnSta
 			return !exists(t.Context(), a.db, "SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", j.Session, j.Turn)
 		})
 	}
+}
+
+var hostObservers sync.Map
+
+type hostPacket struct {
+	protocol.Message
+	send func(protocol.Message) error
+}
+
+func (f *collaborationFixture) observeHost() func(string) hostPacket {
+	ch := make(chan hostPacket, 16)
+	hostObservers.Store(f.a, ch)
+	f.t.Cleanup(func() { hostObservers.Delete(f.a) })
+	return func(kind string) hostPacket {
+		f.t.Helper()
+		select {
+		case m := <-ch:
+			if m.Type != kind {
+				f.t.Fatalf("want %s got %s", kind, m.Type)
+			}
+			return m
+		case <-time.After(5 * time.Second):
+			f.t.Fatalf("missing %s", kind)
+		}
+		return hostPacket{}
+	}
+}
+func (f *collaborationFixture) startOwnerTurn(body string) (hostPacket, func(string) hostPacket) {
+	next := f.observeHost()
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
+	api := foregroundTestAPI{f.t, f.a, f.p, f.bots[0], f.origin}
+	accepted := api.send(body, "queue", nil, 202)
+	m := next(protocol.TurnStart)
+	var start protocol.TurnStartPayload
+	must(json.Unmarshal(m.Payload, &start))
+	if start.MessageID != accepted["message_id"] || m.SessionID != f.origin || start.MemoryMode != "read_write" {
+		f.t.Fatal("invalid owner grant")
+	}
+	f.turn = m.TurnID
+	return m, next
 }

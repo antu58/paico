@@ -494,28 +494,18 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 
 	// Force even a mis-scoped legacy builtin into the dispatch candidate set.
 	exec(ctx, a.db, "UPDATE skills SET scope='both' WHERE id=$1", builtin)
-	runtimePayload := make(chan map[string]json.RawMessage, 2)
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/internal/user-cli/probe" {
-			jsonOut(w, 200, workerGoogleFixture())
-			return
-		}
-		var payload map[string]json.RawMessage
-		_ = json.NewDecoder(r.Body).Decode(&payload)
-		runtimePayload <- payload
-		jsonOut(w, 200, map[string]string{"text": "ok"})
-	}))
-	defer runtime.Close()
-	a.runtimeURL = runtime.URL
+	rt := setupQueueRuntime(t, a)
 	session := a.createChatSession(ctx, a.db, p, bot, "测试内部技能")
-	call("POST", base+"/bots/"+bot+"/chat", "plainChat", fmt.Sprintf(`{"session_id":%q,"message":"hello"}`, session), 200)
-	if payload := <-runtimePayload; !strings.Contains(string(payload["skills"]), builtin) {
-		t.Fatal("cloud Bot lost internal skill")
+	api := foregroundTestAPI{t, a, p, bot, session}
+	mid := api.send("hello", "queue", nil, 202)["message_id"].(string)
+	if !strings.Contains(string(rt.next("hello").start.Input), builtin) {
+		t.Fatal("host lost internal skill")
 	}
+	api.waitReply(mid, "reply hello")
 	connect, closeNode := reauditSocket(t, a, p, "claude")
-	ws := connect("cloud")
-	defer closeNode(ws, "cloud")
-	job := a.dispatch(ctx, p, bot, input{"task": mustJSON("test"), "node_id": mustJSON("cloud")}, "full", "")
+	ws := connect("remote")
+	defer closeNode(ws, "remote")
+	job := a.dispatch(ctx, p, bot, input{"task": mustJSON("test"), "node_id": mustJSON("remote")}, "full", "")
 	if len(job.Skills) != 1 || job.Skills[0].ID != toolCopy || len(job.Skills[0].References) == 0 {
 		t.Fatal(job.Skills)
 	}
@@ -535,7 +525,7 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	}
 	must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: job.ID, Status: "succeeded", Log: "ok"}))
 	deadline := time.Now().Add(5 * time.Second)
-	for !exists(ctx, a.db, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND last_node_id='cloud'", user, bot) {
+	for !exists(ctx, a.db, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND last_node_id='remote'", user, bot) {
 		if time.Now().After(deadline) {
 			t.Fatal("worker completion timed out")
 		}

@@ -322,11 +322,11 @@ func TestReauditResumeModelAndSkillOrder(t *testing.T) {
 		t.Fatal(frame)
 	}
 	qid := reauditAsk(t, a, p, "device", job.ID)
-	cloudSocket := connect("cloud")
-	defer closeSocket(cloudSocket, "cloud")
-	cloud := reauditInsertWorker(a, p, bot, "cloud", "agy", "running", session)
-	exec(ctx, a.db, "UPDATE workers SET auth_kind='cli_login',model='fixture/withdrawn',thinking='high' WHERE id=$1", cloud)
-	cloudQID := reauditAsk(t, a, p, "cloud", cloud)
+	remoteSocket := connect("remote")
+	defer closeSocket(remoteSocket, "remote")
+	remote := reauditInsertWorker(a, p, bot, "remote", "claude", "running", session)
+	exec(ctx, a.db, "UPDATE workers SET model='fixture/withdrawn',thinking='high' WHERE id=$1", remote)
+	remoteQID := reauditAsk(t, a, p, "remote", remote)
 	reauditDecide(t, a, session, job.ID, qid, "retry", 200)
 	resume := reauditReadCommand(t, ws, protocol.WorkerResume)
 	if resume.Job.Model != "fixture/withdrawn" || resume.Job.Thinking != "high" || len(resume.Job.Skills) != 2 || resume.Job.Skills[0].ID != skillIDs[0] || resume.Job.Skills[1].ID != skillIDs[1] {
@@ -335,13 +335,13 @@ func TestReauditResumeModelAndSkillOrder(t *testing.T) {
 	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND model='fixture/withdrawn' AND thinking='high'", job.ID) {
 		t.Fatal("CLI selection not persisted")
 	}
-	reauditDecide(t, a, session, cloud, cloudQID, "retry", 200)
-	actual := reauditReadCommand(t, cloudSocket, protocol.WorkerResume)
+	reauditDecide(t, a, session, remote, remoteQID, "retry", 200)
+	actual := reauditReadCommand(t, remoteSocket, protocol.WorkerResume)
 	if actual.Job.Model != "fixture/withdrawn" || actual.Job.Thinking != "high" {
 		t.Fatal(actual)
 	}
-	must(cloudSocket.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: cloud, Status: "succeeded", Log: "cloud done"}))
-	reauditWait(t, a, "SELECT 1 FROM workers WHERE id=$1 AND status='succeeded'", cloud)
+	must(remoteSocket.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: remote, Status: "succeeded", Log: "remote done"}))
+	reauditWait(t, a, "SELECT 1 FROM workers WHERE id=$1 AND status='succeeded'", remote)
 
 	must(ws.WriteJSON(workerMessage{Message: protocol.Message{Type: "worker_command_ack", WorkerID: job.ID}, CommandID: resume.CommandID}))
 	reauditHeartbeat(t, ws)

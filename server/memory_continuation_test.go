@@ -3,37 +3,24 @@ package main
 import (
 	"context"
 	"database/sql"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-// Install the same live queue/schedule admission used by invokePlainChatModel.
-func memoryContinuation(f *collaborationFixture, bot, session, turn, source string, collaboration bool) {
+func readOnlyContinuation(f *collaborationFixture, j *collaborationJob) {
 	f.t.Helper()
-	c := callContext{Actor: f.p, Bot: bot, Session: session, Turn: turn, SourceMessageID: source, Permission: "plain_chat", Until: f.p.Expires, Scheduled: true, Collaboration: collaboration}
-	tx(f.ctx, f.a.db, func(t *sql.Tx) { admitWorkspaceOrigin(f.ctx, t, &c) })
-	if c.pass().mode != "continuation" {
-		f.t.Fatal("not a live continuation")
+	data, token, _ := f.a.startTestCard(f.t, j)
+	if data.MemoryMode != "read_only" || slices.Contains(data.AllowedTools, "save_memory") {
+		f.t.Fatal("receipt gained memory writes")
 	}
-	f.sender = id() + id()
-	f.a.callsMu.Lock()
-	f.a.calls[f.sender] = c
-	f.a.callsMu.Unlock()
+	f.sender = token
 }
-
-func checkDeviceSave(f *collaborationFixture, note string) {
+func rejectReceiptMemory(f *collaborationFixture, note string) {
 	f.t.Helper()
-	c := f.a.calls[f.sender]
-	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": note}}, 200)
-	f.fact(`SELECT FROM bot_memory_save_requests WHERE id=$1 AND source_message_id=$2 AND turn_id=$3 AND status='saved'`, out["save_id"], c.SourceMessageID, c.Turn)
-	dir := filepath.Join(f.a.root, f.p.UserID, "bots", c.Bot)
-	if !strings.Contains(memoryContents(f.t, filepath.Join(dir, "MEMORY.md")), note) {
-		f.t.Fatal("missing durable fact")
-	}
+	f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": note}}, 403)
 }
-
 func TestReceiptConsumesSiblingDevice(t *testing.T) {
 	for _, observe := range []string{"list", "inspect", "unobserved"} {
 		for _, status := range []string{"failed", "canceled"} {
@@ -49,13 +36,11 @@ func TestReceiptConsumesSiblingDevice(t *testing.T) {
 				if j.WorkerID != a {
 					t.Fatal("wrong receipt claimed")
 				}
-				memoryContinuation(f, j.Bot, j.Session, j.Turn, j.ID, true)
+				readOnlyContinuation(f, j)
 				exec(ctx, db, "UPDATE workers SET status=$2,log_summary='乙未完成' WHERE id=$1", b, status)
 				if status == "failed" {
 					drainDomainEvents(ctx, f.a)
-					if status == "failed" {
-						f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", b)
-					}
+					f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", b)
 				} else {
 					f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE reply_to_card_id=$1)", b)
 				}
@@ -69,7 +54,7 @@ func TestReceiptConsumesSiblingDevice(t *testing.T) {
 						f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", b)
 					}
 				}
-				checkDeviceSave(f, "甲的发布约定")
+				rejectReceiptMemory(f, "甲的发布约定")
 				if observe == "unobserved" && status == "failed" {
 					f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", b)
 				}
@@ -89,12 +74,12 @@ func TestReceiptBindingPreservesUntrustedText(t *testing.T) {
 			exec(ctx, db, "UPDATE workers SET status='succeeded',log_summary=$2 WHERE id=$1", a, body)
 			exec(ctx, db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", f.origin)
 			j, _ := f.claim()
-			memoryContinuation(f, j.Bot, j.Session, j.Turn, j.ID, true)
+			readOnlyContinuation(f, j)
 			exec(ctx, db, "UPDATE workers SET status='failed' WHERE id=$1", b)
 			f.direct(f.sender, "list_workers", map[string]any{"worker_id": b}, 200)
 			c := dispatch("检查丙")
 			exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE id=$1", c)
-			checkDeviceSave(f, "已核对的独立约定")
+			rejectReceiptMemory(f, "已核对的独立约定")
 			switch release {
 			case "retry":
 				if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{}, context.DeadlineExceeded) {
@@ -128,14 +113,14 @@ func TestContinuationDispatchMemory(t *testing.T) {
 				f, _, mid := personalFixture(t)
 				ctx, db := f.ctx, f.a.db
 				dispatch := memoryDeviceDispatcher(t, f, mid)
-				run := func(bot, session, turn, source string) {
-					memoryContinuation(f, bot, session, turn, source, kind != "schedule")
+				run := func(j *collaborationJob) {
+					readOnlyContinuation(f, j)
 					worker := dispatch("继续检查")
 					for _, status := range []string{"queued", "running", terminal} {
 						exec(ctx, db, "UPDATE workers SET status=$2 WHERE id=$1", worker, status)
-						checkDeviceSave(f, "独立的发布约定-"+status)
+						rejectReceiptMemory(f, "独立的发布约定-"+status)
 					}
-					f.fact(`SELECT FROM bot_memory_save_requests WHERE turn_id=$1 HAVING count(*)=3 AND count(DISTINCT dedupe_key)=3`, turn)
+
 				}
 				if kind == "schedule" {
 					d := f.a.scheduler()
@@ -146,9 +131,9 @@ func TestContinuationDispatchMemory(t *testing.T) {
 						t.Fatal("schedule not claimed")
 					}
 					job, _ := f.claim()
-					run(job.Bot, job.Session, job.Turn, job.ID)
+					run(job)
 					f.a.collaborationDispatcher().saveOutcome(job, chatModelReply{Text: "已检查"}, nil)
-					f.fact("SELECT FROM bot_memory_save_requests HAVING count(*)=3")
+
 					return
 				}
 				if kind == "worker_receipt" {
@@ -167,7 +152,7 @@ func TestContinuationDispatchMemory(t *testing.T) {
 				if j.Kind != kind && !(kind == "worker_receipt" && j.Kind == "receipt" && j.WorkerID != "") {
 					t.Fatal("wrong queue item", j.Kind)
 				}
-				run(j.Bot, j.Session, j.Turn, j.ID)
+				run(j)
 			})
 		}
 	}

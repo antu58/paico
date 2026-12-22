@@ -153,7 +153,7 @@ func TestFoundationDirectForm(t *testing.T) {
 	session, turn, message := a.createChatSession(ctx, a.db, p, bot, "提交执行"), id(), id()
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", session, turn)
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input) VALUES($1,$2,'user','检查','sending',$3,'{"owner_workbench":true,"execute":true}')`, message, session, turn)
-	ok, out := a.executionTurn(ctx, p, bot, session, turn, "检查", input{"execute": mustJSON(true), "node_id": mustJSON("local-agy")})
+	ok, out := a.executionTurn(ctx, p, bot, session, turn, "检查", input{"execute": mustJSON(true), "node_id": mustJSON("local-agy")}, nil)
 	if !ok || out["worker_id"] == nil {
 		t.Fatal("unique target did not run")
 	}

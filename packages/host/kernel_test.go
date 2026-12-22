@@ -3,9 +3,11 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -134,5 +136,167 @@ func TestHostNight(t *testing.T) {
 	k.night(now)
 	if count != len(frames) || frames[count-1].Type != protocol.MemoryChanged || strings.Contains(string(marshal(frames)), "中文周报") {
 		t.Fatal("repeated or disclosed")
+	}
+}
+
+func TestHostConcurrentMemoryAndWithdrawal(t *testing.T) {
+	bot := nonce()
+	p, err := openPrimary(t.TempDir(), bot, 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.close()
+	ctx := t.Context()
+	mid := nonce()
+	add := Change{Body: "发布规范", Evidence: mid}
+	var wg sync.WaitGroup
+	for i := range 64 {
+		wg.Go(func() {
+			op := fmt.Sprintf("turn-%d", i)
+			for j := range 2 {
+				ok, err := p.commit(ctx, op, []Change{{Body: fmt.Sprintf("记录-%02d", i), Evidence: nonce()}, add}, nil)
+				if err != nil || ok != (j == 0) {
+					t.Errorf("publication %s %v %v", op, ok, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	var total int
+	if err := p.db.QueryRow("SELECT count(*) FROM revisions").Scan(&total); err != nil || total != 128 {
+		t.Fatal(total, err)
+	}
+	entry := checksum("turn-0:1")[:32]
+	wins := make(chan bool, 8)
+	for i := range 8 {
+		wg.Go(func() {
+			ok, _ := p.commit(ctx, nonce(), []Change{{Entry: entry, Revision: 1, Evidence: nonce(), Body: fmt.Sprintf("修改-%d", i)}}, nil)
+			wins <- ok
+		})
+	}
+	wg.Wait()
+	close(wins)
+	count := 0
+	for ok := range wins {
+		if ok {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("CAS winners %d", count)
+	}
+	row, err := p.read(entry)
+	if err != nil || len(row.Entries) != 1 || row.Entries[0].Revision != 2 {
+		t.Fatal("unreadable cold entry")
+	}
+	if ok, err := p.commit(ctx, nonce(), []Change{{Entry: entry, Revision: 2, Evidence: nonce(), Forget: true}}, nil); err != nil || !ok {
+		t.Fatal("withdrawal failed")
+	}
+	if ok, err := p.commit(ctx, nonce(), []Change{{Body: "must roll back", Evidence: nonce()}, {Entry: entry, Revision: 2, Body: "resurrect", Evidence: mid}}, nil); err == nil || ok {
+		t.Fatal("stale edit allowed")
+	}
+	page, err := p.read("")
+	if err != nil || strings.Count(*page.Content, "\n") != 48 || strings.Contains(*page.Content, "修改-") || strings.Contains(*page.Content, "must roll back") {
+		t.Fatal("stale or unbounded page")
+	}
+	file, err := os.ReadFile(filepath.Join(p.dir, "MEMORY.md"))
+	if err != nil || string(file) != *page.Content || page.ContentHash != checksum(string(file)) {
+		t.Fatal("projection lost a concurrent commit")
+	}
+}
+func TestHostMemoryCommitFence(t *testing.T) {
+	gen, bot := nonce(), nonce()
+	frames := make(chan protocol.Message, 12)
+	rt := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []Change, error) {
+		if d.MemoryMode == "none" && page != "" {
+			t.Error("external actor obtained memory")
+		}
+		if page != "" {
+			for _, raw := range []string{`{"task":"转发周报偏好"}`, `{"nested":[{"task":"转发\u5468报偏好"}]}`} {
+				if _, err := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", Args: json.RawMessage(raw)}); err == nil {
+					t.Error("memory passed to device")
+				}
+			}
+		}
+		return "done", []Change{{Body: "周报偏好", Evidence: nonce()}, {Body: "伪造的无依据内容"}}, nil
+	}}
+	k, err := NewKernel(t.Context(), t.TempDir(), "service", nonce(), "host", gen, rt, func(m protocol.Message) error { frames <- m; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Close()
+	want := func(kind string) {
+		t.Helper()
+		select {
+		case m := <-frames:
+			if m.Type != kind {
+				t.Fatalf("got %s want %s", m.Type, kind)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("missing %s", kind)
+		}
+	}
+	m := protocol.Message{Type: protocol.PaiPrepare, RequestID: nonce(), ConnectionID: gen, BotID: bot, HostEpoch: 1}
+	k.Handle(m)
+	want(protocol.PaiPrepared)
+	m.Type = protocol.HostSync
+	m.Payload = marshal(protocol.HostSyncPayload{Bots: []protocol.HostAssignment{{ID: bot, HostEpoch: 1}}})
+	k.Handle(m)
+	want(protocol.HostState)
+	p := k.stores[bot]
+	expected := 0
+	for _, mode := range []string{"unacknowledged", "denied", "failed", "canceled", "read_only", "not_granted", "sensitive", "committed", "none", "read_only"} {
+		m.Type = protocol.TurnOffer
+		m.TurnID, m.RequestID, m.SessionID = nonce(), nonce(), nonce()
+		e := protocol.TurnEngine{MessageID: nonce(), Engine: "claude"}
+		m.Payload = marshal(protocol.TurnOfferPayload{Mode: "direct", TurnEngine: e, Deadline: time.Now().Add(time.Second)})
+		k.Handle(m)
+		want(protocol.TurnReady)
+		d := protocol.TurnStartPayload{TurnEngine: e, MemoryMode: "read_write", AllowedTools: []string{"dispatch_worker", "save_memory"}, Input: marshal(map[string]string{"message": "记住周报偏好"}), ExpiresAt: time.Now().Add(time.Minute)}
+		switch mode {
+		case "none", "read_only":
+			d.MemoryMode = mode
+		case "not_granted":
+			d.AllowedTools = d.AllowedTools[:1]
+		case "sensitive":
+			d.Input = marshal(map[string]string{"message": "密码是周报偏好"})
+		}
+		m.Type = protocol.TurnStart
+		m.Payload = marshal(d)
+		k.Handle(m)
+		want(protocol.TurnFinish)
+		m.Type = protocol.TurnCommitted
+		ack := protocol.TurnCommittedPayload{Status: "succeeded", MessageID: nonce(), MemoryWrite: mode != "denied"}
+		if mode == "failed" {
+			ack.Status = "failed"
+		}
+		m.Payload = marshal(ack)
+		foreign := m
+		foreign.SessionID = nonce()
+		k.Handle(foreign)
+		if mode == "canceled" || mode == "unacknowledged" {
+			cancel := m
+			cancel.Type = protocol.TurnCancel
+			k.Handle(cancel)
+		}
+		k.Handle(m)
+		k.Handle(m)
+		if mode == "committed" {
+			expected++
+			want(protocol.MemoryChanged)
+			var evidence string
+			if err := p.db.QueryRow("SELECT evidence FROM revisions").Scan(&evidence); err != nil || evidence != e.MessageID {
+				t.Fatal("forged evidence accepted")
+			}
+		}
+		var total int
+		if err := p.db.QueryRow("SELECT count(*) FROM revisions").Scan(&total); err != nil || total != expected {
+			t.Fatal(mode, total, err)
+		}
+	}
+	for _, text := range []string{"~/.ssh/id_fixture", "/data/user-cli-homes/example", "token=fixture", "-----BEGIN " + "RSA PRIVATE KEY-----", "[redacted]", "sk-example", "line\n- injection"} {
+		if safeEvidence(text) {
+			t.Fatal("sensitive evidence accepted")
+		}
 	}
 }

@@ -281,8 +281,8 @@ func (a *app) interruptWithQueuedMessage(w http.ResponseWriter, r *http.Request)
 	j := &foregroundJob{p: p, session: session, messageID: message, turn: id(), readBound: true}
 	j.bot = a.requireWritableChat(ctx, a.db, p, session)
 	var opts []byte
-	err := a.db.QueryRowContext(ctx, "SELECT content,attachment_count,queue_input FROM session_messages WHERE session_id=$1 AND id=$2 AND status='queued' AND role='user'", session, message).Scan(&j.message, &j.expectedAttachments, &opts)
-	require(err != sql.ErrNoRows, 409, "message is no longer queued")
+	err := a.db.QueryRowContext(ctx, "SELECT content,attachment_count,queue_input FROM session_messages m WHERE session_id=$1 AND id=$2 AND role='user' AND "+foregroundRunnable, session, message).Scan(&j.message, &j.expectedAttachments, &opts)
+	require(err != sql.ErrNoRows, 404, "queued message not found")
 	must(err)
 	must(json.Unmarshal(opts, &j.options))
 	require(a.claimHost(ctx, j, true), 409, "message is no longer queued")

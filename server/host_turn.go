@@ -148,6 +148,12 @@ func (a *app) startHost(j *foregroundJob) {
 	if !time.Now().Before(x.offer.Deadline) {
 		return
 	}
+	if j.options.yes("execute") {
+		// An explicit owner form is a device request, not a model prompt.
+		_, _ = a.executionTurn(ctx, p, j.bot, j.session, j.turn, j.message, j.options, x)
+		started = true
+		return
+	}
 	data := protocol.TurnStartPayload{TurnEngine: x.offer.TurnEngine, MemoryMode: "read_only", Resources: []json.RawMessage{}, History: []json.RawMessage{}, ExpiresAt: time.Now().Add(10 * time.Minute)}
 	x.call.Until = data.ExpiresAt
 	tx(ctx, a.db, func(t *sql.Tx) {
@@ -160,32 +166,49 @@ func (a *app) startHost(j *foregroundJob) {
 		admitWorkspaceOrigin(ctx, t, &x.call)
 		pass := x.call.pass()
 		data.Origin = x.call.origin()
-		if pass.original {
+		mask := a.sourceMask(ctx, t, p.UserID)
+		message := a.searchRedact(mask.text(j.message))
+		if pass.original && message == j.message {
+			x.call.sourceGuard = &sourceGuard{}
 			data.MemoryMode = "read_write"
 		} else if pass.audience == externalMemoryAudience {
 			data.MemoryMode = "none"
 		}
-		hints := map[string]any{"owner_memory_write": pass.original}
+		hints := map[string]any{"owner_memory_write": data.MemoryMode == "read_write"}
 		runtimeToolHints(ctx, t, hints, p.UserID, j.bot, j.session, j.turn)
 		x.call.issueTools(hints)
 		data.AllowedTools = hints["allowed_tools"].([]string)
 		x.grant = data.AllowedTools
-		payload := map[string]any{"message": j.message}
+		if x.call.AllowOwnerWorkerMemorySave && x.call.RootOrigin == originOwner {
+			// Pin a device receipt to its own owner exchange, not the newest chat.
+			if evidence, ok := ownerMemoryEvidence(ctx, t, x.call); ok && evidence.dispatchTurn != "" && evidence.SourceMessageID == j.messageID {
+				message = a.handoffPrompt(ctx, t, x.call, message, evidence.dispatchTurn, true)
+			}
+		}
+		payload := map[string]any{"message": message}
 		data.Profile = one(ctx, t, `SELECT id,name,persona,summary,profile_seq FROM bots WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
+		if pass.execute || data.Origin == originBusinessEvent {
+			payload["skills"] = many(ctx, t, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.scope IN ('bot','both') AND s.deleted_at IS NULL
+   AND NOT(s.builtin AND (s.name='project-bootstrap' OR s.name='device-onboarding' AND NOT $3)) ORDER BY s.id`, p.UserID, j.bot, data.Origin == originBusinessEvent)
+		}
 		if pass.direct {
-			mask := a.sourceMask(ctx, t, p.UserID)
 			raw := many(ctx, t, `SELECT role,content FROM (
- SELECT m.role,left(m.content,2048) content,m.created_at,m.id FROM session_messages m
+ SELECT m.role,m.content,m.created_at,m.id FROM session_messages m
  JOIN session_messages origin ON origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)
  WHERE m.session_id=$1 AND m.status='sent' AND NOT m.interrupted AND m.history_audience='' AND NOT m.webhook_origin
  AND NOT (m.queue_input ?| array['source','sensitive','secret_export_card','resource_card','failed_source'])
  AND m.created_at<(SELECT created_at FROM session_messages WHERE id=$2)
  AND NOT EXISTS(SELECT FROM decisions d WHERE d.session_id=m.session_id AND d.id=m.id)
- AND ((`+ownerInput+` AND origin.status='sent' AND origin.history_audience='' AND NOT (origin.queue_input ? 'sensitive'))
+ AND ((`+ownerInput+` AND origin.status='sent' AND origin.history_audience='' AND NOT (origin.queue_input ? 'sensitive') AND NOT origin.interrupted
+ AND (m.role='assistant' AND origin.turn_id=m.turn_id OR m.role='user' AND `+ownerExchangeComplete+`))
  OR m.role='assistant' AND (m.id=$3 OR EXISTS(SELECT FROM task_cards c WHERE c.user_id=$4 AND c.target_session_id=m.session_id
  AND c.turn_id=m.turn_id AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done')))
  ORDER BY m.created_at DESC,m.id DESC LIMIT 12) h ORDER BY created_at,id`, j.session, j.messageID, welcomeMessageID(p.UserID), p.UserID)
-			must(json.Unmarshal(mask.json(raw), &data.History))
+			var history []struct{ Role, Content string }
+			must(json.Unmarshal(raw, &history))
+			for _, v := range history {
+				data.History = append(data.History, mustJSON(map[string]string{"role": v.Role, "content": textPreview(a.searchRedact(mask.text(v.Content)), 2048)}))
+			}
 			var role, content string
 			err := t.QueryRowContext(ctx, `SELECT role,content FROM (`+replyTargets+`) src WHERE session_id=$2 AND id=(SELECT queue_input->>'quoted_message_id' FROM session_messages WHERE id=$3 AND session_id=$2) AND reply_kind='message' AND history_audience=''`, p.UserID, j.session, j.messageID).Scan(&role, &content)
 			mustUnlessNoRows(err)
@@ -302,6 +325,12 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 		}
 		if stored {
 			result.MessageID = key
+			if slices.Contains(x.grant, "save_memory") {
+				// A later tool can mark the input sensitive after the host staged a copy.
+				var body string
+				err := a.db.QueryRowContext(ctx, `SELECT content FROM session_messages WHERE id=$1 AND session_id=$2 AND turn_id=$3 AND role='user' AND status='sent' AND NOT (queue_input ? 'sensitive')`, x.call.SourceMessageID, m.SessionID, m.TurnID).Scan(&body)
+				result.MemoryWrite = err == nil && a.sourceMask(ctx, a.db, p.UserID).text(body) == body
+			}
 		}
 		n.sendHost(hostEnvelope(protocol.TurnCommitted, m, result))
 	}

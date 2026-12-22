@@ -235,12 +235,12 @@ type executionState struct {
 	Route executionRoute `json:"route"`
 }
 
-func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, message string, i input) (bool, map[string]any) {
+func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, message string, i input, host *hostTurn) (bool, map[string]any) {
 	lang := userLanguage(ctx, a.db, p.UserID)
 	if !i.yes("execute") {
 		return false, nil
 	}
-	call := callContext{Actor: p, Bot: bot, Session: key, Turn: turn, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct"}
+	call := callContext{host: host, Actor: p, Bot: bot, Session: key, Turn: turn, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct"}
 	mid, _ := call.directInput(ctx, a.db)
 	require(mid != "", 403, "owner workbench conversation required")
 	ctx = context.WithValue(ctx, workspaceCallContextKey{}, call)

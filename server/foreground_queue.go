@@ -282,7 +282,7 @@ func (a *app) runForegroundJob(ctx context.Context, w http.ResponseWriter, j *fo
 	if source := j.options["source"]; source != nil {
 		j.prompt = a.forwardedTaskPrompt(ctx, j.p.UserID, j.bot, j.session, j.prompt, source)
 	} else if len(j.attachments)+len(localFiles) == 0 && !j.pendingProposal {
-		if handled, result := a.executionTurn(ctx, j.p, j.bot, j.session, j.turn, j.message, j.options); handled {
+		if handled, result := a.executionTurn(ctx, j.p, j.bot, j.session, j.turn, j.message, j.options, j.host); handled {
 			completed = true
 			if w != nil {
 				jsonOut(w, 200, result)

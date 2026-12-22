@@ -137,8 +137,9 @@ type TurnFinishPayload struct {
 }
 
 type TurnCommittedPayload struct {
-	Status    string `json:"status"`
-	MessageID string `json:"message_id"`
+	MemoryWrite bool   `json:"memory_write,omitempty"`
+	Status      string `json:"status"`
+	MessageID   string `json:"message_id"`
 }
 
 type ToolCallPayload struct {

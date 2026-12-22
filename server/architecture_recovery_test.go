@@ -11,8 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/antu58/paico/packages/storageusage"
 )
 
 func TestCoreLeadershipAllowsResourceInitialization(t *testing.T) {
@@ -81,33 +79,20 @@ func TestPreferenceAndPrivateStorageIsolation(t *testing.T) {
 	}
 }
 
-func TestMemoryQuotaOneScanAndReadDegradation(t *testing.T) {
+func TestMemoryIndependentOfCoreStorage(t *testing.T) {
 	f, _, _ := personalFixture(t)
 	a := f.a
 	var scans atomic.Int32
-	a.measureFiles = func(ctx context.Context, root string) (int64, error) {
-		scans.Add(1)
-		return storageusage.FileBytes(ctx, root)
-	}
-	f.tool(personalUpkeepToken(f, ""), "remember_fact", map[string]any{"fact": "保留预算"}, 200)
-	if scans.Load() != 1 {
-		t.Fatalf("got %d walks", scans.Load())
-	}
-	cached := a.reportedStorage(f.ctx, f.p.UserID)
-	actual, err := storageusage.FileBytes(f.ctx, filepath.Join(a.root, f.p.UserID))
-	must(err)
-	if cached.BotUsedBytes != actual || actual == 0 {
-		t.Fatalf("report=%+v actual=%d", cached, actual)
-	}
-	a.measureFiles = func(context.Context, string) (int64, error) { return 0, os.ErrPermission }
-	if a.reportedStorage(f.ctx, f.p.UserID) != cached {
-		t.Fatal("lost last good storage report")
-	}
+	a.measureFiles = func(context.Context, string) (int64, error) { scans.Add(1); return 0, os.ErrPermission }
 	api := foregroundTestAPI{t, a, f.p, f.bots[0], f.origin}
 	if got := api.call(a.workspaceSnapshot, "GET", "", "", "", 200); got["nodes"] == nil {
 		t.Fatal("workspace unavailable")
 	}
-	api.call(a.memory, "POST", f.bots[0], `{"content":"quota unavailable"}`, "", 503)
+	api.call(a.memory, "POST", f.bots[0], `{"content":"quota unavailable"}`, "", 405)
+	api.call(a.memory, "GET", f.bots[0], "", "", 200)
+	if scans.Load() != 0 {
+		t.Fatal("host memory depended on cloud quota")
+	}
 	release := a.fileLocks.lock(f.p.UserID)
 	defer release()
 	ready := make(chan struct{})

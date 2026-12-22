@@ -1,189 +1,11 @@
 package main
 
 import (
-	"database/sql"
-	"encoding/json"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
-
-func TestMemoryVersionsColdSilentDeltaAndGap(t *testing.T) {
-	f, dir, mid := personalFixture(t)
-	ctx, a, bot := f.ctx, f.a, f.bots[0]
-	c := f.a.calls[f.sender]
-	path := filepath.Join(dir, "MEMORY.md")
-	must(os.WriteFile(path, []byte("# Memory\n- 初始约定\n"), 0600))
-	exec(ctx, a.db, "UPDATE bot_sessions SET external_session_id='thread',chat_model='alpha' WHERE id=$1", f.origin)
-	target := cloudChatTarget{Model: "alpha"}
-	project := func(force bool) (map[string]any, *memoryDelivery) {
-		payload := map[string]any{"external_session_id": "thread"}
-		var d *memoryDelivery
-		tx(ctx, a.db, func(q *sql.Tx) {
-			userLock(ctx, q, f.p.UserID)
-			d = a.prepareMemorySync(ctx, q, c, target, payload, force)
-		})
-		return payload, d
-	}
-	ack := func(d *memoryDelivery, version string) {
-		tx(ctx, a.db, func(q *sql.Tx) {
-			d.confirm(ctx, q, f.origin, f.turn, chatModelReply{MemoryAck: version, Text: "ok", ExternalSessionID: "thread"})
-		})
-	}
-	first, d := project(false)
-	if d.seen != nil || d.current != 0 || !strings.Contains(first["memory"].(string), "初始约定") {
-		t.Fatal("zero-event cold page was skipped")
-	}
-	ack(d, "1")
-	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND memory_seen_seq IS NULL", f.origin)
-	ack(d, "0")
-	for range 19 {
-		p, _ := project(false)
-		if _, ok := p["memory"]; ok || p["memory_delta"] != nil {
-			t.Fatal("unchanged page transmitted")
-		}
-	}
-	if p, _ := project(true); p["memory"] != first["memory"] {
-		t.Fatal("lost runtime context not restored")
-	}
-	store := func(note string) map[string]any {
-		return f.tool(f.sender, "save_memory", map[string]any{"note": note}, 200)
-	}
-	tmp := store("最近成功执行任务的设备：临时偏好")
-	api := foregroundTestAPI{t, a, f.p, bot, f.origin}
-	get := func() string { return api.call(a.memory, "GET", bot, "", "", 200)["content"].(string) }
-	exec(ctx, a.db, `INSERT INTO bot_memory_events(user_id,bot_id,action) VALUES($1,$2,'remember')`, f.p.UserID, f.bots[1])
-	store("另一条新事实")
-	if strings.Count(get(), "临时偏好") != 1 {
-		t.Fatal("unmarked preference duplicated")
-	}
-	f.tool(f.sender, "save_memory", map[string]any{"action": "update", "entry_id": tmp["id"], "expected_revision": tmp["rev"], "note": "- Last successful device: 最终偏好"}, 200)
-	p, next := project(false)
-	if p["memory"] != nil || strings.Contains(string(mustJSON(p)), "临时偏好") {
-		t.Fatal("replayed an intermediate value")
-	}
-	apply := func(page string, delta any) string {
-		lines := strings.Split(page, "\n")
-		for _, change := range slices.Backward(delta.([]memoryDelta)) {
-			lines = slices.Replace(lines, change.At, change.At+change.Remove, change.Lines...)
-		}
-		return strings.Join(lines, "\n")
-	}
-	page := apply(first["memory"].(string), p["memory_delta"])
-	if page != parsePersonalIndex(memoryContents(t, path)).hotView() || !strings.Contains(page, "最终偏好") {
-		t.Fatal("delta missed visible changes")
-	}
-	// A concurrent withdrawal cannot be acknowledged by the earlier response.
-	f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "entry_id": tmp["id"]}, 200)
-	ack(next, fmt.Sprint(next.current))
-	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND memory_seen_seq=$2 AND external_session_id='thread' AND engine_generation=0", f.origin, next.current)
-	p, removed := project(false)
-	if strings.Contains(string(mustJSON(p)), "最终偏好") || apply(page, p["memory_delta"]) != parsePersonalIndex(memoryContents(t, path)).hotView() {
-		t.Fatal("withdrawal patch leaked or missed the old line")
-	}
-	snapshot, _ := project(true)
-	for _, text := range []string{"临时偏好", "最终偏好"} {
-		if strings.Contains(get()+snapshot["memory"].(string), text) {
-			t.Fatal("withdrawn device-like note still visible")
-		}
-		for _, target := range []map[string]any{{"query": text}, {"id": tmp["id"]}} {
-			if len(f.tool(f.sender, "read_memory_index", target, 200)["entries"].([]any)) != 0 {
-				t.Fatal("withdrawn note searchable")
-			}
-		}
-	}
-	exec(ctx, a.db, "UPDATE bot_sessions SET chat_model='beta' WHERE id=$1", f.origin)
-	ack(removed, fmt.Sprint(removed.current))
-	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND memory_seen_seq=$2", f.origin, next.current)
-	exec(ctx, a.db, `DELETE FROM bot_memory_events WHERE bot_id=$1 AND id=$2`, bot, next.current)
-	if p, _ := project(false); p["memory"] == nil {
-		t.Fatal("lost anchor requires cold page")
-	}
-
-	// The first response races an account-wide classification, not a page edit.
-	exec(ctx, a.db, "UPDATE bot_sessions SET memory_seen_seq=NULL,chat_model='alpha' WHERE id=$1", f.origin)
-	first, d = project(false)
-	if d.seen != nil || !strings.Contains(first["memory"].(string), "初始约定") {
-		t.Fatal("missing initial snapshot")
-	}
-	exec(ctx, a.db, "UPDATE session_messages SET content='保存 初始约定' WHERE id=$1", mid)
-	a.protectSecretSource(ctx, c, "初始约定", "", secretTag{})
-	ack(d, fmt.Sprint(d.current))
-	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND memory_seen_seq=$2", f.origin, d.current)
-	f.nextWorkspaceTurn()
-	c = a.calls[f.sender]
-	p, next = project(false)
-	if next.current <= d.current || p["memory_delta"] != nil || !strings.Contains(p["memory"].(string), "[redacted]") || strings.Contains(p["memory"].(string), "初始约定") {
-		t.Fatal("late ACK suppressed filtered snapshot")
-	}
-	ack(next, fmt.Sprint(next.current))
-	f.nextWorkspaceTurn()
-	c = a.calls[f.sender]
-	if p, _ := project(false); p["memory"] != nil || p["memory_delta"] != nil {
-		t.Fatal("filtered snapshot retransmitted")
-	}
-}
-
-func TestMemoryOpenSessionSeesWithdrawalWithoutRotation(t *testing.T) {
-	f, _, _ := personalFixture(t)
-	bot := f.bots[0]
-	other := f.a.createChatSession(f.ctx, f.a.db, f.p, bot, "并行会话")
-	api := foregroundTestAPI{t, f.a, f.p, bot, other}
-	const note = "仅保留到周三的约定"
-	f.tool(f.sender, "save_memory", map[string]any{"note": note}, 200)
-	messages := make(chan map[string]any, 4)
-	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var p map[string]any
-		must(json.NewDecoder(r.Body).Decode(&p))
-		messages <- p
-		if p["message"] == "恢复只读快照" && p["memory"] == nil {
-			jsonOut(w, 200, map[string]bool{"memory_need_full": true})
-			return
-		}
-		jsonOut(w, 200, map[string]any{"text": "收到", "external_session_id": "native-session", "memory_ack": p["memory_sync"].(map[string]any)["current"]})
-	}))
-	defer model.Close()
-	f.a.runtimeURL = model.URL
-	api.send("核对", "queue", nil, 200)
-	first := <-messages
-	if !strings.Contains(first["memory"].(string), note) {
-		t.Fatal("new session missed existing entry")
-	}
-	for n := range 19 {
-		api.send(fmt.Sprintf("续聊 %d", n), "queue", nil, 200)
-		p := <-messages
-		if p["memory"] != nil || p["memory_delta"] != nil || p["external_session_id"] != "native-session" {
-			t.Fatal("unexpected page on same version", n)
-		}
-	}
-	peer := f.bots[1]
-	isolated := foregroundTestAPI{t, f.a, f.p, peer, f.a.createChatSession(f.ctx, f.a.db, f.p, peer, "isolated")}
-	isolated.send("核对", "queue", nil, 200)
-	if strings.Contains(string(mustJSON(<-messages)), note) {
-		t.Fatal("memory crossed Pai boundary")
-	}
-	f.tool(f.sender, "save_memory", map[string]any{"action": "forget", "note": note}, 200)
-	api.send("核对最新约定", "queue", nil, 200)
-	removed := <-messages
-	if removed["memory_delta"] == nil || removed["session_key"] != first["session_key"] || removed["external_session_id"] != "native-session" || strings.Contains(string(mustJSON(removed)), note) {
-		t.Fatal("withdrawal leaked old content or rotated native context")
-	}
-	api.send("恢复只读快照", "queue", nil, 200)
-	warm := <-messages
-	if len(messages) != 1 {
-		t.Fatal("missing single pre-launch retry")
-	}
-	cold := <-messages
-	if warm["memory"] != nil || cold["memory"] == nil || warm["turn_id"] != cold["turn_id"] || strings.Contains(cold["memory"].(string), note) {
-		t.Fatal("bad cold retry")
-	}
-	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND engine_generation=0 AND memory_seen_seq=(SELECT max(id) FROM bot_memory_events WHERE bot_id=$2)", other, bot)
-}
 
 func TestMemoryPreviewAndSensitiveWrites(t *testing.T) {
 	for _, n := range []int{95, 96, 97} {
@@ -204,14 +26,12 @@ func TestMemoryPreviewAndSensitiveWrites(t *testing.T) {
 	}
 	f, dir, _ := personalFixture(t)
 	path := filepath.Join(dir, "MEMORY.md")
-	before := memoryContents(t, path)
 	for _, text := range []string{"sk-" + strings.Repeat("x", 22), "-----BEGIN " + "RSA PRIVATE KEY-----", "~/.ssh/id_fixture", "/data/user-cli-homes/example", "token=" + strings.Repeat("a", 24)} {
-		f.tool(f.sender, "save_memory", map[string]any{"note": text}, 400)
+		f.tool(f.sender, "save_memory", map[string]any{"note": text}, 403)
 	}
-	if memoryContents(t, path) != before {
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("rejected input reached disk")
 	}
-	f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT FROM bot_memory_save_requests)`)
 }
 
 func TestMemoryReadOnlyIngressBoundToActiveTurn(t *testing.T) {
@@ -220,16 +40,12 @@ func TestMemoryReadOnlyIngressBoundToActiveTurn(t *testing.T) {
 	event := im.external("feishu", "group")
 	exec(f.ctx, f.a.db, "UPDATE connectors SET trust_mode='bot_judged' WHERE id=$1", event.ConnectorID)
 	im.submit(event, "查阅")
-	job, key := f.claim()
-	c := f.a.calls[key]
-	c.SourceMessageID = job.ID
-	tx(f.ctx, f.a.db, func(t *sql.Tx) { admitWorkspaceOrigin(f.ctx, t, &c) })
-	c.issueTools(map[string]any{"owner_memory_write": true})
-	f.a.calls[key] = c
-	got := f.tool(key, "read_memory_index", nil, 200)
-	if got["projects"] != nil {
-		t.Fatal("shared ingress received project notes")
+	job, _ := f.claim()
+	data, key, _ := f.a.startTestCard(t, job)
+	if data.MemoryMode != "read_only" || len(data.History) > 0 || strings.Contains(string(data.Input), "project_notes") {
+		t.Fatal("ingress exceeded grant")
 	}
+	f.tool(key, "read_memory_index", nil, 403)
 	f.tool(key, "save_memory", map[string]any{"note": "越权写入"}, 403)
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", job.Session)
 	f.tool(key, "read_memory_index", nil, 403)
